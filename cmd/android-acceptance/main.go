@@ -48,7 +48,17 @@ type Config struct {
 	ReadinessTimeoutS  int      `json:"readiness_timeout_seconds"`
 	SuspendDwellS      int      `json:"suspend_dwell_seconds"`
 	ClockToleranceMS   int      `json:"clock_tolerance_ms"`
+
+	// observer holds the verified wrapper bytes; the run executes a private
+	// copy of exactly these bytes, never the configured path.
+	observer []byte
 }
+
+// maxCycles keeps one run inside the client's durable request budget
+// (userclient refuses a 1025th request record in one state directory): each
+// cycle records suspend, resume and collect requests, plus about a dozen
+// setup, fork and teardown requests per run.
+const maxCycles = 300
 
 var (
 	hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -100,8 +110,8 @@ func loadConfig(path string) (Config, []byte, error) {
 		return c, nil, errors.New("config: project and template_id required")
 	case !hex64.MatchString(c.APKSHA256) || !hex64.MatchString(c.ObserverSHA256):
 		return c, nil, errors.New("config: apk_sha256 and observer_sha256 pins required")
-	case c.Cycles < 1 || c.Cycles > 1000:
-		return c, nil, errors.New("config: cycles must be 1..1000 (2 for M6 two-cycle, 100 for M0-10)")
+	case c.Cycles < 1 || c.Cycles > maxCycles:
+		return c, nil, fmt.Errorf("config: cycles must be 1..%d (2 for M6 two-cycle, 100 for M0-10)", maxCycles)
 	case c.OperatorEmail == "" || c.ForeignEmail == "" || c.OperatorEmail == c.ForeignEmail:
 		return c, nil, errors.New("config: distinct operator_email and foreign_email required")
 	case len(c.ExternalADBTargets) == 0:
@@ -121,6 +131,7 @@ func loadConfig(path string) (Config, []byte, error) {
 	if sum := sha256.Sum256(observer); hex.EncodeToString(sum[:]) != c.ObserverSHA256 {
 		return c, nil, errors.New("config: observer differs from observer_sha256")
 	}
+	c.observer = observer
 	return c, apk, nil
 }
 
@@ -139,6 +150,24 @@ func readPasswords(in *os.File) (string, string, error) {
 		return "", "", errors.New("standard input must hold exactly two lines: operator password, foreign password")
 	}
 	return lines[0], lines[1], nil
+}
+
+// pinObserver writes the verified observer bytes to a new owner-only
+// executable inside the fresh private state directory and returns its path.
+func pinObserver(stateDir string, observer []byte) (string, error) {
+	path := filepath.Join(stateDir, "observer")
+	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0500)
+	if e != nil {
+		return "", e
+	}
+	if _, e = f.Write(observer); e != nil {
+		f.Close()
+		return "", e
+	}
+	if e = f.Close(); e != nil {
+		return "", e
+	}
+	return path, nil
 }
 
 func revision() string {
@@ -192,6 +221,12 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	if e = os.Mkdir(*stateDir, 0700); e != nil {
 		return e
 	}
+	// Execute a private copy of the hash-verified wrapper so the configured
+	// file cannot be swapped between verification and any later invocation.
+	observerPath, e := pinObserver(*stateDir, cfg.observer)
+	if e != nil {
+		return e
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	open := func(sub, email, password string) (*userclient.Client, error) {
@@ -223,7 +258,7 @@ func run(args []string, stdin *os.File, stdout io.Writer) error {
 	d := androidacceptance.Driver{
 		API:      androidacceptance.ClientAPI{C: operator, Project: cfg.Project},
 		Foreign:  androidacceptance.ClientForeign{C: foreign},
-		Observer: androidacceptance.ExternalObserver{Path: cfg.Observer},
+		Observer: androidacceptance.ExternalObserver{Path: observerPath},
 		Ports:    androidacceptance.NetProber{},
 		RunID:    runID,
 		Identity: map[string]string{"origin": cfg.Origin, "project": cfg.Project, "template_id": cfg.TemplateID, "apk_sha256": cfg.APKSHA256, "observer_sha256": cfg.ObserverSHA256, "driver_revision": revision()},

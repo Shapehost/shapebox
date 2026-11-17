@@ -39,14 +39,15 @@ func TestLoadConfigAcceptsPinnedInputs(t *testing.T) {
 
 func TestLoadConfigRefusesUnsafeOrUnpinnedInputs(t *testing.T) {
 	for name, mutate := range map[string]func(map[string]any){
-		"http origin":        func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
-		"apk pin":            func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
-		"observer pin":       func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
-		"zero cycles":        func(c map[string]any) { c["cycles"] = 0 },
-		"same identities":    func(c map[string]any) { c["foreign_email"] = c["operator_email"] },
-		"no vantage targets": func(c map[string]any) { c["external_adb_targets"] = []string{} },
-		"unknown field":      func(c map[string]any) { c["password"] = "x" },
-		"relative apk":       func(c map[string]any) { c["apk"] = "probe.apk" },
+		"http origin":         func(c map[string]any) { c["origin"] = "http://cp.lab.test" },
+		"apk pin":             func(c map[string]any) { c["apk_sha256"] = strings.Repeat("0", 64) },
+		"observer pin":        func(c map[string]any) { c["observer_sha256"] = strings.Repeat("0", 64) },
+		"zero cycles":         func(c map[string]any) { c["cycles"] = 0 },
+		"over request budget": func(c map[string]any) { c["cycles"] = maxCycles + 1 },
+		"same identities":     func(c map[string]any) { c["foreign_email"] = c["operator_email"] },
+		"no vantage targets":  func(c map[string]any) { c["external_adb_targets"] = []string{} },
+		"unknown field":       func(c map[string]any) { c["password"] = "x" },
+		"relative apk":        func(c map[string]any) { c["apk"] = "probe.apk" },
 	} {
 		if _, _, e := loadConfig(fixture(t, mutate)); e == nil {
 			t.Errorf("%s accepted", name)
@@ -86,5 +87,35 @@ func TestRunRefusesExistingOutputBeforeLogin(t *testing.T) {
 	}
 	if e := run([]string{"--config", path}, os.Stdin, os.Stdout); e == nil {
 		t.Fatal("missing directories accepted")
+	}
+}
+
+func TestObserverRunsFromPrivateVerifiedCopy(t *testing.T) {
+	c, _, e := loadConfig(fixture(t, nil))
+	if e != nil {
+		t.Fatal(e)
+	}
+	// Swapping the configured wrapper after verification must not change
+	// what the run executes.
+	if e = os.WriteFile(c.Observer, []byte("#!/bin/sh\necho swapped\n"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	state := filepath.Join(t.TempDir(), "state")
+	if e = os.Mkdir(state, 0700); e != nil {
+		t.Fatal(e)
+	}
+	path, e := pinObserver(state, c.observer)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := os.ReadFile(path)
+	if e != nil || sum(got) != c.ObserverSHA256 {
+		t.Fatalf("pinned observer differs from the verified bytes: %v", e)
+	}
+	if st, e := os.Stat(path); e != nil || st.Mode().Perm() != 0500 {
+		t.Fatalf("pinned observer mode: %v %v", st, e)
+	}
+	if _, e = pinObserver(state, c.observer); e == nil {
+		t.Fatal("existing pinned observer overwritten")
 	}
 }
