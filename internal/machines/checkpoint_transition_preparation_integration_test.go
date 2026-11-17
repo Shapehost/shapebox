@@ -120,19 +120,29 @@ func transitionPreparationFixture(t *testing.T, previousLegacyDisposal ...bool) 
 		if err != nil {
 			t.Fatal("old disposal prepare", err)
 		}
-		q.ExpiresAt = time.Now().UTC().Add(150 * time.Millisecond)
-		if len(previousLegacyDisposal) > 1 && !previousLegacyDisposal[1] {
-			q.ExpiresAt = time.Now().UTC().Add(3 * time.Second)
+		// The live variant keeps the server-issued window, which outlasts the
+		// rest of the fixture. The expiring variant shortens it so the fixture
+		// can wait it out; a refusal that arrives only after that short window
+		// closed has no side effects and is retried with a longer window.
+		expire := len(previousLegacyDisposal) < 2 || previousLegacyDisposal[1]
+		for window := 150 * time.Millisecond; ; window *= 4 {
+			if expire {
+				q.ExpiresAt = shortExpiry(window)
+				raw, _ := json.Marshal(q)
+				if _, err = db.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, old.OperationID, string(raw)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: old.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+			if _, err = s.AuthorizeCheckpointResumeDisposal(ctx, cert, hostruntime.CheckpointResumeDisposalExecution{Command: old.Command, Preparation: p}); err == nil {
+				break
+			}
+			if !expire || !errors.Is(err, ErrConflict) || time.Now().Before(q.ExpiresAt) || window*4 > 10*time.Second {
+				t.Fatal("old disposal grant", err)
+			}
+			t.Logf("%v window closed before authorization; retrying with a longer window", window)
 		}
-		raw, _ := json.Marshal(q)
-		if _, err = db.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, old.OperationID, string(raw)); err != nil {
-			t.Fatal(err)
-		}
-		p := hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: old.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
-		if _, err = s.AuthorizeCheckpointResumeDisposal(ctx, cert, hostruntime.CheckpointResumeDisposalExecution{Command: old.Command, Preparation: p}); err != nil {
-			t.Fatal("old disposal grant", err)
-		}
-		if len(previousLegacyDisposal) < 2 || previousLegacyDisposal[1] {
+		if expire {
 			time.Sleep(time.Until(q.ExpiresAt) + time.Millisecond)
 		}
 	}

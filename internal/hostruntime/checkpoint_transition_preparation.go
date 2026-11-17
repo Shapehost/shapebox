@@ -21,6 +21,11 @@ func (q TransitionResumePreparationRequest) SHA256() string {
 	if !q.Valid() {
 		return ""
 	}
+	return q.digest()
+}
+
+// digest is SHA256 for an already validated request.
+func (q TransitionResumePreparationRequest) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-resume-preparation-request/v1", q)
 }
 
@@ -42,7 +47,8 @@ type TransitionResumePreparation struct {
 
 func (p TransitionResumePreparation) ValidFor(q TransitionResumePreparationRequest) bool {
 	e := q.Command.Evidence
-	return q.Valid() && p.Version == 1 && p.CommandSHA256 == q.Command.SHA256() && p.RequestSHA256 == q.SHA256() && operationPattern.MatchString(p.SessionID) && p.SourceProvenanceSHA256 == e.Source.ProvenanceSHA256 && p.TargetProvenanceSHA256 == e.Target.ProvenanceSHA256 && p.CurrentRootSHA256 == e.Target.Root.hash() && p.CurrentLaneSHA256 == e.Target.Qualification.hash() && digestPattern.MatchString(p.PayloadInventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && q.ValidAt(p.PreparedAt) && p.ExpiresAt.Equal(q.ExpiresAt) && checkpointPrelaunchBounded(p)
+	// q.Valid() covers q.Command, so the digests below need no re-validation.
+	return q.Valid() && p.Version == 1 && p.CommandSHA256 == q.Command.digest() && p.RequestSHA256 == q.digest() && operationPattern.MatchString(p.SessionID) && p.SourceProvenanceSHA256 == e.Source.ProvenanceSHA256 && p.TargetProvenanceSHA256 == e.Target.ProvenanceSHA256 && p.CurrentRootSHA256 == e.Target.Root.hash() && p.CurrentLaneSHA256 == e.Target.Qualification.hash() && digestPattern.MatchString(p.PayloadInventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(q.IssuedAt) && p.PreparedAt.Before(q.ExpiresAt) && p.ExpiresAt.Equal(q.ExpiresAt) && checkpointPrelaunchBounded(p)
 }
 func (p TransitionResumePreparation) SHA256() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-resume-preparation/v1", p)

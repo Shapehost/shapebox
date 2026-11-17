@@ -45,11 +45,25 @@ func (c TransitionResumeCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest is SHA256 for a command the caller has already validated. Each
+// enclosing transition DTO embeds this command, so re-validating it for every
+// derived digest multiplied the cost at every nesting level.
+func (c TransitionResumeCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-resume-command/v1", c)
 }
 func (c TransitionResumeCommand) ResumeIdentity() checkpoint.ResumeIdentity {
 	r := c.Identity
 	r.CommandSHA256 = c.SHA256()
+	return r
+}
+
+// validResumeIdentity is ResumeIdentity for an already validated command.
+func (c TransitionResumeCommand) validResumeIdentity() checkpoint.ResumeIdentity {
+	r := c.Identity
+	r.CommandSHA256 = c.digest()
 	return r
 }
 
