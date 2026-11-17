@@ -15,18 +15,26 @@ type OrdinaryResumeDisposalCommand struct {
 
 func (c OrdinaryResumeDisposalCommand) Valid() bool {
 	r := c.Recovery.Command.Resume
-	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.Recovery.ValidFor(c.Recovery.Command) && c.OperationID != c.Recovery.Command.OperationID && c.OperationID != r.Identity.OperationID && c.OperationID != r.Manifest.Source.StartOperationID && c.OperationID != r.Manifest.Source.SuspendOperationID && c.OperationID != r.Manifest.Source.DiskOwnerOperationID && digestPattern.MatchString(c.HelperSHA256) && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Recovery.CompletedAt) && checkpointPrelaunchBounded(c)
+	return c.Version == 1 && operationPattern.MatchString(c.OperationID) && c.Recovery.validFor(c.Recovery.Command, true) && c.OperationID != c.Recovery.Command.OperationID && c.OperationID != r.Identity.OperationID && c.OperationID != r.Manifest.Source.StartOperationID && c.OperationID != r.Manifest.Source.SuspendOperationID && c.OperationID != r.Manifest.Source.DiskOwnerOperationID && digestPattern.MatchString(c.HelperSHA256) && checkpointTime(c.IssuedAt) && !c.IssuedAt.Before(c.Recovery.CompletedAt) && checkpointPrelaunchBounded(c)
 }
 func (c OrdinaryResumeDisposalCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest equals SHA256 for a command the caller has already validated.
+func (c OrdinaryResumeDisposalCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-command/v1", c)
 }
 func (c OrdinaryResumeDisposalCommand) CopyBudgetMiB() int64 {
 	if !c.Valid() {
 		return 0
 	}
+	return c.copyBudgetMiB()
+}
+func (c OrdinaryResumeDisposalCommand) copyBudgetMiB() int64 {
 	r := c.Recovery.Command.Resume.Manifest.Resources
 	return r.MemoryMiB + r.DiskMiB + 64
 }
@@ -85,12 +93,14 @@ type OrdinaryResumeDisposalPreparation struct {
 }
 
 func (p OrdinaryResumeDisposalPreparation) ValidFor(c OrdinaryResumeDisposalCommand) bool {
-	if !c.Valid() {
-		return false
-	}
+	return c.Valid() && p.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor for a validated command whose digest is commandSHA.
+func (p OrdinaryResumeDisposalPreparation) validForValid(c OrdinaryResumeDisposalCommand, commandSHA string) bool {
 	historical := c.Recovery.Command.Prepared
 	e := p.Executor
-	return p.Version == 1 && p.Repair.ValidFor(c) && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && digestPattern.MatchString(p.QuarantineSHA256) && e.Version == 1 && e.HostBootID == historical.BootID && e.Process.Valid() && e.Executable.Valid() && e.HelperSHA256 == c.HelperSHA256 && e.Process.PID != historical.Helper.PID && e.Process.PID != c.Recovery.Command.Launched.Process.PID && checkpointTime(e.ObservedAt) && !e.ObservedAt.Before(c.IssuedAt) && p.RootBytes == historical.RootSize && p.DataBytes == historical.DataSize && checkpointTime(p.PreparedAt) && !p.PreparedAt.Before(e.ObservedAt) && checkpointTime(p.ExpiresAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 5*time.Minute && checkpointPrelaunchBounded(p)
+	return p.Version == 1 && p.Repair.ValidFor(c) && p.CommandSHA256 == commandSHA && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && digestPattern.MatchString(p.QuarantineSHA256) && e.Version == 1 && e.HostBootID == historical.BootID && e.Process.Valid() && e.Executable.Valid() && e.HelperSHA256 == c.HelperSHA256 && e.Process.PID != historical.Helper.PID && e.Process.PID != c.Recovery.Command.Launched.Process.PID && checkpointTime(e.ObservedAt) && !e.ObservedAt.Before(c.IssuedAt) && p.RootBytes == historical.RootSize && p.DataBytes == historical.DataSize && checkpointTime(p.PreparedAt) && !p.PreparedAt.Before(e.ObservedAt) && checkpointTime(p.ExpiresAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 5*time.Minute && checkpointPrelaunchBounded(p)
 }
 
 type OrdinaryResumeDisposalExecution struct {
@@ -99,12 +109,18 @@ type OrdinaryResumeDisposalExecution struct {
 }
 
 func (e OrdinaryResumeDisposalExecution) Valid() bool {
-	return e.Command.Valid() && e.Preparation.ValidFor(e.Command) && checkpointPrelaunchBounded(e)
+	return e.Command.Valid() && e.validForValid(e.Command.digest())
+}
+func (e OrdinaryResumeDisposalExecution) validForValid(commandSHA string) bool {
+	return e.Preparation.validForValid(e.Command, commandSHA) && checkpointPrelaunchBounded(e)
 }
 func (e OrdinaryResumeDisposalExecution) SHA256() string {
 	if !e.Valid() {
 		return ""
 	}
+	return e.digest()
+}
+func (e OrdinaryResumeDisposalExecution) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-execution/v1", e)
 }
 
@@ -125,17 +141,29 @@ type OrdinaryResumeDisposalResult struct {
 }
 
 func (r OrdinaryResumeDisposalResult) ValidFor(c OrdinaryResumeDisposalCommand) bool {
+	return r.validFor(c, false)
+}
+
+// validFor validates c once and reuses its digests. own reports that c is
+// r.Command itself, whose digest then trivially matches.
+func (r OrdinaryResumeDisposalResult) validFor(c OrdinaryResumeDisposalCommand, own bool) bool {
+	if !c.Valid() {
+		return false
+	}
+	commandSHA := c.digest()
 	e := OrdinaryResumeDisposalExecution{Command: c, Preparation: r.Preparation}
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && e.Valid() && r.ExecutionSHA256 == e.SHA256() && r.TerminalFenceSHA256 == c.Recovery.FenceSHA256 && r.QuarantineSHA256 == r.Preparation.QuarantineSHA256 && r.ObjectsRemoved && r.SourcePayloadPreserved && r.CheckpointPayloadPreserved && r.RemovedRootBytes == r.Preparation.RootBytes && r.RemovedDataBytes == r.Preparation.DataBytes && r.ReleasedCopyDiskMiB == c.CopyBudgetMiB() && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
+	return r.Version == 1 && (own || r.Command.SHA256() == commandSHA) && e.validForValid(commandSHA) && r.ExecutionSHA256 == e.digest() && r.TerminalFenceSHA256 == c.Recovery.FenceSHA256 && r.QuarantineSHA256 == r.Preparation.QuarantineSHA256 && r.ObjectsRemoved && r.SourcePayloadPreserved && r.CheckpointPayloadPreserved && r.RemovedRootBytes == r.Preparation.RootBytes && r.RemovedDataBytes == r.Preparation.DataBytes && r.ReleasedCopyDiskMiB == c.copyBudgetMiB() && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
 }
 func (r OrdinaryResumeDisposalResult) SHA256() string {
-	if !r.ValidFor(r.Command) {
+	if !r.validFor(r.Command, true) {
 		return ""
 	}
 	return checkpointPrelaunchHash("agents-cloud/ordinary-resume-disposal-result/v1", r)
 }
 func (e OrdinaryResumeDisposalExecution) AcceptsResult(r OrdinaryResumeDisposalResult) bool {
-	return e.Valid() && r.ValidFor(e.Command) && r.Preparation == e.Preparation && r.ExecutionSHA256 == e.SHA256()
+	// With equal preparations, r.ValidFor(e.Command) already proves e.Valid()
+	// and r.ExecutionSHA256 == e.SHA256().
+	return r.Preparation == e.Preparation && r.ValidFor(e.Command)
 }
 
 // OrdinaryResumeDisposalProgress reports protected journal identity only. It is
@@ -149,7 +177,7 @@ type OrdinaryResumeDisposalProgress struct {
 }
 
 func (p OrdinaryResumeDisposalProgress) ValidFor(c OrdinaryResumeDisposalCommand) bool {
-	if !c.Valid() || p.Version != 1 || p.CommandSHA256 != c.SHA256() {
+	if !c.Valid() || p.Version != 1 || p.CommandSHA256 != c.digest() {
 		return false
 	}
 	if !p.ExecutionPresent {
