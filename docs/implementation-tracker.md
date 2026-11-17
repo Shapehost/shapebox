@@ -1,6 +1,6 @@
 # Implementation tracker
 
-2026-11-17 stopped-node recovery delivery: a separate lab wrapper runs only an exact recovery CLI using the installed node credentials and leaves ordinary admission closed. It refuses pending activation, surviving node descendants, wrong helper mode/GID and uncertain exits; ten adapter tests pass. Actual systemd and installed delivery remain unverified. [Procedure and proof limits](runbooks/ordinary-recovery-delivery.md).
+2026-11-17 stopped-node recovery delivery: a separate lab wrapper runs only an exact recovery CLI using the installed node credentials and leaves ordinary admission closed. It refuses pending activation, surviving node descendants, wrong helper mode/GID and uncertain exits; eleven adapter tests and actual isolated systemd credential/failure/four-interruption tests pass. Successful oneshot exit retention and typed credential-binding checks are fixed; installed delivery remains unverified. [Procedure and proof limits](runbooks/ordinary-recovery-delivery.md).
 
 2026-11-17 selected ordinary resume recovery delivery implemented: exact operation/hash selection, lookup before mutation, durable receipt before acknowledgment, refusal of uncertain reexecution and preservation of old resume journals. Composed native CLI/node/helper checks and 13 fake-systemd wrapper tests pass; installed delivery, explicit repair and cleanup/accounting remain separate gates. [Delivery and validation boundaries](ordinary-resume-recovery.md#selected-node-delivery-implementation).
 

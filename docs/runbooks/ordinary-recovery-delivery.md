@@ -17,7 +17,9 @@ in place. No enrollment or ordinary reconciliation is started to obtain them.
 The recovery binary can differ from the source binary named in the original node
 unit. Only a temporary node-service ExecStart override uses the recovery binary.
 The wrapper preserves LoadCredential and BindPaths, bounds the oneshot to 750s,
-records its actual exit and output digests, removes only its own override, reloads
+retains a successful oneshot with `RemainAfterExit=yes`, records its actual exit
+and output digests, stops only that verified already-exited oneshot, removes only
+its own override, reloads
 systemd and verifies the original service definition is restored but stopped.
 It does not rewrite preflight, qualification captures, installer journals,
 original node/helper configuration, checkpoint state or accounting records.
@@ -79,11 +81,34 @@ an interrupted recovery execution; this wrapper repairs only its service overrid
 
 ## Validation boundary
 
-Ten focused adapter tests pass for success/failure while leaving the daemon
+Eleven focused adapter tests pass for success/failure while leaving the daemon
 stopped, lost reply without redelivery, uncertain/old exit refusal, wrong helper
 mode/GID, queued activation or surviving descendants, changed boot/foreign
-override, interrupted override removal and exact selector restrictions. They use
-fake systemd/process observations and real temporary receipt files. Actual
-systemd credential delivery and installed recovery remain unverified; stage and
-review the complete helper setup, product repair and disposal/cleanup paths before
-using this against retained lab state.
+override, interrupted override removal exact selector restrictions and changed effective credential/state bindings. They use
+fake systemd/process observations and real temporary receipt files. Real systemd 255.4-1ubuntu8.15 validation also passed in a disposable local ARM64
+container: three test methods in 3.000s, including four subprocess interruption
+points (override install, recorded CLI exit, terminal-stop intent, override removal).
+The synthetic CLI ran as UID/GID 61002 and read its actual systemd credential and
+bound state file. Both successful and failed CLI execution left normal admission
+closed; the original helper identity and node unit bytes remained unchanged.
+
+The container had no network, no host mounts and no KVM, with private cgroups,
+1 CPU, 512 MiB RAM and 128 PIDs. Privileged mode was scoped to this disposable systemd
+fixture. Its fresh `/run` tmpfs was made shared only inside the container to support
+systemd's credential mount propagation; no host propagation was enabled. The
+initial private-mount failure was retained. The reason is consistent with the
+[upstream systemd credential-mount explanation](https://github.com/systemd/systemd/issues/39501).
+
+The successful CLI initially exposed a real wrapper bug: an inactive successful
+oneshot could be garbage-collected before its exit properties were read. Keeping
+it active/exited until its exact receipt is recorded fixes that race; the wrapper
+never stops a live or uncertain CLI. It then stops only the proven completed
+oneshot before removing the override. Another observation was `LoadCredential`
+rendered as `[unprintable]` by systemctl; the wrapper now compares typed D-Bus
+credential and BindPaths values, including after restoration.
+
+Raw final log SHA256: `f805591110466d7301c36bbf4da858ff9cfae74ba873ac688ff174db7f41d6cb`.
+All five owned fixture containers were removed and absence verified. These tests
+prove the service-delivery mechanics with synthetic executables, not actual helper
+recovery, KVM, product receipts or installed lab acceptance. Complete helper setup,
+product repair and disposal/cleanup review remain required before lab use.

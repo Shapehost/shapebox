@@ -19,7 +19,7 @@ class StoppedRecoveryTest(unittest.TestCase):
         self.c.update(command='ordinary-resume-recovery-deliver', arguments={'operation': 'b'*32, 'command_sha256': 'c'*64}, source_binary_sha256='a'*64, helper_gid=61002, helper_config={'path':'/protected/helper.json','sha256':'d'*64}, boot_id='same-boot')
         self.helper_id.update(MainPID='81', boot_id='same-boot')
         self.helper_state = dict(ExecStart='{ path=' + self.exe + ' ; argv[]=' + self.exe + ' helper-recovery --config /protected/helper.json ; ignore_errors=no ; }')
-        for p in [patch.object(r, 'protected_chain'), patch.object(r, 'pin_file'), patch.object(r, 'current_boot', return_value='same-boot'), patch.object(r, 'effective_identity', return_value=(0,61002))]:
+        for p in [patch.object(r, 'service_bindings', return_value={'LoadCredential':[['node.json','/protected/node.json']], 'BindPaths':[['/state','/var/lib/agents-cloud-node',False,16384]]}), patch.object(r, 'protected_chain'), patch.object(r, 'pin_file'), patch.object(r, 'current_boot', return_value='same-boot'), patch.object(r, 'effective_identity', return_value=(0,61002))]:
             p.start(); self.addCleanup(p.stop)
 
     def show(self, unit):
@@ -33,8 +33,16 @@ class StoppedRecoveryTest(unittest.TestCase):
 
     def ctl(self, *args):
         if args == ('show',d.NODE,'--property=Job,TriggeredBy'): return self.activation
-        self.assertNotIn(args, [('start', d.NODE), ('stop', d.NODE)], 'Must not start daemon or stop uncertain process')
-        return fixture.DeliveryTest.ctl(self, *args)
+        self.assertNotEqual(args, ('start',d.NODE), 'Must not start ordinary daemon')
+        if args == ('stop',d.NODE):
+            self.assertEqual(self.state['ActiveState'],'active')
+            self.assertEqual(self.state['SubState'],'exited')
+            self.assertEqual(self.state['MainPID'],'0')
+            self.assertEqual(json.loads((self.work/'receipt.json').read_text())['stage'],'terminal_stop_intent')
+        result=fixture.DeliveryTest.ctl(self, *args)
+        if args == ('start','--no-block',d.NODE) and self.exit_status=='0':
+            self.state.update(ActiveState='active',SubState='exited')
+        return result
 
     def test_success_leaves_original_daemon_stopped(self):
         f = r.RecoveryDelivery(self.work)
@@ -112,6 +120,14 @@ class StoppedRecoveryTest(unittest.TestCase):
         (self.cgroup / 'cgroup.events').write_text('populated 1\nfrozen 0\n')
         with self.assertRaisesRegex(RuntimeError,'descendants remain'): r.RecoveryDelivery(self.work).run(self.c)
         self.assertFalse(self.calls)
+
+    def test_changed_effective_credential_binding_refused(self):
+        initial={'LoadCredential':[['node.json','/protected/node.json']], 'BindPaths':[['/state','/var/lib/agents-cloud-node',False,16384]]}
+        changed={'LoadCredential':[['node.json','/foreign.json']], 'BindPaths':initial['BindPaths']}
+        with patch.object(r,'service_bindings',side_effect=[initial,changed]):
+            with self.assertRaisesRegex(RuntimeError,'effective credentials/state changed'): r.RecoveryDelivery(self.work).run(self.c)
+        self.assertNotIn(('start','--no-block',d.NODE),self.calls)
+        self.assertTrue(self.override.exists())
 
     def test_exact_repair_selector_and_extra_flags_refused(self):
         c=dict(command='ordinary-resume-recovery-repair-deliver',arguments={'repair':'a'*32,'command_sha256':'b'*64})

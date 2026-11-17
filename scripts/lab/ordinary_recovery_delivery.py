@@ -6,6 +6,7 @@ ordinary daemon or controls the helper. Interrupted delivery is not retried.
 import argparse
 import base64
 import fcntl
+import json
 import os
 from pathlib import Path
 import time
@@ -22,6 +23,28 @@ def current_boot():
 def effective_identity(pid):
     status = dict(line.split(':', 1) for line in (Path('/proc') / pid / 'status').read_text().splitlines() if ':' in line)
     return int(status['Uid'].split()[1]), int(status['Gid'].split()[1])
+
+
+def service_bindings():
+    # systemctl show prints LoadCredential as [unprintable] on systemd255.
+    # Compare typed values, never that lossy display placeholder.
+    out = {}
+    for prop, signature in (('LoadCredential', 'a(ss)'), ('BindPaths', 'a(ssbt)')):
+        code, raw, _ = d.process(['/usr/bin/busctl', '--json=short', 'get-property',
+            'org.freedesktop.systemd1', '/org/freedesktop/systemd1/unit/agents_2dcloud_2dnode_2eservice',
+            'org.freedesktop.systemd1.Service', prop], None, 30)
+        d.require(code == 0 and len(raw) <= 65536, 'Effective service binding unavailable')
+        value = json.loads(raw)
+        d.require(set(value) == {'type', 'data'} and value['type'] == signature and type(value['data']) is list, 'Invalid typed service binding')
+        for row in value['data']:
+            d.require(type(row) is list and len(row) == (2 if prop == 'LoadCredential' else 4) and
+                      all(type(v) is str for v in row[:2]), 'Invalid service binding row')
+            if prop == 'BindPaths':
+                d.require(type(row[2]) is bool and type(row[3]) is int, 'Invalid bind-path flags')
+        out[prop] = sorted(value['data'])
+    d.require(sum(row[0] == 'node.json' for row in out['LoadCredential']) == 1 and
+              any(row[1] == '/var/lib/agents-cloud-node' for row in out['BindPaths']), 'Installed credential/state binding missing')
+    return out
 
 
 def arguments(c):
@@ -58,8 +81,11 @@ def stopped(s):
               'Node must remain stopped; no process is stopped by this tool')
 
 
-def closed_node(s):
-    stopped(s)
+def closed_node(s, completed=False):
+    if completed and s['ActiveState'] == 'active':
+        d.require(s['SubState'] == 'exited' and s['Type'] == 'oneshot' and s['MainPID'] == '0', 'CLI is not a completed oneshot')
+    else:
+        stopped(s)
     raw = d.ctl('show', d.NODE, '--property=Job,TriggeredBy')
     fields = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line)
     d.require(set(fields) == {'Job', 'TriggeredBy'} and fields['Job'] in ('', '0') and fields['TriggeredBy'] == '', 'Node has pending job or external activation')
@@ -69,6 +95,10 @@ def closed_node(s):
 
 
 class RecoveryDelivery(d.Delivery):
+    def original_properties(self, s):
+        super().original_properties(s)
+        d.require(service_bindings() == self.receipt['bindings'], 'Original effective credentials/state changed')
+
     def helper(self):
         super().helper()
         pin_file(self.receipt['helper_config'])
@@ -84,6 +114,7 @@ class RecoveryDelivery(d.Delivery):
         original = d.show(d.NODE)
         closed_node(original)
         d.require(original['FragmentPath'] == str(d.UNIT) and original['DropInPaths'] == '' and original['Type'] == 'simple' and original['Restart'] == 'on-failure', 'Unsupported original node unit')
+        bindings = service_bindings()
         raw = d.unit_bytes()
         d.require(d.digest(raw) == c['node_unit_sha256'], 'Original unit digest differs')
         keys = {line.strip().split('=', 1)[0] for line in raw.decode().splitlines() if '=' in line and not line.lstrip().startswith(('#', ';'))}
@@ -98,7 +129,7 @@ class RecoveryDelivery(d.Delivery):
         d.require(effective_identity(helper['MainPID']) == (0, c['helper_gid']), 'Helper effective service identity differs')
         d.require(helper['boot_id'] == c['boot_id'], 'Host boot differs')
         argv = [c['binary'], c['command'], '--config', d.CONFIG, *arguments(c)]
-        lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=no', 'ExecStart=',
+        lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes', 'ExecStart=',
                  'ExecStart=' + ' '.join(map(d.quoted, argv)), 'TimeoutStartSec=750s',
                  'StandardOutput=file:' + d.quoted(str(self.work / 'output.json')),
                  'StandardError=file:' + d.quoted(str(self.work / 'error.txt'))]
@@ -106,7 +137,7 @@ class RecoveryDelivery(d.Delivery):
         d.write_new(self.work / 'original-unit', raw)
         d.write_new(self.work / 'output.json', b'')
         d.write_new(self.work / 'error.txt', b'')
-        self.receipt = dict(version=1, scope=SCOPE, boot_id=c['boot_id'], command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, helper=helper, helper_config=c['helper_config'], override=base64.b64encode(raw_override).decode(), cli_exit=None, node_left_stopped=False)
+        self.receipt = dict(version=1, scope=SCOPE, boot_id=c['boot_id'], command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, bindings=bindings, helper=helper, helper_config=c['helper_config'], override=base64.b64encode(raw_override).decode(), cli_exit=None, node_left_stopped=False)
         self.source(); self.helper()
         self.stage('override_install_intent')
         d.OVERRIDE.parent.mkdir(mode=0o700)
@@ -115,13 +146,14 @@ class RecoveryDelivery(d.Delivery):
         s = d.show(d.NODE)
         closed_node(s)
         d.require(s['DropInPaths'] == str(d.OVERRIDE) and s['Type'] == 'oneshot' and s['Restart'] == 'no' and all(s[k] == original[k] for k in d.BINDINGS), 'Recovery effective service bindings differ')
+        d.require(service_bindings() == bindings, 'Recovery effective credentials/state changed')
         self.source(); self.helper(); self.owned_override()
         self.stage('cli_start_intent', before_start=s['ExecMainStartTimestampMonotonic'])
         d.ctl('start', '--no-block', d.NODE)
         end = time.monotonic() + 780
         while True:
             s = d.show(d.NODE)
-            if s['ActiveState'] in ('inactive', 'failed') and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']):
+            if (s['ActiveState'] in ('inactive', 'failed') or s['ActiveState'] == 'active' and s['SubState'] == 'exited') and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']):
                 self.record_exit(s)
                 break
             d.require(time.monotonic() < end, 'CLI deadline exceeded; retain state for explicit recovery')
@@ -132,13 +164,20 @@ class RecoveryDelivery(d.Delivery):
         return e['ExecMainCode'] == '1' and e['ExecMainStatus'] == '0' and e['Result'] == 'success'
 
     def record_exit(self, s):
-        closed_node(s)
+        closed_node(s, completed=True)
         d.require(s['ExecMainCode'] != '0' and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']), 'CLI exit unknown; retain state')
         self.stage('cli_exited', cli_exit={k: s[k] for k in ('ExecMainCode', 'ExecMainStatus', 'Result', 'InvocationID', 'ExecMainStartTimestampMonotonic')})
         self.capture_output()
 
     def restore(self):
         self.source(); self.owned_override()
+        s = d.show(d.NODE)
+        closed_node(s, completed=True)
+        if s['ActiveState'] == 'active':
+            prior = self.receipt.get('cli_exit')
+            d.require(prior is not None and all(s[k] == v for k, v in prior.items()), 'Completed CLI identity changed')
+            self.stage('terminal_stop_intent')
+            d.ctl('stop', d.NODE)
         closed_node(d.show(d.NODE))
         self.stage('override_remove_intent')
         d.OVERRIDE.unlink(); d.sync_dir(d.OVERRIDE.parent)
@@ -157,13 +196,13 @@ class RecoveryDelivery(d.Delivery):
         self.source()
         d.require(d.digest(d.protected(self.work / 'original-unit').read_bytes()) == self.receipt['node_unit_sha256'], 'Original backup changed')
         s = d.show(d.NODE)
-        closed_node(s)
+        closed_node(s, completed=True)
         if d.OVERRIDE.exists():
             self.owned_override()
             if self.receipt['stage'] in ('cli_start_intent', 'cli_exited'):
                 self.record_exit(s)
             else:
-                d.require(self.receipt['stage'] in ('override_install_intent', 'override_remove_intent'), 'Unknown delivery stage')
+                d.require(self.receipt['stage'] in ('override_install_intent', 'override_remove_intent', 'terminal_stop_intent'), 'Unknown delivery stage')
             self.restore()
         else:
             d.require(self.receipt['stage'] in ('override_install_intent', 'override_remove_intent'), 'Missing owned override requires inspection')
