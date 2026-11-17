@@ -31,7 +31,25 @@ func (c OrdinaryResumeDisposalCommand) CopyBudgetMiB() int64 {
 	return r.MemoryMiB + r.DiskMiB + 64
 }
 
+// OrdinaryResumeDisposalRepair is explicit authority to continue one uncertain
+// disposal execution. Zero selects the initial attempt; a repair never claims
+// that the prior issued execution reached the helper.
+type OrdinaryResumeDisposalRepair struct {
+	Generation           int    `json:"generation"`
+	OperationID          string `json:"operation_id"`
+	PriorExecutionSHA256 string `json:"prior_execution_sha256"`
+}
+
+func (r OrdinaryResumeDisposalRepair) IsZero() bool { return r == (OrdinaryResumeDisposalRepair{}) }
+func (r OrdinaryResumeDisposalRepair) Valid() bool {
+	return r.Generation >= 1 && r.Generation <= 16 && operationPattern.MatchString(r.OperationID) && digestPattern.MatchString(r.PriorExecutionSHA256)
+}
+func (r OrdinaryResumeDisposalRepair) ValidFor(c OrdinaryResumeDisposalCommand) bool {
+	return r.IsZero() || (r.Valid() && r.OperationID != c.OperationID && r.OperationID != c.Recovery.Command.OperationID && r.OperationID != c.Recovery.Command.Resume.Identity.OperationID && r.OperationID != c.Recovery.Command.Resume.Manifest.Source.StartOperationID && r.OperationID != c.Recovery.Command.Resume.Manifest.Source.SuspendOperationID && r.OperationID != c.Recovery.Command.Resume.Manifest.Source.DiskOwnerOperationID)
+}
+
 type OrdinaryResumeDisposalPreparationRequest struct {
+	Repair    OrdinaryResumeDisposalRepair  `json:"repair"`
 	Version   int                           `json:"version"`
 	Command   OrdinaryResumeDisposalCommand `json:"command"`
 	IssuedAt  time.Time                     `json:"issued_at"`
@@ -39,7 +57,7 @@ type OrdinaryResumeDisposalPreparationRequest struct {
 }
 
 func (q OrdinaryResumeDisposalPreparationRequest) Valid() bool {
-	return q.Version == 1 && q.Command.Valid() && checkpointTime(q.IssuedAt) && !q.IssuedAt.Before(q.Command.IssuedAt) && checkpointTime(q.ExpiresAt) && q.ExpiresAt.After(q.IssuedAt) && q.ExpiresAt.Sub(q.IssuedAt) <= 5*time.Minute && checkpointPrelaunchBounded(q)
+	return q.Version == 1 && q.Command.Valid() && q.Repair.ValidFor(q.Command) && checkpointTime(q.IssuedAt) && !q.IssuedAt.Before(q.Command.IssuedAt) && checkpointTime(q.ExpiresAt) && q.ExpiresAt.After(q.IssuedAt) && q.ExpiresAt.Sub(q.IssuedAt) <= 5*time.Minute && checkpointPrelaunchBounded(q)
 }
 func (q OrdinaryResumeDisposalPreparationRequest) ValidAt(now time.Time) bool {
 	return q.Valid() && !now.Before(q.IssuedAt) && now.Before(q.ExpiresAt)
@@ -52,6 +70,7 @@ func (q OrdinaryResumeDisposalPreparationRequest) SHA256() string {
 }
 
 type OrdinaryResumeDisposalPreparation struct {
+	Repair           OrdinaryResumeDisposalRepair   `json:"repair"`
 	Version          int                            `json:"version"`
 	CommandSHA256    string                         `json:"command_sha256"`
 	RequestSHA256    string                         `json:"request_sha256"`
@@ -71,7 +90,7 @@ func (p OrdinaryResumeDisposalPreparation) ValidFor(c OrdinaryResumeDisposalComm
 	}
 	historical := c.Recovery.Command.Prepared
 	e := p.Executor
-	return p.Version == 1 && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && digestPattern.MatchString(p.QuarantineSHA256) && e.Version == 1 && e.HostBootID == historical.BootID && e.Process.Valid() && e.Executable.Valid() && e.HelperSHA256 == c.HelperSHA256 && e.Process.PID != historical.Helper.PID && e.Process.PID != c.Recovery.Command.Launched.Process.PID && checkpointTime(e.ObservedAt) && !e.ObservedAt.Before(c.IssuedAt) && p.RootBytes == historical.RootSize && p.DataBytes == historical.DataSize && checkpointTime(p.PreparedAt) && !p.PreparedAt.Before(e.ObservedAt) && checkpointTime(p.ExpiresAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 5*time.Minute && checkpointPrelaunchBounded(p)
+	return p.Version == 1 && p.Repair.ValidFor(c) && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && digestPattern.MatchString(p.QuarantineSHA256) && e.Version == 1 && e.HostBootID == historical.BootID && e.Process.Valid() && e.Executable.Valid() && e.HelperSHA256 == c.HelperSHA256 && e.Process.PID != historical.Helper.PID && e.Process.PID != c.Recovery.Command.Launched.Process.PID && checkpointTime(e.ObservedAt) && !e.ObservedAt.Before(c.IssuedAt) && p.RootBytes == historical.RootSize && p.DataBytes == historical.DataSize && checkpointTime(p.PreparedAt) && !p.PreparedAt.Before(e.ObservedAt) && checkpointTime(p.ExpiresAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 5*time.Minute && checkpointPrelaunchBounded(p)
 }
 
 type OrdinaryResumeDisposalExecution struct {
