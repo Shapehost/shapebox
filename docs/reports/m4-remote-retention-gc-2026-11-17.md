@@ -94,8 +94,11 @@ Go 1.27.3 (`GOTOOLCHAIN=local`), darwin/arm64.
 | `go vet ./...`; integration-tagged vet of machines/httpapi/snapshotstore/migrations | pass |
 | `go test -race` snapshotpublication, snapshotstore, publicationconfig, config, serviceinstall, httpapi, machines (unit), cmd/control-plane, cmd/node-agent | pass |
 | `go test ./internal/nodeclient` (full suite, incl. new collection worker tests) | pass (326.5 s on a shared, loaded host) |
-| New PostgreSQL tests: tombstone/grace/revoke/collection/upload fence, protectors + in-flight fence + per-project serialization, delete/restore race (5 orderings) | pass |
-| PostgreSQL publication/snapshot/restore regressions (`-run 'Publication|Snapshot|Restore'`, race) and `./internal/httpapi` integration incl. authz matrix | see PR description |
+| `go test -race ./internal/nodeclient -run Publication` | pass (29.9 s) |
+| `go test -race ./internal/nodeclient` (full) | not completed: hit the 40-minute limit on the overloaded host after unrelated `TestOrdinaryCleanupExplicitRepairPreservesPriorIntents` failed at 715 s with "invalid ordinary cleanup execution receipt"; that test passes in isolation (102 s). Recorded as an environment/timing result, not as a pass |
+| New PostgreSQL tests: tombstone/grace/revoke/collection/upload fence, protectors + in-flight fence + per-project serialization, delete/restore race (restore-first, delete-first, 3× concurrent; both concurrent outcomes observed) | pass |
+| PostgreSQL `./internal/machines -race -run 'Publication|Snapshot|Restore|Recovery'` on the committed source | pass (363.5 s) |
+| Full `./internal/httpapi` integration (race), incl. authz matrix with the three new routes | pass (251.5 s); this run compiled every final non-test source file. A later rerun failed only with PostgreSQL `No space left on device` because the shared Colima Docker disk filled up, so it is not counted as evidence either way |
 | SeaweedFS 4.53 contract: shared-chunk retention, wrong-pin retention, manifest-last, replay, final collection leaves prefix empty; owned-only multipart abort | pass |
 
 The migration package's upgrade-history tests
