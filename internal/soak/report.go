@@ -1,0 +1,640 @@
+package soak
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Check is one leak or health assertion.
+type Check struct {
+	Name     string  `json:"name"`
+	Target   string  `json:"target,omitempty"`
+	Status   string  `json:"status"` // pass, fail, skipped
+	Baseline float64 `json:"baseline,omitempty"`
+	Final    float64 `json:"final,omitempty"`
+	Limit    string  `json:"limit,omitempty"`
+	Detail   string  `json:"detail,omitempty"`
+}
+
+// ActionStats summarises client-observed action latency.
+type ActionStats struct {
+	Action   string  `json:"action"`
+	Count    int     `json:"count"`
+	Failures int     `json:"failures"`
+	P50      float64 `json:"p50_seconds"`
+	P90      float64 `json:"p90_seconds"`
+	P99      float64 `json:"p99_seconds"`
+	Max      float64 `json:"max_seconds"`
+	// Errors counts failures by bounded category.
+	Errors map[string]int `json:"errors,omitempty"`
+}
+
+// LatencyStats summarises one server-side histogram series over the run.
+type LatencyStats struct {
+	Target string            `json:"target"`
+	Family string            `json:"family"`
+	Labels map[string]string `json:"labels,omitempty"`
+	Count  float64           `json:"count"`
+	Mean   float64           `json:"mean_seconds"`
+	P50    float64           `json:"p50_seconds"`
+	P90    float64           `json:"p90_seconds"`
+	P99    float64           `json:"p99_seconds"`
+}
+
+// Trend summarises one process gauge over the steady phase.
+type Trend struct {
+	Target        string  `json:"target"`
+	Metric        string  `json:"metric"`
+	Baseline      float64 `json:"baseline"`
+	Max           float64 `json:"max"`
+	Final         float64 `json:"final"`
+	SlopePerHour  float64 `json:"slope_per_hour"`
+	SteadySamples int     `json:"steady_samples"`
+}
+
+// Capacity summarises peak reservations and headroom.
+type Capacity struct {
+	PeakReservedMachines float64            `json:"peak_reserved_machines"`
+	PeakReserved         map[string]float64 `json:"peak_reserved"`
+	AllocatableAtPeak    map[string]float64 `json:"allocatable_at_peak"`
+	PeakRunningMachines  float64            `json:"peak_running_machines"`
+	PeakHolds            map[string]float64 `json:"peak_holds"`
+	MinFilesystemFree    map[string]float64 `json:"min_filesystem_free_bytes"`
+	PeakHelperPids       map[string]float64 `json:"peak_helper_pids"`
+	PeakHelperMemory     map[string]float64 `json:"peak_helper_memory_bytes"`
+	PeakActiveSessions   map[string]float64 `json:"peak_active_sessions"`
+	ArtifactBytes        map[string]float64 `json:"artifact_bytes"`
+}
+
+// Report is the full soak result.
+type Report struct {
+	Pass          bool           `json:"pass"`
+	RunID         string         `json:"run_id"`
+	Started       time.Time      `json:"started"`
+	Finished      time.Time      `json:"finished"`
+	SteadySeconds float64        `json:"steady_seconds"`
+	Actions       []ActionStats  `json:"actions"`
+	Latencies     []LatencyStats `json:"latencies"`
+	Capacity      Capacity       `json:"capacity"`
+	Trends        []Trend        `json:"trends"`
+	Checks        []Check        `json:"checks"`
+	Samples       map[string]int `json:"samples_by_phase"`
+}
+
+// BuildReport reads a run directory and evaluates it.
+func BuildReport(dir string) (Report, error) {
+	var info RunInfo
+	b, err := os.ReadFile(filepath.Join(dir, RunFile))
+	if err != nil {
+		return Report{}, errors.New("run.json missing")
+	}
+	if err = json.Unmarshal(b, &info); err != nil {
+		return Report{}, errors.New("invalid run.json")
+	}
+	samples, err := ReadSamples(dir)
+	if err != nil {
+		return Report{}, fmt.Errorf("samples: %w", err)
+	}
+	events, err := ReadEvents(dir)
+	if err != nil {
+		return Report{}, fmt.Errorf("events: %w", err)
+	}
+	return Evaluate(info, samples, events), nil
+}
+
+func quantile(sorted []float64, q float64) float64 {
+	if len(sorted) == 0 {
+		return 0
+	}
+	i := int(math.Ceil(q*float64(len(sorted)))) - 1
+	if i < 0 {
+		i = 0
+	}
+	if i >= len(sorted) {
+		i = len(sorted) - 1
+	}
+	return sorted[i]
+}
+
+// series is a parsed sample key.
+type series struct {
+	name   string
+	labels map[string]string
+}
+
+func parseKey(k string) series {
+	i := strings.IndexByte(k, '{')
+	if i < 0 {
+		return series{name: k}
+	}
+	s := series{name: k[:i], labels: map[string]string{}}
+	body := strings.TrimSuffix(k[i+1:], "}")
+	for len(body) > 0 {
+		eq := strings.Index(body, `="`)
+		if eq < 0 {
+			break
+		}
+		name := body[:eq]
+		rest := body[eq+2:]
+		var v strings.Builder
+		j := 0
+		for j < len(rest) {
+			if rest[j] == '\\' && j+1 < len(rest) {
+				switch rest[j+1] {
+				case 'n':
+					v.WriteByte('\n')
+				default:
+					v.WriteByte(rest[j+1])
+				}
+				j += 2
+				continue
+			}
+			if rest[j] == '"' {
+				break
+			}
+			v.WriteByte(rest[j])
+			j++
+		}
+		s.labels[name] = v.String()
+		body = strings.TrimPrefix(rest[min(j+1, len(rest)):], ",")
+	}
+	return s
+}
+
+func labelsKey(l map[string]string, skip string) string {
+	keys := make([]string, 0, len(l))
+	for k := range l {
+		if k != skip {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+l[k])
+	}
+	return strings.Join(parts, ",")
+}
+
+type targetSamples struct {
+	all                         []Sample
+	lastBaseline, lastFinal     *Sample
+	firstBaseline, lastObserved *Sample
+}
+
+func groupSamples(samples []Sample) (map[string]*targetSamples, map[string]int) {
+	out := map[string]*targetSamples{}
+	phases := map[string]int{}
+	for i := range samples {
+		s := &samples[i]
+		t := out[s.Target]
+		if t == nil {
+			t = &targetSamples{}
+			out[s.Target] = t
+		}
+		t.all = append(t.all, *s)
+		phases[s.Phase]++
+		if !s.OK {
+			continue
+		}
+		switch s.Phase {
+		case PhaseBaseline:
+			if t.firstBaseline == nil {
+				t.firstBaseline = s
+			}
+			t.lastBaseline = s
+		case PhaseFinal:
+			t.lastFinal = s
+		}
+		t.lastObserved = s
+	}
+	return out, phases
+}
+
+func sum(values map[string]float64, name string, match func(map[string]string) bool) (float64, bool) {
+	var total float64
+	found := false
+	for k, v := range values {
+		if !strings.HasPrefix(k, name) {
+			continue
+		}
+		s := parseKey(k)
+		if s.name != name || (match != nil && !match(s.labels)) {
+			continue
+		}
+		total += v
+		found = true
+	}
+	return total, found
+}
+
+func byLabel(values map[string]float64, name, label string) map[string]float64 {
+	out := map[string]float64{}
+	for k, v := range values {
+		if !strings.HasPrefix(k, name) {
+			continue
+		}
+		s := parseKey(k)
+		if s.name == name {
+			out[s.labels[label]] += v
+		}
+	}
+	return out
+}
+
+// Evaluate computes the report from recorded data.
+func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
+	tol := info.Tolerances
+	rep := Report{RunID: info.RunID, Started: info.Started, Finished: info.Finished}
+	if !info.SteadyStart.IsZero() && !info.DrainStart.IsZero() {
+		rep.SteadySeconds = info.DrainStart.Sub(info.SteadyStart).Seconds()
+	}
+	rep.Actions = actionStats(events)
+	targets, phases := groupSamples(samples)
+	rep.Samples = phases
+	names := make([]string, 0, len(targets))
+	for n := range targets {
+		names = append(names, n)
+	}
+	sort.Strings(names)
+	rep.Capacity = capacity(names, targets)
+	for _, n := range names {
+		rep.Latencies = append(rep.Latencies, latencies(n, targets[n])...)
+		rep.Trends = append(rep.Trends, trends(n, targets[n], info)...)
+	}
+	add := func(c Check) { rep.Checks = append(rep.Checks, c) }
+
+	// Run-level checks.
+	var actions, failures int
+	for _, a := range rep.Actions {
+		if strings.HasPrefix(a.Action, "drain_") {
+			continue
+		}
+		actions += a.Count
+		failures += a.Failures
+	}
+	ratio := 0.0
+	if actions > 0 {
+		ratio = float64(failures) / float64(actions)
+	}
+	add(ratioCheck("action_failure_ratio", "", ratio, tol.ActionFailure, actions > 0, "no workload actions completed"))
+	add(Check{Name: "drain_complete", Status: statusOf(info.DrainRemaining == 0), Final: float64(info.DrainRemaining), Limit: "0 harness machines/snapshots left"})
+	add(Check{Name: "phases_recorded", Status: statusOf(phases[PhaseBaseline] > 0 && phases[PhaseSteady] > 0 && phases[PhaseFinal] > 0), Detail: fmt.Sprintf("baseline=%d steady=%d final=%d", phases[PhaseBaseline], phases[PhaseSteady], phases[PhaseFinal])})
+
+	for _, n := range names {
+		t := targets[n]
+		failed := 0
+		for _, s := range t.all {
+			if !s.OK {
+				failed++
+			}
+		}
+		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
+		if t.lastBaseline == nil || t.lastFinal == nil {
+			add(Check{Name: "leak_checks", Target: n, Status: "skipped", Detail: "no successful baseline or final sample"})
+			continue
+		}
+		base, final := t.lastBaseline.Values, t.lastFinal.Values
+		notAbove := func(name, metric string, match func(map[string]string) bool, slack float64) {
+			b, okB := sum(base, metric, match)
+			f, okF := sum(final, metric, match)
+			if !okB || !okF {
+				return
+			}
+			add(Check{Name: name, Target: n, Status: statusOf(f <= b+slack), Baseline: b, Final: f, Limit: "<= baseline + " + strconv.FormatFloat(slack, 'g', -1, 64)})
+		}
+		// Control-plane accounting (present only on the CP target).
+		notAbove("reserved_machines", "agents_cloud_capacity_reserved_machines", nil, 0)
+		for _, r := range []string{"vcpu", "memory_mib", "disk_mib"} {
+			r := r
+			notAbove("reserved_"+r, "agents_cloud_capacity_reserved", func(l map[string]string) bool { return l["resource"] == r }, 0)
+		}
+		for kind := range byLabel(final, "agents_cloud_storage_holds", "kind") {
+			kind := kind
+			notAbove("holds_"+kind, "agents_cloud_storage_holds", func(l map[string]string) bool { return l["kind"] == kind }, 0)
+		}
+		notAbove("active_operations", "agents_cloud_operations", func(l map[string]string) bool { return l["status"] == "pending" || l["status"] == "running" }, 0)
+		notAbove("active_sessions", "agents_cloud_sessions_active", nil, 0)
+		notAbove("open_streams", "agents_cloud_http_streams_active", nil, 0)
+		// Process leaks (every target).
+		notAbove("open_fds", "agents_cloud_process_open_fds", nil, tol.OpenFDs)
+		notAbove("goroutines", "agents_cloud_go_goroutines", nil, tol.Goroutines)
+		notAbove("series_refused", "agents_cloud_metrics_series_refused_total", nil, 0)
+		if b, okB := sum(base, "agents_cloud_process_resident_memory_bytes", nil); okB && b > 0 {
+			if f, okF := sum(final, "agents_cloud_process_resident_memory_bytes", nil); okF {
+				add(ratioCheck("resident_growth_ratio", n, f/b-1, tol.ResidentGrowth, true, ""))
+			}
+		}
+		if f, ok := sum(final, "agents_cloud_go_gc_pause_p99_seconds", nil); ok {
+			add(Check{Name: "gc_pause_p99", Target: n, Status: statusOf(f <= tol.GCPauseP99Second), Final: f, Limit: "<= " + strconv.FormatFloat(tol.GCPauseP99Second, 'g', -1, 64) + "s"})
+		}
+		// Node leaks.
+		notAbove("helper_processes", "agents_cloud_node_helper_cgroup_pids", nil, tol.HelperPids)
+		notAbove("helper_oom_kills", "agents_cloud_node_helper_cgroup_oom_kills_total", nil, 0)
+		notAbove("host_oom_kills", "agents_cloud_node_host_oom_kills_total", nil, 0)
+		for vol := range byLabel(final, "agents_cloud_node_filesystem_free_bytes", "volume") {
+			match := func(l map[string]string) bool { return l["volume"] == vol }
+			b, okB := sum(base, "agents_cloud_node_filesystem_free_bytes", match)
+			f, okF := sum(final, "agents_cloud_node_filesystem_free_bytes", match)
+			if okB && okF {
+				add(Check{Name: "disk_free_" + vol, Target: n, Status: statusOf(f >= b-tol.DiskFreeBytes), Baseline: b, Final: f, Limit: ">= baseline - " + strconv.FormatFloat(tol.DiskFreeBytes, 'g', -1, 64)})
+			}
+		}
+	}
+	rep.Pass = true
+	for _, c := range rep.Checks {
+		if c.Status == "fail" {
+			rep.Pass = false
+		}
+	}
+	return rep
+}
+
+func statusOf(ok bool) string {
+	if ok {
+		return "pass"
+	}
+	return "fail"
+}
+
+func ratioCheck(name, target string, v, limit float64, have bool, why string) Check {
+	if !have {
+		return Check{Name: name, Target: target, Status: "fail", Detail: why}
+	}
+	return Check{Name: name, Target: target, Status: statusOf(v <= limit), Final: v, Limit: "<= " + strconv.FormatFloat(limit, 'g', -1, 64)}
+}
+
+func actionStats(events []Event) []ActionStats {
+	byAction := map[string][]Event{}
+	for _, e := range events {
+		byAction[e.Action] = append(byAction[e.Action], e)
+	}
+	var out []ActionStats
+	for action, evs := range byAction {
+		st := ActionStats{Action: action, Count: len(evs)}
+		var ok []float64
+		for _, e := range evs {
+			if e.Outcome == "success" {
+				ok = append(ok, e.Seconds)
+				continue
+			}
+			st.Failures++
+			if st.Errors == nil {
+				st.Errors = map[string]int{}
+			}
+			st.Errors[firstNonEmpty(e.Error, "unknown")]++
+		}
+		sort.Float64s(ok)
+		st.P50, st.P90, st.P99 = quantile(ok, 0.5), quantile(ok, 0.9), quantile(ok, 0.99)
+		if len(ok) > 0 {
+			st.Max = ok[len(ok)-1]
+		}
+		out = append(out, st)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Action < out[j].Action })
+	return out
+}
+
+// latencies computes per-series histogram quantiles from the bucket delta
+// between the first baseline sample and the last successful sample.
+func latencies(target string, t *targetSamples) []LatencyStats {
+	if t.firstBaseline == nil || t.lastObserved == nil || t.firstBaseline == t.lastObserved {
+		return nil
+	}
+	type hist struct {
+		family string
+		labels map[string]string
+		bounds map[float64]float64
+		count  float64
+		sum    float64
+	}
+	hists := map[string]*hist{}
+	get := func(family string, labels map[string]string) *hist {
+		k := family + "|" + labelsKey(labels, "le")
+		h := hists[k]
+		if h == nil {
+			l := map[string]string{}
+			for a, b := range labels {
+				if a != "le" {
+					l[a] = b
+				}
+			}
+			h = &hist{family: family, labels: l, bounds: map[float64]float64{}}
+			hists[k] = h
+		}
+		return h
+	}
+	for key, end := range t.lastObserved.Values {
+		s := parseKey(key)
+		start := t.firstBaseline.Values[key]
+		delta := end - start
+		switch {
+		case strings.HasSuffix(s.name, "_bucket"):
+			le, err := strconv.ParseFloat(s.labels["le"], 64)
+			if s.labels["le"] == "+Inf" {
+				le, err = math.Inf(1), nil
+			}
+			if err == nil {
+				get(strings.TrimSuffix(s.name, "_bucket"), s.labels).bounds[le] = delta
+			}
+		case strings.HasSuffix(s.name, "_count"):
+			get(strings.TrimSuffix(s.name, "_count"), s.labels).count = delta
+		case strings.HasSuffix(s.name, "_sum"):
+			get(strings.TrimSuffix(s.name, "_sum"), s.labels).sum = delta
+		}
+	}
+	var out []LatencyStats
+	for _, h := range hists {
+		if len(h.bounds) == 0 || h.count <= 0 {
+			continue
+		}
+		bounds := make([]float64, 0, len(h.bounds))
+		for b := range h.bounds {
+			bounds = append(bounds, b)
+		}
+		sort.Float64s(bounds)
+		q := func(p float64) float64 {
+			want := p * h.count
+			for _, b := range bounds {
+				if h.bounds[b] >= want {
+					if math.IsInf(b, 1) && len(bounds) > 1 {
+						return bounds[len(bounds)-2]
+					}
+					return b
+				}
+			}
+			return bounds[len(bounds)-1]
+		}
+		out = append(out, LatencyStats{Target: target, Family: h.family, Labels: h.labels, Count: h.count, Mean: h.sum / h.count, P50: q(0.5), P90: q(0.9), P99: q(0.99)})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Family != out[j].Family {
+			return out[i].Family < out[j].Family
+		}
+		return labelsKey(out[i].Labels, "") < labelsKey(out[j].Labels, "")
+	})
+	return out
+}
+
+var trendMetrics = []string{"agents_cloud_process_resident_memory_bytes", "agents_cloud_go_heap_objects_bytes", "agents_cloud_go_goroutines", "agents_cloud_process_open_fds", "agents_cloud_node_helper_cgroup_pids", "agents_cloud_node_helper_cgroup_memory_bytes"}
+
+func trends(target string, t *targetSamples, info RunInfo) []Trend {
+	var out []Trend
+	for _, metric := range trendMetrics {
+		tr := Trend{Target: target, Metric: metric}
+		var xs, ys []float64
+		seen := false
+		for _, s := range t.all {
+			if !s.OK {
+				continue
+			}
+			v, ok := s.Values[metric]
+			if !ok {
+				continue
+			}
+			if !seen {
+				tr.Max = v
+			}
+			seen = true
+			if s.Phase == PhaseBaseline {
+				tr.Baseline = v
+			}
+			tr.Max = math.Max(tr.Max, v)
+			tr.Final = v
+			if s.Phase == PhaseSteady {
+				xs = append(xs, s.Time.Sub(info.Started).Hours())
+				ys = append(ys, v)
+			}
+		}
+		if !seen {
+			continue
+		}
+		tr.SteadySamples = len(xs)
+		tr.SlopePerHour = slope(xs, ys)
+		out = append(out, tr)
+	}
+	return out
+}
+
+// slope is the least-squares slope of ys over xs (0 when undefined).
+func slope(xs, ys []float64) float64 {
+	n := float64(len(xs))
+	if n < 2 {
+		return 0
+	}
+	var sx, sy, sxx, sxy float64
+	for i := range xs {
+		sx += xs[i]
+		sy += ys[i]
+		sxx += xs[i] * xs[i]
+		sxy += xs[i] * ys[i]
+	}
+	d := n*sxx - sx*sx
+	if d == 0 {
+		return 0
+	}
+	return (n*sxy - sx*sy) / d
+}
+
+func capacity(names []string, targets map[string]*targetSamples) Capacity {
+	c := Capacity{PeakReserved: map[string]float64{}, AllocatableAtPeak: map[string]float64{}, PeakHolds: map[string]float64{}, MinFilesystemFree: map[string]float64{}, PeakHelperPids: map[string]float64{}, PeakHelperMemory: map[string]float64{}, PeakActiveSessions: map[string]float64{}, ArtifactBytes: map[string]float64{}}
+	for _, n := range names {
+		t := targets[n]
+		for _, s := range t.all {
+			if !s.OK {
+				continue
+			}
+			v := s.Values
+			if m, ok := sum(v, "agents_cloud_capacity_reserved_machines", nil); ok && m >= c.PeakReservedMachines {
+				c.PeakReservedMachines = m
+				for r, x := range byLabel(v, "agents_cloud_capacity_reserved", "resource") {
+					c.PeakReserved[r] = x
+				}
+				for r, x := range byLabel(v, "agents_cloud_capacity_allocatable", "resource") {
+					c.AllocatableAtPeak[r] = x
+				}
+			}
+			if m, ok := sum(v, "agents_cloud_machines", func(l map[string]string) bool { return l["state"] == "running" }); ok {
+				c.PeakRunningMachines = math.Max(c.PeakRunningMachines, m)
+			}
+			for k, x := range byLabel(v, "agents_cloud_storage_holds", "kind") {
+				c.PeakHolds[k] = math.Max(c.PeakHolds[k], x)
+			}
+			for k, x := range byLabel(v, "agents_cloud_sessions_active", "kind") {
+				c.PeakActiveSessions[k] = math.Max(c.PeakActiveSessions[k], x)
+			}
+			for vol, x := range byLabel(v, "agents_cloud_node_filesystem_free_bytes", "volume") {
+				key := n + "/" + vol
+				if cur, ok := c.MinFilesystemFree[key]; !ok || x < cur {
+					c.MinFilesystemFree[key] = x
+				}
+			}
+			if x, ok := v["agents_cloud_node_helper_cgroup_pids"]; ok {
+				c.PeakHelperPids[n] = math.Max(c.PeakHelperPids[n], x)
+			}
+			if x, ok := v["agents_cloud_node_helper_cgroup_memory_bytes"]; ok {
+				c.PeakHelperMemory[n] = math.Max(c.PeakHelperMemory[n], x)
+			}
+		}
+		if t.firstBaseline != nil && t.lastObserved != nil {
+			end := byLabel(t.lastObserved.Values, "agents_cloud_node_artifact_bytes_total", "kind")
+			start := byLabel(t.firstBaseline.Values, "agents_cloud_node_artifact_bytes_total", "kind")
+			for k, x := range end {
+				c.ArtifactBytes[n+"/"+k] = x - start[k]
+			}
+		}
+	}
+	return c
+}
+
+// WriteReport writes report.json and report.md into dir.
+func WriteReport(dir string, r Report) error {
+	b, err := json.MarshalIndent(r, "", "  ")
+	if err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(dir, ReportJSON), append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.WriteFile(filepath.Join(dir, ReportMD), []byte(Markdown(r)), 0o600)
+}
+
+func f3(v float64) string { return strconv.FormatFloat(v, 'f', 3, 64) }
+
+// Markdown renders a human report. It contains no platform identifiers.
+func Markdown(r Report) string {
+	var b strings.Builder
+	verdict := "FAIL"
+	if r.Pass {
+		verdict = "PASS"
+	}
+	fmt.Fprintf(&b, "# Soak report %s: %s\n\n", r.RunID, verdict)
+	fmt.Fprintf(&b, "- Started: %s\n- Finished: %s\n- Steady phase: %.0fs\n- Samples by phase: %v\n\n", r.Started.Format(time.RFC3339), r.Finished.Format(time.RFC3339), r.SteadySeconds, r.Samples)
+	b.WriteString("## Checks\n\n| Check | Target | Status | Baseline | Final | Limit | Detail |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, c := range r.Checks {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %s |\n", c.Name, c.Target, strings.ToUpper(c.Status), f3(c.Baseline), f3(c.Final), c.Limit, c.Detail)
+	}
+	b.WriteString("\n## Client-observed actions\n\n| Action | Count | Failures | p50 s | p90 s | p99 s | max s | Errors |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, a := range r.Actions {
+		fmt.Fprintf(&b, "| %s | %d | %d | %s | %s | %s | %s | %v |\n", a.Action, a.Count, a.Failures, f3(a.P50), f3(a.P90), f3(a.P99), f3(a.Max), a.Errors)
+	}
+	b.WriteString("\n## Server-side latency (bucket upper bounds)\n\n| Target | Family | Labels | Count | Mean s | p50 s | p90 s | p99 s |\n| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, l := range r.Latencies {
+		fmt.Fprintf(&b, "| %s | %s | %s | %.0f | %s | %s | %s | %s |\n", l.Target, l.Family, labelsKey(l.Labels, ""), l.Count, f3(l.Mean), f3(l.P50), f3(l.P90), f3(l.P99))
+	}
+	c := r.Capacity
+	fmt.Fprintf(&b, "\n## Capacity\n\n- Peak reserved machines: %.0f\n- Peak reserved: %v (allocatable at peak: %v)\n- Peak running machines: %.0f\n- Peak holds: %v\n- Peak active sessions: %v\n- Minimum filesystem free bytes: %v\n- Peak helper cgroup pids: %v\n- Peak helper cgroup memory bytes: %v\n- Artifact bytes produced: %v\n", c.PeakReservedMachines, c.PeakReserved, c.AllocatableAtPeak, c.PeakRunningMachines, c.PeakHolds, c.PeakActiveSessions, c.MinFilesystemFree, c.PeakHelperPids, c.PeakHelperMemory, c.ArtifactBytes)
+	b.WriteString("\n## Process trends (steady phase)\n\n| Target | Metric | Baseline | Max | Final | Slope/hour | Samples |\n| --- | --- | --- | --- | --- | --- | --- |\n")
+	for _, t := range r.Trends {
+		fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s | %d |\n", t.Target, t.Metric, f3(t.Baseline), f3(t.Max), f3(t.Final), f3(t.SlopePerHour), t.SteadySamples)
+	}
+	return b.String()
+}

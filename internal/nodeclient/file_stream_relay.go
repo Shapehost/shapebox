@@ -66,6 +66,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context) error {
 	if conn.Subprotocol() != filestreamrelay.ControlProtocol {
 		return filestreamrelay.ErrUnavailable
 	}
+	defer relayConnected(RelayFileStream)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
 	monitor := make(chan struct{})

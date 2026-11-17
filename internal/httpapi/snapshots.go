@@ -3,6 +3,7 @@ package httpapi
 import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"net/http"
 	"strings"
 )
@@ -58,6 +59,7 @@ func (h *Handler) snapshotRequest(w http.ResponseWriter, r *http.Request, actor 
 			if e != nil {
 				machineError(w, e)
 			} else {
+				telemetry.Annotate(r.Context(), telemetry.Correlation{Operation: v.CreateOperationID, Machine: v.SourceMachineID, Node: v.NodeID}, "snapshot.create")
 				writeJSON(w, 202, map[string]any{"snapshot": v, "replayed": replay})
 			}
 		} else if p[3] == "delete" {

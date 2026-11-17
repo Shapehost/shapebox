@@ -1,0 +1,223 @@
+// Package soak drives a configurable mixed workload against a control-plane
+// API, records metrics snapshots over time, detects resource leaks after a
+// drain, and renders capacity/latency reports from the recorded files.
+//
+// The harness uses only the browser-facing user API (internal/userclient) and
+// unauthenticated loopback/protected-network Prometheus endpoints. It never
+// connects to PostgreSQL, the privileged helper or a node directly, so it can
+// run from an operator workstation or a lab host against any installation.
+package soak
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"time"
+)
+
+// Duration is a JSON string duration such as "90s" or "72h".
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalJSON(b []byte) error {
+	var s string
+	if err := json.Unmarshal(b, &s); err != nil {
+		return errors.New("durations must be strings such as \"30s\"")
+	}
+	v, err := time.ParseDuration(s)
+	if err != nil || v < 0 {
+		return fmt.Errorf("invalid duration %q", s)
+	}
+	d.Duration = v
+	return nil
+}
+
+func (d Duration) MarshalJSON() ([]byte, error) { return json.Marshal(d.String()) }
+
+// Target is one Prometheus endpoint to sample.
+type Target struct {
+	Name string `json:"name"`
+	URL  string `json:"url"`
+}
+
+// Mix holds relative weights of workload actions. An action whose
+// precondition no machine meets is skipped for that pick.
+type Mix struct {
+	Create          int `json:"create"`
+	StopStart       int `json:"stop_start"`
+	Delete          int `json:"delete"`
+	Snapshot        int `json:"snapshot"`
+	CheckpointCycle int `json:"checkpoint_cycle"`
+	StoragePressure int `json:"storage_pressure"`
+}
+
+// Tolerances bound acceptable growth between the drained baseline and the
+// drained final sample. Zero values select the defaults in Validate.
+type Tolerances struct {
+	OpenFDs          float64 `json:"open_fds"`
+	Goroutines       float64 `json:"goroutines"`
+	HelperPids       float64 `json:"helper_pids"`
+	DiskFreeBytes    float64 `json:"disk_free_bytes"`
+	ResidentGrowth   float64 `json:"resident_growth_ratio"`
+	ActionFailure    float64 `json:"action_failure_ratio"`
+	ScrapeFailure    float64 `json:"scrape_failure_ratio"`
+	GCPauseP99Second float64 `json:"gc_pause_p99_seconds"`
+}
+
+// Config is the strict JSON soak configuration.
+type Config struct {
+	Origin         string `json:"origin"`
+	CAFile         string `json:"ca_file,omitempty"`
+	DevLoopback    bool   `json:"dev_loopback,omitempty"`
+	StateDirectory string `json:"state_directory"`
+	Email          string `json:"email"`
+	PasswordFile   string `json:"password_file"`
+	Project        string `json:"project"`
+	Template       string `json:"template"`
+
+	OutputDirectory string   `json:"output_directory"`
+	Duration        Duration `json:"duration"`
+	Workers         int      `json:"workers"`
+	MaxMachines     int      `json:"max_machines"`
+	ThinkTime       Duration `json:"think_time"`
+	ActionTimeout   Duration `json:"action_timeout"`
+	PollInterval    Duration `json:"poll_interval"`
+	Mix             Mix      `json:"mix"`
+
+	// SessionWorkers run short guest exec sessions concurrently with the
+	// lifecycle workload against running machines.
+	SessionWorkers int      `json:"session_workers"`
+	SessionArgv    []string `json:"session_argv,omitempty"`
+	// StoragePressureArgv writes guest data; the default overwrites one fixed
+	// file so repeated pressure is bounded per machine.
+	StoragePressureArgv []string `json:"storage_pressure_argv,omitempty"`
+	ExecTimeout         Duration `json:"exec_timeout"`
+
+	Targets        []Target   `json:"targets"`
+	SampleInterval Duration   `json:"sample_interval"`
+	Settle         Duration   `json:"settle"`
+	DrainTimeout   Duration   `json:"drain_timeout"`
+	Tolerances     Tolerances `json:"tolerances"`
+	// KeepBucketsFor lists histogram families whose buckets are recorded in
+	// samples; other families keep only _sum/_count to bound sample size.
+	KeepBucketsFor []string `json:"keep_buckets_for,omitempty"`
+}
+
+var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+var targetName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
+
+// DefaultKeepBuckets are latency families whose buckets support percentiles.
+var DefaultKeepBuckets = []string{
+	"agents_cloud_operation_step_duration_seconds",
+	"agents_cloud_http_request_duration_seconds",
+	"agents_cloud_node_helper_call_duration_seconds",
+	"agents_cloud_node_vm_readiness_seconds",
+	"agents_cloud_node_heartbeat_duration_seconds",
+}
+
+// LoadConfig reads a strict JSON configuration and applies defaults.
+func LoadConfig(path string) (Config, error) {
+	var c Config
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return c, errors.New("cannot read soak configuration")
+	}
+	d := json.NewDecoder(bytes.NewReader(b))
+	d.DisallowUnknownFields()
+	if err = d.Decode(&c); err != nil {
+		return c, fmt.Errorf("invalid soak configuration: %w", err)
+	}
+	if d.Decode(&struct{}{}) != io.EOF {
+		return c, errors.New("trailing soak configuration")
+	}
+	return c, c.Validate()
+}
+
+func defaultDuration(d *Duration, v time.Duration) {
+	if d.Duration == 0 {
+		d.Duration = v
+	}
+}
+
+func defaultFloat(f *float64, v float64) {
+	if *f == 0 {
+		*f = v
+	}
+}
+
+// Validate checks the configuration and fills defaults in place.
+func (c *Config) Validate() error {
+	u, err := url.Parse(c.Origin)
+	if err != nil || u.Host == "" || (u.Scheme != "https" && !(c.DevLoopback && u.Scheme == "http")) {
+		return errors.New("origin must be an HTTPS origin (HTTP only with dev_loopback)")
+	}
+	if !identifier.MatchString(c.Project) || !identifier.MatchString(c.Template) {
+		return errors.New("project and template identifiers required")
+	}
+	if c.Email == "" || c.PasswordFile == "" || !filepath.IsAbs(c.PasswordFile) {
+		return errors.New("email and absolute password_file required")
+	}
+	if !filepath.IsAbs(c.StateDirectory) || !filepath.IsAbs(c.OutputDirectory) {
+		return errors.New("absolute state_directory and output_directory required")
+	}
+	if c.Duration.Duration <= 0 {
+		return errors.New("positive duration required")
+	}
+	if c.Workers < 1 || c.Workers > 64 || c.MaxMachines < 1 || c.MaxMachines > 1024 || c.SessionWorkers < 0 || c.SessionWorkers > 256 {
+		return errors.New("workers 1..64, max_machines 1..1024 and session_workers 0..256 required")
+	}
+	m := c.Mix
+	for _, w := range []int{m.Create, m.StopStart, m.Delete, m.Snapshot, m.CheckpointCycle, m.StoragePressure} {
+		if w < 0 {
+			return errors.New("mix weights must be non-negative")
+		}
+	}
+	if m.Create <= 0 {
+		return errors.New("mix.create must be positive")
+	}
+	if len(c.Targets) == 0 {
+		return errors.New("at least one metrics target required")
+	}
+	seen := map[string]bool{}
+	for _, t := range c.Targets {
+		tu, err := url.Parse(t.URL)
+		if !targetName.MatchString(t.Name) || seen[t.Name] || err != nil || (tu.Scheme != "http" && tu.Scheme != "https") || tu.Host == "" || tu.User != nil {
+			return errors.New("targets need unique names and http(s) URLs without credentials")
+		}
+		seen[t.Name] = true
+	}
+	defaultDuration(&c.ThinkTime, 5*time.Second)
+	defaultDuration(&c.ActionTimeout, 15*time.Minute)
+	defaultDuration(&c.PollInterval, 5*time.Second)
+	defaultDuration(&c.ExecTimeout, 2*time.Minute)
+	defaultDuration(&c.SampleInterval, time.Minute)
+	defaultDuration(&c.Settle, 2*time.Minute)
+	defaultDuration(&c.DrainTimeout, 30*time.Minute)
+	if c.PollInterval.Duration < time.Second || c.SampleInterval.Duration < time.Second {
+		return errors.New("poll_interval and sample_interval must be at least 1s")
+	}
+	if len(c.SessionArgv) == 0 {
+		c.SessionArgv = []string{"/bin/sh", "-c", "true"}
+	}
+	if len(c.StoragePressureArgv) == 0 {
+		c.StoragePressureArgv = []string{"/bin/sh", "-c", "dd if=/dev/zero of=/var/tmp/agents-cloud-soak.fill bs=1M count=256 conv=fsync 2>/dev/null"}
+	}
+	if len(c.KeepBucketsFor) == 0 {
+		c.KeepBucketsFor = DefaultKeepBuckets
+	}
+	t := &c.Tolerances
+	defaultFloat(&t.OpenFDs, 16)
+	defaultFloat(&t.Goroutines, 64)
+	defaultFloat(&t.HelperPids, 0.5)
+	defaultFloat(&t.DiskFreeBytes, 1<<30)
+	defaultFloat(&t.ResidentGrowth, 0.25)
+	defaultFloat(&t.ActionFailure, 0.01)
+	defaultFloat(&t.ScrapeFailure, 0.02)
+	defaultFloat(&t.GCPauseP99Second, 0.05)
+	return nil
+}

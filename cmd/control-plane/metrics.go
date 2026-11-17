@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -25,10 +26,16 @@ const (
 	metricsSnapshotInterval = 30 * time.Second
 	metricsSnapshotTimeout  = 5 * time.Second
 	controlPlaneSeriesCap   = 1024
+	// stepSampleBatch bounds operation_transitions rows read per refresh.
+	stepSampleBatch = 2048
 )
+
+// stepBuckets cover sub-second admission steps through hour-long transfers.
+var stepBuckets = []float64{0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20, 30, 60, 120, 300, 600, 1800, 3600}
 
 type observabilitySource interface {
 	ObservabilitySnapshot(context.Context) (machines.ObservabilityCounts, error)
+	OperationStepSamples(context.Context, machines.StepCursor, int) ([]machines.StepSample, machines.StepCursor, error)
 }
 
 type controlPlaneMetrics struct {
@@ -45,6 +52,16 @@ type controlPlaneMetrics struct {
 	outboxPending     *metrics.Gauge
 	outboxOldest      *metrics.Gauge
 	snapshotTimestamp *metrics.Gauge
+	machineStates     *metrics.GaugeVec
+	checkpointStates  *metrics.GaugeVec
+	snapshotStates    *metrics.GaugeVec
+	holds             *metrics.GaugeVec
+	holdDisk          *metrics.GaugeVec
+	sessions          *metrics.GaugeVec
+	steps             *metrics.HistogramVec
+
+	stepMu     sync.Mutex
+	stepCursor machines.StepCursor
 }
 
 func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
@@ -55,6 +72,9 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if err = metrics.RegisterBuildInfo(r, "agents_cloud", "control-plane"); err != nil {
+		return nil, err
+	}
+	if err = metrics.RegisterProcessMetrics(r, "agents_cloud"); err != nil {
 		return nil, err
 	}
 	loopBuckets := []float64{0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10}
@@ -98,6 +118,27 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.outboxOldest, err = gauge("agents_cloud_outbox_oldest_pending_age_seconds", "Age of the oldest undelivered outbox event."); err != nil {
 		return nil, err
 	}
+	if m.machineStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_machines", Help: "Machines by bounded observed state.", Labels: []string{"state"}, MaxSeries: len(machines.MachineStates) + 1}); err != nil {
+		return nil, err
+	}
+	if m.checkpointStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoints", Help: "Managed checkpoints by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.CheckpointStates) + 1}); err != nil {
+		return nil, err
+	}
+	if m.snapshotStates, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_snapshots", Help: "Disk snapshots by bounded state.", Labels: []string{"state"}, MaxSeries: len(machines.SnapshotStates) + 1}); err != nil {
+		return nil, err
+	}
+	if m.holds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds", Help: "Unreleased reservations and storage holds by kind (admission accounting tables).", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
+		return nil, err
+	}
+	if m.holdDisk, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_disk_mib", Help: "Disk MiB held by unreleased reservations and storage holds by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.HoldKinds)}); err != nil {
+		return nil, err
+	}
+	if m.sessions, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_sessions_active", Help: "Unexpired, unrevoked interactive sessions by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.SessionKinds) + 1}); err != nil {
+		return nil, err
+	}
+	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
+		return nil, err
+	}
 	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
 		return nil, err
 	}
@@ -136,7 +177,42 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	m.maintenanceNodes.Set(float64(s.MaintenanceNodes))
 	m.outboxPending.Set(float64(s.OutboxPending))
 	m.outboxOldest.Set(s.OutboxOldestPendingSeconds)
+	states := func(g *metrics.GaugeVec, counts []machines.StateCount) {
+		samples := make([]metrics.Sample, 0, len(counts))
+		for _, c := range counts {
+			samples = append(samples, metrics.Sample{Labels: []string{c.State}, Value: float64(c.Count)})
+		}
+		g.Replace(samples)
+	}
+	states(m.machineStates, s.Machines)
+	states(m.checkpointStates, s.Checkpoints)
+	states(m.snapshotStates, s.Snapshots)
+	states(m.sessions, s.Sessions)
+	holds := make([]metrics.Sample, 0, len(s.Holds))
+	disk := make([]metrics.Sample, 0, len(s.Holds))
+	for _, h := range s.Holds {
+		holds = append(holds, metrics.Sample{Labels: []string{h.Kind}, Value: float64(h.Count)})
+		disk = append(disk, metrics.Sample{Labels: []string{h.Kind}, Value: float64(h.DiskMiB)})
+	}
+	m.holds.Replace(holds)
+	m.holdDisk.Replace(disk)
 	m.snapshotTimestamp.Set(float64(now.Unix()))
+}
+
+// observeSteps reads newly settled operation transitions in bounded batches.
+// It never logs driver errors and keeps its cursor on failure.
+func (m *controlPlaneMetrics) observeSteps(ctx context.Context, source observabilitySource) error {
+	m.stepMu.Lock()
+	defer m.stepMu.Unlock()
+	samples, next, err := source.OperationStepSamples(ctx, m.stepCursor, stepSampleBatch)
+	if err != nil {
+		return err
+	}
+	m.stepCursor = next
+	for _, s := range samples {
+		m.steps.With(s.Class, s.Step, s.Outcome).Observe(s.Seconds)
+	}
+	return nil
 }
 
 // refreshOnce never logs database errors: they may contain private values.
@@ -144,6 +220,9 @@ func (m *controlPlaneMetrics) refreshOnce(ctx context.Context, source observabil
 	start := time.Now()
 	batch, cancel := context.WithTimeout(ctx, metricsSnapshotTimeout)
 	snapshot, err := source.ObservabilitySnapshot(batch)
+	if err == nil {
+		err = m.observeSteps(batch, source)
+	}
 	cancel()
 	failed := err != nil && ctx.Err() == nil
 	m.observeLoop("metrics_snapshot", start, failed)

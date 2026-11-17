@@ -58,12 +58,21 @@ func TestRouteClassIsClosedAndIdentifierFree(t *testing.T) {
 }
 
 type fakeSource struct {
-	counts machines.ObservabilityCounts
-	err    error
+	counts  machines.ObservabilityCounts
+	err     error
+	steps   []machines.StepSample
+	stepErr error
 }
 
 func (f fakeSource) ObservabilitySnapshot(context.Context) (machines.ObservabilityCounts, error) {
 	return f.counts, f.err
+}
+
+func (f fakeSource) OperationStepSamples(_ context.Context, c machines.StepCursor, _ int) ([]machines.StepSample, machines.StepCursor, error) {
+	if f.stepErr != nil {
+		return nil, c, f.stepErr
+	}
+	return f.steps, machines.StepCursor{At: time.Unix(1, 0)}, nil
 }
 
 func scrape(t *testing.T, m *controlPlaneMetrics) string {
@@ -103,7 +112,12 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		Nodes:       []machines.NodeStateCount{{State: "Ready", Count: 2}, {State: "Validating", Count: 1}, {State: "Revoked", Count: 0}},
 		Allocatable: machines.Resources{VCPUs: 64, MemoryMiB: 262144, DiskMiB: 1048576}, Reserved: machines.Resources{VCPUs: 8, MemoryMiB: 6144, DiskMiB: 4096},
 		ReservedMachines: 4, MaintenanceNodes: 1, OutboxPending: 7, OutboxOldestPendingSeconds: 12.5,
-	}})
+		Machines:    []machines.StateCount{{State: "running", Count: 5}},
+		Checkpoints: []machines.StateCount{{State: "suspended", Count: 2}},
+		Snapshots:   []machines.StateCount{{State: "ready", Count: 3}},
+		Holds:       []machines.HoldCount{{Kind: "checkpoint", Count: 2, DiskMiB: 2048}},
+		Sessions:    []machines.StateCount{{State: "desktop", Count: 1}},
+	}, steps: []machines.StepSample{{Class: "create", Step: "queue", Outcome: "running", Seconds: 0.2}, {Class: "create", Step: "total", Outcome: "succeeded", Seconds: 42}}})
 	out = scrape(t, m)
 	for _, want := range []string{
 		`agents_cloud_operations{type="machine.create",status="pending"} 3`,
@@ -117,6 +131,17 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		`agents_cloud_outbox_pending_events 7`,
 		`agents_cloud_outbox_oldest_pending_age_seconds 12.5`,
 		`agents_cloud_background_loop_duration_seconds_count{loop="metrics_snapshot"} 2`,
+		`agents_cloud_machines{state="running"} 5`,
+		`agents_cloud_checkpoints{state="suspended"} 2`,
+		`agents_cloud_snapshots{state="ready"} 3`,
+		`agents_cloud_storage_holds{kind="checkpoint"} 2`,
+		`agents_cloud_storage_holds_disk_mib{kind="checkpoint"} 2048`,
+		`agents_cloud_sessions_active{kind="desktop"} 1`,
+		`agents_cloud_operation_step_duration_seconds_count{op_class="create",step="queue",outcome="running"} 1`,
+		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="60"} 1`,
+		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="30"} 0`,
+		`agents_cloud_go_goroutines `,
+		`agents_cloud_process_open_fds `,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
@@ -182,7 +207,31 @@ func TestControlPlaneSeriesWithinCap(t *testing.T) {
 			ops = append(ops, machines.OperationCount{Type: typ, Status: st, Count: 1})
 		}
 	}
-	m.apply(machines.ObservabilityCounts{Operations: ops}, time.Now())
+	var holds []machines.HoldCount
+	for _, k := range machines.HoldKinds {
+		holds = append(holds, machines.HoldCount{Kind: k, Count: 1, DiskMiB: 1})
+	}
+	states := func(values []string) (out []machines.StateCount) {
+		for _, v := range append(append([]string(nil), values...), "other") {
+			out = append(out, machines.StateCount{State: v, Count: 1})
+		}
+		return out
+	}
+	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds)}, time.Now())
+	var steps []machines.StepSample
+	for _, c := range machines.OperationClasses {
+		for _, st := range []string{"queue", "progress"} {
+			steps = append(steps, machines.StepSample{Class: c, Step: st, Outcome: "running", Seconds: 1})
+		}
+		for _, st := range []string{"execute", "direct", "total"} {
+			for _, o := range []string{"succeeded", "failed", "canceled"} {
+				steps = append(steps, machines.StepSample{Class: c, Step: st, Outcome: o, Seconds: 1})
+			}
+		}
+	}
+	if err := m.observeSteps(context.Background(), fakeSource{steps: steps}); err != nil {
+		t.Fatal(err)
+	}
 	h := m.http.Wrap(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	for _, c := range []string{"/healthz", "/", "/v1/login", "/v1/nodes/x", "/v1/admin", "/v1/projects", "/v1/projects/a/operations/b/events", "/x"} {
 		h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, c, nil))

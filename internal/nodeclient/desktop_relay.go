@@ -64,6 +64,7 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 	if conn.Subprotocol() != desktoprelay.ControlProtocol {
 		return desktoprelay.ErrUnavailable
 	}
+	defer relayConnected(RelayDesktop)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
 	monitor := make(chan struct{})

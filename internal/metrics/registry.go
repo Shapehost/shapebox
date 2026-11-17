@@ -298,6 +298,13 @@ func (r *Registry) NewGaugeFunc(name, help string, fn func() float64) error {
 	return r.registerFunc(name, help, "gauge", fn)
 }
 
+// NewCounterFunc registers an unlabelled counter evaluated on every scrape,
+// for monotonic values owned elsewhere (for example a kernel counter). fn
+// must be cheap, non-blocking and safe for concurrent use.
+func (r *Registry) NewCounterFunc(name, help string, fn func() float64) error {
+	return r.registerFunc(name, help, "counter", fn)
+}
+
 // WriteTo renders every family in deterministic name order.
 func (r *Registry) WriteTo(w io.Writer) (int64, error) {
 	r.mu.Lock()

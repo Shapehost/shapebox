@@ -1,9 +1,18 @@
 # Observability: bounded metrics and redacted diagnostics
 
-This is one slice of tracker task M7-04. It adds Prometheus-compatible metrics
-to the control plane and node agent, plus redacted diagnostics bundles. It does
-not add traces, dashboards, capacity reports or a load/soak run (see
-[Remaining work](#remaining-work)).
+This document covers the M7-04 work for tracker task M7-04 so far:
+
+- Prometheus-compatible metrics on the control plane and the node agent,
+  including the plan §14 operational metrics: operation step latency, VM
+  readiness stages, snapshot/checkpoint outcomes and bytes, filesystem
+  headroom, VMM exits and OOM kills, and session/tunnel counts.
+- Leak-oriented process metrics.
+- Operation-correlated structured logs across the CP → node → helper hops.
+- Redacted diagnostics bundles.
+- A [soak/load harness and report generator](runbooks/soak.md).
+
+It does not add distributed tracing, dashboards, or a multi-day soak run; see
+[Remaining work](#remaining-work).
 
 Everything here is **off by default**. Without the new configuration fields,
 neither binary opens an additional listener or changes behavior.
@@ -14,7 +23,7 @@ neither binary opens an additional listener or changes behavior.
 Prometheus text exposition format 0.0.4. It adds no third-party dependency.
 
 - Counters, gauges, fixed-bucket histograms and scrape-time gauge functions.
-- Every registry has a hard series cap (control plane 1024, node agent 256),
+- Every registry has a hard series cap (control plane 1024, node agent 512),
   and every labelled family has its own cap sized to its closed enumeration.
   If a new label combination would exceed a cap, or a label value is invalid
   (over 128 bytes, not UTF-8, or contains a control character), it is refused.
@@ -71,6 +80,15 @@ read-only.
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
+| `agents_cloud_http_streams_active` | gauge | `route_class` (events, websocket): open SSE/WebSocket sessions |
+| `agents_cloud_operation_step_duration_seconds` | histogram | `op_class` (create, start, stop, delete, suspend, resume, restore, checkpoint_transition, checkpoint_maintenance, snapshot_create, snapshot_delete, publication, admin, other), `step` (queue, progress, execute, direct, total), `outcome` (running, succeeded, failed, canceled) |
+| `agents_cloud_machines` | gauge | `state`: closed list of observed states (`machines.MachineStates`) plus `other` |
+| `agents_cloud_checkpoints` | gauge | `state`: managed checkpoint states |
+| `agents_cloud_snapshots` | gauge | `state`: capturing, ready, deleting, deleted |
+| `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
+| `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
+| `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
+| `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
 
@@ -83,6 +101,43 @@ How to read some of these:
   fault in it.
 - **Reserved vs. allocatable:** reserved capacity on maintenance or revoked
   nodes still counts as reserved, so reserved can exceed allocatable.
+- **Holds** follow admission accounting (`usageWhere`) table by table. The
+  `disk_mib` values summed over all kinds equal
+  `agents_cloud_capacity_reserved{resource="disk_mib"}`; this is covered by an
+  integration test. After a drain, a hold kind that stays above its pre-load
+  value is a leak.
+- **Snapshot, checkpoint and restore durations and outcomes** are the
+  `total` step of the corresponding `op_class` (`snapshot_create`, `suspend`,
+  `resume`, `restore`, `publication`). The `outcome` label carries
+  success/failure, and the histogram `_count` is the outcome count.
+
+### Operation step latency
+
+Step durations come from `operation_transitions`, which every lifecycle path
+already writes. They are read by the same background loop as the snapshot (in
+a separate read-only transaction, at most 2048 rows per refresh), never at
+scrape time:
+
+| Step | Measured interval |
+| --- | --- |
+| `queue` | admission → first `running` transition (dispatch, node pickup) |
+| `progress` | `running` → a further `running` observation |
+| `execute` | `running` → terminal status |
+| `direct` | admission → terminal without a `running` transition |
+| `total` | admission → terminal (API acceptance → completion) |
+
+Limits:
+
+- After a restart, only transitions created after the control plane started
+  are observed. History is never replayed into histograms.
+- Rows are read once they are 10s old (`machines.StepSettle`). A transaction
+  that commits more than 10s after its rows' `created_at` can be missed, so
+  the histograms are approximate, not an audit record.
+- The read scans `operation_transitions` without a `created_at` index. Like
+  the operation counts, its cost grows with table size; revisit it together
+  with operation-history retention.
+- Some paths bump an operation's revision without a transition row. In that
+  case the step falls back to admission time and overstates the step.
 
 ## Node agent
 
@@ -105,8 +160,101 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `agents_cloud_build_info` | gauge | `component="node-agent"`, … |
 
-The inbox count and certificate expiry are refreshed once per run-loop
-iteration, at most every 30s. If a refresh fails, the previous values are kept.
+| `agents_cloud_node_helper_call_duration_seconds` | histogram | `call` (runtime_start, runtime_stop, runtime_delete, snapshot, checkpoint_suspend, checkpoint_resume, checkpoint_collect, checkpoint_cleanup, publication_export_begin, publication_export_release, publication_restore_begin, publication_restore_seal, exec, file), `outcome` (success, failure, canceled) |
+| `agents_cloud_node_vm_readiness_seconds` | histogram | `path` (start, resume), `stage` (helper_admission, boot_to_ready, restore_to_running, total) |
+| `agents_cloud_node_vmm_exits_total` | counter | `outcome` (guest_shutdown_observed, forced_termination, unconfirmed_exit, canceled, verified, other), one per distinct stop receipt |
+| `agents_cloud_node_artifact_bytes_total`, `agents_cloud_node_artifacts_total` | counter | `kind` (snapshot, checkpoint): logical bytes and count produced |
+| `agents_cloud_node_relay_tunnels` | gauge | `relay` (terminal, desktop, preview, file_stream): established control tunnels |
+| `agents_cloud_node_filesystem_{free_bytes,size_bytes,free_inodes}` | gauge | `volume` (state, runtime, checkpoint, snapshot, publication, scratch) |
+| `agents_cloud_node_helper_cgroup_{oom_events_total,oom_kills_total}` | counter | helper service cgroup subtree `memory.events` (includes every VMM) |
+| `agents_cloud_node_helper_cgroup_pids`, `agents_cloud_node_helper_cgroup_memory_bytes` | gauge | `pids.current` / `memory.current` of the helper service cgroup subtree |
+| `agents_cloud_node_host_oom_kills_total` | counter | kernel-wide `oom_kill` from `/proc/vmstat` |
+| `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
+
+The inbox count, certificate expiry, filesystem headroom and cgroup counters
+are refreshed once per run-loop iteration, at most every 30s. If a refresh
+fails, the previous values are kept; a value that has never been read is
+exported as NaN. Filesystem series whose `statfs` fails are dropped rather
+than reported as zero.
+
+Notes on the node metrics:
+
+- **Helper calls** are timed in the node agent around each privileged helper
+  call. Lookups and probes are excluded because they run on every tick and
+  would dominate the distributions.
+- **Readiness stages** use the helper's recorded start time.
+  `helper_admission` runs from node call start to helper start;
+  `boot_to_ready` (start path) and `restore_to_running` (resume path) run from
+  helper start to the receipt. Replayed receipts are ignored: if the helper's
+  start time is before the call began, the call is a replay, not a launch.
+  Terminal and desktop readiness need guest-side stages and are not measured
+  yet.
+- **VMM exits** count helper stop receipts with `process_exited`, deduped by
+  operation and stop ID in a bounded 4096-entry set. Unexpected VMM deaths
+  between stops are not counted; that needs a helper-side process-exit hook.
+  **OOM kills** are visible through the helper cgroup counters regardless of
+  which VMM was killed.
+- **Filesystems:** `state` is always the node state directory. Add helper
+  storage roots with the optional, closed-name configuration below. Paths
+  are never label values, and diagnostics bundles redact the map.
+
+```json
+"metrics_filesystems": {"runtime": "/var/lib/agents-cloud-helper", "checkpoint": "/srv/agents-cloud/checkpoints"}
+```
+
+`metrics_filesystems` requires `metrics_listen`. Keys must be one of
+`runtime`, `checkpoint`, `snapshot`, `publication` or `scratch`, and values
+must be absolute clean paths.
+
+## Process metrics
+
+Both binaries export the following families, read at scrape time from the Go
+runtime and `/proc/self`:
+
+- `agents_cloud_go_goroutines`
+- `agents_cloud_go_heap_objects_bytes`
+- `agents_cloud_go_memory_total_bytes`
+- `agents_cloud_go_gc_cycles_total`
+- `agents_cloud_go_gc_pause_p99_seconds` and `agents_cloud_go_gc_pause_max_seconds`
+  (lifetime stop-the-world GC pause distribution, reported as bucket upper bounds)
+- `agents_cloud_process_open_fds`
+- `agents_cloud_process_resident_memory_bytes` (Linux only; NaN elsewhere)
+- `agents_cloud_process_start_time_seconds`
+
+These support plan §17's agent memory-growth and GC-pause measurements and the
+soak leak checks. The open-fd count reads a bounded directory listing, and the
+runtime sample is cached for one second, so concurrent scrapes stay cheap.
+
+## Log correlation
+
+Correlation uses only opaque identifiers: the operation ID (32 lowercase
+hex), machine ID, node ID and machine generation. Project and user IDs,
+paths, payloads, tickets and credentials are never added. The package is
+`internal/telemetry`; it uses only the standard library.
+
+- **CP → node:** commands already carry the operation ID. The node agent
+  attaches each assignment's correlation (`operation_id`, `machine_id`,
+  `node_id`, `generation`) to the request context.
+- **node → CP:** node API requests made on behalf of an assignment send the
+  `X-Agents-Cloud-Operation` header.
+- **node → helper:** helper requests send the same header. The helper accepts
+  it only when it is a valid 32-hex ID; anything else is ignored and never
+  echoed. Helper runtime failure lines append ` operation_id=<id>`.
+- **Control plane:** every response carries `X-Agents-Cloud-Request` (a random
+  per-request ID). The CP logs one `api_request` event when a handler admits
+  a lifecycle, snapshot or checkpoint operation, when a node call carrying an
+  operation header is refused (4xx), and on every 5xx. The event carries the
+  request ID, the correlation fields, route class, method, status, duration
+  and operation type. It never contains paths, query strings, bodies or
+  cookies.
+- **Node agent:** each timed helper call logs one `helper_call` event with the
+  correlation, call, outcome and duration. Error text is not logged.
+
+`AGENTS_CLOUD_LOG_FORMAT=json` (or `text`) switches the control plane and the
+node agent to structured slog output tagged with `component`. That also
+captures existing `log.Printf` lines. The default leaves the current output
+format unchanged; correlated events then appear as ordinary slog text lines
+that still carry their attributes.
 
 ## Diagnostics bundles
 
@@ -166,26 +314,54 @@ Unit tests cover:
 - concurrent updates during scrapes (`-race`);
 - whether hijack (WebSocket) and flush (SSE) still work through the
   instrumentation wrapper;
-- config validation and route classification.
+- config validation and route classification;
+- worst-case series budgets: every bounded label combination for the CP and
+  node registries is filled, and none is refused;
+- the text-exposition parser round trip and its malformed-input bounds;
+- helper-call timing, outcome classification and correlation propagation;
+- readiness replay rejection, VMM-exit and artifact deduplication, cgroup and
+  filesystem readers (including NaN before the first read and path
+  non-disclosure);
+- correlation middleware: request IDs, acceptance of only opaque inbound
+  operation headers, no path/query/body/cookie disclosure, and flush/hijack
+  pass-through;
+- soak runs against fakes: a clean run passes and drains; injected fd, hold
+  and reservation leaks and failing actions fail the run; the report can be
+  regenerated from the recorded files.
 
 PostgreSQL integration tests (`-tags integration`, disposable database) cover:
 
 - the control-plane collectors over a real loopback metrics server, with
-  concurrent refresh and scrape under `-race`;
-- reserved capacity matching admission accounting;
+  concurrent refresh and scrape under `-race`, including the new state, hold,
+  session and step-latency families;
+- reserved capacity matching admission accounting, and hold disk MiB summing
+  to reserved disk;
+- step samples from `operation_transitions`: cursor initialisation without
+  replay, the settle window, bounded resumable batches and step arithmetic;
 - that bundles exclude tenant data.
+
+They passed on 2026-11-17 against a disposable local PostgreSQL 16.15
+container, using `go test -tags integration -race` on Go 1.27.3/darwin-arm64.
+This is source validation, not lab or KVM evidence.
 
 ## Remaining work
 
-These parts of M7-04 are not delivered by this slice:
+These parts of M7-04 are still open:
 
-- Distributed tracing, and log correlation by operation/machine/node/generation.
-- Per-step operation latency, VM readiness, snapshot bytes and failures,
-  checkpoint counts, filesystem free capacity, VMM exits, OOM events, session
-  traffic and tunnel-health metrics (plan §14). Several of these need
-  helper-side instrumentation.
-- Dashboards, alert rules and capacity/latency reports.
-- The multi-day load/soak run and its measured p99, memory-growth and GC
-  results (plan §17).
+- The multi-day load/soak run on lab hosts, with its measured p99,
+  memory-growth and GC results (plan §17). The [harness and
+  runbook](runbooks/soak.md) are ready but have only been validated against
+  fakes.
+- Distributed tracing (spans). Correlation is limited to logs, as described
+  above.
+- Helper-side instrumentation:
+  - an unexpected-VMM-exit hook;
+  - guest-side terminal and desktop readiness stages;
+  - per-session traffic byte counters for relays;
+  - helper process fd/goroutine metrics. Today, helper leaks are visible only
+    through cgroup pids and memory.
+- Dashboards and alert rules.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
+- An index or retention policy for `operations` and `operation_transitions`
+  before their background scans become expensive.

@@ -99,7 +99,7 @@ func TestNodeMetricsListenerServesLoopback(t *testing.T) {
 	}
 	addr := probe.Addr().String()
 	probe.Close()
-	m, stop, err := startNodeMetrics(addr)
+	m, stop, err := startNodeMetrics(addr, map[string]string{"state": t.TempDir()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestNodeMetricsListenerServesLoopback(t *testing.T) {
 	}
 	body, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || !strings.Contains(string(body), `agents_cloud_node_heartbeats_total{result="success"} 1`) {
+	if resp.StatusCode != 200 || !strings.Contains(string(body), `agents_cloud_node_heartbeats_total{result="success"} 1`) || !strings.Contains(string(body), `agents_cloud_node_filesystem_free_bytes{volume="state"} `) {
 		t.Fatal(resp.StatusCode, string(body))
 	}
 	stop()

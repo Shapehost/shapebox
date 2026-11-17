@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"net/http"
 	"strings"
@@ -117,6 +118,7 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if e != nil {
 		machineError(w, e)
 	} else {
+		telemetry.Annotate(r.Context(), telemetry.Correlation{Machine: v.MachineID, Node: v.NodeID}, "checkpoint."+checkpointRouteAction(p))
 		writeJSON(w, 202, map[string]any{"checkpoint": v, "replayed": replay})
 	}
 	return true
@@ -426,4 +428,16 @@ func decodeCheckpointCleanup(w http.ResponseWriter, r *http.Request, value any) 
 		return false
 	}
 	return true
+}
+
+// checkpointRouteAction maps an already-dispatched checkpoint route to a
+// bounded action name for log correlation.
+func checkpointRouteAction(p []string) string {
+	if len(p) == 4 {
+		switch p[3] {
+		case "suspend", "resume", "checkpoint-abort", "checkpoint-delete", "collect", "cancel", "discovery-refresh":
+			return p[3]
+		}
+	}
+	return "other"
 }

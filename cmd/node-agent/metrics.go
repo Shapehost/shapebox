@@ -24,7 +24,7 @@ var nodeWorkerKinds = []string{
 
 var heartbeatResults = []string{"success", "degraded", "failure"}
 
-const nodeSeriesCap = 256
+const nodeSeriesCap = 512
 
 type nodeMetrics struct {
 	registry         *metrics.Registry
@@ -34,13 +34,33 @@ type nodeMetrics struct {
 	inbox            *metrics.GaugeVec
 	notAfter         atomic.Int64 // unix seconds; 0 when unknown
 	now              func() time.Time
+
+	helperCalls   *metrics.HistogramVec
+	readiness     *metrics.HistogramVec
+	vmmExits      *metrics.CounterVec
+	artifactBytes *metrics.CounterVec
+	artifacts     *metrics.CounterVec
+	relays        *metrics.GaugeVec
+	fsFree        *metrics.GaugeVec
+	fsSize        *metrics.GaugeVec
+	fsInodes      *metrics.GaugeVec
+	cgroup        cgroupValues
+	seen          *seenSet
+	// volumes maps bounded volume names to monitored paths (never labels).
+	volumes map[string]string
 }
 
 func newNodeMetrics() (*nodeMetrics, error) {
 	r := metrics.NewRegistry(nodeSeriesCap)
-	m := &nodeMetrics{registry: r, now: time.Now}
+	m := &nodeMetrics{registry: r, now: time.Now, seen: newSeenSet(4096)}
 	var err error
 	if err = metrics.RegisterBuildInfo(r, "agents_cloud", "node-agent"); err != nil {
+		return nil, err
+	}
+	if err = metrics.RegisterProcessMetrics(r, "agents_cloud"); err != nil {
+		return nil, err
+	}
+	if err = registerNodeTelemetry(r, m); err != nil {
 		return nil, err
 	}
 	if m.heartbeats, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_heartbeats_total", Help: "Heartbeat attempts by result (degraded: accepted while qualification is unavailable).", Labels: []string{"result"}, MaxSeries: len(heartbeatResults)}); err != nil {
@@ -128,15 +148,20 @@ func (m *nodeMetrics) observe(source nodeObservationSource) {
 	if commands, receipts, err := source.CommandInboxRecords(); err == nil {
 		m.inbox.Replace([]metrics.Sample{{Labels: []string{"command"}, Value: float64(commands)}, {Labels: []string{"receipt"}, Value: float64(receipts)}})
 	}
+	m.observeFilesystems()
+	m.observeCgroup()
 }
 
 // startNodeMetrics opens the loopback listener before any worker starts. The
 // listener is non-critical: if it stops later, node work continues.
-func startNodeMetrics(addr string) (*nodeMetrics, func(), error) {
+func startNodeMetrics(addr string, volumes map[string]string) (*nodeMetrics, func(), error) {
 	m, err := newNodeMetrics()
 	if err != nil {
 		return nil, nil, errors.New("metrics initialization failed")
 	}
+	m.volumes = volumes
+	m.observeFilesystems()
+	m.observeCgroup()
 	listener, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, nil, errors.New("metrics listener initialization failed")

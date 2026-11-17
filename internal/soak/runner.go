@@ -1,0 +1,559 @@
+package soak
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	mathrand "math/rand/v2"
+	"os"
+	"path/filepath"
+	"sync"
+	"sync/atomic"
+	"time"
+)
+
+// RunInfo is written to run.json at start and rewritten at the end.
+type RunInfo struct {
+	RunID       string    `json:"run_id"`
+	Started     time.Time `json:"started"`
+	SteadyStart time.Time `json:"steady_start,omitempty"`
+	DrainStart  time.Time `json:"drain_start,omitempty"`
+	Finished    time.Time `json:"finished,omitempty"`
+	// DrainRemaining counts harness-created machines and snapshots still
+	// present when the drain gave up.
+	DrainRemaining int        `json:"drain_remaining"`
+	Duration       Duration   `json:"duration"`
+	Workers        int        `json:"workers"`
+	SessionWorkers int        `json:"session_workers"`
+	MaxMachines    int        `json:"max_machines"`
+	Mix            Mix        `json:"mix"`
+	Targets        []string   `json:"targets"`
+	Tolerances     Tolerances `json:"tolerances"`
+}
+
+// badStates cannot be driven further by the workload; drain still tries.
+var badStates = map[string]bool{"recovery_required": true, "resume_refused": true, "reboot_fenced": true, "reboot_retired": true, "cold_disposed": true, "cold_target_recovered": true, "cold_contained_recovered": true}
+
+type fleetMachine struct {
+	id, label string
+	state     string
+	busy      bool
+}
+
+type fleet struct {
+	mu        sync.Mutex
+	machines  map[string]*fleetMachine
+	snapshots map[string]bool
+	pending   int
+	ordinal   int
+}
+
+func (f *fleet) reserveCreate(max int) bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.machines)+f.pending >= max {
+		return false
+	}
+	f.pending++
+	return true
+}
+
+func (f *fleet) addCreated(id string) *fleetMachine {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.pending--
+	f.ordinal++
+	m := &fleetMachine{id: id, label: fmt.Sprintf("m%05d", f.ordinal), state: "pending", busy: true}
+	f.machines[id] = m
+	return m
+}
+
+func (f *fleet) cancelCreate() {
+	f.mu.Lock()
+	f.pending--
+	f.mu.Unlock()
+}
+
+// claim marks one random idle machine in any of states busy.
+func (f *fleet) claim(rnd func(int) int, states ...string) *fleetMachine {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	var candidates []*fleetMachine
+	for _, m := range f.machines {
+		if m.busy {
+			continue
+		}
+		for _, s := range states {
+			if m.state == s {
+				candidates = append(candidates, m)
+				break
+			}
+		}
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	// Map iteration order is random but not uniform; pick explicitly.
+	m := candidates[rnd(len(candidates))]
+	m.busy = true
+	return m
+}
+
+func (f *fleet) release(m *fleetMachine, state string, remove bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if remove {
+		delete(f.machines, m.id)
+		return
+	}
+	if state != "" {
+		m.state = state
+	}
+	m.busy = false
+}
+
+func (f *fleet) all() []*fleetMachine {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]*fleetMachine, 0, len(f.machines))
+	for _, m := range f.machines {
+		out = append(out, m)
+	}
+	return out
+}
+
+// Runner executes one soak run.
+type Runner struct {
+	Cfg     Config
+	API     API
+	Rec     *Recorder
+	Scraper *Scraper
+	// Rand returns a non-negative int below n; replaceable in tests.
+	Rand func(n int) int
+
+	info  RunInfo
+	fleet fleet
+	phase atomic.Value
+
+	cacheMu   sync.Mutex
+	cacheAt   time.Time
+	cacheData map[string]MachineState
+
+	actions, failures atomic.Int64
+}
+
+// NewRunID returns a random request-name-safe run identifier.
+func NewRunID() string {
+	var b [6]byte
+	rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+func (r *Runner) currentPhase() string {
+	p, _ := r.phase.Load().(string)
+	return p
+}
+
+func (r *Runner) writeInfo() error {
+	b, err := json.MarshalIndent(r.info, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := filepath.Join(r.Cfg.OutputDirectory, RunFile+".tmp")
+	if err = os.WriteFile(tmp, append(b, '\n'), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, filepath.Join(r.Cfg.OutputDirectory, RunFile))
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
+
+func (r *Runner) scrapeAll(ctx context.Context) {
+	phase := r.currentPhase()
+	var wg sync.WaitGroup
+	for _, t := range r.Cfg.Targets {
+		wg.Add(1)
+		go func(t Target) {
+			defer wg.Done()
+			r.Rec.Sample(r.Scraper.Scrape(ctx, t, phase))
+		}(t)
+	}
+	wg.Wait()
+}
+
+// Run executes baseline, steady, drain and final phases and writes the
+// report. It returns the report; a failed report is not an error.
+func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
+	if r.Rand == nil {
+		r.Rand = func(n int) int { return mathrand.IntN(n) }
+	}
+	r.fleet = fleet{machines: map[string]*fleetMachine{}, snapshots: map[string]bool{}}
+	r.info = RunInfo{RunID: runID, Started: time.Now().UTC(), Duration: r.Cfg.Duration, Workers: r.Cfg.Workers, SessionWorkers: r.Cfg.SessionWorkers, MaxMachines: r.Cfg.MaxMachines, Mix: r.Cfg.Mix, Tolerances: r.Cfg.Tolerances}
+	for _, t := range r.Cfg.Targets {
+		r.info.Targets = append(r.info.Targets, t.Name)
+	}
+	if err := r.writeInfo(); err != nil {
+		return Report{}, err
+	}
+
+	r.phase.Store(PhaseBaseline)
+	r.scrapeAll(ctx)
+	if !sleepCtx(ctx, r.Cfg.SampleInterval.Duration) {
+		return Report{}, ctx.Err()
+	}
+	r.scrapeAll(ctx)
+
+	samplerCtx, stopSampler := context.WithCancel(ctx)
+	samplerDone := make(chan struct{})
+	go func() {
+		defer close(samplerDone)
+		for sleepCtx(samplerCtx, r.Cfg.SampleInterval.Duration) {
+			r.scrapeAll(samplerCtx)
+		}
+	}()
+
+	r.phase.Store(PhaseSteady)
+	r.info.SteadyStart = time.Now().UTC()
+	r.writeInfo()
+	steady, stopSteady := context.WithTimeout(ctx, r.Cfg.Duration.Duration)
+	var wg sync.WaitGroup
+	for w := 1; w <= r.Cfg.Workers; w++ {
+		wg.Add(1)
+		go func(w int) { defer wg.Done(); r.worker(ctx, steady, w) }(w)
+	}
+	for s := 1; s <= r.Cfg.SessionWorkers; s++ {
+		wg.Add(1)
+		go func(s int) { defer wg.Done(); r.sessionWorker(ctx, steady, -s) }(s)
+	}
+	wg.Wait()
+	stopSteady()
+
+	r.phase.Store(PhaseDrain)
+	r.info.DrainStart = time.Now().UTC()
+	r.writeInfo()
+	r.info.DrainRemaining = r.drain(ctx)
+
+	if sleepCtx(ctx, r.Cfg.Settle.Duration) {
+		r.phase.Store(PhaseFinal)
+		stopSampler()
+		<-samplerDone
+		r.scrapeAll(ctx)
+	} else {
+		stopSampler()
+		<-samplerDone
+	}
+	r.info.Finished = time.Now().UTC()
+	if err := r.writeInfo(); err != nil {
+		return Report{}, err
+	}
+	if err := r.Rec.Close(); err != nil {
+		return Report{}, err
+	}
+	report, err := BuildReport(r.Cfg.OutputDirectory)
+	if err != nil {
+		return report, err
+	}
+	return report, WriteReport(r.Cfg.OutputDirectory, report)
+}
+
+func (r *Runner) record(worker int, action string, m *fleetMachine, op string, start time.Time, err error) {
+	ev := Event{Time: time.Now().UTC(), Phase: r.currentPhase(), Worker: worker, Action: action, Seconds: time.Since(start).Seconds(), Operation: op, Outcome: "success"}
+	if m != nil {
+		ev.Machine = m.label
+	}
+	if err != nil {
+		ev.Outcome, ev.Error = "failure", errorCategory(err)
+		r.failures.Add(1)
+	}
+	r.actions.Add(1)
+	r.Rec.Event(ev)
+}
+
+// machines returns a short-lived shared listing so concurrent waits do not
+// each poll the API. A cached listing is used only when it was requested
+// after since, so a wait never observes state from before its own action.
+func (r *Runner) machines(ctx context.Context, since time.Time) (map[string]MachineState, error) {
+	r.cacheMu.Lock()
+	defer r.cacheMu.Unlock()
+	if r.cacheData != nil && r.cacheAt.After(since) && time.Since(r.cacheAt) < r.Cfg.PollInterval.Duration/2 {
+		return r.cacheData, nil
+	}
+	requested := time.Now()
+	data, err := r.API.Machines(ctx)
+	if err != nil {
+		return nil, err
+	}
+	r.cacheData, r.cacheAt = data, requested
+	return data, nil
+}
+
+// wait polls until the machine reaches one of states. "absent" matches a
+// machine no longer listed. Only listings requested after since count.
+func (r *Runner) wait(ctx context.Context, id string, since time.Time, states ...string) (string, error) {
+	for {
+		list, err := r.machines(ctx, since)
+		if err == nil {
+			m, ok := list[id]
+			for _, s := range states {
+				if (!ok && s == "absent") || (ok && m.Observed == s) {
+					if !ok {
+						return "absent", nil
+					}
+					return m.Observed, nil
+				}
+			}
+			if ok && badStates[m.Observed] {
+				return m.Observed, errBadState
+			}
+		}
+		if !sleepCtx(ctx, r.Cfg.PollInterval.Duration) {
+			return "", ctx.Err()
+		}
+	}
+}
+
+func (r *Runner) act(ctx context.Context, worker int, action string, m *fleetMachine, target ...string) (string, error) {
+	return r.actAs(ctx, worker, action, action, m, target...)
+}
+
+// actAs runs apiAction and records it under label.
+func (r *Runner) actAs(ctx context.Context, worker int, label, apiAction string, m *fleetMachine, target ...string) (string, error) {
+	start := time.Now()
+	op, err := r.API.Act(ctx, apiAction, m.id)
+	state := ""
+	if err == nil {
+		state, err = r.wait(ctx, m.id, start, target...)
+	}
+	r.record(worker, label, m, op, start, err)
+	return state, err
+}
+
+func (r *Runner) pick() string {
+	mix := r.Cfg.Mix
+	weights := []struct {
+		name string
+		w    int
+	}{{"create", mix.Create}, {"stop_start", mix.StopStart}, {"delete", mix.Delete}, {"snapshot", mix.Snapshot}, {"checkpoint_cycle", mix.CheckpointCycle}, {"storage_pressure", mix.StoragePressure}}
+	total := 0
+	for _, w := range weights {
+		total += w.w
+	}
+	n := r.Rand(total)
+	for _, w := range weights {
+		if n < w.w {
+			return w.name
+		}
+		n -= w.w
+	}
+	return "create"
+}
+
+func (r *Runner) worker(runCtx, steady context.Context, w int) {
+	for steady.Err() == nil {
+		action := r.pick()
+		ctx, cancel := context.WithTimeout(runCtx, r.Cfg.ActionTimeout.Duration)
+		did := r.runAction(ctx, w, action)
+		if !did && action != "create" {
+			did = r.runAction(ctx, w, "create")
+		}
+		cancel()
+		if !sleepCtx(steady, r.Cfg.ThinkTime.Duration) {
+			return
+		}
+	}
+}
+
+// runAction returns false when no machine met the action's precondition.
+func (r *Runner) runAction(ctx context.Context, w int, action string) bool {
+	switch action {
+	case "create":
+		if !r.fleet.reserveCreate(r.Cfg.MaxMachines) {
+			return false
+		}
+		start := time.Now()
+		id, op, err := r.API.Create(ctx)
+		if err != nil {
+			r.fleet.cancelCreate()
+			r.record(w, "create", nil, op, start, err)
+			return true
+		}
+		m := r.fleet.addCreated(id)
+		state, err := r.wait(ctx, id, start, "running")
+		r.record(w, "create", m, op, start, err)
+		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
+	case "stop_start":
+		m := r.fleet.claim(r.Rand, "running")
+		if m == nil {
+			return false
+		}
+		state, err := r.act(ctx, w, "stop", m, "stopped")
+		if err == nil {
+			state, _ = r.act(ctx, w, "start", m, "running")
+		}
+		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
+	case "delete":
+		m := r.fleet.claim(r.Rand, "running", "stopped")
+		if m == nil {
+			return false
+		}
+		state, err := r.act(ctx, w, "delete", m, "deleted", "absent")
+		r.fleet.release(m, firstNonEmpty(state, "unknown"), err == nil)
+	case "snapshot":
+		m := r.fleet.claim(r.Rand, "stopped", "running")
+		if m == nil {
+			return false
+		}
+		state := m.state
+		var err error
+		if state == "running" {
+			if state, err = r.act(ctx, w, "stop", m, "stopped"); err != nil {
+				r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
+				return true
+			}
+		}
+		r.snapshotCycle(ctx, w, m)
+		r.fleet.release(m, "stopped", false)
+	case "checkpoint_cycle":
+		m := r.fleet.claim(r.Rand, "running")
+		if m == nil {
+			return false
+		}
+		state, err := r.act(ctx, w, "suspend", m, "suspended")
+		if err == nil {
+			state, _ = r.act(ctx, w, "resume", m, "running")
+		}
+		r.fleet.release(m, firstNonEmpty(state, "unknown"), false)
+	case "storage_pressure":
+		m := r.fleet.claim(r.Rand, "running")
+		if m == nil {
+			return false
+		}
+		r.exec(ctx, w, "storage_pressure", m, r.Cfg.StoragePressureArgv)
+		r.fleet.release(m, "", false)
+	}
+	return true
+}
+
+func (r *Runner) exec(ctx context.Context, w int, action string, m *fleetMachine, argv []string) {
+	start := time.Now()
+	code, err := r.API.Exec(ctx, m.id, argv, r.Cfg.ExecTimeout.Duration)
+	if err == nil && code != 0 {
+		err = errExecFailed
+	}
+	r.record(w, action, m, "", start, err)
+}
+
+func (r *Runner) waitSnapshot(ctx context.Context, id string, states ...string) error {
+	for {
+		s, err := r.API.SnapshotState(ctx, id)
+		if err == nil {
+			for _, want := range states {
+				if s == want {
+					return nil
+				}
+			}
+		}
+		if !sleepCtx(ctx, r.Cfg.PollInterval.Duration) {
+			return ctx.Err()
+		}
+	}
+}
+
+func (r *Runner) snapshotCycle(ctx context.Context, w int, m *fleetMachine) {
+	start := time.Now()
+	id, op, err := r.API.CreateSnapshot(ctx, m.id)
+	if err == nil {
+		r.fleet.mu.Lock()
+		r.fleet.snapshots[id] = true
+		r.fleet.mu.Unlock()
+		err = r.waitSnapshot(ctx, id, "ready")
+	}
+	r.record(w, "snapshot_create", m, op, start, err)
+	if id == "" {
+		return
+	}
+	start = time.Now()
+	op, err = r.API.DeleteSnapshot(ctx, id)
+	if err == nil {
+		err = r.waitSnapshot(ctx, id, "deleted")
+	}
+	r.record(w, "snapshot_delete", m, op, start, err)
+	if err == nil {
+		r.fleet.mu.Lock()
+		delete(r.fleet.snapshots, id)
+		r.fleet.mu.Unlock()
+	}
+}
+
+func (r *Runner) sessionWorker(runCtx, steady context.Context, w int) {
+	for steady.Err() == nil {
+		m := r.fleet.claim(r.Rand, "running")
+		if m != nil {
+			ctx, cancel := context.WithTimeout(runCtx, r.Cfg.ExecTimeout.Duration+time.Minute)
+			r.exec(ctx, w, "session", m, r.Cfg.SessionArgv)
+			cancel()
+			r.fleet.release(m, "", false)
+		}
+		if !sleepCtx(steady, r.Cfg.ThinkTime.Duration) {
+			return
+		}
+	}
+}
+
+// drain deletes every harness-created machine and snapshot. It returns how
+// many remain when the drain timeout expires.
+func (r *Runner) drain(ctx context.Context) int {
+	ctx, cancel := context.WithTimeout(ctx, r.Cfg.DrainTimeout.Duration)
+	defer cancel()
+	r.fleet.mu.Lock()
+	snapshots := make([]string, 0, len(r.fleet.snapshots))
+	for id := range r.fleet.snapshots {
+		snapshots = append(snapshots, id)
+	}
+	r.fleet.mu.Unlock()
+	remaining := 0
+	for _, id := range snapshots {
+		start := time.Now()
+		op, err := r.API.DeleteSnapshot(ctx, id)
+		if err == nil {
+			err = r.waitSnapshot(ctx, id, "deleted")
+		}
+		r.record(0, "drain_snapshot_delete", nil, op, start, err)
+		if err != nil {
+			remaining++
+		}
+	}
+	var wg sync.WaitGroup
+	var left atomic.Int64
+	sem := make(chan struct{}, max(1, r.Cfg.Workers))
+	for _, m := range r.fleet.all() {
+		wg.Add(1)
+		go func(m *fleetMachine) {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if m.state == "suspended" {
+				r.actAs(ctx, 0, "drain_resume", "resume", m, "running")
+			}
+			if _, err := r.actAs(ctx, 0, "drain_delete", "delete", m, "deleted", "absent"); err != nil {
+				left.Add(1)
+			}
+		}(m)
+	}
+	wg.Wait()
+	return remaining + int(left.Load())
+}
