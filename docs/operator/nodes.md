@@ -86,6 +86,8 @@ New placements skip the node (`internal/machines/admission.go`). Suspend
 recovery also refuse a node in maintenance.
 **There is no drain-only mode**, so resume suspended machines *before* you
 cordon ([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
+`vmctl user node-maintenance-plan --node ID` reports whether the node is
+cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenance-plan)).
 Disks move between nodes only through an explicit snapshot publication and
 restore. RAM checkpoints never move. No live migration exists.
 
@@ -95,5 +97,13 @@ restore. RAM checkpoints never move. No live migration exists.
   `ca-key.pem`. Only `ca.pem` goes to nodes.
 - Execution signing key: the control plane signs runtime grants with
   `execution_signing_key_file`. Each node's runtime trust document pins exactly
-  **one** public key. No key rotation procedure exists on this branch
-  ([known gaps](known-gaps.md#trust-and-keys)).
+  **one** public key. After a *scheduled* replacement, list the replaced public
+  key in the control-plane field `execution_retired_public_keys` (unpadded
+  base64url Ed25519, at most four, distinct from the current key). Those keys
+  only re-verify grants the control plane retained earlier. They never authorize
+  new execution. Never list a key replaced because of suspected compromise: its
+  records then fail closed and need explicit recovery
+  (`internal/machines/execution_key_rotation.go`). The full cut-over, including
+  the helper restart, is only a drill specification
+  ([resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation)).
+  No product command rotates the key ([known gaps](known-gaps.md#trust-and-keys)).

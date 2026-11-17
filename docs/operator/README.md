@@ -16,7 +16,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | Page | Covers |
 | --- | --- |
 | [Install](install.md) | Signed release verification, trust bootstrap, control-plane setup, node preflight/plan/apply, `NeedsReboot`, completed-plan replay |
-| [Upgrade](upgrade.md) | What is and is not supported today, control-plane schema migration behaviour, suspended-checkpoint restrictions, the proposed maintenance plan, rollback limits, journal replay |
+| [Upgrade](upgrade.md) | What is and is not supported today, control-plane schema migration behaviour, suspended-checkpoint restrictions, the node maintenance plan, rollback limits, journal replay |
 | [Uninstall and teardown](uninstall.md) | What the installer removes and preserves (it removes nothing), typed workload teardown first, forwarding rollback, Compose teardown |
 | [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
 | [Nodes](nodes.md) | Enrollment tickets, node revocation, certificate rotation and expired-certificate recovery, cordon |

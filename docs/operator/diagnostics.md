@@ -37,10 +37,15 @@ Dashboards and alert rules do not exist yet.
 
 ## Health
 
-`/healthz` on the control plane reports process liveness only. It does not
-check PostgreSQL. A database readiness endpoint (`/readyz`) is proposed in
-[PR #334](https://github.com/ccycv/agents-cloud/pull/334) and is not on this
-branch.
+Source: `internal/httpapi/readiness.go`, `internal/auth/readiness.go`.
+
+- `/healthz` reports process liveness only. It does not check PostgreSQL.
+- `/readyz` reports database readiness. It returns `200 {"status":"ready"}`
+  when PostgreSQL is reachable and writable (`NOT pg_is_in_recovery()`), and
+  `503 database_unavailable` otherwise. It is unauthenticated and reads no
+  tenant data. Results are cached for one second and shared between concurrent
+  probes, and each check has a two-second timeout. It says nothing about nodes,
+  object storage or relays.
 
 ## Redacted diagnostics bundles
 

@@ -45,10 +45,9 @@ relocates a RAM checkpoint to another host.
 
 So, before any host-level change, including the reboot that clears `NeedsReboot`:
 
-1. Find the machines and checkpoints placed on the node. Use
-   `vmctl user machines --project ID` for each project, and
-   `vmctl user checkpoint --checkpoint ID` for each checkpoint. This branch has
-   no node-scoped listing (see the maintenance plan below).
+1. Read the node's maintenance plan (below) to find the machines and
+   checkpoints placed on it. `vmctl user checkpoint --checkpoint ID` shows one
+   checkpoint in detail.
 2. Resume each suspended machine on the unchanged stack, then stop it. Or
    explicitly delete the checkpoint (`vmctl user checkpoint-delete`) after
    accepting that process state is lost.
@@ -56,17 +55,44 @@ So, before any host-level change, including the reboot that clears `NeedsReboot`
    resume, because the resume admission query requires `NOT maintenance`. So
    resume has to happen **before** you cordon.
 
-### Maintenance plan (pending, PR #334)
+### Maintenance plan
 
-[PR #334](https://github.com/ccycv/agents-cloud/pull/334) is open and not merged
-into this branch. It proposes `GET /v1/nodes/{node}/maintenance-plan` and
-`vmctl user node-maintenance-plan --node NODE`. These are an administrator-only,
-read-only drain and upgrade assessment. The plan reports `allowed=false` with
-`ram_checkpoint_relocation_unsupported` while a suspended checkpoint depends on
-the stack. It allows an upgrade only when the node is cordoned, heartbeating and
-drained of runtimes. It also reports stranded checkpoints and ambiguous runtimes.
-Until that PR merges, none of these commands exist. Also, no installer path
-consults the plan ([known gaps](known-gaps.md#upgrade-and-maintenance)).
+Source: `internal/machines/node_maintenance.go`,
+`internal/httpapi/node_maintenance.go`, `cmd/vmctl/user_onboarding.go`,
+[resilience drills](../runbooks/resilience-drills.md).
+
+```sh
+vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
+```
+
+This is `GET /v1/nodes/{node}/maintenance-plan`: a platform-administrator-only,
+read-only drain and upgrade assessment taken from one database snapshot. It
+never cordons, stops or moves anything, and it is not evidence that a runtime
+stopped. For each machine on the node it lists the observed state, any
+non-terminal checkpoint, the explicit choices that exist (for example
+`resume_same_host_then_stop`, `stop`, `explicit_checkpoint_recovery`,
+`operator_verified_fencing`) and the refusals that apply. In particular:
+
+- A suspended RAM checkpoint is refused relocation
+  (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
+  `resume_refused_while_cordoned`.
+- A checkpoint whose source generation differs from the node's reported
+  generation, or cannot be attributed, is marked `stranded`. Its only choices are
+  explicit recovery or delete.
+- A machine believed running without a current observation is
+  `runtime_ambiguous_requires_verified_fencing`.
+- Stopped machines do not block an upgrade, but their disks stay on the host
+  (`retained_disks`).
+
+`upgrade.allowed` is true only when no machine blocks, the node is cordoned and
+its heartbeat is current (within two minutes and not revoked). Otherwise
+`upgrade.reasons` lists why. A node with more than 1,000 machines is refused
+rather than summarised.
+
+The plan is advisory. **No installer path consults it**, and nothing stops a host
+change when `allowed` is false ([known gaps](known-gaps.md#upgrade-and-maintenance)).
+The drain and upgrade drills that would exercise it on an installed node have not
+run.
 
 ## Control plane
 

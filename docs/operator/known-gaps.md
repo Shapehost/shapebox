@@ -42,10 +42,10 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | No node-service upgrade. `service-apply` refuses existing paths and any plan with a different digest. | `internal/serviceinstall/apply.go`, `replay.go` |
-| The installer does not consult an upgrade preflight. The maintenance plan (`vmctl user node-maintenance-plan`) exists only in open PR #334. Even after it merges, nothing in the installer checks it before it replaces runtime artifacts. | [PR #334](https://github.com/ccycv/agents-cloud/pull/334) |
-| No node-scoped listing of machines and checkpoints on this branch. PR #334's maintenance plan would add one. | `cmd/vmctl/user.go` |
+| The installer does not consult an upgrade preflight. The maintenance plan (`vmctl user node-maintenance-plan`) is advisory and read-only. Nothing in the installer checks it before it replaces runtime artifacts. | [upgrade](upgrade.md#maintenance-plan), [resilience drills](../runbooks/resilience-drills.md) |
 | No drain-only cordon. `maintenance=true` also refuses resume, so suspended machines must be resumed and stopped before you cordon, inside a supervised window. | `internal/machines/checkpoint_resume.go` |
-| RAM checkpoints cannot survive a reboot or a host stack change. Old-boot checkpoint recovery and BMC fencing are absent. | [checkpoint ownership](../checkpoint-ownership.md), PR #334 |
+| RAM checkpoints cannot survive a reboot or a host stack change. Old-boot checkpoint recovery and BMC fencing are absent. | [checkpoint ownership](../checkpoint-ownership.md), [resilience drills](../runbooks/resilience-drills.md) |
+| The drain, upgrade and other M7-02 resilience drills are specified but have not run on an installed node. | [resilience drills](../runbooks/resilience-drills.md) |
 | No control-plane upgrade or rollback procedure. Migrations are forward-only and an older binary refuses a newer schema. Recovery means restoring into a fresh installation. | `migrations/migrate.go` |
 | Node revocation is API- and dashboard-only (no `vmctl` subcommand), with no un-revoke. | `internal/httpapi`, `cmd/vmctl/user_onboarding.go` |
 
@@ -53,7 +53,7 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| The helper trusts a single execution public key, so a key cut-over needs a helper restart. On this branch, rotating the CP execution key also makes retained grant records fail closed. PR #334 adds `execution_retired_public_keys` to fix that, and it is not merged. | `internal/serviceinstall/runtime_config.go`, [PR #334](https://github.com/ccycv/agents-cloud/pull/334) |
+| The helper trusts a single execution public key, so a key cut-over needs a helper restart. The control plane can keep verifying its own retained grant records after a scheduled rotation (`execution_retired_public_keys`, at most four, verification only), but no product command performs the rotation and the rotation drill has not run on an installed node. | `internal/serviceinstall/runtime_config.go`, `internal/machines/execution_key_rotation.go`, [resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation) |
 | No node CA or execution-key rotation feature. After a fenced restore, both installations hold the same keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
 | Development TLS certificates (30 days) are not rotated, and the initializer cannot renew them. | [Compose](../control-plane-compose.md) |
 
@@ -69,7 +69,6 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| `/healthz` is liveness only. `/readyz` (database readiness) exists only in PR #334. | `internal/httpapi/server.go` |
 | No dashboards, alert rules or distributed tracing. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#remaining-work) |
 | No product log retention or shipping configuration. | [diagnostics](diagnostics.md) |
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
