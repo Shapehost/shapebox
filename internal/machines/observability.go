@@ -26,6 +26,7 @@ var OperationTypes = []string{
 	"machine.checkpoint.ordinary-resume-cleanup", "machine.checkpoint.ordinary-resume-dispose", "machine.checkpoint.ordinary-resume-recovery",
 	"machine.checkpoint.ordinary-resume-recovery-repair", "machine.checkpoint.resume-dispose", "machine.checkpoint.resume-retire",
 	"snapshot.create", "snapshot.delete", "snapshot.publish", "snapshot.publish.cancel",
+	"snapshot.publication.delete", "snapshot.publication.delete.revoke",
 }
 
 // OperationStatuses mirrors the operations.status CHECK constraint.
@@ -207,7 +208,7 @@ func OperationClass(action string) string {
 		return "snapshot_create"
 	case action == "snapshot.delete":
 		return "snapshot_delete"
-	case strings.HasPrefix(action, "snapshot.publish"):
+	case strings.HasPrefix(action, "snapshot.publish"), strings.HasPrefix(action, "snapshot.publication."):
 		return "publication"
 	case strings.HasPrefix(action, "admin."):
 		return "admin"

@@ -23,15 +23,22 @@ type Config struct {
 	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
 	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
-	ExecutionSigningKeyFile  string         `json:"execution_signing_key_file,omitempty"`
-	Listen                   string         `json:"listen"`
-	ExternalOrigin           string         `json:"external_origin"`
-	DatabaseURLFile          string         `json:"database_url_file"`
-	TLSCertFile              string         `json:"tls_cert_file"`
-	TLSKeyFile               string         `json:"tls_key_file"`
-	DevLoopback              bool           `json:"dev_loopback"`
-	NodeCACertFile           string         `json:"node_ca_cert_file"`
-	NodeCAKeyFile            string         `json:"node_ca_key_file"`
+	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
+	// Zero selects the default; explicit values must stay within store bounds.
+	PublicationRetentionGraceSeconds int64  `json:"publication_retention_grace_seconds,omitempty"`
+	ExecutionSigningKeyFile          string `json:"execution_signing_key_file,omitempty"`
+	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
+	// (base64url, unpadded) of execution signing keys replaced by a scheduled
+	// rotation. They re-verify CP-retained grant records only.
+	ExecutionRetiredPublicKeys []string `json:"execution_retired_public_keys,omitempty"`
+	Listen                     string   `json:"listen"`
+	ExternalOrigin             string   `json:"external_origin"`
+	DatabaseURLFile            string   `json:"database_url_file"`
+	TLSCertFile                string   `json:"tls_cert_file"`
+	TLSKeyFile                 string   `json:"tls_key_file"`
+	DevLoopback                bool     `json:"dev_loopback"`
+	NodeCACertFile             string   `json:"node_ca_cert_file"`
+	NodeCAKeyFile              string   `json:"node_ca_key_file"`
 	// RecoveryReceiptFile marks an installation created by a control-plane
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
@@ -88,7 +95,22 @@ func (c Config) Validate() error {
 			return errors.New("publication requires explicit backend identity and execution signing")
 		}
 	}
+	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
+		return errors.New("publication retention grace must be between one hour and one year")
+	}
 
+	if len(c.ExecutionRetiredPublicKeys) > 0 {
+		if c.ExecutionSigningKeyFile == "" || len(c.ExecutionRetiredPublicKeys) > 4 {
+			return errors.New("retired execution keys require execution signing and at most four entries")
+		}
+		seen := map[string]bool{}
+		for _, key := range c.ExecutionRetiredPublicKeys {
+			if !regexp.MustCompile(`^[A-Za-z0-9_-]{43}$`).MatchString(key) || seen[key] {
+				return errors.New("retired execution keys must be distinct unpadded base64url Ed25519 public keys")
+			}
+			seen[key] = true
+		}
+	}
 	if c.ExecutionSigningKeyFile != "" && (c.DevLoopback || c.NodeCACertFile == "" || c.NodeCAKeyFile == "" || !filepath.IsAbs(c.ExecutionSigningKeyFile) || filepath.Clean(c.ExecutionSigningKeyFile) != c.ExecutionSigningKeyFile || c.ExecutionSigningKeyFile == c.NodeCAKeyFile) {
 		return errors.New("execution signing requires TLS node enrollment and a separate protected absolute key path")
 	}

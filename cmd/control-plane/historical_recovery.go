@@ -37,7 +37,7 @@ func historicalRecoveryAllowed(r *http.Request) bool {
 	p := r.URL.Path
 	if r.Method == http.MethodGet {
 		switch p {
-		case "/healthz", "/v1/session", "/v1/projects", "/v1/nodes":
+		case "/healthz", "/readyz", "/v1/session", "/v1/projects", "/v1/nodes":
 			return true
 		}
 	}

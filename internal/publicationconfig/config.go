@@ -33,9 +33,15 @@ type Destination struct {
 	AllowLoopbackHTTP bool   `json:"allow_loopback_http"`
 	Contract          string `json:"contract"`
 }
+
+// CAFile optionally pins the HTTPS trust anchors for the destination. Like
+// credentials, it is trust material rather than destination identity: rotating a
+// CA bundle preserves the canonical destination digest. It is refused for
+// plaintext loopback destinations and replaces, never extends, system roots.
 type File struct {
 	Destination     Destination `json:"destination"`
 	CredentialsFile string      `json:"credentials_file"`
+	CAFile          string      `json:"ca_file,omitempty"`
 }
 type credentials struct {
 	AccessKeyID     string `json:"access_key_id"`
@@ -66,6 +72,15 @@ func storeConfig(d Destination) snapshotstore.Config {
 	return snapshotstore.Config{Bucket: d.Bucket, Prefix: d.Prefix, Region: d.Region, Endpoint: d.Endpoint, AllowLoopbackHTTP: d.AllowLoopbackHTTP, RequestTimeout: 30 * time.Second}
 }
 
+// validCAFile checks only path policy. The bundle is read by Load, not by identity
+// validation, so a missing CA cannot block historical receipt cleanup.
+func validCAFile(f File, backend string) bool {
+	if f.CAFile == "" {
+		return true
+	}
+	return filepath.IsAbs(f.CAFile) && filepath.Clean(f.CAFile) == f.CAFile && !serviceNamespace(f.CAFile) && f.CAFile != f.CredentialsFile && f.CAFile != backend && strings.HasPrefix(f.Destination.Endpoint, "https://")
+}
+
 // readDestination validates configuration without opening the credential file or
 // contacting the destination. Cleanup of durable results needs only identity.
 func readDestination(path string) (File, machines.PublicationBackend, error) {
@@ -74,7 +89,7 @@ func readDestination(path string) (File, machines.PublicationBackend, error) {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	f, identity, err := ParseFile(raw)
-	if err != nil || !validCredentialPair(path, f.CredentialsFile) {
+	if err != nil || !validCredentialPair(path, f.CredentialsFile) || !validCAFile(f, path) {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	return f, identity, nil
@@ -87,7 +102,7 @@ func ParseFile(raw []byte) (File, machines.PublicationBackend, error) {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	identity, err := f.Destination.Identity()
-	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile {
+	if err != nil || !filepath.IsAbs(f.CredentialsFile) || filepath.Clean(f.CredentialsFile) != f.CredentialsFile || !validCAFile(f, "") {
 		return File{}, machines.PublicationBackend{}, errUnavailable
 	}
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
@@ -129,7 +144,13 @@ func Load(path string) (machines.PublicationBackend, *snapshotstore.Store, error
 	provider := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
 		return aws.Credentials{AccessKeyID: secret.AccessKeyID, SecretAccessKey: secret.SecretAccessKey, SessionToken: secret.SessionToken, Source: "protected-publication-file"}, nil
 	})
-	store, e := snapshotstore.New(storeConfig(f.Destination), provider)
+	c := storeConfig(f.Destination)
+	if f.CAFile != "" {
+		if c.RootCAPEM, e = config.ReadSecret(f.CAFile); e != nil {
+			return fail()
+		}
+	}
+	store, e := snapshotstore.New(c, provider)
 	if e != nil {
 		return fail()
 	}

@@ -1,0 +1,84 @@
+# Uninstall and teardown
+
+Status: DRAFT. **The product has no uninstall command.** Neither installer front
+end (`vmctl node service-apply`, `vmctl node install --apply-plan`) removes
+anything, on success or on failure. This page states what exists so an operator
+can take a node out of service without stranding tenant state.
+
+## Order: typed workload teardown first
+
+The control plane holds reservations and ownership for every machine, checkpoint,
+snapshot and publication on a node. Removing services or files under live records
+strands those holds, and a later recovery cannot reconcile them. Before you touch
+an installation:
+
+1. Stop and delete machines through the typed API (`vmctl user stop`,
+   `vmctl user delete`). Delete or explicitly dispose of checkpoints
+   (`vmctl user checkpoint-delete`, or the cold/ordinary disposal commands for a
+   checkpoint in recovery). Delete snapshots (`vmctl user snapshot-delete`).
+   Cancel pending publications (`vmctl user publication-cancel`).
+2. Confirm that no runtime processes remain and that the control plane reports
+   no reservations for the node. If a runtime is ambiguous, do **not** treat
+   absence on the host as proof that it stopped. Use the typed recovery runbooks
+   (for example [ordinary recovery delivery](../runbooks/ordinary-recovery-delivery.md),
+   [retained peer cleanup](../runbooks/retained-peer-cleanup.md)).
+3. Revoke the node identity if the node will not return ([nodes](nodes.md#revocation)).
+
+## What the installer created, and what it leaves
+
+`serviceinstall.Apply` creates the following paths. Nothing in the product
+removes them:
+
+| Path | Notes |
+| --- | --- |
+| `/etc/systemd/system/agents-cloud-{helper,node}.service` (and `agents-cloud-network.service` with managed forwarding) | Plus enablement links if `enable_service: true` |
+| `/etc/agents-cloud-services/` | Generated configuration, pinned trust, ticket and optional runtime trust and publication credentials |
+| `/opt/agents-cloud-services/releases/<sha256>/node-agent` | Pinned agent binary |
+| `DATA/service-install/` | Install journal (`intent.json`, `complete.json`) |
+| `DATA/service-agent/` | Node identity, sequence and command journals, owned by UID 61002 |
+| `DATA/service-network/` | Forwarding journal (managed forwarding only) |
+| `/var/lib/agents-cloud-node` | Empty bind target |
+
+The installer never creates or deletes the `agents-cloud` account. It never
+formats, partitions or mounts storage. A preflight `storage.filesystem` finding
+says "no format or mount attempted". Data on the XFS data directory outside these
+paths is not the installer's.
+
+## Managed IPv4 forwarding
+
+The one reversible installer change has an explicit command:
+
+```sh
+vmctl node network-recover --config /etc/agents-cloud-services/network.json
+```
+
+It requires the node and helper services to be inactive, and the **same boot**
+and interface identities. It restores the original forwarding sysctls, writes a
+rollback tombstone and prints `{"status":"rolled_back","scope":"owned_same_boot_forwarding"}`.
+An interrupted rollback stays fail-closed for investigation. After a reboot,
+forwarding falls outside this contract
+([managed forwarding](../architecture/managed-ipv4-forwarding.md),
+`internal/serviceinstall/forwarding.go`).
+
+## Removing the remaining files
+
+No product procedure exists ([known gaps](known-gaps.md#uninstall)). The lab
+teardowns that have run did not delete anything. They are one-run, host-pinned
+tools that archive every path into root-only anchors with
+`renameat2(RENAME_NOREPLACE)` and keep inodes and bytes. Examples are
+[retained d03d installation teardown](../runbooks/retained-d03-installation-teardown.md)
+and [e604 archive recovery](../retained-e604-archive-recovery.md). They show the
+safety checks a product uninstall would need: drained workspace, forwarding
+rolled back, no owned processes, mounts or firewall rules, an exact allowlist, and
+an independent absence observation. They are **not** usable on another
+installation.
+
+Never delete an install journal, `.creating` anchor or node state directory to
+force a retry or adoption.
+
+## Development Compose
+
+`docker compose -f packaging/compose.yaml down` stops the project and keeps its
+named volumes. Adding `--volumes` destroys this project's database, configuration
+and secret volumes. Use it only for an explicitly disposable installation, after
+you verify the project name ([Compose](../control-plane-compose.md)).

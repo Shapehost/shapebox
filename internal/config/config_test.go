@@ -92,6 +92,27 @@ func TestPublicationRequiresExplicitSignedBackend(t *testing.T) {
 	}
 }
 
+func TestRetiredExecutionKeysRequireSigningAndBoundedDistinctKeys(t *testing.T) {
+	key := strings.Repeat("A", 43)
+	other := strings.Repeat("B", 43)
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://control.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", NodeCACertFile: "/private/ca", NodeCAKeyFile: "/private/ca-key", ExecutionSigningKeyFile: "/private/execution", ExecutionRetiredPublicKeys: []string{key, other}}
+	if e := c.Validate(); e != nil {
+		t.Fatal(e)
+	}
+	for name, keys := range map[string][]string{"duplicate": {key, key}, "padded": {key + "="}, "short": {key[:42]}, "too_many": {key, other, strings.Repeat("C", 43), strings.Repeat("D", 43), strings.Repeat("E", 43)}} {
+		bad := c
+		bad.ExecutionRetiredPublicKeys = keys
+		if bad.Validate() == nil {
+			t.Fatal(name)
+		}
+	}
+	unsigned := c
+	unsigned.ExecutionSigningKeyFile = ""
+	if unsigned.Validate() == nil {
+		t.Fatal("retired keys without execution signing")
+	}
+}
+
 func TestRecoveryReceiptPathValidation(t *testing.T) {
 	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://restored.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", RecoveryReceiptFile: "/private/restore-receipt.json"}
 	if err := c.Validate(); err != nil {

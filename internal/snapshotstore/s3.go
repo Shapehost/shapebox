@@ -47,6 +47,9 @@ type Config struct {
 	Endpoint          string
 	AllowLoopbackHTTP bool
 	RequestTimeout    time.Duration
+	// RootCAPEM, when present, pins the HTTPS trust anchors for this endpoint and
+	// replaces system roots. It is trust configuration, not destination identity.
+	RootCAPEM []byte
 }
 type s3API interface {
 	PutObject(context.Context, *s3.PutObjectInput, ...func(*s3.Options)) (*s3.PutObjectOutput, error)
@@ -56,6 +59,7 @@ type Store struct {
 	api            s3API
 	bucket, prefix string
 	transport      *http.Transport
+	now            func() time.Time // nil means time.Now; package tests only
 }
 
 var _ snapshotpublication.Backend = (*Store)(nil)
@@ -94,13 +98,24 @@ func New(c Config, credentials aws.CredentialsProvider) (*Store, error) {
 			return nil, ErrInvalid
 		}
 	}
+	tlsConfig := &tls.Config{MinVersion: tls.VersionTLS12}
+	if len(c.RootCAPEM) != 0 {
+		if u.Scheme != "https" {
+			return nil, ErrInvalid
+		}
+		pool, e := parseRootCAs(c.RootCAPEM)
+		if e != nil {
+			return nil, e
+		}
+		tlsConfig.RootCAs = pool
+	}
 	if c.RequestTimeout == 0 {
 		c.RequestTimeout = 30 * time.Second
 	}
 	if c.RequestTimeout < 100*time.Millisecond || c.RequestTimeout > 2*time.Minute {
 		return nil, ErrInvalid
 	}
-	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: &tls.Config{MinVersion: tls.VersionTLS12}, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
+	transport := &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: 5 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSClientConfig: tlsConfig, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, IdleConnTimeout: 30 * time.Second, MaxIdleConns: 2, MaxIdleConnsPerHost: 2, MaxConnsPerHost: 2, ForceAttemptHTTP2: true}
 	client := &http.Client{Transport: boundedResponseTransport{next: transport}, Timeout: c.RequestTimeout, CheckRedirect: func(*http.Request, []*http.Request) error { return ErrUnavailable }}
 	api := s3.New(s3.Options{Region: c.Region, Credentials: credentials, BaseEndpoint: aws.String(strings.TrimSuffix(c.Endpoint, "/")), UsePathStyle: true, HTTPClient: client, RetryMaxAttempts: 1, RequestChecksumCalculation: aws.RequestChecksumCalculationWhenRequired, ResponseChecksumValidation: aws.ResponseChecksumValidationWhenRequired})
 	return &Store{api: api, bucket: c.Bucket, prefix: c.Prefix + "/", transport: transport}, nil
@@ -335,16 +350,20 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 	if response == nil || response.Body == nil {
 		return nil, ErrUnavailable
 	}
+	limit := maxControlResponseBytes
 	if request.Method == http.MethodGet && response.StatusCode >= 200 && response.StatusCode < 300 {
-		return response, nil
+		if !listingRequest(request) {
+			return response, nil
+		}
+		limit = maxListingResponseLen
 	}
 	original := response.Body
-	raw, readErr := io.ReadAll(io.LimitReader(original, maxControlResponseBytes+1))
+	raw, readErr := io.ReadAll(io.LimitReader(original, limit+1))
 	closeErr := original.Close()
 	if canceled := request.Context().Err(); canceled != nil {
 		return nil, canceled
 	}
-	if readErr != nil || closeErr != nil || int64(len(raw)) > maxControlResponseBytes {
+	if readErr != nil || closeErr != nil || int64(len(raw)) > limit {
 		return nil, ErrUnavailable
 	}
 	response.Body = io.NopCloser(bytes.NewReader(raw))
