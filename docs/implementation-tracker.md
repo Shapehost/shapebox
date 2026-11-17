@@ -1,6 +1,6 @@
 # Implementation tracker
 
-2026-11-17 retained-schema backup operator prepared: protected exact d03d schema dump shares a read-only snapshot with verification inventory, restores into an OID-bound disposable database, independently checks catalog/data/sequence state, and requires verified target removal before success. Six isolated local PostgreSQL tests pass; original lab schema remains untouched. Certificate recovery remains a separate prerequisite. [Backup procedure](runbooks/retained-schema-backup.md).
+2026-11-17 retained-schema backup operator prepared: protected exact d03d schema dump shares a read-only snapshot with verification inventory, restores into an OID-bound disposable database, independently checks catalog/data/sequence state, and requires verified target removal before success. Seven isolated local PostgreSQL tests pass, including an actual non-CREATEDB application role with explicit local peer maintenance; original lab schema remains untouched. Certificate recovery remains a separate prerequisite. [Backup procedure](runbooks/retained-schema-backup.md).
 
 2026-11-17 stopped-node certificate recovery selectors added: supported prepare/redeem use original installed credential/state bindings, an exact ticket ID and no ordinary daemon restart.17 adapter tests and actual-systemd two-selector fixture pass; owned container removed. Fresh retained d03 node certificate is expired; installed renewal remains pending. [Procedure](runbooks/ordinary-recovery-delivery.md#expired-node-certificate-through-the-stopped-unit).
 

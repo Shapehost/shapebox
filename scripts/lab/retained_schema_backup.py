@@ -113,7 +113,7 @@ def canonical_inventory(raw):
 
 
 class Backup:
-    def __init__(self, server, output, tools):
+    def __init__(self, server, output, tools, local_peer_maintenance=False):
         require(os.geteuid() == 0, 'root required')
         self.output = Path(output)
         protected_dir(self.output.parent)
@@ -129,10 +129,16 @@ class Backup:
             s = path.lstat()
             require(stat.S_ISREG(s.st_mode) and s.st_uid == 0 and not s.st_mode & 0o022 and s.st_mode & 0o111, 'unsafe PostgreSQL tool')
             self.tools[name] = str(path)
+        self.peer = local_peer_maintenance
+        if self.peer:
+            path = Path('/usr/sbin/runuser')
+            protected_dir(path.parent)
+            st = path.lstat()
+            require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022 and st.st_mode & 0o111, 'unsafe peer launcher')
         self.target = 'ac_restore_' + uuid.uuid4().hex
         self.stage = 'initialized'
         self.receipt = {'version': 1, 'schema': SCHEMA, 'database': DATABASE,
-                        'restore_database': self.target, 'validated': False, 'restore_removed': False}
+                        'restore_database': self.target, 'maintenance_mode': 'local-peer-postgres' if self.peer else 'original-role', 'validated': False, 'restore_removed': False}
         self.deadline = time.monotonic() + 240
 
     def run(self, tool, args, data=None, database=None):
@@ -152,6 +158,37 @@ class Backup:
     def sql(self, sql, database=None):
         return self.run('psql', ['-X', '-qAt', '-v', 'ON_ERROR_STOP=1'], sql.encode(), database)
 
+    def maintenance(self, sql):
+        if not self.peer:
+            return self.sql(sql, 'postgres')
+        timeout = min(30, self.deadline - time.monotonic())
+        require(timeout > 0, 'maintenance deadline exceeded')
+        # No app credential reaches the maintenance process. This explicitly
+        # selects local Unix peer postgres, never TCP or password authentication.
+        p = subprocess.run(['/usr/sbin/runuser', '--user', 'postgres', '--',
+                            self.tools['psql'], '-X', '-qAt', '-v', 'ON_ERROR_STOP=1',
+                            '--host=/var/run/postgresql', '--port=5432',
+                            '--username=postgres', '--dbname=postgres', '--no-password'],
+                           input=sql.encode(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           env={'PATH': '/usr/bin:/bin', 'LANG': 'C', 'PGCONNECT_TIMEOUT': '5', 'PGPASSFILE': '/dev/null', 'PGSERVICEFILE': '/dev/null'},
+                           timeout=timeout, check=False)
+        require(p.returncode == 0 and len(p.stdout) <= LIMIT, 'local peer maintenance failed')
+        return p.stdout
+
+    def verify_maintenance(self):
+        role = self.sql('SELECT current_user;').decode().strip()
+        require(role == self.env['PGUSER'], 'source role changed')
+        # Bind both connections to the same running cluster and exact source DB.
+        fingerprint = "SELECT json_build_array(oid,current_setting('server_version_num'),current_setting('port'),extract(epoch FROM pg_postmaster_start_time())) FROM pg_database WHERE datname='" + DATABASE + "';"
+        require(self.sql(fingerprint).strip() == self.maintenance(fingerprint).strip(), 'maintenance cluster differs')
+        if self.peer:
+            require(self.maintenance("SELECT current_user='postgres' AND session_user='postgres' AND rolsuper FROM pg_roles WHERE rolname=current_user;").strip() == b't', 'local peer authority mismatch')
+        else:
+            require(self.sql('SELECT rolcreatedb OR rolsuper FROM pg_roles WHERE rolname=current_user;').strip() == b't', 'original role cannot create validation database; explicit peer maintenance required')
+        self.receipt['restore_owner'] = role
+        self.owner_sql = '"' + role.replace('"', '""') + '"'
+        self.owner_literal = "'" + role.replace("'", "''") + "'"
+
     def save_receipt(self):
         self.receipt['stage'] = self.stage
         write_private_json(self.output / 'receipt.json', self.receipt)
@@ -160,6 +197,8 @@ class Backup:
         control = None
         created_oid = None
         try:
+            self.stage = 'maintenance_preflight'
+            self.verify_maintenance()
             self.stage = 'snapshot'
             control = subprocess.Popen([self.tools['psql'], '-X', '-qAt', '-v', 'ON_ERROR_STOP=1'],
                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=self.env)
@@ -187,12 +226,12 @@ class Backup:
             self.stage = 'create_restore_database'
             # Persist intended namespace before the only create mutation; never retry uncertain create.
             intent = self.output / 'restore-intent.json'
-            write_private_json(intent, {'database': self.target})
-            self.sql('CREATE DATABASE "' + self.target + '" TEMPLATE template0;', 'postgres')
-            created_oid = self.sql("SELECT oid FROM pg_database WHERE datname='" + self.target + "';", 'postgres').decode().strip()
+            write_private_json(intent, {'database': self.target, 'owner': self.receipt['restore_owner']})
+            self.maintenance('CREATE DATABASE "' + self.target + '" OWNER ' + self.owner_sql + ' TEMPLATE template0;')
+            created_oid = self.maintenance("SELECT oid FROM pg_database WHERE datname='" + self.target + "' AND pg_get_userbyid(datdba)=" + self.owner_literal + ";").decode().strip()
             require(re.fullmatch('[0-9]+', created_oid), 'created database OID missing')
             self.receipt['restore_oid'] = created_oid
-            write_private_json(self.output / 'restore-created.json', {'database': self.target, 'oid': created_oid})
+            write_private_json(self.output / 'restore-created.json', {'database': self.target, 'oid': created_oid, 'owner': self.receipt['restore_owner']})
             self.stage = 'restore'
             self.run('pg_restore', ['--exit-on-error', '--single-transaction', '--no-owner', '--no-privileges', '--dbname=' + self.target, str(dump)], database=self.target)
             self.stage = 'verify_restore'
@@ -209,10 +248,10 @@ class Backup:
                 if created_oid:
                     # Cleanup gets a separate bounded budget even when validation timed out.
                     self.deadline = time.monotonic() + 20
-                    current = self.sql("SELECT oid FROM pg_database WHERE datname='" + self.target + "';", 'postgres').decode().strip()
+                    current = self.maintenance("SELECT oid FROM pg_database WHERE datname='" + self.target + "' AND pg_get_userbyid(datdba)=" + self.owner_literal + ";").decode().strip()
                     require(current == created_oid, 'restore database identity changed; refusing drop')
-                    self.sql('DROP DATABASE "' + self.target + '";', 'postgres')
-                    require(self.sql("SELECT count(*) FROM pg_database WHERE datname='" + self.target + "';", 'postgres').strip() == b'0', 'restore removal unverified')
+                    self.maintenance('DROP DATABASE "' + self.target + '";')
+                    require(self.maintenance("SELECT count(*) FROM pg_database WHERE datname='" + self.target + "';").strip() == b'0', 'restore removal unverified')
                     self.receipt['restore_removed'] = True
             except Exception:
                 self.receipt['restore_cleanup_uncertain'] = True
@@ -229,9 +268,10 @@ def main():
     p.add_argument('--server-config', required=True)
     p.add_argument('--output', required=True)
     p.add_argument('--postgres-bin', required=True)
+    p.add_argument('--local-peer-maintenance', action='store_true', help='explicit local postgres peer only for isolated database lifecycle')
     args = p.parse_args()
     try:
-        result = Backup(args.server_config, args.output, args.postgres_bin).execute()
+        result = Backup(args.server_config, args.output, args.postgres_bin, args.local_peer_maintenance).execute()
     except Exception:
         raise SystemExit('retained schema backup refused or incomplete; inspect protected receipt')
     print(json.dumps(result, sort_keys=True))

@@ -4,9 +4,10 @@
 backup service. It accepts only loopback PostgreSQL port 5432, database
 `agents_cloud_test`, and original search path `node_smoke_614ebe8acf34` from the
 protected retained `server.json`/`database.url`. It never bootstraps, migrates or
-writes that schema. The database role must already be able to dump the schema
-and create/drop a separate validation database; missing rights are a refusal,
-not authorization to change grants.
+writes that schema. The database role must already be able to dump and restore its own schema.
+By default it must also create/drop the validation database. The retained role
+has no CREATEDB privilege; use the explicit local-peer option below instead of
+changing that role or passing application credentials as administrator.
 
 Before invoking it, prove the exact lab boot, inactive ordinary node/helper and
 absence of the original control-plane listener. Preserve original configuration,
@@ -20,8 +21,22 @@ PostgreSQL binaries' real directory (no symlink wrapper directory):
 python3 /REVIEWED-SOURCE/scripts/lab/retained_schema_backup.py \
   --server-config /opt/agents-cloud-lab/service-split-3577d3e36f91/server.json \
   --output /ROOT-OWNED-PROTECTED-PARENT/d03d-backup-UNIQUE-ATTEMPT \
-  --postgres-bin /usr/lib/postgresql/INSTALLED-MAJOR/bin
+  --postgres-bin /usr/lib/postgresql/INSTALLED-MAJOR/bin \
+  --local-peer-maintenance
 ```
+
+Root preflight observed Python 3.12.3 and PostgreSQL 16.15 at
+`/usr/lib/postgresql/16/bin`; verify those pointers again before use.
+`--local-peer-maintenance` invokes the protected `/usr/sbin/runuser` as local
+`postgres`, connecting only through `/var/run/postgresql` port 5432 to maintenance
+DB `postgres`. It supplies no application environment, password or service file.
+The tool verifies session/current role, superuser authority and matching source
+DB OID, server version, port and postmaster-start epoch on both connections.
+It uses that authority only to create the random validation database with
+`OWNER` equal to the original authenticated application role, inspect its identity,
+and remove it. Dump, restore and inventory continue under the application role.
+No original role privileges, ownership or schema grants are changed. Before drop,
+both the recorded OID and original application owner must still match.
 
 Discover the installed major and tool paths first; do not install or guess a
 version. All directory ancestors must be root-owned and not group/world writable;
@@ -102,3 +117,15 @@ PostgreSQL 17 `748a18a54d38` with Python from cached Playwright `9bd26ad900bb`;
 no network downloads or existing container changes. An initial fixture exposed
 multiline PostgreSQL JSON catalog formatting; canonical JSONB output fixes it.
 That earlier failed log remains `fixture-initial.log`.
+
+The follow-up real non-CREATEDB fixture uses a nonsuperuser application role and
+actual Unix peer authentication for local `postgres`. Default-mode admission
+refuses before dumping; explicit peer maintenance completes restore/removal while
+application CREATEDB/superuser privileges remain false and original rows remain.
+Seven tests pass in 1.521 seconds; the owned container was removed. The preceding
+six-test log is preserved as `fixture-original-role.log`. This closes the source
+capability gap without claiming an installed backup.
+The seven-test raw log SHA-256 is
+`98e1c6650ff7f82ae89043aab4c3123aebdcd3f7e2ddf30a2d169fe1777d1ab3`.
+The final receipt-only extension also records the non-secret original role as
+`restore_owner` in intent, created identity and terminal receipt.
