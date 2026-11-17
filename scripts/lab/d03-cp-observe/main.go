@@ -36,10 +36,17 @@ const (
 	maxRowBytes      = 4 << 20
 )
 
-// pins are the failed-run selectors; production always uses d03.
-type pins struct{ Resume, Checkpoint, PeerOriginal string }
+// pins are the failed-run selectors; production always uses d03. They equal the
+// failed-network-terminal validator's pins and the planner's PINS.
+type pins struct{ Resume, Checkpoint, Start, PeerOriginal, PeerCommand string }
 
-var d03 = pins{"b06461c93e1c8b27d5e69da2dc46b7c3", "2e508772ddd7aca23775e6485bb725ac", "5a393fc9b4f83e409cb76a8d6f4d8746"}
+var d03 = pins{"b06461c93e1c8b27d5e69da2dc46b7c3", "2e508772ddd7aca23775e6485bb725ac", "57a8ea4e208c50ef49133fb5d66a1c73", "5a393fc9b4f83e409cb76a8d6f4d8746", "64b5978f02251d7d20c733cc9a20271b45054f0a2e90e6cd4065984085b9ad4e"}
+
+// d03Boot and d03Checkpoints repeat the validator's failed-run chain checks.
+const (
+	d03Boot        = "d7a1d856-0f6c-4926-9782-064907e41b68"
+	d03Checkpoints = 13
+)
 
 var (
 	schemaPattern = regexp.MustCompile(`^node_smoke_[0-9a-f]{12}$`)
@@ -161,7 +168,7 @@ func beginReadOnly(ctx context.Context, db *sql.DB) (*sql.Tx, error) {
 	if err != nil {
 		return nil, errors.New("begin read-only transaction")
 	}
-	for _, q := range []string{`SET LOCAL statement_timeout='10s'`, `SET LOCAL lock_timeout='1s'`, `SET LOCAL idle_in_transaction_session_timeout='15s'`} {
+	for _, q := range []string{`SET LOCAL search_path='pg_catalog'`, `SET LOCAL statement_timeout='10s'`, `SET LOCAL lock_timeout='1s'`, `SET LOCAL idle_in_transaction_session_timeout='15s'`} {
 		if _, err = tx.ExecContext(ctx, q); err != nil {
 			tx.Rollback()
 			return nil, errors.New("configure read-only transaction")
@@ -205,7 +212,7 @@ func query(ctx context.Context, db *sql.DB, schema string, p pins, r receipts) (
 func sum(raw []byte) string { h := sha256.Sum256(raw); return hex.EncodeToString(h[:]) }
 
 func validReceipts(r receipts, p pins) error {
-	if r.Version != 1 || r.Scope != receiptsScope || r.ResumeOperationID != p.Resume || r.CheckpointID != p.Checkpoint || r.PeerOriginalOperationID != p.PeerOriginal {
+	if r.Version != 1 || r.Scope != receiptsScope || r.ResumeOperationID != p.Resume || r.CheckpointID != p.Checkpoint || r.StartOperationID != p.Start || r.PeerOriginalOperationID != p.PeerOriginal || r.PeerCommandSHA256 != p.PeerCommand {
 		return errors.New("receipts are not the failed d03 selectors")
 	}
 	for _, v := range []string{r.StartOperationID, r.CleanupOperationID, r.PeerDeleteOperationID} {
@@ -251,12 +258,21 @@ func evaluate(s snapshot, observation []byte, r receipts, p pins) (acceptance, e
 	if result.Command.Disposal.SHA256() != r.DisposalSHA256 || result.Command.Disposal.Command.Recovery.SHA256() != r.RecoverySHA256 {
 		return a, errors.New("stored cleanup chain does not match typed receipt")
 	}
+	// The receipts file is not authenticated; bind the stored chain to the pins directly.
+	cmd := result.Command
+	resume := cmd.Disposal.Command.Recovery.Command.Resume
+	if resume.Identity.OperationID != p.Resume || resume.Manifest.CheckpointID != p.Checkpoint || cmd.StartOperationID != p.Start || !result.CompletedAt.Equal(r.CleanupCompletedAt) {
+		return a, errors.New("stored cleanup chain is not the failed d03 run")
+	}
+	if p == d03 && (len(cmd.Checkpoints) != d03Checkpoints || cmd.Disposal.Command.Recovery.Command.Prepared.BootID != d03Boot) {
+		return a, errors.New("stored cleanup chain is not the failed d03 run")
+	}
 	d := s.PeerDeletion
 	if d == nil || d.OperationID != r.PeerDeleteOperationID || d.CreateOperationID != p.PeerOriginal || d.Status != "succeeded" || !d.Completed || d.ReceiptSHA256 == nil || *d.ReceiptSHA256 != r.PeerDeleteSHA256 {
 		return a, errors.New("peer deletion not completed for the d03 selectors")
 	}
 	var peer hostruntime.DeleteReceipt
-	if json.Unmarshal(d.RuntimeReceipt, &peer) != nil || !peer.Valid() || peer.DeleteOperationID != r.PeerDeleteOperationID || peer.OriginalOperationID != p.PeerOriginal || peer.CommandSHA256 != r.PeerCommandSHA256 {
+	if json.Unmarshal(d.RuntimeReceipt, &peer) != nil || !peer.Valid() || peer.DeleteOperationID != r.PeerDeleteOperationID || peer.OriginalOperationID != p.PeerOriginal || peer.CommandSHA256 != p.PeerCommand || !peer.DeletedAt.Equal(r.PeerDeletedAt) {
 		return a, errors.New("stored peer receipt invalid")
 	}
 	if encoded, _ := json.Marshal(peer); sum(encoded) != *d.ReceiptSHA256 {

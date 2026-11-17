@@ -40,8 +40,8 @@ func fixture(t *testing.T) (snapshot, receipts, pins) {
 	}
 	c := cleanup.Command
 	resume := c.Disposal.Command.Recovery.Command.Resume
-	p := pins{resume.Identity.OperationID, resume.Manifest.CheckpointID, strings.Repeat("f", 32)}
-	peer := hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: p.PeerOriginal, CommandSHA256: strings.Repeat("b", 64), DeleteOperationID: strings.Repeat("e", 32), ProfileSHA256: strings.Repeat("a", 64), DeletedAt: cleanup.CompletedAt, RuntimeStopped: true, DisksRemoved: true}
+	p := pins{resume.Identity.OperationID, resume.Manifest.CheckpointID, c.StartOperationID, strings.Repeat("f", 32), strings.Repeat("b", 64)}
+	peer := hostruntime.DeleteReceipt{Version: 1, Scope: "persistent_linux_delete", OriginalOperationID: p.PeerOriginal, CommandSHA256: p.PeerCommand, DeleteOperationID: strings.Repeat("e", 32), ProfileSHA256: strings.Repeat("a", 64), DeletedAt: cleanup.CompletedAt, RuntimeStopped: true, DisksRemoved: true}
 	peerRaw, _ := json.Marshal(peer)
 	r := receipts{Version: 1, Scope: receiptsScope, ResumeOperationID: p.Resume, CheckpointID: p.Checkpoint, StartOperationID: c.StartOperationID, PeerOriginalOperationID: p.PeerOriginal, PeerCommandSHA256: peer.CommandSHA256, CleanupOperationID: c.OperationID, CleanupSHA256: cleanup.SHA256(), RecoverySHA256: c.Disposal.Command.Recovery.SHA256(), DisposalSHA256: c.Disposal.SHA256(), PeerDeleteOperationID: peer.DeleteOperationID, PeerDeleteSHA256: sum(peerRaw), CleanupCompletedAt: cleanup.CompletedAt, PeerDeletedAt: peer.DeletedAt}
 	// PostgreSQL jsonb reorders keys; the typed digest must not depend on byte order.
@@ -122,6 +122,9 @@ func TestRejectsEveryDeviation(t *testing.T) {
 		"receipt scope":        func(_ *snapshot, r *receipts) { r.Scope = "other" },
 		"receipt operation":    func(_ *snapshot, r *receipts) { r.CleanupOperationID = "x" },
 		"receipt time":         func(_ *snapshot, r *receipts) { r.PeerDeletedAt = time.Time{} },
+		"receipt start":        func(_ *snapshot, r *receipts) { r.StartOperationID = strings.Repeat("3", 32) },
+		"cleanup time":         func(_ *snapshot, r *receipts) { r.CleanupCompletedAt = r.CleanupCompletedAt.Add(time.Nanosecond) },
+		"peer time":            func(_ *snapshot, r *receipts) { r.PeerDeletedAt = r.PeerDeletedAt.Add(-time.Second) },
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -132,6 +135,16 @@ func TestRejectsEveryDeviation(t *testing.T) {
 				t.Fatal("accepted")
 			}
 		})
+	}
+}
+
+// The stored chain itself must carry the pinned start, even when an unauthenticated
+// receipts file agrees with a different one.
+func TestRejectsStoredChainOutsidePins(t *testing.T) {
+	s, r, p := fixture(t)
+	p.Start, r.StartOperationID = strings.Repeat("9", 32), strings.Repeat("9", 32)
+	if _, err := evaluate(s, []byte("{}"), r, p); err == nil || !strings.Contains(err.Error(), "failed d03 run") {
+		t.Fatal("stored chain with another start accepted", err)
 	}
 }
 
