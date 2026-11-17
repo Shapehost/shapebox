@@ -102,6 +102,7 @@ type Manifest struct {
 	NetworkConfigSHA256 string                       `json:"network_config_sha256"`
 	InstallPlanSHA256   string                       `json:"install_plan_sha256"`
 	InstallFileDrift    []string                     `json:"install_file_drift"`
+	InstallSecretInputs []string                     `json:"install_secret_inputs_unhashed"`
 	OrphanedOwnership   []string                     `json:"orphaned_ownership_after_account_removal"`
 }
 
@@ -752,10 +753,10 @@ func (e *Env) installBinding(m *Manifest) error {
 		return errors.New("install journal is not bound to this installation")
 	}
 	m.InstallPlanSHA256 = done.PlanDigest
-	current := map[string]string{}
+	current := map[string]Record{}
 	for _, en := range m.Entries {
 		for rel, rec := range en.Inventory {
-			current[filepath.Join(en.Source, rel)] = rec.SHA256
+			current[filepath.Join(en.Source, rel)] = rec
 		}
 	}
 	for _, f := range done.Files {
@@ -771,12 +772,35 @@ func (e *Env) installBinding(m *Manifest) error {
 		if f.Path == ReleaseRoot+"/releases/"+ReleaseSHA256+"/node-agent" && f.SHA256 != ReleaseSHA256 {
 			return errors.New("installed release pin differs")
 		}
-		if cur, ok := current[f.Path]; !ok || cur != f.SHA256 {
+		if unhashedSecretInputs[f.Path] {
+			// The installer records these secret inputs without a hash on
+			// purpose (serviceinstall replay requires the hash to be empty).
+			if f.SHA256 != "" {
+				return fmt.Errorf("secret input unexpectedly hashed in install journal: %s", f.Path)
+			}
+			if cur, ok := current[f.Path]; !ok || cur.Kind != "file" {
+				return fmt.Errorf("secret input missing from installation: %s", f.Path)
+			}
+			m.InstallSecretInputs = append(m.InstallSecretInputs, f.Path)
+			continue
+		}
+		if !hexPin.MatchString(f.SHA256) {
+			return fmt.Errorf("installed file has no recorded sha256: %s", f.Path)
+		}
+		if cur, ok := current[f.Path]; !ok || cur.Kind != "file" || cur.SHA256 != f.SHA256 {
 			m.InstallFileDrift = append(m.InstallFileDrift, f.Path)
 		}
 	}
 	sort.Strings(m.InstallFileDrift)
+	sort.Strings(m.InstallSecretInputs)
 	return nil
+}
+
+// unhashedSecretInputs mirrors serviceinstall replay: these installed files
+// are secret inputs whose journal entries deliberately carry no sha256.
+var unhashedSecretInputs = map[string]bool{
+	ConfigRoot + "/ticket":                       true,
+	ConfigRoot + "/publication-credentials.json": true,
 }
 
 // Plan verifies the exact current state and writes the private manifest. It

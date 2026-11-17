@@ -18,11 +18,46 @@ The refused run left only the staged binary directory and the empty plan state
 directory and lock, which `plan` reuses. The installation, helper, forwarding and
 account are unchanged. Do not reboot lab02.
 
+**Second attempt, 17:12 UTC:** a [read-only survey](../reports/retained-d03-installation-teardown-2026-11-17.md#second-attempt-1712-utc-survey-stopped-before-plan)
+found nothing that `plan` at `e4cb36cb` would refuse. The run stopped before
+building, staging or planning because the plan's `install_file_drift` would be
+`["/etc/agents-cloud-services/ticket", "/etc/systemd/system/agents-cloud-helper.service"]`.
+`serviceinstall` journals the secret ticket input without a hash, so plan
+step 4's exact expectation could not hold. PR #341 (merge
+`ddb2bd5bceab4774cd419b17aeb31ca764377b1c`) resolved this in the tool: the
+unhashed ticket is now reported under `install_secret_inputs_unhashed`, not as
+drift (see plan step 4). The next run must build, stage and plan with a binary
+rebuilt from that merge, in a new `teardown-<rev12>` directory, after re-checking
+the boot ID.
+
+**Third attempt, 17:23 UTC: done.** The [third run](../reports/retained-d03-installation-teardown-2026-11-17.md#third-attempt-1723-utc-teardown-applied-and-independently-observed)
+used a binary built from `ddb2bd5b` (`cdb3eb28…`), staged in
+`private/teardown-ddb2bd5bceab/`. `plan` printed exactly the expected
+`install_file_drift` and `install_secret_inputs_unhashed`, with an empty
+orphaned-ownership list. The manifest is `89a9360e…`. `apply` completed every
+step, and its receipt `complete.json` is `1a2f15b8…`. A separate read-only
+QGA observation confirmed the following:
+
+- the units are `not-found`, and all 13 installation paths are absent;
+- the four anchors are root 0700;
+- account and UID/GID 61002 are gone;
+- `ip_forward=0`, and there are no firewall rules or namespaces;
+- no owned processes or cgroups remain;
+- the report, backup dump and typed receipts hashes and the object store PID are
+  unchanged;
+- the CP schema is still present, and no SQL was issued.
+
+The parent comparison is equal. Installation teardown is **done**, but
+execution-order step 1 stays open until witness retirement completes. Three root-owned `/run` entries keep the
+now-unmapped GID 61002, as recorded in the report. Witness retirement is the one
+remaining step-1 item. It is still pending, and it needs a fresh lab02 absence
+observation, so run it before step 2 reinstalls on lab02.
+
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,
-CP holds are zero and the restricted CP is stopped. Witness retirement
-([runbook](failed-d03-witness-retirement.md)) stays blocked until this teardown has
-run and been independently observed.
+CP holds are zero and the restricted CP is stopped. This teardown has now run
+and been independently observed, which was the precondition for witness
+retirement ([runbook](failed-d03-witness-retirement.md)).
 
 ## Coordinator decisions applied
 
@@ -131,7 +166,11 @@ lock and the manifest. It refuses unless all of the following hold:
 - `network.json` and the install journal bind this installation. Every installed
   file is inside the allowlist; content drift is recorded as `install_file_drift`.
   The expected drift is only the helper unit, which runs the recovery unit until
-  restored.
+  restored. The secret inputs `ticket` and `publication-credentials.json`
+  are journalled by the installer without a hash (as `serviceinstall` replay
+  requires); they are listed under `install_secret_inputs_unhashed` instead,
+  must be present regular files with no journal hash, and any other unhashed
+  journal entry refuses. `plan` prints both lists.
 - Pinned preserved files match. Direct-child listings of `/var/lib/agents-cloud`,
   `…/runs`, `/opt/agents-cloud-lab` and `/opt` are recorded. Listed paths that
   stay owned by 61002 after account removal go into
@@ -234,6 +273,7 @@ on lab01, the parent (other than read-only observation) or the witness endpoint.
 
    Confirm that the printed allowlist matches the one above, that
    `install_file_drift` is exactly `["/etc/systemd/system/agents-cloud-helper.service"]`,
+   `install_secret_inputs_unhashed` is exactly `["/etc/agents-cloud-services/ticket"]`,
    and review `orphaned_ownership_after_account_removal`.
 
 5. Apply the reviewed manifest:

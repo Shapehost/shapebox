@@ -89,3 +89,20 @@ The first teardown run [refused at `plan`](../reports/retained-d03-installation-
 on the managed run's fixture symlinks. Nothing was applied, so the absence fields
 are still false and retirement remains blocked. The endpoint was not contacted.
 The original witness, failed report and consumed journal are unchanged.
+
+## Status, 17 November 2026 17:27 UTC
+
+The third teardown run [applied and was independently observed](../reports/retained-d03-installation-teardown-2026-11-17.md#third-attempt-1723-utc-teardown-applied-and-independently-observed).
+Services, installation paths, account 61002 and forwarding are absent on boot
+`d7a1d856…`, and the parent comparison is equal. Retirement was **not**
+attempted, and the endpoint was not contacted. These inputs are still missing:
+
+- the fresh `cp_acceptance` and `absence` observation, assembled into
+  `observation.json`;
+- root review, and the pinned `failed-network-terminal` validator and collector;
+- a fresh endpoint observation within five minutes of the lab02 observation;
+- the separate execution review that the plan's `execution_allowed: false`
+  requires.
+
+Run retirement before execution-order step 2 reinstalls services on lab02:
+after that, the absence fields can no longer be observed fresh.

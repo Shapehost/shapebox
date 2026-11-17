@@ -51,3 +51,45 @@ func TestMetricsListenLoopbackOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsFilesystemsBoundedNames(t *testing.T) {
+	base := Config{ServerURL: "https://cp.example", ServerCAFile: "/a", NodeCAFile: "/b", TicketFile: "/c", StateDirectory: "/d", MetricsListen: "127.0.0.1:9465"}
+	ok := base
+	ok.MetricsFilesystems = map[string]string{"runtime": "/var/lib/agents-cloud-helper", "checkpoint": "/srv/checkpoints"}
+	if err := ok.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []map[string]string{{"tenant-a": "/x"}, {"runtime": "relative"}, {"runtime": "/x/../y"}} {
+		c := base
+		c.MetricsFilesystems = bad
+		if c.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+	noListener := ok
+	noListener.MetricsListen = ""
+	if noListener.Validate() == nil {
+		t.Fatal("filesystems without listener accepted")
+	}
+}
+
+func TestRelayObserverCountsTunnels(t *testing.T) {
+	var total int
+	SetRelayObserver(func(relay string, delta int) {
+		if relay == RelayTerminal {
+			total += delta
+		}
+	})
+	defer SetRelayObserver(nil)
+	release := relayConnected(RelayTerminal)
+	if total != 1 {
+		t.Fatal(total)
+	}
+	release()
+	release()
+	if total != 0 {
+		t.Fatal("release must be idempotent", total)
+	}
+	SetRelayObserver(nil)
+	relayConnected(RelayTerminal)()
+}

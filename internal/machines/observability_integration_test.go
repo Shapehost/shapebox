@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestObservabilitySnapshotMatchesAdmissionAccounting(t *testing.T) {
@@ -126,5 +127,125 @@ func TestObservabilitySnapshotConcurrentWithAdmission(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+	}
+}
+
+func TestObservabilityHoldsStatesAndSessions(t *testing.T) {
+	s, _, ctx, policy := admissionFixture(t)
+	template := admissionTemplate(t, s, ctx, policy)
+	for i := 0; i < 2; i++ {
+		if _, _, e := s.Create(ctx, "operator", "project", fmt.Sprintf("%032x", i+1), template.ID); e != nil {
+			t.Fatal(e)
+		}
+	}
+	got, e := s.ObservabilitySnapshot(ctx)
+	if e != nil {
+		t.Fatal(e)
+	}
+	holds := map[string]HoldCount{}
+	for _, h := range got.Holds {
+		holds[h.Kind] = h
+	}
+	if len(got.Holds) != len(HoldKinds) || holds["machine"].Count != got.ReservedMachines || holds["machine"].Count != 2 {
+		t.Fatalf("holds %+v reserved machines %d", got.Holds, got.ReservedMachines)
+	}
+	var diskSum int64
+	for _, h := range got.Holds {
+		diskSum += h.DiskMiB
+	}
+	if diskSum != got.Reserved.DiskMiB {
+		t.Fatalf("hold disk %d must equal admission disk accounting %d", diskSum, got.Reserved.DiskMiB)
+	}
+	states := map[string]int64{}
+	for _, m := range got.Machines {
+		states[m.State] = m.Count
+	}
+	if states["pending"] != 2 || len(got.Machines) != len(MachineStates) {
+		t.Fatalf("machines %+v", got.Machines)
+	}
+	if len(got.Checkpoints) != len(CheckpointStates) || len(got.Snapshots) != len(SnapshotStates) || len(got.Sessions) != len(SessionKinds) {
+		t.Fatalf("state families incomplete: %+v %+v %+v", got.Checkpoints, got.Snapshots, got.Sessions)
+	}
+	for _, sess := range got.Sessions {
+		if sess.Count != 0 {
+			t.Fatalf("unexpected sessions %+v", got.Sessions)
+		}
+	}
+}
+
+func TestOperationStepSamplesFromTransitions(t *testing.T) {
+	s, db, ctx, policy := admissionFixture(t)
+	template := admissionTemplate(t, s, ctx, policy)
+	m, _, e := s.Create(ctx, "operator", "project", fmt.Sprintf("%032x", 7), template.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A zero cursor initialises to "now - settle" without replaying history.
+	samples, cursor, e := s.OperationStepSamples(ctx, StepCursor{}, 100)
+	if e != nil || len(samples) != 0 || cursor.At.IsZero() {
+		t.Fatalf("init: %v %v %+v", e, samples, cursor)
+	}
+	if _, _, e = s.OperationStepSamples(ctx, cursor, 0); e == nil {
+		t.Fatal("unbounded limit accepted")
+	}
+	// Backdate the operation and record pending→running→succeeded transitions
+	// that are already past the settle window.
+	op := m.OperationID
+	if _, e = db.ExecContext(ctx, `UPDATE operations SET created_at=clock_timestamp()-interval '120 seconds' WHERE id=$1`, op); e != nil {
+		t.Fatal(e)
+	}
+	var revision int64
+	if e = db.QueryRowContext(ctx, `SELECT revision FROM operations WHERE id=$1`, op).Scan(&revision); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status,created_at) VALUES
+ ($1,'test:run',decode(repeat('b',64),'hex'),$2::bigint,$2::bigint+1,'running',clock_timestamp()-interval '100 seconds'),
+ ($1,'test:done',decode(repeat('c',64),'hex'),$2::bigint+1,$2::bigint+2,'succeeded',clock_timestamp()-interval '60 seconds')`, op, revision); e != nil {
+		t.Fatal(e)
+	}
+	// A transition newer than the settle window is not observed yet.
+	other, _, e := s.Create(ctx, "operator", "project", fmt.Sprintf("%032x", 8), template.ID)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status) SELECT id,'test:fresh',decode(repeat('d',64),'hex'),revision,revision+1,'failed' FROM operations WHERE id=$1`, other.OperationID); e != nil {
+		t.Fatal(e)
+	}
+	start := StepCursor{At: cursor.At.Add(-time.Hour)}
+	samples, next, e := s.OperationStepSamples(ctx, start, 100)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got := map[string]float64{}
+	for _, x := range samples {
+		if x.Class != "create" {
+			t.Fatalf("class %+v", x)
+		}
+		got[x.Step+"/"+x.Outcome] = x.Seconds
+	}
+	near := func(k string, want float64) {
+		if v, ok := got[k]; !ok || v < want-2 || v > want+2 {
+			t.Fatalf("%s = %v (want ≈%v) in %+v", k, v, want, samples)
+		}
+	}
+	if len(samples) != 3 {
+		t.Fatalf("samples %+v", samples)
+	}
+	near("queue/running", 20)
+	near("execute/succeeded", 40)
+	near("total/succeeded", 60)
+	// The cursor advances past observed rows: a repeat read returns nothing.
+	again, _, e := s.OperationStepSamples(ctx, next, 100)
+	if e != nil || len(again) != 0 {
+		t.Fatalf("replayed %+v %v", again, e)
+	}
+	// Batches are bounded and resumable.
+	first, mid, e := s.OperationStepSamples(ctx, start, 1)
+	if e != nil || len(first) != 1 {
+		t.Fatalf("bounded batch %+v %v", first, e)
+	}
+	rest, _, e := s.OperationStepSamples(ctx, mid, 100)
+	if e != nil || len(rest) != 2 {
+		t.Fatalf("resumed batch %+v %v", rest, e)
 	}
 }
