@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 stopped-node certificate recovery selectors added: supported prepare/redeem use original installed credential/state bindings, an exact ticket ID and no ordinary daemon restart.17 adapter tests and actual-systemd two-selector fixture pass; owned container removed. Fresh retained d03 node certificate is expired; installed renewal remains pending. [Procedure](runbooks/ordinary-recovery-delivery.md#expired-node-certificate-through-the-stopped-unit).
+
 2026-11-17 restricted control-plane recovery routing composed: exact ordinary recovery/repair/disposal/cleanup and retained-peer stop/deletion APIs preserve existing authentication and disable scheduled work. Real HTTP composition tests caught and fixed missing node recovery-repair route registration. Retained d03d configuration, migration, certificate/session expiry and closed-node prerequisites are documented; no installed startup or cleanup is credited. [Startup prerequisites](runbooks/historical-recovery-server.md#retained-ordinary-resume-delivery).
 
 2026-11-17 ordinary source-cleanup CP/node source: separately bound checkpoint, accepted-source and original-owner removal proofs drive exact remaining reservation release; already-collected allocations retain their historical receipts. Explicit signed repair, earlier-terminal precedence and compact bounded node journals are implemented and locally exercised. Protected backend composition, installed cleanup and final teardown remain open. [Contract and evidence boundaries](ordinary-resume-source-cleanup.md).

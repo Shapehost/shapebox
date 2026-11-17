@@ -91,6 +91,20 @@ class SystemdStoppedDeliveryTests(unittest.TestCase):
         f=r.RecoveryDelivery(self.work);self.assertFalse(f.run(r.load_config(self.input)))
         self.assertEqual(f.receipt['cli_exit']['ExecMainStatus'],'17',(self.work/'error.txt').read_text());self.assert_closed()
 
+    def test_certificate_commands_preserve_installed_bindings(self):
+        ticket=self.state/('recovery-ticket-'+'a'*32+'.json')
+        ticket.write_text('synthetic-fixture-ticket');ticket.chmod(0o600);os.chown(ticket,61002,61002)
+        for command in ('certificate-recovery-prepare','certificate-recovery-redeem'):
+            with self.subTest(command=command):
+                self.c.update(command=command,arguments={} if command.endswith('prepare') else {'ticket_id':'a'*32})
+                self.input.write_text(json.dumps(self.c))
+                work=self.root/command;work.mkdir(mode=0o700)
+                f=r.RecoveryDelivery(work);self.assertTrue(f.run(r.load_config(self.input)))
+                out=json.loads((work/'output.json').read_text())
+                self.assertTrue(out['credential_read']);self.assertTrue(out['state_binding_read'])
+                self.assertEqual(out['ticket_read'],command.endswith('redeem'))
+                self.assert_closed()
+
     def test_cleanup_commands_preserve_installed_bindings(self):
         for command in ('ordinary-resume-cleanup-deliver','ordinary-resume-cleanup-progress','ordinary-resume-cleanup-repair-deliver'):
             with self.subTest(command=command):
