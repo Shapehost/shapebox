@@ -54,31 +54,31 @@ def artifacts(directory):
     return report
 
 
-def owned(report):
+def owned(report, selected=profile):
     product=report['linux_product_candidate'];owners=product['runtime_ownership']
     operations=set();lineages=set();groups=set();namespaces=set()
     for o in owners:
-        require(o['prepared']['boot_id']==profile.BOOT)
+        require(o['prepared']['boot_id']==selected.BOOT)
         operations.add(o['operation_id'])
         for proc in (o['launched']['process'],o['prepared']['helper']):lineages.add((proc['pid'],proc['start_ticks']))
         groups.add(tuple(o['prepared']['cgroup'][k] for k in ('device','inode')))
         namespaces.add(tuple(o['prepared']['namespace'][k] for k in ('device','inode')))
     for cycle in product['managed_checkpoint']['cycles']:
-        r=cycle['resume_runtime'];require(r['host_boot_id']==profile.BOOT)
+        r=cycle['resume_runtime'];require(r['host_boot_id']==selected.BOOT)
         operations.add(r['operation_id']);lineages.add((r['pid'],r['start_ticks']))
         groups.add((r['cgroup_device'],r['cgroup_inode']))
     return operations,lineages,groups,namespaces
 
 
 class Observer:
-    def __init__(self,root=Path('/')):self.root=root
+    def __init__(self,root=Path('/'),selected=profile):self.root=root;self.profile=selected
     def path(self,p):return self.root/p.lstrip('/')
     def observe(self,report):
-        require(read_bounded(self.path('/sys/class/dmi/id/product_uuid'),128).strip().lower()==profile.VM)
+        require(read_bounded(self.path('/sys/class/dmi/id/product_uuid'),128).strip().lower()==self.profile.VM)
         require(read_bounded(self.path('/etc/hostname'),128).strip()=='agents-cloud-m0-02')
-        require(read_bounded(self.path('/proc/sys/kernel/random/boot_id'),128).strip()==profile.BOOT)
-        require(not os.path.lexists(self.path('/proc/'+str(profile.QGA))))
-        operations,lineages,groups,namespaces=owned(report)
+        require(read_bounded(self.path('/proc/sys/kernel/random/boot_id'),128).strip()==self.profile.BOOT)
+        require(not os.path.lexists(self.path('/proc/'+str(self.profile.QGA))))
+        operations,lineages,groups,namespaces=owned(report,self.profile)
         for pid,ticks in lineages:
             try:actual=process_ticks(read_bounded(self.path('/proc/'+str(pid)+'/stat'),4096),pid)
             except FileNotFoundError:continue
@@ -111,7 +111,7 @@ class Observer:
             for path in entries:
                 info=path.lstat();require(not stat.S_ISLNK(info.st_mode))
                 require((info.st_dev,info.st_ino) not in namespaces and not any(op in path.name for op in operations))
-        paths=['/opt/agents-cloud-services','/etc/agents-cloud-services','/var/lib/agents-cloud/service-agent','/var/lib/agents-cloud/service-install','/var/lib/agents-cloud/runs/managed-'+profile.REPORT,'/opt/agents-cloud-lab/'+profile.REPORT]
+        paths=['/opt/agents-cloud-services','/etc/agents-cloud-services','/var/lib/agents-cloud/service-agent','/var/lib/agents-cloud/service-install','/var/lib/agents-cloud/runs/managed-'+self.profile.REPORT,'/opt/agents-cloud-lab/'+self.profile.REPORT]
         require(all(not os.path.lexists(self.path(p)) for p in paths))
         try:pwd.getpwuid(61002)
         except KeyError:pass
@@ -122,7 +122,7 @@ class Observer:
             require(r.returncode==0 and len(r.stdout)<=4096 and len(r.stderr)<=4096)
             value=dict(line.split('=',1) for line in r.stdout.decode().splitlines())
             require(value==dict(LoadState='not-found',ActiveState='inactive',MainPID='0'));units[unit]=value
-        require(read_bounded(self.path('/proc/sys/kernel/random/boot_id'),128).strip()==profile.BOOT)
+        require(read_bounded(self.path('/proc/sys/kernel/random/boot_id'),128).strip()==self.profile.BOOT)
         return dict(lineages=sorted(lineages),operations=sorted(operations),process_inventory_sha256=digest(json_bytes(sorted(processes))),scanned_processes=len(processes),scanned_cgroups=count,absent_paths=paths,units=units)
 
 

@@ -1,0 +1,138 @@
+{
+  "7d0": {
+    "version": 1,
+    "name": "7d0",
+    "run_id": "7d0b22c60caafaeaa90b10bfe13e5778",
+    "report_id": "service-split-91b86a2bd8c4",
+    "report_sha256": "14d02e71ead5c6a9e109ca19231b0a0c25966655359fd68b98643485a477c8eb",
+    "vm_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+    "vm_boot_id": "123d124c-5f90-4a2d-929c-c228b9716ad2",
+    "qga_pid": 13679,
+    "runner_pid": 7870,
+    "minimum_sequence": 1262,
+    "endpoint_unit_sha256": "5e0bf3f606699ae590d6d3fd07296c32fb04d1488a94a23cda2c270076c67a7e",
+    "controller_outcome": "incomplete_no_final_receipt",
+    "original_directory": "/Users/cristian/.local/share/agents-cloud-network-run-7d0b22c6",
+    "artifacts": [
+      {
+        "name": "command.json",
+        "original": "command.json",
+        "bytes": 1486,
+        "sha256": "ec854360283b06abfa116310d8fe283fb83ca756bc3322761a22351b3e465cd0"
+      },
+      {
+        "name": "controller-source.json",
+        "original": "controller-source.json",
+        "bytes": 712,
+        "sha256": "a0da09e5527ffea888ca979af2978c4e3a53c99d2f5d66b51f233ba6a3cb2078"
+      },
+      {
+        "name": "launcher-handle.json",
+        "original": "launcher/live-handle.json",
+        "bytes": 118,
+        "sha256": "e245c0bb832184caa7622f1dc112be3b91b868f5eb9b511b8ea8e5e8567bd42b"
+      },
+      {
+        "name": "launcher-terminal.json",
+        "original": "launcher/terminal.json",
+        "bytes": 87,
+        "sha256": "d7b8e5ddd812e2c43d0bbdcf9c6c0667b725f637529b91afa8ef13e259b1fe9a"
+      },
+      {
+        "name": "controller-run-process.json",
+        "original": "controller/run-process.json",
+        "bytes": 31,
+        "sha256": "73ebb2a4d1390db3b616139da835d43a6d07e736dc4f4d7fd31c2e98d1bcbdbf"
+      },
+      {
+        "name": "controller-run-stdout.log",
+        "original": "controller/run-stdout.log",
+        "bytes": 111,
+        "sha256": "5f819100ca2ff5a58f2931310fb3edbeda08444972714ccc9803e68449e2c9df"
+      },
+      {
+        "name": "controller-run-stderr.log",
+        "original": "controller/run-stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "controller-clock-windows.jsonl",
+        "original": "controller/clock-windows.jsonl",
+        "bytes": 3284,
+        "sha256": "0661fcc4ec94cbbb89ef9f0169edac025d52212f0516a3c932de84a4bc9691b3"
+      },
+      {
+        "name": "controller-clocks-before.json",
+        "original": "controller/clocks-before.json",
+        "bytes": 102,
+        "sha256": "31112dd7406d943fdf008e89e09819c31dbcfe5429844b509a5790706613fc08"
+      },
+      {
+        "name": "controller-witness-samples.jsonl",
+        "original": "controller/witness-samples.jsonl",
+        "bytes": 11852319,
+        "sha256": "c165134c4a10b6255ba62d8a552ec408dcd0d416bb63b2dad7d56bea5b9df117"
+      },
+      {
+        "name": "controller-witness-stderr.log",
+        "original": "controller/witness-stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "controller-stdout.log",
+        "original": "controller-stdout.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "controller-stderr.log",
+        "original": "controller-stderr.log",
+        "bytes": 0,
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      {
+        "name": "report.json",
+        "original": "recovered-report-20261117/result.json",
+        "bytes": 197950,
+        "sha256": "14d02e71ead5c6a9e109ca19231b0a0c25966655359fd68b98643485a477c8eb"
+      },
+      {
+        "name": "gate.json",
+        "original": "recovered-report-20261117/checkpoint-gate-released.json",
+        "bytes": 8563,
+        "sha256": "e21d64718f0361670a382de12054c676b75c575eecac382ecd27d2b2b953d239"
+      },
+      {
+        "name": "recovered-coverage.json",
+        "original": "recovered-report-20261117/clock-coverage-diagnostic.json",
+        "bytes": 348,
+        "sha256": "9180b3f0b81deabc2120ea9036e38497c0a5ea3bc2b0fc1aa6a78b0ee3c4a49d"
+      }
+    ],
+    "absent": [
+      "controller/acceptance.json",
+      "controller/failure.json",
+      "controller/clocks-after.json",
+      "controller/clock-error.json",
+      "controller/clock-final-error.json",
+      "controller-exit.json"
+    ],
+    "predecessor": {
+      "name": "cdc7",
+      "archive_phase_sha256": "451c1f5e5497493ac02ff623a9454c0039f570b03b48ac80c14558ac9f30733a",
+      "fresh_phase_sha256": "af8b2175949f02f5e18a1b7efacc435dbde09de3bdb6d64d841fbf96329f9662",
+      "new_unit_sha256": "5e0bf3f606699ae590d6d3fd07296c32fb04d1488a94a23cda2c270076c67a7e",
+      "files_sha256": {
+        "phase.json": "451c1f5e5497493ac02ff623a9454c0039f570b03b48ac80c14558ac9f30733a",
+        "plan.json": "648369d510ed19d424d8a0278f5e1f84b582b4fe5bd68d7b3bc67f8c73b2c8f3",
+        "baseline.json": "8d85c45a002f821bd3ef3d74601668aa9c400c1ac4189e10485b3825ac306c0a",
+        "old.service": "5db0365b3b44e669f01f84c2ff88c53fc05b466e5111d080ee5524d17d424dcf",
+        "fresh/phase.json": "af8b2175949f02f5e18a1b7efacc435dbde09de3bdb6d64d841fbf96329f9662",
+        "fresh/plan.json": "2dcb65077f038cc5d4b327bbff7c501221a434072156a60a904b29452a80374a",
+        "fresh/new.service": "5e0bf3f606699ae590d6d3fd07296c32fb04d1488a94a23cda2c270076c67a7e"
+      }
+    }
+  }
+}

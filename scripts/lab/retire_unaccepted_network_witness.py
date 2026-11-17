@@ -120,6 +120,7 @@ class UnacceptedHost(FreshHost):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('action',choices=('archive','prepare','activate'))
+    p.add_argument('--profile',choices=('cdc7','7d0'),default='cdc7')
     p.add_argument('--report',type=Path);p.add_argument('--endpoint-observation',type=Path)
     p.add_argument('--terminal-evidence',type=Path,required=True)
     p.add_argument('--expected-machine-id',required=True)
@@ -134,10 +135,15 @@ def main():
     try:
         info=os.fstat(fd);check(stat.S_ISREG(info.st_mode) and info.st_uid==0 and info.st_nlink==1 and stat.S_IMODE(info.st_mode)==0o600)
         fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        host=UnacceptedHost();terminal=profile.private_input(a.terminal_evidence,65536);host.containment_raw=terminal
+        if a.profile=='cdc7':host=UnacceptedHost()
+        else:
+            from incomplete_witness_host import ProfileHost
+            host=ProfileHost(profile_name=a.profile)
+        selected=host.planner
+        terminal=selected.private_input(a.terminal_evidence,65536);host.containment_raw=terminal
         if a.action=='archive':
-            report=profile.private_input(a.report,32<<20);endpoint=profile.private_input(a.endpoint_observation,65536)
-            plan=profile.plan(report,terminal,endpoint);check(plan['endpoint']['machine_id']==a.expected_machine_id)
+            report=selected.private_input(a.report,32<<20);endpoint=selected.private_input(a.endpoint_observation,65536)
+            plan=selected.plan(report,terminal,endpoint);check(plan['endpoint']['machine_id']==a.expected_machine_id)
             result=host.archive(plan,report,terminal,endpoint)
         elif a.action=='prepare':result=host.prepare(a.expected_machine_id)
         else:result=host.activate(a.expected_machine_id,a.expected_new_run_id,a.expected_new_unit_sha256)

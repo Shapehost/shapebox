@@ -22,19 +22,23 @@ def require(value):
 def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal,*,profile="e604",reviewed_source_commit=None):
     import plan_failed_network_witness_retirement as selected
     source_commit,source_pins=SOURCE_COMMIT,SOURCE_PINS
-    require(profile in ("e604","741","cdc7"))
-    if profile in ("741","cdc7"):
+    require(profile in ("e604","741","cdc7","7d0"))
+    if profile in ("741","cdc7","7d0"):
         if profile=="741": import plan_network741_witness_retirement as selected
-        else: import plan_network_cdc7_retirement as selected
+        elif profile=="cdc7": import plan_network_cdc7_retirement as selected
+        else:
+            from network_incomplete_profile import load
+            selected=load(profile)
         require(type(reviewed_source_commit) is str and re.fullmatch("[0-9a-f]{40}",reviewed_source_commit) is not None)
         source_commit=reviewed_source_commit
         names=(*SOURCE_PINS,"plan_network741_witness_retirement.py")
-        if profile=="cdc7": names=(*names,"plan_network_cdc7_retirement.py","collect_network_cdc7_terminal.py","collect_network741_terminal.py","retire_unaccepted_network_witness.py","network_cdc7_retirement_pins.json")
+        if profile in ("cdc7","7d0"): names=(*names,"plan_network_cdc7_retirement.py","collect_network_cdc7_terminal.py","collect_network741_terminal.py","retire_unaccepted_network_witness.py","network_cdc7_retirement_pins.json")
+        if profile=="7d0": names=(*names,"network_incomplete_profile.py","network_incomplete_profiles.json","collect_incomplete_witness.py","incomplete_witness_host.py")
         source_pins={name:digest(read_file(Path(__file__).with_name(name),65536,os.geteuid())) for name in names}
     else: require(reviewed_source_commit is None)
     RUN,REPORT_SHA,ENDPOINT_BINARY,ENDPOINT_UNIT=((globals()[k] if profile=="e604" else getattr(selected,k)) for k in ("RUN","REPORT_SHA","ENDPOINT_BINARY","ENDPOINT_UNIT"))
-    outcome=dict(scope=selected.SCOPE,**selected.OUTCOME) if profile=="cdc7" else dict(original_run_passed=False)
-    scope="fresh_after_unaccepted_external_witness_archive" if profile=="cdc7" else "fresh_after_failed_witness_archive"
+    outcome=dict(scope=selected.SCOPE,**selected.OUTCOME) if profile in ("cdc7","7d0") else dict(original_run_passed=False)
+    scope="fresh_after_unaccepted_external_witness_archive" if profile in ("cdc7","7d0") else "fresh_after_failed_witness_archive"
     require(archive is not None and source_manifest is not None and verification is not None)
     require(all(Path(path).is_absolute() for path in (prior,archive,source_manifest,verification)))
     uid=os.geteuid();archive=Path(archive);protected_package_path(archive,uid)
@@ -53,8 +57,10 @@ def adapt(prior,old,unit,archive,source_manifest,verification,baseline,terminal,
     require(all(type(archived[k]) is type(v) and archived[k]==v for k,v in outcome.items()) and archived['new_run_id'] is None and archived['credential_generated'] is False)
     require(all(archived[k] is True for k in ('archive_identity_preserved','original_credential_preserved','endpoint_stopped')))
     require(type(archived['sequence']) is int and selected.MIN_SEQUENCE<=archived['sequence']<=200000 and re.fullmatch('[0-9a-f]{64}',archived['journal_sha256']) is not None)
-    require(digest(raw('guest-report.json' if profile=='cdc7' else 'failed-report.json',32<<20))==REPORT_SHA)
+    require(digest(raw('guest-report.json' if profile in ('cdc7','7d0') else 'failed-report.json',32<<20))==REPORT_SHA)
     plan=strict(raw('plan.json'));base=strict(raw('baseline.json'))
+    if profile=='7d0':
+        require(plan['profile_sha256']==selected.sha256 and all(type(plan[k]) is type(v) and plan[k]==v for k,v in selected.OUTCOME.items()))
     require(plan['old_run_id']==RUN and plan['report_sha256']==REPORT_SHA and plan['endpoint']['machine_id']==old['machine_id']==base['machine_id'])
     require(plan['endpoint']['binary_sha256']==ENDPOINT_BINARY and plan['endpoint']['unit_sha256']==ENDPOINT_UNIT)
     require(base['state']['journal_sha256']==archived['journal_sha256'] and base['state']['sequence']==archived['sequence'])
