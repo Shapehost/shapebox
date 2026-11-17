@@ -956,3 +956,30 @@ at the first failure.
 
 Execution-order step 1 stays open until that report records a successful,
 verified archive.
+
+## Status, 17 November 2026 20:15 UTC: phase 3 retry archived
+
+The [phase 3 retry report](../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md)
+covers this run. It followed the retry procedure above exactly, once:
+
+- **Step 0.** The driver at `2d8e2a00` and the executed copy both hash to
+  `301e9820…`. The QGA runner is `47478b0b…`.
+- **Steps 1 to 3.** `precheck`, `restage` (`RESTAGE_OK`) and `precheck` each
+  printed exactly the required states.
+- **Step 4.** `window` exited 0 with `ARCHIVE_DONE`. The archive started about
+  6.1 s after the earliest observation.
+
+The receipt says `phase: archived`, sequence 8249, `new_run_id: null` and
+`credential_generated: false`. It hashes to `62eeabff…`, and so does the durable
+`phase.json`.
+
+The read-only post-check passed:
+
+- the service is stopped;
+- the state directory is now `failed-d03ddde7…/old-state`;
+- the credential is preserved and byte-equal to `old.credential`;
+- no new identity exists.
+
+**Execution-order step 1 is DONE.** Lab02 is released for step 2 (M3). The
+endpoint unit remains enabled but stopped, and the archived d03 identity must
+never restart.

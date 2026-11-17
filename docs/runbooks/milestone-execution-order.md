@@ -82,6 +82,14 @@ schema does not make concurrent installations safe.
    **not** archived, and its service is unchanged. A new review must accept the
    driver fix and approve restaging. Then a fresh phase 3 window can run. Step 1
    stays **open**, and lab02 is **not** released for step 2 (M3).
+   **Status at 20:15 UTC: step 1 DONE.** Execution review 2 approved the
+   driver fix and restaging. The
+   [phase 3 retry](../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md)
+   archived the witness: `window` exited 0, the receipt says `phase: archived`
+   (`62eeabff…`), and the read-only post-check passed. The service is stopped,
+   the state has moved into the archive, the credential is preserved and no
+   identity was generated. Lab02 stayed on boot `d7a1d856…` with nothing
+   installed. It is **released** for step 2 (M3).
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
