@@ -204,3 +204,110 @@ revision in this runbook. The staged bytes must match them.
 **Open decision.** Three root-owned `/run` entries still carry the dangling
 GID 61002. The absence glue review must decide, and record, whether these
 entries fail `account_absent`. Phase 2 must not assume either answer.
+
+## Phase 2 glue scripts, 17 November 2026
+
+This section adds source only. Neither script has run on lab02, the parent or
+the endpoint. Nothing in this section counts as an observation.
+
+| Purpose | Script | Tests |
+| --- | --- | --- |
+| Lab02 absence, operator parent check, `observation.json` | `scripts/lab/observe_network_d03_absence.py` | `scripts/lab/test_observe_network_d03_absence.py` |
+| Endpoint `failed_endpoint_readonly_observation` | `scripts/lab/observe_network_d03_endpoint.py` | `scripts/lab/test_observe_network_d03_endpoint.py` |
+
+**Hashes pinned at merge.** The reviewer fills these from the merged revision.
+The staged bytes must match them.
+
+| File | Merged revision | SHA-256 |
+| --- | --- | --- |
+| `observe_network_d03_absence.py` | _pinned at merge_ | _pinned at merge_ |
+| `observe_network_d03_endpoint.py` | _pinned at merge_ | _pinned at merge_ |
+
+Both import only modules already in the twelve-file package, so the staged
+package becomes **fourteen** files: the twelve listed in the phase 1 report plus
+these two. Its manifest must cover all fourteen.
+
+**Dangling GID decision.** The coordinator decided the open question above:
+
+- A root-owned entry that only carries the dangling GID 61002 does **not** make
+  `account_absent` false. Each one is listed in `residual_dangling_gid_paths`.
+- Any other entry owned by UID or GID 61002 makes `account_absent` false. So
+  does a root-owned setgid-61002 regular file, and so does any process with
+  61002 in its real, effective, saved, filesystem or supplementary IDs.
+
+The planner's `absence` object is strict, with exactly twelve keys. The residue
+list is therefore kept in the raw lab02 observation, whose bytes
+`observation_sha256` binds. It is not added to `absence`. The expected residue
+is `/run/netns`, `/run/agents-cloud-helper-network.lock` and
+`/run/agents-cloud-fleet-identity.lock`. Review any other listed path before
+planning.
+
+### Field mapping
+
+`observe` reads facts only. A pure `derive` function turns them into the eight
+lab02 booleans, and `observation` runs `derive` again on the retained bytes. It
+refuses if the stored result differs or if any field is false.
+
+| Field | Evidence the script reads |
+| --- | --- |
+| `controller_exited` | `/proc/4268` absent on lab02. The operator mode also checks that operator PIDs 48179 and 48189 do not exist. Any existing PID counts as present, including a reused one |
+| `all_owned_lineages_absent` | `/proc/19789`, `/proc/4462` and `/proc/17967` absent. No process has UID/GID/groups 61002 or 200000–200099. No firecracker, jailer, `node-agent`, `vmctl` or `control-plane` executable. No executable under the release root, recovery `bin` or work directory. No process in an owned cgroup. No command line naming an installation path, except for the observer and its ancestors. Command lines are never retained |
+| `owned_cgroups_absent` | cgroup v2 only. None of the seven teardown-owned cgroups exists, and no cgroup directory name contains `firecracker` or `jailer` |
+| `owned_namespaces_absent` | `/run/netns` is empty or absent, and `/sys/class/net` is exactly `enp1s0` and `lo` |
+| `services_absent` | For each of the node, helper, network and restricted CP units, `systemctl show` reports `not-found`, `inactive`, `dead`, `MainPID=0`, and no fragment or drop-in. No path under `/etc/systemd`, `/run/systemd`, `/usr/lib/systemd`, `/lib/systemd` or `/usr/local/lib/systemd` is named after a unit or its `.d` directory, or links to one |
+| `install_paths_absent` | All 13 teardown sources and `/run/agents-cloud-helper` are absent. No mount is at or under a source, that runtime directory or an anchor |
+| `account_absent` | No `agents-cloud` or 61002 entry in `passwd`, `group`, `shadow`, `gshadow`, `subuid` or `subgid`. Only file, line number and reason are kept. NSS lookups by name and ID fail. No 61002 process. A whole-filesystem `lstat` walk finds no non-residue 61002 entry. The walk skips `/proc`, `/sys` and the contents of the four teardown anchors. Each anchor must be `root:root` 0700, or absent. Unreadable paths, or more than 256 residue entries, make the field false |
+| `forwarding_removed` | IPv4 `ip_forward`, IPv4 `all` and `default` forwarding, and IPv6 `all` forwarding are all `0`. `nft list ruleset` prints nothing. `iptables-save` and `ip6tables-save` have no `-A` rules |
+| `parent_baseline_preserved` | The operator mode repeats `lab-d03-teardown parent-compare`. It checks the hash of the post-teardown baseline file, requires a later fresh observation, and requires the containers, services and firewall to be equal |
+| `installation_plan_sha256` | Pinned `beec032c…`. Must equal the hash-verified report's `plan_sha256` |
+| `controller_qga_pid` | 4268 |
+| `observation_sha256` | SHA-256 of the exact raw lab02 observation file |
+
+`observation.json` copies `cp_acceptance` from `d03-cp-observe` and checks that
+its `observation_sha256` is the hash of `cp-observation.json`. Its `observed_at`
+is the earliest of four times: the lab02 observation, the operator check, the
+fresh parent observation and the CP observation. All four must be at most 300
+seconds old when it is assembled, allowing 30 seconds of future skew.
+
+The endpoint observer composes the reviewed `D03Host`/`FailedArchiveHost` read
+path: machine ID, unit and binary pins, exact running service, PID and start
+ticks, cgroup, authenticated journal at sequence 8249 or later, and journal
+lock binding. It runs the full history reader: seven pinned directories, four
+nested identities, the sequence-1045 archive, and the current directory and
+lock lineage. It also checks that no `failed-d03…` target exists. It adds two
+read-only checks:
+
+- `/proc/locks` must show exactly one holder of the bound `owner.lock`: an
+  exclusive `FLOCK` held by the service PID;
+- a second runtime and journal read must equal the first.
+
+It validates its output with the planner's own `validate_endpoint` before
+writing. The credential is read to authenticate the journal and is never output
+or digested.
+
+### Use in the phase 2 window
+
+Every output is one new 0600 file, created with `O_EXCL` in a directory owned
+by the caller with no group or other bits. All inputs are owner-only, single-link
+0400/0600 files. Exit status 3 means evidence was written, or assembly was
+refused, because a field is false. Other failures print a fixed error line and
+exit 1.
+
+1. **Operator.**
+   `observe_network_d03_absence.py operator --parent-baseline <copy of labop-teardown3-parent-after-20261117.json> --parent-baseline-sha256 <its full e0ee8c13… hash> --parent-observation <fresh parent-observe output> --output <new file>`.
+   Stage the output into the lab02 working directory as 0600.
+2. **Lab02 QGA, as root.** Run `d03-cp-observe` as in phase 1. Then run
+   `observe_network_d03_absence.py observe --output <workdir>/absence-observation.json`.
+   Retain that file: its hash is `observation_sha256`.
+3. **Lab02.**
+   `observe_network_d03_absence.py observation --report <0400 report copy> --absence-observation <…> --operator-observation <…> --cp-observation <…/cp-observation.json> --cp-acceptance <…/cp-acceptance.json> --output <workdir>/observation.json`.
+   Then run the collector exactly as above.
+4. **Endpoint, as root.**
+   `observe_network_d03_endpoint.py --output <new root 0700 dir>/endpoint.json`,
+   run from the reviewed staged package.
+
+The whole-filesystem walk on lab02 has not been timed. Rehearse `observe`
+during staging verification, outside the window, to confirm it finishes well
+inside 300 seconds. That rehearsal is read-only, but its output is not
+planning evidence. Step 1's staging write and step 4's output directory need
+the same coordinator approval as the other phase-2 writes.
