@@ -382,17 +382,17 @@ Percentages are a rough judgment of implemented source and bounded/scoped eviden
 
 | Milestone | Implementation progress | Exit gate | Already working or implemented | Main remaining work |
 |---|---:|---|---|---|
-| M0: Firecracker primitives and lab | ~70% | Open | Isolated Ubuntu lab, jailed Linux boot, storage/network/checkpoint tests, pinned runtime, Android image boot evidence | Independent second host, full compatibility/baseline report, complete Linux and Android reliability gates |
+| M0: Firecracker primitives and lab | ~60% | Open | Isolated Ubuntu lab, jailed Linux boot, storage/network/checkpoint tests, pinned runtime, Android image boot evidence | Independent second host, full compatibility/baseline report, complete Linux and Android reliability gates |
 | M1: installation and enrollment | ~70% | Open | Control plane, database operations, installer, service separation, enrollment, certificates and recovery paths | Combined persistent installation/replay/restart/revocation acceptance; remaining packaging and deployment gates |
 | M2: Linux VM management | ~70% | Open | Create/start/stop/delete, reservations, isolation, templates, API/CLI/UI and operation events tested in scoped runs | Two-host scheduling, broader capacity/race/failure testing and final integrated acceptance |
 | M3: browser access and persistence | ~65% | Open | Terminal, file transfer, desktop, session controls and persistence have scoped acceptance | Complete ordinary-user workflow on one persistent installation; package installation, reconnect and broader authorization/revocation tests |
 | M4: durable snapshots and forks | ~45% | Open | Local snapshots/forks, local S3-compatible publication and reconstruction tested | Independent object storage, restore on another host with the source unavailable, remote retention/GC and interruption tests |
-| M5: suspend/resume and recovery | ~60% | Open | Checkpoint/resume, idle/wake and several failure-recovery paths tested; actual failed-resume terminal recovery verified | Sustained reliability, remaining failure matrix, installed transition tests and fenced recovery on an independent host |
+| M5: suspend/resume and recovery | ~60% | Open | Checkpoint/resume, idle/wake and bounded dead-resume, pre-launch refusal and cold-boot recovery paths accepted. Typed terminal recovery of the failed d03d launched resume was executed on lab02 with all holds preserved (recorded in draft PR #313); its cleanup is pending | Sustained reliability, remaining failure matrix, installed transition tests and fenced recovery on an independent host |
 | M6: Android product support | ~25% | Open | Android boot primitives and substantial controller/APK/viewer source prepared and locally tested | Managed end-to-end Android workflow, representative apps, display/input/persistence and repeated lifecycle acceptance |
 | M7: multi-tenant beta hardening | ~10% | Open — not started | Some supporting security, recovery and release mechanisms exist from earlier milestones; no M7 task has started | Disaster recovery, power-loss/partition/outage drills, multi-day soak, security review and final release gates |
-| **Overall (simple average M0–M7)** | **~52%** | **0 of 8 closed** | Weighted by the plan's midpoint duration estimates (M7 counts most), the same figures give ~47% | Hard external prerequisites: independent second compute host (D-01), independent TLS object storage (D-05), release-trust/key custody and product/licence decisions (D-03) |
+| **Overall (simple average M0–M7)** | **~51%** | **0 of 8 closed** | Weighted by the plan's midpoint duration estimates (M7 counts most), the same figures give ~46% | External prerequisites and decisions: independent second compute host (D-01); auth/RBAC, CA/key custody, TLS/DNS and preview domain (D-04); independent TLS object storage, encryption and recovery objectives (D-05); capacity/SLO and compatible pools (D-06); product name/licence (D-03); release signing-key custody; a multi-day soak window; human security and evidence review |
 
-Update rule: recompute the overall figure whenever a milestone estimate changes, as the arithmetic mean of the eight milestone values. Record the change in the work and evidence log with the reason.
+Update rule: recompute the overall figure whenever a milestone estimate changes, as the arithmetic mean of the eight milestone values. Record the change in the work and evidence log with the reason. 17 November: M0 lowered from ~70% to ~60% after an independent audit (2 of 12 tasks done, Android 100-cycle not started, the d03d 100-cycle Linux attempt failed at resume 13).
 
 ## M0 — Prove the risky primitives
 
@@ -555,9 +555,9 @@ Append a row when a task starts or changes state. Keep task-table status synchro
 
 | Date | Task / gate | Owner | State | Commit / PR | Validation and evidence | Blocker / next action |
 |---|---|---|---|---|---|---|
-| 2026-11-17 | M6-01, M6-02, M6-04 status sync; implementation-progress table | Documentation | IN_PROGRESS | Tracker-only change | Task rows aligned with the existing M6 source/local-test entries below; no new runtime evidence. Estimate table added beside the milestone dashboard with a separate exit-gate column | M6-03 and M6-05 stay TODO: no recorded work. Managed Android runtime acceptance |
 | 2026-11-06 | Planning documentation | Documentation preparation | Prepared | See documentation PR | Source plan, tracker, prerequisites and report template created; runtime untested | Assign M0 owner and satisfy start gate |
 | 2026-11-06 | M0-01 / P0-01–P0-12 assessment | Codex assessment; engineering owner unassigned | IN_PROGRESS | See assessment PR | Live LAN/staging/Colima inspection and official provider documentation; no VM boot or host mutation | Choose nested-local/cloud setup, pin artifacts and implement bounded harness |
+| 2026-11-17 | M6-01, M6-02, M6-04 status sync; implementation-progress table | Documentation | IN_PROGRESS | Tracker-only change | Task rows aligned with the existing M6 source/local-test entries below; no new runtime evidence. Estimate table added beside the milestone dashboard with a separate exit-gate column; independent audit lowered M0 from ~70% to ~60%, overall simple average ~51% | M6-03 and M6-05 stay TODO: no recorded work. Managed Android runtime acceptance |
 
 ## Latest setup progress
 
