@@ -117,11 +117,23 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) || !authority.Valid() || authority.TerminalAt.After(time.Now().UTC()) {
 			return ErrInvalid
 		}
+		if e := ordinaryPublicationNames(root, id, authority); e != nil {
+			return e
+		}
+		if e := ordinaryReceiptStagePreflight(root, id, authority); e != nil {
+			return e
+		}
 		if r, ok, e := readOrdinaryTerminalCollectionLocked(root, id, pin); e != nil {
 			return e
 		} else if ok {
 			if r.Authority != authority {
 				return ErrConflict
+			}
+			for _, stage := range OrdinaryTerminalPublicationStages(id, authority) {
+				var st unix.Stat_t
+				if e := unix.Fstatat(root, stage, &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
+					return ErrRecoveryRequired
+				}
 			}
 			if e = unix.Fsync(root); e != nil {
 				return e
@@ -173,7 +185,7 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 			if e = ctx.Err(); e != nil {
 				return e
 			}
-			if e = writeCollectionJSON(root, id+".ordinary-collection-intent.json", in); e != nil {
+			if e = writeOrdinaryPublication(root, id, authority, "intent", in, hook); e != nil {
 				return e
 			}
 		}
@@ -277,7 +289,7 @@ func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 		if !result.Valid() {
 			return ErrRecoveryRequired
 		}
-		return writeCollectionJSON(root, id+".ordinary-collected.json", result)
+		return writeOrdinaryPublication(root, id, authority, "receipt", &result, hook)
 	})
 	return result, e
 }
