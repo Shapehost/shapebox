@@ -8,6 +8,8 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strings"
 	"syscall"
 )
 
@@ -15,6 +17,10 @@ import (
 const checkpointWireLimit = 512 << 10
 
 func readCheckpointState(path string) ([]byte, error) {
+	limit := checkpointWireLimit
+	if strings.HasPrefix(filepath.Base(path), "ordinary-resume-cleanup-") {
+		limit = ordinaryCleanupWireLimit
+	}
 	fd, e := syscall.Open(path, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK|syscall.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e
@@ -26,18 +32,22 @@ func readCheckpointState(path string) ([]byte, error) {
 		return nil, e
 	}
 	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > checkpointWireLimit {
+	if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || owner.Nlink != 1 || st.Size() > int64(limit) {
 		return nil, errors.New("unsafe file inbox record")
 	}
-	raw, e := io.ReadAll(io.LimitReader(file, checkpointWireLimit+1))
-	if e != nil || len(raw) > checkpointWireLimit || int64(len(raw)) != st.Size() {
+	raw, e := io.ReadAll(io.LimitReader(file, int64(limit)+1))
+	if e != nil || len(raw) > limit || int64(len(raw)) != st.Size() {
 		return nil, errors.New("invalid file inbox size")
 	}
 	return raw, file.Sync()
 }
 
 func (c *Client) checkpointPost(ctx context.Context, path string, input, output any) error {
+	limit := checkpointWireLimit
 	switch path {
+	case "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-complete", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize":
+		limit = ordinaryCleanupWireLimit
+
 	case "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-complete":
 	case "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-complete", "/v1/nodes/checkpoints/ordinary-resume-recovery-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-complete":
 	case "/v1/nodes/checkpoints/transition-resume-authorization-lookup", "/v1/nodes/checkpoints/transition-resume-select", "/v1/nodes/checkpoints/transition-resume-prepare-authorize", "/v1/nodes/checkpoints/transition-resume-authorize", "/v1/nodes/checkpoints/transition-resume-complete":
@@ -62,7 +72,7 @@ func (c *Client) checkpointPost(ctx context.Context, path string, input, output 
 	}
 
 	raw, e := json.Marshal(input)
-	if e != nil || len(raw) > checkpointWireLimit {
+	if e != nil || len(raw) > limit {
 		return errors.New("invalid checkpoint request size")
 	}
 	c.mu.Lock()
@@ -87,11 +97,11 @@ func (c *Client) checkpointPost(ctx context.Context, path string, input, output 
 		return &RequestError{Retryable: true}
 	}
 	defer response.Body.Close()
-	body, e := io.ReadAll(io.LimitReader(response.Body, checkpointWireLimit+1))
+	body, e := io.ReadAll(io.LimitReader(response.Body, int64(limit)+1))
 	if e != nil {
 		return &RequestError{Retryable: true}
 	}
-	if len(body) > checkpointWireLimit {
+	if len(body) > limit {
 		return errors.New("checkpoint response exceeds bound")
 	}
 	if response.StatusCode != 200 {
