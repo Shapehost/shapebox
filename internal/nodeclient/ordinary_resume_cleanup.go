@@ -111,7 +111,7 @@ func (c *Client) flushOrdinaryResumeCleanup(ctx context.Context, s checkpointSta
 					accepted = result.ExecutionSHA256 == state.SelectedRepair.PriorExecutionSHA256 && result.ValidFor(q)
 				}
 				if !accepted {
-					return errors.New("lookup differs from recorded disposal execution history")
+					return errors.New("lookup differs from recorded cleanup execution history")
 				}
 			}
 			if !result.ValidFor(q) || state.RemoteResultSHA256 != "" && result.SHA256() != state.RemoteResultSHA256 {
@@ -208,8 +208,8 @@ func (c *Client) flushOrdinaryResumeCleanup(ctx context.Context, s checkpointSta
 	if !ack.Recovery.ValidFor(q) || !sameCheckpointJSON(ack.Recovery, state.Result) {
 		return errors.New("invalid ordinary cleanup completion acknowledgement")
 	}
-	// Preserve the failed resume and all unrelated records. This receipt is not
-	// disposal/accounting authority and must not erase historical evidence.
+	// Preserve the failed resume and all unrelated records. Allocation release
+	// does not authorize deleting historical evidence from the node journal.
 	s.Completed = true
 	return save()
 }

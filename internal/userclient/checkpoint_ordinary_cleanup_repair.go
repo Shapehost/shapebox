@@ -19,11 +19,11 @@ func (c *Client) RepairOrdinaryResumeCleanup(ctx context.Context, name, project,
 		return nil, e
 	}
 	if !recoveryNode.MatchString(input.CleanupOperationID) || !recoveryHash.MatchString(input.PriorExecutionSHA256) {
-		return nil, errors.New("exact disposal operation and prior issued execution required")
+		return nil, errors.New("exact cleanup operation and prior issued execution required")
 	}
 	canonical, e := json.Marshal(input)
 	if e != nil {
-		return nil, errors.New("invalid recovery input")
+		return nil, errors.New("invalid cleanup input")
 	}
 	path := "/v1/projects/" + project + "/machines/" + machine + "/checkpoint-ordinary-resume-cleanup-repair"
 	key, e := c.operatorKey(name, "checkpoint-ordinary-resume-cleanup-repair", path, canonical)
@@ -35,7 +35,7 @@ func (c *Client) RepairOrdinaryResumeCleanup(ctx context.Context, name, project,
 		machines.OrdinaryCleanupRepairAdmission
 	}{key, input})
 	if e != nil {
-		return nil, errors.New("invalid recovery request")
+		return nil, errors.New("invalid cleanup request")
 	}
 	result, _, e := c.request(ctx, path, "POST", body, true)
 	return result, e

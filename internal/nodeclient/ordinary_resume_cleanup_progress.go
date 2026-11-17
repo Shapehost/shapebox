@@ -25,7 +25,7 @@ func (c *Client) InspectOrdinaryResumeCleanup(ctx context.Context, operation, ha
 		return e == nil && len(raw) == n && hex.EncodeToString(raw) == value
 	}
 	if !valid(operation, 16) || !valid(hash, 32) {
-		return out, errors.New("exact disposal selection required")
+		return out, errors.New("exact cleanup selection required")
 	}
 	c.checkpointMu.Lock()
 	defer c.checkpointMu.Unlock()

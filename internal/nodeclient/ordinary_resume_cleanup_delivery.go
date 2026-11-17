@@ -118,7 +118,7 @@ func (c *Client) selectOrdinaryCleanupRepair(ctx context.Context, s *checkpointS
 	}
 	if repairID == "" {
 		if !state.SelectedRepair.IsZero() {
-			return errors.New("explicit disposal repair selection required")
+			return errors.New("explicit cleanup repair selection required")
 		}
 		return nil
 	}
@@ -140,7 +140,7 @@ func (c *Client) selectOrdinaryCleanupRepair(ctx context.Context, s *checkpointS
 		return nil
 	}
 	if next.Repair.Generation <= state.SelectedRepair.Generation {
-		return errors.New("disposal repair generation regressed")
+		return errors.New("cleanup repair generation regressed")
 	}
 	if state.Result != nil || s.Completed {
 		return nil
@@ -148,7 +148,7 @@ func (c *Client) selectOrdinaryCleanupRepair(ctx context.Context, s *checkpointS
 	if state.ExecutionIntent {
 		e := hostruntime.OrdinaryResumeCleanupExecution{Command: state.Command, Preparation: *state.Preparation}
 		if len(state.PriorPreparations) >= 16 {
-			return errors.New("disposal intent retention bound")
+			return errors.New("cleanup intent retention bound")
 		}
 		state.PriorPreparations = append(state.PriorPreparations, e.Preparation)
 	}

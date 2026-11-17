@@ -111,3 +111,21 @@ reconciliation and final installation teardown remain separate gates. The failed
 d03d run and witness must never be reused. M3 with persistent M1 proof follows
 verified typed cleanup; M5 and a fresh independently identified 100-cycle run
 remain in the full execution queue.
+
+Recorded local validation for this CP/node increment:
+
+- Actual PostgreSQL cleanup with one previously collected checkpoint and two
+  remaining checkpoint reservations: passed, 39.62 seconds; historical release
+  receipt unchanged. Explicit cleanup repair passed in 41.37 seconds.
+- Earlier terminal precedence passed in 40.88 seconds after binding synthetic
+  recovery/disposal receipt times to the database-issued grant interval. The
+  earlier rejected fixture is retained; it failed before cleanup admission.
+- Migration upgrade/replay passed in 1.467 seconds; HTTP authority checks passed
+  in 1.284 seconds.
+- Selected node cleanup/repair tests passed in 48.513 seconds. Maximum 1,024-pin
+  wire/journal plus sixteen retained prior preparations passed in 9.848 seconds.
+- Composed selected node-agent/vmctl/helper/userclient checks passed in
+  0.265 / 0.242 / 4.618 / 0.232 seconds.
+
+These results do not include the protected backend's accepted-predecessor deletion
+fixture or installed lab cleanup. Those proofs remain required before deployment.

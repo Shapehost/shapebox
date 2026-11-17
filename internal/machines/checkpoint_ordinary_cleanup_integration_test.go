@@ -77,10 +77,11 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	now := q.IssuedAt
 	p := hostruntime.OrdinaryResumeRecoveryPreparation{Version: 1, CommandSHA256: o.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("a", 32), InventorySHA256: strings.Repeat("b", 64), SourceEvidenceSHA256: strings.Repeat("c", 64), Executor: hostruntime.OrdinaryResumeRecoveryExecutor{Version: 1, HostBootID: o.Command.Prepared.BootID, Process: hostruntime.ProcessIdentity{PID: 300, StartTicks: 3000}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 9}, HelperSHA256: o.Command.RecoveryHelperSHA256, ObservedAt: now}, PreparedAt: now, ExpiresAt: q.ExpiresAt}
 	e := hostruntime.OrdinaryResumeRecoveryExecution{Command: o.Command, Preparation: p}
-	if _, err = s.AuthorizeOrdinaryResumeRecovery(ctx, cert, e); err != nil {
+	recoveryGrant, err := s.AuthorizeOrdinaryResumeRecovery(ctx, cert, e)
+	if err != nil {
 		t.Fatal(err)
 	}
-	result := hostruntime.OrdinaryResumeRecoveryResult{Version: 1, Command: o.Command, Preparation: p, ExecutionSHA256: e.SHA256(), FenceSHA256: o.Command.FenceSHA256(), ProcessInventorySHA256: strings.Repeat("d", 64), ResourceInventorySHA256: strings.Repeat("e", 64), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: time.Now().UTC()}
+	result := hostruntime.OrdinaryResumeRecoveryResult{Version: 1, Command: o.Command, Preparation: p, ExecutionSHA256: e.SHA256(), FenceSHA256: o.Command.FenceSHA256(), ProcessInventorySHA256: strings.Repeat("d", 64), ResourceInventorySHA256: strings.Repeat("e", 64), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: recoveryGrant.Payload.IssuedAt}
 	if _, _, err = s.CompleteOrdinaryResumeRecovery(ctx, cert, result); err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +158,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	if _, err = s.AuthorizeOrdinaryResumeDisposal(ctx, cert, de); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("revoked new work", err)
 	}
-	dr.CompletedAt = time.Now().UTC()
+	dr.CompletedAt = grant.Payload.IssuedAt
 	if _, replay, err = s.CompleteOrdinaryResumeDisposal(ctx, cert, dr); err != nil || replay {
 		t.Fatal("terminal disposal after revocation", err)
 	}
@@ -216,7 +217,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	if err != nil {
 		t.Fatal("cleanup authorize", err)
 	}
-	cr := hostruntime.OrdinaryResumeCleanupResult{Version: 1, Command: cleanup.Command, Preparation: cp, ExecutionSHA256: ce.SHA256(), PlanSHA256: cp.PlanSHA256, ChainSHA256: cleanup.Command.ChainSHA256, CheckpointArtifactsRemoved: true, SourceCopiesRemoved: true, OriginalOwnerRemoved: true, Removed: cleanup.Amounts, CompletedAt: cg.Payload.IssuedAt.Add(time.Millisecond)}
+	cr := hostruntime.OrdinaryResumeCleanupResult{Version: 1, Command: cleanup.Command, Preparation: cp, ExecutionSHA256: ce.SHA256(), PlanSHA256: cp.PlanSHA256, ChainSHA256: cleanup.Command.ChainSHA256, CheckpointArtifactsRemoved: true, SourceCopiesRemoved: true, OriginalOwnerRemoved: true, Removed: cleanup.Amounts, CompletedAt: cg.Payload.IssuedAt}
 	var repair OrdinaryCleanupRepairOperation
 	var repairedExecution hostruntime.OrdinaryResumeCleanupExecution
 	if mode != "" {
@@ -245,7 +246,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 		if mode == "repair" {
 			cr.Preparation = rp
 			cr.ExecutionSHA256 = repairedExecution.SHA256()
-			cr.CompletedAt = rg.Payload.IssuedAt.Add(time.Millisecond)
+			cr.CompletedAt = rg.Payload.IssuedAt
 		}
 	}
 	bad := cr
