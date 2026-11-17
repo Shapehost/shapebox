@@ -15,22 +15,25 @@ key (see [SECURITY.md](../../SECURITY.md)).
 
 | Page | Covers |
 | --- | --- |
-| [Install](install.md) | Signed release verification, trust bootstrap, control-plane setup, node preflight/plan/apply, `NeedsReboot`, completed-plan replay |
+| [Install](install.md) | Signed release verification, trust bootstrap, control-plane setup (execution signing key, shipped service unit), node preflight/plan/apply, `NeedsReboot`, completed-plan replay |
 | [Upgrade](upgrade.md) | What is and is not supported today, control-plane schema migration behaviour, suspended-checkpoint restrictions, the node maintenance plan, rollback limits, journal replay |
 | [Uninstall and teardown](uninstall.md) | What the installer removes and preserves (it removes nothing), typed workload teardown first, forwarding rollback, Compose teardown |
 | [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
-| [Nodes](nodes.md) | Enrollment tickets, node revocation, certificate rotation and expired-certificate recovery, cordon |
+| [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, certificate rotation and expired-certificate recovery, cordon |
+| [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
 
 ## Shipped binaries
 
-A signed release archive contains exactly four Linux amd64 binaries
-(`internal/releasebuild/build.go`, `names`): `control-plane`, `guest-agent`,
-`node-agent` and `vmctl`. It also contains `THIRD_PARTY_NOTICES` and one
-`sbom/<binary>.spdx.json` per binary. Other commands in `cmd/`, such as
-`control-plane-recovery`, `soak-harness` and every `lab-*` tool, are not in the
-release archive. `lab-*` tools are pinned to specific lab hosts and are never a
+A signed release archive contains exactly five Linux amd64 binaries
+(`internal/releasebuild/build.go`, `names`): `control-plane`,
+`control-plane-recovery`, `guest-agent`, `node-agent` and `vmctl`. It also
+contains `THIRD_PARTY_NOTICES`, one `sbom/<binary>.spdx.json` per binary, the
+reviewed control-plane unit `share/systemd/agents-cloud-control-plane.service`
+and its optional account file `share/sysusers.d/agents-cloud-control-plane.conf`
+(`packaged`). Other commands in `cmd/`, such as `soak-harness` and every `lab-*`
+tool, are not in the release archive. `lab-*` tools are pinned to specific lab hosts and are never a
 product procedure.
 
 ## Related reference

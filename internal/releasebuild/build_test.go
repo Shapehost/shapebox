@@ -97,6 +97,9 @@ func fixture(t *testing.T) (Options, runner) {
 	kp := filepath.Join(root, "key")
 	os.WriteFile(kp, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), 0600)
 	sf := newSupplyFixture(t, root, repo)
+	for _, p := range packaged {
+		writeTree(t, repo, map[string]string{p.Source: "# fixture " + p.Path + "\n"})
+	}
 	o := Options{Repository: repo, OutputDir: filepath.Join(root, "out"), Version: "v1.2.3", SigningKeyFile: kp}
 	run := func(ctx context.Context, name string, args, env []string, dir string) ([]byte, error) {
 		if name == "git" {
@@ -180,7 +183,7 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 	}
 	defer gz.Close()
 	tr := tar.NewReader(gz)
-	want := []string{"THIRD_PARTY_NOTICES", "bin/control-plane", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json"}
+	want := []string{"THIRD_PARTY_NOTICES", "bin/control-plane", "bin/control-plane-recovery", "bin/guest-agent", "bin/node-agent", "bin/vmctl", "sbom/control-plane-recovery.spdx.json", "sbom/control-plane.spdx.json", "sbom/guest-agent.spdx.json", "sbom/node-agent.spdx.json", "sbom/vmctl.spdx.json", "share/systemd/agents-cloud-control-plane.service", "share/sysusers.d/agents-cloud-control-plane.conf"}
 	for _, entry := range want {
 		h, e := tr.Next()
 		if e != nil {
@@ -194,6 +197,9 @@ func TestBuildDeterministicArchiveAndCompanion(t *testing.T) {
 			t.Fatal("archive metadata mismatch")
 		}
 		data, _ := io.ReadAll(tr)
+		if strings.HasPrefix(entry, "share/") && !strings.HasPrefix(string(data), "# fixture "+entry) {
+			t.Fatal("packaged file content mismatch")
+		}
 		if entry == "bin/vmctl" {
 			comp, _ := os.ReadFile(a.Companion)
 			if !bytes.Equal(data, comp) {

@@ -37,9 +37,16 @@ type ManifestRef struct {
 // same project whose manifest may still reference shared content-addressed
 // chunks. The control plane must fence new uploads and target restores for the
 // project before handing out a plan; the engine cannot observe those fences.
+//
+// Sweep marks a target whose chunk keys are unknown: a dispatched upload that
+// was canceled may have written any subset of its chunks and possibly its
+// manifest. Its target is never pinned. A sweep lists the project's chunk keys
+// and deletes only keys that no manifest present in the project references.
+// Sweep is omitted from JSON when false so existing plan digests are unchanged.
 type CollectionPlan struct {
 	Target     ManifestRef   `json:"target"`
 	Protectors []ManifestRef `json:"protectors"`
+	Sweep      bool          `json:"sweep,omitempty"`
 }
 
 // CollectionReport is bounded, non-secret evidence of a completed collection.
@@ -54,7 +61,34 @@ type CollectionReport struct {
 	ProtectorsAbsent       int    `json:"protectors_absent"`
 	ManifestDeleted        bool   `json:"manifest_deleted"`
 	ManifestAbsenceChecked bool   `json:"manifest_absence_checked"`
+	// Sweep reports only: TargetChunks counts every project chunk key listed,
+	// and ForeignManifests counts listed manifests the plan did not name that
+	// were nevertheless decoded and honored as protectors.
+	Sweep            bool `json:"sweep,omitempty"`
+	ForeignManifests int  `json:"foreign_manifests,omitempty"`
 }
+
+// Lister lists object keys under one project-scoped prefix in ascending order,
+// strictly after startAfter (empty for the beginning), at most limit keys. more
+// reports that further keys may follow. Listing is required only for sweeps.
+type Lister interface {
+	List(ctx context.Context, prefix, startAfter string, limit int) (keys []string, more bool, err error)
+}
+
+const (
+	// MaxSweepChunkKeys bounds one sweep; a larger project is retained, never
+	// partially reported as collected.
+	MaxSweepChunkKeys = 1 << 20
+	// MaxSweepManifests bounds the manifests a sweep honors.
+	MaxSweepManifests = 2 * MaxCollectionProtectors
+)
+
+// Sweep window and listing page sizes; package tests shrink them to exercise
+// multi-window sweeps.
+var (
+	sweepWindow = 65536
+	sweepPage   = 1000
+)
 
 func (r ManifestRef) valid(project string, pinned bool) bool {
 	if !idPattern.MatchString(r.ID) || r.Source.Validate() != nil || r.Source.ProjectID != project || (r.Version != snapshotexport.Version && r.Version != snapshotexport.VersionV2) {
@@ -66,10 +100,11 @@ func (r ManifestRef) valid(project string, pinned bool) bool {
 	return manifestDigestPattern.MatchString(r.ManifestSHA256)
 }
 
-// Valid checks bounds and same-project scope before any backend call.
+// Valid checks bounds and same-project scope before any backend call. A sweep
+// target is never pinned; any other target always is.
 func (p CollectionPlan) Valid() bool {
 	project := p.Target.Source.ProjectID
-	if !p.Target.valid(project, true) || len(p.Protectors) > MaxCollectionProtectors {
+	if !p.Target.valid(project, !p.Sweep) || (p.Sweep && p.Target.ManifestSHA256 != "") || len(p.Protectors) > MaxCollectionProtectors {
 		return false
 	}
 	seen := map[string]bool{p.Target.ID: true}
@@ -117,6 +152,9 @@ func (e *Engine) Collect(ctx context.Context, remover Remover, plan CollectionPl
 	}
 	if err := ctx.Err(); err != nil {
 		return report, err
+	}
+	if plan.Sweep {
+		return e.sweep(ctx, remover, plan)
 	}
 	project := plan.Target.Source.ProjectID
 	report.PublicationID = plan.Target.ID

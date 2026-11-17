@@ -77,6 +77,19 @@ test('Ready host text limits the claim to Linux microVM checks',async()=>{
  assert.match(text(a.get('nodes')),/Ready — Linux microVM checks passed/);
 });
 
+test('host inventory follows the page cursor and stops on a non-advancing cursor',async()=>{
+ const a=app();await settle();a.run('admin=true');
+ const node=id=>({id,pool:'lab',state:'Validating',sequence:0,capabilities:{},last_heartbeat:null,certificate_expires_at:'2030-01-01'});
+ a.responses.push(ok({nodes:[node('a1'),node('a2')],next_after:'a2'}),ok({nodes:[node('b1')]}));
+ await a.run('refreshNodes()');
+ assert.deepEqual(a.calls.map(c=>c.path).filter(p=>p.startsWith('/v1/nodes')),['/v1/nodes?limit=500','/v1/nodes?limit=500&after=a2']);
+ assert.equal(a.get('nodes').children.length,3);
+ const b=app();await settle();b.run('admin=true');
+ b.responses.push(ok({nodes:[node('a1')],next_after:'a1'}),ok({nodes:[node('a1')],next_after:'a1'}));
+ await b.run('refreshNodes()');
+ assert.equal(b.calls.filter(c=>c.path.startsWith('/v1/nodes')).length,2);
+});
+
 const template={id:'t1',spec:{name:'Linux',vcpus:1,memory_mib:128,network_mode:'restricted_ipv4_egress',overhead_mib:64,disk_mib:256}};
 const machine={id:'m1',template_id:'t1',generation:2,desired_state:'running',observed_state:'stopped',runtime_current:false};
 async function machineApp(manage=true){const a=app();await settle();a.responses.push(ok({templates:[template],can_manage:manage}),ok({machines:[machine]}));await a.run("selectProject('p1')");return a;}
@@ -232,4 +245,16 @@ test('contained recovery explicitly authorizes termination and preserves exact r
  a.run('window.confirm=()=>true');a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run("beginMachine('checkpoint-cold-recover-contained','m1')");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/machines/m1/checkpoint-cold-recover-contained');const body=JSON.parse(first.options.body);assert.equal(body.acknowledge_termination,true);assert.equal(body.acknowledge_target_data_loss,true);a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendMachine()');assert.equal(a.calls.at(-1).options.body,first.options.body);
  a.run("machineRequest=null;machines[0].cold_pending=false;machines[0].desired_state='suspended';machines[0].observed_state='cold_contained_recovered';renderMachines()");assert.match(allText(a.get('machine-list')),/contained launch was terminated/);assert.doesNotMatch(allText(a.get('machine-list')),/without a launch|Idle and wake/);assert.equal(a.run("machineActionAllowed(machines[0],'checkpoint-delete')"),true);
  const viewer=await machineApp(false);viewer.run("machines=[{id:'m1',cold_pending:true,desired_state:'running',observed_state:'pending'}];renderMachines()");assert.doesNotMatch(allText(viewer.get('machine-list')),/Terminate contained uncertain launch/);
+});
+test('publication delete requires its own confirmation and undo uses the revoke route',async()=>{
+ const a=app();await settle();a.run("canManage=true;projectID='p1';recoveryData={snapshots:[],publications:[{publication:{id:'pub1',state:'released'},storage_label:'Local',remote_reserved_mib:1,staging_reserved_mib:0,source_reference_held:false,restore_references:0,actions:{restore:{eligible:true},cancel:{eligible:false},delete:{eligible:true},'delete-revoke':{eligible:false,reason:'none'}}}],restores:[]};renderRecovery()");
+ const item=a.get('recovery-list').children[0];const labels=item.children.filter(c=>c.listeners?.click).map(c=>c.textContent);
+ assert.deepEqual(labels,['Restore','Cancel','Delete','Undo delete']);
+ a.run("globalThis.confirmation='';window.confirm=m=>{confirmation=m;return false;}");const before=a.calls.length;
+ await a.run("beginRecovery('delete','/v1/projects/p1/publications/pub1/delete',{eligible:true})");assert.equal(a.calls.length,before);assert.match(a.run('confirmation'),/undo the deletion until collection starts/);
+ a.run('window.confirm=()=>true');a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});
+ await a.run("beginRecovery('delete','/v1/projects/p1/publications/pub1/delete',{eligible:true})");const first=a.calls.at(-1);assert.equal(first.path,'/v1/projects/p1/publications/pub1/delete');
+ a.responses.push({status:503,ok:false,json:async()=>({error:'temporarily_unavailable'})});await a.run('sendRecovery()');assert.equal(a.calls.at(-1).options.body,first.options.body);
+ a.run("recoveryRequest=null;window.confirm=()=>{throw new Error('undo must not ask')}");a.responses.push(ok({tombstone:{},replayed:false}));
+ await a.run("beginRecovery('delete-revoke','/v1/projects/p1/publications/pub1/delete-revoke',{eligible:true})");assert.equal(a.calls.at(-1).path,'/v1/projects/p1/publications/pub1/delete-revoke');
 });

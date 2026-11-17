@@ -1,0 +1,109 @@
+package userclient
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/url"
+	"strconv"
+)
+
+// NodePageSize is the page size the CLI requests. Each node carries at most
+// 16 KiB of reported capabilities, so a page stays well inside maxDocument.
+const NodePageSize = 100
+
+// maxNodePages bounds one full inventory read (NodePageSize*maxNodePages nodes).
+const maxNodePages = 2000
+
+type nodePage struct {
+	Nodes     []json.RawMessage `json:"nodes"`
+	NextAfter string            `json:"next_after,omitempty"`
+}
+
+// NodesPage reads one administrator inventory page of up to limit (1..1000) nodes
+// whose IDs sort after the cursor. The response carries next_after when more
+// nodes exist.
+func (c *Client) NodesPage(ctx context.Context, after string, limit int) (json.RawMessage, error) {
+	_, raw, e := c.nodesPage(ctx, after, limit)
+	return raw, e
+}
+
+func (c *Client) nodesPage(ctx context.Context, after string, limit int) (nodePage, json.RawMessage, error) {
+	var page nodePage
+	if limit < 1 || limit > 1000 || after != "" && !maintenanceNodeID.MatchString(after) {
+		return page, nil, errors.New("invalid node page request")
+	}
+	query := url.Values{"limit": {strconv.Itoa(limit)}}
+	if after != "" {
+		query.Set("after", after)
+	}
+	raw, _, e := c.request(ctx, "/v1/nodes?"+query.Encode(), "GET", nil, true)
+	if e != nil {
+		return page, nil, e
+	}
+	if json.Unmarshal(raw, &page) != nil || page.Nodes == nil || len(page.Nodes) > limit {
+		return page, nil, errors.New("invalid node page response")
+	}
+	if page.NextAfter != "" && (!maintenanceNodeID.MatchString(page.NextAfter) || page.NextAfter <= after || len(page.Nodes) == 0) {
+		return page, nil, errors.New("invalid node page cursor")
+	}
+	return page, raw, nil
+}
+
+// allNodes follows the keyset cursor until the inventory is exhausted and
+// returns the legacy {"nodes":[...]} document. Pages are separate reads, so the
+// result is not a single-instant snapshot.
+func (c *Client) allNodes(ctx context.Context) (json.RawMessage, error) {
+	all := []json.RawMessage{}
+	after := ""
+	for i := 0; i < maxNodePages; i++ {
+		page, _, e := c.nodesPage(ctx, after, NodePageSize)
+		if e != nil {
+			return nil, e
+		}
+		all = append(all, page.Nodes...)
+		if page.NextAfter == "" {
+			return json.Marshal(map[string]any{"nodes": all})
+		}
+		after = page.NextAfter
+	}
+	return nil, errors.New("node inventory exceeds the client page bound; use --limit and --after")
+}
+
+// RevokeNode permanently revokes a node through the administrator API. The API
+// has no un-revoke; a revoked node must enroll again with a fresh ticket.
+func (c *Client) RevokeNode(ctx context.Context, node string) (json.RawMessage, error) {
+	if !recoveryNode.MatchString(node) {
+		return nil, errors.New("invalid node ID")
+	}
+	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", []byte(`{}`), true); e != nil {
+		return nil, e
+	}
+	return json.Marshal(map[string]any{"node_id": node, "revoked": true})
+}
+
+// CancelEnrollment cancels an unredeemed enrollment ticket. Repeating it with the
+// same reason returns the original audit record with "replayed":true.
+func (c *Client) CancelEnrollment(ctx context.Context, ticket, reason string) (json.RawMessage, error) {
+	if !recoveryNode.MatchString(ticket) {
+		return nil, errors.New("invalid enrollment ticket ID")
+	}
+	switch reason {
+	case "issuance_reply_lost", "withdrawn", "compromised":
+	default:
+		return nil, errors.New("reason must be issuance_reply_lost, withdrawn or compromised")
+	}
+	body, _ := json.Marshal(map[string]string{"reason": reason})
+	raw, _, e := c.request(ctx, "/v1/node-enrollments/"+ticket+"/cancel", "POST", body, true)
+	if e != nil {
+		return nil, e
+	}
+	var record struct {
+		TicketID string `json:"ticket_id"`
+		Reason   string `json:"reason"`
+	}
+	if json.Unmarshal(raw, &record) != nil || record.TicketID != ticket || record.Reason != reason {
+		return nil, errors.New("invalid cancellation response")
+	}
+	return raw, nil
+}

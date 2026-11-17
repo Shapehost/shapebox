@@ -26,7 +26,7 @@ var OperationTypes = []string{
 	"machine.checkpoint.ordinary-resume-cleanup", "machine.checkpoint.ordinary-resume-dispose", "machine.checkpoint.ordinary-resume-recovery",
 	"machine.checkpoint.ordinary-resume-recovery-repair", "machine.checkpoint.resume-dispose", "machine.checkpoint.resume-retire",
 	"snapshot.create", "snapshot.delete", "snapshot.publish", "snapshot.publish.cancel",
-	"snapshot.publication.delete", "snapshot.publication.delete.revoke",
+	"snapshot.publication.delete", "snapshot.publication.delete.revoke", "snapshot.publication.collection.reassign",
 }
 
 // OperationStatuses mirrors the operations.status CHECK constraint.

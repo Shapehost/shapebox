@@ -5,6 +5,8 @@ import (
 	"errors"
 	"mime"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -328,7 +330,8 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 }
 func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
-	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
+	ticketCancel := strings.HasPrefix(path, "/v1/node-enrollments/") && strings.HasSuffix(path, "/cancel")
+	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !ticketCancel && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
 		return false
 	}
 	if h.enrollment == nil {
@@ -384,6 +387,40 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			response["reserved_node_id"] = ticket.ReservedNodeID
 		}
 		writeJSON(w, 200, response)
+	case ticketCancel && r.Method == http.MethodPost:
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/node-enrollments/"), "/")
+		if len(parts) != 2 || parts[0] == "" || parts[1] != "cancel" {
+			failure(w, 404, "not_found")
+			return true
+		}
+		var input struct {
+			Reason string `json:"reason"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		cancelled, err := h.enrollment.CancelTicket(r.Context(), actor, parts[0], input.Reason)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, cancelled)
+	case path == "/v1/nodes" && r.Method == http.MethodGet && r.URL.RawQuery != "":
+		after, limit, ok := nodePageQuery(r.URL.RawQuery)
+		if !ok {
+			failure(w, 400, "invalid_request")
+			return true
+		}
+		nodes, next, err := h.enrollment.ListPage(r.Context(), actor, after, limit)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		page := map[string]any{"nodes": nodes}
+		if next != "" {
+			page["next_after"] = next
+		}
+		writeJSON(w, 200, page)
 	case path == "/v1/nodes" && r.Method == http.MethodGet:
 		nodes, err := h.enrollment.List(r.Context(), actor)
 		if err != nil {
@@ -431,4 +468,46 @@ func nodeError(w http.ResponseWriter, err error) {
 	default:
 		failure(w, 503, "temporarily_unavailable")
 	}
+}
+
+// nodeInventoryQuery reports whether a request is the one browser route that
+// accepts a query string: the paginated administrator node inventory. Its
+// parameters are validated strictly by nodePageQuery.
+func nodeInventoryQuery(r *http.Request) bool {
+	return r.Method == http.MethodGet && r.URL.Path == "/v1/nodes" && r.URL.RawQuery != "" && !r.URL.ForceQuery
+}
+
+// nodePageQuery parses "limit=N[&after=ID]": limit is a canonical decimal in
+// 1..enrollment.MaxNodePage, after an optional node ID cursor. Unknown, repeated,
+// empty or non-canonical parameters are refused.
+func nodePageQuery(raw string) (string, int, bool) {
+	if len(raw) > 256 {
+		return "", 0, false
+	}
+	values, err := url.ParseQuery(raw)
+	if err != nil {
+		return "", 0, false
+	}
+	for key := range values {
+		if key != "limit" && key != "after" {
+			return "", 0, false
+		}
+	}
+	limits, afters := values["limit"], values["after"]
+	if len(limits) != 1 || len(afters) > 1 {
+		return "", 0, false
+	}
+	text := limits[0]
+	limit, err := strconv.Atoi(text)
+	if err != nil || limit < 1 || limit > enrollment.MaxNodePage || strconv.Itoa(limit) != text {
+		return "", 0, false
+	}
+	after := ""
+	if len(afters) == 1 {
+		after = afters[0]
+		if after == "" || !enrollment.ValidNodeCursor(after) {
+			return "", 0, false
+		}
+	}
+	return after, limit, true
 }
