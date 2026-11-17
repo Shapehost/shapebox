@@ -28,14 +28,36 @@ step 4's exact expectation could not hold. PR #341 (merge
 unhashed ticket is now reported under `install_secret_inputs_unhashed`, not as
 drift (see plan step 4). The next run must build, stage and plan with a binary
 rebuilt from that merge, in a new `teardown-<rev12>` directory, after re-checking
-the boot ID. Lab02 is unchanged since the first attempt. Teardown, and
-execution-order step 1, are still **not done**.
+the boot ID.
+
+**Third attempt, 17:23 UTC: done.** The [third run](../reports/retained-d03-installation-teardown-2026-11-17.md#third-attempt-1723-utc-teardown-applied-and-independently-observed)
+used a binary built from `ddb2bd5b` (`cdb3eb28…`), staged in
+`private/teardown-ddb2bd5bceab/`. `plan` printed exactly the expected
+`install_file_drift` and `install_secret_inputs_unhashed`, with an empty
+orphaned-ownership list. The manifest is `89a9360e…`. `apply` completed every
+step, and its receipt `complete.json` is `1a2f15b8…`. A separate read-only
+QGA observation confirmed the following:
+
+- the units are `not-found`, and all 13 installation paths are absent;
+- the four anchors are root 0700;
+- account and UID/GID 61002 are gone;
+- `ip_forward=0`, and there are no firewall rules or namespaces;
+- no owned processes or cgroups remain;
+- the report, backup dump and typed receipts hashes and the object store PID are
+  unchanged;
+- the CP schema is still present, and no SQL was issued.
+
+The parent comparison is equal. Installation teardown, the lab02 part of
+execution-order step 1, is **done**. Three root-owned `/run` entries keep the
+now-unmapped GID 61002, as recorded in the report. Witness retirement is the one
+remaining step-1 item. It is still pending, and it needs a fresh lab02 absence
+observation, so run it before step 2 reinstalls on lab02.
 
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,
-CP holds are zero and the restricted CP is stopped. Witness retirement
-([runbook](failed-d03-witness-retirement.md)) stays blocked until this teardown has
-run and been independently observed.
+CP holds are zero and the restricted CP is stopped. This teardown has now run
+and been independently observed, which was the precondition for witness
+retirement ([runbook](failed-d03-witness-retirement.md)).
 
 ## Coordinator decisions applied
 
