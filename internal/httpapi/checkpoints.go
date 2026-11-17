@@ -23,6 +23,9 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recovery-repair" {
 		return h.checkpointOrdinaryRecoveryRepairRequest(w, r, actor, p[0], p[2])
 	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-dispose" {
+		return h.checkpointOrdinaryDisposalRequest(w, r, actor, p[0], p[2])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recover" {
 		return h.checkpointOrdinaryRecoveryRequest(w, r, actor, p[0], p[2])
 	}
@@ -133,6 +136,8 @@ func isNodeCheckpointRoute(path string) bool {
 		return true
 	case "/v1/nodes/checkpoints/resume-disposal-next", "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/resume-disposal-authorize", "/v1/nodes/checkpoints/resume-disposal-complete":
 		return true
+	case "/v1/nodes/checkpoints/ordinary-resume-disposal-next", "/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-authorize", "/v1/nodes/checkpoints/ordinary-resume-disposal-complete":
+		return true
 	case "/v1/nodes/checkpoints/ordinary-resume-recovery-next", "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", "/v1/nodes/checkpoints/ordinary-resume-recovery-complete":
 		return true
 	case "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", "/v1/nodes/checkpoints/resume-retirement-authorize", "/v1/nodes/checkpoints/resume-retirement-complete":
@@ -188,6 +193,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-") {
 		return h.nodeCheckpointOrdinaryRecoveryRepairRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-disposal-") {
+		return h.nodeCheckpointOrdinaryDisposalRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-recovery-") {
 		return h.nodeCheckpointOrdinaryRecoveryRequest(w, r)

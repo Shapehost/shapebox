@@ -28,6 +28,9 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && args[0] == "checkpoint-ordinary-resume-recovery-repair" {
 		return userCheckpointOrdinaryRecoveryRepairCommand(args, out)
 	}
+	if len(args) > 0 && args[0] == "checkpoint-ordinary-resume-dispose" {
+		return userCheckpointOrdinaryDisposalCommand(args, out)
+	}
 	if len(args) > 0 && args[0] == "checkpoint-ordinary-resume-recover" {
 		return userCheckpointOrdinaryRecoveryCommand(args, out)
 	}

@@ -25,6 +25,11 @@ func ordinaryRecoveryFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x
 	// attempt, matching the source/target retention boundary of the lab failure.
 	current = warmCleanupCycle(t, s, ctx, cert, current, "earlier-complete")
 	current, result := warmCleanupResumeAttempt(t, s, ctx, cert, current, "launched-without-completion")
+	return s, db, ctx, cert, current, result, ordinaryRecoveryAdmissionFor(t, db, ctx, current)
+}
+
+func ordinaryRecoveryAdmissionFor(t *testing.T, db *sql.DB, ctx context.Context, current Command) OrdinaryResumeRecoveryAdmission {
+	t.Helper()
 	r, err := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID))
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +48,7 @@ func ordinaryRecoveryFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x
 		t.Fatal(err)
 	}
 	in := OrdinaryResumeRecoveryAdmission{ResumeOperationID: current.OperationID, ResumeCommandSHA256: current.SHA256(), ExpectedOwnership: owner, Prepared: p, Launched: launched, HistoricalHelperSHA256: artifacts.Helper, HistoricalProvenanceSHA256: strings.Repeat("e", 64), RecoveryHelperSHA256: strings.Repeat("f", 64)}
-	return s, db, ctx, cert, current, result, in
+	return in
 }
 
 func ordinaryRecoverySnapshot(t *testing.T, db *sql.DB, ctx context.Context, operation string) string {
