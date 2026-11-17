@@ -89,3 +89,21 @@ func TestReadinessCacheIsBoundedAndSingleFlight(t *testing.T) {
 		t.Fatal("future-dated cache entry trusted", calls.Load())
 	}
 }
+
+func TestReadinessIgnoresTriggeringClientCancellation(t *testing.T) {
+	probe := func(ctx context.Context) error {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			return errors.New("probe without timeout")
+		}
+		return nil
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := &readinessState{}
+	if !s.check(ctx, probe) {
+		t.Fatal("a disconnected caller cached a false not-ready result")
+	}
+}

@@ -37,7 +37,10 @@ func (s *readinessState) check(ctx context.Context, ready func(context.Context) 
 	if !s.checked.IsZero() && now.Sub(s.checked) >= 0 && now.Sub(s.checked) < readinessCacheTTL {
 		return s.ready
 	}
-	ctx, cancel := context.WithTimeout(ctx, readinessTimeout)
+	// The shared result must not depend on whichever unauthenticated caller
+	// happened to trigger the probe: a client that disconnects mid-probe would
+	// otherwise cache a false 503 for every other caller until the TTL ends.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), readinessTimeout)
 	defer cancel()
 	s.ready = ready(ctx) == nil
 	s.checked = time.Now()
