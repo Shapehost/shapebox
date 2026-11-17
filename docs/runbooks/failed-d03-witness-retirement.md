@@ -1081,11 +1081,15 @@ effects matter, though:
   `NRestarts=0` before `activate()`. It must also decide whether the fresh unit
   is enabled after activation, because `activate()` only runs `start`.
 
-### Pending action: disable the endpoint unit (not executed)
+<a id="pending-action-disable-the-endpoint-unit-not-executed"></a>
 
-**Status: pending.** This is reviewed and recommended. It has **not** been run,
-and the operator must run it as a separate step. It does not block M3. Until it
-is done, do not reboot the endpoint.
+### Action: disable the endpoint unit (executed 17 November 2026)
+
+**Status: executed.** This reviewed action ran once on 17 November 2026 at
+20:22:35 UTC, as a separate step. Every precondition and post-check passed. See
+the [status record](#status-endpoint-unit-disabled-17-november-2026). The unit is
+now `disabled`, so a reboot of the endpoint no longer starts the archived d03
+unit. The procedure below is kept as reviewed.
 
 **Preconditions.** Check these read-only, as root over the documented alias
 `agents-cloud-network-test`. Stop and change nothing if any of them differs:
@@ -1132,3 +1136,47 @@ Do not add `--now`, `mask`, a drop-in or a unit edit.
 
 Record the result as a status section in this runbook. A later fresh activation
 decides, in its own review, whether to enable the new unit.
+
+#### Status: endpoint unit disabled (17 November 2026)
+
+All times are UTC. Every check ran as root over the documented alias
+`agents-cloud-network-test`. Only the one command below changed anything.
+
+**Preconditions (read-only, 20:22:32).** All matched:
+
+- machine ID `049e085666244635bd3195e5bf230590`;
+- `ActiveState=inactive`, `SubState=dead`, `MainPID=0`, `NRestarts=0`,
+  `UnitFileState=enabled`;
+- `FragmentPath=/etc/systemd/system/agents-cloud-network-endpoint.service` and an
+  empty `DropInPaths`;
+- the unit hashes to `6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`,
+  and no `.pending` file exists;
+- the `multi-user.target.wants` symlink was present;
+- `/var/lib/ac-net-fixture/state` is absent;
+- `phase.json` hashes to
+  `62eeabffd47cde88b22a89ef334e63325644417ce2d092650a31ac237b4f6f90`, and there is
+  no `fresh/` child;
+- there are exactly 8 transition directories;
+- no transition, witness, activation, archive or endpoint process was running,
+  and nothing listened on port 80.
+
+**Command (20:22:35, once).** `systemctl disable agents-cloud-network-endpoint.service`
+exited 0. It printed only `Removed
+"/etc/systemd/system/multi-user.target.wants/agents-cloud-network-endpoint.service"`.
+No `--now`, `mask`, drop-in, unit edit, start, stop or reboot was used.
+
+**Post-check (read-only, 20:22:41).** All held:
+
+- `UnitFileState=disabled`;
+- the `multi-user.target.wants` symlink is absent;
+- `ActiveState=inactive`, `SubState=dead`, `MainPID=0`, `NRestarts=0`;
+- the unit still hashes to `6c5be204…`, with the same `FragmentPath`, an empty
+  `DropInPaths` and no `.pending` file;
+- `phase.json` still hashes to `62eeabff…`, with no `fresh/` child;
+- the state directory is still absent;
+- there are still 8 transition directories;
+- nothing listens on port 80.
+
+The archive is unchanged and the archived d03 identity stays stopped. A reboot
+is now safe for the archive. The fresh-activation preconditions in option (c)
+still apply.
