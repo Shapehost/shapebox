@@ -221,14 +221,15 @@ func (m *controlPlaneMetrics) refreshOnce(ctx context.Context, source observabil
 	batch, cancel := context.WithTimeout(ctx, metricsSnapshotTimeout)
 	snapshot, err := source.ObservabilitySnapshot(batch)
 	if err == nil {
+		// Apply the aggregate snapshot even when step sampling fails, so a
+		// step-query problem cannot freeze every state gauge.
+		m.apply(snapshot, time.Now())
 		err = m.observeSteps(batch, source)
 	}
 	cancel()
 	failed := err != nil && ctx.Err() == nil
 	m.observeLoop("metrics_snapshot", start, failed)
-	if err == nil {
-		m.apply(snapshot, time.Now())
-	} else if failed {
+	if failed {
 		fmt.Fprintln(os.Stderr, "Metrics snapshot deferred")
 	}
 }

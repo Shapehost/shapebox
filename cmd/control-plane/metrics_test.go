@@ -85,6 +85,18 @@ func scrape(t *testing.T, m *controlPlaneMetrics) string {
 	return rec.Body.String()
 }
 
+func TestStepSamplingFailureKeepsSnapshot(t *testing.T) {
+	m, err := newControlPlaneMetrics()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.refreshOnce(context.Background(), fakeSource{counts: machines.ObservabilityCounts{OutboxPending: 9}, stepErr: errors.New("dial postgres://user:SECRET@db failed")})
+	out := scrape(t, m)
+	if !strings.Contains(out, `agents_cloud_outbox_pending_events 9`) || !strings.Contains(out, `agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 1`) || strings.Contains(out, "SECRET") {
+		t.Fatalf("step failure must count as a loop failure without discarding the snapshot:\n%s", out)
+	}
+}
+
 func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 	m, err := newControlPlaneMetrics()
 	if err != nil {
