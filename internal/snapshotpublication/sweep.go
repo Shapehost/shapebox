@@ -38,7 +38,8 @@ type sweepProtector struct {
 //  3. for each window of listed chunk keys, read EVERY protector completely
 //     (plan protectors with their pins, plus every listed foreign manifest)
 //     before deleting any key in the window, then delete only keys that no
-//     protector references;
+//     protector references. A listed manifest that later cannot be read, even
+//     as absent, retains;
 //  4. delete the target manifest last, if one was present, and verify absence.
 //
 // Keys under the chunk prefix that do not have the publication chunk shape are
@@ -115,15 +116,12 @@ func (e *Engine) sweep(ctx context.Context, remover Remover, plan CollectionPlan
 		if len(candidates) > 0 || first {
 			for _, p := range protectors {
 				refs, err := e.sweepProtectorKeys(ctx, project, p)
-				if errors.Is(err, ErrNotFound) && (p.planned == nil || p.planned.ManifestSHA256 == "") {
-					// Listed, then gone: only an unpinned or unknown manifest may
-					// vanish (another collection cannot run in this project).
-					if first && p.planned != nil {
-						report.ProtectorsAbsent++
-					}
-					continue
-				}
 				if err != nil {
+					// A listed manifest that cannot be read now, including one
+					// that reads as absent, is uncertainty. Nothing in a fenced
+					// project may delete a manifest during a sweep, so a vanished
+					// manifest means a transient provider error, an inconsistent
+					// listing, or a writer outside the fences: retain.
 					return report, errors.Join(ErrRetained, err)
 				}
 				if first {

@@ -186,6 +186,21 @@ func TestSweepRetainsOnUncertainty(t *testing.T) {
 				return io.NopCloser(bytes.NewReader(raw)), nil
 			}
 		},
+		// A manifest that is listed and then reads as absent is not proof that
+		// its chunks are unreferenced: a provider may return a transient 404 or
+		// list inconsistently. Pinned or not, planned or foreign, it retains.
+		"listed unpinned protector then absent": func(t *testing.T, f collectFixture, plan *CollectionPlan, r *listingRemover) {
+			plan.Protectors[1].ManifestSHA256 = ""
+			hideOnOpen(f, manifestKey("project", collectB))
+		},
+		"listed foreign manifest then absent": func(t *testing.T, f collectFixture, plan *CollectionPlan, r *listingRemover) {
+			// D references the target's unique chunk.
+			sd := collectSource(strings.Repeat("7", 32), []byte{1, 2, 3}, []byte{9, 9, 9, 9})
+			if _, err := f.engine.Publish(context.Background(), sd, collectD, bytes.NewReader([]byte{1, 2, 3}), bytes.NewReader([]byte{9, 9, 9, 9})); err != nil {
+				t.Fatal(err)
+			}
+			hideOnOpen(f, manifestKey("project", collectD))
+		},
 	}
 	for name, mutate := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -209,6 +224,18 @@ func TestSweepRetainsOnUncertainty(t *testing.T) {
 	target, _ := partialUpload(t, f)
 	if _, err := f.engine.Collect(context.Background(), &recordingRemover{backend: f.backend}, CollectionPlan{Target: target, Sweep: true}); !errors.Is(err, ErrRetained) {
 		t.Fatal(err)
+	}
+}
+
+// hideOnOpen makes one listed object read as absent.
+func hideOnOpen(f collectFixture, hidden string) {
+	objects := f.backend.objects
+	f.backend.openHook = func(key string) (io.ReadCloser, error) {
+		raw, ok := objects[key]
+		if !ok || key == hidden {
+			return nil, ErrNotFound
+		}
+		return io.NopCloser(bytes.NewReader(raw)), nil
 	}
 }
 
