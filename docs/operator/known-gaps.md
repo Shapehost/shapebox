@@ -62,6 +62,17 @@ record.
 | Forwarding rollback (`network-recover`) works only within the same boot. | [managed forwarding](../architecture/managed-ipv4-forwarding.md) |
 | The only teardown tools that exist are one-run lab tools pinned to specific hosts. | [d03d teardown](../runbooks/retained-d03-installation-teardown.md) |
 
+## Snapshot publications
+
+| Gap | Evidence |
+| --- | --- |
+| Remote retention, collection and multipart cleanup are not qualified on an independent provider (P0-11): delete/list consistency, versioning and object lock are untested. Evidence is local PostgreSQL and SeaweedFS only. | [publications](publications.md), [M4 report](../reports/m4-remote-retention-gc-2026-11-17.md) |
+| The control plane does not record which nodes hold which destination credentials. A reassigned collector is checked only by the identity it reports when it asks for work. | `internal/machines/publication_collection_reassign.go` |
+| `source_declared_lost` is an unverified administrator declaration. There is no product "node lost" state. | [publications](publications.md#collection-when-the-collector-node-is-lost) |
+| Restore onto a second host with the source unavailable (M4-02) has no installed or second-host acceptance. | tracker M4-02 |
+| A canceled-upload sweep stops (and keeps the debt charged) above 1,048,576 chunk keys or 2,048 manifests in one project. | `internal/snapshotpublication/sweep.go` |
+| No automatic retention policy. Every deletion is an explicit request. | [publications](publications.md) |
+
 ## Observability and operations
 
 | Gap | Evidence |

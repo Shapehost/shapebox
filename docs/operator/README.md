@@ -20,6 +20,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Uninstall and teardown](uninstall.md) | What the installer removes and preserves (it removes nothing), typed workload teardown first, forwarding rollback, Compose teardown |
 | [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
 | [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, certificate rotation and expired-certificate recovery, cordon |
+| [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
 
