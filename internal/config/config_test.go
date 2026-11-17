@@ -112,3 +112,17 @@ func TestRetiredExecutionKeysRequireSigningAndBoundedDistinctKeys(t *testing.T) 
 		t.Fatal("retired keys without execution signing")
 	}
 }
+
+func TestRecoveryReceiptPathValidation(t *testing.T) {
+	c := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://restored.example", DatabaseURLFile: "/private/db", TLSCertFile: "/private/cert", TLSKeyFile: "/private/key", RecoveryReceiptFile: "/private/restore-receipt.json"}
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	for _, bad := range []string{"relative.json", "/private/../private/receipt.json", "/private/db", "/private/key"} {
+		d := c
+		d.RecoveryReceiptFile = bad
+		if d.Validate() == nil {
+			t.Fatal("accepted", bad)
+		}
+	}
+}

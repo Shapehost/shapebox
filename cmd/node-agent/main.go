@@ -31,6 +31,9 @@ func main() {
 	}
 }
 func run(args []string) error {
+	if len(args) > 0 && args[0] == "diagnostics" {
+		return nodeDiagnosticsCommand(args[1:], os.Stdout)
+	}
 	if len(args) > 0 && (args[0] == "checkpoint-transition-evidence" || args[0] == "checkpoint-transition-accept") {
 		return checkpointTransitionEvidenceCommand(args[0], args[1:], os.Stdout)
 	}
@@ -243,6 +246,15 @@ func run(args []string) error {
 	})
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	var observability *nodeMetrics
+	if args[0] == "run" && cfg.MetricsListen != "" {
+		var stopMetrics func()
+		var e error
+		if observability, stopMetrics, e = startNodeMetrics(cfg.MetricsListen); e != nil {
+			return e
+		}
+		defer stopMetrics()
+	}
 	if args[0] == "runtime-delete" {
 		receipt, e := client.DeleteRuntime(ctx, *operation)
 		if e != nil {
@@ -293,9 +305,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationWorker(workerCtx, func() {
+			client.RunPublicationWorker(workerCtx, observability.onWorkerError("publication", func() {
 				fmt.Fprintln(os.Stderr, "Publication incomplete; retaining identity and reservations for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -305,9 +317,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPublicationRestoreWorker(workerCtx, func() {
+			client.RunPublicationRestoreWorker(workerCtx, observability.onWorkerError("publication_restore", func() {
 				fmt.Fprintln(os.Stderr, "Publication restore incomplete; retaining exact import identity and reservations")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -316,9 +328,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunSnapshotWorker(workerCtx, func() {
+			client.RunSnapshotWorker(workerCtx, observability.onWorkerError("snapshot", func() {
 				fmt.Fprintln(os.Stderr, "Snapshot reconciliation incomplete; retaining exact durable operation for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -327,9 +339,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunCheckpointWorker(workerCtx, func() {
+			client.RunCheckpointWorker(workerCtx, observability.onWorkerError("checkpoint", func() {
 				fmt.Fprintln(os.Stderr, "Checkpoint reconciliation incomplete; retaining exact durable operation for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -339,9 +351,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunResumeDisposalWorker(workerCtx, func() {
+			client.RunResumeDisposalWorker(workerCtx, observability.onWorkerError("resume_disposal", func() {
 				fmt.Fprintln(os.Stderr, "Checkpoint disposal incomplete; retaining exact durable operation for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -350,9 +362,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunExecWorker(workerCtx, func() {
+			client.RunExecWorker(workerCtx, observability.onWorkerError("exec", func() {
 				fmt.Fprintln(os.Stderr, "Guest execution reconciliation incomplete; retaining durable work for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -361,9 +373,9 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunFileWorker(workerCtx, func() {
+			client.RunFileWorker(workerCtx, observability.onWorkerError("file", func() {
 				fmt.Fprintln(os.Stderr, "Guest file reconciliation incomplete; retaining durable work for retry")
-			})
+			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -372,7 +384,7 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunFileStreamRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "File stream relay unavailable; reconnecting without replay") })
+			client.RunFileStreamRelay(workerCtx, observability.onWorkerError("file_stream_relay", func() { fmt.Fprintln(os.Stderr, "File stream relay unavailable; reconnecting without replay") }))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -381,7 +393,7 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunPreviewRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Preview relay unavailable; reconnecting without replay") })
+			client.RunPreviewRelay(workerCtx, observability.onWorkerError("preview_relay", func() { fmt.Fprintln(os.Stderr, "Preview relay unavailable; reconnecting without replay") }))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -390,7 +402,7 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunDesktopRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Desktop relay unavailable; reconnecting without replay") })
+			client.RunDesktopRelay(workerCtx, observability.onWorkerError("desktop_relay", func() { fmt.Fprintln(os.Stderr, "Desktop relay unavailable; reconnecting without replay") }))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -399,7 +411,7 @@ func run(args []string) error {
 		workerDone := make(chan struct{})
 		go func() {
 			defer close(workerDone)
-			client.RunTerminalRelay(workerCtx, func() { fmt.Fprintln(os.Stderr, "Terminal relay unavailable; reconnecting without replay") })
+			client.RunTerminalRelay(workerCtx, observability.onWorkerError("terminal_relay", func() { fmt.Fprintln(os.Stderr, "Terminal relay unavailable; reconnecting without replay") }))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
 	}
@@ -420,7 +432,9 @@ func run(args []string) error {
 			}
 		}
 		if err == nil {
+			heartbeatStart := time.Now()
 			err = client.Heartbeat(ctx)
+			observability.heartbeat(ctx, heartbeatStart, err)
 		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			fmt.Fprintln(os.Stderr, "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation")
@@ -434,11 +448,17 @@ func run(args []string) error {
 				reconcileErr = client.ReconcileRuntimes(ctx)
 			}
 			if reconcileErr != nil && ctx.Err() == nil {
+				if cfg.LifecycleReconciliation {
+					observability.workerError("lifecycle_reconcile")
+				} else {
+					observability.workerError("runtime_reconcile")
+				}
 				// Helper contention or one damaged assignment must not kill
 				// node identity/heartbeats. Durable work retries next tick.
 				fmt.Fprintln(os.Stderr, "Runtime reconciliation incomplete; retaining durable work for the next iteration:", reconcileErr)
 			}
 		}
+		observability.observe(client)
 		if ctx.Err() != nil {
 			return nil
 		}

@@ -1,0 +1,132 @@
+package main
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"flag"
+	"io"
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/diagnostics"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/migrations"
+)
+
+const diagnosticsUsage = "usage: vmctl diagnostics --config FILE [--operations 0..200] [--offline]"
+
+// controlPlaneBundle never holds raw errors, DSNs, request payloads, project
+// or user identifiers; database problems are reported as fixed categories.
+type controlPlaneBundle struct {
+	diagnostics.Header
+	Kernel           map[string]string             `json:"kernel"`
+	Config           any                           `json:"config"`
+	Database         databaseDiagnostics           `json:"database"`
+	Aggregates       *machines.ObservabilityCounts `json:"aggregates"`
+	RecentOperations []machines.OperationSummary   `json:"recent_operations"`
+	Excluded         []string                      `json:"excluded"`
+}
+
+type databaseDiagnostics struct {
+	Status        string `json:"status"`
+	Schema        string `json:"schema"`
+	ServerVersion string `json:"server_version"`
+}
+
+var bundleExclusions = []string{
+	"secrets, keys, tokens and database credentials",
+	"configuration paths, origins and identities not on the allow-list",
+	"operation requests, observed state, idempotency keys and project/user identifiers",
+	"node identifiers, machine identifiers and guest content",
+}
+
+func diagnosticsCommand(args []string, out io.Writer) error {
+	flags := flag.NewFlagSet("diagnostics", flag.ContinueOnError)
+	flags.SetOutput(io.Discard)
+	path := flags.String("config", "", "control-plane configuration")
+	limit := flags.Int("operations", 50, "recent operation summaries (0..200)")
+	offline := flags.Bool("offline", false, "do not contact PostgreSQL")
+	if flags.Parse(args) != nil || flags.NArg() != 0 || *path == "" || *limit < 0 || *limit > 200 {
+		return errors.New(diagnosticsUsage)
+	}
+	c, err := config.Load(*path)
+	if err != nil {
+		return errors.New("invalid control-plane configuration")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	var db *sql.DB
+	status := "skipped"
+	if !*offline {
+		db, status = openDiagnosticsDatabase(ctx, c)
+		if db != nil {
+			defer db.Close()
+		}
+	}
+	bundle := buildControlPlaneBundle(ctx, c, db, status, *limit, time.Now(), "/proc/sys")
+	enc := json.NewEncoder(out)
+	enc.SetIndent("", "  ")
+	return enc.Encode(bundle)
+}
+
+// openDiagnosticsDatabase is read-only: it never migrates or repairs.
+func openDiagnosticsDatabase(ctx context.Context, c config.Config) (*sql.DB, string) {
+	secret, err := config.ReadSecret(c.DatabaseURLFile)
+	if err != nil {
+		return nil, "credential_unreadable"
+	}
+	defer clear(secret)
+	db, err := sql.Open("pgx", strings.TrimSpace(string(secret)))
+	if err != nil {
+		return nil, "configuration_invalid"
+	}
+	db.SetMaxOpenConns(2)
+	if err = db.PingContext(ctx); err != nil {
+		db.Close()
+		return nil, "unavailable"
+	}
+	return db, "reachable"
+}
+
+func buildControlPlaneBundle(ctx context.Context, c config.Config, db *sql.DB, status string, limit int, now time.Time, sysctlRoot string) controlPlaneBundle {
+	b := controlPlaneBundle{
+		Header:           diagnostics.NewHeader("control-plane", now),
+		Kernel:           diagnostics.KernelSettings(sysctlRoot),
+		Config:           diagnostics.Redact(c, diagnostics.ControlPlaneConfigAllow),
+		Database:         databaseDiagnostics{Status: status, Schema: "unknown", ServerVersion: "unknown"},
+		RecentOperations: []machines.OperationSummary{},
+		Excluded:         bundleExclusions,
+	}
+	if db == nil {
+		return b
+	}
+	var version string
+	if db.QueryRowContext(ctx, `SHOW server_version`).Scan(&version) == nil {
+		b.Database.ServerVersion = diagnostics.BoundedVersion(version)
+	}
+	switch err := migrations.Verify(ctx, db); {
+	case err == nil:
+		b.Database.Schema = "current"
+	case errors.Is(err, migrations.ErrMissingVersion):
+		b.Database.Schema = "incomplete"
+	case errors.Is(err, migrations.ErrDrift):
+		b.Database.Schema = "drift"
+	}
+	if b.Database.Schema != "current" {
+		// Aggregate queries assume the current schema.
+		return b
+	}
+	store := machines.NewStore(db)
+	if counts, err := store.ObservabilitySnapshot(ctx); err == nil {
+		b.Aggregates = &counts
+	}
+	if limit > 0 {
+		if recent, err := store.RecentOperations(ctx, limit); err == nil {
+			b.RecentOperations = recent
+		}
+	}
+	return b
+}

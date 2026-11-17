@@ -1,0 +1,176 @@
+// control-plane-recovery is the operator backup/restore tool for a whole
+// control-plane installation. It never prints credentials, key material,
+// database URLs or row data; output is a sanitized JSON summary.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
+	"github.com/ccycv/agents-cloud/internal/publicationconfig"
+	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+)
+
+const usage = `usage: control-plane-recovery <command> [flags]
+
+commands:
+  generate-wrapping-key --output FILE
+  export-keys   --config SERVER.json --wrapping-key FILE --output FILE
+  backup        --config SERVER.json --output NEW-DIR --postgres-bin DIR [--timeout 30m]
+  verify-backup --backup DIR [--publication-backend FILE ...]
+  restore       --backup DIR --keys FILE --wrapping-key FILE --target-config SERVER.json
+                --postgres-bin DIR --mode fenced|takeover [--attestation FILE]
+                [--publication-backend FILE ...] [--timeout 2h]
+`
+
+type repeated []string
+
+func (r *repeated) String() string     { return strings.Join(*r, ",") }
+func (r *repeated) Set(v string) error { *r = append(*r, v); return nil }
+
+func main() {
+	syscall.Umask(0o077)
+	if len(os.Args) < 2 {
+		fmt.Fprint(os.Stderr, usage)
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	result, err := run(ctx, os.Args[1], os.Args[2:])
+	if err != nil {
+		// Errors are constructed from fixed, non-secret reasons only.
+		fmt.Fprintln(os.Stderr, "control-plane-recovery:", err)
+		if result != nil {
+			emit(result)
+		}
+		os.Exit(1)
+	}
+	emit(result)
+}
+
+func emit(v any) {
+	enc := json.NewEncoder(os.Stdout)
+	enc.SetIndent("", "  ")
+	enc.Encode(v)
+}
+
+func run(ctx context.Context, command string, args []string) (any, error) {
+	fs := flag.NewFlagSet(command, flag.ContinueOnError)
+	var configPath, output, wrapping, postgres, backup, keys, target, mode, attestation string
+	var backends repeated
+	var timeout time.Duration
+	fs.StringVar(&configPath, "config", "", "installed control-plane JSON configuration")
+	fs.StringVar(&output, "output", "", "new protected output path")
+	fs.StringVar(&wrapping, "wrapping-key", "", "protected key-bundle wrapping key file")
+	fs.StringVar(&postgres, "postgres-bin", "", "real directory containing pg_dump and pg_restore")
+	fs.StringVar(&backup, "backup", "", "protected backup directory")
+	fs.StringVar(&keys, "keys", "", "protected wrapped key bundle")
+	fs.StringVar(&target, "target-config", "", "target installation control-plane JSON configuration")
+	fs.StringVar(&mode, "mode", "", "fenced or takeover")
+	fs.StringVar(&attestation, "attestation", "", "protected takeover attestation")
+	fs.Var(&backends, "publication-backend", "protected publication backend configuration (repeatable)")
+	fs.DurationVar(&timeout, "timeout", 0, "overall deadline")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 {
+		return nil, errors.New("invalid arguments")
+	}
+	loadConfig := func() (config.Config, error) {
+		cfg, err := config.Load(configPath)
+		if err != nil {
+			return cfg, errors.New("invalid control-plane configuration")
+		}
+		return cfg, nil
+	}
+	switch command {
+	case "generate-wrapping-key":
+		if output == "" {
+			return nil, errors.New("--output required")
+		}
+		if err := cprecovery.GenerateWrappingKey(output); err != nil {
+			return nil, err
+		}
+		return map[string]string{"wrapping_key": "created"}, nil
+	case "export-keys":
+		cfg, err := loadConfig()
+		if err != nil {
+			return nil, err
+		}
+		id, err := cprecovery.ExportKeys(cfg, wrapping, output)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"exported": id}, nil
+	case "backup":
+		cfg, err := loadConfig()
+		if err != nil {
+			return nil, err
+		}
+		m, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: cfg, Output: output, PostgresBin: postgres, Timeout: timeout})
+		if err != nil {
+			return nil, err
+		}
+		return m, nil
+	case "verify-backup":
+		v, err := cprecovery.VerifyBackup(backup)
+		if err != nil {
+			return nil, err
+		}
+		stores, closeAll, err := loadBackends(backends)
+		if err != nil {
+			return nil, err
+		}
+		defer closeAll()
+		result, err := cprecovery.VerifyArtifacts(ctx, v.Artifacts, stores)
+		if err != nil {
+			return nil, err
+		}
+		summary := map[string]any{"backup_manifest_sha256": v.ManifestSHA256, "snapshot_at": v.Manifest.SnapshotAt, "artifacts": result}
+		if len(result.Failures) != 0 || result.Verified != result.References {
+			return summary, errors.New("referenced artifacts are missing or do not match their pinned digests")
+		}
+		return summary, nil
+	case "restore":
+		stores, closeAll, err := loadBackends(backends)
+		if err != nil {
+			return nil, err
+		}
+		defer closeAll()
+		r, err := cprecovery.Restore(ctx, cprecovery.RestoreOptions{Backup: backup, KeyBundle: keys, WrappingKey: wrapping, TargetConfigPath: target, PostgresBin: postgres, Mode: mode, AttestationPath: attestation, Backends: stores, Timeout: timeout})
+		if err != nil {
+			return r, err
+		}
+		return r, nil
+	}
+	return nil, errors.New("unknown command")
+}
+
+// loadBackends opens each protected publication destination and keys it by
+// the exact identity recorded on publications made through it.
+func loadBackends(paths []string) (map[cprecovery.BackendKey]snapshotpublication.Backend, func(), error) {
+	out := map[cprecovery.BackendKey]snapshotpublication.Backend{}
+	var closers []func()
+	closeAll := func() {
+		for _, c := range closers {
+			c()
+		}
+	}
+	for _, p := range paths {
+		identity, store, err := publicationconfig.Load(p)
+		if err != nil {
+			closeAll()
+			return nil, nil, errors.New("publication backend configuration unavailable")
+		}
+		closers = append(closers, store.Close)
+		out[cprecovery.BackendKey{ID: identity.ID, ConfigSHA256: identity.ConfigSHA256}] = store
+	}
+	return out, closeAll, nil
+}
