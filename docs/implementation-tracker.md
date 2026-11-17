@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 incomplete 7d0 retirement and fresh activation verified: reviewed b13697d9 passed source delivery and historical preflight; fresh local and same-boot guest observations preceded all three stages. Old 7d0 archived at sequence 1262 with original journal/state/credential preserved. New 4b534e90c09725ac9d48abd60aaee859 independently observed active at sequence 0. Original controller remains incomplete with external acceptance false; no new workload acceptance credited. Fresh two-cycle then 100-cycle gates remain open. [Observed stages and sanitized receipt](reports/network-7d0-retirement-2026-11-17.md).
+
 2026-11-17 M3 preparation map: source review identifies the persistent installation, desktop artifact, ordinary-user role and trusted browser prerequisites for the existing combined workflow. Retained desktop discovery is read-only; the minimal lab02 candidate is not desktop qualification. No new runtime acceptance or source defect is claimed. [Next scoped steps](runbooks/m3-persistent-workflow-preparation.md).
 
 2026-11-17 recovered 7d0 run: retained launcher and guest report show two cycles passed with cleanup; original external-controller result is missing, and retained clock windows end before the held gate. Recovery validation refuses external acceptance. Fresh same-boot process/service observation and five-field parent comparison pass within their stated scope. No rerun or full network acceptance credited. [Recovered evidence and limits](reports/network-7d0-recovered-2026-11-17.md).
