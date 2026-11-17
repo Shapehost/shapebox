@@ -6,6 +6,10 @@ import (
 	"time"
 )
 
+const OrdinaryResumeRecoveryPrepareScope = "linux_ordinary_resume_recovery_prepare"
+const OrdinaryResumeRecoveryScope = "linux_ordinary_resume_recovery"
+const OrdinaryResumeRecoveryPrepareMaxLifetime = 5 * time.Minute
+
 const CheckpointTransitionAmbiguousPrepareScope = "linux_checkpoint_transition_ambiguous_prepare"
 const CheckpointTransitionAmbiguousScope = "linux_checkpoint_transition_ambiguous"
 const CheckpointTransitionAmbiguousDisposalPrepareScope = "linux_checkpoint_transition_ambiguous_disposal_prepare"
@@ -43,6 +47,9 @@ const CheckpointMaxLifetime = 30 * time.Second
 const CheckpointResumeRetirementPrepareMaxLifetime = 10 * time.Minute
 
 func checkpointLifetime(scope string) time.Duration {
+	if scope == OrdinaryResumeRecoveryPrepareScope {
+		return OrdinaryResumeRecoveryPrepareMaxLifetime
+	}
 	if scope == CheckpointTransitionPredecessorDisposalPrepareScope || scope == CheckpointTransitionAmbiguousDisposalPrepareScope || scope == CheckpointTransitionAmbiguousPrepareScope || scope == CheckpointTransitionDisposalPrepareScope || scope == CheckpointTransitionTerminalPrepareScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointTransitionPrepareScope {
 		return CheckpointResumeDisposalPrepareMaxLifetime
 	}
@@ -53,7 +60,7 @@ func checkpointLifetime(scope string) time.Duration {
 }
 
 func checkpointScope(scope string) bool {
-	return scope == CheckpointTransitionCleanupScope || scope == CheckpointTransitionOwnershipObservationScope || scope == CheckpointTransitionPredecessorDisposalPrepareScope || scope == CheckpointTransitionPredecessorDisposalScope || scope == CheckpointTransitionCollectScope || scope == CheckpointTransitionAmbiguousDisposalScope || scope == CheckpointTransitionAmbiguousDisposalPrepareScope || scope == CheckpointTransitionAmbiguousPrepareScope || scope == CheckpointTransitionAmbiguousScope || scope == CheckpointTransitionDisposalPrepareScope || scope == CheckpointTransitionDisposalScope || scope == CheckpointTransitionTerminalPrepareScope || scope == CheckpointTransitionTerminalScope || scope == QualificationProvenanceAcceptScope || scope == CheckpointTransitionResumeScope || scope == CheckpointTransitionPrepareScope || scope == CheckpointResumeDisposalScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
+	return scope == OrdinaryResumeRecoveryPrepareScope || scope == OrdinaryResumeRecoveryScope || scope == CheckpointTransitionCleanupScope || scope == CheckpointTransitionOwnershipObservationScope || scope == CheckpointTransitionPredecessorDisposalPrepareScope || scope == CheckpointTransitionPredecessorDisposalScope || scope == CheckpointTransitionCollectScope || scope == CheckpointTransitionAmbiguousDisposalScope || scope == CheckpointTransitionAmbiguousDisposalPrepareScope || scope == CheckpointTransitionAmbiguousPrepareScope || scope == CheckpointTransitionAmbiguousScope || scope == CheckpointTransitionDisposalPrepareScope || scope == CheckpointTransitionDisposalScope || scope == CheckpointTransitionTerminalPrepareScope || scope == CheckpointTransitionTerminalScope || scope == QualificationProvenanceAcceptScope || scope == CheckpointTransitionResumeScope || scope == CheckpointTransitionPrepareScope || scope == CheckpointResumeDisposalScope || scope == CheckpointResumeDisposalPrepareScope || scope == CheckpointCollectScope || scope == CheckpointDiscoveryScope || scope == CheckpointSuspendScope || scope == CheckpointResumeScope || scope == CheckpointCleanupScope || scope == CheckpointRecoveryProbeScope || scope == CheckpointResumeRefusalProbeScope || scope == CheckpointAbortScope || scope == CheckpointResumeRetirementScope || scope == CheckpointResumeRetirementPrepareScope || scope == CheckpointColdRecoveryScope || scope == CheckpointColdDisposalScope || scope == CheckpointColdLaunchRecoveryScope || scope == CheckpointColdContainedRecoveryScope
 }
 
 // SignCheckpoint binds the entire validated immutable command hash. Callers

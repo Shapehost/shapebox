@@ -1,6 +1,6 @@
 # Current milestone execution order
 
-Coordination snapshot: 17 November 2026, integration `f30d6325`. This index
+Coordination snapshot: 17 November 2026, integration `e296ba79`. This index
 separates the next execution order from the historical progress entries in the
 [tracker](../implementation-tracker.md) and [build log](../build-execution.md).
 It does not replace the original M0–M7 requirements or establish live process
@@ -14,41 +14,51 @@ status. Recheck the original owned handles and exact revisions before acting.
   [Hetzner endpoint](../hetzner-network-endpoint.md) is an HTTP witness, not a
   Firecracker host or independent snapshot store.
 - [Two-cycle network acceptance](../reports/network-two-cycle-4b53-2026-11-17.md)
-  passed. The separate [100-cycle launch receipt](../reports/network-hundred-cycle-d03d-launch-2026-11-17.md)
-  records an ongoing process at its observation time; no terminal acceptance is
-  recorded by that receipt. Continue the original run, never infer completion
-  from traffic count or launch records.
+  passed. The original 100-cycle attempt [failed after 12 recorded cycles during
+  resume 13](../reports/network-hundred-cycle-d03d-failure-2026-11-17.md), with
+  actual launch/rebind evidence but no resume completion and failed cleanup.
+  Preserve the failed run and original witness; do not restart it or infer
+  acceptance from traffic counts. Retained artifacts and reservations require
+  typed recovery before the fixed installation can be reused.
 - [M3 runtime binaries and loopback TLS preparation](../reports/m3-browser-trust-preparation-2026-11-17.md)
   are local preparation. Use the separately corrected
   [APT-index-preserving builder](../reports/desktop-apt-index-retention-2026-11-17.md),
   not the older builder inside the frozen `c6` runtime archive. No new desktop
   image, persistent installation or ordinary-user workflow is accepted yet.
-- [PR #281](https://github.com/ccycv/agents-cloud/pull/281) merged as `9af151f0`
-  into the separate `codex/checkpoint-transition-vertical` dependency branch;
-  [PR #282](https://github.com/ccycv/agents-cloud/pull/282) subsequently merged as
-  `8ef5bc63` into `codex/network-retention-integration` after review of the browser
-  executor's control-receipt isolation, error parsing and socket limits. This
-  records its merge after the `f30d6325` baseline named above. Source tests and synthetic
-  wrapper checks do not prove installed transition launch or M3 acceptance.
-  Recheck review/merge status and build provenance before delivery; a dependency
-  branch merge alone does not place its code in the main integration build.
+- [PR #286](https://github.com/ccycv/agents-cloud/pull/286) composed reviewed
+  transition/toolkit source into network integration at `310fc111`, including
+  the source previously isolated on the transition dependency branch and main's
+  Android storage-validation evidence. [PR #287](https://github.com/ccycv/agents-cloud/pull/287)
+  adds sanitized resume diagnostics; [PR #288](https://github.com/ccycv/agents-cloud/pull/288)
+  adds current-helper never-launched retirement, reaching `e296ba79`. The actual
+  failed attempt has prepared/launched records and is outside that retirement
+  contract. Ordinary launched-without-completion recovery admission, protected
+  terminal execution, transport and receipt-backed disposal/accounting remain
+  prerequisites, not an installed acceptance claim.
   Historical grant lookup uses the configured signer and original issuance
   interval; preservation of the original signer across key replacement and the
-  M7 key-rotation drill are not proved by that source increment.
+  M7 key-rotation drill remain unproved.
 
 ## Serialized lab02 sequence
 
 Root owns remote execution and evidence collection; source/review agents may
-continue independent local work. The chosen order is **network gate → M3 with
+continue independent local work. The chosen order is **failed-network recovery and typed cleanup → M3 with
 persistent M1 checks → typed teardown → installed M5 transition proof**.
 M3 and M5 share fixed service identity and installation paths. A separate database
 schema does not make concurrent installations safe.
 
-1. Observe the original 100-cycle controller and guest handle to terminal status.
-   Validate its own cycle count, external witness, report, cleanup and bounded
-   parent comparison. If it fails or ownership is uncertain, retain that result
-   and resolve the exact owned resources through the reviewed recovery path
-   before starting a different installation. Never relabel a failed run.
+1. Preserve the terminal d03d failure and complete reviewed typed recovery for
+   its ordinary launched-but-unacknowledged resume. Do not convert it into a
+   never-launched retirement or a successful resume. Independently settle the
+   preceding held checkpoint/source lineage, failed copy and machine holds.
+   The peer has a protected normal stopped receipt; use exact ordinary stop
+   reconciliation and typed deletion after fresh resource verification, not
+   owner-loss recovery. No stop/reconciliation/delete action is credited yet.
+   Verify terminal receipts, reservations, forwarding, owned service paths and
+   parent preservation before reusing the installation. Keep the original
+   witness and historical failure records unchanged. Never restart or reuse the
+   failed run; a later fresh 100-cycle attempt requires its own reviewed
+   configuration, new identity/witness preparation and acceptance evidence.
 2. Build a new desktop candidate using the corrected pinned builder, unchanged
    pinned guest agent and existing fit limits. Deliver the separately pinned
    runtime package, establish the scoped HTTPS route and dedicated CP state,

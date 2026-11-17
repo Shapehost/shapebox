@@ -1,0 +1,95 @@
+# Ordinary launched resume recovery
+
+This contract covers an ordinary V1 resume with protected prepared/launched
+records, `resume_claimed` ownership and no accepted resume result. It is distinct
+from never-launched retirement and from explicit checkpoint transitions. The
+[d03d failure](reports/network-hundred-cycle-d03d-failure-2026-11-17.md) needs this
+path; the peer's existing normal stopped receipt needs ordinary stop replay.
+
+## Admission and fencing
+
+The private control-plane admission requires current platform-administrator and
+project-write authority. Its request identifies the exact resume operation and
+machine-command hash, expected claimed ownership, prepared/launched comparisons,
+historical helper/capture digests and a separately selected recovery-helper
+digest. The command's resume is loaded from the authoritative immutable attempt
+and current checkpoint rows; no caller-supplied resume replaces stored history.
+The historical helper digest must equal the stored artifact policy's helper.
+
+These comparisons are not host evidence. The helper must independently validate
+the protected original records, exact original signed qualification capture and
+current process/resource observations. A recovery process may execute the same
+binary as the historical process, but its identity and authority remain distinct.
+The contract binds retained disk sizes to the original manifest.
+
+Migration 52 adds immutable recovery commands and the `resume_recovering` state.
+Admission serializes with original completion on the same quota/node/machine/
+checkpoint locks. Existing ordinary delivery, signing, completion, refusal,
+never-launched retirement and checkpoint-delete gates refuse that state.
+Fresh ordinary runtime observations also check the durable recovery fence under
+the machine lock: even a report that cannot update machine state must not advance
+the original operation or release compute. Previously accepted exact observation
+replay remains read-only.
+
+Original resume commands, source/ownership history, machine state and all
+reservations remain unchanged. Idempotent admission returns the same immutable
+command; a changed comparison or competing request is refused. Completion that
+wins the lock race first prevents recovery admission, while an admitted fence
+prevents late completion. No exit, successful resume or cleanup receipt is
+manufactured, and no compute, copy, checkpoint, disk or logical hold is released.
+
+The issuer fixes `NotBefore` to admission time plus 35 seconds, covering the actual
+ordinary resume issuer's 30-second grant lifetime and 5 seconds of skew allowance.
+This blocks preparation/execution while pre-fence grants could still be valid;
+it does not prove a previously started executor ended. Exclusive lifecycle locks,
+current absence/resource checks and a durable local fence are still mandatory.
+
+## Validation
+
+Actual PostgreSQL tests at `199545d8` passed eight top-level tests without skips
+(machines 4.826s, migrations 1.906s). They exercise administrator/project denials,
+changed identity/history, exact replay, retained previous/current checkpoint
+holds, admission-first and deterministic completion-first outcomes, concurrent
+completion/admission, late grant/completion/runtime-report refusal, unchanged
+reservations, immutable authority, existing retirement/observation behavior and
+51-to-52 schema preservation/concurrent application.
+
+The added late-runtime-observation regression first reproduced an accepted report
+crossing the new fence before the observation guard was implemented. That failed
+run remains in `ordinary-resume-recovery-cp/observation-fence-before.log`; the
+corrected PostgreSQL run is `postgres-final.log` in the same private tools folder.
+Native scoped contract and execution-grant tests also passed; native machines/
+migrations invocations compiled but selected no tests and receive no database
+credit. The subsequent exact disk-size contract refinement is composed at
+`f1d54f940267606455a71e0714af7f3d8c28c27d`. Its affected rerun passed five
+top-level tests without skips: actual PostgreSQL machines 2.594s, host contracts
+0.258s and grant scopes 0.229s. `git diff --check` passed.
+
+Commands used:
+
+```sh
+go test -tags integration ./internal/machines ./migrations -run 'TestOrdinaryResumeRecovery|TestRuntimeObservations|TestObservationOutbox|TestClaimedResumeRetirementRetryAccounting|TestTransitionLaunch|TestConcurrentApplyAndReplay' -count=1 -v
+go test -tags integration ./internal/machines ./internal/hostruntime ./internal/executiongrant -run '^TestOrdinaryResumeRecovery|^TestCheckpointGrantsFenceOperationScopeIdentityAndExpiry' -count=1 -v
+```
+
+Private log SHA-256 values:
+
+- `postgres-final.log`: `cae59eacfb65ac8cd191ab29d157780a67790b5fca786f8c7084e2d6ef13e0c1`
+- `final-size-bound.log`: `8a817922103d35118d26df75e1eb293750f87c4c7d18fe2ef02d16069c1ab6c5`
+- `observation-fence-before.log`: `523bc71e37145e928563019dc19ba22251f0b5e7caed0a3d226eabc069a2ba1d`
+
+## Remaining full lifecycle
+
+Admission is deliberately private until protected preparation, terminal resource
+drain, durable execution authorization/completion transport and operator tooling
+are composed and reviewed. Terminal proof must preserve original claimed history
+and use a distinct recovery receipt. Any compute release must follow accepted
+exact terminal/drain evidence. Failed-copy disposal and complete source/checkpoint
+cleanup require their own receipts; the earlier held checkpoint and peer holds
+cannot be released from the current failure receipt alone.
+
+No runtime installation, CP operation, resource mutation, typed recovery or live
+acceptance occurred for this source increment. Fixed service paths remain held
+until full reviewed recovery and independent cleanup, before persistent M3/M1.
+The fresh 100-cycle gate and all original M0–M7 requirements remain open as recorded
+in the [current execution index](runbooks/milestone-execution-order.md).
