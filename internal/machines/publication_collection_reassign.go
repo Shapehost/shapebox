@@ -1,0 +1,183 @@
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"time"
+)
+
+// Source dispositions an administrator may assert when moving collection off
+// the current collector. source_revoked is checked against node state;
+// source_declared_lost is an explicit, recorded administrator declaration for a
+// node that is gone but not (yet) revoked.
+const (
+	CollectionSourceRevoked      = "source_revoked"
+	CollectionSourceDeclaredLost = "source_declared_lost"
+)
+
+// PublicationCollectionAssignment is the durable record of one reassignment.
+type PublicationCollectionAssignment struct {
+	OperationID          string    `json:"operation_id"`
+	TombstoneOperationID string    `json:"tombstone_operation_id"`
+	PublicationID        string    `json:"publication_id"`
+	ProjectID            string    `json:"project_id"`
+	FromNodeID           string    `json:"from_node_id"`
+	ToNodeID             string    `json:"to_node_id"`
+	Disposition          string    `json:"disposition"`
+	CollectionStarted    bool      `json:"collection_started"`
+	RequestedBy          string    `json:"requested_by"`
+	AssignedAt           time.Time `json:"assigned_at"`
+}
+
+const assignmentColumns = `operation_id,tombstone_operation_id,publication_id,project_id,from_node_id,to_node_id,disposition,collection_started,requested_by,assigned_at`
+
+func scanAssignment(row scanner) (PublicationCollectionAssignment, error) {
+	var a PublicationCollectionAssignment
+	e := row.Scan(&a.OperationID, &a.TombstoneOperationID, &a.PublicationID, &a.ProjectID, &a.FromNodeID, &a.ToNodeID, &a.Disposition, &a.CollectionStarted, &a.RequestedBy, &a.AssignedAt)
+	return a, e
+}
+
+// ReassignPublicationCollection moves a live tombstone's collection to another
+// node. It requires a platform administrator with write membership of the
+// project, and is allowed only when:
+//
+//   - the tombstone is live and not yet collected;
+//   - the current collector is revoked (source_revoked), or the administrator
+//     explicitly declares it lost (source_declared_lost);
+//   - a started collection's lease has expired, so the previous collector's
+//     bounded run has ended; the previous collector can no longer fetch or
+//     complete this collection once the assignment commits;
+//   - the target node is enrolled, not revoked, in the project's pool and not
+//     the current collector;
+//   - this control plane is configured for the publication's destination
+//     identity. The target node must also report that identity when it asks
+//     for work, or it receives none.
+//
+// Reference fences, plan pinning and exactly-once remote-charge release are
+// unchanged: they run when the new collector asks for and completes the work.
+// Exactly one collector is assigned at any time.
+func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, project, publication, key, toNode, disposition string, backend PublicationBackend) (PublicationCollectionAssignment, bool, error) {
+	var empty PublicationCollectionAssignment
+	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) || !text(toNode, 128) || (disposition != CollectionSourceRevoked && disposition != CollectionSourceDeclaredLost) {
+		return empty, false, ErrInvalid
+	}
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return empty, false, e
+	}
+	defer tx.Rollback()
+	if e = admin(ctx, tx, actor); e != nil {
+		return empty, false, e
+	}
+	if e = member(ctx, tx, actor, project, true); e != nil {
+		return empty, false, e
+	}
+	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.collection.reassign", key, map[string]string{"publication_id": publication, "to_node_id": toNode, "disposition": disposition})
+	if e != nil {
+		return empty, false, e
+	}
+	if old != "" {
+		a, e := scanAssignment(tx.QueryRowContext(ctx, `SELECT `+assignmentColumns+` FROM snapshot_publication_collection_assignments WHERE operation_id=$1 AND project_id=$2`, old, project))
+		if e != nil {
+			return empty, false, e
+		}
+		return a, true, tx.Commit()
+	}
+	if e = lockPublicationProject(ctx, tx, project); e != nil {
+		return empty, false, e
+	}
+	var current string
+	if e = tx.QueryRowContext(ctx, `SELECT collector_node_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 AND revoked_at IS NULL`, publication, project).Scan(&current); errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	} else if e != nil {
+		return empty, false, e
+	}
+	if current == toNode {
+		return empty, false, ErrConflict
+	}
+	// Node rows next, in id order, matching the node-identity step of the
+	// collector's project -> node -> publication -> tombstone lock order.
+	first, second := current, toNode
+	if second < first {
+		first, second = second, first
+	}
+	type nodeState struct {
+		revoked bool
+		pool    string
+	}
+	nodes := map[string]nodeState{}
+	for _, id := range []string{first, second} {
+		var n nodeState
+		e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL OR state='Revoked',pool FROM nodes WHERE id=$1 FOR SHARE`, id).Scan(&n.revoked, &n.pool)
+		if errors.Is(e, sql.ErrNoRows) {
+			return empty, false, ErrConflict
+		}
+		if e != nil {
+			return empty, false, e
+		}
+		nodes[id] = n
+	}
+	if disposition == CollectionSourceRevoked && !nodes[current].revoked {
+		return empty, false, ErrConflict
+	}
+	var pool string
+	if e = tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1`, project).Scan(&pool); e != nil {
+		return empty, false, e
+	}
+	var certified bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_certificates WHERE node_id=$1)`, toNode).Scan(&certified); e != nil {
+		return empty, false, e
+	}
+	if target := nodes[toNode]; target.revoked || target.pool != pool || !certified {
+		return empty, false, ErrConflict
+	}
+	p, e := scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND project_id=$2 FOR UPDATE`, publication, project))
+	if e != nil {
+		return empty, false, e
+	}
+	if !backend.Enabled || !backend.valid() || backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
+		return empty, false, ErrConflict
+	}
+	t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 AND revoked_at IS NULL FOR UPDATE`, publication, project))
+	if errors.Is(e, sql.ErrNoRows) {
+		return empty, false, ErrConflict
+	}
+	if e != nil {
+		return empty, false, e
+	}
+	if t.CollectorNodeID != current || t.CollectedAt != nil {
+		return empty, false, ErrConflict
+	}
+	var now time.Time
+	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
+		return empty, false, e
+	}
+	now = now.UTC()
+	started := t.CollectionStartedAt != nil
+	if started && (t.CollectionLease == nil || t.CollectionLease.After(now)) {
+		// The previous collector may still be running its bounded plan.
+		return empty, false, ErrConflict
+	}
+	op, e := id()
+	if e != nil {
+		return empty, false, e
+	}
+	a := PublicationCollectionAssignment{OperationID: op, TombstoneOperationID: t.OperationID, PublicationID: publication, ProjectID: project, FromNodeID: current, ToNodeID: toNode, Disposition: disposition, CollectionStarted: started, RequestedBy: actor, AssignedAt: now}
+	if e = syncOperation(ctx, tx, op, project, "snapshot.publication.collection.reassign", key, h, raw, map[string]string{"operation_id": op, "publication_id": publication, "to_node_id": toNode}, a); e != nil {
+		return empty, false, e
+	}
+	// The lease stays expired (now) until the new collector's first hand-out;
+	// the new collector is eligible at once.
+	lease := any(nil)
+	if started {
+		lease = now
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collector_node_id=$2,collection_lease_until=$3,next_check_at=GREATEST(tombstoned_at,LEAST(next_check_at,$4)),deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, toNode, lease, now); e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_collection_assignments(`+assignmentColumns+`) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, a.OperationID, a.TombstoneOperationID, a.PublicationID, a.ProjectID, a.FromNodeID, a.ToNodeID, a.Disposition, a.CollectionStarted, a.RequestedBy, a.AssignedAt); e != nil {
+		return empty, false, e
+	}
+	return a, false, tx.Commit()
+}

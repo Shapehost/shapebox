@@ -20,6 +20,12 @@ const (
 	MaxPublicationRetentionGrace     = 365 * 24 * time.Hour
 	DefaultPublicationRetentionGrace = 7 * 24 * time.Hour
 	publicationCollectionRecheck     = time.Minute
+	// PublicationCollectionLease is how long a hand-out of a started collection
+	// fences reassignment. Nodes bound one collection run to
+	// PublicationCollectionRunLimit, measured from before they request the
+	// plan, so a previous collector's run has ended before the lease expires.
+	PublicationCollectionLease    = time.Hour
+	PublicationCollectionRunLimit = 15 * time.Minute
 )
 
 // PublicationTombstone is the durable deletion record. A live tombstone fences
@@ -31,6 +37,7 @@ type PublicationTombstone struct {
 	OperationID         string                       `json:"operation_id"`
 	ProjectID           string                       `json:"project_id"`
 	NodeID              string                       `json:"node_id"`
+	CollectorNodeID     string                       `json:"collector_node_id"`
 	RequestedBy         string                       `json:"requested_by"`
 	TombstonedAt        time.Time                    `json:"tombstoned_at"`
 	GraceUntil          time.Time                    `json:"grace_until"`
@@ -39,12 +46,15 @@ type PublicationTombstone struct {
 	RevokeOperationID   string                       `json:"revoke_operation_id,omitempty"`
 	CollectionStartedAt *time.Time                   `json:"collection_started_at,omitempty"`
 	CollectionAttempts  int                          `json:"collection_attempts"`
+	CollectionLease     *time.Time                   `json:"collection_lease_until,omitempty"`
 	CollectedAt         *time.Time                   `json:"collected_at,omitempty"`
 	Collection          *PublicationCollectionResult `json:"collection,omitempty"`
 }
 
 // PublicationCollection is node work. It names objects only through publication
-// identities; the node derives keys inside its configured namespace.
+// identities; the node derives keys inside its configured namespace. NodeID is
+// the assigned collector, which is the source node unless an administrator
+// reassigned collection after that node was revoked or declared lost.
 type PublicationCollection struct {
 	PublicationID        string                             `json:"publication_id"`
 	TombstoneOperationID string                             `json:"tombstone_operation_id"`
@@ -74,18 +84,28 @@ func (c PublicationCollection) Valid() bool {
 
 // ValidFor requires the report to describe a completed collection of exactly
 // this collection's target: manifest deleted last (or already absent) and its
-// absence verified by readback.
+// absence verified by readback. A sweep report carries the digest of the
+// manifest it found, if any, because a sweep target is never pinned.
 func (r PublicationCollectionResult) ValidFor(c PublicationCollection) bool {
 	report := r.Report
-	return c.Valid() && r.PublicationID == c.PublicationID && r.TombstoneOperationID == c.TombstoneOperationID && r.PlanSHA256 == c.PlanSHA256 && report.PublicationID == c.PublicationID && report.ManifestSHA256 == c.Plan.Target.ManifestSHA256 && report.ManifestAbsenceChecked && (report.ManifestDeleted != report.ManifestAbsentBefore) && report.DeletedChunks >= 0 && report.RetainedSharedChunks >= 0 && report.DeletedChunks+report.RetainedSharedChunks == report.TargetChunks && report.TargetChunks <= 131072 && report.ProtectorsRead+report.ProtectorsAbsent <= len(c.Plan.Protectors)
+	if !c.Valid() || r.PublicationID != c.PublicationID || r.TombstoneOperationID != c.TombstoneOperationID || r.PlanSHA256 != c.PlanSHA256 || report.PublicationID != c.PublicationID || report.Sweep != c.Plan.Sweep || !report.ManifestAbsenceChecked || report.ManifestDeleted == report.ManifestAbsentBefore || report.DeletedChunks < 0 || report.RetainedSharedChunks < 0 || report.DeletedChunks+report.RetainedSharedChunks != report.TargetChunks || report.ProtectorsRead < 0 || report.ProtectorsAbsent < 0 || report.ProtectorsRead+report.ProtectorsAbsent > len(c.Plan.Protectors) || report.ForeignManifests < 0 {
+		return false
+	}
+	if !c.Plan.Sweep {
+		return report.ManifestSHA256 == c.Plan.Target.ManifestSHA256 && report.TargetChunks <= 131072 && report.ForeignManifests == 0
+	}
+	if report.ManifestAbsentBefore != (report.ManifestSHA256 == "") || (report.ManifestSHA256 != "" && !commandHash.MatchString(report.ManifestSHA256)) {
+		return false
+	}
+	return report.TargetChunks <= snapshotpublication.MaxSweepChunkKeys && report.ForeignManifests <= snapshotpublication.MaxSweepManifests
 }
 
-const tombstoneColumns = `publication_id,operation_id,project_id,node_id,requested_by,tombstoned_at,grace_until,COALESCE(deferred_reason,''),revoked_at,COALESCE(revoke_operation_id,''),collection_started_at,collection_attempts,collected_at,collection`
+const tombstoneColumns = `publication_id,operation_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,COALESCE(deferred_reason,''),revoked_at,COALESCE(revoke_operation_id,''),collection_started_at,collection_attempts,collection_lease_until,collected_at,collection`
 
 func scanTombstone(row scanner) (PublicationTombstone, error) {
 	var t PublicationTombstone
 	var raw []byte
-	e := row.Scan(&t.PublicationID, &t.OperationID, &t.ProjectID, &t.NodeID, &t.RequestedBy, &t.TombstonedAt, &t.GraceUntil, &t.DeferredReason, &t.RevokedAt, &t.RevokeOperationID, &t.CollectionStartedAt, &t.CollectionAttempts, &t.CollectedAt, &raw)
+	e := row.Scan(&t.PublicationID, &t.OperationID, &t.ProjectID, &t.NodeID, &t.CollectorNodeID, &t.RequestedBy, &t.TombstonedAt, &t.GraceUntil, &t.DeferredReason, &t.RevokedAt, &t.RevokeOperationID, &t.CollectionStartedAt, &t.CollectionAttempts, &t.CollectionLease, &t.CollectedAt, &raw)
 	if e != nil {
 		return t, e
 	}
@@ -157,6 +177,12 @@ func syncOperation(ctx context.Context, tx *sql.Tx, op, project, action, key str
 // TombstonePublication records a durable deletion request for a verified
 // publication. It is allowed while restores are in progress; those restores
 // keep their authority and their references defer remote collection.
+//
+// A publication canceled after dispatch (canceled_dispatched) still holds its
+// remote charge because the upload may have written objects. Tombstoning it
+// makes that debt collectable through the same fenced path, as a sweep: its
+// chunk keys are unknown, so collection deletes only project chunk keys that
+// no present manifest references.
 func (s *Store) TombstonePublication(ctx context.Context, actor, project, publication, key string, grace time.Duration) (PublicationTombstone, bool, error) {
 	var empty PublicationTombstone
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) || grace < MinPublicationRetentionGrace || grace > MaxPublicationRetentionGrace {
@@ -191,11 +217,13 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 	if e != nil {
 		return empty, false, e
 	}
-	if p.State != "verified" && p.State != "released" {
+	if p.State != "verified" && p.State != "released" && p.State != "canceled_dispatched" {
 		return empty, false, ErrConflict
 	}
+	// canceled_dispatched is reached only after the node drained its worker and
+	// the helper released the export, so no writer remains for that upload.
 	var eligible bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID).Scan(&eligible); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM snapshot_publication_reservations WHERE publication_id=$1 AND remote_released_at IS NULL) AND (($2 AND EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1 AND release_receipt IS NOT NULL)) OR (NOT $2 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_cancellations WHERE publication_id=$1))) AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL)`, p.ID, p.State == "canceled_dispatched").Scan(&eligible); e != nil {
 		return empty, false, e
 	}
 	if !eligible {
@@ -210,11 +238,11 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 		return empty, false, e
 	}
 	now = now.UTC()
-	t := PublicationTombstone{PublicationID: p.ID, OperationID: op, ProjectID: project, NodeID: p.NodeID, RequestedBy: actor, TombstonedAt: now, GraceUntil: now.Add(grace)}
+	t := PublicationTombstone{PublicationID: p.ID, OperationID: op, ProjectID: project, NodeID: p.NodeID, CollectorNodeID: p.NodeID, RequestedBy: actor, TombstonedAt: now, GraceUntil: now.Add(grace)}
 	if e = syncOperation(ctx, tx, op, project, "snapshot.publication.delete", key, h, raw, map[string]string{"operation_id": op, "publication_id": p.ID}, t); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES($1,$2,$3,$4,$4,$5,$6,$7,$7)`, op, p.ID, project, p.NodeID, actor, t.TombstonedAt, t.GraceUntil); e != nil {
 		return empty, false, e
 	}
 	return t, false, tx.Commit()
@@ -343,7 +371,10 @@ func collectionFence(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p 
 		args          []any
 	}{
 		{"restore_reference", `SELECT EXISTS(SELECT 1 FROM publication_restore_references WHERE publication_id=$1 AND released_at IS NULL)`, []any{t.PublicationID}},
-		{"transfer_reference", `SELECT EXISTS(SELECT 1 FROM snapshot_transfer_references WHERE publication_id=$1 AND released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_publications WHERE id=$1 AND state<>'released')`, []any{t.PublicationID}},
+		// The source node's export reference must be released, unless collection
+		// was reassigned away from a source node that is now revoked: a revoked
+		// node cannot authenticate to obtain export authority or report again.
+		{"transfer_reference", `SELECT (EXISTS(SELECT 1 FROM snapshot_transfer_references WHERE publication_id=$1 AND released_at IS NULL) OR EXISTS(SELECT 1 FROM snapshot_publications WHERE id=$1 AND state NOT IN ('released','canceled_dispatched'))) AND NOT ($2::text<>$3::text AND EXISTS(SELECT 1 FROM nodes WHERE id=$3 AND (revoked_at IS NOT NULL OR state='Revoked')))`, []any{t.PublicationID, t.CollectorNodeID, t.NodeID}},
 		{"upload_in_flight", `SELECT EXISTS(SELECT 1 FROM snapshot_publications WHERE project_id=$1 AND ((state='pending' AND dispatch_started_at IS NOT NULL) OR state='canceling'))`, []any{t.ProjectID}},
 		{"collection_active", `SELECT EXISTS(SELECT 1 FROM snapshot_publication_tombstones WHERE project_id=$1 AND publication_id<>$2 AND collection_started_at IS NOT NULL AND collected_at IS NULL)`, []any{t.ProjectID, t.PublicationID}},
 		// Another destination identity may alias the same objects under a new
@@ -370,7 +401,8 @@ func collectionPlan(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p S
 	if e != nil {
 		return z, e
 	}
-	if target.ManifestSHA256 == "" {
+	sweep := p.State == "canceled_dispatched"
+	if (target.ManifestSHA256 == "") != sweep {
 		return z, ErrConflict
 	}
 	rows, e := tx.QueryContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications s WHERE s.project_id=$1 AND s.id<>$2 AND s.state IN ('verified','released','canceled_dispatched') AND s.backend_id=$3 AND s.backend_config_sha256=$4 AND NOT EXISTS(SELECT 1 FROM snapshot_publication_tombstones c WHERE c.publication_id=s.id AND c.collected_at IS NOT NULL) ORDER BY s.id LIMIT $5`, t.ProjectID, p.ID, p.Backend.ID, p.Backend.ConfigSHA256, snapshotpublication.MaxCollectionProtectors+1)
@@ -394,7 +426,7 @@ func collectionPlan(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p S
 	if len(others) > snapshotpublication.MaxCollectionProtectors {
 		return z, ErrConflict
 	}
-	plan := snapshotpublication.CollectionPlan{Target: target, Protectors: []snapshotpublication.ManifestRef{}}
+	plan := snapshotpublication.CollectionPlan{Target: target, Protectors: []snapshotpublication.ManifestRef{}, Sweep: sweep}
 	for _, other := range others {
 		ref, e := pinnedPublicationRef(ctx, tx, other)
 		if e != nil {
@@ -402,22 +434,28 @@ func collectionPlan(ctx context.Context, tx *sql.Tx, t PublicationTombstone, p S
 		}
 		plan.Protectors = append(plan.Protectors, ref)
 	}
-	c := PublicationCollection{PublicationID: p.ID, TombstoneOperationID: t.OperationID, ProjectID: t.ProjectID, NodeID: t.NodeID, Backend: p.Backend, Plan: plan, PlanSHA256: planDigest(plan)}
+	c := PublicationCollection{PublicationID: p.ID, TombstoneOperationID: t.OperationID, ProjectID: t.ProjectID, NodeID: t.CollectorNodeID, Backend: p.Backend, Plan: plan, PlanSHA256: planDigest(plan)}
 	if !c.Valid() {
 		return z, ErrConflict
 	}
 	return c, nil
 }
 
+// errCollectorChanged reports that collection was reassigned to another node
+// while this request waited for the project lock. A work request then gets no
+// work; a completion is unauthorized.
+var errCollectorChanged = errors.Join(ErrUnauthorized, errors.New("publication collector changed"))
+
 // lockCollection takes project quota -> node identity -> publication ->
-// tombstone locks, matching the publication delivery order.
+// tombstone locks, matching the publication delivery order. Only the assigned
+// collector may fetch or complete a collection.
 func lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node, publication string) (PublicationTombstone, SnapshotPublication, error) {
 	var t PublicationTombstone
 	var p SnapshotPublication
 	var project string
-	e := tx.QueryRowContext(ctx, `SELECT project_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND node_id=$2 AND revoked_at IS NULL`, publication, node).Scan(&project)
+	e := tx.QueryRowContext(ctx, `SELECT project_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND collector_node_id=$2 AND revoked_at IS NULL`, publication, node).Scan(&project)
 	if errors.Is(e, sql.ErrNoRows) {
-		return t, p, ErrUnauthorized
+		return t, p, errCollectorChanged
 	}
 	if e != nil {
 		return t, p, e
@@ -428,20 +466,33 @@ func lockCollection(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, nod
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return t, p, e
 	}
-	if p, e = scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND node_id=$2 FOR UPDATE`, publication, node)); e != nil {
+	if p, e = scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND project_id=$2 FOR UPDATE`, publication, project)); e != nil {
 		return t, p, e
 	}
-	t, e = scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND node_id=$2 AND revoked_at IS NULL FOR UPDATE`, publication, node))
+	t, e = scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL FOR UPDATE`, publication))
 	if errors.Is(e, sql.ErrNoRows) {
 		return t, p, ErrConflict
+	}
+	if e == nil && t.CollectorNodeID != node {
+		// Reassigned between the unlocked lookup and the lock.
+		return t, p, errCollectorChanged
 	}
 	return t, p, e
 }
 
-// NextPublicationCollection hands the authenticated publication node at most
+// NextPublicationCollection hands the authenticated collector node at most
 // one fenced collection. A target that is not yet collectible records its
 // deferral reason and is rechecked later; deferral never deletes or releases.
 func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend) (*PublicationCollection, error) {
+	return s.NextPublicationCollectionFor(ctx, leaf, backend, nil)
+}
+
+// NextPublicationCollectionFor also takes the destination identity the node
+// reports for itself. A reported identity that differs from the publication's
+// gets no work. A reassigned collector must report one: it is the only CP-side
+// evidence that the node can reach the same destination identity. Every
+// hand-out renews the collection lease that fences reassignment.
+func (s *Store) NextPublicationCollectionFor(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollection, error) {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, e
@@ -452,7 +503,7 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 		return nil, e
 	}
 	var publication string
-	e = tx.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE node_id=$1 AND revoked_at IS NULL AND collected_at IS NULL AND grace_until<=clock_timestamp() AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp()) ORDER BY collection_started_at NULLS LAST,next_check_at,publication_id LIMIT 1`, node).Scan(&publication)
+	e = tx.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE collector_node_id=$1 AND revoked_at IS NULL AND collected_at IS NULL AND grace_until<=clock_timestamp() AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp()) ORDER BY collection_started_at NULLS LAST,next_check_at,publication_id LIMIT 1`, node).Scan(&publication)
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return nil, e
@@ -471,10 +522,18 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 	}
 	defer tx.Rollback()
 	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
+	if errors.Is(e, errCollectorChanged) {
+		return nil, nil
+	}
 	if e != nil {
 		return nil, e
 	}
 	if t.CollectedAt != nil {
+		return nil, tx.Commit()
+	}
+	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {
+		// This node has not shown it reaches the publication's destination
+		// identity. Nothing is recorded; an operator can reassign again.
 		return nil, tx.Commit()
 	}
 	reason := ""
@@ -498,7 +557,7 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 	if e != nil {
 		return nil, e
 	}
-	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collection_started_at=COALESCE(collection_started_at,clock_timestamp()),collection_attempts=collection_attempts+1,deferred_reason=NULL WHERE operation_id=$1`, t.OperationID); e != nil {
+	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collection_started_at=COALESCE(collection_started_at,clock_timestamp()),collection_attempts=collection_attempts+1,collection_lease_until=clock_timestamp()+$2*interval '1 second',deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, int64(PublicationCollectionLease/time.Second)); e != nil {
 		return nil, e
 	}
 	return &c, tx.Commit()
