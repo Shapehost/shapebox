@@ -8,8 +8,15 @@ plan writes a private manifest, a separately reviewed apply executes only that
 manifest, and every installation path is moved with `renameat2(RENAME_NOREPLACE)`
 into a root-owned 0700 anchor so its inodes and bytes are kept.
 
-**This is a source change only.** Nothing here has been executed on lab02, lab01,
-the LAN parent or the witness endpoint. A separate reviewed run executes it.
+**Execution status, 17 November 2026 16:52 UTC:** the first lab02 run
+[refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+and nothing was applied. The binary built from `cce1e563` (`cad3d3d4…`) refuses
+the managed run's three fixture symlinks `tree/bin/{sh,mount,sleep} -> busybox`
+under archive-12. PR #337 (merge `e4cb36cb`) now allows exactly those links (see
+the plan checks below); the next run must use a binary rebuilt from that merge.
+The refused run left only the staged binary directory and the empty plan state
+directory and lock, which `plan` reuses. The installation, helper, forwarding and
+account are unchanged. Do not reboot lab02.
 
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,
@@ -101,9 +108,14 @@ lock and the manifest. It refuses unless all of the following hold:
 - There are no nftables lines, no iptables or ip6tables `-A` rules, no `ac*`
   network namespaces, and no mounts at or under any source or anchor.
 - Every required source exists. Every tree is inventoried by inode, owner, mode
-  and SHA-256. Symlinks (other than the two exact enablement links), hardlinked
-  files, special files, setuid/setgid/sticky bits, foreign owners, nested
-  filesystems and symlinked ancestors are all refused.
+  and SHA-256. Symlinks (other than the two exact enablement links and the
+  three managed-run fixture applet links `tree/bin/{mount,sh,sleep}`, which must
+  be `root:root` with the literal target `busybox` and are accepted only inside
+  the managed-run entry and its archive location), hardlinked files, special
+  files, setuid/setgid/sticky bits, foreign owners, nested filesystems and
+  symlinked ancestors are all refused. The fixture-link exception was added
+  after the first lab plan refused at `tree/bin/mount` (see the
+  [teardown report](../reports/retained-d03-installation-teardown-2026-11-17.md)).
 - No unit drop-in, shadow fragment (`/run`, `/usr/lib`, `/lib`, system.control or
   transient) or other link naming an installation unit exists.
 - No anchor, archive target or `.creating` anchor exists yet.

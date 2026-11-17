@@ -335,6 +335,14 @@ func newFixture(t *testing.T) *fixture {
 	f.file(ManagedRun+"/runtime/fleet/owner/history.json", `{"history":[1,2]}`, 0o600)
 	f.file(ManagedRun+"/runtime/fleet/owner/tombstone.json", `{"deleted":true}`, 0o600)
 	f.chown(ManagedRun+"/runtime/fleet/owner/tombstone.json", RuntimeUIDBase+3, RuntimeUIDBase+3)
+	// Fixture root tree as observed on lab02: busybox plus three applet links.
+	f.dir(ManagedRun+"/tree/bin", 0o755)
+	f.file(ManagedRun+"/tree/bin/busybox", "busybox-binary", 0o755)
+	for _, applet := range []string{"mount", "sh", "sleep"} {
+		if err := os.Symlink("busybox", f.env.path(ManagedRun+"/tree/bin/"+applet)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	f.dir(ReportDir, 0o755)
 	setPin(t, &FailedReportSHA256, f.file(FailedReport, `{"passed":false}`, 0o644))
@@ -895,5 +903,160 @@ func TestMountIDIsStableWithinOneMount(t *testing.T) {
 	}
 	if p == a {
 		t.Fatal("procfs reported the same mount identity as the temporary directory")
+	}
+}
+
+// TestFixtureLinkRefusals proves only the three exact root-owned busybox
+// applet links inside the managed run are accepted, each for its own reason.
+func TestFixtureLinkRefusals(t *testing.T) {
+	cases := []struct {
+		name   string
+		mutate func(*fixture)
+		reason string
+	}{
+		{"wrong target", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sh"))
+			os.Symlink("/bin/bash", f.env.path(ManagedRun+"/tree/bin/sh"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sh"},
+		{"non-root owner", func(f *fixture) {
+			f.chown(ManagedRun+"/tree/bin/mount", ServiceUID, ServiceGID)
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/mount: want root:root"},
+		{"non-root group", func(f *fixture) {
+			f.chown(ManagedRun+"/tree/bin/mount", 0, ServiceGID)
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/mount: want root:root"},
+		{"absolute busybox target", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sh"))
+			os.Symlink("/bin/busybox", f.env.path(ManagedRun+"/tree/bin/sh"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sh"},
+		{"busybox itself a link", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/busybox"))
+			os.Symlink("/bin/busybox", f.env.path(ManagedRun+"/tree/bin/busybox"))
+		}, "refusing symlink " + ManagedRun + "/tree/bin/busybox"},
+		{"applet name at another depth", func(f *fixture) {
+			f.dir(ManagedRun+"/tree/usr/bin", 0o755)
+			os.Symlink("busybox", f.env.path(ManagedRun+"/tree/usr/bin/sh"))
+		}, "refusing symlink " + ManagedRun + "/tree/usr/bin/sh"},
+		{"extra link in fixture tree", func(f *fixture) {
+			os.Symlink("busybox", f.env.path(ManagedRun+"/tree/bin/cat"))
+		}, "refusing symlink " + ManagedRun + "/tree/bin/cat"},
+		{"same name outside managed run", func(f *fixture) {
+			f.dir(WorkDir+"/tree/bin", 0o755)
+			os.Symlink("busybox", f.env.path(WorkDir+"/tree/bin/sh"))
+		}, "refusing symlink " + WorkDir + "/tree/bin/sh"},
+		{"applet replaced by directory link", func(f *fixture) {
+			os.Remove(f.env.path(ManagedRun + "/tree/bin/sleep"))
+			os.Symlink("../", f.env.path(ManagedRun+"/tree/bin/sleep"))
+		}, "refusing fixture symlink " + ManagedRun + "/tree/bin/sleep"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			f := newFixture(t)
+			c.mutate(f)
+			_, _, err := f.env.Plan(context.Background(), BootID)
+			if err == nil || !strings.Contains(err.Error(), c.reason) {
+				t.Fatalf("want refusal containing %q, got %v", c.reason, err)
+			}
+			if ok, _ := exists(f.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("manifest written on refusal")
+			}
+			if len(f.host.stops) != 0 || f.host.recovers != 0 || f.host.reloads != 0 {
+				t.Fatal("refused plan mutated the host")
+			}
+		})
+	}
+}
+
+// TestFixtureLinksRecordedAndReverified proves the plan records each fixture
+// link's target, apply refuses a link that drifted after plan, and the
+// archived links are re-verified (never followed) after the move.
+func TestFixtureLinksRecordedAndReverified(t *testing.T) {
+	entry := func(t *testing.T, m *Manifest) Inventory {
+		for _, en := range m.Entries {
+			if en.Source == ManagedRun {
+				return en.Inventory
+			}
+		}
+		t.Fatal("managed run entry missing")
+		return nil
+	}
+	t.Run("plan records target", func(t *testing.T) {
+		f := newFixture(t)
+		_, m, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		inv := entry(t, m)
+		for rel, target := range FixtureLinks {
+			r := inv[rel]
+			if r.Kind != "symlink" || r.Target != target || r.UID != 0 || r.GID != 0 || r.SHA256 != "" {
+				t.Fatalf("%s recorded as %+v", rel, r)
+			}
+		}
+	})
+	t.Run("relinked after plan", func(t *testing.T) {
+		f := newFixture(t)
+		sha, _, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Create the replacement before the old link is freed so the new
+		// link cannot reuse its inode number.
+		p := f.env.path(ManagedRun + "/tree/bin/sleep")
+		if err = os.Symlink("busybox", p+".new"); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.Rename(p+".new", p); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.env.Apply(context.Background(), sha)
+		if err == nil || !strings.Contains(err.Error(), "installation path changed since plan: "+ManagedRun) {
+			t.Fatalf("want drift refusal, got %v", err)
+		}
+		if ok, _ := exists(f.env.path(Anchors[3] + "/managed-run")); ok {
+			t.Fatal("managed run archived despite drift")
+		}
+	})
+	t.Run("archived links verified on replay", func(t *testing.T) {
+		f := newFixture(t)
+		sha, _, err := f.env.Plan(context.Background(), BootID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = f.env.Apply(context.Background(), sha); err != nil {
+			t.Fatal(err)
+		}
+		archived := Anchors[3] + "/managed-run/tree/bin/"
+		for rel, target := range FixtureLinks {
+			got, err := os.Readlink(f.env.path(Anchors[3] + "/managed-run/" + rel))
+			if err != nil || got != target {
+				t.Fatalf("archived %s -> %q (%v)", rel, got, err)
+			}
+		}
+		os.Remove(f.env.path(archived + "mount"))
+		if err = os.Symlink("../", f.env.path(archived+"mount")); err != nil {
+			t.Fatal(err)
+		}
+		_, err = f.env.Apply(context.Background(), sha)
+		if err == nil || !strings.Contains(err.Error(), "refusing fixture symlink "+archived+"mount") {
+			t.Fatalf("want archived link refusal, got %v", err)
+		}
+	})
+}
+
+// TestReadNamesRefusesDirectoryLink proves the inventory walk never lists a
+// directory reached through a final symlink.
+func TestReadNamesRefusesDirectoryLink(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/real", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("real", dir+"/link"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readNames(dir + "/real"); err != nil {
+		t.Fatal(err)
+	}
+	if names, err := readNames(dir + "/link"); err == nil {
+		t.Fatalf("listed %v through a directory link", names)
 	}
 }

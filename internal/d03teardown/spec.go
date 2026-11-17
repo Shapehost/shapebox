@@ -8,6 +8,7 @@ package d03teardown
 import (
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 )
 
@@ -153,6 +154,26 @@ func Allowlist() []EntrySpec {
 	}
 }
 
+// FixtureLinks are the only symlinks permitted inside an archived tree: the
+// managed run's fixture root busybox applets observed on lab02 (root:root,
+// literal relative target). Keys are relative to the managed-run entry.
+var FixtureLinks = map[string]string{
+	"tree/bin/mount": "busybox",
+	"tree/bin/sh":    "busybox",
+	"tree/bin/sleep": "busybox",
+}
+
+// fixtureLinkTarget reports the required target when child (relative to
+// root) is an allowlisted fixture link inside the managed-run entry or its
+// archive location.
+func fixtureLinkTarget(root, child string) (string, bool) {
+	if root != ManagedRun && root != Anchors[3]+"/managed-run" {
+		return "", false
+	}
+	t, ok := FixtureLinks[child]
+	return t, ok
+}
+
 // Preserved files are hashed at plan time and before every step and must stay
 // byte-identical in place. Pinned entries also have fixed expected hashes.
 var preservedTrees = []string{ReportDir, BackupRoot}
@@ -199,6 +220,12 @@ func PrintAllowlist(w io.Writer) {
 	}
 	fmt.Fprintf(w, "step units-unloaded: systemctl daemon-reload; %s %s %s must be not-found\n", NodeUnit, HelperUnit, NetworkUnit)
 	fmt.Fprintf(w, "step account-remove: userdel %s; groupdel %s (uid/gid %d, home %s, shell %s; no files removed)\n", ServiceName, ServiceName, ServiceUID, ServiceHome, ServiceShell)
+	links := make([]string, 0, len(FixtureLinks))
+	for rel, target := range FixtureLinks {
+		links = append(links, ManagedRun+"/"+rel+" -> "+target)
+	}
+	sort.Strings(links)
+	fmt.Fprintf(w, "fixture symlinks (root:root, exact target; no others): %s\n", strings.Join(links, " "))
 	fmt.Fprintf(w, "anchors: %s\n", strings.Join(Anchors, " "))
 	fmt.Fprintf(w, "state: %s\n", StateDir)
 	fmt.Fprintf(w, "retained: schema %s (no SQL issued), backup %s sha256 %s, report %s sha256 %s, typed receipts %s\n", RetainedSchema, BackupDump, BackupDumpSHA256, FailedReport, FailedReportSHA256, TypedReceipts)
