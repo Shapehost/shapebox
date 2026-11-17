@@ -1,0 +1,70 @@
+# Retiring the failed d03 witness
+
+This is a separate terminal-evidence and archive path for the failed 100-cycle
+attempt. It preserves the exact report SHA `8a17711d05e584f9b3afd36340e6ab7ea3d2c7f64310fe2cdfce12f841f31d4a`,
+its 12 recorded cycles and resume-13 failure. It cannot confer 100-cycle acceptance.
+No lab or endpoint action has been executed by this source change.
+
+After accepted ordinary recovery, failed-copy disposal, full source cleanup,
+peer normal-stop reconciliation/deletion, and installation teardown, assemble
+these private inputs:
+
+- `receipts.json`: exactly `cleanup` (the complete typed
+  `OrdinaryResumeCleanupResult`, embedding recovery and disposal) and `peer`
+  (the exact normal `DeleteReceipt`). Do not replace these with booleans.
+- `observation.json`: fresh `observed_at`, exact `vm_uuid` and `vm_boot_id`,
+  `cp_acceptance` and `absence` objects matching the strict schema in
+  `plan_network_d03_retirement.py`. CP observation must bind the exact cleanup
+  and peer deletion IDs/digests, deleted machines, and zero remaining machine
+  and checkpoint holds. Absence covers the original controller, all owned
+  process lineages/cgroups/namespaces, services, paths, account, forwarding,
+  original installation-plan hash and parent comparison. Retain the underlying
+  observation bytes whose hashes are recorded. Do not assert absence from old
+  inactive-unit observations or infer release from physical deletion.
+- Fresh endpoint observation in the existing failed-endpoint schema, with the
+  pinned machine/unit/binary, authenticated consumed journal at sequence at
+  least 8249, ownership lock and exact service PID/start ticks.
+
+Build `./scripts/lab/failed-network-terminal` from the reviewed combined source;
+record its binary SHA256. The executable consumes bounded JSON on stdin and uses
+actual Go typed contract validation, including nested recovery/disposal, all
+three cleanup removal classes and exact peer deletion. The d03 selector requires
+13 checkpoint pins, original boot, failed operation and original owner identity.
+Synthetic fixture data cannot pass the real selector.
+
+Run `collect_network_d03_terminal.py --report <original> --receipts <private-json>
+--observation <private-json> --validator <absolute-reviewed-binary>
+--validator-sha256 <pinned-sha> --output <new-private-terminal-json>`.
+The collector validates supplied evidence and writes exclusively; it does not
+observe hosts, authenticate CP responses or grant mutation authority. Its digest
+is a provenance pointer, not remote attestation. Root must review the underlying
+observations and deploy the exact reviewed collector/validator before relying on
+this output. Inputs remain private owner-only regular files, never credentials.
+
+`plan_network_d03_retirement.py --report <original> --terminal-evidence <terminal>
+--endpoint-observation <endpoint> --output <new-plan>` is local and plan-only.
+Both observation times must be within five minutes at planning and archival.
+The original failed report remains unchanged; the successful-run evidence
+adapter is never used for this failure.
+
+After review and fresh re-verification, the executable archive path is
+`archive_network_d03_witness.py` with the same three input flags plus
+`--expected-machine-id 049e085666244635bd3195e5bf230590` and
+`--expected-unit-sha256 6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9`.
+Only root on the endpoint may execute it. It reuses the existing exclusive
+transition lock, unique intent, exact service stop, journal ownership lock,
+same-filesystem rename, preserved credential and durable archive receipt.
+It never generates an identity, starts a service, retries or rolls back.
+
+The dedicated history reader pins all seven existing transition directories and
+phase/plan/baseline bytes from root's read-only 17 November inventory. It verifies
+the completed 4b53-to-d03 rotation, authenticated old sequence-1045 archive, and
+current state directory/ownership-lock lineage. Journal inode may change with
+atomic commits; directory/lock identity may not. Unknown/pending transitions or
+changed historical bytes fail closed before stop. Historical directories and
+the consumed journal are preserved. Any interruption requires explicit review
+of the durable phase; never rerun the executor automatically.
+
+A future fresh run is a separate reviewed configuration and activation action.
+The archived d03 identity must never restart. Source tests do not establish
+installed cleanup, endpoint archival, or any M0–M7 acceptance.

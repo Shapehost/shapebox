@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 failed d03 witness retirement source: added separate typed receipt validator, strict failed-report/CP/absence evidence assembly, and exact consumed-witness archive adapter preserving all seven prior transition records. No report success rewrite, witness reset, fresh identity, remote execution or 100-cycle acceptance. [Procedure and evidence boundaries](runbooks/failed-d03-witness-retirement.md).
+
 2026-11-17 ordinary source-cleanup CP/node source: separately bound checkpoint, accepted-source and original-owner removal proofs drive exact remaining reservation release; already-collected allocations retain their historical receipts. Explicit signed repair, earlier-terminal precedence and compact bounded node journals are implemented and locally exercised. Protected backend composition, installed cleanup and final teardown remain open. [Contract and evidence boundaries](ordinary-resume-source-cleanup.md).
 
 2026-11-17 stopped-node source-cleanup selectors implemented: exact delivery/progress and explicit repair arguments preserve the original credential/state bindings and closed normal node. Fifteen adapter tests and an actual-systemd three-selector synthetic test pass; owned container removed. Product composition and installed cleanup remain separate gates. [Selector contract](runbooks/ordinary-recovery-delivery.md#ordinary-source-cleanup-selectors).
