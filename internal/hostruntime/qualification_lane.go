@@ -53,12 +53,17 @@ func laneJournalClean(ctx context.Context, p Profile) error {
 	_, e := scanJournal(ctx, dir, false, true)
 	return e
 }
-func laneWorkspace(p Profile) (Profile, error) {
+func qualificationLaneProfile(p Profile) Profile {
 	lane := p
 	lane.Workspace = filepath.Join(p.Workspace, "qualification")
 	lane.PersistentNetworkMode = "restricted_ipv4_egress"
 	lane.networkWorkspace = p.Workspace
 	lane.qualificationNetwork = true
+	return lane
+}
+
+func laneWorkspace(p Profile) (Profile, error) {
+	lane := qualificationLaneProfile(p)
 	if e := os.Mkdir(lane.Workspace, 0700); e != nil && !os.IsExist(e) {
 		return lane, e
 	}

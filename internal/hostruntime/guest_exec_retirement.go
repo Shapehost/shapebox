@@ -176,7 +176,7 @@ func (m *PersistentManager) RetireExec(ctx context.Context, c guestexec.Retireme
 		return empty, ErrBusy
 	}
 	if m.lock == nil {
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return empty, e
 		}

@@ -37,6 +37,7 @@ type RuntimeConfig struct {
 	QualificationReserve *hostruntime.QualificationReserve `json:"qualification_reserve,omitempty"`
 }
 type Config struct {
+	RebootRecovery        *RebootRecoveryConfig  `json:"reboot_recovery,omitempty"`
 	ResourceEnvelope      bool                   `json:"resource_envelope,omitempty"`
 	Publication           *PublicationConfig     `json:"publication,omitempty"`
 	Runtime               *RuntimeConfig         `json:"runtime,omitempty"`
@@ -51,25 +52,26 @@ type Pin struct {
 	SHA256 string `json:"sha256"`
 }
 type Plan struct {
-	Publication            *PublicationPlan   `json:"publication,omitempty"`
-	RuntimeTrust           *Pin               `json:"runtime_trust,omitempty"`
-	Forwarding             *ForwardingPlan    `json:"forwarding,omitempty"`
-	AutomaticQualification bool               `json:"automatic_qualification,omitempty"`
-	Version                int                `json:"version"`
-	CreatedAt              time.Time          `json:"created_at"`
-	Config                 Config             `json:"config"`
-	Snapshot               installer.Snapshot `json:"snapshot"`
-	Agent                  installer.Artifact `json:"agent"`
-	NodeConfig             Pin                `json:"node_config"`
-	ServerCA               Pin                `json:"server_ca"`
-	NodeCA                 Pin                `json:"node_ca"`
-	HelperPreflight        Pin                `json:"helper_preflight"`
-	SmokeProfile           *Pin               `json:"smoke_profile,omitempty"`
-	Account                Account            `json:"account"`
-	NodeUnit               string             `json:"node_unit"`
-	HelperUnit             string             `json:"helper_unit"`
-	ProposedActions        []string           `json:"proposed_actions"`
-	Digest                 string             `json:"plan_sha256"`
+	RebootRecovery         *RebootRecoveryPlan `json:"reboot_recovery,omitempty"`
+	Publication            *PublicationPlan    `json:"publication,omitempty"`
+	RuntimeTrust           *Pin                `json:"runtime_trust,omitempty"`
+	Forwarding             *ForwardingPlan     `json:"forwarding,omitempty"`
+	AutomaticQualification bool                `json:"automatic_qualification,omitempty"`
+	Version                int                 `json:"version"`
+	CreatedAt              time.Time           `json:"created_at"`
+	Config                 Config              `json:"config"`
+	Snapshot               installer.Snapshot  `json:"snapshot"`
+	Agent                  installer.Artifact  `json:"agent"`
+	NodeConfig             Pin                 `json:"node_config"`
+	ServerCA               Pin                 `json:"server_ca"`
+	NodeCA                 Pin                 `json:"node_ca"`
+	HelperPreflight        Pin                 `json:"helper_preflight"`
+	SmokeProfile           *Pin                `json:"smoke_profile,omitempty"`
+	Account                Account             `json:"account"`
+	NodeUnit               string              `json:"node_unit"`
+	HelperUnit             string              `json:"helper_unit"`
+	ProposedActions        []string            `json:"proposed_actions"`
+	Digest                 string              `json:"plan_sha256"`
 }
 
 func hash(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
@@ -162,6 +164,10 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 			return p, err
 		}
 	}
+	p.RebootRecovery, e = buildRebootRecoveryPlan(c.RebootRecovery)
+	if e != nil {
+		return p, e
+	}
 	if err := validateRuntimeTrustNode(p, nc); err != nil {
 		return p, err
 	}
@@ -226,6 +232,9 @@ func safePathText(s string) bool {
 	return true
 }
 func ValidatePlan(p Plan) error {
+	if e := validateRebootRecoveryPlan(p); e != nil {
+		return e
+	}
 	if p.Config.ResourceEnvelope && (p.Config.ResourcePolicy == nil || p.Config.Runtime == nil) {
 		return errors.New("resource envelope requires explicit policy and runtime")
 	}
@@ -402,6 +411,9 @@ func actions(p Plan) []string {
 	}
 	if p.Config.Runtime != nil {
 		actions = append(actions, "Install pinned root-private runtime trust and explicit fleet capacity; qualification reserve must match the node mode.")
+	}
+	if p.Config.RebootRecovery != nil {
+		actions = append(actions, "Enable retirement-only recovery using the pinned pre-provisioned root:61002 mode0700 external registry and bounded protected parents; preserve all retained roots and existing journal entries. Require actual helper O_TMPFILE, direct linkat CAP_DAC_READ_SEARCH, file and directory fsync qualification; installation health alone is not recovery acceptance.")
 	}
 	if p.Config.ResourcePolicy != nil {
 		actions = append(actions, "Enforce explicit node process MemoryMax and zero swap; verify systemd and kernel cgroup readback on fresh install and replay. This is not compressed publication readiness.")

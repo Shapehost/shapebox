@@ -212,6 +212,9 @@ func (s *Store) AuthorizeDelete(ctx context.Context, leaf *x509.Certificate, ope
 	if status != "pending" && !(status == "succeeded" && m.ObservedState == "deleted") {
 		return empty, ErrConflict
 	}
+	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return empty, e
+	}
 	g, e := s.signer.SignDelete(hash, node, c.NodeGeneration, operation, d.OperationID, time.Now())
 	if e != nil {
 		return empty, e

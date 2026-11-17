@@ -69,6 +69,9 @@ func run(args []string) error {
 	if len(args) > 0 && args[0] == "checkpoint-recovery-deliver" {
 		return checkpointRecoveryDeliveryCommand(args[1:], os.Stdout)
 	}
+	if len(args) > 0 && (args[0] == "reboot-retire-prepared" || args[0] == "reboot-receipt" || args[0] == "reboot-confirm" || args[0] == "reboot-retire" || args[0] == "reboot-observe") {
+		return rebootRecoveryCommand(args, os.Stdout)
+	}
 	if len(args) > 0 && (args[0] == "certificate-recovery-prepare" || args[0] == "certificate-recovery-redeem") {
 		return certificateRecoveryCommand(args, os.Stdout)
 	}

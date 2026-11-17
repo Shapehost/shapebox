@@ -71,6 +71,7 @@ func exitValid(e *ExitProof, m Manifest, operation, command string) bool {
 func resumeValid(r *ResumeIdentity, m Manifest) bool {
 	return r != nil && r.PreviousRetirementSHA256 == "" && ownerID.MatchString(r.OperationID) && r.OperationID != m.Source.StartOperationID && r.OperationID != m.Source.SuspendOperationID && ownerDigest.MatchString(r.CommandSHA256) && r.MachineGeneration <= 1024 && r.MachineGeneration > m.Source.Generation && r.MachineGeneration-m.Source.Generation == 1 && ownerID.MatchString(r.AssignmentID) && r.AssignmentID != m.Source.AssignmentID && r.AssignmentEpoch == 1 && r.NodeGenerationSHA256 == m.Source.NodeGenerationSHA256
 }
+
 func (o Ownership) valid(m Manifest) bool {
 	if o.Version == 2 {
 		return o.validRetryOwnership(m)

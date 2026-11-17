@@ -209,7 +209,7 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 	}
 	if m.lock == nil {
 		var err error
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return z, err
 		}
@@ -272,7 +272,7 @@ func (m *PersistentManager) CleanupCheckpoint(ctx context.Context, c CheckpointC
 		m.session = nil
 	}
 	if m.lock == nil {
-		m.lock, e = persistentLock(m.p.Workspace)
+		m.lock, e = persistentProfileLock(m.p)
 		if e != nil {
 			return z, e
 		}

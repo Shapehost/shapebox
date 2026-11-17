@@ -68,6 +68,12 @@ func transferWarmCleanup(ctx context.Context, tx *sql.Tx, original fs.Command) (
 }
 
 func (s *Store) signHistoricalFileTransfer(ctx context.Context, tx *sql.Tx, r *FileTransfer, scope string, now, until time.Time) (executiongrant.Grant, error) {
+	if r.Command == nil {
+		return executiongrant.Grant{}, ErrConflict
+	}
+	if e := rebootUnfenced(ctx, tx, r.Command.MachineID); e != nil {
+		return executiongrant.Grant{}, e
+	}
 	w, err := transferWarmCleanup(ctx, tx, *r.Command)
 	if err != nil {
 		return executiongrant.Grant{}, err

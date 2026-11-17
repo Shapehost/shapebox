@@ -209,7 +209,7 @@ func (m *PersistentManager) Exec(ctx context.Context, c guestexec.Command, g exe
 	// replay temporarily takes the same flock and cannot adopt a running VM.
 	var temporary *os.File
 	if m.lock == nil {
-		temporary, e = persistentLock(m.p.Workspace)
+		temporary, e = persistentProfileLock(m.p)
 		if e != nil {
 			m.mu.Unlock()
 			return empty, e
@@ -434,7 +434,7 @@ func (m *PersistentManager) guestExecSweep() {
 					if _, e := os.Lstat(dir); e == nil {
 						var lock *os.File
 						if m.lock == nil {
-							lock, e = persistentLock(m.p.Workspace)
+							lock, e = persistentProfileLock(m.p)
 						}
 						if e == nil {
 							if journal == "guest-exec" {

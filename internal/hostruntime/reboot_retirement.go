@@ -1,0 +1,571 @@
+package hostruntime
+
+// These DTOs validate bounded descriptions only. They do not authenticate a
+// node, inspect a filesystem, fence execution, or authorize accounting release.
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"path"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+)
+
+const (
+	MaxRebootGraphNodes    = 16384
+	MaxRebootGraphEdges    = 16384
+	MaxRebootContractBytes = 8 << 20
+)
+
+func rebootGenerationValid(g HostGeneration) bool {
+	return g.valid() && utf8.ValidString(g.Kernel) && utf8.ValidString(g.Architecture)
+}
+
+func rebootHash(domain string, value any) string {
+	b, err := json.Marshal(value)
+	if err != nil || len(b) > MaxRebootContractBytes {
+		return ""
+	}
+	sum := sha256.Sum256(append([]byte("agents-cloud/reboot/"+domain+"/v1\x00"), b...))
+	return hex.EncodeToString(sum[:])
+}
+func rebootPath(s string, absolute bool) bool {
+	if s == "" || !utf8.ValidString(s) || len(s) > 4096 || path.Clean(s) != s || strings.Contains(s, "\\") || strings.ContainsRune(s, 0) || strings.IndexFunc(s, unicode.IsControl) >= 0 {
+		return false
+	}
+	if absolute {
+		return strings.HasPrefix(s, "/") && s != "/"
+	}
+	return s != "." && s != ".." && !strings.HasPrefix(s, "/") && !strings.HasPrefix(s, "../")
+}
+
+// RecoveryRootComponent is an observed directory, not a path-based authority.
+type RecoveryRootComponent struct {
+	Path     string         `json:"path"`
+	Identity ObjectIdentity `json:"identity"`
+	UID      uint32         `json:"uid"`
+	GID      uint32         `json:"gid"`
+	Mode     uint32         `json:"mode"`
+}
+
+func (c RecoveryRootComponent) valid() bool {
+	return rebootPath(c.Path, true) && c.Identity.Valid() && c.UID == 0 && c.Mode <= 07777 && c.Mode&0022 == 0 && c.Mode&0700 == 0700 && c.Mode&07000 == 0
+}
+
+type RecoveryRootDescriptor struct {
+	Version       int                   `json:"version"`
+	AllowedParent RecoveryRootComponent `json:"allowed_parent"`
+	// Components contain every directory below AllowedParent through the root.
+	Components     []RecoveryRootComponent `json:"components"`
+	FilesystemType int64                   `json:"filesystem_type"`
+}
+
+func (r RecoveryRootDescriptor) Valid() bool {
+	if r.Version != 1 || !r.AllowedParent.valid() || len(r.Components) == 0 || len(r.Components) > 32 || r.FilesystemType == 0 {
+		return false
+	}
+	previous := r.AllowedParent
+	seen := map[ObjectIdentity]bool{previous.Identity: true}
+	for _, c := range r.Components {
+		if !c.valid() || path.Dir(c.Path) != previous.Path || c.Identity.Device != r.AllowedParent.Identity.Device || seen[c.Identity] {
+			return false
+		}
+		seen[c.Identity] = true
+		previous = c
+	}
+	return true
+}
+func (r RecoveryRootDescriptor) SHA256() string {
+	if !r.Valid() {
+		return ""
+	}
+	return rebootHash("root", r)
+}
+
+// RecoveryGraphNode retains the exact record hash separately from a manifest's
+// semantic digest. Mutable disks have observed hashes, not invented publication
+// provenance. Actual ownership and complete journal inventory require inspection.
+type RecoveryFleetRoute fleetEntry
+
+type RecoveryGraphNode struct {
+	Route            *RecoveryFleetRoute  `json:"route,omitempty"`
+	Kind             string               `json:"kind"`
+	OwnerOperationID string               `json:"owner_operation_id"`
+	Path             string               `json:"path"`
+	Identity         ObjectIdentity       `json:"identity"`
+	UID              uint32               `json:"uid"`
+	GID              uint32               `json:"gid"`
+	Mode             uint32               `json:"mode"`
+	Links            uint64               `json:"links"`
+	Size             int64                `json:"size"`
+	ContentSHA256    string               `json:"content_sha256"`
+	Manifest         *checkpoint.Manifest `json:"manifest,omitempty"`
+}
+
+func (n RecoveryGraphNode) key() string {
+	return n.Kind + "\x00" + n.OwnerOperationID + "\x00" + n.Path
+}
+func (n RecoveryGraphNode) valid() bool {
+	if (n.Kind == "fleet") != (n.Route != nil) {
+		return false
+	}
+	switch n.Kind {
+	case "qualification-network", "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	default:
+		return false
+	}
+	if (n.Kind != "base" && n.Kind != "qualification" && n.Kind != "qualification-network" && !operationPattern.MatchString(n.OwnerOperationID)) || (n.Kind == "qualification" && (n.OwnerOperationID != "" || !qualificationRecordPath(n.Path))) || (n.Kind == "base" && (n.OwnerOperationID != "" || n.Path != "runtime-base-profile.json")) || (n.Kind == "qualification-network" && (n.OwnerOperationID != "" || !qualificationPoolRecordPath(n.Path))) || !rebootPath(n.Path, false) || !n.Identity.Valid() || n.Mode > 0777 || n.Mode&0022 != 0 || n.Links != 1 || n.Size < 0 || n.Size > 1<<50 || !digestPattern.MatchString(n.ContentSHA256) {
+		return false
+	}
+	if n.Kind == "manifest" || (n.Kind == "collection" && n.Manifest != nil) {
+		return n.Manifest != nil && n.Manifest.Valid() && n.Manifest.Source.DiskOwnerOperationID == n.OwnerOperationID
+	}
+	return n.Manifest == nil
+}
+
+type RecoveryGraphEdge struct {
+	Kind string `json:"kind"`
+	From string `json:"from"` // node relative path
+	To   string `json:"to"`
+}
+
+func (e RecoveryGraphEdge) key() string { return e.Kind + "\x00" + e.From + "\x00" + e.To }
+func (e RecoveryGraphEdge) valid() bool {
+	switch e.Kind {
+	case "command_parent", "manifest_parent", "backing", "writable_disk", "mapped_memory", "reservation":
+	default:
+		return false
+	}
+	return rebootPath(e.From, false) && rebootPath(e.To, false) && e.From != e.To
+}
+
+// RecoveryOwnerProfile reproduces fleet.manager's exact derivation; it does
+// not grant permission to instantiate that manager or create its workspace.
+type RecoveryOwnerProfile struct {
+	Directory            RecoveryRootComponent `json:"directory"`
+	ProjectID            string                `json:"project_id"`
+	MachineID            string                `json:"machine_id"`
+	OwnerOperationID     string                `json:"owner_operation_id"`
+	RuntimeUID           uint32                `json:"runtime_uid"`
+	RuntimeGID           uint32                `json:"runtime_gid"`
+	NetworkMode          string                `json:"network_mode"`
+	RuntimeProfile       *runtimeprofile.Shape `json:"runtime_profile,omitempty"`
+	RuntimeProfileSHA256 string                `json:"runtime_profile_sha256,omitempty"`
+	ProfileSHA256        string                `json:"profile_sha256"`
+	RouteSHA256          string                `json:"route_sha256"`
+}
+
+func (o RecoveryOwnerProfile) derived(base Profile, limits FleetLimits) (Profile, bool) {
+	if !operationPattern.MatchString(o.ProjectID) || !operationPattern.MatchString(o.MachineID) || !operationPattern.MatchString(o.OwnerOperationID) || !validRuntimeProfile(o.RuntimeProfile, o.RuntimeProfileSHA256) ||
+		o.RuntimeUID < limits.UIDBase || o.RuntimeUID >= limits.UIDBase+1024 || o.RuntimeGID != limits.GIDBase+(o.RuntimeUID-limits.UIDBase) ||
+		(o.NetworkMode != "isolated_no_nic" && o.NetworkMode != "restricted_ipv4_egress") || !digestPattern.MatchString(o.RouteSHA256) {
+		return Profile{}, false
+	}
+	p := base
+	p.Workspace = path.Join(base.Workspace, "fleet", o.OwnerOperationID)
+	p.UID = o.RuntimeUID
+	p.GID = o.RuntimeGID
+	p.RuntimeProfile = cloneRuntimeProfile(o.RuntimeProfile)
+	p.RuntimeProfileSHA256 = o.RuntimeProfileSHA256
+	p.PersistentNetworkMode = o.NetworkMode
+	return p, profileHash(p) == o.ProfileSHA256
+}
+func rebootProfileValid(p Profile) bool {
+	if p.Version != 1 || !rebootPath(p.Workspace, true) || p.UID == 0 || p.GID == 0 || !validRuntimeProfile(p.RuntimeProfile, p.RuntimeProfileSHA256) || len(p.PreviewPorts) > 64 ||
+		(p.CgroupRoot != "" && !rebootPath(p.CgroupRoot, true)) || (p.PersistentNetworkMode != "" && p.PersistentNetworkMode != "isolated_no_nic" && p.PersistentNetworkMode != "restricted_ipv4_egress") {
+		return false
+	}
+	for _, a := range []Artifact{p.Firecracker, p.Jailer, p.Kernel, p.RootFS, p.DataDisk} {
+		if !rebootPath(a.Path, true) || !digestPattern.MatchString(a.SHA256) {
+			return false
+		}
+	}
+	if p.Initrd != nil && (!rebootPath(p.Initrd.Path, true) || !digestPattern.MatchString(p.Initrd.SHA256)) {
+		return false
+	}
+	return true
+}
+
+type RecoveryGraph struct {
+	RuntimeContexts          []RecoveryRuntimeContext `json:"runtime_contexts,omitempty"`
+	GenerationWorkspaceRole  string                   `json:"generation_workspace_role,omitempty"`
+	QualifiedGeneration      *HostGeneration          `json:"qualified_generation,omitempty"`
+	FleetProfileSHA256       string                   `json:"fleet_profile_sha256,omitempty"`
+	QualificationDirectories []RecoveryRootComponent  `json:"qualification_directories,omitempty"`
+	NetworkDirectory         *RecoveryRootComponent   `json:"network_directory,omitempty"`
+	FleetDirectory           RecoveryRootComponent    `json:"fleet_directory"`
+	FleetProfile             Profile                  `json:"fleet_profile"`
+	FleetLimits              FleetLimits              `json:"fleet_limits"`
+	Owners                   []RecoveryOwnerProfile   `json:"owners"`
+	Version                  int                      `json:"version"`
+	RootDescriptorSHA256     string                   `json:"root_descriptor_sha256"`
+	OldProfileSHA256         string                   `json:"old_profile_sha256,omitempty"`
+	Nodes                    []RecoveryGraphNode      `json:"nodes"`
+	Edges                    []RecoveryGraphEdge      `json:"edges"`
+}
+
+func (g RecoveryGraph) Valid() bool {
+	if !g.FleetDirectory.valid() || g.FleetDirectory.Path != path.Join(g.FleetProfile.Workspace, "fleet") || !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.baseProfileHash() || len(g.Owners) == 0 || len(g.Owners) > 1024 || !g.validGenerationRole() || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.baseProfileHash()) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
+		return false
+	}
+	owners := map[string]RecoveryOwnerProfile{}
+	uids := map[uint32]bool{}
+	directories := map[ObjectIdentity]bool{g.FleetDirectory.Identity: true}
+	if n := g.NetworkDirectory; n != nil {
+		if !n.valid() || n.Path != path.Join(g.FleetProfile.Workspace, "persistent-network") || n.Mode != 0700 || n.GID != g.FleetDirectory.GID || n.Identity.Device != g.FleetDirectory.Identity.Device || directories[n.Identity] {
+			return false
+		}
+		directories[n.Identity] = true
+	}
+	if len(g.QualificationDirectories) != 0 && len(g.QualificationDirectories) != 3 {
+		return false
+	}
+	for i, directory := range g.QualificationDirectories {
+		if !directory.valid() || directory.Mode != 0700 || directory.Path != path.Join(g.FleetProfile.Workspace, qualificationDirectoryNames[i]) || directory.Identity.Device != g.FleetDirectory.Identity.Device || directories[directory.Identity] {
+			return false
+		}
+		directories[directory.Identity] = true
+	}
+	lastOwner := ""
+	for _, owner := range g.Owners {
+		if _, ok := owner.derived(g.FleetProfile, g.FleetLimits); !ok || !owner.Directory.valid() || owner.Directory.Path != path.Join(g.FleetDirectory.Path, owner.OwnerOperationID) || owner.Directory.Identity.Device != g.FleetDirectory.Identity.Device || directories[owner.Directory.Identity] || owner.OwnerOperationID <= lastOwner || uids[owner.RuntimeUID] {
+			return false
+		}
+		directories[owner.Directory.Identity] = true
+		owners[owner.OwnerOperationID] = owner
+		uids[owner.RuntimeUID] = true
+		lastOwner = owner.OwnerOperationID
+	}
+	routes := map[string]bool{}
+	paths := map[string]bool{}
+	objects := map[ObjectIdentity]bool{}
+	last := ""
+	for _, n := range g.Nodes {
+		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
+			return false
+		}
+		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || (n.Kind != "network" && n.Kind != "qualification-network")) {
+			return false
+		}
+		if (n.Kind == "qualification" || n.Kind == "qualification-network") && len(g.QualificationDirectories) != 3 {
+			return false
+		}
+		if n.Kind == "base" || n.Kind == "qualification" || n.Kind == "qualification-network" {
+			paths[n.Path] = true
+			objects[n.Identity] = true
+			last = n.key()
+			continue
+		}
+		owner, ok := owners[n.OwnerOperationID]
+		if !ok {
+			return false
+		}
+		if n.Kind == "fleet" {
+			route := n.Route
+			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID ||
+				n.Path != "fleet/"+route.OperationID+".json" || route.ProfileSHA256 != g.baseProfileHash() || !digestPattern.MatchString(route.CommandSHA256) ||
+				route.RuntimeUID != owner.RuntimeUID || route.RuntimeGID != owner.RuntimeGID || route.NetworkMode != owner.NetworkMode ||
+				!sameRuntimeProfile(route.RuntimeProfile, owner.RuntimeProfile) || route.RuntimeProfileSHA256 != owner.RuntimeProfileSHA256 ||
+				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
+				return false
+			}
+			if route.OperationID == owner.OwnerOperationID {
+				if n.ContentSHA256 != owner.RouteSHA256 {
+					return false
+				}
+				routes[owner.OwnerOperationID] = true
+			}
+		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
+			return false
+		}
+
+		derived, _ := owner.derived(g.FleetProfile, g.FleetLimits)
+		if n.Manifest != nil && g.Version == 2 && (n.Manifest.Source.NodeGenerationSHA256 != g.QualifiedGeneration.hash() || n.Manifest.Compatibility.HostBootID != g.QualifiedGeneration.BootID) {
+			return false
+		}
+		if n.Manifest != nil && (n.Manifest.Source.ProjectID != owner.ProjectID || n.Manifest.Source.MachineID != owner.MachineID || n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
+			return false
+		}
+		paths[n.Path] = true
+		objects[n.Identity] = true
+		last = n.key()
+	}
+	if len(routes) != len(owners) {
+		return false
+	}
+	last = ""
+	for _, e := range g.Edges {
+		if !e.valid() || e.key() <= last || !paths[e.From] || !paths[e.To] {
+			return false
+		}
+		last = e.key()
+	}
+	return g.validRuntimeContexts() && rebootHash("graph", g) != ""
+}
+func (g RecoveryGraph) SHA256() string {
+	if !g.Valid() {
+		return ""
+	}
+	return rebootHash("graph", g)
+}
+
+// RecoveryRootRegistration is an unsigned envelope. Its SHA256 is the subject
+// of future dedicated authorization; ValidFor is never signature verification.
+type RecoveryRootRegistration struct {
+	GenerationWorkspaceRole string                 `json:"generation_workspace_role,omitempty"`
+	Version                 int                    `json:"version"`
+	RegistrationID          string                 `json:"registration_id"`
+	NodeID                  string                 `json:"node_id"`
+	OldGeneration           HostGeneration         `json:"old_generation"`
+	CurrentGeneration       HostGeneration         `json:"current_generation"`
+	OldGenerationSHA256     string                 `json:"old_generation_sha256"`
+	CurrentGenerationSHA256 string                 `json:"current_generation_sha256"`
+	Root                    RecoveryRootDescriptor `json:"root"`
+	RootDescriptorSHA256    string                 `json:"root_descriptor_sha256"`
+	GraphSHA256             string                 `json:"graph_sha256"`
+	IssuedAt                time.Time              `json:"issued_at"`
+	ExpiresAt               time.Time              `json:"expires_at"`
+}
+
+func (r RecoveryRootRegistration) valid() bool {
+	if !((r.Version == 1 && r.GenerationWorkspaceRole == "") || (r.Version == 2 && r.GenerationWorkspaceRole == RecoveryQualificationLane)) || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
+		return false
+	}
+	root := r.Root.Components[len(r.Root.Components)-1]
+	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && (r.Version == 2 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
+}
+func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
+	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || !r.generationGraphMatches(g) || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
+		return false
+	}
+	root := r.Root.Components[len(r.Root.Components)-1]
+	if g.FleetDirectory.Identity.Device != root.Identity.Device {
+		return false
+	}
+	rootObjects := map[ObjectIdentity]bool{r.Root.AllowedParent.Identity: true}
+	for _, directory := range r.Root.Components {
+		rootObjects[directory.Identity] = true
+	}
+	if rootObjects[g.FleetDirectory.Identity] {
+		return false
+	}
+	if g.NetworkDirectory != nil && rootObjects[g.NetworkDirectory.Identity] {
+		return false
+	}
+	for _, directory := range g.QualificationDirectories {
+		if rootObjects[directory.Identity] {
+			return false
+		}
+	}
+	for _, owner := range g.Owners {
+		if rootObjects[owner.Directory.Identity] {
+			return false
+		}
+	}
+	for _, context := range g.RuntimeContexts {
+		for _, d := range context.Directories {
+			if rootObjects[d.Identity] {
+				return false
+			}
+		}
+		for _, o := range context.Objects {
+			if rootObjects[o.Identity] {
+				return false
+			}
+		}
+	}
+	for _, node := range g.Nodes {
+		if rootObjects[node.Identity] {
+			return false
+		}
+	}
+	for _, n := range g.Nodes {
+		if n.Manifest != nil && (n.Manifest.Source.NodeID != r.NodeID || n.Manifest.Compatibility.HostBootID != r.OldGeneration.BootID) {
+			return false
+		}
+	}
+	return true
+}
+func (r RecoveryRootRegistration) SHA256() string {
+	if !r.valid() {
+		return ""
+	}
+	return rebootHash("registration", r)
+}
+
+type RebootRetirementPredecessor struct {
+	OperationID   string `json:"operation_id"`
+	CommandSHA256 string `json:"command_sha256"`
+}
+
+type RebootRetirementCommand struct {
+	Predecessor                  *RebootRetirementPredecessor `json:"predecessor,omitempty"`
+	ProjectID                    string                       `json:"project_id"`
+	SelectedOwnerIDs             []string                     `json:"selected_owner_ids"`
+	SelectedOperationIDs         []string                     `json:"selected_operation_ids"`
+	Version                      int                          `json:"version"`
+	OperationID                  string                       `json:"operation_id"`
+	MachineID                    string                       `json:"machine_id"`
+	Registration                 RecoveryRootRegistration     `json:"registration"`
+	RegistrationSHA256           string                       `json:"registration_sha256"`
+	FenceEpoch                   int64                        `json:"fence_epoch"`
+	FenceSHA256                  string                       `json:"fence_sha256"`
+	IssuedAt                     time.Time                    `json:"issued_at"`
+	ProcessStateLossAcknowledged bool                         `json:"process_state_loss_acknowledged"`
+}
+
+func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
+	if c.Predecessor != nil && (!operationPattern.MatchString(c.Predecessor.OperationID) || c.Predecessor.OperationID == c.OperationID || !digestPattern.MatchString(c.Predecessor.CommandSHA256)) {
+		return false
+	}
+	if !operationPattern.MatchString(c.ProjectID) || len(c.SelectedOwnerIDs) == 0 || len(c.SelectedOwnerIDs) > len(g.Owners) || len(c.SelectedOperationIDs) == 0 || len(c.SelectedOperationIDs) > len(g.Nodes) || c.Version != c.Registration.Version || !operationPattern.MatchString(c.OperationID) || c.OperationID == c.Registration.RegistrationID || !operationPattern.MatchString(c.MachineID) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || c.FenceEpoch <= 0 || !digestPattern.MatchString(c.FenceSHA256) || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.ProcessStateLossAcknowledged {
+		return false
+	}
+	selected := map[string]bool{}
+	last := ""
+	for _, id := range c.SelectedOwnerIDs {
+		if !operationPattern.MatchString(id) || id <= last {
+			return false
+		}
+		selected[id] = true
+		last = id
+	}
+	found := 0
+	for _, owner := range g.Owners {
+		if (owner.ProjectID == c.ProjectID && owner.MachineID == c.MachineID) != selected[owner.OwnerOperationID] {
+			return false
+		}
+		if selected[owner.OwnerOperationID] {
+			if owner.ProjectID != c.ProjectID || owner.MachineID != c.MachineID {
+				return false
+			}
+			found++
+		}
+	}
+	if found != len(selected) {
+		return false
+	}
+	operations := map[string]bool{}
+	for _, n := range g.Nodes {
+		if n.OwnerOperationID == c.OperationID || (n.Route != nil && n.Route.OperationID == c.OperationID) {
+			return false
+		}
+		if selected[n.OwnerOperationID] && n.Route != nil {
+			operations[n.Route.OperationID] = true
+		}
+	}
+	last = ""
+	for _, id := range c.SelectedOperationIDs {
+		if !operationPattern.MatchString(id) || id <= last || !operations[id] {
+			return false
+		}
+		last = id
+	}
+	if len(operations) != len(c.SelectedOperationIDs) {
+		return false
+	}
+
+	return true
+}
+
+// Supersedes proves the exact predecessor and unchanged retained scope. Only
+// current boot identity and registration lifetime may change across authority.
+func (c RebootRetirementCommand) Supersedes(prior RebootRetirementCommand, g RecoveryGraph) bool {
+	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID && (!c.IssuedAt.Before(prior.Registration.ExpiresAt) || c.Registration.CurrentGeneration.BootID != prior.Registration.CurrentGeneration.BootID)
+}
+
+func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
+	if !c.ValidFor(g) {
+		return ""
+	}
+	return rebootHash("command", c)
+}
+
+// RetirementJournalSHA256For binds the deterministic durable intent schema. It
+// proves no write by itself; completion still requires the authenticated node's
+// validated result and exact control-plane fence.
+func (c RebootRetirementCommand) RetirementJournalSHA256For(g RecoveryGraph) string {
+	if !c.ValidFor(g) {
+		return ""
+	}
+	return rebootHash("retirement-intent", struct {
+		Version       int                     `json:"version"`
+		Command       RebootRetirementCommand `json:"command"`
+		CommandSHA256 string                  `json:"command_sha256"`
+		GraphSHA256   string                  `json:"graph_sha256"`
+	}{1, c, c.SHA256For(g), g.SHA256()})
+}
+
+type RebootRetirementResult struct {
+	Version                 int            `json:"version"`
+	CommandSHA256           string         `json:"command_sha256"`
+	RetirementJournalSHA256 string         `json:"retirement_journal_sha256"`
+	CurrentGeneration       HostGeneration `json:"current_generation"`
+	TerminationBasis        string         `json:"termination_basis"`
+	ProcessStateLost        bool           `json:"process_state_lost"`
+	CompletedAt             time.Time      `json:"completed_at"`
+}
+
+func (r RebootRetirementResult) ValidFor(c RebootRetirementCommand, g RecoveryGraph) bool {
+	return c.ValidFor(g) && r.Version == c.Version && r.CommandSHA256 == c.SHA256For(g) && r.RetirementJournalSHA256 == c.RetirementJournalSHA256For(g) && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.hash() == c.Registration.CurrentGenerationSHA256 && r.TerminationBasis == "authenticated_same_node_boot_transition" && r.ProcessStateLost && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && r.CompletedAt.Before(c.Registration.ExpiresAt)
+}
+
+// DecodeRecoveryGraph accepts only the canonical artifact encoding. The byte
+// bound applies before JSON allocation; duplicate keys, alternate ordering and
+// unknown fields cannot create a second spelling of an authenticated artifact.
+func DecodeRecoveryGraph(reader io.Reader) (RecoveryGraph, error) {
+	var graph RecoveryGraph
+	raw, err := io.ReadAll(io.LimitReader(reader, MaxRebootContractBytes+1))
+	if err != nil {
+		return graph, err
+	}
+	if len(raw) > MaxRebootContractBytes {
+		return graph, errors.New("reboot graph exceeds bound")
+	}
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.DisallowUnknownFields()
+	if err = decoder.Decode(&graph); err != nil {
+		return RecoveryGraph{}, err
+	}
+	canonical, err := json.Marshal(graph)
+	if err != nil || !bytes.Equal(raw, canonical) || !graph.Valid() {
+		return RecoveryGraph{}, errors.New("invalid canonical reboot graph")
+	}
+	return graph, nil
+}
+
+var qualificationDirectoryNames = []string{"qualification", "qualification/operations", "qualification/runs"}
+
+func qualificationRecordPath(name string) bool {
+	if path.Dir(name) != "qualification/operations" {
+		return false
+	}
+	base := path.Base(name)
+	for _, suffix := range []string{".intent.json", ".receipt.json"} {
+		if strings.HasSuffix(base, suffix) && operationPattern.MatchString(strings.TrimSuffix(base, suffix)) {
+			return true
+		}
+	}
+	return false
+}
+
+func qualificationPoolRecordPath(name string) bool {
+	if path.Dir(name) != "persistent-network" {
+		return false
+	}
+	base := path.Base(name)
+	for _, suffix := range []string{".intent.json", ".active.json", ".released.json"} {
+		if strings.HasSuffix(base, suffix) && operationPattern.MatchString(strings.TrimSuffix(base, suffix)) {
+			return true
+		}
+	}
+	return false
+}
