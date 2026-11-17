@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -65,4 +66,83 @@ func (c *Client) RevokeCheckpointTransitionPolicy(ctx context.Context, id string
 	}
 	result, _, err := c.request(ctx, "/v1/checkpoint-transition-policies/"+id+"/revoke", "POST", []byte(`{}`), true)
 	return result, err
+}
+
+// SubmitCheckpointTransition delivers an explicit typed lifecycle admission.
+// Repair inputs may contain historical authority as evidence. These admissions
+// do not execute it; protected helper delivery is a separate installed command.
+func (c *Client) SubmitCheckpointTransition(ctx context.Context, name, project, target, action string, raw []byte) (json.RawMessage, error) {
+	if !identifier.MatchString(project) || !recoveryNode.MatchString(target) {
+		return nil, errors.New("invalid transition target")
+	}
+	var spec any
+	checkpointTarget := false
+	switch action {
+	case "checkpoint-transition-resume":
+		var in struct {
+			PreparationID string `json:"preparation_id"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || !recoveryNode.MatchString(in.PreparationID) {
+			return nil, errors.New("invalid transition preparation identity")
+		}
+		spec = in
+	case "checkpoint-transition-terminal":
+		var in struct {
+			Kind           string                                  `json:"kind"`
+			Expected       checkpoint.TransitionOwnership          `json:"expected_ownership"`
+			Unacknowledged *hostruntime.TransitionLaunchedIdentity `json:"unacknowledged,omitempty"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || (in.Kind != "never_launched" && in.Kind != "dead_exit") {
+			return nil, errors.New("invalid transition terminal request")
+		}
+		spec = in
+	case "checkpoint-transition-repair", "checkpoint-transition-no-delivery":
+		var in struct {
+			Expected  checkpoint.TransitionOwnership               `json:"expected_ownership"`
+			Authority hostruntime.TransitionExecutionAuthorization `json:"authority"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || in.Authority.Version != 1 || !in.Authority.Execution.Valid() {
+			return nil, errors.New("invalid transition repair request")
+		}
+		spec = in
+	case "checkpoint-transition-ambiguous":
+		var in struct {
+			Expected  checkpoint.TransitionOwnership               `json:"expected_ownership"`
+			Authority hostruntime.TransitionExecutionAuthorization `json:"authority"`
+			Prepared  hostruntime.PersistentOwnership              `json:"prepared"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || in.Authority.Version != 1 || !in.Authority.Execution.Valid() {
+			return nil, errors.New("invalid ambiguous transition request")
+		}
+		spec = in
+	case "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
+		var in struct {
+			TerminalID string `json:"terminal_id"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || !recoveryNode.MatchString(in.TerminalID) {
+			return nil, errors.New("invalid transition retirement identity")
+		}
+		spec = in
+	case "checkpoint-transition-cleanup", "checkpoint-transition-collect":
+		var in struct{}
+		if decodeOperatorSpec(raw, &in) != nil {
+			return nil, errors.New("unexpected transition cleanup fields")
+		}
+		spec = in
+		checkpointTarget = action == "checkpoint-transition-collect"
+	case "checkpoint-transition-ownership-observation":
+		var in struct{}
+		if name != "" || decodeOperatorSpec(raw, &in) != nil {
+			return nil, errors.New("ownership observation is a fresh challenge without a request key")
+		}
+		result, _, err := c.request(ctx, "/v1/projects/"+project+"/checkpoints/"+target+"/transition-ownership-observation", "POST", []byte(`{}`), true)
+		return result, err
+	default:
+		return nil, errors.New("unsupported transition admission")
+	}
+	path := "/v1/projects/" + project + "/machines/" + target + "/" + action
+	if checkpointTarget {
+		path = "/v1/projects/" + project + "/checkpoints/" + target + "/transition-collect"
+	}
+	return c.transitionSubmit(ctx, name, action, path, spec)
 }

@@ -924,3 +924,15 @@ uncertain helper launch never triggers a second spawn. Native and PostgreSQL
 protocol validation passes; installed KVM transition acceptance and integration
 into the main integration branch remain pending. See the
 [launch protocol and lab prerequisites](checkpoint-transition-launch.md).
+
+17 November: Installed transition evidence/operator toolkit is in source validation.
+Protected helper assembly now derives full environments from captured, signed
+qualification history and exact checkpoint ownership; node acceptance uses its
+installed mTLS identity. Typed operator lifecycle admissions retain stable request
+identity and current authorization. Same-unit node delivery preserves installed
+credentials/state mounts while honoring the exclusive node state lock, disables
+CLI auto-retry, and retains command exit separately from daemon restoration.
+Local source and protected-filesystem tests do not establish actual systemd/KVM
+acceptance. Helper revision handoff, complete M5 runner, final integration and
+fresh same-boot source/target installed proof remain open. See the
+[toolkit and remaining gates](checkpoint-transition-launch.md#installed-evidence-and-operator-toolkit).

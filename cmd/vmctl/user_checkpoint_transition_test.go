@@ -82,3 +82,57 @@ func TestTransitionCLIAuthenticatedPolicyAndRevocation(t *testing.T) {
 		t.Fatal("replay bypassed server", calls)
 	}
 }
+
+func TestTransitionCLILifecycleTargets(t *testing.T) {
+	project, target := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "session", Path: "/", HttpOnly: true})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "operator"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		if r.Method != "POST" || r.Header.Get("X-CSRF-Token") != "csrf" {
+			t.Error("missing current authority")
+		}
+		paths = append(paths, r.URL.Path)
+		w.Write([]byte(`{"accepted":true}`))
+	}))
+	defer server.Close()
+	dir, _ := filepath.EvalSymlinks(t.TempDir())
+	os.Chmod(dir, 0700)
+	input := filepath.Join(dir, "input.json")
+	os.WriteFile(input, []byte(`{}`), 0600)
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", filepath.Join(dir, "state")}
+	var out bytes.Buffer
+	login := append([]string{"login"}, common...)
+	if err := userCommandInput(append(login, "--email", "operator@example.test", "--password-stdin"), strings.NewReader("password\n"), &out); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct{ action, flag, request, path string }{
+		{"checkpoint-transition-cleanup", "--machine", "cleanup", "/machines/" + target + "/checkpoint-transition-cleanup"},
+		{"checkpoint-transition-collect", "--checkpoint", "collect", "/checkpoints/" + target + "/transition-collect"},
+		{"checkpoint-transition-ownership-observation", "--checkpoint", "", "/checkpoints/" + target + "/transition-ownership-observation"},
+	} {
+		args := append([]string{item.action}, common...)
+		args = append(args, "--project", project, item.flag, target, "--input-file", input)
+		if item.request != "" {
+			args = append(args, "--request", item.request)
+		}
+		out.Reset()
+		if err := userCommandInput(args, strings.NewReader("unused"), &out); err != nil {
+			t.Fatal(err)
+		}
+		if paths[len(paths)-1] != "/v1/projects/"+project+item.path {
+			t.Fatal(paths)
+		}
+		before := len(paths)
+		bad := append(append([]string{}, args...), "--machine", target)
+		if item.flag == "--machine" {
+			bad = append(append([]string{}, args...), "--checkpoint", target)
+		}
+		if err := userCommandInput(bad, strings.NewReader("unused"), &out); err == nil || len(paths) != before {
+			t.Fatal("mixed target reached transport")
+		}
+	}
+}

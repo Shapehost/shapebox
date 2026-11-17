@@ -69,3 +69,65 @@ func TestTransitionPolicyReplayReauthorizesAndRejectsChangedInput(t *testing.T) 
 		}
 	}
 }
+
+func TestTransitionLifecycleTypedReplayAndCheckpointTargets(t *testing.T) {
+	var paths []string
+	var bodies [][]byte
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		if r.Method != "POST" || r.Header.Get("X-CSRF-Token") != "secret-csrf" {
+			t.Error("authority missing")
+		}
+		var raw json.RawMessage
+		json.NewDecoder(r.Body).Decode(&raw)
+		paths = append(paths, r.URL.Path)
+		bodies = append(bodies, raw)
+		w.Write([]byte(`{"checkpoint":{}}`))
+	}))
+	defer server.Close()
+	dir := privateDir(t)
+	c := openTest(t, server.URL, dir)
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	id := strings.Repeat("a", 32)
+	raw := []byte(`{"preparation_id":"` + strings.Repeat("b", 32) + `"}`)
+	for i := 0; i < 2; i++ {
+		if _, e := c.SubmitCheckpointTransition(context.Background(), "exact-resume", "project", id, "checkpoint-transition-resume", raw); e != nil {
+			t.Fatal(e)
+		}
+		if i == 0 {
+			c.Close()
+			c = openTest(t, server.URL, dir)
+		}
+	}
+	defer c.Close()
+	if len(bodies) != 2 || !bytes.Equal(bodies[0], bodies[1]) {
+		t.Fatal("replay changed request")
+	}
+	if _, e := c.SubmitCheckpointTransition(context.Background(), "exact-resume", "project", id, "checkpoint-transition-resume", []byte(`{"preparation_id":"`+strings.Repeat("c", 32)+`"}`)); e == nil || len(bodies) != 2 {
+		t.Fatal("changed request escaped")
+	}
+	for _, action := range []string{"checkpoint-transition-collect", "checkpoint-transition-cleanup"} {
+		if _, e := c.SubmitCheckpointTransition(context.Background(), action, "project", id, action, []byte(`{}`)); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if paths[2] != "/v1/projects/project/checkpoints/"+id+"/transition-collect" || paths[3] != "/v1/projects/project/machines/"+id+"/checkpoint-transition-cleanup" {
+		t.Fatal("target scope changed", paths)
+	}
+	if _, e := c.SubmitCheckpointTransition(context.Background(), "", "project", id, "checkpoint-transition-ownership-observation", []byte(`{}`)); e != nil {
+		t.Fatal(e)
+	}
+	if string(bodies[4]) != "{}" {
+		t.Fatal("fresh challenge gained a request key")
+	}
+	for _, bad := range []struct{ action, body string }{{"checkpoint-transition-cleanup", `{"force":true}`}, {"checkpoint-transition-resume", `{"preparation_id":"bad"}`}, {"checkpoint-transition-disposal", `{"terminal_id":"bad"}`}, {"arbitrary", `{}`}} {
+		if _, e := c.SubmitCheckpointTransition(context.Background(), "bad", "project", id, bad.action, []byte(bad.body)); e == nil {
+			t.Fatal("invalid admission accepted", bad.action)
+		}
+	}
+}
