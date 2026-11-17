@@ -1,5 +1,7 @@
 # Implementation tracker
 
+- 2026-11-17: Documented the separate stopped-helper recovery startup procedure and read-only lab service/configuration pins in `docs/runbooks/ordinary-recovery-delivery.md`. QGA 19176/19190 verified unchanged boot, inactive helper/node and already-active network prerequisite; no services or payloads changed. Startup, typed cleanup and final teardown remain unverified.
+
 2026-11-17 ordinary failed-copy helper disposal source: exact terminal-backed inventory, launched-jail socket/device metadata pins, dedicated quarantine and descriptor-relative deletion now support explicit signed repair with append-only execution history. Linux returned-error and subprocess-crash tests preserve source/checkpoint payloads and release only one failed-copy budget; UID0:GID61002 and Unix helper transport checks pass. Full node/CP repair composition and independent source/predecessor cleanup remain open; no lab disposal or live accounting release is credited. [Protected helper contract](ordinary-resume-disposal.md#protected-helper-disposal-and-repair).
 
 2026-11-17 stopped-node wrapper now accepts exact ordinary disposal delivery, read-only progress and explicit repair selectors. Thirteen adapter tests and a real-systemd three-selector test pass while leaving normal admission closed. Product backend/node composition and installed disposal remain unverified. [Delivery procedure](runbooks/ordinary-recovery-delivery.md).
