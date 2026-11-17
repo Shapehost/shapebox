@@ -295,8 +295,12 @@ func TestCheckpointProcessDeathAtEveryDurableBoundary(t *testing.T) {
 					t.Fatal("sibling claim", e)
 				}
 			case "collect":
-				if c.boundary == "metadata-temp-synced:"+id+".collection-intent.json" && !memoryPresent(root, m) {
-					t.Fatal("memory collected before durable intent")
+				// Payload deletion starts only after the intent write returns, so
+				// every intent boundary leaves memory in place; every receipt
+				// boundary follows deletion, so memory is already gone there.
+				intentBoundary := strings.HasSuffix(c.boundary, id+".collection-intent.json")
+				if memoryPresent(root, m) != intentBoundary {
+					t.Fatal("memory presence does not match the durable collection state", c.boundary)
 				}
 				if _, _, e := s2.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil {
 					t.Fatal("collecting checkpoint claimed")
