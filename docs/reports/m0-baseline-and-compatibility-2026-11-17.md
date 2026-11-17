@@ -48,7 +48,7 @@ M0-11 and the M0 exit gate require.
 | RAM | about 60 GiB total, 54 GiB available at inspection; shared [host] | 16 GiB [prov]; helper-observed host total 16,770,072,576 bytes [env] | 16 GiB [L2] |
 | Data filesystem / reflink | Root ext4 on fully allocated LVM; no XFS [host] | XFS, `reflink=1`, on a raw virtual disk: 64 GiB [prov], grown to 96 → 128 → 144 → 160 GiB [mc] [io] [160g]; UUID `193de8bd-a598-481d-82a9-f554f3e7b368` [160g] | XFS, reflink, `prjquota`, 96 GiB raw disk; UUID `4e860713-1de6-4713-9bfe-899f52984020` [L2] |
 | Network | Wi-Fi uplink; UFW/Docker/libvirt nft (287 rules); IPv6 forwarding off [host] | libvirt default NAT, unchanged; VM-only IPv4 forwarding baseline [net] | libvirt default NAT, unchanged [L2] |
-| Firecracker / jailer | Pre-existing `/usr/local/bin/firecracker` 1.16.0, SHA-256 `9b15fcdc…fa61`, provenance unverified and **not adopted** [host] | Official v1.16.0 release archive SHA-256 `bd04e26952d4e158085778c6230a0b383d2619c319182e27eaa9d61a212e92d6`; both binaries report 1.16.0 [prov] | Same archive pin; both version commands passed [L2] |
+| Firecracker / jailer | Pre-existing `/usr/local/bin/firecracker` 1.16.0, SHA-256 `9b15fcdc…fa61`, provenance unverified and **not adopted** [host]. The same digest was later recorded for the extracted official binary [fc] [rcpt]; P's own copy remains unused | Official v1.16.0 release archive SHA-256 `bd04e26952d4e158085778c6230a0b383d2619c319182e27eaa9d61a212e92d6`; both binaries report 1.16.0 [prov]. Runtime receipts record `firecracker` `9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61` and `jailer` `86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33` [rcpt] | Same archive pin; both version commands passed [L2]. Extracted binaries: same `firecracker` and `jailer` digests as L1 [fc] |
 | Snapshot format | n/a | Full snapshots only. The pinned snapshot lacked Firecracker `clock_realtime` state, so guest clock sync is required [mck] | Same stack [4b53] |
 | Go toolchain | Absent from PATH [host] | `go1.22.2` from cloud-init for early M0 work [prov] [gp]; then Go 1.27.3 in a private prefix, Linux/amd64 archive SHA-256 `65efbc80fdc1fa2cd2631cad5b481777a68e8725f34e89f50fc6ac714e379b40` [m1ops] | No compiler recorded on L2; delivered binaries built locally with `go1.27.3` [deliv] |
 | PostgreSQL | none for this project | 16.15 [dev] | 16.15 fixture, non-superuser role [L2] |
@@ -74,7 +74,10 @@ Matrix sources: [host] [host assessment](m0-host-assessment-2026-11-06.md);
 [m1ops] [M1 operations](m1-operations-2026-11-06.md);
 [dev] [development guide](../development.md);
 [deliv] [delivery receipt](evidence/fresh-m0-lab-02/delivery-e6c21ba.json);
-[seaweed] [publication engine](m4-snapshot-publication-engine-2026-11-13.md).
+[seaweed] [publication engine](m4-snapshot-publication-engine-2026-11-13.md);
+[fc] [lab02 Firecracker binaries](evidence/fresh-m0-lab-02/firecracker.json);
+[rcpt] L1 host-generation artifacts, for example the
+[fresh runtime install receipt](evidence/m1-fresh-runtime-install/runtime-result.json).
 
 The template requires a Host B column backed by an independent host. **No such
 host exists**: L2 is a second nested VM on P (tracker D-01, P0-09).
@@ -124,11 +127,11 @@ given.
 |---|---|---|---:|---|---|---|
 | Linux source build + boot + guest ready | p50 1.567807, p95 1.604773, min 1.489256, max 1.644845 | s | 100 | L1 | `cycles-3757170da2f6`, [report](m0-idle-checkpoint-2026-11-06.md) | Minimal 6.1.155 BusyBox guest, 1 vCPU / 256 MiB, networkless. Includes building disks. Host caches warmed by repetition; **cold and cached were not separated**. Not a standalone cold-boot benchmark |
 | Same phase, later harness | 1.660085; 1.987321 | s | 1 each | L1 | `ck-379e7994ac4b`, `ck-eb46ecbc9451` ([clock](m0-storage-clock-2026-11-06.md)) | Clock-enabled agent, single runs |
-| Android microVM, launch to guest-agent ready (`boot_ready_seconds`) | 6.097286 (cache preparation, no Android); 9.550562; 8.370999 | s | 1 each | L1 | `android-1a581a4278cd`, `android-7411828a221f`, `android-27e65b204143` | Covers disk clone, VMM launch and guest-agent readiness. It does **not** measure Android `sys.boot_completed` |
+| Android microVM, launch to guest-agent ready (`boot_ready_seconds`) | 6.097286 (cache preparation, no Android); 9.550562; 8.370999 | s | 1 each | L1 | `android-1a581a4278cd`, `android-7411828a221f`, `android-27e65b204143` | Covers disk clone, VMM launch and guest-agent readiness. It does **not** measure Android `sys.boot_completed`. Other retained receipts also record this field: passed `android-e49327013fcb` 5.569583, and nine failed runs 5.147502–13.964479 ([receipts](evidence/m0-android/)) |
 | Android smoke total, cached import | 141.431707 | s | 1 | L1 | `android-7411828a221f`, [candidate](../architecture/android-kernel-candidate.md) | Boot, Binder/PSI/LMKD, loopback ADB, decoded 720×1280 screenshot, cleanup. Harness total, not time to an interactive frame |
 | Android input + container-restart persistence total | 266.48441 (pass); 219.67045 (automated pass, visual limitation); 148.457508 (failed); 202.521128 (failed) | s | 1 each | L1 | `android-27e65b204143`, `android-e49327013fcb`, `android-3bb6909c2fc5`, `android-1fb8f4459f1f` ([report](m0-android-input-persistence-2026-11-06.md)) | Includes a forced container stop (exit 137). Not a VM restart |
 | Android image import, uncached | 383.625024 import / 402.067228 total | s | 1 | L1 | `android-1a581a4278cd` | Cache preparation only. An earlier attempt imported in about 418.4 s, then failed container start (`android-561ec96f0001`). Another hit its 180 s limit (`android-52f3dcf509cd`) |
-| Android import, cached | 0.000002 (import skipped after verification) | s | 2 | L1 | `android-7411828a221f`, `android-27e65b204143` | Verified prepared cache, not RAM restore |
+| Android import, cached | 0.000002; 0.000001 (import skipped after verification) | s | 1 each | L1 | `android-7411828a221f`, `android-27e65b204143` | Verified prepared cache, not RAM restore |
 | Linux product image (Ubuntu) cold boot | **not measured** separately | — | — | — | — | Only whole-fixture totals exist (see below) |
 | Dedicated host, any profile | **not measured** | — | — | — | — | — |
 
@@ -191,7 +194,7 @@ window of 1,882.920541743 s across 901 callbacks
 | `service-split-875d7b436ad8` | L1 | Managed, no-NIC | 3 | 3 | Failed (teardown) | [I/O reliability](m5-checkpoint-io-reliability-2026-11-15.md) |
 | `service-split-442922f5ee3c` | L1 | Managed, continuous workload | 100 | 29 | Aborted after a stall in cycle 30; VM reset | same |
 | `service-split-8fac286b8669` | L1, `no-kvmapf` | Managed, continuous workload | 100 | 77 | **Failed** at `resume_78` (supported diagnosis: CLI retained-request budget of 1,024) | same |
-| `service-split-2b2e8f803323` | L1 | Managed, retention gate | — | — | Launched; no terminal result recorded in the report | same |
+| `service-split-2b2e8f803323` | L1 | Managed, frozen disk/RAM retention gate | 100 | 100 | **Failed** at final peer deletion (`Peer did not delete`; `passed=false`, `cleanup_verified=true`; final CP hold release not captured) | [lifecycle cleanup priority](../lifecycle-cleanup-priority.md) |
 | `4b534e90…` attempt 2 | L2 | Network checkpoint, external witness | 2 | 2 | Passed, 944.868184 s | [two-cycle](network-two-cycle-4b53-2026-11-17.md) |
 | `d03ddde7…` | L2 | Network checkpoint, external witness | 100 | 12 | **Failed** waiting for resume 13 | [d03d failure](network-hundred-cycle-d03d-failure-2026-11-17.md) |
 | Android | — | — | 100 | 0 | **Not started** (M0-10 TODO) | [tracker](../implementation-tracker.md) |
@@ -317,8 +320,10 @@ values above. The following points need care:
 - **Disk growth under sustained writes** and post-cleanup reclamation timing:
   not established.
 - **Repeated Linux cycles on the product path**: the managed attempts stopped at
-  29 and 77 of 100, and the network 100-cycle attempt failed after 12. Only the
-  primitive 100/100 run passed.
+  29 and 77 of 100; the retention-gate run verified 100 writer cycles but failed
+  final peer deletion; and the network 100-cycle attempt failed after 12. Only the
+  primitive 100/100 run passed, and it ran on nested L1, not on the
+  representative hardware the exit gate requires.
 - **Pinned versions not recorded**: the acceptance Chrome version, the object
   store version on L2, Xfce/TigerVNC package versions in the report body (they
   live only in the build's `packages.tsv`), and the L1 Ubuntu cloud-image digest.
