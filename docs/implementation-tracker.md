@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 restricted control-plane recovery routing composed: exact ordinary recovery/repair/disposal/cleanup and retained-peer stop/deletion APIs preserve existing authentication and disable scheduled work. Real HTTP composition tests caught and fixed missing node recovery-repair route registration. Retained d03d configuration, migration, certificate/session expiry and closed-node prerequisites are documented; no installed startup or cleanup is credited. [Startup prerequisites](runbooks/historical-recovery-server.md#retained-ordinary-resume-delivery).
+
 2026-11-17 ordinary source-cleanup CP/node source: separately bound checkpoint, accepted-source and original-owner removal proofs drive exact remaining reservation release; already-collected allocations retain their historical receipts. Explicit signed repair, earlier-terminal precedence and compact bounded node journals are implemented and locally exercised. Protected backend composition, installed cleanup and final teardown remain open. [Contract and evidence boundaries](ordinary-resume-source-cleanup.md).
 
 2026-11-17 stopped-node source-cleanup selectors implemented: exact delivery/progress and explicit repair arguments preserve the original credential/state bindings and closed normal node. Fifteen adapter tests and an actual-systemd three-selector synthetic test pass; owned container removed. Product composition and installed cleanup remain separate gates. [Selector contract](runbooks/ordinary-recovery-delivery.md#ordinary-source-cleanup-selectors).
