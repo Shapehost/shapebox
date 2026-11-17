@@ -430,3 +430,68 @@ func TestOrphanTemporarySweepIsBoundedToStoreTemporaries(t *testing.T) {
 		os.Remove(name)
 	}
 }
+
+// A temp-shaped name is only swept when it is exactly what a dead writer can
+// leave: an unlinked owner temporary has one link, and a metadata temporary has
+// at most a second link that is a metadata record in this store directory.
+// Hard links to anything else (a file outside the store, a checkpoint payload
+// file, an owner temporary that was linked) and group/other-accessible files
+// fail closed without being unlinked.
+func TestOrphanTemporarySweepRefusesForeignHardLinks(t *testing.T) {
+	ctx := context.Background()
+	s, root, m, src := storeFixture(t)
+	if _, e := s.Publish(ctx, m, src); e != nil {
+		t.Fatal(e)
+	}
+	outsideDir, err := os.MkdirTemp(filepath.Dir(root), ".checkpoint-outside-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(outsideDir) })
+	outside := filepath.Join(outsideDir, "foreign")
+	if err = os.WriteFile(outside, []byte("foreign"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	provenance := filepath.Join(root, m.CheckpointID+".provenance.json")
+	memory := filepath.Join(root, m.CheckpointID, MemoryFileName)
+	ownerTemp := filepath.Join(root, ".checkpoint-owner-"+strings.Repeat("b", 32))
+	collectionTemp := filepath.Join(root, ".checkpoint-collection-"+strings.Repeat("c", 32))
+	cases := []struct {
+		name   string
+		target string
+		create func(string) error
+	}{
+		{"owner temporary linked to a record", ownerTemp, func(p string) error { return os.Link(provenance, p) }},
+		{"metadata temporary linked outside the store", collectionTemp, func(p string) error { return os.Link(outside, p) }},
+		{"metadata temporary linked to payload memory", collectionTemp, func(p string) error { return os.Link(memory, p) }},
+		{"group-readable metadata temporary", collectionTemp, func(p string) error {
+			if e := os.WriteFile(p, []byte("x"), 0600); e != nil {
+				return e
+			}
+			return os.Chmod(p, 0640)
+		}},
+	}
+	for _, c := range cases {
+		if e := c.create(c.target); e != nil {
+			t.Fatal(c.name, e)
+		}
+		if _, e := s.Verify(ctx, m.CheckpointID, m.SHA256()); !errors.Is(e, ErrRecoveryRequired) {
+			t.Fatal(c.name, "accepted", e)
+		}
+		if _, e := os.Lstat(c.target); e != nil {
+			t.Fatal(c.name, "unlinked", e)
+		}
+		if e := os.Remove(c.target); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for _, p := range []string{provenance, memory, outside} {
+		var st unix.Stat_t
+		if e := unix.Lstat(p, &st); e != nil || st.Nlink != 1 {
+			t.Fatal("link count changed", p, st.Nlink, e)
+		}
+	}
+	if got, e := s.Verify(ctx, m.CheckpointID, m.SHA256()); e != nil || got != m.Canonical() {
+		t.Fatal("store did not recover after refused objects were removed", e)
+	}
+}
