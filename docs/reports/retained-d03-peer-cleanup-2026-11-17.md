@@ -72,7 +72,7 @@ One check in that verifier, `pgrep -f firecracker|jailer`, matched the verifier'
 command text (PID 23432). That is a verifier self-match, not a VMM; QGA23480 repeated
 the check using `/proc/<pid>/exe`.
 
-QGA23480 (15:58:27 UTC, read-only) exported the typed receipts from CP storage. They
+QGA23480 (15:58:27 UTC; read-only for CP and runtime state) exported the typed receipts from CP storage. They
 went into the protected, root-owned 0600 file `private/final-typed-receipts-1/receipts.json`:
 SHA-256 `ce4c1483c4b2e0247a154db5f1b95f92efb1a9b66d0113ff9391180998fb7cdb`, 14,526 bytes.
 
@@ -122,7 +122,7 @@ assessment.
 
 ## Boundary and what remains
 
-Typed recovery of the failed resume, failed-copy disposal, full source cleanup and
+Typed terminal recovery of the failed resume (not resume acceptance), failed-copy disposal, full source cleanup and
 peer stop/deletion are complete and receipt-verified. Accounting is fully released.
 Not done:
 
