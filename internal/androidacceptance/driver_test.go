@@ -1,0 +1,860 @@
+package androidacceptance
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidorientation"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/userclient"
+)
+
+// world is one fake control plane, node observer and Android device set. By
+// default every assertion passes; faults break exactly one behavior.
+type world struct {
+	now      time.Time
+	faults   map[string]int // fault -> 1-based occurrence to break (-1 = always)
+	hits     map[string]int
+	machines map[string]*fakeMachine
+	cps      map[string]*machines.CheckpointOperation
+	snaps    map[string]*machines.Snapshot
+	seq      int
+	evidence map[string][]byte
+	// lastRuntime is the newest runtime (current) operation the fake CP
+	// assigned; node resources are keyed by it, as on a real node.
+	lastRuntime string
+}
+
+type fakeMachine struct {
+	m         machines.Machine
+	boot      int
+	container string
+	epoch     string
+	ready     int // readiness polls this boot
+	phase     string
+	app       *appState
+	display   string
+	installed bool
+	resumes   int
+	identity  Identity
+	snapshot  string // newest checkpoint
+}
+
+type appState struct {
+	launched bool
+	taps     int
+	swipe    string
+}
+
+func newWorld() *world {
+	return &world{now: time.Unix(1_800_000_000, 0), faults: map[string]int{}, hits: map[string]int{}, machines: map[string]*fakeMachine{}, cps: map[string]*machines.CheckpointOperation{}, snaps: map[string]*machines.Snapshot{}, evidence: map[string][]byte{}}
+}
+
+// hit counts one occurrence of point and reports whether it is faulted.
+func (w *world) hit(point string) bool {
+	w.hits[point]++
+	n, ok := w.faults[point]
+	return ok && (n == -1 || n == w.hits[point])
+}
+
+func (w *world) on(point string) bool { n, ok := w.faults[point]; return ok && n == -1 }
+
+func (w *world) id() string { w.seq++; return fmt.Sprintf("%032x", w.seq) }
+
+func hexN(n, size int) string { return fmt.Sprintf("%0*x", size, n) }
+
+var errFake = errors.New("fake failure")
+
+func (w *world) newBoot(f *fakeMachine) {
+	w.seq++
+	f.boot = w.seq
+	f.epoch = hexN(w.seq, 64)
+	f.ready = 0
+	f.display = hexN(w.seq, 32)
+	f.app = &appState{swipe: SwipeNone}
+	f.identity.OSMachineID, f.identity.Hostname, f.identity.SSHHostKeys = hexN(w.seq, 64), hexN(w.seq+1, 64), hexN(w.seq+2, 64)
+}
+
+func (f *fakeMachine) binding() androidops.Binding {
+	return androidops.Binding{Version: 2, GuestBootID: fmt.Sprintf("%08x-0000-0000-0000-%012x", f.boot, f.boot), AgentEpoch: hexN(f.boot, 32), ProfileSHA256: hexN(7, 64), ContainerID: f.container, ContainerEpoch: f.epoch}
+}
+
+// --- API ---
+
+type fakeAPI struct{ w *world }
+
+func (a fakeAPI) Templates(context.Context) ([]machines.Template, error) {
+	if a.w.hit("templates") {
+		return nil, errFake
+	}
+	shape := hostruntime.AndroidRuntimeShape()
+	t := machines.Template{ID: "tmpl", AndroidActions: true, Spec: machines.TemplateSpec{RuntimeProfile: &shape},
+		Android: &machines.AndroidTemplate{Limitations: androidruntime.TemplateLimitations(), SnapshotDisks: androidruntime.SnapshotDisks(), WritableMounts: androidruntime.WritableMounts(), ForkDisclosure: androidruntime.AndroidForkDisclosure()}}
+	if a.w.on("template_missing") {
+		t.ID = "other"
+	}
+	if a.w.on("template_shape") {
+		t.Spec.RuntimeProfile = nil
+	}
+	if a.w.on("raw_adb_offered") {
+		t.Android.Limitations.RawADB = true
+	}
+	if a.w.on("template_disclosure") {
+		t.Android.ForkDisclosure.Copied = nil
+	}
+	return []machines.Template{t}, nil
+}
+
+func (a fakeAPI) add(container string) *fakeMachine {
+	id := a.w.id()
+	f := &fakeMachine{m: machines.Machine{ID: id, OperationID: a.w.id(), CurrentOperationID: a.w.id(), NodeID: "node-a", DesiredState: "running", ObservedState: "running", RuntimeCurrent: true}, container: container}
+	a.w.newBoot(f)
+	f.identity.AndroidID, f.identity.ADBKeys = hexN(99, 64), hexN(98, 64)
+	a.w.machines[id] = f
+	return f
+}
+
+func (a fakeAPI) CreateMachine(_ context.Context, _, template string) (machines.Machine, error) {
+	if a.w.hit("create") {
+		return machines.Machine{}, errFake
+	}
+	f := a.add(hexN(4242, 64))
+	f.phase = "cold"
+	return f.m, nil
+}
+
+func (a fakeAPI) Machine(_ context.Context, id string) (machines.Machine, error) {
+	if a.w.on("machine_reads") {
+		return machines.Machine{}, errFake
+	}
+	f, ok := a.w.machines[id]
+	if !ok {
+		return machines.Machine{}, errors.New("absent")
+	}
+	return f.m, nil
+}
+
+func failName(w *world, name string) bool {
+	for k := range w.faults {
+		if label, ok := strings.CutPrefix(k, "name:"); ok && name == "ac-android-acce-"+label {
+			return true
+		}
+	}
+	return false
+}
+
+func (a fakeAPI) Lifecycle(_ context.Context, name, action, id string) error {
+	if failName(a.w, name) {
+		return errFake
+	}
+	f := a.w.machines[id]
+	switch action {
+	case "stop":
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "stopped", "stopped", false
+		if a.w.on("stop_hangs") {
+			f.m.ObservedState = "running"
+		}
+		f.app.launched = false
+	case "start":
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
+		f.m.CurrentOperationID = a.w.id()
+		a.w.lastRuntime = f.m.CurrentOperationID
+		keep, boot := f.app, f.boot
+		a.w.newBoot(f)
+		if a.w.on("start_same_boot") {
+			f.boot = boot
+		}
+		f.phase = "restart"
+		if a.w.on("cold_keeps_ram") {
+			f.app = keep
+			f.app.launched = true
+		}
+	case "delete":
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "deleted", "deleted", false
+		if a.w.on("delete_hangs") {
+			f.m.ObservedState = "stopped"
+		}
+	}
+	return nil
+}
+
+func (a fakeAPI) CheckpointAction(_ context.Context, name, action, id string) (machines.CheckpointOperation, error) {
+	if failName(a.w, name) {
+		return machines.CheckpointOperation{}, errFake
+	}
+	f := a.w.machines[id]
+	switch action {
+	case "suspend":
+		c := &machines.CheckpointOperation{ID: a.w.id(), MachineID: id, State: "suspended", SuspendReceipt: &hostruntime.SuspendResult{}}
+		if a.w.hit("suspend_aborts") {
+			c.State = "aborted"
+		}
+		a.w.cps[c.ID] = c
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "suspended", "suspended", false
+		f.snapshot = c.ID
+		return *c, nil
+	case "resume":
+		c := a.w.cps[f.snapshot]
+		c.State = "running"
+		f.m.CurrentOperationID = a.w.id()
+		a.w.lastRuntime = f.m.CurrentOperationID
+		c.ResumeCommand = &machines.Command{Version: 5, Action: "machine.resume"}
+		if a.w.hit("cold_fallback") {
+			c.ResumeCommand.Version = 4
+		}
+		f.m.DesiredState, f.m.ObservedState, f.m.RuntimeCurrent = "running", "running", true
+		f.resumes++
+		f.phase = "resume"
+		if a.w.hit("resume_new_boot") {
+			a.w.newBoot(f)
+		}
+		if a.w.hit("resume_reset_app") {
+			f.app.taps, f.app.swipe = 0, SwipeNone
+		}
+		if a.w.hit("resume_foreign_checkpoint") {
+			other := *c
+			other.ID = a.w.id()
+			a.w.cps[other.ID] = &other
+			return other, nil
+		}
+		return *c, nil
+	case "checkpoint-delete":
+		c := a.w.cps[f.snapshot]
+		c.State = "retired"
+		c.CleanupReceipt = &hostruntime.CheckpointCleanupResult{ArtifactsRemoved: !a.w.on("cleanup_no_proof")}
+		f.m.DesiredState, f.m.ObservedState = "deleted", "deleted"
+		return *c, nil
+	}
+	return machines.CheckpointOperation{}, errors.New("action")
+}
+
+func (a fakeAPI) Checkpoint(_ context.Context, id string) (machines.CheckpointOperation, error) {
+	a.w.now = a.w.now.Add(time.Second)
+	return *a.w.cps[id], nil
+}
+
+func (a fakeAPI) Collect(_ context.Context, name, id string) (machines.CheckpointOperation, error) {
+	c := a.w.cps[id]
+	c.State = "retired"
+	c.CollectReceipt = &hostruntime.CheckpointCollectResult{ArtifactsRemoved: true, BackingRemoved: !a.w.hit("collect_backing_kept")}
+	return *c, nil
+}
+
+func (a fakeAPI) CreateSnapshot(_ context.Context, name, machine string) (machines.Snapshot, error) {
+	if a.w.hit("snapshot_create") {
+		return machines.Snapshot{}, errFake
+	}
+	s := &machines.Snapshot{ID: a.w.id(), SourceMachineID: machine, State: "ready", Manifest: &hostruntime.SnapshotManifest{}}
+	if a.w.on("snapshot_fails") {
+		s.State = "deleting"
+	}
+	a.w.snaps[s.ID] = s
+	return *s, nil
+}
+
+func (a fakeAPI) Snapshot(_ context.Context, id string) (machines.Snapshot, error) {
+	return *a.w.snaps[id], nil
+}
+
+func (a fakeAPI) RestoreSnapshot(_ context.Context, name, snap string) (ForkResult, error) {
+	if a.w.hit("restore") {
+		return ForkResult{}, errFake
+	}
+	src := a.w.machines[a.w.snaps[snap].SourceMachineID]
+	container := src.container
+	if a.w.on("fork_new_container") {
+		container = hexN(1, 64)
+	}
+	f := a.add(container)
+	f.phase = "fork"
+	f.installed = src.installed && !a.w.on("fork_app_lost")
+	f.identity.AndroidID, f.identity.ADBKeys = src.identity.AndroidID, src.identity.ADBKeys
+	if a.w.on("fork_android_id_reset") {
+		f.identity.AndroidID = hexN(5, 64)
+	}
+	if a.w.on("fork_platform_kept") {
+		f.identity.OSMachineID = src.identity.OSMachineID
+	}
+	if a.w.on("fork_same_boot") {
+		f.boot = src.boot
+	}
+	d := androidruntime.AndroidForkDisclosure()
+	if a.w.on("fork_no_disclosure") {
+		return ForkResult{Machine: f.m}, nil
+	}
+	return ForkResult{Machine: f.m, Disclosure: &d}, nil
+}
+
+func (a fakeAPI) DeleteSnapshot(_ context.Context, name, id string) error {
+	if failName(a.w, name) {
+		return errFake
+	}
+	a.w.snaps[id].State = "deleted"
+	return nil
+}
+
+func done(r androidops.Result) (AndroidOutcome, error) {
+	return AndroidOutcome{OperationID: hexN(1, 32), Status: "completed", Result: &r}, nil
+}
+
+func refused() (AndroidOutcome, error) {
+	return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: "exit=1"}, nil
+}
+
+func (a fakeAPI) Android(_ context.Context, id string, q AndroidRequest) (AndroidOutcome, error) {
+	f := a.w.machines[id]
+	if a.w.hit("android_" + q.Action) {
+		return refused()
+	}
+	b := f.binding()
+	if q.Action != "describe" && (q.Binding == nil || *q.Binding != b) {
+		return refused()
+	}
+	switch q.Action {
+	case "describe":
+		if a.w.hit("binding_mismatch") {
+			b.ContainerID = hexN(3, 64)
+		}
+		return done(androidops.Result{Action: "describe", Binding: b, Display: &androidorientation.Snapshot{Epoch: f.display, Orientation: "portrait", Width: 720, Height: 1280, Ready: true}})
+	case "install":
+		sum := q.Upload.Descriptor.ContentSHA256
+		if a.w.on("install_hash") {
+			sum = hexN(9, 64)
+		}
+		f.installed = true
+		return done(androidops.Result{Action: "install", Binding: b, Package: ProbePackage, InstalledSHA256: sum})
+	case "list":
+		var p []string
+		if f.installed && !a.w.hit("list_missing") {
+			p = []string{ProbePackage}
+		}
+		return done(androidops.Result{Action: "list", Binding: b, Packages: p})
+	case "launch":
+		if !f.app.launched {
+			f.app = &appState{launched: true, swipe: SwipeNone}
+		}
+		return done(androidops.Result{Action: "launch", Binding: b, Package: ProbePackage, Activity: ProbePackage + "/.MainActivity"})
+	case "logcat":
+		log := "I/ActivityManager: ok"
+		if a.w.on("logcat_oversize") {
+			log = strings.Repeat("x", 2048)
+		}
+		return done(androidops.Result{Action: "logcat", Binding: b, Log: log})
+	case "text":
+		if a.w.on("text_delivered") {
+			return done(androidops.Result{Action: "text", Binding: b})
+		}
+		if a.w.on("text_transport") {
+			return AndroidOutcome{}, errors.New("API transport failed; mutation outcome may be unknown")
+		}
+		return refused()
+	case "orientation":
+		if q.DisplayEpoch != f.display && a.w.on("stale_unknown") {
+			return AndroidOutcome{OperationID: hexN(2, 32), Status: "unknown"}, nil
+		}
+		if q.DisplayEpoch != f.display && !a.w.on("stale_accepted") {
+			return refused()
+		}
+		w, h := androidorientation.Dimensions(q.Orientation)
+		if a.w.hit("orientation_size") {
+			w, h = h, w
+		}
+		a.w.seq++
+		f.display = hexN(a.w.seq, 32)
+		f.app.taps, f.app.swipe = 0, SwipeNone // activity recreated
+		if a.w.on("rotate_kills_app") {
+			f.app.launched = false
+		}
+		return done(androidops.Result{Action: "orientation", Binding: b, Display: &androidorientation.Snapshot{Epoch: f.display, Orientation: q.Orientation, Width: w, Height: h, Ready: true}})
+	}
+	return refused()
+}
+
+func (a fakeAPI) UploadAPK(_ context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+	if a.w.hit("upload") {
+		return Upload{}, errFake
+	}
+	var u Upload
+	u.TransferID = hexN(11, 32)
+	u.Upload.Descriptor.ContentSHA256 = sum
+	return u, nil
+}
+
+func (a fakeAPI) OpenViewer(_ context.Context, id, orientation string) (Viewer, error) {
+	if a.w.hit("viewer_open") {
+		return nil, errFake
+	}
+	w, h := 720, 1280
+	if orientation == "landscape" {
+		w, h = 1280, 720
+	}
+	if a.w.hit("viewer_geometry") {
+		w, h = 640, 480
+	}
+	return &fakeViewer{w: a.w, f: a.w.machines[id], width: w, height: h}, nil
+}
+
+func (a fakeAPI) RawAccess(_ context.Context, machine, kind string) (*userclient.APIError, error) {
+	if a.w.on("raw_" + kind + "_accepted") {
+		return nil, errors.New("probe request was accepted")
+	}
+	return &userclient.APIError{Status: 403, Code: "raw_android_access_not_offered"}, nil
+}
+
+// --- viewer ---
+
+type fakeViewer struct {
+	w             *world
+	f             *fakeMachine
+	width, height int
+}
+
+const swipeTop, swipeBottom = 700, 1240
+
+// frameCache shares immutable rendered frames; tests run sequentially.
+var frameCache = map[string][]byte{}
+
+func (v *fakeViewer) Frame(context.Context) (*Frame, error) {
+	if v.w.hit("frame") {
+		return nil, errFake
+	}
+	key := fmt.Sprint(v.width, v.f.app.launched, v.f.app.taps, v.f.app.swipe)
+	if pix, ok := frameCache[key]; ok {
+		return &Frame{Width: v.width, Height: v.height, Pix: pix, ReceivedAt: v.w.now}, nil
+	}
+	f := &Frame{Width: v.width, Height: v.height, Pix: make([]byte, v.width*v.height*4), ReceivedAt: v.w.now}
+	defer func() { frameCache[key] = f.Pix }()
+	fill := func(y0, y1 int, c [3]int) {
+		for y := y0; y < y1 && y < v.height; y++ {
+			for x := 0; x < v.width; x++ {
+				i := (y*v.width + x) * 4
+				f.Pix[i], f.Pix[i+1], f.Pix[i+2], f.Pix[i+3] = byte(c[0]), byte(c[1]), byte(c[2]), 255
+			}
+		}
+	}
+	fill(0, v.height, [3]int{245, 248, 252})
+	if v.width == 720 && v.f.app.launched {
+		fill(swipeTop-buttonBand, swipeTop, [3]int{200 - 10*v.f.app.taps, 200, 200})
+		fill(swipeTop, swipeBottom+1, swipeColors[v.f.app.swipe])
+	}
+	return f, nil
+}
+
+func (v *fakeViewer) Tap(_ context.Context, x, y int) error {
+	if v.w.on("tap_ignored") {
+		return nil
+	}
+	if y >= swipeTop-buttonBand && y < swipeTop {
+		v.f.app.taps++
+	}
+	return nil
+}
+
+func (v *fakeViewer) Swipe(_ context.Context, x1, y1, x2, y2 int) error {
+	if v.w.hit("swipe_ignored") {
+		return nil
+	}
+	if y1 >= swipeTop && y1 <= swipeBottom && abs(x2-x1) >= 48 {
+		v.f.app.swipe = SwipeRight
+		if x2 < x1 {
+			v.f.app.swipe = SwipeLeft
+		}
+		if v.w.on("swipe_taps") {
+			v.f.app.taps++
+		}
+	}
+	return nil
+}
+
+func (v *fakeViewer) Close() error { return nil }
+
+// --- observer, foreign, ports ---
+
+type fakeObserver struct{ w *world }
+
+func (o fakeObserver) Readiness(_ context.Context, m MachineRef) (Readiness, error) {
+	f := o.w.machines[m.ID]
+	progression := []string{"agent", "container", "android", "binder", "ready"}
+	stage := progression[min(f.ready, len(progression)-1)]
+	f.ready++
+	if o.w.on("stuck:" + f.phase) {
+		stage = "display"
+	}
+	b := f.binding()
+	return Readiness{Version: 1, Verb: "readiness", MachineID: m.ID, Stage: stage, GuestBootID: b.GuestBootID, ContainerID: b.ContainerID}, nil
+}
+
+func goodExposure(id string) Exposure {
+	ports := map[string][]androidruntime.PortBinding{androidruntime.ADBContainerPort: {{HostIP: androidruntime.ADBHostIP, HostPort: androidruntime.ADBHostPort}}}
+	dev, srv := fmt.Sprint(androidruntime.ADBDevicePort), fmt.Sprint(androidruntime.ADBServerPort)
+	input := "-A INPUT -p tcp -m tcp --dport " + dev + " -j DROP\n-A INPUT -p tcp -m tcp --dport " + srv + " -j DROP\n"
+	return Exposure{Version: 1, Verb: "exposure", MachineID: id,
+		GuestListeners: "LISTEN 0 4096 127.0.0.1:" + dev + " 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:" + srv + " 0.0.0.0:*\nLISTEN 0 128 0.0.0.0:22 0.0.0.0:*",
+		ContainerPorts: ports, PortBindings: ports, NetworkMode: "bridge", FirewallInputV4: input, FirewallInputV6: input,
+		FirewallDockerUser: "-A DOCKER-USER -p tcp -m tcp --dport " + dev + " -j DROP", GuestInterfaces: []string{"lo", "docker0", "veth1"}, RuntimeNetworkMode: "isolated_no_nic",
+		HostListeners: "LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*"}
+}
+
+func (o fakeObserver) Exposure(_ context.Context, m MachineRef) (Exposure, error) {
+	x := goodExposure(m.ID)
+	if o.w.hit("exposure_wildcard") {
+		x.GuestListeners = strings.Replace(x.GuestListeners, "127.0.0.1:"+fmt.Sprint(androidruntime.ADBDevicePort), "0.0.0.0:"+fmt.Sprint(androidruntime.ADBDevicePort), 1)
+	}
+	return x, nil
+}
+
+func (o fakeObserver) Clock(_ context.Context, m MachineRef) (ClockSample, error) {
+	g := o.w.now.Unix()
+	if o.w.hit("clock_skew") {
+		g += 60
+	}
+	ms := o.w.now.UnixMilli()
+	return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms - 100, GuestUnixS: g, HostAfterUnixM: ms + 100}, nil
+}
+
+func (o fakeObserver) Identity(_ context.Context, m MachineRef) (Identity, error) {
+	if o.w.hit("identity") {
+		return Identity{}, errFake
+	}
+	f := o.w.machines[m.ID]
+	id := f.identity
+	id.Version, id.Verb, id.MachineID, id.ContainerID = 1, "identity", m.ID, f.container
+	return id, nil
+}
+
+func (o fakeObserver) Leaks(_ context.Context, ops []string) (Leaks, error) {
+	l := Leaks{Version: 1, Verb: "leaks", Operations: ops}
+	if o.w.on("leak") {
+		l.LiveProcesses = []string{"firecracker 123"}
+	}
+	// A work path left by the newest resumed runtime is found only when the
+	// driver asks about that runtime operation.
+	if o.w.on("leak_runtime") && slices.Contains(ops, o.w.lastRuntime) {
+		l.WorkPaths = []string{"/workspace/fleet/owner/persistent-disks/" + o.w.lastRuntime}
+	}
+	return l, nil
+}
+
+type fakeForeign struct{ w *world }
+
+func (f fakeForeign) Probe(context.Context, string, string) (*userclient.APIError, *userclient.APIError, error) {
+	if f.w.on("foreign_allowed") {
+		return &userclient.APIError{Status: 403, Code: "unauthorized"}, &userclient.APIError{Status: 409, Code: "conflict"}, nil
+	}
+	return &userclient.APIError{Status: 403, Code: "unauthorized"}, &userclient.APIError{Status: 403, Code: "unauthorized"}, nil
+}
+
+type fakePorts struct{ w *world }
+
+func (p fakePorts) Dial(context.Context, string) error {
+	if p.w.on("public_adb") {
+		return nil
+	}
+	return errors.New("connection refused")
+}
+
+var probeAPK = []byte("probe apk bytes")
+
+func driver(w *world, cycles int) *Driver {
+	sum := sha256.Sum256(probeAPK)
+	d := &Driver{API: fakeAPI{w}, Foreign: fakeForeign{w}, Observer: fakeObserver{w}, Ports: fakePorts{w}, RunID: "android-accept-test0001",
+		Config: Config{Project: "proj", TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
+		Now:    func() time.Time { return w.now },
+		Sleep:  func(_ context.Context, d time.Duration) error { w.now = w.now.Add(d); return nil },
+		Evidence: func(name string, data []byte) error {
+			if w.hit("evidence") {
+				return errFake
+			}
+			w.evidence[name] = data
+			return nil
+		},
+	}
+	return d
+}
+
+func run(t *testing.T, faults map[string]int, cycles int) *Report {
+	t.Helper()
+	w := newWorld()
+	for k, v := range faults {
+		w.faults[k] = v
+	}
+	return driver(w, cycles).Run(context.Background())
+}
+
+func failedIDs(r *Report) map[string]bool {
+	out := map[string]bool{}
+	for _, a := range r.Assertions {
+		if !a.Passed {
+			out[a.ID] = true
+		}
+	}
+	return out
+}
+
+func TestPassingRunRecordsEveryAssertionAndMetrics(t *testing.T) {
+	r := run(t, nil, 3)
+	if !r.Passed || len(r.Failures) != 0 {
+		t.Fatalf("expected pass, failures: %v skipped: %v", r.Failures, r.Skipped)
+	}
+	if len(r.Cycles) != 3 || !r.Cycles[2].Passed || r.Cycles[0].CollectSeconds != 0 || r.Cycles[1].CollectSeconds <= 0 || r.Cycles[2].SuspendSeconds <= 0 || r.Cycles[2].ResumeSeconds <= 0 {
+		t.Fatalf("cycles: %+v", r.Cycles)
+	}
+	for _, metric := range []string{"android_boot_completed", "android_ready", "android_api_describe", "android_first_frame", "android_cold_restart_ready", "checkpoint_suspend", "checkpoint_resume", "checkpoint_resume_to_frame", "checkpoint_collect", "fork_restore_running"} {
+		found := false
+		for _, m := range r.Measurements {
+			found = found || (m.Metric == metric && m.Samples > 0)
+		}
+		if !found {
+			t.Errorf("metric %s missing", metric)
+		}
+	}
+	if r.Teardown["passed"] != true || len(r.Screenshots) == 0 {
+		t.Fatalf("teardown %v screenshots %v", r.Teardown, r.Screenshots)
+	}
+	md := r.Markdown()
+	for _, want := range []string{"## Runtime and correctness results", "## Measurements", "Repeated Android cycles: requested 3, attempted 3, passed 3, failed 0", "android_boot_completed", "**PASSED**"} {
+		if !strings.Contains(md, want) {
+			t.Errorf("markdown lacks %q", want)
+		}
+	}
+	if slices.Contains(r.TrackerTasks, "M0-10") {
+		t.Fatal("M0-10 claimed below 100 cycles")
+	}
+	// Staged readiness records boot_completed (android stage completion) before ready.
+	var cold []StageTiming
+	for _, s := range r.Stages {
+		if s.Phase == "cold" {
+			cold = append(cold, s)
+		}
+	}
+	if len(cold) != 9 || cold[4].Stage != "android" || cold[4].CompletedAt == nil || cold[8].CompletedAt == nil || *cold[4].CompletedAt > *cold[8].CompletedAt {
+		t.Fatalf("stages %+v", cold)
+	}
+}
+
+// failureCases maps each assertion to a fault that must fail exactly it.
+var failureCases = []struct {
+	id     string
+	faults map[string]int
+}{
+	{"M6-01.template", map[string]int{"template_missing": -1}},
+	{"M6-01.template_shape", map[string]int{"template_shape": -1}},
+	{"M6-05.limitations", map[string]int{"raw_adb_offered": -1}},
+	{"M6-03.template_disclosure", map[string]int{"template_disclosure": -1}},
+	{"M6-01.create", map[string]int{"create": 1}},
+	{"M6-01.cold_readiness", map[string]int{"stuck:cold": -1}},
+	{"M6-01.describe", map[string]int{"android_describe": 1}},
+	{"M6-01.binding_matches_node", map[string]int{"binding_mismatch": 1}},
+	{"M6-02.first_frame", map[string]int{"viewer_geometry": 1}},
+	{"M6-02.first_frame_png", map[string]int{"evidence": 1}},
+	{"M6-02.apk_upload", map[string]int{"upload": 1}},
+	{"M6-02.apk_install", map[string]int{"install_hash": -1}},
+	{"M6-02.apk_list", map[string]int{"list_missing": 1}},
+	{"M6-02.apk_launch", map[string]int{"android_launch": 1}},
+	{"M6-02.logcat", map[string]int{"logcat_oversize": -1}},
+	{"M6-02.text_no_focus_refused", map[string]int{"text_delivered": -1}},
+	{"M6-02.text_no_focus_refused", map[string]int{"text_transport": -1}},
+	{"M6-02.orientation_landscape", map[string]int{"orientation_size": 1}},
+	{"M6-02.orientation_landscape_frame", map[string]int{"viewer_geometry": 2}},
+	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_accepted": -1}},
+	{"M6-02.orientation_stale_epoch_refused", map[string]int{"stale_unknown": -1}},
+	{"M6-02.orientation_portrait", map[string]int{"orientation_size": 2}},
+	{"M6-02.orientation_portrait_frame", map[string]int{"viewer_geometry": 3}},
+	{"M6-02.viewer", map[string]int{"viewer_open": 4}},
+	{"M6-02.input.probe_visible", map[string]int{"rotate_kills_app": -1}},
+	{"M6-02.input.screenshot", map[string]int{"evidence": 2}},
+	{"M6-02.input.tap", map[string]int{"tap_ignored": -1}},
+	{"M6-02.input.swipe_left", map[string]int{"swipe_ignored": 1}},
+	{"M6-02.input.swipe_right", map[string]int{"swipe_ignored": 2}},
+	{"M6-02.input.button_retained", map[string]int{"swipe_taps": -1}},
+	{"M6-05.raw_exec_refused", map[string]int{"raw_exec_accepted": -1}},
+	{"M6-05.raw_files_refused", map[string]int{"raw_files_accepted": -1}},
+	{"M6-05.raw_terminals_refused", map[string]int{"raw_terminals_accepted": -1}},
+	{"M6-05.raw_previews_refused", map[string]int{"raw_previews_accepted": -1}},
+	{"M6-05.other_project_denied", map[string]int{"foreign_allowed": -1}},
+	{"M6-05.adb_loopback_only", map[string]int{"exposure_wildcard": 1}},
+	{"M6-05.no_public_adb", map[string]int{"public_adb": -1}},
+	{"M6-03.source_identity", map[string]int{"identity": 1}},
+	{"M6-01.stop", map[string]int{"stop_hangs": -1}},
+	{"M6-03.snapshot", map[string]int{"snapshot_fails": -1}},
+	{"M6-03.restore", map[string]int{"restore": 1}},
+	{"M6-03.fork_disclosure", map[string]int{"fork_no_disclosure": -1}},
+	{"M6-03.fork_readiness", map[string]int{"stuck:fork": -1}},
+	{"M6-03.fork_describe", map[string]int{"android_describe": 2}},
+	{"M6-03.fork_app_copied", map[string]int{"fork_app_lost": -1}},
+	{"M6-03.fork_new_boot", map[string]int{"fork_same_boot": -1}},
+	{"M6-03.fork_container_identity_copied", map[string]int{"fork_new_container": -1}},
+	{"M6-03.fork_identity", map[string]int{"identity": 2}},
+	{"M6-03.platform_identity_reset", map[string]int{"fork_platform_kept": -1}},
+	{"M6-03.android_identifiers_copied", map[string]int{"fork_android_id_reset": -1}},
+	{"M6-03.fork_delete", map[string]int{"name:fork-delete": -1}},
+	{"M6-03.snapshot_delete", map[string]int{"name:snapshot-delete": -1}},
+	{"M6-01.start", map[string]int{"name:start-1": -1}},
+	{"M6-01.cold_restart_readiness", map[string]int{"stuck:restart": -1}},
+	{"M6-01.cold_restart_describe", map[string]int{"android_describe": 3}},
+	{"M0-10.cold_new_boot", map[string]int{"start_same_boot": -1}},
+	{"M0-10.cold_package_retained", map[string]int{"list_missing": 3}},
+	{"M0-10.cold_relaunch", map[string]int{"android_launch": 2}},
+	{"M0-10.cold_viewer", map[string]int{"viewer_open": 5}},
+	{"M0-10.cold.probe_visible", map[string]int{"cold_keeps_ram": -1}},
+	{"M0-10.suspend", map[string]int{"suspend_aborts": 1}},
+	{"M0-10.resume", map[string]int{"cold_fallback": 1}},
+	{"M0-10.resume", map[string]int{"resume_foreign_checkpoint": 1}},
+	{"M0-10.binder_display_ready", map[string]int{"stuck:resume": -1}},
+	{"M0-10.same_incarnation", map[string]int{"resume_new_boot": 1}},
+	{"M0-10.adb_loopback_only", map[string]int{"exposure_wildcard": 2}},
+	{"M0-10.clock", map[string]int{"clock_skew": 1}},
+	{"M0-10.display", map[string]int{"viewer_geometry": 6}},
+	{"M0-10.app_state", map[string]int{"resume_reset_app": 1}},
+	{"M0-10.input_after_resume", map[string]int{"swipe_ignored": 5}},
+	{"M0-10.collect", map[string]int{"collect_backing_kept": 1}},
+	{"teardown.read", map[string]int{"machine_reads": -1}},
+	{"teardown.stop", map[string]int{"name:teardown-stop": -1}},
+	{"teardown.checkpoint_delete", map[string]int{"cleanup_no_proof": -1}},
+	{"teardown.delete_admitted", map[string]int{"stuck:restart": -1, "name:teardown-delete": -1}},
+	{"teardown.deleted", map[string]int{"delete_hangs": -1, "upload": 1}},
+	{"teardown.leaks", map[string]int{"leak": -1}},
+	{"teardown.leaks", map[string]int{"leak_runtime": -1}},
+}
+
+func TestEveryAssertionFailsClosed(t *testing.T) {
+	for _, c := range failureCases {
+		t.Run(c.id, func(t *testing.T) {
+			r := run(t, c.faults, 2)
+			if r.Passed {
+				t.Fatalf("run passed despite fault %v", c.faults)
+			}
+			if !failedIDs(r)[c.id] {
+				t.Fatalf("assertion %s not failed; failures: %v", c.id, r.Failures)
+			}
+			if len(r.Failures) == 0 || !strings.Contains(strings.Join(r.Failures, "\n"), c.id) {
+				t.Fatalf("failure for %s not recorded in report failures", c.id)
+			}
+			if c.id != "M6-01.template" && !strings.HasPrefix(c.id, "M6-01.template") && c.id != "M6-05.limitations" && c.id != "M6-03.template_disclosure" && c.id != "M6-01.create" && r.Teardown["attempted"] != true {
+				t.Fatalf("teardown not attempted after %s", c.id)
+			}
+		})
+	}
+}
+
+// Every assertion recorded by a passing run has a fail-path case; the
+// shared establishState path is exercised under both prefixes.
+func TestEveryAssertionHasAFailureCase(t *testing.T) {
+	r := run(t, nil, 2)
+	covered := map[string]bool{}
+	for _, c := range failureCases {
+		covered[c.id] = true
+	}
+	var missing []string
+	for _, a := range r.Assertions {
+		id := a.ID
+		if !covered[id] && !covered[strings.Replace(id, "M0-10.cold.", "M6-02.input.", 1)] {
+			missing = append(missing, id)
+		}
+	}
+	sort.Strings(missing)
+	if len(slices.Compact(missing)) > 0 {
+		t.Fatalf("assertions without a fail-path case: %v", slices.Compact(missing))
+	}
+}
+
+func TestTeardownRetiresForkAndSnapshotLeftByFailedForkStep(t *testing.T) {
+	w := newWorld()
+	w.faults["name:fork-delete"] = -1
+	w.faults["name:snapshot-delete"] = -1
+	r := driver(w, 2).Run(context.Background())
+	failed := failedIDs(r)
+	if r.Passed || !failed["M6-03.fork_delete"] || !failed["M6-03.snapshot_delete"] {
+		t.Fatalf("fork cleanup failures not recorded: %v", r.Failures)
+	}
+	passed := map[string]bool{}
+	for _, a := range r.Assertions {
+		if a.Passed {
+			passed[a.ID] = true
+		}
+	}
+	if !passed["teardown.fork_delete"] || !passed["teardown.snapshot_delete"] || failed["teardown.fork_delete"] {
+		t.Fatalf("teardown did not retire leftovers: %+v", r.Assertions[len(r.Assertions)-6:])
+	}
+	for _, f := range w.machines {
+		if f.m.ObservedState != "deleted" {
+			t.Fatalf("machine %s left %s", f.m.ID, f.m.ObservedState)
+		}
+	}
+}
+
+// Recorded failures that leave known device state do not skip independent
+// steps; the run still fails.
+func TestIndependentFailuresDoNotSkipCycles(t *testing.T) {
+	for _, fault := range []string{"logcat_oversize", "text_delivered", "fork_android_id_reset", "foreign_allowed"} {
+		r := run(t, map[string]int{fault: -1}, 2)
+		if r.Passed || len(r.Cycles) != 2 || !r.Cycles[1].Passed || len(r.Skipped) != 0 {
+			t.Fatalf("%s: passed=%t cycles=%d skipped=%v", fault, r.Passed, len(r.Cycles), r.Skipped)
+		}
+	}
+	// A fork left behind blocks the cycles that need its capacity.
+	r := run(t, map[string]int{"name:fork-delete": -1}, 2)
+	if len(r.Cycles) != 0 || len(r.Skipped) != 1 || !strings.HasPrefix(r.Skipped[0], "checkpoint_cycles") {
+		t.Fatalf("cycles ran with a leftover fork: %v", r.Skipped)
+	}
+}
+
+func TestFailedCycleStopsAndIsCountedOnce(t *testing.T) {
+	r := run(t, map[string]int{"clock_skew": 2}, 5)
+	if len(r.Cycles) != 2 || !r.Cycles[0].Passed || r.Cycles[1].Passed || len(r.Cycles[1].Failures) != 1 {
+		t.Fatalf("cycles %+v", r.Cycles)
+	}
+	if !strings.Contains(r.Markdown(), "requested 5, attempted 2, passed 1, failed 1") {
+		t.Fatal(r.Markdown())
+	}
+	if r.Teardown["passed"] != true {
+		t.Fatalf("teardown after failed cycle: %v", r.Teardown)
+	}
+}
+
+func TestKeepOnFailureRetainsState(t *testing.T) {
+	w := newWorld()
+	w.faults["stuck:resume"] = -1
+	d := driver(w, 2)
+	d.Config.KeepOnFailure = true
+	r := d.Run(context.Background())
+	if r.Passed || r.Teardown["retained"] != true || r.Teardown["attempted"] == true {
+		t.Fatalf("teardown %v", r.Teardown)
+	}
+}
+
+func TestConfigRejectsUnpinnedAPK(t *testing.T) {
+	w := newWorld()
+	d := driver(w, 2)
+	d.Config.APK = []byte("other")
+	r := d.Run(context.Background())
+	if r.Passed || !failedIDs(r)["config"] || len(w.machines) != 0 {
+		t.Fatalf("config not refused before any mutation: %v", r.Failures)
+	}
+}
+
+func TestHundredCyclesClaimsM010AndReportsP95(t *testing.T) {
+	r := run(t, nil, 100)
+	if !r.Passed || len(r.Cycles) != 100 || !slices.Contains(r.TrackerTasks, "M0-10") {
+		t.Fatalf("passed=%t cycles=%d tasks=%v failures=%v", r.Passed, len(r.Cycles), r.TrackerTasks, r.Failures)
+	}
+	for _, m := range r.Measurements {
+		if m.Metric == "checkpoint_resume" && (m.P95 == nil || m.Samples != 100 || m.Values != nil) {
+			t.Fatalf("resume measurement %+v", m)
+		}
+		if m.Metric == "android_boot_completed" && m.P95 != nil {
+			t.Fatal("p95 reported for a single sample")
+		}
+	}
+}

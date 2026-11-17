@@ -1,0 +1,265 @@
+package androidacceptance
+
+import (
+	"context"
+	"encoding/binary"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/androidops"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+// rfbServer plays the gateway side of the native Android RFB contract.
+func rfbServer(t *testing.T, conn net.Conn, width, height int, pixelFormat []byte, inputs chan<- []byte) {
+	t.Helper()
+	defer conn.Close()
+	read := func(n int) []byte {
+		b := make([]byte, n)
+		if _, e := io.ReadFull(conn, b); e != nil {
+			return nil
+		}
+		return b
+	}
+	conn.Write(rfbVersion)
+	if string(read(12)) != string(rfbVersion) {
+		return
+	}
+	conn.Write([]byte{1, 1})
+	read(1)
+	conn.Write([]byte{0, 0, 0, 0})
+	read(1)
+	header := make([]byte, 24)
+	binary.BigEndian.PutUint16(header[0:2], uint16(width))
+	binary.BigEndian.PutUint16(header[2:4], uint16(height))
+	copy(header[4:20], pixelFormat)
+	binary.BigEndian.PutUint32(header[20:24], 3)
+	conn.Write(append(header, 'a', 'n', 'd'))
+	set := read(20)
+	if set == nil {
+		return // the client refused the server's ServerInit
+	}
+	if string(set[4:20]) != string(clientPixelFormat) {
+		t.Error("client pixel format differs")
+		return
+	}
+	if enc := read(8); string(enc) != string([]byte{2, 0, 0, 1, 0, 0, 0, 0}) {
+		t.Error("client must request only Raw encoding")
+		return
+	}
+	for {
+		kind := read(1)
+		if kind == nil {
+			return
+		}
+		switch kind[0] {
+		case 3:
+			req := read(9)
+			if req[0] != 0 || binary.BigEndian.Uint16(req[5:7]) != uint16(width) {
+				t.Error("non-incremental full request expected")
+			}
+			// Two rectangles covering the top and bottom halves.
+			msg := []byte{0, 0, 0, 2}
+			for _, r := range [][2]int{{0, height / 2}, {height / 2, height - height/2}} {
+				rect := make([]byte, 12)
+				binary.BigEndian.PutUint16(rect[2:4], uint16(r[0]))
+				binary.BigEndian.PutUint16(rect[4:6], uint16(width))
+				binary.BigEndian.PutUint16(rect[6:8], uint16(r[1]))
+				msg = append(msg, rect...)
+				px := make([]byte, width*r[1]*4)
+				for i := 0; i < len(px); i += 4 {
+					px[i], px[i+1], px[i+2] = 170, 205, 245
+				}
+				msg = append(msg, px...)
+			}
+			conn.Write(msg)
+		case 5:
+			inputs <- append([]byte{5}, read(5)...)
+		default:
+			t.Errorf("unexpected client message %d", kind[0])
+			return
+		}
+	}
+}
+
+func TestRFBViewerHandshakeFrameAndInput(t *testing.T) {
+	client, server := net.Pipe()
+	inputs := make(chan []byte, 64)
+	go rfbServer(t, server, 72, 128, serverPixelFormat, inputs)
+	closed := false
+	v, e := NewRFBViewer(client, 72, 128, func() { closed = true })
+	if e != nil {
+		t.Fatal(e)
+	}
+	f, e := v.Frame(context.Background())
+	if e != nil || f.Width != 72 || f.Height != 128 || f.Pix[0] != 170 || f.Pix[len(f.Pix)-4] != 170 {
+		t.Fatalf("frame %v %v", e, f != nil)
+	}
+	if e = v.Tap(context.Background(), 10, 20); e != nil {
+		t.Fatal(e)
+	}
+	down, up := <-inputs, <-inputs
+	if down[1] != 1 || up[1] != 0 || binary.BigEndian.Uint16(down[2:4]) != 10 || binary.BigEndian.Uint16(down[4:6]) != 20 {
+		t.Fatalf("tap %v %v", down, up)
+	}
+	if e = v.Swipe(context.Background(), 60, 100, 5, 100); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 8; i++ {
+		m := <-inputs
+		if i == 7 && (m[1] != 0 || binary.BigEndian.Uint16(m[2:4]) != 5) {
+			t.Fatalf("swipe release %v", m)
+		}
+	}
+	if v.Tap(context.Background(), 72, 0) == nil {
+		t.Fatal("pointer outside the native display accepted")
+	}
+	v.Close()
+	if !closed {
+		t.Fatal("session cleanup not run on close")
+	}
+}
+
+func TestRFBViewerRefusesForeignGeometryAndPixelFormat(t *testing.T) {
+	for name, c := range map[string]struct {
+		w, h int
+		pf   []byte
+	}{"geometry": {1280, 800, serverPixelFormat}, "pixel format": {720, 1280, clientPixelFormat}} {
+		client, server := net.Pipe()
+		go rfbServer(t, server, c.w, c.h, c.pf, make(chan []byte, 1))
+		if _, e := NewRFBViewer(client, 720, 1280, nil); e == nil {
+			t.Fatalf("%s accepted", name)
+		}
+	}
+}
+
+func TestLocateProbeRequiresVisibleSwipeArea(t *testing.T) {
+	blank := &Frame{Width: 720, Height: 1280, Pix: make([]byte, 720*1280*4)}
+	if _, e := LocateProbe(blank); e == nil {
+		t.Fatal("blank frame located as probe")
+	}
+	if _, e := LocateProbe(&Frame{Width: 10, Height: 10, Pix: make([]byte, 400)}); e == nil {
+		t.Fatal("tiny frame accepted")
+	}
+	if _, _, e := (&Frame{Width: 2, Height: 2, Pix: make([]byte, 3)}).PNG(); e == nil {
+		t.Fatal("invalid frame encoded")
+	}
+}
+
+func TestExposureVerdictFlagsEachViolation(t *testing.T) {
+	if bad := ExposureVerdict(goodExposure("m")); len(bad) != 0 {
+		t.Fatalf("good evidence rejected: %v", bad)
+	}
+	dev := fmt.Sprint(androidruntime.ADBDevicePort)
+	cases := map[string]func(*Exposure){
+		"guest ADB listeners": func(x *Exposure) { x.GuestListeners = "LISTEN 0 1 [::]:" + dev + " [::]:*" },
+		"live container ports": func(x *Exposure) {
+			x.ContainerPorts = map[string][]androidruntime.PortBinding{androidruntime.ADBContainerPort: {{HostIP: "0.0.0.0", HostPort: dev}}}
+		},
+		"configured port bindings":  func(x *Exposure) { x.PortBindings = nil },
+		"PublishAllPorts":           func(x *Exposure) { x.PublishAllPorts = true },
+		"network mode is not":       func(x *Exposure) { x.NetworkMode = "host" },
+		"INPUT v6 device":           func(x *Exposure) { x.FirewallInputV6 = "" },
+		"DOCKER-USER v4 device":     func(x *Exposure) { x.FirewallDockerUser = "-A DOCKER-USER -j RETURN" },
+		"external network interfac": func(x *Exposure) { x.GuestInterfaces = append(x.GuestInterfaces, "eth0") },
+		"runtime network mode":      func(x *Exposure) { x.RuntimeNetworkMode = "restricted_ipv4_egress" },
+		"not isolated_no_nic":       func(x *Exposure) { x.RuntimeNetworkMode = "" },
+		"lacks lo":                  func(x *Exposure) { x.GuestInterfaces = nil },
+		"node host listens":         func(x *Exposure) { x.HostListeners += "\nLISTEN 0 1 [::]:" + dev + " [::]:*" },
+	}
+	for want, mutate := range cases {
+		x := goodExposure("m")
+		mutate(&x)
+		if bad := strings.Join(ExposureVerdict(x), ";"); !strings.Contains(bad, want) {
+			t.Errorf("%s not flagged: %q", want, bad)
+		}
+	}
+}
+
+func observerScript(t *testing.T, body string) ExternalObserver {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "observer")
+	if e := os.WriteFile(p, []byte("#!/bin/sh\n"+body+"\n"), 0700); e != nil {
+		t.Fatal(e)
+	}
+	return ExternalObserver{Path: p}
+}
+
+func TestExternalObserverStrictEnvelope(t *testing.T) {
+	ref := MachineRef{ID: "m1", OperationID: "o", CurrentOperationID: "c"}
+	ok := observerScript(t, `test "$1 $2 $3 $5 $7" = "readiness --machine m1 o c" || exit 9; echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"binder","guest_boot_id":"","container_id":""}'`)
+	if r, e := ok.Readiness(context.Background(), ref); e != nil || r.Stage != "binder" {
+		t.Fatal(r, e)
+	}
+	for name, body := range map[string]string{
+		"unknown field": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":"","extra":1}'`,
+		"trailing data": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""} {}'`,
+		"foreign":       `echo '{"version":1,"verb":"readiness","machine_id":"m2","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"unknown stage": `echo '{"version":1,"verb":"readiness","machine_id":"m1","stage":"booting","guest_boot_id":"","container_id":""}'`,
+		"nonzero exit":  `echo refused >&2; exit 3`,
+		"oversized":     `head -c 600000 /dev/zero | tr '\0' x`,
+		"wrong verb":    `echo '{"version":1,"verb":"clock","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"wrong version": `echo '{"version":2,"verb":"readiness","machine_id":"m1","stage":"ready","guest_boot_id":"","container_id":""}'`,
+		"not an object": `echo '[]'`,
+		"empty output":  `true`,
+	} {
+		if _, e := observerScript(t, body).Readiness(context.Background(), ref); e == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	leaks := observerScript(t, `test "$*" = "leaks --operation a --operation b" || exit 9; echo '{"version":1,"verb":"leaks","operations":["a","b"],"live_processes":[],"work_paths":[],"cgroups":[],"namespaces":[],"host_adb_listeners":[]}'`)
+	if l, e := leaks.Leaks(context.Background(), []string{"a", "b"}); e != nil || !l.Empty() {
+		t.Fatal(l, e)
+	}
+	clock := observerScript(t, `echo '{"version":1,"verb":"clock","machine_id":"m1","host_before_unix_ms":10,"guest_unix_s":0,"host_after_unix_ms":5}'`)
+	if _, e := clock.Clock(context.Background(), ref); e == nil {
+		t.Fatal("inverted host bracket accepted")
+	}
+}
+
+func TestOutcomeValidatesTypedResultAgainstExactRequest(t *testing.T) {
+	op := strings.Repeat("a", 32)
+	machine := strings.Repeat("d", 32)
+	b := androidops.Binding{Version: 2, GuestBootID: "00000001-0000-0000-0000-000000000001", AgentEpoch: strings.Repeat("e", 32), ProfileSHA256: strings.Repeat("f", 64), ContainerID: strings.Repeat("c", 64), ContainerEpoch: strings.Repeat("b", 64)}
+	q := AndroidRequest{Action: "list", Binding: &b}
+	stdout, _ := json.Marshal(androidops.Result{Version: 1, OperationID: op, DeviceID: machine, Action: "list", Binding: b, Packages: []string{ProbePackage}})
+	zero, one := 0, 1
+	record := func(status string, code *int, out []byte) machines.ExecRecord {
+		return machines.ExecRecord{ID: op, Status: status, Result: &guestexec.Result{ExitCode: code, Stdout: out, Stderr: []byte("denied\n")}}
+	}
+	a := ClientAPI{}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, stdout), machine, q); o.Result == nil || o.Result.Packages[0] != ProbePackage {
+		t.Fatalf("valid result rejected: %+v", o)
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &one, stdout), machine, q); o.Result != nil || !o.Refused || !strings.Contains(o.Detail, "exit=1") {
+		t.Fatalf("failed command accepted or not a refusal: %+v", o)
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &zero, stdout), machine, q); o.Result != nil || o.Refused {
+		t.Fatal("unknown status accepted or counted as a refusal")
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("unknown", &one, stdout), machine, q); o.Refused {
+		t.Fatal("unknown operation counted as a refusal")
+	}
+	timedOut := record("completed", &one, nil)
+	timedOut.Result.TimedOut = true
+	if o := a.outcome(AndroidOutcome{OperationID: op}, timedOut, machine, q); o.Refused {
+		t.Fatal("timed-out command counted as a refusal")
+	}
+	if o := a.outcome(AndroidOutcome{OperationID: op}, machines.ExecRecord{ID: op, Status: "completed"}, machine, q); o.Refused || o.Result != nil {
+		t.Fatal("result-less record counted as a refusal")
+	}
+	other := b
+	other.ContainerEpoch = strings.Repeat("0", 64)
+	foreign, _ := json.Marshal(androidops.Result{Version: 1, OperationID: op, DeviceID: machine, Action: "list", Binding: other})
+	if o := a.outcome(AndroidOutcome{OperationID: op}, record("completed", &zero, foreign), machine, q); o.Result != nil || o.Refused || o.Status != "invalid_result" {
+		t.Fatalf("stale incarnation accepted: %+v", o)
+	}
+}
