@@ -18,7 +18,7 @@ import (
 // M7-02 node/CP partition drill, node half. While the control plane is
 // unreachable the node keeps its existing runtime running, starts nothing,
 // and never stops or deletes without a fresh CP grant, even when the last
-// desired state it saw was "stopped". After the partition heals it reports
+// desired state it saw was "stopped". After the partition heals it continues
 // on the same runtime without launching a duplicate.
 func TestPartitionedNodeKeepsRuntimeAndMutatesNothing(t *testing.T) {
 	command := testAssignedCommand()
