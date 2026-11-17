@@ -97,3 +97,7 @@ QGA22698 redelivered only the existing cleanup selector in new work directory `o
 Remaining: peer `ac4d3f74…` still holds 1 vCPU/1,536 MiB/6,144 MiB and requires exact stop reconciliation and typed deletion. Failed resume operation `b06461c9…` remains `pending`. Network/forwarding state for `0a509735…`, retained helper checkpoint-network records and both consumed recovery-ticket files remain for teardown. Helper PID19789 and restricted CP PID19833 remain running; the ordinary node is stopped. Installation teardown and witness archival remain open.
 
 Source follow-up, not required for this reconciliation: executors check their deadline after durable receipt publication, and helper handlers re-verify grants against the current time; the fixed 30-second cleanup execution grant is marginal for multi-gigabyte deletion. Operator evidence: `agents-cloud-network-run-d03ddde7/ordinary-{disposal,cleanup}-*-20261117-*` and `labop-*-20261117-*`.
+
+## Peer reconciliation and deletion completed
+
+Peer stop reconciliation (`cefba441…`) and typed deletion (`e5d11ca4…`) completed at 15:53–15:54 UTC. Independent checks then found zero CP machine and checkpoint holds and the restricted CP stopped. Installation teardown and witness retirement remain open. See the [peer cleanup report](retained-d03-peer-cleanup-2026-11-17.md).

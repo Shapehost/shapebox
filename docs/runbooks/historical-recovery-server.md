@@ -89,6 +89,13 @@ failure flag; this is not fresh process/listener absence proof. Before startup:
    original work-directory `node.json`. Leave the ordinary node daemon closed. Stop the
    owned restricted CP when finished.
 
+Retained d03 outcome: after recovery, disposal, cleanup and peer stop/deletion
+completed, the owned restricted unit `ac-d03-recovery-cp-a0432516.service` was
+stopped at 15:58:48 UTC on 17 November. Its PID, transient unit, cgroup and
+127.0.0.1:40133 listener were absent afterwards, and the schema and rollback dump
+were retained. The recovery helper stayed active pending typed installation teardown.
+[Report](../reports/retained-d03-peer-cleanup-2026-11-17.md#restricted-control-plane-stopped).
+
 This is a prerequisite checklist, not evidence that retained files, authentication,
 migrations or installed recovery have passed fresh runtime checks. The local audit
 has not contacted or modified the lab.
