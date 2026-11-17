@@ -23,10 +23,13 @@ found nothing that `plan` at `e4cb36cb` would refuse. The run stopped before
 building, staging or planning because the plan's `install_file_drift` would be
 `["/etc/agents-cloud-services/ticket", "/etc/systemd/system/agents-cloud-helper.service"]`.
 `serviceinstall` journals the secret ticket input without a hash, so plan
-step 4's exact expectation below cannot hold. The coordinator must either amend
-that expectation or have `installBinding` changed and reviewed before the next
-run. Lab02 is unchanged since the first attempt. Teardown, and execution-order
-step 1, are still **not done**.
+step 4's exact expectation could not hold. PR #341 (merge
+`ddb2bd5bceab4774cd419b17aeb31ca764377b1c`) resolved this in the tool: the
+unhashed ticket is now reported under `install_secret_inputs_unhashed`, not as
+drift (see plan step 4). The next run must build, stage and plan with a binary
+rebuilt from that merge, in a new `teardown-<rev12>` directory, after re-checking
+the boot ID. Lab02 is unchanged since the first attempt. Teardown, and
+execution-order step 1, are still **not done**.
 
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,

@@ -319,6 +319,20 @@ The coordinator chooses one of these:
 Either way, the next run re-checks the boot ID (`d7a1d856…`) first. Do not reboot
 lab02 in the meantime.
 
+**Resolution (after this attempt):** option 2 was taken. PR #341 (merge
+`ddb2bd5bceab4774cd419b17aeb31ca764377b1c`) lists `ticket` and
+`publication-credentials.json` under a new manifest field
+`install_secret_inputs_unhashed` when their journal record has no hash and the
+file is present as a regular file. A hashed secret input, a missing one, or any
+other journal record without a valid hash now refuses `plan` before a manifest is
+written, rather than becoming drift. The survey matched 11 records to their
+recorded hash and found the helper unit differing; `serviceinstall` hashes every
+non-secret record, so the expected `plan` output is `install_file_drift` exactly
+`["/etc/systemd/system/agents-cloud-helper.service"]` and
+`install_secret_inputs_unhashed` exactly `["/etc/agents-cloud-services/ticket"]`.
+The next run builds from that merge. This report records no lab02 action after
+the survey.
+
 ### Evidence
 
 Private operator evidence is under `agents-cloud-network-run-d03ddde7/`:

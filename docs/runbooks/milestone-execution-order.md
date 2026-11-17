@@ -66,9 +66,10 @@ schema does not make concurrent installations safe.
    on three fixture symlinks in the managed run, so nothing was applied. PR #337
    fixed that. The second attempt at 17:12 UTC stopped before `plan`: the survey
    found no refusal, but the plan's `install_file_drift` would also list the
-   unhashed enrollment ticket, which the runbook does not allow. Step 1 stays
-   open until that expectation or the tool is resolved, the teardown runs, and
-   its result is independently observed.
+   unhashed enrollment ticket, which the runbook does not allow. PR #341
+   (merge `ddb2bd5b`) changed the tool to report it separately. Step 1 stays
+   open until a binary rebuilt from that merge runs the teardown and its result
+   is independently observed.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
