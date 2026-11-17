@@ -130,6 +130,33 @@ table. The second re-fired FK checks on rows the first had touched in the same
 transaction. This only surfaced with the hand-seeded upgrade fixture. It is now
 one `UPDATE`.
 
+## Independent review
+
+An adversarial review of PR #365 (same local container setup, SeaweedFS 4.53)
+found and fixed two data-loss defects before merge:
+
+1. A sweep treated a listed unpinned or foreign manifest that then read as
+   absent as gone, and deleted the chunk keys only it referenced. It now
+   retains (regression cases in `TestSweepRetainsOnUncertainty`).
+2. The 15-minute node run bound used only a context deadline. Go's context
+   deadlines use the monotonic clock, which does not advance while a host is
+   suspended or a VM is paused, so a collector resuming after its lease could
+   keep deleting. Every deletion now also checks the bound on the wall clock
+   (`TestPublicationCollectionRemoverStopsAtWallClockDeadline`).
+
+After merging the integration branch at `6ac6ff92`: build; `go vet` (both tag
+sets); `go test -race` of snapshotpublication, snapshotstore, userclient,
+cmd/vmctl, migrations, httpapi, machines (unit) and nodeclient
+`Publication|Collection|Multipart|Sweep`; PostgreSQL machines
+`Publication|CanceledDispatched|SnapshotRecovery|Collection|Tombstone|Observability`
+(non-race) and `PublicationCollection|CanceledDispatched|PublicationRetention|PublicationTombstone|PublicationDeleteRestore`
+(race); full `./migrations` (race, superuser role, so the v58 upgrade test
+ran); httpapi `TestAuthorizationMatrixEveryBrowserAndNodeRoute|Publication`
+(race); the full snapshotstore contract suite on SeaweedFS; dashboard tests
+(44). All passed. Race compiles of machines were OOM-killed twice on the shared
+Docker VM and passed after the build cache was cleared; the full nodeclient,
+machines and httpapi PostgreSQL suites were not run.
+
 ## Remaining gates
 
 - **M4-02**: second-host restore with the source unavailable, on installed hosts.
