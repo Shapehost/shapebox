@@ -87,6 +87,9 @@ def arguments(c):
     if command == 'checkpoint-transition-resume':
         require(set(q) == {'checkpoint', 'command_sha256'} and HEX.fullmatch(q['checkpoint']) and SHA.fullmatch(q['command_sha256']), 'Invalid launch selector')
         return ['--checkpoint', q['checkpoint'], '--command-sha256', q['command_sha256']]
+    if command == 'ordinary-resume-recovery-deliver':
+        require(set(q) == {'operation', 'command_sha256'} and HEX.fullmatch(q['operation']) and SHA.fullmatch(q['command_sha256']), 'Invalid ordinary recovery selector')
+        return ['--operation', q['operation'], '--command-sha256', q['command_sha256']]
     phases = PHASES if command == 'checkpoint-transition-deliver' else {'resume-retirement', 'resume-disposal'} if command == 'checkpoint-recovery-deliver' else set()
     require(set(q) == {'phase', 'operation', 'command_sha256'} and q['phase'] in phases and HEX.fullmatch(q['operation']) and SHA.fullmatch(q['command_sha256']), 'Invalid recovery selector')
     return ['--phase', q['phase'], '--operation', q['operation'], '--command-sha256', q['command_sha256']]
