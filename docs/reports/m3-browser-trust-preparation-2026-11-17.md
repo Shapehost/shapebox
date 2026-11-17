@@ -106,3 +106,38 @@ remain prerequisites after network cleanup. The plan includes strict key/forward
 restrictions, dedicated CP configuration and the normal API account/role flow.
 No actual guest tunnel, CP database, account/session, desktop qualification or
 M3 acceptance is credited by this synthetic route test.
+
+## Frozen local runtime package prepared
+
+A local development package is prepared from exact source
+`c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6`, with 4,254 immutable source files.
+Source manifest SHA256 is
+`f436f398c8c2919d9e6da8d8198db9a83e732b4afd0d63d3f948260bb08b788b`;
+the retained build report SHA256 is
+`5056499dda8bef353b6acffa1ad4874e7d535ac6dfbdc20d23aa3eb6ca378dd9`.
+The [sanitized runtime receipt](evidence/m3-runtime-preparation/result.json)
+records the source and each binary hash. Later integration movement does not
+change this package's source identity.
+
+Go 1.27.3 built seven static Linux amd64 binaries with disabled CGO, `-trimpath`
+and disabled VCS stamping: control-plane, node-agent, vmctl, guest-bootstrap,
+lab-network-io, lab-network-gate-symbol and qualification-provenance-observer.
+The existing guest agent remains byte-for-byte SHA256
+`57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686`, preserving
+its original c6 source provenance and non-trimpath command so the desktop recipe's
+pin remains valid. It was not silently rebuilt under different flags.
+
+A native Darwin arm64 vmctl also compiled; its no-argument usage probe returned
+the expected exit1. This is startup/usage evidence, not a functional API test.
+The deterministic newc initrd has SHA256
+`b64eb80cb521b20b4b32deb68c7a644a78a25be2a0ebc0867d89e2ae311613a4`, matching
+the older artifact because the bootstrap input remained unchanged. Source hashes
+were verified after building. Documentation checks independently matched the
+seven new binaries, preserved guest agent, native vmctl, initrd and source-manifest
+hashes to the retained build report.
+
+Private package path is `m3-runtime-c6c46dd7-20261117` under the operator tools
+directory. It has not been delivered or runtime-qualified, and no functional
+tests are credited by this preparation. It is a development build, not a signed
+published release. Actual operator/CP configuration, guest forwarding prerequisites,
+new desktop image qualification and ordinary-user workflow remain open.

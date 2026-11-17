@@ -1,0 +1,87 @@
+{
+  "build_report_sha256": "5056499dda8bef353b6acffa1ad4874e7d535ac6dfbdc20d23aa3eb6ca378dd9",
+  "built": {
+    "control-plane": {
+      "bytes": 25089507,
+      "go_version_m_sha256": "436ffa475654983313f7550509ba774ac832889f839911d86f9be2bebc6bb427",
+      "sha256": "fe3200d57bc3358fa21e92c7c8215135b733d6be738da225dd035eba61949cb2",
+      "static_linux_amd64": true
+    },
+    "guest-bootstrap": {
+      "bytes": 6436426,
+      "go_version_m_sha256": "a4f8effa7523b80a63c99cf05ab78957dbbbeaf59bafbd0ee9ec621ca92e57a3",
+      "sha256": "17f8786e60a6c582e161532cb77eee8533c19510cc901f6449ed8458f9db4a57",
+      "static_linux_amd64": true
+    },
+    "lab-network-gate-symbol": {
+      "bytes": 5123386,
+      "go_version_m_sha256": "c9e7ee713a3d697607a671c82295b20e7454efccc9e38be4d50217f0caee4df7",
+      "sha256": "37b9635f2d7dbbf61ea47c96864f615a6eb7e51fd440ff8affcb983a39a6aac7",
+      "static_linux_amd64": true
+    },
+    "lab-network-io": {
+      "bytes": 10138888,
+      "go_version_m_sha256": "77f66eb7392bfb5da96919e3975661f1b6eb3745a426dc70b72e5fd6f4e01d0e",
+      "sha256": "fa0e6b3e6739b2702d9d05a1958b8ad351ab2b270eaf2f297bc50ed87cb7f7ed",
+      "static_linux_amd64": true
+    },
+    "node-agent": {
+      "bytes": 23031571,
+      "go_version_m_sha256": "c7f95f348f6b69e8b3662d00c16df5d133fd45986f640b01c2123b1b3ba51de0",
+      "sha256": "1fd5d7706e1160bb603fbb98898a2b758790e6f09c97bb8e3b4d56db783b344c",
+      "static_linux_amd64": true
+    },
+    "qualification-provenance-observer": {
+      "bytes": 7878486,
+      "go_version_m_sha256": "7a5a5fa777b7b2656d2326ea7c3395ab06982a5056389b5bf6e7afe778b36d4c",
+      "sha256": "f1ef7cb296930e2e711a981cb02c8f5bd6ed9a7ffc960b22a5a152a06f3a093c",
+      "static_linux_amd64": true
+    },
+    "vmctl": {
+      "bytes": 20651427,
+      "go_version_m_sha256": "371a3d411d5fa6b75ebd3ef8ebf69281a271ca053aa8e443c9b803a4243bf173",
+      "sha256": "ce8fb2c553b566286e297a0c1507895f65850de042fd9fa8133bd8ea067b6807",
+      "static_linux_amd64": true
+    }
+  },
+  "delivered": false,
+  "functional_tests_performed_in_this_preparation": false,
+  "guest_agent": {
+    "provenance_file": "guest-agent-build-provenance.json",
+    "reused_exact_prepared_binary": true,
+    "sha256": "57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686",
+    "source_commit": "c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6"
+  },
+  "guest_agent_preserves_original_non_trimpath_build": true,
+  "initrd": {
+    "bootstrap_sha256": "17f8786e60a6c582e161532cb77eee8533c19510cc901f6449ed8458f9db4a57",
+    "bytes": 6437376,
+    "format": "newc",
+    "initrd_sha256": "b64eb80cb521b20b4b32deb68c7a644a78a25be2a0ebc0867d89e2ae311613a4",
+    "version": 1
+  },
+  "linux_build_environment": {
+    "CGO_ENABLED": "0",
+    "GOARCH": "amd64",
+    "GOFLAGS": "-buildvcs=false",
+    "GOOS": "linux",
+    "TMPDIR": "/tmp"
+  },
+  "new_binary_flags": [
+    "-trimpath",
+    "-buildvcs=false"
+  ],
+  "operator_vmctl": {
+    "go_version_m_sha256": "cb78ed7013bbe970532d14d5878184f32bc77ecf1cac36134dcdbe0d137f4dd9",
+    "sha256": "80b01afb35477c22c477dbdfbacc0352867892ccf8adc1ac0cc6884e6e47ed5e",
+    "target": "darwin/arm64",
+    "usage_probe_exit": 1,
+    "usage_probe_expected": true
+  },
+  "runtime_qualified": false,
+  "source_commit": "c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6",
+  "source_file_count": 4254,
+  "source_manifest_sha256": "f436f398c8c2919d9e6da8d8198db9a83e732b4afd0d63d3f948260bb08b788b",
+  "source_unchanged_after_build": true,
+  "toolchain": "go version go1.27.3 darwin/arm64"
+}

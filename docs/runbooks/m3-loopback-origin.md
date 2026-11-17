@@ -72,3 +72,6 @@ Current blockers: ongoing 100-cycle run/cleanup, unverified guest sshd/IP/hostke
 
 
 Private plan/probe inputs remain in `m3-route-plan-20261117` under the operator tools directory. Config template validation checks field names against `internal/config/config.go` and exact HTTPS origin/listener equality. SSH account restrictions and effective server configuration still require verification on the actual guest; the template is not a tested guest deployment. No remote operations, accounts, databases or actual sessions were created.
+
+
+The [prepared runtime package](../reports/m3-browser-trust-preparation-2026-11-17.md#frozen-local-runtime-package-prepared) is bound to source `c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6`, not a moving integration head. Use its exact binary/source manifest pins when staging the proposed configuration; this link grants no delivery or runtime acceptance.
