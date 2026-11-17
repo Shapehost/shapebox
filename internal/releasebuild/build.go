@@ -7,7 +7,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/sha256"
-
+	"debug/buildinfo"
 	"encoding/hex"
 
 	"errors"
@@ -16,6 +16,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -30,6 +32,10 @@ var names = []string{"control-plane", "guest-agent", "node-agent", "vmctl"}
 type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary string }
 type Result struct{ Archive, Manifest, Signature, Companion string }
 type runner func(context.Context, string, []string, []string, string) ([]byte, error)
+
+// readBuildInfo reads the module build info embedded in a built executable. Tests replace it
+// because their fixture executables are not real Go binaries.
+var readBuildInfo = func(path string) (*debug.BuildInfo, error) { return buildinfo.ReadFile(path) }
 
 func command(ctx context.Context, name string, args, env []string, dir string) ([]byte, error) {
 	c := exec.CommandContext(ctx, name, args...)
@@ -199,9 +205,13 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 			os.RemoveAll(stage)
 		}
 	}()
-	entries := make([]release.Entry, 0, len(names))
+	if e = os.Mkdir(filepath.Join(stage, "bin"), 0700); e != nil {
+		return fail("private build directory unavailable")
+	}
+	entries := make([]release.Entry, 0, len(names)+len(names)+1)
+	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
-		path := filepath.Join(stage, name)
+		path := filepath.Join(stage, "bin", name)
 		if _, e = run(ctx, goBinary, []string{"build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags=-buildid=", "-o", path, "./cmd/" + name}, env, repo); e != nil {
 			return fail("release binary build failed")
 		}
@@ -219,8 +229,20 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 		if e != nil {
 			return fail("release binary hash failed")
 		}
-		entries = append(entries, release.Entry{Path: "bin/" + name, Size: st.Size(), SHA256: hex.EncodeToString(h.Sum(nil)), Mode: 0755})
+		sum := hex.EncodeToString(h.Sum(nil))
+		entries = append(entries, release.Entry{Path: "bin/" + name, Size: st.Size(), SHA256: sum, Mode: 0755})
+		info, e := inspectBinary(ctx, run, goBinary, env, repo, path, name, st.Size(), sum)
+		if e != nil {
+			return Result{}, e
+		}
+		infos = append(infos, info)
 	}
+	supply, e := supplyChainFiles(ctx, run, goBinary, env, repo, stage, o.Version, head, infos)
+	if e != nil {
+		return Result{}, e
+	}
+	entries = append(entries, supply...)
+	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	after, e := cleanHead(ctx, run, repo)
 	if e != nil || after != head {
 		return fail("source changed during release build")
@@ -256,7 +278,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e = exclusive(result.Signature, sig, 0600); e != nil {
 		return fail("signature output failed")
 	}
-	src, e := os.Open(filepath.Join(stage, "vmctl"))
+	src, e := os.Open(filepath.Join(stage, "bin", "vmctl"))
 	if e != nil {
 		return fail("companion unavailable")
 	}
@@ -321,7 +343,7 @@ func writeArchive(path, stage string, entries []release.Entry) error {
 		if e = tw.WriteHeader(hdr); e != nil {
 			return e
 		}
-		src, e := os.Open(filepath.Join(stage, filepath.Base(entry.Path)))
+		src, e := os.Open(filepath.Join(stage, filepath.FromSlash(entry.Path)))
 		if e != nil {
 			return e
 		}
@@ -338,4 +360,57 @@ func writeArchive(path, stage string, entries []release.Entry) error {
 		return e
 	}
 	return f.Sync()
+}
+
+// inspectBinary reads the embedded build info of a just-built binary and records whether it
+// links the HTTP package that embeds the vendored browser libraries.
+func inspectBinary(ctx context.Context, run runner, goBinary string, env []string, repo, path, name string, size int64, sum string) (binaryInfo, error) {
+	bi, e := readBuildInfo(path)
+	if e != nil || bi == nil || bi.GoVersion != GoVersion || bi.Main.Path == "" || bi.Path != bi.Main.Path+"/cmd/"+name {
+		return binaryInfo{}, scFail("embedded build info of %s is unreadable or unexpected", name)
+	}
+	info := binaryInfo{Name: name, Size: size, SHA256: sum, GoVersion: bi.GoVersion, MainPath: bi.Main.Path, Deps: append([]*debug.Module(nil), bi.Deps...)}
+	sort.Slice(info.Deps, func(i, j int) bool { return info.Deps[i].Path < info.Deps[j].Path })
+	out, e := run(ctx, goBinary, []string{"list", "-mod=readonly", "-deps", "-f", "{{.ImportPath}}", "./cmd/" + name}, env, repo)
+	if e != nil {
+		return binaryInfo{}, scFail("package list of %s unavailable", name)
+	}
+	for _, p := range strings.Fields(string(out)) {
+		if p == bi.Main.Path+"/internal/httpapi" {
+			info.Vendored = true
+		}
+	}
+	return info, nil
+}
+
+// supplyChainFiles writes one SPDX SBOM per binary and the combined third-party notices into
+// the staging tree and returns their manifest entries. These ordinary archive entries
+// are covered by the signed manifest's per-file size and SHA-256.
+func supplyChainFiles(ctx context.Context, run runner, goBinary string, env []string, repo, stage, version, commit string, infos []binaryInfo) ([]release.Entry, error) {
+	inv, e := collectInventory(ctx, run, goBinary, env, repo, infos)
+	if e != nil {
+		return nil, e
+	}
+	files := map[string][]byte{"THIRD_PARTY_NOTICES": buildNotices(version, commit, inv)}
+	for _, info := range infos {
+		doc, e := buildSBOM(version, commit, info, inv)
+		if e != nil {
+			return nil, scFail("SBOM for %s could not be rendered", info.Name)
+		}
+		files["sbom/"+info.Name+".spdx.json"] = doc
+	}
+	if e = os.Mkdir(filepath.Join(stage, "sbom"), 0700); e != nil {
+		return nil, scFail("staging directory unavailable")
+	}
+	var entries []release.Entry
+	for path, data := range files {
+		if int64(len(data)) > release.MaxFileBytes {
+			return nil, scFail("%s exceeds the per-file limit", path)
+		}
+		if e = exclusive(filepath.Join(stage, filepath.FromSlash(path)), data, 0600); e != nil {
+			return nil, scFail("%s could not be staged", path)
+		}
+		entries = append(entries, release.Entry{Path: path, Size: int64(len(data)), SHA256: digest(data), Mode: 0644})
+	}
+	return entries, nil
 }
