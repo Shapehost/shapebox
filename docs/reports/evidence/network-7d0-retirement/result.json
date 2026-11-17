@@ -1,0 +1,72 @@
+{
+  "archive_identity_preserved": true,
+  "archive_sequence": 1262,
+  "archived_journal_sha256": "7c9f50c8fa84a10dc4f93059264632a75afba0da70d7ad1d36e3b97f4f7367fd",
+  "cleanup_verified": true,
+  "controller_outcome": "incomplete_no_final_receipt",
+  "durable_archive_phase_sha256": "15582f6d014c5649203d658dd7b08a466b976f965209fad7850d3ec2e2665771",
+  "external_acceptance_completed": false,
+  "guest_report_passed": true,
+  "independent_receipt_matches_activation": true,
+  "independently_observed_pid": 43997,
+  "independently_observed_sequence": 0,
+  "new_run_id": "4b534e90c09725ac9d48abd60aaee859",
+  "new_unit_sha256": "873a96dc2cc707f84bdef3b1a22f86d4426687635d63fc1861fa72747c23fb2b",
+  "new_workload_acceptance_completed": false,
+  "old_run_id": "7d0b22c60caafaeaa90b10bfe13e5778",
+  "original_credential_preserved": true,
+  "private_evidence_directory": "witness-7d0-b13697d9-6bpw3j4z",
+  "receipt_sha256": {
+    "activate-result.json": "f58442fb5afd0578472232aecfb1e40952d7dae5dda88c7196dfa8d1fa6349be",
+    "active-verification.json": "ae093007dd450b3b88f8fd595d8e2035daede71dd47133495884d28360c55167",
+    "archive-plan.json": "2c573e29bc605750bbdc5252227cf122ed2d91a00338b494b35f392c43399974",
+    "archive-result.json": "351f980cb41b61b3a9964b9c91b4aad10687388604a83a42421573c7aeef025b",
+    "endpoint-archive.json": "1457252de93bbb452421569fb0f654719bec45b1ddbda026e398684d26f93fa4",
+    "history-preflight.json": "e7183ac30aec008f74c248d16e223f8ef4da0ad8268070aacdef68b5e232d079",
+    "prepare-result.json": "22a6134560c1f9795df47dcc957a48e316ca1729ae5715c06d5416aad11d799a",
+    "source-manifest.json": "8665a185a7c6822772879af7f6f3b1c221a8f746aec3a35cfa8b50d6e9f37c6a",
+    "source.tar": "7a5f45aaa0f591fabb110ed52cc168dce1a5b241bf2f69dfbdf20eea07adbf7e"
+  },
+  "source_commit": "b13697d9b47c117b5e61612ac58c77acab9bd46e",
+  "source_delivery_qga": [
+    {
+      "exitcode": 0,
+      "pid": 29509
+    },
+    {
+      "exitcode": 0,
+      "pid": 29521
+    }
+  ],
+  "source_modules": 16,
+  "stages": {
+    "activate": {
+      "absence_details_sha256": "d539bdd4891d7d47890ae35b809019be9f36e25ebb158461528ba8bcc5dce701",
+      "guest_observed_at": "2026-11-17T07:35:26.029011+00:00",
+      "operator_observed_at": "2026-11-17T07:35:25.223966+00:00",
+      "qga_exitcode": 0,
+      "qga_pid": 29566,
+      "qga_receipt_sha256": "dd2ca1ef0552902c9e9e3470f57603b0f35dedf14a692d505f1c4b18a4dcdcd7",
+      "terminal_sha256": "f115c9aba57f61b81c378e3fbad7b2a9aa8cd5c90c69cfe83d953d64767e2b84"
+    },
+    "archive": {
+      "absence_details_sha256": "fda0249c935ca62e0463a5de2b04326d1b42bdac709eb6a0b732f44f60d040fc",
+      "guest_observed_at": "2026-11-17T07:33:33.270952+00:00",
+      "operator_observed_at": "2026-11-17T07:33:01.600260+00:00",
+      "qga_exitcode": 0,
+      "qga_pid": 29532,
+      "qga_receipt_sha256": "8ea562451f3ec65f1c80e85c7b395b041f9168b4e557aa2a1f0c98bb1a08974a",
+      "terminal_sha256": "30260ae2bde7dd1c9934ee20eb254ed004be7922845772c9f12025f2ade68f30"
+    },
+    "prepare": {
+      "absence_details_sha256": "9b57b912264d662a73fa199a7cd225a460808cb5371b109ae8fc168a411f9a82",
+      "guest_observed_at": "2026-11-17T07:34:49.232259+00:00",
+      "operator_observed_at": "2026-11-17T07:34:38.684082+00:00",
+      "qga_exitcode": 0,
+      "qga_pid": 29548,
+      "qga_receipt_sha256": "42f04f34f47a440c83bbe416ddc0a712aec9b2b0b7ef90ef5f41cfe015750411",
+      "terminal_sha256": "71598cf033157681a8466bed1128d809814627c5bd7859bfd1ab4674b5155f57"
+    }
+  },
+  "version": 1
+}
