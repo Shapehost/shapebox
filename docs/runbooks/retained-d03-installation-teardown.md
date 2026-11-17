@@ -107,6 +107,15 @@ lock and the manifest. It refuses unless all of the following hold:
 - No unit drop-in, shadow fragment (`/run`, `/usr/lib`, `/lib`, system.control or
   transient) or other link naming an installation unit exists.
 - No anchor, archive target or `.creating` anchor exists yet.
+- Every move can be a same-mount rename. Each source and the directory that will
+  hold its anchor share one device and one statx mount ID, so a bind mount or a
+  separate filesystem refuses here rather than after earlier moves. Both parent
+  chains up to `/` are root-owned directories that no other user can write.
+- `systemctl stop` of the helper and network units can only reach installation
+  units. Their `RequiredBy`, `RequisiteOf`, `BoundBy`, `ConsistsOf` and
+  `PropagatesStopTo` name only the node, helper or network unit, and `OnSuccess`,
+  `OnFailure`, `UpheldBy` and `TriggeredBy` are empty. This is re-checked just
+  before each stop.
 - `network.json` and the install journal bind this installation. Every installed
   file is inside the allowlist; content drift is recorded as `install_file_drift`.
   The expected drift is only the helper unit, which runs the recovery unit until
@@ -114,12 +123,15 @@ lock and the manifest. It refuses unless all of the following hold:
 - Pinned preserved files match. Direct-child listings of `/var/lib/agents-cloud`,
   `…/runs`, `/opt/agents-cloud-lab` and `/opt` are recorded. Listed paths that
   stay owned by 61002 after account removal go into
-  `orphaned_ownership_after_account_removal` for review.
+  `orphaned_ownership_after_account_removal` for review, together with every
+  path in the preserved report and backup trees owned by 61002. Plan does not
+  scan the rest of the filesystem for 61002-owned files.
 
 ## What apply does
 
 `apply --manifest-sha256 <sha>` takes the lock, re-validates the manifest's
-structure and allowlist against the compiled one, and runs these journaled steps.
+structure, allowlist and preserved/listing key sets against the compiled ones,
+and runs these journaled steps.
 Before every step it re-runs the guard: host and boot, preserved inventories,
 unrelated listings, restricted CP absent, lab02 object-store unit PID unchanged,
 process scan, mounts, firewall and namespaces, and, once forwarding has been
@@ -145,10 +157,10 @@ rolled back, the live forwarding snapshot.
    stopped, and the forwarding snapshot must be unchanged afterwards.
 5. `05-anchors` and `06-archive-NN`: before the first rename, every remaining
    source is re-inventoried and compared with the plan (or with the step 2/3
-   records for the two mutated entries), and all anchors and targets are
-   verified. Anchors are created under a `.creating` name holding `owner.json`
-   and then renamed into place. Each move writes an intent, checks the same
-   device, renames without replacing, verifies the archived inode tree, then
+   records for the two mutated entries), and all anchors, targets, same-mount
+   placement and root-protected parents are verified. Anchors are created under a `.creating` name holding `owner.json`
+   and then renamed into place. Each move writes an intent, re-checks the same
+   device and mount, renames without replacing, verifies the archived inode tree, then
    writes a completion.
 6. `07-units-unloaded`: daemon-reload. All three units must be `not-found`.
 7. `08-account-remove`: an intent records the exact account, then `userdel` and,
@@ -251,7 +263,7 @@ go test -count=1 ./internal/d03teardown/ ./cmd/lab-d03-teardown/ ./internal/serv
   helper stop, before the unit rename and reload, before and after
   `network-recover`, at the anchor rename, before and after archive renames, and
   after `userdel`.
-- **Plan refusals:** 44 cases plus a wrong `--boot-id` flag, including wrong boot, host or UUID; helper
+- **Plan refusals:** 51 cases plus a wrong `--boot-id` flag, including wrong boot, host or UUID; helper
   ticks, hash or `Restart`; descendant or cgroup member; UID/GID or runtime-range
   process; VMM; command-line reference; restricted CP loaded; forwarding not
   prepared; workspace not drained; firewall rules; namespaces; mounts; symlink,
@@ -259,11 +271,16 @@ go test -count=1 ./internal/d03teardown/ ./cmd/lab-d03-teardown/ ./internal/serv
   ancestor; unexpected or foreign enablement link; drop-in; vendor shadow unit;
   anchor or target collision; account variants; missing ticket; changed pinned
   files; install file outside the allowlist; foreign network config; extra
-  network journal; missing required path.
-- **Apply refusals:** 12 cases, including manifest hash or allowlist edit,
+  network journal; missing required path; a source or anchor holder on another
+  mount; a writable or foreign-owned parent; helper or network stop coupled to an
+  unrelated unit, upheld, or starting a unit.
+- **Apply refusals:** 17 cases, including manifest hash, allowlist or preserved-set edit,
   reboot, replaced helper, a new owned process, preserved or unrelated path
   change, object-store restart, drain refusal (no `network-recover`), late drift,
-  target collision and foreign anchor, none of which moved any path. An
+  target collision, foreign anchor, a source moved to another mount, a holder made
+  writable and stop coupling added after plan, none of which moved any path.
+  Unrelated reuse of PID 19789 after the stop does not block apply. A surviving
+  helper start identity refuses before rollback. An
   interrupted rollback is refused for review.
 - **Real adapters:** real `renameat2(RENAME_NOREPLACE)` collision refusal and
   inode preservation; `/proc` identity parsing; refusal of out-of-scope
