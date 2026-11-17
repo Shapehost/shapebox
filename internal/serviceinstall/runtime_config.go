@@ -48,23 +48,46 @@ func validateRuntimeNode(p Plan, c nodeclient.Config) error {
 	}
 	return nil
 }
+
+// runtimeTrustDocument mirrors localhelper.RuntimeTrust. Retired keys are
+// verification-only predecessors with the CP's execution_retired_public_keys
+// bounds: at most four, distinct, canonical Ed25519 public keys.
+type runtimeTrustDocument struct {
+	NodeID            string   `json:"node_id"`
+	PublicKey         string   `json:"public_key"`
+	RetiredPublicKeys []string `json:"retired_public_keys,omitempty"`
+}
+
 func readRuntimeTrust(pin Pin) ([]byte, error) {
 	b, e := readPinned(pin, maxJSON)
 	if e != nil {
 		return nil, e
 	}
-	var t struct {
-		NodeID    string `json:"node_id"`
-		PublicKey string `json:"public_key"`
-	}
+	return b, validateRuntimeTrust(b)
+}
+func validateRuntimeTrust(b []byte) error {
+	var t runtimeTrustDocument
 	if decode(b, &t) != nil || t.NodeID == "" || len(t.NodeID) > 128 {
-		return nil, errors.New("invalid runtime trust")
+		return errors.New("invalid runtime trust")
 	}
-	k, e := base64.RawURLEncoding.DecodeString(t.PublicKey)
-	if e != nil || len(k) != 32 || base64.RawURLEncoding.EncodeToString(k) != t.PublicKey {
-		return nil, errors.New("invalid runtime trust key")
+	if !canonicalTrustKey(t.PublicKey) {
+		return errors.New("invalid runtime trust key")
 	}
-	return b, nil
+	if len(t.RetiredPublicKeys) > 4 {
+		return errors.New("too many retired runtime trust keys")
+	}
+	seen := map[string]bool{t.PublicKey: true}
+	for _, key := range t.RetiredPublicKeys {
+		if !canonicalTrustKey(key) || seen[key] {
+			return errors.New("invalid retired runtime trust key")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+func canonicalTrustKey(key string) bool {
+	k, e := base64.RawURLEncoding.DecodeString(key)
+	return e == nil && len(k) == 32 && base64.RawURLEncoding.EncodeToString(k) == key
 }
 
 func runtimeTrustFile(b []byte) inputFile {
@@ -85,10 +108,7 @@ func validateRuntimeTrustNode(p Plan, c nodeclient.Config) error {
 	return runtimeTrustMatchesExpected(b, c.ExpectedNodeID)
 }
 func runtimeTrustMatchesExpected(b []byte, expected string) error {
-	var t struct {
-		NodeID    string `json:"node_id"`
-		PublicKey string `json:"public_key"`
-	}
+	var t runtimeTrustDocument
 	if expected == "" || decode(b, &t) != nil || t.NodeID != expected {
 		return errors.New("runtime trust differs from expected node identity")
 	}

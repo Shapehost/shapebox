@@ -59,7 +59,16 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 			http.Error(w, "foreign transition command", 403)
 			return
 		}
-		result, found, e := m.LookupTransitionResume(r.Context(), c, h.trust.PublicKey)
+		// A read-only lookup carries no grant naming its issuer: accept the
+		// committed launch under any trusted key that signed it.
+		var result hostruntime.TransitionResumeResult
+		var found bool
+		var e error
+		for _, key := range h.trust.keys() {
+			if result, found, e = m.LookupTransitionResume(r.Context(), c, key); e == nil {
+				break
+			}
+		}
 		if e != nil || found && !result.ValidFor(c) {
 			http.Error(w, "transition lookup unavailable", 409)
 			return
@@ -78,7 +87,7 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		q := in.Request
 		c := q.Command
 		authority := func() error {
-			return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointTransitionPrepareScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, time.Now().UTC())
+			return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionPrepareScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, time.Now().UTC())
 		}
 		if h.transitionPolicy == nil || h.transitionContext == nil || !h.transitionCurrent(r.Context(), c) || authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
 			http.Error(w, "invalid transition authority", 403)
@@ -90,7 +99,7 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		}
 		ctx, cancel := context.WithDeadline(h.transitionContext(r.Context()), q.ExpiresAt)
 		defer cancel()
-		out, e := m.PrepareTransitionResume(ctx, q, h.trust.PublicKey, h.transitionPolicy)
+		out, e := m.PrepareTransitionResume(ctx, q, h.trust.verifierFor(in.Grant), h.transitionPolicy)
 		if e != nil || !out.ValidFor(q) || !q.ValidAt(time.Now().UTC()) || authority() != nil {
 			http.Error(w, "transition preparation unavailable", 409)
 			return
@@ -98,7 +107,7 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		write(out)
 	case checkpointPrefix + "transition-resume":
 		var a hostruntime.TransitionExecutionAuthorization
-		if !decode(&a) || !a.ValidAt(h.trust.PublicKey, time.Now().UTC()) {
+		if !decode(&a) || !a.ValidAt(h.trust.verifierFor(a.Grant), time.Now().UTC()) {
 			http.Error(w, "invalid transition execution", 403)
 			return
 		}
@@ -114,7 +123,7 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		ctx, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
 		out, e := m.ExecuteTransitionResume(ctx, a)
-		if e != nil || !out.ValidForExecution(a.Execution) || !a.ValidAt(h.trust.PublicKey, time.Now().UTC()) {
+		if e != nil || !out.ValidForExecution(a.Execution) || !a.ValidAt(h.trust.verifierFor(a.Grant), time.Now().UTC()) {
 			http.Error(w, "transition execution unavailable; use exact lookup", 409)
 			return
 		}

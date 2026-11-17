@@ -46,10 +46,18 @@ const (
 	RefuseCheckpointInProgress = "checkpoint_operation_in_progress"
 	// A machine is in an explicit recovery/fenced state.
 	RefuseRecoveryPending = "explicit_recovery_pending"
-	// Cordon (maintenance) also refuses resume, suspend and cold recovery, so
-	// suspended checkpoints must be resolved before cordoning or after an
-	// explicit, supervised uncordon.
+	// Full cordon also refuses resume, suspend and cold recovery. Switch the
+	// node to draining (vmctl user node-maintenance-set) to resume and stop
+	// suspended machines on this host while new placement stays refused.
 	RefuseResumeWhileCordoned = "resume_refused_while_cordoned"
+)
+
+// Upgrade-only reasons that are not per-machine refusals.
+const (
+	UpgradeNodeNotCordoned     = "node_not_cordoned"
+	UpgradeNodeDraining        = "node_draining_permits_resume"
+	UpgradeHeartbeatNotCurrent = "node_heartbeat_not_current"
+	UpgradeRuntimeNotDrained   = "runtime_not_drained"
 )
 
 type NodeMaintenanceCheckpoint struct {
@@ -81,6 +89,16 @@ type NodeMaintenanceMachine struct {
 	RetainsDisk bool `json:"retains_disk"`
 }
 
+// NodeMaintenanceTransitionRecord is one audited maintenance-mode change.
+type NodeMaintenanceTransitionRecord struct {
+	Sequence int64     `json:"sequence"`
+	From     string    `json:"from"`
+	To       string    `json:"to"`
+	Source   string    `json:"source"`
+	ActorID  string    `json:"actor_id"`
+	At       time.Time `json:"at"`
+}
+
 type NodeUpgradePreflight struct {
 	Allowed bool `json:"allowed"`
 	// Blockers lists machine IDs that make any host upgrade unsafe.
@@ -92,18 +110,24 @@ type NodeUpgradePreflight struct {
 // node, taken from one consistent database snapshot. It records facts and
 // permitted explicit choices; it is not evidence that any runtime stopped.
 type NodeMaintenancePlan struct {
-	NodeID                   string                   `json:"node_id"`
-	Pool                     string                   `json:"pool"`
-	InventoryState           string                   `json:"inventory_state"`
-	Cordoned                 bool                     `json:"cordoned"`
-	HeartbeatCurrent         bool                     `json:"heartbeat_current"`
-	LastHeartbeat            *time.Time               `json:"last_heartbeat,omitempty"`
-	ReportedGenerationSHA256 string                   `json:"reported_generation_sha256,omitempty"`
-	Machines                 []NodeMaintenanceMachine `json:"machines"`
-	RuntimeDrained           bool                     `json:"runtime_drained"`
-	RetainedDisks            int                      `json:"retained_disks"`
-	Upgrade                  NodeUpgradePreflight     `json:"upgrade"`
-	GeneratedAt              time.Time                `json:"generated_at"`
+	NodeID         string `json:"node_id"`
+	Pool           string `json:"pool"`
+	InventoryState string `json:"inventory_state"`
+	// Cordoned means no new placement: true in both draining and cordoned
+	// modes, and for a node without configured capacity.
+	Cordoned bool `json:"cordoned"`
+	// MaintenanceMode is active, draining or cordoned ("cordoned" also for a
+	// node without configured capacity).
+	MaintenanceMode           string                           `json:"maintenance_mode"`
+	LastMaintenanceTransition *NodeMaintenanceTransitionRecord `json:"last_maintenance_transition,omitempty"`
+	HeartbeatCurrent          bool                             `json:"heartbeat_current"`
+	LastHeartbeat             *time.Time                       `json:"last_heartbeat,omitempty"`
+	ReportedGenerationSHA256  string                           `json:"reported_generation_sha256,omitempty"`
+	Machines                  []NodeMaintenanceMachine         `json:"machines"`
+	RuntimeDrained            bool                             `json:"runtime_drained"`
+	RetainedDisks             int                              `json:"retained_disks"`
+	Upgrade                   NodeUpgradePreflight             `json:"upgrade"`
+	GeneratedAt               time.Time                        `json:"generated_at"`
 }
 
 // Checkpoint states with no remaining runtime, artifact hold or mid-flight
@@ -134,8 +158,8 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	}
 	var heartbeat sql.NullTime
 	var generation sql.NullString
-	var cordoned sql.NullBool
-	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &plan.GeneratedAt)
+	var cordoned, drain sql.NullBool
+	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {
@@ -149,6 +173,18 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	plan.ReportedGenerationSHA256 = generation.String
 	// A node without a capacity row cannot receive work, so it is cordoned.
 	plan.Cordoned = !cordoned.Valid || cordoned.Bool
+	plan.MaintenanceMode = NodeModeCordoned
+	if cordoned.Valid {
+		plan.MaintenanceMode = nodeMode(cordoned.Bool, drain.Bool)
+	}
+	var last NodeMaintenanceTransitionRecord
+	e = tx.QueryRowContext(ctx, `SELECT sequence,from_mode,to_mode,source,actor_id,created_at FROM node_maintenance_transitions WHERE node_id=$1 ORDER BY sequence DESC LIMIT 1`, node).Scan(&last.Sequence, &last.From, &last.To, &last.Source, &last.ActorID, &last.At)
+	if e == nil {
+		last.At = last.At.UTC()
+		plan.LastMaintenanceTransition = &last
+	} else if !errors.Is(e, sql.ErrNoRows) {
+		return plan, e
+	}
 	rows, e := tx.QueryContext(ctx, `SELECT v.id,v.project_id,v.desired_state,v.observed_state,v.runtime_current,v.node_generation_sha256,c.id,c.state,c.suspend_receipt FROM machine_runtime_inventory v LEFT JOIN LATERAL (SELECT id,state,suspend_receipt FROM machine_checkpoints k WHERE k.machine_id=v.id AND k.node_id=v.node_id AND k.state NOT IN ('retired','aborted') ORDER BY k.created_at DESC,k.id LIMIT 1) c ON true WHERE v.node_id=$1 AND v.observed_state<>'deleted' ORDER BY v.created_at,v.id LIMIT $2`, node, MaxMaintenancePlanMachines+1)
 	if e != nil {
 		return plan, e
@@ -220,7 +256,7 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 				m.Refusals = append(m.Refusals, RefuseCheckpointIncompatible)
 				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete)
 			} else {
-				if plan.Cordoned {
+				if plan.Cordoned && plan.MaintenanceMode != NodeModeDraining {
 					m.Refusals = append(m.Refusals, RefuseResumeWhileCordoned)
 				}
 				m.Choices = append(m.Choices, ChoiceResumeSameHostThenStop, ChoiceWait)
@@ -268,17 +304,21 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 				reasons[r] = true
 			}
 			if len(m.Refusals) == 0 {
-				reasons["runtime_not_drained"] = true
+				reasons[UpgradeRuntimeNotDrained] = true
 			}
 		}
 	}
 	if !plan.Cordoned {
-		reasons["node_not_cordoned"] = true
+		reasons[UpgradeNodeNotCordoned] = true
+	} else if plan.MaintenanceMode == NodeModeDraining {
+		// Draining still admits same-host resume, which could recreate a
+		// runtime between this plan and the upgrade. Cordon fully first.
+		reasons[UpgradeNodeDraining] = true
 	}
 	if !plan.HeartbeatCurrent {
 		// Without a current heartbeat the plan cannot rule out runtimes the
 		// CP does not know about.
-		reasons["node_heartbeat_not_current"] = true
+		reasons[UpgradeHeartbeatNotCurrent] = true
 	}
 	for r := range reasons {
 		plan.Upgrade.Reasons = append(plan.Upgrade.Reasons, r)

@@ -72,7 +72,7 @@ func (h *runtimeHandler) exportAuthority(ctx context.Context, c hostruntime.Expo
 		return errors.New("snapshot export node mismatch")
 	}
 	verify := func() error {
-		return executiongrant.VerifySnapshotExportFor(h.trust.PublicKey, g, scope, hash, c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifySnapshotExportFor(h.trust.verifierFor(g), g, scope, hash, c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	if e := verify(); e != nil {
 		return e
@@ -232,7 +232,7 @@ func (h *runtimeHandler) serveSnapshotExport(w http.ResponseWriter, r *http.Requ
 		}
 		defer chunk.Close()
 		sum := sha256.Sum256(chunk.Bytes)
-		if len(chunk.Bytes) != length || hex.EncodeToString(sum[:]) != chunk.SHA256 || ctx.Err() != nil || executiongrant.VerifySnapshotExportFor(h.trust.PublicKey, in.Grant, executiongrant.SnapshotExportReadScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC()) != nil {
+		if len(chunk.Bytes) != length || hex.EncodeToString(sum[:]) != chunk.SHA256 || ctx.Err() != nil || executiongrant.VerifySnapshotExportFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.SnapshotExportReadScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC()) != nil {
 			http.Error(w, "snapshot export chunk binding invalid", 409)
 			return
 		}

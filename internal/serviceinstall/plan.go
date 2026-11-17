@@ -204,6 +204,12 @@ func BuildPlan(ctx context.Context, c Config, s installer.Snapshot) (Plan, error
 	if e = validateHostMemory(p); e != nil {
 		return p, e
 	}
+	// Refuse at plan time too, so an operator learns of a stranded-checkpoint
+	// risk before scheduling the change; apply re-checks immediately before
+	// any side effect.
+	if e = upgradePreflight(ctx, p); e != nil {
+		return p, e
+	}
 	p.NodeUnit, p.HelperUnit = renderUnits(p)
 	p.ProposedActions = actions(p)
 	p.Digest = planHash(p)

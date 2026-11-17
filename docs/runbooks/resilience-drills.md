@@ -157,24 +157,27 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 **Preconditions.** An operation whose terminal result re-verifies a retained grant (for example an ordinary resume recovery), admitted and granted but not yet completed. A suspended checkpoint on the same node.
 
 **Fault.**
-1. Replace the execution signing key.
-2. Restart the CP with the replaced public key in `execution_retired_public_keys`: unpadded base64url Ed25519 keys, at most four, verification only.
-3. Update the helper runtime trust to the new key and restart the helper by the service procedure.
+1. Before the rotation, stage the helper runtime trust: the next key as `public_key` and the active key in `retired_public_keys` (same bounds as the CP: unpadded base64url Ed25519 keys, at most four, distinct, verification only). Restart the helper once, at a quiet time, by the service procedure.
+2. Replace the execution signing key.
+3. Restart the CP with the replaced public key in `execution_retired_public_keys`. The helper is not restarted at cut-over.
 
 **Expected safe behaviour.**
 - The in-flight operation completes, and fresh grants are signed only with the new key.
-- After cut-over, the helper refuses old-key grants, and the checkpoint resumes with a new-key grant.
+- Across cut-over, the helper accepts old-key grants only within their original validity, plus new-key grants. The checkpoint resumes with a new-key grant.
+- The helper picks the verifying key by the grant's `key_id`. A grant that names a retired key but carries another signature is refused.
+- After the old key is removed from the helper's `retired_public_keys`, the helper refuses old-key grants.
 - If the retired key is not listed, retained records fail closed.
 - A key replaced for suspected compromise is never listed.
 
 **Evidence.** `key_ids`, `inflight_completion`, `old_key_refusal`, `resume_result`.
 
-**Cleanup.** Once no non-terminal record references the old key, remove it from the configuration and destroy the old private key under the custody procedure.
+**Cleanup.** Once no non-terminal record references the old key, remove it from the CP and helper configuration and destroy the old private key under the custody procedure.
 
-**Local coverage.** `TestOrdinaryRecoveryCompletesAcrossExecutionKeyRotation` (machines, PostgreSQL), `TestRetiredExecutionKeysAreBoundedVerificationOnly`, `TestRetiredExecutionKeysRequireSigningAndBoundedDistinctKeys` (config).
+**Local coverage.** `TestOrdinaryRecoveryCompletesAcrossExecutionKeyRotation` (machines, PostgreSQL), `TestRetiredExecutionKeysAreBoundedVerificationOnly`, `TestRetiredExecutionKeysRequireSigningAndBoundedDistinctKeys` (config), `TestRuntimeTrustRetiredKeyCutOverWithoutRestart`, `TestRuntimeTrustRetiredKeyBounds`, `TestTransitionEvidenceAcceptsRetainedRecordsUnderRetiredKey` (localhelper), `TestRuntimeTrustRetiredKeysMatchCPBounds` (serviceinstall).
 
 **Installed run needed for.**
-- The helper trusts a single key. Its cut-over requires a helper restart, and the effect of that restart on running VMs must be shown.
+- Staging `retired_public_keys` still needs one helper restart before the rotation. The effect of that restart on running VMs must be shown.
+- Read-only helper lookups (transition evidence, transition resume lookup) try every trusted key, current first. Side-effecting helper operations re-verify retained records that embed a grant (transition authorizations, accepted qualification provenance) only under the key that signed the current request, and evidence needs both acceptances under one key. A mixed-key history therefore still fails closed.
 - Production key custody (M7-05) is open.
 
 ## `m7-node-drain` — drain with suspended RAM checkpoints
@@ -183,12 +186,14 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Procedure (no fault).**
 1. Read A's maintenance plan.
-2. Resume each suspended machine on A, then stop it. This has to happen before cordoning, because cordon (`maintenance=true` via `vmctl user node-capacity-set`) also refuses resume. The plan reports `resume_refused_while_cordoned`.
-3. Cordon A and confirm that a new placement on A is refused.
-4. Stop the running machines.
+2. Switch A to draining: `vmctl user node-maintenance-set --node A --from active --to draining`. New placement, start, restore, suspend, cold recovery and checkpoint transitions on A are refused. Resume, stop, delete, snapshot and publication of machines already bound to A are allowed.
+3. Confirm that a new placement on A is refused.
+4. Resume each suspended machine on A, then stop it. Stop the running machines.
 5. For each stopped machine, create a snapshot, publish it, and explicitly restore it on B after a capacity check.
-6. Negative check: while A is cordoned, attempt to resume one of its checkpoints and confirm the refusal.
+6. Switch A to cordoned (`--from draining --to cordoned`). Negative check: attempt to resume one of A's checkpoints and confirm the refusal (`resume_refused_while_cordoned`).
 7. Re-read the plan until `runtime_drained=true`. Retained disks are listed until they are moved or deleted.
+
+The transition is admin-only and compare-and-set: `--from` must match the current mode, and an exact retry replays. Every mode change, including a capacity change that sets or clears `maintenance`, is recorded with its actor and shown as `last_maintenance_transition` in the plan. Leaving maintenance is not a typed transition; it still needs current capacity evidence through `node-capacity-set`.
 
 **Expected safe behaviour.** A RAM checkpoint is never offered relocation (`ram_checkpoint_relocation_unsupported`). Moving disks requires an explicit publication restore. No live migration is claimed.
 
@@ -196,9 +201,9 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Cleanup.** Uncordon only after fresh qualification. Delete the fixtures and publications.
 
-**Local coverage.** `TestNodeMaintenancePlanDrainUpgradeAndStranding` (machines, PostgreSQL), `TestNodeMaintenanceAssessmentSafetyRules`, `TestMaintenanceCheckpointProvenance`.
+**Local coverage.** `TestNodeMaintenancePlanDrainUpgradeAndStranding`, `TestNodeDrainModePermitsBoundResumeAndRefusesPlacement` (machines, PostgreSQL), `TestNodeMaintenanceAssessmentSafetyRules`, `TestMaintenanceCheckpointProvenance`, `TestNodeMaintenanceTransitionsAreTyped`.
 
-**Installed run needed for.** Cordon has no drain-only mode, so the resume-then-stop step needs a supervised uncordon window. This is a product gap.
+**Installed run needed for.** Draining mode has run only against PostgreSQL with a fake node. An installed drain of real suspended checkpoints is pending.
 
 ## `m7-upgrade-suspended-checkpoints` — host upgrade with suspended checkpoints
 
@@ -207,7 +212,8 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 **Fault.** Run the preflight (`upgrade` in the maintenance plan). Then, on a disposable fixture only, apply the upgrade anyway.
 
 **Expected safe behaviour.**
-- The preflight reports `allowed=false` with `ram_checkpoint_relocation_unsupported` until the checkpoint has been resumed and stopped on the unchanged stack. An upgrade also requires the node to be cordoned, heartbeating and fully drained of runtimes.
+- The preflight reports `allowed=false` with `ram_checkpoint_relocation_unsupported` until the checkpoint has been resumed and stopped on the unchanged stack. An upgrade also requires the node to be fully cordoned (a draining node reports `node_draining_permits_resume`), heartbeating and drained of runtimes.
+- `vmctl node service-plan` and `service-apply` refuse with `ErrUpgradeCheckpointDependency` while the runtime workspace holds checkpoint history that is not verified as fully collected, and with `ErrUpgradeRuntimeNotDrained` for other undrained runtime state. The check is node-local, read-only and runs before any installation side effect. There is no installer override: resolve the checkpoint through the plan's typed choices.
 - If the upgrade is forced:
   - A reports a new generation and the checkpoint becomes `stranded`, with `checkpoint_incompatible_with_current_node_generation`;
   - resume is refused;
@@ -218,17 +224,20 @@ Out-of-band power control for A (BMC/PDU, or hypervisor destroy for a nested lab
 
 **Cleanup.** Roll back or requalify the fixture host, and delete the fixtures.
 
-**Local coverage.** `TestNodeMaintenancePlanDrainUpgradeAndStranding`, `TestManagedCheckpointRefreshRequiresCurrentAuthority` (machines, PostgreSQL), `TestCheckpointCommandsIdentityAndNoColdFallback`, `TestCheckpointPrelaunchAuthorityAndHistoricalRefusal`, `TestCheckpointTransitionArtifactEnvelopeAndCompatibilityFields` (hostruntime).
+**Local coverage.** `TestNodeMaintenancePlanDrainUpgradeAndStranding`, `TestManagedCheckpointRefreshRequiresCurrentAuthority` (machines, PostgreSQL), `TestCheckpointCommandsIdentityAndNoColdFallback`, `TestCheckpointPrelaunchAuthorityAndHistoricalRefusal`, `TestCheckpointTransitionArtifactEnvelopeAndCompatibilityFields` (hostruntime), `TestRuntimeUpgradePreflightRefusesCheckpointDependency` (serviceinstall, Linux root).
 
 **Installed run needed for.**
 - After a reboot or kernel change, no refusal probe is possible, and old-boot recovery is still held.
-- The installer does not yet consult the preflight before replacing runtime artifacts.
+- The installer check guards only the split-service install of a runtime stack. Kernel, microcode and Firecracker/jailer packages changed outside the installer are not intercepted.
 
 ## Source changes delivered with this specification
 
 - **`/readyz`**: answers 503 while PostgreSQL is unreachable or read-only. It uses a 1s single-flight cache and a 2s timeout. `/healthz` remains process liveness only.
 - **Retired execution keys**: `execution_retired_public_keys` lets CP-retained grant records be verified after a scheduled execution key rotation. Before this change, all ten retained-grant verification paths used only the current signer, so every in-flight recovery, repair, disposal, cleanup or transition record failed closed for good after a rotation.
 - **Maintenance plan**: `GET /v1/nodes/{node}/maintenance-plan` and `vmctl user node-maintenance-plan --node NODE` give an administrator-only, read-only drain and upgrade assessment. It refuses RAM-checkpoint relocation, reports stranded checkpoints and ambiguous runtimes, and blocks upgrade until the node is cordoned, heartbeating and drained.
+- **Drain-only cordon (M7-02 follow-up)**: `POST /v1/nodes/{node}/maintenance-mode` and `vmctl user node-maintenance-set` move a node between `active`, `draining` and `cordoned` with typed, audited, admin-only transitions.
+- **Helper multi-key trust (M7-02 follow-up)**: the helper runtime trust accepts `retired_public_keys`, selected by grant `key_id`.
+- **Installer upgrade preflight (M5-06/M7-02 follow-up)**: `serviceinstall` refuses to plan or apply a runtime stack over a workspace with unverified checkpoint history.
 - **Fault proxy**: [`internal/faultnet`](../../internal/faultnet/proxy.go) is a bounded loopback TCP proxy with refuse and blackhole modes, used to cut real PostgreSQL connections in tests.
 
 ## Running the local coverage
@@ -240,7 +249,10 @@ export GOTOOLCHAIN=local
 go test ./internal/resiliencedrill ./internal/faultnet ./cmd/lab-resilience-drill
 go test -race ./internal/nodeclient -run 'TestPartitionedNode|TestPublicationObjectStoreOutage'
 go test ./internal/httpapi -run 'Readyz|Readiness'
-go test -tags integration ./internal/machines -run 'TestDatabaseOutage|TestNodeMaintenancePlan|TestPartitionedNode|TestSuspendedCheckpointResumesAfter|TestOrdinaryRecoveryCompletesAcrossExecutionKeyRotation'
+go test -tags integration ./internal/machines -run 'TestDatabaseOutage|TestNodeMaintenancePlan|TestNodeDrainMode|TestPartitionedNode|TestSuspendedCheckpointResumesAfter|TestOrdinaryRecoveryCompletesAcrossExecutionKeyRotation'
+go test ./internal/machines -run 'TestNodeMaintenance'
+go test -race ./internal/localhelper -run 'TestRuntimeTrust|TestTransitionEvidenceAcceptsRetainedRecordsUnderRetiredKey'
+go test ./internal/serviceinstall -run 'TestRuntimeTrust|TestRuntimeUpgradePreflight'   # the preflight test needs Linux root
 go test -tags integration ./internal/httpapi -run 'TestReadyzTracks|Authoriz'
 ```
 

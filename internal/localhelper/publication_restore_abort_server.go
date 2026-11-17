@@ -66,7 +66,7 @@ func (h *runtimeHandler) servePublicationRestoreAbort(w http.ResponseWriter, r *
 		json.NewEncoder(w).Encode(reply)
 		return
 	}
-	if executiongrant.VerifyPublicationRestoreAbortFor(h.trust.PublicKey, grant, abort.SHA256(), command.NodeID, command.NodeGeneration, abort.AbortOperationID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyPublicationRestoreAbortFor(h.trust.verifierFor(grant), grant, abort.SHA256(), command.NodeID, command.NodeGeneration, abort.AbortOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "publication abort authority unavailable", 403)
 		return
 	}

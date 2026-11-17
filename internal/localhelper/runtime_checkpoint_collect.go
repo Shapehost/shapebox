@@ -65,7 +65,7 @@ func (h *runtimeHandler) serveCheckpointCollect(w http.ResponseWriter, r *http.R
 		return
 	}
 	c := in.Command
-	if c.NodeID != h.trust.NodeID || executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointCollectScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC()) != nil {
+	if c.NodeID != h.trust.NodeID || executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointCollectScope, c.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid checkpoint collect authority", 403)
 		return
 	}

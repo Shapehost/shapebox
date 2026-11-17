@@ -105,11 +105,19 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 	}
 	var oldPin sql.NullString
 	var oldCapacity Capacity
+	var oldDrain bool
 	omittedPin := c.ResourcePolicySHA256 == nil
-	e = tx.QueryRowContext(ctx, `SELECT resource_policy_sha256,vcpus,memory_mib,disk_mib FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&oldPin, &oldCapacity.VCPUs, &oldCapacity.MemoryMiB, &oldCapacity.DiskMiB)
+	e = tx.QueryRowContext(ctx, `SELECT resource_policy_sha256,vcpus,memory_mib,disk_mib,maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&oldPin, &oldCapacity.VCPUs, &oldCapacity.MemoryMiB, &oldCapacity.DiskMiB, &oldCapacity.Maintenance, &oldDrain)
 	if e != nil && !errors.Is(e, sql.ErrNoRows) {
 		return e
 	}
+	oldMode := nodeModeUnconfigured
+	if e == nil {
+		oldMode = nodeMode(oldCapacity.Maintenance, oldDrain)
+	}
+	// A capacity change keeps an existing drain while maintenance stays on;
+	// clearing maintenance always ends it.
+	drain := oldDrain && c.Maintenance
 	// A drifted host can still be disabled without changing its reservation
 	// ceiling or policy pin. Re-enabling always requires current evidence.
 	maintenanceOnly := e == nil && omittedPin && c.Maintenance && c.VCPUs == oldCapacity.VCPUs && c.MemoryMiB == oldCapacity.MemoryMiB && c.DiskMiB == oldCapacity.DiskMiB
@@ -128,9 +136,14 @@ func (s *Store) ConfigureCapacity(ctx context.Context, actor, node string, c Cap
 	if c.VCPUs < u.VCPUs || c.MemoryMiB < u.MemoryMiB || c.DiskMiB < u.DiskMiB {
 		return ErrConflict
 	}
-	_, e = tx.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib,maintenance,resource_policy_sha256) VALUES($1,$2,$3,$4,$5,$6) ON CONFLICT(node_id) DO UPDATE SET vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,maintenance=EXCLUDED.maintenance,resource_policy_sha256=EXCLUDED.resource_policy_sha256`, node, c.VCPUs, c.MemoryMiB, c.DiskMiB, c.Maintenance, c.ResourcePolicySHA256)
+	_, e = tx.ExecContext(ctx, `INSERT INTO node_capacities(node_id,vcpus,memory_mib,disk_mib,maintenance,resource_policy_sha256,drain_only) VALUES($1,$2,$3,$4,$5,$6,$7) ON CONFLICT(node_id) DO UPDATE SET vcpus=EXCLUDED.vcpus,memory_mib=EXCLUDED.memory_mib,disk_mib=EXCLUDED.disk_mib,maintenance=EXCLUDED.maintenance,resource_policy_sha256=EXCLUDED.resource_policy_sha256,drain_only=EXCLUDED.drain_only`, node, c.VCPUs, c.MemoryMiB, c.DiskMiB, c.Maintenance, c.ResourcePolicySHA256, drain)
 	if e != nil {
 		return e
+	}
+	if newMode := nodeMode(c.Maintenance, drain); newMode != oldMode {
+		if _, _, e = recordMaintenanceTransition(ctx, tx, node, oldMode, newMode, maintenanceSourceCapacity, actor); e != nil {
+			return e
+		}
 	}
 	return tx.Commit()
 }

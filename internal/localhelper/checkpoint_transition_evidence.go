@@ -48,7 +48,16 @@ func (h *runtimeHandler) serveTransitionEvidence(w http.ResponseWriter, r *http.
 	if h.transitionContext != nil {
 		ctx = h.transitionContext(ctx)
 	}
-	e, err := m.AssembleTransitionEvidence(ctx, q, h.trust.PublicKey, h.transitionPolicy)
+	// Read-only assembly of retained, historically signed acceptances: accept
+	// them under any trusted key, current first, as the CP does for its own
+	// retained grants.
+	var e hostruntime.CheckpointTransitionEvidence
+	var err error
+	for _, key := range h.trust.keys() {
+		if e, err = m.AssembleTransitionEvidence(ctx, q, key, h.transitionPolicy); err == nil {
+			break
+		}
+	}
 	if err != nil || !q.Matches(e) {
 		http.Error(w, "protected evidence unavailable", 409)
 		return

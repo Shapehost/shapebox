@@ -12,9 +12,18 @@ import (
 	"time"
 )
 
+// checkpointResumeEligible admits and delivers an ordinary same-host resume.
+// A draining node permits it: the checkpoint is already bound to this host.
 func checkpointResumeEligible(ctx context.Context, tx *sql.Tx, c Command) error {
+	return checkpointLaunchEligible(ctx, tx, c, true)
+}
+
+// checkpointLaunchEligible applies the strict qualification policy. Only an
+// ordinary resume may pass drainPermitted; cold recovery boots a fresh runtime
+// and stays refused in every maintenance mode.
+func checkpointLaunchEligible(ctx context.Context, tx *sql.Tx, c Command, drainPermitted bool) error {
 	var generation string
-	e := tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_artifact_policies p ON p.id=$2 JOIN node_capacities cap ON cap.node_id=n.id JOIN project_quotas quota ON quota.project_id=$5 WHERE n.id=$1 AND n.pool=$3 AND quota.pool=$3 AND NOT cap.maintenance AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND p.revoked_at IS NULL AND p.manifest=$4::jsonb AND q.receipt->'host_generation'->'artifacts'=p.manifest FOR SHARE OF p`, c.NodeID, c.Template.ArtifactPolicyID, c.Template.Pool, string(c.Artifacts), c.CheckpointResume.Manifest.Source.ProjectID).Scan(&generation)
+	e := tx.QueryRowContext(ctx, `SELECT n.reported_generation FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id JOIN node_artifact_policies p ON p.id=$2 JOIN node_capacities cap ON cap.node_id=n.id JOIN project_quotas quota ON quota.project_id=$5 WHERE n.id=$1 AND n.pool=$3 AND quota.pool=$3 AND (NOT cap.maintenance OR ($6 AND cap.drain_only)) AND v.state='Ready' AND v.readiness_scope='linux_microvm' AND p.revoked_at IS NULL AND p.manifest=$4::jsonb AND q.receipt->'host_generation'->'artifacts'=p.manifest FOR SHARE OF p`, c.NodeID, c.Template.ArtifactPolicyID, c.Template.Pool, string(c.Artifacts), c.CheckpointResume.Manifest.Source.ProjectID, drainPermitted).Scan(&generation)
 	if errors.Is(e, sql.ErrNoRows) {
 		return ErrNoCapacity
 	}
@@ -117,7 +126,8 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 		return empty, false, e
 	}
 	var cap Capacity
-	if e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance); e != nil {
+	var draining bool
+	if e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance, &draining); e != nil {
 		return empty, false, e
 	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 FOR UPDATE`, machine))
@@ -166,7 +176,8 @@ func (s *Store) resumeTx(ctx context.Context, tx *sql.Tx, actor, project, machin
 	if old.ReservedVCPUs > q.VCPUs-pu.VCPUs || old.ReservedMemoryMiB > q.MemoryMiB-pu.MemoryMiB {
 		return empty, false, ErrQuotaExceeded
 	}
-	if cap.Maintenance || old.ReservedVCPUs > cap.VCPUs-nu.VCPUs || old.ReservedMemoryMiB > cap.MemoryMiB-nu.MemoryMiB {
+	// Draining refuses new placement but keeps this machine's same-host resume.
+	if cap.Maintenance && !draining || old.ReservedVCPUs > cap.VCPUs-nu.VCPUs || old.ReservedMemoryMiB > cap.MemoryMiB-nu.MemoryMiB {
 		return empty, false, ErrNoCapacity
 	}
 	additionalDisk := int64(0)

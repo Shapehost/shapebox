@@ -66,7 +66,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.NodeID, q.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyDesktopDiscovery(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyDesktopDiscovery(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	case desktopPrefix + "open":
@@ -75,7 +75,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.Identity.NodeID, q.Identity.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyDesktopOpen(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyDesktopOpen(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	case desktopPrefix + "renew":
@@ -84,7 +84,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.Identity.NodeID, q.Identity.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyDesktopRenew(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyDesktopRenew(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	}
@@ -113,7 +113,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
 	if in.Discovery != nil {
-		result, e := executor.DesktopDiscover(ctx, *in.Discovery, in.Grant, h.trust.PublicKey)
+		result, e := executor.DesktopDiscover(ctx, *in.Discovery, in.Grant, h.trust.verifierFor(in.Grant))
 		if e != nil || !result.ValidFor(*in.Discovery) {
 			http.Error(w, "desktop discovery unavailable", 409)
 			return
@@ -123,7 +123,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Renew != nil {
-		if executor.DesktopRenew(ctx, *in.Renew, in.Grant, h.trust.PublicKey) != nil {
+		if executor.DesktopRenew(ctx, *in.Renew, in.Grant, h.trust.verifierFor(in.Grant)) != nil {
 			http.Error(w, "desktop renewal unavailable", 409)
 			return
 		}
@@ -135,7 +135,7 @@ func (h *runtimeHandler) serveDesktop(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "desktop upgrade required", 400)
 		return
 	}
-	transport, e := executor.DesktopOpen(ctx, *in.Open, in.Grant, h.trust.PublicKey)
+	transport, e := executor.DesktopOpen(ctx, *in.Open, in.Grant, h.trust.verifierFor(in.Grant))
 	if e != nil {
 		log.Printf("desktop_helper stage=open class=%s", desktopErrorClass(e))
 		http.Error(w, "desktop open unavailable", 409)

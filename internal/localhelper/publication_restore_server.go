@@ -35,7 +35,7 @@ func (h *runtimeHandler) publicationRestoreAuthority(ctx context.Context, c mach
 		return errors.New("invalid restore identity")
 	}
 	verify := func() error {
-		return executiongrant.VerifyPublicationRestoreFor(h.trust.PublicKey, g, scope, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyPublicationRestoreFor(h.trust.verifierFor(g), g, scope, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC())
 	}
 	if err := verify(); err != nil {
 		return err
@@ -197,7 +197,7 @@ func (h *runtimeHandler) servePublicationRestoreWrite(w http.ResponseWriter, r *
 		http.Error(w, "invalid import digest", 400)
 		return
 	}
-	if executiongrant.VerifyPublicationRestoreFor(h.trust.PublicKey, in.Grant, executiongrant.PublicationRestoreWriteScope, in.Command.SHA256(), in.Command.NodeID, in.Command.NodeGeneration, in.Command.OperationID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyPublicationRestoreFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.PublicationRestoreWriteScope, in.Command.SHA256(), in.Command.NodeID, in.Command.NodeGeneration, in.Command.OperationID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid import write grant", 403)
 		return
 	}

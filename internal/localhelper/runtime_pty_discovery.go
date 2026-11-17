@@ -41,7 +41,7 @@ func (h *runtimeHandler) servePTYDiscovery(w http.ResponseWriter, r *http.Reques
 	}
 	c := in.Discovery
 	hash, err := c.SHA256()
-	if err != nil || c.NodeID != h.trust.NodeID || executiongrant.VerifyPTYDiscoveryFor(h.trust.PublicKey, in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, time.Now().UTC()) != nil {
+	if err != nil || c.NodeID != h.trust.NodeID || executiongrant.VerifyPTYDiscoveryFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid PTY authority", 403)
 		return
 	}
@@ -57,7 +57,7 @@ func (h *runtimeHandler) servePTYDiscovery(w http.ResponseWriter, r *http.Reques
 		http.Error(w, "runtime generation changed", 409)
 		return
 	}
-	if executiongrant.VerifyPTYDiscoveryFor(h.trust.PublicKey, in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyPTYDiscoveryFor(h.trust.verifierFor(in.Grant), in.Grant, hash, c.NodeID, c.NodeGenerationSHA256, c.StartOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "PTY authority expired", 403)
 		return
 	}
@@ -67,7 +67,7 @@ func (h *runtimeHandler) servePTYDiscovery(w http.ResponseWriter, r *http.Reques
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), deadline)
 	defer cancel()
-	result, err := executor.DiscoverPTY(ctx, c, in.Grant, h.trust.PublicKey)
+	result, err := executor.DiscoverPTY(ctx, c, in.Grant, h.trust.verifierFor(in.Grant))
 	if err != nil || result.ValidateFor(c) != nil {
 		// Discovery and output are private; never include backend errors in logs/HTTP.
 		http.Error(w, "PTY unavailable; operation outcome may be unknown", 409)

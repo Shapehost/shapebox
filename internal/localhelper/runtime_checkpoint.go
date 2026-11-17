@@ -49,7 +49,7 @@ type checkpointLookup[T any] struct {
 
 func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongrant.Grant, scope, hash, operation string, source checkpoint.Source, shape runtimeprofile.Shape) error {
 	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, time.Now().UTC())
 	}
 	if source.NodeID != h.trust.NodeID || verify() != nil || h.generation == nil {
 		return executiongrant.ErrInvalid

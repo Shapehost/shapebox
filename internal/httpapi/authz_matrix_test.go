@@ -116,6 +116,7 @@ var authzRoutes = []authzRoute{
 	// Probed after certificate recovery: revocation retires the fixture node.
 	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
 	{Method: "GET", Path: "/v1/nodes/{node}/maintenance-plan", Class: authzAdmin},
+	{Method: "POST", Path: "/v1/nodes/{node}/maintenance-mode", Class: authzAdmin, Body: `{"from":"active","to":"draining"}`},
 	// Machine admission (machines.go).
 	{Method: "GET", Path: "/v1/projects/{project}/machine-templates", Class: authzProject},
 	{Method: "GET", Path: "/v1/projects/{project}/machines", Class: authzProject},

@@ -44,7 +44,7 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
 	verify := func(g executiongrant.Grant, scope, hash, node, gen, op string) bool {
-		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, node, gen, op, time.Now().UTC()) == nil
+		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, node, gen, op, time.Now().UTC()) == nil
 	}
 	if r.URL.Path == checkpointPrefix+"refusal-probe" {
 		var in checkpointRefusalRequest

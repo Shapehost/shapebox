@@ -66,7 +66,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.NodeID, q.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyPreviewDiscovery(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyPreviewDiscovery(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	case previewPrefix + "open":
@@ -75,7 +75,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.Identity.NodeID, q.Identity.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyPreviewOpen(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyPreviewOpen(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	case previewPrefix + "renew":
@@ -84,7 +84,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 			node, generation = q.Identity.NodeID, q.Identity.NodeGenerationSHA256
 			hash, _ = q.SHA256()
 			verify = func() error {
-				return executiongrant.VerifyPreviewRenew(h.trust.PublicKey, in.Grant, q, time.Now().UTC())
+				return executiongrant.VerifyPreviewRenew(h.trust.verifierFor(in.Grant), in.Grant, q, time.Now().UTC())
 			}
 		}
 	}
@@ -113,7 +113,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
 	if in.Discovery != nil {
-		result, e := executor.PreviewDiscover(ctx, *in.Discovery, in.Grant, h.trust.PublicKey)
+		result, e := executor.PreviewDiscover(ctx, *in.Discovery, in.Grant, h.trust.verifierFor(in.Grant))
 		if e != nil || !result.ValidFor(*in.Discovery) {
 			http.Error(w, "preview discovery unavailable", 409)
 			return
@@ -123,7 +123,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if in.Renew != nil {
-		if executor.PreviewRenew(ctx, *in.Renew, in.Grant, h.trust.PublicKey) != nil {
+		if executor.PreviewRenew(ctx, *in.Renew, in.Grant, h.trust.verifierFor(in.Grant)) != nil {
 			http.Error(w, "preview renewal unavailable", 409)
 			return
 		}
@@ -135,7 +135,7 @@ func (h *runtimeHandler) servePreview(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "preview upgrade required", 400)
 		return
 	}
-	transport, e := executor.PreviewOpen(ctx, *in.Open, in.Grant, h.trust.PublicKey)
+	transport, e := executor.PreviewOpen(ctx, *in.Open, in.Grant, h.trust.verifierFor(in.Grant))
 	if e != nil {
 		log.Printf("preview_helper stage=open class=%s", previewErrorClass(e))
 		http.Error(w, "preview open unavailable", 409)
