@@ -1,0 +1,109 @@
+{
+ "schema": "node_smoke_0123456789ab",
+ "sections": [
+  {
+   "name": "machines",
+   "fields": [
+    "id",
+    "current_operation_id",
+    "current_operation_status",
+    "create_operation_id",
+    "node_id",
+    "assignment_id",
+    "generation",
+    "desired_revision",
+    "desired_state",
+    "observed_state",
+    "node_generation_sha256"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*)) FROM node_smoke_0123456789ab.machines),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT id AS id,current_operation_id AS current_operation_id,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machines.current_operation_id) AS current_operation_status,operation_id AS create_operation_id,node_id AS node_id,assignment_id AS assignment_id,generation AS generation,desired_revision AS desired_revision,desired_state AS desired_state,observed_state AS observed_state,node_generation_sha256 AS node_generation_sha256 FROM node_smoke_0123456789ab.machines ORDER BY generation DESC,id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "stops",
+   "fields": [
+    "machine_id",
+    "operation_id",
+    "create_operation_id",
+    "command_sha256",
+    "completed",
+    "receipt_sha256",
+    "operation_status"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*)) FROM node_smoke_0123456789ab.machine_stops),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT machine_id AS machine_id,operation_id AS operation_id,create_operation_id AS create_operation_id,command_sha256 AS command_sha256,completed_at IS NOT NULL AS completed,encode(receipt_sha256,'hex') AS receipt_sha256,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_stops.operation_id) AS operation_status FROM node_smoke_0123456789ab.machine_stops ORDER BY requested_at DESC,operation_id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "deletions",
+   "fields": [
+    "machine_id",
+    "operation_id",
+    "create_operation_id",
+    "command_sha256",
+    "completed",
+    "receipt_sha256",
+    "operation_status"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*)) FROM node_smoke_0123456789ab.machine_deletions),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT machine_id AS machine_id,operation_id AS operation_id,create_operation_id AS create_operation_id,command_sha256 AS command_sha256,completed_at IS NOT NULL AS completed,encode(receipt_sha256,'hex') AS receipt_sha256,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_deletions.operation_id) AS operation_status FROM node_smoke_0123456789ab.machine_deletions ORDER BY requested_at DESC,operation_id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "checkpoints",
+   "fields": [
+    "id",
+    "machine_id",
+    "state",
+    "source_operation_id",
+    "suspend_operation_id",
+    "resume_operation_id",
+    "cleanup_operation_id",
+    "abort_operation_id",
+    "collect_operation_id",
+    "suspend_received",
+    "resume_received",
+    "cleanup_received",
+    "abort_received",
+    "collect_received",
+    "suspend_status",
+    "resume_status",
+    "cleanup_status",
+    "abort_status",
+    "collect_status"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*)) FROM node_smoke_0123456789ab.machine_checkpoints),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT id AS id,machine_id AS machine_id,state AS state,source_operation_id AS source_operation_id,suspend_operation_id AS suspend_operation_id,resume_operation_id AS resume_operation_id,cleanup_operation_id AS cleanup_operation_id,abort_operation_id AS abort_operation_id,collect_operation_id AS collect_operation_id,suspend_receipt IS NOT NULL AS suspend_received,resume_receipt IS NOT NULL AS resume_received,cleanup_receipt IS NOT NULL AS cleanup_received,abort_receipt IS NOT NULL AS abort_received,collect_receipt IS NOT NULL AS collect_received,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_checkpoints.suspend_operation_id) AS suspend_status,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_checkpoints.resume_operation_id) AS resume_status,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_checkpoints.cleanup_operation_id) AS cleanup_status,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_checkpoints.abort_operation_id) AS abort_status,(SELECT status FROM node_smoke_0123456789ab.operations o WHERE o.id=machine_checkpoints.collect_operation_id) AS collect_status FROM node_smoke_0123456789ab.machine_checkpoints ORDER BY created_at DESC,id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "machine_holds",
+   "fields": [
+    "machine_id",
+    "compute_held",
+    "disk_held",
+    "reservation_held",
+    "vcpus",
+    "memory_mib",
+    "disk_mib"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*),'compute_held',count(*) FILTER (WHERE compute_released_at IS NULL),'disk_held',count(*) FILTER (WHERE disk_released_at IS NULL AND released_at IS NULL),'reservation_held',count(*) FILTER (WHERE released_at IS NULL)) FROM node_smoke_0123456789ab.machine_reservations),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT machine_id AS machine_id,compute_released_at IS NULL AS compute_held,disk_released_at IS NULL AND released_at IS NULL AS disk_held,released_at IS NULL AS reservation_held,vcpus AS vcpus,memory_mib AS memory_mib,disk_mib AS disk_mib FROM node_smoke_0123456789ab.machine_reservations ORDER BY machine_id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "checkpoint_holds",
+   "fields": [
+    "checkpoint_id",
+    "disk_mib",
+    "disk_held"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*),'disk_held',count(*) FILTER (WHERE released_at IS NULL)) FROM node_smoke_0123456789ab.machine_checkpoint_reservations),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT checkpoint_id AS checkpoint_id,disk_mib AS disk_mib,released_at IS NULL AS disk_held FROM node_smoke_0123456789ab.machine_checkpoint_reservations ORDER BY checkpoint_id LIMIT 32) r),'[]'::json)); COMMIT;"
+  },
+  {
+   "name": "cold_source_holds",
+   "fields": [
+    "operation_id",
+    "checkpoint_id",
+    "machine_id",
+    "source_disk_mib",
+    "source_disk_held",
+    "received",
+    "disposal_operation_id",
+    "disposal_received"
+   ],
+   "statement": "BEGIN TRANSACTION READ ONLY; SET LOCAL statement_timeout='1500ms'; SET LOCAL lock_timeout='250ms'; SET LOCAL idle_in_transaction_session_timeout='2000ms'; SELECT json_build_object('counts',(SELECT json_build_object('total',count(*),'source_disk_held',count(*) FILTER (WHERE source_disk_released_at IS NULL)) FROM node_smoke_0123456789ab.machine_checkpoint_cold_recoveries),'rows',COALESCE((SELECT json_agg(r) FROM (SELECT operation_id AS operation_id,checkpoint_id AS checkpoint_id,machine_id AS machine_id,source_disk_mib AS source_disk_mib,source_disk_released_at IS NULL AS source_disk_held,receipt IS NOT NULL AS received,disposal_operation_id AS disposal_operation_id,disposal_receipt IS NOT NULL AS disposal_received FROM node_smoke_0123456789ab.machine_checkpoint_cold_recoveries ORDER BY created_at DESC,operation_id LIMIT 32) r),'[]'::json)); COMMIT;"
+  }
+ ]
+}
