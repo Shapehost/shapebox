@@ -74,6 +74,14 @@ schema does not make concurrent installations safe.
    retirement is the only step-1 item left, and it is pending. Its absence
    evidence must be observed fresh on lab02, so it should run before step 2
    reinstalls the fixed service identity and paths.
+   **Status at 19:26 UTC:** phase 2b passed, and the execution review approved
+   phase 3. The phase 3 window at 19:24 UTC
+   [stopped before the archive](../reports/failed-d03-witness-retirement-phase3-2026-11-17.md).
+   The operator driver's own transfer check failed. The evidence was not at
+   fault: every pinned tool succeeded and the hashes match. The witness is
+   **not** archived, and its service is unchanged. A new review must accept the
+   driver fix and approve restaging. Then a fresh phase 3 window can run. Step 1
+   stays **open**, and lab02 is **not** released for step 2 (M3).
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the

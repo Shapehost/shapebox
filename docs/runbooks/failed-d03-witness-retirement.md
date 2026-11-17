@@ -567,3 +567,34 @@ read-only, and stop for review.
   into the archive, the credential is preserved and no new identity exists.
 
 M3 may start only after that report.
+
+## Status, 17 November 2026 19:26 UTC: phase 3 stopped before the archive
+
+The [phase 3 report](../reports/failed-d03-witness-retirement-phase3-2026-11-17.md)
+covers this window. `archive_network_d03_witness.py` was **not** run. The witness
+service, state, credential and transitions are unchanged.
+
+**Pre-window checks and staging passed.** Lab02 got `archive-window-1/`. The
+endpoint got `archive-window/` with the 0400 report copy.
+
+**The window passed.** It ran on the pinned bytes, and every tool succeeded:
+parent, `operator`, `d03-cp-observe`, `observe`, `observation`, the collector
+and the endpoint observer. Every field was true. The residue was exactly the
+three reviewed paths, and the endpoint was at sequence 8249, PID 45134.
+
+**The stop.** About 5.5 s after the earliest observation, the operator driver's
+own transfer check failed, as `endpoint_transfer_hash`. Its `grep` also matched
+the `stat` line, so its expected value was wrong. The actual bytes match: both
+sides hash to `4c643819…`.
+
+**Why it was not retried.** This was a hash-check stop, not a timing stop, so a
+field retry is not allowed. Before a retry, a new review must:
+
+- accept the driver fix, which the report proposes;
+- approve restaging, because `archive-window/` now holds this window's stale
+  `terminal.json` and `endpoint.json`. The report recommends renaming it to
+  `archive-window-attempt-1/` and creating a fresh `archive-window/`, so the
+  approved command text stays unchanged;
+- approve a new lab02 output directory.
+
+Execution-order step 1 stays open. M3 must not start.
