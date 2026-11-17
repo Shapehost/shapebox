@@ -58,6 +58,8 @@ available RAM. Build admission is separate from persistent runtime capacity and
 qualification. The builder uses pinned online snapshot inputs; the minimal Linux
 builder's cache support must not be assumed to exist in this desktop builder.
 
+The [2026-11-17 candidate provenance review](../reports/desktop-candidate-provenance-2026-11-17.md) confirms PL embeds an older agent and predates the enabled guest file-stream service. Preserve it as historical evidence; build a fresh candidate with the final reviewed release and qualify that combination. Saved desktop package archives currently have no supported cache-import path.
+
 ## Then: prepare the persistent installation and exact runner inputs
 
 1. Select verified release/development binaries and record their provenance.
