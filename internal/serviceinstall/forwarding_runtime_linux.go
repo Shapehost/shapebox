@@ -63,8 +63,14 @@ func forwardingRuntimeDrained(ctx context.Context) error {
 			return errors.New("owned runtime namespace blocks forwarding recovery")
 		}
 	}
+	return forwardingWorkspaceDrained(ctx)
+}
+
+// forwardingWorkspaceDrained is the installed-workspace half of the drain
+// verifier. It does not inspect cgroups, so it can run while the helper serves.
+func forwardingWorkspaceDrained(ctx context.Context) error {
 	path := configRoot + "/smoke-profile.json"
-	if _, e = os.Lstat(path); os.IsNotExist(e) {
+	if _, e := os.Lstat(path); os.IsNotExist(e) {
 		return nil
 	} else if e != nil {
 		return e
