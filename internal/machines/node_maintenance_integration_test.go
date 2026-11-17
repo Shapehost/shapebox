@@ -1,0 +1,217 @@
+//go:build integration
+
+package machines
+
+import (
+	"crypto/x509"
+	"encoding/pem"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/enrollment"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+)
+
+func planMachine(t *testing.T, p NodeMaintenancePlan, id string) NodeMaintenanceMachine {
+	t.Helper()
+	for _, m := range p.Machines {
+		if m.MachineID == id {
+			return m
+		}
+	}
+	t.Fatal("machine missing from plan", id)
+	return NodeMaintenanceMachine{}
+}
+
+// M7-02 drain and upgrade drills, CP half: the maintenance plan never offers
+// to move a RAM checkpoint, blocks any host upgrade while one depends on the
+// node, and reports checkpoints a completed stack change has stranded.
+func TestNodeMaintenancePlanDrainUpgradeAndStranding(t *testing.T) {
+	s, db, ctx, cert, suspendedMachine, template := execStoreFixture(t)
+	running := execStoreMachine(t, s, ctx, cert, template, "running")
+	collectionResumeAttempt(t, s, ctx, cert, suspendedMachine, "drain-suspend", nil, true)
+
+	for actor, want := range map[string]error{"operator": ErrUnauthorized, "viewer": ErrUnauthorized, "missing": ErrUnauthorized} {
+		if _, e := s.NodeMaintenancePlan(ctx, actor, "node-a"); !errors.Is(e, want) {
+			t.Fatal("non-admin plan", actor, e)
+		}
+	}
+	if _, e := s.NodeMaintenancePlan(ctx, "admin", "node-missing"); !errors.Is(e, ErrInvalid) {
+		t.Fatal("unknown node", e)
+	}
+	p, e := s.NodeMaintenancePlan(ctx, "admin", "node-a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if p.Cordoned || !p.HeartbeatCurrent || p.RuntimeDrained || p.Upgrade.Allowed || len(p.Machines) != 2 {
+		t.Fatal("initial plan", p)
+	}
+	sm := planMachine(t, p, suspendedMachine.MachineID)
+	if sm.Checkpoint == nil || sm.Checkpoint.State != "suspended" || sm.Checkpoint.Stranded || sm.Checkpoint.Compatibility == nil || sm.Checkpoint.Compatibility.HostBootID == "" || sm.Checkpoint.SourceNodeGenerationSHA256 != p.ReportedGenerationSHA256 {
+		t.Fatal("suspended checkpoint provenance", sm.Checkpoint)
+	}
+	if !slices.Contains(sm.Refusals, RefuseRAMCheckpointRelocation) || !slices.Equal(sm.Choices, []string{ChoiceResumeSameHostThenStop, ChoiceWait}) || !sm.BlocksUpgrade {
+		t.Fatal("suspended machine assessment", sm)
+	}
+	rm := planMachine(t, p, running.MachineID)
+	if !rm.RuntimeCurrent || !slices.Equal(rm.Choices, []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}) || !rm.BlocksRuntimeDrain {
+		t.Fatal("running machine assessment", rm)
+	}
+	for _, reason := range []string{"node_not_cordoned", "runtime_not_drained", RefuseRAMCheckpointRelocation} {
+		if !slices.Contains(p.Upgrade.Reasons, reason) {
+			t.Fatal("upgrade reason missing", reason, p.Upgrade)
+		}
+	}
+
+	// Cordon is the existing maintenance-only capacity change. It refuses
+	// new placement and also same-host resume, which the plan must expose.
+	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000, Maintenance: true}); e != nil {
+		t.Fatal("cordon", e)
+	}
+	if _, _, e = s.Create(ctx, "operator", execProject, "after-cordon", template.ID); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("placement on cordoned node", e)
+	}
+	if _, _, e = s.Resume(ctx, "operator", execProject, suspendedMachine.MachineID, "resume-cordoned"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("resume on cordoned node", e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil || !p.Cordoned || p.Upgrade.Allowed || slices.Contains(p.Upgrade.Reasons, "node_not_cordoned") {
+		t.Fatal("cordoned plan", p.Upgrade, e)
+	}
+	if !slices.Contains(planMachine(t, p, suspendedMachine.MachineID).Refusals, RefuseResumeWhileCordoned) {
+		t.Fatal("cordon/resume interaction hidden")
+	}
+
+	// An upgrade performed anyway: the node reports a new generation on its
+	// next heartbeat. The checkpoint is now stranded and resume is refused;
+	// recovery is explicit, never a silent cold boot or relocation.
+	if _, e = enrollment.NewStore(db, nil).Heartbeat(ctx, cert, 2, []byte(`{"host_generation_sha256":"`+strings.Repeat("9", 64)+`"}`)); e != nil {
+		t.Fatal("heartbeat with upgraded generation", e)
+	}
+	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil {
+		t.Fatal(e)
+	}
+	sm = planMachine(t, p, suspendedMachine.MachineID)
+	if !sm.Checkpoint.Stranded || !slices.Contains(sm.Refusals, RefuseCheckpointIncompatible) || !slices.Equal(sm.Choices, []string{ChoiceExplicitRecovery, ChoiceDelete}) {
+		t.Fatal("stranded checkpoint not reported", sm)
+	}
+	// Even an operator uncordon cannot route work to the drifted node: the
+	// generation change invalidated its qualification.
+	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal("uncordon", e)
+	}
+	if _, _, e = s.Create(ctx, "operator", execProject, "after-drift", template.ID); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("placement on unqualified drifted node", e)
+	}
+	if _, _, e = s.Resume(ctx, "operator", execProject, suspendedMachine.MachineID, "resume-stranded"); !errors.Is(e, ErrNoCapacity) {
+		t.Fatal("stranded checkpoint resumed", e)
+	}
+	var state string
+	if e = db.QueryRowContext(ctx, `SELECT state FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN ('retired','aborted')`, suspendedMachine.MachineID).Scan(&state); e != nil || state != "suspended" {
+		t.Fatal("stranded checkpoint state changed", state, e)
+	}
+}
+
+// M7-02 partition drill, CP half: once a node stops heartbeating, the CP
+// keeps its machines bound to it, keeps every reservation, never places
+// replacement runtimes elsewhere and reports the runtime as ambiguous until
+// fresh node evidence or verified fencing exists.
+func TestPartitionedNodeRuntimeStaysAmbiguousAndBound(t *testing.T) {
+	s, db, ctx, _, c, template := execStoreFixture(t)
+	addQualifiedNode(t, db, ctx, "node-b", strings.Repeat("b", 32), "bb", `{"architecture":"amd64","helper":"`+strings.Repeat("1", 64)+`","firecracker":"`+strings.Repeat("2", 64)+`","jailer":"`+strings.Repeat("3", 64)+`","kernel":"`+strings.Repeat("4", 64)+`","rootfs":"`+strings.Repeat("5", 64)+`","data_disk":"`+strings.Repeat("6", 64)+`"}`)
+	if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal(e)
+	}
+	// Model the partition at the only place the CP learns about it: heartbeat
+	// and observation freshness. No runtime facts are rewritten.
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '10 minutes' WHERE id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	p, e := s.NodeMaintenancePlan(ctx, "admin", "node-a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	m := planMachine(t, p, c.MachineID)
+	if p.HeartbeatCurrent || m.RuntimeCurrent || !slices.Contains(m.Refusals, RefuseAmbiguousRuntime) || !slices.Equal(m.Choices, []string{ChoiceWait, ChoiceVerifiedFencing}) || p.Upgrade.Allowed || !slices.Contains(p.Upgrade.Reasons, "node_heartbeat_not_current") {
+		t.Fatal("partitioned plan", p)
+	}
+	// New work lands on the healthy node, never as a second copy of c.
+	other, _, e := s.Create(ctx, "operator", execProject, "during-partition", template.ID)
+	if e != nil {
+		t.Fatal("placement during partition", e)
+	}
+	var node string
+	if e = db.QueryRowContext(ctx, `SELECT node_id FROM machines WHERE id=$1`, other.ID).Scan(&node); e != nil || node != "node-b" {
+		t.Fatal("placement on partitioned node", node, e)
+	}
+	if _, _, e = s.Suspend(ctx, "operator", execProject, c.MachineID, "suspend-partitioned"); e == nil {
+		t.Fatal("suspend admitted for an unobserved runtime")
+	}
+	if _, _, e = s.AdmitExec(ctx, "operator", execProject, c.MachineID, "exec-partitioned", execInput()); e == nil {
+		t.Fatal("exec admitted for an unobserved runtime")
+	}
+	var bound, observed string
+	var held bool
+	if e = db.QueryRowContext(ctx, `SELECT m.node_id,m.observed_state,r.released_at IS NULL AND r.compute_released_at IS NULL FROM machines m JOIN machine_reservations r ON r.machine_id=m.id WHERE m.id=$1`, c.MachineID).Scan(&bound, &observed, &held); e != nil {
+		t.Fatal(e)
+	}
+	if bound != "node-a" || observed != "running" || !held {
+		t.Fatal("partition changed assignment, observation or holds", bound, observed, held)
+	}
+	var copies int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_incarnations WHERE machine_id=$1`, c.MachineID).Scan(&copies); e != nil || copies != 1 {
+		t.Fatal("partition created another incarnation", copies, e)
+	}
+}
+
+// M7-02 certificate-rotation drill, CP half: rotating the node's mTLS
+// identity while a checkpoint is suspended preserves the node, generation,
+// checkpoint and holds; resume is authorized for the new identity only once
+// the old one is retired.
+func TestSuspendedCheckpointResumesAfterNodeCertificateRotation(t *testing.T) {
+	s, db, ctx, cert, c, _ := execStoreFixture(t)
+	collectionResumeAttempt(t, s, ctx, cert, c, "rotation-suspend", nil, true)
+	caPEM, caKey, e := nodepki.GenerateCA()
+	if e != nil {
+		t.Fatal(e)
+	}
+	issuer, e := nodepki.LoadIssuer(caPEM, caKey)
+	if e != nil {
+		t.Fatal(e)
+	}
+	nodes := enrollment.NewStore(db, issuer)
+	_, csrPEM, e := nodepki.GenerateKeyCSR()
+	if e != nil {
+		t.Fatal(e)
+	}
+	identity, e := nodes.Rotate(ctx, cert, "rotate-with-checkpoint", csrPEM)
+	if e != nil || identity.NodeID != "node-a" {
+		t.Fatal("rotation", identity.NodeID, e)
+	}
+	block, _ := pem.Decode(identity.CertificatePEM)
+	fresh, e := x509.ParseCertificate(block.Bytes)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = nodes.AcknowledgeRotation(ctx, fresh, "rotate-with-checkpoint"); e != nil {
+		t.Fatal("rotation ack", e)
+	}
+	p, e := s.NodeMaintenancePlan(ctx, "admin", "node-a")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if cp := planMachine(t, p, c.MachineID).Checkpoint; cp == nil || cp.State != "suspended" || cp.Stranded {
+		t.Fatal("rotation stranded the checkpoint", cp)
+	}
+	r, _, e := s.Resume(ctx, "operator", execProject, c.MachineID, "resume-after-rotation")
+	if e != nil || r.ResumeCommand == nil {
+		t.Fatal("resume admission after rotation", e)
+	}
+	if _, e = s.AuthorizeResume(ctx, cert, r.ID, r.ResumeCommand.SHA256()); e == nil {
+		t.Fatal("retired certificate authorized resume")
+	}
+	if _, e = s.AuthorizeResume(ctx, fresh, r.ID, r.ResumeCommand.SHA256()); e != nil {
+		t.Fatal("rotated identity refused resume", e)
+	}
+}

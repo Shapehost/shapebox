@@ -58,6 +58,10 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		{"template-register", "--spec-stdin"},
 		{"template-register", "--request", "x"},
 		{"nodes", "--request", "x"},
+		{"node-maintenance-plan"},
+		{"node-maintenance-plan", "--node", "n1", "--request", "x"},
+		{"node-maintenance-plan", "--node", "n1", "--spec-stdin"},
+		{"node-maintenance-plan", "--node", "../n1"},
 		{"enrollment-ticket", "--request", "x", "--pool", "lab"},
 		{"enrollment-ticket", "--request", "x", "--pool", "lab", "--output", "/tmp/x", "--spec-stdin"},
 		{"node-capacity-set", "--request", "x", "--project", "wrong", "--spec-stdin"},
@@ -68,5 +72,35 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		if e == nil || strings.Contains(e.Error(), "secret") || output.Len() != 0 {
 			t.Fatal("unsafe flags accepted/leaked", args, e)
 		}
+	}
+}
+
+func TestUserOperatorCLINodeMaintenancePlanIsReadOnly(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "session", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		if r.URL.Path != "/v1/nodes/node1/maintenance-plan" || r.Method != "GET" {
+			t.Error("wrong maintenance plan route", r.Method, r.URL.Path)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"node_id": "node1", "upgrade": map[string]any{"allowed": false}})
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	dir, _ = filepath.EvalSymlinks(dir)
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
+	var output bytes.Buffer
+	if e := userCommandInput(append(append([]string{"login"}, common...), "--email", "admin@example.test", "--password-stdin"), strings.NewReader("private-password\n"), &output); e != nil {
+		t.Fatal(e)
+	}
+	output.Reset()
+	if e := userCommandInput(append(append([]string{"node-maintenance-plan"}, common...), "--node", "node1"), strings.NewReader(""), &output); e != nil {
+		t.Fatal(e)
+	}
+	if !strings.Contains(output.String(), `"allowed":false`) {
+		t.Fatal("plan output", output.String())
 	}
 }
