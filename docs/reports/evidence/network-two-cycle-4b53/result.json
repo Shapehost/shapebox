@@ -1,0 +1,152 @@
+{
+  "acceptance": {
+    "clock_bounds": {
+      "after": {
+        "lab": [
+          0.012829065322875977,
+          0.06277799606323242
+        ],
+        "witness": [
+          -0.028519153594970703,
+          0.14198780059814453
+        ]
+      },
+      "before": {
+        "lab": [
+          0.010597944259643555,
+          0.062159061431884766
+        ],
+        "witness": [
+          -0.025719881057739258,
+          0.1184391975402832
+        ]
+      },
+      "gate_window": {
+        "after": {
+          "completed": 1794902052.588368,
+          "lab": [
+            0.012829065322875977,
+            0.06277799606323242
+          ],
+          "mono_completed": 433.982908041,
+          "mono_started": 433.242496958,
+          "started": 1794902051.847954,
+          "version": 1,
+          "witness": [
+            -0.028519153594970703,
+            0.14198780059814453
+          ]
+        },
+        "before": {
+          "completed": 1794902041.843934,
+          "lab": [
+            0.010597944259643555,
+            0.062159061431884766
+          ],
+          "mono_completed": 423.238505416,
+          "mono_started": 422.453926541,
+          "started": 1794902041.059353,
+          "version": 1,
+          "witness": [
+            -0.025719881057739258,
+            0.1184391975402832
+          ]
+        }
+      }
+    },
+    "clock_windows_sha256": "2c71add41fca348a37f86cf494452b1f165ed9c9aa27d85973c5204b5af1d5c8",
+    "command_sha256": "b82248546ea46df5a6b9e8ce2192cc2cbeb0ff3760ef6c53a6605476fdf246cf",
+    "completed": true,
+    "external_witness_verified": true,
+    "held_samples": 18,
+    "held_sequence": 308,
+    "observed_cycles": 2,
+    "operation_id": "bce7f8f12ef592baa12b7f673bbd926f",
+    "post_release_progress": true,
+    "released_marker_sha256": "e98423fbf5dde608e0b789cce6c817957f49653887ffb18e711ad904cc370ee0",
+    "report_id": "service-split-37c0ed4b60fc",
+    "report_sha256": "1425c5449514a7b456c160b130cde5e5cb86a926898d4fefc78fea8e6930bae2",
+    "requested_cycles": 2,
+    "run_id": "4b534e90c09725ac9d48abd60aaee859",
+    "samples_sha256": "4a4165e053da7a60475a03ff25ec36ae52c6d1cb8056b54e7275d3028b76a44a",
+    "terminal_client_sha256": "6099b9a0eb33e2f063298339238115184ff995b01b653ea5638635ffd959bb1f",
+    "version": 1
+  },
+  "attempt_lineage": {
+    "endpoint_reset": false,
+    "post_reboot_boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+    "prior_cleanup": true,
+    "prior_failed": true,
+    "prior_report": "service-split-9eb629ef99d4",
+    "witness_reused_unconsumed": true
+  },
+  "controller_source": {
+    "sha256": {
+      "checkpoint_network_clock_window.py": "0c2aa9169fb24d8478c7e0ee4328533bdd0b5ec03cbf0b2cdb0bbd2b03c38d64",
+      "checkpoint_network_cycle_count.py": "7b66ed25ab012e7118a972d5eb25d7ea992dab9b157322f489d3fb44c7a9c1fc",
+      "checkpoint_network_qga_reader.py": "fc8e23c66ca0d7e8d69d5b47c0492c85c22304b2b2b90404d4c0679c8c66d09c",
+      "checkpoint_network_terminal.py": "3965bc4b3a0c3876c197fc940e0e6ad27cfc9a129bddb47fb5e7080c3e797914",
+      "checkpoint_network_witness_controller.py": "160ddf32e2c6585fa9b2e82004e418ea2ee0aa67fe82983d4b7f2bc0b9ae2c68",
+      "checkpoint_network_witness_observer.py": "ce5e631d3b9c92e275fd5b15c7dcede1b1dba8f74d2a9079f7aead16f2ddbb90"
+    },
+    "source_commit": "b370b024de60a74a3e1349b437193566f75a1862"
+  },
+  "controller_terminal": {
+    "exited": true,
+    "observed_at": "2026-11-17T08:02:51.467170+00:00",
+    "pid": 26298,
+    "returncode": 0,
+    "supervisor_pid": 26293
+  },
+  "fresh_cleanup_exitcode": 0,
+  "fresh_cleanup_qga_pid": 4145,
+  "guest_cleanup_verified": true,
+  "guest_report_passed": true,
+  "guest_total_seconds": 944.868184,
+  "hundred_cycle_acceptance_completed": false,
+  "independent_validation": {
+    "external_witness_verified": true,
+    "independent_artifact_validation": true,
+    "last_acknowledged_sequence": 835,
+    "observed_cycles": 2,
+    "report_id": "service-split-37c0ed4b60fc",
+    "report_sha256": "1425c5449514a7b456c160b130cde5e5cb86a926898d4fefc78fea8e6930bae2",
+    "requested_cycles": 2,
+    "typed_cleanup_verified": true
+  },
+  "lab_boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+  "lab_vm_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+  "last_acknowledged_sequence": 835,
+  "last_retained_witness_observed_utc": "2026-11-17T08:02:51.316014+00:00",
+  "last_retained_witness_sequence": 1045,
+  "launcher_exitcode": 0,
+  "launcher_qga_pid": 1056,
+  "parent_comparison": {
+    "containers": true,
+    "firewall_sha256": true,
+    "services": true,
+    "vm_uuid": true
+  },
+  "parent_vm_uuid_field_scope": "lab01",
+  "receipt_sha256": {
+    "attempt-lineage.json": "2860d0ef9fa3de0a3fc96c30f7609a8a16014c3ea3bc90d75912ad72cb96c922",
+    "controller-exit.json": "d187b7a45ef05a9979c2078e431e674c35ecdceb76901812cd58e56aa69ca721",
+    "controller/acceptance.json": "701564f2f78c4d6808ae006e90c204e5ebd34abfeeb99cc17a2a5a1f86f471b2",
+    "controller/clock-windows.jsonl": "2c71add41fca348a37f86cf494452b1f165ed9c9aa27d85973c5204b5af1d5c8",
+    "controller/gate-released.json": "e98423fbf5dde608e0b789cce6c817957f49653887ffb18e711ad904cc370ee0",
+    "controller/lab-result.json": "1425c5449514a7b456c160b130cde5e5cb86a926898d4fefc78fea8e6930bae2",
+    "controller/terminal-client.json": "6099b9a0eb33e2f063298339238115184ff995b01b653ea5638635ffd959bb1f",
+    "controller/witness-samples.jsonl": "4a4165e053da7a60475a03ff25ec36ae52c6d1cb8056b54e7275d3028b76a44a",
+    "current-cleanup-observation/output.txt": "aeeaaa98d40b074543e76c2d79e9b64e5335904189cdf553d504c5b926ca04ee",
+    "current-cleanup-observation/payload.sh": "c537073f5fb976b24c32b3ef22e94231f00c92aaf46a7c561d753d2dc00806d0",
+    "current-cleanup-observation/qga.json": "5de1d8b761db753ac206d08c5d6722c9e0c5624ed61f86aeeda38efc39bbf754",
+    "independent-validation.json": "f6156d6b7729991c4332e49d38bb40598b255f32a0b5ecc5016c3806613d70c0",
+    "launcher/terminal.json": "d7b8e5ddd812e2c43d0bbdcf9c6c0667b725f637529b91afa8ef13e259b1fe9a",
+    "parent-after.json": "85b0845c14da3005582af02009bd8fe853d05fd5cce49520877c2d5c03d56987",
+    "parent-before.json": "b40ef99544bfd5f0e47118230c0ee88d9501e3b6031d93f107d3eb7723c6f47e",
+    "parent-comparison.json": "e82cfb589bc252c53678bf7fcaef49eb17789a35865c7c3d33ea833db01beda1",
+    "witness-before.json": "ae093007dd450b3b88f8fd595d8e2035daede71dd47133495884d28360c55167"
+  },
+  "version": 1,
+  "witness_sequence_before_launch": 0
+}
