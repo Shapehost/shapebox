@@ -8,8 +8,14 @@ plan writes a private manifest, a separately reviewed apply executes only that
 manifest, and every installation path is moved with `renameat2(RENAME_NOREPLACE)`
 into a root-owned 0700 anchor so its inodes and bytes are kept.
 
-**This is a source change only.** Nothing here has been executed on lab02, lab01,
-the LAN parent or the witness endpoint. A separate reviewed run executes it.
+**Execution status, 17 November 2026 16:52 UTC:** the first lab02 run
+[refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+and nothing was applied. The binary built from `cce1e563` (`cad3d3d4…`) refuses
+the managed run's three fixture symlinks `tree/bin/{sh,mount,sleep} -> busybox`
+under archive-12. Before the next run, a reviewed source change must allow exactly
+those links. That run leaves only the empty state directory and lock, which `plan`
+reuses. The installation, helper, forwarding and account are unchanged. Do not
+reboot lab02.
 
 It continues the [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains)
 (item 1). Typed recovery, disposal, source cleanup and peer deletion are complete,

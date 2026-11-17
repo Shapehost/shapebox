@@ -82,3 +82,10 @@ therefore cannot be true yet. Do not assemble `observation.json` or run the
 collector, planner or archive adapter until a reviewed teardown has completed and
 been independently observed. See the
 [peer cleanup report](../reports/retained-d03-peer-cleanup-2026-11-17.md#boundary-and-what-remains).
+
+## Status, 17 November 2026 16:52 UTC
+
+The first teardown run [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+on the managed run's fixture symlinks. Nothing was applied, so the absence fields
+are still false and retirement remains blocked. The endpoint was not contacted.
+The original witness, failed report and consumed journal are unchanged.
