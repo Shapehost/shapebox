@@ -353,3 +353,82 @@ func TestParseKeyAndSlope(t *testing.T) {
 		t.Fatal(v)
 	}
 }
+
+func TestInterruptedRunStillDrainsAndFails(t *testing.T) {
+	f := newFakeCluster()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(f.cpMetrics()))
+	}))
+	defer srv.Close()
+	c := testConfig(t, Target{Name: "control-plane", URL: srv.URL + "/metrics"})
+	c.Duration = Duration{time.Hour}
+	c.Mix = Mix{Create: 1}
+	rec, err := OpenRecorder(c.OutputDirectory)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go func() {
+		// Interrupt once the steady phase has created machines.
+		for {
+			f.mu.Lock()
+			n := len(f.machines)
+			f.mu.Unlock()
+			if n >= 2 {
+				cancel()
+				return
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}()
+	r := &Runner{Cfg: c, API: f, Rec: rec, Scraper: NewScraper(c.KeepBucketsFor)}
+	rep, err := r.Run(ctx, "interrupted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	left := len(f.machines)
+	f.mu.Unlock()
+	if left != 0 {
+		t.Fatalf("interrupted run left %d machines", left)
+	}
+	if rep.Pass {
+		t.Fatalf("interrupted run passed:\n%s", Markdown(rep))
+	}
+	if c := check(rep, "run_complete"); c == nil || c.Status != "fail" {
+		t.Fatalf("run_complete must fail: %+v", c)
+	}
+	if c := check(rep, "drain_complete"); c == nil || c.Status != "pass" {
+		t.Fatalf("drain must complete after interruption: %+v", c)
+	}
+	if rep.Samples[PhaseFinal] == 0 {
+		t.Fatal("final sample skipped after interruption")
+	}
+}
+
+func TestMissingLeakEvidenceFails(t *testing.T) {
+	now := time.Now().UTC()
+	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
+	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
+	cp := map[string]float64{"agents_cloud_capacity_reserved_machines": 0}
+	sample := func(target, phase string, ok bool, v map[string]float64) Sample {
+		return Sample{Time: now, Target: target, Phase: phase, OK: ok, Values: v}
+	}
+	// Every phase recorded and scrape failures within tolerance, but the
+	// final scrape failed: no leak can be ruled out.
+	rep := Evaluate(info, []Sample{sample("cp", PhaseBaseline, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseFinal, false, nil)}, events)
+	if c := check(rep, "leak_checks"); rep.Pass || c == nil || c.Status != "fail" {
+		t.Fatalf("missing final sample must fail: %+v\n%s", c, Markdown(rep))
+	}
+	// A run whose targets never export control-plane accounting cannot pass.
+	node := map[string]float64{"agents_cloud_process_open_fds": 10}
+	rep = Evaluate(info, []Sample{sample("node", PhaseBaseline, true, node), sample("node", PhaseSteady, true, node), sample("node", PhaseFinal, true, node)}, events)
+	if c := check(rep, "control_plane_accounting"); rep.Pass || c == nil || c.Status != "fail" {
+		t.Fatalf("missing accounting must fail: %+v\n%s", c, Markdown(rep))
+	}
+	rep = Evaluate(info, []Sample{sample("cp", PhaseBaseline, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseFinal, true, cp)}, events)
+	if !rep.Pass {
+		t.Fatalf("clean evidence must pass:\n%s", Markdown(rep))
+	}
+}

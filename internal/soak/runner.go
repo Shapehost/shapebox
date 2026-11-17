@@ -23,7 +23,10 @@ type RunInfo struct {
 	Finished    time.Time `json:"finished,omitempty"`
 	// DrainRemaining counts harness-created machines and snapshots still
 	// present when the drain gave up.
-	DrainRemaining int        `json:"drain_remaining"`
+	DrainRemaining int `json:"drain_remaining"`
+	// Interrupted is set when a signal (or caller cancellation) ended the
+	// steady phase early. The drain still runs; the report fails.
+	Interrupted    bool       `json:"interrupted,omitempty"`
 	Duration       Duration   `json:"duration"`
 	Workers        int        `json:"workers"`
 	SessionWorkers int        `json:"session_workers"`
@@ -189,7 +192,13 @@ func (r *Runner) scrapeAll(ctx context.Context) {
 		wg.Add(1)
 		go func(t Target) {
 			defer wg.Done()
-			r.Rec.Sample(r.Scraper.Scrape(ctx, t, phase))
+			s := r.Scraper.Scrape(ctx, t, phase)
+			if !s.OK && ctx.Err() != nil {
+				// The harness stopped this scrape (sampler shutdown); it is
+				// not a target failure.
+				return
+			}
+			r.Rec.Sample(s)
 		}(t)
 	}
 	wg.Wait()
@@ -217,7 +226,12 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}
 	r.scrapeAll(ctx)
 
-	samplerCtx, stopSampler := context.WithCancel(ctx)
+	// Cancelling ctx (SIGINT/SIGTERM) ends the steady phase early but must not
+	// skip the drain: harness-created machines and snapshots are still deleted
+	// and the final sample is still taken, bounded by drain_timeout and settle.
+	// The caller decides how a second signal aborts the process.
+	cleanup := context.WithoutCancel(ctx)
+	samplerCtx, stopSampler := context.WithCancel(cleanup)
 	samplerDone := make(chan struct{})
 	go func() {
 		defer close(samplerDone)
@@ -241,21 +255,18 @@ func (r *Runner) Run(ctx context.Context, runID string) (Report, error) {
 	}
 	wg.Wait()
 	stopSteady()
+	r.info.Interrupted = ctx.Err() != nil
 
 	r.phase.Store(PhaseDrain)
 	r.info.DrainStart = time.Now().UTC()
 	r.writeInfo()
-	r.info.DrainRemaining = r.drain(ctx)
+	r.info.DrainRemaining = r.drain(cleanup)
 
-	if sleepCtx(ctx, r.Cfg.Settle.Duration) {
-		r.phase.Store(PhaseFinal)
-		stopSampler()
-		<-samplerDone
-		r.scrapeAll(ctx)
-	} else {
-		stopSampler()
-		<-samplerDone
-	}
+	sleepCtx(cleanup, r.Cfg.Settle.Duration)
+	r.phase.Store(PhaseFinal)
+	stopSampler()
+	<-samplerDone
+	r.scrapeAll(cleanup)
 	r.info.Finished = time.Now().UTC()
 	if err := r.writeInfo(); err != nil {
 		return Report{}, err

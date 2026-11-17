@@ -287,8 +287,12 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 	}
 	add(ratioCheck("action_failure_ratio", "", ratio, tol.ActionFailure, actions > 0, "no workload actions completed"))
 	add(Check{Name: "drain_complete", Status: statusOf(info.DrainRemaining == 0), Final: float64(info.DrainRemaining), Limit: "0 harness machines/snapshots left"})
+	if info.Interrupted {
+		add(Check{Name: "run_complete", Status: "fail", Detail: "steady phase interrupted before duration elapsed"})
+	}
 	add(Check{Name: "phases_recorded", Status: statusOf(phases[PhaseBaseline] > 0 && phases[PhaseSteady] > 0 && phases[PhaseFinal] > 0), Detail: fmt.Sprintf("baseline=%d steady=%d final=%d", phases[PhaseBaseline], phases[PhaseSteady], phases[PhaseFinal])})
 
+	accounting := false
 	for _, n := range names {
 		t := targets[n]
 		failed := 0
@@ -299,7 +303,8 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 		}
 		add(ratioCheck("scrape_failure_ratio", n, float64(failed)/float64(len(t.all)), tol.ScrapeFailure, true, ""))
 		if t.lastBaseline == nil || t.lastFinal == nil {
-			add(Check{Name: "leak_checks", Target: n, Status: "skipped", Detail: "no successful baseline or final sample"})
+			// Without both samples no leak can be ruled out for this target.
+			add(Check{Name: "leak_checks", Target: n, Status: "fail", Detail: "no successful baseline or final sample"})
 			continue
 		}
 		base, final := t.lastBaseline.Values, t.lastFinal.Values
@@ -312,6 +317,11 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 			add(Check{Name: name, Target: n, Status: statusOf(f <= b+slack), Baseline: b, Final: f, Limit: "<= baseline + " + strconv.FormatFloat(slack, 'g', -1, 64)})
 		}
 		// Control-plane accounting (present only on the CP target).
+		if _, okB := sum(base, "agents_cloud_capacity_reserved_machines", nil); okB {
+			if _, okF := sum(final, "agents_cloud_capacity_reserved_machines", nil); okF {
+				accounting = true
+			}
+		}
 		notAbove("reserved_machines", "agents_cloud_capacity_reserved_machines", nil, 0)
 		for _, r := range []string{"vcpu", "memory_mib", "disk_mib"} {
 			r := r
@@ -349,6 +359,9 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 			}
 		}
 	}
+	// Reservation and hold leak checks exist only for a target exporting the
+	// control-plane aggregates; a run without one cannot pass silently.
+	add(Check{Name: "control_plane_accounting", Status: statusOf(accounting), Limit: "a target exports agents_cloud_capacity_reserved_machines at baseline and final"})
 	rep.Pass = true
 	for _, c := range rep.Checks {
 		if c.Status == "fail" {

@@ -68,8 +68,15 @@ func run(args []string, out io.Writer) (int, error) {
 		if err != nil {
 			return 2, err
 		}
+		// The first SIGINT/SIGTERM ends the steady phase; the runner still
+		// drains what it created. Restoring default handling afterwards lets a
+		// second signal abort the drain immediately.
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
+		go func() {
+			<-ctx.Done()
+			stop()
+		}()
 		rec, err := soak.OpenRecorder(cfg.OutputDirectory)
 		if err != nil {
 			return 2, err

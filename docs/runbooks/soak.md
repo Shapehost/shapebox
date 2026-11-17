@@ -136,8 +136,12 @@ echo $?   # 0 = PASS, 1 = FAIL (report written), 2 = usage or execution error
 ```
 
 Run it under `systemd-run --user` or `tmux` so that it survives a dropped
-session. SIGINT or SIGTERM stops the run. Rerun `report` afterwards: a killed
-run leaves a truncated last JSON line, which the reader ignores.
+session. The first SIGINT or SIGTERM ends the steady phase early; the harness
+still drains what it created (bounded by `drain_timeout`), waits `settle`,
+takes the final sample and writes a report that fails `run_complete`. A
+second signal aborts immediately and leaves harness machines and snapshots
+behind: delete them from the dedicated soak project. A killed run leaves a
+truncated last JSON line, which `report` ignores.
 
 Output files (all 0600):
 
@@ -164,7 +168,10 @@ soak-harness report --run /var/lib/agents-cloud-soak/runs/2026-11-20 --format js
 
 Leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
-A check whose metric a target does not export is omitted for that target.
+A check whose metric a target does not export is omitted for that target, but
+a target without a successful baseline and final sample fails `leak_checks`,
+and the run fails `control_plane_accounting` unless some target exports the
+control-plane reservation aggregates at both points.
 
 | Check | Metric | Fails when |
 | --- | --- | --- |
@@ -182,6 +189,9 @@ A check whose metric a target does not export is omitted for that target.
 | `action_failure_ratio` | client events (drain actions excluded) | failures / actions > tolerance, or no actions completed |
 | `scrape_failure_ratio` | samples per target | failed / total > tolerance |
 | `drain_complete`, `phases_recorded` | run.json and samples | anything left behind, or a phase without samples |
+| `run_complete` | run.json | the steady phase was interrupted by a signal |
+| `leak_checks` | samples per target | no successful baseline or final sample for that target |
+| `control_plane_accounting` | samples | no target exports `agents_cloud_capacity_reserved_machines` at baseline and final |
 
 The report also contains:
 
