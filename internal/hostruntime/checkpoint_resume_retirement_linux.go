@@ -539,7 +539,7 @@ func retirementWriteExactFrom(root int, dir, name string, v any, staging string)
 	return retirementAtomicPublishFrom(root, dst, staging, name, v)
 }
 func retirementEnsureDirectory(root int, name string) (int, error) {
-	if name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
+	if name != "ordinary-resume-disposals" && name != "ordinary-resume-quarantine" && name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
 		return -1, ErrInvalid
 	}
 	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {
@@ -651,7 +651,7 @@ func retirementAtomicPublish(root, dst int, name string, v any) error {
 	return retirementAtomicPublishFrom(root, dst, "checkpoint-resume-retirements", name, v)
 }
 func retirementAtomicPublishFrom(root, dst int, staging, name string, v any) error {
-	if staging != "checkpoint-resume-retirements" && staging != "ordinary-resume-recovery" {
+	if staging != "ordinary-resume-disposals" && staging != "checkpoint-resume-retirements" && staging != "ordinary-resume-recovery" {
 		return ErrInvalid
 	}
 	if filepath.Base(name) != name {

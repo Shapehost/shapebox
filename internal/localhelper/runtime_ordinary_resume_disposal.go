@@ -1,0 +1,225 @@
+package localhelper
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+type ordinaryResumeDisposer interface {
+	PrepareOrdinaryResumeDisposal(context.Context, hostruntime.OrdinaryResumeDisposalPreparationRequest) (hostruntime.OrdinaryResumeDisposalPreparation, error)
+	ExecuteOrdinaryResumeDisposal(context.Context, hostruntime.OrdinaryResumeDisposalExecution) (hostruntime.OrdinaryResumeDisposalResult, error)
+	LookupOrdinaryResumeDisposal(context.Context, hostruntime.OrdinaryResumeDisposalCommand) (hostruntime.OrdinaryResumeDisposalResult, bool, error)
+}
+type ordinaryResumeDisposalPrepareRequest struct {
+	Request hostruntime.OrdinaryResumeDisposalPreparationRequest `json:"request"`
+	Grant   executiongrant.Grant                                 `json:"grant"`
+}
+type ordinaryResumeDisposalExecuteRequest struct {
+	Execution hostruntime.OrdinaryResumeDisposalExecution `json:"execution"`
+	Grant     executiongrant.Grant                        `json:"grant"`
+}
+type ordinaryResumeDisposalLookupRequest struct {
+	Command hostruntime.OrdinaryResumeDisposalCommand `json:"command"`
+}
+
+func (h *runtimeHandler) serveOrdinaryResumeDisposal(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if r.Method != http.MethodPost || r.URL.RawQuery != "" || r.URL.ForceQuery || err != nil || media != "application/json" {
+		http.Error(w, "invalid ordinary disposal request", 400)
+		return
+	}
+	manager, ok := h.manager.(ordinaryResumeDisposer)
+	if !ok {
+		http.Error(w, "ordinary disposal unavailable", 409)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 128<<10)
+	defer r.Body.Close()
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
+	verify := func(c hostruntime.OrdinaryResumeDisposalCommand, g executiongrant.Grant, scope, hash, operation string) error {
+		if c.Recovery.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Recovery.Command.Resume.Identity.NodeGenerationSHA256) {
+			return executiongrant.ErrInvalid
+		}
+		if operation == "" {
+			operation = c.OperationID
+		}
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, time.Now().UTC())
+	}
+	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
+	switch r.URL.Path {
+	case checkpointPrefix + "ordinary-resume-disposal-progress":
+		var in ordinaryResumeDisposalLookupRequest
+		if !decode(&in) || !in.Command.Valid() {
+			http.Error(w, "invalid disposal progress command", 400)
+			return
+		}
+		if in.Command.Recovery.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256) {
+			http.Error(w, "invalid disposal node", 403)
+			return
+		}
+		inspector, ok := h.manager.(interface {
+			InspectOrdinaryResumeDisposal(context.Context, hostruntime.OrdinaryResumeDisposalCommand) (hostruntime.OrdinaryResumeDisposalProgress, error)
+		})
+		if !ok {
+			http.Error(w, "disposal progress unavailable", 409)
+			return
+		}
+		progress, e := inspector.InspectOrdinaryResumeDisposal(r.Context(), in.Command)
+		if e != nil || !progress.ValidFor(in.Command) {
+			http.Error(w, "disposal progress unavailable", 409)
+			return
+		}
+		write(progress)
+	case checkpointPrefix + "ordinary-resume-disposal-lookup":
+		var in ordinaryResumeDisposalLookupRequest
+		if !decode(&in) || !in.Command.Valid() {
+			http.Error(w, "invalid ordinary disposal command", 400)
+			return
+		}
+		if in.Command.Recovery.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(in.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256) {
+			http.Error(w, "invalid ordinary disposal node", 403)
+			return
+		}
+		result, found, e := manager.LookupOrdinaryResumeDisposal(r.Context(), in.Command)
+		if e != nil || found && !result.ValidFor(in.Command) {
+			http.Error(w, "ordinary disposal lookup unavailable", 409)
+			return
+		}
+		out := checkpointLookup[hostruntime.OrdinaryResumeDisposalResult]{Version: 1, CommandSHA256: in.Command.SHA256(), Found: found}
+		if found {
+			out.Result = &result
+		}
+		write(out)
+	case checkpointPrefix + "ordinary-resume-disposal-prepare":
+		var in ordinaryResumeDisposalPrepareRequest
+		if !decode(&in) || !in.Request.ValidAt(time.Now().UTC()) {
+			http.Error(w, "invalid ordinary disposal preparation", 400)
+			return
+		}
+		q := in.Request
+		authority := func() error {
+			return verify(q.Command, in.Grant, executiongrant.OrdinaryResumeDisposalPrepareScope, q.SHA256(), q.Repair.OperationID)
+		}
+		if authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+			http.Error(w, "invalid preparation authority", 403)
+			return
+		}
+		// Only preparation may outlive the server's ordinary write timeout.
+		// Its signed expiry still bounds the handler and response connection.
+		if e := http.NewResponseController(w).SetWriteDeadline(q.ExpiresAt); e != nil && !errors.Is(e, http.ErrNotSupported) {
+			http.Error(w, "preparation deadline unavailable", 409)
+			return
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), q.ExpiresAt)
+		defer cancel()
+		result, e := manager.PrepareOrdinaryResumeDisposal(ctx, q)
+		if e != nil || !result.ValidFor(q.Command) || result.RequestSHA256 != q.SHA256() || result.Repair != q.Repair || !result.ExpiresAt.Equal(q.ExpiresAt) || result.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(result.ExpiresAt) || authority() != nil {
+			http.Error(w, "preparation unavailable", 409)
+			return
+		}
+		write(result)
+	case checkpointPrefix + "ordinary-resume-disposal":
+		var in ordinaryResumeDisposalExecuteRequest
+		if !decode(&in) || !in.Execution.Valid() {
+			http.Error(w, "invalid ordinary disposal execution", 400)
+			return
+		}
+		q := in.Execution
+		authority := func() error {
+			return verify(q.Command, in.Grant, executiongrant.OrdinaryResumeDisposalScope, q.SHA256(), q.Preparation.Repair.OperationID)
+		}
+		if authority() != nil || !time.Now().Before(q.Preparation.ExpiresAt) {
+			http.Error(w, "invalid ordinary disposal authority", 403)
+			return
+		}
+		until := in.Grant.Payload.ExpiresAt
+		if q.Preparation.ExpiresAt.Before(until) {
+			until = q.Preparation.ExpiresAt
+		}
+		ctx, cancel := context.WithDeadline(r.Context(), until)
+		defer cancel()
+		if h.historicalGeneration == "" && h.transitionContext != nil {
+			ctx = h.transitionContext(ctx)
+		}
+		result, e := manager.ExecuteOrdinaryResumeDisposal(ctx, q)
+		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || authority() != nil {
+			http.Error(w, "ordinary disposal unavailable", 409)
+			return
+		}
+		write(result)
+	default:
+		http.Error(w, "not found", 404)
+	}
+}
+
+func PrepareOrdinaryResumeDisposal(ctx context.Context, socket string, q hostruntime.OrdinaryResumeDisposalPreparationRequest, g executiongrant.Grant) (hostruntime.OrdinaryResumeDisposalPreparation, error) {
+	var out hostruntime.OrdinaryResumeDisposalPreparation
+	if !q.ValidAt(time.Now().UTC()) {
+		return out, hostruntime.ErrInvalid
+	}
+	raw, err := json.Marshal(ordinaryResumeDisposalPrepareRequest{q, g})
+	if err != nil {
+		return out, err
+	}
+	// Preparation hashes and flushes retained payloads. Its signed deadline,
+	// not the ordinary 95-second mutation transport bound, limits this call.
+	ctx, cancel := context.WithDeadline(ctx, q.ExpiresAt)
+	defer cancel()
+	err = helperRequest(ctx, socket, 0, executiongrant.OrdinaryResumeDisposalPrepareMaxLifetime, http.MethodPost, checkpointPrefix+"ordinary-resume-disposal-prepare", bytes.NewReader(raw), &out)
+	if err == nil && (!out.ValidFor(q.Command) || out.RequestSHA256 != q.SHA256() || out.Repair != q.Repair || !out.ExpiresAt.Equal(q.ExpiresAt) || out.PreparedAt.Before(q.IssuedAt) || !time.Now().Before(out.ExpiresAt)) {
+		err = hostruntime.ErrInvalid
+	}
+	return out, err
+}
+func ExecuteOrdinaryResumeDisposal(ctx context.Context, socket string, q hostruntime.OrdinaryResumeDisposalExecution, g executiongrant.Grant) (hostruntime.OrdinaryResumeDisposalResult, error) {
+	var out hostruntime.OrdinaryResumeDisposalResult
+	if !q.Valid() {
+		return out, hostruntime.ErrInvalid
+	}
+	err := checkpointRequest(ctx, socket, "ordinary-resume-disposal", ordinaryResumeDisposalExecuteRequest{q, g}, &out)
+	if err == nil && (!q.AcceptsResult(out)) {
+		err = hostruntime.ErrInvalid
+	}
+	return out, err
+}
+func LookupOrdinaryResumeDisposal(ctx context.Context, socket string, q hostruntime.OrdinaryResumeDisposalCommand) (hostruntime.OrdinaryResumeDisposalResult, bool, error) {
+	var out checkpointLookup[hostruntime.OrdinaryResumeDisposalResult]
+	var zero hostruntime.OrdinaryResumeDisposalResult
+	if !q.Valid() {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	err := checkpointRequest(ctx, socket, "ordinary-resume-disposal-lookup", ordinaryResumeDisposalLookupRequest{q}, &out)
+	if err != nil {
+		return zero, false, err
+	}
+	if out.Version != 1 || out.CommandSHA256 != q.SHA256() || out.Found != (out.Result != nil) || out.Found && !out.Result.ValidFor(q) {
+		return zero, false, hostruntime.ErrInvalid
+	}
+	if out.Found {
+		return *out.Result, true, nil
+	}
+	return zero, false, nil
+}
+
+func InspectOrdinaryResumeDisposal(ctx context.Context, socket string, c hostruntime.OrdinaryResumeDisposalCommand) (out hostruntime.OrdinaryResumeDisposalProgress, err error) {
+	if !c.Valid() {
+		return out, hostruntime.ErrInvalid
+	}
+	err = checkpointRequest(ctx, socket, "ordinary-resume-disposal-progress", ordinaryResumeDisposalLookupRequest{c}, &out)
+	if err == nil && !out.ValidFor(c) {
+		err = hostruntime.ErrInvalid
+	}
+	return out, err
+}
