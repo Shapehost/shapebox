@@ -1,0 +1,132 @@
+# Upgrade
+
+Status: DRAFT. **No upgrade procedure is accepted for any component.** This page
+states what the source does today when versions change, so that an operator does
+not lose state by accident. The [supported-versions draft](../supported-versions.md)
+says it directly: until an upgrade procedure is accepted, every fix is delivered
+by fresh installation.
+
+## Node services
+
+Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
+[split-service installation](../runbooks/service-install.md).
+
+- **Not supported.** `vmctl node service-apply` refuses a host that has any
+  existing installation path, with
+  `existing installation path requires explicit reconciliation`. If a journal
+  already exists, apply replays it only when the plan digest is the same. A new
+  plan, for example one with a new `node-agent` SHA-256, is refused with
+  `ErrRecoveryRequired`. Releases install under
+  `/opt/agents-cloud-services/releases/<sha256>/`, but no command switches an
+  installation to a new release directory.
+- The inventory-agent front end (`vmctl node install --apply-plan`) behaves the
+  same way. Its doc states that upgrade needs a separate workflow
+  ([apply workflow](../node-installer-apply.md)).
+- **Journal replay is not an upgrade.** Replaying the same plan re-verifies the
+  completed install and its live health. It never replaces generated
+  configuration, never re-enrolls, and never changes binaries.
+- Helper-only changes on the same host and boot have a separate, explicit
+  **checkpoint transition** protocol
+  ([design](../checkpoint-helper-upgrade-compatibility-design.md),
+  [API](../checkpoint-transition-api.md), `vmctl user checkpoint-transition-*`).
+  The [handoff runbook](../runbooks/checkpoint-transition-handoff.md) is a lab
+  tool. It records `runtime_acceptance: false` and is not an installer upgrade.
+
+## Suspended RAM checkpoints restrict host changes
+
+Source: [checkpoint ownership](../checkpoint-ownership.md), `internal/machines/checkpoint_resume.go`.
+
+A RAM/device checkpoint's compatibility record binds the exact host ID, **host
+boot ID** and node generation. Any of these changes makes the checkpoint
+impossible to resume: a reboot, a kernel or microcode change, a
+Firecracker/jailer change, or a helper or cgroup change that alters the reported
+generation. Resume never silently falls back to a cold boot, and no path
+relocates a RAM checkpoint to another host.
+
+So, before any host-level change, including the reboot that clears `NeedsReboot`:
+
+1. Read the node's maintenance plan (below) to find the machines and
+   checkpoints placed on it. `vmctl user checkpoint --checkpoint ID` shows one
+   checkpoint in detail.
+2. Resume each suspended machine on the unchanged stack, then stop it. Or
+   explicitly delete the checkpoint (`vmctl user checkpoint-delete`) after
+   accepting that process state is lost.
+3. Only then cordon the node (see [nodes](nodes.md#cordon)). Cordon also refuses
+   resume, because the resume admission query requires `NOT maintenance`. So
+   resume has to happen **before** you cordon.
+
+### Maintenance plan
+
+Source: `internal/machines/node_maintenance.go`,
+`internal/httpapi/node_maintenance.go`, `cmd/vmctl/user_onboarding.go`,
+[resilience drills](../runbooks/resilience-drills.md).
+
+```sh
+vmctl user node-maintenance-plan --origin ORIGIN --ca-file CA --state-dir PROFILE --node NODE
+```
+
+This is `GET /v1/nodes/{node}/maintenance-plan`: a platform-administrator-only,
+read-only drain and upgrade assessment taken from one database snapshot. It
+never cordons, stops or moves anything, and it is not evidence that a runtime
+stopped. For each machine on the node it lists the observed state, any
+non-terminal checkpoint, the explicit choices that exist (for example
+`resume_same_host_then_stop`, `stop`, `explicit_checkpoint_recovery`,
+`operator_verified_fencing`) and the refusals that apply. In particular:
+
+- A suspended RAM checkpoint is refused relocation
+  (`ram_checkpoint_relocation_unsupported`). If the node is cordoned, the plan adds
+  `resume_refused_while_cordoned`.
+- A checkpoint whose source generation differs from the node's reported
+  generation, or cannot be attributed, is marked `stranded`. Its only choices are
+  explicit recovery or delete.
+- A machine believed running without a current observation is
+  `runtime_ambiguous_requires_verified_fencing`.
+- Stopped machines do not block an upgrade, but their disks stay on the host
+  (`retained_disks`).
+
+`upgrade.allowed` is true only when no machine blocks, the node is cordoned and
+its heartbeat is current (within two minutes and not revoked). Otherwise
+`upgrade.reasons` lists why. A node with more than 1,000 machines is refused
+rather than summarised.
+
+The plan is advisory. **No installer path consults it**, and nothing stops a host
+change when `allowed` is false ([known gaps](known-gaps.md#upgrade-and-maintenance)).
+The drain and upgrade drills that would exercise it on an installed node have not
+run.
+
+## Control plane
+
+Source: `migrations/migrate.go`, `cmd/control-plane/main.go`, `cmd/vmctl/main.go`.
+
+- At startup, `control-plane` (and `vmctl bootstrap`) apply every pending
+  embedded migration. They run in one transaction under a PostgreSQL advisory
+  lock. Migrations are forward-only. The repository has no down migrations.
+- A binary refuses a database that contains a migration version it does not
+  know (`ErrUnknownVersion`), or whose recorded name or checksum differs
+  (`ErrDrift`). So **starting a newer control plane upgrades the schema in place,
+  and the older binary can no longer start against that database**. This is the
+  only downgrade protection that exists. Release verification has none.
+- `vmctl diagnostics` and `vmctl auth recover` only verify the schema
+  (`migrations.Verify`). They never migrate.
+
+Before you start a newer control-plane binary against an existing database, take
+a backup with the **current** release. `control-plane-recovery backup` refuses
+when its embedded migrations differ from the database's
+([backup and restore](backup-restore.md)). The only way back after a schema
+upgrade is a restore of that backup into a separate fresh installation. No
+in-place rollback exists.
+
+Development Compose is not an upgrade path. Its initializer refuses existing
+volumes ([Compose](../control-plane-compose.md)).
+
+## Rollback limits
+
+- Node services: no rollback or uninstall command. A failed apply keeps its
+  intent and every owned file ([install](install.md#what-apply-does)).
+- Managed IPv4 forwarding is the only installer change with an explicit
+  rollback: `vmctl node network-recover`, same boot only
+  ([uninstall](uninstall.md#managed-ipv4-forwarding)).
+- Control plane: see above. A restore, not a rollback.
+- Releases: an older signed release still verifies if you name it explicitly.
+  Nothing prevents you from installing it fresh, and nothing makes it safe
+  against a newer schema.

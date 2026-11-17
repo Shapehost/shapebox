@@ -1,0 +1,35 @@
+# Backup and restore
+
+The procedure is the M7-01 runbook:
+**[Control-plane disaster recovery](../runbooks/disaster-recovery.md)**. It is
+authoritative. This page lists only the constraints an operator must plan for.
+Status: source implementation with a local measured drill. No installed lab or
+production restore is credited.
+
+- **Tool.** `control-plane-recovery` (`cmd/control-plane-recovery`), with the
+  subcommands `generate-wrapping-key`, `export-keys`, `backup`, `verify-backup`
+  and `restore`. It is **not** in the signed release archive, so build it from
+  the same reviewed source as the installed release
+  ([known gaps](known-gaps.md#release-and-supply-chain)).
+- **Version match.** `backup` refuses when the release's embedded migrations
+  differ from the database's `schema_migrations`. Take the backup *before* you
+  start a newer control plane ([upgrade](upgrade.md#control-plane)).
+- **Three parts, stored separately.** The metadata backup directory, the
+  encrypted key bundle (node CA and execution signing key), and the wrapping key.
+  None of them belongs in Git, tickets or logs.
+- **Restore goes into a separate, fresh installation.** There is no in-place
+  restore. The default `fenced` mode revokes every node identity and session, and
+  requires a new `external_origin`. Hosts are then re-enrolled with new
+  identities. `takeover` keeps node identities and needs a protected attestation
+  that the original is fenced and accepted no writes after the backup.
+- **Startup gate.** Keep `recovery_receipt_file` in the restored configuration
+  for the life of the installation. Never remove it.
+- **What is not recovered.** RAM state of running machines, locally suspended
+  checkpoints, and local disk snapshots. Only verified remote publications that
+  the backup references are restorable.
+- **Node-side state is not backed up by any tool.** That covers
+  `DATA/service-agent`, the install journal and runtime directories. A lost node
+  is re-enrolled, not restored.
+
+Retained-schema backups for lab recovery use a separate runbook
+([retained-schema backup](../runbooks/retained-schema-backup.md)).
