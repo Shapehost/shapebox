@@ -56,8 +56,7 @@ func readOrdinaryResumeRecovery(ctx context.Context, tx *sql.Tx, operation strin
 	return out, nil
 }
 
-// Private until preparation, execution, completion and operator transport are
-// composed. Admission fences future original grants and late completion; it
+// Admission fences future original grants and late completion; it
 // does not cancel already-running work, manufacture an exit, or release holds.
 func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, project, machine, key string, in OrdinaryResumeRecoveryAdmission) (OrdinaryResumeRecoveryOperation, bool, error) {
 	var zero OrdinaryResumeRecoveryOperation
