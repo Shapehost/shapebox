@@ -77,3 +77,26 @@ func TestOrdinaryResumeDisposalContracts(t *testing.T) {
 		t.Fatal("disposal before terminal drain")
 	}
 }
+
+func TestOrdinaryResumeDisposalRepairChangesSignedPreimage(t *testing.T) {
+	c, e, r := ordinaryDisposalFixture()
+	repair := OrdinaryResumeDisposalRepair{Generation: 1, OperationID: strings.Repeat("9", 32), PriorExecutionSHA256: e.SHA256()}
+	q := OrdinaryResumeDisposalPreparationRequest{Version: 1, Command: c, IssuedAt: c.IssuedAt, ExpiresAt: c.IssuedAt.Add(time.Minute)}
+	original := q.SHA256()
+	q.Repair = repair
+	if !q.Valid() || q.SHA256() == original {
+		t.Fatal("repair generation omitted from signed preparation")
+	}
+	repaired := e
+	repaired.Preparation.Repair = repair
+	repaired.Preparation.RequestSHA256 = q.SHA256()
+	if !repaired.Valid() || repaired.SHA256() == e.SHA256() || repaired.AcceptsResult(r) {
+		t.Fatal("repair execution did not fence original result")
+	}
+	for _, bad := range []OrdinaryResumeDisposalRepair{{Generation: 1}, {Generation: 17, OperationID: repair.OperationID, PriorExecutionSHA256: repair.PriorExecutionSHA256}, {Generation: 1, OperationID: c.OperationID, PriorExecutionSHA256: repair.PriorExecutionSHA256}} {
+		q.Repair = bad
+		if q.Valid() {
+			t.Fatal("invalid repair accepted")
+		}
+	}
+}
