@@ -1,0 +1,77 @@
+# Android ADB exposure, limitations and fork disclosure
+
+This change covers the source-level parts of tracker items M6-05 (ADB exposure, raw ADB permission, ARM/Google limitations, promotion) and M6-03 (snapshot/fork coverage of `/data/android` and every writable mount, fork disclosure). It is source and local-test evidence only. **Managed-device runtime acceptance for both items is still open**: nothing here has run on a managed Firecracker Android node.
+
+## ADB exposure (M6-05)
+
+The fixed profile publishes exactly one Docker port: container `5555/tcp` on guest loopback `127.0.0.1:5555`. The guest ADB server listens on `127.0.0.1:5037`. Shared helpers in `internal/androidruntime/exposure.go` now back both startup and readiness:
+
+- `ValidPortBindings` checks the configured `HostConfig.PortBindings`. It must hold exactly one key, `5555/tcp`, with exactly one binding to `127.0.0.1:5555`. It refuses wildcard (`""`, `0.0.0.0`), IPv6 (`::`, `::1`), dual-stack, ephemeral and other host ports, UDP, `5037/tcp`, and any extra container port.
+- `ValidRuntimePorts` checks Docker's live `NetworkSettings.Ports`. It ignores image-exposed ports that have no host binding. Any actual host binding other than the single loopback ADB publication is refused, and a running container must report that publication. Startup (`validContainer`) and readiness both use this check.
+- `ADBListeners` parses `ss -H -ltn`, which shows listening sockets, not just what Docker was asked to publish. Any listener on 5555 or 5037 must be exactly `127.0.0.1`. Wildcard IPv4, `*`, `[::]`, `[::1]`, IPv4-mapped, interface-scoped, other loopback or guest addresses, and unparseable rows all fail closed. Listeners on unrelated ports are outside this policy, so a user process listening elsewhere does not mark the device unready.
+- Readiness (`androidLoopback`) also refuses `PublishAllPorts` and any network mode other than `bridge`.
+- Startup still requires the existing iptables/ip6tables `INPUT` drops for 5037/5555 and the IPv4 `DOCKER-USER` drop for 5555 before it lists images or does any container work. New tests prove that if a rule is missing and inserting it is refused, startup stops at `firewall_input`/`firewall_forward` and makes no Docker call. Readiness does not re-observe iptables; that check is still a startup check only, and this change adds no new runtime commands.
+
+### No raw ADB route; raw ADB requires a stronger role
+
+No control-plane or node route forwards ADB. `TestADBReferencesAreGuestSideOnly` scans every non-test Go file under `internal/` and `cmd/`. Only `internal/androidruntime` (guest startup) and `internal/guestprotocol` (guest agent) may name ports 5555/5037, `/usr/bin/adb` or ADB forwarding verbs. The Android HTTP router handles only `android/actions`, and the bounded `androidops` actions (describe, orientation, text, list, logcat, launch, uninstall, install) accept no argv, shell, ADB options or transport.
+
+Before this change, the generic guest routes (exec, guest files, PTY terminals and HTTP previews) were open to the ordinary control role (owner/admin/operator) on Android machines too. Inside the guest each of them reaches root, the loopback ADB server and Docker, so they amounted to raw ADB at the control role. They are now refused at admission for any machine whose template has the Android runtime shape or whose artifacts carry the Android kernel: `machines.ErrRawAndroidAccess` → HTTP 403 `raw_android_access_not_offered`. The PostgreSQL test shows that each refusal leaves no durable row. Bounded Android actions, the Android viewer and APK file streaming (confined beneath the file-stream workspace) are unchanged.
+
+**Decision:** raw ADB is not offered, and this change builds no tunnel. If it is ever added, it must be a separate private, session-scoped capability that requires a role stronger than control. It must never be reached through the generic guest routes. The limitations block reports `raw_adb: false` and `adb_exposure: "guest_loopback_only"`.
+
+## Limitations block (M6-05)
+
+Template discovery (`GET /v1/projects/{project}/machine-templates`) adds an `android` object to every template with the Android runtime shape. It has four parts:
+
+- `limitations`: `version`, `native_abis: ["x86_64"]`, `arm_translation: false`, `google_play_services: false`, `play_store: false`, `play_integrity: false`, `rendering: "software"`, `gpu_acceleration: false`, a fixed 720×1280 display (`display_resizable: false`, portrait/landscape rotation only), `raw_adb: false`, `adb_exposure`, `runtime_acceptance: "pending"`, plus human-readable `statements`.
+- `snapshot_disks` and `writable_mounts` (see below).
+- `fork_disclosure` (see below).
+
+Non-Android templates do not carry this object. `runtime_acceptance: "pending"` is a fixed source value, not a value computed from evidence. Changing it requires a reviewed code change after managed-device acceptance. The block describes the pinned profile; it is not a qualification receipt and does not promote a template version. Template promotion still depends on the existing qualified runtime profile, artifact policy and node qualification gates. This change does not add any promotion path.
+
+The project UI shows the statements under the template details and at the top of the Android applications panel. The statements are rendered as text only. If the block is missing, malformed or claims `raw_adb`, the panel shows "treat this template as unqualified".
+
+## Snapshot and fork coverage (M6-03)
+
+`internal/androidruntime/storage_layout.go` declares the complete persistent writable mount set:
+
+| Path | Disk | Device | Container path |
+| --- | --- | --- | --- |
+| `/` | root | `/dev/vda` | — |
+| `/data` | data | `/dev/vdb` | — |
+| `/data/android` | data | `/dev/vdb` | `/data` |
+
+Container layers (`/data/runtime/docker`), containerd state and the import directory are directories on the data disk (`StoragePaths`), not separate mounts. A full-machine snapshot captures exactly `root` and `data` (`hostruntime.SnapshotManifest.Root/Data`). Source-level tests bind all of the following to this one table:
+
+- The table spans exactly the snapshot disks, and `/data/android` sits on the data disk as the container's `/data`.
+- The `docker create` argv carries exactly one `--mount` (this bind) and one `--publish` (loopback ADB), with no `-v`, `--volume` or `--tmpfs`.
+- Startup `VerifyStorage` derives its path list and block devices from the table.
+- Readiness refuses Docker `Binds`, `Tmpfs`, `VolumesFrom`, extra or anonymous volumes, or a moved bind target. The existing mountinfo checks still refuse persistent writable mounts outside the root/data devices.
+
+**Admission:** `guestprotocol.AndroidProfile` accepts an optional `writable_mounts` declaration. `Valid()` (and therefore the guest agent's strict profile loader) refuses any profile whose declared set is not exactly the table. That includes a third disk, a device that does not match its disk, data-disk paths outside `/data`, root-disk submounts, unclean paths, extra container binds, and missing or empty sets. A valid explicit declaration hashes the same as its absence, so the pinned image profile and the host's `AndroidGuestProfileSHA256` binding are unchanged. Unknown storage fields are still refused by `DisallowUnknownFields`.
+
+### Fork disclosure
+
+A fork (snapshot or publication restore) copies the root and data disks byte for byte. For Android templates, the restore response (`POST .../snapshots/{id}/restore`, `POST .../publications/{id}/restore`) includes `fork_disclosure`. The same disclosure appears in template discovery, on Android snapshot rows in the recovery UI, in the post-restore message and in the Android panel:
+
+- **Copied:** Android user data, installed apps and app data, Android device identifiers (for example ANDROID_ID/SSAID and app-generated install IDs), signed-in accounts and app credentials/tokens, Android keystore keys, ADB keys, and container/Docker identity.
+- **Reset:** only the Linux guest's platform identity: machine-id, hostname, D-Bus machine-id, systemd random seed and SSH host keys (`guestbootstrap.ResetIdentity`).
+
+A fork and its source can therefore present as the same Android device and share app sessions. The disclosure is read after the restore commits. If that read fails, the API returns an error and does not report the restore as accepted. Retrying with the same key replays the admitted machine together with its disclosure.
+
+## Validation
+
+See the PR description for exact commands and results. Coverage includes:
+
+- native Go tests for `androidruntime`, `guestprotocol`, `machines` and `httpapi`;
+- Linux ARM64 test binaries for `androidruntime` and the Android/ADB selection of `guestprotocol`, run in a disposable read-only, network-less, non-root Debian container;
+- PostgreSQL 16 integration tests, including the raw-access refusals, the template discovery block and the HTTP restore disclosure;
+- Node tests for `android_ui_test.mjs`.
+
+## Still required (runtime acceptance)
+
+- On a managed Android node: capture `docker inspect` and `ss -H -ltn` and confirm that live `NetworkSettings.Ports` reports exactly the loopback publication and that readiness reaches `ready` with the stricter checks. Confirm that no ADB port is reachable from outside the guest (IPv4 and IPv6) and that the iptables rules are present.
+- Confirm that generic exec, file, terminal and preview requests return 403 against a real Android machine, and that bounded actions, the viewer and APK upload still work.
+- Run the full snapshot → fork → boot cycle on Android. Verify that installed apps and their data survive in the fork, record which Android identifiers are copied and what the platform reset changed, and attach the evidence before any template version is promoted.
+- APK install, UI automation, app persistence and repeated suspend/resume (plan §11) remain promotion prerequisites.

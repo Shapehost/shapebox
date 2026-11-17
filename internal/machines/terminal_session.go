@@ -169,6 +169,9 @@ func (s *Store) CreateTerminal(ctx context.Context, p auth.Principal, project, m
 	if e != nil {
 		return empty, false, e
 	}
+	if e = refuseRawAndroid(current); e != nil {
+		return empty, false, e
+	}
 	var total, live, authLive int
 	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM terminal_sessions WHERE project_id=$1),(SELECT count(*) FROM terminal_sessions WHERE machine_id=$2 AND phase<>'closed' AND expires_at>clock_timestamp()),(SELECT count(*) FROM terminal_sessions WHERE auth_session_id=$3 AND phase<>'closed' AND expires_at>clock_timestamp())`, project, machine, p.SessionID).Scan(&total, &live, &authLive)
 	if e != nil {

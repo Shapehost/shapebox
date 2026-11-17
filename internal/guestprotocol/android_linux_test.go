@@ -7,6 +7,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/ccycv/agents-cloud/internal/androidruntime"
 	"image"
 	"image/png"
 	"strings"
@@ -22,6 +23,7 @@ func androidTestContainer(q AndroidObserveRequest, p AndroidProfile) androidCont
 	c.HostConfig.NetworkMode = "bridge"
 	c.HostConfig.Privileged = true
 	_ = json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.HostConfig.PortBindings)
+	_ = json.Unmarshal([]byte(`{"5555/tcp":[{"HostIp":"127.0.0.1","HostPort":"5555"}]}`), &c.NetworkSettings.Ports)
 	_ = json.Unmarshal([]byte(`[{"Type":"bind","Source":"/data/android","Destination":"/data","RW":true}]`), &c.Mounts)
 	c.GraphDriver.Name = "overlay2"
 	c.GraphDriver.Data = map[string]string{"UpperDir": "/data/runtime/docker/overlay2/a/diff", "WorkDir": "/data/runtime/docker/overlay2/a/work", "MergedDir": "/data/runtime/docker/overlay2/a/merged"}
@@ -264,5 +266,87 @@ func TestAndroidReadinessFixedPrivilegedSecurityOptions(t *testing.T) {
 	c.HostConfig.Privileged = false
 	if androidStorage(c, []byte(androidTestMounts), p, verify) == nil {
 		t.Fatal("different privilege profile accepted")
+	}
+}
+
+func TestAndroidADBExposureRefusesNonLoopback(t *testing.T) {
+	p, q := androidFixture()
+	good := "LISTEN 0 4096 127.0.0.1:5555 0.0.0.0:*\nLISTEN 0 4096 127.0.0.1:5037 0.0.0.0:*\nLISTEN 0 4096 127.0.0.53%lo:53 0.0.0.0:*\nLISTEN 0 4096 [::]:8080 [::]:*"
+	if !androidLoopback(androidTestContainer(q, p), []byte(good)) {
+		t.Fatal("loopback-only ADB refused")
+	}
+	for name, socket := range map[string]string{
+		"ipv4-wildcard-device": "0.0.0.0:5555", "ipv6-wildcard-device": "[::]:5555", "ipv6-loopback-device": "[::1]:5555",
+		"any-device": "*:5555", "mapped-device": "[::ffff:127.0.0.1]:5555", "scoped-device": "127.0.0.1%eth0:5555",
+		"other-loopback-device": "127.0.0.2:5555", "guest-address-device": "172.17.0.1:5555",
+		"ipv4-wildcard-server": "0.0.0.0:5037", "ipv6-wildcard-server": "[::]:5037", "any-server": "*:5037",
+		"unparseable": "garbage", "missing-port": "127.0.0.1:",
+	} {
+		t.Run(name, func(t *testing.T) {
+			if androidLoopback(androidTestContainer(q, p), []byte(good+"\nLISTEN 0 4096 "+socket+" *:*")) {
+				t.Fatal("non-loopback ADB listener accepted", socket)
+			}
+		})
+	}
+	for name, mutate := range map[string]func(*androidContainer){
+		"host-network":    func(c *androidContainer) { c.HostConfig.NetworkMode = "host" },
+		"publish-all":     func(c *androidContainer) { c.HostConfig.PublishAllPorts = true },
+		"wildcard-config": func(c *androidContainer) { c.HostConfig.PortBindings["5555/tcp"][0].HostIP = "" },
+		"ipv4-any-config": func(c *androidContainer) { c.HostConfig.PortBindings["5555/tcp"][0].HostIP = "0.0.0.0" },
+		"ipv6-config":     func(c *androidContainer) { c.HostConfig.PortBindings["5555/tcp"][0].HostIP = "::" },
+		"dual-stack-config": func(c *androidContainer) {
+			c.HostConfig.PortBindings["5555/tcp"] = append(c.HostConfig.PortBindings["5555/tcp"], androidruntime.PortBinding{HostIP: "::", HostPort: "5555"})
+		},
+		"other-host-port": func(c *androidContainer) { c.HostConfig.PortBindings["5555/tcp"][0].HostPort = "15555" },
+		"extra-config-port": func(c *androidContainer) {
+			c.HostConfig.PortBindings["8080/tcp"] = []androidruntime.PortBinding{{HostIP: "127.0.0.1", HostPort: "8080"}}
+		},
+		"extra-udp-port": func(c *androidContainer) {
+			c.HostConfig.PortBindings["5555/udp"] = []androidruntime.PortBinding{{HostIP: "127.0.0.1", HostPort: "5555"}}
+		},
+		"live-ipv6": func(c *androidContainer) {
+			c.NetworkSettings.Ports["5555/tcp"] = append(c.NetworkSettings.Ports["5555/tcp"], androidruntime.PortBinding{HostIP: "::", HostPort: "5555"})
+		},
+		"live-wildcard": func(c *androidContainer) { c.NetworkSettings.Ports["5555/tcp"][0].HostIP = "0.0.0.0" },
+		"live-extra-port": func(c *androidContainer) {
+			c.NetworkSettings.Ports["9000/tcp"] = []androidruntime.PortBinding{{HostIP: "127.0.0.1", HostPort: "9000"}}
+		},
+		"live-missing": func(c *androidContainer) { c.NetworkSettings.Ports = nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := androidTestContainer(q, p)
+			mutate(&c)
+			if androidLoopback(c, []byte(good)) {
+				t.Fatal("foreign ADB publication accepted")
+			}
+		})
+	}
+	c := androidTestContainer(q, p)
+	c.NetworkSettings.Ports["8080/tcp"] = nil
+	if !androidLoopback(c, []byte(good)) {
+		t.Fatal("image-exposed unpublished port refused")
+	}
+}
+
+func TestAndroidReadinessRefusesExtraContainerStorage(t *testing.T) {
+	p, q := androidFixture()
+	verify := func([]byte) error { return nil }
+	for name, mutate := range map[string]func(*androidContainer){
+		"bind":         func(c *androidContainer) { c.HostConfig.Binds = []string{"/srv:/srv"} },
+		"tmpfs":        func(c *androidContainer) { c.HostConfig.Tmpfs = map[string]string{"/data/local/tmp": ""} },
+		"volumes-from": func(c *androidContainer) { c.HostConfig.VolumesFrom = []string{"other"} },
+		"wrong-target": func(c *androidContainer) { c.Mounts[0].Destination = "/data/media" },
+		"volume": func(c *androidContainer) {
+			c.Mounts = append(c.Mounts, c.Mounts[0])
+			c.Mounts[1].Type, c.Mounts[1].Source, c.Mounts[1].Destination = "volume", "/var/lib/docker/volumes/x/_data", "/cache"
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := androidTestContainer(q, p)
+			mutate(&c)
+			if androidStorage(c, []byte(androidTestMounts), p, verify) == nil {
+				t.Fatal("container storage outside snapshot set accepted")
+			}
+		})
 	}
 }

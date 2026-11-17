@@ -19,6 +19,7 @@ import (
 type Config struct {
 	OIDC                     *OIDCConfig    `json:"oidc,omitempty"`
 	Preview                  *PreviewConfig `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig `json:"metrics,omitempty"`
 	PublicationBackendID     string         `json:"publication_backend_id,omitempty"`
 	PublicationBackendSHA256 string         `json:"publication_backend_sha256,omitempty"`
 	PublicationBackendScope  string         `json:"publication_backend_scope,omitempty"`
@@ -67,6 +68,9 @@ func (c Config) Validate() error {
 		return e
 	}
 	if e := c.validatePreview(); e != nil {
+		return e
+	}
+	if e := c.validateMetrics(); e != nil {
 		return e
 	}
 	if c.RecoveryReceiptFile != "" {
