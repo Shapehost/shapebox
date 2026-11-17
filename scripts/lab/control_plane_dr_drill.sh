@@ -5,7 +5,7 @@
 # network: a source PostgreSQL 16 server, a separate target PostgreSQL 16
 # server, a runner (PostgreSQL 16 image, for its client tools) and a SeaweedFS
 # 4.53 S3 fixture sharing the runner's loopback. Nothing else is touched and
-# everything owned is removed on exit. Credentials are random, written only to
+# everything owned (including anonymous volumes) is removed on exit. Credentials are random, written only to
 # 0600 files in the private work directory and passed with --env-file.
 #
 #   control_plane_dr_drill.sh test  WORKDIR   # integration test with negatives
@@ -37,7 +37,9 @@ note() { printf '%s %s\n' "$(date -u +%FT%TZ)" "$*" | tee -a "$log"; }
 
 cleanup() {
   status=$?
-  for c in "$s3" "$run" "$src" "$dst"; do docker rm -f "$c" >/dev/null 2>&1 || true; done
+  if [ "$status" -ne 0 ]; then docker logs --tail 80 "$s3" > "$work/s3-fixture.log" 2>&1 || true; fi
+  # -v also removes the anonymous data volumes the images declare.
+  for c in "$s3" "$run" "$src" "$dst"; do docker rm -f -v "$c" >/dev/null 2>&1 || true; done
   docker network rm "$net" >/dev/null 2>&1 || true
   remaining=$(docker ps -a --filter "name=acdr-$id" --format '{{.Names}}' | wc -l | tr -d ' ')
   printf '{"drill_id":"%s","exit_status":%d,"remaining_owned_containers":%s,"network_removed":%s}\n' \
@@ -68,11 +70,13 @@ docker network create --internal "$net" >/dev/null
 docker run -d --name "$src" --network "$net" --env-file "$work/secrets/src.env" -e POSTGRES_DB=agents_cloud "$image_pg" >/dev/null
 docker run -d --name "$dst" --network "$net" --env-file "$work/secrets/dst.env" "$image_pg" >/dev/null
 # Copy rather than bind-mount: the Docker VM may not share this host path.
-docker run -d --name "$run" --network "$net" --entrypoint sleep "$image_pg" infinity >/dev/null
+# Work files live on bounded tmpfs in the runner so the backup's 1 GiB
+# free-space floor does not depend on a shared Docker VM disk.
+docker run -d --name "$run" --network "$net" --tmpfs /tmp:rw,size=2g,mode=1777 --tmpfs /drill:rw,size=2g,mode=700 --entrypoint sleep "$image_pg" infinity >/dev/null
 docker exec "$run" mkdir -p -m 755 /opt/acdr/bin
 docker cp "$work/bin/." "$run:/opt/acdr/bin/"
 docker create --name "$s3" --network "container:$run" "$image_s3" \
-  server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.config=/etc/acdr-s3.json -master.volumeSizeLimitMB=64 -volume.max=8 >/dev/null
+  server -dir=/data -ip=127.0.0.1 -ip.bind=127.0.0.1 -s3 -s3.port=8333 -s3.config=/etc/acdr-s3.json -master.volumeSizeLimitMB=64 -volume.max=8 -volume.minFreeSpace=256MiB >/dev/null
 docker cp "$work/secrets/s3.json" "$s3:/etc/acdr-s3.json"
 docker start "$s3" >/dev/null
 # TCP readiness: the image's temporary init server listens on the socket only.
@@ -102,12 +106,11 @@ fi
 [ "$mode" = drill ] || { echo "unknown mode" >&2; exit 2; }
 # The drill seeds the source through the product flows and leaves the source
 # installation files in /drill/source; the test exits before its cleanup.
-docker exec "$run" mkdir -m 700 /drill
 docker exec --env-file "$work/secrets/test.env" -e AGENTS_DR_DRILL_DIR=/drill -w /tmp "$run" /opt/acdr/bin/machines.test \
   -test.run 'TestControlPlaneDisasterRecoveryDrillSeed$' -test.v -test.count=1 -test.timeout=10m 2>&1 | tee -a "$log"
 # Disaster: the seed's fixture already dropped the source schema; also remove
 # the whole source server so nothing can be read from the original.
-docker rm -f "$src" >/dev/null
+docker rm -f -v "$src" >/dev/null
 note "source server removed; restoring into the separate target server"
 docker cp "$repo/scripts/lab/control_plane_dr_drill_inner.sh" "$run:/drill/inner.sh"
 docker exec --env-file "$work/secrets/test.env" "$run" bash /drill/inner.sh 2>&1 | tee -a "$log"
