@@ -91,6 +91,18 @@ class SystemdStoppedDeliveryTests(unittest.TestCase):
         f=r.RecoveryDelivery(self.work);self.assertFalse(f.run(r.load_config(self.input)))
         self.assertEqual(f.receipt['cli_exit']['ExecMainStatus'],'17',(self.work/'error.txt').read_text());self.assert_closed()
 
+    def test_disposal_commands_preserve_installed_bindings(self):
+        for command in ('ordinary-resume-disposal-deliver','ordinary-resume-disposal-progress','ordinary-resume-disposal-repair-deliver'):
+            with self.subTest(command=command):
+                self.c['command']=command
+                self.c['arguments']={'operation':'b'*32,'command_sha256':'c'*64}
+                if command.endswith('repair-deliver'):self.c['arguments']['repair_operation']='d'*32
+                self.input.write_text(json.dumps(self.c))
+                work=self.root/command;work.mkdir(mode=0o700)
+                f=r.RecoveryDelivery(work);self.assertTrue(f.run(r.load_config(self.input)))
+                self.assertTrue(json.loads((work/'output.json').read_text())['credential_read'])
+                self.assert_closed()
+
     def test_wrapper_crash_recovery_never_reopens_daemon(self):
         for stage in ('override_install_intent','cli_exited','terminal_stop_intent','override_remove_intent'):
             with self.subTest(stage=stage):

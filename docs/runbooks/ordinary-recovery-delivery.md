@@ -38,11 +38,16 @@ ancestors. Required keys are:
 - `helper_config`: exact path/hash pin for the configuration passed directly to
   the running helper's `helper-recovery --config` command.
 - `helper_gid`: the explicit effective helper service GID, 61002 for this lab.
-- `command` and `arguments`: either `ordinary-resume-recovery-deliver` with exactly
-  `operation` and `command_sha256`, or `ordinary-resume-recovery-repair-deliver`
-  with exactly `repair` and `command_sha256`. Operation/repair IDs are 32 lowercase
-  hex characters; hashes are 64. Repair selection requires the separately reviewed
-  repair implementation and its actual CP-issued authorization.
+- `command` and `arguments`: `ordinary-resume-recovery-deliver`,
+  `ordinary-resume-disposal-deliver`, or `ordinary-resume-disposal-progress` with
+  exactly `operation` and `command_sha256`. The progress command is read-only;
+  it does not authorize mutation.
+- `ordinary-resume-recovery-repair-deliver` requires exactly `repair` and
+  `command_sha256`. `ordinary-resume-disposal-repair-deliver` requires exactly
+  `operation`, `command_sha256`, and `repair_operation`; the last becomes the
+  CLI's `--repair-operation` flag. Operation/repair IDs are 32 lowercase hex
+  characters; hashes are 64. Disposal/repair selection requires the separately
+  reviewed product implementation and its actual CP-issued authorization.
 
 The wrapper requires the root helper's process/executable/unit identity to remain
 stable through delivery. A changed helper causes refusal, not termination. It
@@ -112,3 +117,15 @@ All five owned fixture containers were removed and absence verified. These tests
 prove the service-delivery mechanics with synthetic executables, not actual helper
 recovery, KVM, product receipts or installed lab acceptance. Complete helper setup,
 product repair and disposal/cleanup review remain required before lab use.
+
+## Disposal selector validation
+
+The wrapper accepts the three exact disposal delivery/progress/repair commands
+without reopening the ordinary daemon. Thirteen adapter tests pass (0.042s),
+including missing/extra/invalid repair selectors and same-unit disposal delivery.
+An additional real-systemd method exercises all three selectors as UID/GID61002,
+reading the actual credential and state binding and leaving the original node
+stopped with unchanged helper identity (1.533s). It uses the same isolated
+container limits and synthetic binary contract described above; its owned
+container was removed and absence verified. This validates wrapper arguments and
+service mechanics, not the still-separate product disposal/repair implementation.

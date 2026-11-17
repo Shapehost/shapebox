@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 stopped-node wrapper now accepts exact ordinary disposal delivery, read-only progress and explicit repair selectors. Thirteen adapter tests and a real-systemd three-selector test pass while leaving normal admission closed. Product backend/node composition and installed disposal remain unverified. [Delivery procedure](runbooks/ordinary-recovery-delivery.md).
+
 2026-11-17 ordinary failed-copy disposal CP source: a distinct receipt-backed operation now releases only the proven failed initial copy allocation (three checkpoint copy budgets to two), retaining predecessor/machine holds and original resume history. Exact signed-grant, replay, revocation, accounting and predecessor-chain tests passed against PostgreSQL. Protected backend/node composition, explicit interrupted repair and complete source cleanup remain required; no live release. [Contract and evidence](ordinary-resume-disposal.md).
 
 2026-11-17 stopped-node recovery delivery: a separate lab wrapper runs only an exact recovery CLI using the installed node credentials and leaves ordinary admission closed. It refuses pending activation, surviving node descendants, wrong helper mode/GID and uncertain exits; eleven adapter tests and actual isolated systemd credential/failure/four-interruption tests pass. Successful oneshot exit retention and typed credential-binding checks are fixed; installed delivery remains unverified. [Procedure and proof limits](runbooks/ordinary-recovery-delivery.md).
