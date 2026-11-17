@@ -122,7 +122,7 @@ is empty. A skipped run is not storage acceptance.
 
 **Independent review rerun (Go 1.27.3 linux/arm64 container, PostgreSQL 16.15 on
 tmpfs, SeaweedFS 4.53 on tmpfs; after merging the integration branch at
-`2a27a737`).** `go vet ./...` and integration-tagged vet pass. Race tests pass for
+`91bc294f`; the final merge was re-checked with vet, config/cprecovery/control-plane race tests and the PostgreSQL machines `Publication|Observability` and httpapi authz/publication/readiness/maintenance sets).** `go vet ./...` and integration-tagged vet pass. Race tests pass for
 snapshotpublication, snapshotstore (incl. both SeaweedFS contract tests),
 publicationconfig, config, serviceinstall, cprecovery, cmd/control-plane,
 `nodeclient -run 'Publication|Collection|Multipart'`, and PostgreSQL
