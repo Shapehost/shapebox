@@ -450,21 +450,25 @@ class WorldTest(unittest.TestCase):
 
 ENDPOINT_JSON = D + '/archive-window/endpoint.json'
 HASH = '4c643819177b0bee831a7f5025552d6f4a0b807b60ec69a630cd790d4d236d46'
-# The endpoint payload output from the first phase 3 window, as the old driver saw it.
+# The endpoint payload output from the first phase 3 window, as the old driver saw it:
+# lines 1-5 of labop-witness-3-window-20261117-1/endpoint-call.out, verbatim. Line 6
+# carried endpoint.json as base64; its content stays out of Git, so a stand-in is used.
 OLD_ENDPOINT_OUTPUT = (
-    't_endpoint_start 2026-11-17T19:24:52.100000000Z\n'
-    '{"endpoint_observation_sha256":"%s","execution_allowed":false,"observed":true,"sequence":8249}\n'
-    't_endpoint_done 2026-11-17T19:24:54.200000000Z\n'
+    't_endpoint_start 2026-11-17T19:24:54.038078156Z\n'
+    '{"endpoint_observation_sha256": "%s", "execution_allowed": false, "observed": true, "sequence": 8249}\n'
+    't_endpoint_done 2026-11-17T19:24:54.177957060Z\n'
     '%s  %s\n'
-    '600 root:root 1 2215 %s\n'
+    '600 root:root 1 783 %s\n'
     'ENDPOINT_B64 e30K\n') % (HASH, HASH, ENDPOINT_JSON, ENDPOINT_JSON)
+# What `grep 'archive-window/endpoint.json$' | cut -c1-64` produced in that window.
+OLD_EXTRACTED = HASH + '\n' + '600 root:root 1 783 /opt/agents-cloud-witness-d03-f5db89f9088d/a'
 
 
 class GrepRegressionTest(unittest.TestCase):
     def test_old_extraction_matched_two_lines(self):
         # window-driver.sh: ES=$(grep 'archive-window/endpoint.json$' out | cut -c1-64)
         old = '\n'.join(l[:64] for l in OLD_ENDPOINT_OUTPUT.splitlines() if re.search('archive-window/endpoint.json$', l))
-        self.assertEqual(old.count('\n'), 1)
+        self.assertEqual(old, OLD_EXTRACTED)
         self.assertNotEqual(old, HASH)  # the false stop: endpoint_transfer_hash
 
     def test_new_extraction_takes_only_the_sha256sum_line(self):
@@ -691,6 +695,49 @@ class WindowTest(WorldTest):
         self.assertIn('ARCHIVE_OUTCOME_UNKNOWN', out)
         self.assertNotIn('archive NOT run', out)
         self.assertEqual(sum(c['archive'] for c in self.w.ssh_calls()), 1)
+
+    def interrupt_on(self, archive: bool):
+        real = d.Transport.endpoint
+
+        def endpoint(tx, script, timeout=900, archive_call=False, **kw):
+            archive_call = kw.get('archive', archive_call)
+            if archive_call == archive:
+                if archive_call:
+                    tx.archive_dispatched = True
+                raise KeyboardInterrupt()
+            return real(tx, script, timeout=timeout, archive=archive_call)
+        return mock.patch.object(d.Transport, 'endpoint', endpoint)
+
+    def test_interrupt_after_dispatch_is_unknown_not_retried(self):
+        with self.interrupt_on(archive=True):
+            rc, out = self.w.run('window')
+        self.assertEqual(rc, 4, out)
+        self.assertIn('ARCHIVE_OUTCOME_UNKNOWN: interrupted after dispatch. Do not rerun.', out)
+        self.assertNotIn('archive NOT run', out)
+        self.assertTrue((self.w.record() / 'archive-dispatched').exists())
+
+    def test_interrupt_before_dispatch_fails_closed(self):
+        with self.interrupt_on(archive=False):
+            rc, out = self.w.run('window')
+        self.assertStopped(rc, out, 'interrupted')
+        self.assertFalse((self.w.record() / 'archive-dispatched').exists())
+
+    def test_rerun_after_unconfirmed_archive_never_dispatches_again(self):
+        self.w.control['archive_rc'] = 1
+        rc, out = self.w.run('window')
+        self.assertEqual(rc, 4, out)
+        rc, out = self.w.run('window')  # a new record dir, the same lab02 outdir
+        self.assertEqual(rc, 1, out)
+        self.assertIn('STOP lab02_window_stop_outdir_not_empty', out)
+        self.assertIn('(archive NOT run)', out)
+        self.assertEqual(len(self.w.archive_calls()), 1)
+        self.assertEqual(sum(c['archive'] for c in self.w.ssh_calls()), 1)
+
+    def test_local_check_needs_the_helper_check_ok(self):
+        with mock.patch.object(d, 'render_helper', return_value='pass'):
+            rc, out = self.w.run('window')
+        self.assertStopped(rc, out, 'local_check_ok')
+        self.assertEqual(self.w.ssh_calls(), [])
 
     def test_unexpected_error_before_dispatch_fails_closed(self):
         with mock.patch.object(d, 'gate_plan', side_effect=RuntimeError('boom')):

@@ -33,6 +33,7 @@ import hashlib
 import json
 import os
 import re
+import signal
 import stat
 import subprocess
 import sys
@@ -835,7 +836,9 @@ def local_checks(cfg: Config, pins: Pins, extra: List[dict]) -> bytes:
     helper = render_helper('', (os.getuid(), os.getgid()), 'systemctl')
     r = subprocess.run([sys.executable, '-I', '-c', helper, 'check', b64json({'label': 'local', 'checks': checks})],
                        stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
-    parse_payload(Result(r.returncode, r.stdout.decode('utf-8', 'replace') + 'PAYLOAD_OK local\n'), 'local')
+    parsed = parse_payload(Result(r.returncode, r.stdout.decode('utf-8', 'replace') + 'PAYLOAD_OK local\n'), 'local')
+    # PAYLOAD_OK is synthetic here, so the helper's own CHECK_OK line is the proof that the checks ran.
+    require(parsed.items['check'] == [('local',)], 'local_check_ok')
     raw = read_file(manifest)
     require(hashlib.sha256(raw).hexdigest() == pins.manifest_sha256, 'local_manifest_file')
     return raw
@@ -1353,9 +1356,19 @@ def parse_args(argv: Optional[List[str]]):
 COMMANDS = {'precheck': cmd_precheck, 'restage': cmd_restage, 'window': cmd_window}
 
 
+class Interrupted(KeyboardInterrupt):
+    """SIGTERM or SIGHUP, handled like Ctrl-C."""
+
+
+def _interrupt(signum, frame):
+    raise Interrupted()
+
+
 def main(argv: Optional[List[str]] = None, pins: Pins = PRODUCTION_PINS, layout: Layout = PRODUCTION_LAYOUT,
          transport: Optional[Transport] = None) -> int:
     os.umask(0o077)
+    for sig in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, _interrupt)
     command, cfg = parse_args(argv)
     tx = None
     try:
@@ -1367,6 +1380,13 @@ def main(argv: Optional[List[str]] = None, pins: Pins = PRODUCTION_PINS, layout:
             say('ARCHIVE_OUTCOME_UNKNOWN: %s after dispatch. Do not rerun.' % stop.code)
             return 4
         say('STOP %s%s (archive NOT run)' % (stop.code, ' [' + stop.detail + ']' if stop.detail else ''))
+        return 1
+    except KeyboardInterrupt:
+        # Ctrl-C, SIGTERM or SIGHUP. After dispatch the remote archive may have run, or may be running.
+        if tx is not None and tx.archive_dispatched:
+            say('ARCHIVE_OUTCOME_UNKNOWN: interrupted after dispatch. Do not rerun.')
+            return 4
+        say('STOP interrupted (archive NOT run)')
         return 1
     except Exception as error:  # fail closed on anything unexpected
         if tx is not None and tx.archive_dispatched:
