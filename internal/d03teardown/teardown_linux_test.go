@@ -250,7 +250,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	root := t.TempDir()
 	os.Chmod(root, 0o755)
-	e := &Env{Root: root, Rename: renameNoReplace}
+	e := &Env{Root: root, Rename: renameNoReplace, MountID: mountID}
 	f := &fixture{t: t, env: e}
 	f.host = newFakeHost(e)
 	e.Host = f.host
@@ -345,6 +345,19 @@ func newFixture(t *testing.T) *fixture {
 	setPin(t, &BackupDumpSHA256, f.file(BackupDump, "PGDMP-dump", 0o600))
 	f.file(BackupRoot+"/attempt-2/receipt.json", `{"validated":true}`, 0o600)
 	return f
+}
+
+// otherMount makes one logical path report a different mount identity, as a
+// bind mount or separate filesystem would.
+func (f *fixture) otherMount(logical string) {
+	orig := f.env.MountID
+	f.env.MountID = func(p string) (uint64, error) {
+		id, err := orig(p)
+		if p == f.env.path(logical) {
+			id++
+		}
+		return id, err
+	}
 }
 
 func (f *fixture) plan() string {
@@ -521,12 +534,31 @@ func TestPlanRefusals(t *testing.T) {
 			u.ActiveState, u.MainPID = "active", 5
 			f.host.units[NodeUnit] = u
 		},
-		"forwarding rolled back": func(f *fixture) { f.host.fwd = "rolled_back" },
-		"forwarding interrupted": func(f *fixture) { f.host.fwd = "interrupted" },
-		"workspace not drained":  func(f *fixture) { f.host.workspaceErr = errors.New("unfinished checkpoint lineage") },
-		"firewall rule":          func(f *fixture) { f.host.fw.NftablesLines = 3 },
-		"managed netns":          func(f *fixture) { f.host.netns = []string{"ac-0a509735"} },
-		"mount under source":     func(f *fixture) { f.host.mounts = []string{MountTarget} },
+		"forwarding rolled back":         func(f *fixture) { f.host.fwd = "rolled_back" },
+		"forwarding interrupted":         func(f *fixture) { f.host.fwd = "interrupted" },
+		"workspace not drained":          func(f *fixture) { f.host.workspaceErr = errors.New("unfinished checkpoint lineage") },
+		"firewall rule":                  func(f *fixture) { f.host.fw.NftablesLines = 3 },
+		"managed netns":                  func(f *fixture) { f.host.netns = []string{"ac-0a509735"} },
+		"mount under source":             func(f *fixture) { f.host.mounts = []string{MountTarget} },
+		"source on another mount":        func(f *fixture) { f.otherMount(WorkDir) },
+		"anchor holder on another mount": func(f *fixture) { f.otherMount("/var/lib") },
+		"writable source parent":         func(f *fixture) { os.Chmod(f.env.path(DataRoot+"/runs"), 0o775) },
+		"foreign-owned anchor holder":    func(f *fixture) { f.chown("/opt", 1000, 0) },
+		"helper stop propagates to unrelated unit": func(f *fixture) {
+			u := f.host.units[HelperUnit]
+			u.Coupled = []string{"RequiredBy:" + ObjectStoreUnit}
+			f.host.units[HelperUnit] = u
+		},
+		"helper upheld": func(f *fixture) {
+			u := f.host.units[HelperUnit]
+			u.Coupled = []string{"UpheldBy:" + NodeUnit}
+			f.host.units[HelperUnit] = u
+		},
+		"network stop starts a unit": func(f *fixture) {
+			u := f.host.units[NetworkUnit]
+			u.Coupled = []string{"OnSuccess:other.service"}
+			f.host.units[NetworkUnit] = u
+		},
 		"symlink in tree": func(f *fixture) {
 			os.Symlink("/etc/shadow", f.env.path(WorkDir+"/escape"))
 		},
@@ -669,6 +701,42 @@ func TestApplyRefusals(t *testing.T) {
 			f.dir(Anchors[1], 0o700)
 			f.dir(Anchors[1]+"/work", 0o700)
 		}, func(t *testing.T, f *fixture) { noArchive(t, f) }},
+		{"source moved to another mount after plan", func(f *fixture, _ *string) { f.otherMount(ManagedRun) }, func(t *testing.T, f *fixture) {
+			if f.host.recovers != 1 {
+				t.Fatal("expected service steps before archive refusal")
+			}
+			noArchive(t, f)
+		}},
+		{"anchor holder made writable after plan", func(f *fixture, _ *string) { os.Chmod(f.env.path(DataRoot), 0o775) }, func(t *testing.T, f *fixture) { noArchive(t, f) }},
+		{"helper stop coupled after plan", func(f *fixture, _ *string) {
+			u := f.host.units[HelperUnit]
+			u.Coupled = []string{"BoundBy:ssh.service"}
+			f.host.units[HelperUnit] = u
+		}, noMutation},
+		{"network stop coupled after plan", func(f *fixture, _ *string) {
+			u := f.host.units[NetworkUnit]
+			u.Coupled = []string{"PropagatesStopTo:ssh.service"}
+			f.host.units[NetworkUnit] = u
+		}, func(t *testing.T, f *fixture) {
+			if f.host.stops[NetworkUnit] != 0 {
+				t.Fatal("network unit stopped despite unrelated stop coupling")
+			}
+			noArchive(t, f)
+		}},
+		{"manifest preserved set edited", func(f *fixture, sha *string) {
+			var m Manifest
+			if err := f.env.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
+				f.t.Fatal(err)
+			}
+			delete(m.Preserved, BackupRoot)
+			delete(m.Listings, "/opt")
+			os.Remove(f.env.path(StateDir + "/" + manifestName))
+			if err := f.env.writeNew(StateDir+"/"+manifestName, m); err != nil {
+				f.t.Fatal(err)
+			}
+			r, _ := f.env.fileRecord(StateDir+"/"+manifestName, f.env.rootOnly())
+			*sha = r.SHA256
+		}, noMutation},
 		{"foreign anchor", func(f *fixture, _ *string) {
 			f.dir(Anchors[3]+anchorCreatingFx, 0o700)
 			f.file(Anchors[3]+anchorCreatingFx+"/"+anchorOwnerName, `{"manifest_sha256":"`+strings.Repeat("f", 64)+`","run_id":"other"}`, 0o600)
@@ -760,5 +828,72 @@ func TestRenameNoReplaceKeepsInodeAndRefusesTarget(t *testing.T) {
 	s2, _ := os.Stat(dst)
 	if s1.Sys().(*syscall.Stat_t).Ino != s2.Sys().(*syscall.Stat_t).Ino {
 		t.Fatal("inode not preserved")
+	}
+}
+
+func TestApplyToleratesHelperPIDReuseAfterStop(t *testing.T) {
+	f := newFixture(t)
+	sha := f.plan()
+	f.env.Fault = func(p string) error {
+		if p == "helper-stop:after-stop" {
+			f.host.extra = append(f.host.extra, Process{PID: HelperPID, PPID: 1, UIDs: []uint32{1000, 1000, 1000, 1000}, GIDs: []uint32{1000, 1000, 1000, 1000}, StartTicks: HelperStartTicks + 99, Exe: "/usr/bin/sleep", Cgroup: "/user.slice/user-1000.slice"})
+		}
+		return nil
+	}
+	r, err := f.env.Apply(context.Background(), sha)
+	if err != nil {
+		t.Fatal("unrelated reuse of the helper PID blocked apply:", err)
+	}
+	f.assertComplete(r)
+}
+
+func TestApplyRefusesSurvivingHelperIdentity(t *testing.T) {
+	f := newFixture(t)
+	sha := f.plan()
+	f.env.Fault = func(p string) error {
+		if p == "helper-stop:after-stop" {
+			f.host.extra = append(f.host.extra, Process{PID: HelperPID, PPID: 1, UIDs: []uint32{0, 0, 0, 0}, GIDs: []uint32{0, 0, 0, 0}, StartTicks: HelperStartTicks, Exe: "/usr/bin/sleep", Cgroup: "/init.scope"})
+		}
+		return nil
+	}
+	if _, err := f.env.Apply(context.Background(), sha); err == nil {
+		t.Fatal("helper start identity survived the stop but apply continued")
+	}
+	if f.host.recovers != 0 {
+		t.Fatal("forwarding rolled back while the helper identity remained")
+	}
+}
+
+func TestPlanReportsServiceOwnedPreservedFiles(t *testing.T) {
+	f := newFixture(t)
+	f.chown(ReportDir+"/service.log", ServiceUID, ServiceGID)
+	_, m, err := f.env.Plan(context.Background(), BootID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, p := range m.OrphanedOwnership {
+		if p == ReportDir+"/service.log" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("service-owned preserved file not reported", m.OrphanedOwnership)
+	}
+}
+
+func TestMountIDIsStableWithinOneMount(t *testing.T) {
+	d := t.TempDir()
+	os.Mkdir(filepath.Join(d, "a"), 0o700)
+	os.Symlink("/proc", filepath.Join(d, "l"))
+	a, err1 := mountID(d)
+	b, err2 := mountID(filepath.Join(d, "a"))
+	c, err3 := mountID(filepath.Join(d, "l"))
+	p, err4 := mountID("/proc/self")
+	if err1 != nil || err2 != nil || err3 != nil || err4 != nil || a == 0 || a != b || a != c {
+		t.Fatal("mount identity", a, b, c, err1, err2, err3)
+	}
+	if p == a {
+		t.Fatal("procfs reported the same mount identity as the temporary directory")
 	}
 }

@@ -23,11 +23,16 @@ type Env struct {
 	RootGID uint32
 	Host    Host
 	Rename  func(source, target string) error
+	// MountID returns the mount identity (statx STATX_MNT_ID) of a path
+	// without following a final symlink. A nil MountID refuses every move.
+	MountID func(path string) (uint64, error)
 	// Fault simulates interruption at named points in tests; nil in production.
 	Fault func(point string) error
 }
 
-func Production(h Host) *Env { return &Env{Root: "/", Host: h, Rename: renameNoReplace} }
+func Production(h Host) *Env {
+	return &Env{Root: "/", Host: h, Rename: renameNoReplace, MountID: mountID}
+}
 
 func (e *Env) path(logical string) string {
 	if e.Root == "/" {
@@ -165,6 +170,25 @@ func loadedFrom(name string) func(UnitState) bool {
 }
 func stopped(u UnitState) bool { return u.ActiveState == "inactive" && u.MainPID == 0 }
 
+// stopIsolated reports whether `systemctl stop` of this unit can only
+// propagate to the installation units, and nothing can start or re-activate
+// a unit in response (OnSuccess=, OnFailure=, Upholds=, triggers).
+func stopIsolated(u UnitState) bool {
+	install := map[string]bool{NodeUnit: true, HelperUnit: true, NetworkUnit: true}
+	for _, c := range u.Coupled {
+		prop, unit, _ := strings.Cut(c, ":")
+		switch prop {
+		case "RequiredBy", "RequisiteOf", "BoundBy", "ConsistsOf", "PropagatesStopTo":
+			if !install[unit] {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
 func isExactHelper(p Process) bool {
 	want := expectedHelper()
 	return p.PID == want.PID && p.StartTicks == want.StartTicks && p.Exe == want.Exe && reflect.DeepEqual(p.Cmdline, want.Cmdline) && p.Cgroup == want.Cgroup
@@ -241,8 +265,11 @@ func (e *Env) processGuard(allowHelper bool) error {
 		if allowHelper && isExactHelper(p) {
 			continue
 		}
-		if p.PID == HelperPID && !isExactHelper(p) {
+		if allowHelper && p.PID == HelperPID && !isExactHelper(p) {
 			return errors.New("process 19789 is not the exact recovery helper identity")
+		}
+		if !allowHelper && p.PID == HelperPID && p.StartTicks == HelperStartTicks {
+			return errors.New("recovery helper 19789 remains")
 		}
 		if allowHelper && (cgroupUnder(p.Cgroup, HelperCgroup) || descends(p)) {
 			return fmt.Errorf("recovery helper descendant or cgroup member %d remains", p.PID)
@@ -260,7 +287,7 @@ func (e *Env) processGuard(allowHelper bool) error {
 func (e *Env) checkHelperRunning(ctx context.Context) (HelperIdentity, error) {
 	want := expectedHelper()
 	if _, err := e.unitIs(ctx, HelperUnit, func(u UnitState) bool {
-		return loadedFrom(HelperUnit)(u) && u.ActiveState == "active" && u.SubState == "running" && u.MainPID == HelperPID && u.Restart == "no"
+		return loadedFrom(HelperUnit)(u) && u.ActiveState == "active" && u.SubState == "running" && u.MainPID == HelperPID && u.Restart == "no" && stopIsolated(u)
 	}); err != nil {
 		return want, err
 	}
@@ -330,6 +357,69 @@ func (e *Env) verifyHelperGone(ctx context.Context) error {
 	}
 	if ok, err := exists(e.path(HelperRuntimeDir)); err != nil || ok {
 		return errors.New("recovery helper runtime directory remains")
+	}
+	return nil
+}
+
+// rootProtected requires logical and every ancestor to be a root-owned
+// directory that no other user can write, so only root can redirect a
+// path-based rename beneath it between verification and the move.
+func (e *Env) rootProtected(logical string) error {
+	for p := logical; ; p = filepath.Dir(p) {
+		r, err := e.inventoryRoot(p)
+		if err != nil {
+			return err
+		}
+		if r.Kind != "dir" || r.UID != e.RootUID || r.Mode&0o022 != 0 {
+			return fmt.Errorf("archive path ancestor is not root-protected: %s", p)
+		}
+		if p == "/" {
+			return nil
+		}
+	}
+}
+
+// checkPlacement proves one move can be a same-mount rename before anything
+// is moved: the source and the directory that holds (or will hold) its anchor
+// share one device and one mount, and both parent chains are root-protected.
+func (e *Env) checkPlacement(s EntrySpec) error {
+	anchor := filepath.Dir(s.Target)
+	holder := filepath.Dir(anchor)
+	if err := e.rootProtected(filepath.Dir(s.Source)); err != nil {
+		return err
+	}
+	if err := e.rootProtected(holder); err != nil {
+		return err
+	}
+	if e.MountID == nil {
+		return errors.New("mount identity unavailable")
+	}
+	src, err := e.inventoryRoot(s.Source)
+	if err != nil {
+		return err
+	}
+	srcMnt, err := e.MountID(e.path(s.Source))
+	if err != nil {
+		return err
+	}
+	places := []string{holder}
+	if ok, err := exists(e.path(anchor)); err != nil {
+		return err
+	} else if ok {
+		places = append(places, anchor)
+	}
+	for _, p := range places {
+		r, err := e.inventoryRoot(p)
+		if err != nil {
+			return err
+		}
+		mnt, err := e.MountID(e.path(p))
+		if err != nil {
+			return err
+		}
+		if r.Device != src.Device || mnt != srcMnt {
+			return fmt.Errorf("refusing cross-mount archive of %s to %s", s.Source, p)
+		}
 	}
 	return nil
 }
@@ -720,7 +810,7 @@ func (e *Env) Plan(ctx context.Context, bootID string) (string, *Manifest, error
 		return "", nil, err
 	}
 	if _, err = e.unitIs(ctx, NetworkUnit, func(u UnitState) bool {
-		return loadedFrom(NetworkUnit)(u) && u.ExecStop == "" && u.MainPID == 0 && u.ActiveState == "active" && u.SubState == "exited"
+		return loadedFrom(NetworkUnit)(u) && u.ExecStop == "" && u.MainPID == 0 && u.ActiveState == "active" && u.SubState == "exited" && stopIsolated(u)
 	}); err != nil {
 		return "", nil, err
 	}
@@ -761,6 +851,9 @@ func (e *Env) Plan(ctx context.Context, bootID string) (string, *Manifest, error
 			if s.Link && en.Inventory["."].Target != UnitDir+"/"+filepath.Base(s.Source) {
 				return "", nil, fmt.Errorf("foreign enablement link target at %s", s.Source)
 			}
+			if err = e.checkPlacement(s); err != nil {
+				return "", nil, err
+			}
 		}
 		for _, p := range []string{s.Target, filepath.Dir(s.Target), filepath.Dir(s.Target) + anchorCreatingFx} {
 			if ok, err := exists(e.path(p)); err != nil || ok {
@@ -800,6 +893,13 @@ func (e *Env) Plan(ctx context.Context, bootID string) (string, *Manifest, error
 			return "", nil, err
 		}
 	}
+	for _, p := range preservedTrees {
+		for rel, r := range m.Preserved[p] {
+			if r.UID == ServiceUID || r.GID == ServiceGID {
+				m.OrphanedOwnership = append(m.OrphanedOwnership, filepath.Join(p, rel))
+			}
+		}
+	}
 	for p, sha := range pinnedFiles() {
 		r, err := e.pinned(p, sha)
 		if err != nil {
@@ -830,6 +930,7 @@ func (e *Env) Plan(ctx context.Context, bootID string) (string, *Manifest, error
 			m.OrphanedOwnership = append(m.OrphanedOwnership, d)
 		}
 	}
+	sort.Strings(m.OrphanedOwnership)
 	if m.Account, err = e.Host.Account(ctx); err != nil {
 		return "", nil, err
 	}
@@ -885,6 +986,29 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	for i, en := range m.Entries {
 		if en.EntrySpec != spec[i] || (!en.Present && !en.Optional) || en.Present != (en.Inventory != nil) {
 			return nil, errors.New("manifest allowlist differs")
+		}
+	}
+	want := map[string]bool{}
+	for _, p := range preservedTrees {
+		want[p] = true
+	}
+	for p := range pinnedFiles() {
+		want[p] = true
+	}
+	if len(m.Preserved) != len(want) {
+		return nil, errors.New("manifest preserved set differs")
+	}
+	for p, inv := range m.Preserved {
+		if !want[p] || len(inv) == 0 {
+			return nil, errors.New("manifest preserved set differs")
+		}
+	}
+	if len(m.Listings) != len(preservedListings) {
+		return nil, errors.New("manifest listing set differs")
+	}
+	for _, d := range preservedListings {
+		if _, ok := m.Listings[d]; !ok {
+			return nil, errors.New("manifest listing set differs")
 		}
 	}
 	return &m, nil
@@ -1308,7 +1432,7 @@ func (e *Env) stepNetworkStop(ctx context.Context, m *Manifest, sha string, fwd 
 		return err
 	}
 	u, err := e.unitIs(ctx, NetworkUnit, func(u UnitState) bool {
-		return loadedFrom(NetworkUnit)(u) && u.ExecStop == "" && u.MainPID == 0 && ((u.ActiveState == "active" && u.SubState == "exited") || u.ActiveState == "inactive")
+		return loadedFrom(NetworkUnit)(u) && u.ExecStop == "" && u.MainPID == 0 && ((u.ActiveState == "active" && u.SubState == "exited") || u.ActiveState == "inactive") && stopIsolated(u)
 	})
 	if err != nil {
 		return err
@@ -1466,6 +1590,9 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, restored
 		if ok, err := exists(e.path(en.Target)); err != nil || ok {
 			return nil, fmt.Errorf("archive target already exists: %s", en.Target)
 		}
+		if err = e.checkPlacement(en.EntrySpec); err != nil {
+			return nil, err
+		}
 	}
 	if ok, _, err := e.readStep(stepAnchors, "done", sha); err != nil {
 		return nil, err
@@ -1574,6 +1701,9 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, restored
 			}
 			if anchor.Device != got["."].Device {
 				return nil, fmt.Errorf("refusing cross-device archive of %s", en.Source)
+			}
+			if err = e.checkPlacement(en.EntrySpec); err != nil {
+				return nil, err
 			}
 			if !intent {
 				if err = e.writeStep(step, "intent", sha, binding, true); err != nil {

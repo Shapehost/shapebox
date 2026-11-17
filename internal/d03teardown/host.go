@@ -21,6 +21,9 @@ type UnitState struct {
 	Restart          string `json:"restart"`
 	ExecStop         string `json:"exec_stop"`
 	NeedDaemonReload string `json:"need_daemon_reload"`
+	// Coupled lists "Property:unit" reverse dependencies that a stop of this
+	// unit would propagate to or that could re-activate it.
+	Coupled []string `json:"coupled,omitempty"`
 }
 
 type Process struct {

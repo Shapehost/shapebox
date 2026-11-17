@@ -96,7 +96,7 @@ func (linuxHost) Unit(ctx context.Context, name string) (UnitState, error) {
 	if !knownUnits[name] {
 		return s, errors.New("unit outside teardown scope")
 	}
-	props := unitProps
+	props := append(append([]string(nil), unitProps...), couplingProps...)
 	b, err := run(ctx, 20*time.Second, 64<<10, "/usr/bin/systemctl", "show", name, "--no-pager", "--property="+strings.Join(props, ","))
 	if err != nil {
 		return s, err

@@ -125,6 +125,18 @@ func TestParseUnitShow(t *testing.T) {
 	if err != nil || u.ExecStop == "" {
 		t.Fatal("present ExecStop hidden", err)
 	}
+	all := append(append([]string(nil), unitProps...), couplingProps...)
+	u, err = parseUnitShow([]byte(base+"RequiredBy=agents-cloud-node.service ssh.service\nBoundBy=\nOnFailure=x.service\n"), all)
+	if err != nil || !reflect.DeepEqual(u.Coupled, []string{"OnFailure:x.service", "RequiredBy:agents-cloud-node.service", "RequiredBy:ssh.service"}) || stopIsolated(u) {
+		t.Fatal("stop coupling not parsed", err, u.Coupled)
+	}
+	u, err = parseUnitShow([]byte(base+"RequiredBy=agents-cloud-node.service\nConsistsOf=agents-cloud-helper.service\n"), all)
+	if err != nil || len(u.Coupled) != 2 || !stopIsolated(u) {
+		t.Fatal("installation-only coupling refused", err, u.Coupled)
+	}
+	if u, err = parseUnitShow([]byte(base), all); err != nil || len(u.Coupled) != 0 || !stopIsolated(u) {
+		t.Fatal("omitted empty coupling lists not accepted as none", err)
+	}
 	for name, raw := range map[string]string{
 		"missing drop-ins":  strings.Replace(base, "DropInPaths=\n", "", 1),
 		"duplicate":         base + "MainPID=4\n",
