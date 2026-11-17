@@ -125,3 +125,82 @@ The plan also records three preparation needs:
 - staging on lab02 and the endpoint needs approval.
 
 The plan lists exactly what the execution review must check.
+
+## Phase 2 prerequisites and approvals, 17 November 2026
+
+Nothing in this section has been executed. It records the review of phase 1 and
+the coordinator's decisions for phase 2, which collects evidence and plans only.
+
+**CP observer.** [PR #347](https://github.com/ccycv/agents-cloud/pull/347) was
+reviewed and merged at `2a27a7370c1744e2d7f26721f881b85d9f2d70ed`. Build
+`./scripts/lab/d03-cp-observe` from exactly that revision with `golang:1.27.3`
+and `CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath`. The expected
+SHA-256 is `ed709d411d0bd710c6ac989b3c78be3b6560721b8409235fb46e4ebd4c8d2b5c`.
+Reproduce it before staging, and stage only bytes with that hash. The
+pre-review build `15d091ed…` is superseded and must not be used.
+
+Its `--typed-receipts` input is the validator's stdout for `receipts.json`. Run
+the validator copy with `receipts.json` on stdin and write stdout to a new 0600
+file in the working directory. The observer's `--database-url-file` is the
+retained root 0600 DSN file, used in place. Never copy, print or log it.
+
+**Approved for phase 2.** These are file writes outside every installation path
+and absence check. They are not installations or witness changes.
+
+1. **Report copy.** Make a 0400 copy of `result.json` in the working directory
+   and verify that it hashes to `8a17711d…`. Leave the original untouched,
+   including its 0644 mode.
+2. **Validator copy.** Copy validator `1c9e9c26…` as a single-link 0500 file
+   into a root 0700 directory, and re-verify its hash.
+3. **Lab02 working directory.** Create one new root-only (0700) directory with
+   an exclusive create. It must not be inside, or equal to, any teardown source
+   or any path that `install_paths_absent` checks. It holds the observer, the
+   validator copy, the report copy, the Python package and private outputs.
+4. **Endpoint source package.** Stage one reviewed source package in a new
+   root-only directory on the endpoint. It must be outside the service's
+   installation, state and transition directories.
+5. **Python package.** The staged package must contain the full import closure
+   of the collector, planner and archive adapter, plus the two d03 pin files:
+   twelve files in total. The [phase 1 report](../reports/failed-d03-witness-retirement-plan-2026-11-17.md#tool-revisions)
+   lists their hashes. Write a hash manifest for the package and verify it after
+   staging.
+
+These approvals cover collection and planning only. The plan's
+`execution_allowed: false` stands. Running `archive_network_d03_witness.py`
+still requires a separate execution review after planning, and then a fresh
+window.
+
+**Glue scripts must be committed before use.** Phase 2 needs two pieces of glue:
+
+- the lab02 absence payload that produces the `absence` object;
+- the endpoint observer wrapper that produces the
+  `failed_endpoint_readonly_observation`.
+
+Neither is in the repository. Neither was found in the phase 1 records, which
+hold only the pre-check scripts. Do not run either from inline or ad hoc text.
+Before any use, phase 2 must commit both under `scripts/lab/`, next to the
+collector and planner, and merge them through a reviewed pull request. That
+review must confirm each of the following:
+
+- **Read-only.** No mutation and no service or process start. The only writes
+  are exclusive new files in the approved working directory.
+- **Exact field mapping.** The absence output has exactly the nine `ABSENCE`
+  booleans plus `observation_sha256`, `installation_plan_sha256` (`beec032c…`)
+  and `controller_qga_pid` (4268). Each boolean is derived only from the
+  evidence the phase 1 report's absence mapping names, observed fresh. That
+  includes all 13 teardown sources, and every 61002 database: `passwd`, `group`,
+  `shadow`, `gshadow`, `subuid` and `subgid`. `observation_sha256` is the
+  SHA-256 of the retained raw output bytes.
+- **Endpoint schema.** The wrapper composes only the reviewed
+  `D03Host`/`FailedArchiveHost` read path and emits the existing
+  failed-endpoint schema.
+- **No secrets.** No output contains credential bytes or credential digests, a
+  DSN, a ticket, a journal MAC or manifest content.
+- **Tests.** Tests cover the field mapping and refusal of partial evidence.
+
+After the merge, record both scripts' paths and SHA-256 values at the merged
+revision in this runbook. The staged bytes must match them.
+
+**Open decision.** Three root-owned `/run` entries still carry the dangling
+GID 61002. The absence glue review must decide, and record, whether these
+entries fail `account_absent`. Phase 2 must not assume either answer.

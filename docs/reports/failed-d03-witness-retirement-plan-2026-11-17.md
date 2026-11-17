@@ -8,8 +8,9 @@ Lab02 was not rebooted, nothing was installed or written on it, and nothing on
 the witness endpoint was changed.
 
 One needed observation path did not exist in merged source: a read-only CP
-observation, needed because the restricted CP is stopped. It is now proposed in
-[PR #347](https://github.com/ccycv/agents-cloud/pull/347). Under the task's
+observation, needed because the restricted CP is stopped. It was proposed in
+[PR #347](https://github.com/ccycv/agents-cloud/pull/347), since reviewed and
+merged at `2a27a737` (see [the runbook](../runbooks/failed-d03-witness-retirement.md#phase-2-prerequisites-and-approvals-17-november-2026)). Under the task's
 rule, collection stops here until that PR is reviewed. The collector and
 planner were therefore **not** run.
 
@@ -23,7 +24,8 @@ twice, and both builds gave the same hash.
 | --- | --- | --- | --- |
 | `failed-network-terminal` | `a043251663103f4ce93e35ae0507bff9c8a294dc` | `1c9e9c26793dfca2529a1bc451d4d0634946d04d0593eec55413a994828a03b0` | Reproduces the binary already staged on lab02 (`recovery-a0432516-20261117/bin/`, root 0555, single-link). Recommended validator |
 | `failed-network-terminal` | integration `66f38c178b8bfd9c8634e317594d72bc495fa919` | `2d50c14b242feb33ea0d18c5f5d424b544d32697b93533983b1f55c9ed996855` | The `internal/hostruntime` changes since `a0432516` touch host inventory, network policy and Android profile code. They do not touch `OrdinaryResumeCleanupResult.ValidFor`/`SHA256`, the disposal/recovery digests or `DeleteReceipt.Valid`, so validation decisions should be the same |
-| `d03-cp-observe` | PR #347 head `c819f801` (not merged) | `15d091edc0b8575815fac04e775821dc1995a350a2789bbc56b554fb01dc113f` | Pre-review only. Rebuild from the merge commit before any use |
+| `d03-cp-observe` | PR #347 head `c819f801` (not merged) | `15d091edc0b8575815fac04e775821dc1995a350a2789bbc56b554fb01dc113f` | Pre-review only. **Superseded; do not use** |
+| `d03-cp-observe` | PR #347 merge `2a27a7370c1744e2d7f26721f881b85d9f2d70ed` | `ed709d411d0bd710c6ac989b3c78be3b6560721b8409235fb46e4ebd4c8d2b5c` | Reviewed. Built by the review from a clean cache, twice, identical. Phase 2 reproduces this before staging |
 
 The Python tools have not changed since `a0432516`. File hashes at
 `66f38c17`:
@@ -36,6 +38,20 @@ The Python tools have not changed since `a0432516`. File hashes at
 | `network_endpoint_rotation.py` | `b09470239bc4907ebad74ce9f5873ed0f8719b96443279ef8b521ab2dfcce601` |
 | `network_endpoint_transition.py` | `4d2cf47551bad51b51055df8b6ae200f2173413977919ab48e347f026dc07040` |
 | `archive_network_d03_witness.py` | `1eaee95050d9ccb4ac2bb6660a43dc12fe24d2c9a0475a1384b549ec4bff4b4f` |
+
+The review found that these six files are not the whole package. Their import
+closure also loads the four modules below, and the archive adapter reads two pin
+files beside itself. None changed between `a0432516` and integration `2a27a737`.
+The staged package manifest must cover all twelve files.
+
+| File | SHA-256 |
+| --- | --- |
+| `archive_failed_network_witness.py` | `60729e7edda22af25cf39bd1bd9937a73ce6073789f86cf8d18f0943f55b9605` |
+| `activate_fresh_failed_witness.py` | `006e89c8fa0015ae791b4da3ec01b21bb5f4fa1cc80d0811ade76a7e55f34412` |
+| `checkpoint_network_terminal.py` | `2ec9f0e1ed5c202316723f34eafb3b16a9a1e42e0aa7ed3e52e899a11a45b964` |
+| `plan_network741_witness_retirement.py` | `b534bb02c34100425fedf95e328035c4633394de22071497a4048b3f14c57164` |
+| `network_d03_history_pins.json` | `28fee48e1f1a0c73c00013947003b4c262fd904ab2c3089e9ae4110747dbe6d7` |
+| `network_d03_nested_pins.json` | `c87f91d14f4b5f91eb37b615ed324187211dfb2eec7c721e4d5721b7f51cf139` |
 
 ## Why a new CP observer was needed
 
@@ -63,6 +79,12 @@ runs standalone.
 Unit tests and a PostgreSQL 16.15 integration test pass. The integration test
 runs the real SQL against current migrations and shows the transaction refuses
 an `INSERT`.
+
+Review before merge added two things. The observer now checks the stored cleanup
+chain and receipt times against the pins itself, including start `57a8ea4e…`,
+peer command `64b5978f…`, 13 checkpoints and boot `d7a1d856…`; it no longer relies
+on the unauthenticated receipts file for those. The integration test now stores the
+typed receipts as `jsonb`/`bytea` in a populated schema and re-derives both digests.
 
 ## Read-only pre-checks (not the fresh window)
 
