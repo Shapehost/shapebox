@@ -47,7 +47,7 @@ func ordinaryRecoveryDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResume
 	if err := writePersistentLaunched(m.p.Workspace, p, launched); err != nil {
 		t.Fatal(err)
 	}
-	issued := time.Now().UTC().Add(-time.Minute)
+	issued := time.Now().UTC().Add(-2 * time.Minute)
 	c := OrdinaryResumeRecoveryCommand{Version: 1, OperationID: strings.Repeat("7", 32), Resume: r, ExpectedOwnership: owner, Prepared: p, Launched: launched, HistoricalHelperSHA256: old.HistoricalHelperSHA256, HistoricalProvenanceSHA256: old.HistoricalProvenanceSHA256, RecoveryHelperSHA256: old.HistoricalHelperSHA256, IssuedAt: issued, NotBefore: issued.Add(OrdinaryResumeRecoveryGrantDrain)}
 	if !c.Valid() {
 		t.Fatal("ordinary disk command invalid")
@@ -108,7 +108,7 @@ func TestOrdinaryRecoveryProtectedDrain(t *testing.T) {
 }
 
 func TestOrdinaryRecoveryCrashRepairAndReplay(t *testing.T) {
-	for _, boundary := range []string{"fence_published", "inventory_published", "resources_drained", "receipt_published"} {
+	for _, boundary := range []string{"execution_intent_published", "fence_published", "inventory_published", "resources_drained", "receipt_published"} {
 		t.Run(boundary, func(t *testing.T) {
 			f, c, public := ordinaryRecoveryDiskFixture(t)
 			e := prepareOrdinaryDisk(t, f, c, public)
@@ -134,14 +134,26 @@ func TestOrdinaryRecoveryCrashRepairAndReplay(t *testing.T) {
 			if found {
 				t.Fatal("intent mistaken for completion")
 			}
-			retry := prepareOrdinaryDisk(t, f, c, public)
-			r, err = f.ExecuteOrdinaryResumeRecovery(context.Background(), retry)
-			if err != nil || !retry.AcceptsResult(r) {
-				t.Fatal("repair failed", err)
+			now := time.Now().UTC()
+			repair := OrdinaryResumeRecoveryRepairCommand{Version: 1, Sequence: 1, RepairID: strings.Repeat("8", 32), Command: c, PriorExecutionSHA256: e.SHA256(), IssuedAt: c.NotBefore, NotBefore: c.NotBefore.Add(OrdinaryResumeRecoveryGrantDrain)}
+			request := OrdinaryResumeRecoveryRepairPreparationRequest{Version: 1, Repair: repair, Request: OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}}
+			prep, err := f.PrepareOrdinaryResumeRecoveryRepair(context.Background(), request, public)
+			if err != nil {
+				t.Fatal("explicit repair prepare", err)
 			}
-			if r.Preparation.SessionID == e.Preparation.SessionID {
-				t.Fatal("repair reused expired session authority")
+			retry := OrdinaryResumeRecoveryRepairExecution{Repair: repair, Preparation: prep}
+			repaired, err := f.ExecuteOrdinaryResumeRecoveryRepair(context.Background(), retry)
+			if err != nil || !retry.AcceptsResult(repaired) {
+				t.Fatal("explicit repair failed", err)
 			}
+			replay, found, err := f.LookupOrdinaryResumeRecoveryRepair(context.Background(), repair)
+			if err != nil || !found || replay.SHA256() != repaired.SHA256() {
+				t.Fatal("repair receipt replay", err)
+			}
+			if repaired.Recovery.Preparation.SessionID == e.Preparation.SessionID {
+				t.Fatal("repair reused prior session")
+			}
+
 		})
 	}
 }

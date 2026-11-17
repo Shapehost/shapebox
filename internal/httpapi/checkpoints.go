@@ -20,6 +20,9 @@ func (h *Handler) checkpointRequest(w http.ResponseWriter, r *http.Request, acto
 	if len(p) == 5 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-resume-disposals" && p[4] != "" {
 		return h.checkpointResumeDisposalGet(w, r, actor, p[0], p[2], p[4])
 	}
+	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recovery-repair" {
+		return h.checkpointOrdinaryRecoveryRepairRequest(w, r, actor, p[0], p[2])
+	}
 	if len(p) == 4 && p[0] != "" && p[1] == "machines" && p[2] != "" && p[3] == "checkpoint-ordinary-resume-recover" {
 		return h.checkpointOrdinaryRecoveryRequest(w, r, actor, p[0], p[2])
 	}
@@ -182,6 +185,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/resume-disposal-") {
 		return h.nodeCheckpointResumeDisposalRequest(w, r)
+	}
+	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-") {
+		return h.nodeCheckpointOrdinaryRecoveryRepairRequest(w, r)
 	}
 	if strings.HasPrefix(r.URL.Path, "/v1/nodes/checkpoints/ordinary-resume-recovery-") {
 		return h.nodeCheckpointOrdinaryRecoveryRequest(w, r)
