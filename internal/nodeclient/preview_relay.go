@@ -65,6 +65,7 @@ func (c *Client) previewRelayOnce(parent context.Context) error {
 	if conn.Subprotocol() != previewrelay.ControlProtocol {
 		return previewrelay.ErrUnavailable
 	}
+	defer relayConnected(RelayPreview)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
 	monitor := make(chan struct{})

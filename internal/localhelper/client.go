@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"net"
 	"net/http"
@@ -78,6 +79,7 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	if body != nil {
 		request.Header.Set("Content-Type", "application/json")
 	}
+	telemetry.SetHeader(ctx, request.Header)
 	response, err := client.Do(request)
 	if err != nil {
 		return errors.New("helper probe failed")

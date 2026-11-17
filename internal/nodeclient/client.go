@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"math"
 	"net/http"
@@ -21,6 +22,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -53,7 +55,15 @@ type Config struct {
 	// MetricsListen optionally enables a loopback-only, unauthenticated
 	// Prometheus listener for `run`. Non-loopback addresses are rejected.
 	MetricsListen string `json:"metrics_listen,omitempty"`
+	// MetricsFilesystems optionally names extra filesystems whose headroom is
+	// exported, keyed by a closed volume name (MetricsVolumes). Paths are
+	// never label values. The state directory is always monitored.
+	MetricsFilesystems map[string]string `json:"metrics_filesystems,omitempty"`
 }
+
+// MetricsVolumes are the configurable filesystem volume names.
+var MetricsVolumes = []string{"runtime", "checkpoint", "snapshot", "publication", "scratch"}
+
 type state struct {
 	Qualification  *qualificationProgress `json:"qualification,omitempty"`
 	Pending        *pendingRotation       `json:"pending_rotation,omitempty"`
@@ -154,6 +164,16 @@ func (c Config) Validate() error {
 	if c.MetricsListen != "" {
 		if err := metrics.ValidateListen(c.MetricsListen, false); err != nil {
 			return errors.New("metrics_listen must be a literal loopback host:port")
+		}
+	}
+	if len(c.MetricsFilesystems) > 0 {
+		if c.MetricsListen == "" {
+			return errors.New("metrics_filesystems requires metrics_listen")
+		}
+		for name, p := range c.MetricsFilesystems {
+			if !slices.Contains(MetricsVolumes, name) || !filepath.IsAbs(p) || filepath.Clean(p) != p || len(p) > 4096 {
+				return errors.New("invalid metrics_filesystems entry")
+			}
 		}
 	}
 	u, err := url.Parse(c.ServerURL)
@@ -385,6 +405,7 @@ func (c *Client) post(ctx context.Context, path string, input, output any, ident
 		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
+	telemetry.SetHeader(ctx, req.Header)
 	response, err := client.Do(req)
 	if err != nil {
 		return &RequestError{Retryable: true}

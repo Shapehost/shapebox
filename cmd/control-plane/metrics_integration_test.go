@@ -123,10 +123,33 @@ func TestControlPlaneCollectorsAgainstPostgreSQL(t *testing.T) {
 		`agents_cloud_capacity_reserved{resource="vcpu"} 0`,
 		`agents_cloud_outbox_pending_events 1`,
 		`agents_cloud_background_loop_failures_total{loop="metrics_snapshot"} 0`,
+		`agents_cloud_storage_holds{kind="machine"} 0`,
+		`agents_cloud_storage_holds{kind="checkpoint"} 0`,
+		`agents_cloud_storage_holds_disk_mib{kind="snapshot"} 0`,
+		`agents_cloud_machines{state="running"} 0`,
+		`agents_cloud_checkpoints{state="suspended"} 0`,
+		`agents_cloud_snapshots{state="ready"} 0`,
+		`agents_cloud_sessions_active{kind="desktop"} 0`,
+		`agents_cloud_go_goroutines `,
 	} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("missing %q:\n%s", want, out)
 		}
+	}
+	// The first refresh only initialises the transition cursor; a settled
+	// transition recorded after it becomes a step observation.
+	if _, err := db.ExecContext(ctx, `UPDATE operations SET created_at=clock_timestamp()-interval '90 seconds' WHERE id=repeat('2',32)`); err != nil {
+		t.Fatal(err)
+	}
+	m.stepMu.Lock()
+	m.stepCursor.At = m.stepCursor.At.Add(-time.Minute)
+	m.stepMu.Unlock()
+	if _, err := db.ExecContext(ctx, `INSERT INTO operation_transitions(operation_id,transition_key,request_sha256,expected_revision,resulting_revision,target_status,created_at) SELECT id,'it:failed',decode(repeat('e',64),'hex'),revision,revision+1,'failed',clock_timestamp()-interval '30 seconds' FROM operations WHERE id=repeat('2',32)`); err != nil {
+		t.Fatal(err)
+	}
+	m.refreshOnce(ctx, store)
+	if out = get(); !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_count{op_class="create",step="direct",outcome="failed"} 1`) || !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="60"} 0`) || !strings.Contains(out, `agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="failed",le="120"} 1`) {
+		t.Fatalf("step histogram missing:\n%s", out)
 	}
 	for _, leaked := range []string{secret, "node-secret", "tenant-", "postgres"} {
 		if strings.Contains(out, leaked) {

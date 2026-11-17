@@ -145,6 +145,7 @@ func (c *Client) terminalRelayOnce(parent context.Context) error {
 	if conn.Subprotocol() != "agents-cloud-node-terminal-v1" {
 		return errors.New("terminal relay protocol unavailable")
 	}
+	defer relayConnected(RelayTerminal)()
 	monitorDone := make(chan struct{})
 	go func() {
 		defer close(monitorDone)

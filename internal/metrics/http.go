@@ -69,6 +69,7 @@ type HTTPInstrument struct {
 	requests  *CounterVec
 	latency   *HistogramVec
 	classify  func(*http.Request) string
+	active    *GaugeVec
 	classes   map[string]bool
 	streaming map[string]bool
 }
@@ -105,7 +106,18 @@ func NewHTTPInstrument(r *Registry, prefix string, classes []string, streaming [
 	if err != nil {
 		return nil, err
 	}
-	return &HTTPInstrument{requests: requests, latency: latency, classify: classify, classes: allowed, streaming: stream}, nil
+	m := &HTTPInstrument{requests: requests, latency: latency, classify: classify, classes: allowed, streaming: stream}
+	if len(stream) > 0 {
+		if m.active, err = r.NewGauge(Opts{Name: prefix + "_http_streams_active", Help: "Open streaming HTTP sessions (server-sent events, WebSocket) by bounded route class.", Labels: []string{"route_class"}, MaxSeries: len(stream)}); err != nil {
+			return nil, err
+		}
+		for c := range stream {
+			if allowed[c] {
+				m.active.With(c).Set(0)
+			}
+		}
+	}
+	return m, nil
 }
 
 // Wrap instruments next. The wrapper exposes Unwrap so hijacking (WebSocket)
@@ -119,6 +131,11 @@ func (m *HTTPInstrument) Wrap(next http.Handler) http.Handler {
 		}
 		start := time.Now()
 		rec := &statusRecorder{ResponseWriter: w}
+		if m.streaming[class] && m.active != nil {
+			g := m.active.With(class)
+			g.Add(1)
+			defer g.Add(-1)
+		}
 		next.ServeHTTP(rec, r)
 		status := rec.status
 		if status == 0 {
