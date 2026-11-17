@@ -1,0 +1,42 @@
+# Operator documentation
+
+Status: DRAFT (tracker M1-03 and M7-05). These pages describe only behaviour that
+exists in source on `codex/network-retention-integration`. Each page cites the
+command, source file or runbook it relies on. A capability that an operator would
+expect but that does not exist is listed as a gap, never as a procedure. Read
+[known gaps](known-gaps.md) before you plan a deployment.
+
+No milestone exit gate is closed. Nothing here declares a release
+production-supported, authorizes a deployment, or replaces the scoped evidence
+in the linked reports. The release signing key used so far is a disposable test
+key (see [SECURITY.md](../../SECURITY.md)).
+
+## Pages
+
+| Page | Covers |
+| --- | --- |
+| [Install](install.md) | Signed release verification, trust bootstrap, control-plane setup, node preflight/plan/apply, `NeedsReboot`, completed-plan replay |
+| [Upgrade](upgrade.md) | What is and is not supported today, control-plane schema migration behaviour, suspended-checkpoint restrictions, the proposed maintenance plan, rollback limits, journal replay |
+| [Uninstall and teardown](uninstall.md) | What the installer removes and preserves (it removes nothing), typed workload teardown first, forwarding rollback, Compose teardown |
+| [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
+| [Nodes](nodes.md) | Enrollment tickets, node revocation, certificate rotation and expired-certificate recovery, cordon |
+| [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
+| [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
+
+## Shipped binaries
+
+A signed release archive contains exactly four Linux amd64 binaries
+(`internal/releasebuild/build.go`, `names`): `control-plane`, `guest-agent`,
+`node-agent` and `vmctl`. It also contains `THIRD_PARTY_NOTICES` and one
+`sbom/<binary>.spdx.json` per binary. Other commands in `cmd/`, such as
+`control-plane-recovery`, `soak-harness` and every `lab-*` tool, are not in the
+release archive. `lab-*` tools are pinned to specific lab hosts and are never a
+product procedure.
+
+## Related reference
+
+- [Supported versions (draft)](../supported-versions.md) and [SECURITY.md](../../SECURITY.md)
+- [Signed release archives](../signed-release-archives.md)
+- [Persistent Linux operator setup and user workflow](../runbooks/linux-user-workflow.md), the end-to-end path these pages break down
+- [Threat model (draft)](../security/threat-model.md)
+- [Implementation tracker](../implementation-tracker.md) for status and evidence
