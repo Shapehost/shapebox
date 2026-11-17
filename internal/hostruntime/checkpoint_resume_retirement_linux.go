@@ -22,6 +22,7 @@ import (
 
 type checkpointResumeRetirementSession struct {
 	helperPath                           string
+	current                              *currentRetirementProof
 	mu                                   sync.Mutex
 	closed                               bool
 	preparation                          CheckpointResumeRetirementPreparation
@@ -44,6 +45,9 @@ func (s *checkpointResumeRetirementSession) closeLocked() {
 		return
 	}
 	s.closed = true
+	if s.current != nil {
+		s.current.Close()
+	}
 	s.cancel()
 	if s.prepared != nil {
 		s.prepared.Close()
@@ -117,12 +121,12 @@ func retirementAbsent(workspace, id string) error {
 	return persistentDeleteResourcesAbsent(id)
 }
 func auditedRetirementHelper(p CheckpointResumeRetirementPolicy) bool {
-	return p.Valid() && p.HistoricalHelperSHA256 == "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29"
+	return p.Version == 1 && p.Valid() && p.HistoricalHelperSHA256 == "47d2fd3c95168eddf7cee1f0777efc381813ed114ca471859254efafce82fe29"
 }
 func (f *PersistentFleet) PrepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest) (CheckpointResumeRetirementPreparation, error) {
 	return f.prepareCheckpointResumeRetirement(ctx, q, auditedRetirementHelper, CurrentCheckpointCompatibility)
 }
-func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out CheckpointResumeRetirementPreparation, failure error) {
+func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context, q CheckpointResumeRetirementPreparationRequest, audit func(CheckpointResumeRetirementPolicy) bool, observe func(context.Context, Profile) (checkpoint.Compatibility, error), currentAuthorities ...*currentRetirementAuthority) (out CheckpointResumeRetirementPreparation, failure error) {
 	stage := "policy"
 	defer func() {
 		if failure != nil {
@@ -136,7 +140,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	f.mu.Lock()
 	policy := f.resumeRetirementPolicy
 	f.mu.Unlock()
-	if policy == nil || !audit(*policy) || policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256 {
+	if policy == nil || !audit(*policy) || policy.HistoricalHelperSHA256 != q.Command.HistoricalHelperSHA256 || (policy.Version == 1 && policy.HistoricalProvenanceSHA256 != q.Command.HistoricalProvenanceSHA256) {
 		return z, ErrRecoveryRequired
 	}
 	work, cancel := context.WithDeadline(f.ctx, q.ExpiresAt)
@@ -200,6 +204,15 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	s.root, e = unix.Open(m.p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return z, e
+	}
+	if policy.Version == 2 {
+		if len(currentAuthorities) != 1 || currentAuthorities[0] == nil {
+			return z, ErrRecoveryRequired
+		}
+		s.current, e = f.prepareCurrentRetirementProof(call, s, *policy, currentAuthorities[0])
+		if e != nil {
+			return z, e
+		}
 	}
 	s.sourceParent, e = deleteOpen(s.root, "persistent-disks")
 	if e != nil && e != unix.ENOENT {
@@ -360,6 +373,11 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	defer s.closeLocked()
 	if s.closed || s.command.SHA256() != e.Command.SHA256() || s.preparation != e.Preparation || !time.Now().Before(e.Preparation.ExpiresAt) || ctx.Err() != nil {
 		return z, ErrRecoveryRequired
+	}
+	if s.current != nil {
+		if err := s.current.Revalidate(ctx, s); err != nil {
+			return z, err
+		}
 	}
 	if err := s.revalidateNames(); err != nil {
 		return z, err

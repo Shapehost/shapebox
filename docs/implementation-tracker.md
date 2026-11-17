@@ -936,3 +936,13 @@ Local source and protected-filesystem tests do not establish actual systemd/KVM
 acceptance. Helper revision handoff, complete M5 runner, final integration and
 fresh same-boot source/target installed proof remain open. See the
 [toolkit and remaining gates](checkpoint-transition-launch.md#installed-evidence-and-operator-toolkit).
+
+17 November: Current-helper source retirement prerequisite is in source validation
+on the composed integration base. Explicit v2 policy proves the executing source
+binary inode/hash, signed protected source capture, exact resume writer intent and
+fresh root/lane/resource observations before permitting ordinary never-launched
+retirement. Historical v1/47d2 behavior remains restricted. Same-unit delivery now
+also allowlists ordinary retirement/disposal. Actual failed-source fixture,
+installed systemd qualification, helper handoff and M5 KVM proof remain open;
+retained launched/generation-changed failures such as b064 are excluded.
+[Contract and test boundary](checkpoint-transition-launch.md#current-helper-retirement-prerequisite).

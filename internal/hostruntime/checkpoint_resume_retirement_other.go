@@ -15,3 +15,7 @@ func (f *PersistentFleet) RetireCheckpointResume(context.Context, CheckpointResu
 func (f *PersistentFleet) LookupCheckpointResumeRetirement(context.Context, CheckpointResumeRetirementCommand) (CheckpointResumeRetirementResult, bool, error) {
 	return CheckpointResumeRetirementResult{}, false, ErrRecoveryRequired
 }
+
+func (f *PersistentFleet) PrepareCheckpointResumeRetirementWithProvenance(context.Context, CheckpointResumeRetirementPreparationRequest, string, PolicyObserver) (CheckpointResumeRetirementPreparation, error) {
+	return CheckpointResumeRetirementPreparation{}, ErrRecoveryRequired
+}
