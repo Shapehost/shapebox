@@ -75,6 +75,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "persistent runtime disabled", 404)
 		return
 	}
+	if r.URL.Path == transitionEvidencePath {
+		h.serveTransitionEvidence(w, r)
+		return
+	}
 	if r.URL.Path == qualificationProvenancePath {
 		h.serveQualificationProvenance(w, r)
 		return
