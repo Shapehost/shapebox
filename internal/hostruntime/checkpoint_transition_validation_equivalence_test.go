@@ -126,7 +126,13 @@ func legacyTransitionCleanupEdgeValid(e TransitionCleanupEdge) bool {
 // one dropped trailing element per array. Strings that are RFC3339 instants
 // move by one microsecond either way; other strings change their last
 // character (staying hex for digests) or become empty.
-func transitionJSONMutants[T any](t *testing.T, base T) []T {
+//
+// Each reseal function adds a second variant of every mutant whose derived
+// digests are recomputed without validation, as a node that controls the
+// whole DTO could. Those are the inputs where an embedded command is invalid
+// but every outer hash binding still matches, so a validator that skipped
+// the embedded check would accept them.
+func transitionJSONMutants[T any](t *testing.T, base T, reseal ...func(*T)) []T {
 	t.Helper()
 	raw, err := json.Marshal(base)
 	if err != nil {
@@ -227,8 +233,71 @@ func transitionJSONMutants[T any](t *testing.T, base T) []T {
 			continue
 		}
 		out = append(out, v)
+		for _, f := range reseal {
+			var w T
+			if json.Unmarshal(b, &w) != nil {
+				t.Fatal("mutant decode")
+			}
+			f(&w)
+			out = append(out, w)
+		}
 	}
 	return out
+}
+
+// The reseal helpers bind outer digests to the (possibly invalid) embedded
+// values with the unchecked hash, never with a validating accessor.
+func resealTransitionExecution(e *TransitionResumeExecution) {
+	e.Preparation.CommandSHA256 = e.Request.Command.digest()
+	e.Preparation.RequestSHA256 = e.Request.digest()
+	e.Preparation.ExpiresAt = e.Request.ExpiresAt
+}
+
+func resealTransitionOwnership(o *checkpoint.TransitionOwnership, r TransitionResumeCommand) {
+	o.Resume = r.validResumeIdentity()
+	if o.Runtime != nil {
+		rt := *o.Runtime
+		rt.CommandSHA256 = r.digest()
+		o.Runtime = &rt
+	}
+	if o.ResumeExit != nil {
+		x := *o.ResumeExit
+		x.Runtime.CommandSHA256 = r.digest()
+		o.ResumeExit = &x
+	}
+}
+
+func resealTransitionAmbiguous(c *TransitionAmbiguousCommand) {
+	resealTransitionExecution(&c.Execution)
+	r := c.Execution.Request.Command
+	resealTransitionOwnership(&c.ExpectedOwnership, r)
+	c.Prepared.CommandSHA256 = r.digest()
+}
+
+// resealTransitionTerminal reseals the terminal command; with syncRepair the
+// repair execution also adopts the (mutated) resume command first.
+func resealTransitionTerminal(syncRepair bool) func(*TransitionTerminalCommand) {
+	return func(c *TransitionTerminalCommand) {
+		resealTransitionOwnership(&c.ExpectedOwnership, c.Resume)
+		if u := c.Unacknowledged; u != nil {
+			x := *u
+			x.Runtime.CommandSHA256 = c.Resume.digest()
+			c.Unacknowledged = &x
+		}
+		if a := c.RepairAuthorization; a != nil {
+			x := *a
+			if syncRepair {
+				x.Execution.Request.Command = c.Resume
+			}
+			resealTransitionExecution(&x.Execution)
+			x.Grant.Payload.CommandSHA256 = checkpointPrelaunchHash("agents-cloud/checkpoint-transition-resume-execution/v1", x.Execution)
+			c.RepairAuthorization = &x
+		}
+	}
+}
+
+func resealTransitionCleanupEdge(e *TransitionCleanupEdge) {
+	resealTransitionOwnership(&e.Ownership, e.Resume)
 }
 
 func transitionRepairTerminalFixture(t *testing.T, noDelivery bool) TransitionTerminalCommand {
@@ -291,7 +360,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	})
 	t.Run("execution", func(t *testing.T) {
 		var o outcome
-		inputs := transitionJSONMutants(t, execution)
+		inputs := transitionJSONMutants(t, execution, resealTransitionExecution)
 		for i, e := range inputs {
 			got, want := e.Valid(), legacyTransitionResumeExecutionValid(e)
 			if got != want || e.Preparation.ValidFor(e.Request) != legacyTransitionResumePreparationValidFor(e.Preparation, e.Request) || e.SHA256() != legacyTransitionResumeExecutionSHA256(e) || e.Request.SHA256() != legacyTransitionResumePreparationRequestSHA256(e.Request) {
@@ -319,7 +388,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var o outcome
-			inputs := transitionJSONMutants(t, tc.c)
+			inputs := transitionJSONMutants(t, tc.c, resealTransitionTerminal(false), resealTransitionTerminal(true))
 			for i, c := range inputs {
 				got, want := c.Valid(), legacyTransitionTerminalCommandValid(c)
 				if got != want {
@@ -334,7 +403,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	}
 	t.Run("ambiguous", func(t *testing.T) {
 		var o outcome
-		inputs := transitionJSONMutants(t, ambiguous)
+		inputs := transitionJSONMutants(t, ambiguous, resealTransitionAmbiguous)
 		for i, c := range inputs {
 			got, want := c.Valid(), legacyTransitionAmbiguousCommandValid(c)
 			if got != want {
@@ -348,7 +417,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	})
 	t.Run("cleanup_edge", func(t *testing.T) {
 		var o outcome
-		inputs := transitionJSONMutants(t, edge)
+		inputs := transitionJSONMutants(t, edge, resealTransitionCleanupEdge)
 		for i, e := range inputs {
 			got, want := e.Valid(), legacyTransitionCleanupEdgeValid(e)
 			if got != want {
