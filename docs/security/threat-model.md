@@ -67,7 +67,7 @@ Node worker ──TLS + credentials──▶ Object store (immutable objects, ma
 | B1 | Browser → control plane HTTP API | Session cookie, CSRF (HMAC of session secret), exact Origin, `Sec-Fetch-Site`, JSON content type | `internal/httpapi/server.go` (`ServeHTTP`), `internal/auth/auth.go` |
 | B2 | Browser → control plane WebSocket/SSE | Exact Origin + cookie + per-resource authorization + one-shot ticket | `internal/httpapi/{terminal,desktop,file_stream,operation_events}.go` |
 | B3 | Control plane ↔ node | mTLS client certificate verified against node CA and current DB identity | `internal/httpapi/nodes.go` (`machineRequest`), `internal/enrollment`, `internal/nodepki` |
-| B4 | Node agent → root helper | Unix socket peer UID (`SO_PEERCRED`), root-owned socket path, signed execution grant bound to command hash/node/generation/operation, ≤ 90 s | `internal/localhelper/peer_linux.go`, `internal/executiongrant/grant.go`, `internal/localhelper/runtime.go` (`RuntimeTrust`) |
+| B4 | Node agent → root helper | Unix socket peer UID (`SO_PEERCRED`), root-owned socket path, signed execution grant bound to command hash/node/generation/operation; generic grants ≤ 90 s, checkpoint execution grants ≤ 30 s, checkpoint preparation grants 5–10 min (`internal/executiongrant/checkpoint.go`) | `internal/localhelper/peer_linux.go`, `internal/executiongrant/grant.go`, `internal/localhelper/runtime.go` (`RuntimeTrust`) |
 | B5 | Root helper → jailer/Firecracker | Per-VM UID/GID, chroot, seccomp, cgroups v2, network namespace | `internal/hostruntime` (`cgroup*.go`, `network_*`), `internal/vmm/firecracker` |
 | B6 | Host ↔ guest (vsock) | None from the guest: guest is untrusted; host CID 2 only; bounded framing | `internal/guestprotocol/README.md`, `internal/hostruntime` |
 | B7 | Guest → network | nftables table per VM (ingress guard, egress allowlist, anti-spoof, IPv6 drop) | `internal/hostruntime/network_policy.go`, `network_linux.go`, `network_pool_linux.go` |
@@ -91,7 +91,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | T | Platform admin bypassing membership | M | Matrix: admin with no membership in project A refused on every project route; 20 recovery/transition routes additionally require admin **and** write membership and refuse a non-admin owner |
 | I | Existence oracle across projects | M | Matrix compares (real project/ids) vs (random ids) and (own project + foreign machine id) vs (own project + random id); answers are byte-identical for every route and both actors |
 | I | Error leakage | P | Generic error codes; however some store paths map a missing row to `503 temporarily_unavailable` (consistent, but see finding F1) |
-| D | Login/password/redeem throttling | U | One process-global token bucket (`admitLogin`, burst 10, 1/s) shared by `/v1/login`, `/v1/bootstrap`, `/v1/account/password` and node redeem: an anonymous client can starve all logins and node enrollment. Argon2 concurrency cap of 2 fails busy |
+| D | Login/password/redeem throttling | U | One process-global token bucket (`admitLogin`, burst 10, 1/s) shared by `/v1/login`, `/v1/bootstrap`, `/v1/account/password`, OIDC start (`internal/httpapi/oidc.go`) and node redeem: an anonymous client can starve all logins and node enrollment. Argon2 concurrency cap of 2 fails busy |
 | D | Body/stream exhaustion | P | Bodies capped (16 KiB `decode`, 1 MiB transition decode), 15 s request deadline, SSE 32 global / 2 per session, relay slot channels. No per-IP or per-user request rate limit; no load test |
 | E | New route added without authorization | M | `TestAuthzMatrixCoversEveryDispatcherRoute` parses the dispatcher sources and fails on any `/v1/` literal, compared path segment or `HasSuffix` literal not represented in the matrix |
 
@@ -120,7 +120,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | STRIDE | Threat | Status | Mitigation / evidence |
 |---|---|---|---|
 | S | Unprivileged local process talks to the helper | M | Root-owned socket path, `SO_PEERCRED` exact UID check including root callers (`internal/localhelper/peer_linux.go`, `docs/local-helper-boundary.md`) |
-| T | Compromised node agent requests unauthorized root actions | M | Each mutating helper call needs an Ed25519 grant bound to scope, command SHA-256, node, node generation and operation, ≤ 90 s (`internal/executiongrant/grant.go`), verified against `RuntimeTrust.PublicKey`; root journals enforce one-shot execution |
+| T | Compromised node agent requests unauthorized root actions | M | Each mutating helper call needs an Ed25519 grant bound to scope, command SHA-256, node, node generation and operation; generic grants ≤ 90 s (`internal/executiongrant/grant.go`), checkpoint preparation grants that authorize root-helper work up to 5–10 min (`internal/executiongrant/checkpoint.go`), verified against `RuntimeTrust.PublicKey`; root journals enforce one-shot execution |
 | T | Path traversal / symlink into host resources | P | Root-owned, symlink-free ancestors for config; descriptor-relative snapshot access (`docs/bounded-snapshot-publication-plan.md`). No dedicated adversarial path fuzzing suite |
 | E | Signer key compromise or rotation | U | Helper trusts exactly one public key; there is no key-ID list, overlap window or revocation path. Rotation is untested and requires coordinated reconfiguration of every helper |
 
@@ -175,7 +175,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 6. **Snapshot confidentiality at rest**: no encryption of published snapshot objects; RAM checkpoints are as sensitive as disks.
 7. **Compromised node lateral movement**: cross-node authorization of node routes (node A completing node B's operation) is not enumerated by a matrix test analogous to this one.
 8. **Stream revocation latency**: SSE reads are statement-time snapshots; terminal/desktop/file/preview revalidation intervals bound but do not eliminate post-revocation access.
-9. **Replay of signed grants inside their 90 s lifetime** relies on helper journals; no adversarial replay test across helper restarts is part of this slice.
+9. **Replay of signed grants inside their lifetime** (≤ 90 s generic, up to 5–10 min for checkpoint preparation scopes) relies on helper journals; no adversarial replay test across helper restarts is part of this slice.
 10. **Host-side parser fuzzing** for vsock frames, relay frames and helper JSON is absent.
 11. **Audit**: no tamper-evident audit log for permission changes, exec/session creation or snapshot access (plan §14).
 12. **Routes validated before authorization**: `checkpoint-transition-prepare`, `checkpoint-transition-ambiguous`, `checkpoint-ordinary-resume-recover` and `POST /v1/checkpoint-transition-policies` reject the matrix body at structural validation, so their role checks are exercised only by the refusal of a non-admin owner and by existing feature tests, not by a fully valid body from a viewer/foreign actor.
