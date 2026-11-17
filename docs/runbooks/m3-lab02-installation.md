@@ -178,9 +178,10 @@ journal:
 
 ## Tool pins
 
-Recorded after merge; the pins describe the merged revision.
+Merged through PR #378 (head `38679a59`, merge `15edc036`). Upload only these
+bytes and check the hash on lab02 before `preflight`:
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_lab02_install.py` | pending merge |
-| `scripts/lab/test_m3_lab02_install.py` | pending merge |
+| `scripts/lab/m3_lab02_install.py` | `6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4` |
+| `scripts/lab/test_m3_lab02_install.py` | `3b5c99ea7b6bc35d6b022801133e44d81419a0d63e81a668f43a00f54e600966` |
