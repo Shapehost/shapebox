@@ -75,14 +75,23 @@ func VerifyOrdinaryCleanedCheckpointHistory(ctx context.Context, workspace strin
 	out = CheckpointDrainHistory{DiskOwnerOperationID: c.DiskOwnerOperationID, ProfileSHA256: c.ProfileSHA256, Operations: map[string]CheckpointDrainedOperation{}, CheckpointResumed: map[string]bool{}, Unlaunched: map[string]string{}, RecoveredLaunched: map[string]OrdinaryResumeRecoveryResult{resume.Identity.OperationID: c.Disposal.Command.Recovery}}
 	for _, s := range chain.Suspended {
 		id := s.Manifest.Source.StartOperationID
-		prepared, e := readPersistentPrepared(workspace, id)
-		if e != nil || prepared.CommandSHA256 != s.Manifest.Source.StartCommandSHA256 || prepared.ProfileSHA256 != c.ProfileSHA256 {
+		var started PersistentStatus
+		if accepted, ok := chain.Accepted[id]; ok {
+			started = accepted.Status
+			out.CheckpointResumed[id] = true
+		} else {
+			if err = trusted(filepath.Join(workspace, "persistent"), true); err != nil {
+				return CheckpointDrainHistory{}, err
+			}
+			if err = execRead(filepath.Join(workspace, "persistent", id+".started.json"), &started); err != nil {
+				return CheckpointDrainHistory{}, err
+			}
+		}
+		if !started.ValidObservation() || !started.StartedSuccessfully() || started.OperationID != id || started.CommandSHA256 != s.Manifest.Source.StartCommandSHA256 || started.ProfileSHA256 != c.ProfileSHA256 || s.SourceExit.ExitedAt.Before(started.StartedAt) {
 			return CheckpointDrainHistory{}, ErrRecoveryRequired
 		}
-		out.Operations[id] = CheckpointDrainedOperation{CommandSHA256: prepared.CommandSHA256, ProfileSHA256: c.ProfileSHA256, StartedAt: prepared.PreparedAtUTC, ExitedAt: s.SourceExit.ExitedAt}
-		if _, ok := chain.Accepted[id]; ok {
-			out.CheckpointResumed[id] = true
-		}
+		out.Operations[id] = CheckpointDrainedOperation{CommandSHA256: started.CommandSHA256, ProfileSHA256: c.ProfileSHA256, StartedAt: started.StartedAt, ExitedAt: s.SourceExit.ExitedAt}
+
 	}
 	return out, ctx.Err()
 }

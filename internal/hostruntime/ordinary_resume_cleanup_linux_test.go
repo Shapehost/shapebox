@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"golang.org/x/sys/unix"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -53,6 +54,24 @@ func ordinaryCleanupDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResumeC
 		t.Fatal(err)
 	}
 	c := OrdinaryResumeCleanupCommand{Version: 1, OperationID: strings.Repeat("1f", 16), Disposal: result, HelperSHA256: disposal.HelperSHA256, IssuedAt: time.Now().UTC(), StartOperationID: resume.Manifest.Source.StartOperationID, StartCommandSHA256: resume.Manifest.Source.StartCommandSHA256, DiskOwnerOperationID: resume.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: resume.Manifest.Source.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: resume.Manifest.CheckpointID, ManifestSHA256: resume.ManifestSHA256}}, ChainSHA256: OrdinaryResumeCleanupChainSHA256([]OrdinaryResumeCleanupChainEntry{entry})}
+	status := observationFixture()
+	status.OperationID = c.StartOperationID
+	status.CommandSHA256 = c.StartCommandSHA256
+	status.ProfileSHA256 = c.ProfileSHA256
+	status.RuntimeProfile = &resume.Manifest.Resources
+	status.RuntimeProfileSHA256 = resume.Manifest.Resources.SHA256()
+	status.StartedAt = resume.Manifest.CreatedAt.Add(-time.Second)
+	if !status.ValidObservation() || !status.StartedSuccessfully() {
+		t.Fatal("original started fixture")
+	}
+	persistent := filepath.Join(m.p.Workspace, "persistent")
+	if err = os.MkdirAll(persistent, 0700); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := json.Marshal(status)
+	if err = os.WriteFile(filepath.Join(persistent, c.StartOperationID+".started.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
 	if !c.Valid() {
 		t.Fatalf("cleanup fixture invalid op=%s start=%s owner=%s suspend=%s gen=%d", c.OperationID, c.StartOperationID, c.DiskOwnerOperationID, resume.Manifest.Source.SuspendOperationID, resume.Manifest.Source.Generation)
 	}
@@ -120,6 +139,21 @@ func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
 	}
 	if _, ok := history.Operations[c.Disposal.Command.Recovery.Command.Resume.Identity.OperationID]; ok {
 		t.Fatal("fabricated acknowledged resume")
+	}
+	if history.Operations[c.StartOperationID].StartedAt != c.Disposal.Command.Recovery.Command.Resume.Manifest.CreatedAt.Add(-time.Second) {
+		t.Fatal("original start time changed")
+	}
+	if binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY"); binary != "" {
+		if !filepath.IsAbs(binary) {
+			t.Fatal("absolute drain test binary required")
+		}
+		command := exec.Command(binary, "-test.run", "^TestOrdinaryCleanupDrainFixture$", "-test.v", "-test.count=1")
+		command.Env = append(os.Environ(), "AGENTS_CLOUD_DRAIN_FIXTURE_WORKSPACE="+installedPath)
+		output, err := command.CombinedOutput()
+		t.Logf("serviceinstall drain fixture: %s", output)
+		if err != nil {
+			t.Fatal("serviceinstall drain fixture", err)
+		}
 	}
 
 }
@@ -197,5 +231,80 @@ func TestOrdinaryCleanupFreshHelperRepair(t *testing.T) {
 				t.Fatal("fresh final lookup", err)
 			}
 		})
+	}
+}
+
+func TestOrdinaryCleanupRefusesChangedEvidence(t *testing.T) {
+	for _, kind := range []string{"chain", "unsupported_lineage", "replaced_original", "foreign_entry"} {
+		t.Run(kind, func(t *testing.T) {
+			f, c := ordinaryCleanupDiskFixture(t)
+			m := f.managers[c.DiskOwnerOperationID]
+			now := time.Now().UTC()
+			q := OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+			if kind == "chain" {
+				q.Command.ChainSHA256 = strings.Repeat("f", 64)
+				if _, err := f.PrepareOrdinaryResumeCleanup(context.Background(), q); err == nil {
+					t.Fatal("changed chain")
+				}
+				return
+			}
+			if kind == "unsupported_lineage" {
+				if err := os.Mkdir(filepath.Join(m.p.Workspace, "persistent-lineage"), 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(m.p.Workspace, "persistent-lineage", "unknown.json"), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := f.PrepareOrdinaryResumeCleanup(context.Background(), q); err == nil {
+					t.Fatal("unsupported lineage")
+				}
+				return
+			}
+			e := prepareOrdinaryCleanupDisk(t, f, c)
+			jail := filepath.Join(m.p.Workspace, "persistent-disks", c.DiskOwnerOperationID, "jails", "firecracker", c.DiskOwnerOperationID, "root")
+			if kind == "replaced_original" {
+				path := filepath.Join(jail, "root.ext4")
+				if err := os.Rename(path, path+".old"); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(path, []byte("replacement"), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Remove(path + ".old"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				if err := os.WriteFile(filepath.Join(jail, "foreign"), []byte("foreign"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err := f.ExecuteOrdinaryResumeCleanup(context.Background(), e); err == nil {
+				t.Fatal("changed tree accepted")
+			}
+			if _, err := os.Stat(filepath.Join(m.p.Workspace, "checkpoint-artifacts", c.Checkpoints[0].CheckpointID)); err != nil {
+				t.Fatal("checkpoint removed before complete prevalidation", err)
+			}
+		})
+	}
+}
+func TestOrdinaryCleanupCancelledFinalReceiptNeedsRepair(t *testing.T) {
+	f, c := ordinaryCleanupDiskFixture(t)
+	e := prepareOrdinaryCleanupDisk(t, f, c)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if _, err := f.executeOrdinaryResumeCleanup(ctx, e, func(stage string) error {
+		if stage == "before_completion_time" {
+			cancel()
+		}
+		return nil
+	}); err == nil {
+		t.Fatal("cancelled receipt published")
+	}
+	if _, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c); err != nil || found {
+		t.Fatal("expired attempt committed", found, err)
+	}
+	retry := prepareOrdinaryCleanupDisk(t, f, c, OrdinaryResumeCleanupRepair{Generation: 1, OperationID: strings.Repeat("2f", 16), PriorExecutionSHA256: e.SHA256()})
+	if r, err := f.ExecuteOrdinaryResumeCleanup(context.Background(), retry); err != nil || !retry.AcceptsResult(r) {
+		t.Fatal("post-removal repair", err)
 	}
 }
