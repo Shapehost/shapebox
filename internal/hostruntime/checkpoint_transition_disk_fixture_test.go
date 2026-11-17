@@ -67,6 +67,8 @@ func transitionExecutionOnDiskDecoratedFixture(t *testing.T, decorate func(Profi
 	}
 	if decorate != nil {
 		decorate(p, &evidence, s.Manifest.CreatedAt, s.Manifest.Source.NodeID)
+		policy.SourceHelperSHA256 = evidence.Source.Root.HelperSHA256
+		policy.TargetHelperSHA256 = evidence.Target.Root.HelperSHA256
 	}
 	transitionPins(&evidence)
 	s.Command.Source.NodeGenerationSHA256 = evidence.SourceNodeGenerationSHA256

@@ -141,3 +141,73 @@ func TestResumeRetirementHelperSeparatesInventoryAndMutationAuthority(t *testing
 		}
 	}
 }
+
+type currentRetirementContextKey struct{}
+type currentRetirementHelperFake struct {
+	retirementHelperFake
+	currentCalls int
+	public       string
+	contextSeen  bool
+}
+
+func (f *currentRetirementHelperFake) PrepareCheckpointResumeRetirementWithProvenance(ctx context.Context, q hostruntime.CheckpointResumeRetirementPreparationRequest, public string, policy hostruntime.PolicyObserver) (hostruntime.CheckpointResumeRetirementPreparation, error) {
+	f.currentCalls++
+	f.public = public
+	f.contextSeen = ctx.Value(currentRetirementContextKey{}) == "helper"
+	if policy == nil {
+		return hostruntime.CheckpointResumeRetirementPreparation{}, hostruntime.ErrInvalid
+	}
+	value, err := policy(ctx)
+	if err != nil || value != "configured-policy" {
+		return hostruntime.CheckpointResumeRetirementPreparation{}, hostruntime.ErrInvalid
+	}
+	return f.retirementHelperFake.PrepareCheckpointResumeRetirement(ctx, q)
+}
+func TestCurrentRetirementUsesHelperOwnedProvenanceContext(t *testing.T) {
+	for _, kind := range []string{"valid", "missing-context", "missing-policy", "wrong-scope", "historical"} {
+		t.Run(kind, func(t *testing.T) {
+			c := retirementHelperCommand()
+			now := time.Now().UTC()
+			q := hostruntime.CheckpointResumeRetirementPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(20 * time.Second)}
+			key, _ := executiongrant.GenerateKey()
+			signer, _ := executiongrant.NewSigner(key)
+			scope := executiongrant.CheckpointResumeRetirementPrepareScope
+			if kind == "wrong-scope" {
+				scope = executiongrant.CheckpointResumeRetirementScope
+			}
+			grant, err := signer.SignCheckpoint(scope, q.SHA256(), c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, now, now.Add(25*time.Second))
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := &currentRetirementHelperFake{}
+			h := runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}, transitionContext: func(ctx context.Context) context.Context {
+				return context.WithValue(ctx, currentRetirementContextKey{}, "helper")
+			}, transitionPolicy: func(context.Context) (string, error) { return "configured-policy", nil }}
+			if kind == "missing-context" {
+				h.transitionContext = nil
+			}
+			if kind == "missing-policy" {
+				h.transitionPolicy = nil
+			}
+			if kind == "historical" {
+				h.historicalGeneration = c.Resume.Identity.NodeGenerationSHA256
+			}
+			raw, _ := json.Marshal(checkpointResumeRetirementPrepareRequest{q, grant})
+			request := httptest.NewRequest("POST", checkpointPrefix+"resume-retirement-prepare", bytes.NewReader(raw))
+			request.Header.Set("Content-Type", "application/json")
+			w := &retirementDeadlineRecorder{ResponseRecorder: httptest.NewRecorder()}
+			h.ServeHTTP(w, request)
+			if kind == "valid" {
+				if w.Code != 200 || fake.currentCalls != 1 || !fake.contextSeen || fake.public != signer.PublicKey() {
+					t.Fatal(w.Code, w.Body.String(), fake)
+				}
+			} else if kind == "historical" {
+				if w.Code != 200 || fake.currentCalls != 0 || fake.calls != 1 {
+					t.Fatal("historical route changed", w.Code, fake)
+				}
+			} else if w.Code == 200 || fake.currentCalls != 0 || fake.calls != 0 {
+				t.Fatal("untrusted context reached manager", w.Code, fake)
+			}
+		})
+	}
+}

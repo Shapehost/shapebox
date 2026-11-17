@@ -49,6 +49,9 @@ func validateConfig(c Config) error {
 	if c.HistoricalRecovery != nil && (!c.HistoricalRecovery.Valid() || c.ResumeRetirementPolicy == nil || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("historical recovery requires exact retained binding, trust and provenance policy")
 	}
+	if c.ResumeRetirementPolicy != nil && c.ResumeRetirementPolicy.Version == 2 && (c.HistoricalRecovery != nil || c.QualificationReserve == nil || c.ResourcePolicy == nil) {
+		return errors.New("current retirement requires an initialized qualification lane and resource policy")
+	}
 	if c.ResumeRetirementPolicy != nil && (!c.ResumeRetirementPolicy.Valid() || c.RuntimeCapacity == nil || c.RuntimeTrustFile == "" || c.SmokeProfileFile == "") {
 		return errors.New("resume retirement requires trusted provenance and initialized fleet")
 	}

@@ -20,6 +20,10 @@ import (
 // hashes are formed. The generation observer remains explicitly injected: it
 // proves retained session mechanics, not a real host qualification or VM boot.
 func transitionProtectedPreparationFixture(t *testing.T) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver) {
+	return transitionProtectedPreparationDecoratedFixture(t, nil)
+}
+
+func transitionProtectedPreparationDecoratedFixture(t *testing.T, decorate func(*CheckpointTransitionEvidence)) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver) {
 	t.Helper()
 	var root, lane Profile
 	var target QualificationProvenance
@@ -32,6 +36,9 @@ func transitionProtectedPreparationFixture(t *testing.T) (*PersistentFleet, Tran
 		t.Fatal(err)
 	}
 	m, result, _ := transitionExecutionOnDiskDecoratedFixture(t, func(p Profile, evidence *CheckpointTransitionEvidence, created time.Time, nodeID string) {
+		if decorate != nil {
+			decorate(evidence)
+		}
 		root = p
 		root.Workspace = t.TempDir()
 		if err := os.Chmod(root.Workspace, 0700); err != nil {
