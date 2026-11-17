@@ -75,3 +75,35 @@ Private plan/probe inputs remain in `m3-route-plan-20261117` under the operator 
 
 
 The [prepared runtime package](../reports/m3-browser-trust-preparation-2026-11-17.md#frozen-local-runtime-package-prepared) is bound to source `c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6`, not a moving integration head. Use its exact binary/source manifest pins when staging the proposed configuration; this link grants no delivery or runtime acceptance.
+
+
+## Staged executor implementation
+
+The lab-only [executor staging tool](../../scripts/lab/m3_browser_executor/README.md)
+now supplies the stdio-v1 wrapper, pinned adapter copies, isolated NSS/loopback
+entry and a bounded cleanup guardian. It does not create a live configuration or
+actual sessions. Stage into a new protected directory and retain its generated
+manifest; configure the exact reviewed origin, CA, three profile directories and
+workflow work directory. Root must review the wrapper revision and all staged
+hashes before use. The original private operator package remains unchanged.
+
+The [synthetic validation receipt](../reports/evidence/m3-browser-executor/result.json)
+records actual adapter EOF/refusal, five sequential frames using a synthetic
+adapter, exact-wrapper Node/Chromium normal TLS, unsafe CA-mode refusal and
+runner-style process-group SIGKILL cleanup. A separate-session guardian owns the
+exact random container name/label and is notified by owner-pipe closure, so the
+runner's SIGKILL cannot bypass that bounded cleanup. Final container absence is
+required for success; Docker failure is uncertainty, not acceptance.
+
+Repository staging replay initially reported a conservative cleanup failure;
+the original temporary failure detail was not retained, so no exact cause is
+asserted. The guardian now explicitly handles Docker auto-removal winning between
+inspect and remove, while still requiring final absence. Controlled tests reject
+unrelated removal errors and foreign labels. Failure receipts are retained by
+the validation harness for future diagnosis. Final actual-container validation
+passed all seven checks; three staging and four guardian tests also passed.
+Python compilation, Node syntax checking and diff whitespace checks passed.
+Actual product sessions, guest routing, desktop artifacts and M3 acceptance
+remain separate unfinished gates.
+
+Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
