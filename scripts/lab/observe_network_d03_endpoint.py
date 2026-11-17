@@ -16,6 +16,7 @@ import os
 from pathlib import Path
 import sys
 
+sys.dont_write_bytecode = True  # the staged package must stay byte-identical to its manifest
 import plan_network_d03_retirement as profile
 import plan_failed_network_witness_retirement as legacy
 from archive_network_d03_witness import D03Host

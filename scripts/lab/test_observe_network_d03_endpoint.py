@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import stat
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -110,6 +111,8 @@ class EndpointObservationTests(unittest.TestCase):
             'lock_binding': lambda d: (lambda h: (lock_binding(h), h)[1])(fixture(d)),
             'lock_not_held': lambda d: (lambda h: (holder('1: POSIX  ADVISORY  WRITE 1011 fd:01:77 0 EOF\n')(h), h)[1])(fixture(d)),
             'lock_held_by_other': lambda d: (lambda h: (h.path('/proc/locks').write_text(h.path('/proc/locks').read_text().replace(str(PID), '4242')), h)[1])(fixture(d)),
+            'second_holder': lambda d: (lambda h: (h.path('/proc/locks').write_text(h.path('/proc/locks').read_text() + h.path('/proc/locks').read_text().splitlines()[1].replace('2: FLOCK', '3: POSIX').replace(str(PID), '4242') + '\n'), h)[1])(fixture(d)),
+            'shared_lock': lambda d: (lambda h: (h.path('/proc/locks').write_text(h.path('/proc/locks').read_text().replace('FLOCK  ADVISORY  WRITE', 'FLOCK  ADVISORY  READ')), h)[1])(fixture(d)),
             'lock_waiter_only': lambda d: (lambda h: (h.path('/proc/locks').write_text(h.path('/proc/locks').read_text().replace('2: FLOCK', '2: -> FLOCK')), h)[1])(fixture(d)),
             'extra_state_entry': lambda d: (lambda h: ((h.path(STATE) / 'state.next').touch(), h)[1])(fixture(d)),
             'foreign_key': lambda d: (lambda h: (h.path(h.credential).write_bytes(b'e' * 64 + b'\n'), h)[1])(fixture(d)),
@@ -135,6 +138,16 @@ class EndpointObservationTests(unittest.TestCase):
         raw = b'1: FLOCK  ADVISORY  WRITE 7 08:11:99 0 EOF\n1: -> FLOCK  ADVISORY  WRITE 8 08:11:99 0 EOF\n2: POSIX ADVISORY READ 9 08:11:99 0 EOF\n3: FLOCK ADVISORY WRITE 6 08:12:99 0 EOF\nbad\n'
         self.assertEqual(observer.flock_holders(raw, dev, 99), [('FLOCK', 'WRITE', 7), ('POSIX', 'READ', 9)])
         self.assertEqual(observer.flock_holders(raw, dev, 98), [])
+        # /proc/locks prints the kernel MAJOR:MINOR in hex; st_dev is the userspace
+        # encoding. Anonymous devices and minors above 255 must still match exactly.
+        # (Linux dev_t carries 12-bit majors and 20-bit minors; macOS test hosts fewer.)
+        cases = [(0, 0x2a), (0, 300), (8, 0x10001), (7, 1)] + ([(259, 0xfffff), (4095, 1)] if sys.platform.startswith('linux') else [])
+        for major, minor in cases:
+            dev = os.makedev(major, minor); line = ('1: FLOCK  ADVISORY  WRITE 7 %02x:%02x:99 0 EOF\n' % (major, minor)).encode()
+            with self.subTest(major=major, minor=minor):
+                self.assertEqual(observer.flock_holders(line, dev, 99), [('FLOCK', 'WRITE', 7)])
+                self.assertEqual(observer.flock_holders(line, os.makedev(major, minor + 1), 99), [])
+                self.assertEqual(observer.flock_holders(line, os.makedev(major + 1, minor), 99), [])
 
 
 class EndpointMainTests(unittest.TestCase):
