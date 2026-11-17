@@ -206,3 +206,13 @@ undelivered attempts, lost replies, exact helper receipt lookup, preserved inten
 history, progress selection and refusal of stale repair selection. These are
 source and local fixture results. Installed lab delivery, complete predecessor and
 original-source cleanup, final machine accounting and service teardown remain open.
+
+Final affected PostgreSQL repair tests passed: skipped-generation and earlier
+terminal precedence (74.373 seconds together). The broader run also passed
+one-copy accounting, migration upgrade and HTTP authorization. An earlier run
+failed before disposal while constructing a synthetic recovery preparation; the
+fixture now derives observation times from the database-issued interval instead
+of assuming the Mac and database clocks agree below a millisecond. The isolated
+earlier-terminal case also passed before that fixture correction. Node repair
+and helper transport subsets passed in the composed tree (7.029 and 0.840
+seconds); selected node-agent/vmctl CLI checks passed (0.269 and 0.179 seconds).
