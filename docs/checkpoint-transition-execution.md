@@ -189,3 +189,42 @@ refuse; all successful final receipts release all remaining holds and replay exa
 Migration checks passed (0.176s). These database tests supply physical receipts;
 host filesystem evidence is separate. Helper/node/API composition and live guarded
 transition acceptance remain open, so dispatch stays disabled.
+
+
+## Issued but never delivered launch cancellation
+
+An issued launch may be retained by the node before reaching the helper. Recovery
+uses an explicit `no_delivery:true` terminal command with the exact signed expired
+issuance. The CP request checks its immutable issuance ledger and refuses any
+outstanding launch grant; the flag participates in command hashing and request
+idempotency. No ordinary launch retry is authorized.
+
+Before its terminal fence exists, the host requires the issuance journal, target
+route, backing/quarantine, claimed owner and all prepared/launched/runtime evidence
+to be absent, with the exact prior source history and resources fenced. A matching
+authorization appearing after preparation causes execution to refuse without
+writing the terminal fence. If an authorization already exists, this mode requires
+an exact preexisting no-delivery terminal fence for interrupted-operation replay;
+otherwise the existing delivered-authority repair path is required.
+
+Execution durably writes the terminal intent first, then records the exact expired
+CP issuance, and only then publishes a terminal-only route/claim/intent. The narrow
+projection state between fence and issuance allows replay but cannot credit a
+claimed owner or terminal result. The existing never-launched retirement protocol
+preserves ownership and held allocations; it produces no runtime or ExitProof.
+Fresh helper terminal authority remains mandatory; no new transport is enabled.
+
+Validation: actual isolated PostgreSQL tests for existing repair and no-delivery
+ledger/expiry/idempotency/held-allocation rules passed (2.492s). A Linux ARM64
+root container, without network/KVM/privileged mode, ran actual child death at
+nine durability boundaries including fence-before-issuance, issuance-before-route,
+claim, plan, receipt and ownership commit (22.28s), plus the existing repair death
+suite (21.79s), four repair interruptions (8.79s), preexisting-authority refusal,
+and authority appearing after preparation refusal (0.57s). Snapshot payloads and
+journal/rename/claim operations are real temporary filesystem operations; helper
+provenance, cgroup and runtime observations remain injected fixtures. No installed
+runtime or full transition readiness is claimed. The container used a private
+0700 `/run` tmpfs as TMPDIR, a read-only test binary, and only CHOWN/DAC_OVERRIDE/
+FOWNER capabilities for owned filesystem fixtures. Earlier setup attempts using
+the image entrypoint/default user, no CHOWN, and world-writable `/tmp` refused or
+skipped and are not credited as passed runtime tests.

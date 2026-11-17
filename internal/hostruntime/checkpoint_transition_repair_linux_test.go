@@ -168,3 +168,90 @@ func TestTransitionTerminalRepairRechecksAuthorityBeforeMutation(t *testing.T) {
 		t.Fatal("failed repair created target alias", err)
 	}
 }
+
+func TestTransitionNoDeliveryProcessDeath(t *testing.T) {
+	for _, boundary := range []string{"fence_published", "repair_authority_recorded", "repair_route_published", "repair_claim_published", "repair_intent_published", "plan_published", "quarantine_renamed", "receipt_published", "ownership_committed"} {
+		t.Run(boundary, func(t *testing.T) {
+			f, c, public := transitionRepairFixture(t)
+			c.NoDelivery = true
+			if err := os.RemoveAll(filepath.Join(f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID].p.Workspace, "persistent-disks", c.Resume.Identity.OperationID)); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Remove(filepath.Join(f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID].p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json")); err != nil {
+				t.Fatal(err)
+			}
+			m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+			if m.lock != nil {
+				m.lock.Close()
+				m.lock = nil
+			}
+			in := transitionTerminalCrashInput{Directory: f.dir, Profile: m.p, Command: c, Boundary: boundary, PublicKey: public}
+			raw, _ := json.Marshal(in)
+			path := filepath.Join(t.TempDir(), "repair-child.json")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+			defer cancel()
+			child := exec.CommandContext(ctx, binary, "-test.run=^TestTransitionTerminalCrashChild$", "-test.v")
+			child.Env = append(os.Environ(), "AGENTS_TRANSITION_TERMINAL_CRASH="+path)
+			output, err := child.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 93 {
+				t.Fatalf("child missed repair death boundary: %v %s", err, output)
+			}
+			e := prepareTransitionRepairFixture(t, f, c, public)
+			result, err := f.executeTransitionNeverTerminal(context.Background(), e, nil)
+			if err != nil || !result.ValidFor(c) {
+				t.Fatal("process death repair", err)
+			}
+			replay, found, err := f.LookupTransitionTerminal(context.Background(), c)
+			if err != nil || !found || replay.SHA256() != result.SHA256() {
+				t.Fatal("repair lookup", err)
+			}
+		})
+	}
+}
+
+func TestTransitionNoDeliveryRefusesAuthBeforeFence(t *testing.T) {
+	f, c, public := transitionRepairFixture(t)
+	c.NoDelivery = true
+	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+	if err := verifyTransitionRepairAuthority(context.Background(), m.p, c, public); err == nil {
+		t.Fatal("already delivered authority relabeled no-delivery")
+	}
+	if _, err := os.Stat(filepath.Join(m.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json")); !os.IsNotExist(err) {
+		t.Fatal("refusal wrote fence", err)
+	}
+}
+
+func TestTransitionNoDeliveryRefusesAuthorityAppearingAfterPreparation(t *testing.T) {
+	f, c, public := transitionRepairFixture(t)
+	c.NoDelivery = true
+	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+	authPath := filepath.Join(m.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-execution.json")
+	original, err := os.ReadFile(authPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Remove(authPath); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.RemoveAll(filepath.Join(m.p.Workspace, "persistent-disks", c.Resume.Identity.OperationID)); err != nil {
+		t.Fatal(err)
+	}
+	e := prepareTransitionRepairFixture(t, f, c, public)
+	if err = os.WriteFile(authPath, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.executeTransitionNeverTerminal(context.Background(), e, nil); err == nil {
+		t.Fatal("late delivered authority accepted without original terminal fence")
+	}
+	if _, err = os.Stat(filepath.Join(m.p.Workspace, "persistent-checkpoints", c.Resume.Identity.OperationID+".transition-terminal-intent.json")); !os.IsNotExist(err) {
+		t.Fatal("late-authority refusal wrote terminal fence", err)
+	}
+}

@@ -23,6 +23,16 @@ func TestTransitionRepairAuthorityIsExplicitExactAndExpired(t *testing.T) {
 	if !c.Valid() || !a.Valid(signer.PublicKey()) {
 		t.Fatal("explicit repair contract invalid")
 	}
+	original := c.SHA256()
+	c.NoDelivery = true
+	if !c.Valid() || c.SHA256() == original {
+		t.Fatal("no-delivery not explicitly bound")
+	}
+	without := c
+	without.RepairAuthorization = nil
+	if without.Valid() {
+		t.Fatal("no-delivery without original authority")
+	}
 	raw, _ := json.Marshal(c)
 	t.Log("bounded repair command bytes", len(raw))
 	for _, kind := range []string{"live", "running", "revision", "scope", "command", "signature", "generation"} {
