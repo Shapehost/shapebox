@@ -19,18 +19,19 @@ type OrdinaryResumeDisposalAdmission struct {
 }
 
 type OrdinaryResumeDisposalOperation struct {
-	CheckpointID string                                    `json:"checkpoint_id"`
-	IssuerID     string                                    `json:"-"`
-	CopyDiskMiB  int64                                     `json:"copy_disk_mib"`
-	Command      hostruntime.OrdinaryResumeDisposalCommand `json:"command"`
-	Result       *hostruntime.OrdinaryResumeDisposalResult `json:"result,omitempty"`
+	LastIssuedExecutionSHA256 string                                    `json:"last_issued_execution_sha256,omitempty"`
+	CheckpointID              string                                    `json:"checkpoint_id"`
+	IssuerID                  string                                    `json:"-"`
+	CopyDiskMiB               int64                                     `json:"copy_disk_mib"`
+	Command                   hostruntime.OrdinaryResumeDisposalCommand `json:"command"`
+	Result                    *hostruntime.OrdinaryResumeDisposalResult `json:"result,omitempty"`
 }
 
 func readOrdinaryResumeDisposal(ctx context.Context, tx *sql.Tx, operation string) (OrdinaryResumeDisposalOperation, error) {
 	var o OrdinaryResumeDisposalOperation
 	var raw, result []byte
 	var recoveryID, resumeID string
-	err := tx.QueryRowContext(ctx, `SELECT checkpoint_id,issuer_id,copy_disk_mib,command,result,recovery_operation_id,resume_operation_id FROM checkpoint_ordinary_resume_disposals WHERE operation_id=$1`, operation).Scan(&o.CheckpointID, &o.IssuerID, &o.CopyDiskMiB, &raw, &result, &recoveryID, &resumeID)
+	err := tx.QueryRowContext(ctx, `SELECT checkpoint_id,issuer_id,copy_disk_mib,command,result,recovery_operation_id,resume_operation_id,COALESCE((SELECT execution_sha256 FROM checkpoint_ordinary_disposal_grants g WHERE g.operation_id=checkpoint_ordinary_resume_disposals.operation_id ORDER BY sequence DESC LIMIT 1),'') FROM checkpoint_ordinary_resume_disposals WHERE operation_id=$1`, operation).Scan(&o.CheckpointID, &o.IssuerID, &o.CopyDiskMiB, &raw, &result, &recoveryID, &resumeID, &o.LastIssuedExecutionSHA256)
 	if err != nil {
 		return o, err
 	}
