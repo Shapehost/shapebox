@@ -1,0 +1,26 @@
+{
+  "uid": 501,
+  "before": {
+    "accepted": false,
+    "error": "page.goto: net::ERR_CERT_AUTHORITY_INVALID at https://127.0.0.1:51198/"
+  },
+  "after": {
+    "accepted": true,
+    "title": "Scoped routed TLS proof"
+  },
+  "origin": "https://127.0.0.1:51198",
+  "bridge": "container-loopback -> host.docker.internal -> Mac-loopback",
+  "normal_tls": true,
+  "native_node_tls": true,
+  "scope": "synthetic local route only, no guest or production origin",
+  "image": "sha256:75e9e26c80354094356df1fb7495b87f50e2d5c62faeb9604b0d4e5174906fbf",
+  "host_trust_modified": false,
+  "temporary_keys_removed_on_exit": true,
+  "cleanup_verified": {
+    "temporary_directory_absent": true,
+    "mac_listener_closed": true,
+    "named_container_absent": true
+  },
+  "container_name": "ac-m3-route-3380d69c51c2",
+  "probe_sha256": "a465a94fc9f7f5a237acda86bbddc2fa9d7d65b51195663e72d6e96caf74ff8b"
+}

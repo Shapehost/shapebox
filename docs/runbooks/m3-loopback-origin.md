@@ -1,0 +1,77 @@
+# M3 loopback origin and account preparation
+
+Suggested single origin: https://127.0.0.1:18443, subject to fresh port-availability checks on guest, Mac and browser container. Server certificate SAN must contain IP127.0.0.1. TLS stays end-to-end through TCP forwarding; no reverse-proxy headers, public DNS, certificate-ignore switch or Mac trust installation. The guest CP and node agent can use the same guest-loopback origin. Mac native vmctl/Node reach the Mac loopback SSH listener. UID501 Docker gets a private loopback bridge on the SAME port that pipes bytes to host.docker.internal:18443. All HTTP Origin/cookie/WS checks therefore see the identical origin, not host.docker.internal.
+
+## Proven local route
+
+The [sanitized route receipt](../reports/evidence/m3-loopback-route/result.json) records a bounded synthetic test using an ephemeral Mac-loopback TLS server and the existing UID501 image75e9e26c... . Native Node with explicit public CA passed. Container127loopback TCP bridge reached host.docker.internal/Mac127loopback; normal Chromium rejected the untrusted CA, then passed only after importing the public CA to its tmpfs NSS database. After completion, explicit checks confirmed the temporary key directory absent, the Mac listener closed and the named container absent. This establishes local Colima routing, not the guest tunnel, product origin or browser workflow. Initial /var/folders bind failed because Colima does not share it; final proof used a new private directory under the operator tools directory. Do not bind private server/CA keys into the browser.
+
+## Guest forwarding prerequisite (after network cleanup only)
+
+Current inventory: lab02 QGA-only, no guest SSH key installed. Historical DHCP192.168.122.45 is not authoritative. No retained preflight inventory established openssh-server availability. Root must inspect exactUUID guest IP, sshd installation/config/listeners and free18443 after cleanup; don't install or alter sshd during network acceptance.
+
+If guest sshd already exists and a scoped account is approved, use a project-owned nonprivileged forwarding account (suggested ac-m3-forward, /var/lib/agents-cloud-m3-forward) and a NEW task identity on the Mac. Preserve existing users/config. Export the guest public host-key fingerprint via trusted exactUUID QGA and pin it in a task-only known_hosts file; never TOFU/disable checking. Restrict authorization to local TCP forwarding to127.0.0.1:18443, no shell, PTY, agent, X11, userrc or remote forwarding. `restrict` disables forwarding: a key line needs explicit `port-forwarding` plus `permitopen="127.0.0.1:18443"`; server Match rules must also constrain `AllowTcpForwarding local`, `PermitOpen 127.0.0.1:18443`, `PermitListen none`, `PermitTTY no`, `X11Forwarding no`, `AllowAgentForwarding no`, `ForceCommand /usr/bin/false`. Verify support with the installed sshd version, `sshd -t` and effective `sshd -T -C ...` before a scoped reload. Account password/PAM policy must permit key auth without enabling password login. Do not assume command restrictions constrain -N forwarding; test allowed and denied destinations explicitly. If sshd absent, this is a reviewed separate prerequisite, not a reason to expose CP on a broader interface.
+
+Use isolated task SSH configuration for the guest identity rather than ~/.ssh/config wildcard, which would accumulate the shared server IdentityFile. The parent retains its existing identity/config. Example templates (not currently runnable):
+
+```
+# task-guest-ssh.conf, mode0600; GUEST_IP is freshly verified
+Host m3-lab02-forward
+ HostName GUEST_IP
+ User ac-m3-forward
+ IdentityFile /ABS/PRIVATE/m3-forward-key
+ IdentitiesOnly yes
+ UserKnownHostsFile /ABS/PRIVATE/m3-guest-known-hosts
+ StrictHostKeyChecking yes
+ ProxyCommand ssh -W %h:%p root@192.168.50.141
+ ExitOnForwardFailure yes
+ ServerAliveInterval 15
+ ServerAliveCountMax 3
+```
+
+Run foreground under an owned local supervisor and retain PID/start/command; no daemonized forgotten tunnel:
+`ssh -F /ABS/PRIVATE/task-guest-ssh.conf -N -T -L 127.0.0.1:18443:127.0.0.1:18443 m3-lab02-forward`
+
+No -g or wildcard bind. Guest CP listens127.0.0.1:18443 only. Parent is just the authenticated jump transport; no new parent listener/firewall rule/service. Cleanup closes only the owned local tunnel, removes only the task guest key/account/Match fragment after proving no active owned connections, validates sshd again and preserves receipt fingerprints/commands. Retain persistent CP resources until separate installation cleanup is authorized.
+
+## Persistent CP and secret generation
+
+Prepare a new protected project directory and new CP service identity/database; do not reuse the disposable smoke DB or another app's account. Root should inspect existing PostgreSQL auth before selecting local socket versus loopbackSCRAM. Generate random DB role/database names and password locally via the standard secret mechanism, storing protected0600 files only; creation must use trusted-admin stdin/client parameters without passwords in arguments, shell history or stdout. Database/schema creation is infrastructure setup; auth/project/machine tables must only be managed by normal product migrations/APIs. CP/bootstrap applies embedded checksum-verified migrations. Do not print connection URLs or use SQL row seeding.
+
+Use distinct serverTLS CA/key, node-issuerCA/key and Ed25519 PKCS8 execution signing key; the TLS leaf has IP127.0.0.1 SAN and serverAuth. Only public serverCA goes to Nodeca_file/isolated Chromium NSS. Private files belong to actual CP service user,0600 under0700 directories. Stage keys at deployment time, not now. Skeleton control-plane.json below matches internal/config.Config fields but is intentionally not a live config; files/DB do not exist yet:
+
+```json
+{
+ "listen":"127.0.0.1:18443",
+ "external_origin":"https://127.0.0.1:18443",
+ "database_url_file":"/ABS/PRIVATE/database-url",
+ "tls_cert_file":"/ABS/PRIVATE/server.crt",
+ "tls_key_file":"/ABS/PRIVATE/server.key",
+ "node_ca_cert_file":"/ABS/PRIVATE/node-ca.crt",
+ "node_ca_key_file":"/ABS/PRIVATE/node-ca.key",
+ "execution_signing_key_file":"/ABS/PRIVATE/execution-signing.key",
+ "dev_loopback":false
+}
+```
+
+Start the reviewed CP service with --terminal-relay --desktop-relay --file-stream-relay. Bootstrap once with `vmctl bootstrap --config ABS --token-file NEW_PRIVATE_TOKEN --ttl 15m`. Use the ordinary setup form to redeem its token and create initial admin/project; protect input and don't screenshot/log tokens or passwords. Expiry uses documented same-token renewal only while no admin exists. Log in through normal vmctl --password-stdin with separate private state directories.
+
+## Ordinary-user roles and actual generated IDs
+
+Admin inventories first: `vmctl user admin-users`, `admin-projects`. All commands include exact origin,CA and admin state flags. Provision at least three distinct ordinary sessions plus separate owner identity as needed: operator, viewer, foreign. User-create --request STABLE_KEY --spec-stdin reads0600 {email,password}; choose task-scoped explicit addresses at setup time, do not send email. User-create is one-shot; ambiguous outcome requires inventory/login check, never blindly recreate. IDs come from actual receipts; never fill invented32hex values.
+
+Create target project with a separate enabled owner; assign operator and viewer through `member-set --project ACTUAL_PROJECT_ID --user ACTUAL_USER_ID --spec-stdin` with exact roles. Create the foreign project with its own valid owner and give the foreign user membership there only. Keep an enabled owner on each project; operator/viewer cannot be their only project owner. Verify `session` for all three returns platform_admin=false and exact distinct userIDs; `projects` must show exact operator/viewer roles and no target membership for foreign. Persist each session in its own0700 directory with0600session.json, preserve stable request receipts and do not seed SQL.
+
+Template/artifact/node IDs are also API-generated. Wait for newly built desktop artifacts and qualified installation. Issue the expiring node ticket only when installation is ready, preserve reserved_node_id and bind it to nodeconfig/runtime trust. Use full runtime handoff from docs/runbooks/m3-persistent-workflow-preparation.md (fixed61002serviceidentity, capacities/reserves, reconciliation flags and three relays). Do not convert heartbeat into qualification.
+
+## Browser handoff
+
+Use existing UID501 image and bounded resource/security settings from m3-browser-deps-20261117. Initialize isolated tmpfs NSS before Chromium, import only public CA; Node uses supplied0600ca_file independently. Mount exact selected private inputs readonly at identical absolute paths, output directory writable and owner501; never mount HOME or Docker socket. Companion snapshot_recovery_browser.mjs must accompany persistent_workflow_browser.mjs. The container TCP bridge must bind127.0.0.1 only, proxy raw bytes to fixedhost.docker.internal18443, write diagnostics tostderr (stdout belongs to stdio-v1), bound sockets and close them when the adapter exits. Actual adapter wrapper remains to be frozen/reviewed and tested against deployed origin; local synthetic route doesn't substitute. No new package installs needed for known matching Playwright image.
+
+Current blockers: ongoing 100-cycle run/cleanup, unverified guest sshd/IP/hostkey and forwarding account, actualCP identity/database/TLS files, realAPI users/projects/template/node IDs, newdesktopbuild and qualification. Everything here is source-local planning; no guest account, database, key or service was created.
+
+
+Private plan/probe inputs remain in `m3-route-plan-20261117` under the operator tools directory. Config template validation checks field names against `internal/config/config.go` and exact HTTPS origin/listener equality. SSH account restrictions and effective server configuration still require verification on the actual guest; the template is not a tested guest deployment. No remote operations, accounts, databases or actual sessions were created.
+
+
+The [prepared runtime package](../reports/m3-browser-trust-preparation-2026-11-17.md#frozen-local-runtime-package-prepared) is bound to source `c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6`, not a moving integration head. Use its exact binary/source manifest pins when staging the proposed configuration; this link grants no delivery or runtime acceptance.

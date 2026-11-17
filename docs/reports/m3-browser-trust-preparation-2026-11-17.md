@@ -75,3 +75,79 @@ separate Node `ca_file` plus Chromium TLS checks against that origin before user
 sessions. The no-network local probe wrapper is not a ready-to-run M3 wrapper.
 Installation qualification, full ordinary-user workflow, typed cleanup and
 restart/rediscovery remain separate gates.
+
+
+## Loopback route proof for the same origin
+
+A subsequent local synthetic test passed native Node and UID501 Chromium against
+the same exact HTTPS loopback origin. Native Node used an explicit public CA. A
+container-only loopback TCP bridge forwarded to `host.docker.internal`, which
+reached the Mac's loopback-only TLS listener in the existing Colima environment.
+Chromium first rejected the untrusted certificate, then passed with normal TLS
+after importing only the public CA into its temporary NSS database. No wildcard
+Mac listener, public DNS or host trust change was needed.
+
+The [route receipt](evidence/m3-loopback-route/result.json) binds probe SHA256
+`a465a94fc9f7f5a237acda86bbddc2fa9d7d65b51195663e72d6e96caf74ff8b`.
+Cleanup was checked after the temporary context exited: key directory absent,
+Mac listener closed and named container absent. The first attempt could not bind
+a macOS `/var/folders` file into Colima; the successful probe used a private
+operator-tools temporary directory. Containers retained the existing UID501
+image, dropped capabilities, no-new-privileges, read-only root and bounded
+resources. Networking was enabled for this scoped host-loopback route; the
+earlier `--network none` probe remains a separate result.
+
+The [concrete origin/account plan](../runbooks/m3-loopback-origin.md) proposes
+`https://127.0.0.1:18443`, subject to port checks, with an end-to-end guest SSH
+forward and a container loopback bridge using the same port. Guest SSH is not
+currently established: inventory records QGA-only access and no installed guest
+key. Guest sshd availability, exact IP/host key and restricted forwarding account
+remain prerequisites after network cleanup. The plan includes strict key/forward
+restrictions, dedicated CP configuration and the normal API account/role flow.
+No actual guest tunnel, CP database, account/session, desktop qualification or
+M3 acceptance is credited by this synthetic route test.
+
+## Frozen local runtime package prepared
+
+A local development package is prepared from exact source
+`c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6`, with 4,254 immutable source files.
+Source manifest SHA256 is
+`f436f398c8c2919d9e6da8d8198db9a83e732b4afd0d63d3f948260bb08b788b`;
+the retained build report SHA256 is
+`5056499dda8bef353b6acffa1ad4874e7d535ac6dfbdc20d23aa3eb6ca378dd9`.
+The [sanitized runtime receipt](evidence/m3-runtime-preparation/result.json)
+records the source and each binary hash. Later integration movement does not
+change this package's source identity.
+
+Go 1.27.3 built seven static Linux amd64 binaries with disabled CGO, `-trimpath`
+and disabled VCS stamping: control-plane, node-agent, vmctl, guest-bootstrap,
+lab-network-io, lab-network-gate-symbol and qualification-provenance-observer.
+The existing guest agent remains byte-for-byte SHA256
+`57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686`, preserving
+its original c6 source provenance and non-trimpath command so the desktop recipe's
+pin remains valid. It was not silently rebuilt under different flags.
+
+A native Darwin arm64 vmctl also compiled; its no-argument usage probe returned
+the expected exit1. This is startup/usage evidence, not a functional API test.
+The deterministic newc initrd has SHA256
+`b64eb80cb521b20b4b32deb68c7a644a78a25be2a0ebc0867d89e2ae311613a4`, matching
+the older artifact because the bootstrap input remained unchanged. Source hashes
+were verified after building. Documentation checks independently matched the
+seven new binaries, preserved guest agent, native vmctl, initrd and source-manifest
+hashes to the retained build report.
+
+Private package path is `m3-runtime-c6c46dd7-20261117` under the operator tools
+directory. It has not been delivered or runtime-qualified, and no functional
+tests are credited by this preparation. It is a development build, not a signed
+published release. Actual operator/CP configuration, guest forwarding prerequisites,
+new desktop image qualification and ordinary-user workflow remain open.
+
+The staged delivery layout contains `bundle/bin`, `bundle/artifacts`, the source
+and two provenance files: 4,265 files totaling 163,142,128 bytes. Its inventory
+SHA256 is `0a995e2a077355e8ab4a0ad60f2ff939e0035bd6632fd929637d6ce47191caf2`;
+the 80,472,597-byte archive SHA256 is
+`b964c816805ba25d8f9d31772602c9c3e6c9c5a1f972895167205290b91a0e83`.
+Future guest runtime paths must use the extracted `bundle/bin` layout. Native
+operator vmctl remains separate in `operator-bin`. This is staged packaging
+evidence only; the original build-report hash is unchanged and delivery remains
+pending.
