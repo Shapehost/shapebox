@@ -72,14 +72,12 @@ func retainedPeerStopped(ctx context.Context, m *PersistentManager, id, hash str
 	if !ok || !status.ValidObservation() || status.State != "stopped" || status.CommandSHA256 != hash || status.ProfileSHA256 != profileHash(m.p) || status.Evidence.RuntimeUID != m.p.UID {
 		return zero, ErrRecoveryRequired
 	}
-	raw, err := readJournalMode(filepath.Join(m.p.Workspace, "persistent-ownership", id+".prepared.json"), true)
-	var p PersistentOwnership
-	if err != nil || decode(raw, &p) != nil || p.Validate() != nil || p.OperationID != id || p.CommandSHA256 != hash || p.ProfileSHA256 != status.ProfileSHA256 || p.RuntimeUID != m.p.UID || p.RuntimeGID != m.p.GID || p.RuntimeProfileSHA256 != m.p.RuntimeShape().SHA256() || p.NetworkMode != persistentNetworkMode(m.p) {
+	p, err := readPersistentPrepared(m.p.Workspace, id)
+	if err != nil || p.Validate() != nil || p.OperationID != id || p.CommandSHA256 != hash || p.ProfileSHA256 != status.ProfileSHA256 || p.RuntimeUID != m.p.UID || p.RuntimeGID != m.p.GID || p.RuntimeProfileSHA256 != m.p.RuntimeShape().SHA256() || p.NetworkMode != persistentNetworkMode(m.p) {
 		return zero, ErrRecoveryRequired
 	}
-	raw, err = readJournalMode(filepath.Join(m.p.Workspace, "persistent-ownership", id+".launched.json"), true)
-	var launched LaunchedOwnership
-	if err != nil || decode(raw, &launched) != nil || launched.Validate(p) != nil {
+	launched, err := readPersistentLaunched(m.p.Workspace, id)
+	if err != nil || launched.Validate(p) != nil {
 		return zero, ErrRecoveryRequired
 	}
 	for _, process := range []ProcessIdentity{p.Helper, launched.Process} {

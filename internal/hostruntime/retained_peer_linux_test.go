@@ -13,7 +13,7 @@ import (
 )
 
 func TestRetainedPeerExactReadAndDeletion(t *testing.T) {
-	for _, mode := range []string{"valid", "uid", "boot", "profile", "missing-owner", "live-pid", "owner-loss"} {
+	for _, mode := range []string{"valid", "uid", "boot", "profile", "missing-owner", "live-pid", "owner-loss", "writable-ownership"} {
 		t.Run(mode, func(t *testing.T) {
 			f := fleetTestFixture(t)
 			id := testID
@@ -74,6 +74,9 @@ func TestRetainedPeerExactReadAndDeletion(t *testing.T) {
 			os.Mkdir(owned, 0700)
 			writeExclusive(owned, id+".prepared.json", p)
 			writeExclusive(owned, id+".launched.json", launched)
+			if mode == "writable-ownership" {
+				os.Chmod(owned, 0777)
+			}
 			if mode == "missing-owner" {
 				if err = os.Rename(m.p.Workspace, m.p.Workspace+"-preserved"); err != nil {
 					t.Fatal(err)

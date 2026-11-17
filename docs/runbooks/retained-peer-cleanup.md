@@ -41,9 +41,9 @@ and uses the existing signed deletion capability, intent-before-helper journal,
 root tombstone and receipt-before-ack semantics. A different admission is refused.
 
 Use a reviewed stopped-node service delivery wrapper with the original installed
-credentials and explicit historical helper identity. Wrapper selector registration
-is a separate operator-tooling step; these CLI additions do not themselves
-change an installed service. Normal admission must remain closed.
+credentials and explicit historical helper identity. The stopped-node wrapper accepts these two selectors with exactly `operation`,
+`command_sha256` and `admission`; extra selectors are refused. These additions
+do not themselves change an installed service. Normal admission must remain closed.
 
 ## Protected helper scope
 
@@ -101,3 +101,27 @@ Raw private logs in `ordinary-recovery-delivery-tests-20261117`:
 
 No CP admission, installed replay, physical deletion, accounting release or full
 lab cleanup is credited. These remain receipt-backed deployment gates.
+
+## Stopped-node wrapper validation
+
+The wrapper's two new selector cases passed 14 adapter tests. An additional
+actual-systemd test ran both commands as UID/GID61002, read the original systemd
+credential and bound state, verified the exact admission argument, and left the
+node stopped with unchanged helper identity/unit bytes. It passed in 1.117s in a
+fresh local ARM64 container using pinned image
+`sha256:9bd26ad900bb5e0f4dee75839e957a89ae89c2b7ab1e76050e559790e946b948`.
+The container had no network, host mounts or KVM, private cgroups, 1 CPU, 512 MiB
+and 128 PIDs; privileged mode and /run propagation were confined to that fixture.
+Its removal is recorded. This is synthetic service-delivery proof, not execution
+of product cleanup. The first attempt failed before tests because a transitive
+Python source module was missing; that failed log and removed-container receipt
+remain preserved.
+
+Final ownership reads use existing descriptor-pinned readers and additionally
+refuse a writable ownership directory. The eight-case protected Linux test and
+five existing deletion regressions passed after that refinement.
+
+Private final log hashes:
+
+- `retained-peer-linux-final.log`: `52f7b35677e09104dfc317122b453710e4cc91343ca211a2b2123086484cd8c5`
+- `systemd-final.log`: `4121de6bb23dc774e57a0eb3edc6bce3ceaffa342e2823f6b6b0b2da45832305`
