@@ -3,7 +3,6 @@
 package machines
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -23,11 +22,7 @@ func TestOrdinaryResumeCleanupEarlierTerminalSupersedesRepair(t *testing.T) {
 }
 func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	s, db, _, cert, start, _ := execStoreFixture(t)
-	// Recovery cannot be prepared before its fixed grant drain (35s) elapses, so
-	// the shared 45s fixture deadline left only ~10s for every other step. Keep
-	// the usual 45s working budget on top of the mandatory wait.
-	ctx, cancel := context.WithTimeout(context.Background(), hostruntime.OrdinaryResumeRecoveryGrantDrain+45*time.Second)
-	defer cancel()
+	ctx := ordinaryDrainContext(t)
 	prior := warmCleanupCycle(t, s, ctx, cert, start, "predecessor")
 	var priorRaw []byte
 	if err := db.QueryRowContext(ctx, `SELECT resume_receipt FROM machine_checkpoints WHERE resume_operation_id=$1`, prior.OperationID).Scan(&priorRaw); err != nil {
