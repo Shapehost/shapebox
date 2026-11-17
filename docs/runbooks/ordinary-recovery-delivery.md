@@ -251,3 +251,43 @@ The wrapper admits the supported `certificate-recovery-prepare` command with emp
 Use the existing [certificate recovery procedure](../node-certificate-recovery.md) to issue the administrator-authorized ticket between preparation and redemption. This wrapper retains its running historical-helper requirement and preserves the original installed credentials/state, closed ordinary node, one-shot invocation and explicit uncertain-delivery recovery. It does not issue tickets, enroll nodes or restart ordinary processing. After verified redemption, retain sanitized identity/accounting proof and remove only the owned ticket through the operator procedure.
 
 Local validation: 17 adapter tests pass. An actual isolated systemd container exercised both synthetic certificate selectors as UID/GID61002, read the installed configuration/state and node-owned protected ticket, and left the original node stopped and helper unchanged (1.515s). The container had no network, host mounts or KVM; its private cgroups/run filesystem were bounded to1CPU/512MiB/128tasks. It was removed and absence verified. This proves delivery bindings only, not installed certificate recovery. Evidence: `/Users/cristian/.local/share/agents-cloud-tools/stopped-delivery-systemd/certificate-selectors-20261117/`.
+
+### Recovery executable behind a private ancestor
+
+A root-readable recovery binary under a root0700 ancestor cannot be executed
+directly by the installed node UID, even when the file is0555. The stopped-node
+wrapper binds the exact pinned source file read-only into its temporary service
+namespace at `/run/lock/agents-cloud-recovery-node-agent` and executes that path.
+A private read-only tmpfs covers the existing `/run/lock` directory only inside
+the command's namespace. The original source path and helper remain unchanged;
+no chmod, binary copy, host target file or ordinary daemon restart is performed.
+The node's state lock remains inside its original bound state directory, and the
+wrapper's lock is `/run/agents-cloud-transition-delivery.lock`.
+
+The wrapper requires the original effective `BindReadOnlyPaths` and
+`TemporaryFileSystem` lists to be empty, a canonical root-owned `/run/lock`, and
+no existing target entry, including a dangling symlink. It records the parent
+inode/mode and original typed namespace properties, verifies the exact temporary
+binding before command start, and verifies restoration after removing its owned
+override. Original credentials and writable state bindings remain independently
+checked. An uncertain invocation is never retried by restoration.
+
+Nineteen adapter tests pass. Actual isolated systemd testing reproduced exit203
+with the private0700 source parent, then executed the same source inode as
+UID/GID61002 using the namespace binding. Eight methods passed in9.636s, including
+certificate/cleanup/disposal/peer selectors, failed exit retention and four real
+wrapper process-exit/restoration boundaries. An additional actual-systemd refusal
+method passed in0.332s for a preexisting target file, dangling symlink and namespace
+override. The source inode/parent permissions, helper identity, host `/run/lock`
+inode and entries were unchanged; no host target remained and the ordinary node
+stayed stopped. The first trial's newly-created mountpoint residue was retained
+as failed test evidence and corrected by using the existing `/run/lock` mountpoint.
+
+Evidence: `/Users/cristian/.local/share/agents-cloud-tools/stopped-delivery-systemd/private-executable-20261117/`.
+The owned disposable container was removed and absence verified; it had no
+network, host mounts or KVM. This proves the synthetic delivery adapter, not an
+installed certificate renewal. Only `ordinary_recovery_delivery.py` changes at
+runtime; its imports `checkpoint_transition_delivery.py`,
+`checkpoint_transition_handoff.py` and `persistent_user_workflow.py` remain
+identical to the reviewed a0432516 delivery bundle. PR314 publication work is not
+a dependency.

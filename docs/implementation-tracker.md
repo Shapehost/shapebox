@@ -1,5 +1,7 @@
 # Implementation tracker
 
+2026-11-17 stopped recovery private-executable adapter: exact source binary is bound into a read-only private service namespace without changing its root0700 ancestor or helper path. Actual systemd reproduced203 before correction, then verified UID61002 execution of the same inode, credential/state preservation, interruption restoration and no host target residue. Nineteen adapter tests and nine actual-systemd methods pass; installed renewal remains separate. [Delivery binding](runbooks/ordinary-recovery-delivery.md#recovery-executable-behind-a-private-ancestor).
+
 2026-11-17 ordinary collection publication review correction: a receipt stage with any surviving checkpoint payload name now refuses before intent publication or deletion. Empty, malformed, symlink, hardlink, FIFO and valid-but-premature receipt stages preserve all payload/owner bytes in local tests; published and complete staged history retain existing replay rules. No installed cleanup acceptance.
 
 2026-11-17 ordinary terminal collection publication repair: authority-bound deterministic stages and atomic no-replace rename recover tested process exits inside intent/receipt publication while preserving immutable history. Protected explicit helper repair recognizes only exact stages; foreign metadata remains refused. Generic predecessor/transition random staging and hardware power-loss qualification remain open M7 work. No installed mutation or milestone closure is credited. [Coverage and limits](ordinary-resume-cleanup-backend.md#publication-interruption-coverage).

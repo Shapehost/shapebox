@@ -45,15 +45,19 @@ class SystemdStoppedDeliveryTests(unittest.TestCase):
         self.root=Path(tempfile.mkdtemp(prefix='delivery-',dir='/run'));self.root.chmod(0o700)
         self.addCleanup(self.cleanup_fixture)
         stub=Path('/opt/recovery-test/stub')
-        self.binary=Path('/opt/agents-cloud-services/releases')/pin(stub)['sha256']/'node-agent'
-        self.binary.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(stub,self.binary);self.binary.chmod(0o555)
+        self.source_binary=Path('/opt/agents-cloud-services/releases')/pin(stub)['sha256']/'node-agent'
+        self.source_binary.parent.mkdir(parents=True,exist_ok=True);shutil.copyfile(stub,self.source_binary);self.source_binary.chmod(0o555)
+        self.binary=self.root/'node-agent';shutil.copyfile(stub,self.binary);self.binary.chmod(0o555)
+        self.binary_pin=self.binary.stat()
+        self.execution_parent=r.execution_parent()
+        self.execution_entries=sorted(p.name for p in r.EXEC_ROOT.iterdir())
         self.config=self.root/'helper.json';self.config.write_text('{}');self.config.chmod(0o600)
         self.node=self.root/'node.json';self.node.write_text('{"fixture":true}');self.node.chmod(0o600)
         self.state=self.root/'state';self.state.mkdir(mode=0o755)
         (self.state/'marker').write_text('installed-state');(self.state/'marker').chmod(0o644)
         Path('/var/lib/agents-cloud-node').mkdir(exist_ok=True)
         self.helper_raw=('[Service]\nType=simple\nUser=root\nGroup=61002\nExecStart='+str(self.binary)+' helper-recovery --config '+str(self.config)+'\nRestart=no\nTimeoutStopSec=5s\n').encode()
-        self.node_raw=('[Service]\nType=simple\nUser=61002\nGroup=61002\nExecStart='+str(self.binary)+' run --ensure-enrolled --config '+d.CONFIG+'\nRestart=on-failure\nLoadCredential=node.json:'+str(self.node)+'\nBindPaths='+str(self.state)+':/var/lib/agents-cloud-node\nReadWritePaths=/var/lib/agents-cloud-node\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectKernelLogs=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\nMemoryDenyWriteExecute=yes\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nCapabilityBoundingSet=\nAmbientCapabilities=\nNoNewPrivileges=yes\nUMask=0077\nTimeoutStopSec=5s\n').encode()
+        self.node_raw=('[Service]\nType=simple\nUser=61002\nGroup=61002\nExecStart='+str(self.source_binary)+' run --ensure-enrolled --config '+d.CONFIG+'\nRestart=on-failure\nLoadCredential=node.json:'+str(self.node)+'\nBindPaths='+str(self.state)+':/var/lib/agents-cloud-node\nReadWritePaths=/var/lib/agents-cloud-node\nProtectSystem=strict\nProtectHome=yes\nPrivateTmp=yes\nPrivateDevices=yes\nProtectKernelTunables=yes\nProtectKernelModules=yes\nProtectKernelLogs=yes\nProtectControlGroups=yes\nRestrictSUIDSGID=yes\nLockPersonality=yes\nMemoryDenyWriteExecute=yes\nRestrictAddressFamilies=AF_UNIX AF_INET AF_INET6\nCapabilityBoundingSet=\nAmbientCapabilities=\nNoNewPrivileges=yes\nUMask=0077\nTimeoutStopSec=5s\n').encode()
         for name,raw in ((d.NODE,self.node_raw),(d.HELPER,self.helper_raw)):
             p=Path('/etc/systemd/system')/name;p.write_bytes(raw);p.chmod(0o644)
         ctl('daemon-reload');ctl('start',d.HELPER)
@@ -79,11 +83,50 @@ class SystemdStoppedDeliveryTests(unittest.TestCase):
         self.assertEqual(d.UNIT.read_bytes(),self.node_raw)
         self.assertEqual(d.identity(d.HELPER,str(self.binary)),self.helper_id)
         self.assertFalse(d.OVERRIDE.exists())
+        self.assertFalse(r.EXEC_BINARY.exists(), 'namespace target leaked to host')
+        self.assertEqual(r.execution_parent(),self.execution_parent)
+        self.assertEqual(sorted(p.name for p in r.EXEC_ROOT.iterdir()),self.execution_entries)
+        self.assertEqual(self.root.stat().st_mode & 0o777,0o700)
+        self.assertEqual((self.binary.stat().st_dev,self.binary.stat().st_ino),(self.binary_pin.st_dev,self.binary_pin.st_ino))
+
+    def test_preexisting_target_or_namespace_refused(self):
+        for kind in ('file','dangling-symlink'):
+            with self.subTest(kind=kind):
+                if kind=='file':r.EXEC_BINARY.write_text('foreign')
+                else:r.EXEC_BINARY.symlink_to('/missing-recovery-target')
+                try:
+                    with self.assertRaisesRegex(RuntimeError,'Preexisting execution namespace'):
+                        r.RecoveryDelivery(self.work).run(r.load_config(self.input))
+                    self.assertTrue(os.path.lexists(r.EXEC_BINARY));self.assertFalse(d.OVERRIDE.exists())
+                finally:r.EXEC_BINARY.unlink()
+        d.UNIT.write_bytes(self.node_raw+b'TemporaryFileSystem=/run/lock:ro\n');ctl('daemon-reload')
+        try:
+            with self.assertRaisesRegex(RuntimeError,'Preexisting execution namespace'):
+                r.RecoveryDelivery(self.work).run(r.load_config(self.input))
+            self.assertFalse(d.OVERRIDE.exists())
+        finally:d.UNIT.write_bytes(self.node_raw);ctl('daemon-reload')
+        self.assert_closed()
+
+    def test_private_ancestor_before_fix_exec203_then_bound_delivery(self):
+        d.OVERRIDE.parent.mkdir(mode=0o700)
+        d.OVERRIDE.write_text('[Service]\nType=oneshot\nRestart=no\nExecStart=\nExecStart='+str(self.binary)+' certificate-recovery-prepare --config '+d.CONFIG+'\n')
+        d.OVERRIDE.chmod(0o600);ctl('daemon-reload')
+        failed=subprocess.run(['/usr/bin/systemctl','start',d.NODE],capture_output=True,text=True,timeout=30)
+        self.assertNotEqual(failed.returncode,0)
+        observed=d.show(d.NODE);self.assertEqual(observed['ExecMainStatus'],'203')
+        print('before-fix private ancestor ExecMainStatus='+observed['ExecMainStatus'],flush=True)
+        ctl('stop',d.NODE);d.OVERRIDE.unlink();d.OVERRIDE.parent.rmdir();ctl('daemon-reload');ctl('reset-failed',d.NODE)
+        self.c.update(command='certificate-recovery-prepare',arguments={});self.input.write_text(json.dumps(self.c))
+        f=r.RecoveryDelivery(self.work);self.assertTrue(f.run(r.load_config(self.input)),(self.work/'error.txt').read_text())
+        out=json.loads((self.work/'output.json').read_text())
+        self.assertEqual((out['executable_device'],out['executable_inode']),(self.binary_pin.st_dev,self.binary_pin.st_ino))
+        self.assertTrue(out['credential_read'] and out['state_binding_read']);self.assert_closed()
 
     def test_real_credential_and_state_delivery_leaves_stopped(self):
         f=r.RecoveryDelivery(self.work);self.assertTrue(f.run(r.load_config(self.input)),(self.work/'error.txt').read_text())
         out=json.loads((self.work/'output.json').read_text())
         self.assertTrue(out['credential_read'] and out['state_binding_read']);self.assertEqual(out['uid'],61002)
+        self.assertEqual((out['executable_device'],out['executable_inode']),(self.binary_pin.st_dev,self.binary_pin.st_ino))
         self.assertTrue(f.receipt['node_left_stopped']);self.assert_closed()
 
     def test_failed_cli_leaves_stopped_with_actual_exit(self):
