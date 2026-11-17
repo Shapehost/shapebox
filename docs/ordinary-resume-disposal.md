@@ -103,3 +103,64 @@ The final initial-route repair fence also passed actual PostgreSQL in 36.918s:
 a substituted stored nonzero repair generation cannot obtain an ordinary grant.
 The same test rechecked the full terminal-to-disposal accounting flow and retained
 its log as `disposal-repair-fence-final.log`.
+
+## Protected helper disposal and repair
+
+The helper now prepares, executes, looks up and inspects progress for this distinct
+disposal command. It independently pins the selected running executable and boot,
+validates the exact protected terminal receipt/fence/inventory and unchanged
+claimed owner, and retains exclusive lifecycle/workspace locks. A bounded full
+failed-copy inventory must match all six backing objects from terminal recovery.
+Original owner and immediate predecessor root/data objects, plus current
+checkpoint payloads, are pinned separately and checked again before completion.
+
+The launched jail includes sockets and character nodes. Its dedicated walker
+accepts only the known jailed-runtime names plus checkpoint memory/state files.
+It pins special nodes with `O_PATH`, including their device numbers, without
+opening a device or socket endpoint. Regular files are opened through their
+already pinned descriptor; traversal refuses symlinks, mount crossings, hard
+links, unknown entries and foreign runtime IDs. The older never-launched walker
+keeps its original regular-file/directory restriction. The optional device-number
+field is absent from regular-file inventories, preserving their previous hashes.
+
+Execution publishes an exact execution intent, then an immutable original plan,
+then atomically renames only the failed copy into its own quarantine. Unlinking
+uses retained directory descriptors with fresh inode/type/ownership checks and
+fsync boundaries. Source/checkpoint objects remain retained. A committed disposal
+receipt releases only this copy's local disk accounting; compute and all other
+holds remain conservative. Every durable envelope is size-checked during
+preparation, before publishing execution intent or removing objects.
+
+An interrupted intent requires explicit signed repair. Initial requests cannot
+silently reprepare an existing execution. Each repair request and preparation
+binds generation, distinct repair operation and prior issued execution hash;
+repair grants bind the repair operation, while initial grants bind the original
+disposal operation. The helper keeps append-only execution records. Read-only
+progress reports their latest durable hash/generation, not death or readiness.
+A newer execution must match the preparation's observed prior progress under the
+same exclusive locks before it can mutate.
+
+Repair can skip an undelivered generation while referencing the last durable
+helper execution. For example, durable generation1, issued-but-undelivered
+generation2, then explicit generation3 anchored to generation1 succeeds; late
+generation2 cannot replace generation3 progress or completion. When no execution
+record exists, repair requires the full original copy, exact terminal proof and
+no plan or quarantined copy. The new record explicitly notes prior execution
+absence; it never backfills delivery. After partial unlink, repair accepts only
+the exact remaining subset of the original plan. A committed receipt takes
+precedence and is returned unchanged by lookup.
+
+Linux tests use synthetic protected history and actual filesystem/process checks.
+The launched-shape fixture includes inert sockets and `nodev` character nodes,
+including the observed userfaultfd device-number shape. Tests cover seven
+returned-error boundaries, four actual subprocess exits, explicit repair after
+partial unlink, no-delivery repair, the skipped-generation scenario, substituted
+device/source objects, symlinks and foreign entries. A separate UID0:GID61002
+container exercises the retained helper service-group shape. Actual Unix socket
+transport verifies preparation/execution/lookup/progress and grant scope/repair
+operation binding. These tests do not claim real KVM or installed disposal.
+
+The first fixture run encountered an already-present source tree and was corrected
+to preserve that existing source fixture. No failed run is credited as acceptance.
+Node/CP repair composition, installed delivery, independent predecessor/source
+cleanup and final accounting/service teardown remain separate gates.

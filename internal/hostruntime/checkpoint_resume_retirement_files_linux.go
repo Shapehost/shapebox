@@ -24,7 +24,7 @@ type resumeRetirementTree struct {
 }
 
 func retirementStat(name string, st unix.Stat_t) resumeRetirementObject {
-	return resumeRetirementObject{Name: name, Device: uint64(st.Dev), Inode: st.Ino, Mode: st.Mode, UID: st.Uid, GID: st.Gid, Bytes: st.Size, MtimeNS: st.Mtim.Nano(), CtimeNS: st.Ctim.Nano()}
+	return resumeRetirementObject{NodeDevice: uint64(st.Rdev), Name: name, Device: uint64(st.Dev), Inode: st.Ino, Mode: st.Mode, UID: st.Uid, GID: st.Gid, Bytes: st.Size, MtimeNS: st.Mtim.Nano(), CtimeNS: st.Ctim.Nano()}
 }
 func (t *resumeRetirementTree) Close() {
 	for _, o := range t.objects {
