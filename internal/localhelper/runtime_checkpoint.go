@@ -110,6 +110,10 @@ func (h *runtimeHandler) serveCheckpoint(w http.ResponseWriter, r *http.Request)
 		h.serveOrdinaryResumeRecoveryRepair(w, r)
 		return
 	}
+	if r.URL.Path == checkpointPrefix+"ordinary-resume-cleanup-progress" || r.URL.Path == checkpointPrefix+"ordinary-resume-cleanup" || r.URL.Path == checkpointPrefix+"ordinary-resume-cleanup-prepare" || r.URL.Path == checkpointPrefix+"ordinary-resume-cleanup-lookup" {
+		h.serveOrdinaryResumeCleanup(w, r)
+		return
+	}
 	if r.URL.Path == checkpointPrefix+"ordinary-resume-disposal-progress" || r.URL.Path == checkpointPrefix+"ordinary-resume-disposal" || r.URL.Path == checkpointPrefix+"ordinary-resume-disposal-prepare" || r.URL.Path == checkpointPrefix+"ordinary-resume-disposal-lookup" {
 		h.serveOrdinaryResumeDisposal(w, r)
 		return
