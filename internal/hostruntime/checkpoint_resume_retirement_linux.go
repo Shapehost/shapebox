@@ -482,7 +482,11 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = CheckpointResumeRetirementResult{Version: 1, Command: e.Command, FenceSHA256: e.Command.FenceSHA256(), Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
+		completed, err := receiptCompletionTime(ctx)
+		if err != nil {
+			return CheckpointResumeRetirementResult{}, err
+		}
+		z = CheckpointResumeRetirementResult{Version: 1, Command: e.Command, FenceSHA256: e.Command.FenceSHA256(), Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed.UTC()}
 		if !z.ValidFor(e.Command) || ctx.Err() != nil {
 			return CheckpointResumeRetirementResult{}, ErrRecoveryRequired
 		}

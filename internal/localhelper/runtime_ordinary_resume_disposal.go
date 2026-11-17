@@ -48,14 +48,17 @@ func (h *runtimeHandler) serveOrdinaryResumeDisposal(w http.ResponseWriter, r *h
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
-	verify := func(c hostruntime.OrdinaryResumeDisposalCommand, g executiongrant.Grant, scope, hash, operation string) error {
+	verifyAt := func(c hostruntime.OrdinaryResumeDisposalCommand, g executiongrant.Grant, scope, hash, operation string, at time.Time) error {
 		if c.Recovery.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Recovery.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
 		if operation == "" {
 			operation = c.OperationID
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, at)
+	}
+	verify := func(c hostruntime.OrdinaryResumeDisposalCommand, g executiongrant.Grant, scope, hash, operation string) error {
+		return verifyAt(c, g, scope, hash, operation, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -140,6 +143,9 @@ func (h *runtimeHandler) serveOrdinaryResumeDisposal(w http.ResponseWriter, r *h
 		authority := func() error {
 			return verify(q.Command, in.Grant, executiongrant.OrdinaryResumeDisposalScope, q.SHA256(), q.Preparation.Repair.OperationID)
 		}
+		committed := func(at time.Time) error {
+			return verifyAt(q.Command, in.Grant, executiongrant.OrdinaryResumeDisposalScope, q.SHA256(), q.Preparation.Repair.OperationID, at)
+		}
 		if authority() != nil || !time.Now().Before(q.Preparation.ExpiresAt) {
 			http.Error(w, "invalid ordinary disposal authority", 403)
 			return
@@ -154,7 +160,9 @@ func (h *runtimeHandler) serveOrdinaryResumeDisposal(w http.ResponseWriter, r *h
 			ctx = h.transitionContext(ctx)
 		}
 		result, e := manager.ExecuteOrdinaryResumeDisposal(ctx, q)
-		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || authority() != nil {
+		// A committed result is judged at its own completion time, not when the
+		// response is written; the deadline was enforced before and during work.
+		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || !committedResultAuthorized(in.Grant, result.CompletedAt, until, committed) {
 			http.Error(w, "ordinary disposal unavailable", 409)
 			return
 		}

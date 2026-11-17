@@ -294,21 +294,23 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 	if err = boundary("before_completion_time"); err != nil {
 		return out, err
 	}
-	completed := time.Now().UTC()
-	if deadline, ok := work.Deadline(); !ok || !completed.Before(deadline) {
+	if _, ok := work.Deadline(); !ok {
 		return OrdinaryResumeCleanupResult{}, ErrRecoveryRequired
 	}
-	if err = work.Err(); err != nil {
+	completed, err := receiptCompletionTime(work)
+	if err != nil {
 		return OrdinaryResumeCleanupResult{}, err
 	}
-	out = ordinaryCleanupResultFor(e, completed)
+	out = ordinaryCleanupResultFor(e, completed.UTC())
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeCleanupResult{}, ErrRecoveryRequired
 	}
 	if err = ordinaryCleanupWrite(s.root, e.Command.OperationID+".completed.json", out); err != nil {
 		return OrdinaryResumeCleanupResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
+	// The receipt is durable: a deadline passing after publication must not
+	// turn the committed cleanup into a failure.
+	if err = receiptPublished(hook); err != nil {
 		return OrdinaryResumeCleanupResult{}, err
 	}
 	return out, nil

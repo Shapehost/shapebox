@@ -455,13 +455,14 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 			return out, ErrRecoveryRequired
 		}
 	}
-	if err = ctx.Err(); err != nil {
+	completed, err := receiptCompletionTime(ctx)
+	if err != nil {
 		return out, err
 	}
 	out = OrdinaryResumeRecoveryResult{Version: 1, Command: e.Command, Preparation: e.Preparation, ExecutionSHA256: e.SHA256(), FenceSHA256: e.Command.FenceSHA256(), ProcessInventorySHA256: snapshotHash(struct{ Before, After string }{before, after}), ResourceInventorySHA256: snapshotHash(struct {
 		Inventory string
 		Drained   bool
-	}{snapshotHash(s.inventory), true}), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: time.Now().UTC()}
+	}{snapshotHash(s.inventory), true}), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: completed.UTC()}
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeRecoveryResult{}, ErrRecoveryRequired
 	}

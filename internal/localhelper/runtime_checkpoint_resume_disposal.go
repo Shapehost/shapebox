@@ -48,11 +48,14 @@ func (h *runtimeHandler) serveCheckpointResumeDisposal(w http.ResponseWriter, r 
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
-	verify := func(c hostruntime.CheckpointResumeDisposalCommand, g executiongrant.Grant, scope, hash string) error {
+	verifyAt := func(c hostruntime.CheckpointResumeDisposalCommand, g executiongrant.Grant, scope, hash string, at time.Time) error {
 		if c.Retirement.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Retirement.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Retirement.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, at)
+	}
+	verify := func(c hostruntime.CheckpointResumeDisposalCommand, g executiongrant.Grant, scope, hash string) error {
+		return verifyAt(c, g, scope, hash, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -114,6 +117,9 @@ func (h *runtimeHandler) serveCheckpointResumeDisposal(w http.ResponseWriter, r 
 		authority := func() error {
 			return verify(q.Command, in.Grant, executiongrant.CheckpointResumeDisposalScope, q.SHA256())
 		}
+		committed := func(at time.Time) error {
+			return verifyAt(q.Command, in.Grant, executiongrant.CheckpointResumeDisposalScope, q.SHA256(), at)
+		}
 		if authority() != nil || !time.Now().Before(q.Preparation.ExpiresAt) {
 			http.Error(w, "invalid disposal authority", 403)
 			return
@@ -125,7 +131,9 @@ func (h *runtimeHandler) serveCheckpointResumeDisposal(w http.ResponseWriter, r 
 		ctx, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
 		result, e := manager.DisposeCheckpointResume(ctx, q)
-		if e != nil || !q.AcceptsResult(result) || authority() != nil {
+		// A committed result is judged at its own completion time, not when the
+		// response is written; the deadline was enforced before and during work.
+		if e != nil || !q.AcceptsResult(result) || !committedResultAuthorized(in.Grant, result.CompletedAt, until, committed) {
 			http.Error(w, "disposal unavailable", 409)
 			return
 		}

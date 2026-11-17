@@ -62,9 +62,10 @@ func (h *runtimeHandler) serveCheckpointColdLaunchRecovery(w http.ResponseWriter
 		return
 	}
 	// Cleanup authority deliberately does not require current launch qualification.
-	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointColdLaunchRecoveryScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+	verifyAt := func(at time.Time) error {
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointColdLaunchRecoveryScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, at)
 	}
+	verify := func() error { return verifyAt(time.Now().UTC()) }
 	if verify() != nil {
 		http.Error(w, "invalid cold launch recovery authority", 403)
 		return
@@ -72,7 +73,9 @@ func (h *runtimeHandler) serveCheckpointColdLaunchRecovery(w http.ResponseWriter
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
 	result, e := manager.RecoverCheckpointColdLaunch(ctx, c)
-	if e != nil || !result.ValidFor(c) || verify() != nil {
+	// A committed result is judged at its own completion time, not when the
+	// response is written; the deadline was enforced before and during work.
+	if e != nil || !result.ValidFor(c) || !committedResultAuthorized(in.Grant, result.CompletedAt, in.Grant.Payload.ExpiresAt, verifyAt) {
 		http.Error(w, "cold launch recovery unavailable", 409)
 		return
 	}

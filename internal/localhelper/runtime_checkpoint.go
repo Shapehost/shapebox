@@ -48,8 +48,19 @@ type checkpointLookup[T any] struct {
 }
 
 func (h *runtimeHandler) checkpointAuthority(ctx context.Context, g executiongrant.Grant, scope, hash, operation string, source checkpoint.Source, shape runtimeprofile.Shape) error {
+	return h.checkpointAuthorityAt(ctx, time.Time{}, g, scope, hash, operation, source, shape)
+}
+
+// checkpointAuthorityAt verifies the grant at the supplied instant, or at the
+// current time when at is zero. A non-zero instant is used only to judge an
+// already committed result at its own completion time.
+func (h *runtimeHandler) checkpointAuthorityAt(ctx context.Context, at time.Time, g executiongrant.Grant, scope, hash, operation string, source checkpoint.Source, shape runtimeprofile.Shape) error {
 	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, time.Now().UTC())
+		when := at
+		if when.IsZero() {
+			when = time.Now().UTC()
+		}
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, source.NodeID, source.NodeGenerationSHA256, operation, when)
 	}
 	if source.NodeID != h.trust.NodeID || verify() != nil || h.generation == nil {
 		return executiongrant.ErrInvalid

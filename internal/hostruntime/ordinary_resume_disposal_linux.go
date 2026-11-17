@@ -413,14 +413,20 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 	if err = ordinaryDisposalAbsent(ctx, s.manager.p, e.Command); err != nil {
 		return out, err
 	}
-	out = ordinaryDisposalResultFor(e, time.Now().UTC())
+	completed, err := receiptCompletionTime(ctx)
+	if err != nil {
+		return OrdinaryResumeDisposalResult{}, err
+	}
+	out = ordinaryDisposalResultFor(e, completed.UTC())
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeDisposalResult{}, ErrRecoveryRequired
 	}
 	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", id+".ordinary-disposed.json", out, "ordinary-resume-disposals"); err != nil {
 		return OrdinaryResumeDisposalResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
+	// The receipt is durable: a deadline passing after publication must not
+	// turn the committed disposal into a failure.
+	if err = receiptPublished(hook); err != nil {
 		return OrdinaryResumeDisposalResult{}, err
 	}
 	return out, nil

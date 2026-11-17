@@ -379,14 +379,20 @@ func (f *PersistentFleet) disposeTransitionPredecessorCopy(ctx context.Context, 
 	if err = boundary("objects_absent"); err != nil {
 		return z, err
 	}
-	z = TransitionPredecessorDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: time.Now().UTC()}
+	completed, err := receiptCompletionTime(ctx)
+	if err != nil {
+		return TransitionPredecessorDisposalResult{}, err
+	}
+	z = TransitionPredecessorDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: completed.UTC()}
 	if !z.ValidFor(e.Command) {
 		return TransitionPredecessorDisposalResult{}, ErrRecoveryRequired
 	}
 	if err = retirementWriteExact(s.root, "persistent-checkpoints", id+".transition-predecessor-disposed.json", z); err != nil {
 		return TransitionPredecessorDisposalResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
+	// The receipt is durable: a deadline passing after publication must not
+	// turn the committed disposal into a failure.
+	if err = receiptPublished(hook); err != nil {
 		return TransitionPredecessorDisposalResult{}, err
 	}
 	return z, nil

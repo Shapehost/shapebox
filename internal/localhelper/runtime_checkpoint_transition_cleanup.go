@@ -70,9 +70,10 @@ func (h *runtimeHandler) serveTransitionCleanup(w http.ResponseWriter, r *http.R
 	}
 	x := in.Execution
 	c := x.Command
-	authority := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointTransitionCleanupScope, x.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+	authorityAt := func(at time.Time) error {
+		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointTransitionCleanupScope, x.SHA256(), c.NodeID, c.NodeGenerationSHA256, c.OperationID, at)
 	}
+	authority := func() error { return authorityAt(time.Now().UTC()) }
 	now := time.Now().UTC()
 	if !node(c) || authority() != nil || now.Before(x.IssuedAt) || !now.Before(x.ExpiresAt) || x.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
 		http.Error(w, "invalid transition authority", 403)
@@ -81,7 +82,9 @@ func (h *runtimeHandler) serveTransitionCleanup(w http.ResponseWriter, r *http.R
 	ctx, cancel := context.WithDeadline(r.Context(), x.ExpiresAt)
 	defer cancel()
 	result, e := m.CleanupTransitionCheckpoint(ctx, c)
-	if e != nil || !x.AcceptsResult(result) || authority() != nil {
+	// A committed result is judged at its own completion time, not when the
+	// response is written; the deadline was enforced before and during work.
+	if e != nil || !x.AcceptsResult(result) || !committedResultAuthorized(in.Grant, result.CompletedAt, x.ExpiresAt, authorityAt) {
 		http.Error(w, "transition execution unavailable; use exact receipt lookup", 409)
 		return
 	}

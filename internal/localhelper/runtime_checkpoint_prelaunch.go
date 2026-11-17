@@ -43,8 +43,11 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
+	verifyAt := func(g executiongrant.Grant, scope, hash, node, gen, op string, at time.Time) bool {
+		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, node, gen, op, at) == nil
+	}
 	verify := func(g executiongrant.Grant, scope, hash, node, gen, op string) bool {
-		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, node, gen, op, time.Now().UTC()) == nil
+		return verifyAt(g, scope, hash, node, gen, op, time.Now().UTC())
 	}
 	if r.URL.Path == checkpointPrefix+"refusal-probe" {
 		var in checkpointRefusalRequest
@@ -95,6 +98,12 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 	authorized := func() bool {
 		return verify(in.Grant, executiongrant.CheckpointAbortScope, c.SHA256(), c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID)
 	}
+	committed := func(at time.Time) error {
+		if !verifyAt(in.Grant, executiongrant.CheckpointAbortScope, c.SHA256(), c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, at) {
+			return executiongrant.ErrInvalid
+		}
+		return nil
+	}
 	if !authorized() {
 		http.Error(w, "invalid abort authority", 403)
 		return
@@ -102,7 +111,9 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
 	out, e := manager.AbortCheckpoint(ctx, c)
-	if e != nil || !out.ValidFor(c) || !authorized() {
+	// A committed result is judged at its own completion time, not when the
+	// response is written; the deadline was enforced before and during work.
+	if e != nil || !out.ValidFor(c) || !committedResultAuthorized(in.Grant, out.CompletedAt, in.Grant.Payload.ExpiresAt, committed) {
 		http.Error(w, "abort unavailable", 409)
 		return
 	}

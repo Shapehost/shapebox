@@ -69,12 +69,19 @@ func (h *runtimeHandler) serveCheckpointCold(w http.ResponseWriter, r *http.Requ
 	verify := func() bool {
 		return h.checkpointAuthority(ctx, in.Grant, executiongrant.CheckpointColdRecoveryScope, c.SHA256(), c.Identity.OperationID, source, c.Abort.Command.Resume.Manifest.Resources) == nil
 	}
+	// The committed check keeps the exact qualification comparison but uses the
+	// request context, so the expired execution deadline cannot fail a local read.
+	committed := func(at time.Time) error {
+		return h.checkpointAuthorityAt(r.Context(), at, in.Grant, executiongrant.CheckpointColdRecoveryScope, c.SHA256(), c.Identity.OperationID, source, c.Abort.Command.Resume.Manifest.Resources)
+	}
 	if c.MachineCommandSHA256 == "" || !verify() {
 		http.Error(w, "invalid cold authority", 403)
 		return
 	}
 	out, e := manager.ColdRecoverCheckpoint(ctx, c)
-	if e != nil || !out.ValidFor(c) || !verify() {
+	// A committed result is judged at its own completion time, not when the
+	// response is written; the deadline was enforced before and during work.
+	if e != nil || !out.ValidFor(c) || !committedResultAuthorized(in.Grant, out.CompletedAt, in.Grant.Payload.ExpiresAt, committed) {
 		http.Error(w, "cold recovery unavailable", 409)
 		return
 	}

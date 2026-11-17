@@ -408,7 +408,11 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = TransitionAmbiguousResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Absence: absence, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
+		completed, err := receiptCompletionTime(ctx)
+		if err != nil {
+			return TransitionAmbiguousResult{}, err
+		}
+		z = TransitionAmbiguousResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Absence: absence, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed.UTC()}
 		if !z.ValidFor(e.Command) || ctx.Err() != nil {
 			return TransitionAmbiguousResult{}, ErrRecoveryRequired
 		}

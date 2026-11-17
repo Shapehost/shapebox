@@ -114,7 +114,10 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		ctx, cancel := context.WithDeadline(r.Context(), until)
 		defer cancel()
 		out, e := m.ExecuteTransitionResume(ctx, a)
-		if e != nil || !out.ValidForExecution(a.Execution) || !a.ValidAt(h.trust.PublicKey, time.Now().UTC()) {
+		// A launched result is judged at its own completion time, not when the
+		// response is written; the deadline was enforced before and during work.
+		at, inWindow := committedResultInstant(a.Grant, out.CompletedAt, until)
+		if e != nil || !out.ValidForExecution(a.Execution) || !inWindow || !a.ValidAt(h.trust.PublicKey, at) {
 			http.Error(w, "transition execution unavailable; use exact lookup", 409)
 			return
 		}

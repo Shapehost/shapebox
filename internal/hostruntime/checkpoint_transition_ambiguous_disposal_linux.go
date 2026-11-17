@@ -401,14 +401,20 @@ func (f *PersistentFleet) disposeTransitionAmbiguousCopy(ctx context.Context, e 
 	if err = boundary("objects_absent"); err != nil {
 		return z, err
 	}
-	z = TransitionAmbiguousDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Drain: *s.drain, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: time.Now().UTC()}
+	completed, err := receiptCompletionTime(ctx)
+	if err != nil {
+		return TransitionAmbiguousDisposalResult{}, err
+	}
+	z = TransitionAmbiguousDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Drain: *s.drain, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: completed.UTC()}
 	if !z.ValidFor(e.Command) {
 		return TransitionAmbiguousDisposalResult{}, ErrRecoveryRequired
 	}
 	if err = retirementWriteExact(s.root, "persistent-checkpoints", id+".transition-ambiguous-disposed.json", z); err != nil {
 		return TransitionAmbiguousDisposalResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
+	// The receipt is durable: a deadline passing after publication must not
+	// turn the committed disposal into a failure.
+	if err = receiptPublished(hook); err != nil {
 		return TransitionAmbiguousDisposalResult{}, err
 	}
 	return z, nil

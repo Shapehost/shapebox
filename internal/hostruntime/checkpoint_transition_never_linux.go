@@ -488,7 +488,11 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = TransitionTerminalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
+		completed, err := receiptCompletionTime(ctx)
+		if err != nil {
+			return TransitionTerminalResult{}, err
+		}
+		z = TransitionTerminalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed.UTC()}
 		if !z.ValidFor(e.Command) || ctx.Err() != nil {
 			return TransitionTerminalResult{}, ErrRecoveryRequired
 		}
