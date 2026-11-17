@@ -30,12 +30,19 @@ func (b *collectUntouchedBackend) Stop() error {
 
 // Synthetic receipts bind real protected files and inode plans. No VM is
 // started, and the live-session slot below is only an untouched-object probe.
-func checkpointCollectArtifactsFixture(t *testing.T) (*PersistentManager, CheckpointCollectCommand, string) {
+func checkpointCollectArtifactsFixture(t *testing.T, fleetIdentity ...bool) (*PersistentManager, CheckpointCollectCommand, string) {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("protected artifact collection requires Linux root")
 	}
-	p, target, rc, _ := checkpointProjectionFixture(t)
+	var p Profile
+	var target SuspendResult
+	var rc ResumeCommand
+	if len(fleetIdentity) > 0 && fleetIdentity[0] {
+		p, target, rc, _ = checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
+	} else {
+		p, target, rc, _ = checkpointProjectionFixture(t)
+	}
 	sparse := func(path string, size int64, mode os.FileMode) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {

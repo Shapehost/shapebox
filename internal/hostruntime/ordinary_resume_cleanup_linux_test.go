@@ -5,10 +5,13 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -142,6 +145,24 @@ func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
 	}
 	if history.Operations[c.StartOperationID].StartedAt != c.Disposal.Command.Recovery.Command.Resume.Manifest.CreatedAt.Add(-time.Second) {
 		t.Fatal("original start time changed")
+	}
+	for _, family := range []string{"persistent-disks", "checkpoint-artifacts", "checkpoint-captures", "ordinary-resume-quarantine"} {
+		foreign := filepath.Join(installedPath, family, strings.Repeat("3f", 16))
+		if err = os.MkdirAll(foreign, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(foreign, "payload"), []byte("unrelated retained bytes"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err == nil {
+			t.Fatal("foreign parent sibling accepted", family)
+		}
+		if err = os.RemoveAll(foreign); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err = VerifyOrdinaryCleanedCheckpointHistory(context.Background(), installedPath); err != nil {
+		t.Fatal("restored exact parents", err)
 	}
 	if binary := os.Getenv("AGENTS_CLOUD_DRAIN_TEST_BINARY"); binary != "" {
 		if !filepath.IsAbs(binary) {
@@ -306,5 +327,173 @@ func TestOrdinaryCleanupCancelledFinalReceiptNeedsRepair(t *testing.T) {
 	retry := prepareOrdinaryCleanupDisk(t, f, c, OrdinaryResumeCleanupRepair{Generation: 1, OperationID: strings.Repeat("2f", 16), PriorExecutionSHA256: e.SHA256()})
 	if r, err := f.ExecuteOrdinaryResumeCleanup(context.Background(), retry); err != nil || !retry.AcceptsResult(r) {
 		t.Fatal("post-removal repair", err)
+	}
+}
+
+type ordinaryCleanupCrashInput struct {
+	RootProfile    Profile                      `json:"root_profile"`
+	OwnerProfile   Profile                      `json:"owner_profile"`
+	FleetDirectory string                       `json:"fleet_directory"`
+	Command        OrdinaryResumeCleanupCommand `json:"command"`
+	Boundary       string                       `json:"boundary"`
+}
+
+func TestOrdinaryCleanupCrashChild(t *testing.T) {
+	path := os.Getenv("AGENTS_ORDINARY_CLEANUP_CRASH_FIXTURE")
+	if path == "" {
+		t.Skip("subprocess only")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var input ordinaryCleanupCrashInput
+	if json.Unmarshal(raw, &input) != nil {
+		t.Fatal("invalid child input")
+	}
+	ctx := context.Background()
+	m := &PersistentManager{ctx: ctx, p: input.OwnerProfile}
+	f := &PersistentFleet{ctx: ctx, p: input.RootProfile, dir: input.FleetDirectory, managers: map[string]*PersistentManager{input.Command.DiskOwnerOperationID: m}, limits: FleetLimits{UIDBase: m.p.UID, GIDBase: m.p.GID}}
+	e := prepareOrdinaryCleanupDisk(t, f, input.Command)
+	_, err = f.executeOrdinaryResumeCleanup(ctx, e, func(stage string) error {
+		if stage == input.Boundary {
+			os.Exit(42)
+		}
+		return nil
+	})
+	t.Fatal("crash boundary missing", err)
+}
+func TestOrdinaryCleanupSubprocessRepair(t *testing.T) {
+	for _, point := range []string{"execution_intent_published", "checkpoint_collected", "original_root_removed", "receipt_published"} {
+		t.Run(point, func(t *testing.T) {
+			f, c := ordinaryCleanupDiskFixture(t)
+			m := f.managers[c.DiskOwnerOperationID]
+			if m.lock != nil {
+				if err := m.lock.Close(); err != nil {
+					t.Fatal(err)
+				}
+				m.lock = nil
+			}
+			boundary := point
+			if point == "checkpoint_collected" {
+				boundary += "_" + c.Checkpoints[0].CheckpointID
+			}
+			if point == "original_root_removed" {
+				boundary = "after_unlink_original_" + c.DiskOwnerOperationID + "_" + filepath.Join("jails", "firecracker", c.DiskOwnerOperationID, "root", "root.ext4")
+			}
+			input := ordinaryCleanupCrashInput{f.p, m.p, f.dir, c, boundary}
+			raw, _ := json.Marshal(input)
+			path := filepath.Join(t.TempDir(), "crash.json")
+			if err := os.WriteFile(path, raw, 0600); err != nil {
+				t.Fatal(err)
+			}
+			executable, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			child := exec.Command(executable, "-test.run", "^TestOrdinaryCleanupCrashChild$", "-test.v", "-test.count=1")
+			child.Env = append(os.Environ(), "AGENTS_ORDINARY_CLEANUP_CRASH_FIXTURE="+path)
+			output, err := child.CombinedOutput()
+			var exit *exec.ExitError
+			if !errors.As(err, &exit) || exit.ExitCode() != 42 {
+				t.Fatalf("child boundary %v %s", err, output)
+			}
+			result, found, err := f.LookupOrdinaryResumeCleanup(context.Background(), c)
+			if err != nil {
+				t.Fatal("postdeath lookup", err)
+			}
+			if point == "receipt_published" {
+				if !found || !result.ValidFor(c) {
+					t.Fatal("lost receipt")
+				}
+				return
+			}
+			if found {
+				t.Fatal("partial deletion completed")
+			}
+			progress, err := f.InspectOrdinaryResumeCleanup(context.Background(), c)
+			if err != nil || !progress.ExecutionPresent {
+				t.Fatal("postdeath progress", err)
+			}
+			retry := prepareOrdinaryCleanupDisk(t, f, c, OrdinaryResumeCleanupRepair{Generation: 2, OperationID: strings.Repeat("2f", 16), PriorExecutionSHA256: progress.LastExecutionSHA256})
+			result, err = f.ExecuteOrdinaryResumeCleanup(context.Background(), retry)
+			if err != nil || !retry.AcceptsResult(result) {
+				t.Fatal("postdeath repair", err)
+			}
+		})
+	}
+}
+
+func TestOrdinaryCleanupProgressBounds(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root protected fixture")
+	}
+	dir := t.TempDir()
+	root, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unix.Close(root)
+	c, execution, _ := ordinaryCleanupFixture()
+	for i := 1; i < 1024; i++ {
+		c.Checkpoints = append(c.Checkpoints, CheckpointPin{CheckpointID: fmt.Sprintf("%032x", i), ManifestSHA256: strings.Repeat("a", 64)})
+	}
+	sort.Slice(c.Checkpoints, func(i, j int) bool { return c.Checkpoints[i].CheckpointID < c.Checkpoints[j].CheckpointID })
+	if !c.Valid() {
+		t.Fatal("max command")
+	}
+	execution.Command = c
+	execution.Preparation.CommandSHA256 = c.SHA256()
+	execution.Preparation.Amounts.CheckpointCount = 1024
+	execution.Preparation.Amounts.SourceCopyCount = 1023
+	plan := ordinaryCleanupPlan{Version: 1, CommandSHA256: c.SHA256(), ChainSHA256: c.ChainSHA256, Amounts: execution.Preparation.Amounts}
+	shards := []ordinaryCleanupShard{}
+	for i, pin := range c.Checkpoints {
+		shards = append(shards, ordinaryCleanupShard{Version: 1, Kind: "checkpoint", ID: pin.CheckpointID}, ordinaryCleanupShard{Version: 1, Kind: "capture", ID: pin.CheckpointID})
+		if i < 1023 {
+			shards = append(shards, ordinaryCleanupShard{Version: 1, Kind: "source", ID: fmt.Sprintf("%032x", 5000+i)})
+		}
+	}
+	shards = append(shards, ordinaryCleanupShard{Version: 1, Kind: "original", ID: c.DiskOwnerOperationID})
+	// Maximum-sized durable metadata fixture only: absent object inventories do
+	// not assert that any checkpoint or source has actually been collected.
+	for _, shard := range shards {
+		hash := ordinaryCleanupHash("agents-cloud/ordinary-cleanup-shard/v1", shard)
+		plan.Shards = append(plan.Shards, ordinaryCleanupShardRef{Kind: shard.Kind, ID: shard.ID, SHA256: hash})
+		if err = ordinaryCleanupWrite(root, ordinaryCleanupShardName(c, shard.Kind, shard.ID), shard); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !plan.validFor(c) {
+		t.Fatal("maximum aggregate plan")
+	}
+	execution.Preparation.PlanSHA256 = ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", plan)
+	if !execution.Valid() {
+		t.Fatal("max execution")
+	}
+	if err = ordinaryCleanupWrite(root, ordinaryCleanupExecutionName(c.OperationID, 0), ordinaryCleanupExecutionIntent{Version: 1, Execution: execution}); err != nil {
+		t.Fatal(err)
+	}
+	if err = ordinaryCleanupWrite(root, c.OperationID+".plan.json", plan); err != nil {
+		t.Fatal(err)
+	}
+	progress, err := ordinaryCleanupProgressAt(root, c)
+	if err != nil || !progress.ExecutionPresent || progress.LastExecutionSHA256 != execution.SHA256() {
+		t.Fatal("maximum shard progress", err)
+	}
+	loaded, loadedShards, err := ordinaryCleanupLoadPlan(root, c)
+	if err != nil || len(loadedShards) != 3072 || ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", loaded) != execution.Preparation.PlanSHA256 {
+		t.Fatal("maximum lookup plan", err)
+	}
+	if err = ordinaryCleanupJournalInventory(root, c, loaded); err != nil {
+		t.Fatal("maximum journal inventory", err)
+	}
+	if err = ordinaryCleanupWrite(root, "foreign.json", struct {
+		Version int `json:"version"`
+	}{1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = ordinaryCleanupProgressAt(root, c); err == nil {
+		t.Fatal("foreign journal accepted")
 	}
 }

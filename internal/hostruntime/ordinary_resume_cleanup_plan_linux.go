@@ -208,3 +208,43 @@ func buildOrdinaryCleanupPlan(ctx context.Context, root int, p Profile, c Ordina
 	}
 	return plan, shards, nil
 }
+
+func ordinaryCleanupPlanChain(workspace string, c OrdinaryResumeCleanupCommand, chain ordinaryCleanupChain, plan ordinaryCleanupPlan) error {
+	if !plan.validFor(c) {
+		return ErrRecoveryRequired
+	}
+	expected := map[string]bool{"original/" + c.DiskOwnerOperationID: true}
+	amounts := OrdinaryResumeCleanupAmounts{CheckpointCount: len(c.Checkpoints), SourceCopyCount: len(chain.Accepted)}
+	for _, s := range chain.Suspended {
+		expected["checkpoint/"+s.Manifest.CheckpointID] = true
+		expected["capture/"+s.Manifest.CheckpointID] = true
+		for _, a := range []checkpoint.Artifact{s.Manifest.Artifacts.Root, s.Manifest.Artifacts.Data, s.Manifest.Artifacts.Memory, s.Manifest.Artifacts.State} {
+			amounts.CheckpointBytes += a.Bytes
+		}
+	}
+	for id, r := range chain.Accepted {
+		expected["source/"+id] = true
+		p, err := readPersistentPrepared(workspace, id)
+		if err != nil || p.CommandSHA256 != r.Command.SHA256() || p.RootSize != r.Command.Manifest.Artifacts.Root.Bytes || p.DataSize != r.Command.Manifest.Artifacts.Data.Bytes {
+			return ErrRecoveryRequired
+		}
+		amounts.SourceCopyBytes += p.RootSize + p.DataSize
+	}
+	original, err := readPersistentPrepared(workspace, c.DiskOwnerOperationID)
+	if err != nil {
+		return err
+	}
+	amounts.OriginalRootBytes = original.RootSize
+	amounts.OriginalDataBytes = original.DataSize
+	if amounts != plan.Amounts || len(expected) != len(plan.Shards) {
+		return ErrRecoveryRequired
+	}
+	for _, ref := range plan.Shards {
+		key := ref.Kind + "/" + ref.ID
+		if !expected[key] {
+			return ErrRecoveryRequired
+		}
+		delete(expected, key)
+	}
+	return nil
+}

@@ -66,6 +66,9 @@ func ordinaryCleanupCompletedBound(ctx context.Context, p Profile, profile strin
 	if err != nil || ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", plan) != out.PlanSHA256 || plan.Amounts != out.Removed {
 		return out, false, ErrRecoveryRequired
 	}
+	if err = ordinaryCleanupPlanChain(p.Workspace, c, chain, plan); err != nil {
+		return out, false, err
+	}
 	if err = ordinaryCleanupJournalInventory(root, c, plan); err != nil {
 		return out, false, err
 	}
@@ -78,6 +81,9 @@ func ordinaryCleanupCompletedBound(ctx context.Context, p Profile, profile strin
 		return out, false, ErrRecoveryRequired
 	}
 	if err = verifyOrdinaryCleanupAbsent(ctx, root, c, plan, shards); err != nil {
+		return out, false, err
+	}
+	if err = ordinaryCleanupParentInventory(ctx, p.Workspace, c, chain, true); err != nil {
 		return out, false, err
 	}
 	if err = verifyOrdinaryCleanupCollections(ctx, p, c, chain); err != nil {

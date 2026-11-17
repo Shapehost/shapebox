@@ -33,11 +33,11 @@ func ordinaryCleanupProgressAt(root int, c OrdinaryResumeCleanupCommand) (Ordina
 	}
 	f := os.NewFile(uintptr(directory), "ordinary-disposal-progress")
 	defer f.Close()
-	names, err := f.Readdirnames(513)
+	names, err := f.Readdirnames(4097)
 	if err != nil && err != io.EOF {
 		return out, err
 	}
-	if len(names) > 512 {
+	if len(names) > 4096 {
 		return out, ErrRecoveryRequired
 	}
 	sort.Strings(names)

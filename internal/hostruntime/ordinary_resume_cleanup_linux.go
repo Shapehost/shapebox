@@ -77,6 +77,9 @@ func (f *PersistentFleet) PrepareOrdinaryResumeCleanup(ctx context.Context, q Or
 	if err != nil {
 		return out, err
 	}
+	if err = ordinaryCleanupParentInventory(call, m.p.Workspace, q.Command, s.chain, false); err != nil {
+		return out, err
+	}
 	s.prior, err = ordinaryCleanupProgressAt(s.root, q.Command)
 	if err != nil || !ordinaryCleanupRepairMatches(s.prior, q) {
 		return out, ErrRecoveryRequired
@@ -104,6 +107,12 @@ func (f *PersistentFleet) PrepareOrdinaryResumeCleanup(ctx context.Context, q Or
 		if err != nil {
 			return out, err
 		}
+	}
+	if err = ordinaryCleanupPlanChain(m.p.Workspace, q.Command, s.chain, s.plan); err != nil {
+		return out, err
+	}
+	if err = ordinaryCleanupJournalInventory(s.root, q.Command, s.plan); err != nil && !os.IsNotExist(err) {
+		return out, err
 	}
 	inventory, err := ordinaryCleanupRemaining(call, s.root, q.Command, s.shards, replay)
 	if err != nil {
@@ -212,6 +221,9 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 	if err = ordinaryCleanupWrite(s.root, e.Command.OperationID+".plan.json", s.plan); err != nil {
 		return out, err
 	}
+	if err = ordinaryCleanupJournalInventory(s.root, e.Command, s.plan); err != nil {
+		return out, err
+	}
 	if err = boundary("plan_published"); err != nil {
 		return out, err
 	}
@@ -266,6 +278,9 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 				return out, err
 			}
 		}
+	}
+	if err = ordinaryCleanupParentInventory(work, s.manager.p.Workspace, e.Command, s.chain, true); err != nil {
+		return out, err
 	}
 	if err = verifyOrdinaryCleanupCollections(work, s.manager.p, e.Command, s.chain); err != nil {
 		return out, err
@@ -352,6 +367,9 @@ func (f *PersistentFleet) LookupOrdinaryResumeCleanup(ctx context.Context, c Ord
 	if err != nil || ordinaryCleanupHash("agents-cloud/ordinary-cleanup-plan/v1", plan) != out.PlanSHA256 {
 		return OrdinaryResumeCleanupResult{}, false, ErrRecoveryRequired
 	}
+	if err = ordinaryCleanupPlanChain(m.p.Workspace, c, chain, plan); err != nil {
+		return OrdinaryResumeCleanupResult{}, false, err
+	}
 	if err = ordinaryCleanupJournalInventory(root, c, plan); err != nil {
 		return OrdinaryResumeCleanupResult{}, false, err
 	}
@@ -363,6 +381,9 @@ func (f *PersistentFleet) LookupOrdinaryResumeCleanup(ctx context.Context, c Ord
 		return OrdinaryResumeCleanupResult{}, false, err
 	}
 	if err = verifyOrdinaryCleanupAbsent(call, root, c, plan, shards); err != nil {
+		return OrdinaryResumeCleanupResult{}, false, err
+	}
+	if err = ordinaryCleanupParentInventory(call, m.p.Workspace, c, chain, true); err != nil {
 		return OrdinaryResumeCleanupResult{}, false, err
 	}
 	if err = verifyOrdinaryCleanupCollections(call, m.p, c, chain); err != nil {
