@@ -33,3 +33,17 @@ Private log:
 `/Users/cristian/.local/share/agents-cloud-tools/failure-summary-pg-f9a8ef7.log`.
 This supersedes the pending PostgreSQL statement above. Installed failed-run
 capture and fresh disk/network reliability acceptance remain separate gates.
+
+The canonical PostgreSQL test no longer needs a Python interpreter. The seven
+statements `capture()` generates are pinned in
+`scripts/lab/testdata/failure-cp-summary-statements.json` (with their allowlisted
+field names), and `test_failure_cp_summary.py` fails unless the generator's output
+matches that oracle byte for byte; regenerate it with
+`FAILURE_CP_SUMMARY_WRITE_ORACLE=1 python3 -m unittest discover -s scripts/lab -p test_failure_cp_summary.py`.
+`TestFailureCPSummaryCanonicalSchema` executes the oracle statements directly in
+Go against the migrated owned schema and applies `capture()`'s section shape,
+count-key, row-column, row-limit, byte-limit and scalar rules before the same
+lifecycle, hold, payload-exclusion and unchanged-reservation assertions. Together
+the two suites still prove the actual generated SQL against the canonical
+migrations; this removes an environment dependency and claims no new runtime
+acceptance.
