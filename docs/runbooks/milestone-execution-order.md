@@ -62,6 +62,9 @@ schema does not make concurrent installations safe.
    peer stop/deletion are receipt-verified, CP holds are zero and the restricted
    CP is stopped ([report](../reports/retained-d03-peer-cleanup-2026-11-17.md)).
    Reviewed typed installation teardown and witness retirement remain open.
+   The first teardown run at 16:52 UTC [refused at `plan`](../reports/retained-d03-installation-teardown-2026-11-17.md)
+   on three fixture symlinks in the managed run, so nothing was applied. Step 1
+   stays open until a reviewed tool fix runs and its result is independently observed.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
