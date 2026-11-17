@@ -47,8 +47,8 @@ QGA observation confirmed the following:
   unchanged;
 - the CP schema is still present, and no SQL was issued.
 
-The parent comparison is equal. Installation teardown, the lab02 part of
-execution-order step 1, is **done**. Three root-owned `/run` entries keep the
+The parent comparison is equal. Installation teardown is **done**, but
+execution-order step 1 stays open until witness retirement completes. Three root-owned `/run` entries keep the
 now-unmapped GID 61002, as recorded in the report. Witness retirement is the one
 remaining step-1 item. It is still pending, and it needs a fresh lab02 absence
 observation, so run it before step 2 reinstalls on lab02.

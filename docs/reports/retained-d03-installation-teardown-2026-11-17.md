@@ -506,7 +506,8 @@ the earlier attempts) and lab01 UUID `7d884427-4524-4109-a73b-fc847229a72d`.
 Not attempted. Two of the [witness runbook](../runbooks/failed-d03-witness-retirement.md)
 preconditions now hold:
 
-- the four absence booleans are true;
+- the four absence booleans are true in the apply receipt and the 17:27
+  observation (these do not replace the fresh `absence` input below);
 - the typed receipts exist (`ce4c1483…`).
 
 The documented root SSH alias for the endpoint exists in the operator SSH
