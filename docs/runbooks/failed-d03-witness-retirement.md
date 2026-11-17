@@ -598,3 +598,195 @@ field retry is not allowed. Before a retry, a new review must:
 - approve a new lab02 output directory.
 
 Execution-order step 1 stays open. M3 must not start.
+
+## Phase 3 driver and restaging, 17 November 2026
+
+The first phase 3 window stopped before the archive. The cause was the private,
+unreviewed operator driver: its `endpoint_transfer_hash` check took the expected
+hash with `grep 'archive-window/endpoint.json$' | cut -c1-64`. That matched both
+the `sha256sum` line and the `stat` line, so the expected value had two lines.
+Every pinned tool had passed, and the bytes matched.
+
+This section adds source only. Nothing here has run on lab02, the parent or the
+endpoint. **Phase 3 needs a new execution review before any retry.** That review
+must approve the driver bytes, the restaging plan below and the deviations
+listed at the end.
+
+### Driver
+
+| Purpose | Path |
+| --- | --- |
+| Driver | `scripts/lab/witness_d03_phase3_driver.py` |
+| Tests (fake hosts) | `scripts/lab/test_witness_d03_phase3_driver.py` |
+
+**Hash pinned at merge.** The reviewer fills this in from the merged revision:
+
+| File | Merge commit | SHA-256 |
+| --- | --- | --- |
+| `witness_d03_phase3_driver.py` | `<fill at merge>` | `<fill at merge>` |
+
+**The driver's bytes are part of the execution review.** The private
+orchestration files used in the first window are retired. Before each
+subcommand, the operator checks that the copy being run hashes to the value
+above, and records that hash in the phase 3 report:
+`git show <merge-sha>:scripts/lab/witness_d03_phase3_driver.py | sha256sum`.
+If it differs, stop. The remote helper and every remote payload are generated
+from these bytes. Each run writes the exact rendered payloads into its new
+record directory, so the reviewed source fully determines what is sent.
+
+Run the tests with
+`python3 -m unittest discover -s scripts/lab -p test_witness_d03_phase3_driver.py`.
+They drive the real driver, the real bash payloads and the real helper against
+fake hosts: a fake `ssh` that runs `bash -s`, a fake QGA runner, a fake
+`systemctl`, fake pinned tools, and fake `/proc` and `/etc` files.
+
+**Subcommands.** Each is invoked separately, and each takes a new
+`--record-dir` that must not exist:
+
+| Subcommand | Writes | What it does |
+| --- | --- | --- |
+| `precheck` | Nothing remote | Pre-window checks on all three machines. It reports the state of `archive-window/`, `archive-window-attempt-1/` and the lab02 output directory |
+| `restage` | The restaging below | Separately invoked. Refuses if any target name already exists |
+| `window` | The approved window writes, then the archive | Fresh observations, every gate, then the approved archive command, exactly once |
+
+Operator invocation, using the private paths from the first window
+(`$T=$HOME/.local/share/agents-cloud-tools`,
+`$E=$HOME/.local/share/agents-cloud-network-run-d03ddde7`):
+
+```sh
+python3 scripts/lab/witness_d03_phase3_driver.py <precheck|restage|window> \
+  --record-dir $E/labop-witness-3-<step>-20261117-2 \
+  --tools-dir $T/witness-d03-phase3-20261117 \
+  --parent-observe $T/parent-observe.py \
+  --qga-runner $T/fresh-m0-02-33oqxraz/qga.py \
+  --operator-python $HOME/.local/bin/python3.11 \
+  --lab02-outdir archive-window-2 \
+  [--report-copy $E/labop-witness-2b-window-20261117-1/result.json]     # restage only
+  [--phase2b-window $E/labop-witness-2b-window-20261117-1]              # window only
+```
+
+`--endpoint-ssh` defaults to the `agents-cloud-network-test` alias, and
+`--host-python` (which runs `parent-observe.py` and the QGA runner) defaults to
+`python3`. The tools directory holds the hash-verified 14-file `pkg/` and
+`package-manifest.sha256`. The endpoint manifest is sent inline from that file,
+after its hash is checked. Exit status: 0 done; 1 stopped and the archive was
+**not** run; 4 the archive was dispatched and did not report success, or its
+outcome is unknown. After exit 4, never rerun: follow the stop conditions during
+and after the archive.
+Ctrl-C, SIGTERM or SIGHUP after dispatch also exits 4. Treat any run that
+printed `MARK archive_dispatch`, or whose record directory holds
+`archive-dispatched`, as dispatched: unless it ended with exit 0 and
+`ARCHIVE_DONE`, never rerun `window`.
+
+**Pins the driver enforces.** These are the same values as the phase 3
+conditions, in full, plus one new pin, the QGA runner:
+
+| Pin | SHA-256 or value |
+| --- | --- |
+| Failed report | `8a17711d05e584f9b3afd36340e6ab7ea3d2c7f64310fe2cdfce12f841f31d4a` |
+| Package manifest (14 lines) | `f0534cd31f7f23b58483b18019b172534c57933d491cee32ab43e2503a7dfca1` |
+| `parent-observe.py` | `9c2fc155af9505bcb91546200cb736b6ca376c8e9ff384cdeff73478238e26a1` |
+| QGA runner `fresh-m0-02-33oqxraz/qga.py` (new pin) | `47478b0b1a1f531a4f986e6ffceff6d56bb840a9c582fe12f03df1176f48860e` |
+| Parent baseline | `e0ee8c13a774435375a7ddc7e192a6782fa7d0a7add13dcc3a29626aca58deed` |
+| `d03-cp-observe` | `ed709d411d0bd710c6ac989b3c78be3b6560721b8409235fb46e4ebd4c8d2b5c` |
+| Validator copy | `1c9e9c26793dfca2529a1bc451d4d0634946d04d0593eec55413a994828a03b0` |
+| Typed receipts | `2f2060bd6c60d8c4db9809e6c4956a6265feb277c9cd8a58b497105eb9d71562` |
+| Receipts | `ce4c1483c4b2e0247a154db5f1b95f92efb1a9b66d0113ff9391180998fb7cdb` |
+| Endpoint unit | `6c5be20401a151f0a0a74cd0026cdd5b886a8409f30b3b699b89ce19a510eaf9` |
+| Endpoint binary | `a1a5ae8eee3c0b1e9ea2d351286f1f1751ecd7b8587a35033a6c6c8ad3140ade` |
+| Endpoint journal (unchanged since phase 2b) | `4ab3e61266bef1aecea37a08a2441bccaa47af1f10e84d38abe8f0b5c5baf879` |
+| Lab02 | boot `d7a1d856-0f6c-4926-9782-064907e41b68`, VM `cb9d447f-5fc1-4e42-9358-4db0d7925d83` |
+| Endpoint | machine `049e085666244635bd3195e5bf230590`, PID 45134, start ticks 15902706, sequence 8249, the seven transition directories |
+| Attempt-1 `endpoint.json` (0600) | `4c643819177b0bee831a7f5025552d6f4a0b807b60ec69a630cd790d4d236d46` |
+| Attempt-1 `terminal.json` (0400) | `5f37d8f536ed246aff0b5148e990ceb6fbb0dd1bc24eeeecbed26e945dfa0dcc` |
+| Attempt-1 `result.json` (0400) | the failed report hash above |
+
+### Extraction audit
+
+Every extraction and comparison in the old driver and its payloads was audited
+for the same class of fault. The new driver does no `grep`, `cut` or `awk`
+parsing of remote output. Each remote step runs one embedded helper, run as
+`python3 -I`, which prints a fixed line grammar:
+`MARK`, `CHECK_OK`, `STATE`, `TOOL`, `REPORT`, `PUT_OK`, `MKDIR_OK`,
+`RENAME_OK`, `CHMOD_OK`, `ELAPSED`, `STOP`, `PAYLOAD_OK` and GNU `sha256sum`
+lines. The driver then applies these rules:
+
+- every output line must match exactly one form, or the window stops;
+- any `STOP` line, a non-zero exit, or a missing or non-final
+  `PAYLOAD_OK <kind>` stops the window;
+- each value comes from exactly one line;
+- every hash is exactly 64 lowercase hex digits;
+- each transferred file is checked three ways: the helper's hash, the remote
+  `sha256sum` line and the decoded local bytes.
+
+`precheck` uses the same transports and grammar, so an unexpected output line,
+for example from a login profile under QGA, shows up there first, read-only,
+rather than in the window.
+
+| # | Old code | Fault | Fix |
+| --- | --- | --- | --- |
+| 1 | `ES=$(grep 'archive-window/endpoint.json$' … \| cut -c1-64)` | Also matched the `stat` line: two lines, so a false stop. Unanchored, `.` unescaped, no exactly-one check | `sha256sum_hash` takes only a full `^<64 hex>  <exact name>$` line and requires exactly one. The payload no longer prints `stat` lines, and a `stat` line now fails the grammar |
+| 2 | `TS=$(grep ' terminal.json$' …)`, and the same for `absence-observation.json` | Same pattern. Safe only because of the leading space. No exactly-one or hex check | As in 1, with each file's name relative to the output directory |
+| 3 | `grep -q '^LAB02_OK$'` | Did not require it to be last or unique. The lab02 payload printed `LAB02_OK` even after `sha256sum`, `stat` or `base64` failed, because those exit statuses were ignored | `PAYLOAD_OK` must be the single final line, there must be no `STOP` line, and the exit status must be 0. Every remote command exits through `\|\| stop` |
+| 4 | Endpoint window payload | `sha256sum`, `stat` and `base64` exit statuses ignored, and no success marker | As in 3 |
+| 5 | `decode.py` | `b64decode` without `validate`. Extra fields and unexpected names accepted. The exit status went unchecked inside a pipeline | `REPORT` JSON with an exact name set and exact keys. Strict base64. Size and hash re-checked |
+| 6 | `render.py` and the `*_PLACEHOLDER` templates | Values were not validated: a multi-line or empty hash would render into the archive payload. Relied on `assert` | No text placeholders. Arguments are base64 JSON. The archive render refuses any value that is not 64 lowercase hex |
+| 7 | `awk '{print $22}' /proc/45134/stat` | Miscounts if the process name contains spaces or `)` | Fields are counted after the last `") "` |
+| 8 | `python3 -I -c $(printf '%q' …)` over `ssh` | Quoting depends on the remote login shell | Every call goes through `ssh … 'bash -s'` with the script on stdin. Each embedded path must match `/[A-Za-z0-9_./-]*` and is double-quoted. The helper is assigned in single quotes and contains none |
+| 9 | Tool summaries printed raw | `accepted`/`observed`/`assembled` were never parsed, and a false value was caught only through the exit status | Each tool's stdout must be exactly one JSON object line, and its flags must be exactly `true`/`false`. Its reported hash must equal the transferred bytes |
+| 10 | Local `shasum -c --quiet` | Not `--strict`, so malformed lines were ignored. The manifest was used before its own hash was checked. The entry count was not checked locally | One manifest check everywhere: the file hash first, then exactly 14 well-formed unique lines, then the directory entries equal to the names, then each hash |
+| 11 | `test ! -e endpoint.json` | A dangling symlink passes `-e` | `lexists`. Every file is opened with `O_NOFOLLOW` and must be regular |
+| 12 | `gate.py times` | No lower bound: a future `observed_at` passed | Requires `0 <= elapsed <= 240` locally. The endpoint re-checks `0 <= elapsed <= 270` from the staged `terminal.json` itself, so no rendered `T0` |
+| 13 | `cp` of the baseline and report | Not exclusive, and followed symlinks | Exclusive `O_EXCL\|O_NOFOLLOW` copies, each hash-checked |
+| 14 | `precheck-lab02.sh` `grep -c ': OK$'` | `sha256sum -c` exit status dropped. Pre-checks were read by eye | Pre-checks are machine-checked and fail closed |
+| 15 | Archive outcome | Remote stops and archive output were mixed | Only a clean precheck `STOP` (exit 1, no `ARCHIVE_STDOUT_BEGIN`) counts as "not run". Anything else after dispatch exits 4, "do not rerun" |
+
+### Restaging plan (for approval; not executed)
+
+The approved archive command reads fixed paths in `archive-window/`, which now
+holds the stale attempt-1 `terminal.json` and `endpoint.json`. The restaging
+keeps the approved command text identical:
+
+1. **Endpoint**, all in one `restage` call:
+   1. Refuse unless the host checks pass. These are the machine ID, the
+      manifest, no `__pycache__`, the service active and running with PID 45134,
+      `NRestarts=0`, start ticks 15902706, exactly the seven transition
+      directories, and no `failed-d03…` target.
+   2. Refuse if `archive-window-attempt-1/` exists, even as a symlink.
+   3. Refuse unless `archive-window/` is root 0700 and holds exactly the three
+      attempt-1 files, with the hashes and modes above, each single-link.
+   4. Rename `archive-window/` to `archive-window-attempt-1/` with
+      `renameat2(RENAME_NOREPLACE)`, then fsync the parent. A plain `rename(2)`
+      would replace an existing empty directory.
+   5. Make it read-only: files 0400, directory 0500. Re-verify every hash.
+   6. Create a fresh root 0700 `archive-window/` (exclusive), and stage the
+      report copy into it as root 0400, single-link and hash-checked. The copy
+      comes from the operator's hash-verified phase 2b copy, as in the first
+      window.
+2. **Lab02.** Refuse if `archive-window-2/` exists, before the endpoint is
+   touched. After the endpoint step, create it as a new, empty root 0700
+   directory. `archive-window-1/` is left untouched.
+3. Run `precheck`. It must report `archive_window staged`, `attempt1 preserved`
+   and `lab02_outdir empty`.
+4. Run `window --lab02-outdir archive-window-2` under the phase 3 conditions.
+
+If `restage` stops partway, run `precheck` and stop for review. Do not rerun
+`restage` by hand. A second `restage` refuses at step 1.2 or step 2.
+
+### Deviations from the first window, for approval
+
+- **Combined endpoint call.** Staging `terminal.json` and running the endpoint
+  observer happen in one endpoint call, in the approved order. The staging
+  re-checks that `archive-window/` holds only the report copy.
+- **Stricter checks.** The service must also be `SubState=running`. The
+  endpoint sequence must equal 8249, not merely be at least 8249. The QGA
+  runner is pinned. The lab02 pin checks also run in `precheck`.
+- **Archive timing.** The archive pre-check computes elapsed time from the
+  staged `terminal.json`'s `observed_at`, not from a rendered epoch. The
+  operator also refuses to dispatch after 240 s.
+- **Attempt-1 read-only.** `archive-window-attempt-1/` is made read-only
+  (0500/0400) after the rename. No bytes change.
+- **Umask.** Window and staging payloads set `umask 077`. The archive payload
+  keeps the session umask, as the approved archive template did.
+- **Remote stderr.** CP and collector stderr stay on lab02. Only their byte
+  counts are reported, so no DSN fragment can reach the operator output.
