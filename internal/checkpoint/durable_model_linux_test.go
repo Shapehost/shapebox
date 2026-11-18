@@ -299,7 +299,8 @@ func dfCanonical(b []byte, v any) bool {
 	return e == nil && bytes.Equal(b, append(want, '\n'))
 }
 
-// dfRewriteRefs maps inode references inside provenance and collection intents.
+// dfRewriteRefs maps inode references inside provenance and the ordinary,
+// transition and ordinary-terminal collection intents.
 func dfRewriteRefs(b []byte, f func(dev, ino uint64) (uint64, uint64)) ([]byte, bool) {
 	fix := func(c *collectionInode) { c.Device, c.Inode = f(c.Device, c.Inode) }
 	var in collectionIntent
@@ -309,6 +310,24 @@ func dfRewriteRefs(b []byte, f func(dev, ino uint64) (uint64, uint64)) ([]byte, 
 			fix(&in.Files[i])
 		}
 		out, _ := json.Marshal(in)
+		return append(out, '\n'), true
+	}
+	var tin transitionCollectionIntent
+	if dfCanonical(b, &tin) && tin.Directory.Inode != 0 {
+		fix(&tin.Directory)
+		for i := range tin.Files {
+			fix(&tin.Files[i])
+		}
+		out, _ := json.Marshal(tin)
+		return append(out, '\n'), true
+	}
+	var oin ordinaryTerminalCollectionIntent
+	if dfCanonical(b, &oin) && oin.Directory.Inode != 0 {
+		fix(&oin.Directory)
+		for i := range oin.Files {
+			fix(&oin.Files[i])
+		}
+		out, _ := json.Marshal(oin)
 		return append(out, '\n'), true
 	}
 	var p publicationProvenance

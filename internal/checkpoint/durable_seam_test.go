@@ -18,7 +18,11 @@ import (
 )
 
 var dfOrdinary = []string{"publish", "source-exit", "claim", "running", "resume-exit", "retire", "collect"}
-var dfTransition = []string{"publish", "source-exit", "claim", "unlaunched-retire", "transition-claim", "transition-running", "transition-exit", "transition-retire"}
+var dfTransition = []string{"publish", "source-exit", "claim", "unlaunched-retire", "transition-claim", "transition-running", "transition-exit", "transition-retire", "transition-collect"}
+
+// dfTerminal collects a launched resume's checkpoint through the ordinary
+// terminal path, which keeps the resume_claimed owner.
+var dfTerminal = []string{"publish", "source-exit", "claim", "terminal-collect"}
 
 type dfInputs struct {
 	m       Manifest
@@ -27,6 +31,10 @@ type dfInputs struct {
 	runtime RuntimeIdentity
 	exit    ExitProof
 	refs    []ResumeRetirementDisposalReference
+	// owner binds transition collection to the retired transition record.
+	owner string
+	// terminal is the ordinary terminal-collection authority for the claim.
+	terminal OrdinaryTerminalCollectionAuthority
 }
 
 func (in *dfInputs) unlaunched() UnlaunchedResumeRetirement {
@@ -58,7 +66,10 @@ func dfStep(ctx context.Context, s *Store, in *dfInputs, step string) (fresh boo
 	case "source-exit":
 		_, err = s.RecordSourceExit(ctx, id, pin, sourceProof(m))
 	case "claim":
-		_, fresh, err = s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility)
+		var o Ownership
+		if o, fresh, err = s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); err == nil && in.terminal.Version == 0 {
+			in.terminal = OrdinaryTerminalCollectionAuthority{Version: 1, OperationID: strings.Repeat("8", 32), OwnershipSHA256: OwnershipSHA256(o), RecoverySHA256: strings.Repeat("d", 64), DisposalSHA256: strings.Repeat("e", 64), TerminalAt: m.CreatedAt.Add(3 * time.Second)}
+		}
 	case "running":
 		_, err = s.RecordResumeRunning(ctx, id, pin, resumeIdentity(m), faultRuntime(m))
 	case "resume-exit":
@@ -79,7 +90,14 @@ func dfStep(ctx context.Context, s *Store, in *dfInputs, step string) (fresh boo
 	case "transition-exit":
 		_, err = s.RecordTransitionExit(ctx, id, pin, in.r, in.exit)
 	case "transition-retire":
-		_, err = s.RetireTransition(ctx, id, pin, in.r, in.refs, nil)
+		var o TransitionOwnership
+		if o, err = s.RetireTransition(ctx, id, pin, in.r, in.refs, nil); err == nil && in.owner == "" {
+			in.owner = o.SHA256()
+		}
+	case "transition-collect":
+		_, err = s.CollectTransition(ctx, id, pin, in.owner)
+	case "terminal-collect":
+		_, err = s.CollectOrdinaryTerminal(ctx, id, pin, in.terminal)
 	default:
 		err = fmt.Errorf("unknown step %q", step)
 	}

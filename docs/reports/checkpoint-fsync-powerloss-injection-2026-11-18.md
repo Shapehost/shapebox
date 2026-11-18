@@ -48,9 +48,9 @@ Revert sensitivity, observed with only the 25 fix lines removed:
 For each point, the model enumerates the power-loss states POSIX allows:
 
 - each directory's durable listing, plus any subset of its unsynced name changes;
-- a rename is grouped as one atomic change; a link and the following unlink are not;
+- a rename is grouped as one atomic change. The grouping is by inode: any removal and addition of the same inode in one directory form one group. That is exact for a rename and would be optimistic for a link followed by an unlink of an already-durable name; no store writer does that (a temporary is never made durable before it is linked), so no reachable state is lost;
 - subsets are exhaustive up to 6 groups;
-- unsynced file data is lost, torn in half, or complete.
+- unsynced file data is lost, torn in half, or complete (one choice for all unsynced files of a state; each writer fsyncs a file before it creates the next, so at most one unsynced file is live on a success path).
 
 Each state is materialised as a real tree (the 128 MiB memory artifact is written sparse) and reopened with the real `Store`. Inodes are pinned (`O_PATH`) during a trace so numbers are never reused. Provenance and collection intents store inode numbers, so the recorder keeps them with logical identities and rewrites them for the materialised inodes. This is a harness artefact, since real power loss keeps inode numbers.
 
@@ -85,7 +85,7 @@ Reachable in this harness: the checkpoint-store side of ownership transfer. `Cla
 Not reachable, and still pending:
 
 - `internal/hostruntime` journals that drive the transfer (transition launch/terminal/cleanup managers, ordinary resume recovery/cleanup). They have their own durable writers outside `internal/checkpoint` and are not routed through this seam.
-- Checkpoint writers not routed through the seam: `collection_ordinary_*.go`, `collection_transition.go`, `ownership_prepared_linux.go` and `resume_disposal.go`. They follow the same temp/fsync/rename pattern but were not injected. The replay-barrier question should be audited there next.
+- ~~Checkpoint writers not routed through the seam~~: audited and fixed in review, see below.
 - Helper/VMM boundaries under disk and network load, and real power cuts (lab gate).
 
 ## Residual assumptions and observations
@@ -113,3 +113,29 @@ git ls-files -z | COPYFILE_DISABLE=1 tar --no-xattrs --null -T - -cf - | docker 
   - full package with only `TestOrdinaryReceiptStageRefusesSurvivingPayload` skipped: PASS (407.7 s).
 - **Pre-existing OOM.** The full package under `-race` without the skip is OOM-killed by the 2.6 GB container cap at `TestOrdinaryReceiptStageRefusesSurvivingPayload/malformed/without-intent` after about 7 s. Base `8e1c13cc` is killed at the same test in the same way (verified with `git archive 8e1c13cc`). This is the pre-existing `-race` OOM the tracker notes for PR #331; this PR does not touch that test or its code.
 - Not run: lab/hardware power cuts and the `internal/hostruntime` suites (no hostruntime code changed).
+
+## Independent review (2026-11-18)
+
+The fix, the model and the seam were reviewed against the code. The store-root directory is the right barrier for every replay: every record (provenance, ownership, intents, receipts) and the published generation directory are entries of the store root, and each record's data and each published directory's listing are fsynced before its rename or link. A failed barrier is always returned. The seam is exactly the original call when unset; hostruntime does open a new `Store` per operation, so a per-handle latch would add nothing. The ambiguous publish-rename path never reports success: the retry fails closed with `ErrRecoveryRequired` (the matrix asserts it).
+
+The audit of the writers left outside the seam found the same defect in four more places, fixed here with revert-sensitive tests:
+
+- `CollectOrdinaryTerminal` and `CollectTransition` acted on a replayed collection intent (payload unlinked, checkpoint directory fsynced) before the intent was durable. Their receipt replays already had the barrier.
+- `RetireAfterResumeDisposals` reported an already-retired record without a barrier.
+- `RetireDamaged` reported an already-retired record, or a retirement answered from collection metadata, without a barrier.
+
+Each now fsyncs the store root first. Their payload unlinks, rmdirs and directory fsyncs, and the ordinary terminal publication's writes, fsync, rename and root fsync, now go through the seam. `TestUnroutedCollectReplayMakesIntentDurableFirst` (ordinary-terminal and transition intent rows) and `TestUnroutedRetireReplayReportsSuccessOnlyAfterADirectoryBarrier` (3 rows) fail with only the barrier lines removed, and pass with them. The receipt rows pass both ways and serve as controls.
+
+Both matrices now also run `transition-collect` (after `transition-retire`) and `terminal-collect` (after an ordinary claim). The model rewrites inode references inside transition and ordinary-terminal intents. In every crash state, payload may be missing only with that collector's durable intent, a reported success has a durable receipt, ownership never changes, collection converges to one receipt time, and a terminal collection never yields fresh launch authority or a second successor. The transition ownership rows now also check that `CollectTransition` is refused until the retirement is durable.
+
+`PrepareUnlaunchedRetirement` has no replay-success path (a changed record is `ErrConflict`) and writes through `writeOwnership`. `RecordUnlaunchedResumeRetirement` rewrites the record on replay, which includes the barrier. `LookupTransitionOwnership` is read-only, like `Ownership`; its result is not a durability statement despite its comment, and every action taken on it goes through a mutating call that barriers.
+
+Review verification (`golang:1.27.3`, streamed source):
+
+- `gofmt -l` and `go vet ./internal/checkpoint` are clean.
+- New suites: PASS (231 s).
+  - Power loss: 708 distinct states, 0 violations; `transition-collect` 152, `terminal-collect` 95.
+  - I/O errors: 285 injections, 6 487 states, 0 violations; `transition-collect` 54/953, `terminal-collect` 52/799.
+- With only the four review barrier lines removed, `TestUnrouted*` fails on 2 intent rows and 3 retire rows. The power-loss matrix fails `transition-collect` (8 violations) and `terminal-collect` (10 violations).
+- `go test ./internal/checkpoint/...`: PASS (308 s).
+- `-race -p 1` on the full package with only `TestOrdinaryReceiptStageRefusesSurvivingPayload` skipped: PASS (538 s).

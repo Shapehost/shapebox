@@ -208,20 +208,21 @@ func writeOrdinaryPublication(root int, id string, a OrdinaryTerminalCollectionA
 			return err
 		}
 		half := len(raw) / 2
-		if _, err = f.Write(raw[:half]); err != nil {
+		w := durableWriter(f, "ordinary-publication-"+kind)
+		if _, err = w.Write(raw[:half]); err != nil {
 			return err
 		}
 		if err = boundary("partial"); err != nil {
 			return err
 		}
-		if _, err = f.Write(raw[half:]); err != nil {
+		if _, err = w.Write(raw[half:]); err != nil {
 			return err
 		}
 		if err = boundary("written"); err != nil {
 			return err
 		}
 	}
-	if err = f.Sync(); err != nil {
+	if err = syncFile(f, "ordinary-publication-"+kind); err != nil {
 		return err
 	}
 	if err = boundary("synced"); err != nil {
@@ -231,13 +232,13 @@ func writeOrdinaryPublication(root int, id string, a OrdinaryTerminalCollectionA
 	if unix.Fstat(int(f.Fd()), &held) != nil || unix.Fstatat(root, stage, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || held.Dev != named.Dev || held.Ino != named.Ino || held.Nlink != 1 {
 		return ErrRecoveryRequired
 	}
-	if err = publishDirectory(root, stage, target); err != nil {
+	if err = namespaceOp("rename", "ordinary-publication-"+kind, func() error { return publishDirectory(root, stage, target) }); err != nil {
 		return err
 	}
 	if err = boundary("renamed"); err != nil {
 		return err
 	}
-	if err = unix.Fsync(root); err != nil {
+	if err = syncDir(root, "ordinary-publication-root:"+kind); err != nil {
 		return err
 	}
 	return boundary("directory-synced")

@@ -41,6 +41,11 @@ type dfReferenceRun struct {
 	after map[string][]byte
 }
 
+var dfSequences = map[string][]string{"ordinary": dfOrdinary, "transition": dfTransition, "terminal": dfTerminal}
+
+// dfCollectSteps are the collection steps; each keeps the ownership record.
+var dfCollectSteps = map[string]bool{"collect": true, "transition-collect": true, "terminal-collect": true}
+
 var dfReferenceOnce sync.Once
 var dfReferences map[string]*dfReferenceRun
 
@@ -48,7 +53,7 @@ var dfReferences map[string]*dfReferenceRun
 func dfReference(t *testing.T) map[string]*dfReferenceRun {
 	dfReferenceOnce.Do(func() {
 		dfReferences = map[string]*dfReferenceRun{}
-		for name, seq := range map[string][]string{"ordinary": dfOrdinary, "transition": dfTransition} {
+		for name, seq := range dfSequences {
 			s, root, m, _ := storeFixture(t)
 			ref := &dfReferenceRun{in: &dfInputs{m: m}, after: map[string][]byte{}}
 			for _, step := range seq {
@@ -82,10 +87,7 @@ type dfScenario struct {
 func newDFScenario(t *testing.T, seqName, step string) *dfScenario {
 	t.Helper()
 	ref := dfReference(t)[seqName]
-	seq := dfOrdinary
-	if seqName == "transition" {
-		seq = dfTransition
-	}
+	seq := dfSequences[seqName]
 	ctx := context.Background()
 	s, root, m, _ := storeFixture(t)
 	in := *ref.in
@@ -111,7 +113,7 @@ func newDFScenario(t *testing.T, seqName, step string) *dfScenario {
 	}
 	sc.before = dfOwnership(root, m)
 	sc.after = ref.after[step]
-	if step == "collect" || step == "publish" {
+	if dfCollectSteps[step] || step == "publish" {
 		sc.after = sc.before
 	}
 	sc.base = newDFRecorder(t, sc.model, root)
@@ -265,7 +267,7 @@ func (sc *dfScenario) check(c dfCrash) (err error) {
 	switch sc.step {
 	case "publish":
 		return sc.checkPublish(ctx, s, dir, c.success)
-	case "collect":
+	case "collect", "transition-collect", "terminal-collect":
 		return sc.checkCollect(ctx, s, dir, c.success)
 	default:
 		return sc.checkOwner(ctx, s, dir, c.success)
@@ -339,6 +341,11 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 			return fmt.Errorf("premature collection: %v", e)
 		}
 	}
+	if !(sc.step == "transition-retire" && committed) && strings.HasPrefix(sc.step, "transition-") {
+		if _, e := s.CollectTransition(ctx, id, pin, sc.in.owner); e == nil || !dfExists(memory) {
+			return fmt.Errorf("premature transition collection: %v", e)
+		}
+	}
 	switch sc.step {
 	case "claim", "transition-claim":
 		// A committed claim is lookup only; an uncommitted one was never
@@ -391,13 +398,42 @@ func (sc *dfScenario) checkOwner(ctx context.Context, s *Store, dir string, succ
 	return nil
 }
 
+// collect runs this scenario's collection step and returns its receipt time.
+func (sc *dfScenario) collect(ctx context.Context, s *Store) (time.Time, error) {
+	m := sc.in.m
+	id, pin := m.CheckpointID, m.SHA256()
+	switch sc.step {
+	case "transition-collect":
+		r, e := s.CollectTransition(ctx, id, pin, sc.in.owner)
+		if e == nil && !r.Valid() {
+			e = errors.New("invalid transition receipt")
+		}
+		return r.CollectedAt, e
+	case "terminal-collect":
+		r, e := s.CollectOrdinaryTerminal(ctx, id, pin, sc.in.terminal)
+		if e == nil && !r.Valid() {
+			e = errors.New("invalid terminal receipt")
+		}
+		return r.CollectedAt, e
+	}
+	r, e := s.Collect(ctx, id, pin)
+	if e == nil && !r.Valid() {
+		e = errors.New("invalid receipt")
+	}
+	return r.CollectedAt, e
+}
+
 func (sc *dfScenario) checkCollect(ctx context.Context, s *Store, dir string, success bool) error {
 	m := sc.in.m
 	id, pin := m.CheckpointID, m.SHA256()
+	intentName, receiptName := ".collection-intent.json", ".collected.json"
+	if sc.step == "terminal-collect" {
+		intentName, receiptName = ".ordinary-collection-intent.json", ".ordinary-collected.json"
+	}
 	if !bytes.Equal(dfOwnership(dir, m), sc.before) {
 		return errors.New("collection changed ownership")
 	}
-	intent := dfExists(filepath.Join(dir, id+".collection-intent.json"))
+	intent := dfExists(filepath.Join(dir, id+intentName))
 	payload := 0
 	for _, name := range collectionNames {
 		if dfExists(filepath.Join(dir, id, name)) {
@@ -407,18 +443,29 @@ func (sc *dfScenario) checkCollect(ctx context.Context, s *Store, dir string, su
 	if payload != len(collectionNames) && !intent {
 		return fmt.Errorf("%d of %d payload files collected without a durable collection intent", len(collectionNames)-payload, len(collectionNames))
 	}
-	if success && (!dfExists(filepath.Join(dir, id+".collected.json")) || dfExists(filepath.Join(dir, id))) {
-		return errors.New("Collect reported success but the receipt is not durable")
+	if success && (!dfExists(filepath.Join(dir, id+receiptName)) || dfExists(filepath.Join(dir, id))) {
+		return errors.New("collection reported success but the receipt is not durable")
 	}
-	if _, _, e := s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil {
+	if sc.step == "terminal-collect" {
+		// The resume stays claimed: a lookup is never fresh launch authority
+		// and no second successor may claim the collecting checkpoint.
+		if _, fresh, e := s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil && fresh {
+			return errors.New("collecting checkpoint granted fresh launch authority")
+		}
+		other := resumeIdentity(m)
+		other.OperationID = strings.Repeat("3", 32)
+		if _, _, e := s.ClaimResume(ctx, id, pin, other, m.Compatibility); e == nil {
+			return errors.New("collecting checkpoint claimed by a second successor")
+		}
+	} else if _, _, e := s.ClaimResume(ctx, id, pin, resumeIdentity(m), m.Compatibility); e == nil {
 		return errors.New("collecting checkpoint claimed")
 	}
-	r, e := s.Collect(ctx, id, pin)
-	if e != nil || !r.Valid() {
+	at, e := sc.collect(ctx, s)
+	if e != nil {
 		return fmt.Errorf("collection did not converge: %v", e)
 	}
-	replay, e := s.Collect(ctx, id, pin)
-	if e != nil || replay.CollectedAt != r.CollectedAt {
+	again, e := sc.collect(ctx, s)
+	if e != nil || !again.Equal(at) {
 		return fmt.Errorf("receipt changed on replay: %v", e)
 	}
 	if dfExists(filepath.Join(dir, id)) {
@@ -440,6 +487,7 @@ func dfCases() []dfCase {
 	for _, step := range dfTransition[4:] {
 		out = append(out, dfCase{"transition", step})
 	}
+	out = append(out, dfCase{"terminal", "terminal-collect"})
 	return out
 }
 
