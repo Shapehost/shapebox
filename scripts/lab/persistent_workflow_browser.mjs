@@ -169,7 +169,7 @@ export function transferOutcome(s,previousId,action){
 // panel (evidence/m3-desktop-integration/desktop-r7-initial.png).
 export const launchStrategies=Object.freeze(['ctrl_alt_t','dock_terminal','alt_f2']);
 export const dockTerminal=Object.freeze({width:1280,height:800,point:Object.freeze([568,776])});
-export const desktopTiming=Object.freeze({idleMs:1200,sampleMs:200,launcherMs:6000,windowMs:25000,markerMs:12000,probeGapMs:1000,firefoxMs:60000,firefoxGapMs:2000,captureMs:4000});
+export const desktopTiming=Object.freeze({idleMs:1200,sampleMs:200,launcherMs:6000,windowMs:25000,markerMs:12000,probeGapMs:1000,firefoxMs:60000,firefoxGapMs:2000,captureMs:4000,attachRetryMs:5000});
 // 64x40 cells (20x20 px at 1280x800). A window is a connected changed region of
 // at least 8% of the cells (an 80x24 xfce4-terminal is about 40%); the collapsed
 // launcher needs 1%. Settled: at most 2% of the region's cells change between
@@ -360,7 +360,25 @@ export class BrowserAdapter{
   throw Object.assign(Error('desktop control marker not observed after '+trace.attempts.length+' launch attempts'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
  }
  async currentDesktop(page){return page.evaluate(()=>{const r=[...window.__workflowSockets].reverse().find(x=>x.url.includes('/desktops/')&&x.opened&&!x.closed);if(!r)return null;return {index:window.__workflowSockets.indexOf(r),url:r.url,openedAt:r.openedAt,messages:r.messages};});}
- async connectDesktop(page,q,mode){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
+ // The control plane grants one live desktop attachment per machine across every
+ // session and mode, and refuses a ticket while another attachment is live: the
+ // socket opens and closes with no typed reason. The gateway releases an
+ // attachment only after its stream ends (it can close the socket up to ~3 s
+ // earlier), so an attach right after another stream closed gets exactly one
+ // retry, attachRetryMs later. A desktop holds at most 2 unconsumed tickets, so
+ // a third attempt would be refused at issuance anyway. Console errors of a
+ // refused attempt do not count against console_clean; a second refusal fails.
+ async attachDesktop(page){
+  for(let attempt=1;;attempt++){
+   const before=await page.evaluate(()=>window.__workflowSockets.length),failures=this.failures;
+   await page.locator('#desktop-connect').click();
+   const outcome=await (await page.waitForFunction(before=>{const r=window.__workflowSockets.slice(before).find(x=>x.url.includes('/desktops/'));if(!r)return false;if(r.closed)return 'refused';return r.opened&&document.querySelector('#desktop-status').textContent.startsWith('Connected')?'connected':false;},before)).jsonValue();
+   if(outcome==='connected')return attempt;
+   assert(attempt<2,'desktop attach refused twice (one live attachment per machine)');
+   this.failures=failures;await page.waitForTimeout(this.timing.attachRetryMs);
+  }
+ }
+ async connectDesktop(page,q,mode){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await this.attachDesktop(page);await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
  async closedSocket(page,index,unsolicited=false,notBefore=0){await page.waitForFunction(({index,unsolicited,notBefore})=>{const r=window.__workflowSockets[index];return r?.closed&&r.closedAt>=notBefore&&(!unsolicited||!r.clientClose);},{index,unsolicited,notBefore},{timeout:20000});}
  async terminalPersistence(page,q,checks){
   this.stage='terminal_persistence';await this.terminal(page,q);checks.terminal_authenticated=true;
@@ -412,10 +430,13 @@ export class BrowserAdapter{
   const page=this.pages.operator,viewer=this.pages.viewer;let control=await this.desktopControl(page,q,checks);
   this.stage='desktop_renewal';const started=Date.now();while(Date.now()-started<41000){await page.evaluate(index=>{const r=window.__workflowSockets[index];if(r.closed)throw Error('desktop closed');r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index);await page.waitForTimeout(5000);}
   assert(await this.currentDesktop(page));checks.renewed_over_40_seconds=true;
-  await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);checks.disconnect_closed=true;await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));const reconnected=await this.currentDesktop(page);assert(reconnected&&reconnected.url===control.url&&reconnected.index!==control.index);if(q.phase==='initial')checks.reconnected_stream_active=true;control=reconnected;
-  this.stage='viewer_gateway_refusal';await this.select(viewer,q);const view=await this.connectDesktop(viewer,q,'view');checks.viewer_rendered=true;
-  this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);assert(await this.currentDesktop(page));checks.viewer_input_refused=true;}finally{this.negative=false;}
-  this.stage='desktop_revocation';const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
+  await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);checks.disconnect_closed=true;await this.attachDesktop(page);const reconnected=await this.currentDesktop(page);assert(reconnected&&reconnected.url===control.url&&reconnected.index!==control.index);if(q.phase==='initial')checks.reconnected_stream_active=true;control=reconnected;
+  // One live attachment per machine: the operator releases control before the
+  // viewer attaches, and attaches control again for the revocation check.
+  this.stage='viewer_gateway_refusal';await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);
+  await this.select(viewer,q);const view=await this.connectDesktop(viewer,q,'view');checks.viewer_rendered=true;
+  this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);checks.viewer_input_refused=true;}finally{this.negative=false;}
+  this.stage='desktop_revocation';await this.attachDesktop(page);const restored=await this.currentDesktop(page);assert(restored&&restored.url===control.url&&restored.index!==control.index);control=restored;const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
  }
  async crossProject(q,checks){
   this.stage='cross_project';const op=this.pages.operator,foreign=this.pages.foreign;

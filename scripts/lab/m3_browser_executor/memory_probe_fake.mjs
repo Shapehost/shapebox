@@ -17,7 +17,15 @@
 // ('never' to never map one), shortcut (false disables Ctrl+Alt+T), dock (false
 // disables the dock), appfinder (true maps an Alt+F2 launcher), focus_new
 // (false: a new terminal needs a click), inert (true: terminals ignore keys),
-// firefox_delay_ms (default 1500).
+// firefox_delay_ms (default 1500), release_delay_ms (default 250).
+//
+// Like the control plane (internal/machines/desktop_ticket.go), the machine has
+// at most one live desktop attachment across every session and mode. A ticket
+// presented while another attachment is live is refused without being
+// consumed: the socket closes with no typed reason. An attachment is released
+// release_delay_ms after its socket closes, because the gateway can close the
+// browser socket before it releases the attachment. Revoking the desktop
+// session (DELETE) revokes its attachment at once, as the product does.
 import https from 'node:https';
 import {readFileSync,existsSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
@@ -33,9 +41,10 @@ const cfg=JSON.parse(readFileSync(configFile,'utf8'));
 // cfg: {project, foreign, machine, template, node, users:{operator,viewer,foreign}, fb:{w,h}}
 const P=cfg.project,F=cfg.foreign,M=cfg.machine;
 let generation=1,running=true,deleted=false;
-const D={terminal_delay_ms:1500,firefox_delay_ms:1500,shortcut:true,dock:true,appfinder:false,focus_new:true,...(cfg.desktop||{})};
+const D={terminal_delay_ms:1500,firefox_delay_ms:1500,release_delay_ms:250,shortcut:true,dock:true,appfinder:false,focus_new:true,...(cfg.desktop||{})};
 const log=(...a)=>{if(process.env.MEMORY_PROBE_VERBOSE)console.error(new Date().toISOString(),...a);};
 const stats={requests:0,terminalReads:0,desktopFrames:0,desktopBytes:0,transfers:0};
+const attachments=new Set(),attach={refused:0,max_live:0};
 const sha=b=>createHash('sha256').update(b).digest('hex');
 const roleOf=req=>{const m=/__Host-agents-cloud=([a-z]+)/.exec(req.headers.cookie||'');return m&&cfg.users[m[1]]?m[1]:null;};
 const json=(res,status,value)=>{res.statusCode=status;res.setHeader('content-type','application/json');res.end(JSON.stringify(value));};
@@ -156,9 +165,9 @@ function desktopSocket(ws,d,role){
  const sock={damage(r){dirty=dirty?{x:Math.min(dirty.x,r.x),y:Math.min(dirty.y,r.y),w:Math.max(dirty.x+dirty.w,r.x+r.w)-Math.min(dirty.x,r.x),h:Math.max(dirty.y+dirty.h,r.y+r.h)-Math.min(dirty.y,r.y)}:{...r};if(held)setImmediate(flush);}};
  const rect=({x,y,w,h})=>{const head=Buffer.alloc(16);head.writeUInt16BE(1,2);head.writeUInt16BE(x,4);head.writeUInt16BE(y,6);head.writeUInt16BE(w,8);head.writeUInt16BE(h,10);const px=Buffer.alloc(w*h*4);for(let yy=0;yy<h;yy++){const off=4*((y+yy)*W+x);fb.copy(px,4*yy*w,off,off+4*w);}for(let i=3;i<px.length;i+=4)px[i]=255;stats.desktopFrames++;stats.desktopBytes+=px.length;return Buffer.concat([head,px]);};
  function flush(){if(ws.closed||!held||!dirty)return;held=false;const r=dirty;dirty=null;ws.send(rect(r));}
- d.sockets.add(ws);ws.onclose=()=>{d.sockets.delete(ws);desktopSockets.delete(sock);};
+ d.sockets.add(ws);ws.onclose=()=>{d.sockets.delete(ws);desktopSockets.delete(sock);if(attachments.has(ws)){log('desktop attachment closed',d.mode);setTimeout(()=>{attachments.delete(ws);log('desktop attachment released',d.mode);},D.release_delay_ms).unref();}};
  ws.onmessage=(payload)=>{
-  if(step===0){const m=JSON.parse(payload.toString());if(!m.ticket||!d.tickets.has(m.ticket))return ws.close(1008);d.tickets.delete(m.ticket);ws.send(Buffer.from('RFB 003.008\n'));step=1;return;}
+  if(step===0){const m=JSON.parse(payload.toString());if(!m.ticket||!d.tickets.has(m.ticket))return ws.close(1008);if(attachments.size){attach.refused++;log('desktop attach refused',d.mode,'live',attachments.size);return ws.close(1011);}d.tickets.delete(m.ticket);attachments.add(ws);log('desktop attached',d.mode);attach.max_live=Math.max(attach.max_live,attachments.size);ws.send(Buffer.from('RFB 003.008\n'));step=1;return;}
   if(step===1){ws.send(Buffer.from([1,1]));step=2;return;}
   if(step===2){ws.send(Buffer.alloc(4));step=3;return;}
   if(step===3){const init=Buffer.alloc(24+7);init.writeUInt16BE(W,0);init.writeUInt16BE(H,2);init[4]=32;init[5]=24;init[6]=0;init[7]=1;init.writeUInt16BE(255,8);init.writeUInt16BE(255,10);init.writeUInt16BE(255,12);init[14]=16;init[15]=8;init[16]=0;init.writeUInt32BE(7,20);init.write('desktop',24);ws.send(init);step=4;desktopSockets.add(sock);return;}
@@ -204,7 +213,7 @@ const server=https.createServer({key:readFileSync(keyFile),cert:readFileSync(cer
   let dm=/^\/desktops\/([0-9a-f]{32})(\/tickets)?$/.exec(sub);
   if(dm){const d=desktops.get(dm[1]);if(!d)return json(res,404,{});
    if(dm[2]){if(d.generation!==generation||!running)return json(res,409,{error:'conflict'});const t=randomBytes(32).toString('base64url');d.tickets.add(t);return json(res,201,{ticket:t});}
-   if(req.method==='DELETE'){for(const ws of d.sockets)ws.close(1000);desktops.delete(d.id);return json(res,200,{desktop:{id:d.id,state:'closed'}});}
+   if(req.method==='DELETE'){for(const ws of d.sockets){attachments.delete(ws);ws.close(1000);}desktops.delete(d.id);return json(res,200,{desktop:{id:d.id,state:'closed'}});}
    return json(res,200,{desktop:{id:d.id,mode:d.mode}});}
   // file transfers (shape from persistent_workflow_browser_files_test.mjs)
   if(sub==='/file-transfers'&&req.method==='POST'){if(!manage)return json(res,403,{});const content=body.action==='get'?stored.get(body.name):null;if(body.action==='get'&&!content)return json(res,404,{error:'missing'});const id=(++serial).toString(16).padStart(32,'c');transfers.set(id,{id,input:body,content});stats.transfers++;return json(res,201,{transfer:{id}});}
@@ -240,5 +249,5 @@ process.stdin.on('data',b=>{for(const line of b.toString().split('\n').filter(Bo
  else if(line==='start'){running=true;generation++;resetScene();console.log(JSON.stringify({ok:'start',generation}));}
  else if(line==='delete'){running=false;deleted=true;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'delete'}));}
  else if(line==='stats')console.log(JSON.stringify(stats));
- else if(line==='desktop')console.log(JSON.stringify({...scene.stats,files:scene.files.size,firefox:scene.firefox,windows:scene.windows.length}));}});
+ else if(line==='desktop')console.log(JSON.stringify({...scene.stats,files:scene.files.size,firefox:scene.firefox,windows:scene.windows.length,attach_refused:attach.refused,max_live_attachments:attach.max_live}));}});
 server.listen(Number(portArg),'127.0.0.1',()=>console.log(JSON.stringify({listening:server.address().port})));

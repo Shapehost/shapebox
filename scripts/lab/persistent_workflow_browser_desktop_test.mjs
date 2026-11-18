@@ -223,3 +223,26 @@ test('a crash rejects a hung stage at once and the abandoned work cannot advance
   resume();await new Promise(done=>setImmediate(done));assert.equal(adapter.stage,'failed');
  }finally{await rm(dir,{recursive:true});}
 });
+
+// The control plane grants one live desktop attachment per machine across every
+// session and mode (internal/machines/desktop_ticket.go); the fake enforces it.
+// Lab rerun 6 failed here: the operator's control stream was still attached
+// when the viewer attached, so the viewer's ticket was refused.
+async function desktopStages(release_delay_ms,attachRetryMs){
+ const f=await fake({terminal_delay_ms:300,release_delay_ms});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,attachRetryMs});
+ try{
+  const {q}=await request(dir,f);await adapter.setup(q);const page=adapter.pages.operator;
+  await adapter.select(page,q);await adapter.terminal(page,q);const checks={};
+  await adapter.desktops(q,checks);
+  assert.deepEqual(Object.keys(checks).sort(),['control_input','desktop_rendered','disconnect_closed','firefox_launched','reconnected_stream_active','renewed_over_40_seconds','revocation_closed','viewer_input_refused','viewer_rendered']);
+  assert(Object.values(checks).every(v=>v===true));assert.equal(adapter.failures,0,'console errors outside refused attempts');
+  return await f.desktop();
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+}
+test('viewer attaches only after the operator releases control: never two live attachments',{timeout:180000},async()=>{
+ const d=await desktopStages(250,1500);assert.equal(d.max_live_attachments,1);
+});
+test('an attach refused while the previous attachment is still being released gets one retry',{timeout:180000},async()=>{
+ // Release 1.2 s after the close: each immediate attach is refused once, then the retry 2 s later attaches.
+ const d=await desktopStages(1200,2000);assert.equal(d.max_live_attachments,1);assert(d.attach_refused>=1,'retry path not exercised');
+});
