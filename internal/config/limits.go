@@ -5,6 +5,7 @@ import (
 	"net/netip"
 
 	"github.com/ccycv/agents-cloud/internal/ratelimit"
+	"github.com/ccycv/agents-cloud/internal/sharedlimit"
 )
 
 // RateConfig is one token bucket: burst requests, refilled at per_second.
@@ -69,8 +70,8 @@ type SharedLimits struct {
 }
 
 func (l SharedLimits) Validate() error {
-	if l.TicketIssue.Validate() != nil || l.ProjectMutation.Validate() != nil {
-		return errors.New("request_limits.shared: every rate needs an integer burst in 1..1000000 and 0 < per_second <= 1000000")
+	if sharedlimit.ValidRate(l.TicketIssue) != nil || sharedlimit.ValidRate(l.ProjectMutation) != nil {
+		return errors.New("request_limits.shared: every rate needs an integer burst in 1..1000000, 0 < per_second <= 1000000 and burst / per_second of at most 366 days")
 	}
 	return nil
 }

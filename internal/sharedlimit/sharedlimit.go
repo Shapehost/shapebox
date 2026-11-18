@@ -79,7 +79,25 @@ const (
 	// sweepEvery and sweepBatch bound background deletion of full buckets.
 	sweepEvery = time.Minute
 	sweepBatch = 1000
+	// MaxRefill bounds how long one class takes to refill from empty (burst
+	// emission intervals). It keeps every interval and timestamp the charge
+	// statement computes far inside PostgreSQL's ranges: a slower rate would
+	// make every charge of the class fail with "interval out of range", which
+	// silently disables a fail-open class.
+	MaxRefill = 366 * 24 * time.Hour
 )
+
+// ValidRate reports whether r is a valid shared rate: a valid ratelimit.Rate
+// that refills from empty within MaxRefill.
+func ValidRate(r ratelimit.Rate) error {
+	if err := r.Validate(); err != nil {
+		return err
+	}
+	if !(interval(r)*r.Burst <= float64(MaxRefill/time.Microsecond)) {
+		return errors.New("shared rate must refill from empty within 366 days (burst / per_second)")
+	}
+	return nil
+}
 
 // ErrUnavailable wraps every database failure of Admit.
 var ErrUnavailable = errors.New("shared request limit unavailable")
@@ -192,9 +210,17 @@ func (l *Limiter) Admit(ctx context.Context, charges ...Charge) (Result, error) 
 	if len(charges) == 0 || len(charges) > maxCharges {
 		return Result{}, errors.New("sharedlimit: 1..4 charges required")
 	}
-	for _, c := range charges {
-		if c.Class.ID < 1 || c.Class.Rate.Validate() != nil {
+	for i, c := range charges {
+		if c.Class.ID < 1 || ValidRate(c.Class.Rate) != nil {
 			return Result{}, errors.New("sharedlimit: invalid class")
+		}
+		// One statement must not upsert a cell twice (PostgreSQL cannot
+		// order two data-modifying CTEs on one row), and two keys of one
+		// class may share a slot.
+		for _, d := range charges[:i] {
+			if d.Class.ID == c.Class.ID {
+				return Result{}, errors.New("sharedlimit: class charged twice")
+			}
 		}
 	}
 	l.calls.Add(1)
@@ -246,9 +272,8 @@ func (l *Limiter) admit(ctx context.Context, charges []Charge) (Result, error) {
 
 // maybeSweep deletes at most sweepBatch rows of full buckets, at most once per
 // sweepEvery per process, in the background. Deleting a full bucket is
-// indistinguishable from keeping it; the outer tat condition is re-evaluated
-// on a row another process advanced concurrently, so a live cell is never
-// deleted.
+// indistinguishable from keeping it; the tat condition is re-evaluated on a
+// row another process advanced concurrently, so a live cell is never deleted.
 func (l *Limiter) maybeSweep() {
 	l.mu.Lock()
 	if l.sweeping || time.Since(l.lastSweep) < sweepEvery {
@@ -270,9 +295,13 @@ func (l *Limiter) maybeSweep() {
 }
 
 // Sweep deletes up to sweepBatch rows whose bucket is full and reports how
-// many it deleted.
+// many it deleted. It never waits for a row lock: a cell a charge holds is
+// skipped (SKIP LOCKED). Waiting would deadlock with a two-cell charge that
+// holds the address cell and waits for an account cell the sweep already
+// deleted, and PostgreSQL would abort one of them (a login refused 503).
+// FOR UPDATE re-evaluates tat on the latest row version.
 func (l *Limiter) Sweep(ctx context.Context) (int64, error) {
-	res, err := l.db.ExecContext(ctx, `DELETE FROM request_limit_cells WHERE (class, slot) IN (SELECT class, slot FROM request_limit_cells WHERE tat <= now() LIMIT $1) AND tat <= now()`, sweepBatch)
+	res, err := l.db.ExecContext(ctx, `DELETE FROM request_limit_cells WHERE (class, slot) IN (SELECT class, slot FROM request_limit_cells WHERE tat <= now() LIMIT $1 FOR UPDATE SKIP LOCKED) AND tat <= now()`, sweepBatch)
 	if err != nil {
 		return 0, err
 	}

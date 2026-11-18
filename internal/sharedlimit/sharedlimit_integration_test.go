@@ -225,6 +225,85 @@ func TestSweepDeletesOnlyFullBuckets(t *testing.T) {
 	}
 }
 
+// The sweep never waits for a row lock: a full-bucket cell that a charge
+// holds is skipped and the rest are deleted at once. Revert-sensitive:
+// without SKIP LOCKED the sweep blocks on the held row until its deadline,
+// and in production it can deadlock with a two-cell (address, account)
+// charge that holds one swept row and waits for another, so PostgreSQL
+// aborts one of them and a login is refused 503.
+func TestSweepSkipsCellsHeldByCharges(t *testing.T) {
+	open, ctx := sharedDatabase(t)
+	db := open()
+	l := New(db)
+	if _, err := db.ExecContext(ctx, `INSERT INTO request_limit_cells(class,slot,tat) SELECT 109, g, now() - interval '1 second' FROM generate_series(1,3) g`); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `UPDATE request_limit_cells SET tat = tat WHERE class=109 AND slot=2`); err != nil {
+		t.Fatal(err)
+	}
+	sweepCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	start := time.Now()
+	n, err := l.Sweep(sweepCtx)
+	if err != nil || n != 2 {
+		t.Fatal("sweep waited for or deleted a held cell", n, err, time.Since(start))
+	}
+	if took := time.Since(start); took > time.Second {
+		t.Fatal("sweep waited for a row lock", took)
+	}
+	if err = tx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	var left []int64
+	rows, err := db.QueryContext(ctx, `SELECT slot FROM request_limit_cells WHERE class=109`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var s int64
+		rows.Scan(&s)
+		left = append(left, s)
+	}
+	rows.Close()
+	if len(left) != 1 || left[0] != 2 {
+		t.Fatal("held cell", left)
+	}
+	if n, err = l.Sweep(ctx); err != nil || n != 1 {
+		t.Fatal("released cell not swept", n, err)
+	}
+}
+
+// The slowest valid shared rates (a full refill takes MaxRefill) stay inside
+// PostgreSQL's interval and timestamp ranges on both the insert and the
+// conflict path: one request a MaxRefill is admitted once and then refused
+// with Retry-After of about MaxRefill; the largest burst admits again.
+func TestSlowestValidRateFitsTheDatabase(t *testing.T) {
+	open, ctx := sharedDatabase(t)
+	l := New(open())
+	single := Class{ID: 110, Name: "slowest", Rate: ratelimit.Rate{Burst: 1, PerSecond: 1 / MaxRefill.Seconds()}}
+	wide := Class{ID: 111, Name: "slowest_wide", Rate: ratelimit.Rate{Burst: ratelimit.MaxBurst, PerSecond: ratelimit.MaxBurst / MaxRefill.Seconds()}}
+	for _, c := range []Class{single, wide} {
+		if ValidRate(c.Rate) != nil {
+			t.Fatal("bound rejects its own edge", c.Rate)
+		}
+		if !admitted(t, ctx, l, Charge{c, "k"}).Admitted {
+			t.Fatal("first refused", c.Rate)
+		}
+	}
+	if !admitted(t, ctx, l, Charge{wide, "k"}).Admitted {
+		t.Fatal("wide burst refused its second request")
+	}
+	res := admitted(t, ctx, l, Charge{single, "k"})
+	if res.Admitted || res.RetryAfter < MaxRefill-time.Hour || res.RetryAfter > MaxRefill+time.Second {
+		t.Fatalf("second: %+v", res)
+	}
+}
+
 // Database failures surface as ErrUnavailable within a bounded time: a
 // missing table, a closed pool and a cell locked by a stuck transaction.
 func TestOutageReturnsUnavailableWithinTimeout(t *testing.T) {

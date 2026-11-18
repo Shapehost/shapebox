@@ -187,9 +187,36 @@ flood. Two keys that share a slot share its budget, which can only refuse
 earlier, never admit more; the secret keeps anyone from choosing a key that
 lands in a given victim's slot. Per-user classes use a 63-bit digest (one row
 per active user). Rows of full buckets are deleted in batches of 1,000 at most
-once a minute per process. No row stores an address, an e-mail or a user id.
-The database clock is the only clock, so processes with skewed clocks still
-share one budget exactly. A restart keeps every shared budget.
+once a minute per process; the sweep skips cells a request is charging
+(`SKIP LOCKED`) and never waits for one, so it cannot deadlock with a login
+charging an address and an account cell. No row stores an address, an e-mail
+or a user id. The database clock is the only clock, so processes with skewed
+clocks still share one budget exactly. A restart keeps every shared budget.
+
+Account lockout: anyone who knows an account's e-mail address can keep its
+`login_account` budget empty (one attempt every 10 s from any address), and
+the account's password login and bootstrap answer `429 try_later` until the
+attacker stops. This was already true of the in-process account bucket; the
+shared budget makes one stream of attempts cover every process instead of one
+per process. OIDC login does not charge `login_account` and keeps working, and
+password change is keyed by the user, not by the e-mail address. A slot that
+collides with a flooded account shares its lockout (about one account in
+65,536 per flooded account).
+
+The digest secret: `request_limit_secret` holds one 32-byte key, created by
+the migration. It exists only in the database (and its backups), is never
+logged or returned by an API, and protects only slot placement: anyone who can
+read it can aim a flood at a chosen victim's slot, nothing more. Each process reads it once and
+caches it. To rotate it, stop every control-plane process, run
+`UPDATE request_limit_secret SET salt = decode(replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', ''), 'hex'); TRUNCATE request_limit_cells;`
+and start them again; a process left running keeps the old key and charges
+other cells than the rest (each budget is then granted once per key), and
+truncating refills every shared budget once.
+
+A shared rate must refill from empty within 366 days (`burst / per_second`);
+a slower rate is rejected at startup because the charge's interval
+arithmetic would leave PostgreSQL's range, making every charge of the class
+fail (and the fail-open `project_mutation` class unlimited).
 
 ## Configuration
 

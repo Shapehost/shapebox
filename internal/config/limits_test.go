@@ -127,6 +127,11 @@ func TestSharedLimitsDefaultOverrideAndValidate(t *testing.T) {
 	}
 	ok := base
 	ok.Limits = &RequestLimitsConfig{Shared: &SharedLimitsConfig{ProjectMutation: &RateConfig{Burst: 5, PerSecond: 0.25}}}
+	slow := base
+	slow.Limits = &RequestLimitsConfig{Shared: &SharedLimitsConfig{ProjectMutation: &RateConfig{Burst: 1, PerSecond: 1.0 / (365 * 86400)}}}
+	if slow.Validate() != nil {
+		t.Fatal("one mutation a year rejected")
+	}
 	got := ok.RequestLimits()
 	if ok.Validate() != nil || got.Shared.ProjectMutation != (ratelimit.Rate{Burst: 5, PerSecond: 0.25}) || got.Shared.TicketIssue != d.Shared.TicketIssue {
 		t.Fatal("override", got.Shared)
@@ -136,6 +141,10 @@ func TestSharedLimitsDefaultOverrideAndValidate(t *testing.T) {
 		{TicketIssue: &RateConfig{Burst: 1, PerSecond: 0}},
 		{ProjectMutation: &RateConfig{Burst: 0, PerSecond: 1}},
 		{ProjectMutation: &RateConfig{Burst: ratelimit.MaxBurst + 1, PerSecond: 1}},
+		// Refill slower than 366 days would overflow the database interval;
+		// the fail-open project_mutation class would then never be charged.
+		{ProjectMutation: &RateConfig{Burst: 2, PerSecond: 1e-13}},
+		{TicketIssue: &RateConfig{Burst: 32, PerSecond: 1e-6}},
 	} {
 		bad := base
 		v := l

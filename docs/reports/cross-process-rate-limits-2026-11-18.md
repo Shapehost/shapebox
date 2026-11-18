@@ -154,3 +154,36 @@ file existed on any `origin` branch when this was checked before pushing.
   is refused earlier. With the in-process global login ceiling in front
   (10/s per process) a flood adds about 10·N/65,536 charges per slot per
   second.
+
+## Independent review (2026-11-18)
+
+Adversarial review of `ed5b261d`; fixes on the PR branch, each with a
+revert-sensitive test (reverted in a container copy only, each test fails).
+
+| Defect | Fix | Test (failure when reverted) |
+| --- | --- | --- |
+| The sweep waited for row locks. A login charge holding its address cell and waiting for an account cell the sweep had already deleted deadlocks with a sweep waiting for that address cell (reproduced in PostgreSQL 16.15 with the original query: `deadlock detected`); PostgreSQL aborts one side, so a login can be refused 503. | Sweep selects its batch `FOR UPDATE SKIP LOCKED`: it never waits and `tat` is re-checked on the latest row version. | `TestSweepSkipsCellsHeldByCharges` (`context deadline exceeded` after 2 s) |
+| A configured shared rate refilling slower than about 292,000 years (for example `per_second` 1e-13) passed validation, but the charge statement's interval arithmetic overflows (`interval out of range`), so every charge failed: `ticket_issue` refused everything with 503 and the fail-open `project_mutation` was silently not shared. | `sharedlimit.ValidRate`: burst / per_second at most 366 days (`MaxRefill`), enforced by `config.SharedLimits.Validate` and by `Admit`. | `TestSharedLimitsDefaultOverrideAndValidate` (`accepted`), `TestAdmitRejectsInvalidChargesWithoutDatabase`, `TestValidRateBoundsRefill`; `TestSlowestValidRateFitsTheDatabase` proves the edge fits PostgreSQL on the insert and conflict paths |
+| `Admit` accepted the same class twice in one statement; two data-modifying CTEs on one row (two keys sharing a slot) have undefined order in PostgreSQL. No caller does this today. | Rejected before any database work. | `TestAdmitRejectsInvalidChargesWithoutDatabase` |
+| The relaxed authorization-matrix and oversized-body digest had no test of its own. | — | `TestAuthzDigestIgnoresOnlyLimiterCells`: the digest covers every base table except `request_limit_cells`; a refused foreign mutation charges exactly one cell and leaves the digest unchanged; changes to `request_limit_secret` and `auth_users` are still detected (fails if the skip is widened or removed) |
+
+Checked and found sound: the per-user classifier is strict (no empty
+segments, exact lengths) and every dispatcher of a classified route needs the
+same canonical shape (a dispatcher that accepts an empty project or machine
+id only reaches an authorization lookup that refuses it); the shared check
+follows authentication, the per-process `user` bucket and CSRF, so revoked
+sessions never charge and `project_mutation` failing open still leaves the
+per-process limit; account keys use the authentication service's own
+normalization (trim and `strings.ToLower`, also on the lookup side), and the
+password-change key (`user:<id>`) cannot collide with a login key
+(`email:<digest>`); client addresses come only from the trusted-proxy
+forwarding layer; the charge statement only advances a cell it admits, cell
+i only after cell i−1, credential charges always lock class 1 before class 2,
+and an older transaction `now()` after a lock wait only refuses earlier;
+migration 0065 is still the next free number on every `origin` branch and
+both tables are classified in the reboot-fence coverage list.
+
+Documented (operator guide): account lockout by a known e-mail address
+(already true per process, now cluster-wide; OIDC and password change
+unaffected), secret storage and rotation (all processes stopped, cells
+truncated), the refill bound, and the non-waiting sweep.
