@@ -123,19 +123,8 @@ func rebootCollectionPreconditions(ctx context.Context, tx *sql.Tx, machine, pro
 	if desired != "reboot_fenced" || observed != "reboot_retired" || owner != node {
 		return ErrConflict
 	}
-	var busy bool
-	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired'))
- OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3)
- OR EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL)
- OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL)
- OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged)
- OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))`, machine, project, exclude).Scan(&busy); e != nil {
+	busy, e := rebootCollectionBusy(ctx, tx, project, machine, exclude)
+	if e != nil {
 		return e
 	}
 	if busy {
@@ -152,6 +141,27 @@ func rebootCollectionPreconditions(ctx context.Context, tx *sql.Tx, machine, pro
 		return ErrConflict
 	}
 	return nil
+}
+
+// rebootCollectionBusy is a superset of rebootRetirementBusy (apart from this
+// collection's own running operation, exclude): any unfinished authority over
+// the machine or its storage keeps every hold.
+func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exclude string) (bool, error) {
+	var busy bool
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired'))
+ OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3)
+ OR EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM machine_stops WHERE machine_id=$1 AND completed_at IS NULL)
+ OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL)
+ OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged)
+ OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))
+ OR EXISTS(SELECT 1 FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$1 AND t.revoked_at IS NULL AND t.collection_started_at IS NOT NULL AND t.collected_at IS NULL)`, machine, project, exclude).Scan(&busy)
+	return busy, e
 }
 
 type rebootRetirementRecord struct {

@@ -546,3 +546,64 @@ func TestRebootCollectionSharedRootSequential(t *testing.T) {
 		t.Fatal("holds remain", held, e)
 	}
 }
+
+func rebootCollectionBusyFor(t *testing.T, db *sql.DB, ctx context.Context, project, machine string) bool {
+	t.Helper()
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	busy, e := rebootCollectionBusy(ctx, tx, project, machine, "")
+	if e != nil {
+		t.Fatal(e)
+	}
+	return busy
+}
+
+// TestRebootCollectionBusyCoversRetirementBusySet pins that collection never
+// refuses less than retirement admission: every per-clause fixture of the
+// retirement busy set, including a started publication collection, marks the
+// machine busy for collection too, and only its durable result clears it.
+func TestRebootCollectionBusyCoversRetirementBusySet(t *testing.T) {
+	probe := rebootBusyClauses("m", "p", "n", "o")
+	for i := range append(probe, rebootBusyClause{name: "publication_collection"}) {
+		name := "publication_collection"
+		if i < len(probe) {
+			name = probe[i].name
+		}
+		t.Run(name, func(t *testing.T) {
+			_, db, ctx, _, start, input := rebootCPFixture(t, true)
+			peer := input.Graph.Owners[0].MachineID
+			if peer == start.MachineID {
+				peer = input.Graph.Owners[1].MachineID
+			}
+			var seed []string
+			var complete string
+			if i < len(probe) {
+				clause := rebootBusyClauses(peer, execProject, start.NodeID, start.OperationID)[i]
+				seed, complete = clause.seed, clause.complete
+			} else {
+				var template string
+				if e := db.QueryRowContext(ctx, `SELECT template_id FROM machines WHERE id=$1`, peer).Scan(&template); e != nil {
+					t.Fatal(e)
+				}
+				seed, complete = startedCollection(peer, execProject, start.NodeID, template)
+			}
+			if rebootCollectionBusyFor(t, db, ctx, execProject, peer) {
+				t.Fatal("fixture already busy")
+			}
+			execAll(t, db, ctx, seed...)
+			if !rebootBusy(t, db, ctx, execProject, peer) || !rebootCollectionBusyFor(t, db, ctx, execProject, peer) {
+				t.Fatal("retirement-busy authority not busy for collection")
+			}
+			if rebootCollectionBusyFor(t, db, ctx, execProject, start.MachineID) {
+				t.Fatal("peer authority made another machine busy")
+			}
+			execAll(t, db, ctx, complete)
+			if rebootCollectionBusyFor(t, db, ctx, execProject, peer) {
+				t.Fatal("durable result still busy")
+			}
+		})
+	}
+}
