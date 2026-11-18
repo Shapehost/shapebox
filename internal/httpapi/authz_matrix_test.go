@@ -115,6 +115,7 @@ var authzRoutes = []authzRoute{
 	{Method: "GET", Path: "/v1/nodes", Class: authzAdmin},
 	// Reboot retirement (reboot_retirement.go).
 	{Method: "POST", Path: "/v1/recovery/roots", Class: authzAdmin, PreAuthInput: "registration must satisfy hostruntime.RecoveryRootRegistration.ValidFor its canonical graph", Body: authzEmpty},
+	{Method: "POST", Path: "/v1/recovery/collections/repair", Class: authzAdmin, Body: `{"operation_id":"` + hex32a + `","generation":1}`, ProbeMayRefuse: "the fixture holds no reboot collection; an unknown operation is 400"},
 	{Method: "POST", Path: "/v1/nodes/{node}/certificate-recovery", Class: authzAdmin, Body: `{"key":"66666666666666666666666666666666","prior_fingerprint":"{fingerprint}","csr_sha256":"` + hex64a + `","ttl_seconds":300}`},
 	// Probed after certificate recovery: revocation retires the fixture node.
 	{Method: "POST", Path: "/v1/nodes/{node}/revoke", Class: authzAdmin, Body: authzEmpty},
@@ -209,6 +210,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("file-transfers/{id}/release"), Class: authzProject, Body: authzEmpty, Resource: "transfer"},
 	{Method: "GET", Path: authzMachine("file-transfers/{id}/stream"), Class: authzProject, Socket: filestreamrelay.BrowserProtocol, Resource: "transfer"},
 	{Method: "POST", Path: authzMachine("reboot-retire"), Class: authzProject, Body: `{"registration_id":"` + hex32a + `","key":"authz-matrix","process_state_loss_acknowledged":true}`, ProbeMayRefuse: "the fixture holds no recovery root registration; absence is 403"},
+	{Method: "POST", Path: authzMachine("reboot-collect"), Class: authzProject, Body: `{"registration_id":"` + hex32a + `","key":"authz-matrix","storage_loss_acknowledged":true}`, ProbeMayRefuse: "the fixture holds no recovery root registration; absence is 403"},
 	// Desktop relay (desktop.go).
 	{Method: "POST", Path: authzMachine("desktops"), Class: authzProject, Body: `{"key":"authz-matrix","mode":"control"}`},
 	{Method: "GET", Path: authzMachine("desktops/{id}"), Class: authzProject, Resource: "desktop"},

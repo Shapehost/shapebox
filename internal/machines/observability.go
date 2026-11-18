@@ -144,7 +144,7 @@ var holdQueries = []struct{ kind, query string }{
 	{"restore_staging", `SELECT count(*),COALESCE(sum(staging_mib),0) FROM publication_restore_references WHERE released_at IS NULL`},
 	{"checkpoint", `SELECT count(*),COALESCE(sum(disk_mib),0) FROM machine_checkpoint_reservations WHERE released_at IS NULL`},
 	{"cold_source", `SELECT count(*),COALESCE(sum(source_disk_mib),0) FROM machine_checkpoint_cold_recoveries WHERE source_disk_released_at IS NULL`},
-	{"resume_copy", `SELECT count(*),COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)`},
+	{"resume_copy", `SELECT count(*),COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`},
 }
 
 func countStates(ctx context.Context, tx *sql.Tx, query string, allowed []string) ([]StateCount, error) {

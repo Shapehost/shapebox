@@ -34,15 +34,44 @@ func (p RebootRecoveryPolicy) authorize(c RebootRetirementCommand, g RecoveryGra
 }
 
 func (p RebootRecoveryPolicy) authorizeScope(c RebootRetirementCommand, g RecoveryGraph, grant executiongrant.Grant, current GenerationObservation, now time.Time, scope, hash string) error {
+	if !c.ValidFor(g) || !current.Valid() || current.SHA256 != c.Registration.CurrentGenerationSHA256 {
+		return ErrInvalid
+	}
+	if e := p.allowsRoot(c.Registration, g); e != nil {
+		return e
+	}
+	if scope == executiongrant.RebootPreparationScope {
+		return executiongrant.VerifyRebootPreparationFor(p.PublicKey, grant, hash, p.NodeID, current.SHA256, c.OperationID, now)
+	}
+	return executiongrant.VerifyCheckpointFor(p.PublicKey, grant, scope, hash, p.NodeID, current.SHA256, c.OperationID, now)
+}
+
+// authorizeCollection verifies the dedicated collection grant against the
+// helper's own fresh observation. Unlike retirement, the current generation
+// may differ from the registration's (a later repair after another reboot), but
+// it must remain the same machine identity on a boot other than the old one.
+func (p RebootRecoveryPolicy) authorizeCollection(in RebootCollectionExecution, current GenerationObservation, now time.Time) error {
+	if !in.Valid() || !in.Command.CurrentGenerationAllowed(current) {
+		return ErrInvalid
+	}
+	if e := p.allowsRoot(in.Command.Registration, in.Graph); e != nil {
+		return e
+	}
+	return executiongrant.VerifyCheckpointFor(p.PublicKey, in.Grant, executiongrant.RebootCollectionScope, in.Authority.SHA256(), p.NodeID, current.SHA256, in.Command.OperationID, now)
+}
+
+// allowsRoot applies administrator configuration only: the request cannot
+// enlarge AllowedParents or alias the private registry into retained storage.
+func (p RebootRecoveryPolicy) allowsRoot(r RecoveryRootRegistration, g RecoveryGraph) error {
 	if !p.StateDirectoryIdentity.Valid() || !filepath.IsAbs(p.StateDirectory) || filepath.Clean(p.StateDirectory) != p.StateDirectory || p.StateDirectory == "/" {
 		return ErrInvalid
 	}
-	if len(p.AllowedParents) == 0 || len(p.AllowedParents) > 16 || p.NodeID == "" || p.PublicKey == "" || !c.ValidFor(g) || c.Registration.NodeID != p.NodeID || !current.Valid() || current.SHA256 != c.Registration.CurrentGenerationSHA256 {
+	if len(p.AllowedParents) == 0 || len(p.AllowedParents) > 16 || p.NodeID == "" || p.PublicKey == "" || !r.ValidFor(g) || r.NodeID != p.NodeID {
 		return ErrInvalid
 	}
 	// A bind alias must not turn the external registry into retained storage.
-	identities := []ObjectIdentity{c.Registration.Root.AllowedParent.Identity, g.FleetDirectory.Identity}
-	for _, component := range c.Registration.Root.Components {
+	identities := []ObjectIdentity{r.Root.AllowedParent.Identity, g.FleetDirectory.Identity}
+	for _, component := range r.Root.Components {
 		identities = append(identities, component.Identity)
 	}
 	for _, owner := range g.Owners {
@@ -71,17 +100,14 @@ func (p RebootRecoveryPolicy) authorizeScope(c RebootRetirementCommand, g Recove
 			return ErrInvalid
 		}
 		seen[parent] = true
-		if parent == c.Registration.Root.AllowedParent.Path {
+		if parent == r.Root.AllowedParent.Path {
 			allowed = true
 		}
 	}
 	if !allowed {
 		return ErrInvalid
 	}
-	if scope == executiongrant.RebootPreparationScope {
-		return executiongrant.VerifyRebootPreparationFor(p.PublicKey, grant, hash, p.NodeID, current.SHA256, c.OperationID, now)
-	}
-	return executiongrant.VerifyCheckpointFor(p.PublicKey, grant, scope, hash, p.NodeID, current.SHA256, c.OperationID, now)
+	return nil
 }
 
 func recoveryInventoryFromCommand(c RebootRetirementCommand, g RecoveryGraph) RecoveryInventoryRequest {

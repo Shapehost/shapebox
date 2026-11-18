@@ -83,3 +83,29 @@ func (c *Client) RetireRebootMachine(ctx context.Context, name, project, machine
 	}{name, registration, true})
 	return c.rebootMutation(ctx, name, "/v1/projects/"+project+"/machines/"+machine+"/reboot-retire", raw)
 }
+
+// CollectRebootMachine requests typed storage collection of a reboot-retired
+// machine. The durable request name is the immutable server key.
+func (c *Client) CollectRebootMachine(ctx context.Context, name, project, machine, registration string, acknowledged bool) (json.RawMessage, error) {
+	if !identifier.MatchString(project) || !identifier.MatchString(machine) || !identifier.MatchString(registration) || !acknowledged {
+		return nil, errors.New("collection requires exact scope and explicit storage loss acknowledgment")
+	}
+	raw, _ := json.Marshal(struct {
+		Key          string `json:"key"`
+		Registration string `json:"registration_id"`
+		Acknowledged bool   `json:"storage_loss_acknowledged"`
+	}{name, registration, true})
+	return c.rebootMutation(ctx, name, "/v1/projects/"+project+"/machines/"+machine+"/reboot-collect", raw)
+}
+
+// RepairRebootCollection appends one explicit administrator repair generation.
+func (c *Client) RepairRebootCollection(ctx context.Context, name, operation string, generation int) (json.RawMessage, error) {
+	if !identifier.MatchString(operation) || generation < 1 || generation > hostruntime.MaxRebootCollectionRepairs {
+		return nil, errors.New("repair requires an exact operation and generation")
+	}
+	raw, _ := json.Marshal(struct {
+		Operation  string `json:"operation_id"`
+		Generation int    `json:"generation"`
+	}{operation, generation})
+	return c.rebootMutation(ctx, name, "/v1/recovery/collections/repair", raw)
+}

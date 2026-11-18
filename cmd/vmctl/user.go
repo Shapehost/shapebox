@@ -55,7 +55,7 @@ func userCommandInput(args []string, input io.Reader, out io.Writer) error {
 	if len(args) > 0 && operatorCommand(args[0]) {
 		return userOnboardingCommand(args, input, out)
 	}
-	if len(args) > 0 && (args[0] == "recovery-root-register" || args[0] == "reboot-retire") {
+	if len(args) > 0 && (args[0] == "recovery-root-register" || args[0] == "reboot-retire" || args[0] == "reboot-collect" || args[0] == "reboot-collect-repair") {
 		return userRebootCommand(args, out)
 	}
 	if len(args) > 0 && args[0] == "certificate-recovery-ticket" {

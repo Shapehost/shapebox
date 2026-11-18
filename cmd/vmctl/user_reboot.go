@@ -33,6 +33,9 @@ func userRebootCommand(args []string, out io.Writer) error {
 	machine := f.String("machine", "", "machine ID")
 	registration := f.String("registration", "", "confirmed registration ID")
 	ack := f.Bool("acknowledge-process-loss", false, "explicitly acknowledge lost RAM/process state")
+	storage := f.Bool("acknowledge-storage-loss", false, "explicitly acknowledge permanent deletion of the retired machine's disks and checkpoints")
+	operation := f.String("operation", "", "reboot collection operation ID (repair)")
+	generation := f.Int("generation", 0, "explicit next repair generation")
 	if f.Parse(args[1:]) != nil || f.NArg() != 0 || *name == "" {
 		return errors.New("invalid recovery arguments")
 	}
@@ -56,6 +59,16 @@ func userRebootCommand(args []string, out io.Writer) error {
 			return errors.New("invalid registration input")
 		}
 		result, e = c.RegisterRebootRoot(ctx, *name, in)
+		if e != nil {
+			return e
+		}
+	} else if args[0] == "reboot-collect" {
+		result, e = c.CollectRebootMachine(ctx, *name, *project, *machine, *registration, *storage)
+		if e != nil {
+			return e
+		}
+	} else if args[0] == "reboot-collect-repair" {
+		result, e = c.RepairRebootCollection(ctx, *name, *operation, *generation)
 		if e != nil {
 			return e
 		}
