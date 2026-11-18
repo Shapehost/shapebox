@@ -299,8 +299,10 @@ func (s *recoveryInventorySnapshot) inspectOrdinaryTerminal(q RecoveryInventoryR
 
 // ordinaryExecutionHistory requires the execution records to be the exact
 // executor sequence: an optional original execution first, then repair
-// generations in strictly increasing sequence and issue time, each with its
-// own preparation session and naming its
+// generations in strictly increasing sequence and non-decreasing issue time
+// (ordinaryRecoveryPriorExecution refuses only a recorded generation issued
+// later, never an equal issue time), each with its own preparation session
+// and naming its
 // recorded predecessor exactly (an undelivered predecessor may be absent, never
 // substituted), and the latest record the one that produced the receipt.
 func (s *recoveryInventorySnapshot) ordinaryExecutionHistory(base, id string, t OrdinaryResumeRecoveryResult, routes map[string]RecoveryFleetRoute, h *inventoryOrdinaryHistory) (string, error) {

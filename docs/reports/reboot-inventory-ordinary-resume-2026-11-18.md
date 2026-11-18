@@ -64,7 +64,8 @@ of owner O is accepted only as the exact closure that the protected executors wr
    - A launched attempt without a terminal receipt stays refused.
 5. **Execution history, in executor order.**
    - An optional original `R.ordinary-execution-intent.json`, then repair generations.
-   - Sequence numbers and issue times strictly increase.
+   - Sequence numbers strictly increase; issue times never decrease (the executor
+     refuses only a recorded generation issued later, so equal issue times are valid).
    - Every record has its own preparation session.
    - Each repair names its recorded predecessor exactly. An undelivered predecessor may be
      absent, but never substituted.

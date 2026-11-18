@@ -42,6 +42,7 @@ type ordinaryResumeInventory struct {
 type ordinaryInventoryOptions struct {
 	launchOnly bool // stop before any recovery record
 	repaired   bool // terminal produced by a repair generation, one skipped
+	sameIssue  bool // with repaired: the producing generation is issued at the first one's time
 	dispose    bool
 	interrupt  bool // dispose through an interrupted execution and repair
 }
@@ -199,7 +200,11 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 		first := repair(1, strings.Repeat("9", 32), out.original.SHA256(), "", c.NotBefore.Add(time.Minute))
 		publish("persistent-checkpoints", first.Repair.RepairID+".ordinary-repair-intent.json", first)
 		out.undelivered = repair(2, strings.Repeat("b", 32), first.SHA256(), first.Repair.RepairID, c.NotBefore.Add(3*time.Minute))
-		third := repair(3, strings.Repeat("0", 32), out.undelivered.SHA256(), out.undelivered.Repair.RepairID, c.NotBefore.Add(5*time.Minute))
+		thirdIssued := c.NotBefore.Add(5 * time.Minute)
+		if o.sameIssue {
+			thirdIssued = first.Repair.IssuedAt
+		}
+		third := repair(3, strings.Repeat("0", 32), out.undelivered.SHA256(), out.undelivered.Repair.RepairID, thirdIssued)
 		publish("persistent-checkpoints", third.Repair.RepairID+".ordinary-repair-intent.json", third)
 		out.repairs = []OrdinaryResumeRecoveryRepairExecution{first, third}
 		accepting = third.OrdinaryExecution()
@@ -323,6 +328,20 @@ func TestRebootInventoryAcceptsOrdinaryRepairGenerations(t *testing.T) {
 	third := checkpoints + f.repairs[1].Repair.RepairID + ".ordinary-repair-intent.json"
 	if !inventoryHasEdge(g, "command_parent", first, checkpoints+f.id()+".ordinary-execution-intent.json") || !inventoryHasEdge(g, "command_parent", checkpoints+f.id()+".ordinary-terminal-intent.json", third) || !inventoryHasEdge(g, "command_parent", checkpoints+f.id()+".ordinary-terminal.json", third) {
 		t.Fatal("repair generations not linked in executor order")
+	}
+}
+
+// TestRebootInventoryAcceptsOrdinaryRepairEqualIssueTime pins executor parity:
+// ordinaryRecoveryPriorExecution refuses a repair only when a recorded
+// generation was issued later, so an equal issue time is executor-producible
+// and must not make the root unregistrable.
+func TestRebootInventoryAcceptsOrdinaryRepairEqualIssueTime(t *testing.T) {
+	f := newOrdinaryResumeInventory(t, ordinaryInventoryOptions{repaired: true, sameIssue: true})
+	if !f.repairs[0].Repair.IssuedAt.Equal(f.repairs[1].Repair.IssuedAt) {
+		t.Fatal("fixture repairs are not issued at the same time")
+	}
+	if _, e := InspectRecoveryInventory(context.Background(), f.q); e != nil {
+		t.Fatal("equal repair issue times refused", e)
 	}
 }
 
