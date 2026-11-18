@@ -261,6 +261,21 @@ func (l *requestLimiter) forget(token string) {
 	delete(l.hints, sessionDigest(token))
 }
 
+// forgetUser drops every hint of user, after this process revoked all of the
+// user's sessions (password change). Without it a revoked session (for example
+// a stolen cookie the user just locked out) would stay recognized for up to
+// hintTTL and could keep draining the user's bucket on routes that never
+// authenticate (assets, pages), refusing the user's new session.
+func (l *requestLimiter) forgetUser(user string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for d, h := range l.hints {
+		if h.user == user {
+			delete(l.hints, d)
+		}
+	}
+}
+
 // nodeIdentity is the CA-issued SPIFFE node identity of a verified leaf, or
 // a certificate digest if the leaf carries none (refused later by the store).
 func nodeIdentity(leaf *x509.Certificate) string {
@@ -352,6 +367,12 @@ func (h *Handler) admitPrincipal(w http.ResponseWriter, r *http.Request, token, 
 func (h *Handler) forgetSession(token string) {
 	if h.limits != nil {
 		h.limits.forget(token)
+	}
+}
+
+func (h *Handler) forgetUserSessions(user string) {
+	if h.limits != nil {
+		h.limits.forgetUser(user)
 	}
 }
 

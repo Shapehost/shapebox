@@ -165,6 +165,30 @@ func TestBrowserLimitsRefuseTypedBeforeDatabase(t *testing.T) {
 	}
 }
 
+// A password change revokes every session of the user, so every hint of the
+// user is forgotten: a revoked (for example stolen) cookie must not stay
+// recognized and drain the user's bucket on routes that never authenticate.
+func TestForgetUserDropsEveryHintOfTheUser(t *testing.T) {
+	h, _, _ := limitedHandler(t, smallLimits(), loopbackConfig())
+	l := h.limits
+	l.learn("victim-new", "victim")
+	l.learn("victim-stolen", "victim")
+	l.learn("other", "other")
+	h.forgetUserSessions("victim")
+	if len(l.hints) != 1 {
+		t.Fatal("hints left", len(l.hints))
+	}
+	for i := 0; i < 50; i++ {
+		serve(h, browserRequest("GET", "/app.js", "198.51.100.66:1", "victim-stolen"))
+	}
+	if l.users.Tokens("victim", h.limits.now()) != smallLimits().User.Burst {
+		t.Fatal("revoked cookie charged the user bucket")
+	}
+	if a, _, _, _ := l.admitBrowser(browserRequest("GET", "/app.js", "192.0.2.1:1", "other"), "agents-cloud-dev"); requestAdmission(a).user != "other" {
+		t.Fatal("another user's hint was forgotten")
+	}
+}
+
 // A recognized session is charged to its user and the authenticated ceiling,
 // so a distributed anonymous flood cannot refuse it; one user is capped across
 // all of its addresses; an unknown cookie is never recognized.

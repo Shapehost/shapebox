@@ -353,7 +353,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			authError(w, err)
 			return
 		}
-		h.forgetSession(token)
+		// ChangePassword revokes every session of the user, not only this one.
+		h.forgetUserSessions(principal.User.ID)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: "", Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/logout":
