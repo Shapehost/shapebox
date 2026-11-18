@@ -70,6 +70,34 @@ func (b *Broker) Live(node string) (bool, int) {
 	return b.peers[node] != nil, len(b.draining[node])
 }
 
+// ownLocked records which connection opened a stream, or forgets it on close.
+// A connection whose ServeNode already ended has had its owner entries
+// removed; recording it again (its Open response was read just before it
+// ended) would keep the dead connection reachable and send the stream's
+// renewals and close to it, so only a current or draining connection is
+// recorded.
+func (b *Broker) ownLocked(node, key string, p *peer, q Request, ok bool) {
+	switch {
+	case q.Open != nil && ok && len(b.owners) < maxOwners && b.liveLocked(node, p):
+		b.owners[key] = p
+	case q.Close != "" && b.owners[key] == p:
+		delete(b.owners, key)
+	}
+}
+
+// liveLocked reports whether p is node's current or a draining connection.
+func (b *Broker) liveLocked(node string, p *peer) bool {
+	if b.peers[node] == p {
+		return true
+	}
+	for _, d := range b.draining[node] {
+		if d == p {
+			return true
+		}
+	}
+	return false
+}
+
 // owned names the transfer whose node-side stream a request addresses.
 func owned(q Request) string {
 	switch {
@@ -259,12 +287,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	}
 	if key != "" {
 		b.mu.Lock()
-		switch {
-		case q.Open != nil && r.OK && len(b.owners) < maxOwners:
-			b.owners[key] = p
-		case q.Close != "" && b.owners[key] == p:
-			delete(b.owners, key)
-		}
+		b.ownLocked(node, key, p, q, r.OK)
 		b.mu.Unlock()
 	}
 	if !r.OK {
