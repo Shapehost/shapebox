@@ -205,7 +205,8 @@ func syncOperation(ctx context.Context, tx *sql.Tx, op, project, action, key str
 // makes that debt collectable through the same fenced path, as a sweep: its
 // chunk keys are unknown, so collection deletes only project chunk keys that
 // no present manifest references.
-func (s *Store) TombstonePublication(ctx context.Context, actor, project, publication, key string, grace time.Duration) (PublicationTombstone, bool, error) {
+func (s *Store) TombstonePublication(ctx context.Context, actor, project, publication, key string, grace time.Duration) (_ PublicationTombstone, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty PublicationTombstone
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) || grace < MinPublicationRetentionGrace || grace > MaxPublicationRetentionGrace {
 		return empty, false, ErrInvalid
@@ -278,7 +279,8 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 // RevokePublicationTombstone cancels a deletion request during its grace
 // period. Once collection has started, objects may already be gone and the
 // tombstone is irrevocable.
-func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, publication, key string) (PublicationTombstone, bool, error) {
+func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, publication, key string) (_ PublicationTombstone, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty PublicationTombstone
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
 		return empty, false, ErrInvalid

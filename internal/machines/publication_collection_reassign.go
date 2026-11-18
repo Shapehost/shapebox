@@ -57,7 +57,8 @@ func scanAssignment(row scanner) (PublicationCollectionAssignment, error) {
 // Reference fences, plan pinning and exactly-once remote-charge release are
 // unchanged: they run when the new collector asks for and completes the work.
 // Exactly one collector is assigned at any time.
-func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, project, publication, key, toNode, disposition string, backend PublicationBackend) (PublicationCollectionAssignment, bool, error) {
+func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, project, publication, key, toNode, disposition string, backend PublicationBackend) (_ PublicationCollectionAssignment, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty PublicationCollectionAssignment
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) || !text(toNode, 128) || (disposition != CollectionSourceRevoked && disposition != CollectionSourceDeclaredLost) {
 		return empty, false, ErrInvalid

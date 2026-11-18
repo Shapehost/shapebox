@@ -69,6 +69,7 @@ func scanCheckpoint(row scanner) (CheckpointOperation, error) {
 // Suspend reserves the full conservative local checkpoint peak before requesting
 // helper discovery. Compute remains charged until an exact source-exit receipt.
 func (s *Store) Suspend(ctx context.Context, actor, project, machine, key string) (result CheckpointOperation, replay bool, admissionErr error) {
+	defer unknownIsUnauthorized(&admissionErr)
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return CheckpointOperation{}, false, e

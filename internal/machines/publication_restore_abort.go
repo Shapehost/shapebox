@@ -130,7 +130,8 @@ func publicationAbortUnstarted(ctx context.Context, tx *sql.Tx, c Command, m Mac
 	}
 	return nil
 }
-func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, machine, key string) (PublicationRestoreAbort, bool, error) {
+func (s *Store) AbortPublicationRestore(ctx context.Context, actor, project, machine, key string) (_ PublicationRestoreAbort, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var z PublicationRestoreAbort
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return z, false, ErrInvalid

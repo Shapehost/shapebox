@@ -15,6 +15,7 @@ import (
 )
 
 func (s *Store) DeleteCheckpointMachine(ctx context.Context, actor, project, machine, key string) (result CheckpointOperation, replay bool, admissionErr error) {
+	defer unknownIsUnauthorized(&admissionErr)
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid

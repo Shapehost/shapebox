@@ -13,7 +13,8 @@ import (
 
 // RestoreSnapshot admits a new writable machine on the snapshot's node. It
 // neither rewinds the source nor releases the snapshot's independent charge.
-func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, key string) (Machine, bool, error) {
+func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, key string) (_ Machine, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty Machine
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(snapshot) || !text(key, 256) {
 		return empty, false, ErrInvalid

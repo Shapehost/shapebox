@@ -174,7 +174,12 @@ forgotten only once it has refilled completely, so eviction never gives a draine
 key extra requests. When a set is full of non-refilled buckets, new keys share
 one overflow bucket of the same size until a sweep (at most every 250 ms) frees
 space. During such a key flood a new address can be refused even though it sent
-nothing before.
+nothing before. A key that then gets its own bucket starts with the overflow
+bucket's remaining tokens rather than a full bucket, so a client cannot regain
+its budget by waiting for a sweep; new keys therefore see the flood's debt until
+the overflow bucket refills (burst ÷ per_second, 6 s for the default `client`
+rate). Limits are read once at start; restarting the control plane starts every
+bucket full.
 
 ## Client address and reverse proxies
 

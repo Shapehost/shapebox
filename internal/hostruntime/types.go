@@ -50,6 +50,9 @@ type NetworkEvidence struct {
 	SpoofedIPDenied  bool              `json:"spoofed_ip_denied"`
 	SpoofedMACDenied bool              `json:"spoofed_mac_denied"`
 	Counters         map[string]uint64 `json:"counters"`
+	// Limits reports the per-guest limits applied to this network (no
+	// secrets). Absent in evidence recorded before guest limits existed.
+	Limits *runtimeprofile.NetworkLimits `json:"limits,omitempty"`
 }
 
 func (n *NetworkEvidence) Passed() bool {

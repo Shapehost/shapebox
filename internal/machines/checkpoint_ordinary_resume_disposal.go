@@ -91,7 +91,8 @@ func ordinaryDisposalIssuer(ctx context.Context, tx *sql.Tx, o OrdinaryResumeDis
 	return member(ctx, tx, o.IssuerID, cp.ProjectID, true)
 }
 
-func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machine, key, recoveryID, helperSHA string) (OrdinaryResumeDisposalOperation, bool, error) {
+func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machine, key, recoveryID, helperSHA string) (_ OrdinaryResumeDisposalOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero OrdinaryResumeDisposalOperation
 	if !text(actor, 128) || !text(project, 128) || !text(key, 256) || !commandID.MatchString(machine) || !commandID.MatchString(recoveryID) || !commandHash.MatchString(helperSHA) {
 		return zero, false, ErrInvalid
@@ -139,6 +140,9 @@ func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machi
 		return zero, false, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
+		return zero, false, err
+	}
+	if err = bodyRecordOwned(ctx, tx, ownedOrdinaryRecovery, recoveryID, machine, project); err != nil {
 		return zero, false, err
 	}
 	recovery, err := readOrdinaryResumeRecovery(ctx, tx, recoveryID)
