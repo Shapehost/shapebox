@@ -1,0 +1,296 @@
+package m3teardown
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"time"
+)
+
+// JournalLine is one intent line of the install tool's journal.jsonl. Time
+// is checked separately; Extra holds every other key.
+type JournalLine struct {
+	Command string         `json:"command"`
+	Kind    string         `json:"kind"`
+	Target  string         `json:"target"`
+	Extra   map[string]any `json:"extra,omitempty"`
+}
+
+// ticketSourceMarker stands for the uploaded ticket path, which the install
+// report does not record; plan binds the observed value and requires it gone.
+const ticketSourceMarker = "<uploaded-ticket>"
+
+// ExpectedJournal is the exact intent sequence that the reviewed install tool
+// (6754ca3c…) writes for the recorded 18 November run: route-account with
+// /run/sshd created and no ssh reload (ssh.service was inactive), cp-prepare,
+// cp-start and node-prepare. Every line precedes its host change.
+func ExpectedJournal() []JournalLine {
+	l := func(cmd, kind, target string, extra ...any) JournalLine {
+		j := JournalLine{Command: cmd, Kind: kind, Target: target}
+		if len(extra) > 0 {
+			j.Extra = map[string]any{}
+			for i := 0; i+1 < len(extra); i += 2 {
+				j.Extra[extra[i].(string)] = extra[i+1]
+			}
+		}
+		return j
+	}
+	r, c, s, n := "route-account", "cp-prepare", "cp-start", "node-prepare"
+	return []JournalLine{
+		l(r, "directory", InstallState),
+		l(r, "directory", RunSSHD),
+		l(r, "account", ForwardUser, "group", ForwardUser),
+		l(r, "directory", ForwardHome),
+		l(r, "directory", ForwardHome+"/.ssh"),
+		l(r, "file", ForwardHome+"/.ssh/authorized_keys"),
+		l(r, "file", SSHDFragment),
+		l(r, "file", InstallState+"/route-account.json"),
+
+		l(c, "account", CPUser, "group", CPUser),
+		l(c, "directory", CPOpt),
+		l(c, "directory", CPOpt+"/bin"),
+		l(c, "file", ControlPlaneExe),
+		l(c, "file", VMCTL),
+		l(c, "directory", CPEtc),
+		l(c, "directory", CPPriv),
+		l(c, "postgres-role", DatabaseRole),
+		l(c, "postgres-database", DatabaseName),
+		l(c, "file", CPPriv+"/database-url"),
+		l(c, "directory", CADir),
+		l(c, "file", CADir+"/ca-key.pem", "creator", "openssl"),
+		l(c, "file", CADir+"/ca.pem", "creator", "openssl"),
+		l(c, "file", CADir+"/server-key.pem", "creator", "openssl"),
+		l(c, "file", CADir+"/server.csr", "creator", "openssl"),
+		l(c, "file", CADir+"/server.pem", "creator", "openssl"),
+		l(c, "file", CADir+"/server.ext"),
+		l(c, "file", CPPriv+"/server.pem"),
+		l(c, "file", CPPriv+"/server-key.pem"),
+		l(c, "removed", CADir+"/server-key.pem"),
+		l(c, "file", CPEtc+"/server-ca.pem"),
+		l(c, "directory", CPPriv+"/node-ca", "creator", "vmctl node-ca-init"),
+		l(c, "file", CPPriv+"/execution.key", "creator", "vmctl execution-key-init"),
+		l(c, "file", CPEtc+"/node-ca.pem"),
+		l(c, "file", CPConfig),
+		l(c, "file", UnitDir+"/"+CPUnit),
+		l(c, "file", InstallState+"/cp-prepare.json"),
+
+		l(s, "file", CPPriv+"/bootstrap.token", "creator", "vmctl bootstrap", "note", "also applies migrations to the fresh database"),
+		l(s, "enable", CPUnit, "link", WantsDir+"/"+CPUnit),
+		l(s, "start", CPUnit),
+		l(s, "file", InstallState+"/cp-start.json"),
+
+		l(n, "account", NodeUser, "uid", float64(NodeUID), "group", NodeUser, "gid", float64(NodeGID)),
+		l(n, "directory", InputOpt),
+		l(n, "file", InputOpt+"/node-agent"),
+		l(n, "directory", RuntimeRoot),
+		l(n, "directory", RuntimeRoot+"/workspace"),
+		l(n, "file", RuntimeRoot+"/"+FirecrackerName),
+		l(n, "file", RuntimeRoot+"/"+JailerName),
+		l(n, "directory", InputEtc),
+		l(n, "file", InputEtc+"/server-ca.pem"),
+		l(n, "file", InputEtc+"/node-ca.pem"),
+		l(n, "file", InputEtc+"/ticket"),
+		l(n, "removed", ticketSourceMarker),
+		l(n, "file", InputEtc+"/node.json"),
+		l(n, "file", InputEtc+"/preflight.json"),
+		l(n, "file", InputEtc+"/runtime-trust.json"),
+		l(n, "file", InputEtc+"/smoke-profile.json"),
+		l(n, "file", InputEtc+"/services.json"),
+		l(n, "file", InstallState+"/node-prepare.json"),
+	}
+}
+
+// JournalBinding is what plan records from the install journal.
+type JournalBinding struct {
+	SHA256       string `json:"sha256"`
+	Lines        int    `json:"lines"`
+	TicketSource string `json:"ticket_source"`
+	First        string `json:"first_time"`
+	Last         string `json:"last_time"`
+}
+
+// checkJournal requires the raw journal to be exactly the expected sequence.
+func checkJournal(raw []byte) (JournalBinding, error) {
+	b := JournalBinding{SHA256: digest(raw)}
+	if !strings.HasPrefix(b.SHA256, JournalPrefix) {
+		return b, fmt.Errorf("install journal sha256 %s does not match the recorded %s…", b.SHA256, JournalPrefix)
+	}
+	if len(raw) == 0 || raw[len(raw)-1] != '\n' {
+		return b, errors.New("install journal is not newline terminated")
+	}
+	want := ExpectedJournal()
+	lines := bytes.Split(raw[:len(raw)-1], []byte("\n"))
+	b.Lines = len(lines)
+	if len(lines) != len(want) {
+		return b, fmt.Errorf("install journal has %d lines, the expected plan has %d", len(lines), len(want))
+	}
+	var prev time.Time
+	for i, line := range lines {
+		var got map[string]any
+		d := json.NewDecoder(bytes.NewReader(line))
+		d.UseNumber()
+		if err := d.Decode(&got); err != nil {
+			return b, fmt.Errorf("install journal line %d: %w", i+1, err)
+		}
+		ts, _ := got["time"].(string)
+		at, err := time.Parse("2006-01-02T15:04:05Z", ts)
+		if err != nil || at.Before(prev) || at.Format("2006-01-02") != "2026-11-18" {
+			return b, fmt.Errorf("install journal line %d has an unexpected time", i+1)
+		}
+		prev = at
+		if i == 0 {
+			b.First = ts
+		}
+		b.Last = ts
+		w := want[i]
+		target, _ := got["target"].(string)
+		if w.Target == ticketSourceMarker {
+			// The uploaded ticket was removed by node-prepare; plan requires it
+			// absent. It may have been uploaded into the tool directory.
+			if !filepath.IsAbs(target) || filepath.Clean(target) != target || target == "/" {
+				return b, fmt.Errorf("install journal line %d: invalid ticket source", i+1)
+			}
+			b.TicketSource = target
+			w.Target = target
+		}
+		extra := map[string]any{}
+		for k, v := range got {
+			switch k {
+			case "time", "command", "kind", "target":
+				continue
+			}
+			if n, ok := v.(json.Number); ok {
+				f, err := n.Float64()
+				if err != nil {
+					return b, fmt.Errorf("install journal line %d: invalid number", i+1)
+				}
+				v = f
+			}
+			extra[k] = v
+		}
+		if len(extra) == 0 {
+			extra = nil
+		}
+		if got["command"] != w.Command || got["kind"] != w.Kind || target != w.Target || !reflect.DeepEqual(extra, w.Extra) {
+			return b, fmt.Errorf("install journal line %d differs from the expected plan (%s %s %s)", i+1, w.Command, w.Kind, w.Target)
+		}
+	}
+	return b, nil
+}
+
+// Receipts holds the fields of the four install receipts that bind live
+// files. Unknown fields are ignored; their full hashes are recorded.
+type Receipts struct {
+	Route struct {
+		Account struct {
+			Name  string `json:"name"`
+			UID   uint32 `json:"uid"`
+			GID   uint32 `json:"gid"`
+			Home  string `json:"home"`
+			Shell string `json:"shell"`
+		} `json:"account"`
+		AuthorizedKey string `json:"authorized_key_sha256"`
+		Fragment      string `json:"fragment"`
+		FragmentSHA   string `json:"fragment_sha256"`
+		RunSSHD       bool   `json:"run_sshd_created"`
+		Reloaded      bool   `json:"reloaded"`
+	}
+	CP struct {
+		Account struct {
+			Name string `json:"name"`
+			UID  uint32 `json:"uid"`
+			GID  uint32 `json:"gid"`
+		} `json:"account"`
+		Binaries map[string]string `json:"binaries"`
+		Config   string            `json:"config_sha256"`
+		Unit     string            `json:"unit_sha256"`
+		Database struct {
+			Role string `json:"role"`
+			Name string `json:"name"`
+		} `json:"database"`
+		ServerCA   string `json:"server_ca_sha256"`
+		ServerCert string `json:"server_cert_sha256"`
+		NodeCA     string `json:"node_ca_sha256"`
+		Started    bool   `json:"started"`
+	}
+	Start struct {
+		Listener string `json:"listener"`
+		Health   bool   `json:"health"`
+	}
+	Node struct {
+		Account struct {
+			Name string `json:"name"`
+			UID  uint32 `json:"uid"`
+			GID  uint32 `json:"gid"`
+		} `json:"account"`
+		ReservedNodeID string            `json:"reserved_node_id"`
+		NodeAgent      string            `json:"node_agent_sha256"`
+		Inputs         map[string]string `json:"inputs"`
+		TicketSource   string            `json:"ticket_source_removed"`
+		EnableService  bool              `json:"enable_service"`
+	}
+}
+
+func (r *Receipts) target(name string) any {
+	switch name {
+	case "route-account":
+		return &r.Route
+	case "cp-prepare":
+		return &r.CP
+	case "cp-start":
+		return &r.Start
+	case "node-prepare":
+		return &r.Node
+	}
+	return nil
+}
+
+// checkReceipts binds the receipts to the pinned installation.
+func checkReceipts(r *Receipts, ticketSource string) error {
+	ro := r.Route
+	if ro.Account.Name != ForwardUser || ro.Account.UID != ForwardUID || ro.Account.GID != ForwardGID || ro.Account.Home != ForwardHome || ro.Account.Shell != NoLogin {
+		return errors.New("route-account receipt account differs")
+	}
+	if ro.Fragment != SSHDFragment || ro.FragmentSHA != FragmentSHA256 || !strings.HasPrefix(ro.AuthorizedKey, AuthorizedKeyPrefix) || !hexPin.MatchString(ro.AuthorizedKey) || !ro.RunSSHD || ro.Reloaded {
+		return errors.New("route-account receipt differs from the recorded run")
+	}
+	cp := r.CP
+	if cp.Account.Name != CPUser || cp.Account.UID != CPUID || cp.Account.GID != CPGID || cp.Started {
+		return errors.New("cp-prepare receipt account differs")
+	}
+	if cp.Database.Role != DatabaseRole || cp.Database.Name != DatabaseName {
+		return errors.New("cp-prepare receipt database differs")
+	}
+	if !reflect.DeepEqual(cp.Binaries, map[string]string{ControlPlaneExe: ControlPlaneSHA256, VMCTL: VMCTLSHA256}) || cp.Unit != CPUnitSHA256 {
+		return errors.New("cp-prepare receipt binaries or unit differ")
+	}
+	for _, h := range []string{cp.Config, cp.ServerCA, cp.ServerCert, cp.NodeCA} {
+		if !hexPin.MatchString(h) {
+			return errors.New("cp-prepare receipt hash missing")
+		}
+	}
+	if r.Start.Listener != fmt.Sprintf("127.0.0.1:%d", CPPort) || !r.Start.Health {
+		return errors.New("cp-start receipt differs")
+	}
+	n := r.Node
+	if n.Account.Name != NodeUser || n.Account.UID != NodeUID || n.Account.GID != NodeGID || n.ReservedNodeID != ReservedNodeID || n.NodeAgent != NodeAgentSHA256 || n.EnableService {
+		return errors.New("node-prepare receipt differs")
+	}
+	if n.TicketSource != ticketSource {
+		return errors.New("node-prepare receipt ticket source differs from the journal")
+	}
+	want := []string{"node.json", "preflight.json", "runtime-trust.json", "smoke-profile.json", "services.json", "server-ca.pem", "node-ca.pem"}
+	if len(n.Inputs) != len(want) {
+		return errors.New("node-prepare receipt inputs differ")
+	}
+	for _, k := range want {
+		if !hexPin.MatchString(n.Inputs[k]) {
+			return errors.New("node-prepare receipt inputs differ")
+		}
+	}
+	return nil
+}
