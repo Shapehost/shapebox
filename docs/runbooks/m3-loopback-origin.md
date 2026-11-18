@@ -191,13 +191,13 @@ exact-version check, no retry). The guest-exec bound itself is unchanged. See
 [the detached install](linux-user-workflow.md#executable-persistent-user-acceptance)
 for the mechanism and the new `package_install` result fields.
 
-**Hashes pinned at merge.** The reviewer fills these in from the merged revision:
+**Hashes pinned at merge.** Verified from the merged revision (PR #409, which includes the review fix that treats only `dpkg-query` exit 1 as absent):
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/persistent_user_workflow.py` | `<pinned at merge>` (was `7c3f2d0d29cbdd4ac7e3a847b0b27277b58ddb2766ca4589235b9cf1bd61f4f8`) |
-| `scripts/lab/test_persistent_user_workflow.py` | `<pinned at merge>` |
-| Merge commit | `<pinned at merge>` |
+| `scripts/lab/persistent_user_workflow.py` | `cdfef15d6016f452ea0e27113b826d61448db5e45f247625142b9bdcb41e37c3` (was `7c3f2d0d29cbdd4ac7e3a847b0b27277b58ddb2766ca4589235b9cf1bd61f4f8`) |
+| `scripts/lab/test_persistent_user_workflow.py` | `d46aea076cfb81e714065ac4d3093e6ea1e87fcc08bdc601e28f90a0d498f792` |
+| Merge commit | `d627f3fbdb46d3eb7338c2e47e7cc16577279f7e` |
 
 The runner's imports are unchanged: `desktop_fixture.py`
 `c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` and
