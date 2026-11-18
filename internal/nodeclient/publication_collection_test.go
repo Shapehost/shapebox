@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"sort"
 	"strings"
@@ -43,6 +44,105 @@ func (b *collectingTestBackend) AbortStaleMultipartUploads(context.Context, time
 	return snapshotstore.MultipartCleanup{}, nil
 }
 
+// fakeCollectionCP serves the paged collection protocol for one collection and
+// records progress the way the control plane does: only valid progress that
+// follows the last accepted progress of the same plan and attempt.
+type fakeCollectionCP struct {
+	t          *testing.T
+	mu         sync.Mutex
+	collection *machines.PublicationCollection
+	attempt    int
+	progress   *snapshotpublication.CollectionProgress
+	reports    int
+	refuse     func(n int) bool
+	pages      []machines.PublicationCollectionPage
+	maxBody    int
+	tamper     func(index int, page *machines.PublicationCollectionPage)
+}
+
+func (f *fakeCollectionCP) write(w http.ResponseWriter, v any) {
+	raw, _ := json.Marshal(v)
+	f.mu.Lock()
+	if len(raw) > f.maxBody {
+		f.maxBody = len(raw)
+	}
+	f.mu.Unlock()
+	w.Write(raw)
+}
+
+// serve handles the collection hand-out, page and progress routes.
+func (f *fakeCollectionCP) serve(w http.ResponseWriter, r *http.Request) bool {
+	switch r.URL.Path {
+	case "/v1/nodes/publications/collection-next":
+		var in struct {
+			Backend *machines.PublicationBackend `json:"backend"`
+			Paged   bool                         `json:"paged"`
+		}
+		d := json.NewDecoder(r.Body)
+		d.DisallowUnknownFields()
+		if d.Decode(&in) != nil || !in.Paged || in.Backend == nil {
+			f.t.Error("node did not request a paged hand-out with its identity")
+		}
+		f.mu.Lock()
+		if f.collection == nil {
+			f.mu.Unlock()
+			f.write(w, map[string]any{"collection_page": nil})
+			return true
+		}
+		f.attempt++
+		f.pages = machines.PublicationCollectionPages(*f.collection, f.attempt, f.progress)
+		first := f.pages[0]
+		f.mu.Unlock()
+		f.write(w, map[string]any{"collection_page": first})
+	case "/v1/nodes/publications/collection-page":
+		var in machines.PublicationCollectionPageRequest
+		if json.NewDecoder(r.Body).Decode(&in) != nil {
+			http.Error(w, "bad", 400)
+			return true
+		}
+		f.mu.Lock()
+		ok := f.collection != nil && in.Attempt == f.attempt && in.PlanSHA256 == f.collection.PlanSHA256 && in.Index > 0 && in.Index < len(f.pages)
+		var page machines.PublicationCollectionPage
+		if ok {
+			page = f.pages[in.Index]
+			page.Protectors = append([]snapshotpublication.ManifestRef(nil), page.Protectors...)
+			if f.tamper != nil {
+				f.tamper(in.Index, &page)
+			}
+		}
+		f.mu.Unlock()
+		if !ok {
+			http.Error(w, "conflict", 409)
+			return true
+		}
+		f.write(w, map[string]any{"collection_page": page})
+	case "/v1/nodes/publications/collection-progress":
+		var in machines.PublicationCollectionProgressReport
+		if json.NewDecoder(r.Body).Decode(&in) != nil {
+			http.Error(w, "bad", 400)
+			return true
+		}
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		f.reports++
+		old := snapshotpublication.CollectionProgress{Sweep: f.collection.Plan.Sweep}
+		if f.progress != nil {
+			old = *f.progress
+		}
+		if (f.refuse != nil && f.refuse(f.reports)) || in.Attempt != f.attempt || in.PlanSHA256 != f.collection.PlanSHA256 || !in.Progress.ValidFor(f.collection.Plan.Sweep, f.collection.ProjectID) || !in.Progress.Follows(old) {
+			http.Error(w, "conflict", 409)
+			return true
+		}
+		accepted := in.Progress
+		f.progress = &accepted
+		raw, _ := json.Marshal(map[string]any{"progress": accepted, "replayed": false})
+		w.Write(raw)
+	default:
+		return false
+	}
+	return true
+}
+
 func collectionSource(snapshot string, root, data []byte) snapshotexport.SourceSpec {
 	return snapshotexport.SourceSpec{ProjectID: "project", SnapshotID: snapshot, SourceManifestSHA256: strings.Repeat("d", 64), Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: publicationHash(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: publicationHash(data)}}
 }
@@ -70,16 +170,16 @@ func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var results []machines.PublicationCollectionResult
-	var assign atomic.Value
-	assign.Store(&collection)
+	cp := &fakeCollectionCP{t: t, collection: &collection}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cp.serve(w, r) {
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/nodes/publications/cancellation-next":
 			json.NewEncoder(w).Encode(map[string]any{"cancellation": nil})
 		case "/v1/nodes/publications/next":
 			json.NewEncoder(w).Encode(map[string]any{"command": nil})
-		case "/v1/nodes/publications/collection-next":
-			json.NewEncoder(w).Encode(map[string]any{"collection": assign.Load().(*machines.PublicationCollection)})
 		case "/v1/nodes/publications/collection-complete":
 			var in machines.PublicationCollectionResult
 			if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) {
@@ -133,7 +233,9 @@ func TestPublicationCollectionWorkerReplaysLostAcknowledgement(t *testing.T) {
 		t.Fatal("protector damaged", e)
 	}
 	// Idle: the multipart sweep runs at most once per interval.
-	assign.Store((*machines.PublicationCollection)(nil))
+	cp.mu.Lock()
+	cp.collection = nil
+	cp.mu.Unlock()
 	for i := 0; i < 2; i++ {
 		if e = c.ReconcilePublications(context.Background()); e != nil {
 			t.Fatal(e)
@@ -165,7 +267,7 @@ func TestPublicationCollectionWorkerRejectsForeignBinding(t *testing.T) {
 				case "/v1/nodes/publications/next":
 					json.NewEncoder(w).Encode(map[string]any{"command": nil})
 				case "/v1/nodes/publications/collection-next":
-					json.NewEncoder(w).Encode(map[string]any{"collection": collection})
+					json.NewEncoder(w).Encode(map[string]any{"collection_page": machines.PublicationCollectionPages(collection, 1, nil)[0]})
 				default:
 					t.Error("unexpected path", r.URL.Path)
 					http.Error(w, "missing", 404)
@@ -238,6 +340,7 @@ func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t
 			}
 			var completed atomic.Int32
 			var reported atomic.Bool
+			cp := &fakeCollectionCP{t: t, collection: &collection}
 			open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				switch r.URL.Path {
 				case "/v1/nodes/publications/cancellation-next":
@@ -247,15 +350,20 @@ func TestPublicationCollectionWorkerSweepsCanceledUploadDebtAndReportsIdentity(t
 				case "/v1/nodes/publications/collection-next":
 					var in struct {
 						Backend *machines.PublicationBackend `json:"backend"`
+						Paged   bool                         `json:"paged"`
 					}
-					d := json.NewDecoder(r.Body)
+					raw, _ := io.ReadAll(r.Body)
+					d := json.NewDecoder(bytes.NewReader(raw))
 					d.DisallowUnknownFields()
 					if d.Decode(&in) != nil || in.Backend == nil || in.Backend.ID != identity.ID || in.Backend.ConfigSHA256 != identity.ConfigSHA256 || in.Backend.Scope != identity.Scope {
 						t.Error("node did not report its destination identity")
 					} else {
 						reported.Store(true)
 					}
-					json.NewEncoder(w).Encode(map[string]any{"collection": collection})
+					r.Body = io.NopCloser(bytes.NewReader(raw))
+					cp.serve(w, r)
+				case "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress":
+					cp.serve(w, r)
 				case "/v1/nodes/publications/collection-complete":
 					var in machines.PublicationCollectionResult
 					if json.NewDecoder(r.Body).Decode(&in) != nil || !in.ValidFor(collection) || !in.Report.Sweep || !in.Report.ManifestAbsentBefore || in.Report.DeletedChunks != 1 {

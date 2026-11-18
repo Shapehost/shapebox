@@ -186,7 +186,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-complete":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
 		return true
 	}
 	return false
@@ -322,17 +322,51 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 	case "/v1/nodes/publications/collection-next":
 		// Backend is the destination identity the node is configured with. It
 		// contains no endpoint or secret. Older nodes send an empty body.
+		// Paged nodes receive the first bounded page of the plan; nodes that
+		// cannot fetch pages receive only plans that fit one page.
 		var in struct {
 			Backend *machines.PublicationBackend `json:"backend,omitempty"`
+			Paged   bool                         `json:"paged,omitempty"`
 		}
 		if !decodeFile(w, r, &in) {
 			return true
 		}
-		v, e := h.machines.NextPublicationCollectionFor(r.Context(), leaf, h.publicationBackend, in.Backend)
+		if in.Paged {
+			v, e := h.machines.NextPublicationCollectionPage(r.Context(), leaf, h.publicationBackend, in.Backend)
+			if e != nil {
+				machineError(w, e)
+			} else {
+				writeJSON(w, 200, map[string]any{"collection_page": v})
+			}
+			return true
+		}
+		v, e := h.machines.NextPublicationCollectionSinglePage(r.Context(), leaf, h.publicationBackend, in.Backend)
 		if e != nil {
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]any{"collection": v})
+		}
+	case "/v1/nodes/publications/collection-page":
+		var in machines.PublicationCollectionPageRequest
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.PublicationCollectionPage(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"collection_page": v})
+		}
+	case "/v1/nodes/publications/collection-progress":
+		var in machines.PublicationCollectionProgressReport
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.ReportPublicationCollectionProgress(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"progress": v, "replayed": replay})
 		}
 	case "/v1/nodes/publications/collection-complete":
 		var in machines.PublicationCollectionResult

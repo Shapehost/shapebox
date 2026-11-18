@@ -40,6 +40,9 @@ var rebootFenceExemptTables = map[string]string{
 	"machine_reboot_collection_repairs":       "administrator repair of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_grants":        "helper grants of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_copy_releases": "resume copies released by a typed reboot collection; requires the fence",
+	// Publication collection plans and progress (0064) carry their own fence
+	// trigger, resolving the tombstone lineage like the generic one.
+	"snapshot_publication_collection_runs": "plan and progress of a started publication collection; own reboot fence trigger",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -192,6 +195,17 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	for table := range created {
 		if !fenced[table] && rebootFenceExemptTables[table] == "" {
 			t.Errorf("table %s from migrations 48 onward is neither reboot fenced nor exempt", table)
+		}
+	}
+	// A table exempt because it carries its own fence must actually carry it,
+	// on every write.
+	for table, reason := range rebootFenceExemptTables {
+		if !strings.Contains(reason, "own reboot fence trigger") {
+			continue
+		}
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid WHERE c.relname=$1 AND c.relnamespace=current_schema()::regnamespace AND g.tgname LIKE 'reboot_fence_%' AND NOT g.tgisinternal AND g.tgtype&(4|8|16)=(4|8|16) AND g.tgtype&2=2 AND g.tgtype&1=1`, table).Scan(&n); e != nil || n != 1 {
+			t.Errorf("%s claims its own reboot fence trigger: triggers=%d err=%v", table, n, e)
 		}
 	}
 	for table := range fenced {
