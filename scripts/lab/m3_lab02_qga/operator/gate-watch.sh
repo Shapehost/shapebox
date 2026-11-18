@@ -1,14 +1,37 @@
 #!/bin/bash
-# Records VM quiet-gate observations every 180 s; exits 0 when no non-baseline container runs and memory is OK.
-W=~/.local/share/agents-cloud-tools/m3-step3-rerun4-20261118
-allow='^(ac-auth-throttle-pg2|rgc-pg-59099|agents-cloud-io-pg-8e1db9de|bunny-api-proxy-local|ffmail-localstack-lab-relay|shorty-local-controller-1|buildx_buildkit_clinica-local-release0)$'
-end=$(( $(date +%s) + 5400 ))
-while [ $(date +%s) -lt $end ]; do
-  others=$(docker ps --format '{{.Names}}' | grep -Ev "$allow" | tr '\n' ' ')
+# usage: gate-watch.sh <config> [max-seconds]   (default 5400, range 1..14400)
+# Read-only Colima quiet gate: every 180 s records the running containers outside
+# GATE_ALLOW_CONTAINERS and the VM's MemAvailable/PSI in LOG_DIR/gate.log.
+# Exits 0 when no other container runs and MemAvailable >= 1.2 GiB, 1 on timeout.
+# Refuses (exit 2) unless the config validates and WORK_DIR does not exist yet.
+PY=/usr/bin/python3
+here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
+die() { echo "gate-watch.sh: refused: $*" >&2; exit 2; }
+[ $# -ge 1 ] && [ $# -le 2 ] || die "usage: gate-watch.sh <config> [max-seconds]"
+max=${2:-5400}
+[[ $max =~ ^[0-9]{1,5}$ ]] && [ "$max" -ge 1 ] && [ "$max" -le 14400 ] || die "max-seconds must be 1..14400"
+out=$("$PY" -I "$here/operator_config.py" --helper gate "$1") || exit 2
+LOG_DIR="" allow=""
+while IFS='=' read -r key value; do
+  case $key in
+    LOG_DIR) LOG_DIR=$value ;;
+    GATE_ALLOW_CONTAINERS) allow=$value ;;
+  esac
+done <<EOF
+$out
+EOF
+[ -n "$LOG_DIR" ] || die "config values missing"
+log=$LOG_DIR/gate.log
+end=$(( $(date +%s) + max ))
+while [ "$(date +%s)" -lt "$end" ]; do
+  others=$(docker ps --format '{{.Names}}' | awk -v allow="$allow" 'BEGIN{n=split(allow,a,",");for(i=1;i<=n;i++)ok[a[i]]=1} !($0 in ok){printf "%s ", $0}')
   mem=$(colima ssh -- sh -c 'grep MemAvailable /proc/meminfo; grep full /proc/pressure/memory' | tr '\n' ' ')
-  echo "$(date -u +%T) others=[$others] $mem" >> $W/gate.log
+  echo "$(date -u +%T) others=[$others] $mem" >> "$log"
   avail=$(echo "$mem" | awk '{print $2}')
-  if [ -z "$others" ] && [ "${avail:-0}" -ge 1258291 ]; then echo QUIET >> $W/gate.log; exit 0; fi
-  sleep 180
+  if [ -z "$others" ] && [[ $avail =~ ^[0-9]+$ ]] && [ "$avail" -ge 1258291 ]; then echo QUIET >> "$log"; exit 0; fi
+  rem=$(( end - $(date +%s) ))
+  [ "$rem" -gt 180 ] && rem=180
+  [ "$rem" -gt 0 ] && sleep "$rem"
 done
-echo TIMEOUT >> $W/gate.log; exit 1
+echo TIMEOUT >> "$log"
+exit 1

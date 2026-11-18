@@ -1,16 +1,51 @@
 #!/bin/bash
-# Single workflow run: pinned runner from the integration worktree, new work dir run-1.
-W=~/.local/share/agents-cloud-tools/m3-step3-rerun4-20261118
-R=/Users/cristian/.t3/worktrees/agents-cloud/t3-e0bd7b37-5f97f3fb12e21e06/scripts/lab/persistent_user_workflow.py
-echo "cdfef15d6016f452ea0e27113b826d61448db5e45f247625142b9bdcb41e37c3  $R" | shasum -a 256 -c --strict || exit 9
-test ! -e $W/run-1 || exit 8
-date -u +%FT%TZ > $W/run-1.started
-docker events --format '{{.Time}} {{.Type}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' --filter label=agents-cloud.m3.executor > $W/docker-events.txt 2>&1 &
+# usage: run.sh <config>
+# One pinned runner invocation: RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
+# (digest RUNNER_SHA256) with RUNNER_CONFIG into the new WORK_DIR. The config must
+# validate first: RUNNER_CONFIG bound to VMCTL and the executor in STAGE_DIR, WORK_DIR
+# absent (a spent or reused work directory is refused) and LOG_DIR holding no
+# earlier run's files. Records run.{started,pins,stdout,stderr,ended,rc}, the Docker
+# executor events and the sampler log in LOG_DIR. Exit 2 = refused before any run.
+PY=/usr/bin/python3
+here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
+die() { echo "run.sh: refused: $*" >&2; exit 2; }
+[ $# -eq 1 ] || die "usage: run.sh <config>"
+cfg=$1
+out=$("$PY" -I "$here/operator_config.py" --helper run "$cfg") || exit 2
+LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR=""
+while IFS='=' read -r key value; do
+  case $key in
+    LOG_DIR) LOG_DIR=$value ;;
+    WORK_DIR) WORK_DIR=$value ;;
+    RUNNER_CHECKOUT) RUNNER_CHECKOUT=$value ;;
+    RUNNER_SHA256) RUNNER_SHA256=$value ;;
+    RUNNER_CONFIG) RUNNER_CONFIG=$value ;;
+    STAGE_DIR) STAGE_DIR=$value ;;
+  esac
+done <<EOF
+$out
+EOF
+[ -n "$LOG_DIR" ] && [ -n "$WORK_DIR" ] && [ -n "$RUNNER_CHECKOUT" ] && [ -n "$RUNNER_SHA256" ] \
+  && [ -n "$RUNNER_CONFIG" ] && [ -n "$STAGE_DIR" ] || die "config values missing"
+R=$RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
+# Claim LOG_DIR exclusively: a second run.sh on the same config refuses here.
+( set -o noclobber; date -u +%FT%TZ > "$LOG_DIR/run.started" ) 2>/dev/null || die "LOG_DIR already holds run.started"
+{
+  echo "operator_config_sha256=$(shasum -a 256 "$cfg" | cut -d' ' -f1)"
+  echo "runner=$R"
+  echo "runner_sha256=$RUNNER_SHA256"
+  echo "runner_config_sha256=$(shasum -a 256 "$RUNNER_CONFIG" | cut -d' ' -f1)"
+  echo "stage_dir=$STAGE_DIR"
+  echo "work_dir=$WORK_DIR"
+  echo "helpers_sha256=$(cd "$here" && shasum -a 256 operator_config.py run.sh sampler.sh | cut -d' ' -f1 | tr '\n' ' ')"
+} > "$LOG_DIR/run.pins"
+docker events --format '{{.Time}} {{.Type}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' \
+  --filter label=agents-cloud.m3.executor > "$LOG_DIR/docker-events.txt" 2>&1 &
 ev=$!
-$W/sampler.sh &
-/usr/bin/python3 -B "$R" --config $W/workflow.json --work-dir $W/run-1 > $W/run-1.stdout 2> $W/run-1.stderr
+"$here/sampler.sh" "$cfg" < /dev/null > /dev/null 2>> "$LOG_DIR/sampler.err" &
+"$PY" -B "$R" --config "$RUNNER_CONFIG" --work-dir "$WORK_DIR" > "$LOG_DIR/run.stdout" 2> "$LOG_DIR/run.stderr"
 rc=$?
-date -u +%FT%TZ > $W/run-1.ended
-echo $rc > $W/run-1.rc
+date -u +%FT%TZ > "$LOG_DIR/run.ended"
+echo $rc > "$LOG_DIR/run.rc"
 sleep 2; kill $ev 2>/dev/null
 exit $rc
