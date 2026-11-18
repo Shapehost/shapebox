@@ -175,4 +175,45 @@ volume. PostgreSQL 16.15 ran on tmpfs.
    receipts accepted here.
 3. Typed collection does not cross-check the command's `resume_copies` against the
    quarantined attempts in the graph. The control plane derives both, and collection removes
-   every registered owner object either way.
+   every registered owner object either way. The review below found no wrong release from
+   this, so the gap is an audit gap only.
+
+## Independent review
+
+The PR was reviewed adversarially, locally only.
+
+**Defect fixed.** The inventory compared only `retired_attempts` of a version 2 resume's
+`retry_ownership`. The resume executor requires the whole live ownership snapshot to match
+(`persistent_checkpoint_manager.go`). A retry that named the same history with a substituted
+source exit was therefore accepted, although no executor could have produced it.
+`sameRetryOwnership` now requires the exact `resume_retryable` ownership after the attempt's
+history: the same checkpoint, revision, source exit and retired attempts. It applies to the
+current claimant and to every retired version 2 attempt.
+
+New tests:
+
+- `TestRebootInventoryRefusesRetryWithSubstitutedRetryOwnership` fails without the fix.
+- `TestRebootInventoryRefusesLaunchedResumeOutsideRetryOwnership` pins the two claimant
+  rules that only `complete` enforces: a stale version 1 attempt, and an unclaimed retry
+  that launched while the ownership has no current resume.
+
+**Checked and found sound:**
+
+- **Never launched.** Every record that could prove a launch of R is refused, or needs a
+  preparation that the never-launched rule refuses. That covers ownership, status, shutdown,
+  lineage, checkpoint phases, guest exec (bound to `prepared`), network claims (bound to
+  `prepared`), suspend sources and collections (bound to `resumed`), and nonregular objects
+  (only under `persistent-disks`).
+- **Generation.** `ResumeCommand.Valid` ties the identity's node generation to the source's,
+  and the inventory pins the source to the old generation.
+- **Quarantine tree.** A link, rename or write after planning changes ctime, so it is caught.
+  Symlinks and other special objects are refused, and so are unconsumed files and uncovered
+  empty directories.
+- **Resume-copy holds.** Collection releases each hold once. Hold rows are scoped to the
+  machine and node. `machine_reboot_collection_copy_releases` insertion is checked with
+  `once`. The 0062 fence refuses any later resume disposal or retirement of a fenced machine.
+  Every place a copy can live (`persistent-disks/R`, the resume quarantine) is under the
+  selected owner directory that collection removes. Copy storage in a still-refused family
+  (ordinary or transition quarantine) blocks registration. A strict host-side equality check
+  between holds and quarantined attempts would only refuse legitimate states, such as an
+  admitted attempt that never wrote local records, and leave those holds held forever.
