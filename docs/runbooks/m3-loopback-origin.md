@@ -241,6 +241,43 @@ implicated. Before another run, reviewers decide between a product fix and a
 start-after-rotation gate (compare the node's `certificate_expires_at` with the
 expected run length; rotation happens 15 minutes before expiry).
 
+**Rerun 4 at 11:02–11:06 UTC on 18 November** used the same executor pins and
+the runner pin `cdfef15d…`. They were restaged from `5c7ba1bd` into a new
+directory. Every hash matched and `validate.py` passed 7/7. The run was on
+release `f0544afa` (#407 is not deployed) and started under the operator rotation
+gate, 1 min 52 s after a rotation. The single
+[rerun 4](../reports/m3-lab02-step3-rerun4-2026-11-18.md) failed in the
+`initial` phase at `desktop_control` (`browser_timeout`). It had no rotation and
+no memory pressure. It got past `terminal_persistence` and `file_browser`. The
+first `memory_probe.py` run exited 1: a renderer killed during `desktop_control`
+left a Playwright call hanging, so no failure record was written. A second run
+exited 0. Both findings are recorded in that report for review before another
+run. PR #417 addresses both.
+
+### lab02 QGA payload and operator helper pins
+
+The scripts that rerun 4 sent or ran are committed in
+[`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
+file against this table before any later use; a changed file needs review and a
+new pin first. The observe payloads are read-only and run as root on lab02
+through the UUID-pinned QGA runner. The two `m1-restart-*` payloads are
+mutating (unit restarts only) and have not been sent. The operator helpers
+hard-code the rerun-4 directories, so a later run needs reviewed copies.
+
+| File | SHA-256 |
+| --- | --- |
+| `observe-state.sh` (read-only) | `e53b9aa926738e4a51e1cc8b0b27b59106e4e7f65c5b266355150ab921c2de5c` |
+| `observe-settled.sh` (read-only) | `9d8c364b44857c679d716ba22eeca1a662b86969740b69f1702aef32de55926f` |
+| `observe-tunnel-closed.sh` (read-only) | `449c3b7fa847b96525ffff86f9ba26d53df74a61817e1ce06691391a85f775bb` |
+| `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
+| `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
+| `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
+| `operator/vm.sh` | `ca6a9b4ef532ca7246b61f66b9080e7e1758636277aac7a104003fb2600e4cf4` |
+| `operator/gate-watch.sh` | `699b26c3dd47cd0cc4281d1035b36b4d4b5e11b5e3d7be8d5ee61541fa8417c0` |
+| `operator/rotation-watch.sh` | `f9156b07392bb2b932cf4a28be9c144ee06cd0826afb4bdb3491c74b74f39b6b` |
+| `operator/sampler.sh` | `86e0b0add7062dab3b16dc1bde772e4d390e746e485dc2f80fae5add7a0a0d10` |
+| `operator/run.sh` | `83e11e153d4f3c26cf5efce7c5830d2cacefe1262f657c9d7d129e0eb16d392f` |
+
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
