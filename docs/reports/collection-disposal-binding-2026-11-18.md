@@ -166,10 +166,31 @@ network and the volume were removed afterwards.
   the ordinary cleanup group stay refused by the reboot inventory, so the control plane refuses
   them too. Binding a version 2 collection to a transition predecessor receipt needs that group
   first.
-- The two control-plane call sites (`validateRebootOwnership`, `rebootCollectionHolds`) are
-  covered by direct PostgreSQL tests of the bound functions. A full registration-to-collection
-  PostgreSQL run over a version 2 lineage would need a reboot fixture whose graph carries every
-  incarnation of that lineage; it is not added here.
 - Typed collection still does not cross-check the command's `resume_copies` against the graph's
   quarantined attempts (gap 3 of the families report). The plan now refuses an unbound disposal
   instead of silently excluding its copy.
+
+## Review addendum (independent review, 2026-11-18)
+
+- **Call-site coverage closed.** `reboot_collection_disposals_lineage_integration_test.go` builds
+  the version 2 lineage under a `rebootCPFixture` owner, with a registered graph that carries a
+  route for every incarnation, every checkpoint manifest (the collected one on its
+  `.collected.json`), the completed collection and the disposal receipt.
+  - `TestRebootRegistrationBindsVersionTwoCollectionDisposals` runs `RegisterRebootRoot`. It
+    refuses a graph without the disposal receipt, a graph without the collection record, and a
+    control plane whose typed receipt is gone. It accepts the exact lineage.
+  - `TestRebootCollectionAdmissionBindsDisposedCopies` runs `AdmitRebootCollection` after a
+    completed reboot retirement. A retirement row whose receipt differs from the disposal
+    command's retirement passes registration and is refused by the plan. The exact lineage is
+    admitted.
+  - Disabling the call in `validateRebootOwnership` or in `rebootCollectionHolds` fails the
+    matching test (both mutations killed).
+  - In this lineage the disposed copy is the checkpoint's initial reservation
+    (`additional_disk_mib = 0`). The test therefore pins the plan's refusal, not a changed copy
+    exclusion.
+- **Hardening.** A pending transition predecessor disposal (no result yet) of a retired attempt
+  is now refused at registration, as a completed one already was. It still holds authority over
+  the same copy. The `db_transition_predecessor_pending` case kills the reverted query.
+- **Merged with #424** (ordinary-resume families). There were no textual conflicts. A collected
+  checkpoint never reaches the ordinary ownership or terminal branches. An ordinary terminal on a
+  collected checkpoint would point its edge at a missing `manifest.json`, so it is refused.
