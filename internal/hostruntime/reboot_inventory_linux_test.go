@@ -230,6 +230,15 @@ func inventoryWarmFixture(t *testing.T) (RecoveryInventoryRequest, SuspendResult
 	return inventoryWarmFixtureConfigured(t, nil)
 }
 func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInventoryRequest)) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact) {
+	q, suspended, resumed, payload, _ := inventoryCheckpointFixture(t, configure, true)
+	return q, suspended, resumed, payload
+}
+
+// inventoryCheckpointFixture publishes a real checkpoint of the owner and
+// claims its warm resume. When launched is false the claimed attempt never
+// starts: only its alias route, intent and claimed ownership exist, which is
+// the exact precondition of the never-launched retirement executor.
+func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryRequest), launched bool) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact, func(string, string, uint32) PersistentOwnership) {
 	q, add := inventoryFixture(t)
 	if configure != nil {
 		configure(&q)
@@ -237,7 +246,10 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 	owner := strings.Repeat("a", 32)
 	resumeID := strings.Repeat("f", 32)
 	sourcePrepared := add(owner, owner, 65536)
-	targetPrepared := add(owner, resumeID, 65536)
+	var targetPrepared PersistentOwnership
+	if launched {
+		targetPrepared = add(owner, resumeID, 65536)
+	}
 	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
 	root := q.FleetProfile.Workspace
 	base := "fleet/" + owner + "/"
@@ -319,12 +331,37 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 	suspended := SuspendResult{Version: 1, Command: source, Manifest: manifest, SourceExit: exit, CompletedAt: exit.ExitedAt}
 	resume.Manifest = manifest
 	resume.ManifestSHA256 = manifest.SHA256()
-	resume.ProfileSHA256 = targetPrepared.ProfileSHA256
+	resume.ProfileSHA256 = sourcePrepared.ProfileSHA256
 	resume.CurrentCompatibility = manifest.Compatibility
 	resume.Identity.NodeGenerationSHA256 = q.OldGeneration.hash()
 	resume.IssuedAt = exit.ExitedAt.Add(time.Second)
 	if !suspended.ValidFor(source) || !resume.Valid() {
 		t.Fatal("invalid checkpoint fixture")
+	}
+	if !launched {
+		var sourceRoute fleetEntry
+		raw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))
+		if e != nil || decode(raw, &sourceRoute) != nil {
+			t.Fatal("source route fixture")
+		}
+		inventoryJSON(t, root, "fleet/"+resumeID+".json", warmResumeRoute(sourceRoute, resume))
+		store, e := checkpoint.Open(artifactRoot)
+		if e != nil {
+			t.Fatal(e)
+		}
+		if _, e = store.RecordSourceExit(context.Background(), manifest.CheckpointID, manifest.SHA256(), exit); e != nil {
+			store.Close()
+			t.Fatal("record source exit", e)
+		}
+		if _, fresh, e := store.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resume.ResumeIdentity(), manifest.Compatibility); e != nil || !fresh {
+			store.Close()
+			t.Fatal("claim resume", e)
+		}
+		store.Close()
+		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
+		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
+		inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
+		return q, suspended, ResumeResult{Command: resume}, payload, add
 	}
 	targetPrepared.CommandSHA256 = resume.SHA256()
 	targetPrepared.PreparedAtUTC = resume.IssuedAt
@@ -383,7 +420,7 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resumed.json", resumed)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-memory.bin", manifest.Artifacts.Memory.Bytes, 0444)
 	payload(base+"persistent-disks/"+resumeID+"/jails/firecracker/"+resumeID+"/root/checkpoint-state.bin", manifest.Artifacts.State.Bytes, 0444)
-	return q, suspended, resumed, payload
+	return q, suspended, resumed, payload, add
 }
 func TestRebootInventoryWarmCheckpointRealPayloadClosure(t *testing.T) {
 	q, suspended, resumed, _ := inventoryWarmFixture(t)

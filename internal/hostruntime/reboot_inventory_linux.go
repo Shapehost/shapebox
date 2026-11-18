@@ -430,7 +430,8 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks":
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks",
+		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily:
 		return true
 	}
 	return false
@@ -456,6 +457,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	resumed := map[string]ResumeResult{}
 	exited := map[string]checkpoint.ExitProof{}
 	restarts := map[string]map[string]restartRecord{}
+	history := newInventoryResumeHistory()
 	for name := range s.files {
 		if !strings.HasPrefix(name, base) {
 			continue
@@ -544,6 +546,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 			restarts[value.Spec.OperationID][suffix] = value
 		case "persistent-checkpoints":
+			if handled, e := history.parse(leaf, owner, parse); handled {
+				if e != nil {
+					return e
+				}
+				continue
+			}
 			switch {
 			case strings.HasSuffix(leaf, ".suspend-intent.json"):
 				var v SuspendCommand
@@ -609,6 +617,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	retiredResumes := map[string]bool{}
 	for _, result := range collected {
 		retiredResumes[result.Command.Resume.Command.Identity.OperationID] = true
+	}
+	if e := s.inspectResumeRetirements(q, owner, routes, resumes, suspended, history); e != nil {
+		return e
 	}
 	for id, value := range launched {
 		p, ok := prepared[id]
@@ -718,6 +729,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if route.Owner != owner.OwnerOperationID {
 			continue
 		}
+		if _, retired := history.retired[id]; retired {
+			// Bound by inspectResumeRetirements: a never-launched warm alias
+			// has no runtime preparation to link.
+			s.edge("command_parent", "fleet/"+route.OperationID+".json", "fleet/"+route.Owner+".json")
+			continue
+		}
 		if command, ok := resumes[id]; ok {
 			result, done := resumed[id]
 			source, exists := suspended[command.Manifest.Source.SuspendOperationID]
@@ -807,7 +824,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			return inventoryFailure("restart predecessor not stopped")
 		}
 	}
-	if len(resumes) != len(resumed) || len(suspends) != len(suspended) {
+	if len(resumes) != len(resumed)+len(history.retired) || len(suspends) != len(suspended) {
 		return inventoryFailure("incomplete checkpoint")
 	}
 	for id, command := range suspends {
@@ -873,6 +890,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if !ownership.ValidFor(m) || ownership.SourceExit == nil || *ownership.SourceExit != result.SourceExit {
 			return inventoryFailure("checkpoint ownership")
 		}
+		if e := history.bindOwnership(base, m, ownership, resumes, s); e != nil {
+			return e
+		}
 
 		if ownership.Resume != nil {
 			resume, ok := resumes[ownership.Resume.OperationID]
@@ -898,7 +918,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	if e := history.complete(resumes, resumed); e != nil {
+		return e
+	}
 	for id, command := range resumes {
+		if _, retired := history.retired[id]; retired {
+			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
+			continue
+		}
 		if !inventoryRuntimeMatches(resumed[id].Runtime, prepared[id], launched[id]) {
 			return inventoryFailure("resume runtime identity")
 		}
