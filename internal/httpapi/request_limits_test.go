@@ -159,6 +159,14 @@ func TestBrowserLimitsRefuseTypedBeforeDatabase(t *testing.T) {
 	if w := serve(h, login); w.Code == 429 {
 		t.Fatal("login refused by the anonymous global ceiling", w.Body.String())
 	}
+	// The OIDC callback completes an OIDC login, so it is a credential route
+	// too (bounded by the login throttle in oidcRequest), unlike other GETs.
+	if callback := browserRequest("GET", "/v1/oidc/callback?state=s&code=c", "198.51.100.11:1", ""); !credentialRoute(callback) || credentialRoute(browserRequest("POST", "/v1/oidc/callback", "198.51.100.11:1", "")) || credentialRoute(browserRequest("GET", "/v1/login", "198.51.100.11:1", "")) {
+		t.Fatal("credential route classification")
+	}
+	if w := serve(h, browserRequest("GET", "/v1/oidc/callback?state=s&code=c", "198.51.100.11:1", "")); w.Code == 429 {
+		t.Fatal("OIDC callback refused by the anonymous global ceiling", w.Body.String())
+	}
 	clock.advance(time.Second)
 	if w := serve(h, browserRequest("GET", "/app.js", "198.51.100.10:1", "")); w.Code != 200 {
 		t.Fatal("global ceiling did not refill", w.Code)

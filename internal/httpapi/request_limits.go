@@ -129,12 +129,20 @@ func limitExempt(r *http.Request) bool {
 }
 
 // credentialRoute reports the anonymous credential routes. Their global
-// ceiling is the login throttle's (with its recognized-client reserve), not
-// the anonymous global ceiling: otherwise any distributed anonymous flood
-// would also refuse every login, including a returning user's. They are still
-// charged to the anonymous client bucket.
+// ceiling is the login throttle's (with its recognized-client reserve for
+// password login), not the anonymous global ceiling: otherwise any distributed
+// anonymous flood would also refuse every login, including a returning user's.
+// The OIDC callback belongs here too: it completes an OIDC login and is
+// charged to the login throttle before its flow lookup. They are still charged
+// to the anonymous client bucket.
 func credentialRoute(r *http.Request) bool {
-	return r.Method == http.MethodPost && (r.URL.Path == "/v1/login" || r.URL.Path == "/v1/bootstrap" || r.URL.Path == "/v1/oidc/start")
+	switch {
+	case r.Method == http.MethodPost:
+		return r.URL.Path == "/v1/login" || r.URL.Path == "/v1/bootstrap" || r.URL.Path == "/v1/oidc/start"
+	case r.Method == http.MethodGet:
+		return r.URL.Path == "/v1/oidc/callback"
+	}
+	return false
 }
 
 func isRedeemRoute(path string) bool {

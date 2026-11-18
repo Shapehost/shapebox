@@ -122,6 +122,11 @@ func TestOIDCHTTPBrowserBindingReplayAndLocalFallback(t *testing.T) {
 	if session == nil {
 		t.Fatal("session missing")
 	}
+	// Like password login, the OIDC callback learns its session, so the
+	// redirect target is charged as a recognized session.
+	if hint := h.limits.hints[sessionDigest(session.Value)]; hint.user == "" {
+		t.Fatal("OIDC session not recognized")
+	}
 	if w = request("GET", "/v1/session", "", "", session); w.Code != 200 {
 		t.Fatal("session invalid")
 	}
