@@ -19,7 +19,7 @@ var helperCalls = []string{
 	"runtime_start", "runtime_stop", "runtime_delete", "snapshot",
 	"checkpoint_suspend", "checkpoint_resume", "checkpoint_collect", "checkpoint_cleanup",
 	"publication_export_begin", "publication_export_release", "publication_restore_begin", "publication_restore_seal",
-	"exec", "file",
+	"exec", "exec_job", "file",
 }
 
 var callOutcomes = []string{"success", "failure", "canceled"}

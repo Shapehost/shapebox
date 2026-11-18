@@ -160,6 +160,9 @@ func run() error {
 	if err != nil {
 		return errors.New("invalid retired execution verification keys")
 	}
+	if err = machineStore.SetExecJobMaxRuntime(time.Duration(cfg.ExecJobMaxRuntimeSeconds) * time.Second); err != nil {
+		return errors.New("invalid exec job maximum runtime")
+	}
 	var handler http.Handler
 	if nodeStore != nil {
 		handler, err = httpapi.NewWithMachines(auth.NewService(db), cfg, nodeStore, machineStore)
@@ -353,6 +356,14 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 		observe("exec_private_purge", start, err != nil && ctx.Err() == nil)
 		if err != nil && ctx.Err() == nil {
 			fmt.Fprintln(os.Stderr, "Private execution cleanup deferred")
+		}
+		start = time.Now()
+		jobBatch, jobCancel := context.WithTimeout(ctx, 5*time.Second)
+		_, jobErr := store.PurgeExecJobPrivate(jobBatch, 256)
+		jobCancel()
+		observe("exec_job_private_purge", start, jobErr != nil && ctx.Err() == nil)
+		if jobErr != nil && ctx.Err() == nil {
+			fmt.Fprintln(os.Stderr, "Private execution job cleanup deferred")
 		}
 		start = time.Now()
 		fileBatch, fileCancel := context.WithTimeout(ctx, 5*time.Second)

@@ -22,6 +22,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, certificate rotation and expired-certificate recovery, cordon |
 | [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node |
 | [Request limits and reverse proxies](request-limits.md) | `request_limits` and `trusted_proxies` configuration, typed 429 refusals, per-node limits and relay shares, client-address resolution |
+| [Long-running guest exec jobs](guest-exec-jobs.md) | `vmctl user exec-job-*`, job API, states, limits, stop/delete/suspend/checkpoint semantics, compatibility and the rootfs rebuilds it needs |
 | [Guest network limits](guest-network-limits.md) | Per-guest bandwidth, packet-rate, new-connection and concurrent-connection limits: profile fields, defaults and bounds, mechanism, where effective limits are shown, upgrade/rollback |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |

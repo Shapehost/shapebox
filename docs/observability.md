@@ -76,7 +76,7 @@ read-only.
 | `agents_cloud_capacity_reserved_machines` | gauge | — |
 | `agents_cloud_outbox_pending_events` | gauge | — |
 | `agents_cloud_outbox_oldest_pending_age_seconds` | gauge | — |
-| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
+| `agents_cloud_background_loop_duration_seconds` | histogram | `loop` (exec_private_purge, exec_job_private_purge, file_private_purge, idle_reconcile, metrics_snapshot) |
 | `agents_cloud_background_loop_failures_total` | counter | `loop`; shutdown cancellation is not counted |
 | `agents_cloud_observability_snapshot_timestamp_seconds` | gauge | Unix time of the last successful snapshot (0 until the first one) |
 | `agents_cloud_build_info` | gauge | `component`, `version`, `revision`, `go_version` |
@@ -154,7 +154,7 @@ override. If the listener stops later, node work continues.
 | --- | --- | --- |
 | `agents_cloud_node_heartbeats_total` | counter | `result` (success, degraded = accepted while qualification is unavailable, failure) |
 | `agents_cloud_node_heartbeat_duration_seconds` | histogram | — |
-| `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
+| `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
 | `agents_cloud_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
 | `agents_cloud_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |

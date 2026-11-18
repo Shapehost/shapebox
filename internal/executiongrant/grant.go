@@ -151,7 +151,7 @@ func validPayload(p Payload) bool {
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.StopOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.DeleteOperationID == ""
 	case DeleteScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.DeleteOperationID) && p.FileOperationID == "" && p.ExecOperationID == "" && p.StopOperationID == ""
-	case ExecScope, ExecRetirementScope:
+	case ExecScope, ExecRetirementScope, ExecJobStartScope, ExecJobObserveScope, ExecJobCancelScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.ExecOperationID) && p.FileOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""
 	case FileScope:
 		scoped = p.PTYSessionID == "" && hex32.MatchString(p.FileOperationID) && p.ExecOperationID == "" && p.StopOperationID == "" && p.DeleteOperationID == ""

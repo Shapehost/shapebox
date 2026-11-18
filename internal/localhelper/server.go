@@ -203,6 +203,9 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 	previewControls := make(chan struct{}, 4)
 	desktopControls := make(chan struct{}, 2)
 	execSlots := make(chan struct{}, 2)
+	// Long-running job control calls are short and polled; their own gate keeps
+	// polling from occupying bounded exec or lifecycle slots.
+	jobSlots := make(chan struct{}, 4)
 	importWriteSlots := make(chan struct{}, 1)
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		admission.Lock()
@@ -266,6 +269,17 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 					defer func() { <-importWriteSlots }()
 				default:
 					http.Error(w, "import write busy", 503)
+					return
+				}
+				runtime.ServeHTTP(w, r)
+				return
+			}
+			if r.URL.Path == "/v1/linux-runtime/exec-job" {
+				select {
+				case jobSlots <- struct{}{}:
+					defer func() { <-jobSlots }()
+				default:
+					http.Error(w, "exec job busy", 503)
 					return
 				}
 				runtime.ServeHTTP(w, r)

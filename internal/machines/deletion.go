@@ -151,6 +151,8 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='deleted',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
 		return empty, false, e
 	}
+	// Migration 0066's machines trigger ends every job of a deleted machine
+	// and drops all retained job commands and output, on every delete path.
 	payload, _ := json.Marshal(d)
 	if e = observationEvent(ctx, tx, op, "operation.requested", 0, payload); e != nil {
 		return empty, false, e

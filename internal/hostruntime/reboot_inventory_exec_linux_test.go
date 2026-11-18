@@ -136,3 +136,64 @@ func TestRebootInventoryGuestExecRejectsCorruption(t *testing.T) {
 		})
 	}
 }
+
+func TestRebootInventoryGuestExecJobJournal(t *testing.T) {
+	for _, c := range []string{"valid", "foreign_operation", "bad_epoch", "name", "orphan_field", "mode"} {
+		t.Run(c, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			owner := strings.Repeat("a", 32)
+			add(owner, owner, 65536)
+			q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+			root := q.FleetProfile.Workspace
+			base := "fleet/" + owner + "/guest-exec-jobs/"
+			id := strings.Repeat("8", 32)
+			now := time.Now().UTC().Add(-time.Hour)
+			in := guestJobIntent{Version: 1, JobID: id, CommandSHA256: strings.Repeat("9", 64), StartOperationID: owner, AgentEpoch: strings.Repeat("e", 32), StartedAt: now, RetainUntil: now.Add(2 * time.Hour)}
+			name := id + ".json"
+			switch c {
+			case "foreign_operation":
+				in.StartOperationID = strings.Repeat("7", 32)
+			case "bad_epoch":
+				in.AgentEpoch = "x"
+			case "name":
+				name = id + ".intent.json"
+			}
+			if c == "orphan_field" {
+				raw, _ := json.Marshal(in)
+				raw = append(raw[:len(raw)-1], []byte(`,"stdout":"PRIVATE"}`)...)
+				if e := os.MkdirAll(filepath.Join(root, base), 0700); e != nil {
+					t.Fatal(e)
+				}
+				if e := os.WriteFile(filepath.Join(root, base, name), raw, 0600); e != nil {
+					t.Fatal(e)
+				}
+			} else {
+				inventoryJSON(t, root, base+name, in)
+			}
+			if c == "mode" {
+				os.Chmod(filepath.Join(root, base), 0750)
+			}
+			graph, e := InspectRecoveryInventory(context.Background(), q)
+			if c != "valid" {
+				if e == nil {
+					t.Fatal("corrupt job journal accepted")
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			found := false
+			for _, n := range graph.Nodes {
+				found = found || (n.Path == base+name && n.Kind == "intent")
+			}
+			if !found {
+				t.Fatal("job intent missing from the recovery graph")
+			}
+			// Inventory is read-only: an intent past retention is not removed.
+			if _, e = os.Stat(filepath.Join(root, base, name)); e != nil {
+				t.Fatal(e)
+			}
+		})
+	}
+}

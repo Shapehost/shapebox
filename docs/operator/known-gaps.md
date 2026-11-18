@@ -83,6 +83,7 @@ record.
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
 | No backup scheduling, retention or off-site copies, and no installed DR drill. Node-side state is not backed up. | [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |
 | No high availability for the control plane. | [Compose](../control-plane-compose.md) |
+| Long-running guest exec jobs are source-only. No shipped image has the job-capable guest agent: every job is refused `unsupported_by_guest` until the Linux and desktop rootfs are rebuilt and qualified. Jobs are not lab-qualified, have no output streaming, and refuse suspend/checkpoint while active. | [guest exec jobs](guest-exec-jobs.md#compatibility-and-rebuilds) |
 
 ## Closed since the first draft
 

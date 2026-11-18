@@ -36,6 +36,7 @@ type PersistentManager struct {
 	fileStream     *fileStreamConn
 	fileStreamCall *fileStreamCall
 	execActive     *guestExecActivity
+	jobCalls       map[*guestJobCall]struct{}
 	mu             sync.Mutex
 	ctx            context.Context
 	cancel         context.CancelFunc

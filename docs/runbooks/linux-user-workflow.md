@@ -289,7 +289,11 @@ duration support.
 
 **Package install as a detached guest job.** The product's guest-exec bound
 stays 30 s (it is enforced in `guestexec` validation, the guest-agent protocol
-and the host runtime). A single exec no longer has to cover the whole install,
+and the host runtime). The supported product path for longer commands is
+the versioned [long-running guest exec job](../operator/guest-exec-jobs.md)
+(`vmctl user exec-job-*`). It needs a rootfs rebuilt with the job-capable guest
+agent. The current desktop image refuses it (`unsupported_by_guest`), so this
+runner keeps the workaround below until a rebuilt image is qualified. A single exec no longer has to cover the whole install,
 which took 29.8 s in M3 step-3 run 3. The runner:
 
 1. reads `dpkg-query` status/version for the exact package (`package-absent`

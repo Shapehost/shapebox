@@ -17,6 +17,9 @@ func Serve(parent context.Context, listener net.Listener) error {
 	return serveWithPTY(parent, listener, SweepGuestFiles, func(ctx context.Context) (ownedPTY, error) { return NewPTYManager(ctx) })
 }
 
+// jobSettings are the guest job bounds; tests shorten them.
+var jobSettings = defaultJobConfig()
+
 type ownedPTY interface {
 	ptyEndpoint
 	Close(context.Context) error
@@ -48,8 +51,13 @@ func serveWithAndroid(parent context.Context, listener net.Listener, sweep func(
 		listener.Close()
 		return errors.New("guest PTY manager unavailable")
 	}
-	handler := func(requestCtx context.Context, req Request) Response {
+	base := func(requestCtx context.Context, req Request) Response {
 		return handleWithPTY(requestCtx, req, setRealtime, HandleFile, manager)
+	}
+	// Long-running jobs share the listener's agent epoch and work lifetime.
+	jobs := newJobManager(workCtx, manager.Epoch(), jobSettings)
+	handler := func(requestCtx context.Context, req Request) Response {
+		return jobs.handle(requestCtx, req, base)
 	}
 	if backend != nil {
 		network := newNetworkCoordinator(support.boot, manager.Epoch(), backend)
@@ -82,6 +90,10 @@ func serveWithAndroid(parent context.Context, listener net.Listener, sweep func(
 	}
 	cleanupCtx, stop := context.WithTimeout(context.Background(), 2*time.Second)
 	defer stop()
+	// cancel() above canceled the work context, which kills every job.
+	if err := jobs.close(cleanupCtx); err != nil {
+		serveErr = errors.Join(serveErr, err)
+	}
 	if err := manager.Close(cleanupCtx); err != nil {
 		return errors.Join(serveErr, errors.New("guest PTY cleanup incomplete"))
 	}

@@ -14,6 +14,19 @@ import (
 // The socket path comes solely from the owned live persistentSession. This
 // method runs while the manager's execution activity fence protects that owner.
 func (s *persistentSession) Exec(ctx context.Context, request guestprotocol.Request) (guestprotocol.Response, error) {
+	result, e := s.Call(ctx, request)
+	if e != nil {
+		return result, e
+	}
+	if result.Version != 1 || result.ID != request.ID || result.Error != "" {
+		return result, ErrRecoveryRequired
+	}
+	return result, nil
+}
+
+// Call exchanges exactly one frame. Any decoded response, including a guest
+// error response, is returned without error for the caller to classify.
+func (s *persistentSession) Call(ctx context.Context, request guestprotocol.Request) (guestprotocol.Response, error) {
 	var result guestprotocol.Response
 	conn, e := (&net.Dialer{}).DialContext(ctx, "unix", s.vsock)
 	if e != nil {
@@ -48,9 +61,6 @@ func (s *persistentSession) Exec(ctx context.Context, request guestprotocol.Requ
 	}
 	if e = guestprotocol.ReadFrame(reader, &result); e != nil {
 		return result, e
-	}
-	if result.Version != 1 || result.ID != request.ID || result.Error != "" {
-		return result, ErrRecoveryRequired
 	}
 	return result, nil
 }
