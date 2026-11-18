@@ -228,6 +228,10 @@ schema does not make concurrent installations safe.
    - wait for the desktop terminal window instead of a fixed 2 s, or verify the marker another way;
    - race each stage against renderer crashes, which is the probe finding.
 
+   PR #417 addresses all three. Its source reading of the likely cause: the
+   image has no `xfce4-appfinder`, so Alt+F2 opened nothing. The guest has not
+   run that adapter yet.
+
    Then, on a quiesced VM, either rerun once under the same rotation gate or rerun
    after a reviewed fresh install that includes #407.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh

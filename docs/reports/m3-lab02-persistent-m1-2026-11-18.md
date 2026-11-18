@@ -173,7 +173,7 @@ remaining M1 item was run:
 
 | Item | Outcome |
 | --- | --- |
-| Live-machine rediscovery across a restart of both sides | **Not run.** It requires a passing workflow first. No CP, helper or node restart was performed in this session. The restart payloads `m1-restart-cp.sh` (`127d7a41…`) and `m1-restart-node.sh` (`3b5ef655…`) are committed under `scripts/lab/m3_lab02_qga/` for a later run, but were not sent |
+| Live-machine rediscovery across a restart of both sides | **Not run.** It requires a passing workflow first. No CP, helper or node restart was performed in this session. The restart payloads are committed under `scripts/lab/m3_lab02_qga/` for a later run, but were not sent. Review of PR #415 revised both before merge (`m1-restart-cp.sh` `72344094…`, `m1-restart-node.sh` `d46d41bc…`, replacing the unsent `127d7a41…` and `3b5ef655…`): the node payload no longer restarts the helper while a VMM runs, because the helper's default `KillMode=control-group` would kill the live machine's VMM in its delegated cgroup |
 | Node revocation | **Not run.** It ends node `a29b9f46…` permanently. It must follow a passing workflow and rediscovery, and identity must not be recreated |
 
 Rotation is recorded for the restart item. The node-agent journal shows the
