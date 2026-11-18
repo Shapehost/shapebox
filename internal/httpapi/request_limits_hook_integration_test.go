@@ -14,5 +14,5 @@ import (
 // share. Request-limit tests install newRequestLimiter with explicit limits.
 func init() {
 	unlimited := ratelimit.Rate{Burst: ratelimit.MaxBurst, PerSecond: ratelimit.MaxPerSecond}
-	testRequestLimits = &config.RequestLimits{Client: unlimited, AuthenticatedClient: unlimited, User: unlimited, AnonymousGlobal: unlimited, AuthenticatedGlobal: unlimited, Node: unlimited, NodeRelayPercent: 100}
+	testRequestLimits = &config.RequestLimits{Client: unlimited, AuthenticatedClient: unlimited, User: unlimited, AnonymousGlobal: unlimited, AuthenticatedGlobal: unlimited, Node: unlimited, NodeRelayPercent: 100, LoginPageGlobal: unlimited, Preview: config.PreviewLimits{Client: unlimited, Session: unlimited, User: unlimited, AnonymousGlobal: unlimited, Global: unlimited}}
 }

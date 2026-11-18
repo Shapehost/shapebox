@@ -154,11 +154,15 @@ func TestBrowserLimitsRefuseTypedBeforeDatabase(t *testing.T) {
 	if w := serve(h, browserRequest("GET", "/app.js", "198.51.100.9:1", "")); w.Code != 200 {
 		t.Fatal("other address starved", w.Code)
 	}
-	// A distributed set exhausts only the global ceiling.
+	// A distributed set exhausts only the global ceiling. The login page and
+	// its assets have their own ceiling (login_page_limits.go) and stay served.
 	for i := 0; i < 40; i++ {
-		serve(h, browserRequest("GET", "/app.js", fmt.Sprintf("203.0.113.%d:1", i), ""))
+		serve(h, browserRequest("GET", "/v1/projects", fmt.Sprintf("203.0.113.%d:1", i), ""))
 	}
-	refusal(t, serve(h, browserRequest("GET", "/app.js", "198.51.100.10:1", "")), "global")
+	refusal(t, serve(h, browserRequest("GET", "/v1/projects", "198.51.100.10:1", "")), "global")
+	if w := serve(h, browserRequest("GET", "/app.js", "198.51.100.12:1", "")); w.Code != 200 {
+		t.Fatal("login page asset refused by the anonymous global ceiling", w.Code)
+	}
 	// Credential routes are bounded by the login throttle's own ceiling, so an
 	// anonymous flood does not also refuse every login.
 	login := browserRequest("POST", "/v1/login", "198.51.100.10:1", "")
@@ -176,7 +180,7 @@ func TestBrowserLimitsRefuseTypedBeforeDatabase(t *testing.T) {
 		t.Fatal("OIDC callback refused by the anonymous global ceiling", w.Body.String())
 	}
 	clock.advance(time.Second)
-	if w := serve(h, browserRequest("GET", "/app.js", "198.51.100.10:1", "")); w.Code != 200 {
+	if w := serve(h, browserRequest("GET", "/v1/projects", "198.51.100.10:1", "")); w.Code != 401 {
 		t.Fatal("global ceiling did not refill", w.Code)
 	}
 }
@@ -214,9 +218,9 @@ func TestRecognizedSessionsSurviveAnonymousFlood(t *testing.T) {
 	l.learn("alice-token", "alice")
 	l.learn("mallory-token", "mallory")
 	for i := 0; i < 5000; i++ {
-		serve(h, browserRequest("GET", "/app.js", fmt.Sprintf("198.18.%d.%d:1", i/250, i%250), "forged-"+strconv.Itoa(i)))
+		serve(h, browserRequest("GET", "/v1/projects", fmt.Sprintf("198.18.%d.%d:1", i/250, i%250), "forged-"+strconv.Itoa(i)))
 	}
-	refusal(t, serve(h, browserRequest("GET", "/app.js", "192.0.2.50:1", "")), "global")
+	refusal(t, serve(h, browserRequest("GET", "/v1/projects", "192.0.2.50:1", "")), "global")
 	for i := 0; i < 8; i++ {
 		if w := serve(h, browserRequest("GET", "/app.js", "192.0.2.50:1", "alice-token")); w.Code != 200 {
 			t.Fatal("recognized user refused during anonymous flood", i, w.Code, w.Body.String())
@@ -239,10 +243,10 @@ func TestRecognizedSessionsSurviveAnonymousFlood(t *testing.T) {
 	}
 	// Forgetting (logout, failed authentication) demotes to anonymous.
 	for i := 0; i < 100; i++ {
-		serve(h, browserRequest("GET", "/app.js", fmt.Sprintf("198.19.0.%d:1", i), ""))
+		serve(h, browserRequest("GET", "/v1/projects", fmt.Sprintf("198.19.0.%d:1", i), ""))
 	}
 	l.forget("alice-token")
-	refusal(t, serve(h, browserRequest("GET", "/app.js", "192.0.2.52:1", "alice-token")), "global")
+	refusal(t, serve(h, browserRequest("GET", "/v1/projects", "192.0.2.52:1", "alice-token")), "global")
 	if l.anonClients.Len() > limitClientKeys || len(l.hints) != 1 {
 		t.Fatal("limiter state", l.anonClients.Len(), len(l.hints))
 	}
