@@ -418,6 +418,17 @@ class UnchangedPayloads(unittest.TestCase):
         for name, digest in UNCHANGED.items():
             self.assertEqual(sha(QGA / name), digest, name)
 
+    def test_runbook_pins_match_files(self):
+        rows = runbook_pins()
+        expected = set(UNCHANGED) | {'operator/' + p.name for p in OPS.iterdir() if p.is_file() and not p.name.startswith('.')}
+        expected.add('scripts/lab/test_m3_lab02_operator_helpers.py')
+        self.assertEqual(set(rows), expected, 'every payload and helper needs exactly one runbook pin')
+        for name, value in rows.items():
+            if name in UNCHANGED:
+                self.assertEqual(value, UNCHANGED[name], name)
+            if value != PLACEHOLDER or name in UNCHANGED:
+                self.assertEqual(value, sha(pinned_path(name)), name)
+
 
 if __name__ == '__main__':
     unittest.main()
