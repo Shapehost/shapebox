@@ -86,6 +86,10 @@ func rebootCollectionHolds(ctx context.Context, tx *sql.Tx, machine, project, no
 	if e != nil {
 		return out, e
 	}
+	// A copy is excluded below as released only by its exact typed disposal.
+	if e = rebootCollectionDisposedCopiesBound(ctx, tx, machine); e != nil {
+		return out, e
+	}
 	rows, e = tx.QueryContext(ctx, `SELECT a.operation_id,a.checkpoint_id,a.additional_disk_mib,a.project_id=$2 AND a.node_id=$3 FROM checkpoint_resume_attempts a WHERE a.machine_id=$1 AND a.additional_disk_mib>0 AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id) ORDER BY a.operation_id FOR UPDATE OF a`, machine, project, node)
 	if e != nil {
 		return out, e

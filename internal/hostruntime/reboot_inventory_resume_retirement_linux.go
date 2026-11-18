@@ -382,8 +382,10 @@ func sameRetryOwnership(retry *checkpoint.Ownership, o checkpoint.Ownership, his
 // bindOwnership requires every retired attempt named by a checkpoint's
 // ownership to be an exact local receipt, in order, each claimed against the
 // ownership history that preceded it. A retry claimant must name the full
-// current history. The final-disposal phase is not yet inventoried.
-func (h *inventoryResumeHistory) bindOwnership(base string, m checkpoint.Manifest, o checkpoint.Ownership, resumes map[string]ResumeCommand, s *recoveryInventorySnapshot) error {
+// current history. The final-disposal phase (retired) is accepted only as the
+// ownership of a completed version 2 collection (collected), whose resume
+// disposal references inspectCheckpointCollections binds to typed receipts.
+func (h *inventoryResumeHistory) bindOwnership(base string, m checkpoint.Manifest, o checkpoint.Ownership, resumes map[string]ResumeCommand, s *recoveryInventorySnapshot, collected bool) error {
 	h.ownerships[m.CheckpointID] = o
 	if o.Resume != nil {
 		claimant, ok := resumes[o.Resume.OperationID]
@@ -395,8 +397,8 @@ func (h *inventoryResumeHistory) bindOwnership(base string, m checkpoint.Manifes
 	if o.Version != 2 {
 		return nil
 	}
-	if o.Phase == "retired" {
-		return inventoryFailure("retirement after resume disposals not inventoried")
+	if (o.Phase == "retired") != collected {
+		return inventoryFailure("retirement after resume disposals without exact collection")
 	}
 	ownership := base + "checkpoint-artifacts/" + m.CheckpointID + ".ownership.json"
 	for i, attempt := range o.RetiredAttempts {

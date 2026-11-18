@@ -31,6 +31,13 @@ func ValidateCollectionSnapshot(intentRaw, collectedRaw, provenanceRaw []byte, e
 	if !decodeCanonical(intentRaw, &in) || !decodeCanonical(collectedRaw, &result) || !in.validWithOwner(uint32(os.Geteuid()), historicalGID) || in.Integrity != nil || !in.Manifest.Equal(expected.Manifest) || !sameCollectionOwnership(in.Ownership, ownership) {
 		return ErrRecoveryRequired
 	}
+	// The live store refuses a receipt whose intent carried another disposal
+	// chain (collectWithIntegrityAndDisposals). The version follows from the
+	// references and the ownership version, both already bound. A version 1
+	// intent has no references, so this changes nothing for version 1 history.
+	if !sameResumeDisposals(in.ResumeDisposals, expected.ResumeDisposals) {
+		return ErrRecoveryRequired
+	}
 	got, e := json.Marshal(result)
 	want, e2 := json.Marshal(expected)
 	if e != nil || e2 != nil || !bytes.Equal(got, want) {
