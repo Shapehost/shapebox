@@ -24,7 +24,7 @@ record.
 | --- | --- |
 | No private vulnerability-reporting channel. The channel, acknowledgement target and disclosure window are owner placeholders. | [SECURITY.md](../../SECURITY.md) |
 | Support window, backport policy and end-of-life notice period are undecided (owner decision). | [supported versions](../supported-versions.md#open-decisions-for-the-owner) |
-| Request-limit defaults are untuned: only local in-process measurements exist, no lab-host, real-proxy or browser-population load test. Limits are per process. During a flood of the login page itself a browser at an unknown address cannot load the login form, and during a forged preview flood new previews cannot open (known addresses and recognized preview sessions keep service). | [request limits](request-limits.md#not-covered) |
+| Request-limit defaults are untuned: only local in-process measurements exist, no lab-host, real-proxy or browser-population load test. The in-process limits and global ceilings are per process; the abuse budgets (login and password attempts per address and per account, node redeem per address, ticket issuance and expensive project mutations per user) are shared across processes and restarts in PostgreSQL, tested only with several limiter instances on one containerized database, and `project_mutation` fails open to the per-process limit when the limiter table is unavailable. During a flood of the login page itself a browser at an unknown address cannot load the login form, and during a forged preview flood new previews cannot open (known addresses and recognized preview sessions keep service). | [request limits](request-limits.md#not-covered) |
 
 ## Install
 

@@ -107,6 +107,9 @@ func TestLoginPageAssetsCoverTheWholePageWithoutDatabase(t *testing.T) {
 	if n := db.n.Load(); n != 0 {
 		t.Fatalf("login page class touched the database %d times", n)
 	}
+	if n := h.shared.Calls(); n != 0 {
+		t.Fatalf("login page class charged the shared PostgreSQL tier %d times", n)
+	}
 	d := config.DefaultRequestLimits()
 	for name, burst := range map[string]float64{"client": d.Client.Burst, "login_page_global": d.LoginPageGlobal.Burst, "reserve share": loginPageReserveClient.Burst, "reserve": loginPageReserve.Burst} {
 		if float64(len(paths)) > burst {

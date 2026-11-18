@@ -58,6 +58,10 @@ type Project struct {
 }
 
 func NewService(db *sql.DB) *Service { return &Service{db: db, kdf: make(chan struct{}, 2)} }
+
+// Database returns the service's pool. The HTTP layer charges the shared
+// request-rate budgets (internal/sharedlimit) on the same database.
+func (s *Service) Database() *sql.DB { return s.db }
 func GenerateToken() (string, error) {
 	b := make([]byte, 32)
 	if _, err := rand.Read(b); err != nil {

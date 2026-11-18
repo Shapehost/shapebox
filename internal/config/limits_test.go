@@ -116,3 +116,48 @@ func TestLoginPageAndPreviewLimitsDefaultOverrideAndValidate(t *testing.T) {
 		t.Fatal("unknown preview limit field accepted")
 	}
 }
+
+// The shared per-user budgets default safely, can be overridden field by
+// field, cannot be disabled and reject unknown fields.
+func TestSharedLimitsDefaultOverrideAndValidate(t *testing.T) {
+	base := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "http://127.0.0.1:8443", DatabaseURLFile: "/private/db", DevLoopback: true}
+	d := DefaultRequestLimits()
+	if d.Shared.Validate() != nil || base.RequestLimits().Shared != d.Shared || d.Shared.TicketIssue != (ratelimit.Rate{Burst: 60, PerSecond: 1}) || d.Shared.ProjectMutation != (ratelimit.Rate{Burst: 30, PerSecond: 0.5}) {
+		t.Fatal("defaults", d.Shared)
+	}
+	ok := base
+	ok.Limits = &RequestLimitsConfig{Shared: &SharedLimitsConfig{ProjectMutation: &RateConfig{Burst: 5, PerSecond: 0.25}}}
+	slow := base
+	slow.Limits = &RequestLimitsConfig{Shared: &SharedLimitsConfig{ProjectMutation: &RateConfig{Burst: 1, PerSecond: 1.0 / (365 * 86400)}}}
+	if slow.Validate() != nil {
+		t.Fatal("one mutation a year rejected")
+	}
+	got := ok.RequestLimits()
+	if ok.Validate() != nil || got.Shared.ProjectMutation != (ratelimit.Rate{Burst: 5, PerSecond: 0.25}) || got.Shared.TicketIssue != d.Shared.TicketIssue {
+		t.Fatal("override", got.Shared)
+	}
+	for _, l := range []SharedLimitsConfig{
+		{TicketIssue: &RateConfig{}},
+		{TicketIssue: &RateConfig{Burst: 1, PerSecond: 0}},
+		{ProjectMutation: &RateConfig{Burst: 0, PerSecond: 1}},
+		{ProjectMutation: &RateConfig{Burst: ratelimit.MaxBurst + 1, PerSecond: 1}},
+		// Refill slower than 366 days would overflow the database interval;
+		// the fail-open project_mutation class would then never be charged.
+		{ProjectMutation: &RateConfig{Burst: 2, PerSecond: 1e-13}},
+		{TicketIssue: &RateConfig{Burst: 32, PerSecond: 1e-6}},
+	} {
+		bad := base
+		v := l
+		bad.Limits = &RequestLimitsConfig{Shared: &v}
+		if bad.Validate() == nil {
+			t.Fatalf("accepted %+v", l)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if e := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"http://127.0.0.1:8443","database_url_file":"/private/db","dev_loopback":true,"request_limits":{"shared":{"login":{"burst":5,"per_second":1}}}}`), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Load(path); e == nil {
+		t.Fatal("unknown shared limit field accepted")
+	}
+}

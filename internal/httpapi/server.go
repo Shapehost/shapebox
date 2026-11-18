@@ -22,6 +22,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/sharedlimit"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
@@ -61,6 +62,8 @@ type Handler struct {
 	mu                                          sync.Mutex
 	login, redeem                               *throttle
 	limits                                      *requestLimiter
+	shared                                      *sharedlimit.Limiter
+	sharedClasses                               sharedClasses
 	forwarding                                  forwarding
 }
 
@@ -91,7 +94,7 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 	if err := limits.Validate(); err != nil {
 		return nil, err
 	}
-	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), readiness: &readinessState{}}
+	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), shared: sharedlimit.New(service.Database()), sharedClasses: newSharedClasses(limits.Shared), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -280,6 +283,11 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			throttled(w)
 			return
 		}
+		// Second tier: the same address and account budgets across every
+		// control-plane process and restarts (shared_limits.go).
+		if !h.admitSharedCredential(w, r, sharedAddress(h.sharedClasses.loginAddress, r), h.sharedAccount(account)) {
+			return
+		}
 		var result auth.LoginResult
 		var err error
 		if r.URL.Path == "/v1/bootstrap" {
@@ -328,6 +336,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	if !h.admitSharedUser(w, r, principal.User.ID) {
+		return
+	}
 	if h.rebootRequest(w, r, principal.User.ID) || h.checkpointTransitionCheckpointRequest(w, r, principal.User.ID) || h.checkpointTransitionRecoveryRequest(w, r, principal.User.ID) || h.checkpointTransitionRequest(w, r, principal.User.ID) || h.provisioningRequest(w, r, token) || h.androidRequest(w, r, principal) || h.idleRequest(w, r, principal) || h.checkpointRequest(w, r, principal.User.ID) || h.previewRequest(w, r, principal) || h.fileStreamRequest(w, r, principal) || h.snapshotRecoveryRequest(w, r, principal.User.ID) || h.publicationRequest(w, r, principal.User.ID) || h.snapshotRequest(w, r, principal.User.ID) || h.desktopRequest(w, r, principal) || h.terminalRequest(w, r, principal) || h.guestFileRequest(w, r, principal.User.ID) || h.guestExecRequest(w, r, principal.User.ID) || h.machineAdmissionRequest(w, r, principal.User.ID) || h.adminArtifactPolicyRequest(w, r, principal.User.ID) || h.nodeMaintenanceRequest(w, r, principal.User.ID) || h.adminNodeRequest(w, r, principal.User.ID) {
 		return
 	}
@@ -344,6 +355,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/account/password":
 		if !h.login.admitClient(r) || !h.login.admitAccount("user:"+principal.User.ID) {
 			throttled(w)
+			return
+		}
+		if !h.admitSharedCredential(w, r, sharedAddress(h.sharedClasses.loginAddress, r), h.sharedAccount("user:"+principal.User.ID)) {
 			return
 		}
 		var input struct {

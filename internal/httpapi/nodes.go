@@ -40,6 +40,9 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 			throttled(w)
 			return
 		}
+		if !h.admitSharedCredential(w, r, sharedAddress(h.sharedClasses.redeem, r)) {
+			return
+		}
 		var input struct {
 			Token string `json:"token"`
 			CSR   string `json:"csr_pem"`
