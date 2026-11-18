@@ -113,8 +113,8 @@ Both items stay open. Run them after a passing step-3 rerun, in the
 ## After the step-3 rerun (07:21–07:36 UTC)
 
 The [step-3 rerun](m3-lab02-step3-rerun-2026-11-18.md) used the PR #390 adapter.
-It failed in its first browser phase, because the executor container ran out of
-memory. Its machine `fffa5178…` was settled with an ordinary delete. Following
+It failed in its first browser phase, because the Colima VM hosting the browser
+executor ran out of memory and its global OOM killer killed the executor. Its machine `fffa5178…` was settled with an ordinary delete. Following
 the stop-on-failure rule, neither remaining M1 item was run:
 
 | Item | Outcome |

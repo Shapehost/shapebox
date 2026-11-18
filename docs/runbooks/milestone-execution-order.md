@@ -160,7 +160,7 @@ schema does not make concurrent installations safe.
    - fresh create: pass;
    - install of the initially absent `hello=2.10-3build1`: pass;
    - CLI files with an independent hash: pass;
-   - browser terminal and files: not credited. The executor container hit its 768 MiB limit (11 OOM events, exit 137 after 392 s) before any browser file stream opened;
+   - browser terminal and files: not credited. The Colima VM ran out of memory and its global OOM killer killed executor processes (11 Docker `oom` events, exit 137 after 392 s) before any browser file stream opened; the container's 768 MiB limit was not the cause;
    - desktop reconnect, cold-start persistence and cross-project/session denial: not reached.
 
    The machine was settled with an ordinary delete (`runtime_drained`, 0 retained
@@ -168,8 +168,9 @@ schema does not make concurrent installations safe.
    are retained.
    [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
    rediscovery and node revocation are still not run.
-   Next: a reviewed executor memory fix (new pins), then restage, revalidate and
-   run once.
+   Next: the executor memory change (PR #396: VM memory admission and
+   kill-surviving diagnostics, new adapter and `stage.py` pins) is merged.
+   Quiesce the Colima VM, restage, revalidate and run once.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

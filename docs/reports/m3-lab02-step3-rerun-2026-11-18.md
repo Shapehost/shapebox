@@ -1,14 +1,15 @@
-# M3 on lab02, step 3 rerun: ordinary-user workflow (failed: browser executor out of memory)
+# M3 on lab02, step 3 rerun: ordinary-user workflow (failed: browser executor killed by a VM-wide OOM)
 
 18 November 2026, 07:21–07:36 UTC, on the [installation that is Ready](m3-lab02-install-2026-11-18.md).
 This is the single rerun after the adapter upload-status fix (PR #390). The
 [first run](m3-lab02-step3-run-2026-11-18.md) failed in the adapter's file stage.
 
 **Outcome: failed.** The workflow ran once. It stopped in the first browser phase
-(`initial`). The executor container hit its 768 MiB memory limit repeatedly. Docker
-then killed it (exit 137) before the adapter wrote any phase receipt or failure
-record. The runner reported `Browser worker ended without acknowledgement` and
-kept the machine. The machine was settled with an ordinary `vmctl user delete`.
+(`initial`). The Colima VM that hosts the executor ran out of memory, and its
+global OOM killer repeatedly killed executor processes; the container exited 137
+before the adapter wrote any phase receipt or failure record. The container's own
+768 MiB limit did not trigger an OOM. The runner reported `Browser worker ended
+without acknowledgement` and kept the machine. The machine was settled with an ordinary `vmctl user delete`.
 Nothing was rerun or worked around.
 
 **Step 3 is not DONE.** Persistent M1 live-machine rediscovery (B) and node
@@ -76,33 +77,41 @@ first run, terminal plus the browser download took about 26 s, with no OOM.
 | Cold-start persistence | **Not reached** (no stop or start was issued) |
 | Cross-project attach/ticket denial and session revocation | **Not reached** in the browser. The runner's foreign inventory denial passed (a real refusal), but that alone does not satisfy this item. Desktop-session revocation was not reached |
 
-## Cause: the executor container ran out of memory
+## Cause: the Colima VM ran out of memory (global OOM)
 
-Recorded facts:
+Recorded during the run:
 
 - The executor fixes the container to 2 CPUs, `--memory 768m`, 128 PIDs and `--shm-size 128m`.
 - Docker reported 11 `oom` events, starting 84 s after the container started, and then a `die` with exit code 137 at 392 s.
-- The Colima VM has 4 GiB and 6 CPUs. It was also running 15 unrelated containers at the time.
+- The Colima VM has 4 GiB (no swap) and 6 CPUs. It was also running 15 unrelated containers at the time.
 
-The `oom` events and exit 137 belong to this container's own cgroup limit. They do
-not show that the VM itself ran out of memory.
+Established afterwards from the Colima VM's kernel journal (PR #396, see
+[Executor memory and the shared Colima VM](../runbooks/m3-loopback-origin.md#executor-memory-and-the-shared-colima-vm)):
 
-What is not known:
+- Every kill of an executor process from 07:27:03 to 07:32:10 UTC was a **global**
+  OOM (`constraint=CONSTRAINT_NONE`, `global_oom`). There was no memcg OOM: the
+  container's 768 MiB limit did not trigger any kill.
+- Chromium renderers (`oom_score_adj` 300) and helpers (200) were killed first,
+  then node at 07:32:10, which matches the Docker `die` with exit 137. The Docker
+  `oom` events are consistent with these kills being counted in the container's
+  cgroup (`oom_kill`), whichever OOM killer made them.
+- Unrelated postgres and Go `compile` processes were killed in the same minutes,
+  so the VM as a whole was exhausted.
 
-- Why this run needed more than the first run's browser phase, which reached the file stage in about 30 s without an `oom` event.
-- Which Chromium process was killed first. Chromium can lose renderers to OOM and keep running, which fits the gap between the first `oom` and the `die`.
+Nothing indicates that the adapter needed more memory than in the first run. A
+loopback synthetic measurement of the same executor (PR #396, not lab
+acceptance) peaked at 383–484 MiB of non-reclaimable memory across all three
+phases, with no memcg OOM. Why the VM had less free memory than during the first
+run is not recorded. Source reading of the #390 diff also finds no unbounded
+loop before `file_browser`.
 
-Source reading of the #390 diff finds no obvious unbounded loop before
-`file_browser`. The new generation-bound row locator matches the dashboard's
-`Generation` `<dt>`/`<dd>` pair.
-
-A fix needs a reviewed change, so **none was made here.** Options:
-
-- raise the container memory limit in `executor.py`, which changes the `88d9aa3e…` pin;
-- lower the adapter's browser memory use;
-- capture memory and stage diagnostics that survive an OOM kill.
-
-A rerun then needs a new staging and validation.
+**Fix (PR #396, merged; adapter and its `stage.py` pin only, `executor.py`
+unchanged at `88d9aa3e…`):** the
+adapter refuses a phase before Chromium starts when the VM cannot fund the
+container plus a reserve, records its stage and memory in a progress file that
+survives a kill, and writes its failure record before closing the browser. It
+also corrects the cross-project upgrade probe, which would not have trusted the
+private CA. A rerun needs a quiesced VM, a new staging and validation.
 
 ## Settlement through ordinary product commands
 

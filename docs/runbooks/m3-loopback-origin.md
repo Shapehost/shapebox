@@ -169,10 +169,12 @@ adapter and replaced those three pins.
 from `bc40b917` into a new directory. Every hash matched, the manifest had no
 `adapter_source_commit`, and `validate.py` passed 7/7. The single
 [rerun](../reports/m3-lab02-step3-rerun-2026-11-18.md) then failed in the
-`initial` browser phase. The executor container (`--memory 768m`) had repeated
-OOM kills and Docker killed it with exit 137 after 392 s, before any browser file
-stream opened. A fix changes `executor.py` (memory limit) or adapter memory use,
-and therefore this pin table. Restage and revalidate before another run.
+`initial` browser phase. The Colima VM's global OOM killer (not the container's
+`--memory 768m` limit) repeatedly killed executor processes, and the container
+exited 137 after 392 s, before any browser file stream opened. PR #396 changed
+the adapter and `stage.py` pins (`executor.py` unchanged); see
+[Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
+Restage and revalidate before another run.
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
