@@ -191,6 +191,19 @@ implicated. Before another run, reviewers decide between a product fix and a
 start-after-rotation gate (compare the node's `certificate_expires_at` with the
 expected run length; rotation happens 15 minutes before expiry).
 
+**Rerun 4 at 11:02–11:06 UTC on 18 November** used the same executor pins and
+the runner pin `cdfef15d…`. They were restaged from `5c7ba1bd` into a new
+directory. Every hash matched and `validate.py` passed 7/7. The run was on
+release `f0544afa` (#407 is not deployed) and started under the operator rotation
+gate, 1 min 52 s after a rotation. The single
+[rerun 4](../reports/m3-lab02-step3-rerun4-2026-11-18.md) failed in the
+`initial` phase at `desktop_control` (`browser_timeout`). It had no rotation and
+no memory pressure. It got past `terminal_persistence` and `file_browser`. The
+first `memory_probe.py` run exited 1: a renderer killed during `desktop_control`
+left a Playwright call hanging, so no failure record was written. A second run
+exited 0. Both findings are recorded in that report for review before another
+run.
+
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.

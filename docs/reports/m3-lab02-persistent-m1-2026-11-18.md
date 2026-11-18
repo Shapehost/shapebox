@@ -157,3 +157,38 @@ State at the end of the session:
 - the inventory holds only the deleted machines `35719436…`, `fffa5178…` and `94c5e927…`. The maintenance plan shows `machines: []`, `runtime_drained: true` and `retained_disks: 0`.
 
 Both items stay open.
+
+## After the step-3 rerun 4 (10:28–11:41 UTC)
+
+The [step-3 rerun 4](m3-lab02-step3-rerun4-2026-11-18.md) ran on release
+`f0544afa`. That release does not include the merged relay rotation fix (PR #407),
+so the run was started under an operator timing gate: 1 min 52 s after the node
+certificate rotation at 11:00:31, with the next rotation expected at about
+11:45:31. No rotation occurred during the run, and memory was not a factor. The
+run failed in its first browser phase, at the adapter's `desktop_control` stage
+(`browser_timeout`), after the create, the detached package install, the CLI
+files and the adapter's terminal and browser-file stages. Machine `9f38618a…` was
+settled with an ordinary delete. Following the stop-on-failure rule, neither
+remaining M1 item was run:
+
+| Item | Outcome |
+| --- | --- |
+| Live-machine rediscovery across a restart of both sides | **Not run.** It requires a passing workflow first. No CP, helper or node restart was performed in this session. The restart payloads `m1-restart-cp.sh` (`127d7a41…`) and `m1-restart-node.sh` (`3b5ef655…`) are committed under `scripts/lab/m3_lab02_qga/` for a later run, but were not sent |
+| Node revocation | **Not run.** It ends node `a29b9f46…` permanently. It must follow a passing workflow and rediscovery, and identity must not be recreated |
+
+Rotation is recorded for the restart item. The node-agent journal shows the
+relays dropping and reconnecting "without replay" at 09:30:00, 10:15:18 and
+11:00:33, about every 45 minutes. Node identity, Ready state and sequence
+continuity were preserved each time.
+
+State at the end of the session (11:40 UTC):
+
+- node `a29b9f4691c8a799a6e3359ac8bf3351`, Ready at sequence 485, policy
+  approved, smoke current, certificate expiry 12:00:31;
+- CP, helper and node with unchanged PIDs (39958, 40035, 40053) and `NRestarts=0`;
+  boot `d7a1d856…`, with no `reboot-required`;
+- the inventory holds only the deleted machines `35719436…`, `fffa5178…`,
+  `94c5e927…` and `9f38618a…`. The maintenance plan shows `machines: []`,
+  `runtime_drained: true` and `retained_disks: 0`.
+
+Both items stay open.
