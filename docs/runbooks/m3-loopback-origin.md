@@ -108,9 +108,10 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-**Current pins: desktop control readiness and crash signal (head and merge
-`<pinned at merge>`; adapter `<pinned at merge>`, `stage.py`
-`<pinned at merge>`).** Step-3 rerun 4 timed out in the adapter's first desktop
+**Current pins: desktop control readiness and crash signal, PR #417 (head
+`9ea7919c`, merge `78718e18`; adapter `0387f262…`, `stage.py` `6156fa6e…`).
+Verified from the files at the merge commit and unchanged at `930cfc6a` (PR #415
+merge).** Step-3 rerun 4 timed out in the adapter's first desktop
 check (`desktop_control`, `browser_timeout`) with no error text. The adapter
 pressed Alt+F2, typed `xfce4-terminal`, waited a fixed 2 s and typed the control
 marker. The desktop image (`build-desktop-rootfs.sh`) does not install
@@ -204,8 +205,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
-| `scripts/lab/m3_browser_executor/stage.py` | `<pinned at merge>` (was `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1`) |
-| `scripts/lab/persistent_workflow_browser.mjs` | `<pinned at merge>` (was `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027`) |
+| `scripts/lab/m3_browser_executor/stage.py` | `6156fa6eb44a4a53e81a874f7fdc2825d10d819f7fd424cfaf74deaaa6592e72` (was `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1`) |
+| `scripts/lab/persistent_workflow_browser.mjs` | `0387f2622fcee84661038ad457b427ac872d99d72b62c0972825261aef9b63db` (was `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027`) |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
@@ -255,6 +256,9 @@ exited 0. Both findings are recorded in that report for review before another
 run. PR #417 addresses both.
 
 ### lab02 QGA payload and operator helper pins
+
+Merged in PR #415 (head `bac5c82d`, merge `930cfc6a`); every row below was
+verified against the files at the merge commit.
 
 The scripts that rerun 4 sent or ran are committed in
 [`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
