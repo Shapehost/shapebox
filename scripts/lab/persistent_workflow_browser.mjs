@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Actual dashboard acceptance adapter. No SQL, service access or existing browser adoption.
 import assert from 'node:assert/strict';
-import {readFile,writeFile,lstat,realpath,open} from 'node:fs/promises';
+import {readFile,writeFile,lstat,realpath,open,rename} from 'node:fs/promises';
+import {constants} from 'node:fs';
 import {dirname,resolve,isAbsolute,join} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {createHash,randomBytes} from 'node:crypto';
@@ -53,6 +54,58 @@ async function tlsSession(q,role){
  return s;
 }
 
+// Host memory admission and diagnostics. The executor container shares the
+// Colima VM (about 3.8 GiB, no swap) with unrelated containers. On 18 November
+// the VM's global OOM killer (not the container's 768 MiB limit) killed this
+// browser: Chromium marks renderers oom_score_adj 300 and helpers 200, so they
+// are the first victims whoever exhausts the VM. Inside the container
+// /proc/meminfo reports the VM; the cgroup files report this container.
+const MiB=1048576;
+export const executorCapMiB=768,hostReserveMiB=256;
+async function optional(read,path){try{return String(await read(path,'utf8'));}catch{return null;}}
+export async function memorySnapshot(read=readFile){
+ const [meminfo,current,peak,max,events,pressure]=await Promise.all(['/proc/meminfo','/sys/fs/cgroup/memory.current','/sys/fs/cgroup/memory.peak','/sys/fs/cgroup/memory.max','/sys/fs/cgroup/memory.events','/proc/pressure/memory'].map(p=>optional(read,p)));
+ const kib=key=>{const m=meminfo&&new RegExp('^'+key+':\\s+(\\d+) kB$','m').exec(meminfo);return m?Math.floor(Number(m[1])/1024):null;};
+ const bytes=v=>v!==null&&/^\d+\s*$/.test(v)?Math.floor(Number(v)/MiB):null;
+ const count=key=>{const m=events&&new RegExp('^'+key+' (\\d+)$','m').exec(events);return m?Number(m[1]):null;};
+ const full=pressure&&/^full avg10=([0-9.]+)/m.exec(pressure);
+ return {host_available_mib:kib('MemAvailable'),host_total_mib:kib('MemTotal'),host_pressure_full_avg10:full?Number(full[1]):null,container_current_mib:bytes(current),container_peak_mib:bytes(peak),container_max_mib:bytes(max),container_oom:count('oom'),container_oom_kill:count('oom_kill')};
+}
+// The VM must be able to fund this container up to its own cap and still keep
+// a reserve for its kernel, dockerd and the other containers. Without
+// /proc/meminfo (not Linux) there is nothing to measure and admission is not
+// checked; the M3 executor always runs on Linux.
+export function memoryAdmission(s){
+ if(!Number.isSafeInteger(s?.host_available_mib))return {checked:false,admitted:true};
+ const cap=Number.isSafeInteger(s.container_max_mib)?s.container_max_mib:executorCapMiB;
+ const required=Math.max(0,cap-(s.container_current_mib??0))+hostReserveMiB;
+ return {checked:true,admitted:s.host_available_mib>=required,required_mib:required,available_mib:s.host_available_mib};
+}
+export function failureClassification(error,crashes=0){
+ if(error?.code==='HOST_MEMORY_UNAVAILABLE')return 'host_memory_unavailable';
+ if(crashes>0)return 'browser_process_killed';
+ return error?.name==='TimeoutError'?'browser_timeout':'browser_check_failed';
+}
+// Replaced on each update and never followed through a symlink. The adapter
+// keeps its stage in memory, so this file is what survives a SIGKILL.
+async function replacePrivate(path,value){
+ const temporary=path+'.tmp';const f=await open(temporary,constants.O_WRONLY|constants.O_CREAT|constants.O_TRUNC|constants.O_NOFOLLOW,0o600);
+ try{await f.writeFile(JSON.stringify(value));}finally{await f.close();}
+ await rename(temporary,path);
+}
+// A native upgrade request records actual authorization rejection; a socket
+// error alone could be a network failure. Node trusts only the supplied CA
+// (as the session preflight does): Playwright's context.request is Node-side
+// and ignores the browser's NSS trust, so it cannot reach a private-CA origin.
+// The ticket never enters a URL or log.
+export async function upgradeStatus(q,cookie,path){
+ await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
+ return new Promise((done,fail)=>{
+  const req=https.request(q.origin+path,{ca,agent:false,timeout:15000,headers:{Cookie:'__Host-agents-cloud='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'agents-cloud-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
+  req.on('upgrade',(res,socket)=>{socket.destroy();done(res.statusCode);});req.on('timeout',()=>req.destroy(Error('upgrade probe timeout')));req.on('error',fail);req.end();
+ });
+}
+
 // Observe actual transport closure; do not change dashboard/controller state.
 export function socketObserver(){
  const Native=window.WebSocket;window.__workflowSockets=[];
@@ -98,17 +151,23 @@ export function transferOutcome(s,previousId,action){
 }
 
 export class BrowserAdapter{
- constructor(loader=loadBrowser){this.loader=loader;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.stage='initializing';this.negative=false;this.keepalive=null;this.closed=false;}
+ constructor(loader=loadBrowser,memory=memorySnapshot){this.loader=loader;this.memory=memory;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this.negative=false;this.keepalive=null;this.closed=false;}
+ get stage(){return this._stage;}
+ set stage(value){this._stage=value;this.report();}
+ // Stage, elapsed time and memory go to <phase>-browser-progress.json on every
+ // stage change and every 5 s. Diagnostic only: a write error never fails a phase.
+ report(){const run=this.run;if(!run)return;const stage=this._stage;this.writing=this.writing.then(async()=>replacePrivate(run.path,{version:1,phase:run.phase,receipt_id:run.receipt_id,stage,elapsed_ms:Date.now()-run.started,renderer_crashes:this.crashes,admission:run.admission,memory:await this.memory()})).catch(()=>{});return this.writing;}
+ watch(page){page.on('crash',()=>{this.crashes++;this.report();});}
  async api(page,path,method='GET',body){return page.evaluate(async({path,method,body})=>{const headers={};if(method!=='GET'){const s=await fetch('/v1/session',{credentials:'same-origin'});if(s.status!==200)return {status:s.status};const v=await s.json();headers['X-CSRF-Token']=v.csrf;headers['Content-Type']='application/json';}const r=await fetch(path,{method,headers,credentials:'same-origin',body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}return {status:r.status,data};},{path,method,body});}
  async setup(q){
   const sessions={};for(const role of ['operator','viewer','foreign'])sessions[role]=await tlsSession(q,role);
   const {chromium}=await this.loader(process.env.AGENTS_CLOUD_PLAYWRIGHT_MODULE);
   // Uses normal browser trust. Never --ignore-certificate-errors or ignoreHTTPSErrors.
-  this.browser=await chromium.launch({headless:true});
+  this.browser=await chromium.launch({headless:true});this.browser.on('disconnected',()=>{if(!this.closed){this.crashes++;this.report();}});
   for(const role of ['operator','viewer','foreign']){
    const context=await this.browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true,ignoreHTTPSErrors:false});this.contexts[role]=context;
    await context.addCookies([{name:'__Host-agents-cloud',value:sessions[role].cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
-   await context.addInitScript(socketObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;
+   await context.addInitScript(socketObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
    page.on('pageerror',()=>{if(!this.negative)this.failures++;});page.on('console',m=>{if(m.type()==='error'&&!this.negative)this.failures++;});
    await page.goto(q.origin);await page.locator('#workspace').waitFor({state:'visible'});
    const session=await this.api(page,'/v1/session');assert(session.status===200&&session.data.user.id===q.profiles[role].user_id&&!session.data.user.platform_admin,'browser session identity differs');
@@ -186,16 +245,14 @@ export class BrowserAdapter{
   const issued=await this.api(op,path+'/tickets','POST',{});assert.equal(issued.status,201);assert(typeof issued.data.ticket==='string'&&issued.data.ticket);
   this.negative=true;try{
    const denied=await this.api(foreign,path);assert.equal(denied.status,403);
-   // A native upgrade request records actual authorization rejection; a socket
-   // error alone could be a network failure. Token never enters a URL or log.
-   const response=await this.contexts.foreign.request.get(q.origin+path+'/attach',{headers:{Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'agents-cloud-desktop-v1'}});assert.equal(response.status(),403);checks.cross_project_attach_denied=true;
+   const foreignSession=await tlsSession(q,'foreign');assert.equal(await upgradeStatus(q,foreignSession.cookie,path+'/attach'),403);checks.cross_project_attach_denied=true;
    const attempt=await foreign.evaluate(({path,ticket})=>new Promise((done,fail)=>{let opened=false;const socket=new WebSocket('wss://'+location.host+path+'/attach','agents-cloud-desktop-v1');const timer=setTimeout(()=>{socket.close();fail(Error('foreign socket timeout'));},5000);socket.onopen=()=>{opened=true;socket.send(JSON.stringify({ticket}));};socket.onmessage=()=>{clearTimeout(timer);socket.close();fail(Error('foreign stream admitted'));};socket.onerror=()=>{};socket.onclose=()=>{clearTimeout(timer);done({closed:true,opened});};}),{path,ticket:issued.data.ticket});assert(attempt.closed);checks.cross_project_ticket_denied=true;
   }finally{this.negative=false;await this.api(op,path,'DELETE',{});}
  }
  async startProbe(q){
   // Independent normal-API RFB session remains open while the outer runner stops
   // the VM. Unlike a dashboard panel, it cannot self-close on inventory polling.
-  const page=await this.contexts.operator.newPage();page.setDefaultTimeout(20000);await page.goto(q.origin);
+  const page=await this.contexts.operator.newPage();page.setDefaultTimeout(20000);this.watch(page);await page.goto(q.origin);
   const base='/v1/projects/'+q.project_id+'/machines/'+q.machine_id+'/desktops';const c=await this.api(page,base,'POST',{key:randomBytes(16).toString('hex'),mode:'control'});assert.equal(c.status,202);const path=base+'/'+c.data.desktop.id;const t=await this.api(page,path+'/tickets','POST',{});assert.equal(t.status,201);
   await page.evaluate(async({path,ticket})=>{const {default:RFB}=await import('/vendor/novnc/core/rfb.js');const target=document.createElement('div');document.body.append(target);const socket=new WebSocket('wss://'+location.host+path+'/attach','agents-cloud-desktop-v1');socket.binaryType='arraybuffer';await new Promise((done,fail)=>{socket.onopen=()=>{socket.send(JSON.stringify({ticket}));const rfb=new RFB(target,socket,{shared:true});window.__workflowProbe=rfb;rfb.addEventListener('connect',done);rfb.addEventListener('securityfailure',()=>fail(Error('RFB refused')));};socket.onerror=()=>fail(Error('RFB socket failed'));setTimeout(()=>fail(Error('RFB deadline')),15000);});},{path,ticket:t.data.ticket});
   const socket=await this.currentDesktop(page);assert(socket);this.probe={page,path,index:socket.index,generation:q.generation};
@@ -219,23 +276,34 @@ export class BrowserAdapter{
  }
  async phase(requestPath,nonce){
   await privateFile(dirname(requestPath),true);const q=validateRequest(await readPrivate(requestPath));assert(q.receipt_id===nonce,'transport nonce differs');assert(dirname(q.receipt_path)===dirname(requestPath),'receipt escapes private run');validateNext(this.previous,q);const checks={};
+  this.run={phase:q.phase,receipt_id:q.receipt_id,started:Date.now(),path:join(dirname(requestPath),q.phase+'-browser-progress.json'),admission:null};
+  this.ticker=setInterval(()=>this.report(),5000);this.ticker.unref?.();
   try{
-   if(!this.browser)await this.setup(q);
-   if(q.phase!=='initial')await this.previousClosed(q,checks);
+   // Deletion only closes resources, so it is never refused for memory.
+   if(q.phase!=='deleted'){this.stage='memory_admission';const admission=memoryAdmission(await this.memory());this.run.admission=admission;if(!admission.admitted){const e=Error('host memory unavailable');e.code='HOST_MEMORY_UNAVAILABLE';throw e;}}
+   this.stage='browser_setup';if(!this.browser)await this.setup(q);
+   if(q.phase!=='initial'){this.stage='lifecycle_closure';await this.previousClosed(q,checks);}
    if(q.phase==='deleted'){await this.close();checks.executor_owned_sessions_closed=true;}
    else{
-    await this.select(this.pages.operator,q);
+    this.stage='machine_row';await this.select(this.pages.operator,q);
     await this.terminalPersistence(this.pages.operator,q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
     assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
-    await this.startProbe(q);
+    this.stage='lifecycle_probe';await this.startProbe(q);
     const png=await this.pages.operator.screenshot();const image=join(dirname(requestPath),q.phase+'-browser.png');await writeFile(image,png,{flag:'wx',mode:0o600});
     await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
    }
    validateChecks(q,checks);const receipt={project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,phase:q.phase,receipt_id:q.receipt_id,checks};const f=await open(q.receipt_path,'wx',0o600);try{await f.writeFile(JSON.stringify(receipt));await f.sync();}finally{await f.close();}
-   this.previous=q;return {receipt_id:nonce,completed:true};
-  }catch(error){await this.close();const f=join(dirname(requestPath),q.phase+'-browser-failure.json');await writeFile(f,JSON.stringify({completed:false,stage:this.stage,classification:error?.name==='TimeoutError'?'browser_timeout':'browser_check_failed',receipt_id:nonce}),{flag:'wx',mode:0o600});throw Error('browser acceptance failed');}
+   this.previous=q;this.stage='completed';return {receipt_id:nonce,completed:true};
+  }catch(error){
+   // Record before closing: closing a browser under memory pressure can stall
+   // until the process is killed, which previously left no record at all.
+   const stage=this._stage,memory=await this.memory().catch(()=>null);const f=join(dirname(requestPath),q.phase+'-browser-failure.json');
+   try{await writeFile(f,JSON.stringify({completed:false,stage,classification:failureClassification(error,this.crashes),receipt_id:nonce,renderer_crashes:this.crashes,memory}),{flag:'wx',mode:0o600});}
+   finally{this.stage='failed';await this.close().catch(()=>{});}
+   throw Error('browser acceptance failed');
+  }finally{clearInterval(this.ticker);this.ticker=null;await this.writing;this.run=null;}
  }
- async close(){if(this.closed)return;this.closed=true;clearInterval(this.keepalive);this.keepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
+ async close(){if(this.closed)return;this.closed=true;clearInterval(this.ticker);this.ticker=null;clearInterval(this.keepalive);this.keepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
 }
 
 export async function serve(input=process.stdin,output=process.stdout,adapter=new BrowserAdapter()){

@@ -9,7 +9,7 @@ import stat
 
 HERE = Path(__file__).resolve().parent
 ADAPTER_PINS = {
-    'persistent_workflow_browser.mjs': 'f63aaf9a7353f67e08e09db14d496302d03ee7c343dde8944ac48054638d8680',
+    'persistent_workflow_browser.mjs': '87cdb5d3d335042dd167ca0964f0cc653832a199deb863cbfd6a4d03b148901a',
     'snapshot_recovery_browser.mjs': '3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441',
 }
 FILES = ('executor.py', 'guardian.py', 'entry.mjs', 'validate.py', 'README.md')
