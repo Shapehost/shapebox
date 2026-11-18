@@ -6,7 +6,10 @@ left open after PR #381, on `codex/network-retention-integration` at `fe28baed`.
 local source work only. No lab host, LAN parent or cloud was used. Typed storage collection
 (gap 1 of that report) is out of scope and is being implemented separately.
 
-Branch: `codex/reboot-fence-completeness`. Migration 0047 is unchanged.
+Branch: `codex/reboot-fence-completeness`. Migration 0047 is unchanged. Before the PR, the
+branch was merged with integration at `bc40b917`. That merge touched no file this branch
+changes, and no migration. After it, build, vet and the three source-scan guards were rerun
+and passed. The full matrix below ran on the pre-merge head `bc280c26`.
 
 ## What changed
 
