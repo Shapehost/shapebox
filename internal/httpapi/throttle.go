@@ -3,7 +3,6 @@ package httpapi
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"net"
 	"net/http"
 	"net/netip"
 	"strings"
@@ -39,6 +38,10 @@ var (
 	loginClient  = bucketParams{burst: 10, rate: 1}
 	loginAccount = bucketParams{burst: 6, rate: 0.1}
 	loginGlobal  = bucketParams{burst: 60, rate: 10}
+	// loginReserve admits login attempts the exhausted global ceiling refused,
+	// but only for an account and client address pair that completed a
+	// successful login within recognizedTTL (see admitLoginAccount).
+	loginReserve = bucketParams{burst: 10, rate: 1}
 	redeemClient = bucketParams{burst: 10, rate: 1}
 	redeemGlobal = bucketParams{burst: 20, rate: 2}
 )
@@ -110,13 +113,33 @@ type throttle struct {
 	globalP  bucketParams
 	clients  *keyedBuckets
 	accounts *keyedBuckets
+	// reserve and recognized implement the recognized-client login reserve.
+	reserve    tokenBucket
+	recognized map[[16]byte]time.Time
 }
+
+// Recognized-client reserve: a distributed client set can exhaust the global
+// login ceiling (it protects Argon2 and database capacity). An attempt refused
+// only by that ceiling is still admitted through a small separate reserve when
+// its account identifier and client address previously completed a successful
+// login, so a returning user on a known address keeps signing in during such a
+// flood. An attacker needs both the victim's identifier and the victim's
+// address (IPv4 address or IPv6 /64) to draw on the reserve, and every reserve
+// attempt is still charged to the account bucket. Unknown accounts are never
+// recognized and receive the ordinary 429. The set holds pair digests only,
+// bounded by recognizedKeys; it is written only after a successful login.
+const (
+	recognizedKeys = 16384
+	recognizedTTL  = 30 * 24 * time.Hour
+)
 
 func newThrottle(client, global bucketParams, account *bucketParams) *throttle {
 	t := &throttle{now: time.Now, globalP: global, clients: newKeyedBuckets(client, throttleKeys)}
 	t.global = tokenBucket{tokens: global.burst, last: t.now()}
 	if account != nil {
 		t.accounts = newKeyedBuckets(*account, throttleKeys)
+		t.reserve = tokenBucket{tokens: loginReserve.burst, last: t.global.last}
+		t.recognized = map[[16]byte]time.Time{}
 	}
 	return t
 }
@@ -129,7 +152,7 @@ func newRedeemThrottle() *throttle { return newThrottle(redeemClient, redeemGlob
 // admitClient charges the client address first, so a refused address never
 // spends the shared global ceiling.
 func (t *throttle) admitClient(r *http.Request) bool {
-	key := clientKey(r.RemoteAddr)
+	key := requestClient(r)
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	now := t.now()
@@ -141,17 +164,84 @@ func (t *throttle) admitAccount(key string) bool {
 	return t.accounts.take(key, t.now())
 }
 
+// admitLoginClient is admitClient for login and bootstrap. When the client
+// bucket admitted the attempt but the global ceiling refused it, deferred is
+// true: admitLoginAccount may still admit it from the recognized reserve once
+// the submitted account is known. The body is decoded in between, which costs
+// no database or Argon2 work.
+func (t *throttle) admitLoginClient(r *http.Request) (ok, deferred bool) {
+	key := requestClient(r)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if !t.clients.take(key, now) {
+		return false, false
+	}
+	if t.global.take(t.globalP, now) {
+		return true, false
+	}
+	return false, true
+}
+
+func recognizedKey(account, client string) [16]byte {
+	sum := sha256.Sum256([]byte("recognized-login\x00" + account + "\x00" + client))
+	var k [16]byte
+	copy(k[:], sum[:16])
+	return k
+}
+
+// admitLoginAccount charges the account bucket; a deferred attempt must first
+// be a recognized pair and take a reserve token.
+func (t *throttle) admitLoginAccount(account string, r *http.Request, deferred bool) bool {
+	client := requestClient(r)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if deferred {
+		until, known := t.recognized[recognizedKey(account, client)]
+		if !known || !now.Before(until) || !t.reserve.take(loginReserve, now) {
+			return false
+		}
+	}
+	return t.accounts.take(account, now)
+}
+
+// recognize records a successful login of account from r's client address.
+func (t *throttle) recognize(account string, r *http.Request) {
+	k := recognizedKey(account, requestClient(r))
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if _, ok := t.recognized[k]; !ok && len(t.recognized) >= recognizedKeys {
+		var oldest [16]byte
+		var oldestAt time.Time
+		for key, until := range t.recognized {
+			if !now.Before(until) {
+				delete(t.recognized, key)
+				continue
+			}
+			if oldestAt.IsZero() || until.Before(oldestAt) {
+				oldest, oldestAt = key, until
+			}
+		}
+		if len(t.recognized) >= recognizedKeys {
+			delete(t.recognized, oldest)
+		}
+	}
+	t.recognized[k] = now.Add(recognizedTTL)
+}
+
 // clientKey groups IPv6 clients by /64, the smallest prefix routinely assigned
 // to one subscriber; IPv4 and IPv4-mapped clients are keyed by address.
 func clientKey(remote string) string {
-	host, _, e := net.SplitHostPort(remote)
-	if e != nil {
-		host = remote
-	}
-	a, e := netip.ParseAddr(host)
-	if e != nil {
+	a, ok := peerAddr(remote)
+	if !ok {
 		return "unparsed"
 	}
+	return addrKey(a)
+}
+
+func addrKey(a netip.Addr) string {
 	a = a.Unmap().WithZone("")
 	if a.Is6() {
 		p, _ := a.Prefix(64)

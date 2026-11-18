@@ -21,6 +21,7 @@ key (see [SECURITY.md](../../SECURITY.md)).
 | [Backup and restore](backup-restore.md) | Pointer to the M7-01 [disaster-recovery runbook](../runbooks/disaster-recovery.md) with the operator-relevant constraints |
 | [Nodes](nodes.md) | Enrollment tickets and their cancellation, paged inventory, node revocation, certificate rotation and expired-certificate recovery, cordon |
 | [Snapshot publications](publications.md) | Publication delete/undo and retention status, canceled-upload debt collection, moving collection off a lost node |
+| [Request limits and reverse proxies](request-limits.md) | `request_limits` and `trusted_proxies` configuration, typed 429 refusals, per-node limits and relay shares, client-address resolution |
 | [Diagnostics and incidents](diagnostics.md) | Where logs are, metrics, redacted diagnostics bundles, first steps in an incident |
 | [Known gaps](known-gaps.md) | Operator capabilities that are missing in source |
 

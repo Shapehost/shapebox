@@ -241,6 +241,9 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 			return true
 		}
 		leaf := r.TLS.PeerCertificates[0]
+		if !h.admitNode(w, leaf) {
+			return true
+		}
 		checkCtx, done := context.WithTimeout(ctx, 5*time.Second)
 		nodeID, e := h.machines.ValidateTerminalNode(checkCtx, leaf)
 		done()
@@ -274,7 +277,13 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 	authCtx, done := context.WithTimeout(ctx, 5*time.Second)
 	p, e := h.service.Authenticate(authCtx, cookies[0].Value)
 	if e == nil {
+		if !h.admitPrincipal(w, r, cookies[0].Value, p.User.ID) {
+			done()
+			return true
+		}
 		_, e = h.machines.GetTerminal(authCtx, p, parts[0], parts[2], parts[4])
+	} else if errors.Is(e, auth.ErrUnauthorized) {
+		h.forgetSession(cookies[0].Value)
 	}
 	done()
 	if e != nil {
