@@ -109,3 +109,23 @@ Both items stay open. Run them after a passing step-3 rerun, in the
 1. live-machine rediscovery;
 2. settling machines, transfers and holds;
 3. `vmctl user node-revoke --node ID --confirm ID`, then verify that the node is refused.
+
+## After the step-3 rerun (07:21–07:36 UTC)
+
+The [step-3 rerun](m3-lab02-step3-rerun-2026-11-18.md) used the PR #390 adapter.
+It failed in its first browser phase, because the Colima VM hosting the browser
+executor ran out of memory and its global OOM killer killed the executor. Its machine `fffa5178…` was settled with an ordinary delete. Following
+the stop-on-failure rule, neither remaining M1 item was run:
+
+| Item | Outcome |
+| --- | --- |
+| Live-machine rediscovery across a restart of both sides | **Not run.** It requires a passing workflow first. No CP, helper or node restart was performed in this session |
+| Node revocation | **Not run.** It ends node `a29b9f46…` permanently. It must follow a passing workflow and rediscovery, and identity must not be recreated |
+
+State at the end of the session:
+
+- node `a29b9f4691c8a799a6e3359ac8bf3351`, Ready at sequence 114, policy approved, smoke current;
+- CP, helper and node with unchanged PIDs and `NRestarts=0`;
+- the inventory holds only the deleted machines `35719436…` and `fffa5178…`. The maintenance plan shows `machines: []`, `runtime_drained: true` and `retained_disks: 0`.
+
+Both items stay open.
