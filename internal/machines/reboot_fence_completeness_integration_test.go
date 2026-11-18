@@ -128,6 +128,61 @@ func TestPublicationRetentionRefusesRebootFencedSource(t *testing.T) {
 	}
 }
 
+// TestSnapshotRecoveryHidesRebootFencedPublicationDeletion keeps the recovery
+// view consistent with the publication fence: delete and delete-revoke are
+// shown as unavailable, with the fence as the reason, only while the source
+// machine is fenced.
+func TestSnapshotRecoveryHidesRebootFencedPublicationDeletion(t *testing.T) {
+	s, db, ctx, _, snap, p, backend := publicationRestoreFixture(t)
+	var machine string
+	if e := db.QueryRowContext(ctx, `SELECT source_machine_id FROM disk_snapshots WHERE id=$1`, snap.ID).Scan(&machine); e != nil {
+		t.Fatal(e)
+	}
+	action := func(name string) RecoveryAction {
+		t.Helper()
+		v, e := s.SnapshotRecovery(ctx, "operator", "project", backend)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, item := range v.Publications {
+			if item.Publication.ID == p.ID {
+				return item.Actions[name]
+			}
+		}
+		t.Fatal("publication missing from the recovery view")
+		return RecoveryAction{}
+	}
+	fencedReason := func(a RecoveryAction) bool { return !a.Eligible && strings.Contains(a.Reason, "reboot recovery fence") }
+	if a := action("delete"); !a.Eligible {
+		t.Fatal("unfenced delete unavailable", a)
+	}
+	unfence := fencePublicationSource(t, db, ctx, "node-a", "project", machine)
+	if a := action("delete"); !fencedReason(a) {
+		t.Fatal("fenced delete shown", a)
+	}
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); !errors.Is(e, ErrConflict) {
+		t.Fatal("fenced publication tombstoned", e)
+	}
+	unfence()
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if a := action("delete-revoke"); !a.Eligible {
+		t.Fatal("unfenced revoke unavailable", a)
+	}
+	unfence = fencePublicationSource(t, db, ctx, "node-a", "project", machine)
+	if a := action("delete-revoke"); !fencedReason(a) {
+		t.Fatal("fenced revoke shown", a)
+	}
+	if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); !errors.Is(e, ErrConflict) {
+		t.Fatal("fenced tombstone revoked", e)
+	}
+	unfence()
+	if a := action("delete-revoke"); !a.Eligible {
+		t.Fatal("revoke unavailable after the fence", a)
+	}
+}
+
 // rebootBusyClause is one 0048-0057 authority chain for a machine and the SQL
 // that gives the chain a durable result.
 type rebootBusyClause struct {
