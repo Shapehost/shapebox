@@ -71,7 +71,7 @@ record.
 | The control plane does not record which nodes hold which destination credentials. A reassigned collector is checked only by the identity it reports when it asks for work. | `internal/machines/publication_collection_reassign.go` |
 | `source_declared_lost` is an unverified administrator declaration. There is no product "node lost" state. | [publications](publications.md#collection-when-the-collector-node-is-lost) |
 | Restore onto a second host with the source unavailable (M4-02) has no installed or second-host acceptance. | tracker M4-02 |
-| A canceled-upload sweep stops (and keeps the debt charged) above 1,048,576 chunk keys or 2,048 manifests in one project. | `internal/snapshotpublication/sweep.go` |
+| A canceled-upload sweep keeps the debt charged above 65,536 manifests in one project, and a collection plan names at most 1,024 other publications. Chunk keys have no total bound. | `internal/snapshotpublication/sweep.go`, [publications](publications.md#large-collections) |
 | No automatic retention policy. Every deletion is an explicit request. | [publications](publications.md) |
 
 ## Observability and operations

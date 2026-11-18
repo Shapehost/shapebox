@@ -1,7 +1,9 @@
 package nodeclient
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"time"
 
@@ -25,9 +27,14 @@ func samePublicationBackend(a, b machines.PublicationBackend) bool {
 	return a.ID == b.ID && a.ConfigSHA256 == b.ConfigSHA256 && a.Scope == b.Scope
 }
 
-// collectPublication executes at most one control-plane fenced collection.
-// Collection is idempotent: deletion of an absent key succeeds and the manifest
-// is deleted last, so a lost completion reply is resolved by replaying the SAME
+// collectPublication executes at most one bounded run of one control-plane
+// fenced collection. The plan arrives in bounded pages that must reassemble
+// into exactly the plan digest every page names, so no request or response
+// exceeds the node's 64 KiB bound however many protectors the plan has. The
+// run resumes from durable progress the control plane recorded for that exact
+// plan, and checkpoints its own progress there; a refused checkpoint stops all
+// further deletion. Deletion is idempotent and the target manifest is deleted
+// last, so a lost completion reply is resolved by the next hand-out of the SAME
 // plan. No node journal is needed and no local source is touched. Callers hold
 // publicationMu.
 //
@@ -35,30 +42,38 @@ func samePublicationBackend(a, b machines.PublicationBackend) bool {
 // before the plan is requested. The control plane holds a longer lease from
 // the hand-out, and reassigns a started collection to another node only after
 // that lease expires, so this node's run cannot overlap another collector's.
-// Deletions also stop at the same bound measured on the wall clock, which,
-// unlike context deadlines, advances while the host is suspended.
+// Deletions stop machines.PublicationCollectionReportReserve before that bound,
+// on the monotonic clock and on the wall clock, which, unlike context
+// deadlines, advances while the host is suspended; the reserve is left for the
+// final progress report.
 func (c *Client) collectPublication(ctx context.Context, node string, settings publicationBackendSettings) error {
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
 	}
-	wallDeadline := collectionWallClock().Round(0).Add(machines.PublicationCollectionRunLimit)
+	deleteBound := machines.PublicationCollectionRunLimit - machines.PublicationCollectionReportReserve
+	wallDeadline := collectionWallClock().Round(0).Add(deleteBound)
 	ctx, cancel := context.WithTimeout(ctx, machines.PublicationCollectionRunLimit)
 	defer cancel()
 	var reply struct {
-		Collection *machines.PublicationCollection `json:"collection"`
+		Page *machines.PublicationCollectionPage `json:"collection_page"`
 	}
 	identity := settings.Identity
 	request := struct {
 		Backend *machines.PublicationBackend `json:"backend"`
-	}{&identity}
+		Paged   bool                         `json:"paged"`
+	}{&identity, true}
 	if e := c.publicationPost(ctx, "collection-next", request, &reply); e != nil {
 		return e
 	}
-	if reply.Collection == nil {
+	if reply.Page == nil {
 		return c.sweepPublicationMultipart(ctx, settings)
 	}
-	collection := *reply.Collection
-	if !collection.Valid() || collection.NodeID != node || !samePublicationBackend(collection.Backend, settings.Identity) {
+	run, e := c.fetchPublicationCollection(ctx, *reply.Page)
+	if e != nil {
+		return e
+	}
+	collection := run.Collection
+	if collection.NodeID != node || !samePublicationBackend(collection.Backend, settings.Identity) {
 		return errors.New("assigned publication collection binding mismatch")
 	}
 	release, e := c.acquirePublicationTransfer(ctx)
@@ -84,12 +99,35 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 	if e != nil {
 		return e
 	}
-	report, e := engine.Collect(ctx, boundedCollectionRemover(remover, wallDeadline, collectionWallClock), collection.Plan)
+	// Progress reports use the run context, which outlives the deletion
+	// context by the report reserve.
+	checkpoint := func(progress snapshotpublication.CollectionProgress) error {
+		var ack struct {
+			Progress snapshotpublication.CollectionProgress `json:"progress"`
+			Replayed bool                                   `json:"replayed"`
+		}
+		report := machines.PublicationCollectionProgressReport{PublicationID: collection.PublicationID, TombstoneOperationID: collection.TombstoneOperationID, PlanSHA256: collection.PlanSHA256, Attempt: run.Attempt, Progress: progress}
+		if e := c.publicationPost(ctx, "collection-progress", report, &ack); e != nil {
+			return e
+		}
+		got, _ := json.Marshal(ack.Progress)
+		want, _ := json.Marshal(progress)
+		if !bytes.Equal(got, want) {
+			return errors.New("publication collection progress acknowledgement mismatch")
+		}
+		return nil
+	}
+	work, stopWork := context.WithTimeout(ctx, deleteBound)
+	defer stopWork()
+	report, e := engine.CollectRun(work, boundedCollectionRemover(remover, wallDeadline, collectionWallClock), collection.Plan, snapshotpublication.CollectionRun{From: run.Progress, Checkpoint: checkpoint})
 	if e != nil {
 		if errors.Is(e, snapshotpublication.ErrRetained) {
 			return errors.New("publication collection retained uncertain references")
 		}
-		return errors.New("publication collection incomplete; tombstone retained")
+		if snapshotpublication.IsCheckpointError(e) {
+			return errors.New("publication collection progress refused; run stopped")
+		}
+		return errors.New("publication collection incomplete; progress recorded and tombstone retained")
 	}
 	result := machines.PublicationCollectionResult{PublicationID: collection.PublicationID, TombstoneOperationID: collection.TombstoneOperationID, PlanSHA256: collection.PlanSHA256, Report: report}
 	if !result.ValidFor(collection) {
@@ -106,6 +144,35 @@ func (c *Client) collectPublication(ctx context.Context, node string, settings p
 		return errors.New("publication collection acknowledgement mismatch")
 	}
 	return nil
+}
+
+// fetchPublicationCollection fetches the remaining pages of one hand-out in
+// order and assembles them. Any discontinuity, or a plan that does not match
+// the digest every page names, is refused before anything is deleted.
+func (c *Client) fetchPublicationCollection(ctx context.Context, first machines.PublicationCollectionPage) (machines.PublicationCollectionRun, error) {
+	var empty machines.PublicationCollectionRun
+	if first.Index != 0 || first.Pages < 1 || first.Pages > machines.MaxPublicationCollectionPages {
+		return empty, errors.New("assigned publication collection binding mismatch")
+	}
+	pages := []machines.PublicationCollectionPage{first}
+	for i := 1; i < first.Pages; i++ {
+		var reply struct {
+			Page *machines.PublicationCollectionPage `json:"collection_page"`
+		}
+		request := machines.PublicationCollectionPageRequest{PublicationID: first.PublicationID, TombstoneOperationID: first.TombstoneOperationID, PlanSHA256: first.PlanSHA256, Attempt: first.Attempt, Index: i}
+		if e := c.publicationPost(ctx, "collection-page", request, &reply); e != nil {
+			return empty, e
+		}
+		if reply.Page == nil {
+			return empty, errors.New("assigned publication collection binding mismatch")
+		}
+		pages = append(pages, *reply.Page)
+	}
+	run, e := machines.AssemblePublicationCollection(pages)
+	if e != nil {
+		return empty, errors.New("assigned publication collection binding mismatch")
+	}
+	return run, nil
 }
 
 // collectionWallClock is replaced by tests to simulate a suspended host.

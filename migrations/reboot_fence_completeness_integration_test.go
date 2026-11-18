@@ -40,6 +40,9 @@ var rebootFenceExemptTables = map[string]string{
 	"machine_reboot_collection_repairs":       "administrator repair of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_grants":        "helper grants of a typed reboot collection; requires the fence",
 	"machine_reboot_collection_copy_releases": "resume copies released by a typed reboot collection; requires the fence",
+	// Publication collection plans and progress (0064) carry their own fence
+	// trigger, resolving the tombstone lineage like the generic one.
+	"snapshot_publication_collection_runs": "plan and progress of a started publication collection; own reboot fence trigger",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

@@ -75,13 +75,10 @@ type Lister interface {
 	List(ctx context.Context, prefix, startAfter string, limit int) (keys []string, more bool, err error)
 }
 
-const (
-	// MaxSweepChunkKeys bounds one sweep; a larger project is retained, never
-	// partially reported as collected.
-	MaxSweepChunkKeys = 1 << 20
-	// MaxSweepManifests bounds the manifests a sweep honors.
-	MaxSweepManifests = 2 * MaxCollectionProtectors
-)
+// MaxSweepManifests bounds the manifests one sweep lists and honors. Every run
+// lists all of them before deleting anything, so it bounds memory and listing
+// work only; marking a window against them resumes across runs.
+const MaxSweepManifests = 1 << 16
 
 // Sweep window and listing page sizes; package tests shrink them to exercise
 // multi-window sweeps.
@@ -139,6 +136,56 @@ func manifestChunkKeys(project string, p VersionedPublication) []string {
 	return keys
 }
 
+// CollectionRun resumes and checkpoints one bounded run of a collection.
+//
+// From is progress recorded by an earlier run of the SAME plan (zero for a
+// fresh collection). Checkpoint, when set, is called with the progress
+// reached after bounded batches of work and once more when the run stops after
+// work it has not yet reported; an error from it stops the run before any
+// further deletion, because the control plane refuses progress from a run that
+// is no longer authoritative. CheckpointEvery and SweepWindow override the
+// default batch and sweep window sizes (zero keeps the defaults).
+type CollectionRun struct {
+	From            CollectionProgress
+	Checkpoint      func(CollectionProgress) error
+	CheckpointEvery int
+	SweepWindow     int
+}
+
+// Default batch sizes between checkpoints: deletions, and manifests read while
+// marking a sweep window.
+const (
+	defaultCheckpointDeletes   = 1024
+	defaultCheckpointManifests = 128
+)
+
+func (r CollectionRun) deletesPerCheckpoint() int {
+	if r.CheckpointEvery > 0 {
+		return r.CheckpointEvery
+	}
+	return defaultCheckpointDeletes
+}
+func (r CollectionRun) manifestsPerCheckpoint() int {
+	if r.CheckpointEvery > 0 {
+		return max(1, r.CheckpointEvery/8)
+	}
+	return defaultCheckpointManifests
+}
+func (r CollectionRun) window() int {
+	w := sweepWindow
+	if r.SweepWindow > 0 {
+		w = r.SweepWindow
+	}
+	return min(w, MaxSweepWindow)
+}
+
+// errCheckpoint wraps a refused or failed checkpoint.
+var errCheckpoint = errors.New("collection progress checkpoint refused")
+
+// IsCheckpointError reports whether a run stopped because its progress could
+// not be recorded.
+func IsCheckpointError(err error) bool { return errors.Is(err, errCheckpoint) }
+
 // Collect deletes the target's chunk objects that no protector manifest
 // references, then deletes the target manifest LAST and verifies its absence.
 // A missing target manifest means a previous run completed (the manifest is
@@ -146,15 +193,29 @@ func manifestChunkKeys(project string, p VersionedPublication) []string {
 // source, or matched to its pin aborts with ErrRetained before a deletion in
 // this run. Deletions are idempotent; replay the SAME plan after any error.
 func (e *Engine) Collect(ctx context.Context, remover Remover, plan CollectionPlan) (CollectionReport, error) {
+	return e.CollectRun(ctx, remover, plan, CollectionRun{})
+}
+
+// CollectRun is Collect resumed from, and checkpointing, durable progress. Every
+// run re-reads the target and every protector before its first deletion; a
+// resumed run deletes only keys after the recorded cursor, and refuses unless
+// the recorded progress is consistent with the deletable set it recomputed.
+func (e *Engine) CollectRun(ctx context.Context, remover Remover, plan CollectionPlan, run CollectionRun) (CollectionReport, error) {
 	var report CollectionReport
 	if e == nil || e.backend == nil || ctx == nil || remover == nil || !plan.Valid() {
 		return report, ErrInvalid
+	}
+	if run.From == (CollectionProgress{}) {
+		run.From.Sweep = plan.Sweep
+	}
+	if !run.From.ValidFor(plan.Sweep, plan.Target.Source.ProjectID) {
+		return report, errors.Join(ErrRetained, ErrInvalid)
 	}
 	if err := ctx.Err(); err != nil {
 		return report, err
 	}
 	if plan.Sweep {
-		return e.sweep(ctx, remover, plan)
+		return e.sweep(ctx, remover, plan, run)
 	}
 	project := plan.Target.Source.ProjectID
 	report.PublicationID = plan.Target.ID
@@ -207,14 +268,51 @@ func (e *Engine) Collect(ctx context.Context, remover Remover, plan CollectionPl
 		}
 	}
 	sort.Strings(keys)
-	for _, key := range keys {
+	// Resume: the recorded cursor must be one of the recomputed deletable keys
+	// and exactly DeletedChunks of them must sort at or before it. Anything
+	// else means the progress does not describe this plan's deletable set.
+	start := 0
+	if run.From.ChunkAfter != "" {
+		i := sort.SearchStrings(keys, run.From.ChunkAfter)
+		if i >= len(keys) || keys[i] != run.From.ChunkAfter || i+1 != run.From.DeletedChunks {
+			return report, errors.Join(ErrRetained, ErrConflict)
+		}
+		start = i + 1
+	}
+	report.DeletedChunks = start
+	state := CollectionProgress{ChunkAfter: run.From.ChunkAfter, DeletedChunks: start}
+	pending := 0
+	checkpoint := func() error {
+		if run.Checkpoint == nil || pending == 0 {
+			return nil
+		}
+		if err := run.Checkpoint(state); err != nil {
+			return errors.Join(errCheckpoint, err)
+		}
+		pending = 0
+		return nil
+	}
+	for _, key := range keys[start:] {
 		if err := ctx.Err(); err != nil {
-			return report, err
+			return report, errors.Join(err, checkpoint())
 		}
 		if err := remover.Delete(ctx, key); err != nil {
-			return report, err
+			return report, errors.Join(err, checkpoint())
 		}
 		report.DeletedChunks++
+		state = CollectionProgress{ChunkAfter: key, DeletedChunks: report.DeletedChunks}
+		pending++
+		if pending >= run.deletesPerCheckpoint() {
+			if err := checkpoint(); err != nil {
+				return report, err
+			}
+		}
+	}
+	// Every deletable key is now confirmed absent (a successful idempotent
+	// delete, recorded durably before this run or in it). Record that before
+	// the manifest goes, so an interrupted final step resumes at the manifest.
+	if err := checkpoint(); err != nil {
+		return report, err
 	}
 	if err := ctx.Err(); err != nil {
 		return report, err
@@ -223,7 +321,12 @@ func (e *Engine) Collect(ctx context.Context, remover Remover, plan CollectionPl
 		return report, err
 	}
 	report.ManifestDeleted = true
-	stream, err := e.backend.Open(ctx, manifestKey(project, plan.Target.ID))
+	return report, e.verifyManifestAbsent(ctx, project, plan.Target.ID, &report)
+}
+
+// verifyManifestAbsent reads the target manifest back after deleting it.
+func (e *Engine) verifyManifestAbsent(ctx context.Context, project, id string, report *CollectionReport) error {
+	stream, err := e.backend.Open(ctx, manifestKey(project, id))
 	if stream != nil {
 		stream.Close()
 	}
@@ -231,8 +334,8 @@ func (e *Engine) Collect(ctx context.Context, remover Remover, plan CollectionPl
 		if err == nil {
 			err = ErrConflict
 		}
-		return report, err
+		return err
 	}
 	report.ManifestAbsenceChecked = true
-	return report, ctx.Err()
+	return ctx.Err()
 }

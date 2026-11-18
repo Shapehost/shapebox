@@ -63,6 +63,40 @@ What happens:
 A `canceling` publication cannot be deleted until its node has drained and
 released the cancellation.
 
+### Large collections
+
+A collection does not have to fit one node request or one node run:
+
+- **Paged plans.** The control plane hands the plan out in pages of at most
+  32 KiB of protector entries, so no node request or response exceeds the
+  node's 64 KiB bound, however many publications the project has. Every page
+  names the digest of the whole plan, the hand-out attempt and its position.
+  The node fetches the pages in order and recomputes the plan digest before it
+  deletes anything. A missing, reordered or altered page, or a page from another
+  attempt, stops the run with nothing deleted. Pages are served only to the
+  assigned collector, only for the current attempt, and only within its lease.
+- **Resumable progress.** While it deletes, the node records progress with the
+  control plane (`snapshot_publication_collection_runs`), bound to the plan
+  digest. The next hand-out of the same plan resumes from it, so a collection
+  longer than one 15-minute run continues in the next lease without deleting a
+  key twice or skipping one. A hand-out whose recomputed plan differs starts
+  over. The control plane accepts only progress that moves forward, for the
+  current attempt, within the lease. If it refuses a report, the node stops
+  deleting. The target manifest is still deleted last, by the run that has
+  deleted every other key. Completion must account for at least the recorded
+  progress, and the remote reservation is released once, as before.
+- **Sweep cursor.** A sweep lists the project's chunk keys in windows (at most
+  65,536 keys) after a recorded cursor. Every run first lists every manifest
+  in the project (at most 65,536), and binds that listing by digest. If the
+  listing differs on resume, the sweep stops and keeps everything. A window is
+  marked against every manifest before any key in it is deleted. Marking and
+  deletion both resume across runs, so neither the number of chunk keys nor
+  the number of manifests has to fit one run.
+
+Older nodes that cannot fetch pages are handed only plans that fit one page.
+A larger collection is not started for them, so project uploads are not fenced
+by a collection that cannot run.
+
 ## Collection when the collector node is lost
 
 Collection runs on one assigned **collector** node. Initially that is the node
@@ -117,8 +151,10 @@ not return.
 - Source and contract evidence only (PostgreSQL 16 and SeaweedFS 4.53 in local
   containers). Delete/list consistency, versioning and object lock on the
   qualified provider are untested.
-- A sweep handles at most 1,048,576 chunk keys and 2,048 manifests per project;
-  above that it keeps everything and the debt stays charged.
+- A sweep honors at most 65,536 manifests per project; above that it keeps
+  everything and the debt stays charged. There is no total chunk-key bound.
+- A plan names at most 1,024 other publications in the project (as before);
+  a larger project keeps its tombstones uncollected.
 - The control plane does not record which nodes hold which destination
   credentials. The target node's report at hand-out is the only check.
 - `source_declared_lost` trusts the administrator. A node that is alive but

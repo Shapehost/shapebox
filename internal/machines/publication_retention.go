@@ -26,6 +26,9 @@ const (
 	// plan, so a previous collector's run has ended before the lease expires.
 	PublicationCollectionLease    = time.Hour
 	PublicationCollectionRunLimit = 15 * time.Minute
+	// PublicationCollectionReportReserve is the tail of a run kept for
+	// reporting progress: deletions stop this long before the run limit.
+	PublicationCollectionReportReserve = time.Minute
 )
 
 // PublicationTombstone is the durable deletion record. A live tombstone fences
@@ -97,7 +100,7 @@ func (r PublicationCollectionResult) ValidFor(c PublicationCollection) bool {
 	if report.ManifestAbsentBefore != (report.ManifestSHA256 == "") || (report.ManifestSHA256 != "" && !commandHash.MatchString(report.ManifestSHA256)) {
 		return false
 	}
-	return report.TargetChunks <= snapshotpublication.MaxSweepChunkKeys && report.ForeignManifests <= snapshotpublication.MaxSweepManifests
+	return report.TargetChunks <= snapshotpublication.MaxCollectionCount && report.ForeignManifests <= snapshotpublication.MaxSweepManifests
 }
 
 const tombstoneColumns = `publication_id,operation_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,COALESCE(deferred_reason,''),revoked_at,COALESCE(revoke_operation_id,''),collection_started_at,collection_attempts,collection_lease_until,collected_at,collection`
@@ -522,80 +525,8 @@ func (s *Store) NextPublicationCollection(ctx context.Context, leaf *x509.Certif
 // evidence that the node can reach the same destination identity. Every
 // hand-out renews the collection lease that fences reassignment.
 func (s *Store) NextPublicationCollectionFor(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend) (*PublicationCollection, error) {
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return nil, e
-	}
-	defer tx.Rollback()
-	node, e := resolveNode(ctx, tx, leaf)
-	if e != nil {
-		return nil, e
-	}
-	var publication string
-	e = tx.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE collector_node_id=$1 AND revoked_at IS NULL AND collected_at IS NULL AND grace_until<=clock_timestamp() AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp()) ORDER BY collection_started_at NULLS LAST,next_check_at,publication_id LIMIT 1`, node).Scan(&publication)
-	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
-		if e = authenticate(ctx, tx, leaf, node); e != nil {
-			return nil, e
-		}
-		return nil, tx.Commit()
-	}
-	if e != nil {
-		return nil, e
-	}
-	if e = tx.Commit(); e != nil {
-		return nil, e
-	}
-	tx, e = s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return nil, e
-	}
-	defer tx.Rollback()
-	t, p, e := lockCollection(ctx, tx, leaf, node, publication)
-	if errors.Is(e, errCollectorChanged) {
-		return nil, nil
-	}
-	if e != nil {
-		return nil, e
-	}
-	if t.CollectedAt != nil {
-		return nil, tx.Commit()
-	}
-	if (reported == nil && t.CollectorNodeID != t.NodeID) || (reported != nil && (reported.ID != p.Backend.ID || reported.ConfigSHA256 != p.Backend.ConfigSHA256 || reported.Scope != p.Backend.Scope)) {
-		// This node has not shown it reaches the publication's destination
-		// identity. Nothing is recorded; an operator can reassign again.
-		return nil, tx.Commit()
-	}
-	fenced, e := publicationRebootFenced(ctx, tx, p.ID)
-	if e != nil {
-		return nil, e
-	}
-	reason := ""
-	if fenced {
-		reason = "reboot_fenced"
-	} else if backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
-		reason = "backend_unavailable"
-	} else if reason, e = collectionFence(ctx, tx, t, p); e != nil {
-		return nil, e
-	}
-	if reason != "" {
-		if t.CollectionStartedAt != nil {
-			// Started collections are fenced against every new reference; a new
-			// one here means an invariant broke. Keep everything, fail loudly.
-			return nil, ErrConflict
-		}
-		if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET deferred_reason=$2,next_check_at=clock_timestamp()+$3*interval '1 second' WHERE operation_id=$1`, t.OperationID, reason, int64(publicationCollectionRecheck/time.Second)); e != nil {
-			return nil, e
-		}
-		return nil, tx.Commit()
-	}
-	c, e := collectionPlan(ctx, tx, t, p)
-	if e != nil {
-		return nil, e
-	}
-	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collection_started_at=COALESCE(collection_started_at,clock_timestamp()),collection_attempts=collection_attempts+1,collection_lease_until=clock_timestamp()+$2*interval '1 second',deferred_reason=NULL WHERE operation_id=$1`, t.OperationID, int64(PublicationCollectionLease/time.Second)); e != nil {
-		return nil, e
-	}
-	return &c, tx.Commit()
+	_, c, e := s.handOutPublicationCollection(ctx, leaf, backend, reported, 0)
+	return c, e
 }
 
 // CompletePublicationCollection accepts a report only for the current plan of
@@ -656,6 +587,11 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 		return empty, false, e
 	}
 	now = now.UTC()
+	// A completion must account for at least the durable progress recorded
+	// for the same plan; the stored plan bytes are then dropped.
+	if e = completeCollectionRun(ctx, tx, t, result, now); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET collected_at=$2,collection=$3,collection_sha256=$4 WHERE operation_id=$1`, t.OperationID, now, string(raw), hash[:]); e != nil {
 		return empty, false, e
 	}
