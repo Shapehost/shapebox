@@ -201,7 +201,7 @@ New tests:
 | `go build ./...`, `go vet ./internal/... ./cmd/...` | clean |
 | Unit tests for the relay packages, `nodeclient`, `httpapi`, `userclient`, `vmctl`, `node-agent` and `control-plane` | pass |
 | `-race` on the relay packages, `userclient` and `nodeclient` | pass |
-| Full `httpapi` integration suite, including the authorization matrix and request-limit classification | see the PR description |
+| Full `httpapi` integration suite, including the authorization matrix and request-limit classification | pass (65 s). The first attempt failed because the Docker VM OOM-killed the test Postgres (`OOMKilled=true`). After Postgres was recreated, the two new tests passed 5 of 5 times and the full suite passed |
 
 ## Exec bound: recommendation, not changed here
 
