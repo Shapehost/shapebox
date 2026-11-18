@@ -169,12 +169,12 @@ func writeTransitionOwner(fd int, m Manifest, o TransitionOwnership, hook func(s
 	if e = f.Chmod(0600); e != nil {
 		return e
 	}
-	if n, e := f.Write(b); e != nil {
+	if n, e := durableWriter(f, "transition-temp").Write(b); e != nil {
 		return e
 	} else if n != len(b) {
 		return io.ErrShortWrite
 	}
-	if e = f.Sync(); e != nil {
+	if e = syncFile(f, "transition-temp"); e != nil {
 		return e
 	}
 	if hook != nil {
@@ -182,7 +182,7 @@ func writeTransitionOwner(fd int, m Manifest, o TransitionOwnership, hook func(s
 			return e
 		}
 	}
-	if e = unix.Renameat(fd, name, fd, m.CheckpointID+".ownership.json"); e != nil {
+	if e = namespaceOp("rename", "transition-record", func() error { return unix.Renameat(fd, name, fd, m.CheckpointID+".ownership.json") }); e != nil {
 		return e
 	}
 	if hook != nil {
@@ -190,7 +190,7 @@ func writeTransitionOwner(fd int, m Manifest, o TransitionOwnership, hook func(s
 			return e
 		}
 	}
-	if e = unix.Fsync(fd); e != nil {
+	if e = syncDir(fd, "transition-root"); e != nil {
 		return e
 	}
 	if hook != nil {
@@ -220,7 +220,7 @@ func (s *Store) claimTransitionResume(ctx context.Context, id, pin string, proof
 			if old.Transition != proof || old.Resume != identity {
 				return ErrConflict
 			}
-			if e = unix.Fsync(fd); e != nil {
+			if e = syncDir(fd, "transition-replay-root"); e != nil {
 				return e
 			}
 			out = old
