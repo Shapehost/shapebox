@@ -23,12 +23,13 @@ admin profile and the pinned connection, and records LOG_DIR/m1/revoke.json.
 
 `verify` (read-only) records LOG_DIR/m1/revoke-verify.json: the node reads
 `Revoked`, and over --observe seconds (default 120, four heartbeat intervals) its
-last accepted heartbeat does not advance. The host-side evidence (node agent
+last accepted heartbeat (present and a valid UTC time in both reads) does not advance. The host-side evidence (node agent
 refused, relays closed) comes from the read-only QGA payload observe-revoked.sh.
 
 Exit 0 = pass, 1 = failed (recorded), 2 = refused before acting.
 """
 import argparse
+import calendar
 import json
 import os
 import re
@@ -68,14 +69,33 @@ def load_config(path):
 
 
 def vm(config_path, role, action, *flags):
-    result = subprocess.run([HERE + '/vm.sh', config_path, role, action] + list(flags),
-                            capture_output=True, text=True, timeout=300)
+    try:
+        result = subprocess.run([HERE + '/vm.sh', config_path, role, action] + list(flags),
+                                capture_output=True, text=True, timeout=300)
+    except subprocess.TimeoutExpired:
+        raise VmError('%s %s timed out after 300 s' % (role, action))
     if result.returncode != 0:
         raise VmError('%s %s exited %d: %s' % (role, action, result.returncode, result.stderr.strip()[-400:]))
     try:
-        return json.loads(result.stdout)
+        value = json.loads(result.stdout)
     except ValueError:
         raise VmError('%s %s returned no JSON' % (role, action))
+    if not isinstance(value, dict):
+        raise VmError('%s %s returned JSON that is not an object' % (role, action))
+    return value
+
+
+def utc_time(text):
+    """True for an RFC 3339 UTC time ("Z" or "+00:00", optional fraction)."""
+    match = re.fullmatch(r'(\d{4})-(\d\d)-(\d\d)T(\d\d):(\d\d):(\d\d)(\.\d{1,9})?(Z|\+00:00)', text) \
+        if isinstance(text, str) else None
+    if match is None:
+        return False
+    try:
+        calendar.timegm(tuple(int(g) for g in match.groups()[:6]) + (0, 0, 0))
+    except (ValueError, OverflowError):
+        return False
+    return True
 
 
 def private_file(path):
@@ -167,13 +187,15 @@ def verify(config_path, c, observe):
         return record(m1 + '/revoke-verify.json', {'outcome': 'fail', 'reason': str(exc)[:400]})
     keys = ('state', 'sequence', 'last_heartbeat', 'certificate_expires_at')
     revoked = all(str(v.get('state', '')).lower() == 'revoked' for v in (first, second))
-    quiet = first.get('last_heartbeat') == second.get('last_heartbeat')
+    # An absent heartbeat in both reads is not evidence that heartbeats stopped.
+    quiet = utc_time(first.get('last_heartbeat')) and first.get('last_heartbeat') == second.get('last_heartbeat')
     out = {'outcome': 'pass' if revoked and quiet else 'fail', 'observe_s': observe,
            'first': {k: first.get(k) for k in keys}, 'second': {k: second.get(k) for k in keys}}
     if not revoked:
         out['reason'] = 'node does not read Revoked'
     elif not quiet:
-        out['reason'] = 'a heartbeat was accepted after revocation'
+        out['reason'] = 'a heartbeat was accepted after revocation' if utc_time(first.get('last_heartbeat')) \
+            and utc_time(second.get('last_heartbeat')) else 'last_heartbeat missing or invalid'
     return record(m1 + '/revoke-verify.json', out)
 
 
@@ -193,6 +215,9 @@ def main(argv=None):
     rev.add_argument('--acknowledge-irreversible', action='store_true')
     sub.add_parser('verify').add_argument('--observe', type=observe_seconds, default=120)
     args = parser.parse_args(argv)
+    if not sys.flags.isolated:
+        print('node_revoke.py: refused: run with /usr/bin/python3 -I (isolated mode)', file=sys.stderr)
+        return 2
     try:
         require(os.path.isabs(args.config), 'config path must be absolute')
         c = load_config(args.config)

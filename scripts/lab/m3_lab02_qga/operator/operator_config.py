@@ -14,9 +14,12 @@ read-only: nothing is created, changed or removed.
 claims LOG_DIR: a fresh memory-headroom gate pass (`LOG_DIR/gate.passed`, written
 by gate-watch.sh for this exact config) and the post-rotation start slot (from
 rotation-watch.sh's `LOG_DIR/rotation.current` and `LOG_DIR/rotation.last`).
-`--helper gate --reading-stdin` evaluates one VM memory reading (the VM's
-`/proc/meminfo` followed by `/proc/pressure/memory`) and prints `ok ...` (exit 0)
-or `fail ...` (exit 1).
+`--helper gate --reading-stdin` evaluates one VM memory reading and prints `ok ...`
+(exit 0) or `fail ...` (exit 1). The reading is the line `docker <Name> <MemTotal>`
+from the Docker engine's `docker info`, then the Colima VM's hostname,
+`/proc/meminfo` and `/proc/pressure/memory`. The engine and the VM must be the
+same machine (hostname and MemTotal agree), so a reading of another Colima
+profile or another Docker context never passes.
 """
 import argparse
 import calendar
@@ -307,10 +310,12 @@ def check_gate_pass(c, config_path, now):
     require(values.get('config_sha256') == config_sha256(config_path), 'gate.passed was written for another config')
     require(values.get('mode') == c['GATE_MODE'] and values.get('floor_mib') == c['GATE_MEM_FLOOR_MIB']
             and values.get('readings') == c['GATE_READINGS'], 'gate.passed does not match the configured gate')
+    docker = DOCKER_LINE_RE.fullmatch('docker %s %s' % (values.get('docker_name', ''), values.get('docker_mem_total', '')))
+    require(docker is not None, 'gate.passed does not name the measured Docker engine')
     age = now - passed
     require(0 <= age <= GATE_PASS_MAX_AGE_S,
             'gate pass is %d s old; it must be 0..%d s old (rerun gate-watch.sh)' % (age, GATE_PASS_MAX_AGE_S))
-    return age
+    return {'START_GATE_PASS_AGE_S': str(age), 'START_DOCKER_ENGINE': docker.group(1) + '/' + docker.group(2)}
 
 
 def slot_decision(now, seen, expiry, slot_s, run_s, margin_s):
@@ -354,8 +359,27 @@ def check_slot(c, now):
             'START_NEXT_ROTATION_AT': utc(next_rotation), 'START_EXPECTED_END_AT': utc(expected_end)}
 
 
+DOCKER_LINE_RE = re.compile(r'docker ([A-Za-z0-9][A-Za-z0-9.-]{0,63}) ([1-9][0-9]{0,15})')
+HOSTNAME_RE = re.compile(r'[A-Za-z0-9][A-Za-z0-9.-]{0,63}')
+
+
 def evaluate_reading(text, floor_mib, psi_max_hundredths):
-    """One VM reading: /proc/meminfo then /proc/pressure/memory. Returns (ok, detail)."""
+    """One VM reading: `docker <Name> <MemTotal>`, the VM hostname, /proc/meminfo,
+    /proc/pressure/memory. Returns (ok, detail)."""
+    lines = text.split('\n', 2)
+    docker = DOCKER_LINE_RE.fullmatch(lines[0]) if len(lines) == 3 else None
+    if docker is None or HOSTNAME_RE.fullmatch(lines[1]) is None:
+        return False, 'reason=unreadable docker_line=%d vm_hostname=%d' % (
+            docker is not None, len(lines) == 3 and HOSTNAME_RE.fullmatch(lines[1]) is not None)
+    hostname, text = lines[1], lines[2]
+    total = re.findall(r'^MemTotal:\s+([0-9]{1,12}) kB$', text, re.M)
+    if len(total) != 1:
+        return False, 'reason=unreadable memtotal=%d' % len(total)
+    vm = 'docker=%s docker_mem_total=%s vm=%s vm_mem_total=%d' % (
+        docker.group(1), docker.group(2), hostname, int(total[0]) * 1024)
+    # docker info reports the engine host's MemTotal in bytes (kB from /proc/meminfo x 1024).
+    if docker.group(1) != hostname or int(docker.group(2)) != int(total[0]) * 1024:
+        return False, vm + ' reason=docker_engine_is_not_this_vm'
     avail = re.findall(r'^MemAvailable:\s+([0-9]{1,12}) kB$', text, re.M)
     some = re.findall(r'^some avg10=([0-9]+\.[0-9]{2}) avg60=([0-9]+\.[0-9]{2}) avg300=[0-9]+\.[0-9]{2} total=[0-9]+$', text, re.M)
     full = re.findall(r'^full avg10=([0-9]+\.[0-9]{2}) avg60=[0-9]+\.[0-9]{2} avg300=[0-9]+\.[0-9]{2} total=[0-9]+$', text, re.M)
@@ -364,7 +388,7 @@ def evaluate_reading(text, floor_mib, psi_max_hundredths):
     kib = int(avail[0])
     some60 = some[0][1]
     full10 = full[0]
-    detail = 'mem_avail_kib=%d full_avg10=%s some_avg60=%s' % (kib, full10, some60)
+    detail = 'mem_avail_kib=%d full_avg10=%s some_avg60=%s %s' % (kib, full10, some60, vm)
     if kib < floor_mib * 1024:
         return False, detail + ' reason=below_floor_%d_mib' % floor_mib
     if full10 != '0.00':
@@ -411,6 +435,9 @@ def main(argv=None):
     parser.add_argument('--reading-stdin', action='store_true')
     parser.add_argument('config')
     args = parser.parse_args(argv)
+    if not sys.flags.isolated:
+        print('refused: run with /usr/bin/python3 -I (isolated mode)', file=sys.stderr)
+        return 2
     if (args.role is not None) != (args.helper == 'vm'):
         print('refused: --role applies to, and is required by, --helper vm', file=sys.stderr)
         return 2
@@ -425,7 +452,7 @@ def main(argv=None):
         c = validate(args.config, args.helper, args.role)
         if args.helper == 'start':
             now = int(time.time())
-            extra['START_GATE_PASS_AGE_S'] = str(check_gate_pass(c, args.config, now))
+            extra.update(check_gate_pass(c, args.config, now))
             extra.update(check_slot(c, now))
     except Refused as exc:
         print('refused: %s' % exc, file=sys.stderr)

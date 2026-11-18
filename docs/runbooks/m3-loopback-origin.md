@@ -343,7 +343,7 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    values are reviewed settings: keep the example's `3 × 60 s` at
    `2048 MiB`, `some avg60 < 1.00`, and the `900 + 900 + 600 s` slot unless the review
    says otherwise. `M1_REQUEST` is new for every rerun, for example
-   `m3-rerun6-m1`.
+   `m3-rerun6-m1`; `m1_live.py precheck` refuses a name vmctl already holds.
 4. Set `C=<absolute path of operator.conf>` and `H=<checkout>/scripts/lab/m3_lab02_qga/operator`.
    Validate it: `/usr/bin/python3 -I $H/operator_config.py --helper run $C`.
    Any `refused:` line stops the run.
@@ -355,8 +355,11 @@ Docker absence parsing accepts only exact recognized missing-container/object me
    `$H/gate-watch.sh $C` (exit 0 = `GATE_READINGS` consecutive passing
    readings). With the defaults, the gate opens about 2 minutes after the
    rotation at the earliest.
-7. Run the workflow once: `$H/run.sh $C`. It refuses before claiming
-   anything in two cases: the gate pass is older than 300 s, or now is not
+7. Run the workflow once: `$H/run.sh $C`, from a shell whose `docker` reaches
+   the engine the gate measured (`run.sh` compares `docker info` name and
+   MemTotal with the gate pass). It refuses before claiming
+   anything in three cases: the gate pass is older than 300 s or names another
+   engine, or now is not
    inside the slot (60 s to `START_SLOT_S` after the observed rotation, with
    the expected end at least `ROTATION_MARGIN_S` before the next predicted
    rotation). If it refuses, wait for the next rotation and repeat steps 6–7
@@ -392,11 +395,15 @@ Each step records `LOG_DIR/m1/<step>.json` once, with its own outcome. Stop at
 the first `fail`, except that delete and settlement always run.
 
 1. `$M precheck` — the run passed, `M1_PROJECT` has no live machine, and
-   `M1_NODE` is ready, drained and holds no retained disk. It refuses
+   `M1_NODE` is ready, drained and holds no retained disk, and vmctl holds no
+   request record for `M1_REQUEST-create`/`-delete`. It refuses
    (exit 2, nothing recorded) otherwise.
 2. `$M create` — one `vm.sh <M1_ROLE> create` of `M1_TEMPLATE` with
    request `M1_REQUEST-create`. On a vmctl error, nothing is recorded, and the
-   same command is an exact idempotent retry.
+   same command is an exact idempotent retry. `$M delete` needs a passed
+   create (it deletes the recorded machine ID). If create is recorded as
+   `fail`, read the project with `vm.sh … machines` and settle any machine
+   with the ordinary confirmed `vm.sh … delete` (step 8 above).
 3. `$M running` — the create operation succeeded, and the machine is
    `running` with `runtime_current` on `M1_NODE`. It is the only live machine.
    The snapshot records its identity, generation, assignment and
@@ -405,7 +412,8 @@ the first `fail`, except that delete and settlement always run.
    before `systemctl restart` as `T_CP`. The payload's before and after `vmm`
    lines must show the same VMM PID. Then run
    `$M rediscovered cp --restarted-at T_CP`. It passes only when the control plane shows
-   a machine observation and a node heartbeat newer than `T_CP`, with an
+   a machine observation and a node heartbeat at or after `T_CP + 1 s` (the
+   `date -u` line is truncated and printed before the restart), with an
    unchanged machine ID, node, generation, assignment and runtime start, still
    `running` and current.
 5. Send `m1-restart-node.sh` via QGA. With the VMM alive, it prints
@@ -448,7 +456,9 @@ reviewed step after B, never part of a rerun task by default.
   - `node_revoke.py $C verify` records `revoke-verify.json`: the node reads
     `Revoked`, and over 120 s (four heartbeat intervals) its `last_heartbeat`
     does not advance, so heartbeats are refused;
-  - `observe-revoked.sh` via QGA, with `SINCE` = `requested_at` + 35 s, shows
+  - `observe-revoked.sh` via QGA, with `SINCE` = `requested_at` + 35 s (UTC;
+    the payload refuses a window shorter than 90 s on lab02's clock, so send it
+    at least about 2 minutes after the revoke), shows
     on the host:
     - `heartbeats_accepted_since=0`;
     - node-agent `Control plane unavailable; retrying` lines;

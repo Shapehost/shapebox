@@ -10,7 +10,9 @@ so every outcome is recorded separately. Steps, in order:
 
   precheck                  run.rc 0 and a complete WORK_DIR/result.json; no live
                             machine in M1_PROJECT; M1_NODE ready and drained;
-                            M1_TEMPLATE manageable. Creates LOG_DIR/m1. A failed
+                            M1_TEMPLATE manageable; vmctl holds no request record
+                            for M1_REQUEST-* yet (a reused name would replay an
+                            earlier rerun's create or delete). Creates LOG_DIR/m1. A failed
                             precheck refuses (exit 2) and records nothing.
   create                    vm.sh create of the one M1 machine (request
                             M1_REQUEST-create). A vmctl error records nothing; the
@@ -22,7 +24,8 @@ so every outcome is recorded separately. Steps, in order:
                             m1-restart-node.sh): a machine observation and a node
                             heartbeat newer than the payload's restart time (lab02
                             clock, the `date -u` line printed just before
-                            `systemctl restart`), with the same machine identity,
+                            `systemctl restart`; whole seconds, so evidence counts
+                            only from the next second on), with the same machine identity,
                             node, generation, assignment and runtime start, still
                             running and current. cp must pass before node.
   delete                    vm.sh delete of exactly the created machine (request
@@ -102,14 +105,20 @@ class Session:
 
     # --- product reads and writes, all through vm.sh -------------------------------
     def vm(self, role, action, *flags):
-        result = subprocess.run([HERE + '/vm.sh', self.path, role, action] + list(flags),
-                                capture_output=True, text=True, timeout=300)
+        try:
+            result = subprocess.run([HERE + '/vm.sh', self.path, role, action] + list(flags),
+                                    capture_output=True, text=True, timeout=300)
+        except subprocess.TimeoutExpired:
+            raise VmError('%s %s timed out after 300 s' % (role, action))
         if result.returncode != 0:
             raise VmError('%s %s exited %d: %s' % (role, action, result.returncode, result.stderr.strip()[-400:]))
         try:
-            return json.loads(result.stdout)
+            value = json.loads(result.stdout)
         except ValueError:
             raise VmError('%s %s returned no JSON' % (role, action))
+        if not isinstance(value, dict):
+            raise VmError('%s %s returned JSON that is not an object' % (role, action))
+        return value
 
     def machines(self):
         rows = self.vm(self.c['M1_ROLE'], 'machines', '--project', self.c['M1_PROJECT']).get('machines')
@@ -223,6 +232,13 @@ def plan_settled(plan):
 def step_precheck(s):
     c = s.c
     require(not os.path.lexists(s.dir), 'LOG_DIR/m1 already exists; follow-on B runs once per passing run')
+    # vmctl replays a stored request name instead of acting: a name used before would
+    # "create" (or "delete") an earlier rerun's machine. Both names must be unused.
+    state = '%s/state-%s' % (c['INSTALL_DIR'], c['M1_ROLE'])
+    names = tuple('request-%s-%s.json' % (c['M1_REQUEST'], kind) for kind in ('create', 'delete'))
+    used = sorted(name for name in os.listdir(state) if name.startswith(names))  # also <name>.pending
+    require(not used, 'vmctl already holds request records for M1_REQUEST (%s); use a new M1_REQUEST'
+            % ','.join(used)[:200])
     rc_path = c['LOG_DIR'] + '/run.rc'
     require(os.path.isfile(rc_path) and not os.path.islink(rc_path), 'LOG_DIR/run.rc missing: no workflow run')
     with open(rc_path) as stream:
@@ -337,6 +353,9 @@ def step_rediscovered(s, side, restarted_at, wait):
     restarted = parse_utc(restarted_at)
     require(restarted is not None and re.fullmatch(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ', restarted_at),
             '--restarted-at must be the payload\'s `date -u +%FT%TZ` line, e.g. 2026-11-18T14:02:12Z')
+    # `date -u` truncates: the restart happened somewhere in [T, T+1), after the date
+    # line. Only evidence from T+1 on is certainly after the restart.
+    after = restarted + 1
     before = s.read('running')['machine']
     require(restarted > parse_utc(before['observed_at']),
             '--restarted-at is not after the running snapshot (%s)' % before['observed_at'])
@@ -367,9 +386,9 @@ def step_rediscovered(s, side, restarted_at, wait):
             mismatch.append('node')
         if len(live) != 1:
             mismatch.append('live_machines')
-        if observed is None or observed <= restarted:
+        if observed is None or observed < after:
             mismatch.append('no machine observation after the restart')
-        if heartbeat is None or heartbeat <= restarted:
+        if heartbeat is None or heartbeat < after:
             mismatch.append('no node heartbeat after the restart')
         detail['mismatch'] = mismatch
         return not mismatch, detail
@@ -477,6 +496,9 @@ def main(argv=None):
     sub.add_parser('settled').add_argument('--wait', type=wait_seconds, default=600)
     sub.add_parser('status')
     args = parser.parse_args(argv)
+    if not sys.flags.isolated:
+        print('m1_live.py: refused: run with /usr/bin/python3 -I (isolated mode)', file=sys.stderr)
+        return 2
     try:
         require(os.path.isabs(args.config), 'config path must be absolute')
         s = Session(args.config, load_config(args.config))

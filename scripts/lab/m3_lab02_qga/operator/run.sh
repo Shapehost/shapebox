@@ -5,7 +5,7 @@
 # validate first (`operator_config.py --helper start`): RUNNER_CONFIG bound to VMCTL
 # and the executor in STAGE_DIR, WORK_DIR absent (a spent or reused work directory is
 # refused), LOG_DIR holding no earlier run's files, a gate-watch.sh pass for this
-# config at most 300 s old, and now inside the start slot after a node certificate
+# config at most 300 s old whose Docker engine is the one `docker` reaches now, and now inside the start slot after a node certificate
 # rotation that rotation-watch.sh (still polling) observed. A refusal claims nothing,
 # so the same config can start later. Records run.{started,pins,stdout,stderr,ended,rc},
 # the Docker executor events and the sampler log in LOG_DIR. Exit 2 = refused before
@@ -16,7 +16,7 @@ die() { echo "run.sh: refused: $*" >&2; exit 2; }
 [ $# -eq 1 ] || die "usage: run.sh <config>"
 cfg=$1
 out=$("$PY" -I "$here/operator_config.py" --helper start "$cfg") || exit 2
-LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR=""
+LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR="" engine=""
 while IFS='=' read -r key value; do
   case $key in
     LOG_DIR) LOG_DIR=$value ;;
@@ -25,12 +25,16 @@ while IFS='=' read -r key value; do
     RUNNER_SHA256) RUNNER_SHA256=$value ;;
     RUNNER_CONFIG) RUNNER_CONFIG=$value ;;
     STAGE_DIR) STAGE_DIR=$value ;;
+    START_DOCKER_ENGINE) engine=$value ;;
   esac
 done <<EOF
 $out
 EOF
 [ -n "$LOG_DIR" ] && [ -n "$WORK_DIR" ] && [ -n "$RUNNER_CHECKOUT" ] && [ -n "$RUNNER_SHA256" ] \
-  && [ -n "$RUNNER_CONFIG" ] && [ -n "$STAGE_DIR" ] || die "config values missing"
+  && [ -n "$RUNNER_CONFIG" ] && [ -n "$STAGE_DIR" ] && [ -n "$engine" ] || die "config values missing"
+# The gate measured one engine's VM; the executor must run on that same engine.
+live=$(docker info --format '{{.Name}}/{{.MemTotal}}') || die "docker info failed"
+[ "$live" = "$engine" ] || die "the Docker engine ($live) is not the one the gate measured ($engine)"
 R=$RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
 # Claim LOG_DIR exclusively: a second run.sh on the same config refuses here.
 ( set -o noclobber; date -u +%FT%TZ > "$LOG_DIR/run.started" ) 2>/dev/null || die "LOG_DIR already holds run.started"

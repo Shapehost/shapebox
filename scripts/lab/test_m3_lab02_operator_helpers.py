@@ -35,6 +35,8 @@ TEMPLATE = 'e' * 32
 OPERATION = 'f' * 32
 DELETE_OPERATION = '9' * 32
 REQUEST = 'm3-rerun6-m1'
+ENGINE = 'docker_name=colima docker_mem_total=4090880000'  # the fake engine, as gate.passed names it
+VM_HEADER = 'docker colima 4090880000\ncolima\nMemTotal:        3995000 kB\n'  # docker info, hostname, meminfo head
 
 sys.path.insert(0, str(OPS))
 import operator_config  # noqa: E402  (pure functions only; the helpers run it as a script)
@@ -86,15 +88,27 @@ else:
     out = {}
 print(out if isinstance(out, str) else json.dumps(out))
 '''.replace('NODE_ID', NODE)
+# `docker info --format F` fills {{.Name}} and {{.MemTotal}} (bytes) into F; the
+# defaults match the fake Colima VM (hostname colima, MemTotal 3995000 kB).
+# FAKE_ENGINE_SEQ (comma-separated names, one per call, last one repeats) names both
+# the engine and the VM hostname, as if the context and the profile switched together.
 FAKE_DOCKER = '''#!/bin/sh
 case "$1" in
   ps) [ -n "$FAKE_DOCKER_FAIL" ] && exit 1
       [ -n "$FAKE_DOCKER_PS" ] && printf '%s\\n' $FAKE_DOCKER_PS; exit 0 ;;
+  info) [ -n "$FAKE_DOCKER_INFO_FAIL" ] && exit 1
+      [ "$2" = --format ] || exit 3
+      if [ -n "$FAKE_ENGINE_SEQ" ]; then
+        n=$(cat "$FAKE_COLIMA_COUNT.engine" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_COLIMA_COUNT.engine"
+        FAKE_DOCKER_NAME=$(echo "$FAKE_ENGINE_SEQ" | awk -F, -v i=$((n + 1)) '{print (i <= NF) ? $i : $NF}')
+      fi
+      printf '%s\\n' "$3" | sed -e "s/{{.Name}}/${FAKE_DOCKER_NAME:-colima}/" -e "s/{{.MemTotal}}/${FAKE_DOCKER_MEM:-4090880000}/"
+      exit 0 ;;
   events) exec sleep 30 ;;
 esac
 exit 3
 '''
-# Fake `colima ssh -- cat /proc/meminfo /proc/pressure/memory`. FAKE_MEM_SEQ
+# Fake `colima ssh -- cat /proc/sys/kernel/hostname /proc/meminfo /proc/pressure/memory`. FAKE_MEM_SEQ
 # (comma-separated kB values, one per call, last one repeats) overrides FAKE_MEM_KB.
 FAKE_COLIMA = '''#!/bin/sh
 [ -n "$FAKE_COLIMA_FAIL" ] && exit 255
@@ -104,6 +118,11 @@ if [ -n "$FAKE_MEM_SEQ" ]; then
   echo $((n + 1)) > "$FAKE_COLIMA_COUNT"
   mem=$(echo "$FAKE_MEM_SEQ" | awk -F, -v i=$((n + 1)) '{print (i <= NF) ? $i : $NF}')
 fi
+if [ -n "$FAKE_ENGINE_SEQ" ]; then
+  n=$(cat "$FAKE_COLIMA_COUNT.vm" 2>/dev/null || echo 0); echo $((n + 1)) > "$FAKE_COLIMA_COUNT.vm"
+  FAKE_VM_HOSTNAME=$(echo "$FAKE_ENGINE_SEQ" | awk -F, -v i=$((n + 1)) '{print (i <= NF) ? $i : $NF}')
+fi
+echo "${FAKE_VM_HOSTNAME:-colima}"
 echo "MemTotal:        3995000 kB"
 echo "MemAvailable:    $mem kB"
 echo "some avg10=0.00 avg60=${FAKE_PSI_SOME60:-0.00} avg300=0.00 total=10"
@@ -223,9 +242,9 @@ class Fixture:
         expiry = now - since_rotation + 3600 if expiry_offset is None else now + expiry_offset
         stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(expiry))
         sha_value = config_sha or sha(self.config)
-        write(self.logs / 'gate.passed', 'epoch=%d mode=%s floor_mib=%s readings=%s config_sha256=%s\n' % (
+        write(self.logs / 'gate.passed', 'epoch=%d mode=%s floor_mib=%s readings=%s config_sha256=%s %s\n' % (
             now - gate_age, self.values['GATE_MODE'], self.values['GATE_MEM_FLOOR_MIB'], self.values['GATE_READINGS'],
-            sha_value), 0o600)
+            sha_value, ENGINE), 0o600)
         write(self.logs / 'rotation.current', 'polled=%d expiry=%s state=%s sequence=9\n' % (now - 5, stamp, state), 0o600)
         write(self.logs / 'rotation.last', 'seen=%d expiry=%s previous=x\n' % (expiry - 3600 + 10, stamp), 0o600)
 
@@ -355,20 +374,27 @@ class ConfigValidation(Base):
         self.assertEqual(self.f.validate('gate').returncode, 0)
 
     def test_reading_evaluator(self):
-        good = ('MemAvailable:    2200000 kB\nsome avg10=0.00 avg60=0.40 avg300=0.10 total=5\n'
+        good = (VM_HEADER + 'MemAvailable:    2200000 kB\nsome avg10=0.00 avg60=0.40 avg300=0.10 total=5\n'
                 'full avg10=0.00 avg60=0.10 avg300=0.00 total=1\n')
         ok, detail = operator_config.evaluate_reading(good, 2048, 100)
         self.assertTrue(ok, detail)
         self.assertIn('mem_avail_kib=2200000', detail)
+        self.assertIn('docker=colima docker_mem_total=4090880000 vm=colima vm_mem_total=4090880000', detail)
         cases = [
             (good.replace('2200000', '2097151'), 'below_floor'),          # 1 kB under 2048 MiB
             (good.replace('full avg10=0.00', 'full avg10=0.01'), 'psi_full'),
             (good.replace('avg60=0.40', 'avg60=1.00'), 'psi_some'),         # the bound itself does not pass
             (good.replace('MemAvailable', 'MemFree'), 'unreadable'),
             (good + 'MemAvailable:    2200000 kB\n', 'unreadable'),
-            (good.splitlines()[0] + '\n', 'unreadable'),
+            ('\n'.join(good.splitlines()[:4]) + '\n', 'unreadable'),
             ('', 'unreadable'),
             (good.replace(' kB', ' MB'), 'unreadable'),
+            # The Docker engine must be the VM that was read: another profile or context never passes.
+            (good.split('\n', 1)[1], 'unreadable'),                                     # no docker line
+            (good.replace('docker colima ', 'docker colima-other '), 'docker_engine_is_not_this_vm'),
+            (good.replace('\ncolima\n', '\ncolima-other\n'), 'docker_engine_is_not_this_vm'),
+            (good.replace('4090880000', '4090880512'), 'docker_engine_is_not_this_vm'),
+            (good.replace('MemTotal:        3995000 kB\n', ''), 'unreadable'),
         ]
         for text, reason in cases:
             ok, detail = operator_config.evaluate_reading(text, 2048, 100)
@@ -380,7 +406,7 @@ class ConfigValidation(Base):
         run = lambda text, *extra: subprocess.run(
             ['/usr/bin/python3', '-I', str(OPS / 'operator_config.py'), '--helper'] + list(extra) + [str(self.f.config)],
             input=text, capture_output=True, text=True, timeout=30)
-        good = 'MemAvailable: 3000000 kB\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
+        good = VM_HEADER + 'MemAvailable: 3000000 kB\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
         result = run(good, 'gate', '--reading-stdin')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertTrue(result.stdout.startswith('ok '))
@@ -421,7 +447,7 @@ class ConfigValidation(Base):
         self.assertRegex(result.stdout, r'\nSTART_GATE_PASS_AGE_S=1[0-2]\n')
         refusals = [
             (dict(gate_age=301), 'it must be 0..300 s old'),
-            (dict(gate_age=-60), 'gate pass is -6'),
+            (dict(gate_age=-60), 'gate pass is -'),  # -59 or -60, by when the second turns
             (dict(config_sha='0' * 64), 'another config'),
             (dict(since_rotation=30), 'only'),
             (dict(since_rotation=901), 'outside the start slot'),
@@ -434,6 +460,24 @@ class ConfigValidation(Base):
         write(self.f.logs / 'gate.passed', 'epoch=%d mode=strict floor_mib=2048 readings=2 config_sha256=%s\n'
               % (time.time(), sha(self.f.config)), 0o600)
         self.assertRefused(self.f.validate('start'), 'configured gate')
+
+    def test_start_requires_the_gate_pass_to_name_its_engine(self):
+        self.f.arm_start()
+        self.assertIn('\nSTART_DOCKER_ENGINE=colima/4090880000\n', self.f.validate('start').stdout)
+        for engine in ('', 'docker_name=colima', 'docker_name=co/lima docker_mem_total=1', 'docker_name=colima docker_mem_total=0'):
+            self.f.arm_start()
+            text = (self.f.logs / 'gate.passed').read_text().replace(ENGINE, engine).replace('  ', ' ').replace(' \n', '\n')
+            write(self.f.logs / 'gate.passed', text, 0o600)
+            self.assertRefused(self.f.validate('start'), 'Docker engine')
+
+    def test_python_helpers_refuse_without_isolated_mode(self):
+        for script, argv in (('operator_config.py', ['--helper', 'gate', str(self.f.config)]),
+                             ('m1_live.py', [str(self.f.config), 'status']),
+                             ('node_revoke.py', [str(self.f.config), 'verify'])):
+            result = subprocess.run(['/usr/bin/python3', str(OPS / script)] + argv, env=self.f.env(),
+                                    capture_output=True, text=True, timeout=30)
+            self.assertRefused(result, 'isolated')
+        self.assertEqual(self.f.calls(), [])
 
     def test_start_fails_closed_on_rotation_watch_state(self):
         now = int(time.time())
@@ -653,6 +697,18 @@ class RunAndWatchers(Base):
         result = self.f.sh('run.sh', self.f.config)
         self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_run_refuses_a_docker_engine_other_than_the_gated_one(self):
+        # The gate measured colima; `docker` now reaches another engine (another context or profile).
+        for env in (dict(FAKE_DOCKER_NAME='docker-desktop'), dict(FAKE_DOCKER_MEM='8000000000'),
+                    dict(FAKE_DOCKER_INFO_FAIL='1')):
+            self.f.arm_start()
+            result = self.f.sh('run.sh', self.f.config, **env)
+            self.assertRefused(result)
+            self.assertRegex(result.stderr, 'not the one the gate measured|docker info failed')
+            for name in ('run.started', 'run.pins', 'docker-events.txt'):
+                self.assertFalse((self.f.logs / name).exists(), name)
+            self.assertFalse(self.f.work.exists())
+
     def test_run_usage(self):
         self.assertRefused(self.f.sh('run.sh'), 'usage')
         self.assertRefused(self.f.sh('run.sh', 'operator.conf'), 'absolute')
@@ -665,12 +721,14 @@ class RunAndWatchers(Base):
         result = self.f.sh('gate-watch.sh', self.f.config, '100', FAKE_DOCKER_PS='baseline-pg askio-sg-pg r406-go')
         self.assertEqual(result.returncode, 0, result.stderr)
         log = self.gate_log()
-        self.assertIn('ok streak=1/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 foreign=[askio-sg-pg r406-go ]', log)
+        self.assertIn('ok streak=1/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 docker=colima '
+                      'docker_mem_total=4090880000 vm=colima vm_mem_total=4090880000 foreign=[askio-sg-pg r406-go ]', log)
         self.assertIn('ok streak=2/2', log)
         self.assertIn('PASSED readings=2', log)
         self.assertNotIn('blocked=', log)
         passed = (self.f.logs / 'gate.passed').read_text()
-        self.assertRegex(passed, r'^epoch=\d+ mode=headroom floor_mib=2048 readings=2 config_sha256=%s\n$' % sha(self.f.config))
+        self.assertRegex(passed, r'^epoch=\d+ mode=headroom floor_mib=2048 readings=2 config_sha256=%s %s\n$'
+                         % (sha(self.f.config), ENGINE))
         self.assertEqual(os.stat(self.f.logs / 'gate.passed').st_mode & 0o777, 0o600)
         self.f.arm_start(gate_age=0)
         write(self.f.logs / 'gate.passed', passed, 0o600)
@@ -688,10 +746,26 @@ class RunAndWatchers(Base):
         self.assertTrue(log.endswith('TIMEOUT\n'))
         self.assertFalse((self.f.logs / 'gate.passed').exists())
 
+    def test_gate_streak_counts_one_engine_only(self):
+        # Two passing readings, but of two engines (context and profile switched together):
+        # the streak restarts, so the gate does not open on readings of different VMs.
+        result = self.f.sh('gate-watch.sh', self.f.config, '50', FAKE_ENGINE_SEQ='colima-other,colima')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        log = self.gate_log()
+        self.assertIn('ok streak=1/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 docker=colima-other', log)
+        self.assertIn('ok streak=1/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 docker=colima ', log)
+        self.assertNotIn('streak=2/2', log)
+        self.assertFalse((self.f.logs / 'gate.passed').exists())
+
     def test_gate_reading_failures_block(self):
         for env, needle in [(dict(FAKE_MEM_KB='2097151'), 'below_floor'), (dict(FAKE_PSI_FULL10='0.01'), 'psi_full'),
                             (dict(FAKE_PSI_SOME60='1.00'), 'psi_some'), (dict(FAKE_COLIMA_FAIL='1'), 'colima_ssh_failed'),
-                            (dict(FAKE_DOCKER_FAIL='1'), 'blocked=docker_ps_failed')]:
+                            (dict(FAKE_DOCKER_FAIL='1'), 'blocked=docker_ps_failed'),
+                            # Another Colima profile or Docker context than the VM that was read.
+                            (dict(FAKE_DOCKER_NAME='colima-other'), 'docker_engine_is_not_this_vm'),
+                            (dict(FAKE_VM_HOSTNAME='colima-other'), 'docker_engine_is_not_this_vm'),
+                            (dict(FAKE_DOCKER_MEM='8000000000'), 'docker_engine_is_not_this_vm'),
+                            (dict(FAKE_DOCKER_INFO_FAIL='1'), 'docker_info_failed')]:
             write(self.f.logs / 'gate.passed', 'stale\n', 0o600)
             result = self.f.sh('gate-watch.sh', self.f.config, '1', **env)
             self.assertEqual(result.returncode, 1, result.stderr)
@@ -705,7 +779,8 @@ class RunAndWatchers(Base):
         self.f.write_config(dict(self.f.values, GATE_MODE='strict'))
         result = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_DOCKER_PS='baseline-pg r406-go')
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertIn('fail streak=0/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 foreign=[r406-go ] '
+        self.assertIn('fail streak=0/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 docker=colima '
+                      'docker_mem_total=4090880000 vm=colima vm_mem_total=4090880000 foreign=[r406-go ] '
                       'blocked=strict_foreign_containers', self.gate_log())
         result = self.f.sh('gate-watch.sh', self.f.config, '1')
         self.assertEqual(result.returncode, 1, result.stderr)
@@ -907,12 +982,42 @@ class M1Live(Base):
         for machines, heartbeat, needle in [
                 (self.live(observed_at='2026-11-18T14:00:05Z'), '2026-11-18T14:00:30Z', 'no machine observation after the restart'),
                 (self.live(observed_at='2026-11-18T14:00:30Z'), '2026-11-18T14:00:09Z', 'no node heartbeat after the restart'),
+                # `date -u` printed 14:00:10 just BEFORE the restart: evidence inside that second may predate it.
+                (self.live(observed_at='2026-11-18T14:00:10.5Z'), '2026-11-18T14:00:30Z', 'no machine observation after the restart'),
+                (self.live(observed_at='2026-11-18T14:00:30Z'), '2026-11-18T14:00:10.999Z', 'no node heartbeat after the restart'),
                 (self.live(observed_at='2026-11-18T14:00:30Z', runtime_current=False), '2026-11-18T14:00:30Z', 'runtime_current'),
                 ({'machines': [DELETED_EARLIER]}, '2026-11-18T14:00:30Z', 'machine missing from inventory')]:
             self.scenario(machines=machines, nodes=nodes(heartbeat=heartbeat))
             self.assertStep(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z', '--wait', '1'), 1, 'fail')
             self.assertIn(needle, self.record('rediscovered-cp')['after']['mismatch'])
             os.unlink(self.m1 / 'rediscovered-cp.json')  # test-only reset; the helper never rewrites a record
+
+    def test_evidence_from_the_next_second_counts(self):
+        self.to_running()
+        self.scenario(machines=self.live(observed_at='2026-11-18T14:00:11Z'), nodes=nodes(heartbeat='2026-11-18T14:00:11Z'))
+        self.assertStep(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z', '--wait', '1'), 0, 'pass')
+
+    def test_precheck_refuses_a_used_request_name(self):
+        # vmctl would replay an earlier rerun's stored create instead of creating: a false create pass.
+        for name in ('request-%s-create.json' % REQUEST, 'request-%s-delete.json' % REQUEST,
+                     'request-%s-create.json.pending' % REQUEST):
+            path = write(self.f.install / 'state-operator' / name, '{}', 0o600)
+            self.assertRefused(self.f.m1('precheck'), 'new M1_REQUEST')
+            self.assertFalse(self.m1.exists())
+            os.unlink(path)
+        write(self.f.install / 'state-operator' / ('request-%s-other.json' % REQUEST), '{}', 0o600)
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+
+    def test_non_object_json_is_a_read_failure_not_a_crash(self):
+        self.scenario(machines=[])
+        self.assertRefused(self.f.m1('precheck'), 'not an object')
+        self.scenario()
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+        self.assertStep(self.f.m1('create'), 0, 'pass')
+        # A poll that reads a non-object is retried and then recorded as a failure.
+        self.scenario(machines='"x"')
+        self.assertStep(self.f.m1('running', '--wait', '1'), 1, 'fail')
+        self.assertIn('not an object', ' '.join(self.record('running')['poll_errors']))
 
     def test_restarted_at_must_follow_the_snapshot(self):
         self.to_running()
@@ -1012,6 +1117,62 @@ class NodeRevoke(Base):
         self.f.state(nodes=nodes(state='Ready'))
         self.assertEqual(self.f.revoke('verify', '--observe', '1').returncode, 1)
         self.assertEqual(json.loads((self.m1 / 'revoke-verify.json').read_text())['reason'], 'node does not read Revoked')
+        # No heartbeat time in either read is not evidence that heartbeats stopped.
+        for heartbeat in (None, 'never'):
+            os.unlink(self.m1 / 'revoke-verify.json')
+            self.f.state(nodes=nodes(state='Revoked', heartbeat=heartbeat))
+            self.assertEqual(self.f.revoke('verify', '--observe', '1').returncode, 1)
+            self.assertEqual(json.loads((self.m1 / 'revoke-verify.json').read_text())['reason'],
+                             'last_heartbeat missing or invalid')
+
+
+# Fakes for the lab02 commands observe-revoked.sh calls (it runs on Linux there).
+FAKE_LAB = {
+    'journalctl': '#!/bin/sh\n[ -n "$FAKE_JOURNAL_FAIL" ] && exit 1\necho "$*" >> "$FAKE_LAB_LOG"\n'
+                  'echo "Heartbeat accepted"; echo "Control plane unavailable; retrying"\n',
+    'systemctl': '#!/bin/sh\necho Id=x\n',
+    'sha256sum': '#!/bin/sh\necho sum\n',
+    'ss': '#!/bin/sh\nexit 0\n',
+}
+
+
+class ObserveRevoked(unittest.TestCase):
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='m3obs-'))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for name, text in FAKE_LAB.items():
+            write(self.root / name, text, 0o755)
+        self.log = self.root / 'calls'
+
+    def send(self, since=None, **env):
+        """Send the payload as the QGA runner does: prepended lines, then the file, as one bash script."""
+        payload = ('SINCE="%s"\n' % since if since is not None else '') + (QGA / 'observe-revoked.sh').read_text()
+        full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log), **env)
+        return subprocess.run(['/bin/bash', '-c', payload], env=full, capture_output=True, text=True, timeout=30)
+
+    @staticmethod
+    def ago(seconds):
+        return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - seconds))
+
+    def test_refuses_without_a_usable_window(self):
+        # Without SINCE (or with a window that is empty or in the future) journalctl would
+        # count no heartbeats, and "heartbeats_accepted_since=0" would prove nothing.
+        for since in (None, '', '2026-11-18T14:00:00Z', self.ago(-600), self.ago(30), self.ago(90000)):
+            result = self.send(since)
+            self.assertEqual(result.returncode, 2, (since, result.stdout))
+            self.assertIn('refused: SINCE', result.stdout)
+            self.assertNotIn('heartbeats_accepted_since', result.stdout)
+            self.assertFalse(self.log.exists())
+
+    def test_counts_heartbeats_in_utc_and_never_reports_zero_on_a_failed_read(self):
+        since = self.ago(300)
+        result = self.send(since)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('heartbeats_accepted_since=1\n', result.stdout)
+        self.assertIn('--since %s UTC' % since, self.log.read_text())
+        result = self.send(since, FAKE_JOURNAL_FAIL='1')
+        self.assertIn('heartbeats_accepted_since=unreadable', result.stdout)
+        self.assertNotIn('heartbeats_accepted_since=0', result.stdout)
 
 
 def runbook_pins():

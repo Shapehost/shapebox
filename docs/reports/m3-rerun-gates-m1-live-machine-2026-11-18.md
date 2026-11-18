@@ -245,7 +245,7 @@ The executor, adapter, `stage.py` and runner are untouched.
 ## Tests
 
 `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`:
-**59 tests, OK** (28 before). The suite needs about 3.5 minutes, because some
+**59 tests, OK** (28 before); 68 after the review fixes below. The suite needs about 3.5 minutes, because some
 gate and rotation tests wait out real 15–30 s intervals. Run under `/usr/bin/python3`
 3.9.6, and the helpers ran under `/bin/bash` 3.2.57.
 
@@ -326,6 +326,50 @@ the fake `colima` and `docker` sit on `PATH`.
 at a time, to the new refusals in all eight helpers and ran the targeted
 tests. It disabled each check or loosened each bound. All 41 were caught,
 including `run.sh` falling back to `--helper run`.
+
+## Review fixes (independent review before merge)
+
+An independent source-and-fakes review (no lab access) found these defects and
+fixed them on the PR branch. Each fix has a test that fails against the
+reviewed head `e48af3b3`.
+
+- **The gate could pass on another VM.** `colima ssh` reads the default
+  Colima profile, while `docker` uses whatever context or `DOCKER_HOST` the
+  shell has. A quiet default VM could open the gate for a run on a busy
+  engine. Each reading now also takes `docker info` (`Name`, `MemTotal`) and
+  the VM's hostname and `MemTotal`; they must agree, a streak counts one engine
+  only, `gate.passed` names the engine, and `run.sh` refuses unless
+  `docker info` reaches that engine before it claims anything.
+- **Rediscovery could count pre-restart evidence.** `date -u +%FT%TZ`
+  truncates to the second and is printed before `systemctl restart`, so an
+  observation or heartbeat at `T + 0.5 s` could predate the restart and still
+  pass `> T`. Evidence now counts only from `T + 1 s`.
+- **A reused `M1_REQUEST` gave a false create pass.** vmctl replays a stored
+  request name, and `vm.sh` skips its inventory check when the record exists,
+  so a name from an earlier rerun recorded `create` as `pass` for an old
+  machine without creating one. `precheck` now refuses when
+  `request-M1_REQUEST-create.json`/`-delete.json` (or `.pending`) exist.
+- **`observe-revoked.sh` could print `heartbeats_accepted_since=0` with no
+  evidence.** Without `SINCE`, with a failed journal read, or with a window
+  that is empty or in the future on lab02's clock (Mac/lab02 skew), the count
+  was 0. The payload now refuses unless `SINCE` lies 90..86400 s before
+  lab02's clock, reads `SINCE` as UTC, and prints `unreadable` on a failed read.
+- **`verify` passed with no heartbeat time.** An absent `last_heartbeat` in
+  both reads compared equal. It now needs a valid time in both.
+- **Crash instead of a record.** A non-object JSON reply or a 300 s `vm.sh`
+  timeout raised an uncaught exception in `m1_live.py`/`node_revoke.py`. Both
+  are now read failures (retried inside a poll, recorded on timeout).
+- **Isolation.** `operator_config.py`, `m1_live.py` and `node_revoke.py`
+  refuse unless run with `-I`; the `#!/usr/bin/env python3` shebang would
+  otherwise run them unisolated.
+- **Test flake.** The `gate pass is -60` assertion failed when the second
+  turned between writing and checking (`-59`).
+
+Confirmed, no change: `vmctl user node-revoke --node N --confirm N` is in
+release `f0544afa` (`cmd/vmctl/user_node_admin.go`), prints
+`{"node_id":N,"revoked":true}` and takes no `--timeout`; `vm.sh` flag values
+cannot start with `-`; vmctl's state lock and request records make two
+concurrent `create` calls with the same request one machine.
 
 ## Next steps (each needs its own review)
 

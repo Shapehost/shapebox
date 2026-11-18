@@ -17,7 +17,10 @@ SHA-256; a payload must be committed here before it is sent.
   microVM runs in its delegated cgroup, so a helper restart kills live VMMs.
   Restarting the helper with a live machine needs its own review.
 - `observe-revoked.sh` — read-only host evidence after node revocation (step C);
-  the operator prepends a `SINCE` assignment, as for `observe-window.sh`.
+  the operator prepends a `SINCE` assignment (UTC), as for `observe-window.sh`.
+  It refuses (exit 2, no evidence lines) unless `SINCE` parses and lies
+  90..86400 s before lab02's clock, and a failed journal read prints
+  `heartbeats_accepted_since=unreadable`, never `0`.
 
 Both restart payloads print `date -u +%FT%TZ` immediately before `systemctl
 restart`. That lab02-clock time is the `--restarted-at` that
@@ -51,16 +54,22 @@ Each helper takes that config's absolute path as its first argument and refuses
   a `gate-watch.sh` pass for this exact config at most 300 s old, and now
   60..`START_SLOT_S` s after a certificate rotation that the running
   `rotation-watch.sh` observed, with `now + EXPECTED_RUN_S + ROTATION_MARGIN_S`
-  before the next predicted rotation. These refusals claim nothing, so the same
+  before the next predicted rotation. `docker info` must also reach the same
+  Docker engine (name and MemTotal) that the gate pass names. These refusals claim nothing, so the same
   config can start in a later slot. `run.pins` records the decision.
 - `gate-watch.sh <config> [max-seconds]` — read-only Colima memory-headroom gate.
-  Every `GATE_INTERVAL_S` it reads the VM's `MemAvailable` and PSI memory and
-  `docker ps`. A reading passes with `MemAvailable >= GATE_MEM_FLOOR_MIB`
+  Every `GATE_INTERVAL_S` it reads the VM's hostname, `MemTotal`,
+  `MemAvailable` and PSI memory (`colima ssh`), the Docker engine's name and
+  `MemTotal` (`docker info`) and `docker ps`. The engine must be the VM that was
+  read (same hostname and MemTotal), so another Colima profile or Docker
+  context never passes, and a streak counts readings of one engine only.
+  A reading passes with `MemAvailable >= GATE_MEM_FLOOR_MIB`
   (at least 2048), PSI `full avg10` 0.00 and `some avg60` below
   `GATE_PSI_SOME_AVG60_MAX`. Any read error fails the reading. Other projects'
   containers are logged as evidence. They block only with `GATE_MODE=strict`,
   which also blocks any container outside `GATE_ALLOW_CONTAINERS`.
-  `GATE_READINGS` consecutive passing readings write `LOG_DIR/gate.passed`.
+  `GATE_READINGS` consecutive passing readings write `LOG_DIR/gate.passed`,
+  which names the config digest and the engine.
   A new gate run first deletes any earlier pass.
 - `rotation-watch.sh <config> [seconds]` — read-only node view through `vm.sh`.
   It logs expiry changes to `rotation.log` and keeps `rotation.current` (every
@@ -86,13 +95,21 @@ Each helper takes that config's absolute path as its first argument and refuses
   the steps `precheck`, `create`, `running`, `rediscovered cp`,
   `rediscovered node`, `delete` and `settled`, with every product call going
   through `vm.sh`. Each step records `LOG_DIR/m1/<step>.json` once, with its
-  own pass or fail outcome. `settled` writes `LOG_DIR/m1/b.result`.
+  own pass or fail outcome. `settled` writes `LOG_DIR/m1/b.result`. `precheck`
+  refuses when vmctl already holds a request record for `M1_REQUEST-create` or
+  `-delete` (vmctl would replay an earlier create instead of creating).
+  Rediscovery counts evidence only from the second after the payload's
+  truncated `date -u` restart time.
 - `node_revoke.py <config> revoke|verify` (run as `/usr/bin/python3 -I`) —
   persistent M1 step C. It is **irreversible** and defined here, not yet
   performed. It refuses unless `b.result` is `pass`, the machine is settled, the
   node is ready and drained, `--node` and `--confirm` both equal `M1_NODE`, and
   `--acknowledge-irreversible` is given. It runs `vmctl user node-revoke` at
-  most once per rerun.
+  most once per rerun. `verify` needs the node's `last_heartbeat` to be a valid
+  time in both reads; a missing one is not evidence that heartbeats stopped.
+
+`operator_config.py`, `m1_live.py` and `node_revoke.py` refuse to run unless
+Python is in isolated mode (`/usr/bin/python3 -I`).
 
 `scripts/lab/test_m3_lab02_operator_helpers.py` covers the validation, the
 gate and slot refusals, the spent-directory refusals, the allowlist and the M1
