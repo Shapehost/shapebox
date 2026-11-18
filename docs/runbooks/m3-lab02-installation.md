@@ -134,6 +134,10 @@ Together they record every change below. Changes made by the product commands
 
 ## Teardown checklist (step 4)
 
+The reviewed, one-run tool for this checklist is `cmd/lab-m3-teardown`. Its
+allowlist is tested to equal the host changes below, and its exact commands,
+preconditions and post-checks are in [the teardown runbook](m3-lab02-teardown.md).
+
 Step 4 performs typed workload and installation teardown first, following the
 existing installation-teardown procedure: workloads, holds, the node services,
 units, `/etc/agents-cloud-services`, `/opt/agents-cloud-services`, `DATA/service-*`,
