@@ -171,6 +171,28 @@ schema does not make concurrent installations safe.
    Next: the executor memory change (PR #396: VM memory admission and
    kill-surviving diagnostics, new adapter and `stage.py` pins) is merged.
    Quiesce the Colima VM, restage, revalidate and run once.
+
+   **Step 3 status at 09:33 UTC on 18 November: NOT DONE (rerun 3 failed).**
+   The other agent's test container had cleared, and the VM had about 3.0 GiB
+   available with PSI `full avg10` 0. `memory_probe.py` exited 0. The executor
+   was restaged from `0e9a482c` with the PR #396 pins (adapter `8dc5b595…`); every
+   pin matched and `validate.py` passed 7/7. The
+   [single rerun 3](../reports/m3-lab02-step3-rerun3-2026-11-18.md) gave these results:
+   - fresh create: pass;
+   - install of the initially absent `hello=2.10-3build1`: pass;
+   - CLI files with an independent hash: pass;
+   - browser terminal and files: not credited. The adapter failed at `file_browser` (`browser_check_failed`) with no memory pressure: the container peaked at 323 MiB with `oom_kill` 0. The node's periodic mTLS certificate rotation (every ~45 min) cancelled all relays at 09:30:00. The first browser download's `prepare` waited the CP's full 15 s deadline and got `503`, and neither the dashboard nor the adapter retries;
+   - desktop reconnect, cold-start persistence and cross-project/session denial: not reached.
+
+   The machine was settled with an ordinary delete (`runtime_drained`, 0 retained
+   disks). The parent comparison is equal, and the installation and the Ready node
+   are retained.
+   [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
+   rediscovery and node revocation are still not run.
+   Next: a reviewed decision about rotation and relay requests, either a product
+   fix (fail waiting relay calls when the node connection drops, or retry the
+   same transfer) or an operator gate that starts the run right after a rotation.
+   Then rerun once on a quiesced VM.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

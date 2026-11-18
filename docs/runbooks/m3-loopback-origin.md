@@ -178,6 +178,19 @@ the adapter and `stage.py` pins (`executor.py` unchanged); see
 [Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
 Restage and revalidate before another run.
 
+**Rerun 3 at 09:27–09:31 UTC on 18 November:** the current pins (adapter
+`8dc5b595…`, `stage.py` `afa2bdc3…`, other rows as above) were restaged from
+`0e9a482c` into a new directory. Every hash matched and `validate.py` passed 7/7.
+The VM gate below was met (about 3.0 GiB available, PSI `full avg10` 0,
+`memory_probe.py` exit 0). The single
+[rerun 3](../reports/m3-lab02-step3-rerun3-2026-11-18.md) failed in the `initial`
+phase at `file_browser` with no memory pressure. The node's mTLS certificate
+rotation cancelled every relay while the first browser download's `prepare` was
+waiting, and the CP returned `503` after 15 s. The executor pins are not
+implicated. Before another run, reviewers decide between a product fix and a
+start-after-rotation gate (compare the node's `certificate_expires_at` with the
+expected run length; rotation happens 15 minutes before expiry).
+
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
