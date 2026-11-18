@@ -17,7 +17,10 @@ import (
 // integration added after the 15 November reboot inventory and that are not
 // yet parsed or bound to the retained graph, so a root holding any of them is
 // refused before registration. The never-launched resume retirement and
-// disposal families (checkpoint-resume-*) are supported. Support must be added per family with full semantic
+// disposal families (checkpoint-resume-*) and ordinary launched-resume
+// recovery and failed-copy disposal (ordinary-resume-{recovery,disposals,
+// quarantine}) are supported. Ordinary source cleanup and every transition
+// family stay pending. Support must be added per family with full semantic
 // binding (records, quarantined trees, ownership changes), never by
 // accepting the directory name.
 var rebootInventoryPendingFamilies = []string{
@@ -31,16 +34,13 @@ var rebootInventoryPendingFamilies = []string{
 	"checkpoint-transition-quarantine",
 	"checkpoint-transition-retirements",
 	"ordinary-resume-cleanups",
-	"ordinary-resume-disposals",
-	"ordinary-resume-quarantine",
-	"ordinary-resume-recovery",
 }
 
 // rebootInventoryPendingPhases are post-15-November records written into the
 // supported persistent-checkpoints family. They are refused the same way. The
-// resume retirement and disposal phases are supported.
+// resume retirement and disposal phases and the ordinary terminal and
+// disposal phases are supported.
 var rebootInventoryPendingPhases = []string{
-	".ordinary-disposed.json", ".ordinary-terminal-intent.json", ".ordinary-terminal.json",
 	".transition-ambiguous-disposed.json", ".transition-ambiguous-intent.json", ".transition-ambiguous.json",
 	".transition-disposed.json", ".transition-execution.json", ".transition-predecessor-disposed.json",
 	".transition-resume-intent.json", ".transition-resumed.json", ".transition-terminal-intent.json", ".transition-terminal.json",
