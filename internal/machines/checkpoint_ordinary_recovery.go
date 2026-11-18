@@ -171,6 +171,7 @@ func (s *Store) requestOrdinaryResumeRecovery(ctx context.Context, actor, projec
 
 // RequestOrdinaryResumeRecovery admits only a fenced recovery operation; the
 // signed prepare/execute delivery must independently establish terminal proof.
-func (s *Store) RequestOrdinaryResumeRecovery(ctx context.Context, actor, project, machine, key string, in OrdinaryResumeRecoveryAdmission) (OrdinaryResumeRecoveryOperation, bool, error) {
+func (s *Store) RequestOrdinaryResumeRecovery(ctx context.Context, actor, project, machine, key string, in OrdinaryResumeRecoveryAdmission) (_ OrdinaryResumeRecoveryOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	return s.requestOrdinaryResumeRecovery(ctx, actor, project, machine, key, in)
 }

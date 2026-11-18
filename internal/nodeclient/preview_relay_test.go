@@ -30,7 +30,7 @@ func TestPreviewRelayDefaultDisabledAndNoLegacyWireChange(t *testing.T) {
 	if calls != 0 {
 		t.Fatal("disabled relay retried")
 	}
-	if e := c.previewRelayOnce(context.Background()); e == nil {
+	if e := c.previewRelayOnce(context.Background(), relayLink{}); e == nil {
 		t.Fatal("disabled relay connected")
 	}
 }
@@ -54,7 +54,7 @@ func TestPreviewSessionDuplicateAndForeignNodeNeverReachHelper(t *testing.T) {
 					return
 				}
 				defer conn.CloseNow()
-				done <- previewRelaySession(ctx, conn, "node-a", "/unused", "", nil, helpers)
+				done <- (&Client{}).previewRelaySession(ctx, relayLink{}, conn, "node-a", "/unused", "", nil, helpers)
 			}))
 			defer server.Close()
 			conn, _, err := websocket.Dial(ctx, server.URL, &websocket.DialOptions{Subprotocols: []string{previewrelay.ControlProtocol}})

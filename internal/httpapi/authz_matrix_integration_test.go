@@ -382,8 +382,25 @@ func (f *authzFixture) request(route authzRoute, v authzValues, session string) 
 	return q
 }
 
-func authzDenied(r authzResult) bool {
-	return r.status == 401 || r.status == 403 || r.status == 404
+// authzUnknownAnswer is the exact answer every project route gives a
+// non-member of {project} and an unknown or foreign machine/resource id. The
+// project-scoped convention is 403 {"error":"unauthorized"} (membership,
+// machine and sub-resource lookups share one refusal). Browser WebSocket
+// upgrades collapse every refusal into 403 "<surface>_denied"; operation
+// reads keep auth's 404 not_found, which they already answer for a
+// non-member and an unknown operation alike.
+func authzUnknownAnswer(route authzRoute) authzResult {
+	switch {
+	case strings.Contains(route.Path, "/operations/{op}"):
+		return authzResult{404, `{"error":"not_found"}`}
+	case route.Socket == terminalProtocol:
+		return authzResult{403, `{"error":"terminal_denied"}`}
+	case route.Socket == desktoprelay.BrowserProtocol:
+		return authzResult{403, `{"error":"desktop_denied"}`}
+	case route.Socket == filestreamrelay.BrowserProtocol:
+		return authzResult{403, `{"error":"file_transfer_denied"}`}
+	}
+	return authzResult{403, `{"error":"unauthorized"}`}
 }
 
 // authzDigest fingerprints every table in the test schema.
@@ -522,63 +539,81 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 		}
 	})
 
-	// Cross-project lookups that hit a machine/resource id outside the
-	// actor's own project are refused, but some store paths surface the
-	// missing row as 503 rather than 403. They are consistent (no existence
-	// signal) and are reported here instead of being silently accepted.
-	var crossUnavailable []string
+	// Unknown and foreign identifiers answer exactly authzUnknownAnswer(route)
+	// on every project route: a non-member of {project} (real or random
+	// project), an authorized actor naming a project-A machine/resource from
+	// its own project, the same actor naming a random id, and the owner of A
+	// naming a random id in A. A foreign resource is therefore
+	// indistinguishable from a nonexistent one, and a missing row is never a
+	// retryable 503 (finding F1).
 	t.Run("project-isolation", func(t *testing.T) {
 		for _, route := range authzRoutes {
 			if route.Class != authzProject {
 				continue
 			}
 			scoped := strings.Contains(route.Path, "{machine}") || strings.Contains(route.Path, "{id}") || strings.Contains(route.Path, "{op}")
-			for _, actor := range []struct {
-				name    string
-				s       authzSession
-				project string
-			}{{"foreign owner", f.foreign, f.projectB}, {"platform admin", f.admin, f.home}} {
+			want := authzUnknownAnswer(route)
+			check := func(actor, variant string, got authzResult) {
+				counts["isolation"]++
+				if got.status == 400 && route.PreAuthInput != "" {
+					return // input refused before authorization; compared below
+				}
+				if got != want {
+					t.Errorf("%s by %s (%s ids): %s, want %s", route.name(), actor, variant, got, want)
+				}
+			}
+			type variant struct {
+				name string
+				v    authzValues
+			}
+			type actor struct {
+				name     string
+				s        authzSession
+				project  string
+				variants []string
+			}
+			actors := []actor{
+				{"foreign owner", f.foreign, f.projectB, []string{"real", "ghost", "cross-real", "cross-ghost"}},
+				{"platform admin", f.admin, f.home, []string{"real", "ghost", "cross-real", "cross-ghost"}},
+				{"project owner", f.owner, f.projectA, []string{"own-ghost"}},
+			}
+			if route.AdminMember {
+				// The owner of A is not a platform admin; the platform
+				// admin is probed with its own home project instead.
+				actors = actors[:2]
+				actors[1].variants = append(actors[1].variants, "own-ghost")
+			}
+			for _, a := range actors {
 				real := f.real(route, ghostID)
-				cross := real
-				cross.project = actor.project
-				crossGhost := ghost
-				crossGhost.project = actor.project
-				variants := []struct {
-					name string
-					v    authzValues
-				}{{"real", real}, {"ghost", ghost}}
-				if scoped {
-					variants = append(variants, struct {
-						name string
-						v    authzValues
-					}{"cross-real", cross}, struct {
-						name string
-						v    authzValues
-					}{"cross-ghost", crossGhost})
+				byName := map[string]authzValues{
+					"real":        real,
+					"ghost":       ghost,
+					"cross-real":  {a.project, real.machine, real.id, real.op},
+					"cross-ghost": {a.project, ghost.machine, ghost.id, ghost.op},
+					"own-ghost":   {a.project, ghost.machine, ghost.id, ghost.op},
 				}
 				results := map[string]authzResult{}
-				for _, v := range variants {
-					got := f.do(t, f.request(route, v.v, actor.s.token))
-					results[v.name] = got
-					counts["isolation"]++
-					switch {
-					case authzDenied(got):
-					case got.status == 400 && route.PreAuthInput != "":
-					case strings.HasPrefix(v.name, "cross") && got.status >= 400:
-						// The actor is authorized in its own project; any
-						// refusal is acceptable if it equals the ghost answer.
-						if got.status == 503 && v.name == "cross-real" {
-							crossUnavailable = append(crossUnavailable, route.name()+" by "+actor.name)
-						}
-					default:
-						t.Errorf("%s by %s (%s ids): %s", route.name(), actor.name, v.name, got)
+				for _, name := range a.variants {
+					if strings.HasSuffix(name, "ghost") && name != "ghost" && !scoped {
+						continue
 					}
+					if name == "cross-real" && !scoped {
+						continue
+					}
+					got := f.do(t, f.request(route, byName[name], a.s.token))
+					results[name] = got
+					check(a.name, name, got)
 				}
-				if results["real"] != results["ghost"] {
-					t.Errorf("%s by %s leaks project A existence: real %s, ghost %s", route.name(), actor.name, results["real"], results["ghost"])
-				}
-				if scoped && results["cross-real"] != results["cross-ghost"] {
-					t.Errorf("%s by %s leaks project A resource existence through own project: real %s, ghost %s", route.name(), actor.name, results["cross-real"], results["cross-ghost"])
+				if route.PreAuthInput != "" {
+					var first authzResult
+					for _, got := range results {
+						if first.status == 0 {
+							first = got
+						} else if got != first {
+							t.Errorf("%s by %s: input refusal differs across ids: %v", route.name(), a.name, results)
+							break
+						}
+					}
 				}
 			}
 		}
@@ -740,9 +775,6 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 		}
 		t.Logf("authorized probes with 2xx: %d", success)
 	})
-	if len(crossUnavailable) > 0 {
-		t.Logf("cross-project lookups answered 503 (consistent, no existence signal): %d\n%s", len(crossUnavailable), strings.Join(crossUnavailable, "\n"))
-	}
 
 	routes := map[authzClass]int{}
 	for _, r := range authzRoutes {

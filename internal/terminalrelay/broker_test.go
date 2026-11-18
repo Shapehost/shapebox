@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 	"net/http"
 	"net/http/httptest"
@@ -50,6 +51,9 @@ func fixtureBroker(t *testing.T) (*Broker, func() *websocket.Conn) {
 		t.Helper()
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
+		b.mu.Lock()
+		previous := b.peers["node-a"]
+		b.mu.Unlock()
 		c, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), &websocket.DialOptions{Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
 		if e != nil {
 			t.Fatal(e)
@@ -59,7 +63,7 @@ func fixtureBroker(t *testing.T) (*Broker, func() *websocket.Conn) {
 		for time.Now().Before(end) {
 			b.mu.Lock()
 			p := b.peers["node-a"]
-			ok := p != nil && p.ctx.Err() == nil
+			ok := p != nil && p != previous && p.ctx.Err() == nil
 			b.mu.Unlock()
 			if ok {
 				return c
@@ -86,8 +90,16 @@ func TestBrokerRoundTripAndReplacement(t *testing.T) {
 		t.Fatal("caller correlation retained")
 	}
 	second := dial()
-	if e = <-done; !errors.Is(e, ErrUnknown) {
-		t.Fatal("replacement did not fail old work", e)
+	// Make-before-break: the replaced connection drains and still answers the
+	// request it carries.
+	if live, draining := b.Live("node-a"); !live || draining != 1 {
+		t.Fatal("replaced connection not draining", live, draining)
+	}
+	if e = WriteResponse(ctx, first, response(old)); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal("replacement failed in-flight work", e)
 	}
 	go func() {
 		r, e := b.Call(ctx, "node-a", q)
@@ -202,10 +214,10 @@ func TestBrokerUnknownCorrelationDisconnectsAndFailsPending(t *testing.T) {
 	if e = WriteResponse(ctx, c, r); e != nil {
 		t.Fatal(e)
 	}
-	if e = <-done; !errors.Is(e, ErrUnknown) {
+	if e = <-done; !errors.Is(e, noderelay.ErrReconnecting) {
 		t.Fatal(e)
 	}
-	if _, e = b.Call(ctx, "node-a", fixtureRequest(t)); !errors.Is(e, ErrUnavailable) {
+	if _, e = b.Call(ctx, "node-a", fixtureRequest(t)); !errors.Is(e, noderelay.ErrReconnecting) {
 		t.Fatal(e)
 	}
 }
@@ -286,5 +298,79 @@ func TestBrokerWriterWaitIsBoundedAndCancelable(t *testing.T) {
 	}
 	if e = <-done; e != nil {
 		t.Fatal(e)
+	}
+}
+
+// A dropped connection fails waiters at once, typed by what the request was:
+// discovery (a read) is reconnecting, a dispatched PTY request stays unknown.
+// New requests reach the replacement as soon as it registers.
+func TestBrokerDroppedConnectionFailsFastAndReplacementServes(t *testing.T) {
+	b, dial := fixtureBroker(t)
+	first := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", fixtureRequest(t)); done <- e }()
+	if _, e := ReadRequest(ctx, first); e != nil {
+		t.Fatal(e)
+	}
+	start := time.Now()
+	first.CloseNow()
+	if e := <-done; !errors.Is(e, noderelay.ErrReconnecting) || time.Since(start) > 2*time.Second {
+		t.Fatal("dropped connection did not fail fast with a typed error", e, time.Since(start))
+	}
+	if _, e := b.Call(ctx, "node-a", fixtureRequest(t)); !errors.Is(e, noderelay.ErrReconnecting) {
+		t.Fatal("discovery between drop and redial", e)
+	}
+	second := dial()
+	go func() { _, e := b.Call(ctx, "node-a", fixtureRequest(t)); done <- e }()
+	q, e := ReadRequest(ctx, second)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = WriteResponse(ctx, second, response(q)); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal("replacement did not serve", e)
+	}
+	b.mu.Lock()
+	b.peers["node-a"].pending["x"] = &pending{request: Request{PTY: &guestpty.Request{}}, done: make(chan result, 1)}
+	b.count++
+	item := b.peers["node-a"].pending["x"]
+	b.mu.Unlock()
+	second.CloseNow()
+	select {
+	case got := <-item.done:
+		if !errors.Is(got.err, ErrUnknown) {
+			t.Fatal("dispatched PTY request must stay unknown", got.err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("dispatched PTY waiter not failed")
+	}
+}
+
+// Replacements beyond MaxDraining close the oldest draining connection.
+func TestBrokerDrainingConnectionsBounded(t *testing.T) {
+	b, dial := fixtureBroker(t)
+	conns := []*websocket.Conn{dial()}
+	for i := 0; i < noderelay.MaxDraining+1; i++ {
+		conns = append(conns, dial())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if _, _, e := conns[0].Read(ctx); e == nil {
+		t.Fatal("oldest draining connection kept")
+	}
+	end := time.Now().Add(2 * time.Second)
+	for {
+		live, draining := b.Live("node-a")
+		if live && draining == noderelay.MaxDraining {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("draining bound", live, draining)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
 }

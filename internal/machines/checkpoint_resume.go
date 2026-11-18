@@ -44,7 +44,8 @@ func checkpointLaunchEligible(ctx context.Context, tx *sql.Tx, c Command, drainP
 
 // Resume creates a new assignment and generation from an exact local checkpoint.
 // It never converts an incompatible or unavailable checkpoint into a cold start.
-func (s *Store) Resume(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+func (s *Store) Resume(ctx context.Context, actor, project, machine, key string) (_ CheckpointOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return CheckpointOperation{}, false, e

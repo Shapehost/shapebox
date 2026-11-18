@@ -223,3 +223,64 @@ func TestFileTransferReleaseDescriptorAndLateCommitBinding(t *testing.T) {
 		t.Fatal("unsafe identifier accepted")
 	}
 }
+
+// vmctl and the user client repeat only idempotent transfer requests, and only
+// when the control plane answers 503 node_relay_reconnecting, at most twice.
+func TestFileTransferRetriesOnlyIdempotentRelayReconnects(t *testing.T) {
+	previous := relayBackoff
+	relayBackoff = time.Millisecond
+	defer func() { relayBackoff = previous }()
+	project, machine := strings.Repeat("a", 32), strings.Repeat("a", 32)
+	record := streamRecord("put", []byte("data"))
+	record.Phase = "allocated"
+	calls := map[string]int{}
+	failures := map[string]int{}
+	code := "node_relay_reconnecting"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		key := r.Method + " " + r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		calls[key]++
+		if failures[key] > 0 {
+			failures[key]--
+			w.Header().Set("Retry-After", "1")
+			w.WriteHeader(503)
+			json.NewEncoder(w).Encode(map[string]string{"error": code})
+			return
+		}
+		json.NewEncoder(w).Encode(record)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "test@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	failures["POST prepare"] = 2
+	if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, "prepare"); e != nil || calls["POST prepare"] != 3 {
+		t.Fatal("prepare not repeated after reconnect", e, calls)
+	}
+	failures["GET "+record.ID] = 1
+	if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, ""); e != nil || calls["GET "+record.ID] != 2 {
+		t.Fatal("status read not repeated", e, calls)
+	}
+	failures["POST prepare"] = 5
+	calls["POST prepare"] = 0
+	if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, "prepare"); e == nil || calls["POST prepare"] != 3 {
+		t.Fatal("retries not bounded", calls)
+	}
+	for _, action := range []string{"commit", "release"} {
+		failures["POST "+action] = 1
+		if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, action); e == nil || calls["POST "+action] != 1 {
+			t.Fatal("non-idempotent action repeated", action, calls)
+		}
+	}
+	code = "file_stream_unavailable"
+	failures["POST prepare"] = 1
+	calls["POST prepare"] = 0
+	if _, e := c.FileTransferAction(context.Background(), project, machine, record.ID, "prepare"); e == nil || calls["POST prepare"] != 1 {
+		t.Fatal("other 503 repeated", calls)
+	}
+}

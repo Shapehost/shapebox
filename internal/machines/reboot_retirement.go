@@ -154,6 +154,9 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, e
 	}
+	if e = bodyRecordOwned(ctx, tx, ownedRebootRegistration, registrationID, machine, project); e != nil {
+		return empty, e
+	}
 	in, original, e := loadRebootRegistration(ctx, tx, registrationID)
 	if errors.Is(e, sql.ErrNoRows) {
 		// Absence gives a project caller no node-registry existence signal.

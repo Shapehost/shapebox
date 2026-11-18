@@ -89,13 +89,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **58** · medium: **248** · low: **265**
-- Status: open: **194** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **293**
+- Status: open: **192** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **295**
 - Category: security: **124** · reliability: **226** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **117**. Found by review and not yet fixed: **26**.
+- Found by review and fixed: **119**. Found by review and not yet fixed: **24**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 53 | 4 | 10 | 23 | 16 | 23 | 5 | 12 | 13 |
+| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 53 | 4 | 10 | 23 | 16 | 21 | 5 | 12 | 15 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 30 | 0 | 0 | 103 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **582** | **11** | **58** | **248** | **265** | **194** | **46** | **49** | **293** |
+| **Total** | **582** | **11** | **58** | **248** | **265** | **192** | **46** | **49** | **295** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -172,8 +172,6 @@ and they need triage before beta.
 | [SEC-09](#sec-09) | Authz matrix isolation probes use nonexistent ids for several resources | open | medium |
 | [SEC-10](#sec-10) | Capacity-refused preview retries consume durable attachment quota | open | medium |
 | [SEC-17](#sec-17) | Authorized authz probes accept router 404 not_found as live route | open | low |
-| [SEC-18](#sec-18) | F1: foreign/unknown ids answer 503 instead of 403 | open | low |
-| [SEC-23](#sec-23) | Overflow bucket debt refunded when key gets own bucket | open | low |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
@@ -332,17 +330,11 @@ Still open:
   (`docs/implementation-tracker.md:588`). PR #400 (merged at `6bc60f68`) made the run
   finish ([TST-079](#tst-079)). The coordinator syncs the tracker; this PR does not
   edit it. No other document describes the timeout as unresolved.
-- A reviewer reported that keyed rate-limit overflow debt can be refunded when a
-  key gets its own bucket ([SEC-23](#sec-23), open; `internal/ratelimit/ratelimit.go:117-131`
-  still creates a full bucket). The threat model states that eviction never refunds
-  a drained key (`docs/security/threat-model.md:98`, `:200`), and
-  `docs/operator/request-limits.md:82` says the same. These documents are left as
-  they are until the code fix lands.
 
 ## Findings fixed during review
 
-**117** register entries were found by a review pass and fixed before or at
-merge. Another 26 review-found entries are still open (listed
+**119** register entries were found by a review pass and fixed before or at
+merge. Another 24 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -379,6 +371,8 @@ or authority defects caught in review:
 | [SEC-51](#sec-51) | Revocation refresh race could overwrite just-revoked certificate | [#357](https://github.com/ccycv/agents-cloud/pull/357) | medium |
 | [SEC-52](#sec-52) | Mutation-test claim overstated; two surviving mutants | [#329](https://github.com/ccycv/agents-cloud/pull/329) | low |
 | [SEC-53](#sec-53) | Request limiter constructor panicked on invalid limits | [#388](https://github.com/ccycv/agents-cloud/pull/388) | low |
+| [SEC-18](#sec-18) | F1: foreign/unknown ids answer 503 instead of 403 | [#406](https://github.com/ccycv/agents-cloud/pull/406) | low |
+| [SEC-23](#sec-23) | Overflow bucket debt refunded when key gets own bucket | [#406](https://github.com/ccycv/agents-cloud/pull/406) | low |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
 | [REL-15](#rel-15) | Release build accepted packaged files through linked parent directory | [#367](https://github.com/ccycv/agents-cloud/pull/367) 8dd50a60 | medium |
 | [REL-16](#rel-16) | Operator docs claims inaccurate (apply refusal, metrics listener) | [#354](https://github.com/ccycv/agents-cloud/pull/354) | low |
@@ -515,12 +509,10 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-15"></a>**SEC-15** | Signed-grant replay across helper restarts not adversarially tested | security | medium — Relies on helper journals; grants up to 5-10 min for checkpoint preparation | open | `docs/security/threat-model.md:206` | Add replay-across-restart test |
 | <a name="sec-16"></a>**SEC-16** | ~545 host filepath.Join sites lack an adversarial path suite | security | medium — Ids are 32-hex and ancestors root-owned; no dedicated tests | open | `docs/security/threat-model.md:130`; `docs/implementation-tracker.md:516`; [#329](https://github.com/ccycv/agents-cloud/pull/329) body (Remaining open) | Add host path adversarial suite |
 | <a name="sec-17"></a>**SEC-17** | Authorized authz probes accept router 404 not_found as live route — Codex P2 finding; not addressed at integration head. | test-infra | low — Weakens the guard that every matrix entry reaches a handler; combined with ghost ids a removed route passes | open · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:728); `internal/httpapi/authz_matrix_integration_test.go:715-735` | Reject router not_found in authorized probes with documented exceptions |
-| <a name="sec-18"></a>**SEC-18** | F1: foreign/unknown ids answer 503 instead of 403 | security | low (source) — Source rates it low/robustness; no existence oracle, but 503 masks outages and invites retries | open · review | `docs/security/threat-model.md:224`; `docs/security/threat-model.md:95`; `docs/security/threat-model.md:281`; [#320](https://github.com/ccycv/agents-cloud/pull/320) body (Findings F1) | Human decides whether to fix before beta (§8); fix = map sql.ErrNoRows to ErrUnauthorized |
 | <a name="sec-19"></a>**SEC-19** | Four routes reject matrix body before authorization | test-infra | low — Source gives no rating; role checks covered only by other tests | open | `docs/security/threat-model.md:209` | Extend matrix with valid bodies |
 | <a name="sec-20"></a>**SEC-20** | Login throttle response-time equality not measured | security | low — Account-existence timing argued from code only | open | [#357](https://github.com/ccycv/agents-cloud/pull/357) body (Remaining) | Measure |
 | <a name="sec-21"></a>**SEC-21** | Matrix guard misses new methods on existing paths | test-infra | low — Guard detects new literals only | open | `docs/security/threat-model.md:210` | Keep guard in local validation; extend |
 | <a name="sec-22"></a>**SEC-22** | Out-of-process revoked session recognized by limiter up to 10 minutes | security | low — Holder can drain that user's bucket on unauthenticated routes | open | `docs/operator/request-limits.md:137` | shorten or propagate revocation to limiter |
-| <a name="sec-23"></a>**SEC-23** | Overflow bucket debt refunded when key gets own bucket — Codex finding. | security | low — Per-key bound roughly doubled during key floods; global ceilings still apply | open · review | [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (ratelimit.go:128); `internal/ratelimit/ratelimit.go:117-131` | Preserve overflow debt |
 | <a name="sec-24"></a>**SEC-24** | Viewer-created view desktops not exercised in matrix | test-infra | low — Mode enforced at store; matrix gap only | open | `docs/security/threat-model.md:106` | Add matrix case |
 | <a name="sec-02"></a>**SEC-02** | No guest bandwidth or connection-count limits — Status: per-guest egress byte/packet, new-flow rate, concurrent-flow (`ct count`) and ingress byte limits added in source by [PR #410](https://github.com/ccycv/agents-cloud/pull/410) (`80a495b3`), with rule-level and container-kernel tests only; a real Firecracker guest on a lab host, many guests per host, host conntrack sizing and tuned defaults remain open. | security | blocker — Plan §7 requires them; one tenant can saturate host egress/conntrack (raised from high to blocker by the register (see Beta blockers)) | needs-lab-evidence ([#410](https://github.com/ccycv/agents-cloud/pull/410) (source)) | `docs/security/threat-model.md:156`; `docs/security/threat-model.md:201`; `docs/operator/guest-network-limits.md:1`; [#410](https://github.com/ccycv/agents-cloud/pull/410) body (Needs lab evidence) | Lab run with a real guest exceeding each limit; tune defaults; size `nf_conntrack_max` |
 | <a name="sec-25"></a>**SEC-25** | Hostile-guest IPv6 not exercised on a real Firecracker guest/lab host | security | blocker — Rule and container-kernel tests only; real dual-stack guest unproven (raised from high to blocker by the register (see Beta blockers)) | needs-lab-evidence | `docs/security/threat-model.md:198`; `docs/security/threat-model.md:155`; `docs/implementation-tracker.md:516`; `docs/implementation-tracker.md:568`; `docs/implementation-tracker.md:576`; [#329](https://github.com/ccycv/agents-cloud/pull/329) body (Remaining open) | Lab run with real guest image |
@@ -552,6 +544,8 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-51"></a>**SEC-51** | Revocation refresh race could overwrite just-revoked certificate | security | medium — Stale periodic load re-admitted revoked cert in relay list; DB check still applied | fixed ([#357](https://github.com/ccycv/agents-cloud/pull/357)) · review | `docs/implementation-tracker.md:576`; [#357](https://github.com/ccycv/agents-cloud/pull/357) commit fbeaffdd | none |
 | <a name="sec-52"></a>**SEC-52** | Mutation-test claim overstated; two surviving mutants | test-infra | low — Claim corrected; survivors blocked by other layers | fixed ([#329](https://github.com/ccycv/agents-cloud/pull/329)) · review | `docs/implementation-tracker.md:568` | none |
 | <a name="sec-53"></a>**SEC-53** | Request limiter constructor panicked on invalid limits | reliability | low — Misconfiguration crashes process instead of refusing | fixed ([#388](https://github.com/ccycv/agents-cloud/pull/388)) · review | `docs/implementation-tracker.md:585`; [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (5de7ba77); `docs/reports/m7-03-request-limits-2026-11-18.md:60` | none |
+| <a name="sec-18"></a>**SEC-18** | F1: foreign/unknown ids answer 503 instead of 403 — Status: fixed in source by [#406](https://github.com/ccycv/agents-cloud/pull/406): unknown and foreign path ids answer exactly like a non-member (`403 unauthorized`, `404 not_found` for operation reads, `403 *_denied` for attach upgrades); review of #406 also found body-named ids (transition preparation, recovery root registration, repair operation ids) answering a state `409` for another project's record and fixed them the same way. | security | low (source) — Source rates it low/robustness; no existence oracle, but 503 masks outages and invites retries | fixed ([#406](https://github.com/ccycv/agents-cloud/pull/406)) · review | `docs/security/threat-model.md:225`; `docs/security/threat-model.md:95`; `docs/security/threat-model.md:292`; [#320](https://github.com/ccycv/agents-cloud/pull/320) body (Findings F1); `internal/machines/unknown.go:20`; [#406](https://github.com/ccycv/agents-cloud/pull/406) commits 36294bf0, f87f824d | Human confirms the convention (threat model §8) |
+| <a name="sec-23"></a>**SEC-23** | Overflow bucket debt refunded when key gets own bucket — Codex finding. | security | low — Per-key bound roughly doubled during key floods; global ceilings still apply | fixed ([#406](https://github.com/ccycv/agents-cloud/pull/406)) · review | [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (ratelimit.go:128); `internal/ratelimit/ratelimit.go:137`; `docs/operator/request-limits.md:177`; [#406](https://github.com/ccycv/agents-cloud/pull/406) commits 45c3282d, b186eff2 | none |
 
 ### REL — M7-05 release, supply chain and security policy
 

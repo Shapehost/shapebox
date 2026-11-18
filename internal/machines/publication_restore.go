@@ -13,7 +13,8 @@ import (
 
 // RestorePublication admits a new machine from verified publication bytes. Source
 // node availability and local snapshot lifetime are deliberately irrelevant.
-func (s *Store) RestorePublication(ctx context.Context, actor, project, publication, key string, backend PublicationBackend) (Machine, bool, error) {
+func (s *Store) RestorePublication(ctx context.Context, actor, project, publication, key string, backend PublicationBackend) (_ Machine, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty Machine
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
 		return empty, false, ErrInvalid

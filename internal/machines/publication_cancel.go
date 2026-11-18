@@ -11,7 +11,8 @@ import (
 
 // CancelPublication releases undispatched admissions synchronously. Dispatched
 // admissions are fenced and retain their holds until drain and helper release.
-func (s *Store) CancelPublication(ctx context.Context, actor, project, publication, key string) (SnapshotPublication, bool, error) {
+func (s *Store) CancelPublication(ctx context.Context, actor, project, publication, key string) (_ SnapshotPublication, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty SnapshotPublication
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(publication) || !text(key, 256) {
 		return empty, false, ErrInvalid
