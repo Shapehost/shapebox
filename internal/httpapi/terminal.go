@@ -15,6 +15,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 	"github.com/coder/websocket"
@@ -120,6 +121,10 @@ func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth
 				return true
 			}
 			response, e := h.terminalBroker.Call(r.Context(), rec.NodeID, terminalrelay.Request{Version: 1, Discovery: &d, Grant: g})
+			if errors.Is(e, noderelay.ErrReconnecting) {
+				noderelay.WriteReconnecting(w)
+				return true
+			}
 			if e != nil || response.Discovery == nil || response.Discovery.ValidateFor(d) != nil {
 				failure(w, 503, "terminal_unavailable")
 				return true

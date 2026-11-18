@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 	"net"
 	"sync"
@@ -19,6 +20,8 @@ type peer struct {
 	conn     *websocket.Conn
 	leaf     *x509.Certificate
 	cancel   context.CancelFunc
+	done     chan struct{}
+	drain    *time.Timer
 	mu       sync.Mutex
 	sequence uint64
 	pending  map[string]pending
@@ -28,16 +31,28 @@ type Data struct {
 	Context               context.Context
 	Ready                 chan net.Conn
 }
+
+// Broker routes node requests to the node's current control connection. A
+// replacement connection (the node's make-before-break redial after
+// certificate rotation) becomes current at once; the replaced connection keeps
+// draining the requests and streams it already carries, bounded by
+// noderelay.DrainBound and its own periodic identity check. Follow-up requests
+// for an open stream go to the connection that opened it.
 type Broker struct {
-	mu    sync.Mutex
-	ctx   context.Context
-	peers map[string]*peer
-	data  map[string]*Data
-	slots chan struct{}
+	mu       sync.Mutex
+	ctx      context.Context
+	peers    map[string]*peer
+	draining map[string][]*peer
+	owners   map[string]*peer
+	lost     noderelay.Lost
+	data     map[string]*Data
+	slots    chan struct{}
 }
 
+const maxOwners = 1024
+
 func New(ctx context.Context) *Broker {
-	return &Broker{ctx: ctx, peers: map[string]*peer{}, data: map[string]*Data{}, slots: make(chan struct{}, 16)}
+	return &Broker{ctx: ctx, peers: map[string]*peer{}, draining: map[string][]*peer{}, owners: map[string]*peer{}, lost: noderelay.Lost{}, data: map[string]*Data{}, slots: make(chan struct{}, 16)}
 }
 func random(n int) string {
 	b := make([]byte, n)
@@ -46,6 +61,29 @@ func random(n int) string {
 	}
 	return hex.EncodeToString(b)
 }
+
+// Live reports whether node has a current connection and how many replaced
+// connections are still draining.
+func (b *Broker) Live(node string) (bool, int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.peers[node] != nil, len(b.draining[node])
+}
+
+// owned names the transfer whose node-side stream a request addresses.
+func owned(q Request) string {
+	switch {
+	case q.Open != nil:
+		return q.Open.Command.TransferID
+	case q.Renew != nil:
+		return q.Renew.Command.TransferID
+	case q.Operation != nil:
+		return q.Operation.Command.TransferID
+	case q.Close != "":
+		return q.Close
+	}
+	return ""
+}
 func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certificate, c *websocket.Conn, validate func(context.Context) error) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -53,7 +91,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 	defer stop()
 	stop = context.AfterFunc(ctx, func() { c.CloseNow() })
 	defer stop()
-	p := &peer{conn: c, leaf: leaf, cancel: cancel, pending: map[string]pending{}}
+	p := &peer{conn: c, leaf: leaf, cancel: cancel, done: make(chan struct{}), pending: map[string]pending{}}
 	b.mu.Lock()
 	old := b.peers[node]
 	if old == nil && len(b.peers) >= 64 {
@@ -61,17 +99,50 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		return ErrUnavailable
 	}
 	b.peers[node] = p
-	b.mu.Unlock()
+	delete(b.lost, node)
+	var evict *peer
 	if old != nil {
-		old.cancel()
+		queue := append(b.draining[node], old)
+		if len(queue) > noderelay.MaxDraining {
+			evict, queue = queue[0], queue[1:]
+		}
+		b.draining[node] = queue
+		old.drain = time.AfterFunc(noderelay.DrainBound, old.cancel)
+	}
+	b.mu.Unlock()
+	if evict != nil {
+		evict.cancel()
 	}
 	defer func() {
 		b.mu.Lock()
 		if b.peers[node] == p {
 			delete(b.peers, node)
+			b.lost.Mark(node)
+		}
+		queue := b.draining[node][:0]
+		for _, d := range b.draining[node] {
+			if d != p {
+				queue = append(queue, d)
+			}
+		}
+		if len(queue) == 0 {
+			delete(b.draining, node)
+		} else {
+			b.draining[node] = queue
+		}
+		for k, o := range b.owners {
+			if o == p {
+				delete(b.owners, k)
+			}
+		}
+		if p.drain != nil {
+			p.drain.Stop()
 		}
 		b.mu.Unlock()
 		c.CloseNow()
+		// Responses already read were delivered above; every other waiter
+		// fails now instead of at its deadline.
+		close(p.done)
 	}()
 	checked := make(chan struct{})
 	go func() {
@@ -124,6 +195,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		entry.done <- r
 	}
 }
+
+// Call returns noderelay.ErrReconnecting when the selected connection ends
+// before answering, and ErrUnavailable when the node has no connection.
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x509.Certificate, error) {
 	select {
 	case b.slots <- struct{}{}:
@@ -133,9 +207,20 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	}
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
+	key := ""
+	if id := owned(q); id != "" {
+		key = node + "/" + id
+	}
 	b.mu.Lock()
 	p := b.peers[node]
+	if o := b.owners[key]; key != "" && q.Open == nil && o != nil {
+		p = o
+	}
+	reconnecting := p == nil && (b.lost.Recent(node) || len(b.draining[node]) > 0)
 	b.mu.Unlock()
+	if reconnecting {
+		return Response{}, nil, noderelay.ErrReconnecting
+	}
 	if p == nil {
 		return Response{}, nil, ErrUnavailable
 	}
@@ -157,18 +242,35 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	p.mu.Unlock()
 	if e != nil {
 		p.cancel()
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, noderelay.ErrReconnecting
 	}
+	var r Response
 	select {
-	case r := <-done:
-		if !r.OK {
-			return r, p.leaf, ErrUnavailable
+	case r = <-done:
+	case <-p.done:
+		select {
+		case r = <-done:
+		default:
+			return Response{}, nil, noderelay.ErrReconnecting
 		}
-		return r, p.leaf, nil
 	case <-ctx.Done():
 		p.cancel()
 		return Response{}, nil, ErrUnavailable
 	}
+	if key != "" {
+		b.mu.Lock()
+		switch {
+		case q.Open != nil && r.OK && len(b.owners) < maxOwners:
+			b.owners[key] = p
+		case q.Close != "" && b.owners[key] == p:
+			delete(b.owners, key)
+		}
+		b.mu.Unlock()
+	}
+	if !r.OK {
+		return r, p.leaf, ErrUnavailable
+	}
+	return r, p.leaf, nil
 }
 func (b *Broker) Prepare(ctx context.Context, node, attachment, hash string) (string, *Data, func(), error) {
 	nonce := random(32)

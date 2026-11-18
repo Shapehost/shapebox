@@ -165,6 +165,34 @@ func (c *Client) CreateFileTransfer(ctx context.Context, request, project, machi
 	}
 	return out, validateTransfer(out, project, machine, "")
 }
+
+// relayRetries bounds automatic repeats of a request the control plane
+// answered with 503 node_relay_reconnecting: the node relay connection that
+// carried it ended, for example during certificate rotation. relayBackoff is
+// the advertised Retry-After; repeats wait relayBackoff, then twice that.
+const relayRetries = 2
+
+var relayBackoff = time.Second
+
+// idempotentRequest repeats only requests that are safe to repeat for the same
+// transfer: status reads, prepare (which looks up an acknowledged guest stage
+// first) and stream tickets. Admission, commit and release never use it.
+func (c *Client) idempotentRequest(ctx context.Context, path, method string, body []byte) (json.RawMessage, error) {
+	for attempt := 0; ; attempt++ {
+		data, _, e := c.request(ctx, path, method, body, true)
+		var rejected *APIError
+		if e == nil || attempt >= relayRetries || !errors.As(e, &rejected) || rejected.Status != http.StatusServiceUnavailable || rejected.Code != "node_relay_reconnecting" {
+			return data, e
+		}
+		timer := time.NewTimer(relayBackoff << attempt)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return nil, e
+		case <-timer.C:
+		}
+	}
+}
 func (c *Client) FileTransferAction(ctx context.Context, project, machine, id, action string) (FileTransfer, error) {
 	var out FileTransfer
 	path, e := transferPath(project, machine, id)
@@ -182,7 +210,12 @@ func (c *Client) FileTransferAction(ctx context.Context, project, machine, id, a
 	default:
 		return out, errors.New("unsupported transfer action")
 	}
-	data, _, e := c.request(ctx, path, method, body, true)
+	var data json.RawMessage
+	if action == "" || action == "prepare" {
+		data, e = c.idempotentRequest(ctx, path, method, body)
+	} else {
+		data, _, e = c.request(ctx, path, method, body, true)
+	}
 	if e != nil {
 		return out, e
 	}
@@ -206,7 +239,7 @@ func (c *Client) StreamFileTransfer(ctx context.Context, project, machine string
 	if e != nil {
 		return status, e
 	}
-	raw, _, e := c.request(ctx, path+"/tickets", "POST", []byte("{}"), true)
+	raw, e := c.idempotentRequest(ctx, path+"/tickets", "POST", []byte("{}"))
 	if e != nil {
 		return status, e
 	}

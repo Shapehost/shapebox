@@ -123,50 +123,86 @@ func (c *Client) validateIssued(result issuedIdentity, key []byte) error {
 
 // Rotate durably stages a new key before requesting issuance. Retries reuse the
 // exact CSR; an installed identity is acknowledged before clearing its receipt.
+//
+// Acknowledgement retires the previous certificate at the control plane, which
+// closes every relay connection still using it. Rotate therefore acknowledges
+// only after the running relays handed over to connections dialed with the new
+// certificate (relay_handoff.go), waiting a bounded time per call. While they
+// have not, Rotate returns nil with the rotation still pending; RotationDue
+// stays true and a later call acknowledges. After relayHandoffBound the
+// acknowledgement proceeds regardless, inside the five-minute overlap.
 func (c *Client) Rotate(ctx context.Context) error {
+	cert, err := c.installRotation(ctx)
+	if err != nil || cert == nil {
+		return err
+	}
+	if !c.relays.handedOver(ctx, cert) {
+		return ctx.Err()
+	}
+	return c.acknowledgeRotation(ctx)
+}
+
+// installRotation returns the installed certificate awaiting acknowledgement.
+func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.lock == nil {
-		return errors.New("client closed")
+		return nil, errors.New("client closed")
 	}
 	if len(c.state.CertificatePEM) == 0 {
-		return errors.New("node not enrolled")
+		return nil, errors.New("node not enrolled")
 	}
 	if c.state.Pending == nil {
 		old, err := fingerprint(c.state.CertificatePEM)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		key, csr, err := nodepki.GenerateKeyCSR()
 		if err != nil {
-			return err
+			return nil, err
 		}
 		var id [16]byte
 		if _, err = rand.Read(id[:]); err != nil {
-			return err
+			return nil, err
 		}
 		c.state.Pending = &pendingRotation{Key: hex.EncodeToString(id[:]), KeyPEM: key, CSRPEM: csr, OldFingerprint: old}
 	}
 	// Repeat the durable write on every retry, including a previous fsync failure.
 	if err := c.save(); err != nil {
-		return err
+		return nil, err
 	}
 	p := c.state.Pending
 	if !p.Installed {
 		var result issuedIdentity
 		if err := c.post(ctx, "/v1/nodes/rotate", map[string]string{"rotation_key": p.Key, "csr_pem": string(p.CSRPEM)}, &result, true); err != nil {
-			return err
+			return nil, err
 		}
 		if err := c.validateIssued(result, p.KeyPEM); err != nil {
-			return err
+			return nil, err
 		}
 		c.state.KeyPEM = p.KeyPEM
 		c.state.CSRPEM = p.CSRPEM
 		c.state.CertificatePEM = []byte(result.CertificatePEM)
 		p.Installed = true
 		if err := c.save(); err != nil {
-			return err
+			return nil, err
 		}
+	}
+	return append([]byte(nil), c.state.CertificatePEM...), nil
+}
+
+func (c *Client) acknowledgeRotation(ctx context.Context) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil {
+		return errors.New("client closed")
+	}
+	p := c.state.Pending
+	if p == nil {
+		return nil
+	}
+	if !p.Installed {
+		return errors.New("rotation not installed")
 	}
 	var result struct {
 		Acknowledged bool `json:"acknowledged"`
