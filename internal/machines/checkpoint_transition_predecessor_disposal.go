@@ -138,6 +138,9 @@ func (s *Store) requestTransitionPredecessorDisposal(ctx context.Context, actor,
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
 		return zero, false, err
 	}
+	if err = bodyRecordOwned(ctx, tx, ownedResumeRetirement, terminalID, machine, project); err != nil {
+		return zero, false, err
+	}
 	checkpointID, retirement, err := readTransitionPredecessorRetirement(ctx, tx, terminalID)
 	if err != nil {
 		return zero, false, err

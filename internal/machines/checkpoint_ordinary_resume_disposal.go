@@ -142,6 +142,9 @@ func (s *Store) DisposeOrdinaryResume(ctx context.Context, actor, project, machi
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
 		return zero, false, err
 	}
+	if err = bodyRecordOwned(ctx, tx, ownedOrdinaryRecovery, recoveryID, machine, project); err != nil {
+		return zero, false, err
+	}
 	recovery, err := readOrdinaryResumeRecovery(ctx, tx, recoveryID)
 	if err != nil {
 		return zero, false, err

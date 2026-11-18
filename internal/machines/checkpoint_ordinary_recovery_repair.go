@@ -127,6 +127,9 @@ func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, 
 	if !errors.Is(err, sql.ErrNoRows) {
 		return
 	}
+	if err = bodyRecordOwned(ctx, tx, ownedOrdinaryRecovery, in.RecoveryOperationID, machine, project); err != nil {
+		return out, false, err
+	}
 	o, err := readOrdinaryResumeRecovery(ctx, tx, in.RecoveryOperationID)
 	if err != nil {
 		return out, false, err

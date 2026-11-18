@@ -125,6 +125,9 @@ func (s *Store) RepairOrdinaryResumeCleanup(ctx context.Context, actor, project,
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
 		return zero, false, err
 	}
+	if err = bodyRecordOwned(ctx, tx, ownedOrdinaryCleanup, in.CleanupOperationID, machine, project); err != nil {
+		return zero, false, err
+	}
 	d, err := readOrdinaryResumeCleanup(ctx, tx, in.CleanupOperationID)
 	if err != nil {
 		return zero, false, err

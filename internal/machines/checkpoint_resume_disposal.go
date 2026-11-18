@@ -117,6 +117,9 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND desired_state<>'reboot_fenced' FOR UPDATE`, machine).Scan(&machine); e != nil {
 		return zero, false, ErrConflict
 	}
+	if e = bodyRecordOwned(ctx, tx, ownedResumeRetirement, retirementID, machine, project); e != nil {
+		return zero, false, e
+	}
 	var checkpointID string
 	if e = tx.QueryRowContext(ctx, `SELECT checkpoint_id FROM checkpoint_resume_retirements WHERE operation_id=$1 AND result IS NOT NULL`, retirementID).Scan(&checkpointID); e != nil {
 		return zero, false, ErrConflict
