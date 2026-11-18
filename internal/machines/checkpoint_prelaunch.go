@@ -138,7 +138,8 @@ func (s *Store) ObserveCheckpointRefusal(ctx context.Context, leaf *x509.Certifi
 	}
 	return input, false, tx.Commit()
 }
-func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machine, key string) (CheckpointOperation, bool, error) {
+func (s *Store) AbortCheckpointResume(ctx context.Context, actor, project, machine, key string) (_ CheckpointOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return zero, false, ErrInvalid

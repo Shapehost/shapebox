@@ -88,6 +88,7 @@ func ordinaryRecoveryNoRepair(ctx context.Context, tx *sql.Tx, id string) error 
 	return nil
 }
 func (s *Store) RequestOrdinaryResumeRecoveryRepair(ctx context.Context, actor, project, machine, key string, in OrdinaryResumeRecoveryRepairAdmission) (out OrdinaryResumeRecoveryRepairOperation, replayed bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) || !commandID.MatchString(in.RecoveryOperationID) || !commandHash.MatchString(in.RecoveryCommandSHA256) || !commandHash.MatchString(in.PriorExecutionSHA256) || (in.PriorRepairID != "" && !commandID.MatchString(in.PriorRepairID)) {
 		return out, false, ErrInvalid
 	}

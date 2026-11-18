@@ -66,6 +66,11 @@ type authzRoute struct {
 func (r authzRoute) mutation() bool { return r.Method == "POST" || r.Method == "DELETE" }
 func (r authzRoute) name() string   { return r.Method + " " + r.Path }
 
+// authzNoCheckpointRecord documents authorized probes that name checkpoint
+// work the fixture's running machine never had: the missing record answers
+// 403 unauthorized, exactly like an unknown id (finding F1).
+const authzNoCheckpointRecord = "the fixture holds no such checkpoint record; absence is 403"
+
 const (
 	authzKey   = `{"key":"authz-matrix"}`
 	authzEmpty = `{}`
@@ -133,12 +138,12 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-transition-resume"), Class: authzProject, Body: `{"key":"authz-matrix","preparation_id":"` + hex32a + `"}`},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-cleanup"), Class: authzProject, AdminMember: true, Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared ownership and authority digest must validate", Body: authzKey},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-terminal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","kind":"dead_exit"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-repair"), Class: authzProject, AdminMember: true, Body: authzKey},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-no-delivery"), Class: authzProject, AdminMember: true, Body: authzKey},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-transition-predecessor-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-terminal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","kind":"dead_exit"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-repair"), Class: authzProject, AdminMember: true, Body: authzKey, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-no-delivery"), Class: authzProject, AdminMember: true, Body: authzKey, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-predecessor-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-collect", Class: authzProject, AdminMember: true, Body: authzKey},
 	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-ownership-observation", Class: authzProject, AdminMember: true, Body: authzEmpty},
 	// Checkpoint lifecycle (checkpoints.go, checkpoint_*.go).
@@ -153,13 +158,13 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-contained"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_termination":true,"acknowledge_target_data_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`},
 	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true},
-	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared/launched ownership must validate", Body: authzKey},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","cleanup_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`},
-	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-disposal-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","cleanup_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
+	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-disposal-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "GET", Path: "/v1/projects/{project}/checkpoints/{id}", Class: authzProject},
 	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/collect", Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/cancel", Class: authzProject, Body: authzKey},

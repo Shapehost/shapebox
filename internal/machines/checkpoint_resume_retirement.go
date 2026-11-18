@@ -17,7 +17,8 @@ import (
 // RetireCheckpointResume fences a specific claimed attempt. Expected ownership
 // is only a comparison constraint: the privileged executor must independently
 // establish the protected ownership, provenance, inventory and no-launch proof.
-func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, machine, key string, expected checkpoint.Ownership, helperSHA256, provenanceSHA256 string) (CheckpointOperation, bool, error) {
+func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, machine, key string, expected checkpoint.Ownership, helperSHA256, provenanceSHA256 string) (_ CheckpointOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) || !commandHash.MatchString(helperSHA256) || !commandHash.MatchString(provenanceSHA256) {
 		return zero, false, ErrInvalid

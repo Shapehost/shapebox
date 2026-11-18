@@ -86,7 +86,8 @@ func ordinaryCleanupIssuer(ctx context.Context, tx *sql.Tx, o OrdinaryResumeClea
 	return member(ctx, tx, o.IssuerID, cp.ProjectID, true)
 }
 
-func (s *Store) CleanupOrdinaryResume(ctx context.Context, actor, project, machine, key, disposalID, helperSHA string) (OrdinaryResumeCleanupOperation, bool, error) {
+func (s *Store) CleanupOrdinaryResume(ctx context.Context, actor, project, machine, key, disposalID, helperSHA string) (_ OrdinaryResumeCleanupOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero OrdinaryResumeCleanupOperation
 	if !text(actor, 128) || !text(project, 128) || !text(key, 256) || !commandID.MatchString(machine) || !commandID.MatchString(disposalID) || !commandHash.MatchString(helperSHA) {
 		return zero, false, ErrInvalid

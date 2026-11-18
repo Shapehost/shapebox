@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machine, key string) (CheckpointColdOperation, bool, error) {
+func (s *Store) DisposeCheckpointCold(ctx context.Context, actor, project, machine, key string) (_ CheckpointColdOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty CheckpointColdOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid
