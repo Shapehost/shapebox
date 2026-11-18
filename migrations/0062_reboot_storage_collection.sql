@@ -44,6 +44,17 @@ CREATE TABLE machine_reboot_collection_grants (
  created_at timestamptz NOT NULL DEFAULT clock_timestamp(),
  PRIMARY KEY(operation_id,sequence)
 );
+-- Resume copies released by a typed reboot collection. Kept apart from
+-- checkpoint_resume_copy_releases so the release does not depend on that
+-- table's own (fence-guarded) lifecycle; accounting excludes both.
+CREATE TABLE machine_reboot_collection_copy_releases (
+ resume_operation_id text PRIMARY KEY REFERENCES checkpoint_resume_attempts(operation_id),
+ checkpoint_id text NOT NULL REFERENCES machine_checkpoints(id),
+ collection_operation_id text NOT NULL REFERENCES machine_reboot_collections(operation_id),
+ copy_disk_mib bigint NOT NULL CHECK(copy_disk_mib>0 AND copy_disk_mib<=1099511627776),
+ receipt jsonb NOT NULL CHECK(jsonb_typeof(receipt)='object' AND octet_length(receipt::text)<=4096),
+ completed_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
 CREATE FUNCTION preserve_machine_reboot_collection() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
  IF TG_OP='DELETE' THEN
@@ -59,6 +70,7 @@ END $$;
 CREATE TRIGGER reboot_collection_history BEFORE UPDATE OR DELETE ON machine_reboot_collections FOR EACH ROW EXECUTE FUNCTION preserve_machine_reboot_collection();
 CREATE TRIGGER reboot_collection_repair_history BEFORE UPDATE OR DELETE ON machine_reboot_collection_repairs FOR EACH ROW EXECUTE FUNCTION preserve_machine_reboot_collection();
 CREATE TRIGGER reboot_collection_grant_history BEFORE UPDATE OR DELETE ON machine_reboot_collection_grants FOR EACH ROW EXECUTE FUNCTION preserve_machine_reboot_collection();
+CREATE TRIGGER reboot_collection_copy_release_history BEFORE UPDATE OR DELETE ON machine_reboot_collection_copy_releases FOR EACH ROW EXECUTE FUNCTION preserve_machine_reboot_collection();
 
 -- The storage receipt is recorded only together with the disk and logical
 -- release, only after compute was released, and never rewritten.

@@ -197,7 +197,7 @@ func projectUsage(t *testing.T, f *rebootCollectionCP) Quota {
 func holdState(t *testing.T, f *rebootCollectionCP) string {
 	t.Helper()
 	var raw string
-	if e := f.db.QueryRowContext(f.ctx, `SELECT jsonb_build_object('reservation',(SELECT to_jsonb(r) FROM machine_reservations r WHERE machine_id=$1),'checkpoints',(SELECT jsonb_agg(to_jsonb(x) ORDER BY checkpoint_id) FROM machine_checkpoint_reservations x WHERE project_id=$2),'copies',(SELECT jsonb_agg(to_jsonb(x) ORDER BY resume_operation_id) FROM checkpoint_resume_copy_releases x),'collections',(SELECT jsonb_agg(to_jsonb(x)) FROM machine_reboot_collections x))::text`, f.start.MachineID, execProject).Scan(&raw); e != nil {
+	if e := f.db.QueryRowContext(f.ctx, `SELECT jsonb_build_object('reservation',(SELECT to_jsonb(r) FROM machine_reservations r WHERE machine_id=$1),'checkpoints',(SELECT jsonb_agg(to_jsonb(x) ORDER BY checkpoint_id) FROM machine_checkpoint_reservations x WHERE project_id=$2),'copies',(SELECT jsonb_agg(to_jsonb(x) ORDER BY resume_operation_id) FROM machine_reboot_collection_copy_releases x),'collections',(SELECT jsonb_agg(to_jsonb(x)) FROM machine_reboot_collections x))::text`, f.start.MachineID, execProject).Scan(&raw); e != nil {
 		t.Fatal(e)
 	}
 	return raw
@@ -306,7 +306,7 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 		t.Fatal("inexact release", before, after, freed)
 	}
 	var storage, checkpointReceipt, copyReceipt, status string
-	if e = f.db.QueryRowContext(f.ctx, `SELECT r.reboot_storage_release_receipt::text,(SELECT release_receipt::text FROM machine_checkpoint_reservations WHERE checkpoint_id=$2),(SELECT receipt::text FROM checkpoint_resume_copy_releases WHERE resume_operation_id=$3 AND release_operation_id=$4),(SELECT status FROM operations WHERE id=$4) FROM machine_reservations r WHERE r.machine_id=$1 AND r.released_at IS NOT NULL AND r.disk_released_at IS NOT NULL`, machine, f.cpID, f.copyOp, command.OperationID).Scan(&storage, &checkpointReceipt, &copyReceipt, &status); e != nil {
+	if e = f.db.QueryRowContext(f.ctx, `SELECT r.reboot_storage_release_receipt::text,(SELECT release_receipt::text FROM machine_checkpoint_reservations WHERE checkpoint_id=$2),(SELECT receipt::text FROM machine_reboot_collection_copy_releases WHERE resume_operation_id=$3 AND collection_operation_id=$4),(SELECT status FROM operations WHERE id=$4) FROM machine_reservations r WHERE r.machine_id=$1 AND r.released_at IS NOT NULL AND r.disk_released_at IS NOT NULL`, machine, f.cpID, f.copyOp, command.OperationID).Scan(&storage, &checkpointReceipt, &copyReceipt, &status); e != nil {
 		t.Fatal("release receipts", e)
 	}
 	if storage != checkpointReceipt || storage != copyReceipt || status != "succeeded" || !strings.Contains(storage, command.OperationID) {
@@ -346,6 +346,7 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 		`UPDATE machine_reservations SET reboot_storage_release_receipt='{}' WHERE machine_id=$1`,
 		`UPDATE machine_reboot_collections SET result='{}' WHERE machine_id=$1`,
 		`DELETE FROM machine_reboot_collections WHERE machine_id=$1`,
+		`DELETE FROM machine_reboot_collection_copy_releases WHERE collection_operation_id IN (SELECT operation_id FROM machine_reboot_collections WHERE machine_id=$1)`,
 		`DELETE FROM machine_reboot_collection_grants WHERE operation_id IN (SELECT operation_id FROM machine_reboot_collections WHERE machine_id=$1)`,
 	} {
 		if _, e = f.db.ExecContext(f.ctx, q, machine); e == nil {

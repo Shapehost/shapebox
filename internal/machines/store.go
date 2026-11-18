@@ -80,7 +80,7 @@ func usageWhere(ctx context.Context, tx *sql.Tx, where string, args ...any) (Quo
 	}
 	if e == nil {
 		var held int64
-		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE `+where+` AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)`, args...).Scan(&held)
+		e = tx.QueryRowContext(ctx, `SELECT COALESCE(sum(additional_disk_mib),0) FROM checkpoint_resume_attempts a WHERE `+where+` AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`, args...).Scan(&held)
 		q.DiskMiB += held
 	}
 	return q, e
