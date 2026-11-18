@@ -197,6 +197,17 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 			t.Errorf("table %s from migrations 48 onward is neither reboot fenced nor exempt", table)
 		}
 	}
+	// A table exempt because it carries its own fence must actually carry it,
+	// on every write.
+	for table, reason := range rebootFenceExemptTables {
+		if !strings.Contains(reason, "own reboot fence trigger") {
+			continue
+		}
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid WHERE c.relname=$1 AND c.relnamespace=current_schema()::regnamespace AND g.tgname LIKE 'reboot_fence_%' AND NOT g.tgisinternal AND g.tgtype&(4|8|16)=(4|8|16) AND g.tgtype&2=2 AND g.tgtype&1=1`, table).Scan(&n); e != nil || n != 1 {
+			t.Errorf("%s claims its own reboot fence trigger: triggers=%d err=%v", table, n, e)
+		}
+	}
 	for table := range fenced {
 		if !created[table] {
 			t.Errorf("fenced table %s is not from migrations 48 onward", table)
