@@ -347,24 +347,29 @@ func forEachTransitionMutant[T any](t *testing.T, base T, edits []transitionMuta
 	return n
 }
 
-// transitionMutantsDecode reports, per edit of base, whether its mutant
-// decodes into T. Only those mutants are inputs (forEachTransitionMutant
-// skips the rest), so the -race selection must pick its stratum
-// representatives among them.
-func transitionMutantsDecode[T any](t testing.TB, base T, edits []transitionMutation) []bool {
+// transitionMutantDecoder returns a memoized report of whether edit i's
+// mutant of base decodes into T. Only those mutants are inputs
+// (forEachTransitionMutant skips the rest), so the -race selection must pick
+// its stratum representatives among them. The result is for one goroutine.
+func transitionMutantDecoder[T any](t testing.TB, base T, edits []transitionMutation) func(i int) bool {
 	t.Helper()
 	raw, err := json.Marshal(base)
 	if err != nil {
 		t.Fatal(err)
 	}
-	decodes := make([]bool, len(edits))
-	for i, e := range edits {
-		if b, ok := e.apply(t, raw); ok {
-			var v T
-			decodes[i] = json.Unmarshal(b, &v) == nil
+	known := make([]int8, len(edits)) // 0 unknown, 1 decodes, -1 does not
+	return func(i int) bool {
+		if known[i] == 0 {
+			known[i] = -1
+			if b, ok := edits[i].apply(t, raw); ok {
+				var v T
+				if json.Unmarshal(b, &v) == nil {
+					known[i] = 1
+				}
+			}
 		}
+		return known[i] > 0
 	}
-	return decodes
 }
 
 func anyTrue(v []bool) bool {
@@ -388,23 +393,22 @@ const transitionRaceSubsetSeed = "hostruntime/transition-validation-race-subset/
 const transitionRaceResealOneIn = 4
 
 // transitionMutantSelection returns, per edit, which of its variants run
-// (index 0 the plain mutant, k the k-th reseal). Without subset every variant
-// runs (undecodable mutants are skipped when run) and decodes may be nil.
-// With subset (the -race build, see transitionRaceSubset) only edits whose
-// mutant decodes (decodes, from transitionMutantsDecode) are selected, and
-// among those:
+// (index 0 the plain mutant, k the k-th reseal). Undecodable mutants never
+// run, whatever is selected. Without subset every variant runs and decodes is
+// not called. With subset (the -race build, see transitionRaceSubset):
 //
 //   - every plain mutant runs, so every field at every nesting level of every
 //     receipt family still sees every mutation kind once;
 //   - for every reseal function, every (holding object, mutation kind) stratum
-//     runs its member with the lowest seeded hash, so each object at each
-//     nesting level keeps a resealed input of each kind it has;
+//     runs its decodable member (decodes, from transitionMutantDecoder) with
+//     the lowest seeded hash, so each object at each nesting level keeps a
+//     resealed input of each kind it has;
 //   - beyond those, a seeded 1-in-transitionRaceResealOneIn share of the
 //     remaining resealed variants runs.
 //
 // The choice depends only on the family, edit identity and seed, so it is the
 // same on every run and every machine.
-func transitionMutantSelection(family string, edits []transitionMutation, decodes []bool, reseals int, subset bool) [][]bool {
+func transitionMutantSelection(family string, edits []transitionMutation, decodes func(i int) bool, reseals int, subset bool) [][]bool {
 	out := make([][]bool, len(edits))
 	for i := range out {
 		out[i] = make([]bool, reseals+1)
@@ -415,34 +419,35 @@ func transitionMutantSelection(family string, edits []transitionMutation, decode
 	if !subset {
 		return out
 	}
-	score := func(e transitionMutation, variant int) uint64 {
-		h := fnv.New64a()
-		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d", transitionRaceSubsetSeed, family, e.Field(), e.Kind, variant)
-		return h.Sum64()
-	}
 	type stratum struct {
 		parent, kind string
 		variant      int
 	}
-	best := map[stratum]int{}
-	bestScore := map[stratum]uint64{}
+	type member struct {
+		score uint64
+		edit  int
+	}
+	strata := map[stratum][]member{}
 	for i, e := range edits {
-		if !decodes[i] {
-			for k := range out[i] {
-				out[i][k] = false
-			}
-			continue
-		}
 		for k := 1; k <= reseals; k++ {
-			s, v := stratum{e.Parent(), e.Kind, k}, score(e, k)
+			h := fnv.New64a()
+			fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d", transitionRaceSubsetSeed, family, e.Field(), e.Kind, k)
+			v := h.Sum64()
 			out[i][k] = v%transitionRaceResealOneIn == 0
-			if j, ok := best[s]; !ok || v < bestScore[s] || (v == bestScore[s] && i < j) {
-				best[s], bestScore[s] = i, v
-			}
+			s := stratum{e.Parent(), e.Kind, k}
+			strata[s] = append(strata[s], member{v, i})
 		}
 	}
-	for s, i := range best {
-		out[i][s.variant] = true
+	for s, ms := range strata {
+		sort.Slice(ms, func(a, b int) bool {
+			return ms[a].score < ms[b].score || (ms[a].score == ms[b].score && ms[a].edit < ms[b].edit)
+		})
+		for _, m := range ms {
+			if decodes(m.edit) {
+				out[m.edit][s.variant] = true
+				break
+			}
+		}
 	}
 	return out
 }
@@ -519,13 +524,13 @@ func transitionRepairTerminalFixture(t *testing.T, noDelivery bool) TransitionTe
 
 // transitionEquivalenceFamily is one receipt family of the differential test:
 // how many reseal variants each mutant gets, the edits of its valid fixture,
-// which of those decode (transitionMutantsDecode), and run, which streams the
+// which of those decode (transitionMutantDecoder), and run, which streams the
 // selected inputs of one shard through the current and legacy validators.
 type transitionEquivalenceFamily struct {
 	name    string
 	reseals int
 	edits   func(t testing.TB) []transitionMutation
-	decodes func(t testing.TB, edits []transitionMutation) []bool
+	decodes func(t testing.TB, edits []transitionMutation) func(i int) bool
 	run     func(t *testing.T, edits []transitionMutation, selected [][]bool, shard, shards int) (valid, total int)
 }
 
@@ -540,7 +545,9 @@ func transitionFamily[T any](name string, base T, check func(t *testing.T, in tr
 		}
 		return transitionMutations(t, raw)
 	}
-	decodes := func(t testing.TB, edits []transitionMutation) []bool { return transitionMutantsDecode(t, base, edits) }
+	decodes := func(t testing.TB, edits []transitionMutation) func(int) bool {
+		return transitionMutantDecoder(t, base, edits)
+	}
 	return transitionEquivalenceFamily{name: name, reseals: len(reseal), edits: edits, decodes: decodes, run: func(t *testing.T, edits []transitionMutation, selected [][]bool, shard, shards int) (valid, total int) {
 		total = forEachTransitionMutant(t, base, edits, selected, shard, shards, func(in transitionMutantInput, v T) {
 			if check(t, in, v) {
@@ -636,11 +643,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 		t.Run(f.name, func(t *testing.T) {
 			t.Parallel()
 			edits := f.edits(t)
-			var decodes []bool
-			if transitionRaceSubset {
-				decodes = f.decodes(t, edits)
-			}
-			selected := transitionMutantSelection(f.name, edits, decodes, f.reseals, transitionRaceSubset)
+			selected := transitionMutantSelection(f.name, edits, f.decodes(t, edits), f.reseals, transitionRaceSubset)
 			shards := 1 + len(edits)/transitionEditsPerShard
 			var mu sync.Mutex
 			var valid, total int
@@ -693,94 +696,110 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 // receipt family or mutation kind: every plain (family, field, kind) tuple of
 // the full set is selected, and for every reseal function every (family,
 // holding object, kind) stratum keeps at least one resealed input. Both sets
-// count only edits whose mutant decodes, as only those are ever checked.
+// count only mutants that decode, as only those are ever checked.
 func TestTransitionRaceSubsetCoversEveryMutation(t *testing.T) {
 	families, _ := transitionEquivalenceFamilies(t)
 	var names []string
-	var fullInputs, raceInputs int
 	for _, f := range families {
 		names = append(names, f.name)
-		edits := f.edits(t)
-		decodes := f.decodes(t, edits)
-		full := transitionMutantSelection(f.name, edits, decodes, f.reseals, false)
-		race := transitionMutantSelection(f.name, edits, decodes, f.reseals, true)
-		// A second enumeration must list the same edits in the same order
-		// (decodability follows from the edit) and select the same subset.
-		again := f.edits(t)
-		if len(again) != len(edits) {
-			t.Fatalf("%s: enumeration is not deterministic", f.name)
-		}
-		for i := range again {
-			if again[i].Field() != edits[i].Field() || again[i].Kind != edits[i].Kind {
-				t.Fatalf("%s: enumeration is not deterministic at %d", f.name, i)
-			}
-		}
-		if !reflect.DeepEqual(race, transitionMutantSelection(f.name, again, decodes, f.reseals, true)) {
-			t.Fatalf("%s: race subset is not deterministic", f.name)
-		}
-		type tuple struct {
-			field, kind string
-			variant     int
-		}
-		type stratum struct {
-			parent, kind string
-			variant      int
-		}
-		fullTuples, raceTuples := map[tuple]bool{}, map[tuple]bool{}
-		fullStrata, raceStrata := map[stratum]bool{}, map[stratum]bool{}
-		fullDepths, raceDepths := map[int]bool{}, map[int]bool{}
-		for i, e := range edits {
-			// An edit whose mutant does not decode is no input in either
-			// set, so it covers nothing; the subset must not count on it.
-			if !decodes[i] {
-				if anyTrue(race[i]) {
-					t.Fatalf("%s: race subset selects undecodable %v", f.name, transitionMutantInput{e, 0})
-				}
-				continue
-			}
-			for k := 0; k <= f.reseals; k++ {
-				if !full[i][k] {
-					t.Fatalf("%s: full set skips %v", f.name, transitionMutantInput{e, k})
-				}
-				fullInputs++
-				fullStrata[stratum{e.Parent(), e.Kind, k}] = true
-				if k == 0 {
-					fullTuples[tuple{e.Field(), e.Kind, 0}] = true
-					fullDepths[len(e.Path)] = true
-				}
-				if !race[i][k] {
-					continue
-				}
-				raceInputs++
-				raceStrata[stratum{e.Parent(), e.Kind, k}] = true
-				if k == 0 {
-					raceTuples[tuple{e.Field(), e.Kind, 0}] = true
-					raceDepths[len(e.Path)] = true
-				}
-			}
-		}
-		if len(edits) == 0 || len(fullTuples) == 0 {
-			t.Fatalf("%s: no mutations", f.name)
-		}
-		if !reflect.DeepEqual(fullTuples, raceTuples) || !reflect.DeepEqual(fullDepths, raceDepths) {
-			t.Fatalf("%s: race subset drops a (field, mutation kind) tuple: %d of %d kept", f.name, len(raceTuples), len(fullTuples))
-		}
-		if !reflect.DeepEqual(fullStrata, raceStrata) {
-			for s := range fullStrata {
-				if !raceStrata[s] {
-					t.Errorf("%s: race subset has no input for variant %d of %s in %q", f.name, s.variant, s.kind, s.parent)
-				}
-			}
-			t.FailNow()
-		}
-		t.Logf("%s: %d edits, %d reseal variants, %d (field, kind) tuples, %d nesting levels, %d strata", f.name, len(edits), f.reseals, len(fullTuples), len(fullDepths), len(fullStrata))
 	}
 	want := []string{"command", "execution", "terminal_never_launched", "terminal_dead_exit", "terminal_repair", "terminal_no_delivery", "ambiguous", "cleanup_edge"}
 	if !reflect.DeepEqual(names, want) {
 		t.Fatalf("receipt families %v, want %v", names, want)
 	}
+	var mu sync.Mutex
+	var fullInputs, raceInputs int
+	t.Run("families", func(t *testing.T) {
+		for _, f := range families {
+			t.Run(f.name, func(t *testing.T) {
+				t.Parallel()
+				full, race := proveTransitionRaceSubset(t, f)
+				mu.Lock()
+				fullInputs, raceInputs = fullInputs+full, raceInputs+race
+				mu.Unlock()
+			})
+		}
+	})
+	if t.Failed() {
+		return
+	}
 	t.Logf("race subset: %d of %d mutant inputs", raceInputs, fullInputs)
 	if raceInputs >= fullInputs {
 		t.Fatal("race subset is not smaller than the full set")
 	}
+}
+
+// proveTransitionRaceSubset checks one family's race subset against its full
+// set and returns how many decodable inputs each holds.
+func proveTransitionRaceSubset(t *testing.T, f transitionEquivalenceFamily) (fullInputs, raceInputs int) {
+	t.Helper()
+	edits := f.edits(t)
+	decodes := f.decodes(t, edits)
+	full := transitionMutantSelection(f.name, edits, decodes, f.reseals, false)
+	race := transitionMutantSelection(f.name, edits, decodes, f.reseals, true)
+	// A second enumeration must list the same edits in the same order (so
+	// decodability carries over) and select the same subset.
+	again := f.edits(t)
+	if len(again) != len(edits) {
+		t.Fatalf("%s: enumeration is not deterministic", f.name)
+	}
+	for i := range again {
+		if again[i].Field() != edits[i].Field() || again[i].Kind != edits[i].Kind {
+			t.Fatalf("%s: enumeration is not deterministic at %d", f.name, i)
+		}
+	}
+	if !reflect.DeepEqual(race, transitionMutantSelection(f.name, again, decodes, f.reseals, true)) {
+		t.Fatalf("%s: race subset is not deterministic", f.name)
+	}
+	type tuple struct{ field, kind string }
+	type stratum struct {
+		parent, kind string
+		variant      int
+	}
+	fullTuples, raceTuples := map[tuple]bool{}, map[tuple]bool{}
+	fullStrata, raceStrata := map[stratum]bool{}, map[stratum]bool{}
+	fullDepths, raceDepths := map[int]bool{}, map[int]bool{}
+	for i, e := range edits {
+		// A mutant that does not decode is no input in either set, so it
+		// covers nothing.
+		if !decodes(i) {
+			continue
+		}
+		for k := 0; k <= f.reseals; k++ {
+			if !full[i][k] {
+				t.Fatalf("%s: full set skips %v", f.name, transitionMutantInput{e, k})
+			}
+			fullInputs++
+			fullStrata[stratum{e.Parent(), e.Kind, k}] = true
+			if k == 0 {
+				fullTuples[tuple{e.Field(), e.Kind}] = true
+				fullDepths[len(e.Path)] = true
+			}
+			if !race[i][k] {
+				continue
+			}
+			raceInputs++
+			raceStrata[stratum{e.Parent(), e.Kind, k}] = true
+			if k == 0 {
+				raceTuples[tuple{e.Field(), e.Kind}] = true
+				raceDepths[len(e.Path)] = true
+			}
+		}
+	}
+	if len(edits) == 0 || len(fullTuples) == 0 {
+		t.Fatalf("%s: no mutations", f.name)
+	}
+	if !reflect.DeepEqual(fullTuples, raceTuples) || !reflect.DeepEqual(fullDepths, raceDepths) {
+		t.Fatalf("%s: race subset drops a (field, mutation kind) tuple: %d of %d kept", f.name, len(raceTuples), len(fullTuples))
+	}
+	if !reflect.DeepEqual(fullStrata, raceStrata) {
+		for s := range fullStrata {
+			if !raceStrata[s] {
+				t.Errorf("%s: race subset has no input for variant %d of %s in %q", f.name, s.variant, s.kind, s.parent)
+			}
+		}
+		t.FailNow()
+	}
+	t.Logf("%s: %d edits, %d reseal variants, %d (field, kind) tuples, %d nesting levels, %d strata", f.name, len(edits), f.reseals, len(fullTuples), len(fullDepths), len(fullStrata))
+	return fullInputs, raceInputs
 }
