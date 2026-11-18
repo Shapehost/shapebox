@@ -91,7 +91,7 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 			failure(w, 415, "json_required")
 			return true
 		}
-		if !h.login.admitClient(r) {
+		if !h.login.admitOIDCStart(r, h.knownClient(r)) {
 			throttled(w)
 			return true
 		}
@@ -117,6 +117,7 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 			authError(w, err)
 			return true
 		}
+		h.login.startedOIDC(browser)
 		http.SetCookie(w, &http.Cookie{Name: oidcBrowserCookie, Value: browser, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: 300})
 		writeJSON(w, 200, map[string]string{"authorization_url": provider.AuthURL(state, nonce, verifier)})
 		return true
@@ -138,8 +139,9 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	// The callback is a credential route (no anonymous global ceiling), so
-	// the login throttle bounds its flow lookup like OIDC start.
-	if !h.login.admitClient(r) {
+	// the login throttle bounds its flow lookup like OIDC start; a flow this
+	// process started may complete from the OIDC reserve.
+	if !h.login.admitOIDCCallback(r, cookies[0].Value) {
 		throttled(w)
 		return true
 	}
@@ -169,6 +171,7 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	h.learnSession(result.SessionToken, result.User.ID)
+	h.recognizeClient(r)
 	http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 	return true

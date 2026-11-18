@@ -197,7 +197,7 @@ func run() error {
 		if e = httpapi.EnablePreviewRelay(handler, previewBroker, relayCtx, &policy); e != nil {
 			return e
 		}
-		gateway, e := previewgateway.New(relayCtx, policy, machineStore, previewBroker, cfg.StreamShares())
+		gateway, e := previewgateway.New(relayCtx, policy, machineStore, previewBroker, cfg.StreamShares(), cfg.RequestLimits().Preview)
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}

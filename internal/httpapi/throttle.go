@@ -42,6 +42,12 @@ var (
 	// but only for an account and client address pair that completed a
 	// successful login within recognizedTTL (see admitLoginAccount).
 	loginReserve = bucketParams{burst: 10, rate: 1}
+	// oidcReserve admits OIDC starts the exhausted global ceiling refused,
+	// but only from a known client address, and at most oidcReserveClient per
+	// address (see admitOIDCStart).
+	oidcReserve       = bucketParams{burst: 10, rate: 1}
+	oidcReserveClient = bucketParams{burst: 3, rate: 0.05}
+
 	redeemClient = bucketParams{burst: 10, rate: 1}
 	redeemGlobal = bucketParams{burst: 20, rate: 2}
 )
@@ -116,6 +122,10 @@ type throttle struct {
 	// reserve and recognized implement the recognized-client login reserve.
 	reserve    tokenBucket
 	recognized map[[16]byte]time.Time
+	// oidcReserve, oidcClients and oidcPending implement the OIDC reserve.
+	oidcReserve tokenBucket
+	oidcClients *keyedBuckets
+	oidcPending map[[16]byte]time.Time
 }
 
 // Recognized-client reserve: a distributed client set can exhaust the global
@@ -140,6 +150,9 @@ func newThrottle(client, global bucketParams, account *bucketParams) *throttle {
 		t.accounts = newKeyedBuckets(*account, throttleKeys)
 		t.reserve = tokenBucket{tokens: loginReserve.burst, last: t.global.last}
 		t.recognized = map[[16]byte]time.Time{}
+		t.oidcReserve = tokenBucket{tokens: oidcReserve.burst, last: t.global.last}
+		t.oidcClients = newKeyedBuckets(oidcReserveClient, throttleKeys)
+		t.oidcPending = map[[16]byte]time.Time{}
 	}
 	return t
 }
@@ -261,4 +274,87 @@ func emailThrottleKey(email string) string {
 func throttled(w http.ResponseWriter) {
 	w.Header().Set("Retry-After", "2")
 	failure(w, 429, "try_later")
+}
+
+// OIDC reserve. An OIDC start carries no account identifier, so the
+// recognized pair of password login cannot apply. Instead:
+//
+//   - POST /v1/oidc/start refused only by the exhausted global ceiling is
+//     admitted from oidcReserve when the client address completed a
+//     successful interactive login (password, bootstrap or OIDC) within
+//     knownClientTTL, charged first to a per-address share (oidcReserveClient)
+//     so one known address cannot drain the reserve.
+//   - GET /v1/oidc/callback refused only by the global ceiling is admitted
+//     when its browser-binding cookie belongs to a flow this process started
+//     within oidcPendingTTL. Each started flow admits at most one callback
+//     this way, so callbacks never exceed admitted starts.
+//
+// Enumeration: the decision depends only on the requester's own client
+// address and on a flow secret it was issued, never on an account, subject or
+// e-mail address, so it reveals nothing about accounts. What it can reveal,
+// only while the global ceiling is exhausted, is whether the requester's own
+// address (IPv4 address or IPv6 /64, possibly shared behind NAT) had a
+// successful login within 30 days.
+const (
+	oidcPendingKeys = 4096
+	oidcPendingTTL  = 5 * time.Minute
+)
+
+func oidcPendingKey(browser string) [16]byte {
+	sum := sha256.Sum256([]byte("oidc-pending\x00" + browser))
+	var k [16]byte
+	copy(k[:], sum[:16])
+	return k
+}
+
+// admitOIDCStart is admitClient for OIDC start with the known-address reserve.
+func (t *throttle) admitOIDCStart(r *http.Request, known bool) bool {
+	key := requestClient(r)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if !t.clients.take(key, now) {
+		return false
+	}
+	if t.global.take(t.globalP, now) {
+		return true
+	}
+	return known && t.oidcClients.take(key, now) && t.oidcReserve.take(oidcReserve, now)
+}
+
+// startedOIDC records a flow started by this process. With the default rates
+// the set cannot fill within oidcPendingTTL; if it does, the flow's callback
+// is charged to the global ceiling only.
+func (t *throttle) startedOIDC(browser string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if len(t.oidcPending) >= oidcPendingKeys {
+		for k, until := range t.oidcPending {
+			if !now.Before(until) {
+				delete(t.oidcPending, k)
+			}
+		}
+		if len(t.oidcPending) >= oidcPendingKeys {
+			return
+		}
+	}
+	t.oidcPending[oidcPendingKey(browser)] = now.Add(oidcPendingTTL)
+}
+
+// admitOIDCCallback is admitClient for the OIDC callback; a callback of a flow
+// this process started is admitted once even when the global ceiling is
+// exhausted.
+func (t *throttle) admitOIDCCallback(r *http.Request, browser string) bool {
+	key := requestClient(r)
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := t.now()
+	if !t.clients.take(key, now) {
+		return false
+	}
+	k := oidcPendingKey(browser)
+	until, pending := t.oidcPending[k]
+	delete(t.oidcPending, k)
+	return t.global.take(t.globalP, now) || (pending && now.Before(until))
 }
