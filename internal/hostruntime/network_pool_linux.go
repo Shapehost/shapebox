@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 	"io"
 	"net"
@@ -41,6 +42,10 @@ type poolClaim struct {
 	TapIfIndex            int       `json:"tap_ifindex,omitempty"`
 	NamespaceDevice       uint64    `json:"namespace_device,omitempty"`
 	NamespaceInode        uint64    `json:"namespace_inode,omitempty"`
+	// Limits is the complete per-guest limit set rendered into the namespace
+	// table and bound by NamespacePolicySHA256. It is journaled in the intent,
+	// before any kernel mutation. Zero only in claims written before limits.
+	Limits runtimeprofile.NetworkLimits `json:"limits,omitzero"`
 }
 type poolEntry struct {
 	Claim                    poolClaim
@@ -62,7 +67,7 @@ func NewPersistentNetwork(workspace, id, namespace string) (*PersistentNetwork, 
 	if !validPoolIdentity(workspace, id, namespace) {
 		return nil, ErrInvalid
 	}
-	return &PersistentNetwork{workspace: workspace, claim: poolClaim{Version: 1, ID: id, Namespace: namespace}, net: &smokeNetwork{namespace: namespace, outer: "acpo" + id[:10], inner: "acpi" + id[:10], table: "acpn_" + id[:12]}}, nil
+	return &PersistentNetwork{workspace: workspace, claim: poolClaim{Version: 1, ID: id, Namespace: namespace, Limits: runtimeprofile.DefaultNetworkLimits()}, net: &smokeNetwork{namespace: namespace, outer: "acpo" + id[:10], inner: "acpi" + id[:10], table: "acpn_" + id[:12]}}, nil
 }
 func (n *PersistentNetwork) GuestConfig() PersistentNetworkConfig {
 	n.mu.Lock()
@@ -73,6 +78,31 @@ func (n *PersistentNetwork) GuestConfig() PersistentNetworkConfig {
 	return persistentPoolAddresses(n.claim.Slot).PersistentNetworkConfig
 }
 func (n *PersistentNetwork) Slot() int { n.mu.Lock(); defer n.mu.Unlock(); return n.claim.Slot }
+
+// SetLimits selects the profile's limits before allocation. Unset fields take
+// their defaults; out-of-bounds limits are refused. Without a call, setup
+// applies runtimeprofile.DefaultNetworkLimits, never an unlimited table.
+func (n *PersistentNetwork) SetLimits(l runtimeprofile.NetworkLimits) error {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	l = l.Effective()
+	if n.allocated || n.released || !l.Complete() {
+		return ErrInvalid
+	}
+	n.claim.Limits = l
+	return nil
+}
+
+// Limits reports the limits journaled for this allocation (zero before
+// allocation or for an allocation journaled before limits existed).
+func (n *PersistentNetwork) Limits() runtimeprofile.NetworkLimits {
+	n.mu.Lock()
+	defer n.mu.Unlock()
+	if !n.allocated {
+		return runtimeprofile.NetworkLimits{}
+	}
+	return n.claim.Limits
+}
 func poolOwner() (string, error) {
 	boot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if e != nil {
@@ -160,7 +190,7 @@ func poolBase(c poolClaim) poolClaim {
 	return c
 }
 func (c poolClaim) valid() bool {
-	return c.Version == 1 && operationPattern.MatchString(c.ID) && validPoolNamespace(c.ID, c.Namespace) && c.Slot >= 1 && c.Slot <= persistentNetworkSlots && digestPattern.MatchString(c.Owner) && !c.CreatedAt.IsZero() && poolInterfacePattern.MatchString(c.Uplink)
+	return c.Version == 1 && operationPattern.MatchString(c.ID) && validPoolNamespace(c.ID, c.Namespace) && c.Slot >= 1 && c.Slot <= persistentNetworkSlots && digestPattern.MatchString(c.Owner) && !c.CreatedAt.IsZero() && poolInterfacePattern.MatchString(c.Uplink) && (c.Limits == (runtimeprofile.NetworkLimits{}) || c.Limits.Complete())
 }
 func readPool(workspace string) (map[string]poolEntry, error) {
 	out := map[string]poolEntry{}
@@ -680,7 +710,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	}()
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	if n.allocated || n.released || uid == 0 || avoidSlot < 0 || avoidSlot > persistentNetworkSlots {
+	if n.allocated || n.released || uid == 0 || avoidSlot < 0 || avoidSlot > persistentNetworkSlots || !n.claim.Limits.Complete() {
 		return ErrInvalid
 	}
 	stage = "transaction-lock"
@@ -732,7 +762,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 	n.allocated = true
 	stage = "namespace-policy"
 	a := persistentPoolAddresses(slot)
-	if _, e = n.net.ns(ctx, poolPolicy(n.net.table, "tap0", n.net.inner, false, a), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e = n.net.ns(ctx, poolPolicy(n.net.table, "tap0", n.net.inner, false, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		n.namespaceUncertain = true
 		return e
 	}
@@ -741,7 +771,7 @@ func (n *PersistentNetwork) setup(ctx context.Context, uid uint32, restore bool,
 		return e
 	}
 	stage = "host-policy"
-	if _, e = n.net.run(ctx, poolPolicy(n.net.table, n.net.outer, uplink, true, a), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e = n.net.run(ctx, poolPolicy(n.net.table, n.net.outer, uplink, true, a, n.claim.Limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		n.net.tableUncertain = true
 		return e
 	}
@@ -1089,6 +1119,10 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	}
 	a := persistentPoolAddresses(n.claim.Slot)
 	result = &NetworkEvidence{Mode: "restricted_ipv4_egress"}
+	if n.claim.Limits.Complete() {
+		limits := n.claim.Limits
+		result.Limits = &limits
+	}
 	call := func(id string, args ...string) error {
 		result.FailedStage = id
 		_, e := poolProbeExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))

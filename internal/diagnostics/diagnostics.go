@@ -115,6 +115,8 @@ var KernelKeys = []string{
 	"vm.overcommit_memory", "vm.swappiness", "vm.max_map_count",
 	"net.ipv4.ip_forward", "net.ipv6.conf.all.forwarding", "net.ipv6.conf.all.disable_ipv6",
 	"net.bridge.bridge-nf-call-iptables", "fs.file-max", "fs.inotify.max_user_instances",
+	// Host conntrack capacity, for sizing per-guest max_connections.
+	"net.netfilter.nf_conntrack_max",
 }
 
 var kernelValue = regexp.MustCompile(`^[ -~]{1,128}$`)

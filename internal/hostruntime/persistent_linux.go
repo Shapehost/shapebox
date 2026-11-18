@@ -233,6 +233,11 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		if e != nil {
 			return nil, e
 		}
+		// Restores use the checkpoint's own runtime profile, so a restored guest
+		// keeps exactly the limits its source was admitted with.
+		if e = s.network.SetLimits(p.RuntimeShape().EffectiveNetworkLimits()); e != nil {
+			return nil, e
+		}
 		if restore != nil {
 			if restore.Network == nil {
 				return nil, ErrRecoveryRequired

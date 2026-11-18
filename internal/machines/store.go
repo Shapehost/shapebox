@@ -208,6 +208,9 @@ func scanTemplate(row scanner) (Template, error) {
 	if e == nil && !t.Spec.ValidRuntimeProfile() {
 		return t, ErrInvalid
 	}
+	if e == nil {
+		t.EffectiveNetworkLimits = t.Spec.EffectiveNetworkLimits()
+	}
 	return t, e
 }
 func (s *Store) RegisterTemplate(ctx context.Context, actor, key string, spec TemplateSpec) (Template, bool, error) {

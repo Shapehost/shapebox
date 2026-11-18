@@ -59,6 +59,10 @@ type Template struct {
 	ID             string           `json:"id"`
 	Spec           TemplateSpec     `json:"spec"`
 	CreatedAt      time.Time        `json:"created_at"`
+	// EffectiveNetworkLimits is derived (never stored or hashed): the per-guest
+	// limits a restricted-network machine of this template receives, with
+	// defaults filled in. Absent for templates without a guest NIC.
+	EffectiveNetworkLimits *runtimeprofile.NetworkLimits `json:"effective_network_limits,omitempty"`
 }
 type Machine struct {
 	ColdPending          bool       `json:"cold_pending"`
@@ -97,6 +101,19 @@ func (s TemplateSpec) ValidRuntimeProfile() bool {
 	}
 	p := *s.RuntimeProfile
 	return p.Valid() && s.RuntimeProfileSHA256 == p.SHA256() && s.VCPUs == p.VCPUs && s.MemoryMiB == p.MemoryMiB && s.OverheadMiB == p.OverheadMiB && s.DiskMiB == p.DiskMiB && s.SnapshotMiB == p.SnapshotMiB
+}
+
+// EffectiveNetworkLimits returns the applied guest network limits, or nil when
+// the template has no guest NIC or an invalid profile.
+func (s TemplateSpec) EffectiveNetworkLimits() *runtimeprofile.NetworkLimits {
+	if s.EffectiveNetworkMode() != "restricted_ipv4_egress" {
+		return nil
+	}
+	l := s.EffectiveRuntimeProfile().EffectiveNetworkLimits()
+	if !l.Complete() {
+		return nil
+	}
+	return &l
 }
 func (s TemplateSpec) EffectiveRuntimeProfile() runtimeprofile.Shape {
 	if s.RuntimeProfile == nil {
