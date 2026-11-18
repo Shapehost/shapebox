@@ -59,9 +59,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		if err != nil {
 			return err
 		}
-		if c.RebootRecovery != nil {
-			profile = hostruntime.WithRecoveryState(profile, c.RebootRecovery.StateDirectory, c.RebootRecovery.StateDirectoryIdentity)
-		}
+		profile = withRebootRecoveryFence(c, profile)
 		fence = func(ctx context.Context, id string) (hostruntime.FenceReceipt, error) {
 			return hostruntime.Fence(ctx, profile, id)
 		}
