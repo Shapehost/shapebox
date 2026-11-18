@@ -520,6 +520,12 @@ func (r RebootCollectionResult) ValidFor(c RebootCollectionCommand, g RecoveryGr
 	return r.OldBootID == old.BootID && rebootGenerationValid(r.CurrentGeneration) && r.CurrentGeneration.BootID != old.BootID && r.CurrentGeneration.MachineIDHash == old.MachineIDHash && r.CurrentGeneration.Architecture == old.Architecture && r.TerminationBasis == RebootCollectionBasis && r.RuntimeAbsent && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt)
 }
 
+// CurrentGenerationSHA256 is the generation hash the helper's grant was bound
+// to when it published this receipt.
+func (r RebootCollectionResult) CurrentGenerationSHA256() string {
+	return r.CurrentGeneration.hash()
+}
+
 // NewRebootCollectionResult deterministically assembles the receipt for an
 // exact resource plan and quarantine identity. Building a receipt deletes
 // nothing and proves nothing; only the helper publishes one after deletion.

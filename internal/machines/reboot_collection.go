@@ -548,6 +548,15 @@ func (s *Store) CompleteRebootCollection(ctx context.Context, leaf *x509.Certifi
 	if e = rebootCollectionPreconditionsForGrant(ctx, tx, operation, c); e != nil {
 		return e
 	}
+	// The helper signs nothing; its receipt names the generation it ran on.
+	// Release only for a generation this CP actually granted collection to.
+	var granted bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_reboot_collection_grants WHERE operation_id=$1 AND current_generation_sha256=$2)`, operation, result.CurrentGenerationSHA256()).Scan(&granted); e != nil {
+		return e
+	}
+	if !granted {
+		return ErrConflict
+	}
 	resultHash := rebootCollectionResultSHA256(result)
 	receipt, _ := json.Marshal(RebootStorageReleaseReceipt{Version: 1, Kind: "reboot_storage_collection", OperationID: operation, CommandSHA256: c.SHA256For(g), ResultSHA256: resultHash})
 	once := func(query string, args ...any) error {

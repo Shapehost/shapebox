@@ -294,6 +294,11 @@ func TestRebootCollectionReleasesExactHoldsOnce(t *testing.T) {
 	if e = f.s.CompleteRebootCollection(f.ctx, nil, command.OperationID, receipt); e == nil {
 		t.Fatal("unauthenticated completion")
 	}
+	// A well-formed receipt for a later boot the CP never granted (no repair
+	// was issued for it) releases nothing.
+	if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command.OperationID, collectionReceipt(command, next.Graph, other)); !errors.Is(e, ErrConflict) {
+		t.Fatal("ungranted generation receipt accepted", e)
+	}
 	if holdState(t, f) != held {
 		t.Fatal("refused receipt changed holds")
 	}
@@ -468,6 +473,10 @@ func TestRebootCollectionRefusesBusyChangedOrDriftedState(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
+		// Granted before the drift, so only the drift can refuse completion.
+		if _, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command.OperationID, rebootObservation(f.input.Registration.CurrentGeneration)); e != nil {
+			t.Fatal("authorize", e)
+		}
 		if _, e = f.db.ExecContext(f.ctx, `UPDATE machine_checkpoint_reservations SET disk_mib=disk_mib+1 WHERE checkpoint_id=$1`, f.cpID); e != nil {
 			t.Fatal(e)
 		}
@@ -496,6 +505,9 @@ func TestRebootCollectionSharedRootSequential(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	if _, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command.OperationID, rebootObservation(f.input.Registration.CurrentGeneration)); e != nil {
+		t.Fatal("authorize first", e)
+	}
 	if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command.OperationID, collectionReceipt(command, next.Graph, f.input.Registration.CurrentGeneration)); e != nil {
 		t.Fatal(e)
 	}
@@ -522,6 +534,9 @@ func TestRebootCollectionSharedRootSequential(t *testing.T) {
 	command2, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, second.MachineID, after.Registration.RegistrationID, "second", true)
 	if e != nil {
 		t.Fatal("remaining owner collection", e)
+	}
+	if _, e = f.s.AuthorizeRebootCollection(f.ctx, f.cert, command2.OperationID, rebootObservation(f.input.Registration.CurrentGeneration)); e != nil {
+		t.Fatal("authorize second", e)
 	}
 	if e = f.s.CompleteRebootCollection(f.ctx, f.cert, command2.OperationID, collectionReceipt(command2, after.Graph, f.input.Registration.CurrentGeneration)); e != nil {
 		t.Fatal(e)
