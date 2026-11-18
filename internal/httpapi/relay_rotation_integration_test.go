@@ -486,3 +486,43 @@ func mustPrincipal(t *testing.T, f *eventFixture) auth.Principal {
 	}
 	return p
 }
+
+// A node that never acknowledges its rotation gains nothing: when the
+// overlap ends (status still 'overlap', no retirement), the old certificate's
+// draining connection is closed by its periodic identity check and the
+// certificate can open no new relay. Delaying the acknowledgement therefore
+// never extends a certificate beyond the overlap.
+func TestDrainingRelayClosesWhenOverlapEndsWithoutAcknowledgement(t *testing.T) {
+	f, _, _ := terminalRunningFixture(t)
+	s := f.handler.machines
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	broker := filestreamrelay.New(ctx)
+	nodes := newRelayNodeServer(t, filestreamrelay.ControlProtocol, s, func(ctx context.Context, leaf *x509.Certificate, c *websocket.Conn, validate func(context.Context) error) {
+		broker.ServeNode(ctx, "node-a", leaf, c, validate)
+	})
+	live := func(want bool, draining int) func() bool {
+		return func() bool { l, d := broker.Live("node-a"); return l == want && d == draining }
+	}
+	oldCert := relayActiveCert(t, f)
+	runFileStreamNode(ctx, nodes.dial(t, ctx, "old", oldCert, filestreamrelay.ControlProtocol))
+	relayWait(t, 3*time.Second, "old relay", live(true, 0))
+	newCert := relayRotate(t, f, oldCert)
+	runFileStreamNode(ctx, nodes.dial(t, ctx, "new", newCert, filestreamrelay.ControlProtocol))
+	relayWait(t, 3*time.Second, "successor registered", live(true, 1))
+
+	sum := sha256.Sum256(oldCert.Raw)
+	if _, e := f.db.ExecContext(f.ctx, `UPDATE node_certificates SET overlap_until=clock_timestamp()-interval '1 second' WHERE fingerprint=$1 AND status='overlap'`, sum[:]); e != nil {
+		t.Fatal(e)
+	}
+	if !relayRefused(t, f, s, oldCert) || relayRefused(t, f, s, newCert) {
+		t.Fatal("overlap-ended certificate accepted or new certificate refused")
+	}
+	relayWait(t, 8*time.Second, "overlap-ended draining connection closed", live(true, 0))
+	nodes.mu.Lock()
+	nodes.leaves["/expired"] = oldCert
+	nodes.mu.Unlock()
+	if _, resp, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(nodes.URL, "http")+"/expired", &websocket.DialOptions{Subprotocols: []string{filestreamrelay.ControlProtocol}}); e == nil || resp == nil || resp.StatusCode != 401 {
+		t.Fatal("overlap-ended certificate opened a relay")
+	}
+}

@@ -150,6 +150,7 @@ All tests ran in `golang:1.27.3`, with one tmpfs `postgres:16.15` and `-p 1`.
 | `desktoprelay` | `TestDesktopStreamSurvivesRelayReplacementAndDropFailsFast` | Open on the old connection; the replacement registers; discovery goes to the replacement and renewals go to the owning connection. The owner's drop fails its waiter fast, with the typed error. Ownership is released. |
 | `filestreamrelay`, `previewrelay` | `…ReplacementDrainsAndDropFailsFast` | The in-flight request completes on the draining connection. A drop fails waiters in under 2 s with the typed error. A call between the drop and the redial gets the typed error, and the redial serves. |
 | `noderelay` | `TestReconnectingAnswerAndLostWindow` | The HTTP answer and `Retry-After`, the reconnect window, and the drain bound being under 5 min. |
+| `desktoprelay`, `filestreamrelay`, `previewrelay` | `TestOwnerRecordedOnlyForLiveConnections` (review fix) | A stream owner is recorded only for the node's current or a draining connection. Before the fix, an `Open` answer read just before its connection ended recorded the dead connection after its owner entries had been removed, so the entry was never cleaned and that stream's renewals and close went to the dead connection. |
 | `userclient` | `TestFileTransferRetriesOnlyIdempotentRelayReconnects` | `prepare` and status are retried and the retries are bounded. `commit` and `release`, and any other `503`, are not retried. |
 
 ### PostgreSQL integration tests (`-tags integration`)
@@ -170,6 +171,12 @@ real store identity check per connection and the real rotation state transitions
    `ValidateTerminalNode` and by the refusal snapshot. Its draining connection
    closes, and a new relay with it gets `401`.
 4. After revocation, the current certificate is refused and its relay closes.
+
+`TestDrainingRelayClosesWhenOverlapEndsWithoutAcknowledgement` (5.3 s, added in
+review) ends the overlap without an acknowledgement. The old certificate's
+draining connection closes through its identity check, and the certificate opens
+no new relay (`401`). Delaying the acknowledgement therefore never extends a
+certificate beyond the overlap.
 
 `TestTerminalSessionAcrossRelayRotation` (5.3 s) checks an attached terminal
 session:
