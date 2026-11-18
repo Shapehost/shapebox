@@ -159,6 +159,10 @@ func TestHistoricalRecoveryRejectsRelaysBeforeConfigOrMigration(t *testing.T) {
 // convert route permission into browser or node authority.
 func TestHistoricalRecoveryComposesRealAuthentication(t *testing.T) {
 	cfg := config.Config{Listen: "127.0.0.1:8443", ExternalOrigin: "https://127.0.0.1:8443", DatabaseURLFile: "/protected/database.url", TLSCertFile: "/protected/tls.pem", TLSKeyFile: "/protected/tls-key.pem"}
+	// Every subtest comes from one test address; this test is about the mode
+	// filter, not request rates, so the address and anonymous ceilings are raised.
+	high := &config.RateConfig{Burst: 1_000_000, PerSecond: 1_000_000}
+	cfg.Limits = &config.RequestLimitsConfig{Client: high, AnonymousGlobal: high}
 	api, err := httpapi.NewWithMachines(auth.NewService(nil), cfg, enrollment.NewStore(nil, nil), machines.NewStore(nil))
 	if err != nil {
 		t.Fatal(err)

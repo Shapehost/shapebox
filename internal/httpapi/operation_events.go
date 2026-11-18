@@ -131,7 +131,13 @@ func (h *Handler) operationEvents(w http.ResponseWriter, r *http.Request, projec
 	// requests must never occupy the shared stream pool, even transiently.
 	batch, e := load()
 	if e != nil {
+		if errors.Is(e, auth.ErrUnauthorized) {
+			h.forgetSession(token)
+		}
 		eventStreamError(w, e)
+		return
+	}
+	if !h.admitPrincipal(w, r, token, batch.UserID) {
 		return
 	}
 	release, scope, ok := h.acquireOperationStream(token, batch.UserID, project)

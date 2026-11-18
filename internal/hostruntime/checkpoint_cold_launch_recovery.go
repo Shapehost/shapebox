@@ -29,12 +29,21 @@ func (c CheckpointColdLaunchRecoveryCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
-	return checkpointPrelaunchHash("agents-cloud/checkpoint-cold-launch-recovery-command/v1", c)
+	return c.digest()
 }
 func (c CheckpointColdLaunchRecoveryCommand) FenceSHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.fenceDigest()
+}
+
+// digest and fenceDigest are SHA256 and FenceSHA256 for an already validated
+// command; c.Valid() covers c.Cold, so c.Cold.digest() equals c.Cold.SHA256().
+func (c CheckpointColdLaunchRecoveryCommand) digest() string {
+	return checkpointPrelaunchHash("agents-cloud/checkpoint-cold-launch-recovery-command/v1", c)
+}
+func (c CheckpointColdLaunchRecoveryCommand) fenceDigest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-cold-launch-recovery-fence/v1", c)
 }
 
@@ -56,5 +65,5 @@ type CheckpointColdLaunchRecoveryResult struct {
 }
 
 func (r CheckpointColdLaunchRecoveryResult) ValidFor(c CheckpointColdLaunchRecoveryCommand) bool {
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.FenceSHA256 == c.FenceSHA256() && r.ColdCommandSHA256 == c.Cold.SHA256() && digestPattern.MatchString(r.TargetProfileSHA256) && digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.HostBootID == c.Cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID && r.Helper.Valid() && r.Process.Valid() && r.Helper.PID != r.Process.PID && r.ExecutorsExited && r.ResourcesRemoved && r.ArtifactsRemoved && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && checkpointPrelaunchBounded(r)
+	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.digest() && r.FenceSHA256 == c.fenceDigest() && r.ColdCommandSHA256 == c.Cold.digest() && digestPattern.MatchString(r.TargetProfileSHA256) && digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.HostBootID == c.Cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID && r.Helper.Valid() && r.Process.Valid() && r.Helper.PID != r.Process.PID && r.ExecutorsExited && r.ResourcesRemoved && r.ArtifactsRemoved && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(c.IssuedAt) && checkpointPrelaunchBounded(r)
 }

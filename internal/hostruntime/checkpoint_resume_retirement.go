@@ -26,12 +26,22 @@ func (c CheckpointResumeRetirementCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
-	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-retirement-command/v1", c)
+	return c.digest()
 }
 func (c CheckpointResumeRetirementCommand) FenceSHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.fenceDigest()
+}
+
+// digest and fenceDigest are SHA256 and FenceSHA256 for a command the caller
+// has already validated. Enclosing preparations, results and disposals embed
+// this command; re-validating it per derived digest compounded per layer.
+func (c CheckpointResumeRetirementCommand) digest() string {
+	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-retirement-command/v1", c)
+}
+func (c CheckpointResumeRetirementCommand) fenceDigest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-retirement-fence/v1", c)
 }
 
@@ -69,7 +79,12 @@ type CheckpointResumeRetirementPreparation struct {
 }
 
 func (p CheckpointResumeRetirementPreparation) ValidFor(c CheckpointResumeRetirementCommand) bool {
-	return (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && p.Version == 1 && c.Valid() && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
+	return c.Valid() && p.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor for a validated command whose digest is commandSHA.
+func (p CheckpointResumeRetirementPreparation) validForValid(c CheckpointResumeRetirementCommand, commandSHA string) bool {
+	return (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && p.Version == 1 && p.CommandSHA256 == commandSHA && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
 }
 
 type CheckpointResumeRetirementExecution struct {
@@ -98,17 +113,45 @@ type CheckpointResumeRetirementResult struct {
 }
 
 func (r CheckpointResumeRetirementResult) ValidFor(c CheckpointResumeRetirementCommand) bool {
-	return c.Valid() && r.Version == 1 && r.Command.SHA256() == c.SHA256() && r.FenceSHA256 == c.FenceSHA256() && r.Preparation.ValidFor(c) && digestPattern.MatchString(r.QuarantineSHA256) && r.QuarantineSHA256 == r.Preparation.InventorySHA256 && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= c.Resume.Manifest.Resources.MemoryMiB+c.Resume.Manifest.Resources.DiskMiB+64 && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
+	if !c.Valid() {
+		return false
+	}
+	commandSHA := c.digest()
+	return r.Command.SHA256() == commandSHA && r.validForValid(c, commandSHA)
+}
+
+// validSelf is ValidFor(r.Command). The embedded command is the bound command,
+// so it is validated once; r.Command.SHA256() == c.SHA256() holds trivially.
+func (r CheckpointResumeRetirementResult) validSelf() bool {
+	c := r.Command
+	return c.Valid() && r.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor without the command checks: c is valid, its digest
+// is commandSHA, and r.Command has been bound to it by the caller.
+func (r CheckpointResumeRetirementResult) validForValid(c CheckpointResumeRetirementCommand, commandSHA string) bool {
+	return r.Version == 1 && r.FenceSHA256 == c.fenceDigest() && r.Preparation.validForValid(c, commandSHA) && digestPattern.MatchString(r.QuarantineSHA256) && r.QuarantineSHA256 == r.Preparation.InventorySHA256 && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= c.Resume.Manifest.Resources.MemoryMiB+c.Resume.Manifest.Resources.DiskMiB+64 && checkpointTime(r.CompletedAt) && !r.CompletedAt.Before(r.Preparation.PreparedAt) && r.CompletedAt.Before(r.Preparation.ExpiresAt) && checkpointPrelaunchBounded(r)
 }
 func (r CheckpointResumeRetirementResult) SHA256() string {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return ""
 	}
+	return r.digest()
+}
+
+// digest is SHA256 for a result already validated against its own command.
+func (r CheckpointResumeRetirementResult) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-resume-retirement-result/v1", r)
 }
 func (r CheckpointResumeRetirementResult) StoreRetirement() checkpoint.UnlaunchedResumeRetirement {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return checkpoint.UnlaunchedResumeRetirement{}
 	}
-	return checkpoint.UnlaunchedResumeRetirement{Version: 1, Resume: r.Command.Resume.ResumeIdentity(), ManifestSHA256: r.Command.Resume.ManifestSHA256, ReceiptSHA256: r.SHA256(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
+	return r.storeRetirement()
+}
+
+// storeRetirement is StoreRetirement for a result already validated against
+// its own command.
+func (r CheckpointResumeRetirementResult) storeRetirement() checkpoint.UnlaunchedResumeRetirement {
+	return checkpoint.UnlaunchedResumeRetirement{Version: 1, Resume: r.Command.Resume.ResumeIdentity(), ManifestSHA256: r.Command.Resume.ManifestSHA256, ReceiptSHA256: r.digest(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
 }

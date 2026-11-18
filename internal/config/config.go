@@ -17,13 +17,14 @@ import (
 )
 
 type Config struct {
-	OIDC                     *OIDCConfig         `json:"oidc,omitempty"`
-	Preview                  *PreviewConfig      `json:"preview,omitempty"`
-	Metrics                  *MetricsConfig      `json:"metrics,omitempty"`
-	Streams                  *StreamSharesConfig `json:"stream_shares,omitempty"`
-	PublicationBackendID     string              `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string              `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string              `json:"publication_backend_scope,omitempty"`
+	OIDC                     *OIDCConfig          `json:"oidc,omitempty"`
+	Preview                  *PreviewConfig       `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig       `json:"metrics,omitempty"`
+	Streams                  *StreamSharesConfig  `json:"stream_shares,omitempty"`
+	Limits                   *RequestLimitsConfig `json:"request_limits,omitempty"`
+	PublicationBackendID     string               `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string               `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string               `json:"publication_backend_scope,omitempty"`
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64  `json:"publication_retention_grace_seconds,omitempty"`
@@ -44,6 +45,9 @@ type Config struct {
 	// restore. Startup refuses unless the protected receipt is complete and
 	// matches the database, configuration and loaded authority keys.
 	RecoveryReceiptFile string `json:"recovery_receipt_file,omitempty"`
+	// TrustedProxyCIDRs lists the reverse proxies allowed to set
+	// X-Forwarded-For (see TrustedProxies). Empty trusts no proxy.
+	TrustedProxyCIDRs []string `json:"trusted_proxies,omitempty"`
 }
 
 func Load(path string) (Config, error) {
@@ -82,6 +86,9 @@ func (c Config) Validate() error {
 		return e
 	}
 	if e := c.validateStreams(); e != nil {
+		return e
+	}
+	if e := c.validateLimits(); e != nil {
 		return e
 	}
 	if c.RecoveryReceiptFile != "" {

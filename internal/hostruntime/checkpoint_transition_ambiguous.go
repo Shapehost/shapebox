@@ -27,6 +27,13 @@ func (c TransitionAmbiguousCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest is SHA256 for a command the caller has already validated. Every
+// enclosing ambiguous/disposal DTO embeds this command; validating it again for
+// each derived digest multiplied the cost at every nesting level.
+func (c TransitionAmbiguousCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-ambiguous-command/v1", c)
 }
 
@@ -48,8 +55,13 @@ type TransitionAmbiguousAbsence struct {
 }
 
 func (a TransitionAmbiguousAbsence) ValidFor(c TransitionAmbiguousCommand) bool {
+	return c.Valid() && a.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor for a validated command whose digest is commandSHA.
+func (a TransitionAmbiguousAbsence) validForValid(c TransitionAmbiguousCommand, commandSHA string) bool {
 	pin, err := c.Prepared.SHA256()
-	return c.Valid() && err == nil && a.Version == 1 && a.CommandSHA256 == c.SHA256() && a.PreparedSHA256 == pin && a.Cgroup == c.Prepared.Cgroup && a.Helper == c.Prepared.Helper && a.HelperAbsent && a.CgroupSubtreeEmpty && a.OwnedProcessesAbsent && digestPattern.MatchString(a.ProcessInventorySHA256) && digestPattern.MatchString(a.ResourceInventorySHA256) && checkpointTime(a.ObservedAt) && !a.ObservedAt.Before(c.IssuedAt)
+	return err == nil && a.Version == 1 && a.CommandSHA256 == commandSHA && a.PreparedSHA256 == pin && a.Cgroup == c.Prepared.Cgroup && a.Helper == c.Prepared.Helper && a.HelperAbsent && a.CgroupSubtreeEmpty && a.OwnedProcessesAbsent && digestPattern.MatchString(a.ProcessInventorySHA256) && digestPattern.MatchString(a.ResourceInventorySHA256) && checkpointTime(a.ObservedAt) && !a.ObservedAt.Before(c.IssuedAt)
 }
 func (a TransitionAmbiguousAbsence) SHA256() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-ambiguous-absence/v1", a)

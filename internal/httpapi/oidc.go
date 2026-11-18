@@ -137,6 +137,12 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 		deny()
 		return true
 	}
+	// The callback is a credential route (no anonymous global ceiling), so
+	// the login throttle bounds its flow lookup like OIDC start.
+	if !h.login.admitClient(r) {
+		throttled(w)
+		return true
+	}
 	nonce, verifier, err := h.service.ConsumeOIDCFlow(ctx, h.oidc.key, q.Get("state"), cookies[0].Value)
 	if err != nil {
 		deny()
@@ -162,6 +168,7 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 		deny()
 		return true
 	}
+	h.learnSession(result.SessionToken, result.User.ID)
 	http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
 	http.Redirect(w, r, "/", http.StatusSeeOther)
 	return true

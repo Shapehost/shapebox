@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -40,6 +41,19 @@ func (b *whitespaceBody) Close() error { return nil }
 // plane (checkpoint transition decoding); TestEveryRequestBodyReadIsBounded
 // lists every bounded reader.
 const largestHandlerBodyBound = 1 << 20
+
+// bodyBoundFor returns the MaxBytesReader limit a route is allowed to consume.
+// Reboot-retirement routes deliberately accept up to rebootBodyLimit (8 MiB)
+// so a registration near hostruntime.MaxRebootContractBytes can be decoded;
+// every other handler stays within largestHandlerBodyBound.
+func bodyBoundFor(path string) int64 {
+	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
+	if path == "/v1/recovery/roots" || isNodeRebootRoute(path) ||
+		(strings.HasPrefix(path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-retire") {
+		return rebootBodyLimit
+	}
+	return largestHandlerBodyBound
+}
 
 // M7-03 request-body exhaustion at runtime: every browser mutation (as the
 // authorized owner with a valid CSRF token) and every node POST route (with a
@@ -88,7 +102,7 @@ func TestOversizedBodiesNeverReadPastBound(t *testing.T) {
 		return w.Code, body.read.Load(), false
 	}
 	readers := 0
-	check := func(t *testing.T, name string, status int, read int64, changed bool) {
+	check := func(t *testing.T, name, path string, status int, read int64, changed bool) {
 		t.Helper()
 		if read > 0 && changed {
 			t.Errorf("%s refused an oversized body but changed the database", name)
@@ -96,7 +110,7 @@ func TestOversizedBodiesNeverReadPastBound(t *testing.T) {
 		if read == 0 && status < 300 {
 			t.Logf("%s ignores its body and answered %d", name, status)
 		}
-		if read > largestHandlerBodyBound+slack {
+		if read > bodyBoundFor(path)+slack {
 			t.Errorf("%s consumed %d bytes of an oversized body", name, read)
 		}
 		if read > 0 {
@@ -123,7 +137,7 @@ func TestOversizedBodiesNeverReadPastBound(t *testing.T) {
 				q.session, q.csrf = "", ""
 			}
 			status, read, changed := send(t, q)
-			check(t, route.name(), status, read, changed)
+			check(t, route.name(), q.path, status, read, changed)
 		}
 	})
 	t.Run("node-routes", func(t *testing.T) {
@@ -132,7 +146,7 @@ func TestOversizedBodiesNeverReadPastBound(t *testing.T) {
 				continue
 			}
 			status, read, changed := send(t, authzRequest{method: "POST", path: path, clientCert: f.nodeCert})
-			check(t, "POST "+path, status, read, changed)
+			check(t, "POST "+path, path, status, read, changed)
 		}
 	})
 	if readers < 50 {

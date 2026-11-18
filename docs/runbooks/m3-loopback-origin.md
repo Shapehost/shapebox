@@ -108,10 +108,18 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-Merged through PR #384 (head `57f2468c`, merge `5edcf403`). Restage from this
-revision with `stage.py`, rerun the staged `validate.py`, and check these bytes
-in the staged directory and its `staging-manifest.json` before the workflow uses
-it. The runner's version 2 `browser_executor_sha256` is the `executor.py` pin.
+Adapter upload-stage fix and signal audit: PR #390 (head
+`14b4ecce`, merge `a135272e`). The previous adapter pin
+`78f7619e…` (merged through PR #384, head `57f2468c`, merge `5edcf403`) waited
+for `Upload committed.` after a browser upload, a text the dashboard shows only
+on the Check status path; it failed the first step-3 run and must not be
+restaged. The same change binds every machine-row action to the request
+generation, and `stage.py`/`validate.py` no longer record the stale private
+package commit `c6c46dd7…` in `staging-manifest.json`/`validation.json`; the
+pinned hashes and merge commit here are the provenance. Restage from the merged revision with `stage.py`, rerun the staged
+`validate.py`, and check these bytes in the staged directory and its
+`staging-manifest.json` before the workflow uses it. The runner's version 2
+`browser_executor_sha256` is the `executor.py` pin.
 The earlier [synthetic validation receipt](../reports/evidence/m3-browser-executor/result.json)
 records the previous guardian `a7dbb855…` and is historical only.
 
@@ -120,10 +128,18 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/executor.py` | `88d9aa3e6bb465fef1f1d05905a42dcc12e1d556a351819d578dcb52088bcdf3` |
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
-| `scripts/lab/m3_browser_executor/validate.py` | `d6405aae83df9139f1965ae60b616afcb0f346163a8e6ee919494bff067a180c` |
-| `scripts/lab/m3_browser_executor/stage.py` | `cade344969d7eeea047f4f2c2841a004df451013f264a56b30f621d877bf5868` |
-| `scripts/lab/persistent_workflow_browser.mjs` | `78f7619e54d743fe3844726244d8cda8a2b63b7e5ca93a7161b8e4a04e44f32c` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/stage.py` | `86a0136bcbb0af088d834610d9ba97309b5511ca997a174056c00574919dd319` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `f63aaf9a7353f67e08e09db14d496302d03ee7c343dde8944ac48054638d8680` |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
+
+**Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
+`stage.py` `cade3449…`, `validate.py` `d6405aae…`, other rows as above) were
+restaged and validated (7/7), then used for the
+[step-3 run](../reports/m3-lab02-step3-run-2026-11-18.md). That run failed in the
+adapter's browser file stage: the adapter waited for `Upload committed.`, but the
+dashboard shows `Transfer verified.` after a successful upload. PR #390 fixed the
+adapter and replaced those three pins; it has not been run on lab02.
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
