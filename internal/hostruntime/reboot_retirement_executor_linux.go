@@ -265,6 +265,11 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 			if name == "root.json" {
 				continue
 			}
+			// Collection journals of already retired machines are validated by
+			// the collection executor; they never satisfy or alter retirement.
+			if rebootCollectionJournalName(name) && !entry.IsDir() {
+				continue
+			}
 			id := strings.TrimSuffix(strings.TrimSuffix(name, ".intent.json"), ".result.json")
 			if !operationPattern.MatchString(id) || (name != id+".intent.json" && name != id+".result.json") || entry.IsDir() {
 				return ErrRecoveryRequired

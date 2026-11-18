@@ -34,6 +34,12 @@ var rebootFenceExemptTables = map[string]string{
 	"checkpoint_transition_policy_revocations": "pool-scoped approval; no machine lineage",
 	"enrollment_ticket_cancellations":          "node enrollment; no machine lineage",
 	"node_maintenance_transitions":             "node drain mode; no machine lineage",
+	// Typed reboot storage collection (0063) runs only on a fenced,
+	// reboot-retired machine and records its authority and releases here.
+	"machine_reboot_collections":              "typed collection of a reboot-retired machine; requires the fence",
+	"machine_reboot_collection_repairs":       "administrator repair of a typed reboot collection; requires the fence",
+	"machine_reboot_collection_grants":        "helper grants of a typed reboot collection; requires the fence",
+	"machine_reboot_collection_copy_releases": "resume copies released by a typed reboot collection; requires the fence",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -138,7 +144,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

@@ -34,7 +34,7 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 	}
 	defer client.Close()
 	budget := 40 * time.Second
-	if args[0] == "reboot-retire-prepared" {
+	if args[0] == "reboot-retire-prepared" || args[0] == "reboot-collect" {
 		budget = 160 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), budget)
@@ -60,6 +60,20 @@ func rebootRecoveryCommand(args []string, out io.Writer) error {
 	}
 	if *operation == "" || *registration != "" || *hash != "" {
 		return errors.New("retirement requires exact operation")
+	}
+	if args[0] == "reboot-collect" {
+		result, e := client.ExecuteRebootCollection(ctx, *operation, localhelper.Generation, localhelper.RuntimeRebootCollection)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(result)
+	}
+	if args[0] == "reboot-collect-receipt" {
+		receipt, e := client.RebootCollectionReceipt(ctx, *operation)
+		if e != nil {
+			return e
+		}
+		return json.NewEncoder(out).Encode(receipt)
 	}
 	if args[0] == "reboot-receipt" {
 		receipt, e := client.RebootRetirementReceipt(ctx, *operation)

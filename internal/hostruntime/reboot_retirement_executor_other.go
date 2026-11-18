@@ -19,3 +19,7 @@ func recoveryRegistryHasFence(string, ObjectIdentity, string) (bool, error) {
 func retireRegisteredRootWithPreparation(context.Context, RebootRecoveryPolicy, RebootRetirementExecution, func(context.Context) (GenerationObservation, error), func(string, string), *rebootPreparationHandoff) (RebootRetirementResult, error) {
 	return RebootRetirementResult{}, ErrRecoveryRequired
 }
+
+func collectRegisteredRoot(context.Context, RebootRecoveryPolicy, RebootCollectionExecution, func(context.Context) (GenerationObservation, error), string, func(string)) (RebootCollectionResult, error) {
+	return RebootCollectionResult{}, ErrRecoveryRequired
+}
