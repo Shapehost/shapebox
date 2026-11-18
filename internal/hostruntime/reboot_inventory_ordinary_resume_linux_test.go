@@ -45,6 +45,10 @@ type ordinaryInventoryOptions struct {
 	sameIssue  bool // with repaired: the producing generation is issued at the first one's time
 	dispose    bool
 	interrupt  bool // dispose through an interrupted execution and repair
+	// cleanable prepares the original owner for ordinary source cleanup:
+	// its retained disks have the failed copy's sizes (the cleanup amounts
+	// require it) and its source exit PID cannot exist on this host.
+	cleanable bool
 }
 
 func (f ordinaryResumeInventory) base() string {
@@ -74,6 +78,10 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	boot := currentBootID(t)
 	inventoryFixtureBootID, inventoryFixtureMachineCommandSHA256 = boot, strings.Repeat("9", 64)
 	t.Cleanup(func() { inventoryFixtureBootID, inventoryFixtureMachineCommandSHA256 = "", "" })
+	if o.cleanable {
+		inventoryFixtureSourcePID = 999981
+		t.Cleanup(func() { inventoryFixtureSourcePID = 101 })
+	}
 	q, _, claimed, payload, add := inventoryCheckpointFixture(t, nil, false)
 	resume := claimed.Command
 	m := resume.Manifest
@@ -81,6 +89,9 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	root := q.FleetProfile.Workspace
 	base := "fleet/" + owner + "/"
 	workspace := filepath.Join(root, "fleet", owner)
+	if o.cleanable {
+		sizeOrdinaryCleanupOwner(t, root, base, owner, m.Artifacts.Root.Bytes, m.Artifacts.Data.Bytes)
+	}
 	id := resume.Identity.OperationID
 	if q.OldGeneration.BootID != boot || m.Compatibility.HostBootID != boot {
 		t.Fatal("fixture is not on the current boot")
@@ -529,7 +540,9 @@ func TestRebootInventoryRefusesTamperedOrdinaryRecovery(t *testing.T) {
 		"orphan-disposal-directory": {"unbound_ordinary_resume_directory", func(t *testing.T, f ordinaryResumeInventory) {
 			os.Mkdir(filepath.Join(f.base(), ordinaryDisposalFamily), 0700)
 		}},
-		"cleanup-history": {"unsupported_family", func(t *testing.T, f ordinaryResumeInventory) {
+		// A cleanup record without a completed receipt is pending cleanup
+		// authority (the family itself is supported only as exact history).
+		"cleanup-history": {"incomplete_ordinary_cleanup_history", func(t *testing.T, f ordinaryResumeInventory) {
 			os.Mkdir(filepath.Join(f.base(), "ordinary-resume-cleanups"), 0700)
 			os.WriteFile(filepath.Join(f.base(), "ordinary-resume-cleanups", strings.Repeat("3", 32)+".plan.json"), []byte("{}"), 0600)
 		}},

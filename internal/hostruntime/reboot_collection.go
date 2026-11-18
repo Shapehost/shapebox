@@ -67,10 +67,53 @@ func (r RebootCollectionReservations) valid() bool {
 	return true
 }
 
+// RebootCleanedOwnerBinding names the exact accepted ordinary source cleanup
+// that left a cleaned owner directory on a registered root. The control plane
+// deleted that machine and released its reservation when it accepted the
+// cleanup, so the directory holds only protected history: no compute, no
+// reservation and no retirement. ResultSHA256 is the typed receipt digest the
+// control plane accepted; RecordSHA256 is the raw digest of the receipt the
+// helper wrote, which the registered graph records at RecordPath.
+type RebootCleanedOwnerBinding struct {
+	OwnerOperationID   string `json:"owner_operation_id"`
+	CleanupOperationID string `json:"cleanup_operation_id"`
+	ResultSHA256       string `json:"result_sha256"`
+	RecordSHA256       string `json:"record_sha256"`
+}
+
+// RebootCleanedOwnerRecordPath is the root-relative path of the completed
+// cleanup receipt of owner.
+func RebootCleanedOwnerRecordPath(owner, cleanup string) string {
+	return "fleet/" + owner + "/" + OrdinaryResumeCleanupFamily + "/" + cleanup + ".completed.json"
+}
+
+func (b RebootCleanedOwnerBinding) valid() bool {
+	return operationPattern.MatchString(b.OwnerOperationID) && operationPattern.MatchString(b.CleanupOperationID) && b.OwnerOperationID != b.CleanupOperationID && digestPattern.MatchString(b.ResultSHA256) && digestPattern.MatchString(b.RecordSHA256)
+}
+
+// RebootCleanedOwnerBound reports whether g registers exactly the bound
+// cleanup receipt as an owner-private record of the cleaned owner.
+func RebootCleanedOwnerBound(g RecoveryGraph, b RebootCleanedOwnerBinding) bool {
+	if !b.valid() {
+		return false
+	}
+	want := RebootCleanedOwnerRecordPath(b.OwnerOperationID, b.CleanupOperationID)
+	for _, n := range g.Nodes {
+		if n.Path == want {
+			return n.Kind == "result" && n.OwnerOperationID == b.OwnerOperationID && n.ContentSHA256 == b.RecordSHA256
+		}
+	}
+	return false
+}
+
 // RebootCollectionCommand is immutable project-scoped collection authority.
-// It binds the completed retirement receipt, a fresh confirmed registration of
-// the same root and old boot, the exact selected owner closure and the exact
-// original reservations. It never authorizes execution, restore or adoption.
+// Version 1 binds the completed retirement receipt, a fresh confirmed
+// registration of the same root and old boot, the exact selected owner
+// closure and the exact original reservations. Version 2 collects a cleaned
+// ordinary owner: it binds the accepted cleanup (CleanedOwner) instead of a
+// retirement, selects only that owner, and binds no reservation, because the
+// cleanup already released every hold. It never authorizes execution, restore
+// or adoption.
 type RebootCollectionCommand struct {
 	Version                 int                          `json:"version"`
 	OperationID             string                       `json:"operation_id"`
@@ -87,6 +130,7 @@ type RebootCollectionCommand struct {
 	Reservations            RebootCollectionReservations `json:"reservations"`
 	IssuedAt                time.Time                    `json:"issued_at"`
 	StorageLossAcknowledged bool                         `json:"storage_loss_acknowledged"`
+	CleanedOwner            *RebootCleanedOwnerBinding   `json:"cleaned_owner,omitempty"`
 }
 
 // RebootRetirementCommandSHA256 is the graph-independent hash of a retirement
@@ -186,8 +230,27 @@ func RebootCollectionOwnerSubgraphSHA256(g RecoveryGraph, project, machine strin
 	return rebootHash("collection-owner-subgraph", s)
 }
 
+// cleanedEmpty is the only reservation set a cleaned-owner collection may
+// bind: the accepted cleanup released every hold.
+func (r RebootCollectionReservations) cleanedEmpty() bool {
+	return r.MachineDiskMiB == 0 && r.Checkpoints != nil && len(r.Checkpoints) == 0 && r.ResumeCopies != nil && len(r.ResumeCopies) == 0
+}
+
 func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
-	if c.Version != 1 || !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.ProjectID) || !operationPattern.MatchString(c.MachineID) || !operationPattern.MatchString(c.RetirementOperationID) || c.OperationID == c.RetirementOperationID || c.OperationID == c.Registration.RegistrationID || !digestPattern.MatchString(c.RetirementCommandSHA256) || !digestPattern.MatchString(c.RetirementResultSHA256) || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || !c.Reservations.valid() || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.StorageLossAcknowledged {
+	if !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.ProjectID) || !operationPattern.MatchString(c.MachineID) || c.OperationID == c.Registration.RegistrationID || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.StorageLossAcknowledged {
+		return false
+	}
+	switch c.Version {
+	case 1:
+		if c.CleanedOwner != nil || !operationPattern.MatchString(c.RetirementOperationID) || c.OperationID == c.RetirementOperationID || !digestPattern.MatchString(c.RetirementCommandSHA256) || !digestPattern.MatchString(c.RetirementResultSHA256) || !c.Reservations.valid() {
+			return false
+		}
+	case 2:
+		b := c.CleanedOwner
+		if b == nil || c.RetirementOperationID != "" || c.RetirementCommandSHA256 != "" || c.RetirementResultSHA256 != "" || !c.Reservations.cleanedEmpty() || c.OperationID == b.CleanupOperationID || len(c.SelectedOwnerIDs) != 1 || c.SelectedOwnerIDs[0] != b.OwnerOperationID || !RebootCleanedOwnerBound(g, *b) {
+			return false
+		}
+	default:
 		return false
 	}
 	_, owners, operations := collectionSelected(g, c.ProjectID, c.MachineID)
@@ -223,7 +286,7 @@ func (c RebootCollectionCommand) SHA256For(g RecoveryGraph) string {
 // retirement receipt: same node, root, old boot and selected owner closure.
 func (c RebootCollectionCommand) MatchesRetirement(retirement RebootRetirementCommand, result RebootRetirementResult) bool {
 	r, o := c.Registration, retirement.Registration
-	if retirement.OperationID != c.RetirementOperationID || RebootRetirementCommandSHA256(retirement) != c.RetirementCommandSHA256 || RebootRetirementResultSHA256(result) != c.RetirementResultSHA256 || result.CommandSHA256 != c.RetirementCommandSHA256 {
+	if c.Version != 1 || retirement.OperationID != c.RetirementOperationID || RebootRetirementCommandSHA256(retirement) != c.RetirementCommandSHA256 || RebootRetirementResultSHA256(result) != c.RetirementResultSHA256 || result.CommandSHA256 != c.RetirementCommandSHA256 {
 		return false
 	}
 	if retirement.ProjectID != c.ProjectID || retirement.MachineID != c.MachineID || r.NodeID != o.NodeID || r.RootDescriptorSHA256 != o.RootDescriptorSHA256 || r.OldGenerationSHA256 != o.OldGenerationSHA256 || r.Version != o.Version || r.GenerationWorkspaceRole != o.GenerationWorkspaceRole {

@@ -151,9 +151,18 @@ func rebootCollectionPreconditions(ctx context.Context, tx *sql.Tx, machine, pro
 // collection's own running operation, exclude): any unfinished authority over
 // the machine or its storage keeps every hold.
 func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exclude string) (bool, error) {
+	return rebootCollectionBusyExcept(ctx, tx, project, machine, exclude, exclude)
+}
+
+// rebootCollectionBusyExcept is rebootCollectionBusy that also ignores one
+// further operation. A cleaned owner's failed launched resume operation is
+// never finalized by the ordinary cleanup path (it stays pending), although
+// the accepted cleanup proves it terminal: only that exact operation, bound by
+// the accepted cleanup, may be ignored.
+func rebootCollectionBusyExcept(ctx context.Context, tx *sql.Tx, project, machine, exclude, terminal string) (bool, error) {
 	var busy bool
 	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired'))
- OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3)
+ OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1 AND id<>$3 AND id<>$4)
  OR EXISTS(SELECT 1 FROM machine_reboot_retirements WHERE machine_id=$1 AND superseded_at IS NULL AND result IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
  OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
@@ -164,7 +173,7 @@ func rebootCollectionBusy(ctx context.Context, tx *sql.Tx, project, machine, exc
  OR EXISTS(SELECT 1 FROM machine_deletions WHERE machine_id=$1 AND completed_at IS NULL)
  OR EXISTS(SELECT 1 FROM exec_helper_retirements WHERE machine_id=$1 AND NOT acknowledged)
  OR EXISTS(SELECT 1 FROM file_transfers WHERE machine_id=$1 AND body->>'phase' NOT IN('released','committed','canceled'))
- OR EXISTS(SELECT 1 FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$1 AND t.revoked_at IS NULL AND t.collection_started_at IS NOT NULL AND t.collected_at IS NULL)`, machine, project, exclude).Scan(&busy)
+ OR EXISTS(SELECT 1 FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$1 AND t.revoked_at IS NULL AND t.collection_started_at IS NOT NULL AND t.collected_at IS NULL)`, machine, project, exclude, terminal).Scan(&busy)
 	return busy, e
 }
 
@@ -215,7 +224,7 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, e
 	}
-	if e = bodyRecordOwned(ctx, tx, ownedRebootRegistration, registrationID, machine, project); e != nil {
+	if e = bodyRecordOwned(ctx, tx, ownedRebootCollectionRegistration, registrationID, machine, project); e != nil {
 		return empty, e
 	}
 	in, original, e := loadRebootRegistration(ctx, tx, registrationID)
@@ -245,6 +254,13 @@ func (s *Store) AdmitRebootCollection(ctx context.Context, actor, project, machi
 	var confirmed bool
 	if e = tx.QueryRowContext(ctx, `SELECT node_confirmed_at>clock_timestamp()-interval '30 seconds' FROM node_recovery_registrations WHERE id=$1 AND node_confirmed_at IS NOT NULL`, registrationID).Scan(&confirmed); e != nil || !confirmed || !time.Now().UTC().Before(r.ExpiresAt) {
 		return empty, ErrConflict
+	}
+	for _, cleaned := range original.Cleaned {
+		if cleaned.MachineID == machine && cleaned.ProjectID == project {
+			// A cleaned owner was never retired: its authority is the
+			// accepted ordinary cleanup, rechecked from the control plane.
+			return s.admitRebootCleanedCollection(ctx, tx, actor, project, machine, registrationID, key, in, original)
+		}
 	}
 	retired, e := loadCompletedRebootRetirement(ctx, tx, machine, project)
 	if e != nil {
@@ -490,6 +506,12 @@ func rebootCollectionPreconditionsForGrant(ctx context.Context, tx *sql.Tx, oper
 	if e := tx.QueryRowContext(ctx, `SELECT status FROM operations WHERE id=$1 AND project_id=$2 FOR UPDATE`, operation, c.ProjectID).Scan(&status); e != nil || status != "running" {
 		return ErrConflict
 	}
+	if c.Version == 2 {
+		if c.CleanedOwner == nil {
+			return ErrConflict
+		}
+		return rebootCleanedCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, *c.CleanedOwner, operation)
+	}
 	if e := rebootCollectionPreconditions(ctx, tx, c.MachineID, c.ProjectID, c.Registration.NodeID, operation); e != nil {
 		return e
 	}
@@ -575,6 +597,27 @@ func (s *Store) CompleteRebootCollection(ctx context.Context, leaf *x509.Certifi
 		return ErrConflict
 	}
 	resultHash := rebootCollectionResultSHA256(result)
+	if c.Version == 2 {
+		// A cleaned owner's holds were all released by its accepted cleanup:
+		// record the deletion receipt and release nothing.
+		receipt, _ := json.Marshal(RebootStorageReleaseReceipt{Version: 1, Kind: "reboot_cleaned_owner_collection", OperationID: operation, CommandSHA256: c.SHA256For(g), ResultSHA256: resultHash})
+		for _, statement := range []struct {
+			query string
+			args  []any
+		}{
+			{`UPDATE machine_reboot_collections SET result=$2,result_sha256=$3,completed_at=clock_timestamp() WHERE operation_id=$1 AND result IS NULL AND cleanup_operation_id=$4`, []any{operation, string(raw), resultHash, c.CleanedOwner.CleanupOperationID}},
+			{`UPDATE operations SET status='succeeded',revision=revision+1,observed_state=$2 WHERE id=$1 AND status='running'`, []any{operation, string(receipt)}},
+		} {
+			update, e := tx.ExecContext(ctx, statement.query, statement.args...)
+			if e != nil {
+				return e
+			}
+			if count, e := update.RowsAffected(); e != nil || count != 1 {
+				return ErrConflict
+			}
+		}
+		return tx.Commit()
+	}
 	receipt, _ := json.Marshal(RebootStorageReleaseReceipt{Version: 1, Kind: "reboot_storage_collection", OperationID: operation, CommandSHA256: c.SHA256For(g), ResultSHA256: resultHash})
 	once := func(query string, args ...any) error {
 		update, e := tx.ExecContext(ctx, query, args...)

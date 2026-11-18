@@ -54,16 +54,17 @@ func TestRebootAdmissionRefusesOrdinaryRecoveringMachine(t *testing.T) {
 	if state() != before {
 		t.Fatal("refused admission changed state")
 	}
-	// Only cleanup completion (checkpoint retired, machine deleted) ends the
-	// fence; the registration check below pins what that leaves behind.
+	// Only cleanup completion (checkpoint retired, machine deleted) ends this
+	// state; the owner is then registrable only as a cleaned owner.
 }
 
-// TestRebootRegistrationRefusesCleanedOrdinaryOwner pins the remaining gap for
-// ordinary source cleanup: once the control plane accepts a cleanup it
-// releases the machine reservation, and registration requires a live
-// reservation for every owner of the root. A root still holding that owner's
-// directory therefore cannot be registered, whatever the host inventory says.
-func TestRebootRegistrationRefusesCleanedOrdinaryOwner(t *testing.T) {
+// TestRebootRegistrationRefusesReleasedOwnerWithoutCleanup pins the boundary
+// of the cleaned-owner rule: an owner whose reservation is released without an
+// accepted ordinary source cleanup (here: none at all, and the machine is not
+// even deleted) is not a cleaned owner, so a root still holding its directory
+// is refused. TestRebootRegistrationAcceptsCleanedOrdinaryOwner covers the
+// accepted case through the real cleanup path.
+func TestRebootRegistrationRefusesReleasedOwnerWithoutCleanup(t *testing.T) {
 	s, db, ctx, _, start, input := rebootCPFixture(t, true)
 	peer := input.Graph.Owners[0].MachineID
 	if peer == start.MachineID {

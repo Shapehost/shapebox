@@ -6,6 +6,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -20,6 +21,8 @@ import (
 // Durable boundaries, in order. Each name is a hook stage used only by the
 // subprocess crash tests; production passes no hook.
 //
+//	registry_created            cleaned owner only: root registry entry created
+//	root:<writer stage>         cleaned owner only: root fence published
 //	intent:<writer stage>       collection intent (exact plan) published
 //	quarantine_created          per-operation quarantine directory fsynced
 //	renamed:<quarantine name>   one top-level owner directory or route moved
@@ -69,16 +72,39 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	}
 	rootPath := c.Registration.Root.Components[len(c.Registration.Root.Components)-1].Path
 	key := rebootRootKey(rootPath)
-	// Collection never creates the registry entry: a completed retirement fence
-	// for this exact root must already exist.
-	dirfd, e := unix.Openat(statefd, key, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
-	if e != nil {
-		return empty, ErrRecoveryRequired
+	// A version 1 collection never creates the registry entry: a completed
+	// retirement fence for this exact root must already exist. A cleaned
+	// owner is never retired, so its collection may be the first recovery
+	// mutation of the root: it then creates the same root fence retirement
+	// would, under the pinned inventory and before its intent, which blocks
+	// ordinary admission on the root exactly as a retirement does.
+	dirfd := -1
+	defer func() {
+		if dirfd >= 0 {
+			unix.Close(dirfd)
+		}
+	}()
+	var dirIdentity ObjectIdentity
+	var dirMetadata unix.Stat_t
+	openRegistry := func() error {
+		fd, e := unix.Openat(statefd, key, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+		if e != nil {
+			return e
+		}
+		identity, metadata, e := ownershipObjectFD(fd)
+		if e != nil || metadata.Uid != 0 || metadata.Gid != uint32(os.Getegid()) || metadata.Mode&07777 != 0700 {
+			unix.Close(fd)
+			return ErrRecoveryRequired
+		}
+		dirfd, dirIdentity, dirMetadata = fd, identity, metadata
+		return nil
 	}
-	defer unix.Close(dirfd)
-	dirIdentity, dirMetadata, e := ownershipObjectFD(dirfd)
-	if e != nil || dirMetadata.Uid != 0 || dirMetadata.Gid != uint32(os.Getegid()) || dirMetadata.Mode&07777 != 0700 {
-		return empty, ErrRecoveryRequired
+	registered, publishRoot := true, false
+	if e = openRegistry(); e != nil {
+		if c.Version != 2 || !errors.Is(e, unix.ENOENT) {
+			return empty, ErrRecoveryRequired
+		}
+		registered = false
 	}
 	checkNamed := func() error {
 		fd, e := openOwnershipPath(p.StateDirectory, unix.O_RDONLY|unix.O_DIRECTORY)
@@ -108,20 +134,69 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 		}
 		return checkNamed()
 	}
-	var fence rebootRootFence
-	if e = readRebootJournal(dirfd, "root.json", &fence); e != nil {
-		return empty, ErrRecoveryRequired
+	rootFence := rebootRootFence{1, p.NodeID, c.Registration.Root}
+	if registered {
+		var fence rebootRootFence
+		if e = readRebootJournal(dirfd, "root.json", &fence); os.IsNotExist(e) && c.Version == 2 {
+			// A crash after this collection created the registry entry may
+			// precede root publication. Recover only an empty pinned entry,
+			// never unidentified contents, as retirement does.
+			names, e := rebootCollectionNames(dirfd, 1)
+			if e != nil || len(names) != 0 {
+				return empty, ErrRecoveryRequired
+			}
+			publishRoot = true
+		} else if e != nil {
+			return empty, ErrRecoveryRequired
+		} else {
+			a, _ := json.Marshal(fence)
+			b, _ := json.Marshal(rootFence)
+			if string(a) != string(b) {
+				return empty, ErrRecoveryRequired
+			}
+			if e = rebootCollectionJournalInventory(dirfd, c); e != nil {
+				return empty, e
+			}
+		}
 	}
-	a, _ := json.Marshal(fence)
-	b, _ := json.Marshal(rebootRootFence{1, p.NodeID, c.Registration.Root})
-	if string(a) != string(b) {
-		return empty, ErrRecoveryRequired
+	var proof error
+	if c.Version == 2 {
+		// A cleaned owner was never retired: its authority is the accepted
+		// cleanup, which the fresh inventory below binds record by record.
+		// Without a published registry entry no retirement journal exists.
+		if registered && !publishRoot {
+			proof = rebootCollectionCleanedProof(dirfd, c)
+		}
+	} else {
+		proof = rebootCollectionRetirementProof(dirfd, p, c)
 	}
-	if e = rebootCollectionJournalInventory(dirfd, c); e != nil {
-		return empty, e
+	if proof != nil {
+		return empty, proof
 	}
-	if e = rebootCollectionRetirementProof(dirfd, p, c); e != nil {
-		return empty, e
+	// publish creates (when absent) and publishes the root fence. It runs only
+	// inside the pinned inventory, after the observed graph equals the command
+	// graph, and before the collection intent.
+	publish := func() error {
+		if !registered {
+			if e := unix.Mkdirat(statefd, key, 0700); e != nil {
+				return ErrRecoveryRequired
+			}
+			if e := unix.Fsync(statefd); e != nil {
+				return e
+			}
+			if e := openRegistry(); e != nil {
+				return ErrRecoveryRequired
+			}
+			registered, publishRoot = true, true
+			reached("registry_created")
+		}
+		if publishRoot {
+			if e := write("root.json", rootFence, "root"); e != nil {
+				return e
+			}
+			publishRoot = false
+		}
+		return nil
 	}
 
 	intentName, quarantinedName, resultName := c.OperationID+".collect-intent.json", c.OperationID+".collect-quarantined.json", c.OperationID+".collect-result.json"
@@ -129,14 +204,16 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	var marker rebootCollectionQuarantined
 	var result RebootCollectionResult
 	haveIntent, haveMarker, haveResult, err := false, false, false, error(nil)
-	if haveIntent, err = readOptionalRebootJournal(dirfd, intentName, &intent); err != nil {
-		return empty, err
-	}
-	if haveMarker, err = readOptionalRebootJournal(dirfd, quarantinedName, &marker); err != nil {
-		return empty, err
-	}
-	if haveResult, err = readOptionalRebootJournal(dirfd, resultName, &result); err != nil {
-		return empty, err
+	if registered && !publishRoot {
+		if haveIntent, err = readOptionalRebootJournal(dirfd, intentName, &intent); err != nil {
+			return empty, err
+		}
+		if haveMarker, err = readOptionalRebootJournal(dirfd, quarantinedName, &marker); err != nil {
+			return empty, err
+		}
+		if haveResult, err = readOptionalRebootJournal(dirfd, resultName, &result); err != nil {
+			return empty, err
+		}
 	}
 	if (haveMarker && !haveIntent) || (haveResult && !haveMarker) {
 		return empty, ErrRecoveryRequired
@@ -190,6 +267,9 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 			intent = rebootCollectionIntentFor(c, g, resources)
 			if !rebootCollectionIntentMatches(intent, c, g) {
 				return ErrRecoveryRequired
+			}
+			if e = publish(); e != nil {
+				return e
 			}
 			return write(intentName, intent, "intent")
 		})
@@ -251,7 +331,10 @@ func rebootCollectionJournalInventory(dirfd int, c RebootCollectionCommand) erro
 				if readRebootJournal(dirfd, name, &other) != nil || other.Command.OperationID+".collect-intent.json" != name {
 					return ErrRecoveryRequired
 				}
-				if other.Command.MachineID == c.MachineID || other.Command.RetirementOperationID == c.RetirementOperationID {
+				if other.Command.MachineID == c.MachineID || (other.Command.RetirementOperationID != "" && other.Command.RetirementOperationID == c.RetirementOperationID) {
+					return ErrRecoveryRequired
+				}
+				if other.Command.CleanedOwner != nil && c.CleanedOwner != nil && (other.Command.CleanedOwner.OwnerOperationID == c.CleanedOwner.OwnerOperationID || other.Command.CleanedOwner.CleanupOperationID == c.CleanedOwner.CleanupOperationID) {
 					return ErrRecoveryRequired
 				}
 			}
@@ -274,6 +357,39 @@ func rebootCollectionRetirementProof(dirfd int, p RebootRecoveryPolicy, c Reboot
 	}
 	if intent.Version != 1 || intent.Command.OperationID != c.RetirementOperationID || intent.CommandSHA256 != RebootRetirementCommandSHA256(intent.Command) || intent.Command.Registration.NodeID != p.NodeID || result.RetirementJournalSHA256 != rebootHash("retirement-intent", intent) || !c.MatchesRetirement(intent.Command, result) {
 		return ErrRecoveryRequired
+	}
+	return nil
+}
+
+// rebootCollectionCleanedProof requires that this helper never retired the
+// cleaned machine: no retirement journal in the registry names it. Its
+// collection authority is the control plane's accepted cleanup, bound by the
+// command to the exact receipt the fresh inventory validates.
+func rebootCollectionCleanedProof(dirfd int, c RebootCollectionCommand) error {
+	if c.Version != 2 || c.CleanedOwner == nil {
+		return ErrRecoveryRequired
+	}
+	names, e := rebootCollectionNames(dirfd, 2049)
+	if e != nil {
+		return e
+	}
+	for _, name := range names {
+		id, ok := strings.CutSuffix(name, ".intent.json")
+		if !ok || rebootCollectionJournalName(name) || !operationPattern.MatchString(id) {
+			continue
+		}
+		var intent rebootRetirementIntent
+		if readRebootJournal(dirfd, name, &intent) != nil {
+			return ErrRecoveryRequired
+		}
+		if intent.Command.MachineID == c.MachineID {
+			return ErrRecoveryRequired
+		}
+		for _, owner := range intent.Command.SelectedOwnerIDs {
+			if owner == c.CleanedOwner.OwnerOperationID {
+				return ErrRecoveryRequired
+			}
+		}
 	}
 	return nil
 }

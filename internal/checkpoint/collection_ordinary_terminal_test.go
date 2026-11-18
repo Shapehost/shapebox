@@ -143,3 +143,60 @@ func TestOrdinaryTerminalCollectionRejectsChangedSurvivor(t *testing.T) {
 		t.Fatal("deleted sibling after changed survivor", err)
 	}
 }
+
+// TestValidateOrdinaryTerminalCollectionSnapshot pins the pure validator the
+// reboot inventory applies to completed ordinary terminal collection history:
+// the exact published intent and receipt, the caller's reconstructed
+// authority, the retained resume_claimed ownership and provenance. Each
+// substitution refuses.
+func TestValidateOrdinaryTerminalCollectionSnapshot(t *testing.T) {
+	s, root, m, a := ordinaryTerminalCollectionFixture(t)
+	defer s.Close()
+	ctx := context.Background()
+	if _, err := s.CollectOrdinaryTerminal(ctx, m.CheckpointID, m.SHA256(), a); err != nil {
+		t.Fatal(err)
+	}
+	read := func(suffix string) []byte {
+		t.Helper()
+		raw, err := os.ReadFile(filepath.Join(root, m.CheckpointID+suffix))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return raw
+	}
+	intent, receipt, provenance := read(".ordinary-collection-intent.json"), read(".ordinary-collected.json"), read(".provenance.json")
+	_, o, err := s.ReadOwnershipMetadata(ctx, m.CheckpointID, m.SHA256())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gid := uint32(os.Getegid())
+	r, err := ValidateOrdinaryTerminalCollectionSnapshot(intent, receipt, provenance, a, o, gid)
+	if err != nil || !r.Valid() || r.Manifest.SHA256() != m.SHA256() || r.Authority != a {
+		t.Fatal("exact history refused", err)
+	}
+	otherAuthority := a
+	otherAuthority.OperationID = strings.Repeat("9", 32)
+	claimed := o
+	claimed.Revision++
+	for name, tc := range map[string]struct {
+		intent, receipt, provenance []byte
+		authority                   OrdinaryTerminalCollectionAuthority
+		ownership                   Ownership
+		gid                         uint32
+	}{
+		"receipt-not-canonical":    {intent, bytes.TrimSuffix(receipt, []byte("\n")), provenance, a, o, gid},
+		"intent-not-canonical":     {append(append([]byte{}, intent...), '\n'), receipt, provenance, a, o, gid},
+		"receipt-as-intent":        {receipt, receipt, provenance, a, o, gid},
+		"intent-as-receipt":        {intent, intent, provenance, a, o, gid},
+		"authority-substituted":    {intent, receipt, provenance, otherAuthority, o, gid},
+		"ownership-changed":        {intent, receipt, provenance, a, claimed, gid},
+		"provenance-missing":       {intent, receipt, nil, a, o, gid},
+		"provenance-substituted":   {intent, receipt, bytes.Replace(provenance, []byte(`"inode":`), []byte(`"inode":1`), 1), a, o, gid},
+		"historical-group-differs": {intent, receipt, provenance, a, o, gid + 1},
+		"intent-directory-changed": {bytes.Replace(intent, []byte(`"directory":{"device":`), []byte(`"directory":{"device":9`), 1), receipt, provenance, a, o, gid},
+	} {
+		if _, err := ValidateOrdinaryTerminalCollectionSnapshot(tc.intent, tc.receipt, tc.provenance, tc.authority, tc.ownership, tc.gid); err == nil {
+			t.Error("accepted", name)
+		}
+	}
+}

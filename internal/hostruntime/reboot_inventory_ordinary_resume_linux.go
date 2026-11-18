@@ -40,8 +40,9 @@ import (
 // No resume acknowledgement, exit, successor or collection may exist for R.
 // Anything partial (an execution, fence or inventory without its receipt, a
 // disposal plan without its result, a staged publication, a quarantined tree)
-// is refused. Source cleanup (ordinary-resume-cleanups and the ordinary
-// terminal checkpoint collection) is not inventoried and stays refused.
+// is refused. Completed source cleanup (ordinary-resume-cleanups and the
+// ordinary terminal checkpoint collection) is bound in
+// reboot_inventory_ordinary_cleanup_linux.go.
 const (
 	ordinaryRecoveryFamily   = "ordinary-resume-recovery"
 	ordinaryDisposalFamily   = "ordinary-resume-disposals"
@@ -57,6 +58,9 @@ type inventoryOrdinaryHistory struct {
 	// bound records each terminal whose checkpoint ownership is still its
 	// exact resume_claimed expected ownership.
 	bound map[string]bool
+	// cleaned is the owner's completed source cleanup, if any: it removed
+	// the disposal's preserved objects, which are then bound to its plan.
+	cleaned *inventoryOrdinaryCleanup
 }
 
 func newInventoryOrdinaryHistory() *inventoryOrdinaryHistory {
@@ -294,7 +298,7 @@ func (s *recoveryInventorySnapshot) inspectOrdinaryTerminal(q RecoveryInventoryR
 	if !disposed {
 		return s.bindOrdinaryRetainedCopy(base, owner.OwnerOperationID, id, inventory, c, inventoryPath)
 	}
-	return s.inspectOrdinaryDisposal(q, owner, id, t, disposal, inventory, routes, prepared, terminal)
+	return s.inspectOrdinaryDisposal(q, owner, id, t, disposal, inventory, routes, prepared, terminal, h)
 }
 
 // ordinaryExecutionHistory requires the execution records to be the exact
@@ -461,7 +465,7 @@ func (s *recoveryInventorySnapshot) bindOrdinaryRetainedCopy(base, owner, id str
 // terminal receipt, the plan to the receipt and to the terminal's pinned
 // objects, the execution records to their generation history, the preserved
 // source and checkpoint objects to the retained root, and the copy's absence.
-func (s *recoveryInventorySnapshot) inspectOrdinaryDisposal(q RecoveryInventoryRequest, owner RecoveryOwnerProfile, id string, t OrdinaryResumeRecoveryResult, d OrdinaryResumeDisposalResult, inventory ordinaryRecoveryInventory, routes map[string]RecoveryFleetRoute, prepared map[string]PersistentOwnership, terminal string) error {
+func (s *recoveryInventorySnapshot) inspectOrdinaryDisposal(q RecoveryInventoryRequest, owner RecoveryOwnerProfile, id string, t OrdinaryResumeRecoveryResult, d OrdinaryResumeDisposalResult, inventory ordinaryRecoveryInventory, routes map[string]RecoveryFleetRoute, prepared map[string]PersistentOwnership, terminal string, h *inventoryOrdinaryHistory) error {
 	base := "fleet/" + owner.OwnerOperationID + "/"
 	family := base + ordinaryDisposalFamily + "/"
 	c := t.Command
@@ -480,12 +484,20 @@ func (s *recoveryInventorySnapshot) inspectOrdinaryDisposal(q RecoveryInventoryR
 	if !plan.validFor(d.Command) || snapshotHash(plan) != d.QuarantineSHA256 || !ordinaryDisposalPlanPins(plan, inventory) || !ordinaryDisposalPlanObjects(plan, c, q.OldGeneration.WorkspaceDevice, owner.RuntimeUID) {
 		return inventoryFailure("ordinary disposal plan binding")
 	}
-	preserved, e := s.ordinaryPreservedObjects(base, c, prepared)
-	if e != nil {
-		return e
-	}
-	if snapshotHash(preserved) != snapshotHash(plan.Preserved) {
-		return inventoryFailure("ordinary disposal preserved objects changed")
+	if h.cleaned != nil {
+		// The completed cleanup removed the preserved source runtimes and
+		// checkpoint payload; each must be an object its plan pinned.
+		if e := h.cleaned.ordinaryCleanupPreservedBound(plan.Preserved); e != nil {
+			return e
+		}
+	} else {
+		preserved, e := s.ordinaryPreservedObjects(base, c, prepared)
+		if e != nil {
+			return e
+		}
+		if snapshotHash(preserved) != snapshotHash(plan.Preserved) {
+			return inventoryFailure("ordinary disposal preserved objects changed")
+		}
 	}
 	// Execution records follow ordinaryDisposalProgressAt exactly; the latest
 	// is the one the receipt names.

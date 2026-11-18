@@ -1,6 +1,7 @@
 package checkpoint
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -53,10 +54,13 @@ func (r OrdinaryTerminalCollectionReceipt) Valid() bool {
 	return !r.CollectedAt.Before(r.Authority.TerminalAt)
 }
 func (i ordinaryTerminalCollectionIntent) valid() bool {
+	return i.validWithOwner(uint32(os.Geteuid()), uint32(os.Getegid()))
+}
+func (i ordinaryTerminalCollectionIntent) validWithOwner(uid, gid uint32) bool {
 	if i.Version != 1 || !i.Manifest.Valid() || !i.Ownership.ValidFor(i.Manifest) || !i.Authority.ValidFor(i.Manifest, i.Ownership) || i.Directory.Inode == 0 {
 		return false
 	}
-	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uint32(os.Geteuid()) || i.Directory.GID != uint32(os.Getegid()) {
+	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uid || i.Directory.GID != gid {
 		return false
 	}
 	for n, a := range artifactList(i.Manifest) {
@@ -69,11 +73,48 @@ func (i ordinaryTerminalCollectionIntent) valid() bool {
 		return false
 	}
 	for _, v := range i.Files {
-		if v.Inode == 0 || v.Bytes <= 0 || v.Mode != unix.S_IFREG|0600 || v.UID != uint32(os.Geteuid()) || v.GID != uint32(os.Getegid()) || v.Links != 1 {
+		if v.Inode == 0 || v.Bytes <= 0 || v.Mode != unix.S_IFREG|0600 || v.UID != uid || v.GID != gid || v.Links != 1 {
 			return false
 		}
 	}
 	return true
+}
+
+// ValidateOrdinaryTerminalCollectionSnapshot validates already-captured
+// completed ordinary terminal collection history: the durable intent and
+// receipt in their exact canonical encoding, both carrying exactly the
+// caller's independently reconstructed authority and the retained
+// resume_claimed ownership, and the retained publication provenance against
+// the objects the intent pinned before their removal. It performs no
+// filesystem access, synchronization, mutation or authorization; the caller
+// must prove absence of the old published directory, of any unpublished
+// stage, and of the retained runtime under held root FDs.
+func ValidateOrdinaryTerminalCollectionSnapshot(intentRaw, receiptRaw, provenanceRaw []byte, authority OrdinaryTerminalCollectionAuthority, ownership Ownership, historicalGID uint32) (OrdinaryTerminalCollectionReceipt, error) {
+	var in ordinaryTerminalCollectionIntent
+	var r OrdinaryTerminalCollectionReceipt
+	decodeCanonical := func(raw []byte, out any) bool {
+		if len(raw) == 0 || len(raw) > 128<<10 {
+			return false
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.DisallowUnknownFields()
+		if d.Decode(out) != nil || d.More() {
+			return false
+		}
+		canonical, e := json.Marshal(out)
+		return e == nil && bytes.Equal(raw, append(canonical, '\n'))
+	}
+	if !authority.Valid() || !decodeCanonical(intentRaw, &in) || !decodeCanonical(receiptRaw, &r) {
+		return OrdinaryTerminalCollectionReceipt{}, ErrRecoveryRequired
+	}
+	owner := OwnershipSHA256(ownership)
+	if !in.validWithOwner(uint32(os.Geteuid()), historicalGID) || !r.Valid() || in.Authority != authority || r.Authority != authority || !in.Manifest.Equal(r.Manifest) || owner == "" || OwnershipSHA256(in.Ownership) != owner || OwnershipSHA256(r.Ownership) != owner || authority.OwnershipSHA256 != owner {
+		return OrdinaryTerminalCollectionReceipt{}, ErrRecoveryRequired
+	}
+	if ValidatePublicationSnapshot(provenanceRaw, r.Manifest, in.Directory, in.Files) != nil {
+		return OrdinaryTerminalCollectionReceipt{}, ErrRecoveryRequired
+	}
+	return r, nil
 }
 func readOrdinaryTerminalCollectionLocked(root int, id, pin string) (OrdinaryTerminalCollectionReceipt, bool, error) {
 	var r OrdinaryTerminalCollectionReceipt

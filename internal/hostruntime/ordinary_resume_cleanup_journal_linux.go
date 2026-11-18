@@ -13,7 +13,7 @@ import (
 )
 
 const ordinaryCleanupJournalMaxBytes = 1 << 20
-const ordinaryCleanupJournalDirectory = "ordinary-resume-cleanups"
+const ordinaryCleanupJournalDirectory = OrdinaryResumeCleanupFamily
 
 func ordinaryCleanupDirectory(root int, create bool) (int, error) {
 	if create {

@@ -23,6 +23,10 @@ type OrdinaryResumeCleanupCommand struct {
 	ChainSHA256          string                       `json:"chain_sha256"`
 }
 
+// OrdinaryResumeCleanupFamily is the owner-workspace directory holding the
+// protected cleanup journal and its completed receipt.
+const OrdinaryResumeCleanupFamily = "ordinary-resume-cleanups"
+
 const OrdinaryResumeCleanupCommandMaxBytes = 256 << 10
 const OrdinaryResumeCleanupMaxBytes = 512 << 10
 
