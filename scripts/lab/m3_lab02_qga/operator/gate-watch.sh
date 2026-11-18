@@ -1,42 +1,80 @@
 #!/bin/bash
 # usage: gate-watch.sh <config> [max-seconds]   (default 5400, range 1..14400)
-# Read-only Colima quiet gate: every 180 s records the running containers outside
-# GATE_ALLOW_CONTAINERS and the VM's MemAvailable/PSI in LOG_DIR/gate.log.
-# Exits 0 when no other container runs and MemAvailable >= 1.2 GiB, 1 on timeout.
-# Refuses (exit 2) unless the config validates and WORK_DIR does not exist yet.
+# Read-only Colima memory-headroom gate. Every GATE_INTERVAL_S it takes one reading
+# of the VM's /proc/meminfo and /proc/pressure/memory and of `docker ps`, and logs it
+# to LOG_DIR/gate.log. A reading passes when MemAvailable >= GATE_MEM_FLOOR_MIB,
+# PSI memory `full avg10` is 0.00 and `some avg60` is below GATE_PSI_SOME_AVG60_MAX.
+# Containers outside GATE_ALLOW_CONTAINERS are logged as evidence; they block the
+# reading only when GATE_MODE=strict. Any read error (colima ssh, docker ps,
+# unparseable values) fails the reading. GATE_READINGS consecutive passing readings
+# open the gate: exit 0 and LOG_DIR/gate.passed (bound to this config's digest; run.sh
+# accepts it for 300 s). Exit 1 on timeout. Refuses (exit 2) unless the config
+# validates and WORK_DIR does not exist yet. A gate pass is evidence of headroom at
+# the start only: memory another project allocates later is recorded by the adapter
+# and the sampler, and a run killed by a global OOM is a failed run.
 PY=/usr/bin/python3
 here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
 die() { echo "gate-watch.sh: refused: $*" >&2; exit 2; }
 [ $# -ge 1 ] && [ $# -le 2 ] || die "usage: gate-watch.sh <config> [max-seconds]"
+cfg=$1
 max=${2:-5400}
 [[ $max =~ ^[0-9]{1,5}$ ]] && [ "$max" -ge 1 ] && [ "$max" -le 14400 ] || die "max-seconds must be 1..14400"
-out=$("$PY" -I "$here/operator_config.py" --helper gate "$1") || exit 2
-LOG_DIR="" allow=""
+out=$("$PY" -I "$here/operator_config.py" --helper gate "$cfg") || exit 2
+LOG_DIR="" allow="" mode="" readings="" interval="" floor=""
 while IFS='=' read -r key value; do
   case $key in
     LOG_DIR) LOG_DIR=$value ;;
     GATE_ALLOW_CONTAINERS) allow=$value ;;
+    GATE_MODE) mode=$value ;;
+    GATE_READINGS) readings=$value ;;
+    GATE_INTERVAL_S) interval=$value ;;
+    GATE_MEM_FLOOR_MIB) floor=$value ;;
   esac
 done <<EOF
 $out
 EOF
-[ -n "$LOG_DIR" ] || die "config values missing"
+[ -n "$LOG_DIR" ] && [ -n "$mode" ] && [ -n "$readings" ] && [ -n "$interval" ] && [ -n "$floor" ] || die "config values missing"
+umask 077
 log=$LOG_DIR/gate.log
+# An earlier pass never survives a new gate run.
+rm -f "$LOG_DIR/gate.passed" || die "cannot clear an earlier gate.passed"
+config_sha=$(shasum -a 256 "$cfg" | cut -d' ' -f1)
+[[ $config_sha =~ ^[0-9a-f]{64}$ ]] || die "cannot hash the config"
+echo "$(date -u +%FT%TZ) start mode=$mode floor_mib=$floor readings=$readings interval_s=$interval config_sha256=$config_sha" >> "$log"
+streak=0
 end=$(( $(date +%s) + max ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  # A failed docker ps lists nothing; it must not read as quiet.
-  if others=$(set -o pipefail; docker ps --format '{{.Names}}' | awk -v allow="$allow" 'BEGIN{n=split(allow,a,",");for(i=1;i<=n;i++)ok[a[i]]=1} !($0 in ok){printf "%s ", $0}'); then
-    docker_ok=1
+  reason=""
+  # A failed docker ps lists nothing; it must not read as an empty VM.
+  if foreign=$(set -o pipefail; docker ps --format '{{.Names}}' | awk -v allow="$allow" 'BEGIN{n=split(allow,a,",");for(i=1;i<=n;i++)ok[a[i]]=1} !($0 in ok){printf "%s ", $0}'); then
+    :
   else
-    docker_ok=0 others="docker-ps-failed "
+    foreign="" reason="docker_ps_failed"
   fi
-  mem=$(colima ssh -- sh -c 'grep MemAvailable /proc/meminfo; grep full /proc/pressure/memory' | tr '\n' ' ')
-  echo "$(date -u +%T) others=[$others] $mem" >> "$log"
-  avail=$(echo "$mem" | awk '{print $2}')
-  if [ "$docker_ok" = 1 ] && [ -z "$others" ] && [[ $avail =~ ^[0-9]+$ ]] && [ "$avail" -ge 1258291 ]; then echo QUIET >> "$log"; exit 0; fi
+  if raw=$(colima ssh -- cat /proc/meminfo /proc/pressure/memory); then
+    verdict=$(printf '%s\n' "$raw" | "$PY" -I "$here/operator_config.py" --helper gate --reading-stdin "$cfg")
+    vrc=$?
+    [ "$vrc" -eq 2 ] && exit 2
+  else
+    verdict="fail reason=colima_ssh_failed" vrc=1
+  fi
+  [ "$vrc" -eq 0 ] || reason="${reason:+$reason,}reading"
+  [ "$mode" = strict ] && [ -n "$foreign" ] && reason="${reason:+$reason,}strict_foreign_containers"
+  if [ -z "$reason" ]; then streak=$(( streak + 1 )); result=ok; else streak=0; result=fail; fi
+  detail=${verdict#ok }
+  detail=${detail#fail }
+  echo "$(date -u +%T) $result streak=$streak/$readings $detail foreign=[$foreign]${reason:+ blocked=$reason}" >> "$log"
+  if [ "$streak" -ge "$readings" ]; then
+    now=$(date +%s)
+    tmp=$LOG_DIR/.gate.passed.$$
+    echo "epoch=$now mode=$mode floor_mib=$floor readings=$readings config_sha256=$config_sha" > "$tmp" \
+      && mv -f "$tmp" "$LOG_DIR/gate.passed" || { rm -f "$tmp"; die "cannot write gate.passed"; }
+    echo "$(date -u +%FT%TZ) PASSED readings=$streak" >> "$log"
+    exit 0
+  fi
   rem=$(( end - $(date +%s) ))
-  [ "$rem" -gt 180 ] && rem=180
+  [ "$rem" -gt "$interval" ] && rem=$interval
   [ "$rem" -gt 0 ] && sleep "$rem"
 done
-echo TIMEOUT >> "$log"
+echo "$(date -u +%FT%TZ) TIMEOUT" >> "$log"
 exit 1

@@ -16,6 +16,13 @@ SHA-256; a payload must be committed here before it is sent.
   runs. The helper unit keeps the default `KillMode=control-group` and every
   microVM runs in its delegated cgroup, so a helper restart kills live VMMs.
   Restarting the helper with a live machine needs its own review.
+- `observe-revoked.sh` — read-only host evidence after node revocation (step C);
+  the operator prepends a `SINCE` assignment, as for `observe-window.sh`.
+
+Both restart payloads print `date -u +%FT%TZ` immediately before `systemctl
+restart`. That lab02-clock time is the `--restarted-at` that
+`operator/m1_live.py rediscovered` compares with the control plane's
+observation and heartbeat times, which come from the same host clock.
 
 The observe payloads are read-only. The restart payloads change no
 configuration, identity, packages or network, but each restart drops the
@@ -39,18 +46,56 @@ Each helper takes that config's absolute path as its first argument and refuses
   does not exist (empty or not, a spent directory is never reused), `LOG_DIR`
   holds no earlier `run.*` files, the runner in `RUNNER_CHECKOUT` matches
   `RUNNER_SHA256`, and `RUNNER_CONFIG` names the configured vmctl pair and
-  `STAGE_DIR/executor.py` with the digest from `staging-manifest.json`.
-- `gate-watch.sh <config> [max-seconds]` — read-only Colima quiet gate (every 180 s).
+  `STAGE_DIR/executor.py` with the digest from `staging-manifest.json`. It also
+  refuses outside the start conditions (`operator_config.py --helper start`):
+  a `gate-watch.sh` pass for this exact config at most 300 s old, and now
+  60..`START_SLOT_S` s after a certificate rotation that the running
+  `rotation-watch.sh` observed, with `now + EXPECTED_RUN_S + ROTATION_MARGIN_S`
+  before the next predicted rotation. These refusals claim nothing, so the same
+  config can start in a later slot. `run.pins` records the decision.
+- `gate-watch.sh <config> [max-seconds]` — read-only Colima memory-headroom gate.
+  Every `GATE_INTERVAL_S` it reads the VM's `MemAvailable` and PSI memory and
+  `docker ps`. A reading passes with `MemAvailable >= GATE_MEM_FLOOR_MIB`
+  (at least 2048), PSI `full avg10` 0.00 and `some avg60` below
+  `GATE_PSI_SOME_AVG60_MAX`. Any read error fails the reading. Other projects'
+  containers are logged as evidence. They block only with `GATE_MODE=strict`,
+  which also blocks any container outside `GATE_ALLOW_CONTAINERS`.
+  `GATE_READINGS` consecutive passing readings write `LOG_DIR/gate.passed`.
+  A new gate run first deletes any earlier pass.
 - `rotation-watch.sh <config> [seconds]` — read-only node view through `vm.sh`.
+  It logs expiry changes to `rotation.log` and keeps `rotation.current` (every
+  15 s poll) and `rotation.last` (the last rotation it saw happen) for `run.sh`.
 - `sampler.sh <config>` — read-only 30 s sampler, started by `run.sh`.
 - `vm.sh <config> <role> <action> [--flag value ...]` — `vmctl user` with the
   configured origin, CA and `state-<role>`, restricted to an allowlist:
   read-only `session`, `projects`, `templates`, `machines`, `operation`, `watch`,
-  `nodes`, `node-maintenance-plan`, and one mutation, `delete --project P
-  --machine M --request R --confirm M` (the confirmation must repeat the machine
-  ID). Every other action, connection override (`--origin`, `--ca-file`,
+  `nodes`, `node-maintenance-plan`, and two mutations:
+  - `delete --project P --machine M --request R --confirm M`. The confirmation
+    must repeat the machine ID.
+  - `create --project P --template T --request R --confirm R`. This is the
+    persistent-M1 machine only. The role must be `M1_ROLE`, and `P`, `T` and `R`
+    must be `M1_PROJECT`, `M1_TEMPLATE` and `M1_REQUEST-create`. Unless vmctl
+    already holds that request's record (an exact, idempotent retry), the
+    project's inventory is read first, and every machine in it must be deleted.
+
+  Every other action, connection override (`--origin`, `--ca-file`,
   `--state-dir`, `--dev-loopback`) or unlisted flag is refused before vmctl runs.
+  `node-revoke` is never on this allowlist.
+- `m1_live.py <config> <step>` (run as `/usr/bin/python3 -I`) — persistent M1
+  follow-on B, only after a passing workflow run of the same config. It runs
+  the steps `precheck`, `create`, `running`, `rediscovered cp`,
+  `rediscovered node`, `delete` and `settled`, with every product call going
+  through `vm.sh`. Each step records `LOG_DIR/m1/<step>.json` once, with its
+  own pass or fail outcome. `settled` writes `LOG_DIR/m1/b.result`.
+- `node_revoke.py <config> revoke|verify` (run as `/usr/bin/python3 -I`) —
+  persistent M1 step C. It is **irreversible** and defined here, not yet
+  performed. It refuses unless `b.result` is `pass`, the machine is settled, the
+  node is ready and drained, `--node` and `--confirm` both equal `M1_NODE`, and
+  `--acknowledge-irreversible` is given. It runs `vmctl user node-revoke` at
+  most once per rerun.
 
 `scripts/lab/test_m3_lab02_operator_helpers.py` covers the validation, the
-spent-directory refusals and the allowlist with fakes. The rerun-4 bytes of these
-helpers (which hard-coded that run's directories) remain at merge `930cfc6a`.
+gate and slot refusals, the spent-directory refusals, the allowlist and the M1
+steps, all with fakes. It needs about 3.5 minutes, because some gate and
+rotation tests wait out real 15–30 s intervals. The rerun-4 bytes of these helpers (which
+hard-coded that run's directories) remain at merge `930cfc6a`.

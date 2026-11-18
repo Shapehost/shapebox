@@ -6,6 +6,13 @@
 #   read-only: session projects templates machines operation watch nodes node-maintenance-plan
 #   mutating:  delete --project P --machine M --request R --confirm M
 #              (one named machine; --confirm must repeat the machine ID and is not passed on)
+#              create --project P --template T --request R --confirm R
+#              (the persistent-M1 live machine only: the role must be M1_ROLE, P, T
+#              and R must equal M1_PROJECT, M1_TEMPLATE and M1_REQUEST-create from the
+#              config, and --confirm must repeat R. Unless vmctl already holds the
+#              request record for R (an exact, idempotent retry), the project's
+#              inventory is read first and every machine in it must be deleted, so
+#              this never creates a second live machine.)
 # Every other action and flag is refused before vmctl runs (exit 2).
 PY=/usr/bin/python3
 here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
@@ -20,6 +27,7 @@ case $action in
   operation) allowed="project operation timeout" ;;
   watch) allowed="project operation interval timeout" ;;
   delete) allowed="project machine request confirm timeout" ;;
+  create) allowed="project template request confirm timeout" ;;
   # vmctl's operator commands take no --timeout.
   nodes) allowed="limit after" ;;
   node-maintenance-plan) allowed="node" ;;
@@ -33,7 +41,7 @@ limit_re='^[0-9]{1,4}$'
 after_re='^[A-Za-z0-9._:+/=-]{1,256}$'
 seen=" "
 pass=()
-project="" machine="" request="" confirm=""
+project="" machine="" template="" request="" confirm=""
 while [ $# -gt 0 ]; do
   flag=$1
   name=${flag#--}
@@ -45,7 +53,8 @@ while [ $# -gt 0 ]; do
   value=$2
   shift 2
   case $name in
-    project|machine|operation|node|confirm) re=$id_re ;;
+    project|machine|template|operation|node) re=$id_re ;;
+    confirm) re=$id_re; [ "$action" = create ] && re=$request_re ;;
     request) re=$request_re ;;
     timeout|interval) re=$duration_re ;;
     limit) re=$limit_re ;;
@@ -56,6 +65,7 @@ while [ $# -gt 0 ]; do
   case $name in
     project) project=$value ;;
     machine) machine=$value ;;
+    template) template=$value ;;
     request) request=$value ;;
     confirm) confirm=$value; continue ;;
   esac
@@ -66,19 +76,46 @@ if [ "$action" = delete ]; then
   [ -n "$project" ] && [ -n "$machine" ] && [ -n "$request" ] || die "delete needs --project, --machine and --request"
   [ "$confirm" = "$machine" ] || die "delete needs --confirm repeating the exact --machine ID"
 fi
+if [ "$action" = create ]; then
+  [ -n "$project" ] && [ -n "$template" ] && [ -n "$request" ] || die "create needs --project, --template and --request"
+  [ "$confirm" = "$request" ] || die "create needs --confirm repeating the exact --request name"
+fi
 
 case $role in ''|*[!a-z0-9-]*) die "invalid role" ;; esac
 out=$("$PY" -I "$here/operator_config.py" --helper vm --role "$role" "$cfg") || exit 2
-ORIGIN="" INSTALL_DIR="" VMCTL=""
+ORIGIN="" INSTALL_DIR="" VMCTL="" M1_ROLE="" M1_PROJECT="" M1_TEMPLATE="" M1_REQUEST=""
 while IFS='=' read -r key value; do
   case $key in
     ORIGIN) ORIGIN=$value ;;
     INSTALL_DIR) INSTALL_DIR=$value ;;
     VMCTL) VMCTL=$value ;;
+    M1_ROLE) M1_ROLE=$value ;;
+    M1_PROJECT) M1_PROJECT=$value ;;
+    M1_TEMPLATE) M1_TEMPLATE=$value ;;
+    M1_REQUEST) M1_REQUEST=$value ;;
   esac
 done <<EOF
 $out
 EOF
-[ -n "$ORIGIN" ] && [ -n "$INSTALL_DIR" ] && [ -n "$VMCTL" ] || die "config values missing"
+[ -n "$ORIGIN" ] && [ -n "$INSTALL_DIR" ] && [ -n "$VMCTL" ] && [ -n "$M1_ROLE" ] && [ -n "$M1_PROJECT" ] \
+  && [ -n "$M1_TEMPLATE" ] && [ -n "$M1_REQUEST" ] || die "config values missing"
+state=$INSTALL_DIR/state-$role
+if [ "$action" = create ]; then
+  [ "$role" = "$M1_ROLE" ] || die "create runs only as M1_ROLE ($M1_ROLE)"
+  [ "$project" = "$M1_PROJECT" ] || die "create --project must be M1_PROJECT"
+  [ "$template" = "$M1_TEMPLATE" ] || die "create --template must be M1_TEMPLATE"
+  [ "$request" = "$M1_REQUEST-create" ] || die "create --request must be M1_REQUEST-create ($M1_REQUEST-create)"
+  # vmctl keeps request-<name>.json for every admitted request name; with it, the
+  # same name replays the same create instead of making a new machine.
+  if [ ! -e "$state/request-$request.json" ] && [ ! -L "$state/request-$request.json" ]; then
+    listing=$("$VMCTL" user machines --origin "$ORIGIN" --ca-file "$INSTALL_DIR/server-ca.pem" \
+      --state-dir "$state" --project "$project") || die "the inventory read before create failed"
+    printf '%s' "$listing" | "$PY" -I -c 'import json,sys
+rows=json.load(sys.stdin)["machines"]
+assert isinstance(rows,list)
+sys.exit(0 if all(isinstance(m,dict) and m.get("desired_state")=="deleted" and m.get("observed_state")=="deleted" for m in rows) else 1)' \
+      2>/dev/null || die "project $project has a machine that is not deleted (or an unreadable inventory); create refused"
+  fi
+fi
 exec "$VMCTL" user "$action" --origin "$ORIGIN" --ca-file "$INSTALL_DIR/server-ca.pem" \
-  --state-dir "$INSTALL_DIR/state-$role" ${pass[@]+"${pass[@]}"}
+  --state-dir "$state" ${pass[@]+"${pass[@]}"}

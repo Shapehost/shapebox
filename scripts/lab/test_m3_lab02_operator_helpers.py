@@ -1,8 +1,9 @@
 """Synthetic tests for the M3 lab02 operator helpers (scripts/lab/m3_lab02_qga/operator).
 
 Everything runs against fakes in a private temporary directory: a fake vmctl that
-records its argv, fake `docker`/`colima` on PATH and a fake runner checkout. No lab
-host, Docker daemon or Colima VM is contacted.
+records its argv and answers from a JSON scenario file, fake `docker`/`colima` on
+PATH and a fake runner checkout. No lab host, Docker daemon or Colima VM is
+contacted. Two gate tests wait out one 30 s gate interval each.
 
 Run: python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py
 """
@@ -14,6 +15,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -29,6 +31,14 @@ PROJECT = 'a' * 32
 MACHINE = 'b' * 32
 OTHER_MACHINE = 'c' * 32
 NODE = 'd' * 32
+TEMPLATE = 'e' * 32
+OPERATION = 'f' * 32
+DELETE_OPERATION = '9' * 32
+REQUEST = 'm3-rerun6-m1'
+
+sys.path.insert(0, str(OPS))
+import operator_config  # noqa: E402  (pure functions only; the helpers run it as a script)
+sys.path.remove(str(OPS))
 
 # Payloads cited by earlier reports; this change must leave them byte-identical.
 UNCHANGED = {
@@ -40,12 +50,42 @@ UNCHANGED = {
     'm1-restart-node.sh': 'd46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35',
 }
 
-FAKE_VMCTL = '''#!/bin/sh
-printf '%s\\n' "$@" > "$FAKE_VMCTL_ARGS"
-if [ "$2" = nodes ]; then
-  echo '{"nodes":[{"certificate_expires_at":"2026-11-18T12:00:31Z","state":"ready","sequence":7}]}'
-fi
-'''
+# Fake vmctl: records its argv (last call) and every call (.log), and answers from
+# the JSON scenario file FAKE_VMCTL_STATE: {"<action>": <json output>, "fail": [actions],
+# "<action>_seq": [outputs, consumed one per call]}. create/delete leave vmctl's
+# request-<name>.json record in --state-dir, as the real client does.
+FAKE_VMCTL = '''#!/usr/bin/python3
+import json, os, sys
+args = sys.argv[1:]
+with open(os.environ['FAKE_VMCTL_ARGS'], 'w') as f:
+    f.write('\\n'.join(args) + '\\n')
+with open(os.environ['FAKE_VMCTL_ARGS'] + '.log', 'a') as f:
+    f.write(' '.join(args) + '\\n')
+action = args[1]
+flags = dict(zip(args[2::2], args[3::2]))
+path = os.environ.get('FAKE_VMCTL_STATE', '')
+state = json.load(open(path)) if path and os.path.exists(path) else {}
+if action in state.get('fail', []):
+    sys.stderr.write('fake failure\\n')
+    sys.exit(1)
+if action in ('create', 'delete'):
+    open(os.path.join(flags['--state-dir'], 'request-' + flags['--request'] + '.json'), 'w').write('{}')
+seq = state.get(action + '_seq')
+if seq:
+    out = seq.pop(0)
+    json.dump(state, open(path, 'w'))
+elif action in state:
+    out = state[action]
+elif action == 'nodes':
+    out = {'nodes': [{'id': 'NODE_ID', 'certificate_expires_at': '2026-11-18T12:00:31Z', 'state': 'Ready', 'sequence': 7}]}
+elif action == 'operation':
+    out = {'ID': flags.get('--operation'), 'Status': state.get('operation_status', 'succeeded')}
+elif action == 'node-revoke':
+    out = {'node_id': flags.get('--node'), 'revoked': True}
+else:
+    out = {}
+print(out if isinstance(out, str) else json.dumps(out))
+'''.replace('NODE_ID', NODE)
 FAKE_DOCKER = '''#!/bin/sh
 case "$1" in
   ps) [ -n "$FAKE_DOCKER_FAIL" ] && exit 1
@@ -54,9 +94,20 @@ case "$1" in
 esac
 exit 3
 '''
+# Fake `colima ssh -- cat /proc/meminfo /proc/pressure/memory`. FAKE_MEM_SEQ
+# (comma-separated kB values, one per call, last one repeats) overrides FAKE_MEM_KB.
 FAKE_COLIMA = '''#!/bin/sh
-echo "MemAvailable:    3000000 kB"
-echo "full avg10=0.00 avg60=0.00 avg300=0.00 total=0"
+[ -n "$FAKE_COLIMA_FAIL" ] && exit 255
+mem=${FAKE_MEM_KB:-3000000}
+if [ -n "$FAKE_MEM_SEQ" ]; then
+  n=$(cat "$FAKE_COLIMA_COUNT" 2>/dev/null || echo 0)
+  echo $((n + 1)) > "$FAKE_COLIMA_COUNT"
+  mem=$(echo "$FAKE_MEM_SEQ" | awk -F, -v i=$((n + 1)) '{print (i <= NF) ? $i : $NF}')
+fi
+echo "MemTotal:        3995000 kB"
+echo "MemAvailable:    $mem kB"
+echo "some avg10=0.00 avg60=${FAKE_PSI_SOME60:-0.00} avg300=0.00 total=10"
+echo "full avg10=${FAKE_PSI_FULL10:-0.00} avg60=0.00 avg300=0.00 total=0"
 '''
 FAKE_RUNNER = '''import argparse, json, os, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--config'); p.add_argument('--work-dir'); a = p.parse_args()
@@ -127,7 +178,21 @@ class Fixture:
             'LOG_DIR': str(self.logs),
             'WORK_DIR': str(self.work),
             'GATE_ALLOW_CONTAINERS': 'baseline-pg,buildx_buildkit.local',
+            'GATE_MODE': 'headroom',
+            'GATE_MEM_FLOOR_MIB': '2048',
+            'GATE_READINGS': '2',
+            'GATE_INTERVAL_S': '30',
+            'GATE_PSI_SOME_AVG60_MAX': '1.00',
+            'START_SLOT_S': '900',
+            'EXPECTED_RUN_S': '900',
+            'ROTATION_MARGIN_S': '600',
+            'M1_ROLE': 'operator',
+            'M1_PROJECT': PROJECT,
+            'M1_TEMPLATE': TEMPLATE,
+            'M1_NODE': NODE,
+            'M1_REQUEST': REQUEST,
         }
+        self.state_file = r / 'vmctl-state.json'
         self.config = self.write_config()
 
     def write_config(self, values=None, extra='', mode=0o600):
@@ -140,8 +205,37 @@ class Fixture:
         env['PATH'] = '%s:%s' % (self.bin, env.get('PATH', '/usr/bin:/bin'))
         env['FAKE_VMCTL_ARGS'] = str(self.args_file)
         env['FAKE_DOCKER_PS'] = 'baseline-pg buildx_buildkit.local'
+        env['FAKE_VMCTL_STATE'] = str(self.state_file)
+        env['FAKE_COLIMA_COUNT'] = str(self.root / 'colima-count')
         env.update(more)
         return env
+
+    def state(self, **values):
+        self.state_file.write_text(json.dumps(values))
+
+    def calls(self):
+        log = Path(str(self.args_file) + '.log')
+        return log.read_text().splitlines() if log.exists() else []
+
+    def arm_start(self, since_rotation=120, gate_age=10, expiry_offset=None, state='Ready', config_sha=None):
+        """Write a fresh gate pass and rotation-watch files as if a rotation happened `since_rotation` s ago."""
+        now = int(time.time())
+        expiry = now - since_rotation + 3600 if expiry_offset is None else now + expiry_offset
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(expiry))
+        sha_value = config_sha or sha(self.config)
+        write(self.logs / 'gate.passed', 'epoch=%d mode=%s floor_mib=%s readings=%s config_sha256=%s\n' % (
+            now - gate_age, self.values['GATE_MODE'], self.values['GATE_MEM_FLOOR_MIB'], self.values['GATE_READINGS'],
+            sha_value), 0o600)
+        write(self.logs / 'rotation.current', 'polled=%d expiry=%s state=%s sequence=9\n' % (now - 5, stamp, state), 0o600)
+        write(self.logs / 'rotation.last', 'seen=%d expiry=%s previous=x\n' % (expiry - 3600 + 10, stamp), 0o600)
+
+    def m1(self, *args, **env):
+        return subprocess.run(['/usr/bin/python3', '-I', str(OPS / 'm1_live.py'), str(self.config)] + [str(a) for a in args],
+                              env=self.env(**env), capture_output=True, text=True, timeout=120)
+
+    def revoke(self, *args, **env):
+        return subprocess.run(['/usr/bin/python3', '-I', str(OPS / 'node_revoke.py'), str(self.config)] + [str(a) for a in args],
+                              env=self.env(**env), capture_output=True, text=True, timeout=120)
 
     def sh(self, script, *args, **env):
         return subprocess.run([str(OPS / script)] + [str(a) for a in args], env=self.env(**env),
@@ -169,7 +263,7 @@ class Base(unittest.TestCase):
 
 class ConfigValidation(Base):
     def test_valid_config_passes_every_helper(self):
-        for helper in ('rotation', 'gate', 'sampler', 'run'):
+        for helper in ('rotation', 'gate', 'sampler', 'run', 'm1', 'revoke'):
             result = self.f.validate(helper)
             self.assertEqual(result.returncode, 0, helper + result.stderr)
             self.assertIn('WORK_DIR=%s\n' % self.f.work, result.stdout)
@@ -242,6 +336,127 @@ class ConfigValidation(Base):
         os.symlink(moved, self.f.workflow)
         self.assertRefused(self.f.validate('run'), 'RUNNER_CONFIG')
 
+    def test_gate_slot_and_m1_settings_validated(self):
+        bad = [('GATE_MODE', 'off'), ('GATE_MEM_FLOOR_MIB', '2047'), ('GATE_MEM_FLOOR_MIB', '1200'),
+               ('GATE_MEM_FLOOR_MIB', '3585'), ('GATE_MEM_FLOOR_MIB', '02048'), ('GATE_READINGS', '1'),
+               ('GATE_INTERVAL_S', '29'), ('GATE_PSI_SOME_AVG60_MAX', '1.0'), ('GATE_PSI_SOME_AVG60_MAX', '10.01'),
+               ('GATE_PSI_SOME_AVG60_MAX', '-1.00'), ('START_SLOT_S', '60'), ('EXPECTED_RUN_S', '299'),
+               ('ROTATION_MARGIN_S', '299'), ('M1_ROLE', 'admin'), ('M1_ROLE', 'Operator'), ('M1_PROJECT', PROJECT[:31]),
+               ('M1_TEMPLATE', TEMPLATE.upper()), ('M1_NODE', ''), ('M1_REQUEST', 'm1.create'), ('M1_REQUEST', '-m1')]
+        for key, value in bad:
+            self.f.write_config(dict(self.f.values, **{key: value}))
+            self.assertRefused(self.f.validate('gate'), key)
+        # The slot, the expected run and the margin must fit in one 45-minute rotation interval.
+        self.f.write_config(dict(self.f.values, START_SLOT_S='1200', EXPECTED_RUN_S='900', ROTATION_MARGIN_S='601'))
+        self.assertRefused(self.f.validate('gate'), 'rotation interval')
+        self.f.write_config(dict(self.f.values, START_SLOT_S='1200', EXPECTED_RUN_S='900', ROTATION_MARGIN_S='600'))
+        self.assertEqual(self.f.validate('gate').returncode, 0)
+        self.f.write_config(dict(self.f.values, GATE_MODE='strict', GATE_PSI_SOME_AVG60_MAX='0.00', GATE_MEM_FLOOR_MIB='3584'))
+        self.assertEqual(self.f.validate('gate').returncode, 0)
+
+    def test_reading_evaluator(self):
+        good = ('MemAvailable:    2200000 kB\nsome avg10=0.00 avg60=0.40 avg300=0.10 total=5\n'
+                'full avg10=0.00 avg60=0.10 avg300=0.00 total=1\n')
+        ok, detail = operator_config.evaluate_reading(good, 2048, 100)
+        self.assertTrue(ok, detail)
+        self.assertIn('mem_avail_kib=2200000', detail)
+        cases = [
+            (good.replace('2200000', '2097151'), 'below_floor'),          # 1 kB under 2048 MiB
+            (good.replace('full avg10=0.00', 'full avg10=0.01'), 'psi_full'),
+            (good.replace('avg60=0.40', 'avg60=1.00'), 'psi_some'),         # the bound itself does not pass
+            (good.replace('MemAvailable', 'MemFree'), 'unreadable'),
+            (good + 'MemAvailable:    2200000 kB\n', 'unreadable'),
+            (good.splitlines()[0] + '\n', 'unreadable'),
+            ('', 'unreadable'),
+            (good.replace(' kB', ' MB'), 'unreadable'),
+        ]
+        for text, reason in cases:
+            ok, detail = operator_config.evaluate_reading(text, 2048, 100)
+            self.assertFalse(ok, text)
+            self.assertIn(reason, detail)
+        self.assertEqual(operator_config.evaluate_reading(good.replace('2200000', '2097152'), 2048, 100)[0], True)
+
+    def test_reading_cli_and_refusals(self):
+        run = lambda text, *extra: subprocess.run(
+            ['/usr/bin/python3', '-I', str(OPS / 'operator_config.py'), '--helper'] + list(extra) + [str(self.f.config)],
+            input=text, capture_output=True, text=True, timeout=30)
+        good = 'MemAvailable: 3000000 kB\nsome avg10=0.00 avg60=0.00 avg300=0.00 total=0\nfull avg10=0.00 avg60=0.00 avg300=0.00 total=0\n'
+        result = run(good, 'gate', '--reading-stdin')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue(result.stdout.startswith('ok '))
+        result = run(good.replace('3000000', '1000000'), 'gate', '--reading-stdin')
+        self.assertEqual(result.returncode, 1)
+        self.assertTrue(result.stdout.startswith('fail '))
+        self.assertRefused(run(good, 'run', '--reading-stdin'), 'reading-stdin')
+
+    def test_slot_decision(self):
+        expiry = 1_000_000_000
+        issued = expiry - 3600
+        ok = operator_config.slot_decision(issued + 300, issued + 10, expiry, 900, 900, 600)
+        self.assertEqual(ok, (issued, expiry - 900, issued + 1200))
+        for now, seen, slot, reason in [
+                (issued + 59, issued, 900, 'only 59 s'),                 # inside the rotation's first minute
+                (issued + 901, issued, 900, 'outside the start slot'),   # late start
+                (issued + 300, issued + 121, 900, 'lifetime'),           # watcher saw it too late: lifetime unknown
+                (issued + 300, issued - 121, 900, 'lifetime'),
+                # A slot the config validation would refuse: the end-margin check still holds.
+                (issued + 1300, issued, 1500, 'next predicted rotation')]:
+            with self.assertRaises(operator_config.Refused) as caught:
+                operator_config.slot_decision(now, seen, expiry, slot, 900, 600)
+            self.assertIn(reason, str(caught.exception))
+
+    def test_parse_utc(self):
+        self.assertEqual(operator_config.parse_utc('2026-11-18T14:02:12Z'), 1795010532)
+        self.assertEqual(operator_config.parse_utc('2026-11-18T14:02:12.123456789Z'), 1795010532)
+        self.assertEqual(operator_config.parse_utc('2026-11-18T14:02:12+00:00'), 1795010532)
+        for text in ('2026-11-18 14:02:12Z', '2026-11-18T14:02:12+01:00', '2026-13-18T14:02:12Z', '', 'ERR'):
+            self.assertIsNone(operator_config.parse_utc(text), text)
+
+    def test_start_requires_fresh_gate_pass_and_slot(self):
+        self.assertRefused(self.f.validate('start'), 'gate pass')
+        self.f.arm_start()
+        result = self.f.validate('start')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('START_SINCE_ROTATION_S=', result.stdout)
+        self.assertRegex(result.stdout, r'\nSTART_GATE_PASS_AGE_S=1[0-2]\n')
+        refusals = [
+            (dict(gate_age=301), 'it must be 0..300 s old'),
+            (dict(gate_age=-60), 'gate pass is -6'),
+            (dict(config_sha='0' * 64), 'another config'),
+            (dict(since_rotation=30), 'only'),
+            (dict(since_rotation=901), 'outside the start slot'),
+            (dict(state='Revoked'), 'not ready'),
+        ]
+        for kwargs, reason in refusals:
+            self.f.arm_start(**kwargs)
+            self.assertRefused(self.f.validate('start'), reason)
+        self.f.arm_start()
+        write(self.f.logs / 'gate.passed', 'epoch=%d mode=strict floor_mib=2048 readings=2 config_sha256=%s\n'
+              % (time.time(), sha(self.f.config)), 0o600)
+        self.assertRefused(self.f.validate('start'), 'configured gate')
+
+    def test_start_fails_closed_on_rotation_watch_state(self):
+        now = int(time.time())
+        self.f.arm_start()
+        current = (self.f.logs / 'rotation.current').read_text()
+        cases = [
+            ('rotation.current', 'polled=%d error=KeyError\n' % now, 'last poll failed'),
+            ('rotation.current', current.replace('polled=%d' % (now - 5), 'polled=%d' % (now - 61)), 'must be running'),
+            ('rotation.current', current.replace('expiry=', 'expiry=x'), 'invalid certificate expiry'),
+            ('rotation.current', current + current, 'exactly one line'),
+            ('rotation.last', 'seen=%d expiry=2026-01-01T00:00:00Z previous=x\n' % now, 'not observed being installed'),
+        ]
+        for name, text, reason in cases:
+            self.f.arm_start()
+            write(self.f.logs / name, text, 0o600)
+            self.assertRefused(self.f.validate('start'), reason)
+        self.f.arm_start()
+        os.unlink(self.f.logs / 'rotation.last')
+        self.assertRefused(self.f.validate('start'), 'none seen')
+        self.f.arm_start()
+        os.chmod(self.f.logs / 'rotation.current', 0o644)
+        self.assertRefused(self.f.validate('start'), 'too open')
+
 
 class VmAllowlist(Base):
     def vm(self, *args):
@@ -265,7 +480,7 @@ class VmAllowlist(Base):
                                                   '--state-dir', str(self.f.install / 'state-admin')] + list(case[1:]))
 
     def test_other_actions_refused_before_vmctl(self):
-        for action in ('create', 'start', 'stop', 'suspend', 'resume', 'exec', 'exec-result', 'login', 'logout',
+        for action in ('start', 'stop', 'suspend', 'resume', 'exec', 'exec-result', 'login', 'logout',
                        'checkpoint-delete', 'snapshot-delete', 'publication-delete', 'node-revoke',
                        'node-maintenance-set', 'user-create', 'member-remove', 'reboot-retire', 'file-upload', ''):
             self.assertRefused(self.vm('operator', action, '--project', PROJECT, '--machine', MACHINE), 'allowlist')
@@ -294,6 +509,59 @@ class VmAllowlist(Base):
         self.assertNotIn('--confirm', args)
         self.assertEqual(args[-6:], list(base[1:]))
 
+    def create(self, role='operator', **over):
+        args = dict(project=PROJECT, template=TEMPLATE, request=REQUEST + '-create', confirm=REQUEST + '-create')
+        args.update(over)
+        flags = []
+        for key in ('project', 'template', 'request', 'confirm'):
+            if args[key] is not None:
+                flags += ['--' + key, args[key]]
+        return self.vm(role, 'create', *flags)
+
+    def test_create_bound_to_config_and_confirmed(self):
+        self.f.state(machines={'machines': []})
+        for role, over, reason in [
+                ('admin', {}, 'M1_ROLE'),
+                ('operator', dict(project=OTHER_MACHINE), 'M1_PROJECT'),
+                ('operator', dict(template=OTHER_MACHINE), 'M1_TEMPLATE'),
+                ('operator', dict(request=REQUEST + '-other', confirm=REQUEST + '-other'), 'M1_REQUEST-create'),
+                ('operator', dict(confirm=None), '--confirm'),
+                ('operator', dict(confirm=REQUEST + '-other'), '--confirm'),
+                ('operator', dict(template=None), '--template')]:
+            self.assertRefused(self.create(role, **over), reason)
+        self.assertRefused(self.vm('operator', 'create', '--project', PROJECT, '--template', TEMPLATE, '--machine', MACHINE,
+                                   '--request', REQUEST + '-create', '--confirm', REQUEST + '-create'), 'not allowed')
+        self.assertEqual(self.f.calls(), [])
+
+    def test_create_refused_unless_every_machine_is_deleted(self):
+        deleted = {'id': MACHINE, 'project_id': PROJECT, 'desired_state': 'deleted', 'observed_state': 'deleted'}
+        for rows in ([dict(deleted, observed_state='running')], [deleted, dict(deleted, id=OTHER_MACHINE, desired_state='running')],
+                     [dict(deleted, desired_state='stopped', observed_state='stopped')]):
+            self.f.state(machines={'machines': rows})
+            self.assertRefused(self.create(), 'not deleted')
+        for state in ({'fail': ['machines']}, {'machines': 'not json'}, {'machines': {'machines': 'x'}}, {'machines': {}}):
+            self.f.state(**state)
+            self.assertRefused(self.create(), 'create refused' if 'fail' not in state else 'inventory read')
+        self.assertFalse(any(' create ' in ' %s ' % c for c in self.f.calls()), self.f.calls())
+        self.assertTrue(all(c.startswith('user machines ') for c in self.f.calls()))
+
+    def test_create_when_all_deleted_and_exact_retry_skips_inventory(self):
+        deleted = {'id': MACHINE, 'project_id': PROJECT, 'desired_state': 'deleted', 'observed_state': 'deleted'}
+        self.f.state(machines={'machines': [deleted]})
+        result = self.create()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = self.called_args()
+        self.assertEqual(args[:2], ['user', 'create'])
+        self.assertNotIn('--confirm', args)
+        self.assertEqual(args[-6:], ['--project', PROJECT, '--template', TEMPLATE, '--request', REQUEST + '-create'])
+        self.assertEqual([c.split()[1] for c in self.f.calls()], ['machines', 'create'])
+        # vmctl now holds request-<name>.json: the same request is an idempotent replay,
+        # even though the project now has the live machine it created.
+        self.f.state(machines={'machines': [dict(deleted, id=OTHER_MACHINE, desired_state='running', observed_state='running')]})
+        result = self.create()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([c.split()[1] for c in self.f.calls()], ['machines', 'create', 'create'])
+
     def test_operator_commands_take_no_timeout(self):
         # vmctl's onboarding parser has no --timeout; refuse it here instead of failing in vmctl.
         self.assertRefused(self.vm('admin', 'nodes', '--timeout', '5m'), 'not allowed')
@@ -315,6 +583,7 @@ class VmAllowlist(Base):
 
 class RunAndWatchers(Base):
     def test_run_once_then_refuse_spent_dirs(self):
+        self.f.arm_start()
         result = self.f.sh('run.sh', self.f.config)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual((self.f.logs / 'run.rc').read_text(), '0\n')
@@ -322,6 +591,9 @@ class RunAndWatchers(Base):
         pins = (self.f.logs / 'run.pins').read_text()
         self.assertIn('runner_sha256=' + self.f.values['RUNNER_SHA256'], pins)
         self.assertIn('work_dir=%s' % self.f.work, pins)
+        self.assertIn('START_ROTATION_AT=', pins)
+        self.assertIn('START_EXPECTED_END_AT=', pins)
+        self.assertIn('gate_passed=epoch=', pins)
         again = self.f.sh('run.sh', self.f.config)
         self.assertRefused(again, 'already exists')
         self.assertEqual((self.f.logs / 'fake-runner-calls').read_text().count('\n'), 1)
@@ -336,11 +608,13 @@ class RunAndWatchers(Base):
         inject = self.f.root / 'inject'
         marker = self.f.root / 'injected'
         write(inject / 'sitecustomize.py', 'open(%r, "w").write("x")\n' % str(marker), 0o644)
+        self.f.arm_start()
         result = self.f.sh('run.sh', self.f.config, PYTHONPATH=str(inject), PYTHONINSPECT='1')
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse(marker.exists(), 'PYTHONPATH code ran inside the pinned runner')
 
     def test_interrupted_run_stops_background_jobs(self):
+        self.f.arm_start()
         proc = subprocess.Popen([str(OPS / 'run.sh'), str(self.f.config)], env=self.f.env(FAKE_RUNNER_SLEEP='30'),
                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
         self.addCleanup(lambda: self._killpg(proc.pid, signal.SIGKILL))
@@ -364,37 +638,380 @@ class RunAndWatchers(Base):
         except (ProcessLookupError, PermissionError):
             return False
 
+    def test_run_refuses_outside_slot_or_gate_without_claiming(self):
+        for kwargs in (dict(since_rotation=901), dict(since_rotation=20), dict(gate_age=400)):
+            self.f.arm_start(**kwargs)
+            self.assertRefused(self.f.sh('run.sh', self.f.config))
+        self.f.arm_start()
+        os.unlink(self.f.logs / 'gate.passed')
+        self.assertRefused(self.f.sh('run.sh', self.f.config), 'gate pass')
+        for name in ('run.started', 'run.pins', 'run.rc', 'docker-events.txt', 'sampler.log'):
+            self.assertFalse((self.f.logs / name).exists(), name)
+        self.assertFalse(self.f.work.exists())
+        # A refusal spends nothing: the same config starts once it is inside the slot.
+        self.f.arm_start()
+        result = self.f.sh('run.sh', self.f.config)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_run_usage(self):
         self.assertRefused(self.f.sh('run.sh'), 'usage')
         self.assertRefused(self.f.sh('run.sh', 'operator.conf'), 'absolute')
 
-    def test_gate_quiet_and_timeout(self):
-        result = self.f.sh('gate-watch.sh', self.f.config, '5')
+    def gate_log(self):
+        return (self.f.logs / 'gate.log').read_text()
+
+    def test_gate_passes_on_headroom_with_foreign_containers(self):
+        # headroom mode: another project's containers are evidence, not a blocker.
+        result = self.f.sh('gate-watch.sh', self.f.config, '100', FAKE_DOCKER_PS='baseline-pg askio-sg-pg r406-go')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertTrue((self.f.logs / 'gate.log').read_text().endswith('QUIET\n'))
-        busy = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_DOCKER_PS='baseline-pg r406-go')
-        self.assertEqual(busy.returncode, 1, busy.stderr)
-        log = (self.f.logs / 'gate.log').read_text()
-        self.assertIn('others=[r406-go ]', log)
+        log = self.gate_log()
+        self.assertIn('ok streak=1/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 foreign=[askio-sg-pg r406-go ]', log)
+        self.assertIn('ok streak=2/2', log)
+        self.assertIn('PASSED readings=2', log)
+        self.assertNotIn('blocked=', log)
+        passed = (self.f.logs / 'gate.passed').read_text()
+        self.assertRegex(passed, r'^epoch=\d+ mode=headroom floor_mib=2048 readings=2 config_sha256=%s\n$' % sha(self.f.config))
+        self.assertEqual(os.stat(self.f.logs / 'gate.passed').st_mode & 0o777, 0o600)
+        self.f.arm_start(gate_age=0)
+        write(self.f.logs / 'gate.passed', passed, 0o600)
+        self.assertEqual(self.f.validate('start').returncode, 0)
+
+    def test_gate_needs_consecutive_readings(self):
+        # ok, then a reading below the floor: the streak resets and the gate does not open.
+        # The last value repeats, so no later reading can pass; 50 s leaves room for start-up.
+        result = self.f.sh('gate-watch.sh', self.f.config, '50', FAKE_MEM_SEQ='3000000,2000000')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        log = self.gate_log()
+        self.assertIn('ok streak=1/2 mem_avail_kib=3000000', log)
+        self.assertIn('fail streak=0/2 mem_avail_kib=2000000', log)
+        self.assertIn('reason=below_floor_2048_mib', log)
         self.assertTrue(log.endswith('TIMEOUT\n'))
+        self.assertFalse((self.f.logs / 'gate.passed').exists())
+
+    def test_gate_reading_failures_block(self):
+        for env, needle in [(dict(FAKE_MEM_KB='2097151'), 'below_floor'), (dict(FAKE_PSI_FULL10='0.01'), 'psi_full'),
+                            (dict(FAKE_PSI_SOME60='1.00'), 'psi_some'), (dict(FAKE_COLIMA_FAIL='1'), 'colima_ssh_failed'),
+                            (dict(FAKE_DOCKER_FAIL='1'), 'blocked=docker_ps_failed')]:
+            write(self.f.logs / 'gate.passed', 'stale\n', 0o600)
+            result = self.f.sh('gate-watch.sh', self.f.config, '1', **env)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            log = self.gate_log()
+            self.assertIn(needle, log.splitlines()[-2])
+            self.assertIn('fail streak=0/2', log.splitlines()[-2])
+            self.assertFalse((self.f.logs / 'gate.passed').exists(), 'an earlier pass survived a new gate run')
         self.assertRefused(self.f.sh('gate-watch.sh', self.f.config, '0'))
 
-    def test_gate_failed_docker_ps_is_not_quiet(self):
-        result = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_DOCKER_FAIL='1')
+    def test_gate_strict_mode_blocks_foreign_containers(self):
+        self.f.write_config(dict(self.f.values, GATE_MODE='strict'))
+        result = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_DOCKER_PS='baseline-pg r406-go')
         self.assertEqual(result.returncode, 1, result.stderr)
-        log = (self.f.logs / 'gate.log').read_text()
-        self.assertIn('docker-ps-failed', log)
-        self.assertNotIn('QUIET', log)
+        self.assertIn('fail streak=0/2 mem_avail_kib=3000000 full_avg10=0.00 some_avg60=0.00 foreign=[r406-go ] '
+                      'blocked=strict_foreign_containers', self.gate_log())
+        result = self.f.sh('gate-watch.sh', self.f.config, '1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn('ok streak=1/2', self.gate_log().splitlines()[-2])
 
     def test_gate_refuses_existing_work_dir(self):
         private_dir(self.f.work)
         self.assertRefused(self.f.sh('gate-watch.sh', self.f.config, '5'), 'already exists')
 
     def test_rotation_watch_logs_expiry(self):
+        write(self.f.logs / 'rotation.last', 'seen=1 expiry=2026-11-18T12:00:31Z previous=x\n', 0o600)
         result = self.f.sh('rotation-watch.sh', self.f.config, '1')
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('2026-11-18T12:00:31Z ready 7', (self.f.logs / 'rotation.log').read_text())
+        self.assertIn('2026-11-18T12:00:31Z Ready 7', (self.f.logs / 'rotation.log').read_text())
         self.assertIn('nodes', self.f.args_file.read_text().split('\n'))
+        current = (self.f.logs / 'rotation.current').read_text()
+        self.assertRegex(current, r'^polled=\d+ expiry=2026-11-18T12:00:31Z state=Ready sequence=7\n$')
+        self.assertEqual(os.stat(self.f.logs / 'rotation.current').st_mode & 0o777, 0o600)
+        # The first reading is not a rotation, and an earlier watcher's rotation is cleared.
+        self.assertFalse((self.f.logs / 'rotation.last').exists())
+
+    def test_rotation_watch_records_an_observed_rotation(self):
+        node = lambda expiry: {'nodes': [{'id': NODE, 'certificate_expires_at': expiry, 'state': 'Ready', 'sequence': 8}]}
+        self.f.state(nodes_seq=[node('2026-11-18T12:00:31Z')] + [node('2026-11-18T12:45:40.5Z')] * 3)
+        result = self.f.sh('rotation-watch.sh', self.f.config, '25')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        last = (self.f.logs / 'rotation.last').read_text()
+        self.assertRegex(last, r'^seen=\d+ expiry=2026-11-18T12:45:40.5Z previous=2026-11-18T12:00:31Z\n$')
+        self.assertIn('expiry=2026-11-18T12:45:40.5Z', (self.f.logs / 'rotation.current').read_text())
+
+    def test_rotation_watch_records_failed_poll(self):
+        self.f.state(fail=['nodes'])
+        result = self.f.sh('rotation-watch.sh', self.f.config, '1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertRegex((self.f.logs / 'rotation.current').read_text(), r'^polled=\d+ error=JSONDecodeError\n$')
+        self.f.state(nodes={'nodes': []})
+        self.f.sh('rotation-watch.sh', self.f.config, '1')
+        self.assertIn('error=AssertionError', (self.f.logs / 'rotation.current').read_text())
+
+
+T0 = '2026-11-18T14:00:00Z'
+
+
+def machine_row(**over):
+    row = {'id': MACHINE, 'project_id': PROJECT, 'template_id': TEMPLATE, 'node_id': NODE, 'generation': 1,
+           'assignment_epoch': 1, 'assignment_id': OTHER_MACHINE, 'node_generation_sha256': 'a' * 64,
+           'runtime_started_at': '2026-11-18T13:59:50.25Z', 'desired_state': 'running', 'observed_state': 'running',
+           'runtime_current': True, 'observed_at': T0, 'observed_revision': 3, 'current_operation_id': OPERATION}
+    row.update(over)
+    return row
+
+
+DELETED_EARLIER = {'id': OTHER_MACHINE, 'project_id': PROJECT, 'desired_state': 'deleted', 'observed_state': 'deleted'}
+SETTLED_PLAN = {'node_id': NODE, 'machines': [], 'runtime_drained': True, 'retained_disks': 0, 'heartbeat_current': True}
+
+
+def nodes(state='Ready', heartbeat=T0):
+    return {'nodes': [{'id': NODE, 'state': state, 'sequence': 9, 'last_heartbeat': heartbeat,
+                       'certificate_expires_at': '2026-11-18T14:30:00Z'}]}
+
+
+class M1Live(Base):
+    """Follow-on B: one live machine, restart rediscovery, delete and settlement."""
+
+    def setUp(self):
+        super().setUp()
+        write(self.f.logs / 'run.rc', '0\n', 0o600)
+        private_dir(self.f.work)
+        write(self.f.work / 'result.json', json.dumps({'completed': True, 'cleanup_completed': True,
+                                                         'runtime_acceptance': True, 'stage': 'complete', 'run_id': 'r'}), 0o600)
+        self.base = {'machines': {'machines': [DELETED_EARLIER]}, 'nodes': nodes(), 'node-maintenance-plan': SETTLED_PLAN,
+                     'templates': {'can_manage': True, 'templates': [{'id': TEMPLATE}]},
+                     'create': {'machine': machine_row(desired_state='running', observed_state='starting', runtime_current=False)},
+                     'delete': {'deletion': {'operation_id': DELETE_OPERATION, 'machine_id': MACHINE}}}
+        self.f.state(**self.base)
+        self.m1 = self.f.logs / 'm1'
+
+    def scenario(self, **over):
+        self.f.state(**dict(self.base, **over))
+
+    def record(self, step):
+        return json.loads((self.m1 / (step + '.json')).read_text())
+
+    def assertStep(self, result, code, outcome=None):
+        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        if outcome:
+            self.assertEqual(json.loads(result.stdout.splitlines()[0])['outcome'], outcome)
+
+    def live(self, **over):
+        return {'machines': [DELETED_EARLIER, machine_row(**over)]}
+
+    def to_running(self):
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+        self.assertStep(self.f.m1('create'), 0, 'pass')
+        self.scenario(machines=self.live())
+        self.assertStep(self.f.m1('running', '--wait', '5'), 0, 'pass')
+
+    def test_precheck_requires_a_passing_run(self):
+        for change, reason in [(lambda: (self.f.logs / 'run.rc').write_text('1\n'), 'did not exit 0'),
+                               (lambda: os.unlink(self.f.logs / 'run.rc'), 'run.rc missing'),
+                               (lambda: (self.f.work / 'result.json').write_text('{"completed": false}'), 'did not pass'),
+                               (lambda: (self.f.work / 'result.json').write_text('{'), 'not JSON')]:
+            change()
+            self.assertRefused(self.f.m1('precheck'), reason)
+            self.assertFalse(self.m1.exists())
+            self.setUp()
+
+    def test_precheck_requires_empty_project_and_drained_ready_node(self):
+        for over, reason in [(dict(machines=self.live()), 'not deleted'),
+                             (dict(nodes=nodes(state='Cordoned')), 'not ready'),
+                             (dict(nodes={'nodes': []}), 'precheck read failed'),
+                             (dict(**{'node-maintenance-plan': dict(SETTLED_PLAN, retained_disks=1)}), 'maintenance plan'),
+                             (dict(**{'node-maintenance-plan': dict(SETTLED_PLAN, runtime_drained=False)}), 'maintenance plan'),
+                             (dict(templates={'can_manage': True, 'templates': []}), 'M1_TEMPLATE'),
+                             (dict(templates={'can_manage': False, 'templates': [{'id': TEMPLATE}]}), 'M1_TEMPLATE'),
+                             (dict(fail=['machines']), 'precheck read failed')]:
+            self.scenario(**over)
+            self.assertRefused(self.f.m1('precheck'), reason)
+            self.assertFalse(self.m1.exists())
+        self.assertFalse(any(' create ' in ' %s ' % c for c in self.f.calls()))
+
+    def test_full_follow_on_b_passes_and_records_each_outcome(self):
+        self.to_running()
+        self.assertEqual(self.record('running')['machine']['id'], MACHINE)
+        # CP restart at 14:00:10 on lab02's clock; the CP then sees a new observation and heartbeat.
+        self.scenario(machines=self.live(observed_at='2026-11-18T14:00:20.5Z', observed_revision=4),
+                      nodes=nodes(heartbeat='2026-11-18T14:00:21Z'))
+        self.assertStep(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z', '--wait', '5'), 0, 'pass')
+        self.scenario(machines=self.live(observed_at='2026-11-18T14:01:00Z'), nodes=nodes(heartbeat='2026-11-18T14:01:01Z'))
+        self.assertStep(self.f.m1('rediscovered', 'node', '--restarted-at', '2026-11-18T14:00:40Z', '--wait', '5'), 0, 'pass')
+        self.assertStep(self.f.m1('delete'), 0, 'pass')
+        self.scenario(machines={'machines': [DELETED_EARLIER, machine_row(desired_state='deleted', observed_state='deleted')]})
+        self.assertStep(self.f.m1('settled', '--wait', '5'), 0, 'pass')
+        self.assertEqual((self.m1 / 'b.result').read_text(), 'pass\n')
+        for step in ('precheck', 'create', 'running', 'rediscovered-cp', 'rediscovered-node', 'delete', 'settled'):
+            self.assertEqual(self.record(step)['outcome'], 'pass', step)
+            self.assertEqual(os.stat(self.m1 / (step + '.json')).st_mode & 0o777, 0o600)
+        mutations = [c for c in self.f.calls() if c.split()[1] in ('create', 'delete')]
+        self.assertEqual(len(mutations), 2, mutations)
+        self.assertIn('--project %s --template %s --request %s-create' % (PROJECT, TEMPLATE, REQUEST), mutations[0])
+        self.assertIn('--state-dir %s/state-operator' % self.f.install, mutations[0])
+        self.assertIn('--project %s --machine %s --request %s-delete' % (PROJECT, MACHINE, REQUEST), mutations[1])
+        self.assertTrue(all('--confirm' not in c for c in mutations))
+        status = self.f.m1('status')
+        self.assertEqual(status.returncode, 0)
+        self.assertIn('b.result           pass', status.stdout)
+
+    def test_steps_run_in_order_and_once(self):
+        self.assertRefused(self.f.m1('create'), 'precheck first')
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+        self.assertRefused(self.f.m1('precheck'), 'already exists')
+        self.assertRefused(self.f.m1('running'), 'create has not passed')
+        self.assertRefused(self.f.m1('delete'), 'create has not passed')
+        # A vmctl failure records nothing; the same step is an exact retry of the same request.
+        self.scenario(fail=['create'])
+        self.assertEqual(self.f.m1('create').returncode, 1)
+        self.assertFalse((self.m1 / 'create.json').exists())
+        self.scenario()
+        self.assertStep(self.f.m1('create'), 0, 'pass')
+        self.assertRefused(self.f.m1('create'), 'already recorded')
+        self.assertRefused(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z'), 'running has not passed')
+        self.scenario(machines=self.live())
+        self.assertStep(self.f.m1('running', '--wait', '5'), 0, 'pass')
+        self.assertRefused(self.f.m1('running'), 'already recorded')
+        self.assertRefused(self.f.m1('rediscovered', 'node', '--restarted-at', '2026-11-18T14:00:40Z'), 'rediscovered-cp has not passed')
+        self.assertRefused(self.f.m1('settled'), 'delete has not passed')
+
+    def test_running_fails_without_current_runtime_on_the_node(self):
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+        self.assertStep(self.f.m1('create'), 0, 'pass')
+        self.scenario(machines=self.live(node_id=OTHER_MACHINE))
+        self.assertStep(self.f.m1('running', '--wait', '1'), 1, 'fail')
+        self.assertIn('not running', self.record('running')['reason'])
+
+    def test_running_fails_on_failed_create_operation(self):
+        self.assertStep(self.f.m1('precheck'), 0, 'pass')
+        self.assertStep(self.f.m1('create'), 0, 'pass')
+        self.scenario(operation_status='failed')
+        self.assertStep(self.f.m1('running', '--wait', '5'), 1, 'fail')
+        self.assertEqual(self.record('running')['reason'], 'create operation failed')
+
+    def test_rediscovery_fails_on_changed_identity_and_b_fails(self):
+        self.to_running()
+        # The VMM was restarted (new runtime start): not a rediscovery of the same live machine.
+        self.scenario(machines=self.live(observed_at='2026-11-18T14:00:30Z', runtime_started_at='2026-11-18T14:00:25Z'),
+                      nodes=nodes(heartbeat='2026-11-18T14:00:31Z'))
+        self.assertStep(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z', '--wait', '1'), 1, 'fail')
+        self.assertEqual(self.record('rediscovered-cp')['after']['mismatch'], ['runtime_started_at'])
+        self.assertRefused(self.f.m1('rediscovered', 'node', '--restarted-at', '2026-11-18T14:00:40Z'), 'stop-on-failure')
+        # Cleanup is never skipped.
+        self.assertStep(self.f.m1('delete'), 0, 'pass')
+        self.scenario(machines={'machines': [machine_row(desired_state='deleted', observed_state='deleted')]})
+        self.assertStep(self.f.m1('settled', '--wait', '5'), 0, 'pass')
+        self.assertEqual((self.m1 / 'b.result').read_text(), 'fail\n')
+        self.assertEqual(self.record('b-result')['failed_or_missing'], ['rediscovered-cp', 'rediscovered-node'])
+
+    def test_rediscovery_needs_observation_and_heartbeat_after_restart(self):
+        self.to_running()
+        for machines, heartbeat, needle in [
+                (self.live(observed_at='2026-11-18T14:00:05Z'), '2026-11-18T14:00:30Z', 'no machine observation after the restart'),
+                (self.live(observed_at='2026-11-18T14:00:30Z'), '2026-11-18T14:00:09Z', 'no node heartbeat after the restart'),
+                (self.live(observed_at='2026-11-18T14:00:30Z', runtime_current=False), '2026-11-18T14:00:30Z', 'runtime_current'),
+                ({'machines': [DELETED_EARLIER]}, '2026-11-18T14:00:30Z', 'machine missing from inventory')]:
+            self.scenario(machines=machines, nodes=nodes(heartbeat=heartbeat))
+            self.assertStep(self.f.m1('rediscovered', 'cp', '--restarted-at', '2026-11-18T14:00:10Z', '--wait', '1'), 1, 'fail')
+            self.assertIn(needle, self.record('rediscovered-cp')['after']['mismatch'])
+            os.unlink(self.m1 / 'rediscovered-cp.json')  # test-only reset; the helper never rewrites a record
+
+    def test_restarted_at_must_follow_the_snapshot(self):
+        self.to_running()
+        for value, reason in [('2026-11-18 14:00:10', 'date -u'), ('2026-11-18T14:00:10.5Z', 'date -u'),
+                              ('2026-11-18T13:59:59Z', 'not after the running snapshot'), ('2099-01-01T00:00:00Z', 'future')]:
+            self.assertRefused(self.f.m1('rediscovered', 'cp', '--restarted-at', value), reason)
+        self.assertFalse((self.m1 / 'rediscovered-cp.json').exists())
+
+    def test_settled_requires_drained_node(self):
+        self.to_running()
+        self.assertStep(self.f.m1('delete'), 0, 'pass')
+        self.scenario(machines={'machines': [machine_row(desired_state='deleted', observed_state='deleted')]},
+                      **{'node-maintenance-plan': dict(SETTLED_PLAN, runtime_drained=False)})
+        self.assertStep(self.f.m1('settled', '--wait', '1'), 1, 'fail')
+        self.assertEqual((self.m1 / 'b.result').read_text(), 'fail\n')
+
+    def test_m1_refuses_invalid_config(self):
+        self.f.write_config(dict(self.f.values, M1_ROLE='admin'))
+        self.assertRefused(self.f.m1('precheck'), 'M1_ROLE')
+
+
+class NodeRevoke(Base):
+    """Step C is defined and tested with fakes only; it must never run before B passes."""
+
+    def setUp(self):
+        super().setUp()
+        self.m1 = private_dir(self.f.logs / 'm1')
+        write(self.m1 / 'b.result', 'pass\n', 0o600)
+        write(self.m1 / 'settled.json', json.dumps({'outcome': 'pass'}), 0o600)
+        self.f.state(machines={'machines': [DELETED_EARLIER]}, nodes=nodes(), **{'node-maintenance-plan': SETTLED_PLAN})
+
+    def revoke(self, *extra):
+        return self.f.revoke('revoke', '--node', NODE, '--confirm', NODE, '--acknowledge-irreversible', *extra)
+
+    def revoked_calls(self):
+        return [c for c in self.f.calls() if c.split()[1] == 'node-revoke']
+
+    def test_revoke_requires_b_pass_confirmation_and_acknowledgement(self):
+        cases = [
+            (lambda: None, ('revoke', '--node', NODE, '--confirm', NODE), 'acknowledge-irreversible'),
+            (lambda: None, ('revoke', '--node', NODE, '--confirm', OTHER_MACHINE, '--acknowledge-irreversible'), 'M1_NODE'),
+            (lambda: None, ('revoke', '--node', OTHER_MACHINE, '--confirm', OTHER_MACHINE, '--acknowledge-irreversible'), 'M1_NODE'),
+            (lambda: (self.m1 / 'b.result').write_text('fail\n'), None, 'follow-on B has not passed'),
+            (lambda: os.unlink(self.m1 / 'b.result'), None, 'follow-on B has not passed'),
+            (lambda: (self.m1 / 'settled.json').write_text('{"outcome": "fail"}'), None, 'not recorded as settled'),
+            (lambda: os.chmod(self.m1 / 'b.result', 0o644), None, 'private regular file'),
+        ]
+        for change, argv, reason in cases:
+            change()
+            result = self.f.revoke(*argv) if argv else self.revoke()
+            self.assertRefused(result, reason)
+            self.setUp()
+        self.assertEqual(self.revoked_calls(), [])
+
+    def test_revoke_requires_settled_live_state(self):
+        for state, reason in [(dict(machines={'machines': [machine_row()]}), 'not deleted'),
+                              (dict(nodes=nodes(state='Revoked')), 'not ready'),
+                              (dict(**{'node-maintenance-plan': dict(SETTLED_PLAN, machines=[{'machine_id': MACHINE}])}), 'maintenance plan'),
+                              (dict(fail=['node-maintenance-plan']), 'precondition read failed')]:
+            self.f.state(**dict({'machines': {'machines': [DELETED_EARLIER]}, 'nodes': nodes(),
+                                 'node-maintenance-plan': SETTLED_PLAN}, **state))
+            self.assertRefused(self.revoke(), reason)
+        self.assertEqual(self.revoked_calls(), [])
+        self.assertFalse((self.m1 / 'revoke.started').exists())
+
+    def test_revoke_once_with_pinned_connection_then_verify(self):
+        result = self.revoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.revoked_calls(), ['user node-revoke --origin https://127.0.0.1:18443 --ca-file %s/server-ca.pem '
+                                                '--state-dir %s/state-admin --node %s --confirm %s'
+                                                % (self.f.install, self.f.install, NODE, NODE)])
+        self.assertEqual(json.loads((self.m1 / 'revoke.json').read_text())['outcome'], 'pass')
+        self.assertRefused(self.revoke(), 'already attempted')
+        self.assertEqual(len(self.revoked_calls()), 1)
+        # vm.sh itself never offers revocation.
+        self.assertRefused(self.f.sh('vm.sh', self.f.config, 'admin', 'node-revoke', '--node', NODE, '--confirm', NODE), 'allowlist')
+        self.f.state(nodes=nodes(state='Revoked'))
+        verify = self.f.revoke('verify', '--observe', '1')
+        self.assertEqual(verify.returncode, 0, verify.stderr)
+        self.assertEqual(json.loads((self.m1 / 'revoke-verify.json').read_text())['outcome'], 'pass')
+        self.assertRefused(self.f.revoke('verify', '--observe', '1'), 'already exists')
+
+    def test_revoke_records_unexpected_vmctl_result(self):
+        self.f.state(machines={'machines': [DELETED_EARLIER]}, nodes=nodes(), **{'node-maintenance-plan': SETTLED_PLAN,
+                                                                                 'node-revoke': {'node_id': NODE}})
+        self.assertEqual(self.revoke().returncode, 1)
+        self.assertEqual(json.loads((self.m1 / 'revoke.json').read_text())['outcome'], 'fail')
+        self.assertRefused(self.f.revoke('verify', '--observe', '1'), 'not recorded as passed')
+
+    def test_verify_fails_when_node_not_revoked_or_heartbeats_continue(self):
+        self.assertEqual(self.revoke().returncode, 0)
+        self.f.state(nodes_seq=[nodes(state='Revoked'), nodes(state='Revoked', heartbeat='2026-11-18T14:05:00Z')])
+        self.assertEqual(self.f.revoke('verify', '--observe', '1').returncode, 1)
+        self.assertEqual(json.loads((self.m1 / 'revoke-verify.json').read_text())['reason'],
+                         'a heartbeat was accepted after revocation')
+        os.unlink(self.m1 / 'revoke-verify.json')  # test-only reset
+        self.f.state(nodes=nodes(state='Ready'))
+        self.assertEqual(self.f.revoke('verify', '--observe', '1').returncode, 1)
+        self.assertEqual(json.loads((self.m1 / 'revoke-verify.json').read_text())['reason'], 'node does not read Revoked')
 
 
 def runbook_pins():
@@ -420,7 +1037,9 @@ class UnchangedPayloads(unittest.TestCase):
 
     def test_runbook_pins_match_files(self):
         rows = runbook_pins()
-        expected = set(UNCHANGED) | {'operator/' + p.name for p in OPS.iterdir() if p.is_file() and not p.name.startswith('.')}
+        expected = {p.name for p in QGA.glob('*.sh')} | {'operator/' + p.name for p in OPS.iterdir()
+                                                          if p.is_file() and not p.name.startswith('.')}
+        self.assertTrue(set(UNCHANGED) <= expected)
         expected.add('scripts/lab/test_m3_lab02_operator_helpers.py')
         self.assertEqual(set(rows), expected, 'every payload and helper needs exactly one runbook pin')
         for name, value in rows.items():

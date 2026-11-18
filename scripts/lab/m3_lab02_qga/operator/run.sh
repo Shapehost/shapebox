@@ -2,16 +2,20 @@
 # usage: run.sh <config>
 # One pinned runner invocation: RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
 # (digest RUNNER_SHA256) with RUNNER_CONFIG into the new WORK_DIR. The config must
-# validate first: RUNNER_CONFIG bound to VMCTL and the executor in STAGE_DIR, WORK_DIR
-# absent (a spent or reused work directory is refused) and LOG_DIR holding no
-# earlier run's files. Records run.{started,pins,stdout,stderr,ended,rc}, the Docker
-# executor events and the sampler log in LOG_DIR. Exit 2 = refused before any run.
+# validate first (`operator_config.py --helper start`): RUNNER_CONFIG bound to VMCTL
+# and the executor in STAGE_DIR, WORK_DIR absent (a spent or reused work directory is
+# refused), LOG_DIR holding no earlier run's files, a gate-watch.sh pass for this
+# config at most 300 s old, and now inside the start slot after a node certificate
+# rotation that rotation-watch.sh (still polling) observed. A refusal claims nothing,
+# so the same config can start later. Records run.{started,pins,stdout,stderr,ended,rc},
+# the Docker executor events and the sampler log in LOG_DIR. Exit 2 = refused before
+# any run.
 PY=/usr/bin/python3
 here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
 die() { echo "run.sh: refused: $*" >&2; exit 2; }
 [ $# -eq 1 ] || die "usage: run.sh <config>"
 cfg=$1
-out=$("$PY" -I "$here/operator_config.py" --helper run "$cfg") || exit 2
+out=$("$PY" -I "$here/operator_config.py" --helper start "$cfg") || exit 2
 LOG_DIR="" WORK_DIR="" RUNNER_CHECKOUT="" RUNNER_SHA256="" RUNNER_CONFIG="" STAGE_DIR=""
 while IFS='=' read -r key value; do
   case $key in
@@ -37,7 +41,10 @@ R=$RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
   echo "runner_config_sha256=$(shasum -a 256 "$RUNNER_CONFIG" | cut -d' ' -f1)"
   echo "stage_dir=$STAGE_DIR"
   echo "work_dir=$WORK_DIR"
-  echo "helpers_sha256=$(cd "$here" && shasum -a 256 operator_config.py run.sh sampler.sh | cut -d' ' -f1 | tr '\n' ' ')"
+  echo "helpers_sha256=$(cd "$here" && shasum -a 256 operator_config.py run.sh sampler.sh gate-watch.sh rotation-watch.sh | cut -d' ' -f1 | tr '\n' ' ')"
+  # The start decision: gate pass age and the rotation slot.
+  printf '%s\n' "$out" | grep '^START_'
+  echo "gate_passed=$(cat "$LOG_DIR/gate.passed")"
 } > "$LOG_DIR/run.pins"
 # Background jobs of a non-interactive shell ignore SIGINT, so an interrupted run.sh
 # must stop them itself; docker events is also bounded by --until (6 h).

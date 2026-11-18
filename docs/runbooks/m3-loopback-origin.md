@@ -263,6 +263,23 @@ unchanged since. The operator helper rows were pinned at the merge of PR #420
 (head `3a3ebc0a`, merge `994be8a2`), which made the helpers rerun-agnostic, and
 verified against the files at that merge commit.
 
+The rerun-gate and persistent-M1 change
+([report](../reports/m3-rerun-gates-m1-live-machine-2026-11-18.md)) changes
+these files:
+
+- `operator_config.py`, `vm.sh`, `gate-watch.sh`, `rotation-watch.sh` and `run.sh`;
+- `operator.conf.example` and the test file.
+
+It also adds `operator/m1_live.py`, `operator/node_revoke.py` and the read-only
+payload `observe-revoked.sh`. Those rows read `<pinned at merge>` until the
+reviewer fills them from the merge commit in a follow-up, as for #420/#422.
+None of them may be used before then. The other rows are unchanged:
+`sampler.sh`, every observe payload and both `m1-restart-*` payloads. The
+restart payloads needed no change for the live-machine procedure. Each prints
+the lab02 `date -u` time just before `systemctl restart`, which is the time
+`m1_live.py` needs, and `m1-restart-node.sh` already leaves the helper running
+while a VMM runs.
+
 The scripts that rerun 4 sent or ran are committed in
 [`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
 file against this table before any later use; a changed file needs review and a
@@ -287,14 +304,22 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `operator/operator_config.py` (read-only validator) | `0c118315b87dd14943d5373eb39ecda75829a77dd9781f695a9230c45d862ae9` |
-| `operator/vm.sh` (allowlisted `vmctl user`) | `6a2323b2c1d6c25ecb8fb52d202d07098faac490595f742ca87038675a62b117` |
-| `operator/gate-watch.sh` (read-only) | `e5fb4c7019119cb55da3a5924e771d7a5484b48dc51eb0b264833c1e4f24925c` |
-| `operator/rotation-watch.sh` (read-only) | `88bcf5e0febfe33216dd7b2905a0ba84678664f9eac8baa770b9d5042256a768` |
+| `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `<pinned at merge>` |
+| `operator/operator_config.py` (read-only validator; changed) | `<pinned at merge>` |
+| `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `<pinned at merge>` |
+| `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `<pinned at merge>` |
+| `operator/rotation-watch.sh` (read-only; changed: `rotation.current`/`.last`) | `<pinned at merge>` |
 | `operator/sampler.sh` (read-only) | `e6833355db044defc4dcfb16799046c91f892beeb8844ea112bdd30af6944aab` |
-| `operator/run.sh` (one runner invocation) | `076822e7048137418b37b7e3057154ace6582218f7446b4dfcfb879d93b27362` |
-| `operator/operator.conf.example` (template, not executed) | `de1d7288fd482a255897718eeeff8054b18355433f3ef369fc91239ba93a43a4` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` | `a473348c90d6481b5a447c103586df20679f363156f7db104a88a9ccdaaf3089` |
+| `operator/run.sh` (one runner invocation; changed: start conditions) | `<pinned at merge>` |
+| `operator/m1_live.py` (follow-on B; new) | `<pinned at merge>` |
+| `operator/node_revoke.py` (step C, irreversible; new, not run) | `<pinned at merge>` |
+| `operator/operator.conf.example` (template, not executed; changed) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed) | `<pinned at merge>` |
+
+The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
+`gate-watch.sh` `e5fb4c70…`, `rotation-watch.sh` `88bcf5e0…`, `run.sh`
+`076822e7…`, `operator.conf.example` `de1d7288…`, test file `a473348c…`) stay at
+merge `6a1076a5` as the rerun-5 provenance and must not be used again.
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
@@ -303,8 +328,10 @@ Docker absence parsing accepts only exact recognized missing-container/object me
 #### How to run rerun N with the operator helpers
 
 1. Check every helper above against its pin, in a clean checkout of the
-   reviewed revision. Run the helper tests there (they use only fakes):
-   `python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
+   reviewed revision. Run the helper tests there (they use only fakes and take
+   about 3.5 minutes) under the interpreters the helpers use (`/bin/bash` 3.2,
+   `/usr/bin/python3` 3.9):
+   `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
 2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the executor
    into a new `0700` `STAGE_DIR` with `stage.py`, run the staged `validate.py`,
    and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
@@ -312,24 +339,125 @@ Docker absence parsing accepts only exact recognized missing-container/object me
 3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
    into `LOG_DIR` as `operator.conf` (`0600`) and fill in every key.
    `WORK_DIR` must not exist yet; `RUNNER_SHA256` is the
-   [merged runner pin](#runner-pin-detached-package-install).
+   [merged runner pin](#runner-pin-detached-package-install). The gate and slot
+   values are reviewed settings: keep the example's `3 × 60 s` at
+   `2048 MiB`, `some avg60 < 1.00`, and the `900 + 900 + 600 s` slot unless the review
+   says otherwise. `M1_REQUEST` is new for every rerun, for example
+   `m3-rerun6-m1`.
 4. Set `C=<absolute path of operator.conf>` and `H=<checkout>/scripts/lab/m3_lab02_qga/operator`.
    Validate it: `/usr/bin/python3 -I $H/operator_config.py --helper run $C`.
    Any `refused:` line stops the run.
-5. Quiet gate: `$H/gate-watch.sh $C` (exit 0 = quiet). Sessions and node:
-   `$H/vm.sh $C <role> session`, `$H/vm.sh $C admin nodes`,
-   `$H/vm.sh $C admin node-maintenance-plan --node <id>`.
-6. Start `$H/rotation-watch.sh $C &`, then run the workflow once:
-   `$H/run.sh $C`. A second `run.sh` on the same config refuses, because
-   `WORK_DIR` and `LOG_DIR/run.started` exist. A retry needs a new rerun
-   directory and config.
-7. Settle with ordinary product commands only:
+5. Sessions and node: `$H/vm.sh $C <role> session`, `$H/vm.sh $C admin nodes`,
+   `$H/vm.sh $C admin node-maintenance-plan --node <id>`. Start
+   `$H/rotation-watch.sh $C &` and keep it running until the run ends. `run.sh`
+   needs its live poll and a rotation it observed.
+6. At a rotation (a new line in `LOG_DIR/rotation.log`), start the memory gate:
+   `$H/gate-watch.sh $C` (exit 0 = `GATE_READINGS` consecutive passing
+   readings). With the defaults, the gate opens about 2 minutes after the
+   rotation at the earliest.
+7. Run the workflow once: `$H/run.sh $C`. It refuses before claiming
+   anything in two cases: the gate pass is older than 300 s, or now is not
+   inside the slot (60 s to `START_SLOT_S` after the observed rotation, with
+   the expected end at least `ROTATION_MARGIN_S` before the next predicted
+   rotation). If it refuses, wait for the next rotation and repeat steps 6–7
+   with the same config. Once `run.sh` has started, a second `run.sh` on the
+   same config refuses, because `WORK_DIR` and `LOG_DIR/run.started` exist. A
+   retry needs a new rerun directory and config.
+8. Settle with ordinary product commands only:
    `$H/vm.sh $C operator machines --project <p>`, and if a run machine
    remains, `$H/vm.sh $C operator delete --project <p> --machine <m>
    --request <rerunN-settle-delete-…> --confirm <m>`, then
    `$H/vm.sh $C operator operation --project <p> --operation <o>`.
-8. The report records the helper and config hashes (`LOG_DIR/run.pins`) next
-   to the QGA payload hashes.
+9. The report records the helper and config hashes (`LOG_DIR/run.pins`, which
+   also holds the start decision and the gate pass) next to the QGA payload
+   hashes.
+
+**Residual memory risk.** The gate shows headroom at the start only. Another
+project can still allocate VM memory during the run; nothing reserves it. The
+adapter's own admission check runs unchanged at each phase start
+(`768 − current + 256` MiB). It refuses a phase with `host_memory_unavailable`.
+The adapter's progress records and the sampler log the VM's `MemAvailable` and
+PSI throughout. A run that dies from a global OOM is a **failed run**, never a
+pass and never a reason to retry in the same directory. `GATE_MODE=strict` adds
+the old container-presence rule (an explicit allowlist) for runs that must
+also exclude other workloads.
+
+#### Persistent M1 follow-on B: one live machine across restarts
+
+Only after `run.sh` exited 0 with a complete, cleaned and accepted
+`WORK_DIR/result.json`, and with the same `operator.conf`. Every product call
+goes through `vm.sh`. Every lab02 call goes through the UUID-pinned QGA
+runner, with the payloads pinned above. `M=/usr/bin/python3 -I $H/m1_live.py $C`.
+Each step records `LOG_DIR/m1/<step>.json` once, with its own outcome. Stop at
+the first `fail`, except that delete and settlement always run.
+
+1. `$M precheck` — the run passed, `M1_PROJECT` has no live machine, and
+   `M1_NODE` is ready, drained and holds no retained disk. It refuses
+   (exit 2, nothing recorded) otherwise.
+2. `$M create` — one `vm.sh <M1_ROLE> create` of `M1_TEMPLATE` with
+   request `M1_REQUEST-create`. On a vmctl error, nothing is recorded, and the
+   same command is an exact idempotent retry.
+3. `$M running` — the create operation succeeded, and the machine is
+   `running` with `runtime_current` on `M1_NODE`. It is the only live machine.
+   The snapshot records its identity, generation, assignment and
+   `runtime_started_at`.
+4. Send `m1-restart-cp.sh` via QGA. Take the `date -u` line printed just
+   before `systemctl restart` as `T_CP`. The payload's before and after `vmm`
+   lines must show the same VMM PID. Then run
+   `$M rediscovered cp --restarted-at T_CP`. It passes only when the control plane shows
+   a machine observation and a node heartbeat newer than `T_CP`, with an
+   unchanged machine ID, node, generation, assignment and runtime start, still
+   `running` and current.
+5. Send `m1-restart-node.sh` via QGA. With the VMM alive, it prints
+   `helper_restart=skipped_live_vmm`. Take its restart time as `T_NODE` and run
+   `$M rediscovered node --restarted-at T_NODE`.
+6. `$M delete` — the existing confirmed delete of exactly the created
+   machine (request `M1_REQUEST-delete`).
+7. `$M settled` — the deletion operation succeeded, the machine is `deleted`,
+   and the maintenance plan has no machine, `runtime_drained` and 0 retained
+   disks. It writes `LOG_DIR/m1/b.result` (`pass` only if every step passed).
+   Then send `observe-settled.sh` via QGA: expect `no_vmm`, an unchanged
+   `identity.json` node ID and no `reboot-required`.
+
+The report records each record's outcome separately, together with the QGA payload outputs.
+
+#### Persistent M1 step C: node revocation (irreversible; defined, not yet performed)
+
+Revocation ends node `M1_NODE`'s identity permanently. There is no un-revoke.
+A revoked host can only re-enroll with a new ticket and a **new** identity, which
+the M3 rules forbid as a way to hide a failed check. It is a separate, explicitly
+reviewed step after B, never part of a rerun task by default.
+
+- **Preconditions:**
+  - `LOG_DIR/m1/b.result` is `pass` and `settled.json` passed;
+  - `observe-settled.sh` showed `no_vmm`;
+  - live reads show `M1_PROJECT` with only deleted machines, and `M1_NODE`
+    ready with an empty, drained plan and no retained disk;
+  - nothing else depends on the node. Step 4 teardown and the M5 work need a
+    new installation afterwards.
+- **Product command:** the CLI has it. `vmctl user node-revoke --node N --confirm N`
+  wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and CSRF), the
+  dashboard's Revoke control. It is in release `f0544afa`'s vmctl. The gap
+  "Node revocation had no `vmctl` subcommand" is listed as closed in
+  [known gaps](../operator/known-gaps.md#closed-since-the-first-draft). The
+  pinned helper runs it with the admin profile and the configured connection,
+  at most once per rerun:
+  `/usr/bin/python3 -I $H/node_revoke.py $C revoke --node N --confirm N --acknowledge-irreversible`.
+  It is deliberately **not** in `vm.sh`.
+- **Evidence:**
+  - `node_revoke.py $C verify` records `revoke-verify.json`: the node reads
+    `Revoked`, and over 120 s (four heartbeat intervals) its `last_heartbeat`
+    does not advance, so heartbeats are refused;
+  - `observe-revoked.sh` via QGA, with `SINCE` = `requested_at` + 35 s, shows
+    on the host:
+    - `heartbeats_accepted_since=0`;
+    - node-agent `Control plane unavailable; retrying` lines;
+    - relay errors and no lasting established node relay connection to `:18443`;
+    - the same `identity.json` node ID (identity is not recreated).
+  - The control plane refuses the revoked certificate for relays and heartbeats
+    (its relay refusal snapshot refreshes within 10 s). The agent's refused
+    heartbeats in the journal are the observable proof that the certificate is
+    no longer accepted.
 
 ### Runner pin: detached package install
 
@@ -413,10 +541,17 @@ requires the failure record within 10 s of the kill. On 18 November that took
 
 **Before a live step-3 run:**
 
-1. Quiesce the VM for the whole run. Stop or pause unrelated containers, and run no builds or tests in Colima.
-2. Check `colima ssh -- grep MemAvailable /proc/meminfo`. Expect at least 1.2 GiB; the adapter itself requires `768 − current + 256` MiB at each phase start.
-3. Check `colima ssh -- cat /proc/pressure/memory`. Expect `full avg10` near 0.
-4. Run `python3 scripts/lab/m3_browser_executor/memory_probe.py` on that VM. Expect exit 0.
+1. The VM is shared with other projects all day, so container presence is no
+   longer the gate. `gate-watch.sh` (above) requires `GATE_READINGS`
+   consecutive readings with `MemAvailable` at or above
+   `GATE_MEM_FLOOR_MIB`, which is never below 2 GiB. The executor's initial
+   admission needed 959 MiB and its probe peak was 470 MiB non-reclaimable;
+   the floor adds a margin for other projects growing during the run. Each
+   reading also needs PSI `full avg10` 0.00 and `some avg60` below the
+   configured bound. Run no builds or tests of your own in Colima during the run.
+2. The adapter's own admission still requires `768 − current + 256` MiB at
+   each phase start; it is unchanged.
+3. Run `python3 scripts/lab/m3_browser_executor/memory_probe.py` on that VM. Expect exit 0.
 
 Exit 2 means the VM decided the outcome: either the adapter's admission refused
 the run, or a global OOM killed executor processes. Fix the VM; do not rerun the
