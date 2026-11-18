@@ -108,8 +108,8 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-Adapter upload-stage fix and signal audit: PR <pinned at merge> (head
-`<pinned at merge>`, merge `<pinned at merge>`). The previous adapter pin
+Adapter upload-stage fix and signal audit: PR #390 (head
+`14b4ecce`, merge `a135272e`). The previous adapter pin
 `78f7619e…` (merged through PR #384, head `57f2468c`, merge `5edcf403`) waited
 for `Upload committed.` after a browser upload, a text the dashboard shows only
 on the Check status path; it failed the first step-3 run and must not be
@@ -128,9 +128,9 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/executor.py` | `88d9aa3e6bb465fef1f1d05905a42dcc12e1d556a351819d578dcb52088bcdf3` |
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
-| `scripts/lab/m3_browser_executor/validate.py` | `<pinned at merge>` |
-| `scripts/lab/m3_browser_executor/stage.py` | `<pinned at merge>` |
-| `scripts/lab/persistent_workflow_browser.mjs` | `<pinned at merge>` |
+| `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
+| `scripts/lab/m3_browser_executor/stage.py` | `86a0136bcbb0af088d834610d9ba97309b5511ca997a174056c00574919dd319` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `f63aaf9a7353f67e08e09db14d496302d03ee7c343dde8944ac48054638d8680` |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
