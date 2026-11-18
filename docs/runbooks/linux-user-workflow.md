@@ -293,9 +293,11 @@ and the host runtime). A single exec no longer has to cover the whole install,
 which took 29.8 s in M3 step-3 run 3. The runner:
 
 1. reads `dpkg-query` status/version for the exact package (`package-absent`
-   exec). Anything other than unknown, `not-installed` or `config-files` (for
-   example `install ok installed`, at any version, or a half-installed state)
-   is refused before any start. The earlier check let the guest shell expand
+   exec). Only an unknown package (`dpkg-query` exit 1) or an `ok`-flagged
+   `not-installed`/`config-files` state counts as absent. Anything else (for
+   example `install ok installed` at any version, a half-installed or
+   `reinstreq` state, or a `dpkg-query` fatal error) is refused before any
+   start. The earlier check let the guest shell expand
    `${Status}` to an empty format, so it could never detect a present package;
    the new check passes the literal format and is covered by a test;
 2. records the job identity `agents-cloud-workflow-install-<run_id>.service` and
