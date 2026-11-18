@@ -25,6 +25,10 @@ if sys.argv[1]=='rm':
  (root/'rm-called').touch()
  if failure=='progress':
   (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container '+'a'*64+' is already in progress');sys.exit(1)
+ if failure=='progress_name':
+  (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container owned is already in progress');sys.exit(1)
+ if failure=='progress_foreign_name':
+  sys.stderr.write('Error response from daemon: removal of container foreign is already in progress');sys.exit(1)
  if failure=='not_found':
   (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
  sys.stderr.write('permission denied');sys.exit(1)
@@ -56,6 +60,18 @@ print(json.dumps([{'Id':'a'*64,'Name':'/owned','Config':{'Labels':{'agents-cloud
         self.assertTrue(removed)
         self.assertTrue(result['container_absent'])
         self.assertFalse(result['error'])
+    def test_pending_auto_removal_by_owned_name_waits_for_verified_absence(self):
+        # Docker 29.x names the container instead of its ID in this diagnostic.
+        result, removed = self.run_case('progress_name')
+        self.assertTrue(removed)
+        self.assertTrue(result['container_absent'])
+        self.assertFalse(result['error'])
+    def test_pending_removal_of_another_name_refuses(self):
+        result, removed = self.run_case('progress_foreign_name')
+        self.assertTrue(removed)
+        self.assertFalse(result['container_absent'])
+        self.assertTrue(result['error'])
+        self.assertEqual(result['error_stage'], 'remove')
     def test_non_container_and_foreign_absence_diagnostics_refuse(self):
         for mode in ('file_error', 'foreign_missing', 'extra_output'):
             with self.subTest(mode=mode):

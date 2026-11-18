@@ -37,7 +37,9 @@ try:
   identity=owned_id(r.stdout)
   stage='remove';r=run(['rm','-f',name]);removed=r.returncode==0
   # --rm can win after inspection; only an explicit not-found result is benign.
-  assert removed or missing_container(r) or exact_error(r,'Error response from daemon: removal of container '+identity+' is already in progress')
+  # Pending removal names the inspected ID (older daemons) or the exact owned random
+  # name (Docker 29.x); both are bound by owned_id above and absence is verified below.
+  assert removed or missing_container(r) or any(exact_error(r,'Error response from daemon: removal of container '+subject+' is already in progress') for subject in (identity,name))
  else:
   assert missing_container(r,inspect=True)
  stage='verify_absence';until=time.monotonic()+5
