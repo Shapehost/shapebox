@@ -116,8 +116,14 @@ export class BrowserAdapter{
    if(role==='foreign')assert(!member&&projects.data.projects.some(p=>p.id===q.foreign_project_id),'foreign membership differs');else assert(member?.role===role,'project role differs');
   }
  }
- async select(page,q){await page.locator('#project-select').selectOption(q.project_id);await page.locator('#machine-list > li').filter({has:page.locator('strong',{hasText:q.machine_id})}).waitFor();}
- row(page,q){return page.locator('#machine-list > li').filter({has:page.locator('strong',{hasText:q.machine_id})});}
+ // selectOption always dispatches `change`, so selectProject() clears the list
+ // and the row below comes from a fresh inventory. The row is also bound to the
+ // request generation (renderMachines' "Generation" <dt>/<dd> pair), so a click
+ // never opens a panel for an earlier machine generation, for example a viewer
+ // page that survives a cold restart. Locators re-resolve at each click, and the
+ // dashboard's bounded polling re-renders the row once inventory advances.
+ async select(page,q){await page.locator('#project-select').selectOption(q.project_id);await this.row(page,q).waitFor();}
+ row(page,q){assert(Number.isSafeInteger(q.generation)&&q.generation>0,'invalid row generation');return page.locator('#machine-list > li').filter({has:page.locator('strong',{hasText:q.machine_id})}).filter({has:page.locator('dt:text-is("Generation") + dd',{hasText:new RegExp('^'+q.generation+'$')})});}
  async terminal(page,q){await this.row(page,q).getByRole('button',{name:'Terminal',exact:true}).click();await page.locator('#terminal-new').click();await page.waitForFunction(()=>document.querySelector('#terminal-status').textContent.startsWith('Connected.'));}
  async command(page,command){
   const nonce=randomBytes(12).toString('hex');const expected='WF_DONE_'+nonce;

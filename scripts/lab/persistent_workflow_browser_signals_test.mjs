@@ -29,6 +29,10 @@ test('machine row buttons match the dashboard labels and viewer restriction',()=
  for(const n of names)assert(renderMachines.includes(`'${n}'`)||renderMachines.includes(`"${n}"`),'row lacks button '+n);
  assert(renderMachines.includes('canManage?["view","control"]:["view"]'),'viewer must only get View desktop');
  assert(renderMachines.includes("item.append(textNode('strong',m.id))"),'row identity is the machine id <strong>');
+ // row() binds to the request generation through the adjacent dt/dd pair.
+ assert(renderMachines.includes("['Generation',m.generation]")&&renderMachines.includes("fields.append(textNode('dt',k),textNode('dd',String(v??'Not reported')))"),'row generation is a dt/dd pair');
+ assert(code.includes(`page.locator('dt:text-is("Generation") + dd',{hasText:new RegExp('^'+q.generation+'$')})`),'machine row must be bound to the request generation');
+ assert(/async select\(page,q\)\{[^\n]*await this\.row\(page,q\)\.waitFor\(\);\}/.test(code),'select() must wait for the generation-bound row');
  assert(assets.includes("option.value=project.id;el('project-select').append(option)"),'project option value is the project id');
 });
 

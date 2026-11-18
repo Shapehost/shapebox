@@ -483,10 +483,13 @@ test checks each selector, button label and status text the adapter waits on
 against the dashboard source. Neither runs a browser, guest or installed
 workflow. The first installed step-3 run failed because the adapter waited for
 `Upload committed.`, which only Check status shows. A fresh upload ends at
-`Transfer verified.`.
+`Transfer verified.`. The adapter also binds each machine-row action to the
+request generation, so a page kept across the cold restart cannot open a panel
+for the earlier generation; the third Chromium test covers that locator.
 
 The local checks passed14 Python boundary tests, six JavaScript contract tests and
-two real Chromium151.0.7922.34 controlled-fixture tests. The browser tests prove
+two real Chromium151.0.7922.34 controlled-fixture tests (a third, generation-bound
+row test, was added later). The browser tests prove
 shipped noVNC transport establishment and unsolicited closure across phases, and
 production adapter refusal of an untrusted browser certificate after successful
 supplied-CA preflight. The transport-only synthetic fixture deliberately bypasses
