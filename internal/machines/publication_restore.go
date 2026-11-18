@@ -238,8 +238,11 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if _, e = tx.ExecContext(ctx, `INSERT INTO outbox_events(id,operation_id,event_type,payload) VALUES($1,$2,'operation.requested',$3)`, event, op, string(encoded)); e != nil {
 		return empty, false, e
 	}
-	result, _ := json.Marshal(m)
-	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1`, op, string(result)); e != nil {
+	m, result, e := admissionResult(m)
+	if e != nil {
+		return empty, false, e
+	}
+	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1`, op, result); e != nil {
 		return empty, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO publication_restore_references(operation_id,publication_id,machine_id,node_id,project_id,issuer_user_id,staging_mib) VALUES($1,$2,$3,$4,$5,$6,$7)`, op, publication, machine, node, project, actor, PublicationStagingMiB); e != nil {

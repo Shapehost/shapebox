@@ -159,7 +159,7 @@ func (c *Client) OperatorInventory(ctx context.Context, resource string) (json.R
 	path := ""
 	switch resource {
 	case "nodes":
-		path = "/v1/nodes"
+		return c.allNodes(ctx)
 	case "artifact-policies":
 		path = "/v1/node-artifact-policies"
 	default:
@@ -178,6 +178,23 @@ func (c *Client) NodeMaintenancePlan(ctx context.Context, node string) (json.Raw
 	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/maintenance-plan", "GET", nil, true)
 	return raw, e
 }
+
+// SetNodeMaintenanceMode applies one typed administrator maintenance
+// transition (compare-and-set from the current mode). Leaving maintenance is
+// not offered here; it needs current capacity evidence.
+func (c *Client) SetNodeMaintenanceMode(ctx context.Context, node, from, to string) (json.RawMessage, error) {
+	if !maintenanceNodeID.MatchString(node) || !maintenanceModes[from] || !maintenanceModes[to] || to == "active" || from == to {
+		return nil, errors.New("invalid node maintenance transition")
+	}
+	body, e := json.Marshal(map[string]string{"from": from, "to": to})
+	if e != nil {
+		return nil, e
+	}
+	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/maintenance-mode", "POST", body, true)
+	return raw, e
+}
+
+var maintenanceModes = map[string]bool{"active": true, "draining": true, "cordoned": true}
 
 var maintenanceNodeID = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_-]{0,127}$`)
 
@@ -224,6 +241,11 @@ func (c *Client) IssueEnrollment(ctx context.Context, name, pool string, ttl int
 		Available bool   `json:"token_available"`
 	}
 	if json.Unmarshal(raw, &response) != nil || !recoveryNode.MatchString(response.ID) || (response.ReservedNodeID != "" && !recoveryNode.MatchString(response.ReservedNodeID)) || response.Pool != pool || !response.ExpiresAt.After(time.Now()) || !response.Available || len(response.Token) < 16 || len(response.Token) > 4096 {
+		if recoveryNode.MatchString(response.ID) && !response.Available {
+			// The ticket ID is not a credential. Naming it lets the operator cancel
+			// the ticket whose one-time token reply was lost.
+			return zero, errors.New("enrollment ticket " + response.ID + " token unavailable (first reply lost?); cancel it with `vmctl user enrollment-ticket-cancel --ticket " + response.ID + " --reason issuance_reply_lost`, then issue a fresh request")
+		}
 		return zero, errors.New("enrollment ticket unavailable; preserve state and explicitly issue a fresh request if the first reply was lost")
 	}
 	tokenBytes, tokenErr := base64.RawURLEncoding.DecodeString(response.Token)

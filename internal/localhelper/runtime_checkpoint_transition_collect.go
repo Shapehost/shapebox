@@ -71,7 +71,7 @@ func (h *runtimeHandler) serveTransitionCollect(w http.ResponseWriter, r *http.R
 	x := in.Execution
 	c := x.Command
 	authority := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointTransitionCollectScope, x.SHA256(), c.Resume.Command.Manifest.Source.NodeID, c.Resume.Command.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionCollectScope, x.SHA256(), c.Resume.Command.Manifest.Source.NodeID, c.Resume.Command.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	now := time.Now().UTC()
 	if !node(c) || authority() != nil || now.Before(x.IssuedAt) || !now.Before(x.ExpiresAt) || x.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {

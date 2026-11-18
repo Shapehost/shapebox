@@ -1,0 +1,181 @@
+package userclient
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestNodeInventoryFollowsCursorAcrossPages(t *testing.T) {
+	const total = 250
+	ids := make([]string, total)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("%032x", i+1)
+	}
+	var queries []string
+	badCursor := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		if r.URL.Path != "/v1/nodes" || r.Method != "GET" {
+			t.Error("unexpected request", r.Method, r.URL.Path)
+		}
+		queries = append(queries, r.URL.RawQuery)
+		q := r.URL.Query()
+		limit, _ := strconv.Atoi(q.Get("limit"))
+		after := q.Get("after")
+		start := 0
+		for start < total && ids[start] <= after {
+			start++
+		}
+		end := min(start+limit, total)
+		nodes := []map[string]any{}
+		for _, id := range ids[start:end] {
+			nodes = append(nodes, map[string]any{"id": id, "pool": "lab"})
+		}
+		page := map[string]any{"nodes": nodes}
+		if end < total {
+			page["next_after"] = ids[end-1]
+			if badCursor && after != "" {
+				page["next_after"] = after
+			}
+		}
+		json.NewEncoder(w).Encode(page)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := c.OperatorInventory(context.Background(), "nodes")
+	if e != nil {
+		t.Fatal(e)
+	}
+	var doc struct {
+		Nodes []struct {
+			ID string `json:"id"`
+		} `json:"nodes"`
+	}
+	if e = json.Unmarshal(raw, &doc); e != nil || len(doc.Nodes) != total || doc.Nodes[0].ID != ids[0] || doc.Nodes[total-1].ID != ids[total-1] {
+		t.Fatalf("aggregated inventory: %d nodes, %v", len(doc.Nodes), e)
+	}
+	if len(queries) != 3 || queries[0] != "limit=100" || queries[1] != "after="+ids[99]+"&limit=100" {
+		t.Fatalf("unexpected page queries %q", queries)
+	}
+	page, e := c.NodesPage(context.Background(), ids[9], 5)
+	if e != nil || !strings.Contains(string(page), ids[10]) || !strings.Contains(string(page), `"next_after":"`+ids[14]+`"`) {
+		t.Fatalf("single page %s %v", page, e)
+	}
+	before := len(queries)
+	for _, c2 := range []struct {
+		after string
+		limit int
+	}{{"", 0}, {"", 1001}, {"../x", 5}} {
+		if _, e = c.NodesPage(context.Background(), c2.after, c2.limit); e == nil {
+			t.Fatal("invalid page request accepted", c2)
+		}
+	}
+	if len(queries) != before {
+		t.Fatal("invalid page request reached the server")
+	}
+	badCursor = true
+	if _, e = c.OperatorInventory(context.Background(), "nodes"); e == nil {
+		t.Fatal("non-advancing cursor accepted")
+	}
+}
+
+func TestRevokeNodeAndCancelEnrollmentUseAdministratorAPI(t *testing.T) {
+	type call struct{ method, path, body string }
+	var calls []call
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		calls = append(calls, call{r.Method, r.URL.Path, string(body)})
+		if r.Header.Get("X-CSRF-Token") != "secret-csrf" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("mutation without CSRF/JSON")
+		}
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/revoke"):
+			w.WriteHeader(204)
+		case strings.HasSuffix(r.URL.Path, "/cancel"):
+			var in map[string]string
+			json.Unmarshal(body, &in)
+			id := strings.Split(r.URL.Path, "/")[3]
+			if id == strings.Repeat("e", 32) {
+				w.WriteHeader(409)
+				w.Write([]byte(`{"error":"conflict"}`))
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]any{"ticket_id": id, "reason": in["reason"], "replayed": false})
+		}
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	node := strings.Repeat("a", 32)
+	raw, e := c.RevokeNode(context.Background(), node)
+	if e != nil || string(raw) != `{"node_id":"`+node+`","revoked":true}` {
+		t.Fatal(string(raw), e)
+	}
+	ticket := strings.Repeat("b", 32)
+	raw, e = c.CancelEnrollment(context.Background(), ticket, "issuance_reply_lost")
+	if e != nil || !strings.Contains(string(raw), `"ticket_id":"`+ticket+`"`) {
+		t.Fatal(string(raw), e)
+	}
+	if len(calls) != 2 || calls[0] != (call{"POST", "/v1/nodes/" + node + "/revoke", "{}"}) || calls[1] != (call{"POST", "/v1/node-enrollments/" + ticket + "/cancel", `{"reason":"issuance_reply_lost"}`}) {
+		t.Fatalf("unexpected calls %+v", calls)
+	}
+	if _, e = c.CancelEnrollment(context.Background(), strings.Repeat("e", 32), "withdrawn"); e == nil || !strings.Contains(e.Error(), "conflict") {
+		t.Fatal("conflict not surfaced", e)
+	}
+	for _, bad := range []func() error{
+		func() error { _, e := c.RevokeNode(context.Background(), "../x"); return e },
+		func() error { _, e := c.RevokeNode(context.Background(), ""); return e },
+		func() error { _, e := c.CancelEnrollment(context.Background(), ticket, "because"); return e },
+		func() error { _, e := c.CancelEnrollment(context.Background(), "x/../y", "withdrawn"); return e },
+	} {
+		before := len(calls)
+		if bad() == nil || len(calls) != before {
+			t.Fatal("invalid administrator request sent")
+		}
+	}
+}
+
+func TestLostEnrollmentReplyNamesTicketForCancellation(t *testing.T) {
+	ticket := strings.Repeat("c", 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": ticket, "pool": "lab", "expires_at": time.Now().Add(time.Hour), "token": "", "token_available": false})
+	}))
+	defer server.Close()
+	dir := privateDir(t)
+	c := openTest(t, server.URL, dir)
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	_, e := c.IssueEnrollment(context.Background(), "lost", "lab", 600, filepath.Join(privateDir(t), "ticket"))
+	if e == nil || !strings.Contains(e.Error(), ticket) || !strings.Contains(e.Error(), "enrollment-ticket-cancel") {
+		t.Fatal("lost reply does not name the ticket", e)
+	}
+}

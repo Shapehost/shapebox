@@ -63,7 +63,7 @@ func (h *runtimeHandler) serveCheckpointColdContainedRecovery(w http.ResponseWri
 	}
 	// Cleanup authority deliberately does not require current launch qualification.
 	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, in.Grant, executiongrant.CheckpointColdContainedRecoveryScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointColdContainedRecoveryScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	if verify() != nil {
 		http.Error(w, "invalid contained cold recovery authority", 403)

@@ -55,7 +55,7 @@ func (h *runtimeHandler) serveSnapshot(w http.ResponseWriter, r *http.Request) {
 	}
 	c := in.Command
 	verify := func() error {
-		return executiongrant.VerifySnapshotFor(h.trust.PublicKey, in.Grant, snapshotGrantScope(c.Action), c.SHA256(), c.SourceNodeID, c.SourceNodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifySnapshotFor(h.trust.verifierFor(in.Grant), in.Grant, snapshotGrantScope(c.Action), c.SHA256(), c.SourceNodeID, c.SourceNodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	if c.SourceNodeID != h.trust.NodeID || verify() != nil {
 		http.Error(w, "invalid snapshot authority", 403)

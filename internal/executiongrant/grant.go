@@ -104,6 +104,27 @@ func (s *Signer) PublicKey() string {
 	}
 	return base64.RawURLEncoding.EncodeToString(s.key.Public().(ed25519.PublicKey))
 }
+
+// KeyIDFor returns the key_id that grants signed by publicKey carry, or "" if
+// publicKey is not a canonical unpadded base64url Ed25519 public key. It lets
+// a verifier holding several trusted keys pick the one a grant names; the
+// signature is still verified separately.
+func KeyIDFor(publicKey string) string {
+	public, e := base64.RawURLEncoding.DecodeString(publicKey)
+	if e != nil || len(public) != ed25519.PublicKeySize || base64.RawURLEncoding.EncodeToString(public) != publicKey {
+		return ""
+	}
+	return keyID(public)
+}
+
+// KeyID returns the lowercase hex SHA-256 of the raw public key: the key_id that
+// every grant signed by this key carries.
+func (s *Signer) KeyID() string {
+	if s == nil || len(s.key) != ed25519.PrivateKeySize {
+		return ""
+	}
+	return keyID(s.key.Public().(ed25519.PublicKey))
+}
 func keyID(public ed25519.PublicKey) string {
 	sum := sha256.Sum256(public)
 	return hex.EncodeToString(sum[:])

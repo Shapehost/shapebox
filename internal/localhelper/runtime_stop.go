@@ -35,7 +35,7 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	c := in.Command
-	if c.NodeID != h.trust.NodeID || executiongrant.VerifyStopFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.StopOperationID, time.Now().UTC()) != nil {
+	if c.NodeID != h.trust.NodeID || executiongrant.VerifyStopFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.StopOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "invalid stop authority", 403)
 		return
 	}
@@ -48,7 +48,7 @@ func (h *runtimeHandler) serveAuthorizedStop(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "runtime ownership unavailable", 409)
 		return
 	}
-	if executiongrant.VerifyStopFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.StopOperationID, time.Now().UTC()) != nil {
+	if executiongrant.VerifyStopFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, in.StopOperationID, time.Now().UTC()) != nil {
 		http.Error(w, "stop authority expired", 403)
 		return
 	}

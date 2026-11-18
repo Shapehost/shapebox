@@ -74,6 +74,26 @@ schema does not make concurrent installations safe.
    retirement is the only step-1 item left, and it is pending. Its absence
    evidence must be observed fresh on lab02, so it should run before step 2
    reinstalls the fixed service identity and paths.
+   **Status at 19:26 UTC:** phase 2b passed, and the execution review approved
+   phase 3. The phase 3 window at 19:24 UTC
+   [stopped before the archive](../reports/failed-d03-witness-retirement-phase3-2026-11-17.md).
+   The operator driver's own transfer check failed. The evidence was not at
+   fault: every pinned tool succeeded and the hashes match. The witness is
+   **not** archived, and its service is unchanged. A new review must accept the
+   driver fix and approve restaging. Then a fresh phase 3 window can run. Step 1
+   stays **open**, and lab02 is **not** released for step 2 (M3).
+   **Status at 20:15 UTC: step 1 DONE.** Execution review 2 approved the
+   driver fix and restaging. The
+   [phase 3 retry](../reports/failed-d03-witness-retirement-phase3-retry-2026-11-17.md)
+   archived the witness: `window` exited 0, the receipt says `phase: archived`
+   (`62eeabff…`), and the read-only post-check passed. The service is stopped,
+   the state has moved into the archive, the credential is preserved and no
+   identity was generated. Lab02 stayed on boot `d7a1d856…` with nothing
+   installed. It is **released** for step 2 (M3). The original d03 run stays
+   failed and earns no acceptance. The endpoint unit is still enabled for boot,
+   and disabling it is a
+   [pending reviewed action](failed-d03-witness-retirement.md#pending-action-disable-the-endpoint-unit-not-executed).
+   It does not block M3, which does not use the endpoint.
    Verify terminal receipts, reservations, forwarding, owned service paths and
    parent preservation before reusing the installation. Keep the original
    witness and historical failure records unchanged. Never restart or reuse the
@@ -86,6 +106,13 @@ schema does not make concurrent installations safe.
    [persistent workflow preparation](m3-persistent-workflow-preparation.md) and
    [loopback origin/account preparation](m3-loopback-origin.md). Issue expiring
    enrollment credentials only when installation is ready.
+   **Status at 20:31 UTC on 17 November:**
+   [partial, stopped for tooling review](../reports/m3-lab02-step2-2026-11-17.md).
+   - Done:
+     - desktop candidate `candidate-bXdzgpYY` (root `36496d08…`, data `543a7a2d…`), built by the corrected builder with agent `57bd6854…`; it keeps the snapshot APT indexes and `hello=2.10-3build1` is absent;
+     - signed release `v0.0.0-lab+m3.f0544afa` (archive `b9dee4ec…`), verified and extracted on lab02.
+   - Not done, because they have no committed tooling: the route, the CP state and the node inputs. The proposed tool is in PR #378. Nothing is installed, no ticket was issued and lab02 was not rebooted.
+   - Step 3 has not started.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

@@ -86,13 +86,13 @@ func (h *runtimeHandler) serveQualificationProvenance(w http.ResponseWriter, r *
 			return
 		}
 		a, g := *in.Acceptance, *in.Grant
-		if executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, executiongrant.QualificationProvenanceAcceptScope, a.SHA256(), h.trust.NodeID, a.GenerationSHA256, a.ChallengeID, time.Now().UTC()) != nil {
+		if executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, executiongrant.QualificationProvenanceAcceptScope, a.SHA256(), h.trust.NodeID, a.GenerationSHA256, a.ChallengeID, time.Now().UTC()) != nil {
 			http.Error(w, "invalid provenance authority", 403)
 			return
 		}
 		ctx, cancel := context.WithDeadline(r.Context(), g.Payload.ExpiresAt)
 		defer cancel()
-		accepted, e := manager.AcceptQualificationProvenance(ctx, a, g, h.trust.PublicKey)
+		accepted, e := manager.AcceptQualificationProvenance(ctx, a, g, h.trust.verifierFor(g))
 		if e != nil || accepted.Acceptance.SHA256() != a.SHA256() {
 			http.Error(w, "provenance acceptance failed", 409)
 			return

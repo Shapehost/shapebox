@@ -47,7 +47,7 @@ func (h *runtimeHandler) serveFileStreamWarm(w http.ResponseWriter, r *http.Requ
 		return
 	}
 	scope := warmCleanupScope(in.Operation)
-	if scope == "" || in.Cleanup.Target.NodeID != h.trust.NodeID || executiongrant.VerifyFileStreamWarmFor(h.trust.PublicKey, in.Grant, scope, in.Cleanup, time.Now().UTC()) != nil {
+	if scope == "" || in.Cleanup.Target.NodeID != h.trust.NodeID || executiongrant.VerifyFileStreamWarmFor(h.trust.verifierFor(in.Grant), in.Grant, scope, in.Cleanup, time.Now().UTC()) != nil {
 		http.Error(w, "invalid cleanup authority", 403)
 		return
 	}
@@ -61,7 +61,7 @@ func (h *runtimeHandler) serveFileStreamWarm(w http.ResponseWriter, r *http.Requ
 	// local warm lineage are independently checked by the runtime manager.
 	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
 	defer cancel()
-	result, e := executor.FileStreamWarmCleanup(ctx, in.Operation, in.Cleanup, in.Grant, h.trust.PublicKey)
+	result, e := executor.FileStreamWarmCleanup(ctx, in.Operation, in.Cleanup, in.Grant, h.trust.verifierFor(in.Grant))
 	if e != nil || !result.ValidFor(in.Cleanup.Command) {
 		http.Error(w, "cleanup unavailable", 409)
 		return

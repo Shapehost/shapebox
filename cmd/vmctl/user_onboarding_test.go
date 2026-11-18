@@ -62,10 +62,30 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		{"node-maintenance-plan", "--node", "n1", "--request", "x"},
 		{"node-maintenance-plan", "--node", "n1", "--spec-stdin"},
 		{"node-maintenance-plan", "--node", "../n1"},
+		{"node-maintenance-plan", "--node", "n1", "--to", "draining"},
+		{"node-maintenance-set", "--node", "n1", "--to", "draining"},
+		{"node-maintenance-set", "--node", "n1", "--from", "active"},
+		{"node-maintenance-set", "--from", "active", "--to", "draining"},
+		{"node-maintenance-set", "--node", "n1", "--from", "active", "--to", "draining", "--request", "x"},
+		{"node-maintenance-set", "--node", "n1", "--from", "active", "--to", "draining", "--spec-stdin"},
+		{"node-capacity-set", "--request", "x", "--node", "n1", "--from", "active", "--spec-stdin"},
 		{"enrollment-ticket", "--request", "x", "--pool", "lab"},
 		{"enrollment-ticket", "--request", "x", "--pool", "lab", "--output", "/tmp/x", "--spec-stdin"},
 		{"node-capacity-set", "--request", "x", "--project", "wrong", "--spec-stdin"},
 		{"template-register", "--password", "secret"},
+		{"nodes", "--after", "abc"},
+		{"nodes", "--limit", "1001"},
+		{"nodes", "--limit", "-1"},
+		{"artifact-policies", "--limit", "5"},
+		{"node-maintenance-plan", "--node", "n1", "--after", "abc"},
+		{"node-revoke", "--node", "0123456789abcdef0123456789abcdef"},
+		{"node-revoke", "--node", "0123456789abcdef0123456789abcdef", "--confirm", "0123456789abcdef0123456789abcdee"},
+		{"node-revoke", "--confirm", ""},
+		{"node-revoke", "--node", "n1", "--confirm", "n1", "--reason", "withdrawn"},
+		{"enrollment-ticket-cancel", "--ticket", "0123456789abcdef0123456789abcdef"},
+		{"enrollment-ticket-cancel", "--reason", "withdrawn"},
+		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "--node", "n1"},
+		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "extra"},
 	} {
 		var output bytes.Buffer
 		e := userCommandInput(args, strings.NewReader(""), &output)
@@ -102,5 +122,44 @@ func TestUserOperatorCLINodeMaintenancePlanIsReadOnly(t *testing.T) {
 	}
 	if !strings.Contains(output.String(), `"allowed":false`) {
 		t.Fatal("plan output", output.String())
+	}
+}
+
+func TestUserOperatorCLINodeMaintenanceSet(t *testing.T) {
+	var calls int
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			http.SetCookie(w, &http.Cookie{Name: "agents-cloud-dev", Value: "session", Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode})
+			json.NewEncoder(w).Encode(map[string]any{"user": map[string]string{"id": "admin"}, "csrf": "csrf", "expires_at": time.Now().Add(time.Hour)})
+			return
+		}
+		calls++
+		var body map[string]string
+		if r.URL.Path != "/v1/nodes/node1/maintenance-mode" || r.Method != "POST" || json.NewDecoder(r.Body).Decode(&body) != nil || len(body) != 2 || body["from"] != "active" || body["to"] != "draining" {
+			t.Error("wrong maintenance transition", r.Method, r.URL.Path, body)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"node_id": "node1", "mode": "draining", "sequence": 1})
+	}))
+	defer server.Close()
+	dir := t.TempDir()
+	os.Chmod(dir, 0700)
+	dir, _ = filepath.EvalSymlinks(dir)
+	common := []string{"--origin", server.URL, "--dev-loopback", "--state-dir", dir}
+	var output bytes.Buffer
+	if e := userCommandInput(append(append([]string{"login"}, common...), "--email", "admin@example.test", "--password-stdin"), strings.NewReader("private-password\n"), &output); e != nil {
+		t.Fatal(e)
+	}
+	for _, bad := range [][]string{{"--from", "draining", "--to", "active"}, {"--from", "active", "--to", "drain"}, {"--from", "cordoned", "--to", "cordoned"}} {
+		output.Reset()
+		if e := userCommandInput(append(append(append([]string{"node-maintenance-set"}, common...), "--node", "node1"), bad...), strings.NewReader(""), &output); e == nil || output.Len() != 0 {
+			t.Fatal("invalid transition sent", bad, e)
+		}
+	}
+	output.Reset()
+	if e := userCommandInput(append(append([]string{"node-maintenance-set"}, common...), "--node", "node1", "--from", "active", "--to", "draining"), strings.NewReader(""), &output); e != nil {
+		t.Fatal(e)
+	}
+	if calls != 1 || !strings.Contains(output.String(), `"mode":"draining"`) {
+		t.Fatal("transition output", calls, output.String())
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"os"
@@ -107,7 +108,9 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			return nil, statErr
 		}
 		if e != nil {
-			return nil, e
+			// Unverified checkpoint history may be a suspended RAM
+			// checkpoint that still depends on this host's stack.
+			return nil, fmt.Errorf("%w: %w", errCheckpointHistoryUnresolved, e)
 		}
 		checkpointHistories[owner] = &value
 		return &value, nil
@@ -179,7 +182,7 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return e
 				}
 				if history == nil {
-					return ErrRecoveryRequired
+					return fmt.Errorf("%w: %w", errCheckpointHistoryUnresolved, ErrRecoveryRequired)
 				}
 				return filepath.SkipDir
 

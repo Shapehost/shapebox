@@ -70,6 +70,22 @@ func TestNodeMaintenanceAssessmentSafetyRules(t *testing.T) {
 		t.Fatal("cordon/resume interaction hidden", cordoned.Machines[0].Refusals)
 	}
 
+	// Draining keeps same-host resume available, so the plan offers it
+	// without the cordon refusal, but an upgrade still needs a full cordon.
+	draining := NodeMaintenancePlan{Cordoned: true, MaintenanceMode: NodeModeDraining, HeartbeatCurrent: true, Machines: []NodeMaintenanceMachine{maintenanceMachine("suspended", "suspended", false, &NodeMaintenanceCheckpoint{ID: "a", State: "suspended"})}}
+	assessNodeMaintenance(&draining)
+	if dm := draining.Machines[0]; slices.Contains(dm.Refusals, RefuseResumeWhileCordoned) || !slices.Equal(dm.Choices, []string{ChoiceResumeSameHostThenStop, ChoiceWait}) || !slices.Contains(dm.Refusals, RefuseRAMCheckpointRelocation) || !dm.BlocksUpgrade {
+		t.Fatal("draining assessment", dm)
+	}
+	if draining.Upgrade.Allowed || !slices.Contains(draining.Upgrade.Reasons, UpgradeNodeDraining) || slices.Contains(draining.Upgrade.Reasons, UpgradeNodeNotCordoned) {
+		t.Fatal("draining upgrade preflight", draining.Upgrade)
+	}
+	settled := NodeMaintenancePlan{Cordoned: true, MaintenanceMode: NodeModeDraining, HeartbeatCurrent: true, Machines: []NodeMaintenanceMachine{maintenanceMachine("stopped", "stopped", true, nil)}}
+	assessNodeMaintenance(&settled)
+	if !settled.RuntimeDrained || settled.Upgrade.Allowed || !slices.Equal(settled.Upgrade.Reasons, []string{UpgradeNodeDraining}) {
+		t.Fatal("drained but draining node cleared upgrade", settled.Upgrade)
+	}
+
 	drained := NodeMaintenancePlan{Cordoned: true, HeartbeatCurrent: true, Machines: []NodeMaintenanceMachine{maintenanceMachine("stopped", "stopped", true, nil)}}
 	assessNodeMaintenance(&drained)
 	if !drained.RuntimeDrained || !drained.Upgrade.Allowed || len(drained.Upgrade.Reasons) != 0 || drained.RetainedDisks != 1 {
@@ -100,5 +116,23 @@ func TestMaintenanceCheckpointProvenance(t *testing.T) {
 	}
 	if c := maintenanceCheckpoint("x", "suspended", []byte(`{"manifest":{"checkpoint_id":"x","source":{"node_generation_sha256":"d"}}}`), "e"); !c.Stranded {
 		t.Fatal("generation drift not stranded")
+	}
+}
+
+func TestNodeMaintenanceTransitionsAreTyped(t *testing.T) {
+	for _, ok := range []NodeMaintenanceTransition{{"active", "draining"}, {"active", "cordoned"}, {"draining", "cordoned"}, {"cordoned", "draining"}} {
+		if !ValidNodeMaintenanceTransition(ok) {
+			t.Fatal("valid transition refused", ok)
+		}
+	}
+	// Leaving maintenance needs current capacity evidence, so it is never a
+	// typed transition; unknown, self and unconfigured origins are refused.
+	for _, bad := range []NodeMaintenanceTransition{{"draining", "active"}, {"cordoned", "active"}, {"active", "active"}, {"draining", "draining"}, {"unconfigured", "draining"}, {"", "cordoned"}, {"active", "Draining"}, {"active", "drain"}} {
+		if ValidNodeMaintenanceTransition(bad) {
+			t.Fatal("invalid transition accepted", bad)
+		}
+	}
+	if nodeMode(false, false) != NodeModeActive || nodeMode(true, true) != NodeModeDraining || nodeMode(true, false) != NodeModeCordoned || nodeMode(false, true) != NodeModeActive {
+		t.Fatal("mode mapping")
 	}
 }

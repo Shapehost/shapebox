@@ -252,5 +252,5 @@ func checkpointColdEligible(ctx context.Context, tx *sql.Tx, c Command) error {
 	}
 	source := c.CheckpointColdRecovery.Abort.Command.Resume
 	c.CheckpointResume = &source
-	return checkpointResumeEligible(ctx, tx, c)
+	return checkpointLaunchEligible(ctx, tx, c, false)
 }

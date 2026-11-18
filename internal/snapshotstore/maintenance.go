@@ -7,6 +7,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -25,6 +26,60 @@ type s3Maintenance interface {
 }
 
 var _ snapshotpublication.Remover = (*Store)(nil)
+var _ snapshotpublication.Lister = (*Store)(nil)
+
+// s3Lister is separate from s3Maintenance so adapters that only delete need
+// not implement listing.
+type s3Lister interface {
+	ListObjectsV2(context.Context, *s3.ListObjectsV2Input, ...func(*s3.Options)) (*s3.ListObjectsV2Output, error)
+}
+
+// listPrefixPattern admits only the two project-scoped prefixes a collection
+// sweep needs. Nothing lists the installation root or another installation.
+var listPrefixPattern = regexp.MustCompile(`^projects/[A-Za-z0-9_-]{1,128}/(?:chunks|publications)/$`)
+
+// List returns at most limit keys (1..1000) under one project-scoped prefix,
+// in ascending order and strictly after startAfter, relative to this store's
+// installation prefix. Every returned key is checked to be under the requested
+// prefix and after the cursor; a provider that violates either is unavailable.
+func (s *Store) List(ctx context.Context, prefix, startAfter string, limit int) ([]string, bool, error) {
+	if s == nil || nilValue(s.api) || ctx == nil || !listPrefixPattern.MatchString(prefix) || limit < 1 || limit > maxMultipartPerPage || (startAfter != "" && (!strings.HasPrefix(startAfter, prefix) || len(startAfter) > 1024)) {
+		return nil, false, ErrInvalid
+	}
+	if e := ctx.Err(); e != nil {
+		return nil, false, e
+	}
+	api, ok := s.api.(s3Lister)
+	if !ok || nilValue(api) {
+		return nil, false, ErrInvalid
+	}
+	in := &s3.ListObjectsV2Input{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix + prefix), MaxKeys: aws.Int32(int32(limit))}
+	if startAfter != "" {
+		in.StartAfter = aws.String(s.prefix + startAfter)
+	}
+	out, e := api.ListObjectsV2(ctx, in)
+	if e != nil {
+		return nil, false, cleanError(ctx, e)
+	}
+	if out == nil || len(out.Contents) > limit {
+		return nil, false, ErrUnavailable
+	}
+	keys := make([]string, 0, len(out.Contents))
+	last := s.prefix + startAfter
+	for _, object := range out.Contents {
+		key := aws.ToString(object.Key)
+		if !strings.HasPrefix(key, s.prefix+prefix) || key <= last || len(key) > 1024 {
+			return nil, false, ErrUnavailable
+		}
+		last = key
+		keys = append(keys, strings.TrimPrefix(key, s.prefix))
+	}
+	more := out.IsTruncated != nil && *out.IsTruncated
+	if more && len(keys) == 0 {
+		return nil, false, ErrUnavailable // a provider that cannot advance must not loop
+	}
+	return keys, more, ctx.Err()
+}
 
 // Delete removes exactly one owned publication object key under this store's
 // installation prefix. Absence is success so an interrupted collection can be
@@ -180,8 +235,13 @@ func parseRootCAs(raw []byte) (*x509.CertPool, error) {
 	return pool, nil
 }
 
-// Multipart listing is a successful GET whose XML body the SDK buffers. Bound it
-// like other control responses, at a larger listing-specific limit.
+// Multipart and object listings are successful GETs whose XML bodies the SDK
+// buffers. Bound them like other control responses, at a larger
+// listing-specific limit.
 func listingRequest(request *http.Request) bool {
-	return request.Method == http.MethodGet && request.URL != nil && request.URL.Query().Has("uploads")
+	if request.Method != http.MethodGet || request.URL == nil {
+		return false
+	}
+	query := request.URL.Query()
+	return query.Has("uploads") || query.Get("list-type") == "2"
 }

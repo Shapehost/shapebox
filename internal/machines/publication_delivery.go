@@ -128,11 +128,11 @@ func publicationFresh(ctx context.Context, tx *sql.Tx, p SnapshotPublication, ba
 	if !held {
 		return ErrConflict
 	}
-	var maintenance bool
-	if e := tx.QueryRowContext(ctx, `SELECT maintenance FROM node_capacities WHERE node_id=$1 FOR SHARE`, p.NodeID).Scan(&maintenance); e != nil {
+	var maintenance, draining bool
+	if e := tx.QueryRowContext(ctx, `SELECT maintenance,drain_only FROM node_capacities WHERE node_id=$1 FOR SHARE`, p.NodeID).Scan(&maintenance, &draining); e != nil {
 		return e
 	}
-	if maintenance {
+	if maintenance && !draining {
 		return ErrNoCapacity
 	}
 	source, e := scanSnapshot(tx.QueryRowContext(ctx, `SELECT `+snapshotColumns+` FROM disk_snapshots WHERE id=$1`, p.SnapshotID))

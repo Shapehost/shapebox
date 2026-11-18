@@ -182,7 +182,13 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		} else if v.RemoteReservedMiB == 0 {
 			reason = "The remote reservation has been released."
 		}
-		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled.")}
+		// Delete records a revocable tombstone; remote objects stay charged until
+		// fenced collection. A dispatched-canceled upload's remote debt is
+		// collectable the same way. Admission rechecks every condition.
+		deletable := (p.State == "verified" || p.State == "released" || p.State == "canceled_dispatched") && v.RemoteReservedMiB > 0 && v.Retention == ""
+		deleteReason := "Only a verified or dispatched-canceled publication with a remote reservation and no live tombstone can be deleted."
+		revokeReason := "Only a tombstone whose collection has not started can be revoked."
+		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(v.Retention == "tombstoned", revokeReason)}
 	}
 	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
 	if e != nil {

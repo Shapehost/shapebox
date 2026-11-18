@@ -23,7 +23,55 @@ import (
 type RuntimeTrust struct {
 	NodeID    string `json:"node_id"`
 	PublicKey string `json:"public_key"`
+	// RetiredPublicKeys are verification-only predecessors of PublicKey, with
+	// the same bounds as the CP's execution_retired_public_keys. Staging the
+	// next key as PublicKey with the active one retired before the CP rotates
+	// lets the CP cut over without restarting the helper mid-operation.
+	RetiredPublicKeys []string `json:"retired_public_keys,omitempty"`
 }
+
+// MaxRetiredRuntimeKeys matches the CP bound on retired execution keys.
+const MaxRetiredRuntimeKeys = 4
+
+// keys lists the current key first, then retired verification-only keys.
+func (t RuntimeTrust) keys() []string { return append([]string{t.PublicKey}, t.RetiredPublicKeys...) }
+
+// verifierFor selects the trusted key named by the grant's key_id. A retired
+// key verifies only grants it signed itself, and Verify still enforces that
+// grant's own issuance window, so a retired key never extends or creates
+// authority. An unknown key_id selects the current key, which then refuses the
+// grant exactly as a single-key helper would.
+func (t RuntimeTrust) verifierFor(g executiongrant.Grant) string {
+	for _, key := range t.RetiredPublicKeys {
+		if g.Payload.KeyID != "" && g.Payload.KeyID == executiongrant.KeyIDFor(key) {
+			return key
+		}
+	}
+	return t.PublicKey
+}
+
+func validRuntimeTrustKeys(t RuntimeTrust) error {
+	if !canonicalRuntimeKey(t.PublicKey) {
+		return errors.New("invalid runtime verification key")
+	}
+	if len(t.RetiredPublicKeys) > MaxRetiredRuntimeKeys {
+		return errors.New("too many retired runtime verification keys")
+	}
+	seen := map[string]bool{t.PublicKey: true}
+	for _, key := range t.RetiredPublicKeys {
+		if !canonicalRuntimeKey(key) || seen[key] {
+			return errors.New("retired runtime keys must be distinct unpadded base64url Ed25519 public keys")
+		}
+		seen[key] = true
+	}
+	return nil
+}
+
+func canonicalRuntimeKey(key string) bool {
+	raw, e := base64.RawURLEncoding.DecodeString(key)
+	return e == nil && len(raw) == 32 && base64.RawURLEncoding.EncodeToString(raw) == key
+}
+
 type RuntimeStartRequest struct {
 	Command machines.Command     `json:"command"`
 	Grant   executiongrant.Grant `json:"grant"`
@@ -67,9 +115,8 @@ func loadRuntimeTrust(path string) (RuntimeTrust, error) {
 	if d.Decode(&t) != nil || d.Decode(&struct{}{}) != io.EOF || t.NodeID == "" || len(t.NodeID) > 128 || t.PublicKey == "" {
 		return t, errors.New("invalid runtime trust")
 	}
-	key, e := base64.RawURLEncoding.DecodeString(t.PublicKey)
-	if e != nil || len(key) != 32 || base64.RawURLEncoding.EncodeToString(key) != t.PublicKey {
-		return t, errors.New("invalid runtime verification key")
+	if e = validRuntimeTrustKeys(t); e != nil {
+		return t, e
 	}
 	return t, nil
 }
@@ -188,7 +235,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "unsupported runtime identity or resource profile", 403)
 			return
 		}
-		if executiongrant.VerifyFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
+		if executiongrant.VerifyFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
 			http.Error(w, "invalid start grant", 403)
 			return
 		}
@@ -207,7 +254,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// Recheck expiry after potentially expensive local artifact/preflight verification.
-		if executiongrant.VerifyFor(h.trust.PublicKey, in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
+		if executiongrant.VerifyFor(h.trust.verifierFor(in.Grant), in.Grant, c.SHA256(), c.NodeID, c.NodeGeneration, c.OperationID, time.Now().UTC()) != nil {
 			http.Error(w, "start grant expired", 403)
 			return
 		}

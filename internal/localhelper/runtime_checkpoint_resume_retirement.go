@@ -52,7 +52,7 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.PublicKey, g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -107,7 +107,7 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 				http.Error(w, "helper provenance context unavailable", 409)
 				return
 			}
-			result, e = current.PrepareCheckpointResumeRetirementWithProvenance(h.transitionContext(ctx), q, h.trust.PublicKey, h.transitionPolicy)
+			result, e = current.PrepareCheckpointResumeRetirementWithProvenance(h.transitionContext(ctx), q, h.trust.verifierFor(in.Grant), h.transitionPolicy)
 		} else {
 			result, e = manager.PrepareCheckpointResumeRetirement(ctx, q)
 		}

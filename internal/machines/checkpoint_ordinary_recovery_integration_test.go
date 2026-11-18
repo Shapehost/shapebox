@@ -20,12 +20,23 @@ import (
 
 func ordinaryRecoveryFixture(t *testing.T) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, hostruntime.ResumeResult, OrdinaryResumeRecoveryAdmission) {
 	t.Helper()
-	s, db, ctx, cert, current, _ := execStoreFixture(t)
+	s, db, _, cert, current, _ := execStoreFixture(t)
+	ctx := ordinaryDrainContext(t)
 	// Preserve an earlier accepted checkpoint as well as the current failed
 	// attempt, matching the source/target retention boundary of the lab failure.
 	current = warmCleanupCycle(t, s, ctx, cert, current, "earlier-complete")
 	current, result := warmCleanupResumeAttempt(t, s, ctx, cert, current, "launched-without-completion")
 	return s, db, ctx, cert, current, result, ordinaryRecoveryAdmissionFor(t, db, ctx, current)
+}
+
+// ordinaryDrainContext replaces the shared 45s fixture deadline for tests that
+// must wait out the fixed recovery grant drain (35s) before preparation, which
+// otherwise leaves only ~10s for every other step. It keeps the usual 45s
+// working budget on top of the mandatory wait.
+func ordinaryDrainContext(t *testing.T) context.Context {
+	ctx, cancel := context.WithTimeout(context.Background(), hostruntime.OrdinaryResumeRecoveryGrantDrain+45*time.Second)
+	t.Cleanup(cancel)
+	return ctx
 }
 
 func ordinaryRecoveryAdmissionFor(t *testing.T, db *sql.DB, ctx context.Context, current Command) OrdinaryResumeRecoveryAdmission {

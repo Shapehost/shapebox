@@ -1,0 +1,73 @@
+{
+ "boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+ "date": "2026-11-17",
+ "integration": "f0544afa7d7bc354f2ea07bc8358436b3673ab27",
+ "lab02_uuid": "cb9d447f-5fc1-4e42-9358-4db0d7925d83",
+ "parent": {
+  "after": "2026-11-17T20:31:23Z",
+  "before": "2026-11-17T20:20:03Z",
+  "containers_equal": true,
+  "firewall_sha256": "2d9b4f10afab0d1e019a250450da8215df4f5342c5acdbb8aca8bf4e597713c3",
+  "lab01_uuid_unchanged": true,
+  "services_equal": true
+ },
+ "rebooted": false,
+ "step2": {
+  "desktop_candidate": {
+   "admission": {
+    "data_free_kib": 96514252,
+    "mem_available_kib": 15626492,
+    "passed": true
+   },
+   "apt_index_files_retained": 15,
+   "build_log_sha256": "c2f382a373b9c9d7dc87d9803321afa55e900099f86b84ac9c146928570fb2c4",
+   "builder_sha256": "ddb49fc234aeac7197e0e65f45eaef7ff04a8b4cd9760a71b56af5c7ec6b9b78",
+   "data_sha256": "543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828",
+   "embedded_agent_matches": true,
+   "exit_code": 0,
+   "file_stream_service_enabled": true,
+   "guest_agent_sha256": "57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686",
+   "manifest_sha256": "98702a88b3c1cbf6a1b2d0fb10727ebb722a32e78595c383ff97c4352e976002",
+   "normalizer_sha256": "a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1",
+   "path": "/var/lib/agents-cloud/desktop-images/candidate-bXdzgpYY",
+   "qualified": false,
+   "root_sha256": "36496d08b92a010fbdd35a9424a28e90e9f116efc1748e594572baf8602a433a",
+   "runtime_seconds": 437,
+   "selected_package": {
+    "initially_absent": true,
+    "name": "hello",
+    "version": "2.10-3build1"
+   },
+   "sha256sums_sha256": "fbaf97b6f2ca1979cf10831e4ee7749f10dab127be42f9b89f396e5693a0d933"
+  },
+  "not_started": [
+   "scoped_https_route",
+   "dedicated_cp_state",
+   "node_service_install",
+   "enrollment_ticket",
+   "qualification_ready"
+  ],
+  "release": {
+   "archive_sha256": "b9dee4ecb6a591c93ccdb1401a0e6ae7c9f252e2284ce1b23d600c9eb656821d",
+   "companion_sha256": "47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79",
+   "identical_builds": 2,
+   "lab02": {
+    "bootstrap_verified": true,
+    "companion_executed_by_bootstrap": false,
+    "extract_receipt_sha256": "c75cc622753f07f647d782be4120f6f27241b7d211815b14837299715ec0d82d",
+    "verify_receipt_sha256": "d4df0d3c27ce38e4d12fbb60f29276fc136f852dc733614d1f6fb74eeb48b368",
+    "wrong_version_refused": true
+   },
+   "manifest_sha256": "6ddb19922ab53f62046e876eb087209cff9f263349933460470bafc1208cf113",
+   "production_key": false,
+   "signature_sha256": "5e90f7bd170fa502381f4c80bf2eb6ce9559bd9ed80dca99c9c3c1faacdd3568",
+   "trusted_public_key_pem_sha256": "865f13fa37ea39cc6787539edfa629d9dc6e4432731999c6f74a5a425e7a21da",
+   "version": "v0.0.0-lab+m3.f0544afa"
+  },
+  "status": "partial_stopped_for_tooling_review",
+  "tooling_pr": 378
+ },
+ "step3": {
+  "status": "not_started"
+ }
+}

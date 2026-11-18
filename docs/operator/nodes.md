@@ -3,11 +3,14 @@
 Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 [runtime installation](../runtime-installation.md),
 [expired certificate recovery](../node-certificate-recovery.md),
-`internal/enrollment`, `cmd/vmctl/user_onboarding.go`, `cmd/node-agent/main.go`.
+`internal/enrollment`, `cmd/vmctl/user_onboarding.go`, `cmd/vmctl/user_node_admin.go`,
+`cmd/node-agent/main.go`.
 
 Every command below that takes `--origin --ca-file --state-dir` uses an
-authenticated administrator CLI profile (`vmctl user login`). Mutations take a
-stable `--request NAME`. Keep it so you can replay the same request exactly.
+authenticated administrator CLI profile (`vmctl user login`). Most mutations take
+a stable `--request NAME`. Keep it so you can replay the same request exactly.
+`node-revoke` and `enrollment-ticket-cancel` are idempotent on the server and take
+no `--request`.
 
 ## Enrollment
 
@@ -21,8 +24,8 @@ stable `--request NAME`. Keep it so you can replay the same request exactly.
    TTL is 60–3600 seconds. The raw ticket is written only to the `0600` output.
    Standard output carries metadata and `reserved_node_id`. A replay of the same
    request returns metadata only, never the secret. If the first reply was lost,
-   issue a new request. The old ticket stays live until it expires, because
-   **ticket cancellation is not implemented**.
+   replaying the same request fails and names the ticket ID. Cancel that ticket
+   ([below](#cancelling-a-ticket)), then issue a new request.
 2. Install the node with the ticket and `expected_node_id = reserved_node_id`
    ([install](install.md#trust-bootstrap-for-a-node)). The agent generates its
    own key and CSR. Same-CSR redemption retry returns the same certificate. The
@@ -34,12 +37,56 @@ stable `--request NAME`. Keep it so you can replay the same request exactly.
 Never copy a node state directory between hosts, and never re-run enrollment
 against an installed identity.
 
+### Cancelling a ticket
+
+```sh
+vmctl user enrollment-ticket-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --ticket TICKET_ID --reason issuance_reply_lost|withdrawn|compromised
+```
+
+Any platform administrator can cancel any unredeemed ticket
+(`POST /v1/node-enrollments/{id}/cancel` with `{"reason":…}`, exact Origin and
+CSRF). A cancelled ticket can never be redeemed, and its `reserved_node_id` is
+never issued. A redeemer sees the same `unavailable` answer as for an expired
+ticket. The database keeps cancellation and redemption exclusive, and the two
+lock the same ticket row, so exactly one of them wins a race.
+
+The reason is a closed set. Each cancellation writes one audit record
+(`enrollment_ticket_cancellations`: ticket, administrator, reason, time; never
+the token or its hash), and the response returns it. Repeating the call with the
+same reason returns the original record with `"replayed": true`. A different
+reason is a `409 conflict`, and so is cancelling a ticket that was already
+redeemed: revoke the node instead. An unknown ticket is `409 unavailable`.
+Expired, unredeemed tickets can still be cancelled for the record. There is no
+un-cancel. Expired-certificate recovery tickets cannot be cancelled
+([known gaps](known-gaps.md#install)).
+
+### Inventory
+
+`vmctl user nodes …` prints the whole inventory as `{"nodes":[…]}`. It reads
+pages of 100 nodes and follows the cursor, so it works above 1,000 nodes. For
+one page, pass `--limit N` (1–1000) and, after the first page, `--after` with the
+previous page's `next_after`. The API is `GET /v1/nodes?limit=N[&after=ID]`: nodes
+in ID order, strictly after `after`, with `next_after` present only when more
+exist. `GET /v1/nodes` without a query keeps its earlier contract: the whole list
+up to 1,000 nodes, `409 unavailable` above that. Only this route accepts a query
+string. Unknown, repeated or non-canonical parameters are `400 invalid_request`.
+Pages are separate reads, not one snapshot: a node enrolled or revoked between
+pages appears according to its ID and its state when its page was read. The
+dashboard pages the same way.
+
 ## Revocation
 
-`POST /v1/nodes/{id}/revoke` (administrator, exact Origin and CSRF), or the
-**Revoke** control in the administrator dashboard. The node becomes `Revoked`,
-and later heartbeats and redemptions fail. Expired-certificate recovery refuses
-a revoked node. **There is no `vmctl` subcommand for node revocation and no
+```sh
+vmctl user node-revoke --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --node NODE_ID --confirm NODE_ID
+```
+
+The command wraps `POST /v1/nodes/{id}/revoke` (administrator, exact Origin and
+CSRF), the same call as the **Revoke** control in the administrator dashboard.
+`--confirm` must repeat the node ID. The node becomes `Revoked`, and later
+heartbeats and redemptions fail. Expired-certificate recovery refuses a revoked
+node. Revoking a revoked node succeeds again without change. **There is no
 un-revoke.** A revoked host must be re-enrolled with a new ticket and a new
 identity. Revocation does not stop runtimes on the host and does not release
 control-plane reservations. Do the typed workload teardown first

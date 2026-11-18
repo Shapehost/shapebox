@@ -132,7 +132,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_origin")
 		return
 	}
-	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" {
+	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
 	}
