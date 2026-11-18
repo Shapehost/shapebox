@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 	"os"
 	"os/exec"
@@ -22,10 +23,12 @@ type smokeNetwork struct {
 	linkUncertain, tableUncertain          bool
 	executor                               func(context.Context, string, string, ...string) ([]byte, error)
 	lock                                   *os.File
+	// limits is the complete per-guest limit set for the namespace table.
+	limits runtimeprofile.NetworkLimits
 }
 
 func newSmokeNetwork(id, namespace string) *smokeNetwork {
-	return &smokeNetwork{namespace: namespace, outer: "aco" + id[:10], inner: "aci" + id[:10], table: "acsm_" + id[:10]}
+	return &smokeNetwork{namespace: namespace, outer: "aco" + id[:10], inner: "aci" + id[:10], table: "acsm_" + id[:10], limits: runtimeprofile.DefaultNetworkLimits()}
 }
 func networkCommand(ctx context.Context, input string, binary string, args ...string) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -182,13 +185,16 @@ func (n *smokeNetwork) preflight(ctx context.Context) error {
 	return nil
 }
 func (n *smokeNetwork) setup(ctx context.Context, uid uint32) error {
+	if !n.limits.Complete() {
+		return ErrInvalid
+	}
 	if e := n.preflight(ctx); e != nil {
 		return e
 	}
-	if _, e := n.ns(ctx, networkPolicy(n.table, "tap0", n.inner, false), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e := n.ns(ctx, networkPolicy(n.table, "tap0", n.inner, false, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		return e
 	}
-	if _, e := n.run(ctx, networkPolicy(n.table, n.outer, n.uplink, true), "/usr/sbin/nft", "-f", "-"); e != nil {
+	if _, e := n.run(ctx, networkPolicy(n.table, n.outer, n.uplink, true, n.limits), "/usr/sbin/nft", "-f", "-"); e != nil {
 		n.tableUncertain = true
 		return e
 	}
@@ -283,7 +289,8 @@ func (n *smokeNetwork) counters(ctx context.Context) (map[string]uint64, error) 
 	return out, nil
 }
 func (n *smokeNetwork) probe(ctx context.Context, vsock string) (*NetworkEvidence, error) {
-	result := &NetworkEvidence{Mode: "restricted_ipv4_egress"}
+	limits := n.limits
+	result := &NetworkEvidence{Mode: "restricted_ipv4_egress", Limits: &limits}
 	call := func(id string, args ...string) error {
 		result.FailedStage = id
 		_, e := guestExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))

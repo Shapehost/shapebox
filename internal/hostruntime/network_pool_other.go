@@ -2,7 +2,10 @@
 
 package hostruntime
 
-import "context"
+import (
+	"context"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
+)
 
 type PersistentNetwork struct{}
 
@@ -14,6 +17,12 @@ func (*PersistentNetwork) Close(context.Context) error          { return ErrReco
 func (*PersistentNetwork) VerifyGone(context.Context) error     { return ErrRecoveryRequired }
 func (*PersistentNetwork) GuestConfig() PersistentNetworkConfig { return PersistentNetworkConfig{} }
 func (*PersistentNetwork) Slot() int                            { return 0 }
+func (*PersistentNetwork) SetLimits(runtimeprofile.NetworkLimits) error {
+	return ErrRecoveryRequired
+}
+func (*PersistentNetwork) Limits() runtimeprofile.NetworkLimits {
+	return runtimeprofile.NetworkLimits{}
+}
 func (*PersistentNetwork) Probe(context.Context, string) (*NetworkEvidence, error) {
 	return nil, ErrRecoveryRequired
 }

@@ -18,8 +18,8 @@ func TestReservedNetworkOverlap(t *testing.T) {
 	}
 }
 func TestNetworkPolicyScopesOuterTraffic(t *testing.T) {
-	outer := networkPolicy("acsm_test", "acotest", "eth0", true)
-	inner := networkPolicy("acsm_test", "tap0", "acitest", false)
+	outer := networkPolicy("acsm_test", "acotest", "eth0", true, testGuestLimits)
+	inner := networkPolicy("acsm_test", "tap0", "acitest", false, testGuestLimits)
 	for _, fragment := range []string{`iifname "acotest" counter name host_drops drop`, `iifname "acotest" counter name other_drops drop`, `oifname "acotest" ip daddr 10.250.0.2 ct state established,related accept`, `ip daddr @denied4 counter name private_drops drop`} {
 		if !strings.Contains(outer, fragment) {
 			t.Fatal("missing scoped guard", fragment)

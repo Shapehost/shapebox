@@ -362,7 +362,7 @@ func TestPoolPolicyRetainsIsolationForEverySlot(t *testing.T) {
 	for slot := 1; slot <= persistentNetworkSlots; slot++ {
 		a := persistentPoolAddresses(slot)
 		for _, outer := range []bool{false, true} {
-			text := poolPolicy("table", "ingress", "egress", outer, a)
+			text := poolPolicy("table", "ingress", "egress", outer, a, testGuestLimits)
 			for _, required := range []string{a.GuestIP, "private_drops", "host_drops", "ip_spoof_drops", "ipv6_drops", "tcp dport { 80, 443 }", "169.254.0.0/16", "10.0.0.0/8"} {
 				if !strings.Contains(text, required) {
 					t.Fatal(slot, required)
@@ -544,13 +544,13 @@ func TestPoolSpoofMACPinsGatewayAfterFinalLinkReset(t *testing.T) {
 func TestPersistentMACProofSeparatesIPv4FromAutonomousIPv6(t *testing.T) {
 	for slot := 1; slot <= persistentNetworkSlots; slot++ {
 		a := persistentPoolAddresses(slot)
-		policy := poolPolicy("owned", "tap0", "inner", false, a)
+		policy := poolPolicy("owned", "tap0", "inner", false, a, testGuestLimits)
 		rule := fmt.Sprintf(`iifname "tap0" meta nfproto ipv4 ether saddr != %s counter name mac_spoof_drops counter name mac_spoof_ipv4_drops drop`, a.MAC)
 		generic := fmt.Sprintf(`iifname "tap0" ether saddr != %s counter name mac_spoof_drops drop`, a.MAC)
 		if !strings.Contains(policy, "counter mac_spoof_ipv4_drops { }") || strings.Count(policy, rule) != 1 || strings.Index(policy, rule) > strings.Index(policy, generic) {
 			t.Fatal("IPv4-specific MAC proof rule missing or shadowed", slot, policy)
 		}
-		if strings.Contains(networkPolicy("smoke", "tap0", "inner", false), "mac_spoof_ipv4_drops") {
+		if strings.Contains(networkPolicy("smoke", "tap0", "inner", false, testGuestLimits), "mac_spoof_ipv4_drops") {
 			t.Fatal("legacy smoke policy changed")
 		}
 	}
