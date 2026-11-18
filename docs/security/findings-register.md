@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **58** · medium: **248** · low: **265**
-- Status: open: **192** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **295**
+- Status: open: **189** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **298**
 - Category: security: **124** · reliability: **226** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **119**. Found by review and not yet fixed: **24**.
+- Found by review and fixed: **121**. Found by review and not yet fixed: **22**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -100,14 +100,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
-| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 25 | 7 | 5 | 17 |
+| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 22 | 7 | 5 | 20 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 97 | 0 | 21 | 55 | 21 | 29 | 7 | 2 | 59 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 34 | 3 | 7 | 17 | 7 | 17 | 3 | 3 | 11 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 30 | 0 | 0 | 103 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **582** | **11** | **58** | **248** | **265** | **192** | **46** | **49** | **295** |
+| **Total** | **582** | **11** | **58** | **248** | **265** | **189** | **46** | **49** | **298** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -156,9 +156,9 @@ human's.
 ### Review-found defects that are still open
 
 These defects were raised in review and are not fixed at the snapshot. None is
-proposed as a blocker on its own. The highest are publication collection limits
-that can stop remote collection from ever completing ([SNP-01](#snp-01), [SNP-03](#snp-03)),
-and they need triage before beta.
+proposed as a blocker on its own. The highest is persistent-install rediscovery
+and node revocation acceptance ([INS-17](#ins-17)); the publication collection limits
+([SNP-01](#snp-01), [SNP-03](#snp-03)) were fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
@@ -175,8 +175,6 @@ and they need triage before beta.
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
-| [SNP-01](#snp-01) | Collection plan can exceed node 64 KiB response limit | open | high |
-| [SNP-03](#snp-03) | Large collections exceed 15-min run limit and never complete | open | high |
 | [SNP-05](#snp-05) | Collection never runs once node publication journal is full | open | medium |
 | [SNP-09](#snp-09) | Identity-mismatched due tombstone starves later collections on node | open | medium |
 | [TST-001](#tst-001) | Android observer leak check matches its own command line | open | medium |
@@ -333,8 +331,8 @@ Still open:
 
 ## Findings fixed during review
 
-**119** register entries were found by a review pass and fixed before or at
-merge. Another 24 review-found entries are still open (listed
+**121** register entries were found by a review pass and fixed before or at
+merge. Another 22 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -408,6 +406,8 @@ or authority defects caught in review:
 | [BRW-76](#brw-76) | Separate database clock reads could exceed lifetime bound | in tested source 5cc9e14 (landed via [#93](https://github.com/ccycv/agents-cloud/pull/93) `b96b2eac`) (exact commit not stated) | low |
 | [BRW-77](#brw-77) | Terminal expiry checks used inconsistent clocks | fixed (source+local tests); PR not cited | low |
 | [BRW-78](#brw-78) | Terminal fitted geometry not sent when fit occurred disconnected | [#57](https://github.com/ccycv/agents-cloud/pull/57) | low |
+| [SNP-01](#snp-01) | Collection plan can exceed node 64 KiB response limit | [#412](https://github.com/ccycv/agents-cloud/pull/412) | high |
+| [SNP-03](#snp-03) | Large collections exceed 15-min run limit and never complete | [#412](https://github.com/ccycv/agents-cloud/pull/412) | high |
 | [SNP-38](#snp-38) | Paused collector kept deleting past its bound | [#365](https://github.com/ccycv/agents-cloud/pull/365) | high |
 | [SNP-39](#snp-39) | Sweep deleted chunks of listed-but-briefly-missing manifest | [#365](https://github.com/ccycv/agents-cloud/pull/365) | high |
 | [SNP-40](#snp-40) | Close released locks before import seal drained | [#73](https://github.com/ccycv/agents-cloud/pull/73) | medium |
@@ -727,9 +727,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
-| <a name="snp-01"></a>**SNP-01** | Collection plan can exceed node 64 KiB response limit — Codex finding; ~130+ uncollected publications triggers it. | reliability | high — Started collection then permanently fences new publication dispatch for the project | open · review | [#345](https://github.com/ccycv/agents-cloud/pull/345) review comment (publication_collection.go:41); `internal/nodeclient/publication.go:60-63`; `internal/nodeclient/guest_exec.go:230-235` | Collection-specific response bound |
 | <a name="snp-02"></a>**SNP-02** | Independent object-store provider (P0-11) unqualified for retention/GC — Duplicates known-gaps rows KG:70; node-lost state (KG:72) and >1M chunk sweep bound (KG:74) also listed at T:474. Status: slices recorded needs-lab-evidence/open. | reliability | high — Listing consistency, versioning, object lock, real CA untested; GC deletes data | open | `docs/implementation-tracker.md:474`; `docs/prerequisites.md:40`; `docs/implementation-tracker.md:547`; `docs/reports/m4-collection-followups-2026-11-17.md:163-164`; `docs/reports/m4-remote-retention-gc-2026-11-17.md:144-146`; `docs/reports/m4-snapshot-publication-engine-2026-11-13.md:51`; `docs/reports/m4-publication-managed-restore-2026-11-14.md:27`; `docs/reports/m4-managed-snapshot-publication-2026-11-13.md:3`; `docs/reports/m3-authenticated-guest-exec-2026-11-13.md:23`; `docs/reports/m3-desktop-integration-2026-11-14.md:300`; `docs/reports/m3-desktop-integration-2026-11-14.md:588`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:77`; `docs/reports/m3-file-stream-transport-2026-11-14.md:89`; `docs/reports/m3-file-stream-ui-2026-11-14.md:155`; `docs/reports/m3-file-stream-integrity-2026-11-14.md:57`; `docs/reports/m3-file-stream-retention-2026-11-14.md:64`; `docs/reports/m3-file-stream-faults-2026-11-14.md:76`; `docs/reports/m0-baseline-and-compatibility-2026-11-17.md:330`; `docs/reports/fresh-m0-lab-02-2026-11-16.md:86-88`; `docs/reports/m1-publication-service-credentials-2026-11-14.md:31`; `docs/reports/m2-dead-owner-recovery-2026-11-13.md:21`; `docs/runbooks/disaster-recovery.md:216-221`; `docs/runbooks/disaster-recovery.md:260-261`; `docs/runbooks/milestone-execution-order.md:203`; `docs/runbooks/milestone-execution-order.md:208-210`; [#345](https://github.com/ccycv/agents-cloud/pull/345) body (Remaining); [#365](https://github.com/ccycv/agents-cloud/pull/365) body (Remaining M4 gaps) | human decision D-05; qualify chosen provider; live lab acceptance |
-| <a name="snp-03"></a>**SNP-03** | Large collections exceed 15-min run limit and never complete — Codex finding. | reliability | high — No durable progress; tombstone retains charge and fences project uploads indefinitely | open · review | [#365](https://github.com/ccycv/agents-cloud/pull/365) review comment (publication_collection.go:46); `internal/machines/publication_retention.go:28` | Durable/resumable deletion progress |
 | <a name="snp-04"></a>**SNP-04** | No second-host restore with source unavailable — Duplicates known-gaps row KG:73. Status: slices recorded needs-lab-evidence/open. | reliability | high — Durability of snapshots against host loss unproven; tenant data at risk on host failure | open | `docs/implementation-tracker.md:472`; `docs/implementation-tracker.md:477`; `docs/implementation-tracker.md:372`; `docs/implementation-tracker.md:579`; `docs/reports/m4-collection-followups-2026-11-17.md:162`; `docs/reports/m4-remote-retention-gc-2026-11-17.md:141`; `docs/reports/m4-publication-managed-restore-2026-11-14.md:17`; `docs/reports/m4-local-paired-snapshots-2026-11-13.md:80`; `docs/reports/m4-publication-worker-crash-2026-11-13.md:37` | second host (D-01) and independent object store (D-05) |
 | <a name="snp-05"></a>**SNP-05** | Collection never runs once node publication journal is full — Codex finding. | reliability | medium — Tombstoned publications keep remote objects and quota charges indefinitely | open · review | [#345](https://github.com/ccycv/agents-cloud/pull/345) review comment (publication.go:331); `internal/nodeclient/publication.go:317-331` | Run collection/multipart maintenance despite full inbox |
 | <a name="snp-06"></a>**SNP-06** | Collector credentials holders not recorded; reassigned collector trusted by self-reported identity | security | medium — Admin-only path; identity is mTLS-verified | open | `docs/operator/known-gaps.md:71` | Record credential holders |
@@ -748,7 +746,6 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="snp-19"></a>**SNP-19** | Publication restore keeps same SKIP LOCKED no_capacity pattern | reliability | medium — Restore can be refused as no_capacity while capacity is free, same mechanism as #323 create defect | open | [#323](https://github.com/ccycv/agents-cloud/pull/323) body (publication_restore.go not changed) | Apply the #323 retry pattern to publication_restore.go |
 | <a name="snp-20"></a>**SNP-20** | Wider disk consistency/durability gates open; no live consistency | reliability | medium — Only clean-shutdown and local paired capture verified | open | `docs/implementation-tracker.md:461`; `docs/implementation-tracker.md:463` | wider consistency/durability tests |
 | <a name="snp-21"></a>**SNP-21** | Automatic retention and live-capture gates open — Duplicates known-gaps row KG:75. | operability | low — Manual retention only; live snapshots correctly gated off | open | `docs/implementation-tracker.md:475`; `docs/implementation-tracker.md:477` | define retention policy |
-| <a name="snp-22"></a>**SNP-22** | Canceled-upload sweep stops above 1,048,576 chunks or 2,048 manifests | reliability | low — Debt stays charged; bounded | open | `docs/operator/known-gaps.md:74` | Paginate sweep |
 | <a name="snp-23"></a>**SNP-23** | Managed installer cannot stage pinned CA for object storage | operability | low — Private-CA providers unsupported via managed install | open | `docs/reports/m4-remote-retention-gc-2026-11-17.md:81-86` | installer support for ca_file staging; real-CA provider test (M4-04) |
 | <a name="snp-24"></a>**SNP-24** | No automatic retention policy | operability | low — Every deletion explicit | open | `docs/operator/known-gaps.md:75` | Product decision |
 | <a name="snp-25"></a>**SNP-25** | No RAM/session snapshot or application-consistent capture | reliability | low — Offline filesystem-clean capture only; app consistency false | open | `docs/reports/m4-local-paired-snapshots-2026-11-13.md:9`; `docs/reports/m4-local-paired-snapshots-2026-11-13.md:80`; `docs/reports/m4-import-admission-recovery-2026-11-14.md:99` | product decision for beta scope |
@@ -764,6 +761,9 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="snp-35"></a>**SNP-35** | source_declared_lost is an unverified admin declaration — Status: slices recorded accepted-risk-proposed/open. | reliability | medium — Wrong declaration may collect data still needed | accepted-risk-proposed | `docs/operator/known-gaps.md:72`; `docs/reports/m4-collection-followups-2026-11-17.md:166-167`; `docs/reports/m4-collection-followups-2026-11-17.md:43-47`; `docs/reports/m4-collection-followups-2026-11-17.md:52-55` | Product node-lost state |
 | <a name="snp-36"></a>**SNP-36** | Allocation attempts capped at 16; exhaustion strands reservations | reliability | low — Fails closed with evidence retained; operator action needed | accepted-risk-proposed | `docs/reports/m4-import-allocation-recovery-2026-11-14.md:105` | human confirm acceptance |
 | <a name="snp-37"></a>**SNP-37** | Publication credential replay cannot detect in-place secret rewrite | security | low — Replay checks file identity/permissions only | accepted-risk-proposed | `docs/reports/m1-publication-service-credentials-2026-11-14.md:3` | Human confirmation |
+| <a name="snp-01"></a>**SNP-01** | Collection plan can exceed node 64 KiB response limit — Codex finding; ~130+ uncollected publications triggers it. Status: fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412): paging nodes fetch the plan in bounded pages bound to attempt and whole-plan digest and reassemble it before any deletion; nodes that cannot page are never handed or started on a multi-page plan. | reliability | high — Started collection then permanently fences new publication dispatch for the project | fixed ([#412](https://github.com/ccycv/agents-cloud/pull/412)) · review | [#345](https://github.com/ccycv/agents-cloud/pull/345) review comment (publication_collection.go:41); `docs/reports/m4-collection-scale-2026-11-18.md:18`; `internal/machines/publication_collection_scale.go:17`; `internal/nodeclient/publication_collection.go:152` | Installed-node acceptance with the M4 retention run |
+| <a name="snp-03"></a>**SNP-03** | Large collections exceed 15-min run limit and never complete — Codex finding. Status: fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412): durable progress bound to the plan digest (migration 0064) resumes in the next lease, accepted only forward from the current attempt while the lease is live; review of #412 also made the control plane refuse a rebased sweep window that drops or moves a mark (`02511cc0`). | reliability | high — No durable progress; tombstone retains charge and fences project uploads indefinitely | fixed ([#412](https://github.com/ccycv/agents-cloud/pull/412)) · review | [#365](https://github.com/ccycv/agents-cloud/pull/365) review comment (publication_collection.go:46); `docs/reports/m4-collection-scale-2026-11-18.md:48`; `internal/snapshotpublication/progress.go:11`; `migrations/0064_publication_collection_scale.sql:1` | Installed-node acceptance with the M4 retention run |
+| <a name="snp-22"></a>**SNP-22** | Canceled-upload sweep stops above 1,048,576 chunks or 2,048 manifests — Status: fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412): a sweep cursor over windows of at most 65,536 chunk keys, each marked against every listed manifest before any deletion, with no total chunk-key bound; manifests are bounded at 65,536 and the listing digest is bound into progress. | reliability | low — Debt stays charged; bounded | fixed ([#412](https://github.com/ccycv/agents-cloud/pull/412)) | `docs/operator/known-gaps.md:74`; `docs/reports/m4-collection-scale-2026-11-18.md:76`; `internal/snapshotpublication/sweep.go:32` | none |
 | <a name="snp-38"></a>**SNP-38** | Paused collector kept deleting past its bound | reliability | high — Deletion after lease expiry; now wall-clock checked (slices proposed high/medium) | fixed ([#365](https://github.com/ccycv/agents-cloud/pull/365)) · review | `docs/implementation-tracker.md:579`; `docs/reports/m4-collection-followups-2026-11-17.md:141-145`; `docs/reports/m4-collection-followups-2026-11-17.md:32-41`; [#365](https://github.com/ccycv/agents-cloud/pull/365) commit a8f3e294 | none |
 | <a name="snp-39"></a>**SNP-39** | Sweep deleted chunks of listed-but-briefly-missing manifest | reliability | high — Remote snapshot data loss path | fixed ([#365](https://github.com/ccycv/agents-cloud/pull/365)) · review | `docs/implementation-tracker.md:579`; `docs/reports/m4-collection-followups-2026-11-17.md:133-140`; [#365](https://github.com/ccycv/agents-cloud/pull/365) commit 828a5bfc; `docs/reports/m4-collection-followups-2026-11-17.md:135-140` | none |
 | <a name="snp-40"></a>**SNP-40** | Close released locks before import seal drained | reliability | medium — Shutdown could release ownership while seal still running | fixed ([#73](https://github.com/ccycv/agents-cloud/pull/73)) · review | `docs/reports/m4-publication-managed-restore-2026-11-14.md:19`; `docs/reports/m4-publication-managed-restore-2026-11-14.md:33` | none |

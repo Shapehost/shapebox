@@ -161,6 +161,35 @@ PostgreSQL container with a 700 MiB limit had a backend OOM-killed, because
 tmpfs counts against the limit. All PostgreSQL results above are from a
 1,400 MiB container with `wal_level=minimal` and `max_wal_size=64MB`.
 
+## Review
+
+An adversarial review after the rebase onto the integration branch (same
+local container setup) found one defect and fixed it:
+
+- The control plane accepted a mid-window deletion checkpoint whose rebased
+  window kept the same last key and `marks_complete` but carried any marks.
+  A later run, possibly another collector after reassignment, deletes every
+  unmarked remainder key without reading a manifest, so a recorded remainder
+  that lost a mark would delete a referenced chunk. `Follows` now requires the
+  remainder to keep exactly the old marks shifted past the processed keys, the
+  processed keys to be counted with every marked key retained, and any other
+  cursor move to carry no window (`02511cc0`).
+- The 0062 catalog coverage test now checks that a table exempt for its own
+  reboot fence trigger has a BEFORE INSERT OR UPDATE OR DELETE row trigger.
+
+Re-run on the merged source: the SeaweedFS snapshotstore contract (both
+large-inventory tests included, race and non-race); PostgreSQL race runs of
+`./migrations`, the machines publication/collection/reboot-fence subset and
+the httpapi authorization, body-bound and publication subset; and
+`go test -race -p 1` of every touched package. All pass.
+
+Not defects, noted: a node that cannot page re-runs a sweep from scratch and
+ignores recorded progress, so its completion can fall below that progress
+and is refused (the tombstone waits for a paging node; nothing is deleted
+wrongly). If an unpinned protector of an ordinary collection disappears
+between runs and frees a key before the cursor, the recorded count no longer
+matches and the run retains until the plan changes.
+
 ## Remaining
 
 - A plan still names at most 1,024 other publications. A larger project keeps
