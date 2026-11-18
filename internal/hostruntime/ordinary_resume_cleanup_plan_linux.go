@@ -210,6 +210,12 @@ func buildOrdinaryCleanupPlan(ctx context.Context, root int, p Profile, c Ordina
 }
 
 func ordinaryCleanupPlanChain(workspace string, c OrdinaryResumeCleanupCommand, chain ordinaryCleanupChain, plan ordinaryCleanupPlan) error {
+	return ordinaryCleanupPlanChainFrom(c, chain, plan, func(id string) (PersistentOwnership, error) { return readPersistentPrepared(workspace, id) })
+}
+
+// ordinaryCleanupPlanChainFrom is the plan rule over supplied preparation
+// records; the reboot inventory applies it to its pinned snapshot.
+func ordinaryCleanupPlanChainFrom(c OrdinaryResumeCleanupCommand, chain ordinaryCleanupChain, plan ordinaryCleanupPlan, readPrepared func(string) (PersistentOwnership, error)) error {
 	if !plan.validFor(c) {
 		return ErrRecoveryRequired
 	}
@@ -224,13 +230,13 @@ func ordinaryCleanupPlanChain(workspace string, c OrdinaryResumeCleanupCommand, 
 	}
 	for id, r := range chain.Accepted {
 		expected["source/"+id] = true
-		p, err := readPersistentPrepared(workspace, id)
+		p, err := readPrepared(id)
 		if err != nil || p.CommandSHA256 != r.Command.SHA256() || p.RootSize != r.Command.Manifest.Artifacts.Root.Bytes || p.DataSize != r.Command.Manifest.Artifacts.Data.Bytes {
 			return ErrRecoveryRequired
 		}
 		amounts.SourceCopyBytes += p.RootSize + p.DataSize
 	}
-	original, err := readPersistentPrepared(workspace, c.DiskOwnerOperationID)
+	original, err := readPrepared(c.DiskOwnerOperationID)
 	if err != nil {
 		return err
 	}

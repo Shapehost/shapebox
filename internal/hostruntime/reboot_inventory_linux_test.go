@@ -59,6 +59,11 @@ var inventoryFixtureBootID string
 // command hash of the fixture's claimed resume (required by ordinary recovery).
 var inventoryFixtureMachineCommandSHA256 string
 
+// inventoryFixtureSourcePID is the PID of the checkpoint fixture's recorded
+// source exit. Executors that prove the old process absent read /proc for it,
+// so fixtures driving them choose one that cannot exist.
+var inventoryFixtureSourcePID = 101
+
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -338,7 +343,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 	}
 	publication.Close()
 	exit := checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(owner, source.Source.StartCommandSHA256, q.OldGeneration.BootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}
-	exit.Runtime.PID = 101
+	exit.Runtime.PID = inventoryFixtureSourcePID
 	exit.Runtime.StartTicks = 1001
 	exit.Runtime.CgroupDevice = sourcePrepared.Cgroup.Device
 	exit.Runtime.CgroupInode = sourcePrepared.Cgroup.Inode

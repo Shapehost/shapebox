@@ -17,12 +17,12 @@ import (
 // integration added after the 15 November reboot inventory and that are not
 // yet parsed or bound to the retained graph, so a root holding any of them is
 // refused before registration. The never-launched resume retirement and
-// disposal families (checkpoint-resume-*) and ordinary launched-resume
-// recovery and failed-copy disposal (ordinary-resume-{recovery,disposals,
-// quarantine}) are supported. Ordinary source cleanup and every transition
-// family stay pending. Support must be added per family with full semantic
-// binding (records, quarantined trees, ownership changes), never by
-// accepting the directory name.
+// disposal families (checkpoint-resume-*), ordinary launched-resume recovery
+// and failed-copy disposal (ordinary-resume-{recovery,disposals,quarantine})
+// and completed ordinary source cleanup (ordinary-resume-cleanups) are
+// supported. Every transition family stays pending. Support must be added per
+// family with full semantic binding (records, quarantined trees, ownership
+// changes), never by accepting the directory name.
 var rebootInventoryPendingFamilies = []string{
 	"checkpoint-transition-ambiguous-disposals",
 	"checkpoint-transition-ambiguous-quarantine",
@@ -33,7 +33,6 @@ var rebootInventoryPendingFamilies = []string{
 	"checkpoint-transition-predecessor-disposals",
 	"checkpoint-transition-quarantine",
 	"checkpoint-transition-retirements",
-	"ordinary-resume-cleanups",
 }
 
 // rebootInventoryPendingPhases are post-15-November records written into the
