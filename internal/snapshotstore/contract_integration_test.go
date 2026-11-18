@@ -74,13 +74,20 @@ func (c contractEnv) purge(t *testing.T) {
 				c.raw.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{Bucket: aws.String(c.bucket), Key: u.Key, UploadId: u.UploadId})
 			}
 		}
-		objects, e := c.raw.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
-		if e != nil {
-			t.Error("cleanup list", e)
-			continue
-		}
-		for _, o := range objects.Contents {
-			c.raw.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: o.Key})
+		// Large inventories span several listing pages; deleting while
+		// listing from the start converges because every page is removed.
+		for {
+			objects, e := c.raw.ListObjectsV2(ctx, &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
+			if e != nil {
+				t.Error("cleanup list", e)
+				break
+			}
+			for _, o := range objects.Contents {
+				c.raw.DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(c.bucket), Key: o.Key})
+			}
+			if !aws.ToBool(objects.IsTruncated) || len(objects.Contents) == 0 {
+				break
+			}
 		}
 		if keys := c.list(t, prefix); len(keys) != 0 {
 			t.Error("cleanup left objects", keys)
@@ -89,15 +96,21 @@ func (c contractEnv) purge(t *testing.T) {
 }
 func (c contractEnv) list(t *testing.T, prefix string) []string {
 	t.Helper()
-	out, e := c.raw.ListObjectsV2(context.Background(), &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)})
-	if e != nil {
-		t.Fatal(e)
-	}
 	var keys []string
-	for _, o := range out.Contents {
-		keys = append(keys, strings.TrimPrefix(aws.ToString(o.Key), c.root))
+	input := &s3.ListObjectsV2Input{Bucket: aws.String(c.bucket), Prefix: aws.String(prefix)}
+	for {
+		out, e := c.raw.ListObjectsV2(context.Background(), input)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, o := range out.Contents {
+			keys = append(keys, strings.TrimPrefix(aws.ToString(o.Key), c.root))
+		}
+		if !aws.ToBool(out.IsTruncated) {
+			return keys
+		}
+		input.ContinuationToken = out.NextContinuationToken
 	}
-	return keys
 }
 
 func contractSource(snapshot string, root, data []byte) snapshotexport.SourceSpec {
