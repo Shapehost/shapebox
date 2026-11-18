@@ -259,8 +259,9 @@ run. PR #417 addresses both.
 
 The QGA payload rows were merged in PR #415 (head `bac5c82d`, merge
 `930cfc6a`) and verified against the files at that merge commit; they are
-unchanged since. The operator helper rows are `<pinned at merge>` of the change
-that made the helpers rerun-agnostic.
+unchanged since. The operator helper rows were pinned at the merge of PR #420
+(head `3a3ebc0a`, merge `994be8a2`), which made the helpers rerun-agnostic, and
+verified against the files at that merge commit.
 
 The scripts that rerun 4 sent or ran are committed in
 [`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
@@ -286,14 +287,14 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `operator/operator_config.py` (read-only validator) | `<pinned at merge>` |
-| `operator/vm.sh` (allowlisted `vmctl user`) | `<pinned at merge>` |
-| `operator/gate-watch.sh` (read-only) | `<pinned at merge>` |
-| `operator/rotation-watch.sh` (read-only) | `<pinned at merge>` |
-| `operator/sampler.sh` (read-only) | `<pinned at merge>` |
-| `operator/run.sh` (one runner invocation) | `<pinned at merge>` |
-| `operator/operator.conf.example` (template, not executed) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` | `<pinned at merge>` |
+| `operator/operator_config.py` (read-only validator) | `0c118315b87dd14943d5373eb39ecda75829a77dd9781f695a9230c45d862ae9` |
+| `operator/vm.sh` (allowlisted `vmctl user`) | `6a2323b2c1d6c25ecb8fb52d202d07098faac490595f742ca87038675a62b117` |
+| `operator/gate-watch.sh` (read-only) | `e5fb4c7019119cb55da3a5924e771d7a5484b48dc51eb0b264833c1e4f24925c` |
+| `operator/rotation-watch.sh` (read-only) | `88bcf5e0febfe33216dd7b2905a0ba84678664f9eac8baa770b9d5042256a768` |
+| `operator/sampler.sh` (read-only) | `e6833355db044defc4dcfb16799046c91f892beeb8844ea112bdd30af6944aab` |
+| `operator/run.sh` (one runner invocation) | `076822e7048137418b37b7e3057154ace6582218f7446b4dfcfb879d93b27362` |
+| `operator/operator.conf.example` (template, not executed) | `de1d7288fd482a255897718eeeff8054b18355433f3ef369fc91239ba93a43a4` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` | `a473348c90d6481b5a447c103586df20679f363156f7db104a88a9ccdaaf3089` |
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
