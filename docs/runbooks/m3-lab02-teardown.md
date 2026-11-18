@@ -107,7 +107,7 @@ step runs in this order. Steps marked *re-verified* re-run the guard first.
 | `03-forwarding-rollback` | `/opt/agents-cloud/bin/vmctl node network-recover --config /etc/agents-cloud-services/network.json`. Before it: vmctl `47ea4c99…` re-verified with root-protected ancestors, the network journal prepared on this boot, and the full runtime drain verifier. After it: the exact `rolled_back`/`owned_same_boot_forwarding` result, `VerifyIPv4ForwardingRolledBack`, and a network journal that differs from the plan only by the two private rollback files |
 | `04-network-unit-stop` | Stops the oneshot (it has no ExecStop). Forwarding must be unchanged afterwards |
 | `05-cp-stop` | `systemctl stop agents-cloud-control-plane.service`. Afterwards no CP process remains and nothing listens on 18443 |
-| `06-paths-settled` | Every tree is re-inventoried. `service-agent` and the runtime tree, which the running node and helper write (for example on hourly certificate rotation), are recorded as settled, under the same owner, kind and shape checks. Every other tree must equal the plan. Drift refuses here, before the database step and before any rename |
+| `06-paths-settled` | The read-only database snapshot is read again and must still equal the plan: the CP served requests until step 05, after the step-00 recheck. Every tree is re-inventoried. `service-agent` and the runtime tree, which the running node and helper write (for example on hourly certificate rotation), are recorded as settled, under the same owner, kind and shape checks. Every other tree must equal the plan. Drift refuses here, before the database step and before any rename |
 | `07-database-dump` | `runuser -u postgres -- pg_dump --format=custom --dbname=ac_m3_fc288b41952c` into `state/database.dump.partial` (root `0600`, at most 1 GiB). The CP must be stopped and the database must have zero connections. The dump must start with `PGDMP`, and `pg_restore --list` must list exactly the catalog's public tables, with `TABLE DATA` for `nodes`, `machines` and `machine_reservations`. It is then made `0400` and renamed to `state/database.dump` |
 | `08-database` | **keep** (default): verifies that the database and role still exist. **drop**: after step 07 only, and only with zero connections, `DROP DATABASE "ac_m3_fc288b41952c"`, then `DROP ROLE "ac_m3_1bb86ccdff71"` once the role owns nothing |
 | `09-anchors` | Creates `/etc/.agents-cloud-recovery-m3-20261118`, `/opt/.agents-cloud-recovery-m3-20261118`, `/var/lib/.agents-cloud-recovery-m3-20261118` and `/var/lib/agents-cloud/.recovery-m3-20261118`. Each goes through a `.creating` name holding `owner.json` bound to the manifest |
@@ -242,8 +242,9 @@ but no completion continues only from a recognized state:
 
 - a unit is either still running its exact identity or already stopped;
 - forwarding is either still prepared or fully rolled back;
-- a dump is either a removable owned `0600` partial file or the final `0400`
-  file, which is re-verified;
+- a dump is either a removable owned partial file (`0600`, or `0400` when the
+  final rename was interrupted) or the final `0400` file, which is
+  re-verified;
 - a drop has either happened or not, and each half is checked separately;
 - a move has its source or its target, never both;
 - the `sshd` comparison recorded before the fragment moved is reused;
@@ -308,10 +309,11 @@ The package test binary also ran `TestRealPostgresAdapter` inside a
   - not-reached with drop: the decision is bound, the database and role are
     dropped after the dump, and ssh is reloaded while active;
   - a revoked node agent in `auto-restart`.
-- **Resume:** apply resumes after interruption at 15 points:
+- **Resume:** apply resumes after interruption at 16 points:
   - before and after the node stop, and after the helper stop;
   - before and after `network-recover`, and after the CP stop;
-  - after the dump write, and after the database drop;
+  - after the dump write, after the dump is made read-only (before its final
+    rename), and after the database drop;
   - at the anchor rename;
   - before and after the fragment move, after the `/etc/agents-cloud` move,
     and before the journal-directory move;
@@ -350,6 +352,9 @@ The package test binary also ran `TestRealPostgresAdapter` inside a
   - a drain refusal (no `network-recover`);
   - drift before any stop, and drift after the stops (caught at
     `06-paths-settled`);
+  - a machine, hold or node change made while the CP still served (after
+    step 00, before step 05), caught at `06-paths-settled` before the dump,
+    any drop or any move (`TestControlPlaneRecheckedAfterStops`);
   - a short or non-custom dump, a live database connection;
   - an interrupted rollback.
 

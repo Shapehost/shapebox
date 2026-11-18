@@ -280,7 +280,7 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
 	fmt.Fprintf(w, "step 04-network-unit-stop: systemctl stop %s (no ExecStop)\n", NetworkUnit)
 	fmt.Fprintf(w, "step 05-cp-stop: systemctl stop %s (exe %s sha256 %s); 127.0.0.1:%d must stop listening\n", CPUnit, ControlPlaneExe, ControlPlaneSHA256, CPPort)
-	fmt.Fprintf(w, "step 06-paths-settled: every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\n")
+	fmt.Fprintf(w, "step 06-paths-settled: read-only database snapshot must still equal the plan; every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\n")
 	fmt.Fprintf(w, "step 07-database-dump: pg_dump --format=custom %s -> %s/%s (root 0400, pg_restore --list verified)\n", DatabaseName, StateDir, dumpName)
 	fmt.Fprintf(w, "step 08-database: keep (default) | drop: DROP DATABASE %q; DROP ROLE %q only after 07 and only when the reviewed plan says drop\n", DatabaseName, DatabaseRole)
 	fmt.Fprintf(w, "step 09-anchors: %s\n", strings.Join(Anchors, " "))

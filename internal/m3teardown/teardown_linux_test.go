@@ -170,6 +170,7 @@ func TestApplyResumesAfterInterruption(t *testing.T) {
 		{"forwarding:after-recover", DatabaseKeep},
 		{stepCPStop + ":after-stop", DatabaseKeep},
 		{"dump:after-write", DatabaseKeep},
+		{"dump:after-chmod", DatabaseDrop},
 		{"database:after-drop-database", DatabaseDrop},
 		{"anchor:before-rename:" + Anchors[0], DatabaseKeep},
 		{"archive:before-rename:" + SSHDFragment, DatabaseKeep},
@@ -511,6 +512,50 @@ func TestApplyRefusals(t *testing.T) {
 			if c.noRecover && f.host.recovers != 0 {
 				t.Fatal("network-recover ran")
 			}
+		})
+	}
+}
+
+// TestControlPlaneRecheckedAfterStops: the control plane keeps serving
+// through the node, helper and forwarding steps, so typed state that changes
+// after 00-workload-recheck must refuse once every service has stopped,
+// before the dump, any drop and any move.
+func TestControlPlaneRecheckedAfterStops(t *testing.T) {
+	changes := map[string]func(h *fakeHost){
+		"machine created": func(h *fakeHost) { h.cp.Machines++; h.cp.MachinesNotDeleted++ },
+		"hold created":    func(h *fakeHost) { h.cp.MachineHolds = 1 },
+		"node changed":    func(h *fakeHost) { h.cp.Nodes[0].Revoked = false; h.cp.Nodes[0].State = "Validating" },
+		"deleted machine": func(h *fakeHost) { h.cp.Machines++ },
+	}
+	for name, change := range changes {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			sha := f.mustPlan(RevocationRevoked, DatabaseDrop)
+			f.env.Fault = func(at string) error {
+				if at == stepNodeStop+":after-stop" {
+					change(f.host)
+				}
+				return nil
+			}
+			_, err := f.apply(sha)
+			if err == nil || !strings.HasPrefix(err.Error(), stepSettled+":") {
+				t.Fatalf("change after the workload recheck not refused at %s: %v", stepSettled, err)
+			}
+			f.nothingMoved()
+			if f.host.stops[CPUnit] != 1 {
+				t.Fatal("refusal did not happen after the control-plane stop")
+			}
+			for _, n := range []string{dumpName, dumpPartialName} {
+				if ok, _ := exists(f.env.path(StateDir + "/" + n)); ok {
+					t.Fatalf("database dumped despite the change: %s", n)
+				}
+			}
+			// Resume keeps refusing.
+			f.env.Fault = nil
+			if _, err = f.apply(sha); err == nil {
+				t.Fatal("resume accepted the changed control-plane state")
+			}
+			f.nothingMoved()
 		})
 	}
 }

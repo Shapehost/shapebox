@@ -341,14 +341,24 @@ func (e *Env) stepRecheck(ctx context.Context, m *Manifest, sha string) error {
 	if err := e.checkLinks(m); err != nil {
 		return err
 	}
-	probe := &Manifest{Revocation: m.Revocation}
-	if err := e.checkControlPlane(ctx, probe); err != nil {
+	cp, err := e.recheckControlPlane(ctx, m)
+	if err != nil {
 		return err
 	}
-	if !reflect.DeepEqual(probe.ControlPlane, m.ControlPlane) || !reflect.DeepEqual(probe.Catalog.RoleDatabases, m.Catalog.RoleDatabases) {
-		return errors.New("control-plane state changed since plan")
+	return e.writeStep(stepRecheck, "done", sha, cp, false)
+}
+
+// recheckControlPlane re-reads the read-only typed workload snapshot and
+// requires it to equal the reviewed plan.
+func (e *Env) recheckControlPlane(ctx context.Context, m *Manifest) (ControlPlaneState, error) {
+	probe := &Manifest{Revocation: m.Revocation}
+	if err := e.checkControlPlane(ctx, probe); err != nil {
+		return ControlPlaneState{}, err
 	}
-	return e.writeStep(stepRecheck, "done", sha, probe.ControlPlane, false)
+	if !reflect.DeepEqual(probe.ControlPlane, m.ControlPlane) || !reflect.DeepEqual(probe.Catalog.RoleDatabases, m.Catalog.RoleDatabases) {
+		return ControlPlaneState{}, errors.New("control-plane state changed since plan")
+	}
+	return probe.ControlPlane, nil
 }
 
 // verifyServiceGone requires the unit stopped, no process of its identity or
@@ -724,8 +734,10 @@ func (e *Env) stepDump(ctx context.Context, m *Manifest, sha string, fwd json.Ra
 		}
 	} else {
 		if ok, _ := exists(e.path(partial)); ok {
+			// Our own partial file: still being written (0600), or made
+			// read-only just before an interrupted final rename (0400).
 			r, err := e.fileRecord(partial, e.rootOnly())
-			if err != nil || r.Mode != 0o600 {
+			if err != nil || (r.Mode != 0o600 && r.Mode != 0o400) {
 				return done, errors.New("foreign partial database dump")
 			}
 			if err = os.Remove(e.path(partial)); err != nil {
@@ -753,6 +765,9 @@ func (e *Env) stepDump(ctx context.Context, m *Manifest, sha string, fwd json.Ra
 			return done, err
 		}
 		if err = os.Chmod(e.path(partial), 0o400); err != nil {
+			return done, err
+		}
+		if err = e.fault("dump:after-chmod"); err != nil {
 			return done, err
 		}
 		if err = e.Rename(e.path(partial), e.path(final)); err != nil {
@@ -901,6 +916,12 @@ func (e *Env) stepSettled(ctx context.Context, m *Manifest, sha string, fwd forw
 		return nil, err
 	}
 	if err := e.requireStoppedUnits(ctx); err != nil {
+		return nil, err
+	}
+	// The control plane served requests until 05-cp-stop, after the
+	// 00-workload-recheck: its typed state must still equal the plan before
+	// the database is dumped (and possibly dropped) and anything is moved.
+	if _, err := e.recheckControlPlane(ctx, m); err != nil {
 		return nil, err
 	}
 	settled, err := e.verifyEntries(m, &fwd)
