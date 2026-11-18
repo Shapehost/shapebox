@@ -213,21 +213,9 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 		return empty, e
 	}
 
-	var busy bool
-	// Unfinished checkpoint resume retirement/disposal and ordinary
-	// recovery/disposal/cleanup authority (migrations 0048-0057) may be attached
-	// to a checkpoint whose own state is already running or retired. Refuse the
-	// fence until each has a durable result rather than stranding it behind
-	// the fence.
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)
- OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
- OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)`, machine, project).Scan(&busy); e != nil {
+	if busy, e := rebootRetirementBusy(ctx, tx, project, machine); e != nil {
 		return empty, e
-	}
-	if busy {
+	} else if busy {
 		return empty, ErrConflict
 	}
 	op, e := id()
@@ -280,6 +268,26 @@ func (s *Store) AdmitRebootRetirement(ctx context.Context, actor, project, machi
 		return empty, e
 	}
 	return c, nil
+}
+
+// rebootRetirementBusy reports unfinished machine authority that a reboot
+// fence would strand. Unfinished checkpoint resume retirement/disposal and
+// ordinary recovery/disposal/cleanup authority (migrations 0048-0057) may be
+// attached to a checkpoint whose own state is already running or retired, so
+// each needs a durable result before the fence. A started publication
+// tombstone collection (0058/0059) of this machine's publications is
+// unfinished remote deletion authority too. Callers hold the machine FOR
+// UPDATE, which serializes with grant paths and collection hand-out.
+func rebootRetirementBusy(ctx context.Context, tx *sql.Tx, project, machine string) (bool, error) {
+	var busy bool
+	e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state NOT IN('running','suspended','retired')) OR EXISTS(SELECT 1 FROM operations WHERE project_id=$2 AND status IN('pending','running') AND desired_state->>'machine_id'=$1)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_retirements x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_recoveries x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_disposals x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM checkpoint_ordinary_resume_cleanups x JOIN machine_checkpoints c ON c.id=x.checkpoint_id WHERE c.machine_id=$1 AND x.result IS NULL)
+ OR EXISTS(SELECT 1 FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$1 AND t.revoked_at IS NULL AND t.collection_started_at IS NOT NULL AND t.collected_at IS NULL)`, machine, project).Scan(&busy)
+	return busy, e
 }
 
 func (s *Store) AuthorizeRebootRetirement(ctx context.Context, leaf *x509.Certificate, operation string) (hostruntime.RebootRetirementExecution, error) {

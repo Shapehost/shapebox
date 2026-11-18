@@ -108,7 +108,32 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-Adapter upload-stage fix and signal audit: PR #390 (head
+**Current pins: executor memory diagnostics, PR #396 (head
+`7df174ce`, merge `f5240336`; adapter `8dc5b595…`, `stage.py` `afa2bdc3…`).** The second step-3 run (07:21–07:36
+UTC on 18 November) failed because the Colima VM's **global** OOM killer killed
+the executor's browser. It was not the container's 768 MiB limit, and not an
+adapter leak. See [Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
+This change rewrites only the adapter (`persistent_workflow_browser.mjs`) and
+the adapter pin in `stage.py`. `executor.py` stays `88d9aa3e…`, so the runner's
+`browser_executor_sha256` is unchanged. Every other row is as before. The
+adapter now:
+
+- refuses a phase before Chromium starts when the VM cannot fund the container,
+  or when `/proc/meminfo` cannot be read (fail closed; deletion is never refused);
+- fails a phase on any renderer crash or browser disconnect, even when every
+  named check already passed;
+- writes `<phase>-browser-progress.json` (stage plus memory) so the record
+  survives a kill;
+- writes the failure record before it closes the browser;
+- sends the cross-project upgrade probe with exactly the supplied CA
+  (`rejectUnauthorized` explicit, so `NODE_TLS_REJECT_UNAUTHORIZED` cannot disable it).
+
+That probe previously used Playwright's Node-side `context.request`, which does
+not trust the private CA. It would have failed every live `cross_project` stage.
+The review commit `7df174ce` changed the adapter; the table rows below are the
+hashes at merge `f5240336` (unchanged at `e1dbbac3`, the #394 merge).
+
+Previous change: adapter upload-stage fix and signal audit, PR #390 (head
 `14b4ecce`, merge `a135272e`). The previous adapter pin
 `78f7619e…` (merged through PR #384, head `57f2468c`, merge `5edcf403`) waited
 for `Upload committed.` after a browser upload, a text the dashboard shows only
@@ -129,8 +154,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
-| `scripts/lab/m3_browser_executor/stage.py` | `86a0136bcbb0af088d834610d9ba97309b5511ca997a174056c00574919dd319` |
-| `scripts/lab/persistent_workflow_browser.mjs` | `f63aaf9a7353f67e08e09db14d496302d03ee7c343dde8944ac48054638d8680` |
+| `scripts/lab/m3_browser_executor/stage.py` | `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1` (was `86a0136b…`) |
+| `scripts/lab/persistent_workflow_browser.mjs` | `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027` (was `f63aaf9a…`) |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
@@ -139,8 +164,97 @@ restaged and validated (7/7), then used for the
 [step-3 run](../reports/m3-lab02-step3-run-2026-11-18.md). That run failed in the
 adapter's browser file stage: the adapter waited for `Upload committed.`, but the
 dashboard shows `Transfer verified.` after a successful upload. PR #390 fixed the
-adapter and replaced those three pins; it has not been run on lab02.
+adapter and replaced those three pins.
+
+**Rerun at 07:21–07:36 UTC on 18 November:** the PR #390 pins (adapter
+`f63aaf9a…`, `stage.py` `86a0136b…`, other rows as above) were restaged
+from `bc40b917` into a new directory. Every hash matched, the manifest had no
+`adapter_source_commit`, and `validate.py` passed 7/7. The single
+[rerun](../reports/m3-lab02-step3-rerun-2026-11-18.md) then failed in the
+`initial` browser phase. The Colima VM's global OOM killer (not the container's
+`--memory 768m` limit) repeatedly killed executor processes, and the container
+exited 137 after 392 s, before any browser file stream opened. PR #396 changed
+the adapter and `stage.py` pins (`executor.py` unchanged); see
+[Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
+Restage and revalidate before another run.
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
+
+### Executor memory and the shared Colima VM
+
+The executor container runs in the `default` Colima VM: 4 GiB (3.8 GiB usable),
+6 CPUs and **no swap**. Unrelated containers (databases with large tmpfs/shm,
+Go builds, test binaries) share that VM. The container's `--memory 768m` caps
+the executor, but nothing reserves VM memory for it.
+
+**Failure of 18 November.** The VM kernel journal shows the facts. Each kill of
+an executor process, from 07:27:03 to 07:32:10 UTC, was a global OOM
+(`constraint=CONSTRAINT_NONE, global_oom`, memcg `ffda8bbe…`):
+
+- renderers at `oom_score_adj` 300, each with only 7–35 MB anon;
+- helpers at `oom_score_adj` 200;
+- finally node (`MainThread`) at 07:32:10, which matches the Docker `die` with exit 137.
+
+Unrelated postgres and Go `compile` processes were killed in the same minutes.
+There was no memcg OOM. Chromium raises its renderers' and helpers'
+`oom_score_adj` itself, so they are the VM's first victims whichever container
+exhausts the VM. A Docker `--oom-score-adj` cannot prevent that. The adapter
+kept its stage only in memory and closed the browser before writing its failure
+record, so nothing was recorded.
+
+**Measured executor footprint.** `scripts/lab/m3_browser_executor/memory_probe.py`
+runs the real executor, guardian, entry and adapter against a loopback synthetic
+control plane that serves the shipped dashboard. It covers all three phases and
+every browser stage, with 64 KiB transfers and a 1280×800 raw RFB desktop.
+Results:
+
+- Non-reclaimable memory (anon + shmem + kernel) peaked at 383–484 MiB.
+- `memory.peak` was 632–723 MiB (666 MiB on the final run); the rest is reclaimable page cache from the
+  Chromium image files.
+- `memory.events` showed `max`=0 and `oom`=0.
+- The memory curve stays flat across phases and during the 41 s desktop
+  renewal. Each phase's probe page is closed, and nothing is retained per stage.
+- No trace or video is recorded, and screenshots go straight to disk.
+- Playwright passes `--disable-dev-shm-usage`, so Chromium's shared memory
+  lives in the `/tmp` tmpfs (at most about 95 MB in use, out of 256 MiB).
+  The 128 MiB `/dev/shm` stays unused.
+- `--disable-gpu` did not reduce the footprint and was not adopted.
+
+**The 768 MiB cap is kept.** The legitimate peak is under it with about 285 MiB
+of headroom for non-reclaimable memory, and memcg reclaim absorbs page cache.
+
+In the same tests, a probe run on the busy VM lost three renderers to a global
+OOM (`oom`=0, `oom_kill`=3). The adapter recorded that failure within seconds,
+classified `browser_process_killed` and naming its stage.
+
+**Before a live step-3 run:**
+
+1. Quiesce the VM for the whole run. Stop or pause unrelated containers, and run no builds or tests in Colima.
+2. Check `colima ssh -- grep MemAvailable /proc/meminfo`. Expect at least 1.2 GiB; the adapter itself requires `768 − current + 256` MiB at each phase start.
+3. Check `colima ssh -- cat /proc/pressure/memory`. Expect `full avg10` near 0.
+4. Run `python3 scripts/lab/m3_browser_executor/memory_probe.py` on that VM. Expect exit 0.
+
+Exit 2 means the VM decided the outcome: either the adapter's admission refused
+the run, or a global OOM killed executor processes. Fix the VM; do not rerun the
+lab workflow yet. A dedicated or larger Colima profile would remove the shared
+constraint. That is an operator decision; this repository changes nothing about
+Colima.
+
+**Diagnostics after any browser failure.** The run directory holds
+`<phase>-browser-progress.json`, which is replaced at each stage and every 5 s.
+It records the stage, the elapsed time, renderer crashes, the admission
+decision, VM `MemAvailable`/PSI and the container's
+`memory.current`/`peak`/`max`/`oom`/`oom_kill`.
+
+`<phase>-browser-failure.json` is written before the browser closes and adds
+the classification:
+
+- `host_memory_unavailable` — admission refused the phase;
+- `browser_process_killed` — a renderer crash or browser disconnect;
+- `browser_timeout`;
+- `browser_check_failed`.
+
+`oom_kill > 0` with `oom = 0` means the VM, not the container limit, killed the
+process. Deletion is never refused for memory.
