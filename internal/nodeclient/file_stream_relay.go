@@ -1,7 +1,6 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -29,7 +28,7 @@ func (c *Client) SetFileStreamHelpers(h FileStreamHelpers) {
 	defer c.mu.Unlock()
 	c.fileStreamHelpers = h
 }
-func (c *Client) fileStreamRelayOnce(parent context.Context) error {
+func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) error {
 	c.mu.Lock()
 	if !c.cfg.FileStreamRelay || c.cfg.HelperSocket == "" {
 		c.mu.Unlock()
@@ -69,27 +68,9 @@ func (c *Client) fileStreamRelayOnce(parent context.Context) error {
 	defer relayConnected(RelayFileStream)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
-	monitor := make(chan struct{})
-	go func() {
-		defer close(monitor)
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				c.mu.Lock()
-				same := node == c.state.NodeID && bytes.Equal(cert, c.state.CertificatePEM)
-				c.mu.Unlock()
-				if !same {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	defer func() { cancel(); <-monitor }()
+	link.up(cert)
+	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
+	defer func() { cancel(); monitor() }()
 	var mu sync.Mutex
 	active := map[string]context.CancelFunc{}
 	activeDone := map[string]chan struct{}{}
@@ -104,6 +85,12 @@ func (c *Client) fileStreamRelayOnce(parent context.Context) error {
 		wg.Wait()
 	}()
 	slots := make(chan struct{}, 4)
+	drained := c.watchRelayDrain(ctx, link, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(slots) == 0 && len(active) == 0
+	}, cancel)
+	defer func() { cancel(); drained() }()
 	var sequence uint64
 	for {
 		var q filestreamrelay.Request
@@ -278,18 +265,7 @@ func (c *Client) RunFileStreamRelay(ctx context.Context, onRetry func()) {
 	if !enabled {
 		return
 	}
-	for ctx.Err() == nil {
-		if c.fileStreamRelayOnce(ctx) != nil && ctx.Err() == nil && onRetry != nil {
-			onRetry()
-		}
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
+	c.runRelay(ctx, c.fileStreamRelayOnce, onRetry)
 }
 
 func closeChannel(c chan struct{}) { close(c) }

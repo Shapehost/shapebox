@@ -1,7 +1,6 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -45,11 +44,21 @@ func terminalRelayNode(req terminalrelay.Request) string {
 // terminalRelaySession owns only in-memory correlations. Disconnect cancels all
 // helper calls and discards responses; it never journals or resends a mutation.
 func terminalRelaySession(parent context.Context, conn *websocket.Conn, node string, helper terminalRelayHelper, current func() bool) error {
+	return terminalRelaySessionDrain(parent, conn, node, helper, current, nil)
+}
+
+// terminalRelaySessionDrain also closes the session through drain once its
+// successor connected and no request is in flight.
+func terminalRelaySessionDrain(parent context.Context, conn *websocket.Conn, node string, helper terminalRelayHelper, current func() bool, drain func(idle func() bool, stop func()) func()) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.CloseNow(); wg.Wait() }()
 	slots := make(chan struct{}, 2)
+	if drain != nil {
+		drained := drain(func() bool { return len(slots) == 0 }, cancel)
+		defer func() { cancel(); drained() }()
+	}
 	var sequence uint64
 	for {
 		req, e := terminalrelay.ReadRequest(ctx, conn)
@@ -108,7 +117,7 @@ func terminalRelaySession(parent context.Context, conn *websocket.Conn, node str
 	}
 }
 
-func (c *Client) terminalRelayOnce(parent context.Context) error {
+func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error {
 	c.mu.Lock()
 	if !c.cfg.TerminalRelay || c.cfg.HelperSocket == "" {
 		c.mu.Unlock()
@@ -134,7 +143,8 @@ func (c *Client) terminalRelayOnce(parent context.Context) error {
 		return errors.New("terminal relay identity unavailable")
 	}
 	// Server-side live identity validation handles revocation. Local rotation
-	// cancels this connection; certificate expiry remains a hard upper bound.
+	// dials a successor first and then drains this connection (relay_handoff.go);
+	// certificate expiry remains a hard upper bound.
 	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
 	defer cancel()
 	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/terminal-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{"agents-cloud-node-terminal-v1"}, CompressionMode: websocket.CompressionDisabled})
@@ -146,27 +156,9 @@ func (c *Client) terminalRelayOnce(parent context.Context) error {
 		return errors.New("terminal relay protocol unavailable")
 	}
 	defer relayConnected(RelayTerminal)()
-	monitorDone := make(chan struct{})
-	go func() {
-		defer close(monitorDone)
-		ticker := time.NewTicker(time.Second)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				c.mu.Lock()
-				same := c.state.NodeID == node && bytes.Equal(cert, c.state.CertificatePEM)
-				c.mu.Unlock()
-				if !same {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	defer func() { cancel(); <-monitorDone }()
+	link.up(cert)
+	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
+	defer func() { cancel(); monitor() }()
 	if pty == nil || discovery == nil {
 		return errors.New("terminal helper unavailable")
 	}
@@ -178,11 +170,12 @@ func (c *Client) terminalRelayOnce(parent context.Context) error {
 			return pty(ctx, socket, q, r.Grant)
 		},
 	}
-	return terminalRelaySession(ctx, conn, node, helper, func() bool {
+	// A rotated certificate for the same node keeps serving until drained.
+	return terminalRelaySessionDrain(ctx, conn, node, helper, func() bool {
 		c.mu.Lock()
 		defer c.mu.Unlock()
-		return c.state.NodeID == node && bytes.Equal(cert, c.state.CertificatePEM)
-	})
+		return c.state.NodeID == node
+	}, func(idle func() bool, stop func()) func() { return c.watchRelayDrain(ctx, link, idle, stop) })
 }
 
 // RunTerminalRelay is opt-in and independent of enrollment/heartbeat and durable
@@ -194,16 +187,5 @@ func (c *Client) RunTerminalRelay(ctx context.Context, onRetry func()) {
 	if !enabled {
 		return
 	}
-	for ctx.Err() == nil {
-		if e := c.terminalRelayOnce(ctx); e != nil && ctx.Err() == nil && onRetry != nil {
-			onRetry()
-		}
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
+	c.runRelay(ctx, c.terminalRelayOnce, onRetry)
 }

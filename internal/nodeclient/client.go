@@ -124,6 +124,8 @@ type Client struct {
 	checkpointRefusalObserver  CheckpointRefusalObserver
 	checkpointRecoveryObserver CheckpointRecoveryObserver
 	checkpointRecoveryCursor   string
+
+	relays relayHandoff
 }
 
 func LoadConfig(path string) (Config, error) {
