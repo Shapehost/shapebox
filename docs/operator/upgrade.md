@@ -91,6 +91,14 @@ rather than summarised.
 
 The plan is advisory. **No installer path consults it**, and nothing stops a host
 change when `allowed` is false ([known gaps](known-gaps.md#upgrade-and-maintenance)).
+Since [PR #368](https://github.com/ccycv/agents-cloud/pull/368) the installer has
+its own node-local preflight instead: `service-plan` and the fresh `service-apply`
+path refuse before any side effect when the runtime workspace is not drained
+(`ErrUpgradeRuntimeNotDrained`) or holds checkpoint history not verified as fully
+collected (`ErrUpgradeCheckpointDependency`) (`internal/serviceinstall/upgrade_preflight.go`).
+The plan also reports `maintenance_mode`; a `draining` node does not get
+`resume_refused_while_cordoned` and its upgrade is refused with
+`node_draining_permits_resume` until it is fully cordoned.
 The drain and upgrade drills that would exercise it on an installed node have not
 run.
 

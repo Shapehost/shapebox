@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"net/netip"
 	"regexp"
 	"strconv"
@@ -26,6 +27,13 @@ type nftPacket struct {
 	proto    string // tcp, udp, icmp
 	dport    int
 	state    string // new, established
+
+	// Offered load of the guest aggregate this packet belongs to, in the
+	// direction of the packet (a steady-state model of nftables limiters: a
+	// "limit rate over N" matches when the offered rate exceeds N, and
+	// "ct count over N" when the guest's tracked flows including this one exceed
+	// N). Zero means idle, so isolation tests are unaffected by limits.
+	byteRate, packetRate, newRate, concurrent int64
 }
 
 // nftFailer is the subset of testing.TB the interpreter needs; a recorder lets
@@ -129,9 +137,41 @@ func (tb nftTable) evalRule(t nftFailer, chain string, rule []string, p nftPacke
 		}
 		return false
 	}
+	number := func(field string) int64 {
+		n, e := strconv.ParseInt(field, 10, 64)
+		if e != nil || n <= 0 {
+			t.Fatalf("%s: unparsable limit %q in %v", chain, field, rule)
+		}
+		return n
+	}
+	newOnly := false // a preceding "ct state new" selects the new-flow rate
 	for i := 0; i < len(rule); {
 		f := rule[i]
 		switch f {
+		case "limit":
+			if i+4 >= len(rule) || rule[i+1] != "rate" || rule[i+2] != "over" {
+				t.Fatalf("%s: unsupported limit form %v", chain, rule)
+			}
+			if rule[i+4] == "bytes/second" {
+				if p.byteRate <= number(rule[i+3]) {
+					return ""
+				}
+				i += 5
+				continue
+			}
+			if !strings.HasSuffix(rule[i+3], "/second") || rule[i+4] != "burst" || i+6 >= len(rule) || rule[i+6] != "packets" {
+				t.Fatalf("%s: unsupported limit form %v", chain, rule)
+			}
+			limit := number(strings.TrimSuffix(rule[i+3], "/second"))
+			number(rule[i+5])
+			rate := p.packetRate
+			if newOnly {
+				rate = p.newRate
+			}
+			if rate <= limit {
+				return ""
+			}
+			i += 7
 		case "iifname", "oifname":
 			got := p.iif
 			if f == "oifname" {
@@ -213,9 +253,20 @@ func (tb nftTable) evalRule(t nftFailer, chain string, rule []string, p nftPacke
 			}
 			i += 3
 		case "ct":
+			if rule[i+1] == "count" {
+				if rule[i+2] != "over" {
+					t.Fatalf("%s: unsupported ct count %v", chain, rule)
+				}
+				if p.concurrent <= number(rule[i+3]) {
+					return ""
+				}
+				i += 4
+				continue
+			}
 			if rule[i+1] != "state" {
 				t.Fatalf("%s: unsupported ct match %v", chain, rule)
 			}
+			newOnly = rule[i+2] == "new"
 			states := strings.Split(rule[i+2], ",")
 			ok := false
 			for _, s := range states {
@@ -313,20 +364,30 @@ type guestTopology struct {
 
 func poolTopology(t *testing.T, slot int) guestTopology {
 	t.Helper()
+	return poolTopologyLimits(t, slot, testGuestLimits)
+}
+
+func poolTopologyLimits(t *testing.T, slot int, limits runtimeprofile.NetworkLimits) guestTopology {
+	t.Helper()
 	a := persistentPoolAddresses(slot)
 	g := guestTopology{slot: slot, a: a, inner: fmt.Sprintf("aci%010d", slot), outer: fmt.Sprintf("aco%010d", slot), uplink: "eth0"}
 	table := fmt.Sprintf("acpn_%010d", slot)
-	g.namespace = parseNftTable(t, poolPolicy(table, "tap0", g.inner, false, a))
-	g.host = parseNftTable(t, poolPolicy(table, g.outer, g.uplink, true, a))
+	g.namespace = parseNftTable(t, poolPolicy(table, "tap0", g.inner, false, a, limits))
+	g.host = parseNftTable(t, poolPolicy(table, g.outer, g.uplink, true, a, limits))
 	return g
 }
 
 func smokeTopology(t *testing.T) guestTopology {
 	t.Helper()
+	return smokeTopologyLimits(t, testGuestLimits)
+}
+
+func smokeTopologyLimits(t *testing.T, limits runtimeprofile.NetworkLimits) guestTopology {
+	t.Helper()
 	a := poolAddresses{PersistentNetworkConfig: PersistentNetworkConfig{GuestIP: "10.250.0.2", Gateway: "10.250.0.1", MAC: "06:00:0a:fa:00:02"}, HostIP: "10.251.0.1", PeerIP: "10.251.0.2", GuestSubnet: "10.250.0.0/30", TransitSubnet: "10.251.0.0/30"}
 	g := guestTopology{a: a, inner: "acismoke0001", outer: "acosmoke0001", uplink: "eth0"}
-	g.namespace = parseNftTable(t, networkPolicy("acsm_smoke", "tap0", g.inner, false))
-	g.host = parseNftTable(t, networkPolicy("acsm_smoke", g.outer, g.uplink, true))
+	g.namespace = parseNftTable(t, networkPolicy("acsm_smoke", "tap0", g.inner, false, limits))
+	g.host = parseNftTable(t, networkPolicy("acsm_smoke", g.outer, g.uplink, true, limits))
 	return g
 }
 

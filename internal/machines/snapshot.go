@@ -148,7 +148,8 @@ func snapshotStopped(ctx context.Context, tx *sql.Tx, m Machine, c Command) (Sto
 	}
 	return result, nil
 }
-func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key string) (Snapshot, bool, error) {
+func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key string) (_ Snapshot, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty Snapshot
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid

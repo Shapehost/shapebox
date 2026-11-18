@@ -195,7 +195,8 @@ func transitionPreparationFresh(ctx context.Context, tx *sql.Tx, r TransitionPre
 // attestation of the full historical/current evidence. The caller must resolve
 // provenance and root/lane references from protected records before approval.
 // No assignment, operation, reservation, machine state or execution grant changes.
-func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project, machine, key, policyID, artifactPolicyID string, evidence hostruntime.CheckpointTransitionEvidence) (TransitionPreparation, bool, error) {
+func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project, machine, key, policyID, artifactPolicyID string, evidence hostruntime.CheckpointTransitionEvidence) (_ TransitionPreparation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero TransitionPreparation
 	if !text(key, 256) || !commandID.MatchString(machine) || !commandID.MatchString(policyID) || !commandID.MatchString(artifactPolicyID) || !evidence.Valid() {
 		return zero, false, ErrInvalid

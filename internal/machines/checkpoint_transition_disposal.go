@@ -111,6 +111,9 @@ func (s *Store) requestTransitionDisposal(ctx context.Context, actor, project, m
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
 		return zero, false, err
 	}
+	if err = bodyRecordOwned(ctx, tx, ownedTransitionLifecycle, terminalID, machine, project); err != nil {
+		return zero, false, err
+	}
 	terminal, err := readTransitionTerminal(ctx, tx, terminalID)
 	if err != nil {
 		return zero, false, err

@@ -33,6 +33,9 @@ import (
 //   - Key flood: 40,000 distinct addresses, one request each.
 //   - Login flood: a distributed set exhausts the global login ceiling while a
 //     returning user signs in from a known address.
+//   - Login page: during an anonymous API flood a browser at a never-seen
+//     address loads the whole login page; during a combined API and login
+//     page flood a known address loads it from the reserve and signs in.
 //
 // Assertions are fairness (the legitimate principal keeps service), attacker
 // admissions within their bucket budgets, and bounded limiter memory. The
@@ -265,6 +268,137 @@ func TestRequestLimitsLoadFairnessAndBoundedMemory(t *testing.T) {
 	}
 	t.Logf("phase 3: %d login attempts from 2000 addresses in %s exhausted the global login ceiling (burst %.0f); %d ran Argon2 (the rest hit the ceiling or the Argon2 concurrency cap); unrecognized address refused, recognized returning user signed in",
 		loginSent.Load(), loginElapsed.Round(time.Millisecond), loginGlobal.burst, loginPassed.Load())
+
+	loginPageLoadPhase(t, f.handler, limits, inProcess, home, credentials("events-http@example.test", eventsPassword))
+}
+
+// loginPageLoadPhase is phase 4 of the harness (real limiter clock; the login
+// throttle clock stays frozen with its global ceiling exhausted by phase 3).
+func loginPageLoadPhase(t *testing.T, h *Handler, limits config.RequestLimits, inProcess func(method, path, remote, cookie string, body []byte) *httptest.ResponseRecorder, home string, login []byte) {
+	paths := loginPagePaths(t, func(p string) (int, string) {
+		w := inProcess("GET", p, "192.0.2.200:1", "", nil)
+		return w.Code, w.Body.String()
+	})
+	want := func(p string) int {
+		switch p {
+		case "/favicon.ico":
+			return 204
+		case "/v1/session":
+			return 401
+		}
+		return 200
+	}
+	loadPage := func(remote string) (refused int, elapsed time.Duration) {
+		start := time.Now()
+		for _, p := range paths {
+			w := inProcess("GET", p, remote, "", nil)
+			if w.Code == 429 {
+				refused++
+			} else if w.Code != want(p) {
+				t.Errorf("login page %s from %s: %d", p, remote, w.Code)
+			}
+		}
+		return refused, time.Since(start)
+	}
+	forged := make([]string, 64)
+	for i := range forged {
+		forged[i], _ = auth.GenerateToken()
+	}
+	apiPaths := []string{"/v1/projects", "/v1/session", "/v1/projects/p/machines"}
+	pagePaths := []string{"/", "/app.js", "/vendor/novnc/core/rfb.js", "/v1/oidc/config"}
+	flood := func(apiWorkers, pageWorkers int, base string, d time.Duration, during func()) (api, apiPassed, page, pagePassed int64, elapsed float64) {
+		var a, ap, p, pp atomic.Int64
+		stop := make(chan struct{})
+		var wg sync.WaitGroup
+		start := time.Now()
+		for g := 0; g < apiWorkers+pageWorkers; g++ {
+			wg.Add(1)
+			go func(g int) {
+				defer wg.Done()
+				for i := g; ; i += apiWorkers + pageWorkers {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					remote := fmt.Sprintf("%s.%d.%d:1", base, (i%5000)/250, (i%5000)%250)
+					if g < apiWorkers {
+						w := inProcess("GET", apiPaths[i%len(apiPaths)], remote, forged[i%len(forged)], nil)
+						a.Add(1)
+						if w.Code != 429 {
+							ap.Add(1)
+						}
+					} else {
+						w := inProcess("GET", pagePaths[i%len(pagePaths)], remote, "", nil)
+						p.Add(1)
+						if w.Code != 429 {
+							pp.Add(1)
+						}
+					}
+				}
+			}(g)
+		}
+		time.Sleep(300 * time.Millisecond)
+		during()
+		time.Sleep(time.Until(start.Add(d)))
+		close(stop)
+		wg.Wait()
+		return a.Load(), ap.Load(), p.Load(), pp.Load(), time.Since(start).Seconds()
+	}
+	budget := func(r ratelimit.Rate, s float64) float64 { return r.Burst + r.PerSecond*s }
+
+	// 4a: anonymous API flood only. A browser at a never-seen address loads
+	// the whole login page: its ceiling is not the flooded one.
+	var freshRefused int
+	var freshTook time.Duration
+	api, apiPassed, _, _, elapsed := flood(16, 0, "198.22", 2*time.Second, func() { freshRefused, freshTook = loadPage("192.0.2.150:1") })
+	if freshRefused != 0 {
+		t.Errorf("fresh browser refused %d of %d login page requests during an anonymous API flood", freshRefused, len(paths))
+	}
+	if float64(apiPassed) > budget(limits.AnonymousGlobal, elapsed) {
+		t.Errorf("API flood passed %d > anonymous budget %.0f", apiPassed, budget(limits.AnonymousGlobal, elapsed))
+	}
+	t.Logf("phase 4a (%.1fs): anonymous API flood %d sent (%.0f/s), %d passed (budget %.0f); fresh never-seen address loaded all %d login page requests in %s, none refused",
+		elapsed, api, float64(api)/elapsed, apiPassed, budget(limits.AnonymousGlobal, elapsed), len(paths), freshTook.Round(time.Millisecond))
+
+	// 4b: API flood and login page flood together. The known address (phase
+	// 3's successful login) loads the page from the reserve and signs in; an
+	// unknown address competes with the flood (residual, measured only).
+	h.limits.mu.Lock()
+	reservedBefore := h.limits.pageReserved
+	h.limits.mu.Unlock()
+	var knownRefused, unknownRefused int
+	var knownTook time.Duration
+	var signedIn, session int
+	api, apiPassed, page, pagePassed, elapsed := flood(8, 8, "198.23", 2*time.Second, func() {
+		unknownRefused, _ = loadPage("192.0.2.151:1")
+		knownRefused, knownTook = loadPage(home)
+		w := inProcess("POST", "/v1/login", home, "", login)
+		signedIn = w.Code
+		if w.Code == 200 {
+			var cookie string
+			for _, c := range w.Result().Cookies() {
+				if c.Name == "agents-cloud-dev" {
+					cookie = c.Value
+				}
+			}
+			session = inProcess("GET", "/v1/session", home, cookie, nil).Code
+		}
+	})
+	h.limits.mu.Lock()
+	reserved := h.limits.pageReserved - reservedBefore
+	h.limits.mu.Unlock()
+	if knownRefused != 0 || signedIn != 200 || session != 200 {
+		t.Errorf("known address during a login page flood: %d of %d page requests refused, login %d, session %d", knownRefused, len(paths), signedIn, session)
+	}
+	if float64(pagePassed) > budget(limits.LoginPageGlobal, elapsed) || float64(apiPassed) > budget(limits.AnonymousGlobal, elapsed) {
+		t.Errorf("flood admissions above budgets: page %d (budget %.0f), API %d (budget %.0f)", pagePassed, budget(limits.LoginPageGlobal, elapsed), apiPassed, budget(limits.AnonymousGlobal, elapsed))
+	}
+	if reserved == 0 || float64(reserved) > budget(loginPageReserve, elapsed) || reserved > uint64(len(paths)) {
+		t.Errorf("reserve admitted %d (one page load is %d requests)", reserved, len(paths))
+	}
+	t.Logf("phase 4b (%.1fs): API flood %d sent, %d passed (budget %.0f); login page flood %d sent (%.0f/s) from unknown addresses, %d passed (budget %.0f); unknown fresh address: %d of %d page requests refused; known address: all %d served in %s (%d from the reserve), signed in and reached the dashboard",
+		elapsed, api, apiPassed, budget(limits.AnonymousGlobal, elapsed), page, float64(page)/elapsed, pagePassed, budget(limits.LoginPageGlobal, elapsed), unknownRefused, len(paths), len(paths), knownTook.Round(time.Millisecond), reserved)
 }
 
 // A recognized session keeps working after logout only as an anonymous

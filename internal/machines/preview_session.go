@@ -42,6 +42,9 @@ type PreviewSession struct {
 	RouteID      string    `json:"route_id"`
 	ExpectedHost string    `json:"expected_host"`
 	ExpiresAt    time.Time `json:"expires_at"`
+	// UserID is the route's issuing user; the preview gateway classifies the
+	// new session for request limits. It is never serialized.
+	UserID string `json:"-"`
 }
 type PreviewAttachment struct {
 	Identity  guestpreview.Identity `json:"identity"`
@@ -175,7 +178,7 @@ func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (P
 	if n != 1 {
 		return out, ErrConflict
 	}
-	out = PreviewSession{sid, sessionToken, route, host, until.UTC()}
+	out = PreviewSession{ID: sid, Token: sessionToken, RouteID: route, ExpectedHost: host, ExpiresAt: until.UTC(), UserID: r.UserID}
 	return out, tx.Commit()
 }
 func previewStoredAuthority(ctx context.Context, tx *sql.Tx, route, host string, fresh bool) (PreviewRoute, error) {

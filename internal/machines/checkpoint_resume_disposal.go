@@ -66,7 +66,8 @@ func resumeDisposalAllocation(ctx context.Context, tx *sql.Tx, cp CheckpointOper
 	}
 	return "", 0, ErrConflict
 }
-func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, machine, key, retirementID string) (ResumeDisposalOperation, bool, error) {
+func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, machine, key, retirementID string) (_ ResumeDisposalOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero ResumeDisposalOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !commandID.MatchString(retirementID) || !text(key, 256) {
 		return zero, false, ErrInvalid
@@ -115,6 +116,9 @@ func (s *Store) DisposeCheckpointResume(ctx context.Context, actor, project, mac
 	}
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 AND desired_state<>'reboot_fenced' FOR UPDATE`, machine).Scan(&machine); e != nil {
 		return zero, false, ErrConflict
+	}
+	if e = bodyRecordOwned(ctx, tx, ownedResumeRetirement, retirementID, machine, project); e != nil {
+		return zero, false, e
 	}
 	var checkpointID string
 	if e = tx.QueryRowContext(ctx, `SELECT checkpoint_id FROM checkpoint_resume_retirements WHERE operation_id=$1 AND result IS NOT NULL`, retirementID).Scan(&checkpointID); e != nil {
@@ -257,7 +261,8 @@ func (s *Store) CompleteCheckpointResumeDisposal(ctx context.Context, leaf *x509
 	r.Result = &input
 	return r, false, tx.Commit()
 }
-func (s *Store) GetCheckpointResumeDisposal(ctx context.Context, actor, project, machine, operation string) (ResumeDisposalOperation, error) {
+func (s *Store) GetCheckpointResumeDisposal(ctx context.Context, actor, project, machine, operation string) (_ ResumeDisposalOperation, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero ResumeDisposalOperation
 	if !commandID.MatchString(machine) || !commandID.MatchString(operation) {
 		return zero, ErrInvalid

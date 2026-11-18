@@ -10,7 +10,8 @@ import (
 )
 
 // Start creates a new same-node incarnation; it never reopens an old command.
-func (s *Store) Start(ctx context.Context, actor, project, machine, key string) (Machine, bool, error) {
+func (s *Store) Start(ctx context.Context, actor, project, machine, key string) (_ Machine, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty Machine
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid

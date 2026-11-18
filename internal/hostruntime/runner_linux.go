@@ -209,12 +209,13 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	netCreated = true
 	if p.RestrictedNetwork {
 		if p.qualificationNetwork {
-			poolNetwork, err = NewPersistentNetwork(p.networkWorkspace, id, namespace)
+			poolNetwork, err = newProfilePersistentNetwork(p, id, namespace)
 			if err == nil {
 				err = poolNetwork.Setup(ctx, p.UID)
 			}
 		} else {
 			network = newSmokeNetwork(id, namespace)
+			network.limits = p.RuntimeShape().EffectiveNetworkLimits()
 			err = network.setup(ctx, p.UID)
 		}
 		if err != nil {

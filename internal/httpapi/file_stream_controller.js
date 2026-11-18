@@ -198,14 +198,33 @@ function receipt(r, d, state) {
     fail();
 }
 const id = (x) => typeof x === "string" && /^[0-9a-f]{32}$/.test(x);
+// The control plane answers 503 node_relay_reconnecting (Retry-After) when the
+// node relay connection carrying a request ended, for example during the
+// node's certificate rotation. Only requests that are safe to repeat for the
+// same transfer are retried, at most RELAY_RETRIES times: status reads,
+// prepare (which looks up an acknowledged guest stage first) and stream
+// tickets. Admission, commit and release are never retried automatically.
+export const RELAY_RETRIES = 2;
+export const relayReconnecting = (error) =>
+  error?.status === 503 && error?.message === "node_relay_reconnecting";
+export function relayRetryDelay(error, attempt) {
+  const advertised = Number(error?.retryAfter);
+  const base =
+    Number.isFinite(advertised) && advertised > 0 && advertised <= 5
+      ? advertised
+      : 1;
+  return Math.min(base * 1000 * 2 ** attempt, 4000);
+}
 export class FileStreamController {
   constructor({
     request,
     webSocket,
     onChange = () => {},
     onDownload = () => {},
+    sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   }) {
     this.request = request;
+    this.sleep = sleep;
     this.factory = webSocket || ((url, p) => new WebSocket(url, p));
     this.onChange = onChange;
     this.onDownload = onDownload;
@@ -225,10 +244,27 @@ export class FileStreamController {
   check(e) {
     if (e !== this.epoch) throw new Error("Transfer canceled");
   }
-  async call(path, body, e) {
-    const result = await this.request(path, body);
-    this.check(e);
-    return result;
+  async call(path, body, e, idempotent = false) {
+    for (let attempt = 0; ; attempt++) {
+      let result;
+      try {
+        result = await this.request(path, body);
+      } catch (error) {
+        if (
+          !idempotent ||
+          attempt >= RELAY_RETRIES ||
+          !relayReconnecting(error) ||
+          e !== this.epoch
+        )
+          throw error;
+        this.emit("reconnecting", { attempt: attempt + 1 });
+        await this.sleep(relayRetryDelay(error, attempt));
+        this.check(e);
+        continue;
+      }
+      this.check(e);
+      return result;
+    }
   }
   async upload({ project, machine, file, name, key }) {
     return this.start({ project, machine, file, name, key, action: "put" });
@@ -278,7 +314,7 @@ export class FileStreamController {
       this.active.record = admitted.transfer;
       const path = base + "/" + admitted.transfer.id;
       this.active.path = path;
-      const prepared = await this.call(path + "/prepare", {}, e);
+      const prepared = await this.call(path + "/prepare", {}, e, true);
       this.active.record = prepared;
       await this.transfer(prepared, e);
       this.check(e);
@@ -302,7 +338,7 @@ export class FileStreamController {
       !/^[0-9a-f]{64}$/.test(d.content_sha256)
     )
       fail();
-    const ticket = await this.call(a.path + "/tickets", {}, e);
+    const ticket = await this.call(a.path + "/tickets", {}, e, true);
     const url = new URL(
       a.path + "/stream",
       globalThis.location?.href || "https://localhost",
@@ -495,7 +531,7 @@ export class FileStreamController {
         a.record = admitted.transfer;
         a.path = a.base + "/" + a.record.id;
       }
-      let r = await this.call(a.path, undefined, e);
+      let r = await this.call(a.path, undefined, e, true);
       if (r.phase === "committed") {
         this.validateTerminal(r);
         if (!r.descriptor) fail();
@@ -511,7 +547,7 @@ export class FileStreamController {
         if (r.phase !== "releasing") this.active = null;
         return;
       }
-      r = await this.call(a.path + "/prepare", {}, e);
+      r = await this.call(a.path + "/prepare", {}, e, true);
       a.record = r;
       if (r.phase === "prepared" && a.q.action === "put") {
         const committed = await this.call(a.path + "/commit", {}, e);
@@ -566,7 +602,7 @@ export class FileStreamController {
     const a = this.active;
     if (!a?.path) throw new Error("No admitted transfer");
     const e = this.epoch;
-    const record = await this.call(a.path, undefined, e);
+    const record = await this.call(a.path, undefined, e, true);
     if (["released", "canceled", "committed"].includes(record.phase))
       this.validateTerminal(record);
     a.record = record;

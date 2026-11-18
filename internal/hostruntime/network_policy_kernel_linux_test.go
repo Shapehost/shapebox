@@ -71,8 +71,8 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	k.internet()
 	for _, slot := range slots {
 		a := persistentPoolAddresses(slot)
-		k.nft(k.vm(slot), poolPolicy("acpn_test", "tap0", k.inner(slot), false, a))
-		k.nft("", poolPolicy(fmt.Sprintf("acph_%d", slot), k.outer(slot), "acupl", true, a))
+		k.nft(k.vm(slot), poolPolicy("acpn_test", "tap0", k.inner(slot), false, a, testGuestLimits))
+		k.nft("", poolPolicy(fmt.Sprintf("acph_%d", slot), k.outer(slot), "acupl", true, a, testGuestLimits))
 	}
 	g1, g2 := persistentPoolAddresses(1), persistentPoolAddresses(2)
 	listen := map[string][]string{

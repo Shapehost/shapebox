@@ -1,7 +1,6 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -27,7 +26,7 @@ func (c *Client) SetDesktopHelpers(h DesktopHelpers) {
 	defer c.mu.Unlock()
 	c.desktopHelpers = h
 }
-func (c *Client) desktopRelayOnce(parent context.Context) error {
+func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error {
 	c.mu.Lock()
 	if !c.cfg.DesktopRelay || c.cfg.HelperSocket == "" {
 		c.mu.Unlock()
@@ -67,27 +66,9 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 	defer relayConnected(RelayDesktop)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
-	monitor := make(chan struct{})
-	go func() {
-		defer close(monitor)
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				c.mu.Lock()
-				same := node == c.state.NodeID && bytes.Equal(cert, c.state.CertificatePEM)
-				c.mu.Unlock()
-				if !same {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	defer func() { cancel(); <-monitor }()
+	link.up(cert)
+	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
+	defer func() { cancel(); monitor() }()
 	var mu sync.Mutex
 	active := map[string]context.CancelFunc{}
 	var wg sync.WaitGroup
@@ -101,6 +82,12 @@ func (c *Client) desktopRelayOnce(parent context.Context) error {
 		wg.Wait()
 	}()
 	slots := make(chan struct{}, 4)
+	drained := c.watchRelayDrain(ctx, link, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(slots) == 0 && len(active) == 0
+	}, cancel)
+	defer func() { cancel(); drained() }()
 	var sequence uint64
 	for {
 		var q desktoprelay.Request
@@ -234,16 +221,5 @@ func (c *Client) RunDesktopRelay(ctx context.Context, onRetry func()) {
 	if !enabled {
 		return
 	}
-	for ctx.Err() == nil {
-		if c.desktopRelayOnce(ctx) != nil && ctx.Err() == nil && onRetry != nil {
-			onRetry()
-		}
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
+	c.runRelay(ctx, c.desktopRelayOnce, onRetry)
 }

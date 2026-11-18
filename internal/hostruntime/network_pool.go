@@ -2,6 +2,7 @@ package hostruntime
 
 import (
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"path/filepath"
 	"strings"
 )
@@ -69,8 +70,8 @@ func persistentPreferredSlot(used map[int]bool, previous int) int {
 // poolPolicy derives the per-slot guest policy from the smoke policy by binding the
 // slot guest address and MAC. It is portable so rule-level isolation tests run on
 // every development platform; only installation is Linux-specific.
-func poolPolicy(table, ingress, egress string, outer bool, a poolAddresses) string {
-	policy := strings.NewReplacer("10.250.0.2", a.GuestIP, "06:00:0a:fa:00:02", a.MAC).Replace(networkPolicy(table, ingress, egress, outer))
+func poolPolicy(table, ingress, egress string, outer bool, a poolAddresses, limits runtimeprofile.NetworkLimits) string {
+	policy := strings.NewReplacer("10.250.0.2", a.GuestIP, "06:00:0a:fa:00:02", a.MAC).Replace(networkPolicy(table, ingress, egress, outer, limits))
 	if !outer {
 		policy = strings.Replace(policy, "counter mac_spoof_drops { }", "counter mac_spoof_drops { }\n counter mac_spoof_ipv4_drops { }", 1)
 		generic := fmt.Sprintf("iifname \"tap0\" ether saddr != %s counter name mac_spoof_drops drop", a.MAC)

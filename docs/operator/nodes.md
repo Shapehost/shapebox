@@ -131,8 +131,15 @@ vmctl user node-capacity-set … --node ID --request NAME --spec-stdin < capacit
 New placements skip the node (`internal/machines/admission.go`). Suspend
 (`internal/machines/checkpoint.go`), checkpoint resume and cold checkpoint
 recovery also refuse a node in maintenance.
-**There is no drain-only mode**, so resume suspended machines *before* you
-cordon ([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
+A drain-only mode exists in source since
+[PR #368](https://github.com/ccycv/agents-cloud/pull/368) (migration
+`0061_node_drain_mode`): `vmctl user node-maintenance-set --node N --from X --to Y`
+moves a node `active→draining`, `active→cordoned`, `draining→cordoned` or
+`cordoned→draining`. While `draining`, machines already on the node can still
+resume on the same host, snapshot and publish; everything else above is refused.
+Leaving maintenance still goes through `node-capacity-set`. The drain drill has
+not run on an installed node
+([upgrade](upgrade.md#suspended-ram-checkpoints-restrict-host-changes)).
 `vmctl user node-maintenance-plan --node ID` reports whether the node is
 cordoned and what still blocks a drain ([maintenance plan](upgrade.md#maintenance-plan)).
 Disks move between nodes only through an explicit snapshot publication and
@@ -143,8 +150,10 @@ restore. RAM checkpoints never move. No live migration exists.
 - Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
   `ca-key.pem`. Only `ca.pem` goes to nodes.
 - Execution signing key: the control plane signs runtime grants with
-  `execution_signing_key_file`. Each node's runtime trust document pins exactly
-  **one** public key. After a *scheduled* replacement, list the replaced public
+  `execution_signing_key_file`. Each node's runtime trust document pins one
+  current public key and, since
+  [PR #368](https://github.com/ccycv/agents-cloud/pull/368), up to four
+  `retired_public_keys` for verification only, selected by the grant's `key_id`. After a *scheduled* replacement, list the replaced public
   key in the control-plane field `execution_retired_public_keys` (unpadded
   base64url Ed25519, at most four, distinct from the current key). Those keys
   only re-verify grants the control plane retained earlier. They never authorize

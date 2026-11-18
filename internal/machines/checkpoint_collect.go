@@ -17,7 +17,8 @@ import (
 // CollectCheckpoint retires one consumed historical generation. A later durable
 // suspend receipt must prove the exact consumer exited; current machine state and
 // its reservations are never changed by collection.
-func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpointID, key string) (CheckpointOperation, bool, error) {
+func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpointID, key string) (_ CheckpointOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(checkpointID) || !text(key, 256) {
 		return empty, false, ErrInvalid
