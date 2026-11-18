@@ -4,6 +4,20 @@
 // directory) and fakes the session, inventory, terminal, file-stream and
 // desktop (RFB 3.8, security None, raw encoding) protocols that the adapter
 // drives. Loopback TLS only; the probe supplies a throwaway CA and server key.
+//
+// The desktop is one machine-wide scene modelled on the actual image (Xfce from
+// build-desktop-rootfs.sh, no xfce4-appfinder): top panel with a clock, bottom
+// dock whose Terminal launcher opens a terminal, Ctrl+Alt+T opening a terminal,
+// and a fixed 128x128 animated region that keeps framebuffer traffic flowing.
+// Keys reach only the focused terminal; a new terminal takes focus when it maps.
+// The desktop terminal executes exactly the adapter's marker and Firefox lines,
+// and the dashboard terminal evaluates the adapter's marker and Firefox checks
+// against that scene, so a keystroke typed before a window exists is lost.
+// cfg.desktop (all optional): terminal_delay_ms (default 1500), terminal
+// ('never' to never map one), shortcut (false disables Ctrl+Alt+T), dock (false
+// disables the dock), appfinder (true maps an Alt+F2 launcher), focus_new
+// (false: a new terminal needs a click), inert (true: terminals ignore keys),
+// firefox_delay_ms (default 1500).
 import https from 'node:https';
 import {readFileSync,existsSync} from 'node:fs';
 import {resolve,extname} from 'node:path';
@@ -19,6 +33,7 @@ const cfg=JSON.parse(readFileSync(configFile,'utf8'));
 // cfg: {project, foreign, machine, template, node, users:{operator,viewer,foreign}, fb:{w,h}}
 const P=cfg.project,F=cfg.foreign,M=cfg.machine;
 let generation=1,running=true,deleted=false;
+const D={terminal_delay_ms:1500,firefox_delay_ms:1500,shortcut:true,dock:true,appfinder:false,focus_new:true,...(cfg.desktop||{})};
 const log=(...a)=>{if(process.env.MEMORY_PROBE_VERBOSE)console.error(new Date().toISOString(),...a);};
 const stats={requests:0,terminalReads:0,desktopFrames:0,desktopBytes:0,transfers:0};
 const sha=b=>createHash('sha256').update(b).digest('hex');
@@ -55,7 +70,69 @@ function wsAccept(req,socket,protocol){
 }
 function refuse(socket,status){socket.end('HTTP/1.1 '+status+' Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');}
 
-// ---- terminal fake: echoing tty that answers the adapter's WF_DONE marker ----
+// ---- desktop scene (machine-wide; reset by stop/start/delete) ----
+const W=cfg.fb.w,H=cfg.fb.h,fb=Buffer.alloc(W*H*4);
+const dock={x:520,y:754,w:240,h:46},dockTerminal={x:548,y:758,w:40,h:36},animation={x:1100,y:560,w:128,h:128},clock={x:1130,y:4,w:60,h:18};
+let scene,timers=[];
+const desktopSockets=new Set();
+// Counters are cumulative for the process; the scene itself resets per boot.
+function resetScene(){for(const t of timers)clearTimeout(t);timers=[];scene={windows:[],focus:null,files:new Map(),firefox:false,launcher:null,mods:new Set(),buttons:0,stats:scene?.stats||{terminals:0,shortcut:0,dock:0,alt_f2:0,lost_keys:0,markers:0}};paint();}
+function later(ms,fn){const t=setTimeout(()=>{timers.splice(timers.indexOf(t),1);fn();},ms);timers.push(t);}
+function fill(x,y,w,h,[r,g,b]){for(let yy=Math.max(0,y);yy<Math.min(H,y+h);yy++)for(let xx=Math.max(0,x);xx<Math.min(W,x+w);xx++){const i=4*(yy*W+xx);fb[i]=b;fb[i+1]=g;fb[i+2]=r;fb[i+3]=0;}}
+function damage(x,y,w,h){const r={x:Math.max(0,x),y:Math.max(0,y),w:Math.min(W,x+w)-Math.max(0,x),h:Math.min(H,y+h)-Math.max(0,y)};if(r.w<=0||r.h<=0)return;for(const s of desktopSockets)s.damage(r);}
+const glyph=(win,i)=>({x:win.x+6+(i%90)*8,y:win.y+26+Math.floor(i/90)%30*16,w:6,h:12});
+function drawWindow(win){fill(win.x,win.y,win.w,20,[220,220,220]);fill(win.x,win.y+20,win.w,win.h-20,win.kind==='firefox'?[250,250,250]:win.kind==='launcher'?[200,200,210]:[0,0,0]);for(let i=0;i<win.text.length;i++){const g=glyph(win,i);fill(g.x,g.y,g.w,g.h,[230,230,230]);}}
+// One glyph cell changes per keystroke, as a VNC server would report it.
+function drawGlyph(win,i,colour){const g=glyph(win,i);fill(g.x,g.y,g.w,g.h,colour);damage(g.x,g.y,g.w,g.h);}
+function paint(){fill(0,0,W,H,[22,34,51]);fill(0,0,W,26,[240,240,240]);fill(dock.x,dock.y,dock.w,dock.h,[235,235,235]);fill(dockTerminal.x,dockTerminal.y,dockTerminal.w,dockTerminal.h,[40,44,52]);for(const w of scene?.windows||[])drawWindow(w);if(scene?.launcher)drawWindow(scene.launcher);damage(0,0,W,H);}
+// Like xfwm4 placement, a later terminal is offset well clear of the previous one.
+function openTerminal(){if(D.terminal==='never')return;later(D.terminal_delay_ms,()=>{const n=scene.windows.filter(w=>w.kind==='terminal').length;const win={kind:'terminal',x:2+(n%3)*220,y:28+(n%3)*110,w:825,h:513,text:''};scene.windows.push(win);scene.stats.terminals++;if(D.focus_new)scene.focus=win;drawWindow(win);damage(win.x,win.y,win.w,win.h);});}
+function closeLauncher(){if(!scene.launcher)return;scene.launcher=null;if(scene.focus?.kind==='launcher')scene.focus=null;paint();}
+// Exactly the lines the adapter types into the desktop terminal.
+function execute(line){
+ const marker=/^printf %s '([0-9a-f]{32})' > '(\/tmp\/workflow-control-[0-9a-f]{32})'$/.exec(line);
+ if(marker){scene.files.set(marker[2],marker[1]);scene.stats.markers++;return;}
+ if(line==='nohup firefox about:blank >/dev/null 2>&1 &')later(D.firefox_delay_ms,()=>{scene.firefox=true;const win={kind:'firefox',x:300,y:100,w:900,h:600,text:''};scene.windows.push(win);drawWindow(win);damage(win.x,win.y,win.w,win.h);});
+}
+const printable=k=>k>=0x20&&k<=0x7e?String.fromCharCode(k):null;
+function key(down,sym){log('key',down,sym.toString(16),[...scene.mods].join('+'));
+ const mod={0xffe3:'ctrl',0xffe4:'ctrl',0xffe9:'alt',0xffea:'alt',0xffe7:'alt',0xffe1:'shift',0xffe2:'shift'}[sym];
+ if(mod){down?scene.mods.add(mod):scene.mods.delete(mod);return;}
+ if(!down)return;
+ if(scene.mods.has('ctrl')&&scene.mods.has('alt')&&(sym===0x74||sym===0x54)){scene.stats.shortcut++;if(D.shortcut)openTerminal();return;}
+ if(scene.mods.has('alt')&&sym===0xffbf){scene.stats.alt_f2++;if(D.appfinder)later(300,()=>{scene.launcher={kind:'launcher',x:440,y:300,w:400,h:100,text:''};scene.focus=scene.launcher;drawWindow(scene.launcher);damage(440,300,400,100);});return;}
+ const win=scene.focus;if(!win||scene.mods.has('ctrl')||scene.mods.has('alt')||(D.inert&&win.kind==='terminal')){scene.stats.lost_keys++;return;}
+ if(sym===0xff1b&&win.kind==='launcher'){closeLauncher();return;}
+ if(sym===0xff0d){const line=win.text.slice(win.text.lastIndexOf('\n')+1);if(win.kind==='launcher'){closeLauncher();if(line==='xfce4-terminal --disable-server')openTerminal();return;}if(win.kind==='terminal'){win.text+='\n';execute(line);}return;}
+ if(sym===0xff08){if(win.text){win.text=win.text.slice(0,-1);drawGlyph(win,win.text.length,[0,0,0]);}return;}
+ const c=printable(sym);if(c===null)return;win.text+=c;drawGlyph(win,win.text.length-1,[230,230,230]);
+}
+function pointer(mask,x,y){
+ const pressed=(mask&1)&&!(scene.buttons&1);scene.buttons=mask;if(!pressed)return;
+ const inside=r=>x>=r.x&&x<r.x+r.w&&y>=r.y&&y<r.y+r.h;
+ if(D.dock&&inside(dockTerminal)){scene.stats.dock++;openTerminal();return;}
+ const hit=[...scene.windows].reverse().find(inside);scene.focus=hit||null;
+}
+let tick=0;setInterval(()=>{if(!desktopSockets.size)return;tick++;fill(animation.x,animation.y,animation.w,animation.h,[tick*7&255,tick*13&255,tick*29&255]);damage(animation.x,animation.y,animation.w,animation.h);if(tick%100===0){fill(clock.x,clock.y,clock.w,clock.h,[tick/100*40&255,80,80]);damage(clock.x,clock.y,clock.w,clock.h);}},100).unref();
+resetScene();
+
+// ---- dashboard terminal fake: echoing tty that executes the adapter's checks ----
+// Unquotes `sh -c '<script>'` as typed by the adapter. Marker and Firefox checks
+// are evaluated against the desktop scene; every other command succeeds.
+function unquote(line){const m=/^sh -c (.*)$/.exec(line);if(!m)return null;let out='',s=m[1],i=0;while(i<s.length){if(s[i]==="'"){const e=s.indexOf("'",i+1);if(e<0)return null;out+=s.slice(i+1,e);i=e+1;}else if(s[i]==='\\'){out+=s[i+1];i+=2;}else return null;}return out;}
+function holds(script){
+ const marker=/test "\$\(cat '(\/tmp\/workflow-control-[0-9a-f]{32})'(?: 2>\/dev\/null)?\)" = '([0-9a-f]{32})'/.exec(script);
+ if(marker)return scene.files.get(marker[1])===marker[2];
+ if(script.includes('-contentproc'))return scene.firefox;
+ return true;
+}
+function answer(line){
+ const script=unquote(line);if(script===null)return '';
+ const nonce=/ '([0-9a-f]{24})'$/.exec(script)?.[1];if(!nonce)return '';
+ if(script.startsWith('if '))return '\r\n'+(holds(script.slice(3,script.indexOf('; then ')))?'WF_OK_':'WF_NO_')+nonce+'\r\n';
+ if(script.startsWith('set -eu; ')&&script.includes("'WF_DONE_'"))return holds(script)?'\r\nWF_DONE_'+nonce+'\r\n':'\r\n';
+ return '';
+}
 function terminalSocket(ws,t){
  let stage=0;const resp=(extra,req)=>({version:1,session_id:t.id,agent_epoch:t.epoch,request_sha256:sha(req),status:'running',next_sequence:t.sequence,first_offset:0,next_offset:t.out.length,...extra});
  ws.onmessage=raw=>{const req=raw.toString();const f=JSON.parse(req);
@@ -64,29 +141,35 @@ function terminalSocket(ws,t){
    const send=()=>ws.send(JSON.stringify(resp({first_offset:0,next_offset:from+bytes.length,...(bytes.length?{data:bytes.toString('base64')}:{})},req)));
    if(bytes.length)send();else setTimeout(()=>{if(t.out.length>from){const b=t.out.subarray(from,Math.min(t.out.length,from+12000));ws.send(JSON.stringify(resp({next_offset:from+b.length,data:b.toString('base64')},req)));}else send();},50);return;}
   if(f.op==='input'){const bytes=Buffer.from(f.data,'base64');t.sequence=f.sequence+1;
-   for(const c of bytes){if(c===13){const line=t.line;t.line='';let out='\r\n';const m=/WF_DONE_['\\ ]+([0-9a-f]{24})/.exec(line);if(m)out+='\r\nWF_DONE_'+m[1]+'\r\n';t.write(out+'$ ');}else{t.line+=String.fromCharCode(c);t.write(String.fromCharCode(c));}}
+   for(const c of bytes){if(c===13){const line=t.line;t.line='';t.write('\r\n'+answer(line)+'$ ');}else{t.line+=String.fromCharCode(c);t.write(String.fromCharCode(c));}}
    ws.send(JSON.stringify(resp({},req)));return;}
   if(f.op==='resize'){t.sequence=f.sequence+1;ws.send(JSON.stringify(resp({rows:f.rows,cols:f.cols},req)));return;}
   if(f.op==='close'){ws.send(JSON.stringify({...resp({},req),status:'closed',closed:true}));return;}
  };
 }
 
-// ---- desktop fake: RFB 3.8, security None, raw encoding ----
+// ---- desktop fake: RFB 3.8, security None, raw encoding of the scene ----
+// A held incremental request is answered as soon as the scene changes, like a
+// real VNC server; a full request always gets the whole framebuffer.
 function desktopSocket(ws,d,role){
- const W=cfg.fb.w,H=cfg.fb.h;let step=0,rfb=Buffer.alloc(0),pending=null,tick=0;d.sockets.add(ws);ws.onclose=()=>{d.sockets.delete(ws);clearTimeout(pending);};
- const rect=(x,y,w,h,seed)=>{const head=Buffer.alloc(16);head[0]=0;head.writeUInt16BE(1,2);head.writeUInt16BE(x,4);head.writeUInt16BE(y,6);head.writeUInt16BE(w,8);head.writeUInt16BE(h,10);head.writeInt32BE(0,12);const px=Buffer.alloc(w*h*4,seed&255);for(let i=3;i<px.length;i+=4)px[i]=255;stats.desktopFrames++;stats.desktopBytes+=px.length;return Buffer.concat([head,px]);};
- const update=(incremental)=>{if(ws.closed)return;if(!incremental){ws.send(rect(0,0,W,H,40));return;}clearTimeout(pending);pending=setTimeout(()=>{tick++;const s=128;ws.send(rect((tick*37)%(W-s),(tick*53)%(H-s),s,s,tick));},100);};
+ let step=0,rfb=Buffer.alloc(0),held=false,dirty=null;
+ const sock={damage(r){dirty=dirty?{x:Math.min(dirty.x,r.x),y:Math.min(dirty.y,r.y),w:Math.max(dirty.x+dirty.w,r.x+r.w)-Math.min(dirty.x,r.x),h:Math.max(dirty.y+dirty.h,r.y+r.h)-Math.min(dirty.y,r.y)}:{...r};if(held)setImmediate(flush);}};
+ const rect=({x,y,w,h})=>{const head=Buffer.alloc(16);head.writeUInt16BE(1,2);head.writeUInt16BE(x,4);head.writeUInt16BE(y,6);head.writeUInt16BE(w,8);head.writeUInt16BE(h,10);const px=Buffer.alloc(w*h*4);for(let yy=0;yy<h;yy++){const off=4*((y+yy)*W+x);fb.copy(px,4*yy*w,off,off+4*w);}for(let i=3;i<px.length;i+=4)px[i]=255;stats.desktopFrames++;stats.desktopBytes+=px.length;return Buffer.concat([head,px]);};
+ function flush(){if(ws.closed||!held||!dirty)return;held=false;const r=dirty;dirty=null;ws.send(rect(r));}
+ d.sockets.add(ws);ws.onclose=()=>{d.sockets.delete(ws);desktopSockets.delete(sock);};
  ws.onmessage=(payload)=>{
   if(step===0){const m=JSON.parse(payload.toString());if(!m.ticket||!d.tickets.has(m.ticket))return ws.close(1008);d.tickets.delete(m.ticket);ws.send(Buffer.from('RFB 003.008\n'));step=1;return;}
   if(step===1){ws.send(Buffer.from([1,1]));step=2;return;}
   if(step===2){ws.send(Buffer.alloc(4));step=3;return;}
-  if(step===3){const init=Buffer.alloc(24+7);init.writeUInt16BE(W,0);init.writeUInt16BE(H,2);init[4]=32;init[5]=24;init[6]=0;init[7]=1;init.writeUInt16BE(255,8);init.writeUInt16BE(255,10);init.writeUInt16BE(255,12);init[14]=16;init[15]=8;init[16]=0;init.writeUInt32BE(7,20);init.write('desktop',24);ws.send(init);step=4;return;}
+  if(step===3){const init=Buffer.alloc(24+7);init.writeUInt16BE(W,0);init.writeUInt16BE(H,2);init[4]=32;init[5]=24;init[6]=0;init[7]=1;init.writeUInt16BE(255,8);init.writeUInt16BE(255,10);init.writeUInt16BE(255,12);init[14]=16;init[15]=8;init[16]=0;init.writeUInt32BE(7,20);init.write('desktop',24);ws.send(init);step=4;desktopSockets.add(sock);return;}
   rfb=Buffer.concat([rfb,payload]);
   for(;;){if(!rfb.length)break;const t=rfb[0];let n;
    if(t===0)n=20;else if(t===2){if(rfb.length<4)break;n=4+4*rfb.readUInt16BE(2);}else if(t===3)n=10;else if(t===4)n=8;else if(t===5)n=6;else if(t===6){if(rfb.length<8)break;n=8+rfb.readUInt32BE(4);}else if(t===150)n=10;else if(t===248)n=4;else{log('unknown rfb',t);rfb=Buffer.alloc(0);break;}
    if(rfb.length<n)break;const msg=rfb.subarray(0,n);rfb=rfb.subarray(n);
    if((t===4||t===5)&&d.mode==='view'){ws.close(1008);return;}
-   if(t===3)update(msg[1]===1);
+   if(t===4)key(msg[1]===1,msg.readUInt32BE(4));
+   if(t===5)pointer(msg[1],msg.readUInt16BE(2),msg.readUInt16BE(4));
+   if(t===3){if(msg[1]===1){held=true;flush();}else{held=false;dirty=null;ws.send(rect({x:0,y:0,w:W,h:H}));}}
   }
  };
 }
@@ -153,8 +236,9 @@ server.on('upgrade',(req,socket)=>{
 // Control channel on stdin (one word per line): stop (closes desktop streams),
 // start (next generation), delete, stats.
 process.stdin.on('data',b=>{for(const line of b.toString().split('\n').filter(Boolean)){
- if(line==='stop'){running=false;for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'stop'}));}
- else if(line==='start'){running=true;generation++;console.log(JSON.stringify({ok:'start',generation}));}
- else if(line==='delete'){running=false;deleted=true;for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'delete'}));}
- else if(line==='stats')console.log(JSON.stringify(stats));}});
+ if(line==='stop'){running=false;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'stop'}));}
+ else if(line==='start'){running=true;generation++;resetScene();console.log(JSON.stringify({ok:'start',generation}));}
+ else if(line==='delete'){running=false;deleted=true;resetScene();for(const d of desktops.values())for(const ws of d.sockets)ws.close(1001);console.log(JSON.stringify({ok:'delete'}));}
+ else if(line==='stats')console.log(JSON.stringify(stats));
+ else if(line==='desktop')console.log(JSON.stringify({...scene.stats,files:scene.files.size,firefox:scene.firefox,windows:scene.windows.length}));}});
 server.listen(Number(portArg),'127.0.0.1',()=>console.log(JSON.stringify({listening:server.address().port})));

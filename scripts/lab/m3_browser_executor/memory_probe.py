@@ -15,10 +15,12 @@ executor container's cgroup. Two scenarios run:
   BUDGET_MIB, which is under the executor's 768 MiB limit.
   memory.peak is reported too. It also counts reclaimable page cache, so it
   can legitimately reach the limit without any OOM.
-- renderer_kill: one renderer is SIGKILLed during the initial phase, the way
-  the VM's global OOM killer did on 18 November. The adapter must write a
-  failure record, classified browser_process_killed and naming its stage, and
-  the guardian must still prove cleanup.
+- renderer_kill: one renderer is SIGKILLed once the initial phase reaches
+  desktop_control, the way the VM's global OOM killer did on 18 November. The
+  adapter must write a failure record within RECORD_SECONDS of the kill,
+  classified browser_process_killed, naming that stage and carrying an error
+  text, and the guardian must still prove cleanup. Before the crash signal, a
+  kill there left a Playwright call hanging until this probe's own timeout.
 
 This is not product acceptance. It contacts no guest or lab host. It creates
 only its own labelled executor containers (removed through the guardian) and
@@ -35,6 +37,8 @@ LAB = HERE.parent
 DOCKER = '/Users/cristian/.local/bin/docker'
 CAP_MIB = 768
 BUDGET_MIB = 600  # measured 383-484 MiB on 18 November 2026; see the runbook
+KILL_STAGE = 'desktop_control'
+RECORD_SECONDS = 10
 PINNED = ['entry.mjs', 'guardian.py', 'persistent_workflow_browser.mjs', 'snapshot_recovery_browser.mjs']
 COMMON = ['desktop_rendered', 'control_input', 'viewer_rendered', 'viewer_input_refused', 'renewed_over_40_seconds', 'firefox_launched', 'console_clean',
           'disconnect_closed', 'revocation_closed', 'terminal_authenticated', 'file_upload_download_hash', 'cross_project_attach_denied',
@@ -55,7 +59,7 @@ def private_file(path, data):
         f.write(data)
 
 
-def scenario(name, root, phases, kill_after=None, phase_timeout=600):
+def scenario(name, root, phases, kill_stage=None, kill_after=120, phase_timeout=600):
     base = root / name
     base.mkdir(mode=0o700)
     stage = base / 'stage'
@@ -126,9 +130,18 @@ def scenario(name, root, phases, kill_after=None, phase_timeout=600):
                         state['missed'] = state.get('missed', 0) + 1
                 except (subprocess.TimeoutExpired, ValueError, IndexError):
                     state['missed'] = state.get('missed', 0) + 1
-                if kill_after is not None and 'killed' not in state and time.monotonic() - state['t0'] >= kill_after:
-                    state['killed'] = subprocess.run([DOCKER, 'exec', state['name'], 'sh', '-c', KILL], capture_output=True, timeout=30).returncode
-            stop.wait(1.0)
+                if kill_stage is not None and 'killed' not in state:
+                    try:
+                        reached = json.loads((work / 'initial-browser-progress.json').read_text()).get('stage') == kill_stage
+                    except (OSError, ValueError):
+                        reached = False
+                    if reached or time.monotonic() - state['t0'] >= kill_after:
+                        state['kill_stage_reached'] = reached
+                        state['killed'] = subprocess.run([DOCKER, 'exec', state['name'], 'sh', '-c', KILL], capture_output=True, timeout=30).returncode
+                        state['killed_at'] = time.monotonic()
+            if 'killed_at' in state and 'recorded_at' not in state and (work / 'initial-browser-failure.json').exists():
+                state['recorded_at'] = time.monotonic()
+            stop.wait(0.25 if 'killed_at' in state and 'recorded_at' not in state else 1.0)
 
     fake = subprocess.Popen(['node', str(HERE / 'memory_probe_fake.mjs'), str(ca / 'server.key'), str(ca / 'server.pem'), str(port), str(fake_config)],
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
@@ -151,6 +164,7 @@ def scenario(name, root, phases, kill_after=None, phase_timeout=600):
             child.stdin.flush()
             ready, _, _ = select.select([child.stdout], [], [], phase_timeout)
             line = child.stdout.readline() if ready else b''
+            state['phase_end'] = time.monotonic()
             ok = bool(line) and json.loads(line) == dict(receipt_id=frame['receipt_id'], completed=True)
             marks.append(dict(frame=frame.get('barrier') or Path(frame['request']).stem, seconds=round(time.monotonic() - started, 1), acknowledged=ok))
             return ok
@@ -172,6 +186,10 @@ def scenario(name, root, phases, kill_after=None, phase_timeout=600):
                 break
         child.stdin.close()
         code = child.wait(timeout=120)
+        try:  # which desktop launch paths the adapter used, for diagnosis only
+            state['desktop'] = control('desktop')
+        except (OSError, ValueError):
+            pass
         stderr = child.stderr.read().decode()[:2048]
     finally:
         stop.set()
@@ -188,7 +206,13 @@ def scenario(name, root, phases, kill_after=None, phase_timeout=600):
     records = {p.name: json.loads(p.read_text()) for p in work.glob('*-browser-*.json') if p.name.endswith(('-failure.json', '-progress.json'))}
     receipts = sorted(p.name for p in work.glob('*-receipt.json'))
     nonreclaimable = max((s.get('anon', 0) + s.get('shmem', 0) + s.get('kernel', 0) for s in samples), default=0)
+    # The adapter writes the record before its phase returns, so when the sampler
+    # missed the file, the phase end is an upper bound on the record's latency.
+    if 'killed_at' in state and 'recorded_at' not in state and (work / 'initial-browser-failure.json').exists():
+        state['recorded_at'] = state.get('phase_end', time.monotonic())
+    record_seconds = round(state['recorded_at'] - state['killed_at'], 2) if 'recorded_at' in state else None
     return dict(scenario=name, exit=code, stderr=stderr, marks=marks, receipts=receipts, records=records, cleanup=cleanup, renderer_killed=state.get('killed'),
+                kill_stage_reached=state.get('kill_stage_reached'), record_seconds=record_seconds, desktop=state.get('desktop'),
                 samples=len(samples), missed_samples=state.get('missed', 0), peak_mib=round(max((s['peak'] for s in samples), default=0) / 2**20, 1),
                 nonreclaimable_peak_mib=round(nonreclaimable / 2**20, 1), oom=max((s.get('oom', 0) for s in samples), default=0),
                 oom_kill=max((s.get('oom_kill', 0) for s in samples), default=0), max_events=max((s.get('max', 0) for s in samples), default=0))
@@ -218,9 +242,11 @@ def verify(result):
                 ('non-reclaimable peak within budget', 0 < result['nonreclaimable_peak_mib'] <= BUDGET_MIB < CAP_MIB),
                 ('guardian cleanup proven', clean)]
     failure = result['records'].get('initial-browser-failure.json', {})
-    return [('renderer was killed', result['renderer_killed'] == 0),
+    return [('renderer was killed in ' + KILL_STAGE, result['renderer_killed'] == 0 and result['kill_stage_reached'] is True),
             ('phase not acknowledged', result['exit'] != 0 and not any(m['acknowledged'] for m in result['marks'])),
-            ('failure recorded with stage', failure.get('classification') == 'browser_process_killed' and failure.get('stage') not in (None, 'completed', 'failed') and failure.get('renderer_crashes', 0) >= 1),
+            ('failure recorded with stage', failure.get('classification') == 'browser_process_killed' and failure.get('stage') == KILL_STAGE and failure.get('renderer_crashes', 0) >= 1),
+            ('failure record carries error text', isinstance(failure.get('error'), str) and 'browser process killed' in failure['error']),
+            ('failure recorded within %d s of the kill' % RECORD_SECONDS, result['record_seconds'] is not None and result['record_seconds'] <= RECORD_SECONDS),
             ('guardian cleanup proven', clean)]
 
 
@@ -238,7 +264,7 @@ def main():
         if args.scenario in ('all', 'workflow'):
             results.append(scenario('workflow', root, ['initial', 'cold_restart', 'deleted']))
         if args.scenario in ('all', 'renderer_kill') and not any(environment_refusal(r) for r in results):
-            results.append(scenario('renderer_kill', root, ['initial'], kill_after=8))
+            results.append(scenario('renderer_kill', root, ['initial'], kill_stage=KILL_STAGE))
     finally:
         shutil.rmtree(root, ignore_errors=True)
     report = dict(version=1, cap_mib=CAP_MIB, budget_mib=BUDGET_MIB, fixture_directory_removed=not root.exists(), results=[])
@@ -257,7 +283,7 @@ def main():
     if args.output:
         private_file(args.output, (json.dumps(report, indent=1) + '\n').encode())
     for r in report['results']:
-        print(json.dumps({k: r.get(k) for k in ('scenario', 'refused', 'peak_mib', 'nonreclaimable_peak_mib', 'oom', 'oom_kill', 'checks') if k in r}))
+        print(json.dumps({k: r.get(k) for k in ('scenario', 'refused', 'peak_mib', 'nonreclaimable_peak_mib', 'oom', 'oom_kill', 'record_seconds', 'desktop', 'checks') if k in r}))
     if status == 2:
         print('Not a measurement: the Colima VM lacked memory headroom (admission refusal or global OOM kill). Free VM memory (stop unrelated containers) and rerun.', file=sys.stderr)
     sys.exit(status)
