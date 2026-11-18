@@ -156,7 +156,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-cold-dispose"), Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-uncertain"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_target_data_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-contained"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_termination":true,"acknowledge_target_data_loss":true}`},
-	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`},
+	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared/launched ownership must validate", Body: authzKey},
