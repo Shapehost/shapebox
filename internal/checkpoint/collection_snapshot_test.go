@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -114,5 +115,54 @@ func TestCollectionSnapshotHistoricalServiceGroup(t *testing.T) {
 	in.Files[0].GID = uint32(os.Getegid())
 	if e := ValidateCollectionSnapshot(canonical(in), receipt, canonical(publication), r, r.Ownership, 61002); e == nil {
 		t.Fatal("mixed historical group accepted")
+	}
+}
+
+// TestCollectionSnapshotVersionTwoBindsIntentReferences pins that a completed
+// version 2 snapshot is accepted only when the durable intent carried exactly
+// the receipt's version and resume disposal references, as the live store
+// requires before it completes a collection.
+func TestCollectionSnapshotVersionTwoBindsIntentReferences(t *testing.T) {
+	s, root, m, refs := disposedOwnershipFixture(t)
+	defer s.Close()
+	ctx := context.Background()
+	if _, e := s.RetireAfterResumeDisposals(ctx, m.CheckpointID, m.SHA256(), refs); e != nil {
+		t.Fatal(e)
+	}
+	r, e := s.CollectAfterResumeDisposals(ctx, m.CheckpointID, m.SHA256(), refs)
+	if e != nil || r.Version != 2 {
+		t.Fatal("version two collection", e)
+	}
+	read := func(suffix string) []byte {
+		t.Helper()
+		raw, e := os.ReadFile(filepath.Join(root, m.CheckpointID+suffix))
+		if e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	intent, receipt, provenance := read(".collection-intent.json"), read(".collected.json"), read(".provenance.json")
+	if e := ValidateCollectionSnapshot(intent, receipt, provenance, r, r.Ownership, uint32(os.Getegid())); e != nil {
+		t.Fatal("exact version two history refused", e)
+	}
+	for name, change := range map[string]func(*collectionIntent){
+		"intent_receipt_digest_substituted": func(in *collectionIntent) { in.ResumeDisposals[0].ReceiptSHA256 = strings.Repeat("9", 64) },
+		"intent_disposal_operation_changed": func(in *collectionIntent) { in.ResumeDisposals[0].OperationID = strings.Repeat("8", 32) },
+		"intent_disposal_time_changed":      func(in *collectionIntent) { in.ResumeDisposals[0].DisposedAt = in.ResumeDisposals[0].DisposedAt.Add(1) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			var in collectionIntent
+			if e := json.Unmarshal(intent, &in); e != nil {
+				t.Fatal(e)
+			}
+			change(&in)
+			if !in.validWithOwner(uint32(os.Geteuid()), uint32(os.Getegid())) {
+				t.Fatal("tampered intent must stay self-valid to reach the binding")
+			}
+			i, _ := json.Marshal(in)
+			if e := ValidateCollectionSnapshot(append(i, '\n'), receipt, provenance, r, r.Ownership, uint32(os.Getegid())); e == nil {
+				t.Fatal("intent with a different disposal chain accepted")
+			}
+		})
 	}
 }

@@ -618,7 +618,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
-	collected, e := s.inspectCheckpointCollections(q, owner, prepared, launched, suspended, resumed, exited)
+	collected, e := s.inspectCheckpointCollections(q, owner, prepared, launched, suspended, resumed, exited, history)
 	if e != nil {
 		return e
 	}
@@ -867,6 +867,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("collected target differs")
 			}
 			s.edge("manifest_parent", base+"checkpoint-artifacts/"+m.CheckpointID+".collected.json", base+"persistent-checkpoints/"+id+".suspended.json")
+			// A version 2 collection's retired ownership must still name only
+			// exact retirement receipts; version 1 history is unchanged.
+			if collection.Command.Version == 2 {
+				if e := history.bindOwnership(base, m, collection.Collection.Ownership, resumes, s, true); e != nil {
+					return e
+				}
+			}
 			continue
 		}
 		manifestPath := base + "checkpoint-artifacts/" + m.CheckpointID + "/manifest.json"
@@ -908,7 +915,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if !ownership.ValidFor(m) || ownership.SourceExit == nil || *ownership.SourceExit != result.SourceExit {
 			return inventoryFailure("checkpoint ownership")
 		}
-		if e := history.bindOwnership(base, m, ownership, resumes, s); e != nil {
+		if e := history.bindOwnership(base, m, ownership, resumes, s, false); e != nil {
 			return e
 		}
 
@@ -949,7 +956,11 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	}
 	for id, command := range resumes {
 		if _, retired := history.retired[id]; retired {
-			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
+			manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
+			if _, ok := collected[command.Manifest.CheckpointID]; ok {
+				manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".collected.json"
+			}
+			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
 			continue
 		}
 		if _, terminal := ordinary.terminals[id]; terminal {

@@ -234,6 +234,19 @@ schema does not make concurrent installations safe.
 
    Then, on a quiesced VM, either rerun once under the same rotation gate or rerun
    after a reviewed fresh install that includes #407.
+
+   Update: [rerun 5](../reports/m3-lab02-step3-rerun5-2026-11-18.md) never
+   started, because the shared Colima VM was never free of other projects'
+   containers at a rotation. The operator helpers changed in three ways
+   ([report](../reports/m3-rerun-gates-m1-live-machine-2026-11-18.md)):
+   - A memory-headroom gate replaces the container-presence gate.
+   - The post-rotation start slot is a validated setting that `run.sh` enforces.
+   - Persistent M1 live-machine rediscovery (follow-on B) has a reviewed
+     procedure: one confirmed `create`, both restarts, rediscovery checks,
+     then delete and settlement.
+
+   Node revocation (step C) is defined but not performed. The new helper pins
+   are filled at merge.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

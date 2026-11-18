@@ -16,9 +16,40 @@ RUNNER_SHA256=0000000000000000000000000000000000000000000000000000000000000000
 RUNNER_CONFIG=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/workflow.json
 # New 0700 executor stage directory written by m3_browser_executor/stage.py.
 STAGE_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/executor
-# New 0700 directory for this rerun's logs (gate, rotation, sampler, run.*).
+# New 0700 directory for this rerun's logs (gate, rotation, sampler, run.*, m1/).
 LOG_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD
 # Runner work directory: must NOT exist yet; its parent must be 0700.
 WORK_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/run-1
-# Long-lived containers that do not block the quiet gate (comma-separated, may be empty).
-GATE_ALLOW_CONTAINERS=ac-auth-throttle-pg2,rgc-pg-59099
+#
+# Memory-headroom gate (gate-watch.sh). headroom: other projects' containers are
+# logged but do not block; strict: any running container outside
+# GATE_ALLOW_CONTAINERS also blocks the reading. A pass needs GATE_READINGS
+# consecutive readings, GATE_INTERVAL_S apart, each with MemAvailable >=
+# GATE_MEM_FLOOR_MIB (2048..3584; the executor's initial admission needed 959 MiB),
+# PSI memory `full avg10` = 0.00 and `some avg60` below GATE_PSI_SOME_AVG60_MAX (%).
+GATE_MODE=headroom
+GATE_MEM_FLOOR_MIB=2048
+GATE_READINGS=3
+GATE_INTERVAL_S=60
+GATE_PSI_SOME_AVG60_MAX=1.00
+# Long-lived containers of other work, as observed for reruns 4 and 5 (comma-separated,
+# may be empty). Logged as "allowed" in headroom mode; the strict-mode allowlist.
+GATE_ALLOW_CONTAINERS=ac-auth-throttle-pg2,rgc-pg-59099,agents-cloud-io-pg-8e1db9de,bunny-api-proxy-local,ffmail-localstack-lab-relay,shorty-local-controller-1,buildx_buildkit_clinica-local-release0
+#
+# Start slot after a node certificate rotation (release without PR #407). Rotations
+# are ~45 min apart (1 h certificates renewed 15 min before expiry). run.sh starts only
+# 60..START_SLOT_S s after the rotation rotation-watch.sh observed, and only if
+# now + EXPECTED_RUN_S + ROTATION_MARGIN_S is before the next predicted rotation.
+# The three values must sum to at most 2700 s.
+START_SLOT_S=900
+EXPECTED_RUN_S=900
+ROTATION_MARGIN_S=600
+#
+# Persistent M1 follow-on B (m1_live.py) and step C (node_revoke.py): the ordinary
+# role that creates the one live machine, its project and template, the node, and the
+# request-name prefix (M1_REQUEST-create and M1_REQUEST-delete; new per rerun).
+M1_ROLE=operator
+M1_PROJECT=00000000000000000000000000000000
+M1_TEMPLATE=00000000000000000000000000000000
+M1_NODE=00000000000000000000000000000000
+M1_REQUEST=m3-rerunN-m1
