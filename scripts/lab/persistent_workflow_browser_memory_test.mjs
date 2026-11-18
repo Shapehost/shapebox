@@ -29,9 +29,10 @@ test('admission requires the VM to fund the container cap plus a reserve',()=>{
  assert.equal(memoryAdmission({host_available_mib:341,container_current_mib:30,container_max_mib:768}).admitted,false);
  // A resident browser needs only its remaining growth plus the reserve.
  assert.equal(memoryAdmission({host_available_mib:500,container_current_mib:600,container_max_mib:768}).admitted,true);
- // Uncapped cgroup: assume the executor cap. No meminfo (not Linux): nothing to check.
+ // Uncapped cgroup: assume the executor cap. Unreadable meminfo refuses (fail closed).
  assert.equal(memoryAdmission({host_available_mib:1000,container_current_mib:null,container_max_mib:null}).required_mib,768+256);
- assert.deepEqual(memoryAdmission({host_available_mib:null}),{checked:false,admitted:true});
+ assert.deepEqual(memoryAdmission({host_available_mib:null}),{checked:false,admitted:false});
+ assert.deepEqual(memoryAdmission(undefined),{checked:false,admitted:false});
 });
 
 test('failure classification names memory refusal and killed browser processes',()=>{
@@ -74,6 +75,28 @@ test('failure record is on disk before the browser is closed',async()=>{
  }finally{await rm(dir,{recursive:true});}
 });
 
+test('unreadable VM memory refuses before Chromium launches',async()=>{
+ const dir=await run();let launched=0;
+ try{
+  const adapter=new BrowserAdapter(async()=>{launched++;throw Error('must not load Playwright');},()=>memorySnapshot(files({})));
+  const {path}=await request(dir);await assert.rejects(adapter.phase(path,hex('d')),/browser acceptance failed/);
+  assert.equal(launched,0);const failure=await json(join(dir,'initial-browser-failure.json'));
+  assert.equal(failure.stage,'memory_admission');assert.equal(failure.classification,'host_memory_unavailable');
+ }finally{await rm(dir,{recursive:true});}
+});
+
+test('a renderer crash fails the phase even when every named check passed',async()=>{
+ const dir=await run();let closed=0;
+ try{
+  const adapter=new BrowserAdapter(undefined,()=>memorySnapshot(container(3000,30)));
+  const cold=await request(dir,'cold_restart',2);adapter.previous=cold.q;adapter.browser={async close(){closed++;}};adapter.crashes=1;
+  adapter.previousClosed=async(q,checks)=>{checks.lifecycle_stream_closed=true;checks.deleted_machine_attach_denied=true;};
+  const {path,q}=await request(dir,'deleted',2);await assert.rejects(adapter.phase(path,hex('f')),/browser acceptance failed/);
+  await assert.rejects(readFile(q.receipt_path),{code:'ENOENT'});assert.equal(closed,1);
+  assert.equal((await json(join(dir,'deleted-browser-failure.json'))).classification,'browser_process_killed');
+ }finally{await rm(dir,{recursive:true});}
+});
+
 test('deletion is never refused for memory and closes owned sessions',async()=>{
  const dir=await run();let closed=0;
  try{
@@ -97,9 +120,9 @@ test('progress diagnostics never follow a planted symlink and never fail a phase
  }finally{await rm(dir,{recursive:true});}
 });
 
-async function tlsServer(dir,status){
+async function tlsServer(dir,status,san='IP:127.0.0.1'){
  const key=join(dir,'key.pem'),cert=join(dir,'ca.pem');
- assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName=IP:127.0.0.1'],{stdio:'ignore'}).status,0);await chmod(cert,0o600);
+ assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',key,'-out',cert,'-days','1','-subj','/CN=127.0.0.1','-addext','subjectAltName='+san],{stdio:'ignore'}).status,0);await chmod(cert,0o600);
  const seen=[];const server=https.createServer({key:await readFile(key),cert:await readFile(cert)},(req,res)=>{res.statusCode=404;res.end();});
  server.on('upgrade',(req,socket)=>{seen.push({url:req.url,cookie:req.headers.cookie,origin:req.headers.origin,protocol:req.headers['sec-websocket-protocol']});socket.end(status===101?'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n':'HTTP/1.1 '+status+' Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n');});
  await new Promise(done=>server.listen(0,'127.0.0.1',done));
@@ -115,7 +138,17 @@ test('cross-project upgrade probe trusts only the supplied CA and reports the re
   // A different CA is not trusted; there is no fallback to skipping verification.
   const wrong=join(other,'ca.pem');assert.equal(spawnSync('openssl',['req','-x509','-newkey','rsa:2048','-nodes','-keyout',join(other,'k'),'-out',wrong,'-days','1','-subj','/CN=other'],{stdio:'ignore'}).status,0);await chmod(wrong,0o600);
   await assert.rejects(upgradeStatus({origin:s.origin,ca_file:wrong},'c','/attach'),e=>/certificate|self-signed|verify/i.test(String(e)));
+  // The process-wide NODE_TLS_REJECT_UNAUTHORIZED=0 escape hatch is not honoured.
+  const saved=process.env.NODE_TLS_REJECT_UNAUTHORIZED;process.env.NODE_TLS_REJECT_UNAUTHORIZED='0';
+  try{await assert.rejects(upgradeStatus({origin:s.origin,ca_file:wrong},'c','/attach'),e=>/certificate|self-signed|verify/i.test(String(e)));}
+  finally{if(saved===undefined)delete process.env.NODE_TLS_REJECT_UNAUTHORIZED;else process.env.NODE_TLS_REJECT_UNAUTHORIZED=saved;}
  }finally{await s.close();await rm(dir,{recursive:true});await rm(other,{recursive:true});}
  const dir2=await run();const open=await tlsServer(dir2,101);
  try{assert.equal(await upgradeStatus({origin:open.origin,ca_file:open.cert},'c','/attach'),101);}finally{await open.close();await rm(dir2,{recursive:true});}
+});
+
+test('cross-project upgrade probe verifies the origin IP against the certificate',async()=>{
+ const dir=await run();const s=await tlsServer(dir,403,'IP:127.0.0.2');
+ try{await assert.rejects(upgradeStatus({origin:s.origin,ca_file:s.cert},'c','/attach'),e=>e.code==='ERR_TLS_CERT_ALTNAME_INVALID');assert.deepEqual(s.seen,[]);}
+ finally{await s.close();await rm(dir,{recursive:true});}
 });

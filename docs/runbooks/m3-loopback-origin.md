@@ -118,11 +118,15 @@ the adapter pin in `stage.py`. `executor.py` stays `88d9aa3e…`, so the runner'
 `browser_executor_sha256` is unchanged. Every other row is as before. The
 adapter now:
 
-- refuses a phase before Chromium starts when the VM cannot fund the container;
+- refuses a phase before Chromium starts when the VM cannot fund the container,
+  or when `/proc/meminfo` cannot be read (fail closed; deletion is never refused);
+- fails a phase on any renderer crash or browser disconnect, even when every
+  named check already passed;
 - writes `<phase>-browser-progress.json` (stage plus memory) so the record
   survives a kill;
 - writes the failure record before it closes the browser;
-- sends the cross-project upgrade probe with the supplied CA.
+- sends the cross-project upgrade probe with exactly the supplied CA
+  (`rejectUnauthorized` explicit, so `NODE_TLS_REJECT_UNAUTHORIZED` cannot disable it).
 
 That probe previously used Playwright's Node-side `context.request`, which does
 not trust the private CA. It would have failed every live `cross_project` stage.
@@ -149,8 +153,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
-| `scripts/lab/m3_browser_executor/stage.py` | `5e2c12399b310e385beeeed13a4c400d448d1c302f9a48dd9c4a52f0a6427274` (was `86a0136b…`) |
-| `scripts/lab/persistent_workflow_browser.mjs` | `87cdb5d3d335042dd167ca0964f0cc653832a199deb863cbfd6a4d03b148901a` (was `f63aaf9a…`) |
+| `scripts/lab/m3_browser_executor/stage.py` | `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1` (was `86a0136b…`) |
+| `scripts/lab/persistent_workflow_browser.mjs` | `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027` (was `f63aaf9a…`) |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,

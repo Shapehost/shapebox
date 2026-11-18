@@ -47,7 +47,7 @@ async function tlsSession(q,role){
  assert(s.version===1&&s.origin===q.origin&&s.user_id===p.user_id&&typeof s.cookie==='string'&&s.cookie.length<4096&&Date.parse(s.expires_at)>Date.now(),'invalid current CLI session');
  await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
  const data=await new Promise((done,fail)=>{
-  const req=https.request(q.origin+'/v1/session',{ca,headers:{Cookie:'__Host-agents-cloud='+s.cookie},timeout:15000},res=>{const chunks=[];let size=0;res.on('data',b=>{size+=b.length;if(size>65536){req.destroy(Error('session response exceeds bound'));return;}chunks.push(b);});res.on('end',()=>{try{assert.equal(res.statusCode,200);done(JSON.parse(Buffer.concat(chunks)));}catch(e){fail(e);}});});
+  const req=https.request(q.origin+'/v1/session',{ca,rejectUnauthorized:true,headers:{Cookie:'__Host-agents-cloud='+s.cookie},timeout:15000},res=>{const chunks=[];let size=0;res.on('data',b=>{size+=b.length;if(size>65536){req.destroy(Error('session response exceeds bound'));return;}chunks.push(b);});res.on('end',()=>{try{assert.equal(res.statusCode,200);done(JSON.parse(Buffer.concat(chunks)));}catch(e){fail(e);}});});
   req.on('timeout',()=>req.destroy(Error('TLS session timeout')));req.on('error',fail);req.end();
  });
  assert(data.user.id===p.user_id&&data.user.platform_admin===false,'unexpected administrator or identity');
@@ -72,11 +72,11 @@ export async function memorySnapshot(read=readFile){
  return {host_available_mib:kib('MemAvailable'),host_total_mib:kib('MemTotal'),host_pressure_full_avg10:full?Number(full[1]):null,container_current_mib:bytes(current),container_peak_mib:bytes(peak),container_max_mib:bytes(max),container_oom:count('oom'),container_oom_kill:count('oom_kill')};
 }
 // The VM must be able to fund this container up to its own cap and still keep
-// a reserve for its kernel, dockerd and the other containers. Without
-// /proc/meminfo (not Linux) there is nothing to measure and admission is not
-// checked; the M3 executor always runs on Linux.
+// a reserve for its kernel, dockerd and the other containers. Unreadable
+// /proc/meminfo refuses: the M3 executor always runs on Linux, so a missing
+// measurement is never treated as headroom.
 export function memoryAdmission(s){
- if(!Number.isSafeInteger(s?.host_available_mib))return {checked:false,admitted:true};
+ if(!Number.isSafeInteger(s?.host_available_mib))return {checked:false,admitted:false};
  const cap=Number.isSafeInteger(s.container_max_mib)?s.container_max_mib:executorCapMiB;
  const required=Math.max(0,cap-(s.container_current_mib??0))+hostReserveMiB;
  return {checked:true,admitted:s.host_available_mib>=required,required_mib:required,available_mib:s.host_available_mib};
@@ -101,7 +101,7 @@ async function replacePrivate(path,value){
 export async function upgradeStatus(q,cookie,path){
  await privateFile(q.ca_file);const ca=await readFile(q.ca_file);
  return new Promise((done,fail)=>{
-  const req=https.request(q.origin+path,{ca,agent:false,timeout:15000,headers:{Cookie:'__Host-agents-cloud='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'agents-cloud-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
+  const req=https.request(q.origin+path,{ca,rejectUnauthorized:true,agent:false,timeout:15000,headers:{Cookie:'__Host-agents-cloud='+cookie,Origin:q.origin,Connection:'Upgrade',Upgrade:'websocket','Sec-WebSocket-Key':randomBytes(16).toString('base64'),'Sec-WebSocket-Version':'13','Sec-WebSocket-Protocol':'agents-cloud-desktop-v1'}},res=>{res.resume();done(res.statusCode);});
   req.on('upgrade',(res,socket)=>{socket.destroy();done(res.statusCode);});req.on('timeout',()=>req.destroy(Error('upgrade probe timeout')));req.on('error',fail);req.end();
  });
 }
@@ -292,7 +292,9 @@ export class BrowserAdapter{
     const png=await this.pages.operator.screenshot();const image=join(dirname(requestPath),q.phase+'-browser.png');await writeFile(image,png,{flag:'wx',mode:0o600});
     await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
    }
-   validateChecks(q,checks);const receipt={project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,phase:q.phase,receipt_id:q.receipt_id,checks};const f=await open(q.receipt_path,'wx',0o600);try{await f.writeFile(JSON.stringify(receipt));await f.sync();}finally{await f.close();}
+   // A renderer crash or browser disconnect anywhere in the phase fails it, even
+   // when every named check already passed on another page.
+   assert.equal(this.crashes,0,'browser process killed');validateChecks(q,checks);const receipt={project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,phase:q.phase,receipt_id:q.receipt_id,checks};const f=await open(q.receipt_path,'wx',0o600);try{await f.writeFile(JSON.stringify(receipt));await f.sync();}finally{await f.close();}
    this.previous=q;this.stage='completed';return {receipt_id:nonce,completed:true};
   }catch(error){
    // Record before closing: closing a browser under memory pressure can stall
