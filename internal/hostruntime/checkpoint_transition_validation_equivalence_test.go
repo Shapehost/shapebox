@@ -290,8 +290,8 @@ func (in transitionMutantInput) String() string {
 }
 
 // forEachTransitionMutant feeds check the base value and then, one at a time,
-// every decodable single-leaf mutant of it chosen by
-// transitionMutantSelection. Inputs are decoded, checked and dropped in turn,
+// every decodable single-leaf mutant of it (edits, from transitionMutations)
+// whose variant selected marks (see transitionMutantSelection). Inputs are decoded, checked and dropped in turn,
 // never collected, so a family's memory stays at one input whatever its size.
 //
 // Each reseal function adds a variant of every mutant whose derived digests
@@ -304,7 +304,7 @@ func (in transitionMutantInput) String() string {
 // shards (and shard 0 the base), so shards of one family run in parallel and
 // together check every input exactly once. It returns the number of inputs
 // checked.
-func forEachTransitionMutant[T any](t *testing.T, family string, base T, shard, shards int, check func(in transitionMutantInput, v T), reseal ...func(*T)) int {
+func forEachTransitionMutant[T any](t *testing.T, base T, edits []transitionMutation, selected [][]bool, shard, shards int, check func(in transitionMutantInput, v T), reseal ...func(*T)) int {
 	t.Helper()
 	raw, err := json.Marshal(base)
 	if err != nil {
@@ -315,8 +315,6 @@ func forEachTransitionMutant[T any](t *testing.T, family string, base T, shard, 
 		check(transitionMutantInput{Variant: -1}, base)
 		n++
 	}
-	edits := transitionMutations(t, raw)
-	selected := transitionMutantSelection(family, edits, len(reseal), transitionRaceSubset)
 	for i, e := range edits {
 		if i%shards != shard || !anyTrue(selected[i]) {
 			continue
@@ -349,6 +347,26 @@ func forEachTransitionMutant[T any](t *testing.T, family string, base T, shard, 
 	return n
 }
 
+// transitionMutantsDecode reports, per edit of base, whether its mutant
+// decodes into T. Only those mutants are inputs (forEachTransitionMutant
+// skips the rest), so the -race selection must pick its stratum
+// representatives among them.
+func transitionMutantsDecode[T any](t testing.TB, base T, edits []transitionMutation) []bool {
+	t.Helper()
+	raw, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decodes := make([]bool, len(edits))
+	for i, e := range edits {
+		if b, ok := e.apply(t, raw); ok {
+			var v T
+			decodes[i] = json.Unmarshal(b, &v) == nil
+		}
+	}
+	return decodes
+}
+
 func anyTrue(v []bool) bool {
 	for _, b := range v {
 		if b {
@@ -371,7 +389,10 @@ const transitionRaceResealOneIn = 4
 
 // transitionMutantSelection returns, per edit, which of its variants run
 // (index 0 the plain mutant, k the k-th reseal). Without subset every variant
-// runs. With subset (the -race build, see transitionRaceSubset):
+// runs (undecodable mutants are skipped when run) and decodes may be nil.
+// With subset (the -race build, see transitionRaceSubset) only edits whose
+// mutant decodes (decodes, from transitionMutantsDecode) are selected, and
+// among those:
 //
 //   - every plain mutant runs, so every field at every nesting level of every
 //     receipt family still sees every mutation kind once;
@@ -383,7 +404,7 @@ const transitionRaceResealOneIn = 4
 //
 // The choice depends only on the family, edit identity and seed, so it is the
 // same on every run and every machine.
-func transitionMutantSelection(family string, edits []transitionMutation, reseals int, subset bool) [][]bool {
+func transitionMutantSelection(family string, edits []transitionMutation, decodes []bool, reseals int, subset bool) [][]bool {
 	out := make([][]bool, len(edits))
 	for i := range out {
 		out[i] = make([]bool, reseals+1)
@@ -406,6 +427,12 @@ func transitionMutantSelection(family string, edits []transitionMutation, reseal
 	best := map[stratum]int{}
 	bestScore := map[stratum]uint64{}
 	for i, e := range edits {
+		if !decodes[i] {
+			for k := range out[i] {
+				out[i][k] = false
+			}
+			continue
+		}
 		for k := 1; k <= reseals; k++ {
 			s, v := stratum{e.Parent(), e.Kind, k}, score(e, k)
 			out[i][k] = v%transitionRaceResealOneIn == 0
@@ -491,20 +518,31 @@ func transitionRepairTerminalFixture(t *testing.T, noDelivery bool) TransitionTe
 }
 
 // transitionEquivalenceFamily is one receipt family of the differential test:
-// its valid fixture, how many reseal variants each mutant gets, and run, which
-// streams the family's inputs through the current and legacy validators.
+// how many reseal variants each mutant gets, the edits of its valid fixture,
+// which of those decode (transitionMutantsDecode), and run, which streams the
+// selected inputs of one shard through the current and legacy validators.
 type transitionEquivalenceFamily struct {
 	name    string
-	base    any
 	reseals int
-	run     func(t *testing.T, shard, shards int) (valid, total int)
+	edits   func(t testing.TB) []transitionMutation
+	decodes func(t testing.TB, edits []transitionMutation) []bool
+	run     func(t *testing.T, edits []transitionMutation, selected [][]bool, shard, shards int) (valid, total int)
 }
 
 // transitionFamily builds a family whose check fails the test when the current
 // and legacy validators disagree on an input and reports whether it is valid.
 func transitionFamily[T any](name string, base T, check func(t *testing.T, in transitionMutantInput, v T) bool, reseal ...func(*T)) transitionEquivalenceFamily {
-	return transitionEquivalenceFamily{name: name, base: base, reseals: len(reseal), run: func(t *testing.T, shard, shards int) (valid, total int) {
-		total = forEachTransitionMutant(t, name, base, shard, shards, func(in transitionMutantInput, v T) {
+	edits := func(t testing.TB) []transitionMutation {
+		t.Helper()
+		raw, err := json.Marshal(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return transitionMutations(t, raw)
+	}
+	decodes := func(t testing.TB, edits []transitionMutation) []bool { return transitionMutantsDecode(t, base, edits) }
+	return transitionEquivalenceFamily{name: name, reseals: len(reseal), edits: edits, decodes: decodes, run: func(t *testing.T, edits []transitionMutation, selected [][]bool, shard, shards int) (valid, total int) {
+		total = forEachTransitionMutant(t, base, edits, selected, shard, shards, func(in transitionMutantInput, v T) {
 			if check(t, in, v) {
 				valid++
 			}
@@ -595,13 +633,15 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	// validators might grow). Shards keep the largest families off the
 	// critical path; each family's totals are checked once all its shards end.
 	for _, f := range families {
-		raw, err := json.Marshal(f.base)
-		if err != nil {
-			t.Fatal(err)
-		}
-		shards := 1 + len(transitionMutations(t, raw))/transitionEditsPerShard
 		t.Run(f.name, func(t *testing.T) {
 			t.Parallel()
+			edits := f.edits(t)
+			var decodes []bool
+			if transitionRaceSubset {
+				decodes = f.decodes(t, edits)
+			}
+			selected := transitionMutantSelection(f.name, edits, decodes, f.reseals, transitionRaceSubset)
+			shards := 1 + len(edits)/transitionEditsPerShard
 			var mu sync.Mutex
 			var valid, total int
 			t.Cleanup(func() {
@@ -616,7 +656,7 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 			for shard := range shards {
 				t.Run(fmt.Sprintf("shard_%d", shard), func(t *testing.T) {
 					t.Parallel()
-					v, n := f.run(t, shard, shards)
+					v, n := f.run(t, edits, selected, shard, shards)
 					mu.Lock()
 					valid, total = valid+v, total+n
 					mu.Unlock()
@@ -652,21 +692,30 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 // -race subset of the differential test loses no field, nesting level,
 // receipt family or mutation kind: every plain (family, field, kind) tuple of
 // the full set is selected, and for every reseal function every (family,
-// holding object, kind) stratum keeps at least one resealed input.
+// holding object, kind) stratum keeps at least one resealed input. Both sets
+// count only edits whose mutant decodes, as only those are ever checked.
 func TestTransitionRaceSubsetCoversEveryMutation(t *testing.T) {
 	families, _ := transitionEquivalenceFamilies(t)
 	var names []string
 	var fullInputs, raceInputs int
 	for _, f := range families {
 		names = append(names, f.name)
-		raw, err := json.Marshal(f.base)
-		if err != nil {
-			t.Fatal(err)
+		edits := f.edits(t)
+		decodes := f.decodes(t, edits)
+		full := transitionMutantSelection(f.name, edits, decodes, f.reseals, false)
+		race := transitionMutantSelection(f.name, edits, decodes, f.reseals, true)
+		// A second enumeration must list the same edits in the same order
+		// (decodability follows from the edit) and select the same subset.
+		again := f.edits(t)
+		if len(again) != len(edits) {
+			t.Fatalf("%s: enumeration is not deterministic", f.name)
 		}
-		edits := transitionMutations(t, raw)
-		full := transitionMutantSelection(f.name, edits, f.reseals, false)
-		race := transitionMutantSelection(f.name, edits, f.reseals, true)
-		if again := transitionMutantSelection(f.name, transitionMutations(t, raw), f.reseals, true); !reflect.DeepEqual(race, again) {
+		for i := range again {
+			if again[i].Field() != edits[i].Field() || again[i].Kind != edits[i].Kind {
+				t.Fatalf("%s: enumeration is not deterministic at %d", f.name, i)
+			}
+		}
+		if !reflect.DeepEqual(race, transitionMutantSelection(f.name, again, decodes, f.reseals, true)) {
 			t.Fatalf("%s: race subset is not deterministic", f.name)
 		}
 		type tuple struct {
@@ -681,6 +730,14 @@ func TestTransitionRaceSubsetCoversEveryMutation(t *testing.T) {
 		fullStrata, raceStrata := map[stratum]bool{}, map[stratum]bool{}
 		fullDepths, raceDepths := map[int]bool{}, map[int]bool{}
 		for i, e := range edits {
+			// An edit whose mutant does not decode is no input in either
+			// set, so it covers nothing; the subset must not count on it.
+			if !decodes[i] {
+				if anyTrue(race[i]) {
+					t.Fatalf("%s: race subset selects undecodable %v", f.name, transitionMutantInput{e, 0})
+				}
+				continue
+			}
 			for k := 0; k <= f.reseals; k++ {
 				if !full[i][k] {
 					t.Fatalf("%s: full set skips %v", f.name, transitionMutantInput{e, k})
