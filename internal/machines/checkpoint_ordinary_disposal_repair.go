@@ -68,7 +68,8 @@ func ordinaryDisposalGrantValid(public string, c hostruntime.OrdinaryResumeDispo
 	valid := json.Unmarshal(qRaw, &q) == nil && json.Unmarshal(eRaw, &e) == nil && json.Unmarshal(gRaw, &g) == nil && q.Valid() && e.Valid() && q.Command.SHA256() == c.SHA256() && e.Command.SHA256() == c.SHA256() && e.Preparation.Repair == q.Repair && e.Preparation.RequestSHA256 == q.SHA256() && !e.Preparation.PreparedAt.Before(q.IssuedAt) && !e.Preparation.ExpiresAt.After(q.ExpiresAt) && q.ValidAt(g.Payload.IssuedAt) && !e.Preparation.PreparedAt.After(g.Payload.IssuedAt.Add(5*time.Second)) && !g.Payload.ExpiresAt.After(e.Preparation.ExpiresAt) && executiongrant.VerifyCheckpointFor(public, g, executiongrant.OrdinaryResumeDisposalScope, e.SHA256(), c.Recovery.Command.Resume.Manifest.Source.NodeID, c.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, g.Payload.IssuedAt) == nil
 	return e, g, valid
 }
-func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project, machine, key string, in OrdinaryDisposalRepairAdmission) (OrdinaryDisposalRepairOperation, bool, error) {
+func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project, machine, key string, in OrdinaryDisposalRepairAdmission) (_ OrdinaryDisposalRepairOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var zero OrdinaryDisposalRepairOperation
 	if !text(actor, 128) || !text(project, 128) || !text(key, 256) || !commandID.MatchString(machine) || !commandID.MatchString(in.DisposalOperationID) || !commandHash.MatchString(in.PriorExecutionSHA256) {
 		return zero, false, ErrInvalid
@@ -122,6 +123,9 @@ func (s *Store) RepairOrdinaryResumeDisposal(ctx context.Context, actor, project
 		return zero, false, err
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT id FROM machines WHERE id=$1 FOR UPDATE`, machine).Scan(&machine); err != nil {
+		return zero, false, err
+	}
+	if err = bodyRecordOwned(ctx, tx, ownedOrdinaryDisposal, in.DisposalOperationID, machine, project); err != nil {
 		return zero, false, err
 	}
 	d, err := readOrdinaryResumeDisposal(ctx, tx, in.DisposalOperationID)

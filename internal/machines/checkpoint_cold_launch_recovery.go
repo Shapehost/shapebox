@@ -13,7 +13,8 @@ import (
 	"time"
 )
 
-func (s *Store) RecoverCheckpointColdLaunch(ctx context.Context, actor, project, machine, key string, acknowledge bool) (CheckpointColdOperation, bool, error) {
+func (s *Store) RecoverCheckpointColdLaunch(ctx context.Context, actor, project, machine, key string, acknowledge bool) (_ CheckpointColdOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty CheckpointColdOperation
 	if !acknowledge || !text(actor, 128) || !text(project, 128) || !commandID.MatchString(machine) || !text(key, 256) {
 		return empty, false, ErrInvalid

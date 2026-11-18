@@ -92,6 +92,17 @@ const SweepInterval = 250 * time.Millisecond
 // set is full of non-full buckets, new keys share one overflow bucket with the
 // same Rate until a sweep frees space: a flood of fresh keys can then refuse
 // other fresh keys, but never resets an attacked key and never grows memory.
+//
+// An untracked key may have spent from the overflow bucket, and the set does
+// not remember which keys did. A key that gets its own bucket therefore
+// starts at the overflow bucket's current level, not full, so overflow debt
+// survives the transition (reported in the PR #388 review: a client that
+// drained the overflow bucket was otherwise handed a fresh full bucket after
+// the next sweep). Invariant: the bucket a key is charged to (own or overflow)
+// never holds more tokens than a bucket charged only by that key's admissions
+// would, so a key never gets more than Burst + PerSecond*t admissions in any
+// interval t. The cost is that fresh keys inherit a drained overflow bucket's
+// level until it refills (Rate.RefillTime).
 type Keyed struct {
 	rate      Rate
 	max       int
@@ -123,8 +134,8 @@ func (k *Keyed) Take(key string, now time.Time) (bool, time.Duration) {
 			k.Overflowed++
 			return k.overflow.Take(k.rate, now)
 		}
-		nb := NewBucket(k.rate, now)
-		b = &nb
+		k.overflow.refill(k.rate, now)
+		b = &Bucket{tokens: k.overflow.tokens, last: k.overflow.last}
 		k.m[key] = b
 	}
 	return b.Take(k.rate, now)

@@ -70,7 +70,8 @@ func (s *Store) RefreshCheckpointDiscovery(ctx context.Context, actor, project, 
 
 // GetCheckpoint lets an authorized caller reconcile an ambiguous refresh reply
 // without issuing another challenge or changing any reservation.
-func (s *Store) GetCheckpoint(ctx context.Context, actor, project, checkpointID string) (CheckpointOperation, error) {
+func (s *Store) GetCheckpoint(ctx context.Context, actor, project, checkpointID string) (_ CheckpointOperation, err error) {
+	defer unknownIsUnauthorized(&err)
 	var empty CheckpointOperation
 	if !text(actor, 128) || !text(project, 128) || !commandID.MatchString(checkpointID) {
 		return empty, ErrInvalid

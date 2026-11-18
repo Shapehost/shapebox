@@ -75,6 +75,9 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if m.DesiredState != "suspended" || m.ObservedState != "suspended" || m.Generation >= 1024 {
 		return empty, false, ErrConflict
 	}
+	if e = bodyRecordOwned(ctx, tx, ownedTransitionPreparation, preparation, machine, project); e != nil {
+		return empty, false, e
+	}
 	prep, e := readTransitionPreparation(ctx, tx, preparation)
 	if e != nil {
 		return empty, false, e
