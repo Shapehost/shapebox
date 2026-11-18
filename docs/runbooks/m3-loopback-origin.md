@@ -108,8 +108,8 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-**Current pins: executor memory diagnostics, PR <pinned at merge> (head
-<pinned at merge>, merge <pinned at merge>).** The second step-3 run (07:21–07:36
+**Current pins: executor memory diagnostics, PR #396 (head
+`7df174ce`, merge `f5240336`; adapter `8dc5b595…`, `stage.py` `afa2bdc3…`).** The second step-3 run (07:21–07:36
 UTC on 18 November) failed because the Colima VM's **global** OOM killer killed
 the executor's browser. It was not the container's 768 MiB limit, and not an
 adapter leak. See [Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
@@ -130,7 +130,8 @@ adapter now:
 
 That probe previously used Playwright's Node-side `context.request`, which does
 not trust the private CA. It would have failed every live `cross_project` stage.
-If review changes the adapter, recompute both changed rows before merge.
+The review commit `7df174ce` changed the adapter; the table rows below are the
+hashes at merge `f5240336` (unchanged at `e1dbbac3`, the #394 merge).
 
 Previous change: adapter upload-stage fix and signal audit, PR #390 (head
 `14b4ecce`, merge `a135272e`). The previous adapter pin
@@ -165,7 +166,8 @@ adapter's browser file stage: the adapter waited for `Upload committed.`, but th
 dashboard shows `Transfer verified.` after a successful upload. PR #390 fixed the
 adapter and replaced those three pins.
 
-**Rerun at 07:21–07:36 UTC on 18 November:** these exact pins were restaged
+**Rerun at 07:21–07:36 UTC on 18 November:** the PR #390 pins (adapter
+`f63aaf9a…`, `stage.py` `86a0136b…`, other rows as above) were restaged
 from `bc40b917` into a new directory. Every hash matched, the manifest had no
 `adapter_source_commit`, and `validate.py` passed 7/7. The single
 [rerun](../reports/m3-lab02-step3-rerun-2026-11-18.md) then failed in the
