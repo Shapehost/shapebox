@@ -316,11 +316,21 @@ func TestRebootRegistrationAcceptsCleanedOrdinaryOwner(t *testing.T) {
 	ghost.ProfileSHA256 = rebootTestHash(derived)
 	ghost.RouteSHA256 = strings.Repeat("9", 64)
 	machine := strings.ReplaceAll(f.machine, "'", "")
+	var currentOperation string
+	if e := f.db.QueryRowContext(ctx, `SELECT current_operation_id FROM machines WHERE id=$1`, f.machine).Scan(&currentOperation); e != nil || currentOperation == f.owner.OwnerOperationID {
+		t.Fatal("cleaned machine current operation must be the failed resume", currentOperation, e)
+	}
 	for _, tc := range []struct {
 		name            string
 		graph           hostruntime.RecoveryGraph
 		tamper, restore []string
 	}{
+		// Each of these violates exactly one rebootCleanedOwner fact that
+		// no other check of the registration path reads.
+		{name: "storage-receipt-recorded", graph: f.graph, tamper: []string{`UPDATE machine_reservations SET reboot_storage_release_receipt='{}'::jsonb WHERE machine_id='` + machine + `'`}, restore: []string{`UPDATE machine_reservations SET reboot_storage_release_receipt=NULL WHERE machine_id='` + machine + `'`}},
+		{name: "current-operation-not-failed-resume", graph: f.graph, tamper: []string{`UPDATE machines SET current_operation_id=operation_id WHERE id='` + machine + `'`}, restore: []string{`UPDATE machines SET current_operation_id='` + currentOperation + `' WHERE id='` + machine + `'`}},
+		{name: "machine-project-differs", graph: f.graph, tamper: []string{`UPDATE machines SET project_id='other-project' WHERE id='` + machine + `'`}, restore: []string{`UPDATE machines SET project_id='` + execProject + `' WHERE id='` + machine + `'`}},
+		{name: "machine-reboot-fenced", graph: f.graph, tamper: []string{rebootCleanedFenceTamper(machine)}, restore: []string{`DELETE FROM machine_reboot_retirements WHERE operation_id=repeat('f',32)`}},
 		{name: "receipt-missing", graph: f.with(func(g *hostruntime.RecoveryGraph) {
 			for i, n := range g.Nodes {
 				if n.Path == f.receiptPath() {
@@ -412,6 +422,26 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 			t.Fatal("direct cleaned collection row not refused", name, e)
 		}
 	}
+	// The same trigger refuses the cleaned machine's own accepted cleanup
+	// once the machine is not fully released or was ever reboot-fenced.
+	cleaned := strings.ReplaceAll(f.machine, "'", "")
+	for _, tc := range []struct{ name, tamper, restore string }{
+		{"reservation-not-released", `UPDATE machine_reservations SET disk_released_at=NULL WHERE machine_id='` + cleaned + `'`, `UPDATE machine_reservations SET disk_released_at=released_at WHERE machine_id='` + cleaned + `'`},
+		{"machine-reboot-fenced", rebootCleanedFenceTamper(cleaned), `DELETE FROM machine_reboot_retirements WHERE operation_id=repeat('f',32)`},
+	} {
+		f.tamper(t, tc.tamper)
+		tx, e := f.db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.ExecContext(ctx, `INSERT INTO machine_reboot_collections(operation_id,cleanup_operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,command_sha256,command) VALUES($1,$2,$3,'node-a',$4,$5,'operator','direct',repeat('a',64),'{}')`, strings.Repeat("6", 32), f.result.Command.OperationID, id, f.machine, execProject)
+		tx.Rollback()
+		f.tamper(t, tc.restore)
+		var pg *pgconn.PgError
+		if !errors.As(e, &pg) || pg.Code != "23514" {
+			t.Fatal("direct cleaned collection row not refused", tc.name, e)
+		}
+	}
 	before := projectUsage(t, f.rebootCollectionCP)
 	held := f.cleanedHolds(t)
 	if _, e := s.AdmitRebootCollection(ctx, "viewer", execProject, f.machine, id, "collect-cleaned", true); !errors.Is(e, ErrUnauthorized) {
@@ -461,6 +491,28 @@ func TestRebootCleanedOwnerCollectionReleasesNothing(t *testing.T) {
 		t.Fatal("grant issued over a substituted cleanup receipt", e)
 	}
 	f.tamper(t, restore)
+	// Every grant rechecks the cleaned preconditions on its own: each fact
+	// below is read at grant time only by rebootCleanedCollectionPreconditions
+	// (registration is not re-validated by a grant).
+	cleanedMachine := strings.ReplaceAll(f.machine, "'", "")
+	var holdReceipt, holdReleased string
+	if e = f.db.QueryRowContext(ctx, `SELECT h.release_receipt::text,h.released_at::text FROM machine_checkpoint_reservations h JOIN machine_checkpoints c ON c.id=h.checkpoint_id WHERE c.machine_id=$1`, f.machine).Scan(&holdReceipt, &holdReleased); e != nil {
+		t.Fatal(e)
+	}
+	stray = strings.Repeat("7e", 16)
+	for _, tc := range []struct{ name, tamper, restore string }{
+		{"storage-receipt-recorded", `UPDATE machine_reservations SET reboot_storage_release_receipt='{}'::jsonb WHERE machine_id='` + cleanedMachine + `'`, `UPDATE machine_reservations SET reboot_storage_release_receipt=NULL WHERE machine_id='` + cleanedMachine + `'`},
+		{"machine-reboot-fenced", rebootCleanedFenceTamper(cleanedMachine), `DELETE FROM machine_reboot_retirements WHERE operation_id=repeat('f',32)`},
+		{"checkpoint-hold-unreleased", `UPDATE machine_checkpoint_reservations SET released_at=NULL,release_receipt=NULL WHERE checkpoint_id IN (SELECT id FROM machine_checkpoints WHERE machine_id='` + cleanedMachine + `')`, `UPDATE machine_checkpoint_reservations SET released_at='` + holdReleased + `'::timestamptz,release_receipt='` + strings.ReplaceAll(holdReceipt, "'", "''") + `'::jsonb WHERE checkpoint_id IN (SELECT id FROM machine_checkpoints WHERE machine_id='` + cleanedMachine + `')`},
+		{"other-pending-operation", `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES('` + stray + `','` + execProject + `','machine.stop','stray-grant',decode(repeat('a',64),'hex'),jsonb_build_object('machine_id','` + cleanedMachine + `'),'pending')`, `UPDATE operations SET status='succeeded' WHERE id='` + stray + `'`},
+	} {
+		f.tamper(t, tc.tamper)
+		_, e = s.AuthorizeRebootCollection(ctx, cert, command.OperationID, current)
+		f.tamper(t, tc.restore)
+		if !errors.Is(e, ErrConflict) {
+			t.Fatal("cleaned collection grant issued despite", tc.name, e)
+		}
+	}
 	execution, e := s.AuthorizeRebootCollection(ctx, cert, command.OperationID, current)
 	if e != nil || !execution.Valid() || execution.Command.Version != 2 {
 		t.Fatal("cleaned collection grant", e)
@@ -536,4 +588,13 @@ func (f *rebootCleanedCP) cleanedHolds(t *testing.T) string {
 		t.Fatal(e)
 	}
 	return raw
+}
+
+// rebootCleanedFenceTamper records a (fabricated) completed reboot
+// retirement of machine, so the machine counts as reboot-fenced while no
+// unfinished retirement makes it busy: only the fence checks read it. Only
+// for tamper(), which disables triggers and foreign keys; undone by deleting
+// operation ff..ff.
+func rebootCleanedFenceTamper(machine string) string {
+	return `INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command,result,completed_at) VALUES(repeat('f',32),repeat('f',32),'node-a','` + machine + `','` + execProject + `','admin','tamper-fence',987654,repeat('a',64),'{}','{}','{}',clock_timestamp())`
 }

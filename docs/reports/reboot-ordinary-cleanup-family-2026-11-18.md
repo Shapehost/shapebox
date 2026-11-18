@@ -326,6 +326,73 @@ are registered and collected with the owner; its 0066 trigger ends the exec jobs
 when it becomes `deleted`, which the ordinary cleanup acceptance does. Post-rebase rerun: see
 below (pending the shared lab gate at the time of opening).
 
+### Post-rebase validation and independent review (head `e0c60f03` + review commit)
+
+Run by the independent reviewer once the shared lab gate opened (20:47Z), on `e0c60f03`
+(based on `f53b701f`) plus the review's test-only commit. The base later gained only #438
+(a lab report, no code), so nothing was revalidated for it. Environment as above, except the Go
+build cache was moved off tmpfs onto the container disk (the shared Docker VM has 3.9 GiB and
+another delegate's containers were running; with the cache on tmpfs the compiler was
+OOM-killed).
+
+| Check | Result |
+|---|---|
+| gofmt; `go build ./...` linux and darwin; `go vet` with and without `-tags integration` (hostruntime, machines, checkpoint, migrations) | Clean |
+| PostgreSQL `./migrations` (0001–0067 incl. 0067, `TestRebootFenceCompletenessUpgradeFencesHistoryTables`, `TestCanonicalMigrationPlan`) | Pass |
+| PostgreSQL `./internal/machines -run 'Reboot\|Retirement\|Collection\|CheckpointResume\|Ordinary\|Cleaned'` | 60 top-level pass, none fail (491 s, real drains; the new cleaned-owner tests with the review cases included) |
+| `./internal/checkpoint` | Pass |
+| Linux root `./internal/hostruntime -run 'Reboot\|RetainedRecoveryFleet\|OwnerLock\|ResumeRetirement\|ResumeDisposal\|Retry\|Ordinary\|RecoveryInventory'` | 144 top-level pass; only the 5 crash-child helpers skip. All new suites pass (`...TamperedOrdinaryCleanup`: 31 cases) |
+| `-race -p 1`, Linux root: the new inventory and collection suites, `HistoryFamilies`, `OwnerLock` | Pass, no race |
+| `-race -p 1`, PostgreSQL: both new CP tests, `...RefusesReleasedOwnerWithoutCleanup`, `...RefusesOrdinaryRecoveringMachine`, `TestRebootCollectionReleasesExactHoldsOnce`, `TestEveryMachineGrantChecksRebootFence` | Pass, no race |
+
+**Review result.** No safety defect found. Checked specifically: an owner is never accepted as
+cleaned unless the CP holds the single accepted cleanup of that machine on this node and old
+generation, with the full raw record digest bound to the graph's `result` node (no partial
+comparison). A pending or undelivered cleanup refuses, through the live-owner
+cleanup-record rule. The cleanup acceptance and registration serialize on the machine and
+reservation row locks, and nothing undoes a deleted machine. A `resume_recovering` machine
+still holds its reservation, so it can never be cleaned. Version 2 collection releases nothing
+and selects only the owner's own subgraph. Migration 0067 does not collide (0065 #429, 0066
+#434) and adds no table; its trigger and the one-authority check hold. The busy exception
+ignores only the bound failed resume's own `machine.resume` operation: any other unfinished
+operation still refuses, at admission and at every grant. The executor refactors
+(`ordinaryCleanupChainFrom`, `ordinaryCleanupPlanChainFrom`, `ordinaryCleanupProgressStep`)
+preserve its behaviour. The helper creates the root fence only inside the pinned inventory,
+after graph equality, and recovers only an empty entry.
+
+**Tests added by the review** (`reboot_cleaned_owner_integration_test.go`). These are
+revert-sensitive cases at the real call sites for CP facts that no test exercised before:
+
+- Registration (`RegisterRebootRoot`): a reboot storage receipt on the released reservation;
+  the machine's current operation not the failed resume; the machine row's project differs; a
+  completed reboot retirement (fence) of the machine.
+- Grant (`AuthorizeRebootCollection`, after admission): a storage receipt, a completed
+  retirement, an unreleased checkpoint hold, and another pending operation. Each is refused at
+  the grant, and the grant is then issued once restored.
+- Migration 0067 trigger (direct insert of the machine's own accepted cleanup): refused when
+  the reservation is not fully released, or when the machine was ever reboot-fenced.
+
+Ten new mutations were each killed: the registration checks `!unreceipted`, `fenced`, the
+current-operation check and the project check; the grant checks `fenced`, `!unreceipted`, the
+hold clause and the busy check; and trigger clauses `disk_released_at` and the never-fenced
+clause (the 0067 checksum was re-derived in the mutant). The fence tamper must be a
+*completed* retirement. A pending one is already caught by the busy check, which would hide a
+missing fence check (the first version of this test let that mutant survive).
+
+**Notes, not defects.**
+
+- 0063's `preserve_reboot_storage_release` accepts a storage receipt on a reservation whenever
+  the machine has *any* pending typed collection, now including a version 2 one. No code path
+  writes it (the version 1 release requires `released_at IS NULL`), and a cleaned reservation
+  is already fully released, so nothing live can be released. A later migration could restrict
+  that trigger to retirement-backed rows.
+- Gap 1 (an accepted-predecessor chain with no Linux-root fixture) remains. Wrongly accepting
+  it could only delete storage of a machine the CP already deleted under a digest-bound
+  accepted cleanup. Wrongly refusing it fails closed.
+- The reasons in the reboot-fence exemption list for `machine_reboot_collection_repairs` and
+  `_grants` still say "requires the fence". For a cleaned owner the authority is the accepted
+  cleanup instead.
+
 ## Remaining gaps
 
 1. **Multi-checkpoint chains on the host.** The Linux-root fixture is a single-checkpoint chain
