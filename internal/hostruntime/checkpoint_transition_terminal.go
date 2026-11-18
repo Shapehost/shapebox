@@ -62,6 +62,13 @@ func (c TransitionTerminalCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest is SHA256 for a command the caller has already validated. Each
+// enclosing preparation, result and disposal embeds this command; validating
+// it again for every derived digest compounded the cost per nesting level.
+func (c TransitionTerminalCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-terminal-command/v1", c)
 }
 func transitionOperationDistinct(id string, r TransitionResumeCommand, o checkpoint.TransitionOwnership) bool {
@@ -116,7 +123,12 @@ type TransitionTerminalPreparation struct {
 }
 
 func (p TransitionTerminalPreparation) ValidFor(c TransitionTerminalCommand) bool {
-	return c.Valid() && p.Version == 1 && p.CommandSHA256 == c.SHA256() && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
+	return c.Valid() && p.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor for a validated command whose digest is commandSHA.
+func (p TransitionTerminalPreparation) validForValid(c TransitionTerminalCommand, commandSHA string) bool {
+	return p.Version == 1 && p.CommandSHA256 == commandSHA && digestPattern.MatchString(p.RequestSHA256) && operationPattern.MatchString(p.SessionID) && digestPattern.MatchString(p.InventorySHA256) && (p.ExistingResultSHA256 == "" || digestPattern.MatchString(p.ExistingResultSHA256)) && checkpointTime(p.PreparedAt) && checkpointTime(p.ExpiresAt) && !p.PreparedAt.Before(c.IssuedAt) && p.ExpiresAt.After(p.PreparedAt) && p.ExpiresAt.Sub(p.PreparedAt) <= 10*time.Minute
 }
 
 type TransitionTerminalExecution struct {
@@ -145,12 +157,29 @@ type TransitionTerminalResult struct {
 }
 
 func (r TransitionTerminalResult) ValidFor(c TransitionTerminalCommand) bool {
-	if !c.Valid() || r.Version != 1 || r.Command.SHA256() != c.SHA256() || !r.Preparation.ValidFor(c) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Preparation.PreparedAt) || !r.CompletedAt.Before(r.Preparation.ExpiresAt) || !checkpointPrelaunchBounded(r) {
+	if !c.Valid() {
+		return false
+	}
+	commandSHA := c.digest()
+	return r.Command.SHA256() == commandSHA && r.validForValid(c, commandSHA)
+}
+
+// validSelf is ValidFor(r.Command). The embedded command is the bound command,
+// so it is validated once; r.Command.SHA256() == c.SHA256() holds trivially.
+func (r TransitionTerminalResult) validSelf() bool {
+	c := r.Command
+	return c.Valid() && r.validForValid(c, c.digest())
+}
+
+// validForValid is ValidFor without the command checks: c is valid, its digest
+// is commandSHA, and r.Command.SHA256() equals commandSHA.
+func (r TransitionTerminalResult) validForValid(c TransitionTerminalCommand, commandSHA string) bool {
+	if r.Version != 1 || !r.Preparation.validForValid(c, commandSHA) || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Preparation.PreparedAt) || !r.CompletedAt.Before(r.Preparation.ExpiresAt) || !checkpointPrelaunchBounded(r) {
 		return false
 	}
 	switch c.Kind {
 	case "dead_exit":
-		return digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.Exit != nil && r.Exit.Runtime == c.deadRuntime() && (c.Unacknowledged == nil || (r.PreparedSHA256 == c.Unacknowledged.PreparedSHA256 && r.LaunchedSHA256 == c.Unacknowledged.LaunchedSHA256)) && r.Exit.ExitedAt == r.CompletedAt && r.Exit.ReceiptSHA256 == r.exitReceiptSHA256() && r.QuarantineSHA256 == "" && r.RetainedDiskMiB == 0
+		return digestPattern.MatchString(r.PreparedSHA256) && digestPattern.MatchString(r.LaunchedSHA256) && r.Exit != nil && r.Exit.Runtime == c.deadRuntime() && (c.Unacknowledged == nil || (r.PreparedSHA256 == c.Unacknowledged.PreparedSHA256 && r.LaunchedSHA256 == c.Unacknowledged.LaunchedSHA256)) && r.Exit.ExitedAt == r.CompletedAt && r.Exit.ReceiptSHA256 == r.exitReceiptSHA256For(commandSHA) && r.QuarantineSHA256 == "" && r.RetainedDiskMiB == 0
 	case "never_launched":
 		b := c.Resume.Manifest.Resources
 		return r.Exit == nil && r.LaunchedSHA256 == "" && (r.PreparedSHA256 == "" || digestPattern.MatchString(r.PreparedSHA256)) && digestPattern.MatchString(r.QuarantineSHA256) && r.RetainedDiskMiB >= 0 && r.RetainedDiskMiB <= b.MemoryMiB+b.DiskMiB+64
@@ -158,6 +187,11 @@ func (r TransitionTerminalResult) ValidFor(c TransitionTerminalCommand) bool {
 	return false
 }
 func (r TransitionTerminalResult) exitReceiptSHA256() string {
+	return r.exitReceiptSHA256For(r.Command.SHA256())
+}
+
+// exitReceiptSHA256For is exitReceiptSHA256 where commandSHA is r.Command.SHA256().
+func (r TransitionTerminalResult) exitReceiptSHA256For(commandSHA string) string {
 	if r.Exit == nil {
 		return ""
 	}
@@ -165,19 +199,30 @@ func (r TransitionTerminalResult) exitReceiptSHA256() string {
 		Command, Inventory, Prepared, Launched string
 		Runtime                                checkpoint.RuntimeIdentity
 		At                                     time.Time
-	}{r.Command.SHA256(), r.Preparation.InventorySHA256, r.PreparedSHA256, r.LaunchedSHA256, r.Exit.Runtime, r.CompletedAt})
+	}{commandSHA, r.Preparation.InventorySHA256, r.PreparedSHA256, r.LaunchedSHA256, r.Exit.Runtime, r.CompletedAt})
 }
 func (r TransitionTerminalResult) SHA256() string {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return ""
 	}
+	return r.digest()
+}
+
+// digest is SHA256 for a result already validated against its own command.
+func (r TransitionTerminalResult) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-terminal-result/v1", r)
 }
 func (r TransitionTerminalResult) StoreRetirement() checkpoint.TransitionResumeRetirement {
-	if r.Command.Kind != "never_launched" || !r.ValidFor(r.Command) {
+	if r.Command.Kind != "never_launched" || !r.validSelf() {
 		return checkpoint.TransitionResumeRetirement{}
 	}
-	return checkpoint.TransitionResumeRetirement{Version: 1, ClaimSHA256: r.Command.ExpectedOwnership.ClaimSHA256(), ReceiptSHA256: r.SHA256(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
+	return r.storeRetirement()
+}
+
+// storeRetirement is StoreRetirement for a never-launched result already
+// validated against its own command.
+func (r TransitionTerminalResult) storeRetirement() checkpoint.TransitionResumeRetirement {
+	return checkpoint.TransitionResumeRetirement{Version: 1, ClaimSHA256: r.Command.ExpectedOwnership.ClaimSHA256(), ReceiptSHA256: r.digest(), QuarantineSHA256: r.QuarantineSHA256, RetainedDiskMiB: r.RetainedDiskMiB, RetiredAt: r.CompletedAt}
 }
 
 func (c TransitionTerminalCommand) deadRuntime() checkpoint.RuntimeIdentity {
