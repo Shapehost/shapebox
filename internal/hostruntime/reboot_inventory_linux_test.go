@@ -49,6 +49,16 @@ func inventoryComponent(t *testing.T, name string) RecoveryRootComponent {
 	}
 	return RecoveryRootComponent{Path: name, Identity: ObjectIdentity{uint64(st.Dev), st.Ino}, UID: st.Uid, GID: st.Gid, Mode: st.Mode & 07777}
 }
+
+// inventoryFixtureBootID, when set, replaces the fixed old boot so that the
+// production same-boot executors (ordinary failed-copy disposal) can run on
+// the root before it is inventoried as an old-boot root.
+var inventoryFixtureBootID string
+
+// inventoryFixtureMachineCommandSHA256, when set, is the control-plane machine
+// command hash of the fixture's claimed resume (required by ordinary recovery).
+var inventoryFixtureMachineCommandSHA256 string
+
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
 	if os.Geteuid() != 0 {
@@ -73,6 +83,9 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 		profile.RestrictedNetwork = restricted[0]
 	}
 	old, _ := fixedGeneration(context.Background(), profile)
+	if inventoryFixtureBootID != "" {
+		old.BootID = inventoryFixtureBootID
+	}
 	obj := inventoryObject(t, root)
 	old.WorkspaceDevice = obj.Device
 	old.WorkspaceInode = obj.Inode
@@ -254,6 +267,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 	root := q.FleetProfile.Workspace
 	base := "fleet/" + owner + "/"
 	source, manifest, resume := checkpointCommandFixture()
+	resume.MachineCommandSHA256 = inventoryFixtureMachineCommandSHA256
 	source.Source.ProjectID = q.Owners[0].ProjectID
 	source.Source.MachineID = q.Owners[0].MachineID
 	source.Source.NodeID = q.NodeID

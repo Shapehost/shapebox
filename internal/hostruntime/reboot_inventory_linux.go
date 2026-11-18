@@ -431,7 +431,8 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 func inventorySupportedFamily(name string) bool {
 	switch name {
 	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks",
-		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily:
+		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily,
+		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily:
 		return true
 	}
 	return false
@@ -458,6 +459,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	exited := map[string]checkpoint.ExitProof{}
 	restarts := map[string]map[string]restartRecord{}
 	history := newInventoryResumeHistory()
+	ordinary := newInventoryOrdinaryHistory()
 	for name := range s.files {
 		if !strings.HasPrefix(name, base) {
 			continue
@@ -546,6 +548,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 			restarts[value.Spec.OperationID][suffix] = value
 		case "persistent-checkpoints":
+			if handled, e := ordinary.parse(leaf, owner, parse); handled {
+				if e != nil {
+					return e
+				}
+				continue
+			}
 			if handled, e := history.parse(leaf, owner, parse); handled {
 				if e != nil {
 					return e
@@ -621,6 +629,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := s.inspectResumeRetirements(q, owner, routes, resumes, suspended, history); e != nil {
 		return e
 	}
+	if e := s.inspectOrdinaryResumes(q, owner, routes, resumes, suspends, suspended, prepared, launched, resumed, exited, history, ordinary); e != nil {
+		return e
+	}
 	for id, value := range launched {
 		p, ok := prepared[id]
 		if !ok || value.Validate(p) != nil {
@@ -641,7 +652,8 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("containment identity")
 			}
 		}
-		retired := retiredResumes[id]
+		// A collected runtime or a disposed ordinary failed copy is absent.
+		retired := retiredResumes[id] || ordinary.runtimeRemoved(id)
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
@@ -735,7 +747,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			s.edge("command_parent", "fleet/"+route.OperationID+".json", "fleet/"+route.Owner+".json")
 			continue
 		}
-		if command, ok := resumes[id]; ok {
+		if command, ok := resumes[id]; ok && ordinary.terminals[id].Command.Version != 0 {
+			// Bound by inspectOrdinaryResumes: the warm alias of a launched,
+			// never-acknowledged attempt with an accepted terminal receipt.
+			if route.CommandSHA256 != command.SHA256() || route.RestoreManifestSHA256 != "" {
+				return inventoryFailure("ordinary terminal route closure")
+			}
+		} else if ok {
 			result, done := resumed[id]
 			source, exists := suspended[command.Manifest.Source.SuspendOperationID]
 			if !done || !exists || !result.ValidFor(command) || command.ManifestSHA256 != source.Manifest.SHA256() || route.CommandSHA256 != command.SHA256() || route.RestoreManifestSHA256 != "" {
@@ -824,7 +842,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			return inventoryFailure("restart predecessor not stopped")
 		}
 	}
-	if len(resumes) != len(resumed)+len(history.retired) || len(suspends) != len(suspended) {
+	if len(resumes) != len(resumed)+len(history.retired)+len(ordinary.terminals) || len(suspends) != len(suspended) {
 		return inventoryFailure("incomplete checkpoint")
 	}
 	for id, command := range suspends {
@@ -901,7 +919,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			return e
 		}
 
-		if ownership.Resume != nil {
+		if handled, e := ordinary.bindOwnership(base, m, ownership, s); e != nil {
+			return e
+		} else if handled {
+			// The claimant launched and was terminally recovered: its
+			// ownership remains the exact pre-launch resume_claimed record.
+		} else if ownership.Resume != nil {
 			resume, ok := resumes[ownership.Resume.OperationID]
 			if !ok || *ownership.Resume != resume.ResumeIdentity() || ownership.Runtime == nil || *ownership.Runtime != resumed[ownership.Resume.OperationID].Runtime {
 				return inventoryFailure("unsupported or incomplete checkpoint consumer")
@@ -928,6 +951,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	if e := history.complete(resumes, resumed); e != nil {
 		return e
 	}
+	if e := ordinary.complete(); e != nil {
+		return e
+	}
 	for id, command := range resumes {
 		if _, retired := history.retired[id]; retired {
 			manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
@@ -935,6 +961,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".collected.json"
 			}
 			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
+			continue
+		}
+		if _, terminal := ordinary.terminals[id]; terminal {
+			// Launched, never acknowledged: bound to the recovery command's
+			// exact preparation and launch by inspectOrdinaryResumes.
+			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
 			continue
 		}
 		if !inventoryRuntimeMatches(resumed[id].Runtime, prepared[id], launched[id]) {
