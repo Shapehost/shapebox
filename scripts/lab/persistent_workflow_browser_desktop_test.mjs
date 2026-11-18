@@ -63,7 +63,7 @@ async function fake(desktop){
  const child=spawn(process.execPath,[new URL('./m3_browser_executor/memory_probe_fake.mjs',import.meta.url).pathname,key,cert,'0',join(dir,'fake.json')],{stdio:['pipe','pipe','inherit']});
  const lines=createInterface({input:child.stdout})[Symbol.asyncIterator]();
  const port=JSON.parse((await lines.next()).value).listening;f.origin='https://127.0.0.1:'+port;
- f.desktop=async()=>{child.stdin.write('desktop\n');return JSON.parse((await lines.next()).value);};
+ f.command=async line=>{child.stdin.write(line+'\n');return JSON.parse((await lines.next()).value);};f.desktop=()=>f.command('desktop');
  f.close=async()=>{child.kill();await new Promise(done=>child.once('exit',done));await rm(dir,{recursive:true});};
  return f;
 }
@@ -225,24 +225,44 @@ test('a crash rejects a hung stage at once and the abandoned work cannot advance
 });
 
 // The control plane grants one live desktop attachment per machine across every
-// session and mode (internal/machines/desktop_ticket.go); the fake enforces it.
-// Lab rerun 6 failed here: the operator's control stream was still attached
-// when the viewer attached, so the viewer's ticket was refused.
-async function desktopStages(release_delay_ms,attachRetryMs){
- const f=await fake({terminal_delay_ms:300,release_delay_ms});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,attachRetryMs});
+// session and mode (internal/machines/desktop_ticket.go); the fake enforces it,
+// with the product's 2 unconsumed tickets per desktop session and refused
+// tickets left unconsumed until they expire. Lab rerun 6 failed here: the
+// operator's control stream was still attached when the viewer attached.
+const allDesktopChecks=['control_input','desktop_rendered','disconnect_closed','firefox_launched','reconnected_stream_active','renewed_over_40_seconds','revocation_closed','viewer_input_refused','viewer_rendered'];
+async function desktopStages(desktop,timing,before=async()=>{}){
+ const f=await fake({terminal_delay_ms:300,...desktop});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,...timing});
  try{
   const {q}=await request(dir,f);await adapter.setup(q);const page=adapter.pages.operator;
-  await adapter.select(page,q);await adapter.terminal(page,q);const checks={};
-  await adapter.desktops(q,checks);
-  assert.deepEqual(Object.keys(checks).sort(),['control_input','desktop_rendered','disconnect_closed','firefox_launched','reconnected_stream_active','renewed_over_40_seconds','revocation_closed','viewer_input_refused','viewer_rendered']);
-  assert(Object.values(checks).every(v=>v===true));assert.equal(adapter.failures,0,'console errors outside refused attempts');
-  return await f.desktop();
+  await adapter.select(page,q);await adapter.terminal(page,q);const checks={};await before(f);
+  let error=null;const started=Date.now();try{await adapter.desktops(q,checks);}catch(e){error=e;}
+  return {checks,error,elapsed:Date.now()-started,attaches:adapter.desktopAttaches,failures:adapter.failures,d:await f.desktop()};
  }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
 }
-test('viewer attaches only after the operator releases control: never two live attachments',{timeout:180000},async()=>{
- const d=await desktopStages(250,1500);assert.equal(d.max_live_attachments,1);
+const attachLog=r=>r.attaches.map(a=>[a.stage,a.attempts,a.refused.join('|')]);
+test('viewer attaches only after the operator releases control and each reattach waits for the release',{timeout:180000},async()=>{
+ const r=await desktopStages({release_delay_ms:250},{releaseSettleMs:600,attachRetryMs:1500});
+ assert.ifError(r.error);assert.deepEqual(Object.keys(r.checks).sort(),allDesktopChecks);assert(Object.values(r.checks).every(v=>v===true));
+ assert.equal(r.d.max_live_attachments,1);assert.equal(r.d.attach_refused,0,'settled reattach was refused');assert.equal(r.d.ticket_quota_refused,0);assert.equal(r.failures,0);
+ assert.deepEqual(attachLog(r),[['desktop_control',1,''],['desktop_renewal',1,''],['viewer_gateway_refusal',1,''],['desktop_revocation',1,'']]);
 });
-test('an attach refused while the previous attachment is still being released gets one retry',{timeout:180000},async()=>{
- // Release 1.2 s after the close: each immediate attach is refused once, then the retry 2 s later attaches.
- const d=await desktopStages(1200,2000);assert.equal(d.max_live_attachments,1);assert(d.attach_refused>=1,'retry path not exercised');
+test('a release slower than the settle wait: one retry per attach, and the third ticket waits for a refused one to expire',{timeout:240000},async()=>{
+ // Release 1.2 s after each close and a 0.3 s settle: every reattach is refused
+ // once. The operator's session then holds the reconnect's refused ticket, so
+ // the revocation retry would be its third unconsumed ticket: it waits for that
+ // ticket to expire (8 s TTL here, 30 s in the product) instead of failing.
+ const r=await desktopStages({release_delay_ms:1200,ticket_ttl_ms:8000},{releaseSettleMs:300,attachRetryMs:1500,ticketTtlMs:8000});
+ assert.ifError(r.error);assert(Object.values(r.checks).every(v=>v===true)&&Object.keys(r.checks).length===9);
+ assert.equal(r.d.max_live_attachments,1);assert.equal(r.d.attach_refused,3);assert.equal(r.d.ticket_quota_refused,0,'retry ran into the ticket quota');assert.equal(r.failures,0,'console errors outside refused attempts');
+ assert.deepEqual(attachLog(r),[['desktop_control',1,''],['desktop_renewal',2,'refused'],['viewer_gateway_refusal',2,'refused'],['desktop_revocation',2,'refused']]);
+});
+test('an upgrade rejection (authorization) is never retried',{timeout:180000},async()=>{
+ const r=await desktopStages({view_upgrade_status:403},{releaseSettleMs:600,attachRetryMs:1500});
+ assert.match(String(r.error?.message),/desktop attach failed: upgrade_rejected \(not retried\)/);
+ assert.deepEqual(attachLog(r).at(-1),['viewer_gateway_refusal',1,'upgrade_rejected']);assert.equal(r.checks.viewer_rendered,undefined);
+});
+test('a refused first attach (nothing of this run to release) is never retried',{timeout:180000},async()=>{
+ const r=await desktopStages({},{releaseSettleMs:600,attachRetryMs:1500},async f=>assert.deepEqual(await f.command('hold'),{ok:'hold'}));
+ assert.match(String(r.error?.message),/refused with no earlier attachment to release \(not retried\)/);
+ assert.deepEqual(attachLog(r),[['desktop_control',1,'refused']]);assert.equal(r.d.attach_refused,1);assert.deepEqual(r.checks,{});
 });

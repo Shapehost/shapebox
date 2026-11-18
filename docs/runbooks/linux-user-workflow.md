@@ -485,10 +485,24 @@ verified through the user terminal.
 
 Viewer refusal sends a real RFB key event on an already connected view-only
 transport, bypassing only the client's view-only suppression to exercise the
-server policy. It requires unsolicited closure while the operator transport
-remains connected. Renewal keeps a real desktop stream active beyond41 seconds.
-Disconnect/reconnect uses the same desktop session; revocation calls the ordinary
-session DELETE API while connected and observes server closure. Foreign access
+server policy. It requires unsolicited closure of the viewer's stream. The control
+plane allows one live desktop attachment per machine across every session and
+mode (`internal/machines/desktop_ticket.go`; the desktop design's initial contract
+limit), so the operator disconnects control before the viewer attaches and no
+operator stream is open during the refusal. Renewal keeps a real desktop stream
+active beyond 41 seconds. Disconnect/reconnect uses the same desktop session;
+revocation reattaches control on that session, calls the ordinary session DELETE
+API while connected and observes server closure.
+
+The gateway releases an attachment up to a few seconds after the stream closes,
+and refuses an attach while another is live by dropping the socket with no typed
+reason. An attach that follows a release therefore waits 4 s first and may be
+retried once, 5 s later, only when the gateway upgraded the socket and dropped it
+before sending any byte. An upgrade rejection, a stream that carried data, a
+refused ticket issuance, or a refusal of a phase's first attach fails at once.
+Refused tickets stay unconsumed for 30 s and a session holds at most two, so a
+retry that would need a third waits for the older one to expire. Evidence and
+failure records list every attach (`desktop_attaches`). Foreign access
 requires an actual HTTP403 upgrade rejection as well as a browser WebSocket
 attempt carrying an issued ticket if the connection opens. In this product the
 foreign membership check rejects before ticket consumption; evidence states that
