@@ -83,9 +83,11 @@ Each helper takes that config's absolute path as its first argument and refuses
     must repeat the machine ID.
   - `create --project P --template T --request R --confirm R`. This is the
     persistent-M1 machine only. The role must be `M1_ROLE`, and `P`, `T` and `R`
-    must be `M1_PROJECT`, `M1_TEMPLATE` and `M1_REQUEST-create`. Unless vmctl
-    already holds that request's record (an exact, idempotent retry), the
-    project's inventory is read first, and every machine in it must be deleted.
+    must be `M1_PROJECT`, `M1_TEMPLATE` and `M1_REQUEST-create`. Unless vmctl's
+    record of that request already holds the server's answer (a pure replay;
+    vmctl sends nothing), the project's inventory is read first, and every
+    machine in it must be deleted. vmctl writes the record before sending, so
+    a record without an answer (a retry after a failed send) is checked too.
 
   Every other action, connection override (`--origin`, `--ca-file`,
   `--state-dir`, `--dev-loopback`) or unlisted flag is refused before vmctl runs.

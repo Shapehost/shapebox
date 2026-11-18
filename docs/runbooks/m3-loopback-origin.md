@@ -400,7 +400,8 @@ the first `fail`, except that delete and settlement always run.
    (exit 2, nothing recorded) otherwise.
 2. `$M create` — one `vm.sh <M1_ROLE> create` of `M1_TEMPLATE` with
    request `M1_REQUEST-create`. On a vmctl error, nothing is recorded, and the
-   same command is an exact idempotent retry. `$M delete` needs a passed
+   same command is an exact idempotent retry (`vm.sh` re-checks the inventory
+   unless vmctl's record already holds the server's answer). `$M delete` needs a passed
    create (it deletes the recorded machine ID). If create is recorded as
    `fail`, read the project with `vm.sh … machines` and settle any machine
    with the ordinary confirmed `vm.sh … delete` (step 8 above).

@@ -54,8 +54,9 @@ UNCHANGED = {
 
 # Fake vmctl: records its argv (last call) and every call (.log), and answers from
 # the JSON scenario file FAKE_VMCTL_STATE: {"<action>": <json output>, "fail": [actions],
-# "<action>_seq": [outputs, consumed one per call]}. create/delete leave vmctl's
-# request-<name>.json record in --state-dir, as the real client does.
+# "<action>_seq": [outputs, consumed one per call]}. create/delete write vmctl's
+# request-<name>.json record in --state-dir BEFORE answering, as the real client
+# does, and add the server's answer ("response") only on success.
 FAKE_VMCTL = '''#!/usr/bin/python3
 import json, os, sys
 args = sys.argv[1:]
@@ -67,11 +68,12 @@ action = args[1]
 flags = dict(zip(args[2::2], args[3::2]))
 path = os.environ.get('FAKE_VMCTL_STATE', '')
 state = json.load(open(path)) if path and os.path.exists(path) else {}
+record = os.path.join(flags['--state-dir'], 'request-' + flags.get('--request', '') + '.json')
+if action in ('create', 'delete') and not os.path.exists(record):
+    open(record, 'w').write(json.dumps({'version': 1, 'action': action}))
 if action in state.get('fail', []):
     sys.stderr.write('fake failure\\n')
     sys.exit(1)
-if action in ('create', 'delete'):
-    open(os.path.join(flags['--state-dir'], 'request-' + flags['--request'] + '.json'), 'w').write('{}')
 seq = state.get(action + '_seq')
 if seq:
     out = seq.pop(0)
@@ -86,6 +88,8 @@ elif action == 'node-revoke':
     out = {'node_id': flags.get('--node'), 'revoked': True}
 else:
     out = {}
+if action in ('create', 'delete'):
+    open(record, 'w').write(json.dumps({'version': 1, 'action': action, 'response': out}))
 print(out if isinstance(out, str) else json.dumps(out))
 '''.replace('NODE_ID', NODE)
 # `docker info --format F` fills {{.Name}} and {{.MemTotal}} (bytes) into F; the
@@ -599,12 +603,38 @@ class VmAllowlist(Base):
         self.assertNotIn('--confirm', args)
         self.assertEqual(args[-6:], ['--project', PROJECT, '--template', TEMPLATE, '--request', REQUEST + '-create'])
         self.assertEqual([c.split()[1] for c in self.f.calls()], ['machines', 'create'])
-        # vmctl now holds request-<name>.json: the same request is an idempotent replay,
-        # even though the project now has the live machine it created.
+        # vmctl now holds request-<name>.json with the server's response: the same request
+        # is a pure replay, even though the project now has the live machine it created.
         self.f.state(machines={'machines': [dict(deleted, id=OTHER_MACHINE, desired_state='running', observed_state='running')]})
         result = self.create()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual([c.split()[1] for c in self.f.calls()], ['machines', 'create', 'create'])
+
+    def test_unanswered_request_record_still_checks_the_inventory(self):
+        # vmctl persists the record before sending. A create that failed before admission
+        # leaves a record without an answer; its retry may create, so it must not skip the
+        # check while another machine has become live meanwhile.
+        live = {'id': OTHER_MACHINE, 'project_id': PROJECT, 'desired_state': 'running', 'observed_state': 'running'}
+        record = self.f.install / 'state-operator' / ('request-%s-create.json' % REQUEST)
+        for text in ('{"version": 1, "action": "create"}', '{"version": 1, "response": null}', '{', ''):
+            write(record, text, 0o600)
+            self.f.state(machines={'machines': [live]})
+            self.assertRefused(self.create(), 'not deleted')
+        self.assertFalse(any(' create ' in ' %s ' % c for c in self.f.calls()), self.f.calls())
+        # With every machine deleted the unanswered request is resent (same name, same key).
+        write(record, '{"version": 1, "action": "create"}', 0o600)
+        self.f.state(machines={'machines': [dict(live, desired_state='deleted', observed_state='deleted')]})
+        self.assertEqual(self.create().returncode, 0)
+        # An answered rejection is also a pure replay: vmctl sends nothing.
+        write(record, '{"version": 1, "rejection": {"status": 409, "code": "conflict"}}', 0o600)
+        self.f.state(machines={'machines': [live]})
+        self.assertEqual(self.create().returncode, 0)
+        self.assertEqual(self.f.calls()[-1].split()[1], 'create')
+        # A symlinked record is never trusted as answered.
+        os.unlink(record)
+        target = write(self.f.root / 'answered.json', '{"response": {"machine": {}}}', 0o600)
+        os.symlink(target, record)
+        self.assertRefused(self.create(), 'not deleted')
 
     def test_operator_commands_take_no_timeout(self):
         # vmctl's onboarding parser has no --timeout; refuse it here instead of failing in vmctl.

@@ -142,12 +142,16 @@ container from another project no longer blocks it.
 - `P` and `T` must equal `M1_PROJECT` and `M1_TEMPLATE` from the config.
 - `R` must equal `M1_REQUEST-create`, and `--confirm` must repeat `R`.
 - vmctl keeps a request record, `request-<R>.json` in the profile directory.
-  Unless that record already exists, `vm.sh` first reads the project's
-  inventory, and every machine in it must be `deleted` (desired and observed),
-  or creation is refused. A read error or malformed inventory also refuses.
-- If the record already exists, the call is the exact idempotent retry: the
-  vmctl client replays the retained response or resends the same idempotency
-  key.
+  It writes the record before sending and adds the server's answer (response
+  or rejection) when it has one. Unless the record already holds an answer,
+  `vm.sh` first reads the project's inventory, and every machine in it must be
+  `deleted` (desired and observed), or creation is refused. A read error or
+  malformed inventory also refuses. (Review fix: the head under review skipped
+  the check whenever the record existed.)
+- If the record holds an answer, the call is a pure replay: the vmctl client
+  returns the retained response or rejection and sends nothing. A record
+  without an answer is resent with the same idempotency key, after the
+  inventory check.
 
 `vm.sh` still refuses every other action, including `node-revoke`.
 
@@ -245,7 +249,7 @@ The executor, adapter, `stage.py` and runner are untouched.
 ## Tests
 
 `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`:
-**59 tests, OK** (28 before); 68 after the review fixes below. The suite needs about 3.5 minutes, because some
+**59 tests, OK** (28 before); 69 after the review fixes below. The suite needs about 3.5 minutes, because some
 gate and rotation tests wait out real 15–30 s intervals. Run under `/usr/bin/python3`
 3.9.6, and the helpers ran under `/bin/bash` 3.2.57.
 
@@ -295,7 +299,8 @@ the fake `colima` and `docker` sit on `PATH`.
   - any non-deleted machine or an unreadable inventory refuses, and only
     `machines` is called;
   - all-deleted creates without passing `--confirm`;
-  - an exact retry skips the inventory.
+  - a replay of an answered request skips the inventory; an unanswered one
+    is checked (review fix).
 - **`m1_live.py`:**
   - a run that is not passing and every precheck condition are refused with
     no `m1/` directory;
@@ -359,6 +364,12 @@ reviewed head `e48af3b3`.
 - **Crash instead of a record.** A non-object JSON reply or a 300 s `vm.sh`
   timeout raised an uncaught exception in `m1_live.py`/`node_revoke.py`. Both
   are now read failures (retried inside a poll, recorded on timeout).
+- **An unanswered create record skipped the inventory guard** (Codex review
+  P2). vmctl persists `request-<R>.json` before sending, so a create that failed
+  before admission left a record; the retry skipped the check and could create
+  a second live machine if another had appeared meanwhile. `vm.sh` now skips
+  the check only when the record holds the server's answer (`response` or
+  `rejection`), read without following symlinks.
 - **Isolation.** `operator_config.py`, `m1_live.py` and `node_revoke.py`
   refuse unless run with `-I`; the `#!/usr/bin/env python3` shebang would
   otherwise run them unisolated.

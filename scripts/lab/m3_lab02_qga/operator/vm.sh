@@ -9,10 +9,13 @@
 #              create --project P --template T --request R --confirm R
 #              (the persistent-M1 live machine only: the role must be M1_ROLE, P, T
 #              and R must equal M1_PROJECT, M1_TEMPLATE and M1_REQUEST-create from the
-#              config, and --confirm must repeat R. Unless vmctl already holds the
-#              request record for R (an exact, idempotent retry), the project's
-#              inventory is read first and every machine in it must be deleted, so
-#              this never creates a second live machine.)
+#              config, and --confirm must repeat R. Unless vmctl's record for R
+#              already holds the server's answer (a response or a rejection, which
+#              vmctl replays without sending anything), the project's inventory is
+#              read first and every machine in it must be deleted, so this never
+#              creates a second live machine. vmctl writes the record BEFORE it
+#              sends, so a record without an answer may never have been admitted
+#              and gets the inventory check too.)
 # Every other action and flag is refused before vmctl runs (exit 2).
 PY=/usr/bin/python3
 here=$(cd -P "$(dirname "$0")" && pwd) || exit 2
@@ -105,9 +108,19 @@ if [ "$action" = create ]; then
   [ "$project" = "$M1_PROJECT" ] || die "create --project must be M1_PROJECT"
   [ "$template" = "$M1_TEMPLATE" ] || die "create --template must be M1_TEMPLATE"
   [ "$request" = "$M1_REQUEST-create" ] || die "create --request must be M1_REQUEST-create ($M1_REQUEST-create)"
-  # vmctl keeps request-<name>.json for every admitted request name; with it, the
-  # same name replays the same create instead of making a new machine.
-  if [ ! -e "$state/request-$request.json" ] && [ ! -L "$state/request-$request.json" ]; then
+  # vmctl persists request-<name>.json before sending and adds the server's answer
+  # (response or rejection) once it has one; only then is the same name a pure
+  # replay. A record without an answer is resent with the same key, and the
+  # request may never have been admitted, so it is checked like a new one.
+  answered=$("$PY" -I -c 'import json,os,stat,sys
+try:
+ fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
+ with os.fdopen(fd,"rb") as f:
+  assert stat.S_ISREG(os.fstat(f.fileno()).st_mode)
+  r=json.loads(f.read(1048576))
+ print("yes" if r.get("response") is not None or r.get("rejection") else "no")
+except Exception: print("no")' "$state/request-$request.json")
+  if [ "$answered" != yes ]; then
     listing=$("$VMCTL" user machines --origin "$ORIGIN" --ca-file "$INSTALL_DIR/server-ca.pem" \
       --state-dir "$state" --project "$project") || die "the inventory read before create failed"
     printf '%s' "$listing" | "$PY" -I -c 'import json,sys
