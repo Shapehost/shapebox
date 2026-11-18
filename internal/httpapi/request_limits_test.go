@@ -109,6 +109,14 @@ func TestNewInstallsRequestLimiterAndValidatesProxies(t *testing.T) {
 	if _, err = New(auth.NewService(&sql.DB{}), cfg); err == nil {
 		t.Fatal("trust-everyone proxy list accepted")
 	}
+	// An unvalidated configuration is refused with an error, not a panic.
+	if testRequestLimits == nil {
+		cfg = loopbackConfig()
+		cfg.Limits = &config.RequestLimitsConfig{User: &config.RateConfig{}}
+		if _, err = New(auth.NewService(&sql.DB{}), cfg); err == nil {
+			t.Fatal("disabled user limit accepted")
+		}
+	}
 }
 
 // Anonymous requests are refused per address and by the global ceiling before
