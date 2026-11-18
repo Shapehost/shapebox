@@ -152,6 +152,24 @@ schema does not make concurrent installations safe.
    [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
    rediscovery and node revocation are still not run. Revocation waits for a
    passing workflow, because it ends the only node identity.
+
+   **Step 3 status at 07:36 UTC on 18 November: NOT DONE (rerun failed).**
+   The executor was restaged from `bc40b917` with the PR #390 adapter
+   (`f63aaf9a…`). Every pin matched and `validate.py` passed 7/7. The
+   [single rerun](../reports/m3-lab02-step3-rerun-2026-11-18.md) gave these results:
+   - fresh create: pass;
+   - install of the initially absent `hello=2.10-3build1`: pass;
+   - CLI files with an independent hash: pass;
+   - browser terminal and files: not credited. The executor container hit its 768 MiB limit (11 OOM events, exit 137 after 392 s) before any browser file stream opened;
+   - desktop reconnect, cold-start persistence and cross-project/session denial: not reached.
+
+   The machine was settled with an ordinary delete (`runtime_drained`, 0 retained
+   disks). The parent comparison is equal, and the installation and the Ready node
+   are retained.
+   [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
+   rediscovery and node revocation are still not run.
+   Next: a reviewed executor memory fix (new pins), then restage, revalidate and
+   run once.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.
