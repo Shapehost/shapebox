@@ -3,6 +3,7 @@
 package hostruntime
 
 import (
+	"errors"
 	"path"
 	"sort"
 	"strings"
@@ -13,7 +14,7 @@ import (
 // Completed collection is historical evidence only. Every absence accepted here
 // is restricted to the exact consumed checkpoint/runtime named in both durable
 // receipts; no current runtime or original owner disks are inferred absent.
-func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInventoryRequest, owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, launched map[string]LaunchedOwnership, suspended map[string]SuspendResult, resumed map[string]ResumeResult, exited map[string]checkpoint.ExitProof) (map[string]CheckpointCollectResult, error) {
+func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInventoryRequest, owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, launched map[string]LaunchedOwnership, suspended map[string]SuspendResult, resumed map[string]ResumeResult, exited map[string]checkpoint.ExitProof, history *inventoryResumeHistory) (map[string]CheckpointCollectResult, error) {
 	out := map[string]CheckpointCollectResult{}
 	commands := map[string]CheckpointCollectCommand{}
 	base := "fleet/" + owner.OwnerOperationID + "/"
@@ -34,9 +35,9 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			if e := s.consume(name, "collection", owner.OwnerOperationID, &c); e != nil {
 				return nil, e
 			}
-			// Version 2 collects after resume disposals; its disposal references
-			// are not yet bound to typed receipts here, so it stays refused.
-			if !c.Valid() || c.Version != 1 || leaf != c.Target.Manifest.CheckpointID+".intent.json" {
+			// Version 2 collects after resume disposals. Its references are
+			// accepted only once bound to the typed disposal receipts below.
+			if !c.Valid() || leaf != c.Target.Manifest.CheckpointID+".intent.json" {
 				return nil, inventoryFailure("collection intent identity")
 			}
 			commands[c.Target.Manifest.CheckpointID] = c
@@ -45,7 +46,7 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			if e := s.consume(name, "collection", owner.OwnerOperationID, &r); e != nil {
 				return nil, e
 			}
-			if !r.ValidFor(r.Command) || r.Command.Version != 1 || leaf != r.Command.Target.Manifest.CheckpointID+".completed.json" {
+			if !r.ValidFor(r.Command) || leaf != r.Command.Target.Manifest.CheckpointID+".completed.json" {
 				return nil, inventoryFailure("collection completion identity")
 			}
 			out[r.Command.Target.Manifest.CheckpointID] = r
@@ -73,6 +74,11 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			return nil, inventoryFailure("collection runtime alias")
 		}
 		consumed[runtime] = true
+		completed := family + id + ".completed.json"
+		disposals, e := s.bindCollectionDisposals(base, completed, r, history)
+		if e != nil {
+			return nil, e
+		}
 		if snapshotHash(suspended[c.Target.Command.Source.SuspendOperationID]) != snapshotHash(c.Target) || snapshotHash(suspended[c.Successor.Command.Source.SuspendOperationID]) != snapshotHash(c.Successor) || snapshotHash(resumed[runtime]) != snapshotHash(c.Resume) || exited[runtime] != c.Successor.SourceExit || !inventoryRuntimeMatches(c.Resume.Runtime, prepared[runtime], launched[runtime]) {
 			return nil, inventoryFailure("collection exact historical closure")
 		}
@@ -112,14 +118,43 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 		if backingPlan.Directory != prepared[runtime].Jail || capturePlan.Directory == backingPlan.Directory {
 			return nil, inventoryFailure("cleanup directory provenance")
 		}
-		completed := family + id + ".completed.json"
-		for _, dependency := range []string{family + id + ".intent.json", artifacts + ".collected.json", base + "persistent-checkpoints/" + runtime + ".resume-exited.json", base + "persistent-checkpoints/" + c.Successor.Command.Source.SuspendOperationID + ".suspended.json", base + "checkpoint-cleanup-files/" + snapshotHash(capture) + ".json", base + "checkpoint-cleanup-files/" + snapshotHash(backing) + ".json"} {
+		dependencies := []string{family + id + ".intent.json", artifacts + ".collected.json", base + "persistent-checkpoints/" + runtime + ".resume-exited.json", base + "persistent-checkpoints/" + c.Successor.Command.Source.SuspendOperationID + ".suspended.json", base + "checkpoint-cleanup-files/" + snapshotHash(capture) + ".json", base + "checkpoint-cleanup-files/" + snapshotHash(backing) + ".json"}
+		for _, dependency := range append(dependencies, disposals...) {
 			s.edge("command_parent", completed, dependency)
 		}
 		s.edge("command_parent", artifacts+".collected.json", artifacts+".collection-intent.json")
 		s.edge("command_parent", artifacts+".collection-intent.json", artifacts+".provenance.json")
 	}
 	return out, nil
+}
+
+// bindCollectionDisposals binds every resume disposal reference of a version 2
+// collection to the exact typed disposal receipt inventoried for its retired
+// attempt (persistent-checkpoints/<attempt>.resume-disposed.json, already
+// bound to its retirement, plan and disposal intent). It returns the receipts'
+// paths as the collection's dependencies. Version 1 has no references.
+func (s *recoveryInventorySnapshot) bindCollectionDisposals(base, completed string, r CheckpointCollectResult, history *inventoryResumeHistory) ([]string, error) {
+	if r.Command.Version == 1 {
+		return nil, nil
+	}
+	var receipts []CheckpointResumeDisposalResult
+	var paths []string
+	for _, attempt := range r.Command.Resume.Command.RetryOwnership.RetiredAttempts {
+		id := attempt.Resume.OperationID
+		if d, ok := history.disposed[id]; ok {
+			receipts = append(receipts, d)
+			paths = append(paths, base+"persistent-checkpoints/"+id+".resume-disposed.json")
+		}
+	}
+	if e := BindCollectionResultResumeDisposals(r, receipts); e != nil {
+		reason := "collection_resume_disposal"
+		var refusal *ResumeDisposalBindingRefusal
+		if errors.As(e, &refusal) {
+			reason += "_" + refusal.Reason
+		}
+		return nil, &RecoveryInventoryRefusal{Reason: reason, Path: completed}
+	}
+	return paths, nil
 }
 func (s *recoveryInventorySnapshot) requireInventoryAbsent(prefix string) error {
 	for name := range s.files {

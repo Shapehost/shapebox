@@ -53,7 +53,9 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	}
 	routes := map[string]hostruntime.RecoveryFleetRoute{}
 	manifests := map[string]string{}
+	paths := map[string]hostruntime.RecoveryGraphNode{}
 	for _, n := range g.Nodes {
+		paths[n.Path] = n
 		if n.Route != nil {
 			if _, ok := routes[n.Route.OperationID]; ok {
 				return empty, ErrConflict
@@ -156,6 +158,9 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		}
 		if unsupported {
 			return empty, ErrConflict
+		}
+		if e = rebootCollectedDisposalsBound(ctx, tx, machine, paths); e != nil {
+			return empty, e
 		}
 
 		rows, e = tx.QueryContext(ctx, `SELECT id,suspend_receipt FROM machine_checkpoints WHERE machine_id=$1 ORDER BY id`, machine)

@@ -18,6 +18,16 @@ import (
 func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, CheckpointCollectResult) {
 	t.Helper()
 	q, target, resumed, payload := inventoryWarmFixture(t)
+	return q, inventoryCollectConsumed(t, q, target, resumed, payload, strings.Repeat("5", 32), nil)
+}
+
+// inventoryCollectConsumed collects target, consumed by resumed, with the real
+// checkpoint store and the production exact-inode removal planner. Without
+// refs it is the version 1 collection; with refs it is the version 2
+// collection after those resume disposals (RetireAfterResumeDisposals and
+// CollectAfterResumeDisposals), exactly as CollectCheckpoint sequences them.
+func inventoryCollectConsumed(t *testing.T, q RecoveryInventoryRequest, target SuspendResult, resumed ResumeResult, payload func(string, int64, os.FileMode) checkpoint.Artifact, operation string, refs []checkpoint.ResumeRetirementDisposalReference) CheckpointCollectResult {
+	t.Helper()
 	ctx := context.Background()
 	root := q.FleetProfile.Workspace
 	if e := os.RemoveAll(filepath.Join(filepath.Dir(root), "publication-inputs")); e != nil {
@@ -42,6 +52,11 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 	successor := SuspendResult{Version: 1, Command: next, Manifest: manifest, SourceExit: exit, CompletedAt: exit.ExitedAt}
 	if !successor.ValidFor(next) {
 		t.Fatal("invalid successor fixture")
+	}
+	// Retry fixtures run on wall-clock time: collection (stamped now) must not
+	// precede the successor's completion or the disposals it names.
+	if wait := time.Until(successor.CompletedAt); wait > 0 {
+		time.Sleep(wait + time.Millisecond)
 	}
 	store, e := checkpoint.Open(filepath.Join(root, base, "checkpoint-artifacts"))
 	if e != nil {
@@ -75,17 +90,30 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspend-intent.json", next)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+next.Source.SuspendOperationID+".suspended.json", successor)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+resumed.Command.Identity.OperationID+".resume-exited.json", exit)
-	command := CheckpointCollectCommand{Version: 1, OperationID: strings.Repeat("5", 32), NodeGenerationSHA256: q.OldGeneration.hash(), MachineID: q.Owners[0].MachineID, NodeID: q.NodeID, DiskOwnerOperationID: owner, ProfileSHA256: target.Command.Source.ProfileSHA256, Target: target, Resume: resumed, Successor: successor}
+	command := CheckpointCollectCommand{Version: 1, OperationID: operation, NodeGenerationSHA256: q.OldGeneration.hash(), MachineID: q.Owners[0].MachineID, NodeID: q.NodeID, DiskOwnerOperationID: owner, ProfileSHA256: target.Command.Source.ProfileSHA256, Target: target, Resume: resumed, Successor: successor}
+	if len(refs) > 0 {
+		command.Version = 2
+		command.ResumeDisposals = refs
+	}
 	if !command.Valid() {
 		t.Fatal("collection command invalid")
 	}
 	inventoryJSON(t, root, base+"checkpoint-collections/"+target.Manifest.CheckpointID+".intent.json", command)
-	if _, e = store.Retire(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256()); e != nil {
-		t.Fatal("retire consumed checkpoint", e)
-	}
-	collection, e := store.Collect(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256())
-	if e != nil {
-		t.Fatal("collect consumed checkpoint", e)
+	var collection checkpoint.CollectionReceipt
+	if len(refs) > 0 {
+		if _, e = store.RetireAfterResumeDisposals(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256(), refs); e != nil {
+			t.Fatal("retire consumed checkpoint after disposals", e)
+		}
+		if collection, e = store.CollectAfterResumeDisposals(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256(), refs); e != nil {
+			t.Fatal("collect consumed checkpoint after disposals", e)
+		}
+	} else {
+		if _, e = store.Retire(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256()); e != nil {
+			t.Fatal("retire consumed checkpoint", e)
+		}
+		if collection, e = store.Collect(ctx, target.Manifest.CheckpointID, target.Manifest.SHA256()); e != nil {
+			t.Fatal("collect consumed checkpoint", e)
+		}
 	}
 	derived := q.FleetProfile
 	derived.Workspace = filepath.Join(root, "fleet", owner)
@@ -121,7 +149,7 @@ func inventoryCollectedFixture(t *testing.T) (RecoveryInventoryRequest, Checkpoi
 		t.Fatal("invalid collection result")
 	}
 	inventoryJSON(t, root, base+"checkpoint-collections/"+target.Manifest.CheckpointID+".completed.json", result)
-	return q, result
+	return result
 }
 func TestRebootInventoryCompletedCollectionRealPlans(t *testing.T) {
 	q, result := inventoryCollectedFixture(t)
