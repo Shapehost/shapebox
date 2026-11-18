@@ -110,7 +110,7 @@ func desktopLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 			return empty, e
 		}
 		if desktopRuntime(project, c) != r.Discovery.Runtime {
-			return empty, ErrConflict
+			return empty, ErrGenerationChanged
 		}
 	}
 	r, e = scanDesktop(tx.QueryRowContext(ctx, `SELECT `+desktopColumns+` FROM desktop_sessions WHERE id=$1 FOR UPDATE`, id))
@@ -118,12 +118,15 @@ func desktopLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, mac
 		return empty, e
 	}
 	if fresh {
-		var live bool
-		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NULL AND expires_at>clock_timestamp() FROM desktop_sessions WHERE id=$1`, id).Scan(&live); e != nil {
+		var revoked, expired bool
+		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL,expires_at<=clock_timestamp() FROM desktop_sessions WHERE id=$1`, id).Scan(&revoked, &expired); e != nil {
 			return empty, e
 		}
-		if !live {
-			return empty, ErrConflict
+		if revoked {
+			return empty, ErrStreamRevoked
+		}
+		if expired {
+			return empty, ErrStreamEnded
 		}
 	}
 	return r, nil

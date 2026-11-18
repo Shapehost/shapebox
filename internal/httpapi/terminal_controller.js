@@ -10,18 +10,59 @@
   const RELAY_RETRIES = 2;
   const relayReconnecting = error => error?.status === 503 && error?.message === "node_relay_reconnecting";
   function relayRetryDelay(error, attempt) { const advertised = Number(error?.retryAfter); const base = Number.isFinite(advertised) && advertised > 0 && advertised <= 5 ? advertised : 1; return Math.min(base * 1000 * 2 ** attempt, 4000); }
+  // Typed gateway close reasons (docs/operator/stream-close-reasons.md). A
+  // reason counts only with its documented code. Each maps to the controller
+  // status it leaves and a message; only attachment_busy is retried, once.
+  const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+  const CLOSE_STATES = Object.freeze({
+    session_ended: ["closed", "The terminal session has ended or expired. Start a new shell explicitly if needed."],
+    idle_timeout: ["disconnected", "Disconnected after 60 seconds without terminal traffic. Reconnect explicitly."],
+    invalid_message: ["error", "The terminal gateway refused a message. Reconnect explicitly."],
+    relay_ended: ["disconnected", "The terminal stream ended. Reconnect explicitly."],
+    unauthorized: ["error", "Terminal access is not authorized. Sign in again or ask a project owner for access."],
+    revoked: ["error", "Terminal access lapsed or was revoked. Reconnect explicitly."],
+    attachment_busy: ["disconnected", "Another browser tab or client is attached to this terminal. Disconnect it, then reconnect."],
+    ticket_expired: ["disconnected", "The terminal ticket expired before it was used. Reconnect explicitly."],
+    ticket_used: ["disconnected", "The terminal ticket was already used. Reconnect explicitly."],
+    generation_mismatch: ["closed", "The machine restarted or moved since this shell was created. Start a new shell explicitly if needed."],
+    session_unavailable: ["uncertain", "The terminal is not in an attachable state. Reconnect explicitly to recover this session."],
+    capacity: ["disconnected", "The machine's terminal relay is busy. Reconnect shortly."],
+    server_error: ["error", "The control plane could not attach the terminal. Reconnect explicitly."],
+    node_unavailable: ["disconnected", "The machine host is unavailable or reconnecting. Reconnect shortly."],
+    server_shutdown: ["disconnected", "The control plane is restarting. Reconnect explicitly."]
+  });
+  const REFUSED_BEFORE_OPEN = "The terminal gateway refused the connection before it opened (sign-in, access, rate limit or capacity). Reconnect explicitly.";
+  const BUSY_RETRY_MS = 3000, BUSY_RETRIES = 1;
+  const closeReason = event => { const reason = typeof event?.reason === "string" ? event.reason : ""; return Object.hasOwn(STREAM_CLOSE_CODES, reason) && STREAM_CLOSE_CODES[reason] === event?.code ? reason : ""; };
   function encode(bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
   function decode(s) { if (typeof s !== "string" || s.length > 21848 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) throw Error("Invalid terminal bytes"); const text = atob(s); const b = Uint8Array.from(text, c => c.charCodeAt(0)); if (b.length > MAX_READ || encode(b) !== s) throw Error("Invalid terminal bytes"); return b; }
   class TerminalController {
     constructor({api, socketFactory, render, timers = root, socketURL}) {
       this.api = api; this.socketFactory = socketFactory; this.render = render; this.timers = timers; this.socketURL = socketURL;
-      this.idleTimeoutMS = 60000; this.status = "disconnected"; this.generation = 0; this.cursor = 0; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.outstanding = null; this.epoch = null; this.nextSequence = null; this.disposed = false; this.closing = false;
+      this.idleTimeoutMS = 60000; this.status = "disconnected"; this.generation = 0; this.cursor = 0; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.outstanding = null; this.epoch = null; this.nextSequence = null; this.disposed = false; this.closing = false; this.busyRetries = 0; this.retryTimer = undefined;
     }
     state(status, message = "") { this.status = status; this.render.state({status, terminalID: this.terminalID, creationPending: !!this.pendingCreate && !this.terminalID, message}); }
     cancelTimer() { if (this.timer !== undefined) this.timers.clearTimeout(this.timer); this.timer = undefined; }
-    detach() { const dropped = this.queue.length; this.queue = []; this.queuedBytes = this.pendingMutation?.bytes || 0; this.generation++; this.cancelTimer(); this.outstanding = null; this.rendering = false; const ws = this.ws; this.ws = null; if (ws) { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } return dropped; }
+    cancelRetry() { if (this.retryTimer !== undefined) this.timers.clearTimeout(this.retryTimer); this.retryTimer = undefined; }
+    detach() { const dropped = this.queue.length; this.queue = []; this.queuedBytes = this.pendingMutation?.bytes || 0; this.generation++; this.cancelTimer(); this.cancelRetry(); this.outstanding = null; this.rendering = false; const ws = this.ws; this.ws = null; if (ws) { ws.onopen = ws.onmessage = ws.onerror = ws.onclose = null; ws.close(); } return dropped; }
     disconnect() { if (this.disposed) return; const dropped = this.detach(); this.state(this.pendingMutation ? "uncertain" : "disconnected", this.pendingCreate && !this.terminalID ? "Creation is unresolved. Retry the same request explicitly." : this.pendingMutation ? "A mutation may have completed. Explicit reconnect preserves its exact sequence. Unsent requests were discarded." : `Disconnected; shell availability is unconfirmed. Idle timeout: ${Math.ceil(this.idleTimeoutMS / 1000)} seconds without guest activity. Reconnect explicitly.` + (dropped ? " Unsent input and resize requests were discarded." : "")); }
     dispose() { this.detach(); this.disposed = true; this.queue = []; this.queuedBytes = 0; this.pendingMutation = null; this.pendingCreate = null; }
+    // A typed close keeps an unconfirmed mutation uncertain; a session that
+    // can no longer be attached is closed so New shell is offered.
+    closed(event) {
+      const reason = closeReason(event);
+      if (!reason) { this.disconnect(); return; }
+      const dropped = this.detach();
+      let [status, message] = CLOSE_STATES[reason];
+      if (reason === "attachment_busy" && this.busyRetries < BUSY_RETRIES && !this.pendingMutation) {
+        this.busyRetries++; this.state("connecting", message + " Retrying once in 3 seconds…");
+        const generation = this.generation;
+        this.retryTimer = this.timers.setTimeout(() => { this.retryTimer = undefined; if (generation === this.generation && !this.disposed) this.reconnect({automatic: true}); }, BUSY_RETRY_MS);
+        return;
+      }
+      if (this.pendingMutation && status !== "closed") { status = "uncertain"; message += " A mutation may have completed; explicit reconnect preserves its exact sequence."; }
+      this.state(status, message + (dropped ? " Unsent input and resize requests were discarded." : ""));
+    }
     fail(message, uncertain = false) { const dropped = this.detach(); this.state(uncertain || this.pendingMutation ? "uncertain" : "error", message + (dropped ? " Unsent input and resize requests were discarded." : "")); }
     async connect({project, machine, openSpec, key} = {}) {
       if (this.disposed || this.terminalID || this.status === "connecting") return false;
@@ -57,8 +98,9 @@
         return await this.attach(generation);
       } catch (error) { if (generation === this.generation) this.fail(error?.message==="resume_required"?"Resume required. Explicit user or maximum-runtime suspension cannot wake automatically.":error?.message==="capacity_unavailable"?"Wake capacity is unavailable. The checkpoint remains suspended.":"Terminal creation was not confirmed. Retry the same request explicitly."); return false; }
     }
-    async reconnect() {
-      if (this.disposed || !this.terminalID || this.status === "closed" || this.status === "connecting") return false;
+    async reconnect({automatic = false} = {}) {
+      if (this.disposed || !this.terminalID || this.status === "closed" || (this.status === "connecting" && !automatic)) return false;
+      if (!automatic) this.busyRetries = 0;
       const dropped = this.detach(); this.state("connecting", "Reconnecting to the original terminal." + (dropped ? " Unsent input and resize requests were discarded." : "")); return this.attach(this.generation);
     }
     async ticket(generation) {
@@ -82,10 +124,11 @@
         const ws = this.socketFactory(url, "agents-cloud-terminal-v1"); this.ws = ws;
         this.outstanding = {op:"open", initial:true};
         const alive = () => generation === this.generation && this.ws === ws && !this.disposed;
-        ws.onopen = () => { if (!alive()) return; try { ws.send(JSON.stringify({ticket:issued.ticket})); issued.ticket = ""; } catch (_) { this.fail("Terminal connection failed."); } };
+        let opened = false;
+        ws.onopen = () => { if (!alive()) return; opened = true; try { ws.send(JSON.stringify({ticket:issued.ticket})); issued.ticket = ""; } catch (_) { this.fail("Terminal connection failed."); } };
         ws.onmessage = event => { if (alive()) this.receive(event.data, generation); };
-        ws.onerror = () => { if (alive()) this.fail("Terminal transport failed; reconnect explicitly."); };
-        ws.onclose = () => { if (alive()) this.disconnect(); };
+        ws.onerror = () => { if (alive()) this.fail(opened ? "Terminal transport failed; reconnect explicitly." : REFUSED_BEFORE_OPEN); };
+        ws.onclose = event => { if (alive()) this.closed(event); };
         this.armTimeout(generation);
         return true;
       } catch (_) { if (generation === this.generation) this.fail("Terminal authorization failed. Sign in again or verify machine access."); return false; }

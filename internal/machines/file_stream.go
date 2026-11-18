@@ -97,7 +97,7 @@ func transferLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, ma
 			return empty, e
 		}
 		if transferRuntime(project, c) != r.Discovery.Runtime {
-			return empty, ErrConflict
+			return empty, ErrGenerationChanged
 		}
 	}
 	expectedDiscovery := r.Discovery
@@ -113,7 +113,7 @@ func transferLoad(ctx context.Context, tx *sql.Tx, p auth.Principal, project, ma
 		return empty, e
 	}
 	if fresh && (!now.Before(r.ExpiresAt) || r.Phase == "releasing" || r.Phase == "released" || r.Phase == "canceled") {
-		return empty, ErrConflict
+		return empty, ErrStreamEnded
 	}
 	return r, nil
 }
@@ -373,7 +373,7 @@ func (s *Store) AuthorizeFileTransfer(ctx context.Context, p auth.Principal, pro
 		var live bool
 		e = tx.QueryRowContext(ctx, `SELECT attachment_id=$2 AND attachment_expires_at>clock_timestamp() FROM file_transfers WHERE id=$1`, id, attachment).Scan(&live)
 		if e != nil || !live {
-			return empty, g, ErrConflict
+			return empty, g, ErrStreamRevoked
 		}
 		e = tx.QueryRowContext(ctx, `UPDATE file_transfers SET attachment_expires_at=$2 WHERE id=$1 AND attachment_id=$3 AND attachment_expires_at>clock_timestamp() AND $2>clock_timestamp() RETURNING clock_timestamp()`, id, until, attachment).Scan(&now)
 		if errors.Is(e, sql.ErrNoRows) {

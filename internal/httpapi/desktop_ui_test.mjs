@@ -8,10 +8,13 @@ function harness(api){
  const document={createElement:tag=>tag==='canvas'?{width:0,height:0,getContext:()=>({drawImage(){}}),toBlob:cb=>cb({})}:{click(){downloads.push(this.download);}}};
  const URL={createObjectURL:()=>'blob:test',revokeObjectURL(){}};
  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return {width:720,height:1280};}});return elements.get(id);};
- class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];sockets.push(this);}send(v){this.sent.push(v);}close(){this.closed=true;}}
+ class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];this.listeners=[];sockets.push(this);}addEventListener(type,fn){if(type==='close')this.listeners.push(fn);}send(v){this.sent.push(v);}close(){this.closed=true;}
+  // Browser order: addEventListener listeners registered first, then onclose.
+  fireClose(event){for(const fn of this.listeners)fn(event);this.onclose?.(event);}}
  class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
- const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:()=>1,clearTimeout(){}});
- return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads};
+ const timers=[];
+ const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:(fn,ms)=>{timers.push({fn,ms,live:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].live=false;}});
+ return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads,timers};
 }
 test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
  const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
@@ -108,4 +111,79 @@ test('desktop ticket retries only node_relay_reconnecting and boundedly',async()
  let r=await run(1,reconnecting);assert.equal(r.tickets,2);assert.equal(r.sockets.length,1);assert.deepEqual(r.waits,[1000]);
  r=await run(5,reconnecting);assert.equal(r.tickets,3);assert.equal(r.sockets.length,0);assert.deepEqual(r.waits,[1000,2000]);
  r=await run(5,()=>Object.assign(Error('desktop_unavailable'),{status:503}));assert.equal(r.tickets,1);assert.equal(r.sockets.length,0);
+});
+
+// Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
+const codes=Object.fromEntries([...source.match(/STREAM_CLOSE_CODES=Object\.freeze\(\{([^}]*)\}\)/)[1].matchAll(/(\w+):(\d+)/g)].map(m=>[m[1],Number(m[2])]));
+const GENERIC='Disconnected. Reconnect checks this session again.';
+const flush=()=>new Promise(r=>setImmediate(r));
+const pendingRetries=h=>h.timers.filter(t=>t.live&&t.ms===7000);
+async function refusedAfterOpen(h,event){
+ await h.ui.connect();const socket=h.sockets.at(-1);socket.onopen();
+ // noVNC owns onclose once RFB attaches; it reports the close as a disconnect.
+ for(const fn of socket.listeners)fn(event);h.rfbs.at(-1).events.disconnect();
+ return socket;
+}
+test('the close-code table is the documented set',()=>{
+ assert.deepEqual(codes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+});
+test('attachment_busy names the cause and retries exactly once with a new ticket',async()=>{
+ const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});
+ await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});
+ assert.match(h.element('desktop-status').textContent,/^Another desktop session is attached to this machine\..*Retrying once/);
+ assert.equal(h.ui.socket,null);const retries=pendingRetries(h);assert.equal(retries.length,1);
+ retries[0].live=false;retries[0].fn();await flush();
+ assert.equal(h.sockets.length,2);assert.equal(calls.filter(p=>p.endsWith('/tickets')).length,2);
+ h.sockets[1].onopen();for(const fn of h.sockets[1].listeners)fn({code:4409,reason:'attachment_busy'});h.rfbs[1].events.disconnect();
+ assert.equal(h.element('desktop-status').textContent,'Another desktop session is attached to this machine. Disconnect it, then reconnect.');
+ assert.equal(pendingRetries(h).length,0,'second busy refusal must not schedule another attempt');
+ assert.equal(h.element('desktop-connect').disabled,false);
+});
+test('an explicit Connect restores the busy retry budget and Disconnect cancels a pending retry',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1);
+ h.ui.disconnect();assert.equal(pendingRetries(h).length,0);
+ await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1,'explicit connect gets its own single retry');
+});
+for(const reason of ['unauthorized','revoked','ticket_used','ticket_expired','session_ended','generation_mismatch','server_shutdown']){
+ test(`${reason} is shown and never retried automatically`,async()=>{
+  const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});
+  await refusedAfterOpen(h,{code:codes[reason],reason});
+  const text=h.element('desktop-status').textContent;
+  assert.notEqual(text,GENERIC);assert.doesNotMatch(text,/Retrying/);
+  assert.equal(pendingRetries(h).length,0);assert.equal(h.sockets.length,1);assert.equal(calls.filter(p=>p.endsWith('/tickets')).length,1);
+ });
+}
+test('every documented reason has its own message; a reason with the wrong code is untyped',async()=>{
+ const seen=new Set();
+ for(const [reason,code] of Object.entries(codes)){
+  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+  await refusedAfterOpen(h,{code,reason});const text=h.element('desktop-status').textContent;
+  assert.notEqual(text,GENERIC,reason);seen.add(text.replace(/ Retrying once.*/,''));
+ }
+ assert.equal(seen.size,Object.keys(codes).length,'messages are distinct');
+ for(const event of [{code:1000,reason:'attachment_busy'},{code:4409,reason:'busy'},{code:4401,reason:'revoked'},{code:1006,reason:''}]){
+  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+  await refusedAfterOpen(h,event);assert.equal(h.element('desktop-status').textContent,GENERIC);assert.equal(pendingRetries(h).length,0);
+ }
+});
+test('a typed close before noVNC attaches is reported from the socket close',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await h.ui.connect();h.sockets[0].fireClose({code:4401,reason:'unauthorized'});
+ assert.equal(h.element('desktop-status').textContent,'Desktop access is not authorized. Sign in again or ask a project owner for access.');
+ assert.equal(h.ui.socket,null);
+});
+test('an upgrade refused over HTTP is reported as refused before open',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await h.ui.connect();h.sockets[0].onerror();
+ assert.match(h.element('desktop-status').textContent,/refused the connection before it opened/);
+ await h.ui.connect();h.sockets[1].onopen();h.sockets[1].onerror();
+ assert.equal(h.element('desktop-status').textContent,'Desktop connection unavailable.');
+});
+test('an explicit Connect during the busy wait preempts the automatic retry',async()=>{
+ const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});
+ await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});const pending=pendingRetries(h);assert.equal(pending.length,1);
+ assert.equal(h.element('desktop-connect').disabled,false,'Connect stays available during the wait');
+ await h.ui.connect();assert.equal(pending[0].live,false,'explicit Connect cancels the pending retry');
+ assert.equal(h.sockets.length,2);assert.equal(calls.filter(p=>p.endsWith('/tickets')).length,2,'no extra ticket beyond the explicit attempt');
 });

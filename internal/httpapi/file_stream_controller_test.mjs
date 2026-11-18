@@ -6,6 +6,9 @@ import {
   PayloadReader,
   frame,
   FileStreamController,
+  STREAM_CLOSE_CODES,
+  TRANSFER_CLOSE_MESSAGES,
+  streamCloseReason,
 } from "./file_stream_controller.js";
 const hash = (b) => createHash("sha256").update(b).digest("hex");
 test("incremental SHA matches independent implementation across padding/chunk boundaries", () => {
@@ -523,4 +526,81 @@ test("commit is not retried on node_relay_reconnecting", async () => {
   };
   await assert.rejects(c.retry(), /node_relay_reconnecting/);
   assert.equal(paths.filter((p) => p.endsWith("/commit")).length, 1);
+});
+
+// Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
+function streamFixture() {
+  const id = "c".repeat(32),
+    sockets = [],
+    events = [],
+    paths = [];
+  const descriptor = {
+    version: 2,
+    transfer_id: id,
+    command_sha256: "d".repeat(64),
+    size: 3,
+    content_sha256: "e".repeat(64),
+  };
+  const c = new FileStreamController({
+    request: async (path) => {
+      paths.push(path);
+      if (path.endsWith("/file-transfers")) return { transfer: { id } };
+      if (path.endsWith("/prepare"))
+        return { id, phase: "prepared", descriptor, command: {} };
+      if (path.endsWith("/tickets")) return { ticket: "t" };
+      assert.fail("unexpected " + path);
+    },
+    sleep: async () => assert.fail("no automatic retry"),
+    onChange: (event) => events.push(event),
+    webSocket: (url, protocol) => {
+      const ws = { url, protocol, sent: [], send(v) { this.sent.push(v); }, close() { this.closed = true; } };
+      sockets.push(ws);
+      return ws;
+    },
+  });
+  const start = () =>
+    c.download({ project: "a".repeat(32), machine: "b".repeat(32), name: "report.txt", key: "same" });
+  return { c, sockets, events, paths, start };
+}
+const tick = () => new Promise((r) => setImmediate(r));
+test("the transfer close-code table is the documented set with one message each", () => {
+  assert.deepEqual({ ...STREAM_CLOSE_CODES }, {
+    session_ended: 4000, idle_timeout: 4001, invalid_message: 4002, relay_ended: 4003,
+    unauthorized: 4401, revoked: 4403, attachment_busy: 4409, ticket_expired: 4410,
+    ticket_used: 4411, generation_mismatch: 4412, session_unavailable: 4422, capacity: 4429,
+    server_error: 4500, node_unavailable: 4503, server_shutdown: 1001,
+  });
+  assert.deepEqual(Object.keys(TRANSFER_CLOSE_MESSAGES).sort(), Object.keys(STREAM_CLOSE_CODES).sort());
+  assert.equal(new Set(Object.values(TRANSFER_CLOSE_MESSAGES)).size, Object.keys(STREAM_CLOSE_CODES).length);
+  assert.equal(streamCloseReason({ code: 4409, reason: "attachment_busy" }), "attachment_busy");
+  for (const event of [{ code: 1000, reason: "attachment_busy" }, { code: 4409, reason: "busy" }, { code: 4401, reason: "revoked" }, null])
+    assert.equal(streamCloseReason(event), "");
+});
+for (const reason of ["attachment_busy", "unauthorized", "revoked", "ticket_expired"]) {
+  test(`${reason} close fails the transfer with its reason and no automatic retry`, async () => {
+    const f = streamFixture();
+    const pending = f.start();
+    await tick();
+    const ws = f.sockets[0];
+    ws.onopen();
+    ws.onclose({ code: STREAM_CLOSE_CODES[reason], reason });
+    await assert.rejects(pending, (error) => error.closeReason === reason && error.message === TRANSFER_CLOSE_MESSAGES[reason]);
+    assert.deepEqual(f.events.at(-1), { phase: "needs_attention", transferId: "c".repeat(32), closeReason: reason });
+    assert.equal(f.sockets.length, 1);
+    assert.equal(f.paths.filter((p) => p.endsWith("/tickets")).length, 1);
+  });
+}
+test("an untyped close and an upgrade refused over HTTP stay distinguishable", async () => {
+  const f = streamFixture();
+  let pending = f.start();
+  await tick();
+  f.sockets[0].onopen();
+  f.sockets[0].onclose({ code: 1006, reason: "" });
+  await assert.rejects(pending, (error) => error.closeReason === "" && /inspect status/.test(error.message));
+  assert.deepEqual(f.events.at(-1), { phase: "needs_attention", transferId: "c".repeat(32) });
+  const g = streamFixture();
+  pending = g.start();
+  await tick();
+  g.sockets[0].onerror();
+  await assert.rejects(pending, (error) => error.closeReason === "refused_before_open" && /refused the connection before it opened/.test(error.message));
 });

@@ -173,7 +173,7 @@ func (s *Store) consumeTerminalTicket(ctx context.Context, p auth.Principal, exp
 		return out, e
 	}
 	if live {
-		return out, ErrConflict
+		return out, ErrAttachmentBusy
 	}
 	expires, e := terminalAttachmentExpiry(ctx, tx, p, r)
 	if e != nil {
@@ -192,6 +192,17 @@ func (s *Store) consumeTerminalTicket(ctx context.Context, p auth.Principal, exp
 		return out, e
 	}
 	if n != 1 {
+		// The ticket row was found above for this user and auth session.
+		var used, expired bool
+		if e = tx.QueryRowContext(ctx, `SELECT consumed_at IS NOT NULL,expires_at<=clock_timestamp() FROM terminal_tickets WHERE token_hash=$1`, hash).Scan(&used, &expired); e != nil {
+			return out, e
+		}
+		if used {
+			return out, ErrTicketUsed
+		}
+		if expired {
+			return out, ErrTicketExpired
+		}
 		return out, ErrConflict
 	}
 	_, e = tx.ExecContext(ctx, `UPDATE terminal_sessions SET attachment_id=$2,attachment_expires_at=$3 WHERE id=$1`, r.ID, attachment, expires)

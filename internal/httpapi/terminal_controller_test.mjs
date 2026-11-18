@@ -147,3 +147,47 @@ test('ticket retries only node_relay_reconnecting, bounded, then attaches the sa
  const c=fixture();let other=0;c.api.ticket=async()=>{other++;throw Object.assign(Error('terminal_unavailable'),{status:503});};
  assert.equal(await c.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)}),false);assert.equal(other,1);
 });
+
+// Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
+const closeCodes=Object.fromEntries([...source.match(/STREAM_CLOSE_CODES = Object\.freeze\(\{([^}]*)\}\)/)[1].matchAll(/(\w+):(\d+)/g)].map(m=>[m[1],Number(m[2])]));
+const busyTimers=a=>[...a.timers.entries()].filter(([,t])=>t.ms===3000);
+test('the terminal close-code table is the documented set',()=>{
+ assert.deepEqual(closeCodes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+});
+test('attachment_busy before the open proof retries exactly once and then reports the cause',async()=>{
+ const a=fixture();await a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});a.sockets[0].onopen();
+ a.sockets[0].onclose({code:4409,reason:'attachment_busy'});
+ assert.equal(a.c.status,'connecting');assert.match(a.states.at(-1).message,/^Another browser tab or client is attached to this terminal\..*Retrying once/);
+ const pending=busyTimers(a);assert.equal(pending.length,1);a.timers.delete(pending[0][0]);pending[0][1].f();await new Promise(r=>setImmediate(r));
+ assert.equal(a.tickets,2);assert.equal(a.sockets.length,2);assert.equal(a.creates,1);
+ a.sockets[1].onopen();a.sockets[1].onclose({code:4409,reason:'attachment_busy'});
+ assert.equal(a.c.status,'disconnected');assert.equal(a.states.at(-1).message,'Another browser tab or client is attached to this terminal. Disconnect it, then reconnect.');
+ assert.equal(busyTimers(a).length,0);
+ await a.c.reconnect();a.sockets.at(-1).onopen();a.sockets.at(-1).onclose({code:4409,reason:'attachment_busy'});assert.equal(busyTimers(a).length,1,'explicit reconnect restores the single retry');
+ a.c.disconnect();assert.equal(busyTimers(a).length,0,'disconnect cancels the pending retry');
+});
+test('authorization, revocation and ended sessions are never retried automatically',async()=>{
+ for(const [reason,status] of [['unauthorized','error'],['revoked','error'],['session_ended','closed'],['generation_mismatch','closed'],['ticket_used','disconnected'],['server_shutdown','disconnected']]){
+  const a=fixture();await a.open();a.sockets[0].onclose({code:closeCodes[reason],reason});
+  assert.equal(a.c.status,status,reason);assert.doesNotMatch(a.states.at(-1).message,/Retrying/);assert.equal(busyTimers(a).length,0,reason);assert.equal(a.tickets,1);
+  if(status==='closed')assert.equal(await a.c.reconnect(),false);
+ }
+});
+test('a typed close keeps an unconfirmed mutation uncertain',async()=>{
+ const a=fixture();await a.open();a.c.input('side effect');a.reply();
+ a.sockets[0].onclose({code:4401,reason:'unauthorized'});
+ assert.equal(a.c.status,'uncertain');assert.match(a.states.at(-1).message,/^Terminal access is not authorized\..*mutation may have completed/);
+ const b=fixture();await b.open();b.c.input('x');b.reply();b.sockets[0].onclose({code:4409,reason:'attachment_busy'});
+ assert.equal(b.c.status,'uncertain');assert.equal(busyTimers(b).length,0,'no automatic retry with an unconfirmed mutation');
+});
+test('every documented reason has its own message; wrong code or unknown reason is untyped',async()=>{
+ const seen=new Set();
+ for(const [reason,code] of Object.entries(closeCodes)){const a=fixture();await a.open();a.sockets[0].onclose({code,reason});seen.add(a.states.at(-1).message.replace(/ Retrying once.*/,''));}
+ assert.equal(seen.size,Object.keys(closeCodes).length);
+ for(const event of [{code:1000,reason:'attachment_busy'},{code:4409,reason:'nope'},{code:1006,reason:''},undefined]){const a=fixture();await a.open();a.sockets[0].onclose(event);assert.equal(a.c.status,'disconnected');assert.match(a.states.at(-1).message,/^Disconnected; shell availability is unconfirmed/);}
+});
+test('an upgrade refused over HTTP is reported as refused before open',async()=>{
+ const a=fixture();await a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});a.sockets[0].onerror();
+ assert.equal(a.c.status,'error');assert.match(a.states.at(-1).message,/refused the connection before it opened/);
+ const b=fixture();await b.open();b.sockets[0].onerror();assert.match(b.states.at(-1).message,/^Terminal transport failed/);
+});

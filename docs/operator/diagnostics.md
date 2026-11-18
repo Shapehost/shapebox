@@ -67,6 +67,13 @@ The bundles are designed to be shareable. **Still review a bundle before you
 send it outside the operator team.** The redaction tests cover known fields, not
 every possible future field value.
 
+## Browser stream disconnects
+
+A desktop, terminal or file stream that the gateway ends after the WebSocket
+upgrade closes with a typed code and reason, for example `4409 attachment_busy`,
+and the dashboard shows the matching message. Refusals before the upgrade stay
+HTTP answers. See [browser stream close reasons](stream-close-reasons.md).
+
 ## Incident basics
 
 1. **Record before you act.** Note the UTC time, take a diagnostics bundle from

@@ -215,6 +215,53 @@ export function relayRetryDelay(error, attempt) {
       : 1;
   return Math.min(base * 1000 * 2 ** attempt, 4000);
 }
+// Typed gateway close reasons (docs/operator/stream-close-reasons.md). A
+// reason counts only with its documented code. Transfers are never retried
+// automatically: every reason leaves the transfer for an explicit status
+// check or retry of the same transfer.
+export const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+export const TRANSFER_CLOSE_MESSAGES = Object.freeze({
+  session_ended: "The transfer has ended, expired or was canceled.",
+  idle_timeout: "The transfer connection was idle for too long.",
+  invalid_message: "The gateway refused the transfer request.",
+  relay_ended: "The transfer stream ended before the transfer completed.",
+  unauthorized: "Transfer access is not authorized. Sign in again or ask a project owner for access.",
+  revoked: "Transfer access lapsed or was revoked.",
+  attachment_busy: "Another connection is attached to this transfer. Wait for it to finish.",
+  ticket_expired: "The transfer ticket expired before it was used.",
+  ticket_used: "The transfer ticket was already used.",
+  generation_mismatch: "The machine restarted or moved since this transfer was created.",
+  session_unavailable: "The transfer is not ready for a connection.",
+  capacity: "The transfer gateway is at capacity. Retry shortly.",
+  server_error: "The control plane could not attach the transfer.",
+  node_unavailable: "The machine host is unavailable or reconnecting.",
+  server_shutdown: "The control plane is restarting.",
+});
+export const REFUSED_BEFORE_OPEN = "The transfer gateway refused the connection before it opened (sign-in, access, rate limit or capacity).";
+export function streamCloseReason(event) {
+  const reason = typeof event?.reason === "string" ? event.reason : "";
+  return Object.hasOwn(STREAM_CLOSE_CODES, reason) &&
+    STREAM_CLOSE_CODES[reason] === event?.code
+    ? reason
+    : "";
+}
+function attention(error) {
+  return typeof error?.closeReason === "string" && error.closeReason
+    ? { closeReason: error.closeReason }
+    : {};
+}
+function closedError(event, opened) {
+  const reason = streamCloseReason(event);
+  const error = new Error(
+    reason
+      ? TRANSFER_CLOSE_MESSAGES[reason]
+      : opened
+        ? "Transfer disconnected; inspect status"
+        : REFUSED_BEFORE_OPEN,
+  );
+  error.closeReason = reason || (opened ? "" : "refused_before_open");
+  return error;
+}
 export class FileStreamController {
   constructor({
     request,
@@ -321,7 +368,8 @@ export class FileStreamController {
       this.emit("complete");
       this.active = null;
     } catch (error) {
-      if (e === this.epoch) this.emit("needs_attention");
+      if (e === this.epoch)
+        this.emit("needs_attention", attention(error));
       throw error;
     }
   }
@@ -361,9 +409,16 @@ export class FileStreamController {
         ws.close();
         finish(new Error("Transfer deadline exceeded"));
       }, 240000);
-      ws.onclose = () =>
-        finish(new Error("Transfer disconnected; inspect status"));
-      ws.onerror = () => finish(new Error("Transfer connection failed"));
+      // A typed close is final; an error event without one is a transport
+      // failure (or, before open, an HTTP refusal of the upgrade).
+      let opened = false;
+      ws.onclose = (event) => finish(closedError(event, opened));
+      ws.onerror = () =>
+        finish(
+          opened
+            ? new Error("Transfer connection failed")
+            : closedError(null, false),
+        );
       ws.onmessage = (event) => {
         try {
           this.check(e);
@@ -399,6 +454,7 @@ export class FileStreamController {
         }
       };
       ws.onopen = async () => {
+        opened = true;
         try {
           this.check(e);
           if (ws.protocol !== "agents-cloud-file-stream-v2") fail();
@@ -565,7 +621,8 @@ export class FileStreamController {
       this.emit("complete");
       this.active = null;
     } catch (error) {
-      if (e === this.epoch) this.emit("needs_attention");
+      if (e === this.epoch)
+        this.emit("needs_attention", attention(error));
       throw error;
     }
   }
@@ -594,7 +651,8 @@ export class FileStreamController {
       this.emit(r.phase);
       this.active = null;
     } catch (error) {
-      if (e === this.epoch) this.emit("needs_attention");
+      if (e === this.epoch)
+        this.emit("needs_attention", attention(error));
       throw error;
     }
   }
