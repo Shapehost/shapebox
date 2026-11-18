@@ -178,9 +178,40 @@ func (p CollectionProgress) Follows(old CollectionProgress) bool {
 		// Deletion progress inside a fully marked window: the remainder of
 		// the same window, with the same marking.
 		o := *old.Window
-		return o.MarksComplete && p.Window != nil && p.Window.Last == o.Last && p.Window.MarksComplete && p.Window.Keys < o.Keys && p.Window.ManifestsApplied == o.ManifestsApplied
+		if !o.MarksComplete || p.Window == nil || p.Window.Last != o.Last || !p.Window.MarksComplete || p.Window.Keys >= o.Keys || p.Window.ManifestsApplied != o.ManifestsApplied {
+			return false
+		}
+		return p.remainderOf(old)
 	}
-	return true
+	// Any other advance leaves the cursor at or past every recorded window
+	// key. A window that starts there is first recorded at that cursor, so its
+	// marks are never introduced together with a cursor move.
+	return p.Window == nil
+}
+
+// remainderOf checks a rebased window against the fully marked window it
+// replaces: the shift-many processed keys left it, the remainder keeps
+// exactly their marks, and the processed keys are counted with every marked
+// one retained. Later runs delete every unmarked remainder key without
+// reading a manifest, so a remainder that dropped a mark is refused.
+func (p CollectionProgress) remainderOf(old CollectionProgress) bool {
+	oldMarks, ok1 := decodeMarks(*old.Window)
+	newMarks, ok2 := decodeMarks(*p.Window)
+	if !ok1 || !ok2 {
+		return false
+	}
+	shift, retained := old.Window.Keys-p.Window.Keys, 0
+	for i := 0; i < old.Window.Keys; i++ {
+		switch {
+		case i < shift:
+			if marked(oldMarks, i) {
+				retained++
+			}
+		case marked(oldMarks, i) != marked(newMarks, i-shift):
+			return false
+		}
+	}
+	return p.ListedChunks-old.ListedChunks <= shift && p.RetainedSharedChunks-old.RetainedSharedChunks == retained
 }
 
 func setMark(marks []byte, i int)     { marks[i/8] |= 1 << uint(i%8) }

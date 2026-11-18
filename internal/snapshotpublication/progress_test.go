@@ -462,8 +462,10 @@ func TestCollectionProgressValidityAndOrder(t *testing.T) {
 	complete := copyProgress(base)
 	complete.Window.ManifestsApplied, complete.Window.MarksComplete = 4, true
 	rebased := copyProgress(complete)
-	rebased.ChunkAfter, rebased.Window.Keys, rebased.Window.KeysSHA256, rebased.Window.Marked = key("3"), 4, strings.Repeat("4", 64), marks(0x01)
-	rebased.ListedChunks, rebased.DeletedChunks = 6, 5
+	// Four processed keys, two of them marked (retained); the remainder keeps
+	// no marks.
+	rebased.ChunkAfter, rebased.Window.Keys, rebased.Window.KeysSHA256, rebased.Window.Marked = key("3"), 4, strings.Repeat("4", 64), marks(0x00)
+	rebased.ListedChunks, rebased.DeletedChunks, rebased.RetainedSharedChunks = 7, 4, 3
 	if !rebased.ValidFor(true, "project") || !rebased.Follows(complete) {
 		t.Fatal("rebased window refused")
 	}
@@ -471,6 +473,40 @@ func TestCollectionProgressValidityAndOrder(t *testing.T) {
 	grown.Window.Keys = 9
 	if grown.Follows(complete) {
 		t.Fatal("rebased window grew")
+	}
+	// The remainder must keep exactly the marks of its keys: a later run
+	// deletes every unmarked remainder key without reading a manifest.
+	late := copyProgress(complete)
+	late.Window.Marked = marks(0x30) // keys 4 and 5 referenced
+	remainder := func(mutate func(p *CollectionProgress)) CollectionProgress {
+		p := copyProgress(late)
+		p.ChunkAfter, p.Window.Keys, p.Window.KeysSHA256, p.Window.Marked = key("3"), 4, strings.Repeat("4", 64), marks(0x03)
+		p.ListedChunks, p.DeletedChunks = 7, 6
+		mutate(&p)
+		return p
+	}
+	if p := remainder(func(*CollectionProgress) {}); !p.ValidFor(true, "project") || !p.Follows(late) {
+		t.Fatal("remainder with shifted marks refused")
+	}
+	for name, p := range map[string]CollectionProgress{
+		"remainder dropped mark":   remainder(func(p *CollectionProgress) { p.Window.Marked = marks(0x01) }),
+		"remainder moved mark":     remainder(func(p *CollectionProgress) { p.Window.Marked = marks(0x06) }),
+		"processed marked deleted": remainder(func(p *CollectionProgress) { p.Window.Marked = marks(0x03); p.ChunkAfter, p.Window.Keys = key("4"), 2 }),
+		"processed more than left": remainder(func(p *CollectionProgress) { p.ListedChunks, p.DeletedChunks = 8, 7 }),
+	} {
+		if p.ValidFor(true, "project") && p.Follows(late) {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// A cursor move never brings a window with it: a new window is recorded
+	// first at the cursor where it starts.
+	finished := copyProgress(complete)
+	finished.ChunkAfter, finished.Window = key("5"), nil
+	finished.ListedChunks, finished.DeletedChunks, finished.RetainedSharedChunks = 11, 8, 3
+	jumped := copyProgress(finished)
+	jumped.ChunkAfter, jumped.Window = key("6"), &SweepWindow{Last: key("8"), Keys: 3, KeysSHA256: strings.Repeat("5", 64), Marked: marks(0x00), ManifestsApplied: 4, MarksComplete: true}
+	if !finished.Follows(complete) || !jumped.ValidFor(true, "project") || jumped.Follows(finished) || jumped.Follows(complete) {
+		t.Fatal("cursor move with a window")
 	}
 	if (CollectionProgress{ChunkAfter: key("3"), DeletedChunks: 2}).Follows(ordinary) || !(CollectionProgress{ChunkAfter: key("5"), DeletedChunks: 4}).Follows(ordinary) {
 		t.Fatal("ordinary order")
