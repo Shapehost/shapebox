@@ -15,9 +15,22 @@ import (
 // hostruntime.MaxRebootContractBytes is refused at ingress and stays held.
 const rebootBodyLimit = 8 << 20
 
+// rebootCollectionBodyLimit bounds the project collection and administrator
+// repair requests, which carry only identifiers, never a graph or receipt.
+const rebootCollectionBodyLimit = 16 << 10
+
 func decodeReboot(w http.ResponseWriter, r *http.Request, out any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, rebootBodyLimit)
-	d := json.NewDecoder(r.Body)
+	return decodeRebootBody(w, r.Body, out)
+}
+
+func decodeRebootCollection(w http.ResponseWriter, r *http.Request, out any) bool {
+	r.Body = http.MaxBytesReader(w, r.Body, rebootCollectionBodyLimit)
+	return decodeRebootBody(w, r.Body, out)
+}
+
+func decodeRebootBody(w http.ResponseWriter, body io.Reader, out any) bool {
+	d := json.NewDecoder(body)
 	d.DisallowUnknownFields()
 	if d.Decode(out) != nil || d.Decode(&struct{}{}) != io.EOF {
 		failure(w, 400, "invalid_request")
@@ -60,7 +73,7 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 			OperationID string `json:"operation_id"`
 			Generation  int    `json:"generation"`
 		}
-		if !decodeReboot(w, r, &in) {
+		if !decodeRebootCollection(w, r, &in) {
 			return true
 		}
 		out, e := h.machines.AdmitRebootCollectionRepair(r.Context(), actor, in.OperationID, in.Generation)
@@ -77,7 +90,7 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 			Key            string `json:"key"`
 			Acknowledged   bool   `json:"storage_loss_acknowledged"`
 		}
-		if !decodeReboot(w, r, &in) {
+		if !decodeRebootCollection(w, r, &in) {
 			return true
 		}
 		c, e := h.machines.AdmitRebootCollection(r.Context(), actor, p[0], p[2], in.RegistrationID, in.Key, in.Acknowledged)
