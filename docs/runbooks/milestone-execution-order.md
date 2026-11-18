@@ -193,6 +193,10 @@ schema does not make concurrent installations safe.
    fix (fail waiting relay calls when the node connection drops, or retry the
    same transfer) or an operator gate that starts the run right after a rotation.
    Then rerun once on a quiesced VM.
+   Update: the product fix is merged as PR #407
+   ([relay rotation continuity](../reports/relay-rotation-continuity-2026-11-18.md)).
+   It is tested locally only. Deploying it to lab02 and the next rerun each need
+   their own review.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.
