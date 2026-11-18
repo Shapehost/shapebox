@@ -3,7 +3,13 @@ package hostruntime
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"hash/fnv"
+	"reflect"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -121,66 +127,102 @@ func legacyTransitionCleanupEdgeValid(e TransitionCleanupEdge) bool {
 	return true
 }
 
-// transitionJSONMutants returns base followed by every decodable value that
-// differs from base in exactly one JSON leaf (string, number or bool), plus
-// one dropped trailing element per array. Strings that are RFC3339 instants
-// move by one microsecond either way; other strings change their last
-// character (staying hex for digests) or become empty.
-//
-// Each reseal function adds a second variant of every mutant whose derived
-// digests are recomputed without validation, as a node that controls the
-// whole DTO could. Those are the inputs where an embedded command is invalid
-// but every outer hash binding still matches, so a validator that skipped
-// the embedded check would accept them.
-func transitionJSONMutants[T any](t *testing.T, base T, reseal ...func(*T)) []T {
+// Mutation kinds. Every JSON leaf gets each kind that applies to its type.
+const (
+	transitionMutBoolFlip    = "bool_flip"
+	transitionMutIntInc      = "int_inc"
+	transitionMutIntDec      = "int_dec"
+	transitionMutTimeLater   = "time_later"
+	transitionMutTimeEarlier = "time_earlier"
+	transitionMutStringLast  = "string_last"
+	transitionMutStringEmpty = "string_empty"
+	transitionMutArrayDrop   = "array_drop"
+)
+
+// transitionMutation is one single-leaf edit of a fixture's JSON: Path holds
+// the object keys and array indices from the root, Kind names the edit.
+type transitionMutation struct {
+	Path []any
+	Kind string
+	set  func(any) any
+}
+
+// transitionJSONPointer renders a path as an RFC 6901 JSON pointer.
+func transitionJSONPointer(path []any) string {
+	var b strings.Builder
+	for _, k := range path {
+		b.WriteByte('/')
+		switch k := k.(type) {
+		case string:
+			b.WriteString(strings.NewReplacer("~", "~0", "/", "~1").Replace(k))
+		case int:
+			b.WriteString(strconv.Itoa(k))
+		}
+	}
+	return b.String()
+}
+
+// Field is the mutated leaf (or dropped array) as a JSON pointer; its depth is
+// the nesting level.
+func (m transitionMutation) Field() string { return transitionJSONPointer(m.Path) }
+
+// Parent is the object or array that holds the mutated leaf.
+func (m transitionMutation) Parent() string { return transitionJSONPointer(m.Path[:len(m.Path)-1]) }
+
+func transitionDecodeJSON(t testing.TB, raw []byte) any {
 	t.Helper()
-	raw, err := json.Marshal(base)
-	if err != nil {
+	var v any
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(&v); err != nil {
 		t.Fatal(err)
 	}
-	decode := func() any {
-		var v any
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.UseNumber()
-		if err := d.Decode(&v); err != nil {
-			t.Fatal(err)
-		}
-		return v
+	return v
+}
+
+// transitionMutations lists every single-leaf edit of raw: each string,
+// number and bool leaf changes, plus one dropped trailing element per array.
+// Strings that are RFC3339 instants move by one microsecond either way; other
+// strings change their last character (staying hex for digests) or become
+// empty. Object keys are visited in sorted order, so the list (and any subset
+// chosen from it) is the same on every run.
+func transitionMutations(t testing.TB, raw []byte) []transitionMutation {
+	t.Helper()
+	var edits []transitionMutation
+	at := func(path []any, kind string, set func(any) any) {
+		edits = append(edits, transitionMutation{append([]any(nil), path...), kind, set})
 	}
-	type edit struct {
-		path []any
-		set  func(any) any
-	}
-	var edits []edit
 	var walk func(v any, path []any)
-	at := func(path []any, set func(any) any) {
-		edits = append(edits, edit{append([]any(nil), path...), set})
-	}
 	walk = func(v any, path []any) {
 		switch x := v.(type) {
 		case map[string]any:
-			for k, child := range x {
-				walk(child, append(path, k))
+			keys := make([]string, 0, len(x))
+			for k := range x {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(x[k], append(path, k))
 			}
 		case []any:
 			if len(x) > 0 {
-				at(path, func(v any) any { a := v.([]any); return a[:len(a)-1] })
+				at(path, transitionMutArrayDrop, func(v any) any { a := v.([]any); return a[:len(a)-1] })
 			}
 			for i, child := range x {
 				walk(child, append(path, i))
 			}
 		case bool:
-			at(path, func(v any) any { return !v.(bool) })
+			at(path, transitionMutBoolFlip, func(v any) any { return !v.(bool) })
 		case json.Number:
-			at(path, func(v any) any { n, _ := v.(json.Number).Int64(); return n + 1 })
-			at(path, func(v any) any { n, _ := v.(json.Number).Int64(); return n - 1 })
+			at(path, transitionMutIntInc, func(v any) any { n, _ := v.(json.Number).Int64(); return n + 1 })
+			at(path, transitionMutIntDec, func(v any) any { n, _ := v.(json.Number).Int64(); return n - 1 })
 		case string:
 			if ts, err := time.Parse(time.RFC3339Nano, x); err == nil {
-				at(path, func(any) any { return ts.Add(time.Microsecond).Format(time.RFC3339Nano) })
-				at(path, func(any) any { return ts.Add(-time.Microsecond).Format(time.RFC3339Nano) })
+				at(path, transitionMutTimeLater, func(any) any { return ts.Add(time.Microsecond).Format(time.RFC3339Nano) })
+				at(path, transitionMutTimeEarlier, func(any) any { return ts.Add(-time.Microsecond).Format(time.RFC3339Nano) })
 				return
 			}
-			at(path, func(v any) any {
+			at(path, transitionMutStringLast, func(v any) any {
 				s := v.(string)
 				if s == "" {
 					return "a"
@@ -193,54 +235,187 @@ func transitionJSONMutants[T any](t *testing.T, base T, reseal ...func(*T)) []T 
 				return s[:len(s)-1] + string(repl)
 			})
 			if x != "" {
-				at(path, func(any) any { return "" })
+				at(path, transitionMutStringEmpty, func(any) any { return "" })
 			}
 		}
 	}
-	walk(decode(), nil)
-	out := []T{base}
-	for _, e := range edits {
-		root := decode()
-		var parent any
-		var key any
-		cur := root
-		for _, k := range e.path {
-			parent, key = cur, k
-			switch k := k.(type) {
-			case string:
-				cur = cur.(map[string]any)[k]
-			case int:
-				cur = cur.([]any)[k]
-			}
+	walk(transitionDecodeJSON(t, raw), nil)
+	return edits
+}
+
+// apply returns raw with the edit applied, or false when the result does not
+// marshal. It decodes a fresh tree, so nothing is shared between mutants.
+func (m transitionMutation) apply(t testing.TB, raw []byte) ([]byte, bool) {
+	t.Helper()
+	root := transitionDecodeJSON(t, raw)
+	var parent, key any
+	cur := root
+	for _, k := range m.Path {
+		parent, key = cur, k
+		switch k := k.(type) {
+		case string:
+			cur = cur.(map[string]any)[k]
+		case int:
+			cur = cur.([]any)[k]
 		}
-		next := e.set(cur)
-		if parent == nil {
-			root = next
-		} else {
-			switch k := key.(type) {
-			case string:
-				parent.(map[string]any)[k] = next
-			case int:
-				parent.([]any)[k] = next
-			}
+	}
+	next := m.set(cur)
+	if parent == nil {
+		root = next
+	} else {
+		switch k := key.(type) {
+		case string:
+			parent.(map[string]any)[k] = next
+		case int:
+			parent.([]any)[k] = next
 		}
-		b, err := json.Marshal(root)
-		if err != nil {
+	}
+	b, err := json.Marshal(root)
+	return b, err == nil
+}
+
+// transitionMutantInput identifies one differential input: Variant 0 is the
+// plain mutant and Variant k > 0 is that mutant resealed by the k-th reseal
+// function.
+type transitionMutantInput struct {
+	Mutation transitionMutation
+	Variant  int
+}
+
+func (in transitionMutantInput) String() string {
+	if in.Variant < 0 {
+		return "base fixture"
+	}
+	return fmt.Sprintf("%s %s variant %d", in.Mutation.Field(), in.Mutation.Kind, in.Variant)
+}
+
+// forEachTransitionMutant feeds check the base value and then, one at a time,
+// every decodable single-leaf mutant of it chosen by
+// transitionMutantSelection. Inputs are decoded, checked and dropped in turn,
+// never collected, so a family's memory stays at one input whatever its size.
+//
+// Each reseal function adds a variant of every mutant whose derived digests
+// are recomputed without validation, as a node that controls the whole DTO
+// could. Those are the inputs where an embedded command is invalid but every
+// outer hash binding still matches, so a validator that skipped the embedded
+// check would accept them.
+//
+// Shard shard of shards checks only the edits whose index is shard modulo
+// shards (and shard 0 the base), so shards of one family run in parallel and
+// together check every input exactly once. It returns the number of inputs
+// checked.
+func forEachTransitionMutant[T any](t *testing.T, family string, base T, shard, shards int, check func(in transitionMutantInput, v T), reseal ...func(*T)) int {
+	t.Helper()
+	raw, err := json.Marshal(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	if shard == 0 {
+		check(transitionMutantInput{Variant: -1}, base)
+		n++
+	}
+	edits := transitionMutations(t, raw)
+	selected := transitionMutantSelection(family, edits, len(reseal), transitionRaceSubset)
+	for i, e := range edits {
+		if i%shards != shard || !anyTrue(selected[i]) {
+			continue
+		}
+		b, ok := e.apply(t, raw)
+		if !ok {
 			continue
 		}
 		var v T
 		if json.Unmarshal(b, &v) != nil {
 			continue
 		}
-		out = append(out, v)
-		for _, f := range reseal {
+		if selected[i][0] {
+			check(transitionMutantInput{e, 0}, v)
+			n++
+		}
+		for k, f := range reseal {
+			if !selected[i][k+1] {
+				continue
+			}
 			var w T
 			if json.Unmarshal(b, &w) != nil {
 				t.Fatal("mutant decode")
 			}
 			f(&w)
-			out = append(out, w)
+			check(transitionMutantInput{e, k + 1}, w)
+			n++
 		}
+	}
+	return n
+}
+
+func anyTrue(v []bool) bool {
+	for _, b := range v {
+		if b {
+			return true
+		}
+	}
+	return false
+}
+
+// transitionEditsPerShard sizes the parallel shards of a family.
+const transitionEditsPerShard = 250
+
+// transitionRaceSubsetSeed fixes the race-build sample. Changing it changes
+// which resealed variants run under -race, never which plain mutants run.
+const transitionRaceSubsetSeed = "hostruntime/transition-validation-race-subset/v1"
+
+// transitionRaceResealOneIn is the share (1 in N) of resealed variants that
+// run under -race beyond the per-stratum representatives.
+const transitionRaceResealOneIn = 4
+
+// transitionMutantSelection returns, per edit, which of its variants run
+// (index 0 the plain mutant, k the k-th reseal). Without subset every variant
+// runs. With subset (the -race build, see transitionRaceSubset):
+//
+//   - every plain mutant runs, so every field at every nesting level of every
+//     receipt family still sees every mutation kind once;
+//   - for every reseal function, every (holding object, mutation kind) stratum
+//     runs its member with the lowest seeded hash, so each object at each
+//     nesting level keeps a resealed input of each kind it has;
+//   - beyond those, a seeded 1-in-transitionRaceResealOneIn share of the
+//     remaining resealed variants runs.
+//
+// The choice depends only on the family, edit identity and seed, so it is the
+// same on every run and every machine.
+func transitionMutantSelection(family string, edits []transitionMutation, reseals int, subset bool) [][]bool {
+	out := make([][]bool, len(edits))
+	for i := range out {
+		out[i] = make([]bool, reseals+1)
+		for k := range out[i] {
+			out[i][k] = true
+		}
+	}
+	if !subset {
+		return out
+	}
+	score := func(e transitionMutation, variant int) uint64 {
+		h := fnv.New64a()
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%d", transitionRaceSubsetSeed, family, e.Field(), e.Kind, variant)
+		return h.Sum64()
+	}
+	type stratum struct {
+		parent, kind string
+		variant      int
+	}
+	best := map[stratum]int{}
+	bestScore := map[stratum]uint64{}
+	for i, e := range edits {
+		for k := 1; k <= reseals; k++ {
+			s, v := stratum{e.Parent(), e.Kind, k}, score(e, k)
+			out[i][k] = v%transitionRaceResealOneIn == 0
+			if j, ok := best[s]; !ok || v < bestScore[s] || (v == bestScore[s] && i < j) {
+				best[s], bestScore[s] = i, v
+			}
+		}
+	}
+	for s, i := range best {
+		out[i][s.variant] = true
 	}
 	return out
 }
@@ -315,7 +490,31 @@ func transitionRepairTerminalFixture(t *testing.T, noDelivery bool) TransitionTe
 	return c
 }
 
-func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
+// transitionEquivalenceFamily is one receipt family of the differential test:
+// its valid fixture, how many reseal variants each mutant gets, and run, which
+// streams the family's inputs through the current and legacy validators.
+type transitionEquivalenceFamily struct {
+	name    string
+	base    any
+	reseals int
+	run     func(t *testing.T, shard, shards int) (valid, total int)
+}
+
+// transitionFamily builds a family whose check fails the test when the current
+// and legacy validators disagree on an input and reports whether it is valid.
+func transitionFamily[T any](name string, base T, check func(t *testing.T, in transitionMutantInput, v T) bool, reseal ...func(*T)) transitionEquivalenceFamily {
+	return transitionEquivalenceFamily{name: name, base: base, reseals: len(reseal), run: func(t *testing.T, shard, shards int) (valid, total int) {
+		total = forEachTransitionMutant(t, name, base, shard, shards, func(in transitionMutantInput, v T) {
+			if check(t, in, v) {
+				valid++
+			}
+		}, reseal...)
+		return valid, total
+	}}
+}
+
+func transitionEquivalenceFamilies(t *testing.T) (families []transitionEquivalenceFamily, ambiguous TransitionAmbiguousCommand) {
+	t.Helper()
 	never, _ := transitionTerminalFixture(t, "never_launched")
 	dead, _ := transitionTerminalFixture(t, "dead_exit")
 	execution := transitionPreparedExecutionFixture(never.Resume)
@@ -324,111 +523,107 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 	if p.NetworkMode == "restricted_ipv4_egress" {
 		p.NetworkClaimSHA256 = strings.Repeat("8", 64)
 	}
-	ambiguous := TransitionAmbiguousCommand{Version: 1, OperationID: never.OperationID, Execution: execution, ExecutionGrantSHA256: strings.Repeat("9", 64), ExecutionGrantExpiresAt: at.Add(time.Second), ExpectedOwnership: never.ExpectedOwnership, Prepared: p, IssuedAt: at.Add(2 * time.Second)}
+	ambiguous = TransitionAmbiguousCommand{Version: 1, OperationID: never.OperationID, Execution: execution, ExecutionGrantSHA256: strings.Repeat("9", 64), ExecutionGrantExpiresAt: at.Add(time.Second), ExpectedOwnership: never.ExpectedOwnership, Prepared: p, IssuedAt: at.Add(2 * time.Second)}
 	collect, _ := transitionCollectFixture(t)
 	edge := TransitionCleanupEdge{Resume: collect.Resume.Command, Ownership: collect.ExpectedOwnership}
 	if !execution.Valid() || !ambiguous.Valid() || !edge.Valid() {
 		t.Fatal("fixture")
 	}
 
-	type outcome struct{ valid int }
-	report := func(name string, o outcome, total int) {
-		t.Logf("%s: %d inputs, %d valid under both, %d invalid under both", name, total, o.valid, total-o.valid)
-		if o.valid == 0 || o.valid == total {
-			t.Fatalf("%s: mutants did not exercise both outcomes", name)
+	terminal := func(t *testing.T, in transitionMutantInput, c TransitionTerminalCommand) bool {
+		got, want := c.Valid(), legacyTransitionTerminalCommandValid(c)
+		if got != want {
+			t.Fatalf("%v: terminal validation %v, legacy %v", in, got, want)
 		}
+		return got
 	}
-
-	t.Run("command", func(t *testing.T) {
-		var o outcome
-		inputs := transitionJSONMutants(t, never.Resume)
-		for i, c := range inputs {
+	families = []transitionEquivalenceFamily{
+		transitionFamily("command", never.Resume, func(t *testing.T, in transitionMutantInput, c TransitionResumeCommand) bool {
 			if got, want := c.SHA256(), legacyTransitionResumeCommandSHA256(c); got != want {
-				t.Fatalf("mutant %d: SHA256 %q, legacy %q", i, got, want)
+				t.Fatalf("%v: SHA256 %q, legacy %q", in, got, want)
 			}
 			if got, want := c.ResumeIdentity(), legacyTransitionResumeIdentity(c); got != want {
-				t.Fatalf("mutant %d: ResumeIdentity differs", i)
+				t.Fatalf("%v: ResumeIdentity differs", in)
 			}
-			if c.Valid() {
-				o.valid++
-				if c.validResumeIdentity() != c.ResumeIdentity() || c.digest() != c.SHA256() {
-					t.Fatalf("mutant %d: unchecked helpers differ for a valid command", i)
-				}
+			if !c.Valid() {
+				return false
 			}
-		}
-		report("command", o, len(inputs))
-	})
-	t.Run("execution", func(t *testing.T) {
-		var o outcome
-		inputs := transitionJSONMutants(t, execution, resealTransitionExecution)
-		for i, e := range inputs {
+			if c.validResumeIdentity() != c.ResumeIdentity() || c.digest() != c.SHA256() {
+				t.Fatalf("%v: unchecked helpers differ for a valid command", in)
+			}
+			return true
+		}),
+		transitionFamily("execution", execution, func(t *testing.T, in transitionMutantInput, e TransitionResumeExecution) bool {
 			got, want := e.Valid(), legacyTransitionResumeExecutionValid(e)
 			if got != want || e.Preparation.ValidFor(e.Request) != legacyTransitionResumePreparationValidFor(e.Preparation, e.Request) || e.SHA256() != legacyTransitionResumeExecutionSHA256(e) || e.Request.SHA256() != legacyTransitionResumePreparationRequestSHA256(e.Request) {
-				t.Fatalf("mutant %d: execution validation %v, legacy %v", i, got, want)
+				t.Fatalf("%v: execution validation %v, legacy %v", in, got, want)
 			}
 			for _, now := range []time.Time{e.Preparation.PreparedAt, e.Preparation.ExpiresAt.Add(-time.Microsecond), e.Preparation.ExpiresAt} {
 				if e.ValidAt(now) != (want && !now.Before(e.Preparation.PreparedAt) && now.Before(e.Preparation.ExpiresAt)) {
-					t.Fatalf("mutant %d: ValidAt(%v) differs", i, now)
+					t.Fatalf("%v: ValidAt(%v) differs", in, now)
 				}
 			}
-			if got {
-				o.valid++
-			}
-		}
-		report("execution", o, len(inputs))
-	})
-	for _, tc := range []struct {
-		name string
-		c    TransitionTerminalCommand
-	}{
-		{"terminal_never_launched", never},
-		{"terminal_dead_exit", dead},
-		{"terminal_repair", transitionRepairTerminalFixture(t, false)},
-		{"terminal_no_delivery", transitionRepairTerminalFixture(t, true)},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			var o outcome
-			inputs := transitionJSONMutants(t, tc.c, resealTransitionTerminal(false), resealTransitionTerminal(true))
-			for i, c := range inputs {
-				got, want := c.Valid(), legacyTransitionTerminalCommandValid(c)
-				if got != want {
-					t.Fatalf("mutant %d: terminal validation %v, legacy %v", i, got, want)
-				}
-				if got {
-					o.valid++
-				}
-			}
-			report(tc.name, o, len(inputs))
-		})
-	}
-	t.Run("ambiguous", func(t *testing.T) {
-		var o outcome
-		inputs := transitionJSONMutants(t, ambiguous, resealTransitionAmbiguous)
-		for i, c := range inputs {
+			return got
+		}, resealTransitionExecution),
+		transitionFamily("terminal_never_launched", never, terminal, resealTransitionTerminal(false), resealTransitionTerminal(true)),
+		transitionFamily("terminal_dead_exit", dead, terminal, resealTransitionTerminal(false), resealTransitionTerminal(true)),
+		transitionFamily("terminal_repair", transitionRepairTerminalFixture(t, false), terminal, resealTransitionTerminal(false), resealTransitionTerminal(true)),
+		transitionFamily("terminal_no_delivery", transitionRepairTerminalFixture(t, true), terminal, resealTransitionTerminal(false), resealTransitionTerminal(true)),
+		transitionFamily("ambiguous", ambiguous, func(t *testing.T, in transitionMutantInput, c TransitionAmbiguousCommand) bool {
 			got, want := c.Valid(), legacyTransitionAmbiguousCommandValid(c)
 			if got != want {
-				t.Fatalf("mutant %d: ambiguous validation %v, legacy %v", i, got, want)
+				t.Fatalf("%v: ambiguous validation %v, legacy %v", in, got, want)
 			}
-			if got {
-				o.valid++
-			}
-		}
-		report("ambiguous", o, len(inputs))
-	})
-	t.Run("cleanup_edge", func(t *testing.T) {
-		var o outcome
-		inputs := transitionJSONMutants(t, edge, resealTransitionCleanupEdge)
-		for i, e := range inputs {
+			return got
+		}, resealTransitionAmbiguous),
+		transitionFamily("cleanup_edge", edge, func(t *testing.T, in transitionMutantInput, e TransitionCleanupEdge) bool {
 			got, want := e.Valid(), legacyTransitionCleanupEdgeValid(e)
 			if got != want {
-				t.Fatalf("mutant %d: cleanup edge validation %v, legacy %v", i, got, want)
+				t.Fatalf("%v: cleanup edge validation %v, legacy %v", in, got, want)
 			}
-			if got {
-				o.valid++
-			}
+			return got
+		}, resealTransitionCleanupEdge),
+	}
+	return families, ambiguous
+}
+
+func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
+	families, ambiguous := transitionEquivalenceFamilies(t)
+	// Families share only read-only fixtures and validation reads only its
+	// value receiver, so families, and interleaved shards of each family, run
+	// as parallel subtests (which also lets -race see any shared state the
+	// validators might grow). Shards keep the largest families off the
+	// critical path; each family's totals are checked once all its shards end.
+	for _, f := range families {
+		raw, err := json.Marshal(f.base)
+		if err != nil {
+			t.Fatal(err)
 		}
-		report("cleanup_edge", o, len(inputs))
-	})
+		shards := 1 + len(transitionMutations(t, raw))/transitionEditsPerShard
+		t.Run(f.name, func(t *testing.T) {
+			t.Parallel()
+			var mu sync.Mutex
+			var valid, total int
+			t.Cleanup(func() {
+				if t.Failed() {
+					return
+				}
+				t.Logf("%s: %d inputs in %d shards (race subset %v), %d valid under both, %d invalid under both", f.name, total, shards, transitionRaceSubset, valid, total-valid)
+				if valid == 0 || valid == total {
+					t.Errorf("%s: mutants did not exercise both outcomes", f.name)
+				}
+			})
+			for shard := range shards {
+				t.Run(fmt.Sprintf("shard_%d", shard), func(t *testing.T) {
+					t.Parallel()
+					v, n := f.run(t, shard, shards)
+					mu.Lock()
+					valid, total = valid+v, total+n
+					mu.Unlock()
+				})
+			}
+		})
+	}
 	// Validation reads only its value receiver: checking a value, mutating a
 	// copy and checking again must not let the first result leak into the second.
 	t.Run("no_reuse_after_mutation", func(t *testing.T) {
@@ -451,4 +646,84 @@ func TestTransitionValidationMatchesLegacyValidators(t *testing.T) {
 			t.Fatal("original rejected after validating a mutated copy")
 		}
 	})
+}
+
+// TestTransitionRaceSubsetCoversEveryMutation proves, in every build, that the
+// -race subset of the differential test loses no field, nesting level,
+// receipt family or mutation kind: every plain (family, field, kind) tuple of
+// the full set is selected, and for every reseal function every (family,
+// holding object, kind) stratum keeps at least one resealed input.
+func TestTransitionRaceSubsetCoversEveryMutation(t *testing.T) {
+	families, _ := transitionEquivalenceFamilies(t)
+	var names []string
+	var fullInputs, raceInputs int
+	for _, f := range families {
+		names = append(names, f.name)
+		raw, err := json.Marshal(f.base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		edits := transitionMutations(t, raw)
+		full := transitionMutantSelection(f.name, edits, f.reseals, false)
+		race := transitionMutantSelection(f.name, edits, f.reseals, true)
+		if again := transitionMutantSelection(f.name, transitionMutations(t, raw), f.reseals, true); !reflect.DeepEqual(race, again) {
+			t.Fatalf("%s: race subset is not deterministic", f.name)
+		}
+		type tuple struct {
+			field, kind string
+			variant     int
+		}
+		type stratum struct {
+			parent, kind string
+			variant      int
+		}
+		fullTuples, raceTuples := map[tuple]bool{}, map[tuple]bool{}
+		fullStrata, raceStrata := map[stratum]bool{}, map[stratum]bool{}
+		fullDepths, raceDepths := map[int]bool{}, map[int]bool{}
+		for i, e := range edits {
+			for k := 0; k <= f.reseals; k++ {
+				if !full[i][k] {
+					t.Fatalf("%s: full set skips %v", f.name, transitionMutantInput{e, k})
+				}
+				fullInputs++
+				fullStrata[stratum{e.Parent(), e.Kind, k}] = true
+				if k == 0 {
+					fullTuples[tuple{e.Field(), e.Kind, 0}] = true
+					fullDepths[len(e.Path)] = true
+				}
+				if !race[i][k] {
+					continue
+				}
+				raceInputs++
+				raceStrata[stratum{e.Parent(), e.Kind, k}] = true
+				if k == 0 {
+					raceTuples[tuple{e.Field(), e.Kind, 0}] = true
+					raceDepths[len(e.Path)] = true
+				}
+			}
+		}
+		if len(edits) == 0 || len(fullTuples) == 0 {
+			t.Fatalf("%s: no mutations", f.name)
+		}
+		if !reflect.DeepEqual(fullTuples, raceTuples) || !reflect.DeepEqual(fullDepths, raceDepths) {
+			t.Fatalf("%s: race subset drops a (field, mutation kind) tuple: %d of %d kept", f.name, len(raceTuples), len(fullTuples))
+		}
+		if !reflect.DeepEqual(fullStrata, raceStrata) {
+			for s := range fullStrata {
+				if !raceStrata[s] {
+					t.Errorf("%s: race subset has no input for variant %d of %s in %q", f.name, s.variant, s.kind, s.parent)
+				}
+			}
+			t.FailNow()
+		}
+		t.Logf("%s: %d edits, %d reseal variants, %d (field, kind) tuples, %d nesting levels, %d strata", f.name, len(edits), f.reseals, len(fullTuples), len(fullDepths), len(fullStrata))
+	}
+	want := []string{"command", "execution", "terminal_never_launched", "terminal_dead_exit", "terminal_repair", "terminal_no_delivery", "ambiguous", "cleanup_edge"}
+	if !reflect.DeepEqual(names, want) {
+		t.Fatalf("receipt families %v, want %v", names, want)
+	}
+	t.Logf("race subset: %d of %d mutant inputs", raceInputs, fullInputs)
+	if raceInputs >= fullInputs {
+		t.Fatal("race subset is not smaller than the full set")
+	}
 }
