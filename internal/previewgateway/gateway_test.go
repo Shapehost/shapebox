@@ -20,6 +20,7 @@ type fakeAuthority struct {
 	check                        func() error
 	attach                       func() error
 	authorize                    func() error
+	attachToken                  func(token string) error
 	mu                           sync.Mutex
 	consumed, attached, released int
 	host                         string
@@ -27,16 +28,23 @@ type fakeAuthority struct {
 }
 
 func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host string) (machines.PreviewSession, error) {
+	f.mu.Lock()
 	f.consumed++
-	if token != "secret-ticket" {
+	f.mu.Unlock()
+	if !strings.HasPrefix(token, "secret-ticket") {
 		return machines.PreviewSession{}, errUnavailable
 	}
-	return machines.PreviewSession{Token: "secret-cookie", ExpectedHost: host, ExpiresAt: time.Now().Add(time.Minute)}, nil
+	return machines.PreviewSession{Token: "secret-cookie" + strings.TrimPrefix(token, "secret-ticket"), ExpectedHost: host, ExpiresAt: time.Now().Add(time.Minute), UserID: "user-a"}, nil
 }
-func (f *fakeAuthority) AttachPreview(context.Context, string, string) (machines.PreviewAttachment, error) {
+func (f *fakeAuthority) AttachPreview(_ context.Context, token, _ string) (machines.PreviewAttachment, error) {
 	f.mu.Lock()
 	f.attached++
 	f.mu.Unlock()
+	if f.attachToken != nil {
+		if e := f.attachToken(token); e != nil {
+			return machines.PreviewAttachment{}, e
+		}
+	}
 	if f.attach != nil {
 		if e := f.attach(); e != nil {
 			return machines.PreviewAttachment{}, e
@@ -64,7 +72,9 @@ func (f *fakeAuthority) AuthorizePreviewRequest(context.Context, string, string,
 	return executiongrant.Grant{}, nil
 }
 func (f *fakeAuthority) ReleasePreviewAttachment(context.Context, string, string, string) error {
+	f.mu.Lock()
 	f.released++
+	f.mu.Unlock()
 	return nil
 }
 func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {

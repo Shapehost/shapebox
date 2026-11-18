@@ -195,6 +195,32 @@ Guardian lifecycle/ready/cleanup files are isolated in an operator-only director
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
 
+### Runner pin: detached package install
+
+Step-3 run 3's `apt-get install hello=2.10-3build1` exec took 29.8 s against
+the fixed 30 s guest-exec bound. The runner now starts the install as one
+detached guest `systemd-run` job and polls it with short execs (600 s bound,
+exact-version check, no retry). The guest-exec bound itself is unchanged. See
+[the detached install](linux-user-workflow.md#executable-persistent-user-acceptance)
+for the mechanism and the new `package_install` result fields.
+
+**Hashes pinned at merge.** Verified from the merged revision (PR #409, which includes the review fix that treats only `dpkg-query` exit 1 as absent):
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/persistent_user_workflow.py` | `cdfef15d6016f452ea0e27113b826d61448db5e45f247625142b9bdcb41e37c3` (was `7c3f2d0d29cbdd4ac7e3a847b0b27277b58ddb2766ca4589235b9cf1bd61f4f8`) |
+| `scripts/lab/test_persistent_user_workflow.py` | `d46aea076cfb81e714065ac4d3093e6ea1e87fcc08bdc601e28f90a0d498f792` |
+| Merge commit | `d627f3fbdb46d3eb7338c2e47e7cc16577279f7e` |
+
+The runner's imports are unchanged: `desktop_fixture.py`
+`c827366b8145f9fcc12d8e8649d904e7cf6ee97a175664aef66d8824bb12fa27` and
+`file_stream_browser_fixture.py`
+`368a643fcaed409dfff6e3bea7e78a039aa8db3b1f83795690abd397995fa2b5`. The browser
+executor pins above are unaffected. A run's `runner_sha256` must equal the
+merged runner pin. Before a run, `python3 -B -m unittest discover -s scripts/lab
+-p test_persistent_user_workflow.py` must pass (25 tests) under the interpreter
+the run uses.
+
 ### Executor memory and the shared Colima VM
 
 The executor container runs in the `default` Colima VM: 4 GiB (3.8 GiB usable),

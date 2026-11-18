@@ -34,6 +34,9 @@ import (
 //     the route authenticates the session (one query it performs anyway), the
 //     user bucket is charged and the hint is learned, so the next request is
 //     recognized without any additional database access.
+//     Unrecognized requests for the login page, its static assets and the
+//     two database-free login probes are charged to the client address and
+//     then to login_page_global instead (login_page_limits.go).
 //
 // A distributed anonymous flood can exhaust only the anonymous ceiling:
 // recognized users keep service. Hints only classify; every request is still
@@ -76,6 +79,11 @@ type requestLimiter struct {
 	hintSweep                 time.Time
 	relayHeld                 map[relayKey]int
 	refusedAnon, refusedRecog uint64
+	// Login page class and known-address reserve (login_page_limits.go).
+	loginPage, pageReserve ratelimit.Bucket
+	pageReserveClients     *ratelimit.Keyed
+	known                  map[[16]byte]time.Time
+	pageReserved           uint64
 }
 
 type relayKey struct {
@@ -95,6 +103,9 @@ func newRequestLimiter(l config.RequestLimits) *requestLimiter {
 		nodes:       ratelimit.NewKeyed(l.Node, limitNodeKeys),
 		hints:       map[[32]byte]sessionHint{},
 		relayHeld:   map[relayKey]int{},
+
+		pageReserveClients: ratelimit.NewKeyed(loginPageReserveClient, loginPageReserveKeys),
+		known:              map[[16]byte]time.Time{},
 	}
 }
 
@@ -205,6 +216,10 @@ func (l *requestLimiter) admitBrowser(r *http.Request, cookieName string) (*http
 	} else {
 		if ok, wait = l.anonClients.Take(a.client, now); !ok {
 			scope = "client"
+		} else if loginPageRoute(r, cookieName) {
+			if ok, wait = l.admitLoginPageLocked(a.client, now); !ok {
+				scope = "global"
+			}
 		} else if !credentialRoute(r) {
 			if ok, wait = l.anonGlobal.Take(l.limits.AnonymousGlobal, now); !ok {
 				scope = "global"

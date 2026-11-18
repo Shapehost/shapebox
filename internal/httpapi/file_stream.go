@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"io"
@@ -121,6 +122,10 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 			return true
 		}
 		reply, leaf, e := h.fileStreamBroker.Call(r.Context(), d.NodeID, filestreamrelay.Request{Discovery: &d, Grant: g})
+		if errors.Is(e, noderelay.ErrReconnecting) {
+			noderelay.WriteReconnecting(w)
+			return true
+		}
 		if e != nil || reply.Discovery == nil {
 			failure(w, 503, "file_stream_unavailable")
 			return true
@@ -133,7 +138,12 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 	}
 	// Lookup recovers an acknowledged guest stage without retransmitting bytes.
 	if action == "prepare" && (record.Phase == "allocated" || record.Phase == "prepared") {
-		if recovered, x := h.fileStreamControl(r.Context(), p, project, machine, id, "lookup"); x == nil && recovered.Descriptor != nil {
+		recovered, x := h.fileStreamControl(r.Context(), p, project, machine, id, "lookup")
+		if errors.Is(x, noderelay.ErrReconnecting) {
+			noderelay.WriteReconnecting(w)
+			return true
+		}
+		if x == nil && recovered.Descriptor != nil {
 			record = recovered
 			if record.Phase == "prepared" || record.Phase == "committed" {
 				writeJSON(w, 200, record)
@@ -142,6 +152,16 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 		}
 	}
 	record, e = h.fileStreamControl(r.Context(), p, project, machine, id, action)
+	if errors.Is(e, noderelay.ErrReconnecting) {
+		// Prepare (lookup, then prepare) is safe to repeat for the same
+		// transfer. Commit and release keep the conflict answer: their callers
+		// inspect status before any retry.
+		if action == "prepare" {
+			noderelay.WriteReconnecting(w)
+			return true
+		}
+		e = machines.ErrConflict
+	}
 	if e != nil {
 		machineError(w, e)
 	} else {
@@ -160,6 +180,9 @@ func (h *Handler) fileStreamControl(ctx context.Context, p auth.Principal, proje
 	}
 	o := filestreamrelay.Operation{Action: action, Command: *r.Command, Descriptor: d}
 	reply, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, fileStreamControlRequest(r, o, g))
+	if errors.Is(e, noderelay.ErrReconnecting) {
+		return r, e
+	}
 	if e != nil || reply.Status == nil {
 		return r, machines.ErrConflict
 	}

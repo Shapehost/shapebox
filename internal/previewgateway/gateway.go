@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
@@ -43,16 +44,23 @@ type Gateway struct {
 	// slots bounds proxied preview streams globally, per user and per project.
 	// It is taken only after AttachPreview authenticated the preview session.
 	slots *streamlimit.Pool
+	// limits charges every request before any authority or relay work
+	// (limits.go). Nil only in unit-test literals.
+	limits *limiter
 }
 
 // PreviewStreamCapacity is the gateway's global proxied-stream bound.
 const PreviewStreamCapacity = 32
 
-func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker, shares streamlimit.Shares) (*Gateway, error) {
+func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
 	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil || shares.Validate() != nil {
 		return nil, errUnavailable
 	}
-	return &Gateway{ctx, p, s, b, streamlimit.New(PreviewStreamCapacity, shares)}, nil
+	l, err := newLimiter(limits)
+	if err != nil {
+		return nil, err
+	}
+	return &Gateway{ctx: ctx, policy: p, store: s, broker: b, slots: streamlimit.New(PreviewStreamCapacity, shares), limits: l}, nil
 }
 
 // busyError is a typed pool refusal, answered with 429 and the refusing scope.
@@ -75,6 +83,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	origin, _ := g.policy.OriginForHost(host)
 	if r.TLS.ServerName != "" && r.TLS.ServerName != host {
 		http.Error(w, "invalid preview host", 421)
+		return
+	}
+	// Request limits run before any authority lookup, slot or relay work.
+	adm, admitted := g.admit(w, r, r.URL.Path == BootstrapPath)
+	if !admitted {
 		return
 	}
 	// No slot is taken before authentication: forged cookies and bootstrap
@@ -129,7 +142,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 	stop := context.AfterFunc(g.ctx, cancel)
 	defer stop()
-	stream, finish, err := g.attach(ctx, cancel, token, host)
+	stream, finish, err := g.attach(ctx, cancel, adm, token, host)
+	var limited rateLimitedError
+	if errors.As(err, &limited) {
+		rateLimited(w, limited.scope, limited.wait)
+		return
+	}
 	var busy busyError
 	if errors.As(err, &busy) {
 		w.Header().Set("Retry-After", "2")
@@ -226,6 +244,8 @@ func (g *Gateway) bootstrap(w http.ResponseWriter, r *http.Request, host string)
 		http.Error(w, "preview bootstrap refused", 403)
 		return
 	}
+	// The new session's first request is recognized (limits.go).
+	g.learnSession(session.Token, session.UserID, session.ExpiresAt)
 	http.SetCookie(w, &http.Cookie{Name: CookieName, Value: session.Token, Path: "/", Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: session.ExpiresAt})
 	var random [16]byte
 	if _, e := rand.Read(random[:]); e != nil {

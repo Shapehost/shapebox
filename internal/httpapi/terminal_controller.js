@@ -3,6 +3,13 @@
   const MAX_INPUT = 4096, MAX_QUEUE = 32768, MAX_READ = 16384;
   const hex32 = /^[a-f0-9]{32}$/, hex64 = /^[a-f0-9]{64}$/;
   const integer = n => Number.isSafeInteger(n) && n >= 0;
+  // A ticket request is safe to repeat: issuing one does not touch the shell.
+  // The control plane answers 503 node_relay_reconnecting while the node's
+  // relay connection is being replaced (for example certificate rotation).
+  // Only that answer is retried, at most RELAY_RETRIES times with backoff.
+  const RELAY_RETRIES = 2;
+  const relayReconnecting = error => error?.status === 503 && error?.message === "node_relay_reconnecting";
+  function relayRetryDelay(error, attempt) { const advertised = Number(error?.retryAfter); const base = Number.isFinite(advertised) && advertised > 0 && advertised <= 5 ? advertised : 1; return Math.min(base * 1000 * 2 ** attempt, 4000); }
   function encode(bytes) { let s = ""; for (const b of bytes) s += String.fromCharCode(b); return btoa(s); }
   function decode(s) { if (typeof s !== "string" || s.length > 21848 || !/^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/.test(s)) throw Error("Invalid terminal bytes"); const text = atob(s); const b = Uint8Array.from(text, c => c.charCodeAt(0)); if (b.length > MAX_READ || encode(b) !== s) throw Error("Invalid terminal bytes"); return b; }
   class TerminalController {
@@ -54,9 +61,20 @@
       if (this.disposed || !this.terminalID || this.status === "closed" || this.status === "connecting") return false;
       const dropped = this.detach(); this.state("connecting", "Reconnecting to the original terminal." + (dropped ? " Unsent input and resize requests were discarded." : "")); return this.attach(this.generation);
     }
+    async ticket(generation) {
+      for (let attempt = 0; ; attempt++) {
+        try { return await this.api.ticket(this.project, this.machine, this.terminalID); }
+        catch (error) {
+          if (attempt >= RELAY_RETRIES || !relayReconnecting(error) || generation !== this.generation || this.disposed) throw error;
+          this.state("connecting", "Host connection is renewing. Retrying the same terminal…");
+          await new Promise(resolve => this.timers.setTimeout(resolve, relayRetryDelay(error, attempt)));
+          if (generation !== this.generation || this.disposed) throw Error("Attach superseded");
+        }
+      }
+    }
     async attach(generation) {
       try {
-        const issued = await this.api.ticket(this.project, this.machine, this.terminalID);
+        const issued = await this.ticket(generation);
         if (generation !== this.generation || this.disposed) return false;
         if (typeof issued.ticket !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(issued.ticket)) throw Error("Invalid ticket");
         const path = `/v1/projects/${this.project}/machines/${this.machine}/terminals/${this.terminalID}/attach`;

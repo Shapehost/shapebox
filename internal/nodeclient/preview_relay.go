@@ -1,7 +1,6 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/pem"
@@ -28,7 +27,7 @@ func (c *Client) SetPreviewHelpers(h PreviewHelpers) {
 	defer c.mu.Unlock()
 	c.previewHelpers = h
 }
-func (c *Client) previewRelayOnce(parent context.Context) error {
+func (c *Client) previewRelayOnce(parent context.Context, link relayLink) error {
 	c.mu.Lock()
 	if !c.cfg.PreviewRelay || c.cfg.HelperSocket == "" {
 		c.mu.Unlock()
@@ -68,30 +67,12 @@ func (c *Client) previewRelayOnce(parent context.Context) error {
 	defer relayConnected(RelayPreview)()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
-	monitor := make(chan struct{})
-	go func() {
-		defer close(monitor)
-		t := time.NewTicker(time.Second)
-		defer t.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-t.C:
-				c.mu.Lock()
-				same := node == c.state.NodeID && bytes.Equal(cert, c.state.CertificatePEM)
-				c.mu.Unlock()
-				if !same {
-					cancel()
-					return
-				}
-			}
-		}
-	}()
-	defer func() { cancel(); <-monitor }()
-	return previewRelaySession(ctx, conn, node, socket, origin, client, helpers)
+	link.up(cert)
+	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
+	defer func() { cancel(); monitor() }()
+	return c.previewRelaySession(ctx, link, conn, node, socket, origin, client, helpers)
 }
-func previewRelaySession(parent context.Context, conn *websocket.Conn, node, socket, origin string, client *http.Client, helpers PreviewHelpers) error {
+func (c *Client) previewRelaySession(parent context.Context, link relayLink, conn *websocket.Conn, node, socket, origin string, client *http.Client, helpers PreviewHelpers) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
@@ -114,6 +95,12 @@ func previewRelaySession(parent context.Context, conn *websocket.Conn, node, soc
 		wg.Wait()
 	}()
 	slots := make(chan struct{}, 4)
+	drained := c.watchRelayDrain(ctx, link, func() bool {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(slots) == 0 && len(active) == 0
+	}, cancel)
+	defer func() { cancel(); drained() }()
 	var sequence uint64
 	for {
 		var q previewrelay.Request
@@ -260,18 +247,7 @@ func (c *Client) RunPreviewRelay(ctx context.Context, onRetry func()) {
 	if !enabled {
 		return
 	}
-	for ctx.Err() == nil {
-		if c.previewRelayOnce(ctx) != nil && ctx.Err() == nil && onRetry != nil {
-			onRetry()
-		}
-		timer := time.NewTimer(time.Second)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return
-		case <-timer.C:
-		}
-	}
+	c.runRelay(ctx, c.previewRelayOnce, onRetry)
 }
 
 func closeActivity(done chan struct{}) { close(done) }

@@ -6,6 +6,7 @@ const activePhases = new Set([
   "sending",
   "receiving",
   "canceling",
+  "reconnecting",
 ]);
 const terminalPhases = new Set([
   "complete",
@@ -18,6 +19,7 @@ const names = {
   preparing: "Preparing transfer…",
   sending: "Uploading…",
   receiving: "Downloading and verifying…",
+  reconnecting: "Host connection is renewing. Retrying the same request…",
   complete: "Transfer verified.",
   committed: "Upload committed.",
   released: "Transfer released.",

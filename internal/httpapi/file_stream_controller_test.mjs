@@ -381,3 +381,146 @@ for (const changed of ["id", "command"]) {
     assert.deepEqual(c.active.record.command, command);
   });
 }
+const reconnecting = () =>
+  Object.assign(new Error("node_relay_reconnecting"), {
+    status: 503,
+    retryAfter: "1",
+  });
+test("idempotent calls retry node_relay_reconnecting with bounded backoff", async () => {
+  const sleeps = [],
+    phases = [];
+  let failures = 2,
+    calls = 0;
+  const c = new FileStreamController({
+    request: async () => {
+      calls++;
+      if (failures-- > 0) throw reconnecting();
+      return { ok: true };
+    },
+    sleep: async (ms) => sleeps.push(ms),
+    onChange: (s) => phases.push(s.phase),
+  });
+  assert.deepEqual(await c.call("/p/prepare", {}, c.epoch, true), { ok: true });
+  assert.equal(calls, 3);
+  assert.deepEqual(sleeps, [1000, 2000]);
+  assert.deepEqual(phases, ["reconnecting", "reconnecting"]);
+  failures = 3;
+  calls = 0;
+  await assert.rejects(
+    c.call("/p/prepare", {}, c.epoch, true),
+    /node_relay_reconnecting/,
+  );
+  assert.equal(calls, 3, "retries are bounded");
+});
+test("non-idempotent calls and other errors are never retried", async () => {
+  let calls = 0;
+  const failWith = (error) =>
+    new FileStreamController({
+      request: async () => {
+        calls++;
+        throw error;
+      },
+      sleep: async () => assert.fail("slept"),
+    });
+  for (const [error, idempotent] of [
+    [reconnecting(), false],
+    [Object.assign(new Error("file_stream_unavailable"), { status: 503 }), true],
+    [Object.assign(new Error("conflict"), { status: 409 }), true],
+    [Object.assign(new Error("node_relay_reconnecting"), { status: 409 }), true],
+  ]) {
+    calls = 0;
+    const c = failWith(error);
+    await assert.rejects(c.call("/p", {}, c.epoch, idempotent));
+    assert.equal(calls, 1);
+  }
+});
+test("cancel during backoff stops the retry", async () => {
+  let wake,
+    calls = 0;
+  const c = new FileStreamController({
+    request: async () => {
+      calls++;
+      throw reconnecting();
+    },
+    sleep: () => new Promise((r) => (wake = r)),
+  });
+  const pending = c.call("/p/prepare", {}, c.epoch, true);
+  await new Promise((r) => setImmediate(r));
+  c.reset();
+  wake();
+  await assert.rejects(pending, /canceled/);
+  assert.equal(calls, 1);
+});
+test("download repeats the same prepare across a relay reconnect; admission is not repeated", async () => {
+  const id = "c".repeat(32),
+    paths = [];
+  let prepares = 0;
+  const descriptor = {
+    version: 2,
+    transfer_id: id,
+    command_sha256: "d".repeat(64),
+    size: 3,
+    content_sha256: "e".repeat(64),
+  };
+  const c = new FileStreamController({
+    request: async (path, body) => {
+      paths.push(path);
+      if (path.endsWith("/file-transfers")) return { transfer: { id } };
+      if (path.endsWith("/prepare") && prepares++ === 0) throw reconnecting();
+      if (path.endsWith("/prepare"))
+        return { id, phase: "allocated", descriptor, command: {} };
+      if (path.endsWith("/tickets")) return { ticket: "t" };
+      assert.fail("unexpected " + path);
+    },
+    sleep: async () => {},
+    webSocket: () => {
+      throw new Error("stop after ticket");
+    },
+  });
+  await assert.rejects(
+    c.download({
+      project: "a".repeat(32),
+      machine: "b".repeat(32),
+      name: "report.txt",
+      key: "same",
+    }),
+    /stop after ticket/,
+  );
+  const base = `/v1/projects/${"a".repeat(32)}/machines/${"b".repeat(32)}/file-transfers`;
+  assert.deepEqual(paths, [
+    base,
+    `${base}/${id}/prepare`,
+    `${base}/${id}/prepare`,
+    `${base}/${id}/tickets`,
+  ]);
+});
+test("commit is not retried on node_relay_reconnecting", async () => {
+  const id = "c".repeat(32),
+    paths = [];
+  const descriptor = {
+    version: 2,
+    transfer_id: id,
+    command_sha256: "d".repeat(64),
+    size: 3,
+    content_sha256: "e".repeat(64),
+  };
+  const c = new FileStreamController({
+    request: async (path) => {
+      paths.push(path);
+      if (path.endsWith("/prepare"))
+        return { id, phase: "prepared", descriptor, command: {} };
+      if (path.endsWith("/commit")) throw reconnecting();
+      return { id, phase: "allocated" };
+    },
+    sleep: async () => assert.fail("commit retried"),
+  });
+  c.active = {
+    q: { action: "put" },
+    input: { action: "put" },
+    base: "/b",
+    path: "/b/" + id,
+    record: { id },
+  };
+  await assert.rejects(c.retry(), /node_relay_reconnecting/);
+  assert.equal(paths.filter((p) => p.endsWith("/commit")).length, 1);
+});

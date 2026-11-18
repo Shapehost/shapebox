@@ -133,3 +133,17 @@ test('terminal wake disposal and refusal never create a replacement session or t
   assert.equal(b.tickets,0);assert.match(b.states.at(-1).message,reason==='resume_required'?/Resume required/:/capacity/);
  }
 });
+test('ticket retries only node_relay_reconnecting, bounded, then attaches the same terminal',async()=>{
+ const a=fixture();let failures=1;const reconnecting=()=>Object.assign(Error('node_relay_reconnecting'),{status:503,retryAfter:'1'});
+ const ticket=a.api.ticket;let tickets=0;a.api.ticket=async(...v)=>{tickets++;if(failures-->0)throw reconnecting();return ticket(...v);};
+ const pending=a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});await new Promise(r=>setImmediate(r));
+ assert.equal(a.c.status,'connecting');assert.match(a.states.at(-1).message,/renewing/);assert.equal(a.sockets.length,0);
+ const wait=[...a.timers.values()].find(t=>t.ms===1000);assert.ok(wait,'backoff uses Retry-After');wait.f();
+ assert.equal(await pending,true);assert.equal(tickets,2);assert.equal(a.sockets.length,1);assert.equal(a.creates,1);
+ const b=fixture();let calls=0;b.api.ticket=async()=>{calls++;throw reconnecting();};
+ const bounded=b.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});
+ for(let i=0;i<2;i++){await new Promise(r=>setImmediate(r));const t=[...b.timers.values()].at(-1);b.timers.clear();t.f();}
+ assert.equal(await bounded,false);assert.equal(calls,3);assert.equal(b.c.status,'error');assert.equal(b.sockets.length,0);
+ const c=fixture();let other=0;c.api.ticket=async()=>{other++;throw Object.assign(Error('terminal_unavailable'),{status:503});};
+ assert.equal(await c.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)}),false);assert.equal(other,1);
+});
