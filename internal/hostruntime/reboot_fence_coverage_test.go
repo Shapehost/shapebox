@@ -49,6 +49,15 @@ var nonOwnerLockSites = map[string]string{
 // pass outside a function that applies the fence: fleet directories.
 var persistentLockArgs = map[string]bool{"dir": true, "f.dir": true}
 
+// classifiedLockPathArgs pins the path argument of classified lock wrappers
+// that take one, so a classification cannot be reused for an owner workspace.
+var classifiedLockPathArgs = map[string]map[string]bool{
+	"checkpointProbePoolLock": {`"/run/agents-cloud-helper-network.lock"`: true},
+}
+
+// lockPrimitiveNames are lock calls that must never escape as values.
+var lockPrimitiveNames = map[string]bool{"Flock": true, "FcntlFlock": true}
+
 type lockSource struct {
 	path string
 	raw  []byte
@@ -124,21 +133,34 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 			}
 			inFunc[fn] = true
 			key := src.path + ":" + funcName(fn)
-			var firstLock, lastFence token.Pos
+			var firstLock, lastLock, lastFence token.Pos
 			called := map[*ast.Ident]bool{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
-				if lockAcquisition(call, text) && (firstLock == token.NoPos || call.Pos() < firstLock) {
-					firstLock = call.Pos()
+				if lockAcquisition(call, text) {
+					if firstLock == token.NoPos || call.Pos() < firstLock {
+						firstLock = call.Pos()
+					}
+					if call.Pos() > lastLock {
+						lastLock = call.Pos()
+					}
+				}
+				switch f := call.Fun.(type) {
+				case *ast.Ident:
+					called[f] = true
+				case *ast.SelectorExpr:
+					called[f.Sel] = true
 				}
 				id, ok := call.Fun.(*ast.Ident)
 				if !ok {
 					return true
 				}
-				called[id] = true
+				if allowed, ok := classifiedLockPathArgs[id.Name]; ok && (len(call.Args) != 1 || !allowed[text(call.Args[0])]) {
+					violations = append(violations, fset.Position(call.Pos()).String()+": "+funcName(fn)+" calls the classified lock "+text(call)+" with an unclassified path")
+				}
 				switch id.Name {
 				case "recoveryAdmissionFence":
 					if call.Pos() > lastFence {
@@ -152,11 +174,11 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 				}
 				return true
 			})
-			// persistentLock used as a value (alias, callback, field) escapes the
-			// call-site check above.
+			// persistentLock or a lock primitive used as a value (alias, callback,
+			// field) escapes the call-site checks above.
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
-				if id, ok := n.(*ast.Ident); ok && id.Name == "persistentLock" && !called[id] {
-					violations = append(violations, fset.Position(id.Pos()).String()+": "+funcName(fn)+" uses persistentLock as a value")
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || lockPrimitiveNames[id.Name]) && !called[id] {
+					violations = append(violations, fset.Position(id.Pos()).String()+": "+funcName(fn)+" uses "+id.Name+" as a value")
 				}
 				return true
 			})
@@ -164,8 +186,8 @@ func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, si
 				continue
 			}
 			sites[key] = true
-			if lastFence > firstLock {
-				continue // the function itself refuses a fenced root after locking
+			if lastFence > lastLock {
+				continue // the function itself refuses a fenced root after its last lock
 			}
 			if _, ok := nonOwnerLockSites[key]; !ok {
 				violations = append(violations, fset.Position(firstLock).String()+": "+key+" acquires a lock without applying recoveryAdmissionFence after it and is not classified in nonOwnerLockSites")
@@ -300,6 +322,24 @@ func TestOwnerLockGuardRejectsUnfencedPrimitives(t *testing.T) {
 	return with(persistentLock)
 }`,
 		"package-level lock": `var initLock = func(fd int) error { return unix.Flock(fd, unix.LOCK_EX) }`,
+		"second lock after the fence": `func twoLocks(p Profile, other int) error {
+	fd, _ := unix.Open(p.Workspace, unix.O_RDONLY, 0)
+	if e := unix.Flock(fd, unix.LOCK_EX); e != nil {
+		return e
+	}
+	if e := recoveryAdmissionFence(p); e != nil {
+		return e
+	}
+	return unix.Flock(other, unix.LOCK_EX)
+}`,
+		"flock as a value": `func valueLock(p Profile) error {
+	lock := unix.Flock
+	fd, _ := unix.Open(p.Workspace, unix.O_RDONLY, 0)
+	return lock(fd, unix.LOCK_EX)
+}`,
+		"probe pool lock on a workspace": `func probeWorkspace(p Profile) (*os.File, error) {
+	return checkpointProbePoolLock(p.Workspace)
+}`,
 	}
 	for name, body := range fixtures {
 		t.Run(name, func(t *testing.T) {
