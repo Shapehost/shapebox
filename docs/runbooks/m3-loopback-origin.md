@@ -257,16 +257,26 @@ run. PR #417 addresses both.
 
 ### lab02 QGA payload and operator helper pins
 
-Merged in PR #415 (head `bac5c82d`, merge `930cfc6a`); every row below was
-verified against the files at the merge commit.
+The QGA payload rows were merged in PR #415 (head `bac5c82d`, merge
+`930cfc6a`) and verified against the files at that merge commit; they are
+unchanged since. The operator helper rows are `<pinned at merge>` of the change
+that made the helpers rerun-agnostic.
 
 The scripts that rerun 4 sent or ran are committed in
 [`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
 file against this table before any later use; a changed file needs review and a
 new pin first. The observe payloads are read-only and run as root on lab02
 through the UUID-pinned QGA runner. The two `m1-restart-*` payloads are
-mutating (unit restarts only) and have not been sent. The operator helpers
-hard-code the rerun-4 directories, so a later run needs reviewed copies.
+mutating (unit restarts only) and have not been sent.
+
+The operator helpers below replace the rerun-4 copies, which hard-coded that
+run's directories and let `vm.sh` pass any `vmctl user` action. Those bytes
+(`vm.sh` `ca6a9b4e…`, `gate-watch.sh` `699b26c3…`, `rotation-watch.sh`
+`f9156b07…`, `sampler.sh` `86e0b0ad…`, `run.sh` `83e11e15…`) stay at merge
+`930cfc6a` as rerun 4's provenance and must not be used again. The new helpers
+take every run-specific path from one validated config file, and `vm.sh`
+allows only the read-only actions and the confirmed single-machine `delete`
+listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 
 | File | SHA-256 |
 | --- | --- |
@@ -276,15 +286,49 @@ hard-code the rerun-4 directories, so a later run needs reviewed copies.
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `operator/vm.sh` | `ca6a9b4ef532ca7246b61f66b9080e7e1758636277aac7a104003fb2600e4cf4` |
-| `operator/gate-watch.sh` | `699b26c3dd47cd0cc4281d1035b36b4d4b5e11b5e3d7be8d5ee61541fa8417c0` |
-| `operator/rotation-watch.sh` | `f9156b07392bb2b932cf4a28be9c144ee06cd0826afb4bdb3491c74b74f39b6b` |
-| `operator/sampler.sh` | `86e0b0add7062dab3b16dc1bde772e4d390e746e485dc2f80fae5add7a0a0d10` |
-| `operator/run.sh` | `83e11e153d4f3c26cf5efce7c5830d2cacefe1262f657c9d7d129e0eb16d392f` |
+| `operator/operator_config.py` (read-only validator) | `<pinned at merge>` |
+| `operator/vm.sh` (allowlisted `vmctl user`) | `<pinned at merge>` |
+| `operator/gate-watch.sh` (read-only) | `<pinned at merge>` |
+| `operator/rotation-watch.sh` (read-only) | `<pinned at merge>` |
+| `operator/sampler.sh` (read-only) | `<pinned at merge>` |
+| `operator/run.sh` (one runner invocation) | `<pinned at merge>` |
+| `operator/operator.conf.example` (template, not executed) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` | `<pinned at merge>` |
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
+
+#### How to run rerun N with the operator helpers
+
+1. Check every helper above against its pin, in a clean checkout of the
+   reviewed revision. Run the helper tests there (they use only fakes):
+   `python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`.
+2. Create a **new** `0700` rerun directory (`LOG_DIR`), stage the executor
+   into a new `0700` `STAGE_DIR` with `stage.py`, run the staged `validate.py`,
+   and write a new `0600` runner config naming `STAGE_DIR/executor.py` and the
+   pinned vmctl. Never reuse a directory from an earlier rerun.
+3. Copy [`operator.conf.example`](../../scripts/lab/m3_lab02_qga/operator/operator.conf.example)
+   into `LOG_DIR` as `operator.conf` (`0600`) and fill in every key.
+   `WORK_DIR` must not exist yet; `RUNNER_SHA256` is the
+   [merged runner pin](#runner-pin-detached-package-install).
+4. Set `C=<absolute path of operator.conf>` and `H=<checkout>/scripts/lab/m3_lab02_qga/operator`.
+   Validate it: `/usr/bin/python3 -I $H/operator_config.py --helper run $C`.
+   Any `refused:` line stops the run.
+5. Quiet gate: `$H/gate-watch.sh $C` (exit 0 = quiet). Sessions and node:
+   `$H/vm.sh $C <role> session`, `$H/vm.sh $C admin nodes`,
+   `$H/vm.sh $C admin node-maintenance-plan --node <id>`.
+6. Start `$H/rotation-watch.sh $C &`, then run the workflow once:
+   `$H/run.sh $C`. A second `run.sh` on the same config refuses, because
+   `WORK_DIR` and `LOG_DIR/run.started` exist. A retry needs a new rerun
+   directory and config.
+7. Settle with ordinary product commands only:
+   `$H/vm.sh $C operator machines --project <p>`, and if a run machine
+   remains, `$H/vm.sh $C operator delete --project <p> --machine <m>
+   --request <rerunN-settle-delete-…> --confirm <m>`, then
+   `$H/vm.sh $C operator operation --project <p> --operation <o>`.
+8. The report records the helper and config hashes (`LOG_DIR/run.pins`) next
+   to the QGA payload hashes.
 
 ### Runner pin: detached package install
 

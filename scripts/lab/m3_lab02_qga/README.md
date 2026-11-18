@@ -1,4 +1,4 @@
-# lab02 QGA payloads (M3 step-3 rerun 4 and persistent M1)
+# lab02 QGA payloads and operator helpers (M3 step 3 and persistent M1)
 
 Shell payloads sent to lab02 only through the UUID-pinned QGA runner
 (`qga.py <new-evidence-dir> < payload.sh`). Each run's report records the payload
@@ -28,11 +28,29 @@ Every payload and helper is pinned by SHA-256 in
 Before any later use, check the file against that pin; a changed file needs
 review and a new pin first.
 
-`operator/` holds the Mac-side rerun-4 helpers, byte-identical to the copies run
-from the private run directory: `vm.sh` (ordinary `vmctl user` wrapper),
-`gate-watch.sh` (Colima quiet gate, every 180 s), `rotation-watch.sh` (read-only
-node view, logs each `certificate_expires_at` change), `sampler.sh` and `run.sh`
-(one pinned runner invocation into a new work directory). They hard-code the
-rerun-4 private directory and runner worktree, so a later run needs reviewed
-copies with new pins. `vm.sh` passes any `vmctl user` action, including
-mutating ones.
+`operator/` holds the Mac-side helpers. They hard-code no run: every
+run-specific path comes from one owner-only config file per rerun
+([`operator.conf.example`](operator/operator.conf.example)), which
+`operator_config.py` parses (never sources) and validates before any helper acts.
+Each helper takes that config's absolute path as its first argument and refuses
+(exit 2) on any invalid, missing, unknown or duplicate key.
+
+- `run.sh <config>` — one pinned runner invocation. Refuses unless `WORK_DIR`
+  does not exist (empty or not, a spent directory is never reused), `LOG_DIR`
+  holds no earlier `run.*` files, the runner in `RUNNER_CHECKOUT` matches
+  `RUNNER_SHA256`, and `RUNNER_CONFIG` names the configured vmctl pair and
+  `STAGE_DIR/executor.py` with the digest from `staging-manifest.json`.
+- `gate-watch.sh <config> [max-seconds]` — read-only Colima quiet gate (every 180 s).
+- `rotation-watch.sh <config> [seconds]` — read-only node view through `vm.sh`.
+- `sampler.sh <config>` — read-only 30 s sampler, started by `run.sh`.
+- `vm.sh <config> <role> <action> [--flag value ...]` — `vmctl user` with the
+  configured origin, CA and `state-<role>`, restricted to an allowlist:
+  read-only `session`, `projects`, `templates`, `machines`, `operation`, `watch`,
+  `nodes`, `node-maintenance-plan`, and one mutation, `delete --project P
+  --machine M --request R --confirm M` (the confirmation must repeat the machine
+  ID). Every other action, connection override (`--origin`, `--ca-file`,
+  `--state-dir`, `--dev-loopback`) or unlisted flag is refused before vmctl runs.
+
+`scripts/lab/test_m3_lab02_operator_helpers.py` covers the validation, the
+spent-directory refusals and the allowlist with fakes. The rerun-4 bytes of these
+helpers (which hard-coded that run's directories) remain at merge `930cfc6a`.

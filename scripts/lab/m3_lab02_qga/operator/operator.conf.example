@@ -1,0 +1,24 @@
+# M3 lab02 operator config: one new file per rerun, copied to the rerun's private
+# directory with mode 0600. Parsed by operator_config.py, never sourced: KEY=VALUE,
+# no spaces or quotes, every key exactly once. Paths are absolute and canonical.
+#
+# lab02 loopback origin (the owned tunnel's local end).
+ORIGIN=https://127.0.0.1:18443
+# Private install directory: server-ca.pem and state-<role>/ profiles (0700).
+INSTALL_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-lab02-install-YYYYMMDD/private
+# Mac vmctl and its pinned SHA-256 (the runner config must name the same pair).
+VMCTL=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-release-REV-YYYYMMDD/tools/vmctl-darwin
+VMCTL_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+# Clean checkout at the reviewed revision, and the merged runner pin from the runbook.
+RUNNER_CHECKOUT=/Users/OPERATOR/.t3/worktrees/agents-cloud/CHECKOUT
+RUNNER_SHA256=0000000000000000000000000000000000000000000000000000000000000000
+# New 0600 workflow config; it must name STAGE_DIR/executor.py and the VMCTL pair.
+RUNNER_CONFIG=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/workflow.json
+# New 0700 executor stage directory written by m3_browser_executor/stage.py.
+STAGE_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/executor
+# New 0700 directory for this rerun's logs (gate, rotation, sampler, run.*).
+LOG_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD
+# Runner work directory: must NOT exist yet; its parent must be 0700.
+WORK_DIR=/Users/OPERATOR/.local/share/agents-cloud-tools/m3-step3-rerunN-YYYYMMDD/run-1
+# Long-lived containers that do not block the quiet gate (comma-separated, may be empty).
+GATE_ALLOW_CONTAINERS=ac-auth-throttle-pg2,rgc-pg-59099
