@@ -107,7 +107,7 @@ and fetch it with the file commands.
 | Maximum runtime | configured `exec_job_max_runtime_seconds`, default 3600, allowed 60–21600 | `internal/config/config.go`, `guestexecjob.MaxRuntimeCeiling` |
 | Active jobs per machine | 2 | `guestexecjob.MaxActivePerMachine` (`409 exec_job_limit`) |
 | Active jobs per node | 16 | `guestexecjob.MaxActivePerNode` |
-| Job rows per project | 1024 | `guestexecjob.MaxRetainedPerProject` (`409 quota_exceeded`) |
+| Job rows per project inside their private retention window | 1024 | `guestexecjob.MaxRetainedPerProject` (`409 quota_exceeded`). Older rows keep only metadata and their request key, so an exact retry still replays its job; they do not count. |
 | Guest table | 4 running, 32 records, finished records kept 1 h | `guestexecjob.Guest*` |
 | Start window | 5 min after admission | `guestexecjob.CommandLifetime` |
 | Private retention | command and output kept until admission + 5 min + `max_runtime_ms` + 32 s + 1 h; the command is dropped as soon as the job is final | `guestexecjob.Command.PrivateUntil` |
@@ -143,6 +143,14 @@ The control plane purges private payloads every 30 s. The
   (`guest_agent_restarted`).
 * **Reboot fence**: rows of a reboot-fenced machine are frozen by their own
   fence trigger (migration 0066). A fenced machine's jobs show as `lost`.
+  Like the rest of its fenced history, their private command and output are
+  kept: the private purge skips fenced machines until a typed recovery
+  action handles them.
+* **Purge**: when private retention ends, a job that never reported a final
+  state is stored with the outcome it was already shown with (`lost`
+  `machine_stopped` when its incarnation is gone, `unknown`
+  `start_unconfirmed` when no start grant was issued, otherwise `unknown`
+  `observation_lost`).
 
 ## Compatibility and rebuilds
 
@@ -187,6 +195,10 @@ To enable jobs, rebuild in this order. **Not done in this change.**
 * No lab qualification yet. The M3 workflow keeps the detached `systemd-run`
   workaround (`scripts/lab/persistent_user_workflow.py`) until a rebuilt image is
   qualified.
-* A tenant process that deliberately leaves its process group can survive
-  cancellation or the runtime kill. A guest agent is not a sandbox; there is no
-  per-job cgroup.
+* A tenant process that deliberately leaves its process group (`setsid`) can
+  survive cancellation or the runtime kill. A guest agent is not a sandbox;
+  there is no per-job cgroup. Such a process does not survive the guest agent:
+  the rootfs `guest-agent.service` uses systemd's default
+  `KillMode=control-group`, so when the agent stops or crashes, systemd kills
+  every process left in the agent's cgroup, jobs included, before restarting
+  it. The jobs then report `lost` (`guest_agent_restarted`).

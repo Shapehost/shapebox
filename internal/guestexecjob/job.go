@@ -63,7 +63,8 @@ const (
 	MaxActivePerMachine = 2
 	// MaxActivePerNode bounds the jobs one node drives at a time.
 	MaxActivePerNode = 16
-	// MaxRetainedPerProject bounds job rows per project (all states).
+	// MaxRetainedPerProject bounds the job rows of one project (all states)
+	// that are still inside their private retention window.
 	MaxRetainedPerProject = 1024
 	// GuestMaxActive and GuestMaxRecords bound the guest agent's job table.
 	GuestMaxActive  = 4

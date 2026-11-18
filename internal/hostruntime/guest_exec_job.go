@@ -159,6 +159,14 @@ func (m *PersistentManager) ExecJob(ctx context.Context, action string, c gueste
 		return empty, e
 	}
 	in, started := intents[c.JobID]
+	if _, starting := m.jobStarts[c.JobID]; starting {
+		// A start of this job is in flight: its intent may be about to be
+		// written or its frame to be sent. Answering job_not_found now would
+		// let the control plane finalize a cancel while the job starts, so
+		// every concurrent call for the job is retried by the caller instead.
+		m.mu.Unlock()
+		return empty, ErrBusy
+	}
 	if started && (in.CommandSHA256 != hash || in.StartOperationID != c.StartOperationID) {
 		m.mu.Unlock()
 		return empty, ErrProfileConflict
@@ -204,8 +212,26 @@ func (m *PersistentManager) ExecJob(ctx context.Context, action string, c gueste
 		}
 	}
 	m.jobCalls[call] = struct{}{}
+	if !started {
+		// Held until the start exchange has finished, including the frame.
+		if m.jobStarts == nil {
+			m.jobStarts = map[string]struct{}{}
+		}
+		m.jobStarts[c.JobID] = struct{}{}
+	}
 	m.mu.Unlock()
-	defer func() { stop(); cancel(); close(call.done) }()
+	defer func() {
+		stop()
+		cancel()
+		// done is closed before the mutex is taken: cancelGuestJobCalls waits
+		// for it while holding the mutex.
+		close(call.done)
+		if !started {
+			m.mu.Lock()
+			delete(m.jobStarts, c.JobID)
+			m.mu.Unlock()
+		}
+	}()
 
 	refuse := func(state, code string) (guestexecjob.Observation, error) {
 		return guestexecjob.Refusal(c, state, code, time.Now())

@@ -195,10 +195,14 @@ func (s *Store) AdmitExecJob(ctx context.Context, actor, project, machine, key s
 		return empty, false, e
 	}
 	var total, machineActive, nodeActive int
-	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_exec_jobs WHERE project_id=$1),(SELECT count(*) FROM machine_exec_jobs j WHERE j.machine_id=$2 AND j.start_operation_id=$3 AND `+activeExecJobSQL+`),(SELECT count(*) FROM machine_exec_jobs j JOIN machines m ON m.id=j.machine_id AND m.current_operation_id=j.start_operation_id WHERE j.node_id=$4 AND `+activeExecJobSQL+`)`, project, machine, c.OperationID, c.NodeID).Scan(&total, &machineActive, &nodeActive)
+	e = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_exec_jobs WHERE project_id=$1 AND private_until>clock_timestamp()),(SELECT count(*) FROM machine_exec_jobs j WHERE j.machine_id=$2 AND j.start_operation_id=$3 AND `+activeExecJobSQL+`),(SELECT count(*) FROM machine_exec_jobs j JOIN machines m ON m.id=j.machine_id AND m.current_operation_id=j.start_operation_id WHERE j.node_id=$4 AND `+activeExecJobSQL+`)`, project, machine, c.OperationID, c.NodeID).Scan(&total, &machineActive, &nodeActive)
 	if e != nil {
 		return empty, false, e
 	}
+	// Only rows still inside their private retention window count: older rows
+	// keep metadata only (and their request key, so a late retry replays the
+	// same job instead of starting another one), and must not exhaust the
+	// project's job admission forever.
 	if total >= guestexecjob.MaxRetainedPerProject {
 		return empty, false, ErrQuotaExceeded
 	}
@@ -481,6 +485,12 @@ func (s *Store) ReportExecJob(ctx context.Context, leaf *x509.Certificate, ident
 		return empty, ErrConflict
 	case state == guestexecjob.StateRunning && o.State == guestexecjob.StateRejected:
 		return empty, ErrConflict
+	case authorized && o.State == guestexecjob.StateRejected && o.ErrorCode == guestexecjob.ErrorUnauthorized:
+		// The node refused locally because a later start grant was denied. An
+		// earlier start grant exists and may have reached the guest (its reply
+		// lost), so this proves nothing ran. The job stays active until the
+		// node observes it once the start command expires.
+		return empty, ErrConflict
 	case state == guestexecjob.StatePending && cancel && o.State == guestexecjob.StateUnknown && o.ErrorCode == guestexecjob.ErrorJobNotFound:
 		// The helper journal proves the start was never sent: the cancel won.
 		next, code = guestexecjob.StateCanceled, ""
@@ -526,12 +536,14 @@ func execJobsAbsent(ctx context.Context, tx *sql.Tx, machine, start string) erro
 }
 
 // PurgeExecJobPrivate drops private payloads past retention. An active row
-// past retention can no longer be running and is finalized as unknown.
+// past retention can no longer be running and is finalized with the same
+// state scanExecJob derived for it while it was still active, so a job never
+// changes its reported outcome when its private data is purged.
 func (s *Store) PurgeExecJobPrivate(ctx context.Context, limit int) (int64, error) {
 	if limit < 1 || limit > 1024 {
 		return 0, ErrInvalid
 	}
-	result, e := s.db.ExecContext(ctx, `WITH expired AS (SELECT j.id FROM machine_exec_jobs j WHERE j.private_until<=clock_timestamp() AND (j.command_private IS NOT NULL OR j.observation_private IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM machine_reboot_retirements r WHERE r.machine_id=j.machine_id) ORDER BY j.private_until,j.id LIMIT $1 FOR UPDATE SKIP LOCKED) UPDATE machine_exec_jobs SET state=CASE WHEN state IN ('pending','running') THEN 'unknown' ELSE state END,error_code=CASE WHEN state IN ('pending','running') THEN 'observation_lost' ELSE error_code END,finished_at=COALESCE(finished_at,clock_timestamp()),command_private=NULL,observation_private=NULL FROM expired WHERE machine_exec_jobs.id=expired.id`, limit)
+	result, e := s.db.ExecContext(ctx, `WITH expired AS (SELECT j.id,CASE WHEN m.current_operation_id IS DISTINCT FROM j.start_operation_id OR m.observed_state<>'running' OR m.desired_state IN ('deleted','stopped') THEN 'lost' ELSE 'unknown' END AS final_state,CASE WHEN m.current_operation_id IS DISTINCT FROM j.start_operation_id OR m.observed_state<>'running' OR m.desired_state IN ('deleted','stopped') THEN 'machine_stopped' WHEN j.state='pending' AND j.start_authorized_at IS NULL THEN 'start_unconfirmed' ELSE 'observation_lost' END AS final_code FROM machine_exec_jobs j JOIN machines m ON m.id=j.machine_id WHERE j.private_until<=clock_timestamp() AND (j.command_private IS NOT NULL OR j.observation_private IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM machine_reboot_retirements r WHERE r.machine_id=j.machine_id) ORDER BY j.private_until,j.id LIMIT $1 FOR UPDATE OF j SKIP LOCKED) UPDATE machine_exec_jobs SET state=CASE WHEN state IN ('pending','running') THEN expired.final_state ELSE state END,error_code=CASE WHEN state IN ('pending','running') THEN expired.final_code ELSE error_code END,finished_at=COALESCE(finished_at,clock_timestamp()),command_private=NULL,observation_private=NULL FROM expired WHERE machine_exec_jobs.id=expired.id`, limit)
 	if e != nil {
 		return 0, e
 	}

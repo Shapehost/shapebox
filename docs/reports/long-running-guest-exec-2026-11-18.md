@@ -206,3 +206,28 @@ needed, because raw exec and jobs are refused for Android runtimes. See
 * The M3 runner keeps the `systemd-run` workaround until a rebuilt image is
   qualified.
 * `docs/implementation-tracker.md` is not edited (per instructions).
+
+## Independent review fixes (2026-11-18)
+
+An independent adversarial review found four defects. Each is fixed on this
+branch with a test that fails when its fix is reverted.
+
+| Defect | Fix | Test |
+| --- | --- | --- |
+| The 1024-row project cap counted every job row ever admitted, and job rows are never deleted. After 1024 jobs a project could never start another. | Only rows inside their private retention window count. Older rows keep metadata and their request key, so an exact retry still replays its job and never starts a second one. | `TestExecJobProjectCapCountsOnlyRetainedRows` |
+| The node reports `rejected/unauthorized` when a start authorization is denied. If an earlier start grant existed (its helper reply lost), that start may run in the guest, but the report made the job final and untracked. | Once a start grant exists, the control plane refuses that refusal (`409`). The job stays active and is observed after its start command expires. | `TestExecJobLateUnauthorizedRefusalKeepsGrantedJobActive` |
+| A helper cancel or observe that arrived while a start of the same job was still in flight (before its intent was written) answered `job_not_found`. The control plane then finalized the cancel as "never started" while the start went on to launch the job. | The helper marks starts in flight. Every concurrent call for that job gets `ErrBusy` (helper `409`) and the node retries next poll. | `TestGuestJobCallsDuringInFlightStartAreBusy` |
+| The private purge stored `unknown/observation_lost` for a job whose incarnation was gone, although it had been shown as `lost/machine_stopped`. | The purge stores the same outcome `scanExecJob` derived (`lost/machine_stopped`, `unknown/start_unconfirmed` or `unknown/observation_lost`). | `TestExecJobPurgeKeepsDerivedOutcome` |
+
+Added coverage: `TestV1FramesKeepPreJobEncoding` pins the version-1 request and
+response bytes. It needs no root, and it passes unchanged on the pre-job base
+`00e4a1d7`. `TestExecJobRebootFenceFreezesRowsAndPurgeSkipsThem` checks that
+a fenced machine's job rows refuse writes and that the purge skips them
+without failing the batch.
+
+Residual, not changed: helper start intents of a deleted machine stay on disk
+until they expire on a later job call. There are at most 256 per machine, and
+they hold no command or output. A guest agent crash kills jobs, including
+`setsid` escapes, through the unit's default systemd `KillMode=control-group`.
+Job start, like the bounded exec, is not a `project_mutation` in the shared
+limiter. Admission is bounded by the per-machine and per-node active caps.

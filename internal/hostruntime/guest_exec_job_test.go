@@ -29,16 +29,21 @@ type fakeJobGuest struct {
 	frames []guestprotocol.Request
 	jobs   map[string]*guestprotocol.ExecJobStatus
 	block  chan struct{}
-	tamper func(*guestprotocol.Response)
+	// readyBlock holds every version-1 ready exchange (before any intent).
+	readyBlock chan struct{}
+	tamper     func(*guestprotocol.Response)
 }
 
 func (g *fakeJobGuest) handle(q guestprotocol.Request) guestprotocol.Response {
 	g.mu.Lock()
 	g.frames = append(g.frames, q)
-	block := g.block
+	block, readyBlock := g.block, g.readyBlock
 	g.mu.Unlock()
 	if block != nil && q.Version == guestprotocol.ExecJobProtocolVersion {
 		<-block
+	}
+	if readyBlock != nil && q.Version == guestprotocol.Version && q.Op == "ready" {
+		<-readyBlock
 	}
 	if g.legacy {
 		return guestprotocol.HandleContext(context.Background(), q)
@@ -329,5 +334,44 @@ func TestGuestJobLifecycleCancelsInFlightCall(t *testing.T) {
 		}
 	case <-time.After(3 * time.Second):
 		t.Fatal("lifecycle cancellation did not stop the job call")
+	}
+}
+
+// A cancel or observe that arrives while the start of the same job is still in
+// flight (no intent journaled yet) must not answer job_not_found: the control
+// plane would finalize the cancel as "never started" while the start goes on
+// to launch the job. The concurrent call is refused as busy and retried.
+func TestGuestJobCallsDuringInFlightStartAreBusy(t *testing.T) {
+	guest := &fakeJobGuest{readyBlock: make(chan struct{})}
+	m, c, s := jobFixture(t, guest)
+	done := make(chan error, 1)
+	go func() {
+		_, e := m.ExecJob(context.Background(), guestexecjob.ActionStart, c, jobGrant(t, s, guestexecjob.ActionStart, c), s.PublicKey())
+		done <- e
+	}()
+	deadline := time.Now().Add(3 * time.Second)
+	for len(guest.ops()) < 1 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(guest.ops()) != 1 {
+		t.Fatal("start never reached the guest")
+	}
+	for _, action := range []string{guestexecjob.ActionCancel, guestexecjob.ActionObserve} {
+		o, e := m.ExecJob(context.Background(), action, c, jobGrant(t, s, action, c), s.PublicKey())
+		if !errors.Is(e, ErrBusy) {
+			t.Fatalf("%s during an in-flight start: %+v %v", action, o, e)
+		}
+	}
+	close(guest.readyBlock)
+	if e := <-done; e != nil {
+		t.Fatal(e)
+	}
+	// Once the start has finished, the cancel reaches the guest.
+	o, e := m.ExecJob(context.Background(), guestexecjob.ActionCancel, c, jobGrant(t, s, guestexecjob.ActionCancel, c), s.PublicKey())
+	if e != nil || o.State != guestexecjob.StateCanceled || guest.starts != 1 {
+		t.Fatalf("cancel after start: %+v %v starts=%d", o, e, guest.starts)
+	}
+	if len(m.jobStarts) != 0 {
+		t.Fatal("in-flight start marker leaked")
 	}
 }
