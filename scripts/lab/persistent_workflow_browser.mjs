@@ -107,6 +107,14 @@ export async function upgradeStatus(q,cookie,path){
  });
 }
 
+// Count keydowns by the dashboard surface that receives them (capture phase, so
+// before xterm or noVNC can stop them). Desktop input is accepted only when none
+// of its keystrokes reached the dashboard terminal: a keystroke there would run
+// the desktop line in the dashboard shell and fake the control marker.
+export function keyObserver(){
+ const keys={terminal:0,desktop:0,other:0};window.__workflowKeys=keys;
+ window.addEventListener('keydown',e=>{const t=e.target;const where=t?.closest?.('#terminal-screen')?'terminal':t?.closest?.('#desktop-screen')?'desktop':'other';keys[where]++;},true);
+}
 // Observe actual transport closure; do not change dashboard/controller state.
 export function socketObserver(){
  const Native=window.WebSocket;window.__workflowSockets=[];
@@ -218,7 +226,7 @@ const firefoxContent='{ found=0; for p in /proc/[0-9]*; do test -r "$p/cmdline" 
 const killed=source=>Object.assign(Error('browser process killed ('+source+')'),{code:'BROWSER_PROCESS_KILLED'});
 
 export class BrowserAdapter{
- constructor(loader=loadBrowser,memory=memorySnapshot,timing=desktopTiming){this.loader=loader;this.memory=memory;this.timing=timing;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.crashSource=null;this.crashed=new WeakSet();this.released=new WeakSet();this.aborted=null;this.rejectCrash=null;this.disconnected=false;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this._step=null;this.desktopTrace=null;this.negative=false;this.keepalive=null;this.closed=false;}
+ constructor(loader=loadBrowser,memory=memorySnapshot,timing=desktopTiming){this.loader=loader;this.memory=memory;this.timing=timing;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.crashSource=null;this.crashed=new WeakSet();this.released=new WeakSet();this.aborted=null;this.rejectCrash=null;this.disconnected=false;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this._step=null;this.desktopTrace=null;this.negative=false;this.keepalive=null;this.controlKeepalive=null;this.closed=false;}
  get stage(){return this._stage;}
  // After a crash the abandoned stage work cannot advance (or write evidence):
  // its next stage transition throws the crash error.
@@ -248,7 +256,7 @@ export class BrowserAdapter{
  async openRole(q,role,cookie,testOnly={}){
   const context=await this.browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true,ignoreHTTPSErrors:false,...testOnly});this.contexts[role]=context;
   await context.addCookies([{name:'__Host-agents-cloud',value:cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
-  await context.addInitScript(socketObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
+  await context.addInitScript(socketObserver);await context.addInitScript(keyObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
   page.on('pageerror',()=>{if(!this.negative)this.failures++;});page.on('console',m=>{if(m.type()==='error'&&!this.negative)this.failures++;});
   await page.goto(q.origin);await page.locator('#workspace').waitFor({state:'visible'});
   const session=await this.api(page,'/v1/session');assert(session.status===200&&session.data.user.id===q.profiles[role].user_id&&!session.data.user.platform_admin,'browser session identity differs');
@@ -305,33 +313,48 @@ export class BrowserAdapter{
    if(Date.now()>=deadline)return null;await sleep(this.timing.sampleMs);
   }
  }
+ async desktopFocused(page){return page.evaluate(()=>{const c=document.querySelector('#desktop-screen canvas');return !!c&&document.activeElement===c;});}
+ // Types lines into the desktop only while the noVNC canvas has focus. Returns
+ // false (nothing typed) without focus; any keystroke that reached the
+ // dashboard terminal fails desktop control outright.
+ async typeDesktop(page,lines,delay){
+  if(!await this.desktopFocused(page))return false;
+  const keys=()=>page.evaluate(()=>({...window.__workflowKeys}));const before=await keys();assert(before&&Number.isSafeInteger(before.terminal),'desktop key observer missing');
+  for(const line of lines){await page.keyboard.type(line,{delay});await page.keyboard.press('Enter');}
+  const after=await keys();
+  if(after.terminal!==before.terminal)throw Object.assign(Error('desktop input reached the dashboard terminal'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
+  return true;
+ }
  async clickFrame(canvas,frame,[x,y]){const box=await canvas.boundingBox();assert(box&&box.width>0&&box.height>0,'desktop canvas not visible');await canvas.click({position:{x:(x+.5)*box.width/frame.width,y:(y+.5)*box.height/frame.height}});}
  // Bounded attempts, one per launch path. Each attempt types the control marker
  // only into a window that appeared and settled, after clicking inside it, and
- // passes only when the dashboard terminal reads back the exact marker.
- async desktopTerminal(page,q,marker){
+ // passes only when the dashboard terminal reads back the exact marker. Each
+// attempt writes its own fresh path, so a late write from an earlier attempt or
+// run can never satisfy a later check.
+ async desktopTerminal(page,q,prefix){
   const t=this.timing,canvas=page.locator('#desktop-screen canvas'),trace={attempts:[]};this.desktopTrace=trace;
   // noVNC (core/input/keyboard.js) sends macOS Option as Mode_switch and Command
   // as Alt_L, as TigerVNC does. The executor's Linux Chromium sends Alt as Alt_L.
   const alt=await page.evaluate(()=>/Mac|iPhone|iPad|iPod/.test(navigator.platform))?'Meta':'Alt';
   for(const strategy of launchStrategies){
-   const attempt={strategy,masked:null,launcher:null,window:null,marker:false};trace.attempts.push(attempt);
+   const attempt={strategy,masked:null,launcher:null,window:null,focused:null,marker:false};trace.attempts.push(attempt);
    this.step='desktop_idle';const {baseline,mask,masked}=await this.idle(page);attempt.masked=masked;
    this.step='launch_'+strategy;
    if(strategy==='dock_terminal'){if(baseline.width!==dockTerminal.width||baseline.height!==dockTerminal.height){attempt.window='unsupported_geometry';continue;}await this.clickFrame(canvas,baseline,dockTerminal.point);}
    else{
-    await canvas.focus();
+    await canvas.focus();if(!await this.desktopFocused(page)){attempt.focused=false;continue;}
     if(strategy==='ctrl_alt_t')await page.keyboard.press('Control+'+alt+'+t');
     else{
      await page.keyboard.press(alt+'+F2');this.step='desktop_launcher';const launcher=await this.waitRegion(page,baseline,mask,frameGrid.launcherFraction,t.launcherMs);attempt.launcher=!!launcher;
      if(!launcher){await page.keyboard.press('Escape');continue;}
-     await page.keyboard.type('xfce4-terminal --disable-server',{delay:30});await page.keyboard.press('Enter');
+     if(!await this.typeDesktop(page,['xfce4-terminal --disable-server'],30)){attempt.focused=false;continue;}
     }
    }
    this.step='desktop_terminal_window';const window=await this.waitRegion(page,baseline,mask,frameGrid.windowFraction,t.windowMs);
    attempt.window=window?{x:window.x,y:window.y,width:window.width,height:window.height,fraction:window.fraction}:false;if(!window)continue;
    this.step='desktop_control_marker';await this.clickFrame(canvas,baseline,window.center);
-   await page.keyboard.type('printf %s '+shell(q.receipt_id)+' > '+shell(marker),{delay:5});await page.keyboard.press('Enter');
+   const marker=prefix+randomBytes(16).toString('hex');
+   attempt.focused=await this.typeDesktop(page,['printf %s '+shell(q.receipt_id)+' > '+shell(marker)],5);if(!attempt.focused)continue;
    if(await this.poll(page,'test "$(cat '+shell(marker)+' 2>/dev/null)" = '+shell(q.receipt_id),t.markerMs,t.probeGapMs)){attempt.marker=true;return {frame:baseline,center:window.center};}
   }
   throw Object.assign(Error('desktop control marker not observed after '+trace.attempts.length+' launch attempts'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
@@ -373,14 +396,16 @@ export class BrowserAdapter{
   this.stage='desktop_control';const control=await this.connectDesktop(page,q,'control');checks.desktop_rendered=true;
   // The gateway closes a stream with no client message for 60 s; readiness and
   // Firefox polling can be quiet that long, so send the renewal stage's request.
-  const keepalive=setInterval(()=>{page.evaluate(index=>{const r=window.__workflowSockets[index];if(r&&!r.closed)r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index).catch(()=>{});},10000);keepalive.unref?.();
+  // It only sends on the already open stream: it never reconnects, and the
+  // gateway's own expiry, renewal and revocation checks still close it.
+  const keepalive=setInterval(()=>{page.evaluate(index=>{const r=window.__workflowSockets[index];if(r&&!r.closed)r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index).catch(()=>{});},10000);keepalive.unref?.();this.controlKeepalive=keepalive;
   try{
-   const canvas=page.locator('#desktop-screen canvas'),terminal=await this.desktopTerminal(page,q,'/tmp/workflow-control-'+q.receipt_id);checks.control_input=true;
+   const canvas=page.locator('#desktop-screen canvas'),terminal=await this.desktopTerminal(page,q,'/tmp/workflow-control-');checks.control_input=true;
    // Firefox starts as the desktop user from the verified desktop terminal, then
    // the dashboard terminal polls for its sandboxed content process.
-   this.step='desktop_firefox';await this.clickFrame(canvas,terminal.frame,terminal.center);await page.keyboard.type('nohup firefox about:blank >/dev/null 2>&1 &',{delay:5});await page.keyboard.press('Enter');
+   this.step='desktop_firefox';await this.clickFrame(canvas,terminal.frame,terminal.center);assert(await this.typeDesktop(page,['nohup firefox about:blank >/dev/null 2>&1 &'],5),'desktop lost focus before Firefox launch');
    assert(await this.poll(page,firefoxContent,this.timing.firefoxMs,this.timing.firefoxGapMs),'Firefox content process not observed');checks.firefox_launched=true;
-  }finally{clearInterval(keepalive);}
+  }finally{clearInterval(keepalive);if(this.controlKeepalive===keepalive)this.controlKeepalive=null;}
   return control;
  }
  async desktops(q,checks){
@@ -437,9 +462,14 @@ export class BrowserAdapter{
   await this.terminalPersistence(this.pages.operator,q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
   assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
   this.stage='lifecycle_probe';await this.startProbe(q);
-  const png=await this.pages.operator.screenshot();this.stage='evidence';const image=join(dirname(requestPath),q.phase+'-browser.png');await writeFile(image,png,{flag:'wx',mode:0o600});
-  await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
+  const png=await this.screenshot(this.pages.operator);this.stage='evidence';const image=join(dirname(requestPath),q.phase+'-browser.png');this.live();await writeFile(image,png,{flag:'wx',mode:0o600});
+  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
  }
+ // Abandoned work (after a crash rejected the phase) never writes evidence.
+ live(){if(this.aborted)throw this.aborted;}
+ // Screenshots mask credential-bearing fields. The adapter never fills them
+ // (it opens no preview and types no password), so this is defence in depth.
+ screenshot(page,options={}){return page.screenshot({...options,mask:[page.locator('#preview-ticket, input[type="password"]')],maskColor:'#000'});}
  // Bounded failure captures: the stage's page and, in a desktop stage, the noVNC
  // framebuffer. A crashed, closed or disconnected page is not touched.
  async capture(directory,phase,stage){
@@ -447,7 +477,7 @@ export class BrowserAdapter{
   const page=stage==='viewer_gateway_refusal'?this.pages.viewer:stage==='lifecycle_closure'?this.probe?.page:this.pages.operator;
   if(!page||this.disconnected||this.crashed.has(page)||page.isClosed?.()!==false){out.capture_errors.push('page unavailable');return out;}
   const ms=this.timing.captureMs;
-  try{const png=await within(page.screenshot({timeout:ms}),ms,'screenshot');const file=phase+'-browser-failure.png';await writeFile(join(directory,file),png,{flag:'wx',mode:0o600});out.screenshot={file,sha256:hash(png)};}
+  try{const png=await within(this.screenshot(page,{timeout:ms}),ms,'screenshot');const file=phase+'-browser-failure.png';await writeFile(join(directory,file),png,{flag:'wx',mode:0o600});out.screenshot={file,sha256:hash(png)};}
   catch(e){out.capture_errors.push('screenshot: '+sanitizeError(e,200));}
   if(desktopStages.has(stage)){
    try{
@@ -482,7 +512,7 @@ export class BrowserAdapter{
    throw Error('browser acceptance failed');
   }finally{clearInterval(this.ticker);this.ticker=null;await this.writing;this.run=null;}
  }
- async close(){if(this.closed)return;this.closed=true;clearInterval(this.ticker);this.ticker=null;clearInterval(this.keepalive);this.keepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
+ async close(){if(this.closed)return;this.closed=true;clearInterval(this.ticker);this.ticker=null;clearInterval(this.keepalive);this.keepalive=null;clearInterval(this.controlKeepalive);this.controlKeepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
 }
 
 export async function serve(input=process.stdin,output=process.stdout,adapter=new BrowserAdapter()){

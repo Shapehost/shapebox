@@ -124,6 +124,53 @@ test('windows that never run the typed marker fail closed',{timeout:120000},asyn
  }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
 });
 
+// A click that leaves the dashboard terminal focused must never let the desktop
+// line run there: that shell would write the marker and fake control.
+function misroute(adapter){adapter.clickFrame=async function(canvas){await canvas.page().locator('#terminal-screen .xterm-helper-textarea').focus();};}
+test('desktop line is never typed while the dashboard terminal has focus',{timeout:120000},async()=>{
+ const f=await fake({terminal_delay_ms:300});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,windowMs:2500});misroute(adapter);
+ try{
+  const {q}=await request(dir,f);await adapter.setup(q);const page=adapter.pages.operator;
+  await adapter.select(page,q);await adapter.terminal(page,q);const checks={};
+  await assert.rejects(adapter.desktopControl(page,q,checks),e=>e.code==='DESKTOP_CONTROL_UNOBSERVED'&&/after 3 launch attempts/.test(e.message));
+  assert.deepEqual(checks,{desktop_rendered:true});
+  assert.deepEqual(adapter.desktopTrace.attempts.map(a=>[a.strategy,!!a.window,a.focused,a.marker]),[['ctrl_alt_t',true,false,false],['dock_terminal',false,null,false],['alt_f2',false,null,false]]);
+  assert(!(await page.locator('#terminal-screen').textContent()).includes('printf %s'),'desktop line reached the dashboard terminal');
+  assert.equal((await f.desktop()).markers,0);
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+});
+
+test('a keystroke that reaches the dashboard terminal fails desktop control outright',{timeout:120000},async()=>{
+ const f=await fake({terminal_delay_ms:300});const dir=await privateDir('desktop-run-');const adapter=adapterFor();misroute(adapter);
+ // Defeat the focus check too: the key observer must still catch the misroute.
+ adapter.desktopFocused=async()=>true;
+ try{
+  const {q}=await request(dir,f);await adapter.setup(q);const page=adapter.pages.operator;
+  await adapter.select(page,q);await adapter.terminal(page,q);const checks={};
+  await assert.rejects(adapter.desktopControl(page,q,checks),e=>e.code==='DESKTOP_CONTROL_UNOBSERVED'&&/reached the dashboard terminal/.test(e.message));
+  assert.deepEqual(checks,{desktop_rendered:true});assert.deepEqual(adapter.desktopTrace.attempts.map(a=>a.marker),[false]);
+  assert.equal((await f.desktop()).markers,0);
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+});
+
+test('each launch attempt checks its own fresh marker path',{timeout:120000},async()=>{
+ const f=await fake({inert:true,terminal_delay_ms:300});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,markerMs:1500});const typed=[];
+ const type=adapter.typeDesktop.bind(adapter);adapter.typeDesktop=async(page,lines,delay)=>{typed.push(...lines);return type(page,lines,delay);};
+ try{
+  const {q}=await request(dir,f);await adapter.setup(q);const page=adapter.pages.operator;
+  await adapter.select(page,q);await adapter.terminal(page,q);
+  await assert.rejects(adapter.desktopControl(page,q,{}),e=>e.code==='DESKTOP_CONTROL_UNOBSERVED');
+  const paths=typed.map(l=>/> '(\/tmp\/workflow-control-[0-9a-f]{32})'$/.exec(l)?.[1]).filter(Boolean);
+  assert.equal(paths.length,2);assert.notEqual(paths[0],paths[1]);assert(paths.every(p=>!p.includes(q.receipt_id)));
+ }finally{await adapter.close();await f.close();await rm(dir,{recursive:true});}
+});
+
+test('abandoned work cannot write evidence after a crash',async()=>{
+ const adapter=new BrowserAdapter(undefined,admit,fast);adapter.armCrash();adapter.abort('renderer_crash');
+ assert.throws(()=>adapter.live(),e=>e.code==='BROWSER_PROCESS_KILLED');assert.throws(()=>{adapter.stage='evidence';},e=>e.code==='BROWSER_PROCESS_KILLED');
+ const clean=new BrowserAdapter(undefined,admit,fast);clean.armCrash();clean.live();
+});
+
 test('terminal never appears: phase fails closed with stage, error and captures',{timeout:180000},async()=>{
  const f=await fake({terminal:'never'});const dir=await privateDir('desktop-run-');const adapter=adapterFor({...fast,windowMs:2000});
  try{

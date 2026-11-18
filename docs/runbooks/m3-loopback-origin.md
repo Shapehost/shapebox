@@ -129,7 +129,12 @@ rewrites only the adapter and its `stage.py` pin. `executor.py`, `guardian.py`,
   whose noisy cells (clock, cursor) are masked. There is no fixed wait;
 - passes `control_input` only when the dashboard terminal reads back the exact
   marker (fail closed; otherwise it moves to the next path). After all three
-  attempts it fails as `desktop_control_unobserved`;
+  attempts it fails as `desktop_control_unobserved`. Each attempt writes a fresh
+  random marker path, so a late write from an earlier attempt cannot satisfy a
+  later check. It types desktop lines only while the noVNC canvas has focus. A
+  capture-phase key observer fails desktop control at once if any desktop
+  keystroke reaches the dashboard terminal, where the shell could write the
+  marker itself;
 - starts Firefox from that verified desktop terminal as the desktop user. It
   then polls (60 s bound) for the UID 1000 content process with Seccomp mode 2;
 - keeps the control stream alive during these waits with the renewal stage's
@@ -142,7 +147,9 @@ rewrites only the adapter and its `stage.py` pin. `executor.py`, `guardian.py`,
   Playwright call hanging until the probe's outer bound;
 - adds to every failure record the step, a sanitized error text of at most 600
   characters with no cookie, ticket or password, a screenshot and, in desktop
-  stages, a noVNC framebuffer PNG. See
+  stages, a noVNC framebuffer PNG. Screenshots mask `#preview-ticket` and
+  password inputs (the adapter fills neither). Work abandoned after a crash
+  cannot write evidence. See
   [diagnostics](#executor-memory-and-the-shared-colima-vm).
 
 The viewer refusal, renewal, revocation and cross-project stages are unchanged.
