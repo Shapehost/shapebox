@@ -22,14 +22,14 @@ fetched on 2026-11-17. Each PR's head was checked equal to its remote branch tip
 | #123 checkpoint I/O reliability | `codex/checkpoint-io-reliability` → `main` | **Contained** | Closed with comment | Head `4288d6d4` is an ancestor of `399c5800`, with no commits outside it. An earlier tip was merged at `767a7943`. The final tip, including stacked #132/#134/#135/#137/#139/#141/#161, entered first-parent history at `364f48e1` (Merge PR #258). |
 | #128 networked checkpoint admission | `codex/networked-checkpoint-admission` → `main` | **Contained** | Closed with comment | Head `9e9891a8` is the fork point of the integration branch (first-parent ancestor). The next integration commit is `92466ece`. The branch is kept because it is still the recorded base of #138/#129/#131. |
 | #131 network cycle-count acceptance | `codex/network-cycle-count-acceptance` → `codex/networked-checkpoint-admission` | **Contained** | Closed with comment | Head `22988d85` was merged at `f13735b0` ("Merge commit '22988d8' into codex/network-retention-integration"). |
-| #129 reboot retirement design | `codex/reboot-retirement-design` → `codex/networked-checkpoint-admission` | **Unique**, not superseded | Left open | 2 commits, both `+` in `git cherry`. `docs/checkpoint-reboot-retirement.md` (61 lines) is absent on integration. The content is contained in #130 and #166 (ancestor of both heads). |
-| #130 reboot retirement contract | `codex/reboot-retirement-contract` → `codex/reboot-retirement-design` | **Unique**, not superseded | Left open | 56 commits ahead of integration; 43/43 non-merge commits are `+` in `git cherry`. 156 files changed vs merge-base `05854e19` (Merge PR #141): 64 identical on integration, 92 differ or are absent. The absent files include `internal/hostruntime/reboot_inventory*.go`, `reboot_retirement.go`, `internal/checkpoint/collection_snapshot.go`, `publication_snapshot.go`, `cmd/reboot-inventory-inspect/` and 7 `docs/reboot-*.md`. It carries merged child PRs #133, #136, #140, #143, #144, #146, #148, #149, #152, #154, #155 and #158. The content is contained in #166. |
-| #166 authenticated reboot retirement | `codex/recovery-vertical-resume` → `codex/reboot-retirement-contract` | **Unique**, partly composed | Left open | 126 commits ahead (102 non-merge, all `+`): 251 files, +20,034/−191 vs merge-base. **Only `migrations/0047_reboot_retirement.sql` is on integration**, with a blob identical to #166's (`9cd4a61f`). It came in through `9750b3e4` "Compose canonical reboot retirement migration before claimed retry recovery", entered by Merge PR #211. No integration Go code uses its tables. It carries merged child PRs #167, #172, #177, #180, #186, #190, #194, #198, #199 and #201 (original-node 442922 recovery evidence). A trial merge into integration **conflicts in 14 files**, for example `cmd/node-agent/main.go`, `cmd/vmctl/user.go`, `internal/executiongrant/{grant,checkpoint}.go`, `internal/hostruntime/{fleet_checkpoint,types,persistent_delete}.go`, `internal/httpapi/server.go`, `internal/localhelper/{config,runtime}.go`, `migrations/migrate.go` and the tracker. |
+| #129 reboot retirement design | `codex/reboot-retirement-design` → `codex/networked-checkpoint-admission` | **Unique**, not superseded | Left open | 2 commits, both `+` in `git cherry`. `docs/checkpoint-reboot-retirement.md` (61 lines) is absent on integration. The content is contained in #130 and #166 (ancestor of both heads). **Update 2026-11-18:** closed after #166 was composed onto integration by [PR #381](https://github.com/ccycv/agents-cloud/pull/381) (merge `07182a4e`). |
+| #130 reboot retirement contract | `codex/reboot-retirement-contract` → `codex/reboot-retirement-design` | **Unique**, not superseded | Left open | 56 commits ahead of integration; 43/43 non-merge commits are `+` in `git cherry`. 156 files changed vs merge-base `05854e19` (Merge PR #141): 64 identical on integration, 92 differ or are absent. The absent files include `internal/hostruntime/reboot_inventory*.go`, `reboot_retirement.go`, `internal/checkpoint/collection_snapshot.go`, `publication_snapshot.go`, `cmd/reboot-inventory-inspect/` and 7 `docs/reboot-*.md`. It carries merged child PRs #133, #136, #140, #143, #144, #146, #148, #149, #152, #154, #155 and #158. The content is contained in #166. **Update 2026-11-18:** closed after #166 was composed onto integration by [PR #381](https://github.com/ccycv/agents-cloud/pull/381) (merge `07182a4e`). |
+| #166 authenticated reboot retirement | `codex/recovery-vertical-resume` → `codex/reboot-retirement-contract` | **Unique**, partly composed | Left open | 126 commits ahead (102 non-merge, all `+`): 251 files, +20,034/−191 vs merge-base. **Only `migrations/0047_reboot_retirement.sql` is on integration**, with a blob identical to #166's (`9cd4a61f`). It came in through `9750b3e4` "Compose canonical reboot retirement migration before claimed retry recovery", entered by Merge PR #211. No integration Go code uses its tables. It carries merged child PRs #167, #172, #177, #180, #186, #190, #194, #198, #199 and #201 (original-node 442922 recovery evidence). A trial merge into integration **conflicts in 14 files**, for example `cmd/node-agent/main.go`, `cmd/vmctl/user.go`, `internal/executiongrant/{grant,checkpoint}.go`, `internal/hostruntime/{fleet_checkpoint,types,persistent_delete}.go`, `internal/httpapi/server.go`, `internal/localhelper/{config,runtime}.go`, `migrations/migrate.go` and the tracker. **Update 2026-11-18:** closed after #166 was composed onto integration by [PR #381](https://github.com/ccycv/agents-cloud/pull/381) (merge `07182a4e`). |
 | #138 integration | `codex/network-retention-integration` → `codex/networked-checkpoint-admission` | Active integration branch | Not closed (as instructed) | See the recommendation below. |
 
-PRs closed: **#123, #128, #131**. Their branches were not deleted.
+PRs closed: **#123, #128, #131**. Their branches were not deleted. (#129, #130 and #166 were closed on 2026-11-18; see the update at the end.)
 
-### Relevance of the unique reboot-retirement chain (#129 → #130 → #166)
+### Relevance of the unique reboot-retirement chain (#129 → #130 → #166) — superseded 2026-11-18, see the update at the end
 
 The chain is still relevant and nothing superseded it. Integration has same-boot
 recovery, exec/helper retirement, failed-d03/network witness retirement and
@@ -124,3 +124,17 @@ new integration → `main` PR at that SHA) and merge exactly that revision.
   in a tracker sync. This triage did not touch the tracker.
 - Close #129, #130 and #166 only after a composition of #166 merges into integration,
   or after an explicit decision to drop reboot retirement from scope.
+
+## Update (2026-11-18)
+
+- #166, with #129 and #130, was composed onto `codex/network-retention-integration` by
+  [PR #381](https://github.com/ccycv/agents-cloud/pull/381) (merge commit `07182a4e`),
+  resolving the conflicts described above. Fence completeness and storage collection
+  followed in [PR #395](https://github.com/ccycv/agents-cloud/pull/395) (`c88a6b8a`,
+  migration 0062) and [PR #397](https://github.com/ccycv/agents-cloud/pull/397) (`741e3238`,
+  migration 0063).
+- #129, #130 and #166 were closed on 2026-11-18, each with a comment naming #381 and
+  `07182a4e`. The condition in the last bullet above is met.
+- Installed reboot-retirement acceptance on the composed revision is still open
+  ([findings register](../security/findings-register.md#ckp-07), CKP-07).
+- #138 is still open and the recommendation above is unchanged.

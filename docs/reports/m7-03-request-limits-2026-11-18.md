@@ -66,6 +66,39 @@ The harness does not assert this case; it is a documented residual.
 - A real browser population, a real reverse proxy, TLS handshake cost, or a
   multi-process control plane.
 - A busy real node agent against the per-node default (burst 200, 50/s).
-- The preview gateway (no request-rate limit).
+- The preview gateway with a real node relay, preview application or
+  PostgreSQL authority (the preview slice below uses a fake authority).
 - Database saturation: the anonymous budget allows about 200 authentication
   queries per second. That bound is not measured against this database's capacity.
+
+## Preview gateway and login page slice (same day)
+
+Scope: source and local tests only, same environment as above (`golang:1.27.3`
+container, GOMAXPROCS=2, one disposable `postgres:16.15` on tmpfs, both removed
+afterwards). Shipped defaults, including the new `login_page_global` and
+`request_limits.preview` defaults and the anonymous `client` burst raised from
+60 to 120.
+
+| Measurement | `-race` run / non-race run | Asserted |
+| --- | --- | --- |
+| Login page size: the page, its references and the module graph of its module scripts, plus `GET /v1/oidc/config` and cookieless `GET /v1/session` | 70 requests, zero database connections | Every path in the login page class; served without the database; one load fits `client`, `login_page_global`, the reserve and its per-address share |
+| 4a. Anonymous API flood, 2 s, 16 workers, 5,000 addresses, forged cookies on `/v1/projects`, `/v1/session`, a machine list | 135 k requests (67 k/s) / 583 k (292 k/s); 800 passed against a budget of 800 (`anonymous_global` 400 + 200/s). A never-seen address loaded all 70 login page requests in 29 ms / 3 ms, **none refused** | Fresh browser never refused; API admissions ≤ budget |
+| 4b. API flood (8 workers) plus login page flood (8 workers, 5,000 unknown addresses on `/`, `/app.js`, `/vendor/novnc/core/rfb.js`, `/v1/oidc/config`), 2 s | Page flood 64 k / 319 k requests, 799 passed against `login_page_global` 400 + 200/s = 800; API 400 passed (ceiling still drained from 4a). Unknown fresh address: 69 / 70 of its 70 page requests refused. Known address (phase 3 login): all 70 served (70 / 69 from the reserve), then signed in through the login reserve and reached `GET /v1/session` | Known address never refused and signs in; flood admissions ≤ budgets; reserve admissions > 0 and ≤ one page load |
+| Preview gateway flood (`TestGatewayFloodFairness`, fake authority, real clock): 16 workers, 5,000 addresses, forged cookies and forged bootstrap tickets, 2 s | 120 k requests (60 k/s) / 732 k (365 k/s); 199 reached the authority against a budget of 200 (`preview.anonymous_global` 100 + 50/s). A recognized session sent 71 / 96 requests, **all served** | Recognized session never refused; authority calls ≤ anonymous budget |
+| Preview key and session flood (`TestGatewayLimiterBoundedUnderKeyAndSessionFlood`, frozen limiter clock): 40,000 addresses, 21,384 learned sessions | Anonymous client set at its maximum of 16,384 keys, 23,616 overflow charges, hint set at its maximum of 16,384, heap +4.2 MiB after GC; a fresh address is served after one sweep interval and a refill | Set sizes ≤ bounds, overflow used, recovery |
+
+Behaviour found while building this slice:
+
+- With the old default `client` burst of 60, one login page load (70 requests,
+  most of them noVNC modules) could not complete from one address in under
+  about half a second: a fast browser would have been refused part of its own
+  page, possibly `app.js`. The default is now 120 and a test fails if the page
+  outgrows any budget it is charged to.
+- Two existing request-limit tests used `/app.js` as their generic anonymous
+  flood route. They now flood a database route and additionally assert that the
+  login page stays served.
+
+Not measured in this slice: a real browser, OIDC against a real identity
+provider during a login flood (the OIDC reserve has native tests only), a
+preview application through a real node relay, and the bandwidth of the login
+page class (bounded only by its request rate times the largest asset).

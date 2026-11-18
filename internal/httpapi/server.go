@@ -298,6 +298,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/v1/login" {
 			h.login.recognize(account, r)
 		}
+		h.recognizeClient(r)
 		h.learnSession(result.SessionToken, result.User.ID)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
 		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
