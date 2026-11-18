@@ -365,6 +365,20 @@ func sameRetiredAttempts(a, b []checkpoint.UnlaunchedResumeRetirement) bool {
 	return true
 }
 
+// sameRetryOwnership requires a version 2 resume's RetryOwnership to be the
+// exact resume_retryable ownership after history, as the resume executor
+// requires of the live store (snapshotHash(owner) == snapshotHash(retry)).
+// Naming the same retired attempts is insufficient: every other field, such
+// as the source exit, must also be the checkpoint's own.
+func sameRetryOwnership(retry *checkpoint.Ownership, o checkpoint.Ownership, history []checkpoint.UnlaunchedResumeRetirement) bool {
+	if retry == nil || o.SourceExit == nil || !sameRetiredAttempts(retry.RetiredAttempts, history) {
+		return false
+	}
+	exit := *o.SourceExit
+	expected := checkpoint.Ownership{Version: 2, CheckpointID: o.CheckpointID, ManifestSHA256: o.ManifestSHA256, Revision: 1 + 2*len(history), Phase: "resume_retryable", SourceExit: &exit, RetiredAttempts: append([]checkpoint.UnlaunchedResumeRetirement(nil), history...)}
+	return snapshotHash(*retry) == snapshotHash(expected)
+}
+
 // bindOwnership requires every retired attempt named by a checkpoint's
 // ownership to be an exact local receipt, in order, each claimed against the
 // ownership history that preceded it. A retry claimant must name the full
@@ -373,7 +387,7 @@ func (h *inventoryResumeHistory) bindOwnership(base string, m checkpoint.Manifes
 	h.ownerships[m.CheckpointID] = o
 	if o.Resume != nil {
 		claimant, ok := resumes[o.Resume.OperationID]
-		if !ok || (o.Version == 2) != (claimant.Version == 2) || (claimant.Version == 2 && (claimant.RetryOwnership == nil || !sameRetiredAttempts(claimant.RetryOwnership.RetiredAttempts, o.RetiredAttempts))) {
+		if !ok || (o.Version == 2) != (claimant.Version == 2) || (claimant.Version == 2 && !sameRetryOwnership(claimant.RetryOwnership, o, o.RetiredAttempts)) {
 			return inventoryFailure("retry claimant history")
 		}
 		h.claimants[o.Resume.OperationID] = true
@@ -397,7 +411,7 @@ func (h *inventoryResumeHistory) bindOwnership(base string, m checkpoint.Manifes
 			return inventoryFailure("retired attempt ownership history")
 		}
 		resume := r.Command.Resume
-		if (i == 0) != (resume.Version == 1) || (resume.Version == 2 && (resume.RetryOwnership == nil || !sameRetiredAttempts(resume.RetryOwnership.RetiredAttempts, history))) {
+		if (i == 0) != (resume.Version == 1) || (resume.Version == 2 && !sameRetryOwnership(resume.RetryOwnership, o, history)) {
 			return inventoryFailure("retired attempt retry history")
 		}
 		h.bound[id] = true

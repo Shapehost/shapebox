@@ -445,6 +445,17 @@ func TestRebootCollectionRemovesRetiredResumeQuarantine(t *testing.T) {
 // (version 2, naming the full retired chain) with real store transitions.
 func (f retiredResumeInventory) launchRetry(t *testing.T) ResumeCommand {
 	t.Helper()
+	return f.launchAfterRetirement(t, 2, true, nil)
+}
+
+// launchAfterRetirement launches a resume of the retired checkpoint. version 2
+// is the retry the history permits; version 1 is a stale first-attempt command.
+// Without claim the store ownership stays resume_retryable with no claimant,
+// so the launched attempt is not the checkpoint's consumer.
+// forge, when set, changes the command before anything binds to it, so every
+// record agrees with the forged command.
+func (f retiredResumeInventory) launchAfterRetirement(t *testing.T, version int, claim bool, forge func(*ResumeCommand)) ResumeCommand {
+	t.Helper()
 	ctx := context.Background()
 	root := f.q.FleetProfile.Workspace
 	owner := f.q.Owners[0].OwnerOperationID
@@ -460,13 +471,18 @@ func (f retiredResumeInventory) launchRetry(t *testing.T) ResumeCommand {
 		t.Fatal("retired ownership", e)
 	}
 	retry := f.retired.Command.Resume
-	retry.Version = 2
-	retry.RetryOwnership = &ownership
 	retry.Identity.OperationID = strings.Repeat("5", 32)
 	retry.Identity.AssignmentID = strings.Repeat("6", 32)
-	retry.Identity.MachineGeneration++
-	retry.Identity.PreviousRetirementSHA256 = ownership.RetiredAttempts[0].SHA256()
+	if version == 2 {
+		retry.Version = 2
+		retry.RetryOwnership = &ownership
+		retry.Identity.MachineGeneration++
+		retry.Identity.PreviousRetirementSHA256 = ownership.RetiredAttempts[0].SHA256()
+	}
 	retry.IssuedAt = f.retired.CompletedAt.Add(time.Second)
+	if forge != nil {
+		forge(&retry)
+	}
 	if !retry.Valid() {
 		t.Fatal("invalid retry fixture")
 	}
@@ -504,11 +520,13 @@ func (f retiredResumeInventory) launchRetry(t *testing.T) ResumeCommand {
 	if !resumed.ValidFor(retry) {
 		t.Fatal("invalid retry result")
 	}
-	if _, fresh, e := store.ClaimResume(ctx, m.CheckpointID, m.SHA256(), retry.ResumeIdentity(), m.Compatibility); e != nil || !fresh {
-		t.Fatal("claim retry", e)
-	}
-	if _, e = store.RecordResumeRunning(ctx, m.CheckpointID, m.SHA256(), retry.ResumeIdentity(), runtime); e != nil {
-		t.Fatal("retry running", e)
+	if claim {
+		if _, fresh, e := store.ClaimResume(ctx, m.CheckpointID, m.SHA256(), retry.ResumeIdentity(), m.Compatibility); e != nil || !fresh {
+			t.Fatal("claim retry", e)
+		}
+		if _, e = store.RecordResumeRunning(ctx, m.CheckpointID, m.SHA256(), retry.ResumeIdentity(), runtime); e != nil {
+			t.Fatal("retry running", e)
+		}
 	}
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+id+".resume-intent.json", retry)
 	inventoryJSON(t, root, base+"persistent-checkpoints/"+id+".resumed.json", resumed)
@@ -563,5 +581,50 @@ func TestRebootInventoryRefusesRetryWithoutExactRetiredHistory(t *testing.T) {
 			}
 			t.Log(e)
 		})
+	}
+}
+
+// TestRebootInventoryRefusesLaunchedResumeOutsideRetryOwnership pins the
+// claimant rule for a retryable ownership: a launched attempt that the
+// checkpoint ownership does not name is not its consumer. Only the history
+// completeness check sees it, because the ownership has no current resume.
+func TestRebootInventoryRefusesLaunchedResumeOutsideRetryOwnership(t *testing.T) {
+	for _, c := range []struct {
+		name    string
+		version int
+		reason  string
+	}{{"stale-first-attempt", 1, "resume superseded by retry history"}, {"unclaimed-retry", 2, "unbound retry resume"}} {
+		t.Run(c.name, func(t *testing.T) {
+			f := newRetiredResumeInventory(t, false, false)
+			f.launchAfterRetirement(t, c.version, false, nil)
+			_, e := InspectRecoveryInventory(context.Background(), f.q)
+			var refusal *RecoveryInventoryRefusal
+			if !errors.As(e, &refusal) || refusal.Reason != c.reason {
+				t.Fatalf("launched resume outside the retry ownership: %#v %v", refusal, e)
+			}
+		})
+	}
+}
+
+// TestRebootInventoryRefusesRetryWithSubstitutedRetryOwnership pins that a
+// launched retry is bound to the checkpoint's whole retryable ownership, as
+// the resume executor requires, not only to its retired attempt list. The
+// forged retry names the same history but another valid source exit.
+func TestRebootInventoryRefusesRetryWithSubstitutedRetryOwnership(t *testing.T) {
+	f := newRetiredResumeInventory(t, false, false)
+	f.launchAfterRetirement(t, 2, true, func(c *ResumeCommand) {
+		forged := *c.RetryOwnership
+		exit := *forged.SourceExit
+		exit.ReceiptSHA256 = strings.Repeat("9", 64)
+		forged.SourceExit = &exit
+		c.RetryOwnership = &forged
+		if !c.Valid() {
+			t.Fatal("forged retry must stay a valid command")
+		}
+	})
+	_, e := InspectRecoveryInventory(context.Background(), f.q)
+	var refusal *RecoveryInventoryRefusal
+	if !errors.As(e, &refusal) || refusal.Reason != "retry claimant history" {
+		t.Fatalf("substituted retry ownership accepted: %#v %v", refusal, e)
 	}
 }
