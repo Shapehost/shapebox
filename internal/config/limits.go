@@ -42,6 +42,37 @@ type RequestLimitsConfig struct {
 	LoginPageGlobal *RateConfig `json:"login_page_global,omitempty"`
 	// Preview bounds the preview gateway listener.
 	Preview *PreviewLimitsConfig `json:"preview,omitempty"`
+	// Shared tunes the budgets enforced across every control-plane process
+	// (PostgreSQL, internal/sharedlimit).
+	Shared *SharedLimitsConfig `json:"shared,omitempty"`
+}
+
+// SharedLimitsConfig tunes the per-user budgets that every control-plane
+// process charges together in PostgreSQL. The credential budgets (login and
+// password attempts per address and per account, node redeem per address) are
+// fixed. Every field is optional and defaults to
+// DefaultRequestLimits().Shared.
+type SharedLimitsConfig struct {
+	// TicketIssue bounds one user issuing node enrollment and certificate
+	// recovery tickets and preview, desktop, terminal and file-transfer
+	// tickets.
+	TicketIssue *RateConfig `json:"ticket_issue,omitempty"`
+	// ProjectMutation bounds one user creating, starting, waking, suspending
+	// or resuming machines, creating or restoring snapshots and creating or
+	// restoring publications.
+	ProjectMutation *RateConfig `json:"project_mutation,omitempty"`
+}
+
+// SharedLimits are the resolved shared per-user budgets.
+type SharedLimits struct {
+	TicketIssue, ProjectMutation ratelimit.Rate
+}
+
+func (l SharedLimits) Validate() error {
+	if l.TicketIssue.Validate() != nil || l.ProjectMutation.Validate() != nil {
+		return errors.New("request_limits.shared: every rate needs an integer burst in 1..1000000 and 0 < per_second <= 1000000")
+	}
+	return nil
 }
 
 // PreviewLimitsConfig tunes request-rate limits of the preview gateway. Every
@@ -81,6 +112,7 @@ type RequestLimits struct {
 	NodeRelayPercent                                                              int
 	LoginPageGlobal                                                               ratelimit.Rate
 	Preview                                                                       PreviewLimits
+	Shared                                                                        SharedLimits
 }
 
 // DefaultRequestLimits are sized so the shipped browser UI (page load, polling
@@ -112,6 +144,14 @@ func DefaultRequestLimits() RequestLimits {
 			AnonymousGlobal: ratelimit.Rate{Burst: 100, PerSecond: 50},
 			Global:          ratelimit.Rate{Burst: 1000, PerSecond: 250},
 		},
+		// Charged in PostgreSQL across every process, after the in-process
+		// limits; a user doing interactive work issues a ticket per terminal,
+		// desktop, preview or file-transfer attach and a project mutation per
+		// lifecycle click.
+		Shared: SharedLimits{
+			TicketIssue:     ratelimit.Rate{Burst: 60, PerSecond: 1},
+			ProjectMutation: ratelimit.Rate{Burst: 30, PerSecond: 0.5},
+		},
 	}
 }
 
@@ -140,6 +180,10 @@ func (c Config) RequestLimits() RequestLimits {
 		set(&l.Preview.AnonymousGlobal, p.AnonymousGlobal)
 		set(&l.Preview.Global, p.Global)
 	}
+	if sh := c.Limits.Shared; sh != nil {
+		set(&l.Shared.TicketIssue, sh.TicketIssue)
+		set(&l.Shared.ProjectMutation, sh.ProjectMutation)
+	}
 	if c.Limits.NodeRelayPercent != 0 {
 		l.NodeRelayPercent = c.Limits.NodeRelayPercent
 	}
@@ -155,7 +199,10 @@ func (l RequestLimits) Validate() error {
 	if l.NodeRelayPercent < 1 || l.NodeRelayPercent > 100 {
 		return errors.New("request_limits: node_relay_percent must be in 1..100")
 	}
-	return l.Preview.Validate()
+	if err := l.Preview.Validate(); err != nil {
+		return err
+	}
+	return l.Shared.Validate()
 }
 
 // MaxTrustedProxies bounds the proxy allowlist.

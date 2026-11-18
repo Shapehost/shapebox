@@ -95,6 +95,9 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 			throttled(w)
 			return true
 		}
+		if !h.admitSharedCredential(w, r, sharedAddress(h.sharedClasses.loginAddress, r)) {
+			return true
+		}
 		var input struct{}
 		if !decode(w, r, &input) {
 			return true
@@ -143,6 +146,9 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 	// process started may complete from the OIDC reserve.
 	if !h.login.admitOIDCCallback(r, cookies[0].Value) {
 		throttled(w)
+		return true
+	}
+	if !h.admitSharedCredential(w, r, sharedAddress(h.sharedClasses.loginAddress, r)) {
 		return true
 	}
 	nonce, verifier, err := h.service.ConsumeOIDCFlow(ctx, h.oidc.key, q.Get("state"), cookies[0].Value)

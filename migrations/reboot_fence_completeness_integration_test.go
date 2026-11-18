@@ -43,6 +43,10 @@ var rebootFenceExemptTables = map[string]string{
 	// Publication collection plans and progress (0064) carry their own fence
 	// trigger, resolving the tombstone lineage like the generic one.
 	"snapshot_publication_collection_runs": "plan and progress of a started publication collection; own reboot fence trigger",
+	// Shared request-rate budgets (0065) are keyed by digests of addresses,
+	// accounts and users, never by a machine.
+	"request_limit_cells":  "shared request-rate budget cells; no machine lineage",
+	"request_limit_secret": "shared request-rate digest key; no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

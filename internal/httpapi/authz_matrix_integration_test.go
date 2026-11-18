@@ -421,6 +421,13 @@ func (f *authzFixture) digest(t *testing.T) map[string]string {
 	rows.Close()
 	out := make(map[string]string, len(tables))
 	for _, name := range tables {
+		// Shared rate-limit cells (0065) are request accounting, not
+		// authorization state: authenticated mutations are charged to their
+		// user's shared budget before the route authorizes them, exactly like
+		// the in-process buckets (shared_limits.go).
+		if name == "request_limit_cells" {
+			continue
+		}
 		var sum string
 		if e = f.db.QueryRowContext(f.ctx, `SELECT count(*)::text||':'||COALESCE(md5(string_agg(t::text, ',' ORDER BY t::text)),'') FROM "`+name+`" t`).Scan(&sum); e != nil {
 			t.Fatal(name, e)

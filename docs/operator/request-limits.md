@@ -3,8 +3,9 @@
 Status: DRAFT (M7-03). This page describes the request-rate limiting and
 client-address resolution in source (`internal/httpapi/request_limits.go`,
 `internal/httpapi/login_page_limits.go`, `internal/httpapi/forwarding.go`,
-`internal/httpapi/throttle.go`, `internal/previewgateway/limits.go`,
-`internal/config/limits.go`). The defaults are planning values backed only by
+`internal/httpapi/throttle.go`, `internal/httpapi/shared_limits.go`,
+`internal/sharedlimit`, `internal/previewgateway/limits.go`,
+`internal/config/limits.go`, migration `0065_shared_request_limits.sql`). The defaults are planning values backed only by
 the local measurements in the
 [M7-03 request-limits report](../reports/m7-03-request-limits-2026-11-18.md).
 They have not been load-tested on a lab host or behind a real proxy.
@@ -131,6 +132,65 @@ proxy in front of the preview listener puts all of its users into one `client`
 bucket. Each set holds at most 16,384 keys with the same never-refund eviction
 as the control-plane sets.
 
+## Shared budgets
+
+The limits above are kept in each control-plane process's memory. Several
+processes behind a load balancer would each grant them in full, and a restart
+refills them. The budgets that bound abuse are therefore charged a second time
+in PostgreSQL, the state every process already shares. The shared charge comes
+**after** the in-process limits admitted the request, so a flood the
+in-process limits refuse never reaches the database, and it is one statement
+(one round trip, a primary-key upsert per budget, no table scan) bounded by a
+1 s timeout.
+
+| Class | Key | Routes | Budget | Database failure |
+| --- | --- | --- | --- | --- |
+| `login_address` | client address (as above) | `POST /v1/login`, `POST /v1/bootstrap`, `POST /v1/account/password`, `POST /v1/oidc/start`, `GET /v1/oidc/callback` | burst 10, 1/s (fixed, same as the login throttle) | **fail closed**: `503 temporarily_unavailable`, `Retry-After: 1` |
+| `login_account` | submitted account (normalized e-mail digest) for login and bootstrap; user for password change | the same, charged after `login_address` | burst 6, 1 per 10 s (fixed) | fail closed |
+| `redeem_address` | client address | node enrollment and certificate-recovery redeem | burst 10, 1/s (fixed) | fail closed |
+| `ticket_issue` | user | `POST /v1/node-enrollments`, `POST /v1/nodes/{node}/certificate-recovery`, preview create, preview bootstrap tickets, desktop, terminal and file-transfer tickets | `request_limits.shared.ticket_issue`, default burst 60, 1/s | fail closed |
+| `project_mutation` | user | machine create, start, wake, suspend, resume; snapshot create and restore; publication create and restore | `request_limits.shared.project_mutation`, default burst 30, 0.5/s | **fail open**: the request continues, still charged to the in-process `user` bucket |
+
+Login, bootstrap and password change charge `login_address` and then
+`login_account`; an account is charged only when its address admitted, exactly
+like the in-process throttle. A refusal of a credential class is the login
+throttle's `429 try_later` (identical for existing and unknown accounts, and
+charged before any account lookup). A refusal of a per-user class is
+`429 {"error":"rate_limited","scope":"user"}` with `Retry-After`. Per-user
+classes are charged after authentication and the CSRF check, before the route
+runs, so a refused request does no route work.
+
+Why these policies: every fail-closed route needs the database anyway, so
+refusing it when the limiter cannot answer loses nothing that would have
+worked, and an attacker cannot make the shared budget disappear by stressing
+the database. Project mutations are already authenticated and limited per
+process; failing them open keeps interactive work going if only the limiter
+table is unavailable. Every failure is logged as
+`shared_request_limit class=<class> outcome=fail_open|fail_closed`.
+
+Not shared, by design: the global ceilings (`anonymous_global`,
+`authenticated_global`, `login_page_global`, the login and redeem global
+ceilings and their reserves), the per-request `client`, `authenticated_client`,
+`user` and `node` buckets, the known-address set and the preview gateway. They
+bound per-process capacity (handler goroutines, Argon2 slots, the process's
+pool and relay slots) and must never cost a database round trip per request.
+The login page class stays database-free; a flood of it never reaches the
+shared tier.
+
+Bounded storage: table `request_limit_cells` holds one row per budget cell
+(class, slot, theoretical arrival time). Address and account keys, which an
+attacker chooses, are mapped into a fixed number of slots per class with a
+keyed digest (HMAC-SHA256 with a per-installation secret created by the
+migration in `request_limit_secret`): at most 65,536 rows each for
+`login_address` and `login_account`, 16,384 for `redeem_address`, whatever the
+flood. Two keys that share a slot share its budget, which can only refuse
+earlier, never admit more; the secret keeps anyone from choosing a key that
+lands in a given victim's slot. Per-user classes use a 63-bit digest (one row
+per active user). Rows of full buckets are deleted in batches of 1,000 at most
+once a minute per process. No row stores an address, an e-mail or a user id.
+The database clock is the only clock, so processes with skewed clocks still
+share one budget exactly. A restart keeps every shared budget.
+
 ## Configuration
 
 Both settings are optional top-level keys of the control-plane JSON
@@ -154,6 +214,10 @@ raised up to an integer `burst` of 1,000,000 and `per_second` of 1,000,000.
       "user":             {"burst": 400,  "per_second": 100},
       "anonymous_global": {"burst": 100,  "per_second": 50},
       "global":           {"burst": 1000, "per_second": 250}
+    },
+    "shared": {
+      "ticket_issue":     {"burst": 60,   "per_second": 1},
+      "project_mutation": {"burst": 30,   "per_second": 0.5}
     }
   },
   "trusted_proxies": ["10.20.0.0/24"]
@@ -163,7 +227,9 @@ raised up to an integer `burst` of 1,000,000 and `per_second` of 1,000,000.
 The values shown for `request_limits` are the defaults. Each rate object is
 optional, but an object you give must contain both fields. `node_relay_percent`
 must be in 1..100. The `preview` limits are validated even when the preview
-gateway is disabled. The login page reserve, the OIDC reserve and the known
+gateway is disabled. The `shared` limits apply to every process together and
+must be the same in every process's configuration (each process charges with
+its own configured rate). The credential shared budgets are fixed. The login page reserve, the OIDC reserve and the known
 address set are fixed, not configurable. The `client` default was 60 before the
 login page budget; one login page load is about 70 requests, so raise it, never
 lower it below that, if you tune it.
@@ -179,7 +245,7 @@ bucket's remaining tokens rather than a full bucket, so a client cannot regain
 its budget by waiting for a sweep; new keys therefore see the flood's debt until
 the overflow bucket refills (burst ÷ per_second, 6 s for the default `client`
 rate). Limits are read once at start; restarting the control plane starts every
-bucket full.
+in-process bucket full. The [shared budgets](#shared-budgets) are not reset.
 
 ## Client address and reverse proxies
 
@@ -220,8 +286,15 @@ address, so node traffic is unaffected by proxy configuration.
   apply to the preview listener. No preview default has been tuned against a
   real preview application (a development server can load hundreds of modules;
   raise `preview.session` and `preview.user` if users see `scope:"session"`).
-- Limits are per control-plane process. Several processes behind a load balancer
-  each apply the full limits.
+- The in-process limits and global ceilings are per control-plane process.
+  Several processes behind a load balancer each apply them in full; only the
+  [shared budgets](#shared-budgets) hold across processes and restarts. The
+  shared budgets have been tested with several limiter instances and handlers
+  on one PostgreSQL in containers, not with several installed control-plane
+  processes behind a real load balancer.
+- `project_mutation` fails open: while the limiter table is unavailable and
+  the rest of the database works, each process grants its own in-process
+  `user` budget for these routes.
 - No limit has been tuned against a real browser population, a real proxy or a
   lab host. Raise `user` and `authenticated_client` if many tabs or users share
   one address and see `scope:"client"` or `scope:"user"` refusals.
