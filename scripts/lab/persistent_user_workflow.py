@@ -26,6 +26,21 @@ HEX = re.compile(r'^[0-9a-f]{32}$')
 DIGEST = re.compile(r'^[0-9a-f]{64}$')
 ROLES = ('operator', 'viewer', 'foreign')
 
+# The package install runs as a detached transient systemd unit in the guest and
+# is observed through short execs, so it never depends on one <=30 s guest exec.
+INSTALL_BOUND_SECONDS = 600       # runner-side bound from job start to a definite exit
+INSTALL_GUEST_MAX_SECONDS = 660   # guest-side RuntimeMaxSec; ends the job after the runner gives up
+INSTALL_POLL_SECONDS = 5
+INSTALL_MAX_POLLS = 150           # far below the node's 1024 retained exec identities
+SHORT_EXEC_MS = 15000
+INSTALL_DIR = '/var/lib/agents-cloud-workflow'
+UNIT_PROPERTIES = ('Id', 'LoadState', 'ActiveState', 'SubState', 'Result', 'ExecMainCode',
+                   'ExecMainStatus', 'InvocationID', 'ExecMainStartTimestampMonotonic',
+                   'ExecMainExitTimestampMonotonic')
+PENDING_UNIT_STATES = {('activating', 'start'), ('active', 'running'), ('deactivating', 'stop-sigterm'),
+                       ('deactivating', 'stop-sigkill'), ('deactivating', 'stop-post'), ('deactivating', 'final-sigterm'),
+                       ('deactivating', 'final-sigkill')}
+
 
 def require(value, message):
     if not value:
@@ -303,8 +318,8 @@ class Workflow:
             if v and v.get('observed_state') == state and (state != 'running' or v.get('runtime_current') is True): return v
             time.sleep(min(1, self.seconds()))
 
-    def execute(self, argv, suffix):
-        value = self.cli('exec', self.machine_args() + ['--request', self.request(suffix), '--command-stdin', '--wait=true', '--interval', '1s'], payload={'argv': argv, 'env': [], 'cwd': '/', 'timeout_ms': 30000, 'max_output_bytes': 16384})
+    def execute(self, argv, suffix, timeout_ms=30000):
+        value = self.cli('exec', self.machine_args() + ['--request', self.request(suffix), '--command-stdin', '--wait=true', '--interval', '1s'], payload={'argv': argv, 'env': [], 'cwd': '/', 'timeout_ms': timeout_ms, 'max_output_bytes': 16384})
         r = value.get('result') or {}
         require(value.get('status') == 'completed' and r.get('exit_code') == 0 and r.get('timed_out') is False and r.get('truncated') is False, 'Guest execution incomplete')
         return base64.b64decode(r.get('stdout', ''), validate=True).decode()
@@ -352,11 +367,7 @@ class Workflow:
             self.wait_operation(created['current_operation_id']); first = self.wait_machine('running')
             self.report['first_generation'] = first['generation']
             self.stage('software_and_data')
-            package, version = self.c['package'], self.c['package_version']
-            self.execute(['/bin/sh', '-c', 'if dpkg-query -W -f="${Status}" "$1" 2>/dev/null | grep -qx "install ok installed"; then exit 1; fi', 'sh', package], 'package-absent')
-            # Product exec has a 30-second limit. A slow install fails and retains
-            # this owned machine; never pretend a timed-out install succeeded.
-            self.execute(['/usr/bin/env', 'DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get', '-y', '--no-install-recommends', 'install', package + '=' + version], 'package-install')
+            self.install_package()
             self.report['data_path'] = '/data/workflow-' + self.report['run_id']
             marker = self.report['run_id']
             self.execute(['/bin/sh', '-c', 'set -eu; printf %s "$1" > "$2"; sync', 'sh', marker, self.report['data_path']], 'data-write')
@@ -402,6 +413,96 @@ class Workflow:
         finally:
             if self.browser_worker is not None:
                 self.browser_worker.close(force=True)
+
+    def package_status(self, suffix):
+        """Exact dpkg status/version, or 'absent' when dpkg knows no such package."""
+        out = self.execute(['/bin/sh', '-c', 'dpkg-query -W -f="\\${Status}\\t\\${Version}" -- "$1" 2>/dev/null || printf absent', 'sh', self.c['package']], suffix, SHORT_EXEC_MS)
+        if out == 'absent': return {'status': 'absent', 'version': ''}
+        fields = out.split('\t')
+        require(len(fields) == 2 and re.fullmatch(r'[a-z]+ [a-z]+ [a-z-]+', fields[0]) and len(out) <= 256, 'Unrecognized dpkg package status')
+        return {'status': fields[0], 'version': fields[1]}
+
+    def unit_state(self, unit, suffix):
+        out = self.execute(['/usr/bin/systemctl', 'show', '--no-pager', '--property=' + ','.join(UNIT_PROPERTIES), '--', unit], suffix, SHORT_EXEC_MS)
+        state = {}
+        for line in out.splitlines():
+            key, sep, value = line.partition('=')
+            require(sep and key in UNIT_PROPERTIES and key not in state and len(value) <= 128, 'Unrecognized job status output')
+            state[key] = value
+        require(set(state) == set(UNIT_PROPERTIES) and state['Id'] == unit, 'Incomplete job status output')
+        return state
+
+    def install_package(self):
+        """Install the exact initially-absent version through a detached guest job.
+
+        Guest exec is bounded at 30 s and kills its process group on exit, so the
+        install runs as a transient systemd unit owned by the guest's PID 1 and is
+        observed through short execs. One attempt: no source update, no retry, and
+        no cleanup of the job or machine on failure.
+        """
+        package, version = self.c['package'], self.c['package_version']
+        unit = 'agents-cloud-workflow-install-' + self.report['run_id'] + '.service'
+        job_dir = INSTALL_DIR + '/' + self.report['run_id']
+        record = self.report['package_install'] = {
+            'mechanism': 'systemd-run transient unit polled with short execs', 'job_id': unit, 'job_dir': job_dir,
+            'package': package, 'requested_version': version, 'bound_seconds': INSTALL_BOUND_SECONDS,
+            'guest_runtime_max_seconds': INSTALL_GUEST_MAX_SECONDS, 'poll_interval_seconds': INSTALL_POLL_SECONDS,
+            'polls': 0, 'states': {}}
+        initial = record['initial'] = self.package_status('package-absent')
+        save(self.path, self.report)
+        require(initial['status'] == 'absent' or initial['status'].endswith((' not-installed', ' config-files')), 'Package already present; refusing install')
+        # Record the job identity before dispatch: a lost start response may still
+        # have started it, and no second start is attempted.
+        record['start_requested_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        save(self.path, self.report)
+        started = time.monotonic()
+        self.execute(['/bin/sh', '-c',
+                      'set -eu; umask 077; [ -d /run/systemd/system ]; '
+                      '[ ! -L "$1" ]; mkdir -p -m 0700 "$1"; [ ! -L "$1" ]; [ "$(stat -c %u:%a "$1")" = 0:700 ]; mkdir -m 0700 "$2"; '
+                      'exec /usr/bin/systemd-run --quiet --unit="$3" --description="agents-cloud workflow package install" '
+                      '--service-type=exec --remain-after-exit -p RuntimeMaxSec="$4" -p StandardInput=null '
+                      '-p StandardOutput=file:"$2"/apt.log -p StandardError=inherit --setenv=DEBIAN_FRONTEND=noninteractive '
+                      '-- /usr/bin/apt-get -y --no-install-recommends install "$5"',
+                      'sh', INSTALL_DIR, job_dir, unit, str(INSTALL_GUEST_MAX_SECONDS), package + '=' + version],
+                     'package-install-start', SHORT_EXEC_MS)
+        record['start_seconds'] = round(time.monotonic() - started, 3)
+        save(self.path, self.report)
+        end = started + INSTALL_BOUND_SECONDS
+        invocation = None
+        while True:
+            require(record['polls'] < INSTALL_MAX_POLLS, 'Package install job poll limit reached')
+            record['polls'] += 1
+            state = self.unit_state(unit, 'package-install-poll-' + str(record['polls']))
+            key = state['ActiveState'] + '/' + state['SubState']
+            record['states'][key] = record['states'].get(key, 0) + 1
+            record['last_state'] = state
+            record['elapsed_seconds'] = round(time.monotonic() - started, 3)
+            save(self.path, self.report)
+            require(state['LoadState'] == 'loaded', 'Package install job vanished')
+            require(re.fullmatch(r'[0-9a-f]{32}', state['InvocationID']) and invocation in (None, state['InvocationID']), 'Package install job identity changed')
+            invocation = record['invocation_id'] = state['InvocationID']
+            if (state['ActiveState'], state['SubState']) not in PENDING_UNIT_STATES: break
+            require(time.monotonic() < end, 'Package install job did not finish within bound')
+            time.sleep(max(0, min(INSTALL_POLL_SECONDS, end - time.monotonic(), self.seconds())))
+        # Definite outcome only: a normal process exit with a recorded status.
+        definite = state['ExecMainCode'] == '1' and re.fullmatch(r'[0-9]{1,3}', state['ExecMainStatus'])
+        record['result'] = state['Result']
+        record['exit_code'] = int(state['ExecMainStatus']) if definite else None
+        start_us, exit_us = state['ExecMainStartTimestampMonotonic'], state['ExecMainExitTimestampMonotonic']
+        if start_us.isdigit() and exit_us.isdigit() and 0 < int(start_us) <= int(exit_us):
+            record['guest_job_seconds'] = round((int(exit_us) - int(start_us)) / 1e6, 3)
+        save(self.path, self.report)
+        record['evidence'] = self.execute(['/bin/sh', '-c',
+                                           'printf "apt.log (last 6 KiB):\\n"; tail -c 6144 "$1/apt.log" 2>/dev/null | LC_ALL=C tr -cd "\\11\\12\\15\\40-\\176"; '
+                                           'printf "\\ndpkg.log (%s):\\n" "$2"; grep -F " $2:" /var/log/dpkg.log 2>/dev/null | tail -n 24 | tail -c 4096 | LC_ALL=C tr -cd "\\11\\12\\15\\40-\\176"; true',
+                                           'sh', job_dir, package], 'package-install-evidence', SHORT_EXEC_MS)
+        save(self.path, self.report)
+        require(not definite or record['exit_code'] == 0, 'Package install job exited nonzero: ' + str(record['exit_code']))
+        require(definite and (state['ActiveState'], state['SubState'], state['Result']) == ('active', 'exited', 'success'), 'Package install job has no definite success: ' + state['ActiveState'] + '/' + state['SubState'] + '/' + state['Result'])
+        final = record['final'] = self.package_status('package-installed')
+        save(self.path, self.report)
+        require(final['status'] == 'install ok installed', 'Package not installed after job success')
+        require(final['version'] == version, 'Installed package version differs')
 
     def check_persistence(self, phase):
         actual = self.execute(['/usr/bin/dpkg-query', '-W', '-f=${Version}', self.c['package']], 'package-' + phase)

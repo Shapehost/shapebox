@@ -282,10 +282,54 @@ root/operator owned and not writable by group/others. Replace every placeholder:
 The desktop template must have working product terminal, file and desktop
 transports, writable `/data`, Debian package tooling, and the requested exact
 package version available through its configured trusted apt sources. The package
-must initially be absent. The runner uses the normal guest-exec 30-second limit
-for installation; it does not weaken that product limit. A slow/failed install
-retains the machine and records failure. This runner does not update apt sources,
-seed SQL, alter reservations, or claim arbitrary software-install duration support.
+must initially be absent. The template must boot systemd as PID 1 and provide
+`systemd-run`/`systemctl` (the desktop rootfs does). This runner does not update
+apt sources, seed SQL, alter reservations, or claim arbitrary software-install
+duration support.
+
+**Package install as a detached guest job.** The product's guest-exec bound
+stays 30 s (it is enforced in `guestexec` validation, the guest-agent protocol
+and the host runtime). A single exec no longer has to cover the whole install,
+which took 29.8 s in M3 step-3 run 3. The runner:
+
+1. reads `dpkg-query` status/version for the exact package (`package-absent`
+   exec). Anything other than unknown, `not-installed` or `config-files` (for
+   example `install ok installed`, at any version, or a half-installed state)
+   is refused before any start. The earlier check let the guest shell expand
+   `${Status}` to an empty format, so it could never detect a present package;
+   the new check passes the literal format and is covered by a test;
+2. records the job identity `agents-cloud-workflow-install-<run_id>.service` and
+   its private directory `/var/lib/agents-cloud-workflow/<run_id>` (root, mode
+   0700) in `result.json` **before** dispatch;
+3. starts the job once with one short exec (`package-install-start`):
+   `systemd-run --unit=<job> --service-type=exec --remain-after-exit
+   -p RuntimeMaxSec=660 -p StandardOutput=file:<dir>/apt.log` running
+   `apt-get -y --no-install-recommends install <package>=<version>` with
+   `DEBIAN_FRONTEND=noninteractive`. The transient unit belongs to the guest's
+   PID 1, so the exec's process-group kill does not reach it. An existing job
+   directory or unit name makes the start fail; there is no second start;
+4. polls `systemctl show` with short execs (`package-install-poll-<n>`, 15 s
+   exec timeout, every 5 s, at most 150 polls) until the unit leaves its running
+   states. The runner-side bound is 600 s from start (and the overall workflow
+   deadline). The guest-side `RuntimeMaxSec=660` ends a job the runner gave up on;
+5. accepts only a definite normal exit: `ExecMainCode=1`, `ExecMainStatus=0`,
+   `active/exited`, `Result=success`. A nonzero exit, a signal or
+   `RuntimeMaxSec` kill, a stopped unit, a `not-found` unit (vanished), a changed
+   `InvocationID`, unrecognized output, the poll limit or the bound all fail
+   closed;
+6. on any definite end, collects bounded evidence (`package-install-evidence`:
+   the last 6 KiB of `apt.log` and the package's `/var/log/dpkg.log` lines,
+   ASCII-filtered), then rereads `dpkg-query` (`package-installed`) and requires
+   `install ok installed` at exactly the requested version.
+
+`result.json` keeps every earlier field and adds `package_install`: `job_id`,
+`job_dir`, `invocation_id`, `initial`/`final` dpkg status and version,
+`start_requested_at` (UTC), `start_seconds`, `elapsed_seconds`, `polls`, the
+per-state poll counts, `last_state`, `result`, `exit_code`,
+`guest_job_seconds` (from the unit's monotonic start/exit timestamps), the
+bounds and `evidence`. A failure retains the machine, the unit and its log for
+inspection; the runner never stops, resets or restarts the job and never
+retries the install.
 
 ```sh
 python3 scripts/lab/persistent_user_workflow.py \
@@ -298,7 +342,7 @@ checks current non-admin identities and project roles, discovers the available
 template, and creates exactly one fresh machine. It records the stable create
 request before dispatch so a lost response is an explicit uncertain outcome,
 not an excuse to create another machine. It installs the initially absent exact
-package, checks its version, writes a unique `/data` marker and round-trips a
+package through the detached job above, checks its version, writes a unique `/data` marker and round-trips a
 64KiB file with released download state and independent SHA256. It then requires
 browser proof, stops and cold-starts through ordinary APIs, verifies changed
 incarnation/boot identity, rechecks package/data/file persistence, and requires

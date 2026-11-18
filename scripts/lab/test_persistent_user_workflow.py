@@ -14,7 +14,7 @@ import persistent_user_workflow as f
 P, FOREIGN, TEMPLATE, MACHINE, OP = [c * 32 for c in 'abcde']
 
 
-class Fixture(unittest.TestCase):
+class Base(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -37,6 +37,8 @@ class Fixture(unittest.TestCase):
     def write_config(self):
         self.config.write_text(json.dumps(self.c)); self.config.chmod(0o600)
 
+
+class Fixture(Base):
     def test_protected_profiles_and_executor_required_before_mutations(self):
         self.assertEqual(f.load_config(str(self.config)), self.c)
         for case in ('missing_browser', 'same_user', 'symlink_profile', 'writable_executor', 'wrong_digest', 'http'):
@@ -169,8 +171,9 @@ class Fixture(unittest.TestCase):
                 if failure == 'operation': raise RuntimeError('terminal failure')
             def wait_machine(self, state):
                 return dict(generation=2 if self.report['stage']=='cold_restart' else 1,current_operation_id=('f'*32 if self.report['stage']=='cold_restart' else OP))
-            def execute(self, argv, suffix):
-                if failure == 'install' and suffix=='package-install': raise RuntimeError('incomplete install')
+            def install_package(self):
+                if failure == 'install': raise RuntimeError('incomplete install')
+            def execute(self, argv, suffix, timeout_ms=30000):
                 return '00000000-0000-0000-0000-00000000000' + ('2' if suffix=='boot-cold' else '1')
             def check_persistence(self, phase):
                 if failure == 'persistence' and phase=='cold': raise RuntimeError('lost data')
@@ -207,5 +210,157 @@ class Fixture(unittest.TestCase):
         self.assertEqual(json.loads((self.work/'result.json').read_text()),{'original':True})
         link=self.root/'work-link';link.symlink_to(self.work)
         with self.assertRaises(RuntimeError): f.Workflow(self.c,link)
+
+UNIT_ID = 'agents-cloud-workflow-install-{}.service'
+
+
+def unit_output(unit, active='active', sub='running', result='success', code='0', status='0', load='loaded', invocation='9' * 32):
+    return '\n'.join([
+        'Id=' + unit, 'LoadState=' + load, 'ActiveState=' + active, 'SubState=' + sub, 'Result=' + result,
+        'ExecMainCode=' + code, 'ExecMainStatus=' + status, 'InvocationID=' + (invocation if load == 'loaded' else ''),
+        'ExecMainStartTimestampMonotonic=1000000', 'ExecMainExitTimestampMonotonic=' + ('0' if sub == 'running' else '30800000')]) + '\n'
+
+
+class DetachedInstall(Base):
+    """The install starts one detached guest job and polls it with short execs."""
+
+    def guest(self, initial='absent', polls=None, final='install ok installed\t2.10-3build1'):
+        outer = self
+        self.c['package_version'] = '2.10-3build1'
+        exited = dict(active='active', sub='exited', code='1', status='0')
+        script = list(polls if polls is not None else [{}, {}, exited])
+        class Run(f.Workflow):
+            def __init__(self):
+                super().__init__(outer.c, outer.work); self.machine = MACHINE; self.calls = []
+            def execute(self, argv, suffix, timeout_ms=30000):
+                self.calls.append((suffix, list(argv), timeout_ms))
+                unit = UNIT_ID.format(self.report['run_id'])
+                if suffix == 'package-absent': return initial
+                if suffix == 'package-installed': return final
+                if suffix == 'package-install-start': return ''
+                if suffix == 'package-install-evidence': return 'apt.log (last 6 KiB):\nSetting up hello (2.10-3build1) ...\n'
+                if suffix.startswith('package-install-poll-'):
+                    step = script.pop(0) if len(script) > 1 else script[0]
+                    return unit_output(unit, **step)
+                raise AssertionError(suffix)
+        return Run()
+
+    def suffixes(self, run):
+        return [c[0] for c in run.calls]
+
+    def assert_single_start(self, run):
+        starts = [c for c in run.calls if c[0] == 'package-install-start']
+        self.assertEqual(len(starts), 1)
+        joined = ' '.join(starts[0][1])
+        self.assertIn('systemd-run', joined); self.assertIn('--remain-after-exit', joined)
+        self.assertIn(UNIT_ID.format(run.report['run_id']), starts[0][1])
+        self.assertIn('hello=2.10-3build1', starts[0][1])
+        self.assertNotIn('update', starts[0][1])
+        # Every exec in the install path stays far below the 30 s guest bound.
+        self.assertTrue(all(c[2] <= 15000 for c in run.calls))
+
+    def test_success_records_job_identity_exit_and_timings(self):
+        run = self.guest()
+        with patch.object(f.time, 'sleep'): run.install_package()
+        r = run.report['package_install']
+        self.assert_single_start(run)
+        self.assertEqual(r['job_id'], UNIT_ID.format(run.report['run_id']))
+        self.assertEqual(r['invocation_id'], '9' * 32)
+        self.assertEqual((r['exit_code'], r['result'], r['polls']), (0, 'success', 3))
+        self.assertEqual(r['initial'], {'status': 'absent', 'version': ''})
+        self.assertEqual(r['final'], {'status': 'install ok installed', 'version': '2.10-3build1'})
+        self.assertEqual(r['states'], {'active/running': 2, 'active/exited': 1})
+        self.assertEqual(r['guest_job_seconds'], 29.8)
+        self.assertIn('Setting up hello', r['evidence'])
+        for key in ('start_requested_at', 'start_seconds', 'elapsed_seconds', 'bound_seconds', 'job_dir'): self.assertIn(key, r)
+        self.assertEqual(json.loads((self.work / 'result.json').read_text())['package_install']['exit_code'], 0)
+        self.assertEqual(self.suffixes(run), ['package-absent', 'package-install-start', 'package-install-poll-1',
+                                              'package-install-poll-2', 'package-install-poll-3', 'package-install-evidence', 'package-installed'])
+
+    def test_previously_removed_package_counts_as_absent(self):
+        run = self.guest(initial='deinstall ok config-files\t2.10-3build1')
+        with patch.object(f.time, 'sleep'): run.install_package()
+        self.assertEqual(run.report['package_install']['exit_code'], 0)
+
+    def test_nonzero_exit_fails_with_evidence_and_no_retry(self):
+        run = self.guest(polls=[{}, dict(active='failed', sub='failed', result='exit-code', code='1', status='100')])
+        with patch.object(f.time, 'sleep'), self.assertRaisesRegex(RuntimeError, 'exited nonzero: 100'): run.install_package()
+        self.assert_single_start(run)
+        r = run.report['package_install']
+        self.assertEqual((r['exit_code'], r['result']), (100, 'exit-code'))
+        self.assertIn('evidence', r); self.assertNotIn('final', r)
+        self.assertNotIn('package-installed', self.suffixes(run))
+
+    def test_killed_or_runtime_timeout_job_is_not_definite_success(self):
+        run = self.guest(polls=[dict(active='failed', sub='failed', result='timeout', code='2', status='9')])
+        with patch.object(f.time, 'sleep'), self.assertRaisesRegex(RuntimeError, 'no definite success'): run.install_package()
+        self.assertIsNone(run.report['package_install']['exit_code'])
+        self.assertNotIn('package-installed', self.suffixes(run))
+
+    def test_poll_timeout_fails_closed_without_retry(self):
+        run = self.guest(polls=[{}])
+        with patch.object(f, 'INSTALL_BOUND_SECONDS', 0.05), patch.object(f, 'INSTALL_POLL_SECONDS', 0.01), \
+                self.assertRaisesRegex(RuntimeError, 'did not finish within bound'):
+            run.install_package()
+        self.assert_single_start(run)
+        self.assertNotIn('exit_code', run.report['package_install'])
+        self.assertNotIn('package-installed', self.suffixes(run))
+        self.assertEqual(json.loads((self.work / 'result.json').read_text())['package_install']['last_state']['SubState'], 'running')
+
+    def test_poll_count_is_bounded(self):
+        run = self.guest(polls=[{}])
+        with patch.object(f.time, 'sleep'), patch.object(f, 'INSTALL_MAX_POLLS', 4), \
+                self.assertRaisesRegex(RuntimeError, 'poll limit'):
+            run.install_package()
+        self.assertEqual(run.report['package_install']['polls'], 4)
+
+    def test_vanished_or_replaced_job_fails_closed(self):
+        for case, polls, message in (('vanished', [{}, dict(load='not-found', active='inactive', sub='dead')], 'vanished'),
+                                     ('replaced', [{}, dict(invocation='8' * 32)], 'identity changed'),
+                                     ('stopped', [dict(active='inactive', sub='dead', code='2', status='15')], 'no definite success')):
+            with self.subTest(case=case):
+                (self.work / 'result.json').unlink(missing_ok=True)
+                run = self.guest(polls=polls)
+                with patch.object(f.time, 'sleep'), self.assertRaisesRegex(RuntimeError, message): run.install_package()
+                self.assert_single_start(run)
+                self.assertNotIn('package-installed', self.suffixes(run))
+
+    def test_already_present_package_refused_before_start(self):
+        for initial in ('install ok installed\t2.10-3build1', 'install ok installed\t2.10-3', 'install reinstreq half-installed\t2.10-3build1'):
+            with self.subTest(initial=initial):
+                (self.work / 'result.json').unlink(missing_ok=True)
+                run = self.guest(initial=initial)
+                with self.assertRaisesRegex(RuntimeError, 'already present'): run.install_package()
+                self.assertEqual(self.suffixes(run), ['package-absent'])
+
+    def test_wrong_or_missing_version_after_success_refused(self):
+        for final, message in (('install ok installed\t2.10-3', 'version differs'), ('absent', 'not installed'),
+                               ('install ok unpacked\t2.10-3build1', 'not installed')):
+            with self.subTest(final=final):
+                (self.work / 'result.json').unlink(missing_ok=True)
+                run = self.guest(final=final)
+                with patch.object(f.time, 'sleep'), self.assertRaisesRegex(RuntimeError, message): run.install_package()
+
+    def test_malformed_guest_output_refused(self):
+        for bad in ('garbage', 'install ok installed\t1\textra'):
+            with self.subTest(bad=bad), self.assertRaisesRegex(RuntimeError, 'Unrecognized dpkg'):
+                (self.work / 'result.json').unlink(missing_ok=True)
+                self.guest(initial=bad).install_package()
+        run = self.guest(); run.execute = lambda argv, suffix, timeout_ms=0: 'Id=x\nSurprise=1\n'
+        with self.assertRaisesRegex(RuntimeError, 'job status'): run.unit_state('x', 'poll')
+
+    def test_status_script_passes_literal_dpkg_format(self):
+        # The guest shell must not expand ${Status}; a fake dpkg-query echoes its format.
+        run = self.guest(); seen = []
+        run.execute = lambda argv, suffix, timeout_ms=0: seen.append(argv) or 'absent'
+        run.package_status('probe')
+        bindir = self.root / 'bin'; bindir.mkdir()
+        fake = bindir / 'dpkg-query'
+        fake.write_text('#!/bin/sh\nprintf "%s|%s" "$2" "$4"\n'); fake.chmod(0o700)
+        out = subprocess.run(seen[0], capture_output=True, text=True, env={'PATH': str(bindir) + ':/usr/bin:/bin'}).stdout
+        self.assertEqual(out, '-f=${Status}\\t${Version}|hello')
+        fake.write_text('#!/bin/sh\nexit 1\n')
+        self.assertEqual(subprocess.run(seen[0], capture_output=True, text=True, env={'PATH': str(bindir) + ':/usr/bin:/bin'}).stdout, 'absent')
+
 
 if __name__ == '__main__': unittest.main()
