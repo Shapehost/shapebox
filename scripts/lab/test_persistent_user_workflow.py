@@ -326,7 +326,8 @@ class DetachedInstall(Base):
                 self.assertNotIn('package-installed', self.suffixes(run))
 
     def test_already_present_package_refused_before_start(self):
-        for initial in ('install ok installed\t2.10-3build1', 'install ok installed\t2.10-3', 'install reinstreq half-installed\t2.10-3build1'):
+        for initial in ('install ok installed\t2.10-3build1', 'install ok installed\t2.10-3', 'install reinstreq half-installed\t2.10-3build1',
+                        'install reinstreq not-installed\t', 'deinstall reinstreq config-files\t2.10-3build1'):
             with self.subTest(initial=initial):
                 (self.work / 'result.json').unlink(missing_ok=True)
                 run = self.guest(initial=initial)
@@ -359,8 +360,21 @@ class DetachedInstall(Base):
         fake.write_text('#!/bin/sh\nprintf "%s|%s" "$2" "$4"\n'); fake.chmod(0o700)
         out = subprocess.run(seen[0], capture_output=True, text=True, env={'PATH': str(bindir) + ':/usr/bin:/bin'}).stdout
         self.assertEqual(out, '-f=${Status}\\t${Version}|hello')
+        env = {'PATH': str(bindir) + ':/usr/bin:/bin'}
         fake.write_text('#!/bin/sh\nexit 1\n')
-        self.assertEqual(subprocess.run(seen[0], capture_output=True, text=True, env={'PATH': str(bindir) + ':/usr/bin:/bin'}).stdout, 'absent')
+        done = subprocess.run(seen[0], capture_output=True, text=True, env=env)
+        self.assertEqual((done.returncode, done.stdout), (0, 'absent'))
+        # Only "not found" (1) is absence: a fatal dpkg-query error (2) or a
+        # missing tool must fail the exec, never report the package absent.
+        fake.write_text('#!/bin/sh\necho dpkg-query: database locked >&2; exit 2\n')
+        done = subprocess.run(seen[0], capture_output=True, text=True, env=env)
+        self.assertNotEqual(done.returncode, 0); self.assertEqual(done.stdout, '')
+        fake.unlink()
+        done = subprocess.run(seen[0], capture_output=True, text=True, env={'PATH': str(bindir)})
+        self.assertNotEqual(done.returncode, 0); self.assertNotIn('absent', done.stdout)
+        fake.write_text('#!/bin/sh\nprintf "install ok installed\\t2.10-3build1"\n'); fake.chmod(0o700)
+        done = subprocess.run(seen[0], capture_output=True, text=True, env=env)
+        self.assertEqual((done.returncode, done.stdout), (0, 'install ok installed\t2.10-3build1'))
 
 
 if __name__ == '__main__': unittest.main()

@@ -415,8 +415,12 @@ class Workflow:
                 self.browser_worker.close(force=True)
 
     def package_status(self, suffix):
-        """Exact dpkg status/version, or 'absent' when dpkg knows no such package."""
-        out = self.execute(['/bin/sh', '-c', 'dpkg-query -W -f="\\${Status}\\t\\${Version}" -- "$1" 2>/dev/null || printf absent', 'sh', self.c['package']], suffix, SHORT_EXEC_MS)
+        """Exact dpkg status/version, or 'absent' when dpkg knows no such package.
+
+        Only dpkg-query's "not found" status (1) means absent; a fatal query
+        error (2, e.g. database access) or a missing tool fails the exec.
+        """
+        out = self.execute(['/bin/sh', '-c', 'dpkg-query -W -f="\\${Status}\\t\\${Version}" -- "$1" 2>/dev/null && exit 0; [ $? -eq 1 ] && printf absent', 'sh', self.c['package']], suffix, SHORT_EXEC_MS)
         if out == 'absent': return {'status': 'absent', 'version': ''}
         fields = out.split('\t')
         require(len(fields) == 2 and re.fullmatch(r'[a-z]+ [a-z]+ [a-z-]+', fields[0]) and len(out) <= 256, 'Unrecognized dpkg package status')
@@ -450,7 +454,7 @@ class Workflow:
             'polls': 0, 'states': {}}
         initial = record['initial'] = self.package_status('package-absent')
         save(self.path, self.report)
-        require(initial['status'] == 'absent' or initial['status'].endswith((' not-installed', ' config-files')), 'Package already present; refusing install')
+        require(initial['status'] == 'absent' or re.fullmatch(r'[a-z]+ ok (?:not-installed|config-files)', initial['status']), 'Package already present; refusing install')
         # Record the job identity before dispatch: a lost start response may still
         # have started it, and no second start is attempted.
         record['start_requested_at'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
