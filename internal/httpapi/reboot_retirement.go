@@ -27,9 +27,11 @@ func decodeReboot(w http.ResponseWriter, r *http.Request, out any) bool {
 }
 func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	admin := r.URL.Path == "/v1/recovery/roots"
+	repair := r.URL.Path == "/v1/recovery/collections/repair"
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
 	retire := strings.HasPrefix(r.URL.Path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-retire"
-	if !admin && !retire {
+	collect := strings.HasPrefix(r.URL.Path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-collect"
+	if !admin && !retire && !repair && !collect {
 		return false
 	}
 	w.Header().Set("Cache-Control", "no-store")
@@ -53,6 +55,39 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 		}
 		return true
 	}
+	if repair {
+		var in struct {
+			OperationID string `json:"operation_id"`
+			Generation  int    `json:"generation"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		out, e := h.machines.AdmitRebootCollectionRepair(r.Context(), actor, in.OperationID, in.Generation)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, out)
+		}
+		return true
+	}
+	if collect {
+		var in struct {
+			RegistrationID string `json:"registration_id"`
+			Key            string `json:"key"`
+			Acknowledged   bool   `json:"storage_loss_acknowledged"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		c, e := h.machines.AdmitRebootCollection(r.Context(), actor, p[0], p[2], in.RegistrationID, in.Key, in.Acknowledged)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, c)
+		}
+		return true
+	}
 	var in struct {
 		RegistrationID string `json:"registration_id"`
 		Key            string `json:"key"`
@@ -70,7 +105,7 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 	return true
 }
 func isNodeRebootRoute(path string) bool {
-	return path == "/v1/nodes/recovery/prepare-authorize" || path == "/v1/nodes/recovery/prepared-authorize" || path == "/v1/nodes/recovery/receipt" || path == "/v1/nodes/recovery/confirm" || path == "/v1/nodes/recovery/authorize" || path == "/v1/nodes/recovery/complete"
+	return path == "/v1/nodes/recovery/prepare-authorize" || path == "/v1/nodes/recovery/prepared-authorize" || path == "/v1/nodes/recovery/receipt" || path == "/v1/nodes/recovery/confirm" || path == "/v1/nodes/recovery/authorize" || path == "/v1/nodes/recovery/complete" || path == "/v1/nodes/recovery/collection/authorize" || path == "/v1/nodes/recovery/collection/complete" || path == "/v1/nodes/recovery/collection/receipt"
 }
 func (h *Handler) nodeRebootRequest(w http.ResponseWriter, r *http.Request) bool {
 	if !isNodeRebootRoute(r.URL.Path) {
@@ -135,6 +170,47 @@ func (h *Handler) nodeRebootRequest(w http.ResponseWriter, r *http.Request) bool
 		} else {
 			out, e = h.machines.AuthorizeRebootRetirement(r.Context(), leaf, in.OperationID)
 		}
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, out)
+		}
+	case "/v1/nodes/recovery/collection/authorize":
+		var in struct {
+			OperationID string                            `json:"operation_id"`
+			Current     hostruntime.GenerationObservation `json:"current_generation"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		out, e := h.machines.AuthorizeRebootCollection(r.Context(), leaf, in.OperationID, in.Current)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, out)
+		}
+	case "/v1/nodes/recovery/collection/complete":
+		var in struct {
+			OperationID string                             `json:"operation_id"`
+			Result      hostruntime.RebootCollectionResult `json:"result"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		if e := h.machines.CompleteRebootCollection(r.Context(), leaf, in.OperationID, in.Result); e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]string{"state": "storage_collected_holds_released"})
+		}
+	case "/v1/nodes/recovery/collection/receipt":
+		w.Header().Set("Cache-Control", "no-store")
+		var in struct {
+			OperationID string `json:"operation_id"`
+		}
+		if !decodeReboot(w, r, &in) {
+			return true
+		}
+		out, e := h.machines.RebootCollectionReceipt(r.Context(), leaf, in.OperationID)
 		if e != nil {
 			machineError(w, e)
 		} else {

@@ -133,6 +133,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveRebootRetirement(w, r)
 		return
 	}
+	if r.URL.Path == rebootCollectionPath {
+		h.serveRebootCollection(w, r)
+		return
+	}
 	if r.URL.Path == transitionEvidencePath {
 		h.serveTransitionEvidence(w, r)
 		return

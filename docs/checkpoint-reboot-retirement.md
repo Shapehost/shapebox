@@ -1,6 +1,6 @@
 # Same-node reboot retirement and retained-root recovery
 
-Status: proposed implementation contract; no product implementation or installed acceptance. This extends M5-03/M5-05 and the source plan's same-host reboot/fencing requirements. Existing quarantines, original schemas, source artifacts and reservations remain held. A reboot or installation-directory move is not a cleanup receipt.
+Status: retirement and typed storage collection are implemented at source level (see [Typed storage collection](#typed-storage-collection-implemented-source-level)); no installed acceptance. This extends M5-03/M5-05 and the source plan's same-host reboot/fencing requirements. Existing quarantines, original schemas, source artifacts and reservations remain held. A reboot or installation-directory move is not a cleanup receipt.
 
 Existing [dead-resume recovery](checkpoint-cold-launch-recovery.md) and [contained recovery](checkpoint-cold-contained-recovery.md) require same-boot ownership. [Integrity recovery](checkpoint-integrity-recovery.md) addresses a different failure class. This proposal must not weaken their boot, process, cgroup or provenance checks. It initially permits retirement and explicit collection on the same authenticated node; it does not authorize restoring old RAM, cross-host failover, or silently adopting a quarantine into ordinary scheduling.
 
@@ -63,3 +63,67 @@ Atomic publication requires file fsync, rename and directory fsync. Replay after
 5. Assess each existing quarantine separately against the proven contract. Do not remove its original evidence, rewrite its failed result, migrate its database rows manually, or declare normal cleanup merely because the fresh test passed.
 
 The first implementation slice is the complete retirement-only vertical through CP receipt acceptance with disk holds retained. Typed storage collection and installed end-to-end cleanup remain mandatory follow-ups before claiming old-boot recovery complete or using the feature to discharge existing quarantines. This boundary reduces implementation size without weakening the unresolved safety obligations.
+
+## Typed storage collection (implemented, source level)
+
+Status: source implementation with unit, PostgreSQL and Linux-root tests. No installed acceptance. Retirement still releases only compute. Storage, checkpoint and logical-machine holds are released only by this separate typed collection, and only after the helper publishes a durable deletion receipt. The machine row stays `reboot_fenced`/`reboot_retired`: collection never lifts the fence, and the helper registry entry for the root stays in place.
+
+### Authority
+
+| Step | Who | Contract |
+| --- | --- | --- |
+| Fresh registration | Node administrator, then the original node | Same `NodeID`, root descriptor and old generation as the completed retirement. `validateRebootOwnership` and closure progress are rechecked, so a collected owner can never be silently omitted or re-added. |
+| `AdmitRebootCollection` (`POST /v1/projects/{p}/machines/{m}/reboot-collect`, `vmctl reboot-collect --acknowledge-storage-loss`) | Project writer | Needs the current, unsuperseded, **completed** retirement receipt for that machine, a registration confirmed within 30 s, and `storage_loss_acknowledged`. Its selected-owner subgraph (owner profiles, nodes, edges, runtime contexts and fleet identity) must be byte-identical to the retired graph's. The machine must be `reboot_fenced`/`reboot_retired`, with no operation in flight and no unfinished retirement, checkpoint, ordinary-recovery, stop, delete, exec-retirement or file-transfer authority. Snapshots, cold recoveries and publication restore references refuse. The command binds the exact unreleased holds: machine disk, every checkpoint reservation and every additional resume copy. Only one collection can exist per machine and per retirement. |
+| `AdmitRebootCollectionRepair` (`POST /v1/recovery/collections/repair`, `vmctl reboot-collect-repair`) | Administrator | Appends only the next generation (1–16), with a 10-minute window, for the same immutable command. Replaying a generation returns it. A skipped generation, or any generation after completion, refuses. |
+| `AuthorizeRebootCollection` (`/v1/nodes/recovery/collection/authorize`) | Original node certificate | The node sends its fresh helper generation. Generation 0 requires the registration's exact current generation, inside the registration window. A repair generation accepts a later boot of the same machine identity. The old boot is never accepted. Every grant rechecks the preconditions and exact hold equality, and is retained in `machine_reboot_collection_grants`. Scope is `linux_reboot_collection`, at most 2 minutes, bound to the authority hash (command plus repair generation), the node, the current generation and the operation. |
+| `CompleteRebootCollection` (`/v1/nodes/recovery/collection/complete`) | Original node certificate | Validates the full receipt against the command and graph. In one transaction it rechecks the preconditions and the exact holds, then releases each once: machine `disk_released_at` and `released_at` with `reboot_storage_release_receipt`, every bound checkpoint reservation, and a `checkpoint_resume_copy_releases` row per bound copy. Each release statement must affect exactly one row. Replaying the identical receipt is a no-op. Any other receipt refuses. |
+
+Migration `0062_reboot_storage_collection.sql` adds the collection, repair and grant tables, all append-only (only a single result write is allowed). It also adds the immutable storage-release receipt column, which can be set only while a typed collection is pending. Suspended machines, whose compute was released before the fence, are accepted only when the immutable fence binding recorded `compute_released`.
+
+### Helper executor (`hostruntime.CollectRegisteredRoot`, `node-agent reboot-collect`)
+
+- **Scope.** The executor collects only the selected owners' `fleet/<owner>/**` and their `fleet/<route>.json` files. A selected node outside that tree (for example `persistent-network` pool records) refuses, as does any graph edge that crosses the selection. Those resources stay held. They are not half-collected.
+- **Preconditions on the node.** Before any intent, the executor checks four things:
+  - It holds the registry `LOCK_EX` that retirement and preparation also take, and the root's registry entry has a `root.json` equal to the registered root.
+  - Its own retirement intent and receipt for exactly `RetirementOperationID` are present and hash-match the command.
+  - No other collection of the machine exists, and the registry holds no unknown entries.
+  - A pinned full-hash inventory equals the command graph. Inside that pin, a descriptor-relative walk builds the exact plan: every file must be a registered node (inode, owner, mode, one link, size, inventory hash), every special object a registered runtime-context object, and every directory protected. The inventory's metadata revalidation then proves nothing changed since hashing.
+- **Old runtime absence.** The current boot must differ from the old boot. A `/proc` scan refuses if any process runs as a selected runtime UID, or if any process root, cwd, executable, open descriptor or mapped file refers to a planned inode. It never signals anything.
+- **Journal.** Records sit next to the retirement journal (`<op>.collect-intent.json`, `.collect-quarantined.json`, `.collect-result.json`). They use the same O_TMPFILE → fsync → link → directory-fsync writer. Retirement treats these names as opaque.
+- **Quarantine, then delete.** Under the root `LOCK_EX`:
+  1. `renameat2(RENAME_NOREPLACE)` moves each owner directory and route into `<root>/.reboot-collect-<op>/`.
+  2. The fleet, quarantine and root directories are fsynced.
+  3. The executor proves that the whole quarantine tree equals the plan, then publishes the quarantined marker.
+  4. Deletion runs children-first through held directory descriptors. Every unlink rechecks the planned identity, and files also recheck their link count. Each emptied directory is fsynced before it is removed.
+  5. The quarantine directory is removed and the root fsynced. The receipt is written last.
+
+  A foreign, replaced, symlinked or hard-linked object stops the run and stays in place. Before the marker, an unexplained absence refuses. After the marker, absence is the collection's own progress.
+- **Crash safety.** Every durable boundary replays from the journal alone, without the original inventory. A pre-marker replay re-proves the quarantine. A replay with a receipt present returns that receipt unchanged. An expired grant stops at the next boundary, and only an exact repair grant continues. While a quarantine exists, the root deliberately refuses inventory, so no fresh registration can be made from a half-collected root.
+
+### Validation
+
+- Unit: contract binding, scope and cross-reference refusal, exact receipt inventory, repair authority, journal names.
+- Linux root (`TestRebootCollection*`):
+  - Exact removal with an unrelated peer preserved byte-for-byte and still inventoriable, plus receipt replay.
+  - Nine pre-intent refusals: tampered disk, foreign file, hard link, symlinked owner, missing retirement receipt, wrong grant scope, old boot still current, runtime-UID process, mapped disk.
+  - Six post-intent tamper cases.
+  - An expired grant followed by a repair after a second reboot.
+  - Process death (`os.Exit`, no deferred cleanup) at 24 durable boundaries, each converging to one exact receipt.
+- PostgreSQL (`TestRebootCollection*`):
+  - Admission preconditions.
+  - Exact once-only release of machine, checkpoint and resume-copy holds, with exact usage deltas.
+  - Forged and unauthenticated receipts.
+  - Replay and second-receipt refusal.
+  - Immutable history.
+  - Repair generations across a second boot.
+  - Busy, changed-storage and hold-drift refusal.
+  - Sequential collection of two owners on one root.
+
+### Remaining gaps
+
+- No installed acceptance (design step 4): a fresh isolated VM reboot, then register, retire, collect, and check zero owned debt.
+- Owners with `persistent-network` records (`restricted_ipv4_egress`), or with cross-owner references, are refused. Releasing pool records needs its own typed step.
+- After any collection, retiring another owner on the same root needs a new graph. The existing retirement executor requires every prior retirement intent to match the current graph, so retire every owner on a root before collecting any of them.
+- Lost delivery after CP completion is read through `node-agent reboot-collect-receipt`. There is no project-facing status read yet.
+- The quarantine re-proof checks identity, ownership, link count, size and mtime, not a second full content hash. Content is hashed once, under the inventory pin, and that pin's metadata revalidation runs before the intent.
+- Power-loss (unsynced page cache) and fsync-error injection are not covered. Only abrupt process death on a live kernel is.
