@@ -17,9 +17,10 @@ import (
 // A retired attempt without a completed disposal contributes nothing (the
 // binder then reports it missing). A transition predecessor disposal is a
 // different typed family that the reboot inventory still refuses, so it is
-// refused here too rather than substituted for the resume disposal receipt.
+// refused here too rather than substituted for the resume disposal receipt;
+// so is a pending one, which still holds authority over the same copy.
 func rebootTypedResumeDisposals(ctx context.Context, tx *sql.Tx, cp CheckpointOperation) ([]hostruntime.CheckpointResumeDisposalResult, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.result FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 LIMIT $2`, cp.ID, checkpoint.MaxRetiredResumeAttempts+1)
+	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.operation_id IS NOT NULL FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 LIMIT $2`, cp.ID, checkpoint.MaxRetiredResumeAttempts+1)
 	if err != nil {
 		return nil, err
 	}
@@ -30,11 +31,12 @@ func rebootTypedResumeDisposals(ctx context.Context, tx *sql.Tx, cp CheckpointOp
 	}
 	var pairs []pair
 	for rows.Next() {
-		var r, d, typed []byte
-		if err = rows.Scan(&r, &d, &typed); err != nil {
+		var r, d []byte
+		var transition bool
+		if err = rows.Scan(&r, &d, &transition); err != nil {
 			return nil, err
 		}
-		if len(typed) > 0 {
+		if transition {
 			return nil, ErrConflict
 		}
 		var retirement hostruntime.CheckpointResumeRetirementResult

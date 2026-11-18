@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -33,6 +34,12 @@ type collectedCheckpoint struct {
 func versionTwoCollectedCheckpoint(t *testing.T) collectedCheckpoint {
 	t.Helper()
 	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	return versionTwoCollect(t, s, db, ctx, cert, start)
+}
+
+// versionTwoCollect runs that version 2 lineage on an existing machine.
+func versionTwoCollect(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, start Command) collectedCheckpoint {
+	t.Helper()
 	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
 		t.Fatal(e)
 	}
@@ -252,6 +259,8 @@ func TestRebootCollectedDisposalsBindTypedReceipts(t *testing.T) {
 		// A transition predecessor disposal of the same attempt is a different
 		// typed family; it may not stand in for the resume disposal receipt.
 		"db_transition_predecessor": {`INSERT INTO checkpoint_transition_lifecycle(operation_id,resume_operation_id,kind,retired_resume_operation_id,issuer_id,command,result,completed_at) VALUES('` + strings.Repeat("e0", 16) + `','` + strings.Repeat("e1", 16) + `','predecessor_disposal','` + attempt + `','admin','{}','{}',clock_timestamp())`},
+		// A pending predecessor disposal still holds authority over the copy.
+		"db_transition_predecessor_pending": {`INSERT INTO checkpoint_transition_lifecycle(operation_id,resume_operation_id,kind,retired_resume_operation_id,issuer_id,command) VALUES('` + strings.Repeat("e0", 16) + `','` + strings.Repeat("e1", 16) + `','predecessor_disposal','` + attempt + `','admin','{}')`},
 	}
 	for name, statements := range dbCases {
 		t.Run(name, func(t *testing.T) {
