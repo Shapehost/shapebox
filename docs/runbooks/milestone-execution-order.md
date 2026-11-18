@@ -113,6 +113,28 @@ schema does not make concurrent installations safe.
      - signed release `v0.0.0-lab+m3.f0544afa` (archive `b9dee4ec…`), verified and extracted on lab02.
    - Not done, because they have no committed tooling: the route, the CP state and the node inputs. The proposed tool is in PR #378. Nothing is installed, no ticket was issued and lab02 was not rebooted.
    - Step 3 has not started.
+   **Status at 06:37 UTC on 18 November: step 2 DONE.** The
+   [installation run](../reports/m3-lab02-install-2026-11-18.md) used the
+   pinned tool (`6754ca3c…`) and finished with the node **Ready**. Every step
+   exited 0, nothing was repaired by hand, nothing was rebooted, and the parent
+   comparison is equal. Done:
+   - the route: tunnel up, allow and deny tests passed;
+   - the CP and its single bootstrap redemption;
+   - operator, viewer and foreign users, each in their own project with an owner;
+   - the ticket, then `node-prepare`, preflight, plan and apply;
+   - the policy, capacity, quota and template;
+   - automatic qualification.
+
+   The installation is left running for step 3.
+   **Step 3 status:** the ordinary-user workflow has **not run**, because the
+   browser executor's guardian refuses a Docker 29 diagnostic during cleanup
+   ([report](../reports/m3-lab02-step3-2026-11-18.md)); the fix is in
+   [PR #384](https://github.com/ccycv/agents-cloud/pull/384).
+   [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md) outcomes so far:
+   - clean plan/apply: pass;
+   - completed-plan replay: pass;
+   - restart of both sides with identity rediscovery: pass, with an empty inventory;
+   - node revocation: deferred until after the workflow.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

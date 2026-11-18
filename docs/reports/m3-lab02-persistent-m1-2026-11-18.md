@@ -1,0 +1,87 @@
+# Persistent M1 checks on the lab02 M3 installation
+
+18 November 2026, 06:34–06:37 UTC, on the [installation that reached Ready](m3-lab02-install-2026-11-18.md).
+Each outcome below is recorded separately.
+
+Two of these checks ran **before** the step-3 workflow:
+
+- replay of the same completed plan;
+- restart of both sides.
+
+They need neither the browser executor nor any new script: they are the product's
+`service-apply` and plain `systemctl restart`. The workflow is blocked
+([step-3 report](m3-lab02-step3-2026-11-18.md)).
+
+Node revocation was **deliberately not run**. It must follow the workflow, so
+that owned workloads, transfers and holds are settled first. It also ends this
+installation's node identity, and identity must not be recreated.
+
+## Outcomes
+
+| Item | Outcome |
+| --- | --- |
+| Clean plan/apply without manual generated-config repair | **Pass** (step 2). `service-plan` and `service-apply` exited 0 on the tool-generated inputs: `SplitServicesRunning`, `replayed: false` |
+| Replay of the same completed plan | **Pass**, no damage (see below) |
+| Restart of both sides with identity and inventory rediscovery | **Pass**, with limits (see below) |
+| Node revocation after owned workloads, transfers and holds are settled | **Not run**, deferred until after step 3 |
+
+## Replay of the same completed plan (06:34:15 UTC)
+
+`vmctl node service-apply --plan /etc/agents-cloud-input/service-plan.json` was
+run again with the same plan file (`c9f6710b…`, plan `199beab5…`):
+
+- exit 0, `SplitServicesRunning`, `replayed: true`;
+- helper PID 39614 and node PID 39634 unchanged, with `NRestarts=0` for both;
+- boot enablement still `disabled`.
+
+A before/after probe compared every unit, `/etc/agents-cloud-services`
+configuration file, CA copy and installer journal file
+(`intent.json` `94801bd8…`, `complete.json` `90c8cf1b…`). All hashes are
+identical. The directory listings are identical, apart from the agent's own
+state directory.
+
+## Restart of both sides
+
+**Before:** the node was `a29b9f46…`, Ready, sequence 10, host generation
+`840ebfff…`. The operator's target-project inventory was `{"machines":[]}`.
+
+**Control plane (06:34:40 UTC).** `systemctl restart agents-cloud-control-plane.service`
+returned 0:
+
+- health returned within 2 s, on new PID 39958 with `NRestarts=0`;
+- the node agent logged `Terminal/Desktop/File stream relay unavailable; reconnecting without replay`, then `Heartbeat accepted`;
+- by 06:35:18 the node-agent (PID 39634) held three established connections to `127.0.0.1:18443`;
+- the API showed the same node, Ready at sequence 11, with policy approved and smoke current.
+
+**Node side (06:35:27 UTC).** `systemctl restart agents-cloud-helper.service agents-cloud-node.service`
+returned 0:
+
+- new helper PID 40035 and node PID 40053, with `NRestarts=0`;
+- `identity.json` still names `a29b9f4691c8a799a6e3359ac8bf3351`;
+- the installer `complete.json` is unchanged and there was no re-enrollment. The ticket had already been consumed.
+
+The helper reported a new host generation, `301f4f83…`. The node therefore
+returned to **Validating** at sequence 13, and automatic qualification booted a
+new challenged microVM. By 06:36:23 the node was **Ready** again with policy
+approved and smoke current. By 06:36:37 there were three established relay
+connections from PID 40053, and no VMM remained.
+
+**After:** there is still exactly one node with the same ID, and the inventory
+is still empty.
+
+**Limits:**
+
+- The inventory was empty during these restarts, because no workload existed yet. Rediscovery of a live machine is not shown.
+- Relay connections were observed at the socket level only. Product terminal, desktop and file use across a restart is not shown.
+- The helper restart changed the host generation and forced re-qualification (about 50 s Validating). This is recorded, not judged.
+
+## Node revocation
+
+Not run. Run it after step 3 completes and the machine, transfers and holds are
+settled, then verify the outcome. If revocation fails, do not recreate identity.
+
+## Host state
+
+- Boot `d7a1d856…` unchanged; no reboot and no NeedsReboot.
+- Parent comparison equal (see the install report).
+- The installation is left running for step 3.
