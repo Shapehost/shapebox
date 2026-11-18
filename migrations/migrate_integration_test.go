@@ -54,7 +54,8 @@ func testDatabase(t *testing.T) (*sql.DB, context.Context) {
 	return db, ctx
 }
 
-// Version 47 adds machine_reservations.reboot_compute_release_receipt as a
+// Version 47 adds machine_reservations.reboot_compute_release_receipt (and
+// version 62 reboot_storage_release_receipt) as a
 // nullable jsonb column with no default or backfill, so upgrade-preservation
 // snapshots exclude that key from their whole-row comparison. They must still
 // prove the upgrade never manufactures a reboot compute-release receipt for a
@@ -64,6 +65,11 @@ func requireUpgradeRebootReceiptsAbsent(t *testing.T, ctx context.Context, db *s
 	var receipts int
 	if err := db.QueryRowContext(ctx, `SELECT count(*) FROM machine_reservations WHERE reboot_compute_release_receipt IS NOT NULL`).Scan(&receipts); err != nil || receipts != 0 {
 		t.Fatal("upgrade manufactured reboot compute-release receipts", receipts, err)
+	}
+	// Version 62 adds reboot_storage_release_receipt the same way and must
+	// never manufacture a storage release or typed collection either.
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_reservations WHERE reboot_storage_release_receipt IS NOT NULL)+(SELECT count(*) FROM machine_reboot_collections)`).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatal("upgrade manufactured reboot storage releases", receipts, err)
 	}
 }
 

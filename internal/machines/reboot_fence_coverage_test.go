@@ -15,6 +15,7 @@ import (
 var rebootFenceExempt = map[string]string{
 	"AuthorizeQualificationProvenance": "node qualification provenance; no machine lineage",
 	"authorizeReboot":                  "the recovery authority itself; validates the current fence",
+	"AuthorizeRebootCollection":        "storage collection of a completed retirement; requires the fenced reboot_retired state",
 }
 
 // TestEveryMachineGrantChecksRebootFence requires each control-plane function

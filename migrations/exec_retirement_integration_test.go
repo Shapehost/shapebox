@@ -70,7 +70,7 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 		t.Fatal("version45 data changed", e)
 	}
 	var reservationAfter string
-	if e = db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'reboot_compute_release_receipt')::text FROM machine_reservations r`).Scan(&reservationAfter); e != nil || reservationAfter != reservation46 {
+	if e = db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'reboot_compute_release_receipt'-'reboot_storage_release_receipt')::text FROM machine_reservations r`).Scan(&reservationAfter); e != nil || reservationAfter != reservation46 {
 		t.Fatal("version46 accounting changed", e)
 	}
 	var recoveryRows int

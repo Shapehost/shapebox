@@ -67,7 +67,7 @@ func TestCheckpointTransitionPreparationUpgradePreservesHistory(t *testing.T) {
 			where = " WHERE t.version<=49"
 		}
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text FROM `+table+` t`+where).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt')::text),'[]'::jsonb)::text FROM `+table+` t`+where).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw
