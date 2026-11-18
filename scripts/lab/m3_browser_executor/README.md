@@ -25,3 +25,30 @@ For bounded local synthetic validation on the supported Mac, run `python3 /ABS/P
 Repository checks: `python3 scripts/lab/m3_browser_executor/test_stage.py -q` and `python3 scripts/lab/m3_browser_executor/test_guardian.py -q` cover source-pin admission and narrowly handled auto-removal races with foreign-label/error refusals. Actual Docker replay remains the staged validate.py command above. If a test fails cleanup, validation-failure.json retains the diagnostic receipt before deleting synthetic session/CA fixtures. A creation timeout is an uncertain failure even if the container is later absent.
 
 Absence is never inferred from a generic “No such” substring: only exact Docker missing-container/object diagnostics for the owned name qualify, with no extraneous output (inspect may return its canonical empty array). Pending-removal diagnostics must bind the inspected container ID, or the exact owned random name that Docker 29.x reports instead (seen with server 29.2.1 on 18 November 2026); in both cases absence of both the owned name and the inspected container ID is verified afterwards, and a name that disappears while that ID still exists refuses. Docker 29.x `rm -f` exits 0 for a missing container; that exact diagnostic counts as already gone, not as `removed`. Unrecognized daemon/filesystem errors remain failures.
+
+## Memory probe (opt-in, supported Mac only)
+
+`python3 scripts/lab/m3_browser_executor/memory_probe.py [--output NEW.json]` runs
+two scenarios from the repository checkout, not from a staged copy.
+
+- **Workflow.** The real executor, guardian, entry and adapter run all three
+  phases against `memory_probe_fake.mjs`, a loopback synthetic control plane
+  that serves the shipped dashboard. It passes when there is no cgroup OOM
+  event or kill and the non-reclaimable peak (anon + shmem + kernel) stays at or
+  below 600 MiB, under the 768 MiB limit. `memory.peak` is reported as well.
+- **Renderer kill.** One renderer is SIGKILLed. It passes when the adapter
+  records `browser_process_killed` with its stage and the guardian proves cleanup.
+
+The probe creates only its own labelled containers, through the guardian. It
+uses a new private directory under HOME and removes it afterwards, and it
+contacts no guest.
+
+Exit codes:
+
+- 0 means both scenarios passed.
+- 1 means an executor regression.
+- 2 means the shared Colima VM lacked memory: the adapter's admission refused
+  the run, or the VM's global OOM killer killed executor processes. Free VM
+  memory and rerun.
+
+See the runbook section "Executor memory and the shared Colima VM".
