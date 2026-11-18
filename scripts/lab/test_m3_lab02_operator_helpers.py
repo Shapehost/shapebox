@@ -88,11 +88,14 @@ class Fixture:
         for role in ('admin', 'operator'):
             private_dir(self.install / ('state-' + role))
         self.vmctl = write(r / 'tools' / 'vmctl', FAKE_VMCTL, 0o700)
+        os.chmod(r / 'tools', 0o755)
         self.bin = r / 'bin'
         write(self.bin / 'docker', FAKE_DOCKER, 0o755)
         write(self.bin / 'colima', FAKE_COLIMA, 0o755)
         self.checkout = r / 'checkout'
         self.runner = write(self.checkout / 'scripts/lab/persistent_user_workflow.py', FAKE_RUNNER, 0o644)
+        for d in (self.checkout, self.checkout / 'scripts', self.checkout / 'scripts/lab'):
+            os.chmod(d, 0o755)
         self.stage = private_dir(r / 'stage')
         executor = write(self.stage / 'executor.py', '# executor\n', 0o700)
         write(self.stage / 'staging-manifest.json', json.dumps({'version': 1, 'files': {'executor.py': sha(executor)}}), 0o600)
@@ -210,6 +213,24 @@ class ConfigValidation(Base):
     def test_vmctl_digest_checked(self):
         self.f.write_config(dict(self.f.values, VMCTL_SHA256='0' * 64))
         self.assertRefused(self.f.validate('vm', '--role', 'admin'), 'VMCTL digest')
+
+    def test_executed_files_must_sit_in_directories_only_the_operator_writes(self):
+        os.chmod(self.f.vmctl.parent, 0o775)
+        self.assertRefused(self.f.validate('vm', '--role', 'admin'), 'VMCTL directory')
+        os.chmod(self.f.vmctl.parent, 0o755)
+        os.chmod(self.f.runner.parent, 0o777)
+        self.assertRefused(self.f.validate('run'), 'RUNNER_CHECKOUT')
+
+    def test_symlinked_config_and_runner_config_refused(self):
+        link = self.f.root / 'link.conf'
+        os.symlink(self.f.config, link)
+        result = subprocess.run(['/usr/bin/python3', '-I', str(OPS / 'operator_config.py'), '--helper', 'run', str(link)],
+                                capture_output=True, text=True, timeout=30)
+        self.assertRefused(result, 'symlinks refused')
+        moved = self.f.root / 'workflow-real.json'
+        os.rename(self.f.workflow, moved)
+        os.symlink(moved, self.f.workflow)
+        self.assertRefused(self.f.validate('run'), 'RUNNER_CONFIG')
 
 
 class VmAllowlist(Base):

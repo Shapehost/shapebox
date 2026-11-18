@@ -35,6 +35,7 @@ RUN_FILES = ('run.started', 'run.ended', 'run.rc', 'run.stdout', 'run.stderr', '
              'docker-events.txt', 'sampler.log', 'sampler.err')
 HELPERS = ('vm', 'rotation', 'gate', 'sampler', 'run')
 MAX_CONFIG = 16384
+MAX_JSON = 1048576
 
 
 class Refused(Exception):
@@ -65,10 +66,28 @@ def owned(path, what, kind, private):
     return info
 
 
+def read_owned(path, what, private, limit=None):
+    """Read a regular owned file through the inode that was checked, never a swapped-in one."""
+    info = owned(path, what, 'file', private)
+    require(limit is None or info.st_size <= limit, '%s: %s is too large' % (what, path))
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError as exc:
+        raise Refused('%s: %s cannot be opened (%s)' % (what, path, type(exc).__name__))
+    with os.fdopen(fd, 'rb') as stream:
+        opened = os.fstat(stream.fileno())
+        require((opened.st_dev, opened.st_ino) == (info.st_dev, info.st_ino) and stat.S_ISREG(opened.st_mode),
+                '%s: %s changed while it was checked' % (what, path))
+        return stream.read() if limit is None else stream.read(limit + 1)
+
+
 def sha256(path, what):
-    owned(path, what, 'file', False)
-    with open(path, 'rb') as stream:
-        return hashlib.sha256(stream.read()).hexdigest()
+    return hashlib.sha256(read_owned(path, what, False)).hexdigest()
+
+
+def not_writable_by_others(path, what):
+    """The directory holding an executed file: operator-owned, so nobody else can swap the file."""
+    owned(os.path.dirname(path), what + ' directory', 'dir', False)
 
 
 def inside(path, root):
@@ -76,10 +95,8 @@ def inside(path, root):
 
 
 def parse(config_path):
-    owned(config_path, 'config', 'file', True)
-    require(os.lstat(config_path).st_size <= MAX_CONFIG, 'config: file too large')
-    with open(config_path, 'rb') as stream:
-        raw = stream.read()
+    raw = read_owned(config_path, 'config', True, MAX_CONFIG)
+    require(len(raw) <= MAX_CONFIG, 'config: file too large')
     try:
         text = raw.decode('ascii')
     except UnicodeDecodeError:
@@ -129,6 +146,7 @@ def check_vmctl(c, role):
         owned(c['INSTALL_DIR'] + '/state-' + role, 'role state', 'dir', True)
     info = owned(c['VMCTL'], 'VMCTL', 'file', False)
     require(info.st_mode & stat.S_IXUSR, 'VMCTL is not executable')
+    not_writable_by_others(c['VMCTL'], 'VMCTL')
     require(sha256(c['VMCTL'], 'VMCTL') == c['VMCTL_SHA256'], 'VMCTL digest differs from VMCTL_SHA256')
 
 
@@ -150,22 +168,22 @@ def check_work_dir_fresh(c):
 
 def check_runner(c):
     owned(c['RUNNER_CHECKOUT'], 'RUNNER_CHECKOUT', 'dir', False)
+    for sub in ('/scripts', '/scripts/lab'):
+        owned(c['RUNNER_CHECKOUT'] + sub, 'RUNNER_CHECKOUT', 'dir', False)
     require(sha256(c['RUNNER_CHECKOUT'] + '/' + RUNNER, 'runner') == c['RUNNER_SHA256'],
             'runner digest differs from RUNNER_SHA256')
     owned(c['STAGE_DIR'], 'STAGE_DIR', 'dir', True)
-    owned(c['STAGE_DIR'] + '/staging-manifest.json', 'STAGE_DIR', 'file', True)
+    raw = read_owned(c['STAGE_DIR'] + '/staging-manifest.json', 'STAGE_DIR', True, MAX_JSON)
     try:
-        with open(c['STAGE_DIR'] + '/staging-manifest.json', 'rb') as stream:
-            manifest = json.load(stream)
+        manifest = json.loads(raw)
         pinned = manifest['files']['executor.py']
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused('STAGE_DIR: staging-manifest.json does not pin executor.py')
     executor = c['STAGE_DIR'] + '/executor.py'
     require(sha256(executor, 'staged executor') == pinned, 'staged executor.py differs from staging-manifest.json')
-    owned(c['RUNNER_CONFIG'], 'RUNNER_CONFIG', 'file', True)
+    raw = read_owned(c['RUNNER_CONFIG'], 'RUNNER_CONFIG', True, MAX_JSON)
     try:
-        with open(c['RUNNER_CONFIG'], 'rb') as stream:
-            workflow = json.load(stream)
+        workflow = json.loads(raw)
         bound = {k: workflow[k] for k in ('origin', 'vmctl', 'vmctl_sha256', 'browser_executor', 'browser_executor_sha256')}
     except (OSError, ValueError, KeyError, TypeError):
         raise Refused('RUNNER_CONFIG is not a workflow config')
