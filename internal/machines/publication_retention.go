@@ -154,6 +154,25 @@ func publicationCollectionIdle(ctx context.Context, tx *sql.Tx, project string) 
 	return nil
 }
 
+// publicationRebootFenced reports whether the publication's source machine is
+// under a reboot recovery fence (migration 47). The machine row is locked FOR
+// SHARE, so the answer serializes with reboot admission, which locks it FOR
+// UPDATE and refuses while a collection of that machine's publications is
+// started and uncollected. A fenced machine's publications are retained-graph
+// export holds: they are neither tombstoned, revoked, reassigned nor collected
+// until a typed recovery action supports them.
+func publicationRebootFenced(ctx context.Context, tx *sql.Tx, publication string) (bool, error) {
+	var machine string
+	if e := tx.QueryRowContext(ctx, `SELECT d.source_machine_id FROM snapshot_publications p JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE p.id=$1`, publication).Scan(&machine); e != nil {
+		return false, e
+	}
+	e := rebootUnfenced(ctx, tx, machine)
+	if errors.Is(e, ErrConflict) {
+		return true, nil
+	}
+	return false, e
+}
+
 func syncOperation(ctx context.Context, tx *sql.Tx, op, project, action, key string, h, raw []byte, requested any, result any) error {
 	if _, e := tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,$3,$4,$5,$6)`, op, project, action, key, h, string(raw)); e != nil {
 		return e
@@ -229,6 +248,11 @@ func (s *Store) TombstonePublication(ctx context.Context, actor, project, public
 	if !eligible {
 		return empty, false, ErrConflict
 	}
+	if fenced, e := publicationRebootFenced(ctx, tx, p.ID); e != nil {
+		return empty, false, e
+	} else if fenced {
+		return empty, false, ErrConflict
+	}
 	op, e := id()
 	if e != nil {
 		return empty, false, e
@@ -286,6 +310,11 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 		return empty, false, e
 	}
 	if t.CollectionStartedAt != nil {
+		return empty, false, ErrConflict
+	}
+	if fenced, e := publicationRebootFenced(ctx, tx, publication); e != nil {
+		return empty, false, e
+	} else if fenced {
 		return empty, false, ErrConflict
 	}
 	op, e := id()
@@ -536,8 +565,14 @@ func (s *Store) NextPublicationCollectionFor(ctx context.Context, leaf *x509.Cer
 		// identity. Nothing is recorded; an operator can reassign again.
 		return nil, tx.Commit()
 	}
+	fenced, e := publicationRebootFenced(ctx, tx, p.ID)
+	if e != nil {
+		return nil, e
+	}
 	reason := ""
-	if backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
+	if fenced {
+		reason = "reboot_fenced"
+	} else if backend.ID != p.Backend.ID || backend.ConfigSHA256 != p.Backend.ConfigSHA256 || backend.Scope != p.Backend.Scope {
 		reason = "backend_unavailable"
 	} else if reason, e = collectionFence(ctx, tx, t, p); e != nil {
 		return nil, e
@@ -600,6 +635,13 @@ func (s *Store) CompletePublicationCollection(ctx context.Context, leaf *x509.Ce
 		return t, true, tx.Commit()
 	}
 	if t.CollectionStartedAt == nil {
+		return empty, false, ErrConflict
+	}
+	// Unreachable while reboot admission refuses started collections; a fenced
+	// source keeps its remote charge and objects rather than accept a report.
+	if fenced, e := publicationRebootFenced(ctx, tx, p.ID); e != nil {
+		return empty, false, e
+	} else if fenced {
 		return empty, false, ErrConflict
 	}
 	c, e := collectionPlan(ctx, tx, t, p)
