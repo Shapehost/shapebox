@@ -150,12 +150,24 @@ Use the established path: strict SSH to the parent, `virsh domuuid` pinned to
 anything on lab01, on the parent (beyond read-only observation) or on the
 witness endpoint.
 
-1. Build from the reviewed merge commit and record the hash:
+1. Build from the reviewed merge commit of #419,
+   `2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7`, in a disposable
+   `golang:1.27.3` container. Use `git archive`, so neither a working tree nor
+   VCS stamping can change the bytes:
 
    ```sh
-   CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o lab-m3-teardown ./cmd/lab-m3-teardown
+   git archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm golang:1.27.3 sh -c \
+     'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+      go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > lab-m3-teardown
    sha256sum lab-m3-teardown
    ```
+
+   The expected SHA-256 is
+   `421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4`. Three
+   independent builds of this tree produced it. If the hash differs, stop.
+   Building from a later revision needs its own review, and a new pin here.
+   Use the first 12 hex digits of the commit (`2043a18de000`) as `<rev12>`
+   below.
 
 2. Take the parent "before" observation with the private `parent-observe.py`
    collector.
