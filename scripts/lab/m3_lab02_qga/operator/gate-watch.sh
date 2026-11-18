@@ -24,11 +24,16 @@ EOF
 log=$LOG_DIR/gate.log
 end=$(( $(date +%s) + max ))
 while [ "$(date +%s)" -lt "$end" ]; do
-  others=$(docker ps --format '{{.Names}}' | awk -v allow="$allow" 'BEGIN{n=split(allow,a,",");for(i=1;i<=n;i++)ok[a[i]]=1} !($0 in ok){printf "%s ", $0}')
+  # A failed docker ps lists nothing; it must not read as quiet.
+  if others=$(set -o pipefail; docker ps --format '{{.Names}}' | awk -v allow="$allow" 'BEGIN{n=split(allow,a,",");for(i=1;i<=n;i++)ok[a[i]]=1} !($0 in ok){printf "%s ", $0}'); then
+    docker_ok=1
+  else
+    docker_ok=0 others="docker-ps-failed "
+  fi
   mem=$(colima ssh -- sh -c 'grep MemAvailable /proc/meminfo; grep full /proc/pressure/memory' | tr '\n' ' ')
   echo "$(date -u +%T) others=[$others] $mem" >> "$log"
   avail=$(echo "$mem" | awk '{print $2}')
-  if [ -z "$others" ] && [[ $avail =~ ^[0-9]+$ ]] && [ "$avail" -ge 1258291 ]; then echo QUIET >> "$log"; exit 0; fi
+  if [ "$docker_ok" = 1 ] && [ -z "$others" ] && [[ $avail =~ ^[0-9]+$ ]] && [ "$avail" -ge 1258291 ]; then echo QUIET >> "$log"; exit 0; fi
   rem=$(( end - $(date +%s) ))
   [ "$rem" -gt 180 ] && rem=180
   [ "$rem" -gt 0 ] && sleep "$rem"

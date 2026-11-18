@@ -15,16 +15,16 @@ cfg=$1 role=$2 action=$3
 shift 3
 
 case $action in
-  session|projects) allowed="" ;;
-  templates|machines) allowed="project" ;;
-  operation) allowed="project operation" ;;
-  watch) allowed="project operation interval" ;;
+  session|projects) allowed="timeout" ;;
+  templates|machines) allowed="project timeout" ;;
+  operation) allowed="project operation timeout" ;;
+  watch) allowed="project operation interval timeout" ;;
+  delete) allowed="project machine request confirm timeout" ;;
+  # vmctl's operator commands take no --timeout.
   nodes) allowed="limit after" ;;
   node-maintenance-plan) allowed="node" ;;
-  delete) allowed="project machine request confirm" ;;
   *) die "action '$action' is not on the allowlist" ;;
 esac
-allowed="$allowed timeout"
 
 id_re='^[0-9a-f][0-9a-f-]{7,63}$'
 request_re='^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'

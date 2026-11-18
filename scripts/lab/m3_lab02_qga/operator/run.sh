@@ -39,13 +39,23 @@ R=$RUNNER_CHECKOUT/scripts/lab/persistent_user_workflow.py
   echo "work_dir=$WORK_DIR"
   echo "helpers_sha256=$(cd "$here" && shasum -a 256 operator_config.py run.sh sampler.sh | cut -d' ' -f1 | tr '\n' ' ')"
 } > "$LOG_DIR/run.pins"
+# Background jobs of a non-interactive shell ignore SIGINT, so an interrupted run.sh
+# must stop them itself; docker events is also bounded by --until (6 h).
+ev="" sp=""
+trap '[ -n "$ev" ] && kill $ev 2>/dev/null; [ -n "$sp" ] && kill $sp 2>/dev/null' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
 docker events --format '{{.Time}} {{.Type}} {{.Action}} {{.Actor.Attributes.name}} {{.Actor.Attributes.exitCode}}' \
-  --filter label=agents-cloud.m3.executor > "$LOG_DIR/docker-events.txt" 2>&1 &
+  --filter label=agents-cloud.m3.executor --until "$(( $(date +%s) + 21600 ))" > "$LOG_DIR/docker-events.txt" 2>&1 &
 ev=$!
 "$here/sampler.sh" "$cfg" < /dev/null > /dev/null 2>> "$LOG_DIR/sampler.err" &
-"$PY" -B "$R" --config "$RUNNER_CONFIG" --work-dir "$WORK_DIR" > "$LOG_DIR/run.stdout" 2> "$LOG_DIR/run.stderr"
+sp=$!
+# -E -s: PYTHON* variables and the user site cannot load code into the pinned run;
+# the runner's directory stays first on sys.path for its sibling imports.
+"$PY" -B -E -s "$R" --config "$RUNNER_CONFIG" --work-dir "$WORK_DIR" > "$LOG_DIR/run.stdout" 2> "$LOG_DIR/run.stderr"
 rc=$?
 date -u +%FT%TZ > "$LOG_DIR/run.ended"
 echo $rc > "$LOG_DIR/run.rc"
-sleep 2; kill $ev 2>/dev/null
+sleep 2
 exit $rc

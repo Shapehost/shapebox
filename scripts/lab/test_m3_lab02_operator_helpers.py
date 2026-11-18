@@ -10,14 +10,21 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
 QGA = HERE / 'm3_lab02_qga'
 OPS = QGA / 'operator'
+RUNBOOK = REPO / 'docs' / 'runbooks' / 'm3-loopback-origin.md'
+PIN_SECTION = '### lab02 QGA payload and operator helper pins'
+PLACEHOLDER = '<pinned at merge>'
 PROJECT = 'a' * 32
 MACHINE = 'b' * 32
 OTHER_MACHINE = 'c' * 32
@@ -41,7 +48,8 @@ fi
 '''
 FAKE_DOCKER = '''#!/bin/sh
 case "$1" in
-  ps) [ -n "$FAKE_DOCKER_PS" ] && printf '%s\\n' $FAKE_DOCKER_PS; exit 0 ;;
+  ps) [ -n "$FAKE_DOCKER_FAIL" ] && exit 1
+      [ -n "$FAKE_DOCKER_PS" ] && printf '%s\\n' $FAKE_DOCKER_PS; exit 0 ;;
   events) exec sleep 30 ;;
 esac
 exit 3
@@ -50,9 +58,11 @@ FAKE_COLIMA = '''#!/bin/sh
 echo "MemAvailable:    3000000 kB"
 echo "full avg10=0.00 avg60=0.00 avg300=0.00 total=0"
 '''
-FAKE_RUNNER = '''import argparse, json, os, sys
+FAKE_RUNNER = '''import argparse, json, os, sys, time
 p = argparse.ArgumentParser(); p.add_argument('--config'); p.add_argument('--work-dir'); a = p.parse_args()
 os.mkdir(a.work_dir, 0o700)
+if os.environ.get('FAKE_RUNNER_SLEEP'):
+    time.sleep(float(os.environ['FAKE_RUNNER_SLEEP']))
 with open(os.path.join(a.work_dir, 'result.json'), 'w') as f: json.dump({'stage': 'complete'}, f)
 with open(os.path.join(os.path.dirname(a.work_dir), 'fake-runner-calls'), 'a') as f: f.write(a.config + '\\n')
 print(json.dumps({'completed': True}))
@@ -284,6 +294,15 @@ class VmAllowlist(Base):
         self.assertNotIn('--confirm', args)
         self.assertEqual(args[-6:], list(base[1:]))
 
+    def test_operator_commands_take_no_timeout(self):
+        # vmctl's onboarding parser has no --timeout; refuse it here instead of failing in vmctl.
+        self.assertRefused(self.vm('admin', 'nodes', '--timeout', '5m'), 'not allowed')
+        self.assertRefused(self.vm('admin', 'node-maintenance-plan', '--node', NODE, '--timeout', '5m'), 'not allowed')
+        self.assertIsNone(self.called_args())
+        result = self.vm('operator', 'machines', '--project', PROJECT, '--timeout', '5m')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.called_args()[-4:], ['--project', PROJECT, '--timeout', '5m'])
+
     def test_role_must_have_state_dir(self):
         self.assertRefused(self.vm('viewer', 'session'), 'role state')
         self.assertRefused(self.vm('../admin', 'session'), 'invalid role')
@@ -313,6 +332,38 @@ class RunAndWatchers(Base):
         self.assertRefused(self.f.sh('run.sh', self.f.config), 'spent')
         self.assertFalse((self.f.logs / 'run-2').exists())
 
+    def test_runner_ignores_python_environment(self):
+        inject = self.f.root / 'inject'
+        marker = self.f.root / 'injected'
+        write(inject / 'sitecustomize.py', 'open(%r, "w").write("x")\n' % str(marker), 0o644)
+        result = self.f.sh('run.sh', self.f.config, PYTHONPATH=str(inject), PYTHONINSPECT='1')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists(), 'PYTHONPATH code ran inside the pinned runner')
+
+    def test_interrupted_run_stops_background_jobs(self):
+        proc = subprocess.Popen([str(OPS / 'run.sh'), str(self.f.config)], env=self.f.env(FAKE_RUNNER_SLEEP='30'),
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        self.addCleanup(lambda: self._killpg(proc.pid, signal.SIGKILL))
+        deadline = time.time() + 20
+        while not self.f.work.exists() or not (self.f.logs / 'sampler.log').exists():
+            self.assertLess(time.time(), deadline, 'run did not start')
+            time.sleep(0.1)
+        os.killpg(proc.pid, signal.SIGINT)  # what Ctrl-C delivers to the foreground job
+        self.assertEqual(proc.wait(timeout=20), 130)
+        self.assertFalse((self.f.logs / 'run.rc').exists())
+        deadline = time.time() + 10
+        while self._killpg(proc.pid, 0):
+            self.assertLess(time.time(), deadline, 'docker events or sampler outlived run.sh')
+            time.sleep(0.2)
+
+    @staticmethod
+    def _killpg(pgid, sig):
+        try:
+            os.killpg(pgid, sig)
+            return True
+        except (ProcessLookupError, PermissionError):
+            return False
+
     def test_run_usage(self):
         self.assertRefused(self.f.sh('run.sh'), 'usage')
         self.assertRefused(self.f.sh('run.sh', 'operator.conf'), 'absolute')
@@ -328,6 +379,13 @@ class RunAndWatchers(Base):
         self.assertTrue(log.endswith('TIMEOUT\n'))
         self.assertRefused(self.f.sh('gate-watch.sh', self.f.config, '0'))
 
+    def test_gate_failed_docker_ps_is_not_quiet(self):
+        result = self.f.sh('gate-watch.sh', self.f.config, '1', FAKE_DOCKER_FAIL='1')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        log = (self.f.logs / 'gate.log').read_text()
+        self.assertIn('docker-ps-failed', log)
+        self.assertNotIn('QUIET', log)
+
     def test_gate_refuses_existing_work_dir(self):
         private_dir(self.f.work)
         self.assertRefused(self.f.sh('gate-watch.sh', self.f.config, '5'), 'already exists')
@@ -337,6 +395,22 @@ class RunAndWatchers(Base):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('2026-11-18T12:00:31Z ready 7', (self.f.logs / 'rotation.log').read_text())
         self.assertIn('nodes', self.f.args_file.read_text().split('\n'))
+
+
+def runbook_pins():
+    """`| `file` (note) | `sha256` |` rows of the runbook's QGA payload and helper pin table."""
+    text = RUNBOOK.read_text()
+    section = text[text.index(PIN_SECTION):]
+    section = section[:section.index('\n#', len(PIN_SECTION))]
+    rows = {}
+    for name, value in re.findall(r'^\| `([^`]+)`[^|]*\| `([^`]+)` \|$', section, re.M):
+        assert name not in rows, name
+        rows[name] = value
+    return rows
+
+
+def pinned_path(name):
+    return REPO / name if name.startswith('scripts/') else QGA / name
 
 
 class UnchangedPayloads(unittest.TestCase):
