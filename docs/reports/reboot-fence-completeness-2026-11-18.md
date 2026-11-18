@@ -23,11 +23,13 @@ and passed. The full matrix below ran on the pre-merge head `bc280c26`.
 
 ### Migration 0062
 
-A new trigger function, `reject_reboot_fenced_history_write`, resolves each row to its
-machine through its lineage. It takes the machine `FOR SHARE` (so it serializes with reboot
-admission's `FOR UPDATE`) and raises `machine_reboot_recovery_fence` (SQLSTATE 23514, the
-same constraint name 0047 uses) on `INSERT` or `UPDATE` when the machine has a
-`machine_reboot_retirements` row. It covers all 24 machine-scoped tables from 0048–0059:
+A new trigger function, `reject_reboot_fenced_history_write`, resolves every lineage
+column of the new row and, for `UPDATE` and `DELETE`, of the old row to a machine
+(`reboot_fence_history_lineage`). It takes those machines `FOR SHARE` in id order (so it
+serializes with reboot admission's `FOR UPDATE`) and raises `machine_reboot_recovery_fence`
+(SQLSTATE 23514, the same constraint name 0047 uses) on `INSERT`, `UPDATE` or `DELETE` when
+any of them has a `machine_reboot_retirements` row. A row whose lineage does not resolve is
+refused with the same error. It covers all 24 machine-scoped tables from 0048–0059:
 
 - checkpoint resume attempts, retirements and their executions, disposals and their executions, and copy releases
 - transition preparations and acceptances, attempts, lifecycle, execution grants and owner observations
@@ -36,14 +38,17 @@ same constraint name 0047 uses) on `INSERT` or `UPDATE` when the machine has a
 
 Only one write is allowed on a fenced machine's tombstone: recording
 `deferred_reason='reboot_fenced'` with a non-decreasing `next_check_at`, and nothing else
-changed. The `deferred_reason` check constraint gains `reboot_fenced`. Rows whose lineage
-does not resolve are left to their foreign keys. Transition policies and revocations
-(pool-scoped), enrollment ticket cancellations and node maintenance transitions
-(node-scoped) are exempt because they have no machine lineage.
+changed. That exception lives in its own function, `reboot_fence_history_exception`, which
+must return exactly `TRUE`. The `deferred_reason` check constraint gains `reboot_fenced`.
+Transition policies and revocations (pool-scoped), enrollment ticket cancellations and node
+maintenance transitions (node-scoped) are exempt because they have no machine lineage. The
+catalog coverage test spans every migration after 47, so a later migration must classify
+each table it creates as fenced or exempt.
 
 No reboot or retirement path writes these tables, so the triggers do not block the existing
 retirement flow. A future typed storage collection that needs to write any of them for a
-fenced machine must add its own narrowly scoped exception, as 0047 does for `machines`.
+fenced machine must add its own narrowly scoped exception (see "Typed storage collection"
+below).
 
 ### Control-plane publication fence
 
@@ -124,6 +129,56 @@ new tests pin that state:
   pending family and phase into an otherwise valid retained root and requires a typed
   refusal.
 
+### Review fixes (2026-11-18)
+
+An independent review of the PR found that the first version of 0062 could be bypassed. It
+resolved one lineage column on the new row only, and it let an unresolved lineage through.
+These writes on a fenced machine's history were accepted, and each is now refused:
+
+- moving a fenced tombstone or collection assignment to an unfenced publication (`UPDATE`)
+- deleting a fenced tombstone or assignment (neither table has a history trigger)
+- an assignment that names a fenced tombstone with an unfenced publication
+- a resume attempt that names an unfenced machine with a fenced checkpoint
+- an execution grant whose operation is neither a transition attempt nor a lifecycle
+  operation (its only foreign key is to `operations`)
+
+Each case has a migration test, and each test fails against the first version.
+
+The review also tightened the hostruntime lock guard:
+
+- The fence must come after the last lock in a function, not only the first.
+- `Flock` and `FcntlFlock` used as values are reported.
+- `checkpointProbePoolLock`, the one classified wrapper that takes a path, is pinned to its
+  `/run` lock path.
+
+Each change has a guard fixture.
+
+The recovery view now shows `delete` and `delete-revoke` as unavailable for a publication
+whose source machine is fenced, with the fence as the reason.
+
+### Typed storage collection (branch `codex/reboot-storage-collection`)
+
+That branch (unmerged, migration currently numbered 0062) writes these tables for a fenced
+machine:
+
+- `checkpoint_resume_copy_releases` (`INSERT`, one row per released checkpoint copy hold).
+  This table is fenced by 0062, so the insert is refused until the branch adds an exception.
+  The narrow case is: `op='INSERT'`, the row's `release_operation_id` is a
+  `machine_reboot_collections` operation for the same machine (`fenced` holds exactly that
+  machine) whose `result` is still `NULL`, and the copy release is one of the holds named in
+  that collection's command.
+- `machine_reboot_collections`, `machine_reboot_collection_repairs` and
+  `machine_reboot_collection_grants`: these are new tables. The coverage test requires the
+  branch to classify them as exempt, with the reason "typed reboot recovery authority".
+- `machine_reservations` and `machine_checkpoint_reservations`: neither 0047 nor 0062
+  fences these tables.
+
+To add the exception, the branch renumbers its migration to 0063. It then replaces
+`reboot_fence_history_exception` with `CREATE OR REPLACE`, adding the copy-release case next
+to the tombstone deferral. It leaves `reboot_fence_history_lineage` and the trigger
+unchanged, so lineage resolution, locking and the old-row check stay in force. 0047 needs no
+exception for this branch.
+
 ## Validation
 
 Go 1.27.3 linux/arm64 containers and PostgreSQL 16.15 on tmpfs. The Docker VM had 3.8 GiB
@@ -158,11 +213,9 @@ fail:
    recovery, disposal and cleanup, then the transition families. Each group needs
    real-executor fixtures and tampered-record tests. Until then, a root holding any of these
    histories cannot be registered.
-2. Typed storage collection (composition gap 1), which is in progress separately. It will
-   need explicit 0047 and 0062 trigger exceptions for any history rows it writes for a fenced
-   machine.
+2. Typed storage collection (composition gap 1), which is in progress separately. It needs
+   the `checkpoint_resume_copy_releases` exception and the exempt classifications described
+   under "Typed storage collection" above. It needs no 0047 exception.
 3. The lock guard does not prove that every `checkpoint.Open` caller in hostruntime holds
    the owner lock. That nested store lock is classified, not verified.
 4. Composition gaps 3 (installed acceptance) and 5 (8 MiB HTTP body ceiling) are unchanged.
-5. The recovery view (`SnapshotRecovery`) still shows delete and revoke actions as eligible
-   for a fenced publication. Those actions now fail with a conflict.
