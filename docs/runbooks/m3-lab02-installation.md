@@ -1,6 +1,9 @@
 # Lab02 M3 persistent installation procedure
 
-Status: **reviewed tooling, not executed on lab02.** This turns step 2 of the
+Status: **executed on lab02 on 18 November 2026 and reached Ready**
+([run report](../reports/m3-lab02-install-2026-11-18.md)). The installation is
+left running for step 3. Step 4 teardown uses the
+[checklist](#teardown-checklist-step-4) below. This turns step 2 of the
 [milestone execution order](milestone-execution-order.md) into exact commands for
 lab02 only. It adds one lab tool, `scripts/lab/m3_lab02_install.py`, for the
 setup steps that had no committed tooling: the scoped forwarding account, the
@@ -154,7 +157,9 @@ journal:
    role. Remove `/etc/agents-cloud`, `/opt/agents-cloud`,
    `/var/lib/agents-cloud-m3-ca` and the `agents-cloud-cp` account and group.
 4. **Evidence.** Preserve a sanitized copy of the journal and receipts, then
-   remove `/var/lib/agents-cloud-m3`. Verify that every path, account, unit,
+   remove `/var/lib/agents-cloud-m3` and the 18 November tool directory
+   `/opt/agents-cloud-lab/m3-install-6754ca3c-20261118`, which holds the tool and
+   the `0666` uploaded public key. Verify that every path, account, unit,
    listener (18443) and the database are absent. Take a bounded parent
    comparison. Leave `/run/sshd` to `ssh.service`.
 

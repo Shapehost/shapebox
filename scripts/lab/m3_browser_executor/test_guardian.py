@@ -25,14 +25,25 @@ if sys.argv[1]=='rm':
  (root/'rm-called').touch()
  if failure=='progress':
   (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container '+'a'*64+' is already in progress');sys.exit(1)
+ if failure=='progress_name':
+  (root/'progress').write_text('0');sys.stderr.write('Error response from daemon: removal of container owned is already in progress');sys.exit(1)
+ if failure.startswith('progress_subject:'):
+  sys.stderr.write('Error response from daemon: removal of container '+failure.split(':',1)[1]+' is already in progress');sys.exit(1)
+ if failure=='progress_renamed':
+  (root/'name-gone').touch();sys.stderr.write('Error response from daemon: removal of container owned is already in progress');sys.exit(1)
  if failure=='not_found':
   (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
+ if failure=='not_found_exit0':
+  (root/'gone').touch();sys.stderr.write('Error response from daemon: No such container: owned\\n');sys.exit(0)
  sys.stderr.write('permission denied');sys.exit(1)
+subject=sys.argv[-1]
+if subject=='owned' and (root/'name-gone').exists():print('[]');sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
 if (root/'progress').exists():
  count=int((root/'progress').read_text())+1;(root/'progress').write_text(str(count))
  if count>=2:(root/'gone').touch()
-if (root/'gone').exists():sys.stderr.write('Error response from daemon: No such container: owned');sys.exit(1)
-print(json.dumps([{'Id':'a'*64,'Name':'/owned','Config':{'Labels':{'agents-cloud.m3.executor':'foreign' if failure=='foreign' else 'token'}}}]))
+if (root/'gone').exists() or (failure=='id_absent_early' and subject=='a'*64):print('[]');sys.stderr.write('Error response from daemon: No such container: '+subject);sys.exit(1)
+print(json.dumps([{'Id':'a'*64,'Name':'/renamed' if (root/'name-gone').exists() else '/owned','Config':{'Labels':{'agents-cloud.m3.executor':'foreign' if failure=='foreign' else 'token'}}}]))
+if subject not in ('owned','a'*64):sys.exit(3)
 ''')
             tool.chmod(0o700)
             (root / 'failure').write_text(failure)
@@ -54,6 +65,35 @@ print(json.dumps([{'Id':'a'*64,'Name':'/owned','Config':{'Labels':{'agents-cloud
     def test_pending_auto_removal_waits_for_verified_absence(self):
         result, removed = self.run_case('progress')
         self.assertTrue(removed)
+        self.assertTrue(result['container_absent'])
+        self.assertFalse(result['error'])
+    def test_pending_auto_removal_by_owned_name_waits_for_verified_absence(self):
+        # Docker 29.x names the container instead of its ID in this diagnostic.
+        result, removed = self.run_case('progress_name')
+        self.assertTrue(removed)
+        self.assertTrue(result['container_absent'])
+        self.assertFalse(result['error'])
+    def test_pending_removal_of_another_subject_refuses(self):
+        # Exact match only: no prefix, suffix, slash form, other ID or extra text.
+        for subject in ('foreign', 'owne', 'owned2', '/owned', 'b' * 64, 'a' * 12, 'owned (forced)'):
+            with self.subTest(subject=subject):
+                result, removed = self.run_case('progress_subject:' + subject)
+                self.assertTrue(removed)
+                self.assertFalse(result['removed'])
+                self.assertFalse(result['container_absent'])
+                self.assertTrue(result['error'])
+                self.assertEqual(result['error_stage'], 'remove')
+    def test_name_absence_requires_inspected_id_absence(self):
+        # Name gone while the inspected ID still exists under another name refuses.
+        result, removed = self.run_case('progress_renamed')
+        self.assertTrue(removed)
+        self.assertFalse(result['container_absent'])
+        self.assertTrue(result['error'])
+        self.assertEqual(result['error_stage'], 'verify_absence')
+    def test_docker29_forced_remove_of_missing_container_is_not_reported_removed(self):
+        result, removed = self.run_case('not_found_exit0')
+        self.assertTrue(removed)
+        self.assertFalse(result['removed'])
         self.assertTrue(result['container_absent'])
         self.assertFalse(result['error'])
     def test_non_container_and_foreign_absence_diagnostics_refuse(self):
