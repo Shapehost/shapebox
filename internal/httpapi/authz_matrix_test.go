@@ -197,6 +197,10 @@ var authzRoutes = []authzRoute{
 	// Bounded guest operations (guest_exec.go, guest_file.go, android.go).
 	{Method: "POST", Path: authzMachine("exec"), Class: authzProject, Body: `{"key":"authz-matrix","argv":["/bin/true"],"env":[],"cwd":"/","timeout_ms":1000,"max_output_bytes":1024}`},
 	{Method: "GET", Path: authzMachine("exec/{id}"), Class: authzProject, Resource: "exec"},
+	// Long-running guest exec jobs (guest_exec_job.go).
+	{Method: "POST", Path: authzMachine("exec-jobs"), Class: authzProject, Body: `{"key":"authz-matrix","argv":["/bin/true"],"env":[],"cwd":"/","max_runtime_ms":1000,"tail_bytes":16}`},
+	{Method: "GET", Path: authzMachine("exec-jobs/{id}"), Class: authzProject, Resource: "exec-job"},
+	{Method: "POST", Path: authzMachine("exec-jobs/{id}/cancel"), Class: authzProject, Body: authzEmpty, Resource: "exec-job"},
 	{Method: "POST", Path: authzMachine("files"), Class: authzProject, Body: `{"key":"authz-matrix","action":"get","name":"matrix.txt","size":0,"timeout_ms":1000}`},
 	{Method: "GET", Path: authzMachine("files/{id}"), Class: authzProject, Resource: "file"},
 	{Method: "POST", Path: authzMachine("android/actions"), Class: authzProject, Body: `{"key":"authz-matrix","action":"describe"}`},

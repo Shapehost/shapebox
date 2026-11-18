@@ -164,6 +164,8 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 }
 func machineError(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, machines.ErrExecJobActive):
+		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})
 	case errors.Is(err, machines.ErrExecRetirementPending):
 		writeJSON(w, 409, map[string]any{"error": "exec_retirement_pending", "admission_status": "not_admitted", "retryable": true})
 	case errors.Is(err, machines.ErrInvalid):

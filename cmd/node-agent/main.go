@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestexecjob"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -301,6 +302,12 @@ func run(args []string) error {
 		})
 		return r, e
 	})
+	client.SetRuntimeExecJob(func(ctx context.Context, path, action string, command guestexecjob.Command, grant executiongrant.Grant) (guestexecjob.Observation, error) {
+		r, _, _, e := helperCall(observability, ctx, "exec_job", telemetry.Correlation{Operation: command.JobID, Machine: command.MachineID, Node: command.NodeID, Generation: command.MachineGeneration}, func(ctx context.Context) (guestexecjob.Observation, error) {
+			return localhelper.RuntimeExecJob(ctx, path, localhelper.RuntimeExecJobRequest{Action: action, Command: command, Grant: grant})
+		})
+		return r, e
+	})
 	client.SetRuntimeFile(func(ctx context.Context, path string, command guestfile.Command, grant executiongrant.Grant) (guestfile.Result, error) {
 		r, _, _, e := helperCall(observability, ctx, "file", telemetry.Correlation{Operation: command.StartOperationID, Machine: command.MachineID, Node: command.NodeID}, func(ctx context.Context) (guestfile.Result, error) {
 			return localhelper.RuntimeFile(ctx, path, localhelper.RuntimeFileRequest{Command: command, Grant: grant})
@@ -444,6 +451,15 @@ func run(args []string) error {
 			}))
 		}()
 		defer func() { cancelWorker(); <-workerDone }()
+		jobCtx, cancelJobs := context.WithCancel(ctx)
+		jobsDone := make(chan struct{})
+		go func() {
+			defer close(jobsDone)
+			client.RunExecJobWorker(jobCtx, observability.onWorkerError("exec_job", func() {
+				fmt.Fprintln(os.Stderr, "Guest exec job reconciliation incomplete; retrying by observation")
+			}))
+		}()
+		defer func() { cancelJobs(); <-jobsDone }()
 	}
 	if args[0] == "run" && cfg.FileReconciliation {
 		workerCtx, cancelWorker := context.WithCancel(ctx)

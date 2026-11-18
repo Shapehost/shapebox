@@ -85,3 +85,38 @@ func (s *recoveryInventorySnapshot) inspectGuestExec(owner RecoveryOwnerProfile,
 	}
 	return nil
 }
+
+// inspectGuestExecJobs consumes the held snapshot of the long-running job
+// start journal. Like inspectGuestExec it never calls the live reader
+// (guestJobInventory removes expired intents). An intent proves only that a
+// start may have been sent; it carries no output or outcome.
+func (s *recoveryInventorySnapshot) inspectGuestExecJobs(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
+	base := "fleet/" + owner.OwnerOperationID + "/guest-exec-jobs"
+	if directory, ok := s.dirs[base]; ok && (directory.UID != 0 || directory.Mode != 0700) {
+		return inventoryFailure("guest exec job directory identity")
+	}
+	count := 0
+	for name, file := range s.files {
+		if !strings.HasPrefix(name, base+"/") {
+			continue
+		}
+		match := guestJobFile.FindStringSubmatch(strings.TrimPrefix(name, base+"/"))
+		if match == nil || file.node.Size > 65536 {
+			return inventoryFailure("guest exec job record name or bound")
+		}
+		if count++; count > guestJobLimit {
+			return inventoryFailure("guest exec job identity bound")
+		}
+		var in guestJobIntent
+		if e := s.consume(name, "intent", owner.OwnerOperationID, &in); e != nil {
+			return e
+		}
+		route, ok := routes[in.StartOperationID]
+		p, has := prepared[in.StartOperationID]
+		if in.Version != 1 || in.JobID != match[1] || !digestPattern.MatchString(in.CommandSHA256) || !guestEpochPattern.MatchString(in.AgentEpoch) || !checkpointTime(in.StartedAt) || !checkpointTime(in.RetainUntil) || !in.RetainUntil.After(in.StartedAt) || !ok || route.Owner != owner.OwnerOperationID || !has || p.OperationID != in.StartOperationID {
+			return inventoryFailure("guest exec job intent binding")
+		}
+		s.edge("command_parent", name, "fleet/"+in.StartOperationID+".json")
+	}
+	return nil
+}

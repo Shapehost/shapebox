@@ -4,11 +4,14 @@ package guestprotocol
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"sort"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
@@ -33,6 +36,8 @@ type Request struct {
 	Exec           *ExecRequest           `json:"exec,omitempty"`
 	Clock          *ClockRequest          `json:"clock,omitempty"`
 	File           *guestfile.Command     `json:"file,omitempty"`
+	// ExecJob is accepted only in version-2 frames (ExecJobProtocolVersion).
+	ExecJob *ExecJobRequest `json:"exec_job,omitempty"`
 }
 type ClockRequest struct {
 	UnixSeconds int64 `json:"unix_seconds"`
@@ -67,7 +72,56 @@ type Response struct {
 	Exec                 *ExecResult               `json:"exec,omitempty"`
 	Clock                *ClockRequest             `json:"clock,omitempty"`
 	File                 *guestfile.Result         `json:"file,omitempty"`
+	ExecJob              *ExecJobStatus            `json:"exec_job,omitempty"`
 }
+
+// Long-running exec job frames (protocol version 2). A version-1 frame never
+// carries these fields, so every version-1 request and response keeps its
+// exact existing encoding. Ops: exec_job_start, exec_job_status,
+// exec_job_cancel. Status and cancel carry only job_id and agent_epoch.
+const ExecJobProtocolVersion = 2
+
+type ExecJobRequest struct {
+	JobID        string   `json:"job_id"`
+	AgentEpoch   string   `json:"agent_epoch"`
+	Argv         []string `json:"argv,omitempty"`
+	UID          *uint32  `json:"uid,omitempty"`
+	GID          *uint32  `json:"gid,omitempty"`
+	Env          []string `json:"env,omitempty"`
+	Cwd          string   `json:"cwd,omitempty"`
+	MaxRuntimeMS int64    `json:"max_runtime_ms,omitempty"`
+	TailBytes    int      `json:"tail_bytes,omitempty"`
+}
+
+// ExecJobStatus is the guest's bounded view of one job. Stdout and Stderr are
+// the most recent tail_bytes of each stream; the byte counters are totals.
+type ExecJobStatus struct {
+	JobID           string `json:"job_id"`
+	AgentEpoch      string `json:"agent_epoch"`
+	RequestSHA256   string `json:"request_sha256"`
+	State           string `json:"state"`
+	ExitCode        *int   `json:"exit_code,omitempty"`
+	Stdout          []byte `json:"stdout,omitempty"`
+	Stderr          []byte `json:"stderr,omitempty"`
+	StdoutBytes     int64  `json:"stdout_bytes"`
+	StderrBytes     int64  `json:"stderr_bytes"`
+	Truncated       bool   `json:"truncated"`
+	CancelRequested bool   `json:"cancel_requested"`
+	Replayed        bool   `json:"replayed"`
+	ElapsedMS       int64  `json:"elapsed_ms"`
+}
+
+// ExecJobRequestSHA256 is the guest's identity for a start payload: the JSON
+// encoding with the environment sorted. The guest stores it to make starts
+// idempotent; the host recomputes it to bind a status to its exact command.
+func ExecJobRequestSHA256(q ExecJobRequest) string {
+	q.Env = append([]string{}, q.Env...)
+	sort.Strings(q.Env)
+	raw, _ := json.Marshal(q)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
 type ExecResult struct {
 	Stdout    []byte `json:"stdout,omitempty"`
 	Stderr    []byte `json:"stderr,omitempty"`

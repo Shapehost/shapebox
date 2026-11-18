@@ -185,6 +185,10 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.serveExec(w, r)
 		return
 	}
+	if r.URL.Path == "/v1/linux-runtime/exec-job" {
+		h.serveExecJob(w, r)
+		return
+	}
 	if r.URL.Path == "/v1/linux-runtime/authorized-stop" {
 		h.serveAuthorizedStop(w, r)
 		return

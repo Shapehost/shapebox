@@ -240,6 +240,11 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if _, e = db.ExecContext(ctx, `UPDATE machine_execs SET issued_at=issued_at-interval '6 minutes',expires_at=expires_at-interval '6 minutes',private_until=private_until-interval '6 minutes' WHERE id=$1`, exec.ID); e != nil {
 		t.Fatal(e)
 	}
+	job, _, e := store.AdmitExecJob(ctx, f.owner.id, f.projectA, f.machine, "fixture", machines.ExecJobInput{Argv: []string{"/bin/true"}, Env: []string{}, Cwd: "/", MaxRuntimeMS: 1000, TailBytes: 16})
+	if e != nil {
+		t.Fatal("exec job", e)
+	}
+	f.resources["exec-job"] = job.ID
 	file, _, e := store.AdmitFile(ctx, f.owner.id, f.projectA, f.machine, "fixture", machines.FileInput{Action: "get", Name: "matrix.txt", TimeoutMS: 1000})
 	if e != nil {
 		t.Fatal("file", e)

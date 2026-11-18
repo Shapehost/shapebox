@@ -3,6 +3,7 @@ package machines
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"time"
 )
 
@@ -85,7 +86,11 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 	if reason == "" {
 		return tx.Commit()
 	}
-	if _, _, e = s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID); e != nil {
+	if _, _, e = s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID); errors.Is(e, ErrExecJobActive) {
+		// A running guest exec job defers idle and max-runtime suspension
+		// until it ends; its own runtime is bounded. Keep the scan rotation.
+		return tx.Commit()
+	} else if e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_idle_policies SET suspension_reason=$2 WHERE machine_id=$1`, machine, reason); e != nil {

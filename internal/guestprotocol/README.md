@@ -10,6 +10,48 @@ Eight connections maximum, 35-second connection deadline, 500ms pipe-drain WaitD
 
 The vsock wrapper uses Linux raw sockaddr_vm socket calls and Go's pollable os.File deadlines. Supported builds: linux/amd64 and linux/arm64. Tests exercise strict framing, malformed input, explicit identity, non-interpolated argv, output/timeout bounds and environment rejection. Kernel-level vsock reachability must additionally be tested in the actual microVM.
 
+## Protocol v2: long-running exec jobs
+
+Version-1 frames, including `exec`, are unchanged byte for byte. When the
+listener runs the job manager (every `Serve*` entry point), the version-1 `ready`
+response appends two capabilities: `protocol-v2` and `exec-job-v1`. A host must
+see both before it sends any version-2 frame. A guest without them gets nothing
+more, and the host records a typed `unsupported_by_guest` refusal. The host
+never falls back to the bounded exec. A v1-only agent refuses a version-2 frame
+before any handler runs: its strict decoder rejects the unknown `exec_job`
+field (`invalid_frame`).
+
+Version-2 frames carry `op` `exec_job_start`, `exec_job_status` or
+`exec_job_cancel`. `id` must equal `exec_job.job_id` (32 lowercase hex), and
+`exec_job.agent_epoch` must equal the listener epoch from `ready`
+(`pty_agent_epoch`); otherwise the answer is `stale_incarnation`. Start carries
+the absolute argv, explicit numeric uid/gid, environment (empty means empty),
+absolute cwd, `max_runtime_ms` (1000–21600000) and `tail_bytes` (1–8192 per
+stream). Status and cancel carry nothing else. Any other payload is
+`invalid_request`. Responses have version 2 and `exec_job` status: `state`
+(`running`, `exited`, `canceled`, `timed_out`, `start_failed`), `exit_code`,
+the most recent `tail_bytes` of stdout and stderr, total byte counters,
+`truncated`, `cancel_requested`, `elapsed_ms`, `request_sha256` and
+`agent_epoch`. Errors: `exec_job_not_found`, `exec_job_busy`,
+`exec_job_conflict` and `invalid_exec_job`.
+
+Jobs belong to the listener's work lifetime, not to a connection. Start is
+idempotent by job ID. An identical payload (SHA-256 of the JSON with the
+environment sorted, `ExecJobRequestSHA256`) returns the existing job with
+`replayed: true`; a different payload is `exec_job_conflict`. At most 4 jobs
+run and 32 records are kept. Finished records are kept 1 hour, and the oldest
+finished record is evicted when the table is full. The hard runtime is a
+SIGKILL to the process group. Cancel sends SIGTERM to the group, then SIGKILL
+after 2 s. Agent shutdown kills every job and waits up to 2 s. Leftover group
+members are killed when the leader exits. A process that deliberately leaves
+its group is not contained (no per-job cgroup). Output keeps draining after the
+tail is full.
+
+Tests: `exec_job_linux_test.go` (negotiation and v1 encoding, old-guest refusal,
+a 45 s job beyond the bounded exec cap, truncation, cancel with and without
+SIGTERM handling, hard-runtime kill, concurrency cap and eviction, start
+failure, shutdown reaping).
+
 ## Host clock correction
 
 After restore, a trusted host can send `{"version":1,"id":"clock","op":"clock_sync","clock":{"unix_seconds":1793923200,"nanoseconds":123456789}}`. Seconds must be at least 2020-01-01 UTC and strictly before 2100-01-01 UTC; nanoseconds must be 0–999999999. Missing/invalid clock payloads and mixed exec/clock payloads are rejected. This operation must remain host control traffic, never a tenant-facing clock-setting API.

@@ -18,7 +18,7 @@ import (
 // Worker kinds are a closed enumeration; no machine, operation or node
 // identifier is ever a label value.
 var nodeWorkerKinds = []string{
-	"publication", "publication_restore", "snapshot", "checkpoint", "resume_disposal", "exec", "file",
+	"publication", "publication_restore", "snapshot", "checkpoint", "resume_disposal", "exec", "exec_job", "file",
 	"file_stream_relay", "preview_relay", "desktop_relay", "terminal_relay", "lifecycle_reconcile", "runtime_reconcile",
 }
 

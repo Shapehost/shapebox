@@ -47,6 +47,8 @@ var rebootFenceExemptTables = map[string]string{
 	// accounts and users, never by a machine.
 	"request_limit_cells":  "shared request-rate budget cells; no machine lineage",
 	"request_limit_secret": "shared request-rate digest key; no machine lineage",
+	// Long-running guest exec jobs (0066) are keyed by machine_id directly.
+	"machine_exec_jobs": "long-running guest exec jobs of one machine; own reboot fence trigger",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

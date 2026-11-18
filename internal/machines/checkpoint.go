@@ -140,6 +140,9 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e = snapshotCaptureAbsent(ctx, tx, machine); e != nil {
 		return empty, false, e
 	}
+	if e = execJobsAbsent(ctx, tx, machine, c.OperationID); e != nil {
+		return empty, false, e
+	}
 	var active bool
 	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE machine_id=$1 AND state IN ('discovering','suspending','suspended','resuming','collecting'))`, machine).Scan(&active); e != nil {
 		return empty, false, e

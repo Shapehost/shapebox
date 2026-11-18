@@ -22,6 +22,8 @@ type Store struct {
 	// after an execution signing key rotation. They never sign or authorize
 	// fresh work. See execution_key_rotation.go.
 	retiredExecutionKeys []string
+	// execJobMaxRuntime is the configured job runtime maximum (0: default).
+	execJobMaxRuntime time.Duration
 }
 
 func NewStore(db *sql.DB) *Store { return &Store{db: db} }

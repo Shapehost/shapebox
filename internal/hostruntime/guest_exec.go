@@ -392,6 +392,9 @@ func (m *PersistentManager) cancelGuestExec() error {
 		m.desktop.Close()
 		m.desktop = nil
 	}
+	if e := m.cancelGuestJobCalls(); e != nil {
+		return e
+	}
 	if m.execActive == nil {
 		return nil
 	}

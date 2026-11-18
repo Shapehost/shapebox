@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestexecjob"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"math"
 	"time"
@@ -109,6 +110,10 @@ func (s *Store) Stop(ctx context.Context, actor, project, machine, key string) (
 		return empty, false, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE machines SET desired_state='stopped',desired_revision=desired_revision+1 WHERE id=$1`, machine); e != nil {
+		return empty, false, e
+	}
+	// Stopping ends the guest: its long-running jobs end with it.
+	if e = endExecJobs(ctx, tx, machine, guestexecjob.ErrorMachineStopped); e != nil {
 		return empty, false, e
 	}
 	payload, _ := json.Marshal(d)
