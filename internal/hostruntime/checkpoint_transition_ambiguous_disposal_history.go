@@ -12,7 +12,7 @@ type transitionAmbiguousDisposalIntent struct {
 }
 
 func (i transitionAmbiguousDisposalIntent) validFor(c TransitionAmbiguousDisposalCommand) bool {
-	return i.Version == 1 && c.Valid() && i.Command.SHA256() == c.SHA256() && i.QuarantineSHA256 == c.Retirement.QuarantineSHA256 && checkpointPrelaunchBounded(i)
+	return i.Version == 1 && c.Valid() && i.Command.SHA256() == c.digest() && i.QuarantineSHA256 == c.Retirement.QuarantineSHA256 && checkpointPrelaunchBounded(i)
 }
 
 func verifyTransitionAmbiguousDisposalHistory(workspace string, r TransitionAmbiguousDisposalResult) error {

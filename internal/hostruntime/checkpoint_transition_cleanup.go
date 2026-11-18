@@ -38,6 +38,11 @@ func (c TransitionCollectCommand) SHA256() string {
 	if !c.Valid() {
 		return ""
 	}
+	return c.digest()
+}
+
+// digest is SHA256 for a command the caller has already validated.
+func (c TransitionCollectCommand) digest() string {
 	return checkpointPrelaunchHash("agents-cloud/checkpoint-transition-collect-command/v1", c)
 }
 
@@ -55,7 +60,22 @@ type TransitionCollectResult struct {
 }
 
 func (r TransitionCollectResult) ValidFor(c TransitionCollectCommand) bool {
-	if !transitionCleanupBounded(r) || r.Version != 1 || !c.Valid() || r.Command.SHA256() != c.SHA256() || !r.Collection.Valid() || r.Collection.Manifest.SHA256() != c.Resume.Command.ManifestSHA256 || !r.ArtifactsRemoved || !r.BackingRemoved || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Collection.CollectedAt) || r.Collection.CollectedAt.Before(c.IssuedAt) {
+	if !transitionCleanupBounded(r) || r.Version != 1 || !c.Valid() || r.Command.SHA256() != c.digest() {
+		return false
+	}
+	return r.validForValid(c)
+}
+
+// validSelf is ValidFor(r.Command). The embedded command is the bound command,
+// so it is validated once; r.Command.SHA256() == c.SHA256() holds trivially.
+func (r TransitionCollectResult) validSelf() bool {
+	return transitionCleanupBounded(r) && r.Version == 1 && r.Command.Valid() && r.validForValid(r.Command)
+}
+
+// validForValid is the remainder of ValidFor for a validated command c that
+// r.Command has been bound to by the caller.
+func (r TransitionCollectResult) validForValid(c TransitionCollectCommand) bool {
+	if !r.Collection.Valid() || r.Collection.Manifest.SHA256() != c.Resume.Command.ManifestSHA256 || !r.ArtifactsRemoved || !r.BackingRemoved || !checkpointTime(r.CompletedAt) || r.CompletedAt.Before(r.Collection.CollectedAt) || r.Collection.CollectedAt.Before(c.IssuedAt) {
 		return false
 	}
 	o, want := r.Collection.Ownership, c.ExpectedOwnership
@@ -66,7 +86,7 @@ func (r TransitionCollectResult) ValidFor(c TransitionCollectCommand) bool {
 	return o.SHA256() == want.SHA256()
 }
 func (r TransitionCollectResult) SHA256() string {
-	if !r.ValidFor(r.Command) {
+	if !r.validSelf() {
 		return ""
 	}
 	return transitionCleanupHash("agents-cloud/checkpoint-transition-collect-result/v1", r)
