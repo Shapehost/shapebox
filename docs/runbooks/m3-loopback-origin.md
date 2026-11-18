@@ -108,6 +108,31 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
+**One live desktop attachment per machine, PR #435 (reviewed; pins pending).**
+[Rerun 6](../reports/m3-lab02-step3-rerun6-2026-11-18.md) failed at
+`viewer_gateway_refusal`. The control plane allows one live desktop attachment
+per machine across every session and mode (`internal/machines/desktop_ticket.go`).
+The adapter attached the viewer while the operator's control stream was still
+attached, so the viewer's ticket was refused. The fix changes the adapter, the
+adapter pin in `stage.py` and the synthetic control plane
+(`memory_probe_fake.mjs`), which now enforces the same rule and the product's
+ticket and session limits:
+
+- the operator releases control before the viewer attaches;
+- the operator attaches control again for `desktop_revocation`;
+- an attach that follows a release waits 4 s, because the gateway releases an
+  attachment up to ~3 s after the stream closes;
+- only a socket the gateway upgraded and dropped before any byte (the untyped
+  busy refusal) is retried, once, 5 s later, and only after a release. An upgrade
+  rejection, a refused ticket or a refused first attach fails at once;
+- a refused ticket stays unconsumed for 30 s and a session holds at most two, so
+  a retry that would need a third waits for the older one to expire.
+
+`executor.py`, `guardian.py`, `entry.mjs` and `validate.py` are unchanged. The
+rows below stay the current pins until a follow-up fills the adapter and
+`stage.py` rows from the merge commit. Before the next rerun, restage,
+revalidate and run `memory_probe.py` on the new adapter.
+
 **Current pins: desktop control readiness and crash signal, PR #417 (head
 `9ea7919c`, merge `78718e18`; adapter `0387f262…`, `stage.py` `6156fa6e…`).
 Verified from the files at the merge commit and unchanged at `930cfc6a` (PR #415

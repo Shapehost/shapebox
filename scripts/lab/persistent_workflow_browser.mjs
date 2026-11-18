@@ -169,7 +169,7 @@ export function transferOutcome(s,previousId,action){
 // panel (evidence/m3-desktop-integration/desktop-r7-initial.png).
 export const launchStrategies=Object.freeze(['ctrl_alt_t','dock_terminal','alt_f2']);
 export const dockTerminal=Object.freeze({width:1280,height:800,point:Object.freeze([568,776])});
-export const desktopTiming=Object.freeze({idleMs:1200,sampleMs:200,launcherMs:6000,windowMs:25000,markerMs:12000,probeGapMs:1000,firefoxMs:60000,firefoxGapMs:2000,captureMs:4000});
+export const desktopTiming=Object.freeze({idleMs:1200,sampleMs:200,launcherMs:6000,windowMs:25000,markerMs:12000,probeGapMs:1000,firefoxMs:60000,firefoxGapMs:2000,captureMs:4000,releaseSettleMs:4000,attachRetryMs:5000,ticketTtlMs:30000});
 // 64x40 cells (20x20 px at 1280x800). A window is a connected changed region of
 // at least 8% of the cells (an 80x24 xfce4-terminal is about 40%); the collapsed
 // launcher needs 1%. Settled: at most 2% of the region's cells change between
@@ -226,7 +226,7 @@ const firefoxContent='{ found=0; for p in /proc/[0-9]*; do test -r "$p/cmdline" 
 const killed=source=>Object.assign(Error('browser process killed ('+source+')'),{code:'BROWSER_PROCESS_KILLED'});
 
 export class BrowserAdapter{
- constructor(loader=loadBrowser,memory=memorySnapshot,timing=desktopTiming){this.loader=loader;this.memory=memory;this.timing=timing;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.crashSource=null;this.crashed=new WeakSet();this.released=new WeakSet();this.aborted=null;this.rejectCrash=null;this.disconnected=false;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this._step=null;this.desktopTrace=null;this.negative=false;this.keepalive=null;this.controlKeepalive=null;this.closed=false;}
+ constructor(loader=loadBrowser,memory=memorySnapshot,timing=desktopTiming){this.loader=loader;this.memory=memory;this.timing=timing;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.crashSource=null;this.crashed=new WeakSet();this.released=new WeakSet();this.aborted=null;this.rejectCrash=null;this.disconnected=false;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this._step=null;this.desktopTrace=null;this.desktopAttaches=[];this.refusedTickets=new Map();this.negative=false;this.keepalive=null;this.controlKeepalive=null;this.closed=false;}
  get stage(){return this._stage;}
  // After a crash the abandoned stage work cannot advance (or write evidence):
  // its next stage transition throws the crash error.
@@ -360,7 +360,52 @@ export class BrowserAdapter{
   throw Object.assign(Error('desktop control marker not observed after '+trace.attempts.length+' launch attempts'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
  }
  async currentDesktop(page){return page.evaluate(()=>{const r=[...window.__workflowSockets].reverse().find(x=>x.url.includes('/desktops/')&&x.opened&&!x.closed);if(!r)return null;return {index:window.__workflowSockets.indexOf(r),url:r.url,openedAt:r.openedAt,messages:r.messages};});}
- async connectDesktop(page,q,mode){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
+ // The control plane grants one live desktop attachment per machine across every
+ // session and mode (internal/machines/desktop_ticket.go). The gateway releases
+ // an attachment only after its stream ends, up to ~3 s after the browser socket
+ // closed (relay join, node close, then release), so an attach that follows a
+ // release first waits releaseSettleMs from that close.
+ //
+ // Refusals are untyped, so the adapter classifies what it can see. Retried at
+ // most once, and only for an attach that follows a release: a socket the
+ // gateway upgraded and then dropped before sending any byte (the ticket-consume
+ // refusal, which is how a busy machine is refused). Never retried: an HTTP
+ // upgrade rejection (origin, session, authorization or stream capacity are all
+ // checked before the upgrade), a stream that closed after carrying data, a
+ // client-side close, a failed ticket issuance, or any refusal of a phase's first
+ // attach (no earlier attachment of this run can hold the machine). No stage
+ // that expects a refusal (viewer input, foreign attach, stale or deleted
+ // session) uses this helper.
+ //
+ // A refused ticket stays unconsumed until it expires (ticketTtlMs) and a
+ // desktop session holds at most 2 unconsumed tickets, so the retry waits for
+ // an earlier refused ticket of the same session to expire when it would be the
+ // third. Console errors of a refused attempt do not count against
+ // console_clean. Every attach is recorded in desktopAttaches (evidence).
+ async attachDesktop(page,released=null){
+  const t=this.timing,record={stage:this.stage,attempts:0,refused:[]};this.desktopAttaches.push(record);
+  const until=async at=>{const ms=at-Date.now();if(ms>0)await page.waitForTimeout(ms);};
+  if(released!==null)await until(released+t.releaseSettleMs);
+  for(let attempt=1;;attempt++){
+   const before=await page.evaluate(()=>window.__workflowSockets.length),failures=this.failures;record.attempts=attempt;
+   await page.locator('#desktop-connect').click();
+   const r=await (await page.waitForFunction(before=>{
+    const s=window.__workflowSockets.slice(before).find(x=>x.url.includes('/desktops/'));
+    if(!s)return document.querySelector('#desktop-status').textContent.startsWith('Desktop unavailable')?{outcome:'ticket_refused'}:false;
+    if(s.closed)return {outcome:!s.opened?'upgrade_rejected':s.clientClose?'client_closed':s.messages>0?'closed_after_data':'refused',url:s.url};
+    return s.opened&&document.querySelector('#desktop-status').textContent.startsWith('Connected')?{outcome:'connected'}:false;
+   },before)).jsonValue();
+   if(r.outcome==='connected')return attempt;
+   record.refused.push(r.outcome);
+   assert(r.outcome==='refused','desktop attach failed: '+r.outcome+' (not retried)');
+   assert(released!==null,'desktop attach refused with no earlier attachment to release (not retried)');
+   assert(attempt<2,'desktop attach refused twice (one live attachment per machine)');
+   this.failures=failures;
+   const now=Date.now(),refused=(this.refusedTickets.get(r.url)||[]).filter(at=>at+t.ticketTtlMs>now);refused.push(now);this.refusedTickets.set(r.url,refused);
+   await until(Math.max(now+t.attachRetryMs,refused.length>=2?refused[refused.length-2]+t.ticketTtlMs+1000:0));
+  }
+ }
+ async connectDesktop(page,q,mode,released=null){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await this.attachDesktop(page,released);await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
  async closedSocket(page,index,unsolicited=false,notBefore=0){await page.waitForFunction(({index,unsolicited,notBefore})=>{const r=window.__workflowSockets[index];return r?.closed&&r.closedAt>=notBefore&&(!unsolicited||!r.clientClose);},{index,unsolicited,notBefore},{timeout:20000});}
  async terminalPersistence(page,q,checks){
   this.stage='terminal_persistence';await this.terminal(page,q);checks.terminal_authenticated=true;
@@ -412,10 +457,15 @@ export class BrowserAdapter{
   const page=this.pages.operator,viewer=this.pages.viewer;let control=await this.desktopControl(page,q,checks);
   this.stage='desktop_renewal';const started=Date.now();while(Date.now()-started<41000){await page.evaluate(index=>{const r=window.__workflowSockets[index];if(r.closed)throw Error('desktop closed');r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index);await page.waitForTimeout(5000);}
   assert(await this.currentDesktop(page));checks.renewed_over_40_seconds=true;
-  await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);checks.disconnect_closed=true;await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));const reconnected=await this.currentDesktop(page);assert(reconnected&&reconnected.url===control.url&&reconnected.index!==control.index);if(q.phase==='initial')checks.reconnected_stream_active=true;control=reconnected;
-  this.stage='viewer_gateway_refusal';await this.select(viewer,q);const view=await this.connectDesktop(viewer,q,'view');checks.viewer_rendered=true;
-  this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);assert(await this.currentDesktop(page));checks.viewer_input_refused=true;}finally{this.negative=false;}
-  this.stage='desktop_revocation';const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
+  await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);checks.disconnect_closed=true;await this.attachDesktop(page,Date.now());const reconnected=await this.currentDesktop(page);assert(reconnected&&reconnected.url===control.url&&reconnected.index!==control.index);if(q.phase==='initial')checks.reconnected_stream_active=true;control=reconnected;
+  // One live attachment per machine: the operator releases control before the
+  // viewer attaches, and attaches control again for the revocation check.
+  // The viewer's hostile input must close only the viewer's own stream; with
+  // one attachment per machine there is no concurrent operator stream to keep.
+  this.stage='viewer_gateway_refusal';await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);const operatorReleased=Date.now();
+  await this.select(viewer,q);const view=await this.connectDesktop(viewer,q,'view',operatorReleased);checks.viewer_rendered=true;
+  let viewerClosed;this.negative=true;try{await viewer.evaluate(index=>window.__workflowSockets[index].socket.send(new Uint8Array([4,1,0,0,0,0,0,65])),view.index);await this.closedSocket(viewer,view.index,true);viewerClosed=Date.now();checks.viewer_input_refused=true;}finally{this.negative=false;}
+  this.stage='desktop_revocation';await this.attachDesktop(page,viewerClosed);const restored=await this.currentDesktop(page);assert(restored&&restored.url===control.url&&restored.index!==control.index);control=restored;const path=new URL(control.url).pathname.replace(/\/attach$/,'');const revoked=await this.api(page,path,'DELETE',{});assert.equal(revoked.status,200);await this.closedSocket(page,control.index,true);checks.revocation_closed=true;
  }
  async crossProject(q,checks){
   this.stage='cross_project';const op=this.pages.operator,foreign=this.pages.foreign;
@@ -463,7 +513,7 @@ export class BrowserAdapter{
   assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
   this.stage='lifecycle_probe';await this.startProbe(q);
   const png=await this.screenshot(this.pages.operator);this.stage='evidence';const image=join(dirname(requestPath),q.phase+'-browser.png');this.live();await writeFile(image,png,{flag:'wx',mode:0o600});
-  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
+  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',desktop_attaches:this.desktopAttaches,checks}),{flag:'wx',mode:0o600});
  }
  // Abandoned work (after a crash rejected the phase) never writes evidence.
  live(){if(this.aborted)throw this.aborted;}
@@ -490,7 +540,7 @@ export class BrowserAdapter{
  }
  async phase(requestPath,nonce){
   await privateFile(dirname(requestPath),true);const q=validateRequest(await readPrivate(requestPath));assert(q.receipt_id===nonce,'transport nonce differs');assert(dirname(q.receipt_path)===dirname(requestPath),'receipt escapes private run');validateNext(this.previous,q);const checks={};
-  this.run={phase:q.phase,receipt_id:q.receipt_id,started:Date.now(),path:join(dirname(requestPath),q.phase+'-browser-progress.json'),admission:null};this.desktopTrace=null;
+  this.run={phase:q.phase,receipt_id:q.receipt_id,started:Date.now(),path:join(dirname(requestPath),q.phase+'-browser-progress.json'),admission:null};this.desktopTrace=null;this.desktopAttaches=[];
   this.ticker=setInterval(()=>this.report(),5000);this.ticker.unref?.();
   try{
    // Deletion only closes resources, so it is never refused for memory.
@@ -506,7 +556,7 @@ export class BrowserAdapter{
    // Captures are bounded; the record holds no cookie, ticket or password.
    const stage=this._stage,step=this._step,directory=dirname(requestPath),memory=await this.memory().catch(()=>null);
    const captured=await this.capture(directory,q.phase,stage).catch(e=>({screenshot:null,framebuffer:null,capture_errors:[sanitizeError(e,200)]}));
-   const record={completed:false,stage,step,classification:failureClassification(error,this.crashes),error:sanitizeError(error),receipt_id:nonce,renderer_crashes:this.crashes,crash_source:this.crashSource,elapsed_ms:Date.now()-this.run.started,recorded_at:new Date().toISOString(),desktop:this.desktopTrace,...captured,memory};
+   const record={completed:false,stage,step,classification:failureClassification(error,this.crashes),error:sanitizeError(error),receipt_id:nonce,renderer_crashes:this.crashes,crash_source:this.crashSource,elapsed_ms:Date.now()-this.run.started,recorded_at:new Date().toISOString(),desktop:this.desktopTrace,desktop_attaches:this.desktopAttaches,...captured,memory};
    try{await writeFile(join(directory,q.phase+'-browser-failure.json'),JSON.stringify(record),{flag:'wx',mode:0o600});}
    finally{this.stage='failed';await this.close().catch(()=>{});}
    throw Error('browser acceptance failed');

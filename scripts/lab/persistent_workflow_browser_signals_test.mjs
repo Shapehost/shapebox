@@ -38,7 +38,19 @@ test('machine row buttons match the dashboard labels and viewer restriction',()=
 
 test('connected-status prefixes are produced only by the connected states',()=>{
  const waits=[...code.matchAll(/querySelector\('#([a-z-]+)'\)\.textContent\.startsWith\('([^']+)'\)/g)].map(m=>[m[1],m[2]]);
- assert.deepEqual(waits.map(w=>w.join(':')).sort(),['desktop-status:Connected','desktop-status:Connected','terminal-status:Connected.']);
+ assert.deepEqual(waits.map(w=>w.join(':')).sort(),['desktop-status:Connected','desktop-status:Desktop unavailable','terminal-status:Connected.']);
+ // attachDesktop() reads 'Desktop unavailable' only while no new desktop socket
+ // exists: the dashboard shows it when ticket issuance (or session creation)
+ // fails, never for a socket failure, which reads 'Desktop connection unavailable.'.
+ const unavailable=[...desktopUI.matchAll(/state\('(Desktop unavailable[^']*)'\)/g)].map(m=>m[1]).sort();
+ assert.deepEqual(unavailable,['Desktop unavailable. Retry explicitly or dismiss the panel.','Desktop unavailable. Retry the same session explicitly.']);
+ assert(desktopUI.includes("socket.onerror=()=>{if(this.socket===socket){this.disconnect();this.state('Desktop connection unavailable.');}};"));
+ // Every desktop attach goes through attachDesktop(): Connected only with a new open
+ // desktop socket; a refused attach is that new socket closing, after which the
+ // panel is disconnected and Connect is enabled again.
+ assert.equal([...code.matchAll(/locator\('#desktop-connect'\)\.click\(\)/g)].length,1,'desktop attaches must use attachDesktop()');
+ assert(desktopUI.includes("socket.onclose=()=>{if(this.socket===socket){this.disconnect();this.state('Disconnected. Reconnect checks this session again.');}};"));
+ assert(desktopUI.includes("this.el('desktop-connect').disabled=this.busy||!!this.socket||this.rotationBlocked;"));
  const messages=vm.runInNewContext('('+terminalUI.match(/const messages=(\{.*?\});this\.el\(/)[1].replace(/this\.hasSession\?'[^']*':/,'')+')');
  assert(messages.connected.startsWith('Connected.'));for(const [k,v] of Object.entries(messages))if(k!=='connected')assert(!v.startsWith('Connected.'),k);
  const literals=[...desktopUI.matchAll(/'(Connected[^']*)'/g)].map(m=>m[1]);
@@ -74,9 +86,11 @@ test('desktop transport paths and protocol match the dashboard and gateway',()=>
 
 test('every adapter wait is covered by a contract above',()=>{
  const waits=[...code.matchAll(/waitForFunction\(/g)];
- // 3 connected-status prefixes, 2 terminal output markers (WF_DONE_ and the
- // WF_OK_/WF_NO_ predicate), 1 socket-close observer.
- assert.equal(waits.length,6,'new adapter wait: add its dashboard contract to this test');
+ // 2 status waits (terminal Connected., and every desktop attach in
+ // attachDesktop: Connected, or Desktop unavailable on a refused ticket),
+ // 2 terminal output markers (WF_DONE_ and the WF_OK_/WF_NO_ predicate),
+ // 1 socket-close observer.
+ assert.equal(waits.length,5,'new adapter wait: add its dashboard contract to this test');
  // Both terminal waits look for token+nonce, which the typed command never
  // contains contiguously: the shell prints the token and nonce as one word.
  assert(code.includes(`printf '\\\\n%s%s\\\\n' 'WF_DONE_' "+shell(nonce)`)&&code.includes(`printf '\\\\n%s%s\\\\n' \\"$r\\" "+shell(nonce)`),'terminal markers must be printed, not typed');
