@@ -574,7 +574,7 @@ func (f *PersistentFleet) LookupCheckpointResumeRetirement(ctx context.Context, 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lock == nil {
-		m.lock, e = persistentLock(m.p.Workspace)
+		m.lock, e = persistentProfileLock(m.p)
 		if e != nil {
 			return z, false, e
 		}

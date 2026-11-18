@@ -248,6 +248,13 @@ func (s *Store) AuthorizeExecRetirement(ctx context.Context, leaf *x509.Certific
 		return zero, ErrConflict
 	}
 	h, _ := c.SHA256()
+	var machine string
+	if e = tx.QueryRowContext(ctx, `SELECT machine_id FROM exec_helper_retirements WHERE owner_operation_id=$1`, c.OwnerOperationID).Scan(&machine); e != nil {
+		return zero, e
+	}
+	if e = rebootUnfenced(ctx, tx, machine); e != nil {
+		return zero, e
+	}
 	grant, e := s.signer.SignExecRetirement(h, c.NodeID, c.NodeGenerationSHA256, c.OwnerOperationID, c.RetirementID, time.Now())
 	if e != nil {
 		return zero, e

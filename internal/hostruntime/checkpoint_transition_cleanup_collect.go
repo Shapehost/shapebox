@@ -97,7 +97,7 @@ func (m *PersistentManager) CollectTransitionCheckpoint(ctx context.Context, c T
 	}
 	if m.lock == nil {
 		var err error
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return z, err
 		}

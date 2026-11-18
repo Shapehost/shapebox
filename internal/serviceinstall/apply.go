@@ -107,6 +107,9 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e := ValidatePlan(p); e != nil {
 		return result, e
 	}
+	if e := verifyRebootRecoveryDirectories(p); e != nil {
+		return result, e
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
 	if _, e := verifyAccount(ctx); e != nil {
@@ -462,6 +465,9 @@ func generatedHelperConfig(p Plan) map[string]any {
 		}
 	}
 
+	if p.Config.RebootRecovery != nil {
+		helper["reboot_recovery"] = map[string]any{"state_directory": p.Config.RebootRecovery.StateDirectory, "allowed_parents": p.Config.RebootRecovery.AllowedParents, "state_directory_identity": map[string]uint64{"device": p.RebootRecovery.State.Device, "inode": p.RebootRecovery.State.Inode}}
+	}
 	if p.Config.ResourceEnvelope {
 		helper["resource_policy"] = p.Config.ResourcePolicy
 	}

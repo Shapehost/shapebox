@@ -59,6 +59,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 		if err != nil {
 			return err
 		}
+		profile = withRebootRecoveryFence(c, profile)
 		fence = func(ctx context.Context, id string) (hostruntime.FenceReceipt, error) {
 			return hostruntime.Fence(ctx, profile, id)
 		}
@@ -124,6 +125,11 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
 				runtime = &runtimeHandler{manager: manager, trust: trust, generation: generation, transitionPolicy: policy, transitionContext: func(ctx context.Context) context.Context { return resourceContext(ctx, c) }}
 			}
+		}
+		if runtime != nil && c.RebootRecovery != nil {
+			runtime.rebootRecovery = &hostruntime.RebootRecoveryPolicy{StateDirectory: c.RebootRecovery.StateDirectory, StateDirectoryIdentity: c.RebootRecovery.StateDirectoryIdentity, AllowedParents: append([]string(nil), c.RebootRecovery.AllowedParents...), NodeID: runtime.trust.NodeID, PublicKey: runtime.trust.PublicKey}
+			runtime.rebootPreparations = hostruntime.NewRebootPreparationManager(ctx, *runtime.rebootRecovery, runtime.generation)
+			defer runtime.rebootPreparations.Close()
 		}
 		if smoke == nil {
 			smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {

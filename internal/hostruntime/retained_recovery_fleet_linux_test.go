@@ -106,3 +106,69 @@ func TestRetainedRecoveryFleetNeverBootstrapsOrRebinds(t *testing.T) {
 		})
 	}
 }
+
+// TestRetainedRecoveryFleetRefusesRebootFencedRoot proves the historical
+// recovery fleet honors a published reboot recovery fence once the helper
+// binds the protected registry to its profile, and that the binding is what
+// activates it: an unbound profile cannot observe the registry at all.
+func TestRetainedRecoveryFleetRefusesRebootFencedRoot(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root protected filesystem fixture")
+	}
+	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
+	if parent == "" {
+		parent = "/root"
+	}
+	base, e := os.MkdirTemp(parent, ".retained-fence-")
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer os.RemoveAll(base)
+	if e = os.Chmod(base, 0700); e != nil {
+		t.Fatal(e)
+	}
+	root, state := filepath.Join(base, "root"), filepath.Join(base, "state")
+	for _, dir := range []string{root, filepath.Join(root, "fleet"), state} {
+		if e = os.Mkdir(dir, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	p := Profile{Version: 1, Workspace: root, UID: 61001, GID: 61001}
+	if e = writeExclusive(root, "runtime-base-profile.json", workspaceProfileBinding{1, profileHash(p)}); e != nil {
+		t.Fatal(e)
+	}
+	rootInfo, _ := os.Stat(root)
+	fleetInfo, _ := os.Stat(filepath.Join(root, "fleet"))
+	rs, fs := rootInfo.Sys().(*syscall.Stat_t), fleetInfo.Sys().(*syscall.Stat_t)
+	b := RetainedRecoveryBinding{Version: 1, NodeGenerationSHA256: strings.Repeat("a", 64), ProfileSHA256: profileHash(p), WorkspaceDevice: uint64(rs.Dev), WorkspaceInode: rs.Ino, FleetDevice: uint64(fs.Dev), FleetInode: fs.Ino}
+	identity, e := RecoveryRegistryIdentity(state)
+	if e != nil {
+		t.Fatal(e)
+	}
+	bound := WithRecoveryState(p, state, identity)
+	limits := FleetLimits{UIDBase: 900000000, GIDBase: 900000000, VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}
+	open := func(p Profile) (*PersistentFleet, error) {
+		return openRetainedRecoveryFleet(context.Background(), p, limits, b, func(context.Context, Profile) error { return nil })
+	}
+	f, e := open(bound)
+	if e != nil {
+		t.Fatal("unfenced registry", e)
+	}
+	if e = f.Close(); e != nil {
+		t.Fatal(e)
+	}
+	if e = os.Mkdir(filepath.Join(state, rebootRootKey(root)), 0700); e != nil {
+		t.Fatal(e)
+	}
+	if f, e = open(bound); e != ErrRecoveryRequired {
+		if f != nil {
+			f.Close()
+		}
+		t.Fatalf("fenced retained root opened for historical recovery: %v", e)
+	}
+	f, e = open(p)
+	if e != nil {
+		t.Fatal("unbound profile", e)
+	}
+	f.Close()
+}

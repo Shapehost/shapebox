@@ -50,6 +50,9 @@ type PersistentManager struct {
 
 func NewPersistentManager(serviceCtx context.Context, p Profile) (*PersistentManager, error) {
 	p = copyPreviewPolicy(p)
+	if e := recoveryAdmissionFence(p); e != nil {
+		return nil, e
+	}
 	if e := validateProfile(serviceCtx, p); e != nil {
 		return nil, e
 	}
@@ -110,7 +113,7 @@ func (m *PersistentManager) Start(ctx context.Context, id, commandSHA256 string)
 		}
 		return m.inspectLocked(ctx)
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -235,7 +238,7 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 		}
 		return PersistentStatus{}, ErrRecoveryRequired
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return PersistentStatus{}, e
 	}
@@ -272,7 +275,7 @@ func (m *PersistentManager) Stop(ctx context.Context, id string) (PersistentStat
 		return PersistentStatus{}, ErrInvalid
 	}
 	if m.session == nil {
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return PersistentStatus{}, e
 		}

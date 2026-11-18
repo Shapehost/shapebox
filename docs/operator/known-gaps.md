@@ -24,6 +24,7 @@ record.
 | --- | --- |
 | No private vulnerability-reporting channel. The channel, acknowledgement target and disclosure window are owner placeholders. | [SECURITY.md](../../SECURITY.md) |
 | Support window, backport policy and end-of-life notice period are undecided (owner decision). | [supported versions](../supported-versions.md#open-decisions-for-the-owner) |
+| Request-limit defaults are untuned: only local in-process measurements exist, no lab-host, real-proxy or browser-population load test. Limits are per process, and the preview gateway has no request-rate limit. | [request limits](request-limits.md#not-covered) |
 
 ## Install
 

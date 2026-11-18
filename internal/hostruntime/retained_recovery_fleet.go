@@ -93,7 +93,7 @@ func openRetainedRecoveryFleet(ctx context.Context, p Profile, limits FleetLimit
 			lock.Close()
 		}
 	}()
-	runtimeLock, e := persistentLock(p.Workspace)
+	runtimeLock, e := persistentProfileLock(p)
 	if e != nil {
 		return nil, e
 	}
@@ -103,6 +103,9 @@ func openRetainedRecoveryFleet(ctx context.Context, p Profile, limits FleetLimit
 		}
 	}()
 	if e = check(); e != nil {
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
 		return nil, e
 	}
 	if e = fleetLegacyClear(p); e != nil {

@@ -117,7 +117,7 @@ func (f *PersistentFleet) recoverCheckpointColdContained(ctx context.Context, c 
 		defer m.mu.Unlock()
 	}
 	if m == nil || m.lock == nil {
-		lock, err := persistentLock(p.Workspace)
+		lock, err := persistentProfileLock(p)
 		if err != nil {
 			return z, err
 		}

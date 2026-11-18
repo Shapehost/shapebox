@@ -72,3 +72,24 @@ test('production adapter setup rejects untrusted browser TLS after CA preflight'
   await assert.rejects(adapter.setup({origin:f.origin,ca_file:f.cert,profiles}),error=>String(error).includes('ERR_CERT_AUTHORITY_INVALID'));
  }finally{await adapter.close();await f.close();}
 });
+
+// Row shape mirrors assets.go renderMachines (strong id, then dt/dd pairs); the
+// signals test pins that shape in the dashboard source. A viewer page that
+// survives a cold restart must never act on a row for the earlier generation.
+test('real Chromium machine row is bound to the request generation',async()=>{
+ const {chromium}=await loadBrowser();const browser=await chromium.launch({headless:true});const adapter=new BrowserAdapter();adapter.browser=browser;
+ try{
+  const page=await browser.newPage();page.setDefaultTimeout(3000);
+  await page.setContent(`<select id="project-select"><option value="">Choose</option><option value="${id('a')}">p</option></select><ul id="machine-list"></ul><script>
+   window.clicked=[];window.render=generations=>{const list=document.getElementById('machine-list');list.replaceChildren();for(const g of generations){const item=document.createElement('li');const s=document.createElement('strong');s.textContent='${id('b')}';item.append(s);const fields=document.createElement('dl');for(const [k,v] of [['Desired','running'],['Observed','running'],['Generation',g],['Host','n']]){const dt=document.createElement('dt');dt.textContent=k;const dd=document.createElement('dd');dd.textContent=String(v);fields.append(dt,dd);}item.append(fields);const b=document.createElement('button');b.textContent='View desktop';b.onclick=()=>window.clicked.push(g);item.append(b);list.append(item);}};
+   document.getElementById('project-select').addEventListener('change',()=>{window.render([1]);setTimeout(()=>window.render([2]),400);});
+  </script>`);
+  const q={project_id:id('a'),machine_id:id('b'),generation:2};
+  await adapter.select(page,q);assert.deepEqual(await page.evaluate(()=>[...document.querySelectorAll('#machine-list dd')].map(e=>e.textContent)),['running','running','2','n']);
+  await adapter.row(page,q).getByRole('button',{name:'View desktop',exact:true}).click();assert.deepEqual(await page.evaluate(()=>window.clicked),[2]);
+  // Only an earlier (or merely prefix-matching) generation rendered: never selected.
+  for(const stale of [[1],[12],[20]]){await page.evaluate(g=>window.render(g),stale);await assert.rejects(adapter.row(page,q).getByRole('button',{name:'View desktop',exact:true}).click({timeout:800}),e=>e.name==='TimeoutError');}
+  assert.deepEqual(await page.evaluate(()=>window.clicked),[2]);
+  assert.throws(()=>adapter.row(page,{...q,generation:0}));
+ }finally{await adapter.close();}
+});

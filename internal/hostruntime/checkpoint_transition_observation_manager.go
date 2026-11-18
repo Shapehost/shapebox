@@ -26,7 +26,7 @@ func (f *PersistentFleet) ObserveTransitionOwnership(ctx context.Context, q Tran
 		return zero, ErrRecoveryRequired
 	}
 	if m.lock == nil {
-		lock, err := persistentLock(m.p.Workspace)
+		lock, err := persistentProfileLock(m.p)
 		if err != nil {
 			return zero, err
 		}

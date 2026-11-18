@@ -186,17 +186,18 @@ func (h *Handler) previewSocket(w http.ResponseWriter, r *http.Request) bool {
 		failure(w, 401, "node_identity_required")
 		return true
 	}
-	slots := h.previewControlSlots
-	if data {
-		slots = h.previewDataSlots
-	}
-	select {
-	case slots <- struct{}{}:
-		defer func() { <-slots }()
-	default:
-		failure(w, 429, "preview_capacity")
+	if !h.admitNode(w, r.TLS.PeerCertificates[0]) {
 		return true
 	}
+	pool, slots := "preview-control", h.previewControlSlots
+	if data {
+		pool, slots = "preview-data", h.previewDataSlots
+	}
+	release, ok := h.acquireRelay(w, pool, "preview_capacity", slots, r.TLS.PeerCertificates[0])
+	if !ok {
+		return true
+	}
+	defer release()
 	ctx, cancel := context.WithCancel(h.previewContext)
 	defer cancel()
 	stop := context.AfterFunc(r.Context(), cancel)

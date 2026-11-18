@@ -53,6 +53,9 @@ func fence(ctx context.Context, p Profile, id string, residue func(Profile) erro
 		return empty, ErrBusy
 	}
 	defer syscall.Flock(fd, syscall.LOCK_UN)
+	if e := recoveryAdmissionFence(p); e != nil {
+		return empty, e
+	}
 	dir := filepath.Join(p.Workspace, "operations")
 	_, e = os.Lstat(dir)
 	missing := os.IsNotExist(e)
