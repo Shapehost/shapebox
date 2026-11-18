@@ -108,7 +108,10 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-**One live desktop attachment per machine, PR #435 (reviewed; pins pending).**
+**Current pins: one live desktop attachment per machine, PR #435 (head
+`9ddd9295`, merge `8d9d1d77`; adapter `e6c1c60d…`, `stage.py` `10c4c857…`).
+Verified from the files at the merge commit and unchanged at `811f3e57` (PR #433
+merge).**
 [Rerun 6](../reports/m3-lab02-step3-rerun6-2026-11-18.md) failed at
 `viewer_gateway_refusal`. The control plane allows one live desktop attachment
 per machine across every session and mode (`internal/machines/desktop_ticket.go`).
@@ -128,15 +131,19 @@ ticket and session limits:
 - a refused ticket stays unconsumed for 30 s and a session holds at most two, so
   a retry that would need a third waits for the older one to expire.
 
-`executor.py`, `guardian.py`, `entry.mjs` and `validate.py` are unchanged. The
-rows below stay the current pins until a follow-up fills the adapter and
-`stage.py` rows from the merge commit. Before the next rerun, restage,
-revalidate and run `memory_probe.py` on the new adapter.
+`executor.py`, `guardian.py`, `entry.mjs` and `validate.py` are unchanged, so the
+runner's `browser_executor_sha256` stays `88d9aa3e…`. The table below holds the
+new adapter and `stage.py` rows. The synthetic control plane is not staged and
+has no row: at the merge it is `memory_probe_fake.mjs` `2286bdfd…` (with
+`memory_probe.py` `61e458e8…`, unchanged), and `memory_probe.py` exited 0 on this
+adapter during review. These are local results only: the real guest has not run
+this adapter. Before the next rerun, restage from `8d9d1d77` or later into a new
+directory, check these bytes, rerun `validate.py` and run `memory_probe.py`.
 
-**Current pins: desktop control readiness and crash signal, PR #417 (head
-`9ea7919c`, merge `78718e18`; adapter `0387f262…`, `stage.py` `6156fa6e…`).
-Verified from the files at the merge commit and unchanged at `930cfc6a` (PR #415
-merge).** Step-3 rerun 4 timed out in the adapter's first desktop
+Previous pins: desktop control readiness and crash signal, PR #417 (head
+`9ea7919c`, merge `78718e18`; adapter `0387f262…`, `stage.py` `6156fa6e…`),
+verified from the files at the merge commit and unchanged at `930cfc6a` (PR #415
+merge). Rerun 6 ran these pins and failed at `viewer_gateway_refusal`. Step-3 rerun 4 timed out in the adapter's first desktop
 check (`desktop_control`, `browser_timeout`) with no error text. The adapter
 pressed Alt+F2, typed `xfce4-terminal`, waited a fixed 2 s and typed the control
 marker. The desktop image (`build-desktop-rootfs.sh`) does not install
@@ -230,8 +237,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
-| `scripts/lab/m3_browser_executor/stage.py` | `6156fa6eb44a4a53e81a874f7fdc2825d10d819f7fd424cfaf74deaaa6592e72` (was `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1`) |
-| `scripts/lab/persistent_workflow_browser.mjs` | `0387f2622fcee84661038ad457b427ac872d99d72b62c0972825261aef9b63db` (was `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027`) |
+| `scripts/lab/m3_browser_executor/stage.py` | `10c4c85738175d69365abb7213aa5d8a0dac096375d941cee22c1d310b92098d` (was `6156fa6eb44a4a53e81a874f7fdc2825d10d819f7fd424cfaf74deaaa6592e72`) |
+| `scripts/lab/persistent_workflow_browser.mjs` | `e6c1c60da590ebf7fdac3f4e4d6fdbfe4a759d8fc077669fe6cca48241a428ac` (was `0387f2622fcee84661038ad457b427ac872d99d72b62c0972825261aef9b63db`) |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
