@@ -471,7 +471,19 @@ Validation commands:
 python3 -m unittest discover -s scripts/lab -p test_persistent_user_workflow.py -v
 node --test scripts/lab/persistent_workflow_browser_test.mjs
 node --test scripts/lab/persistent_workflow_browser_integration_test.mjs
+node --test scripts/lab/persistent_workflow_browser_files_test.mjs
+node --test scripts/lab/persistent_workflow_browser_signals_test.mjs
 ```
+
+The files test runs the adapter's `file_browser` stage against the shipped
+dashboard file panel (`file_stream_ui.js` and `file_stream_controller.js`,
+unmodified) behind a fake transfer API and stream. It covers the success path
+and fast failure when the commit is lost or the download is refused. The signals
+test checks each selector, button label and status text the adapter waits on
+against the dashboard source. Neither runs a browser, guest or installed
+workflow. The first installed step-3 run failed because the adapter waited for
+`Upload committed.`, which only Check status shows. A fresh upload ends at
+`Transfer verified.`.
 
 The local checks passed14 Python boundary tests, six JavaScript contract tests and
 two real Chromium151.0.7922.34 controlled-fixture tests. The browser tests prove

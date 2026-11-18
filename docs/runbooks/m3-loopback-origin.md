@@ -108,10 +108,15 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-Merged through PR #384 (head `57f2468c`, merge `5edcf403`). Restage from this
-revision with `stage.py`, rerun the staged `validate.py`, and check these bytes
-in the staged directory and its `staging-manifest.json` before the workflow uses
-it. The runner's version 2 `browser_executor_sha256` is the `executor.py` pin.
+Adapter upload-stage fix and signal audit: PR <pinned at merge> (head
+`<pinned at merge>`, merge `<pinned at merge>`). The previous adapter pin
+`78f7619e…` (merged through PR #384, head `57f2468c`, merge `5edcf403`) waited
+for `Upload committed.` after a browser upload, a text the dashboard shows only
+on the Check status path; it failed the first step-3 run and must not be
+restaged. Restage from the merged revision with `stage.py`, rerun the staged
+`validate.py`, and check these bytes in the staged directory and its
+`staging-manifest.json` before the workflow uses it. The runner's version 2
+`browser_executor_sha256` is the `executor.py` pin.
 The earlier [synthetic validation receipt](../reports/evidence/m3-browser-executor/result.json)
 records the previous guardian `a7dbb855…` and is historical only.
 
@@ -121,8 +126,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `d6405aae83df9139f1965ae60b616afcb0f346163a8e6ee919494bff067a180c` |
-| `scripts/lab/m3_browser_executor/stage.py` | `cade344969d7eeea047f4f2c2841a004df451013f264a56b30f621d877bf5868` |
-| `scripts/lab/persistent_workflow_browser.mjs` | `78f7619e54d743fe3844726244d8cda8a2b63b7e5ca93a7161b8e4a04e44f32c` |
+| `scripts/lab/m3_browser_executor/stage.py` | `<pinned at merge>` |
+| `scripts/lab/persistent_workflow_browser.mjs` | `<pinned at merge>` |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.

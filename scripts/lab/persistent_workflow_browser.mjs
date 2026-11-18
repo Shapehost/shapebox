@@ -66,6 +66,37 @@ export function socketObserver(){
 }
 
 
+// Dashboard file panel contract (internal/httpapi/file_stream_ui.js `names` and
+// changed(); file_stream_controller.js start()/transfer()). A fresh Upload or
+// Download that the controller verified (upload: /commit receipt `committed`;
+// download: content hash plus /release receipt) ends in phase `complete`, shown
+// as "Transfer verified.". "Upload committed." is only how Check status renders
+// a `committed` record via recover(); the fresh upload path never shows it.
+export const fileTransferSignals=Object.freeze({
+ success:'Transfer verified.',
+ idle:'Choose a file to upload, or enter a workspace filename to download.',
+ inProgress:Object.freeze(['Preparing transfer\u2026','Uploading\u2026','Downloading and verifying\u2026','Download verified. Choose Save verified file.']),
+});
+export const transferTimeoutMs=120000,transferPollMs=250;
+// Self-contained: Playwright serializes it into the page.
+export function readTransferState(){const e=id=>document.getElementById(id);return {status:e('file-transfer-status').textContent,id:e('file-transfer-id').textContent,upload_disabled:e('file-transfer-upload').disabled,cancel_disabled:e('file-transfer-cancel').disabled,retry_disabled:e('file-transfer-retry').disabled,save_disabled:e('file-transfer-save').disabled};}
+// FileStreamUI.changed() writes status, transfer id and every button state in
+// one synchronous call, so a settled state is never observed half-written.
+// Success requires the exact success text, a transfer id different from the one
+// shown before the click (this transfer, not a stale earlier one) and the
+// button states changed() sets only for a terminal `complete`: inputs enabled,
+// Cancel/Retry disabled, and Save enabled exactly when a verified download is
+// held. Any other settled text (needs_attention, released, canceled, input
+// refusal, "Upload committed.", unknown phase) is failure.
+export function transferOutcome(s,previousId,action){
+ assert(['put','get'].includes(action),'invalid transfer action');
+ if(fileTransferSignals.inProgress.includes(s.status))return 'pending';
+ if(s.id===previousId&&[fileTransferSignals.success,fileTransferSignals.idle].includes(s.status))return 'pending';
+ if(s.status!==fileTransferSignals.success)return 'failure';
+ const settled=/^Transfer [0-9a-f]{32}$/.test(s.id)&&s.id!==previousId&&s.upload_disabled===false&&s.cancel_disabled===true&&s.retry_disabled===true&&s.save_disabled===(action==='put');
+ return settled?'success':'failure';
+}
+
 export class BrowserAdapter{
  constructor(loader=loadBrowser){this.loader=loader;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.stage='initializing';this.negative=false;this.keepalive=null;this.closed=false;}
  async api(page,path,method='GET',body){return page.evaluate(async({path,method,body})=>{const headers={};if(method!=='GET'){const s=await fetch('/v1/session',{credentials:'same-origin'});if(s.status!==200)return {status:s.status};const v=await s.json();headers['X-CSRF-Token']=v.csrf;headers['Content-Type']='application/json';}const r=await fetch(path,{method,headers,credentials:'same-origin',body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}return {status:r.status,data};},{path,method,body});}
@@ -102,12 +133,30 @@ export class BrowserAdapter{
   await this.command(page,'test "$(dpkg-query -W -f=\'${Version}\' '+shell(q.package)+')" = '+shell(q.package_version)+'; dpkg-query -W '+shell(q.package));checks.package_version_visible=true;
   await this.command(page,'test "$(cat '+shell(q.data_path)+')" = '+shell(q.marker)+'; cat '+shell(q.data_path));checks.data_marker_visible=true;
  }
+ // Waits for the dashboard file panel to settle one transfer started by this
+ // adapter. Polls actual DOM state; success is never inferred from a timeout.
+ async transferSettled(page,previousId,action,timeout=transferTimeoutMs){
+  const deadline=Date.now()+timeout;
+  for(;;){
+   const s=await page.evaluate(readTransferState);const outcome=transferOutcome(s,previousId,action);
+   if(outcome==='success')return s;
+   if(outcome==='failure')throw Error('dashboard file transfer did not verify');
+   if(Date.now()>=deadline){const e=Error('dashboard file transfer timeout');e.name='TimeoutError';throw e;}
+   await new Promise(done=>setTimeout(done,transferPollMs));
+  }
+ }
+ async transfer(page,action,name,payload){
+  const before=await page.evaluate(readTransferState);
+  await page.locator('#file-transfer-name').fill(name);if(payload)await page.locator('#file-transfer-input').setInputFiles(payload);
+  await page.locator(action==='put'?'#file-transfer-upload':'#file-transfer-download').click();
+  return this.transferSettled(page,before.id,action);
+ }
  async files(page,q,checks){
-  this.stage='file_browser';await this.row(page,q).getByRole('button',{name:'Workspace files',exact:true}).click();
-  const download=async(name,expected)=>{await page.locator('#file-transfer-name').fill(name);await page.locator('#file-transfer-download').click();await page.waitForFunction(()=>!document.querySelector('#file-transfer-save').disabled);const pending=page.waitForEvent('download');await page.locator('#file-transfer-save').click();const file=await pending;assert.equal(await file.failure(),null);const bytes=await readFile(await file.path());assert.equal(hash(bytes),expected);};
+  this.stage='file_browser';await this.row(page,q).getByRole('button',{name:'Workspace files',exact:true}).click();await page.locator('#file-transfer-panel').waitFor({state:'visible'});
+  const download=async(name,expected)=>{await this.transfer(page,'get',name);const pending=page.waitForEvent('download');await page.locator('#file-transfer-save').click();const file=await pending;assert.equal(await file.failure(),null);const bytes=await readFile(await file.path());assert.equal(hash(bytes),expected);};
   await download(q.file_name,q.file_sha256);
   const bytes=randomBytes(65536),name='browser-'+q.receipt_id;
-  await page.locator('#file-transfer-name').fill(name);await page.locator('#file-transfer-input').setInputFiles({name:'payload.bin',mimeType:'application/octet-stream',buffer:bytes});await page.locator('#file-transfer-upload').click();await page.waitForFunction(()=>document.querySelector('#file-transfer-status').textContent==='Upload committed.');await download(name,hash(bytes));checks.file_upload_download_hash=true;
+  await this.transfer(page,'put',name,{name:'payload.bin',mimeType:'application/octet-stream',buffer:bytes});await download(name,hash(bytes));checks.file_upload_download_hash=true;
  }
  async desktops(q,checks){
   const page=this.pages.operator,viewer=this.pages.viewer;this.stage='desktop_control';
