@@ -37,6 +37,9 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 		return e
 	}
 	defer lock.Close()
+	if e = recoveryAdmissionFence(f.p); e != nil {
+		return e
+	}
 	stage = "fleet-inventory"
 	entries, e := f.entries()
 	if e != nil {
@@ -48,7 +51,7 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 	}
 	targetProfile := f.publicationAbortProfile(target)
 	stage = "target-lock"
-	targetLock, e := persistentLock(targetProfile.Workspace)
+	targetLock, e := persistentProfileLock(targetProfile)
 	if e != nil {
 		return e
 	}
@@ -66,7 +69,7 @@ func retainedContainedStartupFleet(ctx context.Context, f *PersistentFleet, id s
 	}
 	sourceProfile := f.publicationAbortProfile(entry)
 	stage = "source-lock"
-	sourceLock, e := persistentLock(sourceProfile.Workspace)
+	sourceLock, e := persistentProfileLock(sourceProfile)
 	if e != nil {
 		return e
 	}

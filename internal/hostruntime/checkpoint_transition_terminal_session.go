@@ -88,7 +88,7 @@ func (f *PersistentFleet) PrepareTransitionTerminal(ctx context.Context, q Trans
 		return zero, ErrRecoveryRequired
 	}
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return zero, err
 		}
@@ -230,7 +230,7 @@ func (f *PersistentFleet) LookupTransitionTerminal(ctx context.Context, c Transi
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return zero, false, err
 		}

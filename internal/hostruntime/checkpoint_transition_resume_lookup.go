@@ -18,7 +18,7 @@ func (f *PersistentFleet) LookupTransitionResume(ctx context.Context, c Transiti
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return zero, false, err
 		}

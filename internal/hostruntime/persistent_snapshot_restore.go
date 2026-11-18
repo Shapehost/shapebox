@@ -216,7 +216,7 @@ func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestore
 		return z, e
 	}
 	m.mu.Lock()
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		m.mu.Unlock()
 		return z, e

@@ -391,8 +391,11 @@ func (c *Client) httpClient(withIdentity bool) (*http.Client, *http.Transport, e
 	return &http.Client{Transport: transport, Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("redirect rejected") }}, transport, nil
 }
 func (c *Client) post(ctx context.Context, path string, input, output any, identity bool) error {
+	return c.postBounded(ctx, path, input, output, identity, 16384, 65536)
+}
+func (c *Client) postBounded(ctx context.Context, path string, input, output any, identity bool, requestLimit, responseLimit int) error {
 	data, err := json.Marshal(input)
-	if err != nil || len(data) > 16384 {
+	if err != nil || len(data) > requestLimit {
 		return errors.New("invalid request size")
 	}
 	client, tr, err := c.httpClient(identity)
@@ -411,11 +414,11 @@ func (c *Client) post(ctx context.Context, path string, input, output any, ident
 		return &RequestError{Retryable: true}
 	}
 	defer response.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(response.Body, 65537))
+	body, err := io.ReadAll(io.LimitReader(response.Body, int64(responseLimit)+1))
 	if err != nil {
 		return &RequestError{Retryable: true}
 	}
-	if len(body) > 65536 {
+	if len(body) > responseLimit {
 		return errors.New("response exceeds bound")
 	}
 	if response.StatusCode != 200 {

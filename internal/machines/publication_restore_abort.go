@@ -320,6 +320,9 @@ func (s *Store) AuthorizePublicationRestoreAbort(ctx context.Context, leaf *x509
 			return z, e
 		}
 	}
+	if e := rebootUnfenced(ctx, tx, c.MachineID); e != nil {
+		return z, e
+	}
 	grant, e := s.signer.SignPublicationRestoreAbort(abort.SHA256(), c.NodeID, c.NodeGeneration, abort.AbortOperationID, time.Now().UTC())
 	if e != nil {
 		return z, e

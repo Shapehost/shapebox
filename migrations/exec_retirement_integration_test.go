@@ -48,6 +48,15 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT jsonb_build_object('execs',(SELECT jsonb_agg(to_jsonb(e)) FROM machine_execs e),'machines',(SELECT jsonb_agg(to_jsonb(m)) FROM machines m),'operations',(SELECT jsonb_agg(to_jsonb(o)) FROM operations o))::text`).Scan(&version45Before); e != nil {
 		t.Fatal(e)
 	}
+	// Recovery migration47 must preserve the complete version46 reservation row;
+	// its new receipt column starts NULL and must not fabricate accounting.
+	if e = apply(ctx, db, migrationPlan()[:46]); e != nil {
+		t.Fatal(e)
+	}
+	var reservation46 string
+	if e = db.QueryRowContext(ctx, `SELECT to_jsonb(r)::text FROM machine_reservations r`).Scan(&reservation46); e != nil {
+		t.Fatal(e)
+	}
 	for i := 0; i < 2; i++ {
 		if e = Apply(ctx, db); e != nil {
 			t.Fatal(e)
@@ -59,6 +68,14 @@ func TestExecRetirementUpgradePreservesVersion44(t *testing.T) {
 
 	if e = db.QueryRowContext(ctx, `SELECT jsonb_build_object('execs',(SELECT jsonb_agg(to_jsonb(e)) FROM machine_execs e),'machines',(SELECT jsonb_agg(to_jsonb(m)) FROM machines m),'operations',(SELECT jsonb_agg(to_jsonb(o)) FROM operations o))::text`).Scan(&version45After); e != nil || version45After != version45Before {
 		t.Fatal("version45 data changed", e)
+	}
+	var reservationAfter string
+	if e = db.QueryRowContext(ctx, `SELECT (to_jsonb(r)-'reboot_compute_release_receipt')::text FROM machine_reservations r`).Scan(&reservationAfter); e != nil || reservationAfter != reservation46 {
+		t.Fatal("version46 accounting changed", e)
+	}
+	var recoveryRows int
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_recovery_registrations)+(SELECT count(*) FROM machine_reboot_retirements)+(SELECT count(*) FROM machine_reservations WHERE reboot_compute_release_receipt IS NOT NULL)`).Scan(&recoveryRows); e != nil || recoveryRows != 0 {
+		t.Fatal("upgrade fabricated recovery", e)
 	}
 	var function string
 	if e = db.QueryRowContext(ctx, `SELECT pg_get_functiondef('guard_exec_retirement_lifecycle()'::regprocedure)`).Scan(&function); e != nil || !strings.Contains(function, "machines_exec_retirement_pending") {

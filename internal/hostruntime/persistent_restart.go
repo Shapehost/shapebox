@@ -272,7 +272,7 @@ func (m *PersistentManager) Restart(ctx context.Context, spec RestartSpec) (Pers
 		}
 		return m.inspectLocked(ctx)
 	}
-	lock, e := persistentLock(m.p.Workspace)
+	lock, e := persistentProfileLock(m.p)
 	if e != nil {
 		return empty, e
 	}

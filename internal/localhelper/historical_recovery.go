@@ -45,6 +45,9 @@ func ServeHistoricalRecovery(ctx context.Context, c Config) (resultErr error) {
 	if err != nil {
 		return err
 	}
+	// A retained root fenced for reboot recovery must refuse historical
+	// recovery writers exactly as it refuses the ordinary fleet.
+	profile = withRebootRecoveryFence(c, profile)
 	trust, err := loadRuntimeTrust(c.RuntimeTrustFile)
 	if err != nil {
 		return err

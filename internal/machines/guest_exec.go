@@ -101,6 +101,9 @@ func execRuntimeDesired(ctx context.Context, tx *sql.Tx, project, machine, start
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
 		return empty, e
 	}
+	if e := rebootUnfenced(ctx, tx, machine); e != nil {
+		return empty, e
+	}
 	m, e := scanMachine(tx.QueryRowContext(ctx, `SELECT `+machineColumns+` FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project))
 	if errors.Is(e, sql.ErrNoRows) {
 		return empty, ErrUnauthorized
