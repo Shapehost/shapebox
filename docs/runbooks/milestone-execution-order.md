@@ -144,7 +144,7 @@ schema does not make concurrent installations safe.
    - fresh create: pass;
    - install of the initially absent `hello=2.10-3build1`: pass;
    - browser terminal, CLI files and the browser download: pass;
-   - the browser upload/download round trip: **failed**. The adapter waits for `Upload committed.`, but the dashboard shows `Transfer verified.` after a successful upload (source reading; fix not yet made);
+   - the browser upload/download round trip: **failed**. The adapter waits for `Upload committed.`, but the dashboard shows `Transfer verified.` after a successful upload (source reading; adapter fixed later in PR #390, not yet rerun);
    - desktop reconnect, cold-start persistence and cross-project/session denial: not reached.
 
    The machine was settled with an ordinary delete (`runtime_drained`, 0 retained
