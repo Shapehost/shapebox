@@ -23,7 +23,7 @@ installation's node identity, and identity must not be recreated.
 | Clean plan/apply without manual generated-config repair | **Pass** (step 2). `service-plan` and `service-apply` exited 0 on the tool-generated inputs: `SplitServicesRunning`, `replayed: false` |
 | Replay of the same completed plan | **Pass**, no damage (see below) |
 | Restart of both sides with identity and inventory rediscovery | **Pass for identity, with an empty inventory** (see the limits below). Rediscovery of a live machine is not shown and is still required |
-| Node revocation after owned workloads, transfers and holds are settled | **Not run**, deferred until after step 3 |
+| Node revocation after owned workloads, transfers and holds are settled | **Not run**, deferred until after step 3. Still not run after the step-3 failure (see below) |
 
 ## Replay of the same completed plan (06:34:15 UTC)
 
@@ -85,3 +85,27 @@ settled, then verify the outcome. If revocation fails, do not recreate identity.
 - Boot `d7a1d856…` unchanged; no reboot and no NeedsReboot.
 - Parent comparison equal (see the install report).
 - The installation is left running for step 3.
+
+## After the step-3 run (06:50–07:00 UTC)
+
+The [step-3 workflow run](m3-lab02-step3-run-2026-11-18.md) failed in its first
+browser phase, and its machine was settled with an ordinary delete. Following the
+stop-on-failure rule, neither remaining M1 item was run:
+
+| Item | Outcome |
+| --- | --- |
+| Live-machine rediscovery across a restart of both sides | **Not run.** The runner deletes its own machine only after a pass; here it failed and the machine was settled. No CP or node restart was performed in this session |
+| Node revocation | **Not run.** Revocation ends node `a29b9f46…` permanently, with no un-revoke. A step-3 rerun on this installation needs that identity, and identity must not be recreated |
+
+State observed by the end of the session:
+
+- Node `a29b9f4691c8a799a6e3359ac8bf3351`, Ready at sequence 51, policy approved, smoke current;
+- CP, helper and node with unchanged PIDs and `NRestarts=0`;
+- the inventory holds only the deleted machine `35719436…`. The maintenance plan shows `machines: []`, `runtime_drained: true` and `retained_disks: 0`.
+
+Both items stay open. Run them after a passing step-3 rerun, in the
+[execution order](../runbooks/milestone-execution-order.md#serialized-lab02-sequence):
+
+1. live-machine rediscovery;
+2. settling machines, transfers and holds;
+3. `vmctl user node-revoke --node ID --confirm ID`, then verify that the node is refused.

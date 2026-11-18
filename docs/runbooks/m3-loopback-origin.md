@@ -125,6 +125,12 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/persistent_workflow_browser.mjs` | `78f7619e54d743fe3844726244d8cda8a2b63b7e5ca93a7161b8e4a04e44f32c` |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
+**Use on 18 November:** these bytes were restaged and validated (7/7), then used for
+the [step-3 run](../reports/m3-lab02-step3-run-2026-11-18.md). That run failed in the
+adapter's browser file stage: the adapter waits for `Upload committed.`, but the
+dashboard shows `Transfer verified.` after a successful upload. A reviewed adapter
+fix will change the `persistent_workflow_browser.mjs` pin above.
+
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
 Docker absence parsing accepts only exact recognized missing-container/object messages naming the owned container; inspect may also return its canonical empty JSON array. Filesystem errors, foreign names and extraneous output refuse. A pending-removal response must name the exact container ID from the prior ownership-verified inspection. Socket admission reserves both ends before accepting a connection, preserving the 128-socket cap. The final seven synthetic checks passed on this tightened revision.
