@@ -3,6 +3,7 @@ package httpapi
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"path"
 	"regexp"
 	"sort"
@@ -113,6 +114,48 @@ func TestLoginPageAssetsCoverTheWholePageWithoutDatabase(t *testing.T) {
 		}
 	}
 	t.Logf("one login page load: %d requests", len(paths))
+}
+
+// The class is defined by a list, not by the crawl: every listed path (also
+// those the login page does not load, and noVNC paths that do not exist or
+// try to leave the embedded tree) is in the class with a forged session
+// cookie and is answered from memory. A listed path that fell through to the
+// authenticated dispatcher would answer 401/503 after a database lookup, so
+// the class could reach the database on the login page ceiling.
+func TestLoginPageClassNeverReachesTheDatabase(t *testing.T) {
+	h, db, _ := limitedHandler(t, generousLimits(), loopbackConfig())
+	var paths []string
+	for p := range loginPageAssets {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	paths = append(paths, loginPageAssetPrefix+"core/rfb.js", loginPageAssetPrefix+"missing.js", loginPageAssetPrefix, loginPageAssetPrefix+"../../v1/projects", loginPageAssetPrefix+"%2e%2e/%2e%2e/v1/session")
+	for _, p := range paths {
+		r := browserRequest("GET", "/", "192.0.2.202:1", "forged-session-token")
+		u, err := url.Parse(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.URL, r.RequestURI = u, p
+		if !loginPageRoute(r, h.cookie) {
+			t.Errorf("%s (forged cookie) is not in the login page class", p)
+			continue
+		}
+		w := serve(h, r)
+		want := map[int]bool{200: true}
+		switch {
+		case p == "/favicon.ico":
+			want = map[int]bool{204: true}
+		case strings.HasPrefix(p, loginPageAssetPrefix) && p != loginPageAssetPrefix+"core/rfb.js":
+			want = map[int]bool{404: true}
+		}
+		if !want[w.Code] {
+			t.Errorf("%s (forged cookie): %d", p, w.Code)
+		}
+	}
+	if n := db.n.Load(); n != 0 {
+		t.Fatalf("login page class touched the database %d times", n)
+	}
 }
 
 // Only the database-free login probes and assets are in the class: every

@@ -61,7 +61,10 @@ any database access. These requests have their own ceiling,
 `login_page_global`, so a flood of database-backed anonymous requests that
 exhausts `anonymous_global` does not keep a browser from loading the login
 form. They are still charged to their client address; the default `client`
-burst of 120 covers one whole page load.
+burst of 120 covers one whole page load. The `client` bucket is the same one
+that database-backed anonymous requests use, so raising it to 120 also raised
+the per-address burst of those requests from 60 to 120 (the rate, 20 per
+second, and `anonymous_global` are unchanged).
 
 A flood of the login page itself can exhaust `login_page_global`. A request
 refused only by that ceiling is still admitted from a fixed reserve (burst 300,
@@ -221,6 +224,16 @@ address, so node traffic is unaffected by proxy configuration.
   unrecognized client during a distributed login flood. Password login and OIDC
   each have a reserve for known addresses only; a first login from a new
   address has none.
+- The login page and OIDC reserves protect known addresses only against an
+  attacker without an account. Anyone who can sign in makes each address it
+  signs in from known (bounded by the per-account and global login throttle),
+  can then spend those addresses' reserve shares while flooding, and, once the
+  known set is full, evicts the entries closest to expiry (the oldest
+  legitimate logins) first. IPv6 makes many distinct /64 addresses cheap.
+- A preview session shares its user's `preview.user` bucket with every other
+  preview of that user. Preview application code runs with its own session
+  cookie, so a hostile preview can spend up to its `preview.session` share of
+  the user's budget; with the defaults one session can take half.
 - A distributed flood of the login page itself still refuses a browser at an
   unknown address (a first visit, a new network). Assets stay `no-store`, so a
   returning browser reloads all of them; only known addresses have the reserve.

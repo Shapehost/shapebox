@@ -42,19 +42,25 @@ const (
 	loginPageReserveKeys = 4096
 )
 
-// loginPageAsset reports the static paths the dashboard serves from memory
+// loginPageAssets are the static paths the dashboard serves from memory
 // (serve*Asset and the page switch in ServeHTTP). Every path the login page
-// loads, transitively, is one (TestLoginPageAssetsCoverTheWholePage).
+// loads, transitively, is one (TestLoginPageAssetsCoverTheWholePageWithoutDatabase),
+// and every one is served without the database even with a forged session
+// cookie (TestLoginPageClassNeverReachesTheDatabase).
+var loginPageAssets = map[string]bool{
+	"/": true, "/login": true, "/setup": true, "/app.js": true, "/app.css": true, "/favicon.ico": true,
+	"/idle-ui.js": true, "/preview-ui.js": true, "/account-ui.js": true, "/desktop-ui.js": true,
+	"/android-ui.js": true, "/file-stream-controller.js": true, "/file-stream-ui.js": true,
+	"/vendor/xterm.js": true, "/vendor/addon-fit.js": true, "/vendor/xterm.css": true,
+	"/terminal-controller.js": true, "/terminal-ui.js": true,
+}
+
+// loginPageAssetPrefix is served by serveDesktopAsset from the embedded noVNC
+// tree; a missing or malformed path is answered 404 from memory.
+const loginPageAssetPrefix = "/vendor/novnc/"
+
 func loginPageAsset(path string) bool {
-	switch path {
-	case "/", "/login", "/setup", "/app.js", "/app.css", "/favicon.ico",
-		"/idle-ui.js", "/preview-ui.js", "/account-ui.js", "/desktop-ui.js",
-		"/android-ui.js", "/file-stream-controller.js", "/file-stream-ui.js",
-		"/vendor/xterm.js", "/vendor/addon-fit.js", "/vendor/xterm.css",
-		"/terminal-controller.js", "/terminal-ui.js":
-		return true
-	}
-	return strings.HasPrefix(path, "/vendor/novnc/")
+	return loginPageAssets[path] || strings.HasPrefix(path, loginPageAssetPrefix)
 }
 
 // loginPageRoute classifies an unrecognized request into the login page class.
