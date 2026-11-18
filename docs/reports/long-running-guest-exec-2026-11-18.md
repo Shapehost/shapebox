@@ -1,7 +1,7 @@
 # Versioned long-running guest exec mode, 2026-11-18
 
 Branch `t3/versioned-long-running-exec`, base
-`codex/network-retention-integration` (`b8ed3dbf`). Source and tests only. No
+`codex/network-retention-integration` (`00e4a1d7`; work started at `b8ed3dbf`). Source and tests only. No
 lab access, no image rebuild, no deployment.
 
 ## Problem
@@ -110,18 +110,76 @@ vmctl/userclient ──HTTPS──▶ control plane (machine_exec_jobs, desired 
 
 ## Migration number
 
-`0066_guest_exec_jobs.sql`. Open PR #429 (`t3/cross-process-rate-limits`)
-already uses `0065`. This branch's plan therefore goes from 64 to 66 and
-**cannot apply on its own**: `migrations.apply` requires contiguous versions.
-Merge #429 first; the `migrate.go` plan line and constants then need a trivial
-textual merge. If #429 is renumbered or dropped, renumber this migration to the
-next free contiguous number (file name, embed, plan entry, `SHA256`). All
-PostgreSQL tests below ran with #429's `0065` overlaid **only inside the test
-container**; it is never committed here.
+`0066_guest_exec_jobs.sql`. While this work was in progress, `0065` belonged to
+open PR #429 (`shared_request_limits`). #429 has since merged into the base
+(`8b5a4e9b`), and this branch is rebased on `00e4a1d7`, so the plan is
+contiguous (…, 64, 65, 66). Before pushing, the remote branches were checked:
+no other branch uses `0066`. The migration adds `machine_exec_jobs`, its own
+reboot-fence trigger, and an `AFTER UPDATE OF desired_state` trigger on
+`machines` that ends jobs and drops private payloads when a machine is deleted.
 
 ## Tests
 
-PASS_PLACEHOLDER
+All runs used `golang:1.27.3` (linux/arm64 Colima VM, root) with the source
+streamed in, and a tmpfs `postgres:16.15`, on the rebased tree (`00e4a1d7` +
+this change, no overlay).
+
+| Run | Result |
+| --- | --- |
+| `go build ./...`, `go vet ./...` (and `-tags integration` for machines/httpapi/migrations), `gofmt -l` on changed files | clean |
+| `go test -p 1 ./...` (unit) | all packages pass except `internal/hostruntime`. Its 124 failures have exactly the same test names as the base tree `b8ed3dbf` run in the same container. They are environmental: cgroup delegation, `operation not supported` on the container filesystem, root-owned namespaces. None is new. A re-run of the new base `00e4a1d7` was stopped when the lab gate closed |
+| `go test -p 1 -tags integration` for migrations, machines, httpapi, control-plane, node-agent, nodeclient, userclient, localhelper, guestexecjob, executiongrant, guestprotocol, config | pass |
+| `cmd/vmctl -tags integration` | 3 pre-existing environment-gated failures: the OIDC, local recovery and diagnostics tests need a loopback DB named `agents_cloud_test`. They are unrelated to this change; the unit tests and the new job command tests pass |
+| `-race` on every job test (guestprotocol, hostruntime, nodeclient, localhelper, userclient, httpapi, vmctl) | pass |
+
+New tests:
+
+* `guestexecjob`: command and observation invariants, domain separation from
+  `guestexec.Command`, configured maximum, and the bounded exec still refusing
+  45 s.
+* `executiongrant`: the three scopes are distinct, bound, expire, and are not
+  accepted by the 30 s exec (and the reverse).
+* `guestprotocol` (real agent code over TCP, root): negotiation and the golden
+  v1 exec encoding; old-guest refusal (legacy handler plus a strict v1 decoder);
+  a 45 s job beyond the bounded-exec cap that survives fresh connections;
+  idempotent replay and conflict; tail truncation with counters; cancel with
+  SIGTERM (marker) and with SIGKILL after the grace; hard-runtime kill (300 ms,
+  test-shortened minimum); concurrency cap, eviction and start failure; agent
+  shutdown reaping; the v1 job-payload guard.
+* `hostruntime` (fake vsock guest; the old guest is the real legacy handler):
+  no job frame and no fallback to a v1-only guest; one-shot start across
+  retries and a helper restart (reconnect); epoch change and downgrade become
+  `lost`; a forgotten job becomes `unknown`; scope, foreign-signer,
+  stale-incarnation, expiry, tampered-status and oversize-tail refusals;
+  lifecycle cancellation of an in-flight call; reboot-inventory acceptance and
+  corruption refusal of the job journal.
+* `localhelper`: per-action grant scope, generation, node, unknown-field and
+  privacy checks on `/v1/linux-runtime/exec-job`.
+* `machines` (PostgreSQL): admission authority (viewer, non-member, admin,
+  unknown or foreign project, machine or job → `ErrUnauthorized`), replay,
+  conflict, configured maximum, per-machine cap; node next, authorize and
+  report flow, monotonic observations, terminal finality, foreign node; cancel
+  before and after a start grant; typed old-guest refusal; suspend refused
+  while active; stop and delete (generic and a direct `desired_state='deleted'`
+  path) cleanup; purge and derived `observation_lost`.
+* `httpapi`: route shape, 64 KiB strict bodies and method refusals before any
+  store call; browser and per-node rate limiting of job routes; three new rows
+  in the authorization matrix (integration probes pass).
+* `nodeclient`: start → observe → cancel against a fake CP with a lost report
+  reply and an agent restart (one start only); unauthorized start reported
+  without calling the helper; one broken job isolated; runtime-overrun
+  backstop cancel; foreign-node work refused.
+* `userclient`, `vmctl`: stable request identity across a lost reply without
+  persisting private input or output; wait and cancel; flag validation.
+
+**Revert sensitivity.** Eighteen targeted mutations were each applied alone and
+run against their tests. All 18 were detected: negotiation skipped, start
+resent after intent, epoch not checked, guest runtime kill removed, ring keeps
+head, cancel without SIGTERM, v1 job payload accepted, suspend not refused,
+admission without membership, machine cap removed, report before grant,
+stop keeps jobs, delete keeps output, node does not report an unauthorized
+start, node job routes unlimited, job grant usable by bounded exec, helper
+accepts any scope, reboot inventory ignores job binding.
 
 ## Compatibility and rebuilds (not done here)
 
