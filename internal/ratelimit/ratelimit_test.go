@@ -160,45 +160,56 @@ func TestKeyedBackwardsClockNeverRefunds(t *testing.T) {
 // admissions never exceed one bucket's budget. Decisions may only be stricter
 // than the reference (a key that inherited overflow debt, or one refused by a
 // shared overflow bucket).
+//
+// Uniform traffic alone rarely lets one untracked key drain the overflow
+// bucket, so the bursty mode sends half the requests to a hot key that moves
+// to a fresh key every 200 steps: the hot key arrives while the set is full,
+// drains the overflow bucket and gets its own bucket at a later sweep, which
+// is exactly the overflow-debt refund (PR #388 review) this test must catch.
 func TestKeyedNeverExceedsUnboundedReference(t *testing.T) {
-	for _, seed := range []int64{7, 11, 23} {
-		rng := rand.New(rand.NewSource(seed))
-		r := Rate{Burst: 4, PerSecond: 3}
-		k := NewKeyed(r, 16)
-		ref := map[string]*Bucket{}
-		overflowAdmitted, exact, stricter := 0, 0, 0
-		now := t0
-		for i := 0; i < 300_000; i++ {
-			now = now.Add(time.Duration(rng.Intn(3000)) * time.Microsecond)
-			key := fmt.Sprint("k", rng.Intn(64))
-			b := ref[key]
-			if b == nil {
-				nb := NewBucket(r, now)
-				b = &nb
-				ref[key] = b
-			}
-			refTokens := b.Tokens(r, now)
-			before := k.Overflowed
-			ok, _ := k.Take(key, now)
-			if k.Overflowed != before && ok {
-				overflowAdmitted++
-			}
-			if ok {
-				if took, _ := b.Take(r, now); !took {
-					t.Fatalf("seed %d step %d key %s: admitted beyond its own budget (%.3f tokens)", seed, i, key, refTokens)
+	for _, mode := range []string{"uniform", "bursty"} {
+		for _, seed := range []int64{7, 11, 23} {
+			rng := rand.New(rand.NewSource(seed))
+			r := Rate{Burst: 4, PerSecond: 3}
+			k := NewKeyed(r, 16)
+			ref := map[string]*Bucket{}
+			overflowAdmitted, exact, stricter := 0, 0, 0
+			now := t0
+			for i := 0; i < 300_000; i++ {
+				now = now.Add(time.Duration(rng.Intn(3000)) * time.Microsecond)
+				key := fmt.Sprint("k", rng.Intn(64))
+				if mode == "bursty" && rng.Intn(2) == 0 {
+					key = fmt.Sprint("hot", i/200)
+				}
+				b := ref[key]
+				if b == nil {
+					nb := NewBucket(r, now)
+					b = &nb
+					ref[key] = b
+				}
+				refTokens := b.Tokens(r, now)
+				before := k.Overflowed
+				ok, _ := k.Take(key, now)
+				if k.Overflowed != before && ok {
+					overflowAdmitted++
+				}
+				if ok {
+					if took, _ := b.Take(r, now); !took {
+						t.Fatalf("%s seed %d step %d key %s: admitted beyond its own budget (%.3f tokens)", mode, seed, i, key, refTokens)
+					}
+				}
+				if ok == (refTokens >= 1) {
+					exact++
+				} else {
+					stricter++
 				}
 			}
-			if ok == (refTokens >= 1) {
-				exact++
-			} else {
-				stricter++
+			if max := int(r.Burst + now.Sub(t0).Seconds()*r.PerSecond); overflowAdmitted > max {
+				t.Fatal("overflow bucket exceeded its budget", overflowAdmitted, max)
 			}
-		}
-		if max := int(r.Burst + now.Sub(t0).Seconds()*r.PerSecond); overflowAdmitted > max {
-			t.Fatal("overflow bucket exceeded its budget", overflowAdmitted, max)
-		}
-		if exact == 0 || stricter == 0 {
-			t.Fatalf("seed %d: degenerate run (exact %d, stricter %d)", seed, exact, stricter)
+			if exact == 0 || stricter == 0 {
+				t.Fatalf("%s seed %d: degenerate run (exact %d, stricter %d)", mode, seed, exact, stricter)
+			}
 		}
 	}
 }
