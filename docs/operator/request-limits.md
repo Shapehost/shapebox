@@ -20,20 +20,22 @@ once per cache interval). A refusal is
 | --- | --- |
 | Browser request with a recognized session cookie (the same token authenticated within the last 10 minutes on this process) | `user` (one user across all sessions and addresses), then `authenticated_client` (its client address), then `authenticated_global` |
 | Any other browser request (no cookie, forged or unknown cookie, first request after a restart) | `client` (its address), then `anonymous_global`. After the route authenticates the session, `user` is charged once and the session becomes recognized |
-| `POST /v1/login`, `/v1/bootstrap`, `/v1/oidc/start` without a recognized cookie | `client` only. Their global ceiling is the login throttle's (below) |
-| Node mTLS API route or node relay socket with a CA-verified client certificate | `node`: one bucket per node identity (the certificate's `spiffe://agents-cloud/nodes/<id>` URI), checked after the certificate and revocation-snapshot checks and before any database work or relay slot |
+| `POST /v1/login`, `/v1/bootstrap`, `/v1/oidc/start` and `GET /v1/oidc/callback` without a recognized cookie | `client` only. Their global ceiling is the login throttle's (below) |
+| Node mTLS API route or node relay socket with a CA-verified client certificate | `node`: one bucket per node identity (the certificate's `spiffe://agents-cloud/nodes/<id>` URI), checked after CA chain verification (relay sockets: also after the revocation-snapshot check) and before any database work or relay slot. Every node route the dispatcher sends to the node API handler is classified by the same function (`isMachineRoute`), including the node reboot-recovery routes |
 | The same node paths without a verified client certificate | As an anonymous browser request (they are refused before database work) |
 | Node enrollment and certificate-recovery redeem | Their own redeem throttle only (unchanged: 10 per address, global burst 20, 2/s) |
 
 The recognized-session classification is a hint for choosing buckets. It is not
 an authorization decision: every request is still authenticated by the database,
-and a failed authentication, logout or password change forgets the hint. A
+and a failed authentication or logout forgets the hint. A password change revokes
+every session of the user and forgets every hint of that user, so a revoked
+(for example stolen) cookie cannot keep draining the user's bucket. A
 distributed anonymous flood can therefore exhaust only `anonymous_global`; a user
 whose session is recognized keeps service. A user whose session is **not**
 recognized (first request after a control-plane restart, or a hint evicted from a
 full set) competes with the flood until one request authenticates.
 
-Login, bootstrap, password change and OIDC start keep their existing per-address,
+Login, bootstrap, password change, OIDC start and the OIDC callback keep their existing per-address,
 per-account and global login throttle (`internal/httpapi/throttle.go`). New: an
 attempt refused only by the exhausted global login ceiling is still admitted
 from a small reserve (burst 10, 1 per second) when the submitted account and the
@@ -125,4 +127,14 @@ address, so node traffic is unaffected by proxy configuration.
   lab host. Raise `user` and `authenticated_client` if many tabs or users share
   one address and see `scope:"client"` or `scope:"user"` refusals.
 - The login global ceiling and the Argon2 concurrency cap of 2 still refuse an
-  unrecognized client during a distributed login flood.
+  unrecognized client during a distributed login flood. The reserve covers
+  password login only, not OIDC.
+- The login page and static assets (`/`, `/login`, `/app.js`, ...) are ordinary
+  anonymous requests and are served `no-store`. During a distributed anonymous
+  flood a browser that has not already loaded the dashboard cannot load the login
+  form, so the credential-route and reserve rules help only a client that already
+  has the page (for example a tab whose session expired).
+- A session revoked outside this process (another control-plane process,
+  `UnbindOIDC`, a disabled user, expiry) stays recognized for up to 10 minutes.
+  Until then a holder of that cookie can drain the user's `user` bucket on routes
+  that never authenticate; the first request that does authenticate forgets it.

@@ -51,6 +51,15 @@ The harness does not assert this case; it is a documented residual.
   frozen during the flood.
 - Node relay pool refusals had no `scope` and no `Retry-After`, and one node could
   hold a whole pool (threat model F8, fixed).
+- Independent review (same day, source and local tests only) found and fixed:
+  the node reboot-recovery routes from PR #381 were missing from the limit
+  classifier (the dispatcher now uses `isMachineRoute` itself); a password
+  change forgot only the current session's hint, so another revoked session
+  could keep draining the user's bucket for up to 10 minutes; the OIDC
+  callback stayed on the anonymous global ceiling and did not learn its
+  session; `New` panicked instead of returning an error on invalid limits.
+  The login page and static assets remain on the anonymous ceiling (documented
+  residual in the operator reference).
 
 ## Not measured
 
