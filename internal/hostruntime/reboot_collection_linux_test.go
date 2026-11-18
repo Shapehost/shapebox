@@ -41,6 +41,14 @@ func newRebootCollectionFixture(t *testing.T) rebootCollectionFixture {
 	add(collectionOwner, collectionOwner, 65536)
 	add(collectionPeer, collectionPeer, 65537)
 	q.Owners = []RecoveryOwnerClaim{{collectionOwner, strings.Repeat("d", 32), strings.Repeat("e", 32)}, {collectionPeer, strings.Repeat("1", 32), strings.Repeat("2", 32)}}
+	return rebootCollectionFixtureFor(t, q, RebootCollectionReservations{MachineDiskMiB: 8192, Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}})
+}
+
+// rebootCollectionFixtureFor retires the selected owner of an already built
+// root (owners[0] is collectionOwner, owners[1] collectionPeer) and returns a
+// collection execution carrying the given original reservations.
+func rebootCollectionFixtureFor(t *testing.T, q RecoveryInventoryRequest, reservations RebootCollectionReservations) rebootCollectionFixture {
+	t.Helper()
 	g, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil {
 		t.Fatal(e)
@@ -49,8 +57,9 @@ func newRebootCollectionFixture(t *testing.T) rebootCollectionFixture {
 	current := q.OldGeneration
 	current.BootID = "11234567-89ab-cdef-0123-456789abcdef"
 	observation := GenerationObservation{Version: 1, Scope: "generation_observation", Generation: current, SHA256: current.hash()}
+	_, _, operations := collectionSelected(g, strings.Repeat("d", 32), strings.Repeat("e", 32))
 	registration := RecoveryRootRegistration{Version: 1, RegistrationID: strings.Repeat("b", 32), NodeID: q.NodeID, OldGeneration: q.OldGeneration, CurrentGeneration: current, OldGenerationSHA256: q.OldGeneration.hash(), CurrentGenerationSHA256: current.hash(), Root: q.Root, RootDescriptorSHA256: q.Root.SHA256(), GraphSHA256: g.SHA256(), IssuedAt: now, ExpiresAt: now.Add(10 * time.Minute)}
-	retirement := RebootRetirementCommand{Version: 1, ProjectID: strings.Repeat("d", 32), MachineID: strings.Repeat("e", 32), OperationID: strings.Repeat("f", 32), SelectedOwnerIDs: []string{collectionOwner}, SelectedOperationIDs: []string{collectionOwner}, Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: now, ProcessStateLossAcknowledged: true}
+	retirement := RebootRetirementCommand{Version: 1, ProjectID: strings.Repeat("d", 32), MachineID: strings.Repeat("e", 32), OperationID: strings.Repeat("6", 32), SelectedOwnerIDs: []string{collectionOwner}, SelectedOperationIDs: operations, Registration: registration, RegistrationSHA256: registration.SHA256(), FenceEpoch: 1, FenceSHA256: strings.Repeat("b", 64), IssuedAt: now, ProcessStateLossAcknowledged: true}
 	if !retirement.ValidFor(g) {
 		t.Fatal("invalid retirement fixture")
 	}
@@ -82,7 +91,7 @@ func newRebootCollectionFixture(t *testing.T) rebootCollectionFixture {
 	}
 	fresh := registration
 	fresh.RegistrationID = strings.Repeat("3", 32)
-	c := RebootCollectionCommand{Version: 1, OperationID: strings.Repeat("4", 32), ProjectID: retirement.ProjectID, MachineID: retirement.MachineID, RetirementOperationID: retirement.OperationID, RetirementCommandSHA256: RebootRetirementCommandSHA256(retirement), RetirementResultSHA256: RebootRetirementResultSHA256(retired), SelectedOwnerIDs: []string{collectionOwner}, SelectedOperationIDs: []string{collectionOwner}, OwnerSubgraphSHA256: RebootCollectionOwnerSubgraphSHA256(g, retirement.ProjectID, retirement.MachineID), Registration: fresh, RegistrationSHA256: fresh.SHA256(), Reservations: RebootCollectionReservations{MachineDiskMiB: 8192, Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}}, IssuedAt: now, StorageLossAcknowledged: true}
+	c := RebootCollectionCommand{Version: 1, OperationID: strings.Repeat("4", 32), ProjectID: retirement.ProjectID, MachineID: retirement.MachineID, RetirementOperationID: retirement.OperationID, RetirementCommandSHA256: RebootRetirementCommandSHA256(retirement), RetirementResultSHA256: RebootRetirementResultSHA256(retired), SelectedOwnerIDs: []string{collectionOwner}, SelectedOperationIDs: operations, OwnerSubgraphSHA256: RebootCollectionOwnerSubgraphSHA256(g, retirement.ProjectID, retirement.MachineID), Registration: fresh, RegistrationSHA256: fresh.SHA256(), Reservations: reservations, IssuedAt: now, StorageLossAcknowledged: true}
 	if !c.ValidFor(g) || !c.MatchesRetirement(retirement, retired) {
 		t.Fatal("invalid collection fixture")
 	}

@@ -118,7 +118,7 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "qualification-network", "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact":
+	case "qualification-network", "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact", "quarantine":
 	default:
 		return false
 	}

@@ -34,7 +34,9 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			if e := s.consume(name, "collection", owner.OwnerOperationID, &c); e != nil {
 				return nil, e
 			}
-			if !c.Valid() || leaf != c.Target.Manifest.CheckpointID+".intent.json" {
+			// Version 2 collects after resume disposals; its disposal references
+			// are not yet bound to typed receipts here, so it stays refused.
+			if !c.Valid() || c.Version != 1 || leaf != c.Target.Manifest.CheckpointID+".intent.json" {
 				return nil, inventoryFailure("collection intent identity")
 			}
 			commands[c.Target.Manifest.CheckpointID] = c
@@ -43,7 +45,7 @@ func (s *recoveryInventorySnapshot) inspectCheckpointCollections(q RecoveryInven
 			if e := s.consume(name, "collection", owner.OwnerOperationID, &r); e != nil {
 				return nil, e
 			}
-			if !r.ValidFor(r.Command) || leaf != r.Command.Target.Manifest.CheckpointID+".completed.json" {
+			if !r.ValidFor(r.Command) || r.Command.Version != 1 || leaf != r.Command.Target.Manifest.CheckpointID+".completed.json" {
 				return nil, inventoryFailure("collection completion identity")
 			}
 			out[r.Command.Target.Manifest.CheckpointID] = r
