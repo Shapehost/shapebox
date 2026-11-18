@@ -3,18 +3,26 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import vm from 'node:vm';
 const source=readFileSync(new URL('./desktop_ui.js',import.meta.url),'utf8').replace(/^import .*;\n/,'').replace('export class DesktopUI','class DesktopUI');
-function harness(api){
+function harness(api,{deferAttach=false}={}){
  const elements=new Map(),sockets=[],rfbs=[],downloads=[];
  const document={createElement:tag=>tag==='canvas'?{width:0,height:0,getContext:()=>({drawImage(){}}),toBlob:cb=>cb({})}:{click(){downloads.push(this.download);}}};
  const URL={createObjectURL:()=>'blob:test',revokeObjectURL(){}};
  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return {width:720,height:1280};}});return elements.get(id);};
- class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];this.listeners=[];sockets.push(this);}addEventListener(type,fn){if(type==='close')this.listeners.push(fn);}send(v){this.sent.push(v);}close(){this.closed=true;}
-  // Browser order: addEventListener listeners registered first, then onclose.
-  fireClose(event){for(const fn of this.listeners)fn(event);this.onclose?.(event);}}
- class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
+ // Browser dispatch order: listeners and event handler attributes run in
+ // registration order; an attribute keeps the position of its first non-null
+ // assignment, and assigning null removes it.
+ class Socket{constructor(url,protocol){this.url=url;this.protocol=protocol;this.sent=[];this.order={open:[],close:[],error:[]};this.attrs={};sockets.push(this);}addEventListener(type,fn){this.order[type].push(fn);}send(v){this.sent.push(v);}close(){this.closed=true;}
+  attr(type,fn){const i=this.order[type].indexOf(type);this.attrs[type]=fn??null;if(fn==null&&i>=0)this.order[type].splice(i,1);else if(fn!=null&&i<0)this.order[type].push(type);}
+  fire(type,event={}){for(const x of [...this.order[type]]){if(typeof x==='string')this.attrs[type]?.(event);else x(event);}}}
+ for(const type of ['open','close','error'])Object.defineProperty(Socket.prototype,'on'+type,{get(){return this.attrs[type]??null;},set(fn){this.attr(type,fn);}});
+ // noVNC Websock.attach replaces the channel's handlers; its close handler
+ // reports the close as an RFB disconnect event. deferAttach models the
+ // window before noVNC attaches (it attaches from a timer after construction).
+ class RFB{constructor(target,socket){this.socket=socket;this.events={};rfbs.push(this);if(!deferAttach)this.attach();}attach(){this.socket.onclose=()=>this.events.disconnect?.();this.socket.onerror=()=>{};}addEventListener(type,fn){this.events[type]=fn;}disconnect(){this.disconnected=true;this.socket.close();}}
+ let clock=1e12;const Date={now:()=>clock};
  const timers=[];
- const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},setTimeout:(fn,ms)=>{timers.push({fn,ms,live:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].live=false;}});
- return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads,timers};
+ const window={};vm.runInNewContext(source,{window,document,URL,RFB,WebSocket:Socket,crypto:{randomUUID:()=> 'request-key'},location:{protocol:'https:',host:'cloud.test'},Date,setTimeout:(fn,ms)=>{timers.push({fn,ms,live:true});return timers.length;},clearTimeout(id){if(timers[id-1])timers[id-1].live=false;}});
+ return {ui:new window.AgentsDesktopUI({element,api,project:'p',machine:'m',mode:'view'}),sockets,rfbs,element,downloads,timers,advance:ms=>{clock+=ms;}};
 }
 test('ticket is first socket message and never placed in URL; noVNC receives an existing channel',async()=>{
  const calls=[];const h=harness(async(path,method,body)=>{calls.push({path,method,body});return path.endsWith('/tickets')?{ticket:'secret-ticket'}:{desktop:{id:'d'}};});
@@ -121,7 +129,7 @@ const pendingRetries=h=>h.timers.filter(t=>t.live&&t.ms===7000);
 async function refusedAfterOpen(h,event){
  await h.ui.connect();const socket=h.sockets.at(-1);socket.onopen();
  // noVNC owns onclose once RFB attaches; it reports the close as a disconnect.
- for(const fn of socket.listeners)fn(event);h.rfbs.at(-1).events.disconnect();
+ socket.fire('close',event);
  return socket;
 }
 test('the close-code table is the documented set',()=>{
@@ -134,7 +142,7 @@ test('attachment_busy names the cause and retries exactly once with a new ticket
  assert.equal(h.ui.socket,null);const retries=pendingRetries(h);assert.equal(retries.length,1);
  retries[0].live=false;retries[0].fn();await flush();
  assert.equal(h.sockets.length,2);assert.equal(calls.filter(p=>p.endsWith('/tickets')).length,2);
- h.sockets[1].onopen();for(const fn of h.sockets[1].listeners)fn({code:4409,reason:'attachment_busy'});h.rfbs[1].events.disconnect();
+ h.sockets[1].onopen();h.sockets[1].fire('close',{code:4409,reason:'attachment_busy'});
  assert.equal(h.element('desktop-status').textContent,'Another desktop session is attached to this machine. Disconnect it, then reconnect.');
  assert.equal(pendingRetries(h).length,0,'second busy refusal must not schedule another attempt');
  assert.equal(h.element('desktop-connect').disabled,false);
@@ -143,7 +151,30 @@ test('an explicit Connect restores the busy retry budget and Disconnect cancels 
  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
  await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1);
  h.ui.disconnect();assert.equal(pendingRetries(h).length,0);
+ h.advance(31000);
  await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1,'explicit connect gets its own single retry');
+});
+// The pinned M3 adapter (scripts/lab/persistent_workflow_browser.mjs, #435/#436)
+// retries a busy refusal itself after 5 s, or, when an earlier refused ticket
+// of the session is still live, only after that ticket expired (+1 s). A
+// dashboard retry in that window would be the session's third unconsumed
+// ticket (quota_exceeded) or would attach before the adapter's click.
+test('no automatic retry while an earlier busy-refused ticket may still be live',async()=>{
+ const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});
+ await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1);
+ h.advance(5000);await h.ui.connect();assert.equal(pendingRetries(h).length,0,'explicit Connect cancels the pending retry');
+ h.sockets.at(-1).onopen();h.sockets.at(-1).fire('close',{code:4409,reason:'attachment_busy'});
+ assert.equal(pendingRetries(h).length,0,'a third ticket is never issued automatically');
+ assert.equal(h.element('desktop-status').textContent,'Another desktop session is attached to this machine. Disconnect it, then reconnect.');
+ h.advance(30999);await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,0,'the second refused ticket may still be live');
+ h.advance(31000);await refusedAfterOpen(h,{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1,'retry resumes once earlier refused tickets expired');
+ assert.equal(calls.filter(p=>p.endsWith('/tickets')).length,4);
+});
+test('the socket handlers the pinned M3 adapter asserts are unchanged',()=>{
+ // scripts/lab/persistent_workflow_browser_signals_test.mjs (pinned) reads these exact lines.
+ assert(source.includes("socket.onerror=()=>{if(this.socket===socket){this.disconnect();this.state('Desktop connection unavailable.');}};"));
+ assert(source.includes("socket.onclose=()=>{if(this.socket===socket){this.disconnect();this.state('Disconnected. Reconnect checks this session again.');}};"));
+ assert(source.includes("this.el('desktop-connect').disabled=this.busy||!!this.socket||this.rotationBlocked;"));
 });
 for(const reason of ['unauthorized','revoked','ticket_used','ticket_expired','session_ended','generation_mismatch','server_shutdown']){
  test(`${reason} is shown and never retried automatically`,async()=>{
@@ -168,17 +199,26 @@ test('every documented reason has its own message; a reason with the wrong code 
  }
 });
 test('a typed close before noVNC attaches is reported from the socket close',async()=>{
- const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
- await h.ui.connect();h.sockets[0].fireClose({code:4401,reason:'unauthorized'});
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}},{deferAttach:true});
+ await h.ui.connect();h.sockets[0].onopen();h.sockets[0].fire('close',{code:4401,reason:'unauthorized'});
  assert.equal(h.element('desktop-status').textContent,'Desktop access is not authorized. Sign in again or ask a project owner for access.');
  assert.equal(h.ui.socket,null);
+ await h.ui.connect();h.sockets[1].onopen();h.sockets[1].fire('close',{code:4409,reason:'attachment_busy'});
+ assert.match(h.element('desktop-status').textContent,/^Another desktop session.*Retrying once/);assert.equal(pendingRetries(h).length,1,'handled once');
+ h.rfbs[1].attach();h.sockets[1].fire('close',{code:4409,reason:'attachment_busy'});assert.equal(pendingRetries(h).length,1,'a late noVNC close of the old socket is ignored');
 });
 test('an upgrade refused over HTTP is reported as refused before open',async()=>{
  const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
- await h.ui.connect();h.sockets[0].onerror();
- assert.match(h.element('desktop-status').textContent,/refused the connection before it opened/);
- await h.ui.connect();h.sockets[1].onopen();h.sockets[1].onerror();
- assert.equal(h.element('desktop-status').textContent,'Desktop connection unavailable.');
+ // A refused upgrade fires error, then close 1006, without open.
+ await h.ui.connect();h.sockets[0].fire('error');h.sockets[0].fire('close',{code:1006,reason:''});
+ assert.match(h.element('desktop-status').textContent,/refused the connection before it opened/);assert.equal(pendingRetries(h).length,0);
+ // After noVNC attached, a transport failure is its disconnect: the generic message.
+ await h.ui.connect();h.sockets[1].onopen();h.sockets[1].fire('error');h.sockets[1].fire('close',{code:1006,reason:''});
+ assert.equal(h.element('desktop-status').textContent,GENERIC);
+ // Before noVNC attached, the panel's own error handler reports it.
+ const d=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}},{deferAttach:true});
+ await d.ui.connect();d.sockets[0].onopen();d.sockets[0].fire('error');d.sockets[0].fire('close',{code:1006,reason:''});
+ assert.equal(d.element('desktop-status').textContent,'Desktop connection unavailable.');
 });
 test('an explicit Connect during the busy wait preempts the automatic retry',async()=>{
  const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});

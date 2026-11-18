@@ -55,7 +55,7 @@ The dashboard (`desktop_ui.js`, `terminal_controller.js`,
 | 4003 | `relay_ended` | The relay to the guest stopped: the guest side closed, or the RFB policy refused a message (for example a viewer's input). The session itself may still be attachable | No retry |
 | 4401 | `unauthorized` | The session, membership or role no longer authorizes this stream, or the ticket is malformed, unknown, for another session or another user's. One reason for all of these | No retry |
 | 4403 | `revoked` | The session was revoked (desktop **Close access**), or the stream's attachment is no longer live (released, or its lease lapsed) | No retry |
-| 4409 | `attachment_busy` | Another attachment is live: desktop, one per machine across every session and mode; terminal, one per terminal; file stream, one per transfer. The ticket is **not** consumed | One automatic retry with a new ticket: desktop after 7 s, terminal after 3 s. An explicit Connect or Reconnect cancels it. File stream: no retry |
+| 4409 | `attachment_busy` | Another attachment is live: desktop, one per machine across every session and mode; terminal, one per terminal; file stream, one per transfer. The ticket is **not** consumed | One automatic retry with a new ticket: desktop after 7 s, terminal after 3 s. Disconnect cancels it, and so does an explicit desktop Connect (the terminal's Reconnect stays disabled while the retry is pending). Desktop: no automatic retry while an earlier busy-refused ticket of the panel may still be live (31 s), because the retry would be the session's third unconsumed ticket. File stream: no retry |
 | 4410 | `ticket_expired` | The caller's own ticket for this session expired before it was presented | No retry |
 | 4411 | `ticket_used` | The caller's own ticket for this session was already consumed (desktop, terminal) | No retry |
 | 4412 | `generation_mismatch` | The machine's runtime (node, start operation, assignment or generation) changed since the session was created, for example after a restart | No retry. A new session is needed |
@@ -94,8 +94,11 @@ frame is the record.
   machine: another tab, another member, or the operator's own control stream
   (rerun 6, [report](../reports/m3-lab02-step3-rerun6-2026-11-18.md)). Disconnect
   it. The gateway releases an attachment shortly after its stream ends, so the
-  dashboard's single retry 7 s later normally succeeds. A stream that ended
-  without a release leaves its attachment until its 30 s lease lapses.
+  dashboard's single retry 7 s later normally succeeds. A refused ticket stays
+  unconsumed until it expires (30 s) and a session holds at most 2, so a second
+  busy refusal within 31 s gets no automatic retry; Connect again after that.
+  A stream that ended without a release leaves its attachment until its 30 s
+  lease lapses.
 - **`unauthorized` right after sign-in.** The ticket belongs to another session
   (for example a second tab issued it), or the user lost write access. Desktop
   control and file streams need the `owner`, `admin` or `operator` role.

@@ -39,8 +39,13 @@ const REFUSED_BEFORE_OPEN='The desktop gateway refused the connection before it 
 // attachment up to ~3 s after that stream closes. Every other reason waits for
 // an explicit Connect, which also cancels a pending retry. The delay exceeds
 // the pinned M3 browser adapter's own 5 s retry (scripts/lab, PR #435), so the
-// adapter's explicit Connect always comes first.
-const BUSY_RETRY_MS=7000,BUSY_RETRIES=1;
+// adapter's explicit Connect comes first.
+// A busy refusal leaves its ticket unconsumed until it expires (30 s), and a
+// session holds at most 2 unconsumed tickets. So no automatic retry follows a
+// busy refusal while an earlier refused ticket of this panel may still be live:
+// that retry would be the third ticket. The pinned adapter waits for exactly
+// that expiry in this case, and its explicit Connect must still come first.
+const BUSY_RETRY_MS=7000,BUSY_RETRIES=1,REFUSED_TICKET_LIVE_MS=31000;
 function closeReason(event){const reason=typeof event?.reason==='string'?event.reason:'';return Object.hasOwn(STREAM_CLOSE_CODES,reason)&&STREAM_CLOSE_CODES[reason]===event?.code?reason:'';}
 
 // Tickets stay in memory and travel only in the first WebSocket message.
@@ -52,7 +57,7 @@ export class DesktopUI {
   this.machine=machine;this.frame=null;this.android=android;this.orientation="portrait";this.width=720;this.height=1280;this.rotationBlocked=false;this.rotationPending=false;this.orientationChanging=false;
   this.el("desktop-orientation-label").hidden=!android;this.el("desktop-orientation").value="portrait";
   const selection=()=>{this.orientationChange({orientation:this.el("desktop-orientation").value,ready:true},{selection:true}).catch(error=>this.state(error.message));};this.el("desktop-orientation").addEventListener("change",selection);this.listeners=[];this.removeOrientation=()=>this.el("desktop-orientation").removeEventListener("change",selection);
-  this.key=crypto.randomUUID();this.id=null;this.listeners=[];this.busyRetries=0;this.retryTimer=null;
+  this.key=crypto.randomUUID();this.id=null;this.listeners=[];this.busyRetries=0;this.retryTimer=null;this.busyRefusedAt=[];
   this.bind('desktop-connect',()=>this.connect());
   this.bind('desktop-disconnect',()=>this.disconnect());
   this.bind('desktop-screenshot',()=>this.screenshot());
@@ -72,9 +77,14 @@ export class DesktopUI {
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
    const socket=new WebSocket(url,'agents-cloud-desktop-v1');this.socket=socket;socket.binaryType='arraybuffer';
-   // Registered before any onclose assignment, so it runs before noVNC's own
-   // close handler and its disconnect event.
-   let closed=null,opened=false;socket.addEventListener('close',event=>{closed=event;});
+   // Registered before the onerror/onclose assignments below, so they run
+   // before those handlers (and before noVNC's, which replace them once RFB
+   // attaches). They note the close event and whether this panel's own handler
+   // is about to handle the event; the listeners registered after the
+   // assignments then add the typed close reason.
+   let closed=null,opened=false,own=false,ownError=null,ownClose=null;
+   socket.addEventListener('error',()=>{own=this.socket===socket&&ownError!==null&&socket.onerror===ownError;});
+   socket.addEventListener('close',event=>{closed=event;own=this.socket===socket&&ownClose!==null&&socket.onclose===ownClose;});
    this.timer=setTimeout(()=>{if(this.socket===socket){this.disconnect();this.state('Connection timed out. Reconnect explicitly.');}},15000);
    socket.onopen=()=>{
     if(this.dead||serial!==this.serial){socket.close();return;}
@@ -85,23 +95,31 @@ export class DesktopUI {
      rfb.viewOnly=this.mode==='view';rfb.scaleViewport=true;rfb.resizeSession=false;rfb.clipViewport=false;
      rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':(this.android?'Android control: tap, drag/swipe, Home, Escape, arrows, Enter and Backspace. Use Android applications for literal text input and rotation.':'Connected. Keyboard and pointer control this machine.'));});
      rfb.addEventListener('completeframe',event=>{if(this.dead||this.socket!==socket||event.detail.width!==this.width||event.detail.height!==this.height)return;const canvas=this.el('desktop-screen').querySelector('canvas');if(!canvas||canvas.width!==this.width||canvas.height!==this.height)return;const copy=document.createElement('canvas');copy.width=this.width;copy.height=this.height;copy.getContext('2d').drawImage(canvas,0,0);this.frame={canvas:copy,session:this.id,serial:this.serial,socket,captured:Date.now()};this.state(this.el('desktop-status').textContent);});
-     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.ended(closed);});
+     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.closedBy(closed);});
      rfb.addEventListener('credentialsrequired',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Unexpected guest authentication. Connection refused.');});
      rfb.addEventListener('securityfailure',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Desktop handshake refused.');});
     } catch {this.disconnect();this.state('Desktop components could not connect.');}
    };
-   socket.onerror=()=>{if(this.socket===socket){this.disconnect();this.state(opened?'Desktop connection unavailable.':REFUSED_BEFORE_OPEN);}};
-   socket.onclose=event=>{if(this.socket===socket)this.ended(event);};
+   socket.onerror=()=>{if(this.socket===socket){this.disconnect();this.state('Desktop connection unavailable.');}};
+   socket.onclose=()=>{if(this.socket===socket){this.disconnect();this.state('Disconnected. Reconnect checks this session again.');}};
+   ownError=socket.onerror;ownClose=socket.onclose;
+   socket.addEventListener('error',()=>{if(own&&!opened&&!this.dead)this.state(REFUSED_BEFORE_OPEN);});
+   socket.addEventListener('close',event=>{if(own)this.closedBy(event);});
   } catch {if(!this.dead&&serial===this.serial)this.state('Desktop unavailable. Retry the same session explicitly.');}
   finally {if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}
  }
- ended(event){
-  this.disconnect();const reason=closeReason(event);
-  if(reason==='attachment_busy'&&this.busyRetries<BUSY_RETRIES&&!this.dead){
-   this.busyRetries++;this.state(CLOSE_MESSAGES.attachment_busy+' Retrying once in 7 seconds…');
-   this.retryTimer=setTimeout(()=>{this.retryTimer=null;this.connect({automatic:true});},BUSY_RETRY_MS);return;
+ // Runs after the panel disconnected the closed socket; it replaces the
+ // generic message with the typed reason and schedules the single busy retry.
+ closedBy(event){
+  if(this.dead||this.socket)return;const reason=closeReason(event);
+  if(reason==='attachment_busy'){
+   const now=Date.now(),earlier=this.busyRefusedAt.filter(at=>at+REFUSED_TICKET_LIVE_MS>now);this.busyRefusedAt=[...earlier,now];
+   if(this.busyRetries<BUSY_RETRIES&&earlier.length===0){
+    this.busyRetries++;this.state(CLOSE_MESSAGES.attachment_busy+' Retrying once in 7 seconds…');
+    this.retryTimer=setTimeout(()=>{this.retryTimer=null;this.connect({automatic:true});},BUSY_RETRY_MS);return;
+   }
   }
-  this.state(reason?CLOSE_MESSAGES[reason]:'Disconnected. Reconnect checks this session again.');
+  if(reason)this.state(CLOSE_MESSAGES[reason]);
  }
  disconnect(){this.frame=null;++this.serial;clearTimeout(this.timer);clearTimeout(this.retryTimer);this.retryTimer=null;const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb){rfb.disconnect();}else if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
  async orientationChange(value,{selection=false}={}){

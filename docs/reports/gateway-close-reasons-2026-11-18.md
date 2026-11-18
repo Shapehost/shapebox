@@ -175,7 +175,11 @@ HTTP answer before the upgrade. The `/v1/nodes/*` sockets are node-only.
 - A terminal with an unconfirmed mutation stays `uncertain` and is never retried
   automatically.
 - The desktop retry waits 7 s, longer than the pinned M3 adapter's own 5 s retry
-  (below), so the adapter's explicit Connect always comes first and cancels it.
+  (below), so the adapter's explicit Connect comes first and cancels it. When an
+  earlier busy-refused ticket of the panel may still be live (31 s), there is no
+  automatic retry: it would be the session's third unconsumed ticket, and the
+  pinned adapter waits for that ticket to expire in exactly this case (added in
+  the independent review, below).
 - A busy-refused ticket is not consumed. With one automatic retry, a desktop session
   holds at most 2 unconsumed tickets, which is the product limit.
 
@@ -273,3 +277,85 @@ which wraps `ErrConflict`. The test passes again.
   before the relay release first and then close. Closing that window would change the
   relay teardown order, so it is not part of this change.
 - No real-guest or lab run.
+
+## Independent review (19 November 2026)
+
+Adversarial review of `0be0d297`, fixed in the follow-up commit. No lab access.
+
+**Defects found and fixed (dashboard only; no Go change):**
+
+1. **The pinned M3 adapter's own test failed.**
+   `scripts/lab/persistent_workflow_browser_signals_test.mjs` (pinned by #436, not
+   modified) asserts the desktop panel's exact `socket.onerror` and
+   `socket.onclose` lines. The change rewrote both, so the test failed (5 of 6).
+   The report's test table ran only the `internal/httpapi` suites. Both lines are
+   now restored verbatim. The typed close and the "refused before it opened"
+   message come from listeners registered around them: a listener before the
+   handlers records the event and whether the panel's own handler is about to
+   run; a listener after them replaces the generic message. After noVNC attaches
+   (it replaces the handlers), its disconnect event carries the recorded close.
+2. **The automatic busy retry could break the adapter's expire-wait and the
+   ticket quota.** A busy-refused ticket stays unconsumed for 30 s and a session
+   holds at most 2. When an earlier refused ticket of the session is still live,
+   the pinned adapter waits for it to expire (+1 s, up to 31 s) instead of 5 s.
+   The dashboard's 7 s retry then fired first. It either became the third
+   unconsumed ticket (`quota_exceeded`: a console error, so `console_clean`
+   fails), or it attached before the adapter's click, and the adapter then clicked
+   a disabled Connect. The same quota refusal also hit a person who pressed
+   Connect again within 30 s of a busy refusal. Now there is no automatic retry
+   while an earlier busy-refused ticket of the panel may still be live (31 s, local
+   clock).
+3. The desktop test harness modelled neither browser dispatch order nor noVNC's
+   handler takeover. It now does both. That is how the restored lines are tested.
+
+Revert check: with the PR's `desktop_ui.js`, the new tests "no automatic retry
+while an earlier busy-refused ticket may still be live" and "the socket handlers
+the pinned M3 adapter asserts are unchanged" fail. The pinned signals test fails
+too.
+
+**Checked, no defect:**
+
+- Existence oracle: desktop, terminal and file tickets are looked up only inside
+  the already authorized session (desktop and file: `desktop_id` or transfer
+  `id`; terminal: `user_id` and `auth_session_id`). Unknown, foreign,
+  other-session and well-formed random tokens take the same queries and close
+  with the same `4401`. Malformed tokens skip the database, but the caller wrote
+  them, so that reveals nothing. Every typed refusal (`busy`, `used`, `expired`,
+  `revoked`, `ended`, `generation`) comes after `desktopLoad`, `transferLoad` or
+  `terminalAuthorize` re-checked user, auth session, membership and role in the
+  same transaction. Pre-upgrade answers are unchanged.
+- `attachment_busy` ordering: desktop busy needs an authorized member of the
+  machine's project (the single-attachment rule already made it visible). Terminal
+  and file busy concern the caller's own terminal or transfer.
+- Ticket consumption: each refusal rolls back before or at the guarded
+  `UPDATE … consumed_at IS NULL` (desktop, terminal) or the `ticket_hash` swap
+  (file). A consumed ticket stays consumed, and a replay is `ticket_used`,
+  `attachment_busy` or `unauthorized`.
+- `ErrConflict` → `ErrUnauthorized` for an unknown desktop ticket: the only
+  production caller of `ConsumeDesktopTicketFor` is the gateway. No `==
+  ErrConflict` comparison reaches the changed functions. The one in
+  `idle_reconcile.go` does not call them.
+- Close frames: 14 codes in 4000–4999 plus 1001. The longest reason is 19 bytes.
+  `sync.Once` sends one frame, and a second close is a no-op. `CloseNow` after
+  `Close` is safe.
+
+**Tests (final tree):** gofmt, `go vet` (with and without `integration`) and race
+unit tests all clean. `go test -tags integration -race -p 1 ./internal/httpapi`
+passed twice (131 s, 135 s). `TestDrainingRelayClosesWhenOverlapEndsWithoutAcknowledgement`
+did not reproduce. Three full `./internal/machines` integration runs (race,
+`-p 1`) were made on a shared, heavily loaded Docker VM (load up to 30; one run
+took 1172 s against about 615 s). Each failed one or two different timing-bound
+tests: resume disposal, publication quota, ordinary repair, and two transition
+disposal tests. The failures were "context deadline exceeded" and "window closed
+before authorization". None of these tests uses a desktop, terminal or file
+stream. All five passed when run alone (the repair test twice). All 11
+`internal/httpapi` JS suites pass (desktop 30). The pinned adapter's Node suites
+(`persistent_workflow_browser_test`, `_signals_test`, `_files_test`) pass. Its
+Chromium desktop suite against the real dashboard through
+`memory_probe_fake.mjs` passed 17 of 17 with an idle host. An earlier run under
+load had one failure, and the base dashboard failed that test the same way when
+run alone. A scratch copy of the fake that sends `4409 attachment_busy` instead
+of dropping the socket also passes the three attach and release tests. That
+holds for the PR's dashboard and for the fixed one. Those tests use an 8 s ticket
+lifetime, so they never open the 30 s window behind defect 2. That defect is
+covered by the unit test, not by Chromium.
