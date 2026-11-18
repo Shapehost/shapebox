@@ -156,6 +156,18 @@ Each change has a guard fixture.
 The recovery view now shows `delete` and `delete-revoke` as unavailable for a publication
 whose source machine is fenced, with the fence as the reason.
 
+Review validation ran on the head after the integration merge (`bc959630`), using the same
+container setup as below:
+
+- gofmt was clean, and build and vet passed for linux and darwin, with and without
+  `-tags integration`.
+- PostgreSQL `./migrations` passed, in full and with `-race`.
+- The full `./internal/machines` integration suite passed (505 s).
+- The machines subset `Reboot|Retirement|Publication|SnapshotRecovery` passed (55 tests),
+  also with `-race`.
+- The Linux root hostruntime reboot and lock-guard tests passed, also with `-race`. They need
+  `/root` tmpfs of at least 1 GiB; 512 MiB fills up during a checkpoint fixture.
+
 ### Typed storage collection (branch `codex/reboot-storage-collection`)
 
 That branch (unmerged, migration currently numbered 0062) writes these tables for a fenced
