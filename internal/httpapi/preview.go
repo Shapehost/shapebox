@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
@@ -41,6 +42,9 @@ func (h *Handler) previewDiscover(ctx context.Context, p auth.Principal, project
 		return rec, e
 	}
 	response, leaf, e := h.previewBroker.Call(ctx, d.NodeID, previewrelay.Request{Discovery: &d, Grant: g})
+	if errors.Is(e, noderelay.ErrReconnecting) {
+		return rec, e
+	}
 	if e != nil || response.Discovery == nil {
 		return rec, errPreviewUnavailable
 	}
@@ -104,7 +108,9 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
 		}
 		if e != nil {
-			if errors.Is(e, errPreviewUnavailable) {
+			if errors.Is(e, noderelay.ErrReconnecting) {
+				noderelay.WriteReconnecting(w)
+			} else if errors.Is(e, errPreviewUnavailable) {
 				failure(w, 503, "preview_unavailable")
 			} else {
 				machineError(w, e)
@@ -144,7 +150,9 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 				rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
 			}
 			if e != nil {
-				if errors.Is(e, errPreviewUnavailable) {
+				if errors.Is(e, noderelay.ErrReconnecting) {
+					noderelay.WriteReconnecting(w)
+				} else if errors.Is(e, errPreviewUnavailable) {
 					failure(w, 503, "preview_unavailable")
 				} else {
 					machineError(w, e)

@@ -1,5 +1,18 @@
 import RFB from '/vendor/novnc/core/rfb.js';
 
+// A desktop ticket request is safe to repeat. The control plane answers 503
+// node_relay_reconnecting while the node's relay connection is being replaced
+// (for example certificate rotation); only that answer is retried, boundedly.
+const RELAY_RETRIES=2;
+const relayReconnecting=error=>error?.status===503&&error?.message==='node_relay_reconnecting';
+function relayRetryDelay(error,attempt){const advertised=Number(error?.retryAfter);const base=Number.isFinite(advertised)&&advertised>0&&advertised<=5?advertised:1;return Math.min(base*1000*2**attempt,4000);}
+async function issueTicket(request,current,wait=ms=>new Promise(r=>setTimeout(r,ms)),notice=()=>{}){
+ for(let attempt=0;;attempt++){
+  try{return await request();}
+  catch(error){if(attempt>=RELAY_RETRIES||!relayReconnecting(error)||!current())throw error;notice();await wait(relayRetryDelay(error,attempt));if(!current())throw Error('Connection superseded');}
+ }
+}
+
 // Tickets stay in memory and travel only in the first WebSocket message.
 // Gateway policy independently enforces viewer input restrictions.
 export class DesktopUI {
@@ -24,7 +37,7 @@ export class DesktopUI {
   this.busy=true;const serial=++this.serial;this.state('Connecting securely…');
   try {
    if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode,...(this.orientation==="landscape"?{orientation:"landscape"}:{})});if(this.dead||serial!==this.serial)return;this.id=created.desktop.id;const policy=created.desktop.discovery;this.android=policy?.policy_id==='android-rfb3.8-raw-v1'||policy?.policy_id==='android-rfb3.8-raw-landscape-v1';if(this.android){this.width=policy.width;this.height=policy.height;if(!((this.width===720&&this.height===1280)||(this.width===1280&&this.height===720)))throw Error('Unexpected signed geometry');}}
-   const issued=await this.api(this.base+'/'+encodeURIComponent(this.id)+'/tickets','POST',{});
+   const issued=await issueTicket(()=>this.api(this.base+'/'+encodeURIComponent(this.id)+'/tickets','POST',{}),()=>!this.dead&&serial===this.serial,undefined,()=>this.state('Host connection is renewing. Retrying the same desktop…'));
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
    const socket=new WebSocket(url,'agents-cloud-desktop-v1');this.socket=socket;socket.binaryType='arraybuffer';

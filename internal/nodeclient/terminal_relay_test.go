@@ -245,14 +245,14 @@ func TestTerminalRelayTLSIdentityAndRedirectRejected(t *testing.T) {
 	c := &Client{cfg: Config{TerminalRelay: true, HelperSocket: "/tmp/unused-helper.sock", ServerURL: server.URL}, rootPEM: cert, state: state{NodeID: "node-test", CertificatePEM: cert, KeyPEM: pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: key})}}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if e = c.terminalRelayOnce(ctx); e == nil {
+	if e = c.terminalRelayOnce(ctx, relayLink{}); e == nil {
 		t.Fatal("redirect accepted")
 	}
 	if authenticated.Load() != 1 || target.Load() != 0 {
 		t.Fatal("mTLS/redirect boundary", authenticated.Load(), target.Load())
 	}
 	c.rootPEM = []byte("invalid CA")
-	if e = c.terminalRelayOnce(ctx); e == nil {
+	if e = c.terminalRelayOnce(ctx, relayLink{}); e == nil {
 		t.Fatal("invalid CA accepted")
 	}
 }

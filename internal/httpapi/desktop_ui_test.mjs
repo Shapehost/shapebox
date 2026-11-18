@@ -95,3 +95,17 @@ test('concurrent orientation selection cannot overtake a pending close or rotati
  h.ui.id='still-owned';let closed;h.ui.api=async()=>{closed=true;return {}};await h.ui.close();assert.equal(closed,true);assert.equal(h.ui.rotationBlocked,true);
  await h.ui.orientationChange({orientation:'landscape',ready:true});assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);
 });
+test('desktop ticket retries only node_relay_reconnecting and boundedly',async()=>{
+ const run=async(failures,error)=>{
+  const elements=new Map(),sockets=[],waits=[];let tickets=0;
+  const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return null;}});return elements.get(id);};
+  class Socket{constructor(url){this.url=url;sockets.push(this);}send(){}close(){}}
+  const window={};vm.runInNewContext(source,{window,document:{},URL:{},RFB:class{},WebSocket:Socket,crypto:{randomUUID:()=> 'k'},location:{protocol:'https:',host:'cloud.test'},setTimeout:(fn,ms)=>{if(ms<15000){waits.push(ms);Promise.resolve().then(fn);}return 1;},clearTimeout(){}});
+  const ui=new window.AgentsDesktopUI({element,api:async path=>{if(!path.endsWith('/tickets'))return {desktop:{id:'d'}};tickets++;if(failures-->0)throw error();return {ticket:'t'};},project:'p',machine:'m',mode:'view'});
+  await ui.connect();return {tickets,sockets,waits,status:element('desktop-status').textContent};
+ };
+ const reconnecting=()=>Object.assign(Error('node_relay_reconnecting'),{status:503,retryAfter:'1'});
+ let r=await run(1,reconnecting);assert.equal(r.tickets,2);assert.equal(r.sockets.length,1);assert.deepEqual(r.waits,[1000]);
+ r=await run(5,reconnecting);assert.equal(r.tickets,3);assert.equal(r.sockets.length,0);assert.deepEqual(r.waits,[1000,2000]);
+ r=await run(5,()=>Object.assign(Error('desktop_unavailable'),{status:503}));assert.equal(r.tickets,1);assert.equal(r.sockets.length,0);
+});

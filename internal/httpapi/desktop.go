@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/desktoprfb"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"log/slog"
@@ -99,6 +100,10 @@ func (h *Handler) desktopRequest(w http.ResponseWriter, r *http.Request, p auth.
 				return true
 			}
 			response, leaf, e := h.desktopBroker.Call(r.Context(), d.NodeID, desktoprelay.Request{Discovery: &d, Grant: g})
+			if errors.Is(e, noderelay.ErrReconnecting) {
+				noderelay.WriteReconnecting(w)
+				return true
+			}
 			if e != nil || response.Discovery == nil {
 				failure(w, 503, "desktop_unavailable")
 				return true
