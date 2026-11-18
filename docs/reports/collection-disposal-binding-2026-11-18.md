@@ -8,7 +8,7 @@ produced it. This branch binds every reference by digest to that receipt, on the
 inventory and store snapshot) and on the control plane (reboot registration and the typed
 storage collection plan). Local source work only; no lab host was used.
 
-Branch: `t3/bind-resume-disposals`, from `codex/network-retention-integration` at `5ba0a638`.
+Branch: `t3/bind-resume-disposals`, from `codex/network-retention-integration` at `5ba0a638`, rebased onto `d2b15141` (a report-only change; validated on `5ba0a638`).
 No migration, and no wire or on-disk format change.
 
 ## Where version 2 collections referenced resume disposals
