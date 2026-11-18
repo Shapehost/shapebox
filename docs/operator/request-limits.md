@@ -2,7 +2,8 @@
 
 Status: DRAFT (M7-03). This page describes the request-rate limiting and
 client-address resolution in source (`internal/httpapi/request_limits.go`,
-`internal/httpapi/forwarding.go`, `internal/httpapi/throttle.go`,
+`internal/httpapi/login_page_limits.go`, `internal/httpapi/forwarding.go`,
+`internal/httpapi/throttle.go`, `internal/previewgateway/limits.go`,
 `internal/config/limits.go`). The defaults are planning values backed only by
 the local measurements in the
 [M7-03 request-limits report](../reports/m7-03-request-limits-2026-11-18.md).
@@ -20,6 +21,7 @@ once per cache interval). A refusal is
 | --- | --- |
 | Browser request with a recognized session cookie (the same token authenticated within the last 10 minutes on this process) | `user` (one user across all sessions and addresses), then `authenticated_client` (its client address), then `authenticated_global` |
 | Any other browser request (no cookie, forged or unknown cookie, first request after a restart) | `client` (its address), then `anonymous_global`. After the route authenticates the session, `user` is charged once and the session becomes recognized |
+| Login page class without a recognized cookie: `GET` without query of the login page (`/`, `/login`, `/setup`), its static assets (`/app.js`, `/app.css`, `/favicon.ico`, the terminal, desktop, file-stream, Android, preview, account and idle scripts, `/vendor/xterm.*`, `/vendor/addon-fit.js`, everything under `/vendor/novnc/`), `GET /v1/oidc/config`, and `GET /v1/session` **without** a session cookie | `client` (its address), then `login_page_global` instead of `anonymous_global`. When `login_page_global` refuses, a known address (below) is admitted from the login page reserve |
 | `POST /v1/login`, `/v1/bootstrap`, `/v1/oidc/start` and `GET /v1/oidc/callback` without a recognized cookie | `client` only. Their global ceiling is the login throttle's (below) |
 | Node mTLS API route or node relay socket with a CA-verified client certificate | `node`: one bucket per node identity (the certificate's `spiffe://agents-cloud/nodes/<id>` URI), checked after CA chain verification (relay sockets: also after the revocation-snapshot check) and before any database work or relay slot. Every node route the dispatcher sends to the node API handler is classified by the same function (`isMachineRoute`), including the node reboot-recovery routes |
 | The same node paths without a verified client certificate | As an anonymous browser request (they are refused before database work) |
@@ -42,6 +44,58 @@ from a small reserve (burst 10, 1 per second) when the submitted account and the
 client address completed a successful login in the last 30 days. Unknown
 accounts and unrecognized addresses get the ordinary `429 try_later`.
 
+### Known addresses
+
+A client address (IPv4 address or IPv6 /64) becomes **known** for 30 days when
+a password login, a bootstrap or an OIDC login completes from it. The set holds
+address digests only, at most 16,384 (the entry closest to expiry is dropped
+first), and is per process. Known addresses are used only by the two reserves
+below; they never select a bucket in normal operation.
+
+### Login page during a flood
+
+Every request a browser needs to show the login form (about 70 requests: the
+page, styles, scripts and their module imports, `GET /v1/oidc/config` and the
+cookieless `GET /v1/session`, which answers 401) is served from memory without
+any database access. These requests have their own ceiling,
+`login_page_global`, so a flood of database-backed anonymous requests that
+exhausts `anonymous_global` does not keep a browser from loading the login
+form. They are still charged to their client address; the default `client`
+burst of 120 covers one whole page load. The `client` bucket is the same one
+that database-backed anonymous requests use, so raising it to 120 also raised
+the per-address burst of those requests from 60 to 120 (the rate, 20 per
+second, and `anonymous_global` are unchanged).
+
+A flood of the login page itself can exhaust `login_page_global`. A request
+refused only by that ceiling is still admitted from a fixed reserve (burst 300,
+50 per second) when its address is known, charged first to a per-address share
+(burst 100, 1 per second) so one known address cannot drain the reserve. An
+unknown address gets the ordinary `429 {"scope":"global"}`. The reserve admits
+only login page class requests: never an API route, a credential route or a
+request that reaches the database.
+
+### OIDC during a login flood
+
+OIDC start submits no account, so the account-and-address reserve of password
+login cannot apply. Instead:
+
+- `POST /v1/oidc/start` refused only by the exhausted global login ceiling is
+  admitted from a separate OIDC reserve (burst 10, 1 per second) when its
+  address is known, charged first to a per-address share (burst 3, one per 20
+  seconds).
+- `GET /v1/oidc/callback` refused only by the global login ceiling is admitted
+  when its browser-binding cookie belongs to a flow this process started in
+  the last 5 minutes. Each started flow admits at most one callback this way,
+  so callbacks never outnumber admitted starts. At most 4,096 started flows are
+  tracked; with the fixed login rates the set cannot fill within 5 minutes.
+
+The decision depends only on the requester's own address and on a flow secret
+it was issued, never on an account, subject or e-mail address, so it cannot be
+used to enumerate accounts. While the global login ceiling is exhausted, a
+requester can learn whether its own address (possibly shared behind NAT or one
+IPv6 /64) had a successful login in the last 30 days, and shares that address's
+reserve share with everyone behind it.
+
 ### Node relay shares
 
 Each node relay pool (desktop, file-stream and preview; control and data) also
@@ -52,6 +106,31 @@ hold at most 32 of 64 control slots and 8 of 16 data slots, so a single-node
 installation that needs a whole pool must raise the share to 100. The terminal
 relay has no pool and is charged only to the node request bucket.
 
+## Preview gateway
+
+The preview listener (`internal/previewgateway`) charges every request that
+passed the host and TLS server-name checks before the bootstrap ticket lookup,
+the preview session lookup, any stream slot and any relay work. A refusal is
+`429 {"error":"rate_limited","scope":"client"|"session"|"user"|"global"}` with
+`Retry-After` in whole seconds (at least 1). The stream pool refusals
+(`429 {"error":"preview_capacity","scope":...}`) are unchanged.
+
+| Request | Charged to (in order) |
+| --- | --- |
+| Exactly one preview cookie of a **recognized** session (created by a bootstrap, or authenticated by a request, on this process within the last 10 minutes) | `session` (that preview session), `user` (every preview session of the dashboard user who issued the preview), `client` (its address, recognized set), `global` |
+| Everything else: bootstrap (`POST /_agents/bootstrap`), no cookie, forged or unknown cookie, first request after a restart | `client` (its address, anonymous set), then `anonymous_global`. When the preview session authenticates, `user` is charged once and the session becomes recognized |
+
+A distributed flood of forged cookies or bootstrap tickets can exhaust only
+`anonymous_global`; recognized preview sessions keep service. During such a
+flood a **new** preview (its bootstrap) and a session not yet recognized (first
+request after a restart) are refused. A failed preview session authentication
+forgets the session. The client address is always the direct TCP peer:
+`trusted_proxies` does not apply to the preview listener, and forwarding
+headers are never trusted there (they are stripped before proxying), so a
+proxy in front of the preview listener puts all of its users into one `client`
+bucket. Each set holds at most 16,384 keys with the same never-refund eviction
+as the control-plane sets.
+
 ## Configuration
 
 Both settings are optional top-level keys of the control-plane JSON
@@ -61,13 +140,21 @@ raised up to an integer `burst` of 1,000,000 and `per_second` of 1,000,000.
 ```json
 {
   "request_limits": {
-    "client":               {"burst": 60,   "per_second": 20},
+    "client":               {"burst": 120,  "per_second": 20},
     "authenticated_client": {"burst": 240,  "per_second": 80},
     "user":                 {"burst": 120,  "per_second": 40},
     "anonymous_global":     {"burst": 400,  "per_second": 200},
     "authenticated_global": {"burst": 2000, "per_second": 1000},
+    "login_page_global":    {"burst": 400,  "per_second": 200},
     "node":                 {"burst": 200,  "per_second": 50},
-    "node_relay_percent": 50
+    "node_relay_percent": 50,
+    "preview": {
+      "client":           {"burst": 200,  "per_second": 50},
+      "session":          {"burst": 200,  "per_second": 50},
+      "user":             {"burst": 400,  "per_second": 100},
+      "anonymous_global": {"burst": 100,  "per_second": 50},
+      "global":           {"burst": 1000, "per_second": 250}
+    }
   },
   "trusted_proxies": ["10.20.0.0/24"]
 }
@@ -75,7 +162,11 @@ raised up to an integer `burst` of 1,000,000 and `per_second` of 1,000,000.
 
 The values shown for `request_limits` are the defaults. Each rate object is
 optional, but an object you give must contain both fields. `node_relay_percent`
-must be in 1..100.
+must be in 1..100. The `preview` limits are validated even when the preview
+gateway is disabled. The login page reserve, the OIDC reserve and the known
+address set are fixed, not configurable. The `client` default was 60 before the
+login page budget; one login page load is about 70 requests, so raise it, never
+lower it below that, if you tune it.
 
 `client` and `authenticated_client` key an IPv4 address or an IPv6 /64.
 Each keyed set holds at most 16,384 addresses or users (4,096 nodes). A bucket is
@@ -119,21 +210,35 @@ address, so node traffic is unaffected by proxy configuration.
 
 ## Not covered
 
-- The preview gateway listener (`internal/previewgateway`) has its stream pool
-  and per-principal shares but no request-rate limit.
+- Preview gateway: a distributed forged-request flood refuses new previews
+  (bootstrap) and sessions not recognized yet; `trusted_proxies` does not
+  apply to the preview listener. No preview default has been tuned against a
+  real preview application (a development server can load hundreds of modules;
+  raise `preview.session` and `preview.user` if users see `scope:"session"`).
 - Limits are per control-plane process. Several processes behind a load balancer
   each apply the full limits.
 - No limit has been tuned against a real browser population, a real proxy or a
   lab host. Raise `user` and `authenticated_client` if many tabs or users share
   one address and see `scope:"client"` or `scope:"user"` refusals.
 - The login global ceiling and the Argon2 concurrency cap of 2 still refuse an
-  unrecognized client during a distributed login flood. The reserve covers
-  password login only, not OIDC.
-- The login page and static assets (`/`, `/login`, `/app.js`, ...) are ordinary
-  anonymous requests and are served `no-store`. During a distributed anonymous
-  flood a browser that has not already loaded the dashboard cannot load the login
-  form, so the credential-route and reserve rules help only a client that already
-  has the page (for example a tab whose session expired).
+  unrecognized client during a distributed login flood. Password login and OIDC
+  each have a reserve for known addresses only; a first login from a new
+  address has none.
+- The login page and OIDC reserves protect known addresses only against an
+  attacker without an account. Anyone who can sign in makes each address it
+  signs in from known (bounded by the per-account and global login throttle),
+  can then spend those addresses' reserve shares while flooding, and, once the
+  known set is full, evicts the entries closest to expiry (the oldest
+  legitimate logins) first. IPv6 makes many distinct /64 addresses cheap.
+- A preview session shares its user's `preview.user` bucket with every other
+  preview of that user. Preview application code runs with its own session
+  cookie, so a hostile preview can spend up to its `preview.session` share of
+  the user's budget; with the defaults one session can take half.
+- A distributed flood of the login page itself still refuses a browser at an
+  unknown address (a first visit, a new network). Assets stay `no-store`, so a
+  returning browser reloads all of them; only known addresses have the reserve.
+  Bandwidth of the login page class is bounded only by its request rate times
+  the largest asset (the xterm and noVNC scripts).
 - A session revoked outside this process (another control-plane process,
   `UnbindOIDC`, a disabled user, expiry) stays recognized for up to 10 minutes.
   Until then a holder of that cookie can drain the user's `user` bucket on routes

@@ -10,17 +10,24 @@ import (
 )
 
 // attach owns the pairing, claimed connection, authority watcher and terminal release.
-func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, token, host string) (net.Conn, func(), error) {
+func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm admission, token, host string) (net.Conn, func(), error) {
 	call, end := context.WithTimeout(ctx, 8*time.Second)
 	a, e := g.store.AttachPreview(call, token, host)
 	end()
 	if e != nil {
+		g.forgetSession(token)
 		return nil, nil, e
 	}
 	release := func() {
 		clean, end := context.WithTimeout(context.Background(), 5*time.Second)
 		defer end()
 		g.store.ReleasePreviewAttachment(clean, token, host, a.Identity.AttachmentID)
+	}
+	// Request limits: charge the authenticated user (once for an anonymous
+	// admission) before any slot or relay work.
+	if e = g.admitPrincipal(adm, token, a.UserID); e != nil {
+		release()
+		return nil, nil, e
 	}
 	// The project comes from the stored route, never from the request.
 	slot, scope, ok := g.slots.Acquire(a.UserID, a.Identity.Runtime.ProjectID)

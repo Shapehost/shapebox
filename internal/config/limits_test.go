@@ -77,3 +77,42 @@ func TestTrustedProxiesAreExplicitCanonicalPrefixes(t *testing.T) {
 		t.Fatal("unbounded proxy list accepted")
 	}
 }
+
+// The login page ceiling and every preview gateway limit default safely, can
+// be overridden field by field, cannot be disabled and reject unknown fields.
+func TestLoginPageAndPreviewLimitsDefaultOverrideAndValidate(t *testing.T) {
+	base := Config{Listen: "127.0.0.1:8443", ExternalOrigin: "http://127.0.0.1:8443", DatabaseURLFile: "/private/db", DevLoopback: true}
+	d := DefaultRequestLimits()
+	if d.Preview.Validate() != nil || d.LoginPageGlobal.Validate() != nil || base.RequestLimits().Preview != d.Preview {
+		t.Fatal("defaults")
+	}
+	ok := base
+	ok.Limits = &RequestLimitsConfig{LoginPageGlobal: &RateConfig{Burst: 50, PerSecond: 5}, Preview: &PreviewLimitsConfig{Session: &RateConfig{Burst: 7, PerSecond: 0.5}}}
+	got := ok.RequestLimits()
+	if ok.Validate() != nil || got.LoginPageGlobal != (ratelimit.Rate{Burst: 50, PerSecond: 5}) || got.Preview.Session != (ratelimit.Rate{Burst: 7, PerSecond: 0.5}) || got.Preview.Client != d.Preview.Client || got.Preview.Global != d.Preview.Global || got.AnonymousGlobal != d.AnonymousGlobal {
+		t.Fatal("override", got)
+	}
+	for _, l := range []RequestLimitsConfig{
+		{LoginPageGlobal: &RateConfig{}},
+		{LoginPageGlobal: &RateConfig{Burst: 1, PerSecond: 0}},
+		{Preview: &PreviewLimitsConfig{Client: &RateConfig{}}},
+		{Preview: &PreviewLimitsConfig{Session: &RateConfig{Burst: 10}}},
+		{Preview: &PreviewLimitsConfig{User: &RateConfig{Burst: 0, PerSecond: 1}}},
+		{Preview: &PreviewLimitsConfig{AnonymousGlobal: &RateConfig{Burst: ratelimit.MaxBurst + 1, PerSecond: 1}}},
+		{Preview: &PreviewLimitsConfig{Global: &RateConfig{Burst: 1, PerSecond: -1}}},
+	} {
+		bad := base
+		v := l
+		bad.Limits = &v
+		if bad.Validate() == nil {
+			t.Fatalf("accepted %+v", l)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "config.json")
+	if e := os.WriteFile(path, []byte(`{"listen":"127.0.0.1:8443","external_origin":"http://127.0.0.1:8443","database_url_file":"/private/db","dev_loopback":true,"request_limits":{"preview":{"session":{"burst":5,"per_second":1},"disabled":true}}}`), 0o600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := Load(path); e == nil {
+		t.Fatal("unknown preview limit field accepted")
+	}
+}
