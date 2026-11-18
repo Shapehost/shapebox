@@ -271,9 +271,9 @@ these files:
 - `operator.conf.example` and the test file.
 
 It also adds `operator/m1_live.py`, `operator/node_revoke.py` and the read-only
-payload `observe-revoked.sh`. Those rows read `<pinned at merge>` until the
-reviewer fills them from the merge commit in a follow-up, as for #420/#422.
-None of them may be used before then. The other rows are unchanged:
+payload `observe-revoked.sh`. Those rows were pinned at the merge of PR #426
+(head `cabcd0ef`, merge `40619bb8`), after its review fixes, and verified
+against the files at that merge commit. The other rows are unchanged:
 `sampler.sh`, every observe payload and both `m1-restart-*` payloads. The
 restart payloads needed no change for the live-machine procedure. Each prints
 the lab02 `date -u` time just before `systemctl restart`, which is the time
@@ -304,17 +304,17 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `<pinned at merge>` |
-| `operator/operator_config.py` (read-only validator; changed) | `<pinned at merge>` |
-| `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `<pinned at merge>` |
-| `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `<pinned at merge>` |
-| `operator/rotation-watch.sh` (read-only; changed: `rotation.current`/`.last`) | `<pinned at merge>` |
+| `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `55d85cab510c9eb593d33df885702e46cbaa7683d93d36ae13b36ed36b27ab79` |
+| `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
+| `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
+| `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
+| `operator/rotation-watch.sh` (read-only; changed: `rotation.current`/`.last`) | `3b6881fee15f02b41303475ba5e8599ee0c23aff10f8c3ff91fb5ebd46dd4670` |
 | `operator/sampler.sh` (read-only) | `e6833355db044defc4dcfb16799046c91f892beeb8844ea112bdd30af6944aab` |
-| `operator/run.sh` (one runner invocation; changed: start conditions) | `<pinned at merge>` |
-| `operator/m1_live.py` (follow-on B; new) | `<pinned at merge>` |
-| `operator/node_revoke.py` (step C, irreversible; new, not run) | `<pinned at merge>` |
-| `operator/operator.conf.example` (template, not executed; changed) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed) | `<pinned at merge>` |
+| `operator/run.sh` (one runner invocation; changed: start conditions) | `d07305e3ea312c08e0a66dac5df0d81f2f467c77623dc525080d560e97967dbe` |
+| `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
+| `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
+| `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed) | `44c9bd36281ee75046cf2a812168383f9011e3dc8d6d19396e216a561baf831f` |
 
 The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
 `gate-watch.sh` `e5fb4c70…`, `rotation-watch.sh` `88bcf5e0…`, `run.sh`
