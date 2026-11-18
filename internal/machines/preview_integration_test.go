@@ -77,6 +77,10 @@ func TestPreviewAuthorityBootstrapAttachmentsAndRevocation(t *testing.T) {
 		t.Fatal("bootstrap notoneuse", len(sessions))
 	}
 	session := <-sessions
+	// The gateway classifies the new session for request limits by its user.
+	if session.UserID != p.User.ID || session.UserID == "" {
+		t.Fatal("bootstrap session user", session.UserID)
+	}
 	if _, e = s.AttachPreview(ctx, session.Token, "wrong.preview.test"); e == nil {
 		t.Fatal("sessionhost")
 	}
