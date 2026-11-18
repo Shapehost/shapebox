@@ -149,6 +149,13 @@ func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, projec
 	if t.CollectorNodeID != current || t.CollectedAt != nil {
 		return empty, false, ErrConflict
 	}
+	// A reboot-fenced source machine's publication stays with its collector
+	// and deferred; reassignment would hand retained-graph holds to new work.
+	if fenced, e := publicationRebootFenced(ctx, tx, publication); e != nil {
+		return empty, false, e
+	} else if fenced {
+		return empty, false, ErrConflict
+	}
 	var now time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&now); e != nil {
 		return empty, false, e

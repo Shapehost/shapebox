@@ -1,0 +1,270 @@
+//go:build integration
+
+package migrations
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// rebootFenceHistoryTables are the machine-scoped tables from 0048-0059 that
+// migration 62 fences. Each is seeded for a fenced and an unfenced machine.
+var rebootFenceHistoryTables = []string{
+	"checkpoint_resume_attempts", "checkpoint_resume_retirements", "checkpoint_resume_retirement_executions",
+	"checkpoint_resume_disposals", "checkpoint_resume_disposal_executions", "checkpoint_resume_copy_releases",
+	"checkpoint_transition_preparations", "checkpoint_transition_preparation_acceptances", "checkpoint_transition_attempts",
+	"checkpoint_transition_lifecycle", "checkpoint_transition_execution_grants", "checkpoint_transition_owner_observations",
+	"checkpoint_ordinary_resume_recoveries", "checkpoint_ordinary_recovery_grants", "checkpoint_ordinary_recovery_repairs",
+	"checkpoint_ordinary_repair_grants", "checkpoint_ordinary_resume_disposals", "checkpoint_ordinary_disposal_grants",
+	"checkpoint_ordinary_disposal_repairs", "checkpoint_ordinary_resume_cleanups", "checkpoint_ordinary_cleanup_grants",
+	"checkpoint_ordinary_cleanup_repairs", "snapshot_publication_tombstones", "snapshot_publication_collection_assignments",
+}
+
+// Tables added by 0048-0061 that carry no machine lineage: transition policy
+// approval is pool scoped, and enrollment/maintenance records are node scoped.
+var rebootFenceExemptTables = map[string]string{
+	"checkpoint_transition_policies":           "pool-scoped approval; no machine lineage",
+	"checkpoint_transition_policy_revocations": "pool-scoped approval; no machine lineage",
+	"enrollment_ticket_cancellations":          "node enrollment; no machine lineage",
+	"node_maintenance_transitions":             "node drain mode; no machine lineage",
+}
+
+// seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
+// using suffix s (one hex digit) to keep identifiers distinct per machine.
+func seedRebootFenceHistory(ctx context.Context, t *testing.T, db *sql.DB, m, s string) {
+	t.Helper()
+	id := func(c string) string { return fmt.Sprintf("repeat('%s',31)||'%s'", c, s) }
+	op := func(c string) string {
+		return fmt.Sprintf(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(%s,'project','history','%s%s',decode(repeat('a',64),'hex'),'{}')`, id(c), c, s)
+	}
+	cp, attempt := id("1"), id("2")
+	statements := []string{
+		op("2"), op("3"), op("4"), op("5"), op("6"), op("7"), op("8"), op("9"), op("a"), op("b"), op("c"), op("d"), op("e"),
+		fmt.Sprintf(`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,suspend_command,suspend_receipt,discovery_result,resume_issuer_id,resume_operation_id,resume_command)
+ VALUES(%s,'project','%s','node','admin','operation-%s',%s,'running','{}',clock_timestamp(),'{}','{}','{}','admin',%s,'{}')`, cp, m, m, id("3"), attempt),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(%s,%s,'project','%s','node','admin','{}')`, attempt, cp, m),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_retirements(operation_id,resume_operation_id,checkpoint_id,issuer_id,command) VALUES(%s,%s,%s,'admin','{}')`, id("4"), attempt, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_retirement_executions(retirement_operation_id,sequence,execution_sha256,request,execution) VALUES(%s,1,repeat('a',64),'{}','{}')`, id("4")),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_disposals(operation_id,retirement_operation_id,resume_operation_id,checkpoint_id,issuer_id,reservation_kind,copy_disk_mib,command) VALUES(%s,%s,%s,%s,'admin','checkpoint_initial',1,'{}')`, id("5"), id("4"), attempt, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_disposal_executions(disposal_operation_id,sequence,execution_sha256,request,execution) VALUES(%s,1,repeat('a',64),'{}','{}')`, id("5")),
+		fmt.Sprintf(`INSERT INTO checkpoint_resume_copy_releases(resume_operation_id,checkpoint_id,release_operation_id,copy_disk_mib,receipt) VALUES(%s,%s,%s,1,'{}')`, attempt, cp, id("6")),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_preparations(id,issuer_id,request_key,project_id,machine_id,checkpoint_id,node_id,policy_id,artifact_policy_id,evidence,evidence_sha256,expires_at) VALUES(%s,'admin','prep%s','project','%s',%s,'node',repeat('7',32),repeat('a',32),'{}',repeat('b',64),clock_timestamp()+interval '5 minutes')`, id("f"), s, m, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_preparation_acceptances(preparation_id) VALUES(%s)`, id("f")),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id) VALUES(%s,%s,repeat('7',32),%s)`, attempt, id("f"), id("e")),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_lifecycle(operation_id,resume_operation_id,kind,issuer_id,command) VALUES(%s,%s,'cleanup','admin','{}')`, id("7"), attempt),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES(%s,repeat('a',64),'{}',clock_timestamp(),clock_timestamp()+interval '10 seconds'),(%s,repeat('b',64),'{}',clock_timestamp(),clock_timestamp()+interval '10 seconds')`, attempt, id("7")),
+		fmt.Sprintf(`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES(%s,%s,'admin','{}')`, id("d"), attempt),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_resume_recoveries(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,command) VALUES(%s,%s,%s,'admin',repeat('a',64),'{}')`, id("8"), attempt, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_recovery_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES(%s,1,repeat('a',64),'{}','{}','{}')`, id("8")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_recovery_repairs(repair_id,recovery_operation_id,sequence,issuer_id,prior_execution_sha256,command_sha256,command) VALUES(%s,%s,1,'admin',repeat('a',64),repeat('b',64),'{}')`, id("9"), id("8")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_repair_grants(repair_id,sequence,execution_sha256,request,execution,grant_body) VALUES(%s,1,repeat('a',64),'{}','{}','{}')`, id("9")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_resume_disposals(operation_id,recovery_operation_id,resume_operation_id,checkpoint_id,issuer_id,copy_disk_mib,command) VALUES(%s,%s,%s,%s,'admin',1,'{}')`, id("a"), id("8"), attempt, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_disposal_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES(%s,1,repeat('a',64),'{}','{}','{}')`, id("a")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_disposal_repairs(repair_id,disposal_operation_id,generation,issuer_id,prior_execution_sha256,command_sha256) VALUES(%s,%s,1,'admin',repeat('a',64),repeat('b',64))`, id("b"), id("a")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_resume_cleanups(operation_id,disposal_operation_id,resume_operation_id,checkpoint_id,issuer_id,amounts,command) VALUES(%s,%s,%s,%s,'admin','{}','{}')`, id("c"), id("a"), attempt, cp),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_cleanup_grants(operation_id,sequence,execution_sha256,request,execution,grant_body) VALUES(%s,1,repeat('a',64),'{}','{}','{}')`, id("c")),
+		fmt.Sprintf(`INSERT INTO checkpoint_ordinary_cleanup_repairs(repair_id,cleanup_operation_id,generation,issuer_id,prior_execution_sha256,command_sha256) VALUES(%s,%s,1,'admin',repeat('a',64),repeat('b',64))`, id("d"), id("c")),
+		fmt.Sprintf(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES(%s,'project','%s','node','template',%s,'ready','{}','{}',repeat('a',64),clock_timestamp())`, id("1"), m, id("e")),
+		op("0"),
+		fmt.Sprintf(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state) VALUES(%s,%s,'project',%s,'node','backend',repeat('a',64),'local',repeat('a',64),'{}',1,40,'verified')`, id("1"), id("0"), id("1")),
+		fmt.Sprintf(`INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) VALUES(%s,%s,'project','node','node','admin',clock_timestamp(),clock_timestamp(),clock_timestamp())`, id("9"), id("1")),
+		fmt.Sprintf(`INSERT INTO snapshot_publication_collection_assignments(operation_id,tombstone_operation_id,publication_id,project_id,from_node_id,to_node_id,disposition,collection_started,requested_by,assigned_at) VALUES(%s,%s,%s,'project','node','other','source_declared_lost',false,'admin',clock_timestamp())`, id("b"), id("9"), id("1")),
+	}
+	for _, q := range statements {
+		if _, e := db.ExecContext(ctx, q); e != nil {
+			t.Fatalf("seed %s: %v\n%s", m, e, q)
+		}
+	}
+}
+
+func fenceError(e error) bool {
+	var pg *pgconn.PgError
+	return errors.As(e, &pg) && pg.Code == "23514" && pg.ConstraintName == "machine_reboot_recovery_fence"
+}
+
+// TestRebootFenceCompletenessUpgradeFencesHistoryTables upgrades a version-61
+// schema with complete 0048-0059 lineages for a reboot-fenced and an unfenced
+// machine. Upgrade preserves every row; afterwards every history table refuses
+// new rows and updates for the fenced machine and only for it.
+func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
+	db, ctx := testDatabase(t)
+	// Machines are created at version 9, as earlier upgrade fixtures do, so
+	// later migrations derive their incarnation columns.
+	if e := apply(ctx, db, migrationPlan()[:9]); e != nil {
+		t.Fatal(e)
+	}
+	base := []string{
+		`INSERT INTO auth_users(id,email,password_hash,platform_admin) VALUES('admin','upgrade@example.test','unused',true); INSERT INTO projects(id,name) VALUES('project','Upgrade')`,
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES('node','lab','serial',decode(repeat('ab',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour'),('other','lab','serial2',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour')`,
+		`INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES(repeat('a',32),'admin',repeat('b',32),'lab','{}',repeat('c',64))`,
+		`INSERT INTO machine_templates(id,issuer_user_id,request_key,request_sha256,name,pool,artifact_policy_id,vcpus,memory_mib,overhead_mib,disk_mib,snapshot_mib) VALUES('template','admin','key',decode(repeat('a',64),'hex'),'Linux','lab',repeat('a',32),1,256,64,512,512)`,
+	}
+	for _, m := range []string{"fenced", "open"} {
+		base = append(base,
+			fmt.Sprintf(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES('operation-%s','project','machine.create','key-%s',decode(repeat('a',64),'hex'),'{}')`, m, m),
+			fmt.Sprintf(`INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state) VALUES('%s','project','template','operation-%s','assignment-%s','node',repeat('d',64),1,1,'running','pending')`, m, m, m),
+			fmt.Sprintf(`INSERT INTO machine_reservations(machine_id,node_id,project_id,vcpus,memory_mib,disk_mib) VALUES('%s','node','project',1,320,1024)`, m),
+		)
+	}
+	for _, q := range base {
+		if _, e := db.ExecContext(ctx, q); e != nil {
+			t.Fatalf("%v\n%s", e, q)
+		}
+	}
+	if e := apply(ctx, db, migrationPlan()[:61]); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO checkpoint_transition_policies(id,issuer_id,request_key,pool,policy,policy_sha256) VALUES(repeat('7',32),'admin','policy','lab','{}',repeat('a',64))`); e != nil {
+		t.Fatal(e)
+	}
+	seedRebootFenceHistory(ctx, t, db, "fenced", "1")
+	seedRebootFenceHistory(ctx, t, db, "open", "2")
+	// The 0047 fence is recorded after the history it covers.
+	for _, q := range []string{
+		`INSERT INTO node_recovery_registrations(id,node_id,issuer_id,registration_sha256,registration,graph,ownership_closure) VALUES(repeat('5',32),'node','admin',repeat('a',64),'{}','{}','{}')`,
+		`INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES(repeat('6',32),repeat('5',32),'node','fenced','project','admin','reboot',1,repeat('a',64),'{}','{}')`,
+	} {
+		if _, e := db.ExecContext(ctx, q); e != nil {
+			t.Fatal(e)
+		}
+	}
+	snapshot := func(table string) string {
+		t.Helper()
+		var raw string
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+			t.Fatal(e)
+		}
+		return raw
+	}
+	before := map[string]string{}
+	for _, table := range append([]string{"machines", "machine_checkpoints", "machine_reservations", "operations", "machine_reboot_retirements"}, rebootFenceHistoryTables...) {
+		before[table] = snapshot(table)
+	}
+	for i := 0; i < 2; i++ {
+		if e := Apply(ctx, db); e != nil {
+			t.Fatal(e)
+		}
+		if e := Verify(ctx, db); e != nil {
+			t.Fatal(e)
+		}
+	}
+	for table, raw := range before {
+		if snapshot(table) != raw {
+			t.Fatalf("upgrade changed %s", table)
+		}
+	}
+	var old string
+	if e := db.QueryRowContext(ctx, `SELECT sha256 FROM schema_migrations WHERE version=47`).Scan(&old); e != nil || old != Version47SHA256 {
+		t.Fatal("migration 47 identity changed", e)
+	}
+
+	// Catalog coverage: each 0048-0061 table is fenced or explicitly exempt.
+	created := map[string]bool{}
+	for _, migration := range migrationPlan()[47:61] {
+		for _, line := range strings.Split(migration.sql, "\n") {
+			if rest, ok := strings.CutPrefix(line, "CREATE TABLE "); ok {
+				created[strings.Fields(rest)[0]] = true
+			}
+		}
+	}
+	fenced := map[string]bool{}
+	for _, table := range rebootFenceHistoryTables {
+		fenced[table] = true
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM pg_trigger g JOIN pg_class c ON c.oid=g.tgrelid JOIN pg_proc p ON p.oid=g.tgfoid WHERE c.relname=$1 AND c.relnamespace=current_schema()::regnamespace AND p.proname='reject_reboot_fenced_history_write' AND NOT g.tgisinternal`, table).Scan(&n); e != nil || n != 1 {
+			t.Fatalf("%s fence triggers=%d err=%v", table, n, e)
+		}
+	}
+	for table := range created {
+		if !fenced[table] && rebootFenceExemptTables[table] == "" {
+			t.Errorf("table %s from migrations 48-61 is neither reboot fenced nor exempt", table)
+		}
+	}
+	for table := range fenced {
+		if !created[table] {
+			t.Errorf("fenced table %s is not from migrations 48-61", table)
+		}
+	}
+
+	// Duplicate inserts reach the BEFORE trigger before uniqueness: the fenced
+	// lineage is refused by the fence, the unfenced one by its own key.
+	attempt := func(q string) error {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		_, e = tx.ExecContext(ctx, q)
+		return e
+	}
+	lineage := map[string]string{}
+	for _, table := range rebootFenceHistoryTables {
+		var where string
+		switch table {
+		case "checkpoint_resume_attempts", "checkpoint_transition_preparations":
+			where = "machine_id=$m"
+		case "checkpoint_resume_retirements", "checkpoint_resume_disposals", "checkpoint_resume_copy_releases", "checkpoint_ordinary_resume_recoveries", "checkpoint_ordinary_resume_disposals", "checkpoint_ordinary_resume_cleanups":
+			where = "checkpoint_id IN (SELECT id FROM machine_checkpoints WHERE machine_id=$m)"
+		case "snapshot_publication_tombstones", "snapshot_publication_collection_assignments":
+			where = "publication_id IN (SELECT p.id FROM snapshot_publications p JOIN disk_snapshots d ON d.id=p.snapshot_id WHERE d.source_machine_id=$m)"
+		default:
+			// Every remaining row is keyed by an identifier ending in the
+			// machine's suffix digit.
+			where = "right(to_jsonb(x)->>(SELECT a.attname FROM pg_attribute a WHERE a.attrelid='" + table + "'::regclass AND a.attnum=1),1)=$s"
+		}
+		lineage[table] = where
+	}
+	for _, table := range rebootFenceHistoryTables {
+		for _, m := range []struct{ name, suffix string }{{"fenced", "1"}, {"open", "2"}} {
+			where := strings.NewReplacer("$m", "'"+m.name+"'", "$s", "'"+m.suffix+"'").Replace(lineage[table])
+			var rows int
+			if e := db.QueryRowContext(ctx, `SELECT count(*) FROM `+table+` x WHERE `+where).Scan(&rows); e != nil || rows < 1 {
+				t.Fatalf("%s/%s fixture rows=%d err=%v", table, m.name, rows, e)
+			}
+			e := attempt(`INSERT INTO ` + table + ` SELECT x.* FROM ` + table + ` x WHERE ` + where)
+			var pg *pgconn.PgError
+			if m.name == "fenced" && !fenceError(e) {
+				t.Errorf("%s: fenced insert err=%v", table, e)
+			}
+			if m.name == "open" && (!errors.As(e, &pg) || pg.Code != "23505") {
+				t.Errorf("%s: unfenced insert should reach its unique key, err=%v", table, e)
+			}
+			first := ""
+			if e := db.QueryRowContext(ctx, `SELECT attname FROM pg_attribute WHERE attrelid=$1::regclass AND attnum=1`, table).Scan(&first); e != nil {
+				t.Fatal(e)
+			}
+			update := attempt(`UPDATE ` + table + ` x SET ` + first + `=x.` + first + ` WHERE ` + where)
+			if m.name == "open" {
+				lineage[table+"/update"] = fmt.Sprint(update == nil)
+			} else if lineage[table+"/update"] == "true" && !fenceError(update) {
+				t.Errorf("%s: fenced update err=%v", table, update)
+			} else if update == nil {
+				t.Errorf("%s: fenced update accepted", table)
+			}
+		}
+	}
+	// Collection may still record why a fenced publication waits; nothing else.
+	if e := attempt(`UPDATE snapshot_publication_tombstones SET deferred_reason='reboot_fenced',next_check_at=next_check_at+interval '1 minute' WHERE publication_id=repeat('1',31)||'1'`); e != nil {
+		t.Fatal("fenced deferral refused", e)
+	}
+	for _, q := range []string{
+		`UPDATE snapshot_publication_tombstones SET deferred_reason='reboot_fenced',next_check_at=next_check_at-interval '1 minute' WHERE publication_id=repeat('1',31)||'1'`,
+		`UPDATE snapshot_publication_tombstones SET deferred_reason='upload_in_flight' WHERE publication_id=repeat('1',31)||'1'`,
+		`UPDATE snapshot_publication_tombstones SET deferred_reason='reboot_fenced',collection_started_at=grace_until,collection_lease_until=clock_timestamp()+interval '1 hour' WHERE publication_id=repeat('1',31)||'1'`,
+		`UPDATE snapshot_publication_tombstones SET revoked_at=clock_timestamp(),revoke_operation_id=repeat('3',31)||'1' WHERE publication_id=repeat('1',31)||'1'`,
+		`UPDATE snapshot_publication_tombstones SET collector_node_id='other' WHERE publication_id=repeat('1',31)||'1'`,
+	} {
+		if e := attempt(q); !fenceError(e) {
+			t.Errorf("fenced tombstone mutation err=%v: %s", e, q)
+		}
+	}
+	if e := attempt(`UPDATE snapshot_publication_tombstones SET collector_node_id='other' WHERE publication_id=repeat('1',31)||'2'`); e != nil {
+		t.Fatal("unfenced reassignment refused", e)
+	}
+}
