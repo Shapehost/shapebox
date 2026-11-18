@@ -95,6 +95,11 @@ func TestGuestLimitsRenderedFromProfile(t *testing.T) {
 		if !strings.Contains(got, "ct count over ") || !strings.Contains(got, "bytes/second counter name egress_rate_drops") {
 			t.Fatalf("limits %+v rendered without limiters", l)
 		}
+		// Not merely present: an unusable set renders exactly the defaults,
+		// never a zero ("over 0") or otherwise out-of-bounds limiter.
+		if l != (runtimeprofile.NetworkLimits{}) && got != limitText(3, testGuestLimits, false) {
+			t.Fatalf("invalid limits %+v did not fall back to the defaults", l)
+		}
 	}
 	if limitText(3, runtimeprofile.NetworkLimits{}, false) != limitText(3, testGuestLimits, false) {
 		t.Fatal("empty limits must render the defaults")
@@ -209,6 +214,21 @@ func TestGuestLimitRulesCannotBeEvaded(t *testing.T) {
 			}
 			if prio, _ := strconv.Atoi(m[1]); prio <= -400 || prio >= -200 {
 				t.Fatalf("slot %d: egress policing priority %d is not between defrag and conntrack", g.slot, prio)
+			}
+			// The spoof and IPv6 guards come first: a forged or IPv6 packet is
+			// dropped and counted before it can reach (and spend) a limiter.
+			lastGuard, firstLimiter := -1, -1
+			for i, rule := range g.namespace.chains["ingress_guard"].rules {
+				joined := strings.Join(rule, " ")
+				if strings.Contains(joined, "spoof") || strings.Contains(joined, "ipv6_drops") {
+					lastGuard = i
+				}
+				if firstLimiter < 0 && strings.Contains(joined, "limit rate") {
+					firstLimiter = i
+				}
+			}
+			if lastGuard < 0 || firstLimiter < 0 || lastGuard > firstLimiter {
+				t.Fatalf("slot %d: spoof/IPv6 guard (rule %d) does not precede the limiters (rule %d)", g.slot, lastGuard, firstLimiter)
 			}
 			found := map[string]bool{}
 			for _, name := range []string{"ingress_guard", "forward_guard"} {

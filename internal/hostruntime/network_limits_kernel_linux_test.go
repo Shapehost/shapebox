@@ -5,6 +5,7 @@ package hostruntime
 import (
 	"context"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"io"
 	"net"
 	"os"
@@ -64,6 +65,16 @@ func TestPoolPolicyKernelGuestLimits(t *testing.T) {
 		a := persistentPoolAddresses(slot)
 		k.nft(k.vm(slot), poolPolicy("acpn_test", "tap0", k.inner(slot), false, a, l))
 		k.nft("", poolPolicy(fmt.Sprintf("acph_%d", slot), k.outer(slot), "acupl", true, a, l))
+	}
+	// The journaled namespace policy digest is taken from the kernel listing;
+	// limiter state (token buckets, conncount lists, counters) must not leak
+	// into it, or preflight, recovery and teardown would refuse a busy guest.
+	digests := map[int]string{}
+	for _, slot := range []int{1, 2} {
+		digests[slot] = k.tableDigest(k.vm(slot))
+	}
+	if digests[1] == digests[2] {
+		t.Fatal("per-slot namespace tables must have distinct digests")
 	}
 	g2 := persistentPoolAddresses(2)
 	egressRate, ingressRate := float64(l.EgressBytesPerSecond()), float64(l.IngressBytesPerSecond())
@@ -221,6 +232,23 @@ func TestPoolPolicyKernelGuestLimits(t *testing.T) {
 		t.Fatal("tenant 2 lost egress during tenant 1's spoofed flood")
 	}
 	t.Logf("counters V1: egress_rate=%d egress_packet=%d conn_rate=%d conn_limit=%d ingress_rate=%d", k.counter("V1", "egress_rate_drops"), k.counter("V1", "egress_packet_drops"), k.counter("V1", "conn_rate_drops"), k.counter("V1", "conn_limit_drops"), k.counter("V1", "ingress_rate_drops"))
+	for _, slot := range []int{1, 2} {
+		if got := k.tableDigest(k.vm(slot)); got != digests[slot] {
+			t.Fatalf("slot %d: namespace policy digest changed under limiter load", slot)
+		}
+	}
+	// The inclusive bounds load into the kernel, and their digest differs.
+	k.exec(k.vm(1), k.nftBin, "delete", "table", "inet", "acpn_test")
+	for _, edge := range []runtimeprofile.NetworkLimits{
+		{EgressKbps: runtimeprofile.MaxBandwidthKbps, IngressKbps: runtimeprofile.MaxBandwidthKbps, EgressPacketsPerSecond: runtimeprofile.MaxPacketsPerSecond, NewConnectionsPerSecond: runtimeprofile.MaxNewConnections, MaxConnections: runtimeprofile.MaxMaxConnections},
+		{EgressKbps: runtimeprofile.MinBandwidthKbps, IngressKbps: runtimeprofile.MinBandwidthKbps, EgressPacketsPerSecond: runtimeprofile.MinPacketsPerSecond, NewConnectionsPerSecond: runtimeprofile.MinNewConnections, MaxConnections: runtimeprofile.MinMaxConnections},
+	} {
+		k.nft(k.vm(1), poolPolicy("acpn_test", "tap0", k.inner(1), false, persistentPoolAddresses(1), edge))
+		if k.tableDigest(k.vm(1)) == digests[1] {
+			t.Fatalf("edge limits %+v do not change the namespace digest", edge)
+		}
+		k.exec(k.vm(1), k.nftBin, "delete", "table", "inet", "acpn_test")
+	}
 }
 
 func (k *kernelLab) dial(ns, network, addr string, timeout time.Duration) (net.Conn, error) {
@@ -387,4 +415,14 @@ func (k *kernelLab) flood(t *testing.T, ns, source, addr string, size int, stop 
 	for time.Now().Before(stop) {
 		c.Write(buf) // drops and ENOBUFS are expected under policing
 	}
+}
+
+// tableDigest is the production canonical digest of the test namespace table.
+func (k *kernelLab) tableDigest(ns string) string {
+	k.t.Helper()
+	digest, e := canonicalPoolTable([]byte(k.exec(ns, k.nftBin, "-j", "list", "table", "inet", "acpn_test")), "acpn_test")
+	if e != nil || !digestPattern.MatchString(digest) {
+		k.t.Fatalf("canonical table digest in %s: %v", ns, e)
+	}
+	return digest
 }
