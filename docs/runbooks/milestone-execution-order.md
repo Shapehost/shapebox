@@ -137,6 +137,21 @@ schema does not make concurrent installations safe.
    - completed-plan replay: pass;
    - restart of both sides: identity pass, with an empty inventory; live-machine rediscovery not shown;
    - node revocation: deferred until after the workflow.
+
+   **Step 3 status at 07:00 UTC on 18 November: NOT DONE (workflow failed).**
+   After #384, the executor was restaged at `183b8d64` with every pin matching and
+   `validate.py` 7/7. The [workflow ran once](../reports/m3-lab02-step3-run-2026-11-18.md):
+   - fresh create: pass;
+   - install of the initially absent `hello=2.10-3build1`: pass;
+   - browser terminal, CLI files and the browser download: pass;
+   - the browser upload/download round trip: **failed**. The adapter waits for `Upload committed.`, but the dashboard shows `Transfer verified.` after a successful upload (source reading; adapter fixed later in PR #390, not yet rerun);
+   - desktop reconnect, cold-start persistence and cross-project/session denial: not reached.
+
+   The machine was settled with an ordinary delete (`runtime_drained`, 0 retained
+   disks). The installation and the Ready node are retained.
+   [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
+   rediscovery and node revocation are still not run. Revocation waits for a
+   passing workflow, because it ends the only node identity.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

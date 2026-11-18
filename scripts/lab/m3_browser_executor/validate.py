@@ -66,5 +66,5 @@ with tempfile.TemporaryDirectory(prefix='synthetic-',dir=BASE) as td:
   if child.poll() is None:os.killpg(child.pid,signal.SIGKILL);child.wait(timeout=5);child.stdin.close();receipts(work)
   server.shutdown();server.server_close()
  stage,work=setup('bad-ca-mode');(ca/'ca.pem').chmod(0o644);r=subprocess.run([str(stage/'executor.py'),'--serve'],input=b'',capture_output=True,timeout=5);assert r.returncode!=0 and not list(work.iterdir());results.append(dict(test='foreign_mode_refused_before_container',passed=True));(ca/'ca.pem').chmod(0o600)
-result=dict(version=1,scope='synthetic operator wrapper only; no product sessions, guest or M3 acceptance',tests=results,adapter_source_commit='c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6',pins={n:digest(BASE/n) for n in ['executor.py','guardian.py','entry.mjs','persistent_workflow_browser.mjs','snapshot_recovery_browser.mjs']},fixture_directory_removed=True)
+result=dict(version=1,scope='synthetic operator wrapper only; no product sessions, guest or M3 acceptance',tests=results,pins={n:digest(BASE/n) for n in ['executor.py','guardian.py','entry.mjs','persistent_workflow_browser.mjs','snapshot_recovery_browser.mjs']},fixture_directory_removed=True)
 assert not root.exists();(BASE/'validation.json').write_text(json.dumps(result,indent=2)+'\n');print(json.dumps(result))

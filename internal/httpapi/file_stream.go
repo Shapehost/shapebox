@@ -197,27 +197,23 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 			failure(w, 401, "node_identity_required")
 			return true
 		}
-		// Bound active streams and unpaired handshakes before database identity
-		// validation or WebSocket upgrade. This is separate from browser slots.
-		if node {
-			select {
-			case h.fileStreamControlSlots <- struct{}{}:
-				defer func() { <-h.fileStreamControlSlots }()
-			default:
-				failure(w, 429, "desktop_control_capacity")
-				return true
-			}
-		}
-		if data {
-			select {
-			case h.fileStreamDataSlots <- struct{}{}:
-				defer func() { <-h.fileStreamDataSlots }()
-			default:
-				failure(w, 429, "desktop_data_capacity")
-				return true
-			}
-		}
 		leaf := r.TLS.PeerCertificates[0]
+		if !h.admitNode(w, leaf) {
+			return true
+		}
+		// Bound active streams and unpaired handshakes before database identity
+		// validation or WebSocket upgrade, globally and per node. This is
+		// separate from browser slots. The codes predate the file-stream relay
+		// and are kept for node agent compatibility.
+		pool, code, slots := "file-stream-control", "desktop_control_capacity", h.fileStreamControlSlots
+		if data {
+			pool, code, slots = "file-stream-data", "desktop_data_capacity", h.fileStreamDataSlots
+		}
+		release, ok := h.acquireRelay(w, pool, code, slots, leaf)
+		if !ok {
+			return true
+		}
+		defer release()
 		check, end := context.WithTimeout(ctx, 4*time.Second)
 		nodeID, e := h.machines.ValidateTerminalNode(check, leaf)
 		end()
@@ -297,7 +293,13 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 	check, end := context.WithTimeout(ctx, 5*time.Second)
 	p, e := h.service.Authenticate(check, cookies[0].Value)
 	if e == nil {
+		if !h.admitPrincipal(w, r, cookies[0].Value, p.User.ID) {
+			end()
+			return true
+		}
 		_, e = h.machines.GetFileTransfer(check, p, parts[0], parts[2], parts[4])
+	} else if errors.Is(e, auth.ErrUnauthorized) {
+		h.forgetSession(cookies[0].Value)
 	}
 	end()
 	if e != nil {

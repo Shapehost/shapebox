@@ -60,6 +60,8 @@ type Handler struct {
 	secure                                      bool
 	mu                                          sync.Mutex
 	login, redeem                               *throttle
+	limits                                      *requestLimiter
+	forwarding                                  forwarding
 }
 
 func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (http.Handler, error) {
@@ -78,7 +80,18 @@ func New(service *auth.Service, cfg config.Config, nodes ...*enrollment.Store) (
 		return nil, err
 	}
 	shares := cfg.StreamShares()
-	h := &Handler{oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), readiness: &readinessState{}}
+	proxies, err := cfg.TrustedProxies()
+	if err != nil {
+		return nil, err
+	}
+	limits := cfg.RequestLimits()
+	if testRequestLimits != nil {
+		limits = *testRequestLimits
+	}
+	if err := limits.Validate(); err != nil {
+		return nil, err
+	}
+	h := &Handler{limits: newRequestLimiter(limits), forwarding: forwarding{trusted: proxies}, oidc: oidc, service: service, origin: cfg.ExternalOrigin, host: u.Host, secure: !cfg.DevLoopback, cookie: "__Host-agents-cloud", shares: shares, eventPool: streamlimit.New(operationStreamCapacity, shares), login: newLoginThrottle(), redeem: newRedeemThrottle(), readiness: &readinessState{}}
 	if len(nodes) > 1 {
 		return nil, errors.New("at most one enrollment store")
 	}
@@ -132,6 +145,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		failure(w, http.StatusBadRequest, "invalid_origin")
 		return
 	}
+	// Request limits run before any route work and before any database access.
+	if !limitExempt(r) {
+		client, ok := h.forwarding.client(r)
+		if !ok {
+			untrustedForwarding(w)
+			return
+		}
+		r = withClientKey(r, client)
+		if h.limits != nil && !nodeLimited(r) && !isRedeemRoute(r.URL.Path) {
+			var scope string
+			var wait time.Duration
+			if r, scope, wait, ok = h.limits.admitBrowser(r, h.cookie); !ok {
+				rateLimited(w, scope, wait)
+				return
+			}
+		}
+	}
 	if (r.URL.RawQuery != "" || r.URL.ForceQuery) && r.URL.Path != "/v1/oidc/callback" && !nodeInventoryQuery(r) {
 		failure(w, http.StatusBadRequest, "query_not_supported")
 		return
@@ -162,7 +192,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	if isNodeRebootRoute(r.URL.Path) || r.URL.Path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(r.URL.Path) || isNodePublicationRoute(r.URL.Path) || isNodeSnapshotRoute(r.URL.Path) || isNodeFileRoute(r.URL.Path) || isNodeExecRoute(r.URL.Path) || r.URL.Path == "/v1/nodes/commands/lifecycle-priority" || r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" || r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" || r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/node-certificate-recoveries/redeem" || r.URL.Path == "/v1/nodes/commands/observe" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
+	if isMachineRoute(r.URL.Path) {
 		h.machineRequest(w, r)
 		return
 	}
@@ -229,7 +259,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if r.Method == http.MethodPost && (r.URL.Path == "/v1/login" || r.URL.Path == "/v1/bootstrap") {
-		if !h.login.admitClient(r) {
+		admitted, deferred := h.login.admitLoginClient(r)
+		if !admitted && !deferred {
 			throttled(w)
 			return
 		}
@@ -244,7 +275,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		// Charged for every syntactically complete attempt before any account
 		// lookup, so existing and unknown accounts are refused identically.
-		if !h.login.admitAccount(emailThrottleKey(input.Email)) {
+		account := emailThrottleKey(input.Email)
+		if !h.login.admitLoginAccount(account, r, deferred) {
 			throttled(w)
 			return
 		}
@@ -263,6 +295,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			authError(w, err)
 			return
 		}
+		if r.URL.Path == "/v1/login" {
+			h.login.recognize(account, r)
+		}
+		h.learnSession(result.SessionToken, result.User.ID)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: result.SessionToken, Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, Expires: result.ExpiresAt})
 		writeJSON(w, 200, map[string]any{"user": result.User, "csrf": result.CSRFToken, "expires_at": result.ExpiresAt, "preview_enabled": h.previewBroker != nil, "file_stream_enabled": h.fileStreamBroker != nil, "desktop_relay_enabled": h.desktopBroker != nil, "terminal_relay_enabled": h.terminalBroker != nil})
 		return
@@ -275,7 +311,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	token := cookies[0].Value
 	principal, err := h.service.Authenticate(ctx, token)
 	if err != nil {
+		if errors.Is(err, auth.ErrUnauthorized) {
+			h.forgetSession(token)
+		}
 		authError(w, err)
+		return
+	}
+	if !h.admitPrincipal(w, r, token, principal.User.ID) {
 		return
 	}
 	if mutation {
@@ -314,6 +356,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			authError(w, err)
 			return
 		}
+		// ChangePassword revokes every session of the user, not only this one.
+		h.forgetUserSessions(principal.User.ID)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: "", Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 		w.WriteHeader(204)
 	case r.Method == http.MethodPost && r.URL.Path == "/v1/logout":
@@ -325,6 +369,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			authError(w, err)
 			return
 		}
+		h.forgetSession(token)
 		http.SetCookie(w, &http.Cookie{Name: h.cookie, Value: "", Path: "/", Secure: h.secure, HttpOnly: true, SameSite: http.SameSiteLaxMode, MaxAge: -1})
 		w.WriteHeader(204)
 	case r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/v1/projects/"):
@@ -342,6 +387,16 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		failure(w, 404, "not_found")
 	}
+}
+
+// isMachineRoute lists the node routes the dispatcher sends to machineRequest
+// (the two redeem routes and every node mTLS API route). It is both the
+// dispatcher condition and the request-limit classification, so the two cannot
+// drift; TestRequestLimitClassificationMatchesAuthzMatrix fails when a node
+// route of the authorization matrix is missing here. Node relay sockets are
+// isNodeSocketRoute.
+func isMachineRoute(path string) bool {
+	return isNodeRebootRoute(path) || path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(path) || isNodePublicationRoute(path) || isNodeSnapshotRoute(path) || isNodeFileRoute(path) || isNodeExecRoute(path) || path == "/v1/nodes/commands/lifecycle-priority" || path == "/v1/nodes/commands/desired" || path == "/v1/nodes/commands/authorize-stop" || path == "/v1/nodes/commands/stopped" || path == "/v1/nodes/commands/authorize-delete" || path == "/v1/nodes/commands/deleted" || path == "/v1/node-enrollments/redeem" || path == "/v1/node-certificate-recoveries/redeem" || path == "/v1/nodes/commands/observe" || path == "/v1/nodes/commands/next" || path == "/v1/nodes/commands/ack" || path == "/v1/nodes/commands/authorize-start" || path == "/v1/nodes/heartbeat" || path == "/v1/nodes/rotate" || path == "/v1/nodes/rotate/ack" || path == "/v1/nodes/qualification/challenge" || path == "/v1/nodes/qualification/result" || path == "/v1/nodes/qualification/status" || path == "/v1/nodes/qualification/retire"
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {

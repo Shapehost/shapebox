@@ -46,6 +46,9 @@ Source: [control-plane setup](../control-plane-local-setup.md),
 - Write a strict JSON configuration. Unknown fields are rejected. Put the
   PostgreSQL URL in a separate owner-only `database_url_file`. TLS mode needs
   `tls_cert_file` and `tls_key_file`, and an HTTPS `external_origin`.
+  Request rate limits apply by default. Behind a reverse proxy, list it in
+  `trusted_proxies`, otherwise forwarded requests are refused
+  ([request limits](request-limits.md)).
 - Create the node issuer with `vmctl node-ca-init --directory NEW_PRIVATE_DIR`.
   Configure `node_ca_cert_file` and `node_ca_key_file`. Runtime-enabled
   installations also need `execution_signing_key_file`: a distinct Ed25519 PKCS8
