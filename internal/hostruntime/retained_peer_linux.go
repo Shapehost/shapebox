@@ -106,7 +106,7 @@ func (f *PersistentFleet) LookupRetainedStopped(ctx context.Context, id, hash st
 		return PersistentStatus{}, err
 	}
 	defer done()
-	lock, err := persistentLock(m.p.Workspace)
+	lock, err := persistentProfileLock(m.p)
 	if err != nil {
 		return PersistentStatus{}, err
 	}
@@ -121,7 +121,7 @@ func (f *PersistentFleet) DeleteRetainedStopped(ctx context.Context, id, hash, d
 	defer done()
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	lock, err := persistentLock(m.p.Workspace)
+	lock, err := persistentProfileLock(m.p)
 	if err != nil {
 		return DeleteReceipt{}, err
 	}

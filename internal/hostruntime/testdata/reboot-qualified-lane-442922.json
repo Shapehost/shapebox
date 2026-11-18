@@ -1,0 +1,84 @@
+{
+  "fleet_profile": {
+    "version": 1,
+    "cgroup_root": "/sys/fs/cgroup/system.slice/agents-cloud-helper.service",
+    "workspace": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c/runtime",
+    "uid": 61001,
+    "gid": 61001,
+    "firecracker": {
+      "path": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c/firecracker-v1.16.0-x86_64",
+      "sha256": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
+    },
+    "jailer": {
+      "path": "/var/lib/agents-cloud/runs/managed-service-split-442922f5ee3c/jailer-v1.16.0-x86_64",
+      "sha256": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
+    },
+    "kernel": {
+      "path": "/var/lib/agents-cloud/artifacts/vmlinux-6.1.155",
+      "sha256": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2"
+    },
+    "rootfs": {
+      "path": "/var/lib/agents-cloud/linux-images/candidate-HFaai4vp/root.ext4",
+      "sha256": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be"
+    },
+    "data_disk": {
+      "path": "/var/lib/agents-cloud/linux-images/candidate-HFaai4vp/data.ext4",
+      "sha256": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17"
+    },
+    "restricted_network": true,
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 1024,
+      "overhead_mib": 512,
+      "disk_mib": 3072,
+      "snapshot_mib": 3072,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+    "initrd": {
+      "path": "/opt/agents-cloud-lab/snapshot-bin/guest-initramfs-v2.cpio",
+      "sha256": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709"
+    }
+  },
+  "qualified_generation": {
+    "kernel": "6.8.0-149-generic #149-Ubuntu SMP PREEMPT_DYNAMIC Fri Oct 23 13:21:10 UTC 2026",
+    "boot_id": "21f9e184-bbac-457d-8893-eab53fb82bc2",
+    "version": 1,
+    "artifacts": {
+      "helper": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
+      "initrd": "5b5909b540d4e3bd3f90747802c853ab1171a7e2639fba9fed855d327a7cb709",
+      "jailer": "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+      "kernel": "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
+      "rootfs": "6820d81d5c1978be808fd00b2b93ca8f72afbb3cdc93459cf7a6696c6e36e6be",
+      "data_disk": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+      "firecracker": "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+      "architecture": "amd64"
+    },
+    "architecture": "amd64",
+    "cgroup_inode": 8759,
+    "cgroup_device": 28,
+    "helper_sha256": "86d149299e3e22f1fe67cf879afeb3feebbc85d67300487506bae77724a79988",
+    "profile_sha256": "c43630058b0de5d11bf6255bdafc7ceb9f928c56ce4c176234e5c131c2cf9243",
+    "filesystem_type": 1481003842,
+    "machine_id_hash": "4a672ff4a2e9aa46f0dfb45c9d8db594de7faaa5ec02f5a7393d6c3687260da8",
+    "runtime_profile": {
+      "vcpus": 1,
+      "version": 1,
+      "disk_mib": 3072,
+      "pids_max": 64,
+      "memory_mib": 1024,
+      "overhead_mib": 512,
+      "snapshot_mib": 3072
+    },
+    "workspace_inode": 137292502,
+    "workspace_device": 64784,
+    "cpu_identity_sha256": "c10eec982c4fd8684673b68e27ee682abee6ed5e4e3f0378d2b595cd98932564",
+    "runtime_profile_sha256": "32f4e2429983f3a00d21dba07c33d8ae6e023249b939a2ff0f3539d6075cd554",
+    "preflight_policy_sha256": "9fa3f5bb90f8315a4018f5b8a0ff6a8af9a5e56b7f41dfc8ad68b22a6cb9b9d2"
+  },
+  "accepted_generation_sha256": "765587d820d2e2fc7df696baeacd5f5f9b68ea87f38ec7a5fcf5f2449ec4665f",
+  "observed_root_device": 64784,
+  "observed_root_inode": 201929170,
+  "source_evidence_sha256": "613f8cf37127ba02ffd0b86177396b164c6e4a22adc88e61aacd5c31db96e896"
+}

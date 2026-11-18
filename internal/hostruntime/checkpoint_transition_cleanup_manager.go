@@ -27,7 +27,7 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	}
 	if m.lock == nil {
 		var err error
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return z, err
 		}
@@ -58,7 +58,7 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 		m.session = nil
 	}
 	if m.lock == nil {
-		m.lock, e = persistentLock(m.p.Workspace)
+		m.lock, e = persistentProfileLock(m.p)
 		if e != nil {
 			return z, e
 		}

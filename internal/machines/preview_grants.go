@@ -38,6 +38,9 @@ func (s *Store) PreviewDiscovery(ctx context.Context, p auth.Principal, project,
 	if !until.After(now) {
 		return d, g, ErrConflict
 	}
+	if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+		return d, g, e
+	}
 	g, e = s.signer.SignPreviewDiscoveryUntil(r.Discovery, now, until)
 	if e != nil {
 		return d, g, e
@@ -91,6 +94,9 @@ func (s *Store) AuthorizePreviewRequest(ctx context.Context, token, host string,
 	}
 	if !q.ValidAt(checkedNow) || q.ExpiresAt.After(until) || q.ExpiresAt.After(sessionExpiry) {
 		return g, ErrConflict
+	}
+	if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+		return g, e
 	}
 	if q.Action == "open" {
 		g, e = s.signer.SignPreviewOpen(guestpreview.Open{Version: 1, Identity: q.Identity, ExpiresAt: q.ExpiresAt}, checkedNow)

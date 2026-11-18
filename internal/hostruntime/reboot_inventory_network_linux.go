@@ -1,0 +1,111 @@
+//go:build linux
+
+package hostruntime
+
+import (
+	"bytes"
+	"encoding/json"
+	"strings"
+)
+
+// inspectRetainedNetwork reads only the captured inventory. Live readPool is
+// intentionally unsuitable here: it syncs directories and uses current paths.
+// Unreleased old-boot claims remain retained uncertainty, never cleanup proof.
+func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerProfile, prepared map[string]PersistentOwnership, routes map[string]RecoveryFleetRoute) error {
+	const base = "persistent-network"
+	if d, ok := s.dirs[base]; ok && (d.UID != 0 || d.GID != s.dirs["fleet"].GID || d.Mode != 0700) {
+		return inventoryFailure("network directory identity")
+	}
+	records := map[string]map[string]poolClaim{}
+	for name, file := range s.files {
+		if !strings.HasPrefix(name, base+"/") {
+			continue
+		}
+		parts := strings.Split(strings.TrimPrefix(name, base+"/"), ".")
+		if len(parts) != 3 || !operationPattern.MatchString(parts[0]) || parts[2] != "json" || (parts[1] != "intent" && parts[1] != "active" && parts[1] != "released") || file.node.Size > 65536 {
+			return inventoryFailure("unsupported retained network phase")
+		}
+		var claim poolClaim
+		if decode(file.raw, &claim) != nil || !claim.valid() || claim.ID != parts[0] || !validPoolNamespace(claim.ID, claim.Namespace) || file.node.UID != 0 || file.node.GID != s.dirs[base].GID || file.node.Mode != 0600 {
+			return inventoryFailure("network record identity")
+		}
+		raw, err := json.Marshal(claim)
+		if err != nil || !bytes.Equal(raw, file.raw) {
+			return inventoryFailure("network canonical record")
+		}
+		if records[claim.ID] == nil {
+			records[claim.ID] = map[string]poolClaim{}
+		}
+		records[claim.ID][parts[1]] = claim
+		if len(records) > persistentNetworkRecords {
+			return inventoryFailure("network record bound")
+		}
+	}
+	slots, links := map[int]bool{}, map[string]bool{}
+	for id, phases := range records {
+		intent, hasIntent := phases["intent"]
+		active, hasActive := phases["active"]
+		if !hasIntent || !hasActive || intent != poolBase(intent) || poolBase(active) != intent || active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" || active.HostIfIndex < 1 || !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) {
+			return inventoryFailure("unsupported or inconsistent network history")
+		}
+		if released, ok := phases["released"]; ok {
+			if released != active {
+				return inventoryFailure("network release changed claim")
+			}
+		} else {
+			link := "acpo" + id[:10]
+			if slots[intent.Slot] || links[link] {
+				return inventoryFailure("network allocation collision")
+			}
+			slots[intent.Slot], links[link] = true, true
+		}
+		if intent.Namespace == "ac-qualification-"+id {
+			if s.qualificationPoolClaims == nil {
+				s.qualificationPoolClaims = map[string]poolClaim{}
+			}
+			s.qualificationPoolClaims[id] = active
+			if _, ok := phases["released"]; !ok {
+				return inventoryFailure("qualification network not released")
+			}
+			if _, ok := s.qualificationReceipts[id]; !ok {
+				return inventoryFailure("qualification network receipt missing")
+			}
+			if _, ok := routes[id]; ok {
+				return inventoryFailure("qualification network tenant identity collision")
+			}
+			continue
+		}
+		route, ok := routes[id]
+		if !ok || route.NetworkMode != "restricted_ipv4_egress" {
+			return inventoryFailure("network route missing")
+		}
+		if route.Owner != owner.OwnerOperationID {
+			continue
+		}
+		p, ok := prepared[id]
+		activeName := base + "/" + id + ".active.json"
+		if !ok || p.NetworkMode != "restricted_ipv4_egress" || p.NetworkClaimSHA256 != s.files[activeName].node.ContentSHA256 || active.Owner != recoveryOwner(p) || active.CreatedAt.After(p.PreparedAtUTC) {
+			return inventoryFailure("network prepared provenance")
+		}
+		for phase := range phases {
+			name := base + "/" + id + "." + phase + ".json"
+			if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
+				return err
+			}
+			s.edge("command_parent", name, "fleet/"+id+".json")
+			if phase != "intent" {
+				s.edge("command_parent", name, base+"/"+id+".intent.json")
+			}
+		}
+		s.edge("command_parent", "fleet/"+owner.OwnerOperationID+"/persistent-ownership/"+id+".prepared.json", activeName)
+	}
+	for id, p := range prepared {
+		if p.NetworkMode == "restricted_ipv4_egress" && records[id] == nil {
+			return inventoryFailure("prepared network claim absent")
+		}
+		if p.NetworkMode == "isolated_no_nic" && records[id] != nil {
+			return inventoryFailure("no-NIC runtime has network claim")
+		}
+	}
+	return nil
+}

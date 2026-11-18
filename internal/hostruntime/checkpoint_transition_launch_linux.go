@@ -129,7 +129,7 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 		return out, ErrRecoveryRequired
 	}
 	if m.lock == nil {
-		m.lock, err = persistentLock(m.p.Workspace)
+		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
 			return out, err
 		}

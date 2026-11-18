@@ -55,13 +55,16 @@ func (r CollectionReceipt) Valid() bool {
 	return (r.Integrity == nil || r.Integrity.ValidFor(r.Manifest)) && collectionVersionValid(r.Version, r.Manifest, r.Ownership, r.ResumeDisposals) && r.Manifest.Valid() && r.Ownership.valid(r.Manifest) && r.Ownership.Phase == "retired" && !r.CollectedAt.IsZero() && r.CollectedAt.Location() == time.UTC && !r.CollectedAt.Before(r.Manifest.CreatedAt)
 }
 func (i collectionIntent) valid() bool {
+	return i.validWithOwner(uint32(os.Geteuid()), uint32(os.Getegid()))
+}
+func (i collectionIntent) validWithOwner(uid, gid uint32) bool {
 	if i.Version == 2 && i.Integrity != nil {
 		return false
 	}
 	if (i.Integrity != nil && !i.Integrity.ValidFor(i.Manifest)) || !collectionVersionValid(i.Version, i.Manifest, i.Ownership, i.ResumeDisposals) || !i.Manifest.Valid() || !i.Ownership.valid(i.Manifest) || i.Ownership.Phase != "retired" || i.Directory.Inode == 0 {
 		return false
 	}
-	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uint32(os.Geteuid()) || i.Directory.GID != uint32(os.Getegid()) {
+	if i.Directory.Mode != unix.S_IFDIR|0700 || i.Directory.UID != uid || i.Directory.GID != gid {
 		return false
 	}
 	for index, item := range artifactList(i.Manifest) {
@@ -74,7 +77,7 @@ func (i collectionIntent) valid() bool {
 		return false
 	}
 	for _, v := range i.Files {
-		if v.Inode == 0 || v.Bytes <= 0 || v.Mode != unix.S_IFREG|0600 || v.UID != uint32(os.Geteuid()) || v.GID != uint32(os.Getegid()) || v.Links != 1 {
+		if v.Inode == 0 || v.Bytes <= 0 || v.Mode != unix.S_IFREG|0600 || v.UID != uid || v.GID != gid || v.Links != 1 {
 			return false
 		}
 	}

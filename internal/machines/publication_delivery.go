@@ -347,6 +347,13 @@ func (s *Store) AuthorizePublication(ctx context.Context, leaf *x509.Certificate
 			signedHash = completion.Decision.SHA256()
 		}
 	}
+	var sourceMachine string
+	if e = tx.QueryRowContext(ctx, `SELECT source_machine_id FROM disk_snapshots WHERE id=$1`, c.SnapshotID).Scan(&sourceMachine); e != nil {
+		return z, e
+	}
+	if e = rebootUnfenced(ctx, tx, sourceMachine); e != nil {
+		return z, e
+	}
 	g, e := s.signer.SignSnapshotExport(scope, signedHash, c.NodeID, c.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
 	if e != nil {
 		return z, e

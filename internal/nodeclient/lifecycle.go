@@ -162,7 +162,7 @@ func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.C
 		return nil
 	}
 	switch desired.DesiredState {
-	case "superseded":
+	case "superseded", "reboot_fenced":
 		return nil
 	case "running":
 		prepared, err := c.publicationRestorePrepared(command)

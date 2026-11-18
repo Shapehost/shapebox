@@ -15,7 +15,7 @@ type workspaceProfileBinding struct {
 // empty/deleted fleet retains its original artifact and shape identity. Legacy
 // workspaces without a binding retain their historical behavior.
 func bindFleetWorkspace(p Profile) error {
-	lock, e := persistentLock(p.Workspace)
+	lock, e := persistentProfileLock(p)
 	if e != nil {
 		return e
 	}

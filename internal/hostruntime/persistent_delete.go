@@ -56,7 +56,7 @@ func (m *PersistentManager) deleteLocked(ctx context.Context, originalID, comman
 		return empty, ErrRecoveryRequired
 	}
 	if m.session == nil && !workspaceLocked {
-		lock, e := persistentLock(m.p.Workspace)
+		lock, e := persistentProfileLock(m.p)
 		if e != nil {
 			return empty, e
 		}

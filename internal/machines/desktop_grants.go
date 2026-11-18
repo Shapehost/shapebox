@@ -38,6 +38,9 @@ func (s *Store) DesktopDiscovery(ctx context.Context, p auth.Principal, project,
 	if !until.After(now) {
 		return d, g, ErrConflict
 	}
+	if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+		return d, g, e
+	}
 	g, e = s.signer.SignDesktopDiscoveryUntil(r.Discovery, now, until)
 	if e != nil {
 		return d, g, e
@@ -91,6 +94,9 @@ func (s *Store) AuthorizeDesktopRequest(ctx context.Context, p auth.Principal, p
 	}
 	if !q.ValidAt(checkedNow) || q.ExpiresAt.After(until) {
 		return g, ErrConflict
+	}
+	if e := rebootUnfenced(ctx, tx, r.Discovery.MachineID); e != nil {
+		return g, e
 	}
 	if q.Action == "open" {
 		g, e = s.signer.SignDesktopOpen(guestdesktop.Open{Version: 1, Identity: q.Identity, ExpiresAt: q.ExpiresAt}, checkedNow)

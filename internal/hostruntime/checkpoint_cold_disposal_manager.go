@@ -156,7 +156,7 @@ func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c Checkpoin
 				return z, e
 			}
 			if targetManager == nil || targetManager.lock == nil {
-				lock, err := persistentLock(targetPath)
+				lock, err := persistentProfileLock(p)
 				if err != nil {
 					return z, err
 				}
