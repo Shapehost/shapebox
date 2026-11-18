@@ -26,8 +26,9 @@ var rebootFenceHistoryTables = []string{
 	"checkpoint_ordinary_cleanup_repairs", "snapshot_publication_tombstones", "snapshot_publication_collection_assignments",
 }
 
-// Tables added by 0048-0061 that carry no machine lineage: transition policy
+// Tables added after 0047 that carry no machine lineage: transition policy
 // approval is pool scoped, and enrollment/maintenance records are node scoped.
+// A typed reboot recovery table added later is classified here with its reason.
 var rebootFenceExemptTables = map[string]string{
 	"checkpoint_transition_policies":           "pool-scoped approval; no machine lineage",
 	"checkpoint_transition_policy_revocations": "pool-scoped approval; no machine lineage",
@@ -164,9 +165,10 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 		t.Fatal("migration 47 identity changed", e)
 	}
 
-	// Catalog coverage: each 0048-0061 table is fenced or explicitly exempt.
+	// Catalog coverage: each table created after migration 47 is fenced or
+	// explicitly exempt, so a later migration must classify its tables.
 	created := map[string]bool{}
-	for _, migration := range migrationPlan()[47:61] {
+	for _, migration := range migrationPlan()[47:] {
 		for _, line := range strings.Split(migration.sql, "\n") {
 			if rest, ok := strings.CutPrefix(line, "CREATE TABLE "); ok {
 				created[strings.Fields(rest)[0]] = true
@@ -183,12 +185,12 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	}
 	for table := range created {
 		if !fenced[table] && rebootFenceExemptTables[table] == "" {
-			t.Errorf("table %s from migrations 48-61 is neither reboot fenced nor exempt", table)
+			t.Errorf("table %s from migrations 48 onward is neither reboot fenced nor exempt", table)
 		}
 	}
 	for table := range fenced {
 		if !created[table] {
-			t.Errorf("fenced table %s is not from migrations 48-61", table)
+			t.Errorf("fenced table %s is not from migrations 48 onward", table)
 		}
 	}
 
@@ -266,5 +268,34 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	}
 	if e := attempt(`UPDATE snapshot_publication_tombstones SET collector_node_id='other' WHERE publication_id=repeat('1',31)||'2'`); e != nil {
 		t.Fatal("unfenced reassignment refused", e)
+	}
+
+	// The old row is fenced too: a fenced row can neither be moved to an
+	// unfenced lineage nor deleted, and a row naming any fenced lineage is
+	// refused even when another of its lineages is unfenced.
+	for name, q := range map[string]string{
+		"tombstone moved to an unfenced publication": `UPDATE snapshot_publication_tombstones SET revoked_at=clock_timestamp(),revoke_operation_id=repeat('3',31)||'2' WHERE publication_id=repeat('1',31)||'2';
+UPDATE snapshot_publication_tombstones SET publication_id=repeat('1',31)||'2' WHERE publication_id=repeat('1',31)||'1'`,
+		"assignment moved to an unfenced lineage": `UPDATE snapshot_publication_collection_assignments SET tombstone_operation_id=repeat('9',31)||'2',publication_id=repeat('1',31)||'2' WHERE operation_id=repeat('b',31)||'1'`,
+		// The BEFORE trigger refuses before the assignment's foreign key does.
+		"fenced tombstone deleted":  `DELETE FROM snapshot_publication_tombstones WHERE publication_id=repeat('1',31)||'1'`,
+		"fenced assignment deleted": `DELETE FROM snapshot_publication_collection_assignments WHERE operation_id=repeat('b',31)||'1'`,
+		"assignment naming a fenced tombstone and an unfenced publication": `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('4',32),'project','history','mixed',decode(repeat('a',64),'hex'),'{}');
+INSERT INTO snapshot_publication_collection_assignments(operation_id,tombstone_operation_id,publication_id,project_id,from_node_id,to_node_id,disposition,collection_started,requested_by,assigned_at) VALUES(repeat('4',32),repeat('9',31)||'1',repeat('1',31)||'2','project','node','other','source_declared_lost',false,'admin',clock_timestamp())`,
+		"assignment naming an unfenced tombstone and a fenced publication": `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('4',32),'project','history','mixed',decode(repeat('a',64),'hex'),'{}');
+INSERT INTO snapshot_publication_collection_assignments(operation_id,tombstone_operation_id,publication_id,project_id,from_node_id,to_node_id,disposition,collection_started,requested_by,assigned_at) VALUES(repeat('4',32),repeat('9',31)||'2',repeat('1',31)||'1','project','node','other','source_declared_lost',false,'admin',clock_timestamp())`,
+		"resume attempt naming an unfenced machine and a fenced checkpoint": `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('4',32),'project','history','mixed',decode(repeat('a',64),'hex'),'{}');
+INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) VALUES(repeat('4',32),repeat('1',31)||'1','project','open','node','admin','{}')`,
+		// An execution grant's operation must be a transition attempt or one of
+		// its lifecycle operations; any other operation has no machine lineage.
+		"execution grant without lineage": `INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256,execution,authorized_at,expires_at) VALUES(repeat('3',31)||'2',repeat('c',64),'{}',clock_timestamp(),clock_timestamp()+interval '10 seconds')`,
+	} {
+		if e := attempt(q); !fenceError(e) {
+			t.Errorf("%s: err=%v", name, e)
+		}
+	}
+	// Deleting an unfenced assignment is not a fence matter.
+	if e := attempt(`DELETE FROM snapshot_publication_collection_assignments WHERE operation_id=repeat('b',31)||'2'`); e != nil {
+		t.Fatal("unfenced assignment delete refused", e)
 	}
 }

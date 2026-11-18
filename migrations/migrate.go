@@ -365,7 +365,7 @@ func apply(ctx context.Context, db *sql.DB, plan []migration) error {
 	return tx.Commit()
 }
 
-const SHA256 = "cf83617e64a78f865bdff893a2f4e17201ce4ee1495724e4f298be7d53909567"
+const SHA256 = "19c0b0c762d3f84c4e8653f2e0ffbf48fc805d206b6e56e5a653902a00a95dab"
 
 // Identity is the public, checksum-bound identity of one embedded migration.
 // Recovery tooling compares restored schema_migrations rows against it.
