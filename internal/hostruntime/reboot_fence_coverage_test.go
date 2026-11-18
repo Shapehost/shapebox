@@ -4,62 +4,378 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 )
 
-// TestOwnerLocksApplyRebootRecoveryFence keeps every owner-workspace lock on
-// the fenced path. A retained reboot-recovery registry entry must refuse each
-// ordinary owner writer, including paths added after the fence was introduced
-// (checkpoint transitions, ordinary resume recovery/disposal/cleanup and
-// retained peers). Only fleet-directory locks and the fenced helper itself may
-// call persistentLock directly; fleet construction applies the fence itself.
-func TestOwnerLocksApplyRebootRecoveryFence(t *testing.T) {
-	files, err := filepath.Glob("*.go")
-	if err != nil {
-		t.Fatal(err)
+// nonOwnerLockSites lists every function in the module, other than functions
+// that apply recoveryAdmissionFence after locking, that acquires an advisory
+// lock. Each entry states why it is not an ordinary owner-workspace writer.
+// A new lock primitive anywhere in the module fails the guard until it either
+// applies the fence or is classified here.
+var nonOwnerLockSites = map[string]string{
+	"internal/hostruntime/persistent_linux.go:persistentLock":                                      "primitive; callers are checked: fleet-directory locks or persistentProfileLock",
+	"internal/hostruntime/lookup.go:lookup":                                                        "read-only smoke receipt lookup; writes nothing under the lock",
+	"internal/hostruntime/fleet_linux.go:fleetIdentityLock":                                        "host-global fleet identity lock under /run, not a workspace",
+	"internal/hostruntime/network_linux.go:smokeNetwork.preflight":                                 "host-global helper network lock under /run",
+	"internal/hostruntime/network_pool_linux.go:poolLock":                                          "host-global helper network lock under /run",
+	"internal/hostruntime/checkpoint_recovery_probe_linux.go:checkpointProbePoolLock":              "existing network ownership lock file, not a workspace",
+	"internal/hostruntime/reboot_inventory_linux.go:recoveryInventorySnapshot.walk":                "recovery inventory: shared locks exclude ordinary writers",
+	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                "recovery inventory: shared locks on registered ancestors",
+	"internal/hostruntime/reboot_retirement_executor_linux.go:retireRegisteredRootWithPreparation": "recovery executor: configured recovery state directory",
+	// Outside hostruntime. Only the checkpoint store lives inside an owner
+	// workspace; hostruntime opens it from managers that already hold the
+	// owner lock (not proven by this scan).
+	"internal/checkpoint/store.go:Store.withLocked":         "nested checkpoint-artifacts store lock inside an owner workspace",
+	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
+	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
+	"internal/d03teardown/platform_unix.go:lockFile":        "d03 teardown tool state file",
+	"internal/devcompose/init.go:openVolume":                "development compose volume initialization",
+	"internal/guestfilestream/engine_linux.go:Engine.enter": "guest file stream journal inside the VM",
+	"internal/guestfilestreamidentity/lease_linux.go:serve": "file stream identity lease lock file",
+	"internal/guestprotocol/file_linux.go:fileEngine.open":  "guest file journal inside the VM",
+	"internal/installer/apply_linux.go:lockApplyDirectory":  "installer apply directory",
+	"internal/labnetwork/server.go:newServer":               "lab network journal lock file",
+	"internal/nodeclient/client.go:openClient":              "node agent state lock file",
+	"internal/serviceinstall/platform_linux.go:lockData":    "service installation data directory",
+	"internal/userclient/storage.go:openStorage":            "CLI user storage lock file",
+}
+
+// persistentLockArgs are the only arguments a direct persistentLock caller may
+// pass outside a function that applies the fence: fleet directories.
+var persistentLockArgs = map[string]bool{"dir": true, "f.dir": true}
+
+// classifiedLockPathArgs pins the path argument of classified lock wrappers
+// that take one, so a classification cannot be reused for an owner workspace.
+var classifiedLockPathArgs = map[string]map[string]bool{
+	"checkpointProbePoolLock": {`"/run/agents-cloud-helper-network.lock"`: true},
+}
+
+// lockPrimitiveNames are lock calls that must never escape as values.
+var lockPrimitiveNames = map[string]bool{"Flock": true, "FcntlFlock": true}
+
+type lockSource struct {
+	path string
+	raw  []byte
+}
+
+func funcName(fn *ast.FuncDecl) string {
+	if fn.Recv == nil || len(fn.Recv.List) == 0 {
+		return fn.Name.Name
 	}
-	allowedArgs := map[string]bool{"dir": true, "f.dir": true}
-	checked := 0
-	for _, name := range files {
-		if strings.HasSuffix(name, "_test.go") {
-			continue
-		}
-		raw, err := os.ReadFile(name)
-		if err != nil {
-			t.Fatal(err)
-		}
+	t := fn.Recv.List[0].Type
+	if star, ok := t.(*ast.StarExpr); ok {
+		t = star.X
+	}
+	if index, ok := t.(*ast.IndexExpr); ok {
+		t = index.X
+	}
+	if id, ok := t.(*ast.Ident); ok {
+		return id.Name + "." + fn.Name.Name
+	}
+	return fn.Name.Name
+}
+
+// lockAcquisition reports whether call takes an advisory or record lock:
+// flock(2) through any package, fcntl locking helpers, or a raw flock/fcntl
+// system call. Releases (LOCK_UN, F_UNLCK) are not acquisitions.
+func lockAcquisition(call *ast.CallExpr, text func(ast.Node) string) bool {
+	name := ""
+	switch f := call.Fun.(type) {
+	case *ast.Ident:
+		name = f.Name
+	case *ast.SelectorExpr:
+		name = f.Sel.Name
+	}
+	args := ""
+	for _, a := range call.Args {
+		args += text(a) + ","
+	}
+	if strings.Contains(args, "LOCK_UN") || strings.Contains(args, "F_UNLCK") {
+		return false
+	}
+	switch {
+	case name == "Flock" || name == "FcntlFlock":
+		return true
+	case strings.HasPrefix(name, "Syscall") || strings.HasPrefix(name, "RawSyscall"):
+		return strings.Contains(args, "SYS_FLOCK") || strings.Contains(args, "SYS_FCNTL")
+	case name == "FcntlInt":
+		return strings.Contains(args, "SETLK") || strings.Contains(args, "OFD_")
+	}
+	return false
+}
+
+// scanOwnerLocks returns every lock acquisition that can open an owner
+// workspace without the reboot recovery fence.
+func scanOwnerLocks(t *testing.T, sources []lockSource) (violations []string, sites map[string]bool) {
+	t.Helper()
+	sites = map[string]bool{}
+	for _, src := range sources {
 		fset := token.NewFileSet()
-		file, err := parser.ParseFile(fset, name, raw, 0)
+		file, err := parser.ParseFile(fset, src.path, src.raw, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
+		text := func(n ast.Node) string {
+			return string(src.raw[fset.Position(n.Pos()).Offset:fset.Position(n.End()).Offset])
+		}
+		// Lock acquisitions outside any function body (package-level function
+		// literals) have no owner to classify.
+		inFunc := map[ast.Node]bool{}
 		for _, decl := range file.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
-			if !ok || fn.Body == nil || fn.Name.Name == "persistentProfileLock" || fn.Name.Name == "persistentLock" {
+			if !ok || fn.Body == nil {
 				continue
 			}
+			inFunc[fn] = true
+			key := src.path + ":" + funcName(fn)
+			var firstLock, lastLock, lastFence token.Pos
+			called := map[*ast.Ident]bool{}
 			ast.Inspect(fn.Body, func(n ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
+				if lockAcquisition(call, text) {
+					if firstLock == token.NoPos || call.Pos() < firstLock {
+						firstLock = call.Pos()
+					}
+					if call.Pos() > lastLock {
+						lastLock = call.Pos()
+					}
+				}
+				switch f := call.Fun.(type) {
+				case *ast.Ident:
+					called[f] = true
+				case *ast.SelectorExpr:
+					called[f.Sel] = true
+				}
 				id, ok := call.Fun.(*ast.Ident)
-				if !ok || id.Name != "persistentLock" || len(call.Args) != 1 {
+				if !ok {
 					return true
 				}
-				checked++
-				arg := string(raw[fset.Position(call.Args[0].Pos()).Offset:fset.Position(call.Args[0].End()).Offset])
-				if !allowedArgs[arg] {
-					t.Errorf("%s:%s locks %s without the reboot recovery fence; use persistentProfileLock", fset.Position(call.Pos()), fn.Name.Name, arg)
+				if allowed, ok := classifiedLockPathArgs[id.Name]; ok && (len(call.Args) != 1 || !allowed[text(call.Args[0])]) {
+					violations = append(violations, fset.Position(call.Pos()).String()+": "+funcName(fn)+" calls the classified lock "+text(call)+" with an unclassified path")
+				}
+				switch id.Name {
+				case "recoveryAdmissionFence":
+					if call.Pos() > lastFence {
+						lastFence = call.Pos()
+					}
+				case "persistentLock":
+					wrapper := fn.Recv == nil && fn.Name.Name == "persistentProfileLock"
+					if !wrapper && (len(call.Args) != 1 || !persistentLockArgs[text(call.Args[0])]) {
+						violations = append(violations, fset.Position(call.Pos()).String()+": "+funcName(fn)+" locks "+text(call)+" without the reboot recovery fence; use persistentProfileLock")
+					}
+				}
+				return true
+			})
+			// persistentLock or a lock primitive used as a value (alias, callback,
+			// field) escapes the call-site checks above.
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				if id, ok := n.(*ast.Ident); ok && (id.Name == "persistentLock" || lockPrimitiveNames[id.Name]) && !called[id] {
+					violations = append(violations, fset.Position(id.Pos()).String()+": "+funcName(fn)+" uses "+id.Name+" as a value")
+				}
+				return true
+			})
+			if firstLock == token.NoPos {
+				continue
+			}
+			sites[key] = true
+			if lastFence > lastLock {
+				continue // the function itself refuses a fenced root after its last lock
+			}
+			if _, ok := nonOwnerLockSites[key]; !ok {
+				violations = append(violations, fset.Position(firstLock).String()+": "+key+" acquires a lock without applying recoveryAdmissionFence after it and is not classified in nonOwnerLockSites")
+			}
+		}
+		for _, decl := range file.Decls {
+			if inFunc[decl] {
+				continue
+			}
+			ast.Inspect(decl, func(n ast.Node) bool {
+				if call, ok := n.(*ast.CallExpr); ok && lockAcquisition(call, text) {
+					violations = append(violations, fset.Position(call.Pos()).String()+": package-level lock acquisition")
+				}
+				if id, ok := n.(*ast.Ident); ok && id.Name == "persistentLock" {
+					if _, isFunc := decl.(*ast.FuncDecl); !isFunc {
+						violations = append(violations, fset.Position(id.Pos()).String()+": package-level reference to persistentLock")
+					}
 				}
 				return true
 			})
 		}
 	}
-	if checked == 0 {
-		t.Fatal("no direct persistentLock calls found; scanner is stale")
+	sort.Strings(violations)
+	return violations, sites
+}
+
+// moduleLockSources reads every non-test Go file in the module that could
+// name a lock primitive.
+func moduleLockSources(t *testing.T) []lockSource {
+	t.Helper()
+	root, err := filepath.Abs(filepath.Join("..", ".."))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = os.Stat(filepath.Join(root, "go.mod")); err != nil {
+		t.Fatal("module root not found", err)
+	}
+	var out []lockSource
+	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); path != root && (strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata") {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		s := string(raw)
+		if !strings.Contains(s, "Flock") && !strings.Contains(s, "SYS_F") && !strings.Contains(s, "FcntlInt") && !strings.Contains(s, "persistentLock") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		out = append(out, lockSource{path: filepath.ToSlash(rel), raw: raw})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// TestOwnerLocksApplyRebootRecoveryFence keeps every lock acquisition in the
+// module on the fenced path. A retained reboot-recovery registry entry must
+// refuse each ordinary owner writer, including writers added after the fence
+// was introduced (checkpoint transitions, ordinary resume recovery, disposal
+// and cleanup, retained peers) and any new lock primitive, whatever its name.
+func TestOwnerLocksApplyRebootRecoveryFence(t *testing.T) {
+	violations, sites := scanOwnerLocks(t, moduleLockSources(t))
+	for _, v := range violations {
+		t.Error(v)
+	}
+	for key := range nonOwnerLockSites {
+		if !sites[key] {
+			t.Errorf("stale nonOwnerLockSites entry %s: no lock acquisition found", key)
+		}
+	}
+	if len(sites) < 10 {
+		t.Fatalf("found only %d lock sites; scanner is stale", len(sites))
+	}
+}
+
+// TestOwnerLockGuardRejectsUnfencedPrimitives adds deliberately unfenced lock
+// primitives to the real module sources and requires the guard to name each.
+func TestOwnerLockGuardRejectsUnfencedPrimitives(t *testing.T) {
+	base := moduleLockSources(t)
+	if v, _ := scanOwnerLocks(t, base); len(v) != 0 {
+		t.Fatalf("baseline not clean: %v", v)
+	}
+	fixtures := map[string]string{
+		"new flock primitive": `func lockOwnerWorkspace(p Profile) (*os.File, error) {
+	fd, e := unix.Open(p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e != nil {
+		return nil, e
+	}
+	if e = unix.Flock(fd, unix.LOCK_EX); e != nil {
+		return nil, e
+	}
+	return os.NewFile(uintptr(fd), p.Workspace), nil
+}`,
+		"fcntl record lock": `func (m *PersistentManager) recordLock() error {
+	fd, _ := unix.Open(m.p.Workspace, unix.O_RDONLY, 0)
+	return unix.FcntlFlock(uintptr(fd), unix.F_OFD_SETLK, &unix.Flock_t{Type: unix.F_WRLCK})
+}`,
+		"raw flock syscall": `func rawLock(fd int) error {
+	_, _, e := unix.Syscall(unix.SYS_FLOCK, uintptr(fd), unix.LOCK_EX, 0)
+	return e
+}`,
+		"fence before lock": `func earlyFence(p Profile) error {
+	if e := recoveryAdmissionFence(p); e != nil {
+		return e
+	}
+	fd, _ := unix.Open(p.Workspace, unix.O_RDONLY, 0)
+	return unix.Flock(fd, unix.LOCK_EX)
+}`,
+		"workspace through persistentLock": `func (m *PersistentManager) directLock() (*os.File, error) {
+	return persistentLock(m.p.Workspace)
+}`,
+		"aliased persistentLock": `func aliasLock(p Profile) (*os.File, error) {
+	var lock func(string) (*os.File, error)
+	lock = persistentLock
+	return lock(p.Workspace)
+}`,
+		"persistentLock as callback": `func callbackLock(p Profile, with func(func(string) (*os.File, error)) error) error {
+	return with(persistentLock)
+}`,
+		"package-level lock": `var initLock = func(fd int) error { return unix.Flock(fd, unix.LOCK_EX) }`,
+		"second lock after the fence": `func twoLocks(p Profile, other int) error {
+	fd, _ := unix.Open(p.Workspace, unix.O_RDONLY, 0)
+	if e := unix.Flock(fd, unix.LOCK_EX); e != nil {
+		return e
+	}
+	if e := recoveryAdmissionFence(p); e != nil {
+		return e
+	}
+	return unix.Flock(other, unix.LOCK_EX)
+}`,
+		"flock as a value": `func valueLock(p Profile) error {
+	lock := unix.Flock
+	fd, _ := unix.Open(p.Workspace, unix.O_RDONLY, 0)
+	return lock(fd, unix.LOCK_EX)
+}`,
+		"probe pool lock on a workspace": `func probeWorkspace(p Profile) (*os.File, error) {
+	return checkpointProbePoolLock(p.Workspace)
+}`,
+	}
+	for name, body := range fixtures {
+		t.Run(name, func(t *testing.T) {
+			src := lockSource{path: "internal/hostruntime/zz_unfenced_fixture.go", raw: []byte("package hostruntime\n\n" + body + "\n")}
+			violations, _ := scanOwnerLocks(t, append(append([]lockSource{}, base...), src))
+			found := false
+			for _, v := range violations {
+				if strings.Contains(v, "zz_unfenced_fixture.go") {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("guard missed %s: %v", name, violations)
+			}
+		})
+	}
+	// A fenced primitive is accepted, so the guard does not merely reject
+	// every new lock.
+	fenced := lockSource{path: "internal/hostruntime/zz_fenced_fixture.go", raw: []byte(`package hostruntime
+
+func fencedOwnerLock(p Profile) (*os.File, error) {
+	fd, e := unix.Open(p.Workspace, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if e != nil {
+		return nil, e
+	}
+	if e = unix.Flock(fd, unix.LOCK_EX); e != nil {
+		return nil, e
+	}
+	if e = recoveryAdmissionFence(p); e != nil {
+		return nil, e
+	}
+	defer unix.Flock(fd, unix.LOCK_UN)
+	return os.NewFile(uintptr(fd), p.Workspace), nil
+}
+`)}
+	if v, _ := scanOwnerLocks(t, append(append([]lockSource{}, base...), fenced)); len(v) != 0 {
+		t.Fatalf("fenced primitive rejected: %v", v)
 	}
 }

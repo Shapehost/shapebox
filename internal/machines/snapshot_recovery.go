@@ -139,19 +139,24 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		v := &out.Snapshots[i]
 		v.Actions = snapshotRecoveryActions(*v, backend)
 	}
-	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at,COALESCE((SELECT CASE WHEN t.collected_at IS NOT NULL THEN 'collected' WHEN t.collection_started_at IS NOT NULL THEN 'collecting' ELSE 'tombstoned' END FROM snapshot_publication_tombstones t WHERE t.publication_id=p.id AND t.revoked_at IS NULL),'') FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id ORDER BY p.created_at,p.id`, project)
+	rows, e = tx.QueryContext(ctx, `SELECT p.*,CASE WHEN q.remote_released_at IS NULL THEN q.remote_mib ELSE 0 END,CASE WHEN q.staging_released_at IS NULL THEN q.staging_mib ELSE 0 END,EXISTS(SELECT 1 FROM snapshot_transfer_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),(SELECT count(*) FROM publication_restore_references r WHERE r.publication_id=q.publication_id AND r.released_at IS NULL),q.remote_released_at,q.staging_released_at,COALESCE((SELECT CASE WHEN t.collected_at IS NOT NULL THEN 'collected' WHEN t.collection_started_at IS NOT NULL THEN 'collecting' ELSE 'tombstoned' END FROM snapshot_publication_tombstones t WHERE t.publication_id=p.id AND t.revoked_at IS NULL),''),EXISTS(SELECT 1 FROM disk_snapshots d JOIN machine_reboot_retirements f ON f.machine_id=d.source_machine_id WHERE d.id=p.snapshot_id) FROM (SELECT `+publicationColumns+` FROM snapshot_publications WHERE project_id=$1 ORDER BY created_at,id LIMIT 1025) p LEFT JOIN snapshot_publication_reservations q ON q.publication_id=p.id AND q.project_id=p.project_id ORDER BY p.created_at,p.id`, project)
 	if e != nil {
 		return out, e
 	}
+	// A publication whose source machine is reboot fenced is a retained-graph
+	// export hold: tombstoning and revocation are refused (publicationRebootFenced).
+	var rebootFenced []bool
 	for rows.Next() {
 		var item PublicationRecoveryItem
-		v, e := scanPublication(recoveryScan{rows, []any{&item.RemoteReservedMiB, &item.StagingReservedMiB, &item.SourceReferenceHeld, &item.RestoreReferences, &item.RemoteReleasedAt, &item.StagingReleasedAt, &item.Retention}})
+		var fenced bool
+		v, e := scanPublication(recoveryScan{rows, []any{&item.RemoteReservedMiB, &item.StagingReservedMiB, &item.SourceReferenceHeld, &item.RestoreReferences, &item.RemoteReleasedAt, &item.StagingReleasedAt, &item.Retention, &fenced}})
 		if e != nil {
 			rows.Close()
 			return out, e
 		}
 		item.Publication = v
 		out.Publications = append(out.Publications, item)
+		rebootFenced = append(rebootFenced, fenced)
 	}
 	e = rows.Err()
 	rows.Close()
@@ -187,8 +192,14 @@ func (s *Store) SnapshotRecovery(ctx context.Context, actor, project string, bac
 		// collectable the same way. Admission rechecks every condition.
 		deletable := (p.State == "verified" || p.State == "released" || p.State == "canceled_dispatched") && v.RemoteReservedMiB > 0 && v.Retention == ""
 		deleteReason := "Only a verified or dispatched-canceled publication with a remote reservation and no live tombstone can be deleted."
+		revocable := v.Retention == "tombstoned"
 		revokeReason := "Only a tombstone whose collection has not started can be revoked."
-		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(v.Retention == "tombstoned", revokeReason)}
+		if rebootFenced[i] {
+			deletable, revocable = false, false
+			deleteReason = "The source machine is under a reboot recovery fence; its publication is retained until a typed recovery action supports it."
+			revokeReason = deleteReason
+		}
+		v.Actions = map[string]RecoveryAction{"restore": recoveryAction(restore, reason), "cancel": recoveryAction(p.State == "pending", "Only a pending publication can be canceled."), "delete": recoveryAction(deletable, deleteReason), "delete-revoke": recoveryAction(revocable, revokeReason)}
 	}
 	rows, e = tx.QueryContext(ctx, `SELECT r.machine_id,r.operation_id,r.publication_id,CASE WHEN a.released_at IS NOT NULL THEN 'aborted' WHEN a.superseded_at IS NOT NULL THEN 'abort_superseded' WHEN a.drained_at IS NOT NULL THEN 'abort_drained' WHEN a.operation_id IS NOT NULL THEN 'abort_requested' WHEN r.released_at IS NOT NULL THEN 'reference_released' ELSE m.observed_state END,CASE WHEN r.released_at IS NULL THEN r.staging_mib ELSE 0 END,r.released_at IS NULL,(r.released_at IS NULL AND a.operation_id IS NULL AND m.current_operation_id=r.operation_id AND m.generation=1 AND m.desired_state='running' AND m.observed_state='pending' AND m.runtime_started_at IS NULL AND o.status='pending' AND o.revision=0 AND EXISTS(SELECT 1 FROM machine_reservations q WHERE q.machine_id=r.machine_id AND q.released_at IS NULL AND q.compute_released_at IS NULL)),r.released_at FROM publication_restore_references r JOIN machines m ON m.id=r.machine_id AND m.project_id=r.project_id JOIN operations o ON o.id=r.operation_id LEFT JOIN publication_restore_aborts a ON a.operation_id=r.operation_id WHERE r.project_id=$1 ORDER BY r.created_at,r.operation_id LIMIT 1025`, project)
 	if e != nil {
