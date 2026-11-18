@@ -129,3 +129,31 @@ State at the end of the session:
 - the inventory holds only the deleted machines `35719436…` and `fffa5178…`. The maintenance plan shows `machines: []`, `runtime_drained: true` and `retained_disks: 0`.
 
 Both items stay open.
+
+## After the step-3 rerun 3 (09:04–09:33 UTC)
+
+The [step-3 rerun 3](m3-lab02-step3-rerun3-2026-11-18.md) ran on a quiesced Colima
+VM, after `memory_probe.py` exited 0, with the PR #396 adapter (`8dc5b595…`). It
+failed in its first browser phase at the adapter's `file_browser` stage. Memory
+was not the cause. The node's periodic certificate rotation dropped every relay
+while the first browser download's `prepare` request was waiting, and the CP
+answered `503` after its 15 s deadline. Machine `94c5e927…` was settled with an ordinary delete. Following
+the stop-on-failure rule, neither remaining M1 item was run:
+
+| Item | Outcome |
+| --- | --- |
+| Live-machine rediscovery across a restart of both sides | **Not run.** It requires a passing workflow first. No CP, helper or node restart was performed in this session |
+| Node revocation | **Not run.** It ends node `a29b9f46…` permanently. It must follow a passing workflow and rediscovery, and identity must not be recreated |
+
+One relevant observation for the restart item: certificate rotation drops and
+reconnects every relay "without replay", as a CP restart does. It recurs about
+every 45 minutes on this node (07:13:48, 07:59:05, 08:44:31, 09:30:00). The node
+identity, sequence and Ready state were preserved across each rotation.
+
+State at the end of the session:
+
+- node `a29b9f4691c8a799a6e3359ac8bf3351`, Ready at sequence 318, policy approved, smoke current;
+- CP, helper and node with unchanged PIDs and `NRestarts=0`;
+- the inventory holds only the deleted machines `35719436…`, `fffa5178…` and `94c5e927…`. The maintenance plan shows `machines: []`, `runtime_drained: true` and `retained_disks: 0`.
+
+Both items stay open.
