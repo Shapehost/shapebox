@@ -93,6 +93,26 @@ func (n *PersistentNetwork) SetLimits(l runtimeprofile.NetworkLimits) error {
 	return nil
 }
 
+// newProfilePersistentNetwork is the pool network for a runtime launch: it
+// carries the profile's effective guest limits. Restores pass the checkpoint's
+// own profile, so a restored guest keeps the limits its source was admitted
+// with. A profile with invalid limits is refused here, as the smoke network
+// refuses it, rather than reaching SetLimits as an all-default zero value.
+func newProfilePersistentNetwork(p Profile, id, namespace string) (*PersistentNetwork, error) {
+	limits := p.RuntimeShape().EffectiveNetworkLimits()
+	if !limits.Complete() {
+		return nil, ErrInvalid
+	}
+	n, e := NewPersistentNetwork(p.networkWorkspace, id, namespace)
+	if e != nil {
+		return nil, e
+	}
+	if e = n.SetLimits(limits); e != nil {
+		return nil, e
+	}
+	return n, nil
+}
+
 // Limits reports the limits journaled for this allocation (zero before
 // allocation or for an allocation journaled before limits existed).
 func (n *PersistentNetwork) Limits() runtimeprofile.NetworkLimits {

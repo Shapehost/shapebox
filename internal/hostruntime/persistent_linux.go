@@ -229,13 +229,10 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 	s.netCreated = true
 	if persistentNetworkMode(p) == "restricted_ipv4_egress" {
-		s.network, e = NewPersistentNetwork(p.networkWorkspace, id, s.namespace)
-		if e != nil {
-			return nil, e
-		}
 		// Restores use the checkpoint's own runtime profile, so a restored guest
 		// keeps exactly the limits its source was admitted with.
-		if e = s.network.SetLimits(p.RuntimeShape().EffectiveNetworkLimits()); e != nil {
+		s.network, e = newProfilePersistentNetwork(p, id, s.namespace)
+		if e != nil {
 			return nil, e
 		}
 		if restore != nil {

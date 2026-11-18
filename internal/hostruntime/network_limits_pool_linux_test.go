@@ -110,3 +110,37 @@ func TestPoolClaimLimitsValidation(t *testing.T) {
 }
 
 func itoa(v int64) string { return strconv.FormatInt(v, 10) }
+
+// Launch and restore build the pool network from the runtime profile they run
+// (a restore runs the checkpoint's own profile), so the journaled limits are
+// that profile's effective limits; a profile with invalid limits never yields a
+// network handle.
+func TestProfilePersistentNetworkCarriesProfileLimits(t *testing.T) {
+	workspace := privatePoolWorkspace(t)
+	id := strings.Repeat("c", 32)
+	partial := runtimeprofile.Legacy()
+	partial.Network = runtimeprofile.NetworkLimits{EgressKbps: 2_000, MaxConnections: 64}
+	tight := runtimeprofile.Legacy()
+	tight.Network = tightGuestLimits
+	invalid := runtimeprofile.Legacy()
+	invalid.Network = runtimeprofile.NetworkLimits{MaxConnections: runtimeprofile.MinMaxConnections - 1}
+	for _, c := range []struct {
+		shape *runtimeprofile.Shape
+		want  runtimeprofile.NetworkLimits
+	}{
+		{nil, runtimeprofile.DefaultNetworkLimits()},
+		{&tight, tightGuestLimits},
+		{&partial, partial.EffectiveNetworkLimits()},
+	} {
+		n, e := newProfilePersistentNetwork(Profile{RuntimeProfile: c.shape, networkWorkspace: workspace}, id, "ac-persistent-"+id)
+		if e != nil || n.claim.Limits != c.want || !n.claim.Limits.Complete() {
+			t.Fatalf("profile %+v: limits %+v, %v; want %+v", c.shape, n, e, c.want)
+		}
+	}
+	if partial.EffectiveNetworkLimits().EgressKbps != 2_000 || partial.EffectiveNetworkLimits().IngressKbps != runtimeprofile.DefaultIngressKbps {
+		t.Fatal("partial profile limits")
+	}
+	if n, e := newProfilePersistentNetwork(Profile{RuntimeProfile: &invalid, networkWorkspace: workspace}, id, "ac-persistent-"+id); n != nil || !errors.Is(e, ErrInvalid) {
+		t.Fatalf("invalid profile limits yielded a network: %v", e)
+	}
+}
