@@ -250,12 +250,13 @@ func TestGatewayLimiterBoundedUnderKeyAndSessionFlood(t *testing.T) {
 	if l.anonClients.Len() > limitClientKeys || l.anonClients.Overflowed == 0 || len(l.hints) > hintKeys || l.sessions.Len() > limitSessionKeys || l.users.Len() > limitUserKeys {
 		t.Fatal("limiter state unbounded", l.anonClients.Len(), l.anonClients.Overflowed, len(l.hints))
 	}
+	keys := l.anonClients.Len()
 	clock.advance(ratelimit.SweepInterval + config.DefaultRequestLimits().Preview.Client.RefillTime() + config.DefaultRequestLimits().Preview.AnonymousGlobal.RefillTime())
 	if w := serveGateway(g, previewRequest(host, "192.0.2.250:1", "")); w.Code != 401 {
 		t.Fatal("fresh address not served after one sweep", w.Code)
 	}
 	t.Logf("40000 addresses + %d sessions: client keys %d (max %d), overflow charges %d, hints %d (max %d), heap %+.1f MiB after GC",
-		hintKeys+5000, l.anonClients.Len(), limitClientKeys, l.anonClients.Overflowed, len(l.hints), hintKeys, float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/(1<<20))
+		hintKeys+5000, keys, limitClientKeys, l.anonClients.Overflowed, len(l.hints), hintKeys, float64(int64(after.HeapAlloc)-int64(before.HeapAlloc))/(1<<20))
 }
 
 // New always installs a limiter and refuses limits that disable a bucket.

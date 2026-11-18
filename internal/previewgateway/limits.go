@@ -81,14 +81,14 @@ type admission struct {
 }
 
 type limiter struct {
-	mu                    sync.Mutex
-	now                   func() time.Time
-	limits                config.PreviewLimits
-	anonClients, clients  *ratelimit.Keyed
-	sessions, users       *ratelimit.Keyed
-	anonGlobal, global    ratelimit.Bucket
-	hints                 map[[32]byte]previewHint
-	hintSweep             time.Time
+	mu                        sync.Mutex
+	now                       func() time.Time
+	limits                    config.PreviewLimits
+	anonClients, clients      *ratelimit.Keyed
+	sessions, users           *ratelimit.Keyed
+	anonGlobal, global        ratelimit.Bucket
+	hints                     map[[32]byte]previewHint
+	hintSweep                 time.Time
 	refusedAnon, refusedRecog uint64
 }
 
