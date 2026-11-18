@@ -56,7 +56,8 @@ root" and that the CP reject "new execution grants for every covered lineage mem
   disposal, ambiguous lookup and disposal, terminal session), resume retirement and
   resume disposal, and retained-peer stop/delete (`retained_peer_linux.go`).
   `OpenRetainedRecoveryFleet` now applies the fence the same way `NewPersistentFleet`
-  does. Only fleet-directory locks still call `persistentLock` directly.
+  does. (The 18 November review found that this check was inert in `helper-recovery`
+  mode. See the review section below.) Only fleet-directory locks still call `persistentLock` directly.
 - **CP fence.** All of integration's new grant paths for ordinary recovery, disposal,
   cleanup, repair and transition already reach `rebootUnfenced` through
   `checkpointNode`/`transition*Node`. The one gap was
@@ -153,3 +154,66 @@ Docker was used only for PostgreSQL 16.15 (tmpfs) and for the bounded Linux-root
 | Linux root: hostruntime, everything else | 95 failures, the identical set on baseline: no FICLONE/reflink on tmpfs and an amd64-only generation fixture. This branch adds 7 passing tests. |
 | darwin `-race`: checkpoint, executiongrant, hostruntime, httpapi, localhelper, machines, serviceinstall, userclient, `cmd/*`, migrations | Pass |
 | darwin `-race`: nodeclient | One failure: `TestOrdinaryCleanupExplicitRepairPreservesPriorIntents/skip_repair2`, after 124 s ("invalid ordinary cleanup execution receipt"). This is integration-owned ordinary cleanup code, and it passes without `-race`. It is consistent with deadline expiry under race slowdown (#346). Baseline was not rerun under `-race`. |
+
+## Independent review — 2026-11-18
+
+This was a local-only review of PR #381. No lab host, LAN parent or cloud was used. Before
+the review, the branch was merged with integration up to `a15fa8ef`. That merge brings in
+migrations 0059–0061 from #365, #367 and #368, the fixes from #371, and the #383 tracker
+sync. Both merges were clean. `migrations/migrate.go` and `docs/implementation-tracker.md`
+are byte-identical to integration, and migration 0047 is unchanged.
+
+**Defect fixed (`15feb017`).** `ServeHistoricalRecovery` loaded the smoke profile but
+never bound the reboot recovery registry (`WithRecoveryState`). As a result,
+`recoveryAdmissionFence` returned nil for every profile derived from it, and the fence that
+`79676ff7` added to `OpenRetainedRecoveryFleet` never took effect. The same was true of
+every owner lock that `helper-recovery` takes through `persistentProfileLock`: resume
+retirement and disposal, ordinary recovery, disposal and cleanup, and retained-peer stop
+and delete. A reboot-fenced retained root could therefore still be opened and mutated by
+the historical recovery helper. Both helper modes now bind the registry through
+`localhelper.withRebootRecoveryFence`. Two tests cover this:
+
+- A Linux-root test, `TestRetainedRecoveryFleetRefusesRebootFencedRoot`, shows that a bound
+  profile refuses a fenced root and an unbound profile does not.
+- A source-scan guard, `TestRuntimeOpensBindRebootRecoveryFence`, fails when the fix is
+  reverted.
+
+**Checked and not defects.**
+
+- Both existing source-scan guards fail when a fix is reverted. This was checked for the
+  transition ownership-observation fence, the transition launch lock and the retained-peer
+  lock. Both guards pass with integration's 0059–0061 code merged in.
+- The admission busy set locks the machine `FOR UPDATE` (through `validateRebootOwnership`)
+  before the check runs. That serializes it against grant paths, which take `FOR SHARE` in
+  `rebootUnfenced`.
+- Ordinary disposal and cleanup, the three repair admissions and the transition disposal
+  admissions do not check the fence. They are still unreachable after a fence, because each
+  one needs a checkpoint in `resume_recovering` or `transition_terminal`. Admission refuses
+  those states, and the 0047 trigger blocks any later state change.
+- The 120 s `RebootPreparationScope` is a read-only inventory grant with its own branch.
+  The mutating reboot scopes keep integration's 30 s `CheckpointMaxLifetime`.
+- Node reconciliation treats `reboot_fenced` as a no-op.
+- All 15 conflict resolutions were re-verified against integration.
+
+**Validation** (Go 1.27.3 linux/arm64 container, PostgreSQL 16.15 on tmpfs):
+
+| Check | Result |
+|---|---|
+| gofmt; build; vet (linux, darwin, `-tags integration`) | Clean |
+| `go test ./...` as non-root | 29 environment failures, all in hostruntime and localhelper. Integration `15f485d3` has the identical set. |
+| PostgreSQL `./migrations` | Pass |
+| PostgreSQL `./internal/machines`, full | Pass (654 s). The 12 earlier failures are resolved by #346/#371. |
+| PostgreSQL machines reboot and exec retirement, plus migrations, `-race -p 1` | Pass |
+| Linux root, hostruntime `TestReboot*`, `TestRetainedRecoveryFleet*` and the lock guard (+ `-race`) | Pass, with 1 expected skip. `/root` must be tmpfs: overlayfs refuses `O_TMPFILE` journals with EOPNOTSUPP. |
+| Linux root: checkpoint, executiongrant, localhelper, serviceinstall, nodeclient, guestprotocol, userclient, httpapi, `cmd/{reboot-inventory-inspect,node-agent,vmctl}` | Pass |
+| `-race -p 1`: checkpoint, executiongrant, httpapi, localhelper, machines, serviceinstall, userclient, nodeclient, `cmd/...`, migrations | Pass, except the 9 non-root localhelper transport tests, which fail identically on baseline. Checkpoint needs `GOMAXPROCS=2` in a 4 GB VM, as baseline does. |
+
+Remaining M5 gaps 1–6 above are unchanged. Gap 7 (an independent review) is closed by this
+section. Two more gaps:
+
+8. The CP fence does not cover publication tombstone collection or reassignment
+   (0058/0059). That collection deletes publication payloads, not the owner workspace.
+   Retained-graph export and transfer holds are still enforced only by the 0047 trigger on
+   `snapshot_publications`.
+9. The hostruntime guard only sees `persistentLock` calls. Any future lock primitive needs
+   its own guard.
