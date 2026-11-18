@@ -197,6 +197,43 @@ schema does not make concurrent installations safe.
    ([relay rotation continuity](../reports/relay-rotation-continuity-2026-11-18.md)).
    It is tested locally only. Deploying it to lab02 and the next rerun each need
    their own review.
+
+   **Step 3 status at 11:41 UTC on 18 November: NOT DONE (rerun 4 failed).**
+   The run used release `f0544afa`, which does not include PR #407; the fix is
+   merged but not deployed. The coordinator therefore set an operator timing gate:
+   the run started at 11:02:23, 1 min 52 s after the node certificate rotation at
+   11:00:31. The next rotation was expected at about 11:45:31, and no rotation
+   occurred during the run. The VM was quiet after about 15 minutes, with about
+   2.95 GiB available and PSI `full avg10` 0. `memory_probe.py` exited 1 on its
+   first run: its renderer-kill scenario hung when the killed renderer belonged to
+   the page in `desktop_control`. It exited 0 on its second run. The executor was
+   restaged from `5c7ba1bd`; every pin matched and `validate.py` passed 7/7. The
+   runner was `cdfef15d…`. The
+   [single rerun 4](../reports/m3-lab02-step3-rerun4-2026-11-18.md) gave these results:
+   - fresh create: pass;
+   - install of the initially absent `hello=2.10-3build1`: pass, through the detached `systemd-run` job (exit 0, 6.2 s of guest time);
+   - CLI files with an independent hash: pass;
+   - browser terminal and files: not credited. The adapter completed `terminal_persistence` and `file_browser`, and the node logged the browser's three file streams, but no phase receipt was written;
+   - desktop reconnect: failed. The desktop stream opened (`data_ready` 11:05:36), and the adapter timed out in `desktop_control` (`browser_timeout`) at 11:06:01. The timing fits the 20 s wait for the desktop-typed control marker. This is the first run to reach the desktop stage on lab02;
+   - cold-start persistence and cross-project/session denial: not reached.
+
+   The container peaked at 329 MiB with `oom_kill` 0. The machine was settled with
+   an ordinary delete (`runtime_drained`, 0 retained disks). The parent
+   comparison is equal, and the installation and the Ready node (sequence 485) are
+   retained.
+   [Persistent M1](../reports/m3-lab02-persistent-m1-2026-11-18.md): live-machine
+   rediscovery and node revocation are still not run.
+   Next, for review:
+   - make the adapter record the error text and a screenshot on failure;
+   - wait for the desktop terminal window instead of a fixed 2 s, or verify the marker another way;
+   - race each stage against renderer crashes, which is the probe finding.
+
+   PR #417 addresses all three. Its source reading of the likely cause: the
+   image has no `xfce4-appfinder`, so Alt+F2 opened nothing. The guest has not
+   run that adapter yet.
+
+   Then, on a quiesced VM, either rerun once under the same rotation gate or rerun
+   after a reviewed fresh install that includes #407.
 3. Run the actual ordinary operator/viewer/foreign-project workflow: fresh
    create, initially absent exact-version package installation, terminal/files,
    desktop reconnect, cold-start persistence and cross-project/session denial.

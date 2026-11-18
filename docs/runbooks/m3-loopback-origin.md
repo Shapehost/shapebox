@@ -108,8 +108,59 @@ remain separate unfinished gates.
 
 ### Executor pins for the step-3 rerun
 
-**Current pins: executor memory diagnostics, PR #396 (head
-`7df174ce`, merge `f5240336`; adapter `8dc5b595…`, `stage.py` `afa2bdc3…`).** The second step-3 run (07:21–07:36
+**Current pins: desktop control readiness and crash signal, PR #417 (head
+`9ea7919c`, merge `78718e18`; adapter `0387f262…`, `stage.py` `6156fa6e…`).
+Verified from the files at the merge commit and unchanged at `930cfc6a` (PR #415
+merge).** Step-3 rerun 4 timed out in the adapter's first desktop
+check (`desktop_control`, `browser_timeout`) with no error text. The adapter
+pressed Alt+F2, typed `xfce4-terminal`, waited a fixed 2 s and typed the control
+marker. The desktop image (`build-desktop-rootfs.sh`) does not install
+`xfce4-appfinder`, which Xfce's default Alt+F2 binding runs. So that path
+probably opened nothing, and its keystrokes reached no window. This change
+rewrites only the adapter and its `stage.py` pin. `executor.py`, `guardian.py`,
+`entry.mjs` and `validate.py` are unchanged. The adapter now:
+
+- opens a desktop terminal by bounded attempts, one per path: Ctrl+Alt+T
+  (`exo-open --launch TerminalEmulator`; `exo-utils` is installed), then the
+  default panel's dock Terminal launcher at 1280×800 point (568, 776), then the
+  old Alt+F2 launcher, used only if a launcher window appears;
+- waits until a new window appears in the noVNC framebuffer and settles, clicks
+  inside it, and only then types the marker. A window is a connected changed
+  region of at least 8% of a 64×40 grid, compared against an idle baseline
+  whose noisy cells (clock, cursor) are masked. There is no fixed wait;
+- passes `control_input` only when the dashboard terminal reads back the exact
+  marker (fail closed; otherwise it moves to the next path). After all three
+  attempts it fails as `desktop_control_unobserved`. Each attempt writes a fresh
+  random marker path, so a late write from an earlier attempt cannot satisfy a
+  later check. It types desktop lines only while the noVNC canvas has focus. A
+  capture-phase key observer fails desktop control at once if any desktop
+  keystroke reaches the dashboard terminal, where the shell could write the
+  marker itself;
+- starts Firefox from that verified desktop terminal as the desktop user. It
+  then polls (60 s bound) for the UID 1000 content process with Seccomp mode 2;
+- keeps the control stream alive during these waits with the renewal stage's
+  update request, because the gateway closes a stream after 60 s without a
+  client message;
+- races each phase's browser work against a crash signal. A renderer crash, an
+  unexpected page close or a browser disconnect fails the phase at once as
+  `browser_process_killed`, and the abandoned work cannot reach a later stage.
+  Before this change, a renderer killed during `desktop_control` left a
+  Playwright call hanging until the probe's outer bound;
+- adds to every failure record the step, a sanitized error text of at most 600
+  characters with no cookie, ticket or password, a screenshot and, in desktop
+  stages, a noVNC framebuffer PNG. Screenshots mask `#preview-ticket` and
+  password inputs (the adapter fills neither). Work abandoned after a crash
+  cannot write evidence. See
+  [diagnostics](#executor-memory-and-the-shared-colima-vm).
+
+The viewer refusal, renewal, revocation and cross-project stages are unchanged.
+These are source and local-test results only: the real guest desktop has not
+run this adapter. Whether Ctrl+Alt+T or the dock launcher opens a terminal on
+the guest is first observed on the next lab run, in the failure record's
+`desktop.attempts` or the passing receipt.
+
+Previous pins: executor memory diagnostics, PR #396 (head
+`7df174ce`, merge `f5240336`; adapter `8dc5b595…`, `stage.py` `afa2bdc3…`). The second step-3 run (07:21–07:36
 UTC on 18 November) failed because the Colima VM's **global** OOM killer killed
 the executor's browser. It was not the container's 768 MiB limit, and not an
 adapter leak. See [Executor memory and the shared Colima VM](#executor-memory-and-the-shared-colima-vm).
@@ -154,8 +205,8 @@ records the previous guardian `a7dbb855…` and is historical only.
 | `scripts/lab/m3_browser_executor/guardian.py` | `a49b122ccb912f8b2a60408c3615907421093d8e281d2c5f06997f44a58c178a` |
 | `scripts/lab/m3_browser_executor/entry.mjs` | `4983f4e0ce87535058cd35981baaaa01be12e031d982466ac52598d1920717b9` |
 | `scripts/lab/m3_browser_executor/validate.py` | `bfedf6b10550e844c7398c578d5964aae1663f149850543a9ad6702075b0cc1a` |
-| `scripts/lab/m3_browser_executor/stage.py` | `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1` (was `86a0136b…`) |
-| `scripts/lab/persistent_workflow_browser.mjs` | `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027` (was `f63aaf9a…`) |
+| `scripts/lab/m3_browser_executor/stage.py` | `6156fa6eb44a4a53e81a874f7fdc2825d10d819f7fd424cfaf74deaaa6592e72` (was `afa2bdc39fd21a1fb3dfeacfceba0cbaad114c8c80974276ee66cc47f22450d1`) |
+| `scripts/lab/persistent_workflow_browser.mjs` | `0387f2622fcee84661038ad457b427ac872d99d72b62c0972825261aef9b63db` (was `8dc5b59588158f0c0f1d97847ae025932fcf97866234fbeea3f62e96b25e9027`) |
 | `scripts/lab/snapshot_recovery_browser.mjs` | `3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441` |
 
 **Use on 18 November:** the previous pins (PR #384: adapter `78f7619e…`,
@@ -190,6 +241,46 @@ waiting, and the CP returned `503` after 15 s. The executor pins are not
 implicated. Before another run, reviewers decide between a product fix and a
 start-after-rotation gate (compare the node's `certificate_expires_at` with the
 expected run length; rotation happens 15 minutes before expiry).
+
+**Rerun 4 at 11:02–11:06 UTC on 18 November** used the same executor pins and
+the runner pin `cdfef15d…`. They were restaged from `5c7ba1bd` into a new
+directory. Every hash matched and `validate.py` passed 7/7. The run was on
+release `f0544afa` (#407 is not deployed) and started under the operator rotation
+gate, 1 min 52 s after a rotation. The single
+[rerun 4](../reports/m3-lab02-step3-rerun4-2026-11-18.md) failed in the
+`initial` phase at `desktop_control` (`browser_timeout`). It had no rotation and
+no memory pressure. It got past `terminal_persistence` and `file_browser`. The
+first `memory_probe.py` run exited 1: a renderer killed during `desktop_control`
+left a Playwright call hanging, so no failure record was written. A second run
+exited 0. Both findings are recorded in that report for review before another
+run. PR #417 addresses both.
+
+### lab02 QGA payload and operator helper pins
+
+Merged in PR #415 (head `bac5c82d`, merge `930cfc6a`); every row below was
+verified against the files at the merge commit.
+
+The scripts that rerun 4 sent or ran are committed in
+[`scripts/lab/m3_lab02_qga/`](../../scripts/lab/m3_lab02_qga/README.md). Check a
+file against this table before any later use; a changed file needs review and a
+new pin first. The observe payloads are read-only and run as root on lab02
+through the UUID-pinned QGA runner. The two `m1-restart-*` payloads are
+mutating (unit restarts only) and have not been sent. The operator helpers
+hard-code the rerun-4 directories, so a later run needs reviewed copies.
+
+| File | SHA-256 |
+| --- | --- |
+| `observe-state.sh` (read-only) | `e53b9aa926738e4a51e1cc8b0b27b59106e4e7f65c5b266355150ab921c2de5c` |
+| `observe-settled.sh` (read-only) | `9d8c364b44857c679d716ba22eeca1a662b86969740b69f1702aef32de55926f` |
+| `observe-tunnel-closed.sh` (read-only) | `449c3b7fa847b96525ffff86f9ba26d53df74a61817e1ce06691391a85f775bb` |
+| `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
+| `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
+| `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
+| `operator/vm.sh` | `ca6a9b4ef532ca7246b61f66b9080e7e1758636277aac7a104003fb2600e4cf4` |
+| `operator/gate-watch.sh` | `699b26c3dd47cd0cc4281d1035b36b4d4b5e11b5e3d7be8d5ee61541fa8417c0` |
+| `operator/rotation-watch.sh` | `f9156b07392bb2b932cf4a28be9c144ee06cd0826afb4bdb3491c74b74f39b6b` |
+| `operator/sampler.sh` | `86e0b0add7062dab3b16dc1bde772e4d390e746e485dc2f80fae5add7a0a0d10` |
+| `operator/run.sh` | `83e11e153d4f3c26cf5efce7c5830d2cacefe1262f657c9d7d129e0eb16d392f` |
 
 Guardian lifecycle/ready/cleanup files are isolated in an operator-only directory that is never mounted into the container. The wrapper requires guardian exit0 and exact typed receipt identity; synthetic testing confirmed the container cannot access that directory and a forged cleanup file in its writable phase directory is ignored. The original private wrapper predates this correction and must not be used for live acceptance.
 
@@ -268,6 +359,13 @@ In the same tests, a probe run on the busy VM lost three renderers to a global
 OOM (`oom`=0, `oom_kill`=3). The adapter recorded that failure within seconds,
 classified `browser_process_killed` and naming its stage.
 
+With the desktop readiness change, the probe's synthetic desktop models the
+image: no Alt+F2 launcher, a dock launcher and Ctrl+Alt+T. The renderer-kill
+scenario now kills a renderer once the phase reaches `desktop_control`. It
+requires the failure record within 10 s of the kill. On 18 November that took
+0.26–0.29 s. The workflow scenario passed with a non-reclaimable peak of
+459.3 MiB, using Ctrl+Alt+T in both running phases with no lost keystroke.
+
 **Before a live step-3 run:**
 
 1. Quiesce the VM for the whole run. Stop or pause unrelated containers, and run no builds or tests in Colima.
@@ -287,13 +385,34 @@ It records the stage, the elapsed time, renderer crashes, the admission
 decision, VM `MemAvailable`/PSI and the container's
 `memory.current`/`peak`/`max`/`oom`/`oom_kill`.
 
+It also records the current step within a stage (for example
+`desktop_terminal_window`) and the crash source.
+
 `<phase>-browser-failure.json` is written before the browser closes and adds
 the classification:
 
 - `host_memory_unavailable` — admission refused the phase;
-- `browser_process_killed` — a renderer crash or browser disconnect;
+- `browser_process_killed` — a renderer crash, unexpected page close or browser
+  disconnect (`crash_source` says which);
+- `desktop_control_unobserved` — no launch path produced the exact desktop
+  control marker;
 - `browser_timeout`;
 - `browser_check_failed`.
+
+The record also holds:
+
+- `step`;
+- `error`, sanitized and at most 600 characters. Cookie, ticket, token and
+  password values and long non-hex tokens are redacted;
+- `elapsed_ms` and `recorded_at`;
+- `desktop.attempts`, with each launch path's masked-noise fraction, launcher
+  and window observations and marker result;
+- `screenshot`, the stage page saved as `<phase>-browser-failure.png`;
+- in desktop stages, `framebuffer`, the noVNC canvas saved as
+  `<phase>-desktop-framebuffer.png`;
+- `capture_errors`.
+
+Captures are bounded to 4 s each and skip a crashed or disconnected page.
 
 `oom_kill > 0` with `oom = 0` means the VM, not the container limit, killed the
 process. Deletion is never refused for memory.

@@ -36,8 +36,16 @@ two scenarios from the repository checkout, not from a staged copy.
   that serves the shipped dashboard. It passes when there is no cgroup OOM
   event or kill and the non-reclaimable peak (anon + shmem + kernel) stays at or
   below 600 MiB, under the 768 MiB limit. `memory.peak` is reported as well.
-- **Renderer kill.** One renderer is SIGKILLed. It passes when the adapter
-  records `browser_process_killed` with its stage and the guardian proves cleanup.
+- **Renderer kill.** One renderer is SIGKILLed once the initial phase reaches
+  `desktop_control`. It passes when the adapter records `browser_process_killed`
+  with that stage and an error text within 10 s of the kill, and the guardian
+  proves cleanup.
+
+The fake's desktop models the actual image: no Alt+F2 launcher (no
+`xfce4-appfinder`), a dock Terminal launcher, Ctrl+Alt+T, and keys lost unless a
+terminal window has focus. The adapter's Chromium desktop tests
+(`scripts/lab/persistent_workflow_browser_desktop_test.mjs`) reuse it with
+slow, absent and unfocused terminals.
 
 The probe creates only its own labelled containers, through the guardian. It
 uses a new private directory under HOME and removes it afterwards, and it

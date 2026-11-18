@@ -83,7 +83,8 @@ export function memoryAdmission(s){
 }
 export function failureClassification(error,crashes=0){
  if(error?.code==='HOST_MEMORY_UNAVAILABLE')return 'host_memory_unavailable';
- if(crashes>0)return 'browser_process_killed';
+ if(crashes>0||error?.code==='BROWSER_PROCESS_KILLED')return 'browser_process_killed';
+ if(error?.code==='DESKTOP_CONTROL_UNOBSERVED')return 'desktop_control_unobserved';
  return error?.name==='TimeoutError'?'browser_timeout':'browser_check_failed';
 }
 // Replaced on each update and never followed through a symlink. The adapter
@@ -106,6 +107,14 @@ export async function upgradeStatus(q,cookie,path){
  });
 }
 
+// Count keydowns by the dashboard surface that receives them (capture phase, so
+// before xterm or noVNC can stop them). Desktop input is accepted only when none
+// of its keystrokes reached the dashboard terminal: a keystroke there would run
+// the desktop line in the dashboard shell and fake the control marker.
+export function keyObserver(){
+ const keys={terminal:0,desktop:0,other:0};window.__workflowKeys=keys;
+ window.addEventListener('keydown',e=>{const t=e.target;const where=t?.closest?.('#terminal-screen')?'terminal':t?.closest?.('#desktop-screen')?'desktop':'other';keys[where]++;},true);
+}
 // Observe actual transport closure; do not change dashboard/controller state.
 export function socketObserver(){
  const Native=window.WebSocket;window.__workflowSockets=[];
@@ -150,30 +159,109 @@ export function transferOutcome(s,previousId,action){
  return settled?'success':'failure';
 }
 
+// Desktop control readiness. The desktop image (build-desktop-rootfs.sh) has no
+// xfce4-appfinder, so Xfce's default Alt+F2 binding opens nothing there; typing
+// after a fixed wait sent the control marker nowhere (M3 rerun 4). A terminal is
+// opened through a path the image has, the adapter waits for its window to
+// appear in the framebuffer and settle, clicks inside it and only then types.
+// Success still requires the dashboard terminal to read the exact marker back.
+// The 1280x800 dock point is the Terminal Emulator launcher of the default Xfce
+// panel (evidence/m3-desktop-integration/desktop-r7-initial.png).
+export const launchStrategies=Object.freeze(['ctrl_alt_t','dock_terminal','alt_f2']);
+export const dockTerminal=Object.freeze({width:1280,height:800,point:Object.freeze([568,776])});
+export const desktopTiming=Object.freeze({idleMs:1200,sampleMs:200,launcherMs:6000,windowMs:25000,markerMs:12000,probeGapMs:1000,firefoxMs:60000,firefoxGapMs:2000,captureMs:4000});
+// 64x40 cells (20x20 px at 1280x800). A window is a connected changed region of
+// at least 8% of the cells (an 80x24 xfce4-terminal is about 40%); the collapsed
+// launcher needs 1%. Settled: at most 2% of the region's cells change between
+// two consecutive pairs of samples. The idle baseline is retaken (at most 5
+// rounds) while over 10% of the cells change, e.g. during the first full frame.
+export const frameGrid=Object.freeze({cols:64,rows:40,cellDelta:24,windowFraction:0.08,launcherFraction:0.01,stableFraction:0.02,stableSamples:2,idleNoiseFraction:0.1,idleRounds:5});
+const desktopStages=new Set(['desktop_control','desktop_renewal','viewer_gateway_refusal','desktop_revocation']);
+// Self-contained: Playwright serializes it into the page. Reads the noVNC canvas
+// (same-origin, never tainted) downscaled to the grid.
+export function frameSignature({cols,rows}){const c=document.querySelector('#desktop-screen canvas');if(!c||!c.width||!c.height)return null;const o=document.createElement('canvas');o.width=cols;o.height=rows;const x=o.getContext('2d',{willReadFrequently:true});x.imageSmoothingEnabled=true;x.imageSmoothingQuality='high';x.drawImage(c,0,0,cols,rows);const d=x.getImageData(0,0,cols,rows).data,cells=[];for(let i=0;i<cols*rows;i++)cells.push(d[4*i],d[4*i+1],d[4*i+2]);return {width:c.width,height:c.height,cols,rows,cells};}
+export function changedCells(a,b,mask=null,delta=frameGrid.cellDelta){
+ assert(a&&b&&a.cols===b.cols&&a.rows===b.rows&&a.width===b.width&&a.height===b.height&&a.cells.length===3*a.cols*a.rows&&b.cells.length===a.cells.length,'desktop framebuffer geometry changed');
+ const out=new Uint8Array(a.cols*a.rows);
+ for(let i=0;i<out.length;i++){if(mask?.[i])continue;const j=3*i;if(Math.abs(a.cells[j]-b.cells[j])+Math.abs(a.cells[j+1]-b.cells[j+1])+Math.abs(a.cells[j+2]-b.cells[j+2])>delta)out[i]=1;}
+ return out;
+}
+// Cells that change while nothing is driven (clock, cursor, animation) are noise,
+// dilated by one cell because downscaling blurs a changing area into its neighbours.
+export function noiseMask(samples){
+ const {cols,rows}=samples[0],raw=new Uint8Array(cols*rows),mask=new Uint8Array(cols*rows);
+ for(let i=1;i<samples.length;i++){const c=changedCells(samples[i-1],samples[i]);for(let j=0;j<raw.length;j++)raw[j]|=c[j];}
+ for(let j=0;j<raw.length;j++){if(!raw[j])continue;const x=j%cols,y=(j-x)/cols;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const nx=x+dx,ny=y+dy;if(nx>=0&&ny>=0&&nx<cols&&ny<rows)mask[ny*cols+nx]=1;}}
+ return mask;
+}
+// Largest 4-connected changed region, in grid cells.
+export function largestRegion(changed,cols,rows){
+ const seen=new Uint8Array(changed.length);let best=null;
+ for(let start=0;start<changed.length;start++){
+  if(!changed[start]||seen[start])continue;const stack=[start];seen[start]=1;const r={cells:0,x0:cols,y0:rows,x1:-1,y1:-1};
+  while(stack.length){const i=stack.pop(),x=i%cols,y=(i-x)/cols;r.cells++;r.x0=Math.min(r.x0,x);r.y0=Math.min(r.y0,y);r.x1=Math.max(r.x1,x);r.y1=Math.max(r.y1,y);
+   for(const [nx,ny] of [[x-1,y],[x+1,y],[x,y-1],[x,y+1]]){if(nx<0||ny<0||nx>=cols||ny>=rows)continue;const n=ny*cols+nx;if(changed[n]&&!seen[n]){seen[n]=1;stack.push(n);}}}
+  if(!best||r.cells>best.cells)best=r;
+ }
+ return best;
+}
+// Framebuffer pixel box of a grid region; center is where a click focuses it.
+export function regionBox(r,frame){const cw=frame.width/frame.cols,ch=frame.height/frame.rows;const x=Math.round(r.x0*cw),y=Math.round(r.y0*ch),width=Math.round((r.x1+1)*cw)-x,height=Math.round((r.y1+1)*ch)-y;return {x,y,width,height,center:[x+Math.floor(width/2),y+Math.floor(height/2)]};}
+function regionChanges(changed,r,cols){let n=0;for(let y=r.y0;y<=r.y1;y++)for(let x=r.x0;x<=r.x1;x++)n+=changed[y*cols+x];return n;}
+const sleep=ms=>new Promise(done=>setTimeout(done,ms));
+function within(promise,ms,label){let timer;return Promise.race([promise,new Promise((_,fail)=>{timer=setTimeout(()=>fail(Object.assign(Error(label+' exceeded '+ms+' ms'),{name:'TimeoutError'})),ms);})]).finally(()=>clearTimeout(timer));}
+// Failure records carry a bounded error text that never holds a credential:
+// cookie/ticket/token/password values and long non-hex tokens are redacted.
+// Lowercase hex (identities, digests) is kept for diagnosis.
+export function sanitizeError(error,limit=600){
+ let text=error instanceof Error||typeof error?.message==='string'?String(error.name||'Error')+': '+String(error.message):String(error);
+ text=text.replace(/\u001b\[[0-9;]*[A-Za-z]/g,'')
+  .replace(/__Host-[A-Za-z0-9_-]+=[^\s;'",]*/g,m=>m.slice(0,m.indexOf('=')+1)+'[redacted]')
+  .replace(/\b(cookie|ticket|token|password|passwd|secret|authorization|csrf|x-csrf-token)([^\S\n]*["']?[^\S\n]*[:=][^\S\n]*["']?)(?!\[redacted\])[^\s"',;}]+/gi,'$1$2[redacted]')
+  .replace(/[A-Za-z0-9+/_-]{24,}={0,2}/g,m=>/^[0-9a-f]+$/.test(m)?m:'[redacted]');
+ text=text.split('\n').slice(0,8).join('\n').replace(/[^\x20-\x7e\n]/g,'?');
+ return text.length>limit?text.slice(0,limit)+'...':text;
+}
+const firefoxContent='{ found=0; for p in /proc/[0-9]*; do test -r "$p/cmdline" || continue; tr "\\000" " " < "$p/cmdline" | grep -q -- -contentproc || continue; grep -q "^Uid:[[:space:]]*1000[[:space:]]" "$p/status" || continue; grep -q "^Seccomp:[[:space:]]*2$" "$p/status" || continue; found=1; done; test "$found" = 1; }';
+const killed=source=>Object.assign(Error('browser process killed ('+source+')'),{code:'BROWSER_PROCESS_KILLED'});
+
 export class BrowserAdapter{
- constructor(loader=loadBrowser,memory=memorySnapshot){this.loader=loader;this.memory=memory;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this.negative=false;this.keepalive=null;this.closed=false;}
+ constructor(loader=loadBrowser,memory=memorySnapshot,timing=desktopTiming){this.loader=loader;this.memory=memory;this.timing=timing;this.browser=null;this.contexts={};this.pages={};this.previous=null;this.probe=null;this.failures=0;this.crashes=0;this.crashSource=null;this.crashed=new WeakSet();this.released=new WeakSet();this.aborted=null;this.rejectCrash=null;this.disconnected=false;this.run=null;this.ticker=null;this.writing=Promise.resolve();this._stage='initializing';this._step=null;this.desktopTrace=null;this.negative=false;this.keepalive=null;this.controlKeepalive=null;this.closed=false;}
  get stage(){return this._stage;}
- set stage(value){this._stage=value;this.report();}
- // Stage, elapsed time and memory go to <phase>-browser-progress.json on every
- // stage change and every 5 s. Diagnostic only: a write error never fails a phase.
- report(){const run=this.run;if(!run)return;const stage=this._stage;this.writing=this.writing.then(async()=>replacePrivate(run.path,{version:1,phase:run.phase,receipt_id:run.receipt_id,stage,elapsed_ms:Date.now()-run.started,renderer_crashes:this.crashes,admission:run.admission,memory:await this.memory()})).catch(()=>{});return this.writing;}
- watch(page){page.on('crash',()=>{this.crashes++;this.report();});}
+ // After a crash the abandoned stage work cannot advance (or write evidence):
+ // its next stage transition throws the crash error.
+ set stage(value){if(this.aborted&&value!=='failed')throw this.aborted;this._stage=value;this._step=null;this.report();}
+ get step(){return this._step;}
+ set step(value){this._step=value;this.report();}
+ // Stage, step, elapsed time and memory go to <phase>-browser-progress.json on
+ // every change and every 5 s. Diagnostic only: a write error never fails a phase.
+ report(){const run=this.run;if(!run)return;const stage=this._stage,step=this._step;this.writing=this.writing.then(async()=>replacePrivate(run.path,{version:1,phase:run.phase,receipt_id:run.receipt_id,stage,step,elapsed_ms:Date.now()-run.started,renderer_crashes:this.crashes,crash_source:this.crashSource,admission:run.admission,memory:await this.memory()})).catch(()=>{});return this.writing;}
+ // Playwright calls on a crashed page can hang indefinitely. A renderer crash,
+ // an unexpected page close or a browser disconnect therefore rejects the
+ // phase's crash signal at once, which every phase races its browser work against.
+ abort(source){this.crashes++;this.crashSource??=source;const error=killed(source);this.aborted??=error;this.report();this.rejectCrash?.(error);}
+ armCrash(){this.aborted=null;this.crashSignal=new Promise((_,reject)=>{this.rejectCrash=reject;});this.crashSignal.catch(()=>{});if(this.crashes>0){this.aborted=killed(this.crashSource??'earlier');this.rejectCrash(this.aborted);}}
+ watch(page){page.on('crash',()=>{this.crashed.add(page);this.abort('renderer_crash');});page.on('close',()=>{if(!this.closed&&!this.released.has(page)&&!this.crashed.has(page))this.abort('page_closed');});}
+ attach(browser){this.browser=browser;browser.on('disconnected',()=>{if(!this.closed){this.disconnected=true;this.abort('browser_disconnected');}});}
  async api(page,path,method='GET',body){return page.evaluate(async({path,method,body})=>{const headers={};if(method!=='GET'){const s=await fetch('/v1/session',{credentials:'same-origin'});if(s.status!==200)return {status:s.status};const v=await s.json();headers['X-CSRF-Token']=v.csrf;headers['Content-Type']='application/json';}const r=await fetch(path,{method,headers,credentials:'same-origin',body:body===undefined?undefined:JSON.stringify(body)});let data=null;try{data=await r.json();}catch{}return {status:r.status,data};},{path,method,body});}
  async setup(q){
   const sessions={};for(const role of ['operator','viewer','foreign'])sessions[role]=await tlsSession(q,role);
   const {chromium}=await this.loader(process.env.AGENTS_CLOUD_PLAYWRIGHT_MODULE);
   // Uses normal browser trust. Never --ignore-certificate-errors or ignoreHTTPSErrors.
-  this.browser=await chromium.launch({headless:true});this.browser.on('disconnected',()=>{if(!this.closed){this.crashes++;this.report();}});
-  for(const role of ['operator','viewer','foreign']){
-   const context=await this.browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true,ignoreHTTPSErrors:false});this.contexts[role]=context;
-   await context.addCookies([{name:'__Host-agents-cloud',value:sessions[role].cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
-   await context.addInitScript(socketObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
-   page.on('pageerror',()=>{if(!this.negative)this.failures++;});page.on('console',m=>{if(m.type()==='error'&&!this.negative)this.failures++;});
-   await page.goto(q.origin);await page.locator('#workspace').waitFor({state:'visible'});
-   const session=await this.api(page,'/v1/session');assert(session.status===200&&session.data.user.id===q.profiles[role].user_id&&!session.data.user.platform_admin,'browser session identity differs');
-   const projects=await this.api(page,'/v1/projects');assert.equal(projects.status,200);const member=projects.data.projects.find(p=>p.id===q.project_id);
-   if(role==='foreign')assert(!member&&projects.data.projects.some(p=>p.id===q.foreign_project_id),'foreign membership differs');else assert(member?.role===role,'project role differs');
-  }
+  this.attach(await chromium.launch({headless:true}));
+  for(const role of ['operator','viewer','foreign'])await this.openRole(q,role,sessions[role].cookie);
+ }
+ // Production trust only: setup() never passes context options. The controlled
+ // fixture tests alone supply ignoreHTTPSErrors for their throwaway certificate.
+ async openRole(q,role,cookie,testOnly={}){
+  const context=await this.browser.newContext({viewport:{width:1440,height:1000},acceptDownloads:true,ignoreHTTPSErrors:false,...testOnly});this.contexts[role]=context;
+  await context.addCookies([{name:'__Host-agents-cloud',value:cookie,url:q.origin,secure:true,httpOnly:true,sameSite:'Strict'}]);
+  await context.addInitScript(socketObserver);await context.addInitScript(keyObserver);const page=await context.newPage();page.setDefaultTimeout(20000);this.pages[role]=page;this.watch(page);
+  page.on('pageerror',()=>{if(!this.negative)this.failures++;});page.on('console',m=>{if(m.type()==='error'&&!this.negative)this.failures++;});
+  await page.goto(q.origin);await page.locator('#workspace').waitFor({state:'visible'});
+  const session=await this.api(page,'/v1/session');assert(session.status===200&&session.data.user.id===q.profiles[role].user_id&&!session.data.user.platform_admin,'browser session identity differs');
+  const projects=await this.api(page,'/v1/projects');assert.equal(projects.status,200);const member=projects.data.projects.find(p=>p.id===q.project_id);
+  if(role==='foreign')assert(!member&&projects.data.projects.some(p=>p.id===q.foreign_project_id),'foreign membership differs');else assert(member?.role===role,'project role differs');
  }
  // selectOption always dispatches `change`, so selectProject() clears the list
  // and the row below comes from a fresh inventory. The row is also bound to the
@@ -189,6 +277,87 @@ export class BrowserAdapter{
   const script='set -eu; '+command+"; printf '\\n%s%s\\n' 'WF_DONE_' "+shell(nonce);
   const textarea=page.locator('#terminal-screen .xterm-helper-textarea');await textarea.focus();await page.keyboard.type('sh -c '+shell(script),{delay:1});await page.keyboard.press('Enter');
   await page.waitForFunction(text=>document.querySelector('#terminal-screen').textContent.includes(text),expected);
+ }
+ // Dashboard-terminal predicate: true only when this nonce's OK token is printed.
+ // Typed text holds the token and nonce apart, so only execution joins them.
+ async holds(page,condition){
+  const nonce=randomBytes(12).toString('hex'),ok='WF_OK_'+nonce,no='WF_NO_'+nonce;
+  const script='if '+condition+"; then r=WF_OK_; else r=WF_NO_; fi; printf '\\n%s%s\\n' \"$r\" "+shell(nonce);
+  const textarea=page.locator('#terminal-screen .xterm-helper-textarea');await textarea.focus();await page.keyboard.type('sh -c '+shell(script),{delay:1});await page.keyboard.press('Enter');
+  const seen=await page.waitForFunction(([ok,no])=>{const t=document.querySelector('#terminal-screen').textContent;return t.includes(ok)?'ok':t.includes(no)?'no':false;},[ok,no]);
+  return await seen.jsonValue()==='ok';
+ }
+ async poll(page,condition,timeout,gap){const deadline=Date.now()+timeout;for(;;){if(await this.holds(page,condition))return true;if(Date.now()+gap>deadline)return false;await sleep(gap);}}
+ async frame(page){const f=await page.evaluate(frameSignature,{cols:frameGrid.cols,rows:frameGrid.rows});assert(f,'desktop canvas unavailable');return f;}
+ // Baseline after the desktop has been left alone, plus the cells that changed meanwhile.
+ async idle(page){
+  let last=null;
+  for(let round=0;round<frameGrid.idleRounds;round++){
+   const samples=[await this.frame(page)];const end=Date.now()+this.timing.idleMs;while(Date.now()<end){await sleep(this.timing.sampleMs);samples.push(await this.frame(page));}
+   const mask=noiseMask(samples);last={baseline:samples.at(-1),mask,masked:Math.round(1000*mask.reduce((a,b)=>a+b,0)/mask.length)/1000};
+   if(last.masked<=frameGrid.idleNoiseFraction)break;
+  }
+  return last;
+ }
+ // A new region of at least `fraction` of the grid, unchanged for stableSamples
+ // consecutive sample pairs. Null when nothing settles before the timeout.
+ async waitRegion(page,baseline,mask,fraction,timeout){
+  const total=baseline.cols*baseline.rows,deadline=Date.now()+timeout;let previous=null,stable=0;
+  for(;;){
+   const frame=await this.frame(page),region=largestRegion(changedCells(baseline,frame,mask),frame.cols,frame.rows);
+   if(region&&region.cells>=fraction*total){
+    const area=(region.x1-region.x0+1)*(region.y1-region.y0+1);
+    stable=previous&&regionChanges(changedCells(previous,frame,mask),region,frame.cols)<=frameGrid.stableFraction*area?stable+1:0;previous=frame;
+    if(stable>=frameGrid.stableSamples)return {...regionBox(region,frame),fraction:Math.round(1000*region.cells/total)/1000};
+   }else{previous=null;stable=0;}
+   if(Date.now()>=deadline)return null;await sleep(this.timing.sampleMs);
+  }
+ }
+ async desktopFocused(page){return page.evaluate(()=>{const c=document.querySelector('#desktop-screen canvas');return !!c&&document.activeElement===c;});}
+ // Types lines into the desktop only while the noVNC canvas has focus. Returns
+ // false (nothing typed) without focus; any keystroke that reached the
+ // dashboard terminal fails desktop control outright.
+ async typeDesktop(page,lines,delay){
+  if(!await this.desktopFocused(page))return false;
+  const keys=()=>page.evaluate(()=>({...window.__workflowKeys}));const before=await keys();assert(before&&Number.isSafeInteger(before.terminal),'desktop key observer missing');
+  for(const line of lines){await page.keyboard.type(line,{delay});await page.keyboard.press('Enter');}
+  const after=await keys();
+  if(after.terminal!==before.terminal)throw Object.assign(Error('desktop input reached the dashboard terminal'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
+  return true;
+ }
+ async clickFrame(canvas,frame,[x,y]){const box=await canvas.boundingBox();assert(box&&box.width>0&&box.height>0,'desktop canvas not visible');await canvas.click({position:{x:(x+.5)*box.width/frame.width,y:(y+.5)*box.height/frame.height}});}
+ // Bounded attempts, one per launch path. Each attempt types the control marker
+ // only into a window that appeared and settled, after clicking inside it, and
+ // passes only when the dashboard terminal reads back the exact marker. Each
+// attempt writes its own fresh path, so a late write from an earlier attempt or
+// run can never satisfy a later check.
+ async desktopTerminal(page,q,prefix){
+  const t=this.timing,canvas=page.locator('#desktop-screen canvas'),trace={attempts:[]};this.desktopTrace=trace;
+  // noVNC (core/input/keyboard.js) sends macOS Option as Mode_switch and Command
+  // as Alt_L, as TigerVNC does. The executor's Linux Chromium sends Alt as Alt_L.
+  const alt=await page.evaluate(()=>/Mac|iPhone|iPad|iPod/.test(navigator.platform))?'Meta':'Alt';
+  for(const strategy of launchStrategies){
+   const attempt={strategy,masked:null,launcher:null,window:null,focused:null,marker:false};trace.attempts.push(attempt);
+   this.step='desktop_idle';const {baseline,mask,masked}=await this.idle(page);attempt.masked=masked;
+   this.step='launch_'+strategy;
+   if(strategy==='dock_terminal'){if(baseline.width!==dockTerminal.width||baseline.height!==dockTerminal.height){attempt.window='unsupported_geometry';continue;}await this.clickFrame(canvas,baseline,dockTerminal.point);}
+   else{
+    await canvas.focus();if(!await this.desktopFocused(page)){attempt.focused=false;continue;}
+    if(strategy==='ctrl_alt_t')await page.keyboard.press('Control+'+alt+'+t');
+    else{
+     await page.keyboard.press(alt+'+F2');this.step='desktop_launcher';const launcher=await this.waitRegion(page,baseline,mask,frameGrid.launcherFraction,t.launcherMs);attempt.launcher=!!launcher;
+     if(!launcher){await page.keyboard.press('Escape');continue;}
+     if(!await this.typeDesktop(page,['xfce4-terminal --disable-server'],30)){attempt.focused=false;continue;}
+    }
+   }
+   this.step='desktop_terminal_window';const window=await this.waitRegion(page,baseline,mask,frameGrid.windowFraction,t.windowMs);
+   attempt.window=window?{x:window.x,y:window.y,width:window.width,height:window.height,fraction:window.fraction}:false;if(!window)continue;
+   this.step='desktop_control_marker';await this.clickFrame(canvas,baseline,window.center);
+   const marker=prefix+randomBytes(16).toString('hex');
+   attempt.focused=await this.typeDesktop(page,['printf %s '+shell(q.receipt_id)+' > '+shell(marker)],5);if(!attempt.focused)continue;
+   if(await this.poll(page,'test "$(cat '+shell(marker)+' 2>/dev/null)" = '+shell(q.receipt_id),t.markerMs,t.probeGapMs)){attempt.marker=true;return {frame:baseline,center:window.center};}
+  }
+  throw Object.assign(Error('desktop control marker not observed after '+trace.attempts.length+' launch attempts'),{code:'DESKTOP_CONTROL_UNOBSERVED'});
  }
  async currentDesktop(page){return page.evaluate(()=>{const r=[...window.__workflowSockets].reverse().find(x=>x.url.includes('/desktops/')&&x.opened&&!x.closed);if(!r)return null;return {index:window.__workflowSockets.indexOf(r),url:r.url,openedAt:r.openedAt,messages:r.messages};});}
  async connectDesktop(page,q,mode){await this.row(page,q).getByRole('button',{name:mode==='view'?'View desktop':'Control desktop',exact:true}).click();await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));await page.locator('#desktop-screen canvas').waitFor();const c=await this.currentDesktop(page);assert(c&&c.messages>0,'desktop has no real framebuffer stream');return c;}
@@ -223,15 +392,24 @@ export class BrowserAdapter{
   const bytes=randomBytes(65536),name='browser-'+q.receipt_id;
   await this.transfer(page,'put',name,{name:'payload.bin',mimeType:'application/octet-stream',buffer:bytes});await download(name,hash(bytes));checks.file_upload_download_hash=true;
  }
+ async desktopControl(page,q,checks){
+  this.stage='desktop_control';const control=await this.connectDesktop(page,q,'control');checks.desktop_rendered=true;
+  // The gateway closes a stream with no client message for 60 s; readiness and
+  // Firefox polling can be quiet that long, so send the renewal stage's request.
+  // It only sends on the already open stream: it never reconnects, and the
+  // gateway's own expiry, renewal and revocation checks still close it.
+  const keepalive=setInterval(()=>{page.evaluate(index=>{const r=window.__workflowSockets[index];if(r&&!r.closed)r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index).catch(()=>{});},10000);keepalive.unref?.();this.controlKeepalive=keepalive;
+  try{
+   const canvas=page.locator('#desktop-screen canvas'),terminal=await this.desktopTerminal(page,q,'/tmp/workflow-control-');checks.control_input=true;
+   // Firefox starts as the desktop user from the verified desktop terminal, then
+   // the dashboard terminal polls for its sandboxed content process.
+   this.step='desktop_firefox';await this.clickFrame(canvas,terminal.frame,terminal.center);assert(await this.typeDesktop(page,['nohup firefox about:blank >/dev/null 2>&1 &'],5),'desktop lost focus before Firefox launch');
+   assert(await this.poll(page,firefoxContent,this.timing.firefoxMs,this.timing.firefoxGapMs),'Firefox content process not observed');checks.firefox_launched=true;
+  }finally{clearInterval(keepalive);if(this.controlKeepalive===keepalive)this.controlKeepalive=null;}
+  return control;
+ }
  async desktops(q,checks){
-  const page=this.pages.operator,viewer=this.pages.viewer;this.stage='desktop_control';
-  let control=await this.connectDesktop(page,q,'control');checks.desktop_rendered=true;
-  const canvas=page.locator('#desktop-screen canvas');await canvas.click();await page.keyboard.press('Alt+F2');await page.keyboard.type('xfce4-terminal --disable-server',{delay:30});await page.keyboard.press('Enter');await page.waitForTimeout(2000);
-  const marker='/tmp/workflow-control-'+q.receipt_id;
-  await page.keyboard.type('printf %s '+shell(q.receipt_id)+' > '+shell(marker),{delay:5});await page.keyboard.press('Enter');
-  await this.command(page,'test "$(cat '+shell(marker)+')" = '+shell(q.receipt_id));checks.control_input=true;
-  await canvas.click();await page.keyboard.press('Alt+F2');await page.keyboard.type('firefox about:blank',{delay:30});await page.keyboard.press('Enter');await page.waitForTimeout(3000);
-  await this.command(page,'found=0; for p in /proc/[0-9]*; do test -r "$p/cmdline" || continue; tr "\\000" " " < "$p/cmdline" | grep -q -- -contentproc || continue; grep -q "^Uid:[[:space:]]*1000[[:space:]]" "$p/status" || continue; grep -q "^Seccomp:[[:space:]]*2$" "$p/status" || continue; found=1; done; test "$found" = 1');checks.firefox_launched=true;
+  const page=this.pages.operator,viewer=this.pages.viewer;let control=await this.desktopControl(page,q,checks);
   this.stage='desktop_renewal';const started=Date.now();while(Date.now()-started<41000){await page.evaluate(index=>{const r=window.__workflowSockets[index];if(r.closed)throw Error('desktop closed');r.socket.send(new Uint8Array([3,1,0,0,0,0,0,1,0,1]));},control.index);await page.waitForTimeout(5000);}
   assert(await this.currentDesktop(page));checks.renewed_over_40_seconds=true;
   await page.locator('#desktop-disconnect').click();await this.closedSocket(page,control.index);checks.disconnect_closed=true;await page.locator('#desktop-connect').click();await page.waitForFunction(()=>document.querySelector('#desktop-status').textContent.startsWith('Connected'));const reconnected=await this.currentDesktop(page);assert(reconnected&&reconnected.url===control.url&&reconnected.index!==control.index);if(q.phase==='initial')checks.reconnected_stream_active=true;control=reconnected;
@@ -272,26 +450,52 @@ export class BrowserAdapter{
   assert(this.pendingLifecycle?.action===(q.phase==='cold_restart'?'stop':'delete')&&this.pendingLifecycle.generation===this.probe.generation,'missing live-before-mutation barrier');
   await this.closedSocket(this.probe.page,this.probe.index,true,this.pendingLifecycle.at);checks.lifecycle_stream_closed=true;
   this.negative=true;try{const t=await this.api(this.probe.page,this.probe.path+'/tickets','POST',{});assert([403,409].includes(t.status),'old desktop ticket accepted');if(q.phase==='cold_restart')checks.stale_generation_refused=true;else checks.deleted_machine_attach_denied=true;}finally{this.negative=false;}
-  clearInterval(this.keepalive);this.keepalive=null;await this.probe.page.close();this.probe=null;this.pendingLifecycle=null;
+  clearInterval(this.keepalive);this.keepalive=null;this.released.add(this.probe.page);await this.probe.page.close();this.probe=null;this.pendingLifecycle=null;
+ }
+ // Browser work for one phase. It runs raced against the crash signal, so a
+ // hung Playwright call after a crash never delays the failure record.
+ async browserWork(q,checks,requestPath){
+  this.stage='browser_setup';if(!this.browser)await this.setup(q);
+  if(q.phase!=='initial'){this.stage='lifecycle_closure';await this.previousClosed(q,checks);}
+  if(q.phase==='deleted'){await this.close();checks.executor_owned_sessions_closed=true;return;}
+  this.stage='machine_row';await this.select(this.pages.operator,q);
+  await this.terminalPersistence(this.pages.operator,q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
+  assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
+  this.stage='lifecycle_probe';await this.startProbe(q);
+  const png=await this.screenshot(this.pages.operator);this.stage='evidence';const image=join(dirname(requestPath),q.phase+'-browser.png');this.live();await writeFile(image,png,{flag:'wx',mode:0o600});
+  this.live();await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
+ }
+ // Abandoned work (after a crash rejected the phase) never writes evidence.
+ live(){if(this.aborted)throw this.aborted;}
+ // Screenshots mask credential-bearing fields. The adapter never fills them
+ // (it opens no preview and types no password), so this is defence in depth.
+ screenshot(page,options={}){return page.screenshot({...options,mask:[page.locator('#preview-ticket, input[type="password"]')],maskColor:'#000'});}
+ // Bounded failure captures: the stage's page and, in a desktop stage, the noVNC
+ // framebuffer. A crashed, closed or disconnected page is not touched.
+ async capture(directory,phase,stage){
+  const out={screenshot:null,framebuffer:null,capture_errors:[]};
+  const page=stage==='viewer_gateway_refusal'?this.pages.viewer:stage==='lifecycle_closure'?this.probe?.page:this.pages.operator;
+  if(!page||this.disconnected||this.crashed.has(page)||page.isClosed?.()!==false){out.capture_errors.push('page unavailable');return out;}
+  const ms=this.timing.captureMs;
+  try{const png=await within(this.screenshot(page,{timeout:ms}),ms,'screenshot');const file=phase+'-browser-failure.png';await writeFile(join(directory,file),png,{flag:'wx',mode:0o600});out.screenshot={file,sha256:hash(png)};}
+  catch(e){out.capture_errors.push('screenshot: '+sanitizeError(e,200));}
+  if(desktopStages.has(stage)){
+   try{
+    const url=await within(page.evaluate(()=>{const c=document.querySelector('#desktop-screen canvas');return c&&c.width?c.toDataURL('image/png'):null;}),ms,'framebuffer');
+    if(typeof url!=='string'||!url.startsWith('data:image/png;base64,'))out.capture_errors.push('framebuffer: no desktop canvas');
+    else{const png=Buffer.from(url.slice(22),'base64');const file=phase+'-desktop-framebuffer.png';await writeFile(join(directory,file),png,{flag:'wx',mode:0o600});out.framebuffer={file,sha256:hash(png),width:png.readUInt32BE(16),height:png.readUInt32BE(20)};}
+   }catch(e){out.capture_errors.push('framebuffer: '+sanitizeError(e,200));}
+  }
+  return out;
  }
  async phase(requestPath,nonce){
   await privateFile(dirname(requestPath),true);const q=validateRequest(await readPrivate(requestPath));assert(q.receipt_id===nonce,'transport nonce differs');assert(dirname(q.receipt_path)===dirname(requestPath),'receipt escapes private run');validateNext(this.previous,q);const checks={};
-  this.run={phase:q.phase,receipt_id:q.receipt_id,started:Date.now(),path:join(dirname(requestPath),q.phase+'-browser-progress.json'),admission:null};
+  this.run={phase:q.phase,receipt_id:q.receipt_id,started:Date.now(),path:join(dirname(requestPath),q.phase+'-browser-progress.json'),admission:null};this.desktopTrace=null;
   this.ticker=setInterval(()=>this.report(),5000);this.ticker.unref?.();
   try{
    // Deletion only closes resources, so it is never refused for memory.
    if(q.phase!=='deleted'){this.stage='memory_admission';const admission=memoryAdmission(await this.memory());this.run.admission=admission;if(!admission.admitted){const e=Error('host memory unavailable');e.code='HOST_MEMORY_UNAVAILABLE';throw e;}}
-   this.stage='browser_setup';if(!this.browser)await this.setup(q);
-   if(q.phase!=='initial'){this.stage='lifecycle_closure';await this.previousClosed(q,checks);}
-   if(q.phase==='deleted'){await this.close();checks.executor_owned_sessions_closed=true;}
-   else{
-    this.stage='machine_row';await this.select(this.pages.operator,q);
-    await this.terminalPersistence(this.pages.operator,q,checks);await this.files(this.pages.operator,q,checks);await this.desktops(q,checks);await this.crossProject(q,checks);
-    assert.equal(this.failures,0,'unexpected browser console/page failure');checks.console_clean=true;
-    this.stage='lifecycle_probe';await this.startProbe(q);
-    const png=await this.pages.operator.screenshot();const image=join(dirname(requestPath),q.phase+'-browser.png');await writeFile(image,png,{flag:'wx',mode:0o600});
-    await writeFile(join(dirname(requestPath),q.phase+'-browser-evidence.json'),JSON.stringify({version:1,phase:q.phase,receipt_id:q.receipt_id,project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,screenshot_sha256:hash(png),browser_version:this.browser.version(),tls:'normal browser trust plus supplied-CA session preflight',cross_project_ticket_boundary:'foreign authorization refused before ticket consumption',checks}),{flag:'wx',mode:0o600});
-   }
+   this.armCrash();const work=this.browserWork(q,checks,requestPath);work.catch(()=>{});await Promise.race([work,this.crashSignal]);
    // A renderer crash or browser disconnect anywhere in the phase fails it, even
    // when every named check already passed on another page.
    assert.equal(this.crashes,0,'browser process killed');validateChecks(q,checks);const receipt={project_id:q.project_id,machine_id:q.machine_id,generation:q.generation,phase:q.phase,receipt_id:q.receipt_id,checks};const f=await open(q.receipt_path,'wx',0o600);try{await f.writeFile(JSON.stringify(receipt));await f.sync();}finally{await f.close();}
@@ -299,13 +503,16 @@ export class BrowserAdapter{
   }catch(error){
    // Record before closing: closing a browser under memory pressure can stall
    // until the process is killed, which previously left no record at all.
-   const stage=this._stage,memory=await this.memory().catch(()=>null);const f=join(dirname(requestPath),q.phase+'-browser-failure.json');
-   try{await writeFile(f,JSON.stringify({completed:false,stage,classification:failureClassification(error,this.crashes),receipt_id:nonce,renderer_crashes:this.crashes,memory}),{flag:'wx',mode:0o600});}
+   // Captures are bounded; the record holds no cookie, ticket or password.
+   const stage=this._stage,step=this._step,directory=dirname(requestPath),memory=await this.memory().catch(()=>null);
+   const captured=await this.capture(directory,q.phase,stage).catch(e=>({screenshot:null,framebuffer:null,capture_errors:[sanitizeError(e,200)]}));
+   const record={completed:false,stage,step,classification:failureClassification(error,this.crashes),error:sanitizeError(error),receipt_id:nonce,renderer_crashes:this.crashes,crash_source:this.crashSource,elapsed_ms:Date.now()-this.run.started,recorded_at:new Date().toISOString(),desktop:this.desktopTrace,...captured,memory};
+   try{await writeFile(join(directory,q.phase+'-browser-failure.json'),JSON.stringify(record),{flag:'wx',mode:0o600});}
    finally{this.stage='failed';await this.close().catch(()=>{});}
    throw Error('browser acceptance failed');
   }finally{clearInterval(this.ticker);this.ticker=null;await this.writing;this.run=null;}
  }
- async close(){if(this.closed)return;this.closed=true;clearInterval(this.ticker);this.ticker=null;clearInterval(this.keepalive);this.keepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
+ async close(){if(this.closed)return;this.closed=true;clearInterval(this.ticker);this.ticker=null;clearInterval(this.keepalive);this.keepalive=null;clearInterval(this.controlKeepalive);this.controlKeepalive=null;if(this.browser){await this.browser.close();this.browser=null;}this.probe=null;}
 }
 
 export async function serve(input=process.stdin,output=process.stdout,adapter=new BrowserAdapter()){

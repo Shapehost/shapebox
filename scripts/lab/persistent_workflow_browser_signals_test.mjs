@@ -74,7 +74,11 @@ test('desktop transport paths and protocol match the dashboard and gateway',()=>
 
 test('every adapter wait is covered by a contract above',()=>{
  const waits=[...code.matchAll(/waitForFunction\(/g)];
- // 3 connected-status prefixes, 1 terminal output marker, 1 socket-close observer.
- assert.equal(waits.length,5,'new adapter wait: add its dashboard contract to this test');
+ // 3 connected-status prefixes, 2 terminal output markers (WF_DONE_ and the
+ // WF_OK_/WF_NO_ predicate), 1 socket-close observer.
+ assert.equal(waits.length,6,'new adapter wait: add its dashboard contract to this test');
+ // Both terminal waits look for token+nonce, which the typed command never
+ // contains contiguously: the shell prints the token and nonce as one word.
+ assert(code.includes(`printf '\\\\n%s%s\\\\n' 'WF_DONE_' "+shell(nonce)`)&&code.includes(`printf '\\\\n%s%s\\\\n' \\"$r\\" "+shell(nonce)`),'terminal markers must be printed, not typed');
  assert(!/file-transfer-[a-z-]+'\)\.(textContent|disabled)/.test(code.replace(/export function readTransferState[^\n]+/,'')),'file panel state must be read through readTransferState');
 });
