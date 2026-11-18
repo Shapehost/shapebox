@@ -36,6 +36,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
 	"internal/d03teardown/platform_unix.go:lockFile":        "d03 teardown tool state file",
+	"internal/m3teardown/platform_unix.go:lockFile":        "M3 teardown tool state file",
 	"internal/devcompose/init.go:openVolume":                "development compose volume initialization",
 	"internal/guestfilestream/engine_linux.go:Engine.enter": "guest file stream journal inside the VM",
 	"internal/guestfilestreamidentity/lease_linux.go:serve": "file stream identity lease lock file",
