@@ -109,8 +109,9 @@ func rebootCollectionHolds(ctx context.Context, tx *sql.Tx, machine, project, no
 }
 
 // rebootCollectionPreconditions requires the exact fenced, retired, idle and
-// unreferenced state. Snapshots, publications, restore references, cold
-// recoveries and any unfinished authority protect the storage: refuse.
+// unreferenced state. Snapshots, publications, unreleased snapshot or
+// publication restore references, cold recoveries and any unfinished
+// authority protect the storage: refuse.
 func rebootCollectionPreconditions(ctx context.Context, tx *sql.Tx, machine, project, node, exclude string) error {
 	var desired, observed, owner string
 	if e := tx.QueryRowContext(ctx, `SELECT desired_state,observed_state,node_id FROM machines WHERE id=$1 AND project_id=$2 FOR UPDATE`, machine, project).Scan(&desired, &observed, &owner); e != nil {
@@ -143,6 +144,7 @@ func rebootCollectionPreconditions(ctx context.Context, tx *sql.Tx, machine, pro
 	var referenced bool
 	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE source_machine_id=$1 AND state<>'deleted')
  OR EXISTS(SELECT 1 FROM machine_checkpoint_cold_recoveries WHERE machine_id=$1)
+ OR EXISTS(SELECT 1 FROM snapshot_restore_references WHERE machine_id=$1 AND released_at IS NULL)
  OR EXISTS(SELECT 1 FROM publication_restore_references WHERE machine_id=$1 AND released_at IS NULL)`, machine).Scan(&referenced); e != nil {
 		return e
 	}

@@ -418,6 +418,36 @@ func TestRebootCollectionRefusesBusyChangedOrDriftedState(t *testing.T) {
 			t.Fatal("busy machine admitted", e)
 		}
 	})
+	t.Run("unreleased-snapshot-restore-reference", func(t *testing.T) {
+		f := newRebootCollectionCP(t, false, false)
+		machine := f.start.MachineID
+		// A deleted snapshot of this machine, and the machine's own restore
+		// reference to it, recorded before the fence (the fence forbids it after).
+		snapshot, create, restore := strings.Repeat("5", 32), strings.Repeat("6", 32), strings.Repeat("7", 32)
+		for _, op := range []string{create, restore} {
+			if _, e := f.db.ExecContext(f.ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES($1,$2,'snapshot.fixture',$1,decode(repeat('cd',32),'hex'),'{}','succeeded')`, op, execProject); e != nil {
+				t.Fatal(e)
+			}
+		}
+		if _, e := f.db.ExecContext(f.ctx, `INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at,deleted_at) SELECT $1,project_id,id,node_id,template_id,$2,'deleted','{}','{}',repeat('a',64),clock_timestamp(),clock_timestamp() FROM machines WHERE id=$3`, snapshot, create, machine); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := f.db.ExecContext(f.ctx, `INSERT INTO snapshot_restore_references(operation_id,snapshot_id,machine_id) VALUES($1,$2,$3)`, restore, snapshot, machine); e != nil {
+			t.Fatal(e)
+		}
+		f.retire(t, machine, true)
+		next := f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
+		if _, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true); !errors.Is(e, ErrConflict) {
+			t.Fatal("machine holding a snapshot restore reference admitted", e)
+		}
+		// The refusal is exactly the reference: released, collection is admitted.
+		if _, e := f.db.ExecContext(f.ctx, `UPDATE snapshot_restore_references SET released_at=clock_timestamp() WHERE machine_id=$1`, machine); e != nil {
+			t.Fatal(e)
+		}
+		if _, e := f.s.AdmitRebootCollection(f.ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true); e != nil {
+			t.Fatal("released reference still refused", e)
+		}
+	})
 	t.Run("changed-owner-storage", func(t *testing.T) {
 		f := newRebootCollectionCP(t, false, false)
 		f.retire(t, f.start.MachineID, true)
