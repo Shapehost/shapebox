@@ -22,7 +22,7 @@ installation's node identity, and identity must not be recreated.
 | --- | --- |
 | Clean plan/apply without manual generated-config repair | **Pass** (step 2). `service-plan` and `service-apply` exited 0 on the tool-generated inputs: `SplitServicesRunning`, `replayed: false` |
 | Replay of the same completed plan | **Pass**, no damage (see below) |
-| Restart of both sides with identity and inventory rediscovery | **Pass**, with limits (see below) |
+| Restart of both sides with identity and inventory rediscovery | **Pass for identity, with an empty inventory** (see the limits below). Rediscovery of a live machine is not shown and is still required |
 | Node revocation after owned workloads, transfers and holds are settled | **Not run**, deferred until after step 3 |
 
 ## Replay of the same completed plan (06:34:15 UTC)
