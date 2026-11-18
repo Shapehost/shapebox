@@ -170,22 +170,32 @@ func writeOwnership(fd int, m Manifest, o Ownership) error {
 		return ErrInvalid
 	}
 	b = append(b, '\n')
-	if n, err := file.Write(b); err != nil {
+	if n, err := durableWriter(file, "owner-temp").Write(b); err != nil {
 		return err
 	} else if n != len(b) {
 		return io.ErrShortWrite
 	}
-	if e = file.Sync(); e != nil {
+	if e = syncFile(file, "owner-temp"); e != nil {
 		return e
 	}
 	boundaryFault("owner-temp-synced")
-	if e = unix.Renameat(fd, name, fd, m.CheckpointID+".ownership.json"); e != nil {
+	if e = namespaceOp("rename", "owner-record", func() error { return unix.Renameat(fd, name, fd, m.CheckpointID+".ownership.json") }); e != nil {
 		return e
 	}
 	boundaryFault("owner-renamed")
 	// An error here is an ambiguous commit, never permission to launch or retry
 	// with a different successor. Reopening must recover the same durable record.
-	return unix.Fsync(fd)
+	return syncDir(fd, "owner-root")
+}
+
+// replayBarrier is the directory fsync a replay issues before reporting an
+// already-renamed record as committed. The record may be visible only in the
+// page cache: its writer died before the directory fsync, or that fsync failed
+// and Linux may already have dropped the dirty dentry. The record's own bytes
+// were fsynced before the rename, so the directory is the only open barrier. A
+// failure is returned, never retried here.
+func replayBarrier(fd int) error {
+	return syncDir(fd, "owner-replay-root")
 }
 
 func (s *Store) Ownership(ctx context.Context, id, pin string) (Ownership, error) {
@@ -228,6 +238,9 @@ func (s *Store) RecordSourceExit(ctx context.Context, id, pin string, proof Exit
 			if o.SourceExit == nil || *o.SourceExit != proof {
 				return ErrConflict
 			}
+			if e = replayBarrier(fd); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}
@@ -268,6 +281,9 @@ func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity Resume
 			if *o.Resume != identity {
 				return ErrConflict
 			}
+			if e = replayBarrier(fd); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}
@@ -302,6 +318,9 @@ func (s *Store) RecordResumeRunning(ctx context.Context, id, pin string, identit
 			return ErrConflict
 		}
 		if o.Phase == "resume_running" && o.Runtime != nil && *o.Runtime == runtime {
+			if e = replayBarrier(fd); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}
@@ -338,6 +357,9 @@ func (s *Store) RecordResumeExit(ctx context.Context, id, pin string, identity R
 		if o.ResumeExit != nil {
 			if *o.ResumeExit != proof {
 				return ErrConflict
+			}
+			if e = replayBarrier(fd); e != nil {
+				return e
 			}
 			out = o
 			return nil
@@ -377,6 +399,9 @@ func (s *Store) Retire(ctx context.Context, id, pin string) (Ownership, error) {
 			return ErrRecoveryRequired
 		}
 		if o.Phase == "retired" {
+			if e = replayBarrier(fd); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}

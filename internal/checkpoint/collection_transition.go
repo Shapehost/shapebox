@@ -107,7 +107,7 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 			if r.Ownership.SHA256() != ownerSHA {
 				return ErrConflict
 			}
-			if e = unix.Fsync(root); e != nil {
+			if e = syncDir(root, "transition-collect-replay-root"); e != nil {
 				return e
 			}
 			result = r
@@ -160,6 +160,10 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 			if e = writeCollectionJSON(root, id+".collection-intent.json", in); e != nil {
 				return e
 			}
+		} else if e = syncDir(root, "transition-collect-replay-root"); e != nil {
+			// An intent observed on replay may not be durable yet; no payload
+			// unlink may become durable before it.
+			return e
 		}
 		if !in.valid() || in.Manifest.CheckpointID != id || in.Manifest.SHA256() != pin || in.Ownership.SHA256() != ownerSHA {
 			return ErrRecoveryRequired
@@ -230,10 +234,10 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 				if e != nil || st != in.Files[j] {
 					return ErrRecoveryRequired
 				}
-				if e = unix.Unlinkat(dir, name, 0); e != nil {
+				if e = namespaceOp("unlink", "transition-collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
 					return e
 				}
-				if e = unix.Fsync(dir); e != nil {
+				if e = syncDir(dir, "transition-collect-payload:"+name); e != nil {
 					return e
 				}
 				if e = boundary("after-unlink-" + name); e != nil {
@@ -247,10 +251,10 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 			if e = boundary("before-rmdir"); e != nil {
 				return e
 			}
-			if e = unix.Unlinkat(root, id, unix.AT_REMOVEDIR); e != nil {
+			if e = namespaceOp("rmdir", "transition-collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
 				return e
 			}
-			if e = unix.Fsync(root); e != nil {
+			if e = syncDir(root, "transition-collect-directory"); e != nil {
 				return e
 			}
 		}

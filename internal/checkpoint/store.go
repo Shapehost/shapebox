@@ -200,7 +200,7 @@ func sweepOrphanTemps(root int) error {
 				return ErrRecoveryRequired
 			}
 		}
-		if e = unix.Unlinkat(root, name, 0); e != nil {
+		if e = namespaceOp("unlink", "sweep-unlink", func() error { return unix.Unlinkat(root, name, 0) }); e != nil {
 			return e
 		}
 		if record != "" {
@@ -213,7 +213,7 @@ func sweepOrphanTemps(root int) error {
 			}
 		}
 	}
-	return unix.Fsync(root)
+	return syncDir(root, "sweep-root")
 }
 func privateDirectory(fd int) error {
 	var st unix.Stat_t
@@ -376,6 +376,11 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 	err = s.withLocked(ctx, func(root int) error {
 		existing, e := verifyLocked(ctx, root, m.CheckpointID, pin)
 		if e == nil {
+			// The publish rename may be visible without its directory fsync
+			// (process death, or a failed fsync whose dentry Linux may drop).
+			if e = syncDir(root, "publish-replay-root"); e != nil {
+				return e
+			}
 			out = existing
 			return nil
 		}
@@ -413,7 +418,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			return e
 		}
 		stage := ".checkpoint-stage-" + hex.EncodeToString(nonce[:])
-		if e = unix.Mkdirat(root, stage, 0700); e != nil {
+		if e = namespaceOp("mkdir", "publish-stage", func() error { return unix.Mkdirat(root, stage, 0700) }); e != nil {
 			return e
 		}
 		dir, e := unix.Openat(root, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -447,7 +452,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			created = append(created, item.name)
 			f := os.NewFile(uintptr(fd), item.name)
 			h := sha256.New()
-			n, e := io.CopyBuffer(io.MultiWriter(f, h), ctxReader{ctx, io.LimitReader(readers[i], item.artifact.Bytes+1)}, make([]byte, 64<<10))
+			n, e := io.CopyBuffer(io.MultiWriter(durableWriter(f, "publish-artifact:"+item.name), h), ctxReader{ctx, io.LimitReader(readers[i], item.artifact.Bytes+1)}, make([]byte, 64<<10))
 			if e == nil && (n != item.artifact.Bytes || hex.EncodeToString(h.Sum(nil)) != item.artifact.SHA256) {
 				e = ErrStore
 			}
@@ -455,7 +460,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 				e = f.Chmod(0600)
 			}
 			if e == nil {
-				e = f.Sync()
+				e = syncFile(f, "publish-artifact:"+item.name)
 			}
 			ce := f.Close()
 			if e == nil {
@@ -472,7 +477,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		}
 		created = append(created, manifestFileName)
 		f := os.NewFile(uintptr(fd), manifestFileName)
-		n, e := f.Write(raw)
+		n, e := durableWriter(f, "publish-manifest").Write(raw)
 		if e == nil && n != len(raw) {
 			e = io.ErrShortWrite
 		}
@@ -480,7 +485,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			e = f.Chmod(0600)
 		}
 		if e == nil {
-			e = f.Sync()
+			e = syncFile(f, "publish-manifest")
 		}
 		ce := f.Close()
 		if e == nil {
@@ -490,7 +495,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			return e
 		}
 		boundaryFault("publish-manifest-synced")
-		if e = unix.Fsync(dir); e != nil {
+		if e = syncDir(dir, "publish-stage"); e != nil {
 			return e
 		}
 		boundaryFault("publish-stage-synced")
@@ -506,12 +511,12 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 			return e
 		}
 		boundaryFault("publish-provenance-durable")
-		if e = publishDirectory(root, stage, m.CheckpointID); e != nil {
+		if e = namespaceOp("rename", "publish-directory", func() error { return publishDirectory(root, stage, m.CheckpointID) }); e != nil {
 			return e
 		}
 		published = true
 		boundaryFault("publish-renamed")
-		if e = unix.Fsync(root); e != nil {
+		if e = syncDir(root, "publish-root"); e != nil {
 			return e
 		}
 		out = m.Canonical()

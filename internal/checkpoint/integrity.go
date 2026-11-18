@@ -306,6 +306,9 @@ func (s *Store) RetireDamaged(ctx context.Context, id, pin string, evidence Disk
 			if !ok || !sameIntegrity(in.Integrity, &evidence) || validateDamagedCollection(root, in) != nil {
 				return ErrConflict
 			}
+			if e = replayBarrier(root); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}
@@ -323,6 +326,9 @@ func (s *Store) RetireDamaged(ctx context.Context, id, pin string, evidence Disk
 		if o.Phase == "retired" {
 			if o.Revision != 2 || o.SourceExit == nil || o.Resume != nil || o.Runtime != nil || o.ResumeExit != nil {
 				return ErrBusy
+			}
+			if e = replayBarrier(root); e != nil {
+				return e
 			}
 			out = o
 			return nil

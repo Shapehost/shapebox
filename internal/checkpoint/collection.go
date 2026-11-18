@@ -125,24 +125,24 @@ func writeCollectionJSON(root int, name string, v any) error {
 	if e = f.Chmod(0600); e != nil {
 		return e
 	}
-	if n, e := f.Write(b); e != nil {
+	if n, e := durableWriter(f, "metadata-temp:"+name).Write(b); e != nil {
 		return e
 	} else if n != len(b) {
 		return io.ErrShortWrite
 	}
-	if e = f.Sync(); e != nil {
+	if e = syncFile(f, "metadata-temp:"+name); e != nil {
 		return e
 	}
 	boundaryFault("metadata-temp-synced:" + name)
-	if e = unix.Linkat(root, temp, root, name, 0); e != nil {
+	if e = namespaceOp("link", "metadata-record:"+name, func() error { return unix.Linkat(root, temp, root, name, 0) }); e != nil {
 		return e
 	}
 	boundaryFault("metadata-linked:" + name)
-	if e = unix.Unlinkat(root, temp, 0); e != nil {
+	if e = namespaceOp("unlink", "metadata-temp:"+name, func() error { return unix.Unlinkat(root, temp, 0) }); e != nil {
 		return e
 	}
 	boundaryFault("metadata-temp-unlinked:" + name)
-	return unix.Fsync(root)
+	return syncDir(root, "metadata-root:"+name)
 }
 func collectionStat(fd int) (collectionInode, error) {
 	var st unix.Stat_t
@@ -240,6 +240,10 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 			if !sameIntegrity(r.Integrity, integrity) || !sameResumeDisposals(r.ResumeDisposals, refs) {
 				return ErrConflict
 			}
+			// A replayed receipt may still be only in the page cache.
+			if e = syncDir(root, "collect-replay-root"); e != nil {
+				return e
+			}
 			result = r
 			return nil
 		}
@@ -302,6 +306,10 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 			if e = writeCollectionJSON(root, id+".collection-intent.json", in); e != nil {
 				return e
 			}
+		} else if e = syncDir(root, "collect-replay-root"); e != nil {
+			// An intent observed on replay may not be durable yet; no payload
+			// unlink may become durable before it.
+			return e
 		}
 		if !in.valid() || in.Manifest.CheckpointID != id || in.Manifest.SHA256() != pin || !sameIntegrity(in.Integrity, integrity) || !sameResumeDisposals(in.ResumeDisposals, refs) {
 			return ErrRecoveryRequired
@@ -381,10 +389,10 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 				if e != nil || st != in.Files[j] {
 					return ErrRecoveryRequired
 				}
-				if e = unix.Unlinkat(dir, name, 0); e != nil {
+				if e = namespaceOp("unlink", "collect-payload:"+name, func() error { return unix.Unlinkat(dir, name, 0) }); e != nil {
 					return e
 				}
-				if e = unix.Fsync(dir); e != nil {
+				if e = syncDir(dir, "collect-payload:"+name); e != nil {
 					return e
 				}
 				if e = boundary("after-unlink-" + name); e != nil {
@@ -398,10 +406,10 @@ func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin st
 			if e = boundary("before-rmdir"); e != nil {
 				return e
 			}
-			if e = unix.Unlinkat(root, id, unix.AT_REMOVEDIR); e != nil {
+			if e = namespaceOp("rmdir", "collect-directory", func() error { return unix.Unlinkat(root, id, unix.AT_REMOVEDIR) }); e != nil {
 				return e
 			}
-			if e = unix.Fsync(root); e != nil {
+			if e = syncDir(root, "collect-directory"); e != nil {
 				return e
 			}
 		}
