@@ -189,7 +189,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
 	defer cancel()
 	r = r.WithContext(ctx)
-	if isNodeRebootRoute(r.URL.Path) || r.URL.Path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(r.URL.Path) || isNodePublicationRoute(r.URL.Path) || isNodeSnapshotRoute(r.URL.Path) || isNodeFileRoute(r.URL.Path) || isNodeExecRoute(r.URL.Path) || r.URL.Path == "/v1/nodes/commands/lifecycle-priority" || r.URL.Path == "/v1/nodes/commands/desired" || r.URL.Path == "/v1/nodes/commands/authorize-stop" || r.URL.Path == "/v1/nodes/commands/stopped" || r.URL.Path == "/v1/nodes/commands/authorize-delete" || r.URL.Path == "/v1/nodes/commands/deleted" || r.URL.Path == "/v1/node-enrollments/redeem" || r.URL.Path == "/v1/node-certificate-recoveries/redeem" || r.URL.Path == "/v1/nodes/commands/observe" || r.URL.Path == "/v1/nodes/commands/next" || r.URL.Path == "/v1/nodes/commands/ack" || r.URL.Path == "/v1/nodes/commands/authorize-start" || r.URL.Path == "/v1/nodes/heartbeat" || r.URL.Path == "/v1/nodes/rotate" || r.URL.Path == "/v1/nodes/rotate/ack" || r.URL.Path == "/v1/nodes/qualification/challenge" || r.URL.Path == "/v1/nodes/qualification/result" || r.URL.Path == "/v1/nodes/qualification/status" || r.URL.Path == "/v1/nodes/qualification/retire" {
+	if isMachineRoute(r.URL.Path) {
 		h.machineRequest(w, r)
 		return
 	}
@@ -385,13 +385,14 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// isMachineRoute classifies requests for limiting: it lists the node routes
-// the dispatcher sends to machineRequest (the two redeem routes and every node
-// mTLS API route). Keep it equal to that dispatcher condition;
-// TestRequestLimitClassificationMatchesAuthzMatrix fails when a node route
-// literal is missing here. Node relay sockets are isNodeSocketRoute.
+// isMachineRoute lists the node routes the dispatcher sends to machineRequest
+// (the two redeem routes and every node mTLS API route). It is both the
+// dispatcher condition and the request-limit classification, so the two cannot
+// drift; TestRequestLimitClassificationMatchesAuthzMatrix fails when a node
+// route of the authorization matrix is missing here. Node relay sockets are
+// isNodeSocketRoute.
 func isMachineRoute(path string) bool {
-	return path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(path) || isNodePublicationRoute(path) || isNodeSnapshotRoute(path) || isNodeFileRoute(path) || isNodeExecRoute(path) || path == "/v1/nodes/commands/lifecycle-priority" || path == "/v1/nodes/commands/desired" || path == "/v1/nodes/commands/authorize-stop" || path == "/v1/nodes/commands/stopped" || path == "/v1/nodes/commands/authorize-delete" || path == "/v1/nodes/commands/deleted" || path == "/v1/node-enrollments/redeem" || path == "/v1/node-certificate-recoveries/redeem" || path == "/v1/nodes/commands/observe" || path == "/v1/nodes/commands/next" || path == "/v1/nodes/commands/ack" || path == "/v1/nodes/commands/authorize-start" || path == "/v1/nodes/heartbeat" || path == "/v1/nodes/rotate" || path == "/v1/nodes/rotate/ack" || path == "/v1/nodes/qualification/challenge" || path == "/v1/nodes/qualification/result" || path == "/v1/nodes/qualification/status" || path == "/v1/nodes/qualification/retire"
+	return isNodeRebootRoute(path) || path == qualificationProvenanceAuthorizePath || isNodeCheckpointRoute(path) || isNodePublicationRoute(path) || isNodeSnapshotRoute(path) || isNodeFileRoute(path) || isNodeExecRoute(path) || path == "/v1/nodes/commands/lifecycle-priority" || path == "/v1/nodes/commands/desired" || path == "/v1/nodes/commands/authorize-stop" || path == "/v1/nodes/commands/stopped" || path == "/v1/nodes/commands/authorize-delete" || path == "/v1/nodes/commands/deleted" || path == "/v1/node-enrollments/redeem" || path == "/v1/node-certificate-recoveries/redeem" || path == "/v1/nodes/commands/observe" || path == "/v1/nodes/commands/next" || path == "/v1/nodes/commands/ack" || path == "/v1/nodes/commands/authorize-start" || path == "/v1/nodes/heartbeat" || path == "/v1/nodes/rotate" || path == "/v1/nodes/rotate/ack" || path == "/v1/nodes/qualification/challenge" || path == "/v1/nodes/qualification/result" || path == "/v1/nodes/qualification/status" || path == "/v1/nodes/qualification/retire"
 }
 
 func decode(w http.ResponseWriter, r *http.Request, dst any) bool {
