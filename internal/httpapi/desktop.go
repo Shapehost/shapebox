@@ -160,27 +160,22 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 			failure(w, 401, "node_identity_required")
 			return true
 		}
-		// Bound active streams and unpaired handshakes before database identity
-		// validation or WebSocket upgrade. This is separate from browser slots.
-		if node {
-			select {
-			case h.desktopControlSlots <- struct{}{}:
-				defer func() { <-h.desktopControlSlots }()
-			default:
-				failure(w, 429, "desktop_control_capacity")
-				return true
-			}
-		}
-		if data {
-			select {
-			case h.desktopDataSlots <- struct{}{}:
-				defer func() { <-h.desktopDataSlots }()
-			default:
-				failure(w, 429, "desktop_data_capacity")
-				return true
-			}
-		}
 		leaf := r.TLS.PeerCertificates[0]
+		if !h.admitNode(w, leaf) {
+			return true
+		}
+		// Bound active streams and unpaired handshakes before database identity
+		// validation or WebSocket upgrade, globally and per node. This is
+		// separate from browser slots.
+		pool, code, slots := "desktop-control", "desktop_control_capacity", h.desktopControlSlots
+		if data {
+			pool, code, slots = "desktop-data", "desktop_data_capacity", h.desktopDataSlots
+		}
+		release, ok := h.acquireRelay(w, pool, code, slots, leaf)
+		if !ok {
+			return true
+		}
+		defer release()
 		check, end := context.WithTimeout(ctx, 4*time.Second)
 		nodeID, e := h.machines.ValidateTerminalNode(check, leaf)
 		end()
@@ -260,7 +255,13 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	check, end := context.WithTimeout(ctx, 5*time.Second)
 	p, e := h.service.Authenticate(check, cookies[0].Value)
 	if e == nil {
+		if !h.admitPrincipal(w, r, cookies[0].Value, p.User.ID) {
+			end()
+			return true
+		}
 		_, e = h.machines.GetDesktop(check, p, parts[0], parts[2], parts[4])
+	} else if errors.Is(e, auth.ErrUnauthorized) {
+		h.forgetSession(cookies[0].Value)
 	}
 	end()
 	if e != nil {
