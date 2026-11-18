@@ -1,4 +1,5 @@
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -16,6 +17,11 @@ class StageTests(unittest.TestCase):
             self.assertEqual(len(pins), 7)
             self.assertFalse((output / 'config.json').exists())
             self.assertTrue((output / 'config.template.json').is_file())
+            manifest = json.loads((output / 'staging-manifest.json').read_text())
+            self.assertEqual(set(manifest), {'version', 'files', 'live_config_created'})
+            self.assertEqual(manifest['files'], pins)
+            for name, pin in stage.ADAPTER_PINS.items():
+                self.assertEqual(manifest['files'][name], pin)
             with self.assertRaises(ValueError):
                 stage.stage(output)
     def test_foreign_adapter_refuses_before_output(self):

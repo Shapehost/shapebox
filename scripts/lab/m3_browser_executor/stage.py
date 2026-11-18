@@ -9,7 +9,7 @@ import stat
 
 HERE = Path(__file__).resolve().parent
 ADAPTER_PINS = {
-    'persistent_workflow_browser.mjs': '20304c3de7a449a8de53098d89404f7c925849d8f5b5c9615837f13f6376ae04',
+    'persistent_workflow_browser.mjs': 'f63aaf9a7353f67e08e09db14d496302d03ee7c343dde8944ac48054638d8680',
     'snapshot_recovery_browser.mjs': '3d51bd4905bc5d7e17cc0806ed2fdd8d959f5f4a02d513f55adb1b90df828441',
 }
 FILES = ('executor.py', 'guardian.py', 'entry.mjs', 'validate.py', 'README.md')
@@ -44,7 +44,10 @@ def stage(output):
                     profiles=['/ABS/PRIVATE/operator-profile', '/ABS/PRIVATE/viewer-profile', '/ABS/PRIVATE/foreign-profile'],
                     work_dir='/ABS/PRIVATE/new-workflow-run',
                     pins={name: pins[name] for name in ('entry.mjs', 'guardian.py', *ADAPTER_PINS)})
-    for name, value in [('config.template.json', template), ('staging-manifest.json', dict(version=1, adapter_source_commit='c6c46dd74bcda147dfb7bf3f66421db4ad0c6db6', files=pins, live_config_created=False))]:
+    # Provenance is the files' SHA256 values, which the runbook pins together with
+    # the merge commit. A source commit written into this file can never name the
+    # commit that contains it, so none is recorded here.
+    for name, value in [('config.template.json', template), ('staging-manifest.json', dict(version=1, files=pins, live_config_created=False))]:
         fd = os.open(output / name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, 'w') as stream:
             json.dump(value, stream, indent=2)
