@@ -27,6 +27,19 @@ type Env struct {
 	MountID func(path string) (uint64, error)
 	// Fault simulates interruption at named points in tests; nil in production.
 	Fault func(point string) error
+	// cp is the control-plane account as the installation's cp-prepare
+	// receipt records it (plan) or as the reviewed manifest binds it (apply).
+	cp *AccountSpec
+}
+
+// cpAccount returns the bound control-plane account. Before plan has read
+// the receipts no control-plane ID is trusted, so it is the zero account
+// (ID 0 is root's, which every policy here allows anyway).
+func (e *Env) cpAccount() AccountSpec {
+	if e.cp == nil {
+		return AccountSpec{}
+	}
+	return *e.cp
 }
 
 func Production(h Host) *Env {
@@ -58,7 +71,8 @@ func (e *Env) entryPolicy(s EntrySpec) ownerPolicy {
 	case s.Link || strings.HasPrefix(s.Source, UnitDir+"/"):
 		return e.rootOnly()
 	case s.Source == CPEtc:
-		return ownerPolicy{uids: ids(CPUID), gids: map[uint32]bool{e.RootGID: true, CPGID: true}}
+		cp := e.cpAccount()
+		return ownerPolicy{uids: ids(cp.UID), gids: map[uint32]bool{e.RootGID: true, cp.GID: true}}
 	case s.Source == RuntimeRoot:
 		return e.workspacePolicy()
 	case s.Origin == OriginProduct:
@@ -111,18 +125,19 @@ const (
 	HelperSmokeProfile     = ConfigRoot + "/smoke-profile.json"
 )
 
-// serviceIdentities returns the exact identities. helperDelegated is derived
-// at plan time from the installed helper.json (see helperDelegation) and is
-// bound into the manifest: the helper main process is then required in
-// exactly HelperSupervisorCgroup, otherwise in exactly its unit cgroup.
-func serviceIdentities(helperDelegated bool) map[string]ServiceIdentity {
+// serviceIdentities returns the exact identities. cp is the receipt-bound
+// control-plane account. helperDelegated is derived at plan time from the
+// installed helper.json (see helperDelegation) and is bound into the
+// manifest: the helper main process is then required in exactly
+// HelperSupervisorCgroup, otherwise in exactly its unit cgroup.
+func serviceIdentities(cp AccountSpec, helperDelegated bool) map[string]ServiceIdentity {
 	agent := nodeAgentExe()
 	helperCgroup := "/system.slice/" + HelperUnit
 	if helperDelegated {
 		helperCgroup = HelperSupervisorCgroup
 	}
 	return map[string]ServiceIdentity{
-		CPUnit:     {CPUnit, ControlPlaneExe, ControlPlaneSHA256, []string{ControlPlaneExe, "--config", CPConfig, "--terminal-relay", "--desktop-relay", "--file-stream-relay"}, CPUID, CPGID, "/system.slice/" + CPUnit},
+		CPUnit:     {CPUnit, ControlPlaneExe, ControlPlaneSHA256, []string{ControlPlaneExe, "--config", CPConfig, "--terminal-relay", "--desktop-relay", "--file-stream-relay"}, cp.UID, cp.GID, "/system.slice/" + CPUnit},
 		NodeUnit:   {NodeUnit, agent, NodeAgentSHA256, []string{agent, "run", "--ensure-enrolled", "--config", NodeCredentials + "/node.json"}, NodeUID, NodeGID, "/system.slice/" + NodeUnit},
 		HelperUnit: {HelperUnit, agent, NodeAgentSHA256, []string{agent, "helper", "--config", HelperConfig}, 0, NodeGID, helperCgroup},
 	}
@@ -144,7 +159,6 @@ const (
 	RevocationNotReached = "not-reached"
 	DatabaseKeep         = "keep"
 	DatabaseDrop         = "drop"
-	DecisionFile         = Stage + "/revocation-decision.json"
 	decisionValue        = "teardown_without_revocation"
 )
 
@@ -157,6 +171,7 @@ type ManifestEntry struct {
 type Manifest struct {
 	Version             int                          `json:"version"`
 	Scope               string                       `json:"scope"`
+	Installation        string                       `json:"installation"`
 	Hostname            string                       `json:"hostname"`
 	VMUUID              string                       `json:"vm_uuid"`
 	BootID              string                       `json:"boot_id"`
@@ -167,6 +182,8 @@ type Manifest struct {
 	ReceiptSHA256       map[string]string            `json:"install_receipts_sha256"`
 	Catalog             DatabaseCatalog              `json:"database_catalog"`
 	ControlPlane        ControlPlaneState            `json:"control_plane"`
+	CPAccount           AccountSpec                  `json:"control_plane_account"`
+	RelayProjectPercent int                          `json:"relay_project_percent"`
 	Services            map[string]ServiceIdentity   `json:"services"`
 	HelperDelegated     bool                         `json:"helper_delegated_cgroup"`
 	HelperConfigSHA256  string                       `json:"helper_config_sha256"`
@@ -199,6 +216,9 @@ func (e *Env) checkIdentity(ctx context.Context) error {
 	id, err := e.Host.Identity(ctx)
 	if err != nil {
 		return err
+	}
+	if selected == nil {
+		return errors.New("no installation selected")
 	}
 	if id.Hostname != Hostname || id.ProductUUID != VMUUID {
 		return fmt.Errorf("wrong host %q uuid %q", id.Hostname, id.ProductUUID)
@@ -251,10 +271,48 @@ func loadedFrom(name string) func(UnitState) bool {
 
 func stopped(u UnitState) bool { return u.ActiveState == "inactive" && u.MainPID == 0 }
 
-// restarting is a unit waiting in Restart=on-failure with no process, as a
-// revoked node agent may be; a stop ends the cycle.
-func restarting(u UnitState) bool {
-	return u.MainPID == 0 && ((u.ActiveState == "activating" && u.SubState == "auto-restart") || u.ActiveState == "failed")
+func running(u UnitState) bool { return u.ActiveState == "active" && u.SubState == "running" }
+
+// cleanlyStopped is a unit that was stopped (or never started) and has no
+// process.
+func cleanlyStopped(u UnitState) bool {
+	return u.ActiveState == "inactive" && u.SubState == "dead" && u.MainPID == 0
+}
+
+// revokedNodeDown is the exact form of a node unit whose agent stopped after
+// its node was revoked, with no process: the agent exits ("node agent failed:
+// control-plane request failed") and Restart=on-failure retries it until
+// StartLimitBurst leaves the unit failed (the 19 November node after F/C).
+// It may also be caught between two attempts (activating/auto-restart) or
+// already stopped (inactive/dead). A stop ends a pending restart; a failed
+// unit is reset after the stop (verifyServiceGone). Only the node unit, and
+// only with --revocation revoked, may be in this form; any other
+// active/sub-state pair or a main process refuses.
+func revokedNodeDown(u UnitState) bool {
+	if u.MainPID != 0 {
+		return false
+	}
+	switch u.ActiveState + "/" + u.SubState {
+	case "inactive/dead", "failed/failed", "activating/auto-restart":
+		return true
+	}
+	return false
+}
+
+// installUnitAccepted is the plan and guard rule for a node or helper unit
+// that this run has not stopped yet: running its exact identity (checked by
+// liveServices), or the node, revoked, in revokedNodeDown form, or the helper
+// cleanly stopped.
+func installUnitAccepted(unit string, u UnitState, revoked bool) bool {
+	switch unit {
+	case NodeUnit:
+		return running(u) || (revoked && revokedNodeDown(u))
+	case HelperUnit:
+		return running(u) || cleanlyStopped(u)
+	case CPUnit:
+		return running(u)
+	}
+	return false
 }
 
 func notEnabled(u UnitState) bool {
@@ -298,14 +356,19 @@ func sameIdentity(p Process, id ServiceIdentity) bool {
 
 var ownedCgroups = []string{"/system.slice/" + CPUnit, "/system.slice/" + HelperUnit, "/system.slice/" + NodeUnit, "/system.slice/" + NetworkUnit, "/agents-cloud-m0", "/agents-cloud-helper-smoke", "/agents-cloud-helper-persistent", fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)}
 
-var ownedText = []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, "/var/lib/agents-cloud-m3", NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser}
+func ownedText() []string {
+	return []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, "/var/lib/agents-cloud-m3", NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser}
+}
 
-func ownedReason(p Process, ancestor bool) string {
+// ownedReason classifies a process as belonging to the installation. cp is
+// the receipt-bound control-plane account; before it is known (zero) only
+// the fixed IDs apply.
+func ownedReason(p Process, ancestor bool, cp AccountSpec) string {
 	owned := func(id uint32, gid bool) bool {
-		if id == NodeUID || id == SmokeUID || id == CPUID || id == ForwardUID || runtimeID(id) {
+		if id == NodeUID || id == SmokeUID || id == ForwardUID || runtimeID(id) || (cp.UID != 0 && id == cp.UID) {
 			return true
 		}
-		return gid && id == ForwardGID
+		return gid && (id == ForwardGID || (cp.GID != 0 && id == cp.GID))
 	}
 	for _, id := range p.UIDs {
 		if owned(id, false) {
@@ -333,7 +396,7 @@ func ownedReason(p Process, ancestor bool) string {
 	}
 	if !ancestor {
 		joined := strings.Join(p.Cmdline, "\x00")
-		for _, s := range ownedText {
+		for _, s := range ownedText() {
 			if strings.Contains(joined, s) {
 				return "references installation path or account"
 			}
@@ -342,10 +405,13 @@ func ownedReason(p Process, ancestor bool) string {
 	return ""
 }
 
-// liveServices validates every installation service that has not been
-// stopped by this run: an active unit must run exactly its identity; a unit
-// already stopped must have no main process. It returns the allowed PIDs.
-func (e *Env) liveServices(ctx context.Context, ids map[string]ServiceIdentity, mustBeStopped map[string]bool) (map[int]uint64, error) {
+// liveServices validates every installation service. A unit this run has
+// stopped must have no main process (a failed one is reset by its stop step);
+// a unit whose stop began (stopping) may have none. Any other unit must be in
+// an accepted form (installUnitAccepted, which depends on whether the plan
+// says the node is revoked) and, when running, run exactly its identity. It
+// returns the allowed PIDs.
+func (e *Env) liveServices(ctx context.Context, ids map[string]ServiceIdentity, mustBeStopped, stopping map[string]bool, revoked bool) (map[int]uint64, error) {
 	allowed := map[int]uint64{}
 	procs, err := e.Host.Processes()
 	if err != nil {
@@ -360,13 +426,23 @@ func (e *Env) liveServices(ctx context.Context, ids map[string]ServiceIdentity, 
 		if err != nil {
 			return nil, err
 		}
-		if mustBeStopped[unit] || u.ActiveState != "active" {
-			if !stopped(u) && !(u.ActiveState == "failed" && u.MainPID == 0) && !(!mustBeStopped[unit] && restarting(u)) {
+		down := stopped(u) || (u.ActiveState == "failed" && u.MainPID == 0)
+		if mustBeStopped[unit] {
+			if !down {
 				return nil, fmt.Errorf("%s is not stopped: %s/%s pid %d", unit, u.ActiveState, u.SubState, u.MainPID)
 			}
 			continue
 		}
-		if u.SubState != "running" || u.MainPID <= 1 {
+		if stopping[unit] && down {
+			continue
+		}
+		if !installUnitAccepted(unit, u, revoked) {
+			return nil, fmt.Errorf("%s is in an unaccepted state: %s/%s pid %d", unit, u.ActiveState, u.SubState, u.MainPID)
+		}
+		if !running(u) {
+			continue
+		}
+		if u.MainPID <= 1 {
 			return nil, fmt.Errorf("%s is not running steadily: %s pid %d", unit, u.SubState, u.MainPID)
 		}
 		id, known := ids[unit]
@@ -406,7 +482,7 @@ func (e *Env) processGuard(allowed map[int]uint64) error {
 		if ticks, ok := allowed[p.PID]; ok && ticks == p.StartTicks {
 			continue
 		}
-		if r := ownedReason(p, ancestors[p.PID]); r != "" {
+		if r := ownedReason(p, ancestors[p.PID], e.cpAccount()); r != "" {
 			return fmt.Errorf("refusing owned or unexpected process %d (%s): %s", p.PID, filepath.Base(p.Exe), r)
 		}
 	}
@@ -661,8 +737,8 @@ func (e *Env) checkUnrelated(ctx context.Context, m *Manifest) error {
 }
 
 // guard is re-run before every mutating step. mustBeStopped names the units
-// this run has already stopped.
-func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped map[string]bool, forwarding json.RawMessage) error {
+// this run has already stopped, stopping those whose stop it has begun.
+func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped, stopping map[string]bool, forwarding json.RawMessage) error {
 	if err := e.checkIdentity(ctx); err != nil {
 		return err
 	}
@@ -678,7 +754,7 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped map[string]b
 	if err := e.checkUnrelated(ctx, m); err != nil {
 		return err
 	}
-	allowed, err := e.liveServices(ctx, m.Services, mustBeStopped)
+	allowed, err := e.liveServices(ctx, m.Services, mustBeStopped, stopping, m.Revocation == RevocationRevoked)
 	if err != nil {
 		return err
 	}

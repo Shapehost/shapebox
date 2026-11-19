@@ -64,10 +64,13 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if err = e.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
 		return nil, err
 	}
-	if m.Version != ManifestVersion || m.Scope != scope || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
+	if m.Version != ManifestVersion || m.Scope != scope || m.Installation != ArchiveID || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
 		return nil, errors.New("manifest is not bound to this teardown")
 	}
-	if !reflect.DeepEqual(m.Services, serviceIdentities(m.HelperDelegated)) || !hexPin.MatchString(m.HelperConfigSHA256) {
+	if m.CPAccount.Name != CPUser || !validCPAccount(m.CPAccount) || m.RelayProjectPercent != selected.RelayProjectPercent {
+		return nil, errors.New("manifest control-plane account or relay share differs")
+	}
+	if !reflect.DeepEqual(m.Services, serviceIdentities(m.CPAccount, m.HelperDelegated)) || !hexPin.MatchString(m.HelperConfigSHA256) {
 		return nil, errors.New("manifest service identities differ")
 	}
 	if m.Database != DatabaseKeep && m.Database != DatabaseDrop {
@@ -85,10 +88,10 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	default:
 		return nil, errors.New("manifest revocation binding differs")
 	}
-	if len(m.Accounts) != len(Accounts()) {
+	if len(m.Accounts) != len(Accounts(m.CPAccount)) {
 		return nil, errors.New("manifest accounts differ")
 	}
-	for i, spec := range Accounts() {
+	for i, spec := range Accounts(m.CPAccount) {
 		if !equalAccount(m.Accounts[i], expectedAccount(spec)) {
 			return nil, errors.New("manifest accounts differ")
 		}
@@ -102,10 +105,10 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 			return nil, errors.New("manifest allowlist differs")
 		}
 	}
-	if len(m.Listings) != len(preservedListings) {
+	if len(m.Listings) != len(preservedListings()) {
 		return nil, errors.New("manifest listing set differs")
 	}
-	for _, d := range preservedListings {
+	for _, d := range preservedListings() {
 		if _, ok := m.Listings[d]; !ok {
 			return nil, errors.New("manifest listing set differs")
 		}
@@ -116,7 +119,49 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if !helperBindingConsistent(&m) {
 		return nil, errors.New("manifest helper configuration binding differs")
 	}
+	if !installRecordConsistent(&m) {
+		return nil, errors.New("manifest install journal or receipt binding differs")
+	}
 	return &m, nil
+}
+
+// installRecordConsistent re-checks, at apply, what plan derived from the
+// install journal and receipts: the journal hash plan printed for review (the
+// only record of it for an installation that never recorded one) and the
+// receipt hashes are exactly the ones the manifest's own inventory of the
+// install state holds, the receipts carry the installation's pins, and the
+// journal binding has the expected length and ticket source. The inventory
+// itself is re-taken against the manifest before every mutating step
+// (verifyEntries), so the receipt's install_journal_sha256 is the file's.
+func installRecordConsistent(m *Manifest) bool {
+	var inv Inventory
+	n := 0
+	for _, en := range m.Entries {
+		if en.Source == InstallState {
+			inv, n = en.Inventory, n+1
+		}
+	}
+	if n != 1 || inv == nil {
+		return false
+	}
+	j, ok := inv["journal.jsonl"]
+	if !ok || j.Kind != "file" || !hexPin.MatchString(m.Journal.SHA256) || j.SHA256 != m.Journal.SHA256 || !strings.HasPrefix(m.Journal.SHA256, JournalPrefix) || m.Journal.Lines != len(ExpectedJournal()) {
+		return false
+	}
+	if selected.TicketSource != "" && m.Journal.TicketSource != selected.TicketSource {
+		return false
+	}
+	if len(m.ReceiptSHA256) != len(ReceiptPrefixes) {
+		return false
+	}
+	for name, prefix := range ReceiptPrefixes {
+		got := m.ReceiptSHA256[name]
+		r, ok := inv[name+".json"]
+		if !ok || r.Kind != "file" || !hexPin.MatchString(got) || !strings.HasPrefix(got, prefix) || r.SHA256 != got {
+			return false
+		}
+	}
+	return true
 }
 
 // helperBindingConsistent re-checks, at apply, what plan derived from one read
@@ -206,6 +251,21 @@ func stopStepFor(unit string) string {
 	return stepCPStop
 }
 
+// stoppingUnits is the set of installation units whose stop this run has
+// begun (an intent record) without completing it: after an interruption such
+// a unit may already be stopped, which its step then verifies.
+func (e *Env) stoppingUnits(sha string) (map[string]bool, error) {
+	out := map[string]bool{}
+	for _, u := range installUnits {
+		ok, _, err := e.readStep(stopStepFor(u), "intent", sha)
+		if err != nil {
+			return nil, err
+		}
+		out[u] = ok
+	}
+	return out, nil
+}
+
 // stoppedUnits is the set of installation units this run has stopped.
 func (e *Env) stoppedUnits(sha string) (map[string]bool, error) {
 	out := map[string]bool{}
@@ -240,12 +300,14 @@ type DumpRecord struct {
 type Receipt struct {
 	Version              int                 `json:"version"`
 	Scope                string              `json:"scope"`
+	Installation         string              `json:"installation"`
 	VMUUID               string              `json:"vm_uuid"`
 	BootID               string              `json:"boot_id"`
 	ManifestSHA256       string              `json:"manifest_sha256"`
 	InstallJournalSHA256 string              `json:"install_journal_sha256"`
 	Revocation           string              `json:"revocation"`
 	NodeRevoked          bool                `json:"node_revoked"`
+	CPAccount            AccountSpec         `json:"control_plane_account"`
 	Decision             *RevocationDecision `json:"revocation_decision,omitempty"`
 	ControlPlane         ControlPlaneState   `json:"control_plane_at_plan"`
 	StoppedUnits         []string            `json:"stopped_units"`
@@ -284,6 +346,8 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 	if err != nil {
 		return nil, err
 	}
+	cp := m.CPAccount
+	e.cp = &cp
 	steps := e.path(StateDir + "/" + stepsDirName)
 	if ok, err := exists(steps); err != nil {
 		return nil, err
@@ -334,7 +398,7 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 	if err = e.stepUnitsUnloaded(ctx, m, sha, fwd.Snapshot); err != nil {
 		return nil, fmt.Errorf("%s: %w", stepUnitsUnloaded, err)
 	}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(m.CPAccount) {
 		if err = e.stepAccount(ctx, m, sha, fwd.Snapshot, a); err != nil {
 			return nil, fmt.Errorf("%s: %w", accountStep(a.Name), err)
 		}
@@ -347,7 +411,11 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 	if err != nil {
 		return err
 	}
-	return e.guard(ctx, m, st, fwd)
+	stopping, err := e.stoppingUnits(sha)
+	if err != nil {
+		return err
+	}
+	return e.guard(ctx, m, st, stopping, fwd)
 }
 
 // stepRecheck re-reads the typed control-plane state before anything stops:
@@ -405,7 +473,7 @@ func (e *Env) verifyServiceGone(ctx context.Context, unit string) error {
 	}
 	// Exe and command line do not depend on the helper delegation; the
 	// unit cgroup check below covers the delegated children too.
-	id := serviceIdentities(false)[unit]
+	id := serviceIdentities(e.cpAccount(), false)[unit]
 	cg := "/system.slice/" + unit
 	procs, err := e.Host.Processes()
 	if err != nil {
@@ -478,7 +546,7 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 		return err
 	}
 	st[unit] = true
-	allowed, err := e.liveServices(ctx, m.Services, st)
+	allowed, err := e.liveServices(ctx, m.Services, st, nil, m.Revocation == RevocationRevoked)
 	if err != nil {
 		return err
 	}
@@ -893,7 +961,12 @@ func (e *Env) expectedInventory(en ManifestEntry, fwd forwardingResult, settled 
 // rollback and the rolled-back journal after it).
 func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inventory, error) {
 	settled := map[string]Inventory{}
-	shapes := toolShapes(&Receipts{})
+	// Only the service-state trees are shape-checked here (the runtime root);
+	// the receipt-bound hashes were checked at plan and the trees compared
+	// with the plan inventory.
+	rc := &Receipts{}
+	rc.CP.Account.UID, rc.CP.Account.GID = m.CPAccount.UID, m.CPAccount.GID
+	shapes := toolShapes(rc)
 	for _, en := range m.Entries {
 		if !en.Present {
 			if ok, err := exists(e.path(en.Source)); err != nil || ok {
@@ -1363,7 +1436,7 @@ func (e *Env) stepAccount(ctx context.Context, m *Manifest, sha string, fwd json
 		if err != nil {
 			return err
 		}
-		a, err := e.Host.Account(ctx, spec.Name)
+		a, err := e.Host.Account(ctx, spec)
 		if err != nil || !a.absent() {
 			return fmt.Errorf("account %s reappeared", spec.Name)
 		}
@@ -1384,7 +1457,7 @@ func (e *Env) stepAccount(ctx context.Context, m *Manifest, sha string, fwd json
 	if ok, err := exists(e.path(spec.Home)); err != nil || ok {
 		return fmt.Errorf("account home %s exists", spec.Home)
 	}
-	a, err := e.Host.Account(ctx, spec.Name)
+	a, err := e.Host.Account(ctx, spec)
 	if err != nil {
 		return err
 	}
@@ -1406,7 +1479,7 @@ func (e *Env) stepAccount(ctx context.Context, m *Manifest, sha string, fwd json
 		if err = e.fault("account:after-userdel:" + spec.Name); err != nil {
 			return err
 		}
-		if a, err = e.Host.Account(ctx, spec.Name); err != nil {
+		if a, err = e.Host.Account(ctx, spec); err != nil {
 			return err
 		}
 	}
@@ -1420,7 +1493,7 @@ func (e *Env) stepAccount(ctx context.Context, m *Manifest, sha string, fwd json
 		if err = e.Host.RemoveAccount(ctx, "group", spec.Name); err != nil {
 			return err
 		}
-		if a, err = e.Host.Account(ctx, spec.Name); err != nil {
+		if a, err = e.Host.Account(ctx, spec); err != nil {
 			return err
 		}
 	}
@@ -1435,7 +1508,7 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 	for _, u := range installUnits {
 		all[u] = true
 	}
-	if err := e.guard(ctx, m, all, fwd.Snapshot); err != nil {
+	if err := e.guard(ctx, m, all, nil, fwd.Snapshot); err != nil {
 		return nil, err
 	}
 	for _, u := range []string{CPUnit, NodeUnit, HelperUnit} {
@@ -1455,8 +1528,8 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 		}
 	}
 	var removed []string
-	for _, spec := range Accounts() {
-		a, err := e.Host.Account(ctx, spec.Name)
+	for _, spec := range Accounts(m.CPAccount) {
+		a, err := e.Host.Account(ctx, spec)
 		if err != nil || !a.absent() {
 			return nil, fmt.Errorf("account %s remains", spec.Name)
 		}
@@ -1507,8 +1580,8 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 	}
 	revoked := m.Revocation == RevocationRevoked
 	r := &Receipt{
-		Version: ReceiptVersion, Scope: scope, VMUUID: VMUUID, BootID: BootID, ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
-		Revocation: m.Revocation, NodeRevoked: revoked, Decision: m.Decision, ControlPlane: m.ControlPlane, StoppedUnits: installUnits,
+		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: BootID, ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
+		Revocation: m.Revocation, NodeRevoked: revoked, CPAccount: m.CPAccount, Decision: m.Decision, ControlPlane: m.ControlPlane, StoppedUnits: installUnits,
 		ForwardingSnapshot: fwd.Snapshot, DatabaseDump: dump, Database: m.Database, DatabasePresent: keep, SSHDReloaded: reloaded,
 		SSHDOthersUnchanged: true, Archived: archived, Anchors: anchors, AccountsRemoved: removed, ServicesAbsent: true,
 		InstallPathsAbsent: true, ListenerAbsent: true, ForwardingRemoved: true, LeftInPlace: LeftInPlace, RunningServicesAdded: added,

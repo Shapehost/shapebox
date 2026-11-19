@@ -35,6 +35,11 @@ func upTo(r rule) rule                { r.Max = true; return r }
 func toolShapes(rc *Receipts) map[string]map[string]rule {
 	const root = 0
 	in := rc.Node.Inputs
+	cpUID, cpGID := rc.CP.Account.UID, rc.CP.Account.GID
+	key := file(root, root, selected.ToolKeyMode)
+	if selected.ToolKeySHA256 != "" {
+		key = pinned(key, selected.ToolKeySHA256)
+	}
 	return map[string]map[string]rule{
 		SSHDFragment: {".": pinned(file(root, root, 0o644), FragmentSHA256)},
 		ForwardHome: {
@@ -44,19 +49,19 @@ func toolShapes(rc *Receipts) map[string]map[string]rule {
 		},
 		UnitDir + "/" + CPUnit: {".": pinned(file(root, root, 0o644), CPUnitSHA256)},
 		CPEtc: {
-			".":                          dir(root, CPGID, 0o750),
-			"control-plane.json":         pinned(file(root, CPGID, 0o640), rc.CP.Config),
+			".":                          dir(root, cpGID, 0o750),
+			"control-plane.json":         pinned(file(root, cpGID, 0o640), rc.CP.Config),
 			"server-ca.pem":              pinned(file(root, root, 0o644), rc.CP.ServerCA),
 			"node-ca.pem":                pinned(file(root, root, 0o644), rc.CP.NodeCA),
-			"private":                    dir(CPUID, CPGID, 0o700),
-			"private/database-url":       file(CPUID, CPGID, 0o600),
-			"private/server.pem":         pinned(file(CPUID, CPGID, 0o600), rc.CP.ServerCert),
-			"private/server-key.pem":     file(CPUID, CPGID, 0o600),
-			"private/node-ca":            dir(CPUID, CPGID, 0o700),
-			"private/node-ca/ca.pem":     pinned(file(CPUID, CPGID, 0o600), rc.CP.NodeCA),
-			"private/node-ca/ca-key.pem": file(CPUID, CPGID, 0o600),
-			"private/execution.key":      upTo(file(CPUID, CPGID, 0o600)),
-			"private/bootstrap.token":    file(CPUID, CPGID, 0o600),
+			"private":                    dir(cpUID, cpGID, 0o700),
+			"private/database-url":       file(cpUID, cpGID, 0o600),
+			"private/server.pem":         pinned(file(cpUID, cpGID, 0o600), rc.CP.ServerCert),
+			"private/server-key.pem":     file(cpUID, cpGID, 0o600),
+			"private/node-ca":            dir(cpUID, cpGID, 0o700),
+			"private/node-ca/ca.pem":     pinned(file(cpUID, cpGID, 0o600), rc.CP.NodeCA),
+			"private/node-ca/ca-key.pem": file(cpUID, cpGID, 0o600),
+			"private/execution.key":      upTo(file(cpUID, cpGID, 0o600)),
+			"private/bootstrap.token":    file(cpUID, cpGID, 0o600),
 		},
 		CPOpt: {
 			".":                 dir(root, root, 0o755),
@@ -97,7 +102,7 @@ func toolShapes(rc *Receipts) map[string]map[string]rule {
 		ToolDir: {
 			".":                        dir(root, root, 0o700),
 			"m3_lab02_install.py":      pinned(file(root, root, 0o400), ToolSHA256),
-			"m3-forward.pub":           file(root, root, 0o666),
+			"m3-forward.pub":           key,
 			"test_m3_lab02_install.py": func() rule { r := pinned(file(root, root, 0o400), ToolTestSHA256); r.Optional = true; return r }(),
 		},
 		InstallState: {
@@ -167,7 +172,8 @@ func (e *Env) checkShape(source string, inv Inventory, rules map[string]rule) er
 	return nil
 }
 
-// checkUploadedKey requires the 0666 uploaded public key to be the single
+// checkUploadedKey requires the uploaded public key (mode and, when pinned,
+// bytes per the installation: toolShapes) to be the single
 // ed25519 key that authorized_keys restricts.
 func (e *Env) checkUploadedKey() error {
 	pub, err := e.readSmall(ToolDir + "/m3-forward.pub")

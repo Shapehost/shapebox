@@ -27,6 +27,16 @@ verifiers), plus `renameat2` and statx mount identities. It also reuses the
 reviewed d03d archive, journal and refusal design and its fake-host test
 harness. The install tool stays pinned at `6754ca3c…` and unchanged.
 
+**19 November installation (fresh cycle):** this document describes the
+18 November installation and revisions up to r2. The installation made in
+fresh-cycle phase D on 19 November (node `fb235e48…`, tool `f18bcf15…`) is
+torn down by revision **r3** with its own bindings and payloads: see
+[Fresh-cycle 2 teardown](m3-lab02-fresh-cycle.md#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3).
+r3 keeps every step, refusal and the interruption procedure below; it reads the
+control-plane account from the `cp-prepare` receipt and accepts the revoked
+node unit only in its exact no-process forms. The table below stays the
+18 November installation's (`Install20261118` in `internal/m3teardown/spec.go`).
+
 ## Fixed bindings
 
 The tool refuses to plan or apply unless all of these match.

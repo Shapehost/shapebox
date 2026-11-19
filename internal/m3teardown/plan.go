@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -245,9 +246,75 @@ func (e *Env) readDecision() (*RevocationDecision, Inventory, error) {
 	return &d, inv, nil
 }
 
+// installRecord reads and checks the install tool's journal and its four
+// receipts (read-only) and records their hashes in the manifest.
+func (e *Env) installRecord(m *Manifest) (*Receipts, error) {
+	jr, err := e.fileRecord(InstallJournal, e.rootOnly())
+	if err != nil {
+		return nil, err
+	}
+	raw, err := e.readSmallBounded(InstallJournal, jr)
+	if err != nil {
+		return nil, err
+	}
+	if m.Journal, err = checkJournal(raw); err != nil {
+		return nil, err
+	}
+	if ok, err := exists(e.path(m.Journal.TicketSource)); err != nil || ok {
+		return nil, fmt.Errorf("uploaded ticket source still exists: %s", m.Journal.TicketSource)
+	}
+	rc := &Receipts{}
+	names := make([]string, 0, len(ReceiptPrefixes))
+	for name := range ReceiptPrefixes {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		prefix := ReceiptPrefixes[name]
+		r, err := e.readJSON(InstallState+"/"+name+".json", e.rootOnly(), 0o400, rc.target(name))
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(r.SHA256, prefix) {
+			return nil, fmt.Errorf("install receipt %s sha256 %s does not match the recorded %s…", name, r.SHA256, prefix)
+		}
+		m.ReceiptSHA256[name] = r.SHA256
+	}
+	if err = checkReceipts(rc, m.Journal.TicketSource); err != nil {
+		return nil, err
+	}
+	return rc, nil
+}
+
+// checkRelayInput requires the node input configuration (root 0600, bound by
+// the node-prepare receipt's input hash) to carry exactly the installation's
+// relay_project_percent, or no such key when the tool wrote none. Only that
+// key is interpreted, and nothing from the file is printed.
+func (e *Env) checkRelayInput() error {
+	var cfg map[string]json.RawMessage
+	if _, err := e.readJSON(InputEtc+"/node.json", e.rootOnly(), 0o600, &cfg); err != nil {
+		return fmt.Errorf("node input configuration: %w", err)
+	}
+	raw, ok := cfg["relay_project_percent"]
+	want := selected.RelayProjectPercent
+	if want == 0 {
+		if ok {
+			return errors.New("node input configuration names a relay share the installation did not record")
+		}
+		return nil
+	}
+	if !ok || strings.TrimSpace(string(raw)) != strconv.Itoa(want) {
+		return errors.New("node input configuration relay_project_percent differs from the installation")
+	}
+	return nil
+}
+
 // Plan verifies the exact current state and writes the private manifest. It
 // performs no service, network, database, account or archive action.
 func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error) {
+	if selected == nil {
+		return "", nil, errors.New("no installation selected")
+	}
 	if o.BootID != BootID {
 		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)
 	}
@@ -276,8 +343,18 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if err = e.checkIdentity(ctx); err != nil {
 		return "", nil, err
 	}
-	m := &Manifest{Version: ManifestVersion, Scope: scope, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
+	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
+
+	// Install tool journal and receipts first: the control-plane account's
+	// IDs come from the cp-prepare receipt, and every process and ownership
+	// check below uses them.
+	rc, err := e.installRecord(m)
+	if err != nil {
+		return "", nil, err
+	}
+	cp := cpAccount(rc.CP.Account.UID, rc.CP.Account.GID)
+	e.cp, m.CPAccount, m.RelayProjectPercent = &cp, cp, selected.RelayProjectPercent
 	decisionPresent, err := exists(e.path(DecisionFile))
 	if err != nil {
 		return "", nil, err
@@ -292,17 +369,31 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, errors.New("a revocation decision exists but the plan says revoked; remove the ambiguity before planning")
 	}
 
-	// Units and running services.
+	// Units and running services. The node unit may be down only in the
+	// exact revoked form, and only when the plan says revoked; the typed
+	// snapshot below then has to show the node Revoked (a read-only
+	// observation; the teardown never revokes).
+	revoked := o.Revocation == RevocationRevoked
 	if m.Units[CPUnit], err = e.unitIs(ctx, CPUnit, func(u UnitState) bool {
-		return loadedFrom(CPUnit)(u) && u.ActiveState == "active" && u.SubState == "running" && u.UnitFileState == "enabled" && stopIsolated(u)
+		return loadedFrom(CPUnit)(u) && running(u) && u.UnitFileState == "enabled" && stopIsolated(u)
 	}); err != nil {
 		return "", nil, err
 	}
 	for _, n := range []string{NodeUnit, HelperUnit} {
 		if m.Units[n], err = e.unitIs(ctx, n, func(u UnitState) bool {
-			return loadedFrom(n)(u) && notEnabled(u) && stopIsolated(u) && ((u.ActiveState == "active" && u.SubState == "running") || stopped(u) || restarting(u))
+			return loadedFrom(n)(u) && notEnabled(u) && stopIsolated(u) && installUnitAccepted(n, u, revoked)
 		}); err != nil {
 			return "", nil, err
+		}
+	}
+	// A unit that has finished (failed or inactive) has had its runtime
+	// data removed by systemd; its stop step requires that, so a leftover
+	// refuses here rather than after the stop.
+	for unit, dir := range map[string]string{NodeUnit: NodeCredentials, HelperUnit: HelperRuntimeDir} {
+		if u := m.Units[unit]; u.ActiveState == "failed" || u.ActiveState == "inactive" {
+			if ok, err := exists(e.path(dir)); err != nil || ok {
+				return "", nil, fmt.Errorf("%s is %s but %s remains", unit, u.ActiveState, dir)
+			}
 		}
 	}
 	if m.Units[NetworkUnit], err = e.unitIs(ctx, NetworkUnit, func(u UnitState) bool {
@@ -315,8 +406,8 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if m.HelperDelegated, m.HelperConfigSHA256, err = e.helperDelegation(); err != nil {
 		return "", nil, err
 	}
-	m.Services = serviceIdentities(m.HelperDelegated)
-	allowed, err := e.liveServices(ctx, m.Services, nil)
+	m.Services = serviceIdentities(cp, m.HelperDelegated)
+	allowed, err := e.liveServices(ctx, m.Services, nil, nil, revoked)
 	if err != nil {
 		return "", nil, err
 	}
@@ -352,36 +443,10 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 
-	// Install tool journal and receipts.
-	jr, err := e.fileRecord(InstallJournal, e.rootOnly())
-	if err != nil {
+	if err = e.checkRelayInput(); err != nil {
 		return "", nil, err
 	}
-	raw, err := e.readSmallBounded(InstallJournal, jr)
-	if err != nil {
-		return "", nil, err
-	}
-	if m.Journal, err = checkJournal(raw); err != nil {
-		return "", nil, err
-	}
-	if ok, err := exists(e.path(m.Journal.TicketSource)); err != nil || ok {
-		return "", nil, fmt.Errorf("uploaded ticket source still exists: %s", m.Journal.TicketSource)
-	}
-	var rc Receipts
-	for name, prefix := range ReceiptPrefixes {
-		r, err := e.readJSON(InstallState+"/"+name+".json", e.rootOnly(), 0o400, rc.target(name))
-		if err != nil {
-			return "", nil, err
-		}
-		if !strings.HasPrefix(r.SHA256, prefix) {
-			return "", nil, fmt.Errorf("install receipt %s sha256 %s does not match the recorded %s…", name, r.SHA256, prefix)
-		}
-		m.ReceiptSHA256[name] = r.SHA256
-	}
-	if err = checkReceipts(&rc, m.Journal.TicketSource); err != nil {
-		return "", nil, err
-	}
-	shapes := toolShapes(&rc)
+	shapes := toolShapes(rc)
 
 	// Every allowlisted path.
 	for _, s := range Allowlist() {
@@ -463,8 +528,8 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}
 
 	// Accounts.
-	for _, spec := range Accounts() {
-		a, err := e.Host.Account(ctx, spec.Name)
+	for _, spec := range Accounts(cp) {
+		a, err := e.Host.Account(ctx, spec)
 		if err != nil {
 			return "", nil, err
 		}
@@ -482,9 +547,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 
 	// Unrelated listings and ownership that account removal would orphan.
 	owned := func(r Record) bool {
-		return r.UID == ForwardUID || r.UID == CPUID || r.UID == NodeUID || r.GID == ForwardGID || r.GID == CPGID || r.GID == NodeGID
+		return r.UID == ForwardUID || r.UID == cp.UID || r.UID == NodeUID || r.GID == ForwardGID || r.GID == cp.GID || r.GID == NodeGID
 	}
-	for _, d := range preservedListings {
+	for _, d := range preservedListings() {
 		if m.Listings[d], err = e.listing(d); err != nil {
 			return "", nil, err
 		}
