@@ -1,0 +1,301 @@
+# lab02 QGA payload (read-only): runtime ownership on lab02 for the M5 installed
+# transition (docs/runbooks/m5-lab02-installed-transition.md, E.4, F.3, G, H.2,
+# J.1 and K.3). Nothing is required. Optional prepended value:
+#   OPERATION=<32 hex>   list only the runtime journals whose name starts with this
+#        operation ID (default: every journal, bounded)
+#
+# It prints:
+# - the helper, node and network units: state, MainPID, NRestarts, start time and
+#   control group, the main process's executable path and SHA-256, and the unit
+#   cgroup's inode (H.2 records the helper cgroup inode before and after the handoff);
+# - the helper's delegated cgroup tree (/sys/fs/cgroup/system.slice/
+#   agents-cloud-helper.service, three levels, 48 cgroups): inode and process count;
+# - every jailer and firecracker process: PID, PPID, real and effective UID/GID,
+#   start ticks, cgroup and that cgroup's inode, /dev/kvm descriptor count and the
+#   arguments, reduced to the helper's known jailer/Firecracker flags and values of
+#   a fixed form (anything else prints as --<other> or <value>); its environment
+#   is never read;
+# - every process holding a /dev/kvm descriptor, and every process whose UID is in
+#   the helper's runtime UID range (runtime_capacity.uid_base .. +1023);
+# - the root workspace's fleet routing entries, and the runtime journals
+#   (persistent-ownership/*.prepared.json, *.launched.json and the rest of that
+#   directory) of the unowned root workspace and of every fleet owner workspace
+#   <workspace>/fleet/<owner> (the installed helper's persistent fleet keeps each
+#   machine's journals there, internal/hostruntime/fleet.go PersistentFleet.manager;
+#   at most 64 owners): names, owner, mode and size, never contents; then
+#   persistent_ownership_total with the prepared and launched counts over all of
+#   them (selected by OPERATION when it is given).
+# Output is bounded. It writes nothing.
+set -u
+refuse() { echo "refused: $*"; exit 2; }
+if [ -n "${OPERATION+set}" ]; then
+  [[ $OPERATION =~ ^[0-9a-f]{32}$ ]] || refuse 'OPERATION must be prepended as 32 lowercase hex'
+fi
+[ "$(id -u)" = 0 ] || refuse 'run as root'
+[ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
+[ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
+date -u +%FT%TZ
+echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
+echo ===UNITS
+for u in agents-cloud-helper.service agents-cloud-node.service agents-cloud-network.service; do
+  systemctl show -p Id,ActiveState,SubState,MainPID,NRestarts,ExecMainStartTimestamp,ControlGroup "$u" | grep -v '^$' | cut -c1-300 | head -n 8 | paste -s -d ' ' -
+done
+python3 -I - /etc/agents-cloud-services/helper.json /etc/agents-cloud-services/smoke-profile.json "${OPERATION:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=320{print} END{if(NR>320)print "output_truncated="NR-320}'
+import hashlib, json, os, re, stat, subprocess, sys
+helper_path, profile_path, operation = sys.argv[1:4]
+CG = '/sys/fs/cgroup/'
+PROC = '/proc/'
+DELEGATED = 'system.slice/agents-cloud-helper.service'
+PATH = re.compile(r'/[A-Za-z0-9._/@:+-]{0,254}')
+
+
+def read(path, limit):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size < 1 or st.st_size > limit:
+            raise ValueError('not_a_bounded_regular_file')
+        return os.read(fd, limit + 1)[:limit]
+    finally:
+        os.close(fd)
+
+
+def text(path, limit=4096):
+    with open(path, 'rb') as f:
+        return f.read(limit).decode('utf-8', 'replace')
+
+
+def cgroup_of(pid):
+    try:
+        for line in text(PROC + '%s/cgroup' % pid).splitlines():
+            if line.startswith('0::'):
+                return line[3:]
+    except OSError:
+        pass
+    return None
+
+
+def cgroup_inode(path):
+    if not path or not PATH.fullmatch(path) or '/..' in path:
+        return 'invalid'
+    try:
+        return str(os.stat(CG + path.lstrip('/')).st_ino)
+    except OSError:
+        return 'absent'
+
+
+def status(pid):
+    out = {}
+    for line in text(PROC + '%s/status' % pid).splitlines():
+        k, _, rest = line.partition(':')
+        if k in ('Name', 'PPid', 'Uid', 'Gid'):
+            out[k] = rest.split()
+    return out
+
+
+def start_ticks(pid):
+    s = text(PROC + '%s/stat' % pid)
+    return s[s.rindex(')') + 2:].split()[19]
+
+
+def kvm_fds(pid):
+    n = 0
+    try:
+        for fd in os.listdir(PROC + '%s/fd' % pid)[:65536]:
+            try:
+                if os.readlink(PROC + '%s/fd/%s' % (pid, fd)) == '/dev/kvm':
+                    n += 1
+            except OSError:
+                pass
+    except OSError:
+        return 'unreadable'
+    return n
+
+
+def exe_sha256(pid):
+    h = hashlib.sha256()
+    with open(PROC + '%s/exe' % pid, 'rb') as f:
+        for chunk in iter(lambda: f.read(1 << 20), b''):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def shown(path):
+    return path if isinstance(path, str) and PATH.fullmatch(path) else 'unprintable'
+
+
+# The jailer and Firecracker flags the helper passes (internal/hostruntime
+# persistent_linux.go, runner_linux.go) and the jailer forwards, each with the one
+# value form it takes (None: no value). Any other flag prints as --<other>; a value
+# prints only after its flag and only in that flag's form, otherwise as <value>.
+P_PATH = r'/[A-Za-z0-9._/@:+-]{0,200}'
+FLAGS = {'--id': r'[a-z0-9][a-z0-9-]{0,63}', '--uid': r'[0-9]{1,10}', '--gid': r'[0-9]{1,10}', '--exec-file': P_PATH,
+         '--chroot-base-dir': P_PATH, '--netns': P_PATH, '--api-sock': P_PATH, '--parent-cgroup': P_PATH, '--cgroup-version': r'[12]',
+         '--cgroup': r'[a-z0-9_.]{1,40}=[A-Za-z0-9._/-]{1,64}', '--resource-limit': r'[a-z-]{1,32}=[0-9]{1,20}',
+         '--seccomp-level': r'[0-2]', '--level': r'(Error|Warning|Info|Debug|Trace|Off)', '--': None, '--new-pid-ns': None, '--daemonize': None}
+
+
+def arguments(raw):
+    out, form = [], None
+    for i, a in enumerate(raw.split('\x00')[:64]):
+        if i == 0:
+            out.append(a if a in ('jailer', 'firecracker') or a.endswith(('/jailer', '/firecracker')) and PATH.fullmatch(a) else '<argv0>')
+            continue
+        if a.startswith('-'):
+            name, eq, value = a.partition('=')
+            known = name in FLAGS
+            ok = known and FLAGS[name] is not None and re.fullmatch(FLAGS[name], value)
+            out.append((name if known else '--<other>') + ('=' + (value if ok else '<value>') if eq else ''))
+            form = FLAGS[name] if known and not eq else None
+        elif a:
+            out.append(a if form is not None and re.fullmatch(form, a) else '<value>')
+            form = None
+    return ' '.join(out)[:400]
+
+
+print('===UNIT-PROCESSES')
+for unit in ('agents-cloud-helper.service', 'agents-cloud-node.service', 'agents-cloud-network.service'):
+    name = unit.split('.')[0].replace('agents-cloud-', '')
+    try:
+        out = subprocess.run(['systemctl', 'show', '-p', 'MainPID', '-p', 'ControlGroup', unit], capture_output=True, text=True, timeout=15).stdout
+        values = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        cg, pid = values.get('ControlGroup', ''), values.get('MainPID', '')
+        line = '%s control_group=%s cgroup_inode=%s' % (name, shown(cg) if cg else 'none', cgroup_inode(cg) if cg else 'none')
+        if re.fullmatch(r'[1-9][0-9]{0,9}', pid) and pid != '1':
+            line += ' main_pid=%s exe=%s exe_sha256=%s proc_cgroup=%s' % (pid, shown(os.readlink(PROC + '%s/exe' % pid)), exe_sha256(pid), shown(cgroup_of(pid)))
+        else:
+            line += ' main_pid=none'
+        print(line)
+    except Exception as e:
+        print('%s unreadable %s' % (name, type(e).__name__))
+
+print('===HELPER-CGROUPS')
+root = CG + DELEGATED
+count = 0
+for base, dirs, _ in os.walk(root):
+    dirs.sort()
+    depth = base[len(root):].count('/')
+    if depth >= 3:
+        dirs[:] = []
+    count += 1
+    if count > 48:
+        continue
+    try:
+        procs = text(base + '/cgroup.procs', 1 << 16).split()
+        print('cgroup=/%s%s inode=%d procs=%d' % (DELEGATED, shown(base[len(root):]) if base != root else '', os.stat(base).st_ino, len(procs)))
+    except OSError as e:
+        print('cgroup=/%s%s unreadable %s' % (DELEGATED, shown(base[len(root):]), type(e).__name__))
+if count == 0:
+    print('helper_cgroup=absent')
+elif count > 48:
+    print('cgroups_truncated=%d' % (count - 48))
+
+uid_base = None
+try:
+    cap = json.loads(read(helper_path, 1 << 20).decode('utf-8')).get('runtime_capacity')
+    if isinstance(cap, dict) and type(cap.get('uid_base')) is int:
+        uid_base = cap['uid_base']
+except Exception as e:
+    print('helper_config=unreadable %s' % type(e).__name__)
+print('runtime_uid_base=%s' % (uid_base if uid_base is not None else 'none'))
+
+print('===PROCESSES')
+pids = sorted((int(p) for p in os.listdir(PROC) if p.isdigit()))
+vmm, kvm, runtime_uid = [], [], []
+for pid in pids:
+    try:
+        st = status(pid)
+        name = (st.get('Name') or ['?'])[0]
+        uids = [int(x) for x in st.get('Uid', [])[:2]]
+        if name in ('jailer', 'firecracker'):
+            vmm.append(pid)
+        if uid_base is not None and any(uid_base <= u < uid_base + 1024 for u in uids):
+            runtime_uid.append((pid, name, uids))
+        n = kvm_fds(pid)
+        if n not in (0, 'unreadable'):
+            kvm.append((pid, name, n))
+    except (OSError, ValueError, IndexError):
+        continue
+for pid in vmm[:16]:
+    try:
+        st = status(pid)
+        cg = cgroup_of(pid)
+        args = arguments(text(PROC + '%d/cmdline' % pid, 4096).rstrip('\x00'))
+        print('vmm pid=%d name=%s ppid=%s uid=%s gid=%s start_ticks=%s cgroup=%s cgroup_inode=%s kvm_fds=%s' % (
+            pid, st['Name'][0], st['PPid'][0], ','.join(st['Uid'][:2]), ','.join(st['Gid'][:2]), start_ticks(pid),
+            shown(cg), cgroup_inode(cg), kvm_fds(pid)))
+        print('  args=%s' % args)
+    except Exception as e:
+        print('vmm pid=%d unreadable %s' % (pid, type(e).__name__))
+print('vmm_processes=%d%s' % (len(vmm), ' (16 shown)' if len(vmm) > 16 else ''))
+for pid, name, n in kvm[:16]:
+    print('kvm_holder pid=%d name=%s kvm_fds=%d' % (pid, re.sub(r'[^A-Za-z0-9._-]', '?', name)[:32], n))
+print('kvm_holders=%d' % len(kvm))
+for pid, name, uids in runtime_uid[:16]:
+    print('runtime_uid_process pid=%d name=%s uid=%s' % (pid, re.sub(r'[^A-Za-z0-9._-]', '?', name)[:32], ','.join(map(str, uids))))
+print('runtime_uid_processes=%d' % len(runtime_uid))
+
+print('===WORKSPACE')
+try:
+    ws = json.loads(read(profile_path, 1 << 20).decode('utf-8')).get('workspace')
+except Exception as e:
+    ws = None
+    print('smoke_profile=unreadable %s' % type(e).__name__)
+if not (isinstance(ws, str) and PATH.fullmatch(ws) and os.path.normpath(ws) == ws and '/..' not in ws and ws != '/'):
+    print('workspace=invalid')
+    sys.exit(0)
+print('workspace=%s' % ws)
+ID = re.compile(r'[0-9a-f]{32}')
+NAME = re.compile(r'[0-9a-f]{32}(\.[a-z0-9-]{1,48})*')
+owners = []
+try:
+    for o in sorted(os.listdir(os.path.join(ws, 'fleet'))):
+        if ID.fullmatch(o) and stat.S_ISDIR(os.lstat(os.path.join(ws, 'fleet', o)).st_mode):
+            owners.append(o)
+    print('fleet_owners=%d%s' % (len(owners), ' (64 listed)' if len(owners) > 64 else ''))
+except FileNotFoundError:
+    print('fleet_owners=absent')
+except OSError as e:
+    print('fleet_owners=unreadable %s' % type(e).__name__)
+listing = []
+for sub in ['fleet', 'persistent-ownership'] + ['fleet/%s/persistent-ownership' % o for o in owners[:64]]:
+    try:
+        names = sorted(os.listdir(os.path.join(ws, sub)))
+    except FileNotFoundError:
+        names = None
+    except OSError as e:
+        names = type(e).__name__
+    listing.append((sub, names))
+# The total first, so the output bound never hides it.
+journals = [names for sub, names in listing if sub != 'fleet' and isinstance(names, list)]
+chosen_all = [n for names in journals for n in names if operation == '-' or n.startswith(operation)]
+print('persistent_ownership_total directories=%d unreadable=%d entries=%d selected=%d prepared=%d launched=%d' % (
+    len(journals), sum(isinstance(names, str) for sub, names in listing if sub != 'fleet'), sum(map(len, journals)), len(chosen_all),
+    sum(1 for n in chosen_all if ID.fullmatch(n[:32]) and n[32:] == '.prepared.json'),
+    sum(1 for n in chosen_all if ID.fullmatch(n[:32]) and n[32:] == '.launched.json')))
+for sub, names in listing:
+    if names is None:
+        if not sub.startswith('fleet/'):
+            print('%s=absent' % sub)
+        continue
+    if isinstance(names, str):
+        print('%s=unreadable %s' % (sub, names))
+        continue
+    d = os.path.join(ws, sub)
+    chosen = [n for n in names if operation == '-' or n.startswith(operation)]
+    kinds = {}
+    for n in names:
+        m = NAME.fullmatch(n)
+        k = m.group(0)[32:] if m else '<unprintable>'
+        kinds[k] = kinds.get(k, 0) + 1
+    print('%s entries=%d selected=%d by_suffix=%s' % (sub, len(names), len(chosen), ','.join('%s:%d' % kv for kv in sorted(kinds.items())) or 'none'))
+    for n in chosen[:40]:
+        try:
+            st = os.lstat(os.path.join(d, n))
+            print('  %s name=%s uid=%d mode=%o size=%d' % (sub, n if NAME.fullmatch(n) else '<unprintable>', st.st_uid, stat.S_IMODE(st.st_mode), st.st_size))
+        except OSError as e:
+            print('  %s name=<unreadable> %s' % (sub, type(e).__name__))
+    if len(chosen) > 40:
+        print('  %s_shown=40' % sub)
+PY
+date -u +%FT%TZ
