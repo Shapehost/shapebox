@@ -37,15 +37,28 @@ type peer struct {
 // writeTimeout bounds one request frame write on a node connection.
 const writeTimeout = 5 * time.Second
 
-// maxRetired bounds the abandoned calls a connection remembers, four times
-// its pending limit. An answer to an older abandoned call ends the connection,
-// as any unknown answer does.
+// callBound is how long a call waits for the node's answer. When it passes
+// while the caller still waits, the node connection ends; a caller that gives
+// up first abandons only its own call. Tests shorten it.
+var callBound = 30 * time.Second
+
+// maxRetired bounds the unanswered abandoned calls a connection remembers,
+// four times its pending limit. Beyond it the oldest is forgotten, and its
+// answer then ends the connection, as any unknown answer does.
 const maxRetired = 16
 
-// retire records an abandoned call; the caller holds p.mu.
+// retire records an abandoned call; the caller holds p.mu. Calls whose late
+// answer already arrived leave order here, so only unanswered calls count
+// toward the bound.
 func (p *peer) retire(q Request) {
+	live := p.order[:0]
+	for _, id := range p.order {
+		if _, ok := p.retired[id]; ok {
+			live = append(live, id)
+		}
+	}
 	p.retired[q.ID] = q
-	p.order = append(p.order, q.ID)
+	p.order = append(live, q.ID)
 	if len(p.order) > maxRetired {
 		delete(p.retired, p.order[0])
 		p.order = p.order[1:]
@@ -271,7 +284,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 		return Response{}, nil, ErrUnavailable
 	}
 	parent := ctx
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, callBound)
 	defer cancel()
 	key := ""
 	if id := owned(q); id != "" {
