@@ -7,6 +7,7 @@ contacted. Two gate tests wait out one 30 s gate interval each.
 
 Run: python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py
 """
+import calendar
 import hashlib
 import json
 import os
@@ -1157,32 +1158,108 @@ class NodeRevoke(Base):
 
 
 # Fakes for the lab02 commands observe-revoked.sh calls (it runs on Linux there).
+# journalctl prints FAKE_JOURNAL when set; systemctl answers the node-unit read
+# with FAKE_NODE_UNIT.
 FAKE_LAB = {
+    # -o short-unix (observe-revoked.sh's exit-line read) prefixes each FAKE_JOURNAL
+    # line with FAKE_TS (epoch seconds, default now), unless FAKE_JOURNAL_UNIX gives
+    # the whole timestamped text.
     'journalctl': '#!/bin/sh\n[ -n "$FAKE_JOURNAL_FAIL" ] && exit 1\necho "$*" >> "$FAKE_LAB_LOG"\n'
+                  'case "$*" in *short-unix*) unix=1 ;; *) unix= ;; esac\n'
+                  'if [ -n "$unix" ] && [ -n "${FAKE_JOURNAL_UNIX+x}" ]; then printf "%b" "$FAKE_JOURNAL_UNIX"; exit 0; fi\n'
+                  'if [ -n "${FAKE_JOURNAL+x}" ]; then\n'
+                  '  if [ -n "$unix" ]; then printf "%b" "$FAKE_JOURNAL" | sed "s/^/${FAKE_TS:-$(date +%s).000000} lab02 node-agent[1]: /"\n'
+                  '  else printf "%b" "$FAKE_JOURNAL"; fi\n'
+                  '  exit 0\n'
+                  'fi\n'
                   'echo "Heartbeat accepted"; echo "Control plane unavailable; retrying"\n',
-    'systemctl': '#!/bin/sh\necho Id=x\n',
+    'systemctl': '#!/bin/sh\ncase "$*" in\n'
+                 '"show agents-cloud-node.service --property=ActiveState,Result,NRestarts") '
+                 'printf "%b" "${FAKE_NODE_UNIT-ActiveState=active\\nResult=success\\nNRestarts=0\\n}" ;;\n'
+                 '"show agents-cloud-node.service --property=ExecStart --value") '
+                 '[ -z "${FAKE_BIN-}" ] || printf "{ path=%s ; argv[]=%s run --ensure-enrolled --config /run/credentials/agents-cloud-node.service/node.json ; '
+                 'ignore_errors=no ; start_time=[n/a] ; stop_time=[n/a] ; pid=0 ; code=(null) ; status=0/0 }\\n" "$FAKE_BIN" "$FAKE_BIN" ;;\n'
+                 '*) echo Id=x ;;\nesac\n',
     'sha256sum': '#!/bin/sh\necho sum\n',
     'ss': '#!/bin/sh\nexit 0\n',
 }
 
+# Fake runuser for observe-revoked.sh: the database list (FAKE_DBS) for the -c call;
+# the revocation read saves its stdin SQL and prints FAKE_REVOKED_ROW.
+FAKE_RUNUSER_REVOKED = """#!/bin/sh
+echo "$*" >> "$FAKE_LAB_LOG"
+case "$*" in
+  *pg_database*) [ -z "${FAKE_DBLIST_FAIL-}" ] || exit 2; printf '%s' "${FAKE_DBS-ac_m3_fc288b41952c
+}" ;;
+  *) cat > "$FAKE_LAB_LOG.sql"; [ -z "${FAKE_ROW_FAIL-}" ] || exit 3; printf '%b' "${FAKE_REVOKED_ROW-}" ;;
+esac
+"""
+
 
 class ObserveRevoked(unittest.TestCase):
+    NODE = 'fb235e48' + '0' * 24
+    STATE = 'S=/var/lib/agents-cloud/service-agent\n'
+    STOP_LINE = b'node revoked by control plane; stopping'
+    # Journal and unit shapes of the two releases (#472 review; rerun-9 report).
+    STOPPED = dict(FAKE_JOURNAL='Relay connected\\nnode revoked by control plane; stopping\\n',
+                   FAKE_NODE_UNIT='ActiveState=inactive\\nResult=success\\nNRestarts=0\\n')
+    # systemd 257 (Docker check): after the start limit the unit is failed with
+    # Result=exit-code, and systemd's own line names the start limit.
+    LIMIT_LINE = 'agents-cloud-node.service: Start request repeated too quickly.\\n'
+    START_LIMIT = dict(FAKE_JOURNAL='reconciliation worker unavailable\\nnode agent failed: control-plane request failed\\n' * 5 + LIMIT_LINE,
+                       FAKE_NODE_UNIT='ActiveState=failed\\nResult=exit-code\\nNRestarts=5\\n')
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='m3obs-'))
         self.addCleanup(shutil.rmtree, self.root, True)
-        for name, text in FAKE_LAB.items():
+        for name, text in dict(FAKE_LAB, runuser=FAKE_RUNUSER_REVOKED).items():
             write(self.root / name, text, 0o755)
         self.log = self.root / 'calls'
+        self.state = self.root / 'service-agent'
+        self.state.mkdir()
+        write(self.state / 'identity.json', json.dumps({'node_id': self.NODE, 'sequence': 105}), 0o600)
+        # Release binaries: Go keeps the stop line as one string constant.
+        self.old_binary = self.root / 'releases' / 'old' / 'node-agent'
+        self.new_binary = self.root / 'releases' / 'new' / 'node-agent'
+        for path, body in ((self.old_binary, b'\x7fELF node agent failed: control-plane request failed\x00'),
+                           (self.new_binary, b'\x7fELF node revoked by control plane\x00' + self.STOP_LINE + b'\x00')):
+            path.parent.mkdir(parents=True)
+            path.write_bytes(body)
 
-    def send(self, since=None, **env):
-        """Send the payload as the QGA runner does: prepended lines, then the file, as one bash script."""
-        payload = ('SINCE="%s"\n' % since if since is not None else '') + (QGA / 'observe-revoked.sh').read_text()
-        full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log), **env)
+    def marker(self, node=None, mode=0o600, raw=None, path='/v1/nodes/heartbeat'):
+        text = raw if raw is not None else json.dumps({
+            'version': 1, 'node_id': node or self.NODE, 'certificate_sha256': 'c' * 64,
+            'path': path, 'observed_at': '2026-11-19T12:47:31Z'})
+        write(self.state / 'revoked.json', text, mode)
+
+    @staticmethod
+    def revoked_row(seconds_ago):
+        t = time.time() - seconds_ago
+        return '%s.%06dZ %.6f\n' % (time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t)), int(t % 1 * 1e6), t)
+
+    def send(self, since=None, db=None, **env):
+        """Send the payload as the QGA runner does: prepended lines, then the file, as one bash script.
+
+        The state directory is the payload's one S= line, relocated to a temporary root.
+        Defaults: a pre-#472 binary, revoked_at 120 s ago, journal lines stamped now."""
+        text = (QGA / 'observe-revoked.sh').read_text()
+        self.assertEqual(text.count(self.STATE), 1)
+        text = text.replace(self.STATE, 'S=%s\n' % self.state)
+        payload = ''.join('%s="%s"\n' % (k, v) for k, v in (('SINCE', since), ('DB', db)) if v is not None) + text
+        full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log))
+        full.update(FAKE_BIN=str(self.old_binary), FAKE_REVOKED_ROW=self.revoked_row(120))
+        full.update(env)
         return subprocess.run(['/bin/bash', '-c', payload], env=full, capture_output=True, text=True, timeout=30)
 
     @staticmethod
     def ago(seconds):
         return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - seconds))
+
+    def behaviour(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [l for l in result.stdout.splitlines() if l.startswith('node_agent_behaviour=')]
+        self.assertEqual(len(lines), 1, result.stdout)
+        return lines[0].split('=', 1)[1]
 
     def test_refuses_without_a_usable_window(self):
         # Without SINCE (or with a window that is empty or in the future) journalctl would
@@ -1192,17 +1269,208 @@ class ObserveRevoked(unittest.TestCase):
             self.assertEqual(result.returncode, 2, (since, result.stdout))
             self.assertIn('refused: SINCE', result.stdout)
             self.assertNotIn('heartbeats_accepted_since', result.stdout)
+            self.assertNotIn('node_agent_behaviour', result.stdout)
             self.assertFalse(self.log.exists())
+
+    def test_refuses_a_malformed_db_before_any_read(self):
+        for db in ('', 'ac_m3_FC288B41952C', 'ac_m3_fc288b41952', 'postgres', "ac_m3_fc288b41952c' -c 'x",
+                   'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71'):
+            result = self.send(self.ago(100), db=db, **self.START_LIMIT)
+            self.assertEqual(result.returncode, 2, (db, result.stdout))
+            self.assertIn('refused: DB must be', result.stdout)
+            self.assertNotIn('node_agent_behaviour', result.stdout)
+            self.assertFalse(self.log.exists(), db)
 
     def test_counts_heartbeats_in_utc_and_never_reports_zero_on_a_failed_read(self):
         since = self.ago(300)
         result = self.send(since)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('heartbeats_accepted_since=1\n', result.stdout)
+        self.assertIn('node_id %s\n' % self.NODE, result.stdout)
         self.assertIn('--since %s UTC' % since, self.log.read_text())
         result = self.send(since, FAKE_JOURNAL_FAIL='1')
         self.assertIn('heartbeats_accepted_since=unreadable', result.stdout)
         self.assertNotIn('heartbeats_accepted_since=0', result.stdout)
+        self.assertIn('since_revoke unreadable\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+
+    def test_reports_the_472_stop(self):
+        # Releases with #472: one stop line, the marker naming this node, unit inactive, no restart.
+        self.marker()
+        since = self.ago(100)
+        result = self.send(since, FAKE_BIN=str(self.new_binary), **self.STOPPED)
+        self.assertEqual(self.behaviour(result), 'stopped_on_revocation')
+        self.assertIn('heartbeats_accepted_since=0\n', result.stdout)
+        self.assertIn('revoked_marker=present mode=0600 names_identity=yes owner=%d:%d node_id=%s '
+                      'observed_at=2026-11-19T12:47:31Z path=/v1/nodes/heartbeat\n' % (os.getuid(), os.getgid(), self.NODE),
+                      result.stdout)
+        self.assertIn('node_unit ActiveState=inactive Result=success NRestarts=0\n', result.stdout)
+        self.assertIn('node_agent_binary stop_message=yes path=%s\n' % self.new_binary, result.stdout)
+        self.assertIn('since_revoke stop_lines=1 old_exit_lines=0 old_exit_lines_before_cp_revoke=0 start_limit_lines_after_cp_revoke=0 retry_lines=0\n',
+                      result.stdout)
+        self.assertNotIn('certificate_sha256', result.stdout)
+        self.assertNotIn('c' * 64, result.stdout)
+        # The exit lines are read from requested_at (SINCE - 35 s): the first refused
+        # heartbeat can come before SINCE.
+        start = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(calendar.timegm(time.strptime(since, '%Y-%m-%d %H:%M:%S')) - 35))
+        self.assertIn('revoke_from=%s UTC' % start, result.stdout)
+        self.assertIn('-u agents-cloud-node.service --since %s UTC --no-pager -o short-unix' % start, self.log.read_text())
+        # The stop line is enough on its own: the control plane read does not gate it.
+        for env in (dict(FAKE_REVOKED_ROW=''), dict(FAKE_DBLIST_FAIL='1'), dict(FAKE_BIN='')):
+            with self.subTest(env=env):
+                self.assertEqual(self.behaviour(self.send(since, **dict(self.STOPPED, **env))), 'stopped_on_revocation')
+
+    def test_reports_the_pre_472_exit_until_the_start_limit(self):
+        # The 19 Nov lab02 node (release 85718976, rerun 9): exit 1, restarts, unit failed, no marker.
+        row = self.revoked_row(120)
+        result = self.send(self.ago(100), FAKE_REVOKED_ROW=row, **self.START_LIMIT)
+        self.assertEqual(self.behaviour(result), 'exited_until_start_limit')
+        self.assertIn('revoked_marker=absent\n', result.stdout)
+        self.assertIn('heartbeats_accepted_since=0\n', result.stdout)
+        self.assertIn('since_revoke stop_lines=0 old_exit_lines=5 old_exit_lines_before_cp_revoke=0 start_limit_lines_after_cp_revoke=1 retry_lines=0\n',
+                      result.stdout)
+        self.assertIn('node_unit ActiveState=failed Result=exit-code NRestarts=5\n', result.stdout)
+        self.assertIn('node_agent_binary stop_message=no path=%s\n' % self.old_binary, result.stdout)
+        self.assertIn('database=ac_m3_fc288b41952c\n', result.stdout)
+        self.assertIn('cp_revoked_at=%s\n' % row.split(' ')[0], result.stdout)
+
+    def test_revocation_read_is_one_read_only_select_for_this_node(self):
+        self.send(self.ago(100), **self.START_LIMIT)
+        calls = self.log.read_text()
+        self.assertIn("-u postgres -- psql -XAtq -d postgres -c SELECT datname FROM pg_database WHERE datname LIKE 'ac\\_m3\\_%'", calls)
+        self.assertIn('-u postgres -- psql -XAtq -v ON_ERROR_STOP=1 -v node=%s -d ac_m3_fc288b41952c' % self.NODE, calls)
+        sql = Path(str(self.log) + '.sql').read_text().strip().splitlines()
+        self.assertEqual(sql[0], 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;')
+        self.assertEqual(sql[-1], 'COMMIT;')
+        body = [l for l in sql[1:-1] if not l.startswith('SET LOCAL ')]
+        self.assertEqual(len(body), 1, sql)
+        self.assertTrue(body[0].startswith('SELECT ') and body[0].endswith(" FROM nodes WHERE id = :'node';"), body)
+        self.assertNotRegex(' '.join(sql).upper(), r'\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY)\b')
+
+    def test_db_selects_one_of_several_product_databases(self):
+        two = 'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71\n'
+        result = self.send(self.ago(100), db='ac_m3_1bb86ccdff71', FAKE_DBS=two, **self.START_LIMIT)
+        self.assertEqual(self.behaviour(result), 'exited_until_start_limit')
+        self.assertIn('database=ac_m3_1bb86ccdff71\n', result.stdout)
+        self.assertIn('-d ac_m3_1bb86ccdff71', self.log.read_text())
+        # Without DB, two databases leave the revocation time unread: no old-release label.
+        result = self.send(self.ago(100), FAKE_DBS=two, **self.START_LIMIT)
+        self.assertIn('cp_revoked_at=unreadable not_exactly_one_database\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+        result = self.send(self.ago(100), db='ac_m3_0123456789ab', FAKE_DBS=two, **self.START_LIMIT)
+        self.assertIn('cp_revoked_at=unreadable database_not_found\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+
+    def test_old_exit_lines_count_only_for_an_older_release_revoked_before_them(self):
+        # "node agent failed: control-plane request failed" follows any refused
+        # control-plane request, so the old-release label needs the control plane's
+        # revocation before every such line, and a binary without the #472 stop line.
+        now = time.time()
+        before = '%.6f lab02 node-agent[1]: node agent failed: control-plane request failed\\n' % (now - 125)
+        after = '%.6f lab02 node-agent[1]: node agent failed: control-plane request failed\\n' % (now - 60)
+        limit = '%.6f lab02 systemd[1]: %s' % (now - 55, self.LIMIT_LINE)
+        limit_before = '%.6f lab02 systemd[1]: %s' % (now - 124, self.LIMIT_LINE)
+        cases = [
+            ('a release with #472 crash-looping', dict(FAKE_BIN=str(self.new_binary)), 'unreadable'),
+            ('binary unreadable', dict(FAKE_BIN=str(self.root / 'missing')), None),
+            ('no ExecStart path', dict(FAKE_BIN=''), None),
+            ('node not revoked by the control plane', dict(FAKE_REVOKED_ROW='not_revoked\n'), 'not_revoked'),
+            ('node row missing', dict(FAKE_REVOKED_ROW=''), 'unreadable no_row'),
+            ('unexpected row', dict(FAKE_REVOKED_ROW='2026-11-19 12:47:40+00\n'), 'unreadable unexpected_row'),
+            ('database list unreadable', dict(FAKE_DBLIST_FAIL='1'), 'unreadable database_list'),
+            ('no product database', dict(FAKE_DBS=''), 'unreadable not_exactly_one_database'),
+            ('revocation read failed', dict(FAKE_ROW_FAIL='1'), 'unreadable query'),
+            ('an exit line before the revocation', dict(FAKE_JOURNAL_UNIX=before + after * 4 + limit), None),
+            ('every exit line before the revocation', dict(FAKE_JOURNAL_UNIX=before * 5 + limit_before), None),
+            ('no start-limit line', dict(FAKE_JOURNAL_UNIX=after * 5), None),
+            ('start-limit line before the revocation', dict(FAKE_JOURNAL_UNIX=limit_before + after * 5), None),
+            ('revoked after the crash loop', dict(FAKE_REVOKED_ROW=self.revoked_row(10), FAKE_TS='%.6f' % (now - 30)), None),
+        ]
+        for name, env, revoked in cases:
+            with self.subTest(name):
+                result = self.send(self.ago(100), **dict(self.START_LIMIT, **env))
+                self.assertEqual(self.behaviour(result), 'unclassified', result.stdout)
+                if revoked is not None and revoked != 'unreadable':
+                    self.assertIn('cp_revoked_at=%s\n' % revoked, result.stdout)
+        result = self.send(self.ago(100), FAKE_BIN=str(self.new_binary), **self.START_LIMIT)
+        self.assertIn('node_agent_binary stop_message=yes', result.stdout)
+        result = self.send(self.ago(100), FAKE_BIN=str(self.root / 'missing'), **self.START_LIMIT)
+        self.assertIn('node_agent_binary stop_message=unreadable', result.stdout)
+        # A read error is not "no stop line" (the sender here is not root).
+        if os.geteuid() != 0:
+            os.chmod(self.old_binary, 0)
+            result = self.send(self.ago(100), **self.START_LIMIT)
+            os.chmod(self.old_binary, 0o644)
+            self.assertIn('node_agent_binary stop_message=unreadable', result.stdout)
+            self.assertEqual(self.behaviour(result), 'unclassified')
+        result = self.send(self.ago(100), **dict(self.START_LIMIT, FAKE_JOURNAL_UNIX=before + after * 4 + limit))
+        self.assertIn('old_exit_lines=5 old_exit_lines_before_cp_revoke=1 start_limit_lines_after_cp_revoke=1 ', result.stdout)
+        # The same lines all after the revocation are the old-release behaviour.
+        result = self.send(self.ago(100), **dict(self.START_LIMIT, FAKE_JOURNAL_UNIX=after * 5 + limit))
+        self.assertEqual(self.behaviour(result), 'exited_until_start_limit')
+
+    def test_identity_that_is_not_a_node_id_is_not_queried(self):
+        write(self.state / 'identity.json', json.dumps({'node_id': "x' OR 'a'='a\nnode_agent_behaviour=stopped_on_revocation"}), 0o600)
+        result = self.send(self.ago(100), **self.START_LIMIT)
+        self.assertIn('node_id invalid\n', result.stdout)
+        self.assertIn('cp_revoked_at=unreadable node_id\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+        self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+    def test_anything_else_is_unclassified_but_still_reported(self):
+        inactive = 'ActiveState=inactive\\nResult=success\\nNRestarts=0\\n'
+        cases = [
+            ('no marker', None, self.STOPPED),
+            ('marker mode 0644', dict(mode=0o644), self.STOPPED),
+            ('marker names another node', dict(node='a' * 32), self.STOPPED),
+            ('marker node is not a node ID', dict(node='%s ' % self.NODE), self.STOPPED),
+            ('malformed marker', dict(raw='{"node_id":'), self.STOPPED),
+            ('restarted after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT='ActiveState=inactive\\nResult=success\\nNRestarts=1\\n')),
+            ('unit failed after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT=self.START_LIMIT['FAKE_NODE_UNIT'])),
+            ('no stop line', {}, dict(self.STOPPED, FAKE_JOURNAL='Relay connected\\n')),
+            ('operator stop, no marker', None, dict(FAKE_JOURNAL='Stopping agents-cloud-node.service\\n', FAKE_NODE_UNIT=inactive)),
+            ('running again after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT='ActiveState=active\\nResult=success\\nNRestarts=0\\n')),
+            ('failed for another reason', None, dict(self.START_LIMIT, FAKE_JOURNAL='node agent failed: open state: denied\\n')),
+            ('old exits with a marker', {}, self.START_LIMIT),
+            ('old exits, unit still restarting', None,
+             dict(self.START_LIMIT, FAKE_NODE_UNIT='ActiveState=activating\\nResult=exit-code\\nNRestarts=2\\n')),
+            ('old exits, unit failed without the start limit', None,
+             dict(self.START_LIMIT, FAKE_JOURNAL='node agent failed: control-plane request failed\\n',
+                  FAKE_NODE_UNIT='ActiveState=failed\\nResult=exit-code\\nNRestarts=0\\n')),
+            ('old exits, unit inactive', None, dict(self.START_LIMIT, FAKE_NODE_UNIT=inactive)),
+            ('stop line and old exits', None, dict(self.START_LIMIT, FAKE_JOURNAL='node revoked by control plane; stopping\\n'
+                                                   'node agent failed: control-plane request failed\\n')),
+            ('still retrying', None, dict(FAKE_JOURNAL='Control plane unavailable; retrying with bounded backoff\\n',
+                                          FAKE_NODE_UNIT='ActiveState=active\\nResult=success\\nNRestarts=0\\n')),
+        ]
+        for name, marker, env in cases:
+            with self.subTest(name):
+                if (self.state / 'revoked.json').exists():
+                    os.unlink(self.state / 'revoked.json')
+                if marker is not None:
+                    self.marker(**marker)
+                self.assertEqual(self.behaviour(self.send(self.ago(100), **env)), 'unclassified')
+
+    def test_marker_text_cannot_fake_fields_or_lines(self):
+        # A marker naming another node whose free-text fields carry the classified
+        # field or a whole output line stays unclassified and prints them as invalid.
+        self.marker(node='a' * 32, path='/x names_identity=yes y\nnode_agent_behaviour=stopped_on_revocation')
+        result = self.send(self.ago(100), FAKE_BIN=str(self.new_binary), **self.STOPPED)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+        self.assertIn('revoked_marker=present mode=0600 names_identity=no owner=%d:%d node_id=%s '
+                      'observed_at=2026-11-19T12:47:31Z path=invalid\n' % (os.getuid(), os.getgid(), 'a' * 32), result.stdout)
+        self.marker(raw=json.dumps({'node_id': self.NODE, 'observed_at': ['x'], 'path': 'p' * 201}))
+        result = self.send(self.ago(100), FAKE_BIN=str(self.new_binary), **self.STOPPED)
+        self.assertIn('names_identity=yes owner=%d:%d node_id=%s observed_at=invalid path=invalid\n'
+                      % (os.getuid(), os.getgid(), self.NODE), result.stdout)
+
+    def test_marker_that_is_not_a_regular_file_is_unreadable(self):
+        target = self.root / 'elsewhere.json'
+        write(target, json.dumps({'node_id': self.NODE}), 0o600)
+        os.symlink(str(target), str(self.state / 'revoked.json'))
+        result = self.send(self.ago(100), **self.STOPPED)
+        self.assertIn('revoked_marker=unreadable not_a_regular_file\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
 
 
 # Fake runuser for observe-terminal.sh: the database list (FAKE_DBS) for the -c
@@ -1319,8 +1587,35 @@ class ObserveTerminal(unittest.TestCase):
             self.assertNotRegex(line.upper(), r'\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY|CALL|DO)\b', line)
         # Machine identity reaches SQL only as a psql variable, never as spliced text.
         self.assertNotIn(self.MACHINE, sql)
-        for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease'):
+        for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease', 'receipt', 'retirement_key'):
             self.assertNotIn(secret, sql)
+
+    def test_node_row_reads_inventory_readiness_and_qualification_times(self):
+        # Rerun-8 observation: raw nodes.state reads Validating on a Ready node, so
+        # the NODE row reads the product's node_inventory view (O-4).
+        result = self.send(self.MACHINE, self.ago(600), self.ago(60))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sql = Path(str(self.log) + '.sql').read_text()
+        lines = sql.splitlines()
+        node = lines[lines.index('\\echo ===NODE') + 1]
+        self.assertIn('v.state AS inventory_state', node)
+        self.assertIn('n.state AS stored_state', node)
+        self.assertIn('FROM node_inventory v JOIN nodes n ON n.id = v.id', node)
+        for column in ('v.linux_smoke_current', 'v.artifact_policy_approved', 'n.qualification_valid_until', 'n.revoked_at'):
+            self.assertIn(column, node)
+        quals = lines[lines.index('\\echo ===QUALIFICATIONS') + 1]
+        for column in ('q.issued_at', 'q.accepted_at', 'q.valid_until', 'q.retired_at', 'q.accepted_at - q.issued_at AS accept_after'):
+            self.assertIn(column, quals)
+        self.assertIn("FROM node_qualifications q JOIN nodes n ON n.id = q.node_id WHERE q.node_id = (SELECT node_id FROM machines WHERE id = :'machine')", quals)
+        self.assertIn("(:'since' || '+00')::timestamptz - interval '20 minutes' AND (:'until' || '+00')::timestamptz OR q.id = n.qualification_id", quals)
+        self.assertTrue(quals.endswith('ORDER BY q.issued_at LIMIT 60;'), quals)
+        self.assertLess(lines.index('\\echo ===QUALIFICATIONS'), lines.index('COMMIT;'))
+
+    def test_metrics_comment_describes_coalesced_validation(self):
+        # #471: concurrent helper requests share one validation run; artifact counts are runs.
+        text = (QGA / 'observe-terminal.sh').read_text()
+        self.assertNotIn('runs one full generation validation', text)
+        self.assertIn('artifact counts are validation runs', text)
 
     def test_database_rows_are_bounded(self):
         result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_ROWS='1000')

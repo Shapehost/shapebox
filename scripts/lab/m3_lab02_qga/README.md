@@ -12,8 +12,9 @@ SHA-256; a payload must be committed here before it is sent.
   `observe-window.sh` keep the fixed `--since` times of their runs.
 - `observe-terminal.sh` — read-only; one machine's terminal session, ticket,
   incarnation and runtime-observation rows from the CP database (one `READ ONLY`
-  transaction as the `postgres` OS user; no secrets printed), plus the node,
-  CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
+  transaction as the `postgres` OS user; no secrets printed), the node's
+  readiness from the `node_inventory` view and its qualification times, plus the
+  node, CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
   `MACHINE`, `SINCE` and `UNTIL` (UTC); it refuses (exit 2, nothing read) unless
   `MACHINE` is 32 lowercase hex and the window (zero-padded UTC timestamps) is
   1..7200 s and in the past. The database section is bounded to 400 lines.
@@ -46,7 +47,18 @@ SHA-256; a payload must be committed here before it is sent.
   the operator prepends a `SINCE` assignment (UTC), as for `observe-window.sh`.
   It refuses (exit 2, no evidence lines) unless `SINCE` parses and lies
   90..86400 s before lab02's clock, and a failed journal read prints
-  `heartbeats_accepted_since=unreadable`, never `0`.
+  `heartbeats_accepted_since=unreadable`, never `0`. It reports how the agent
+  stopped as `node_agent_behaviour=`: `stopped_on_revocation` (releases with
+  #472: the stop line, `revoked.json`, unit `inactive`, `NRestarts=0`),
+  `exited_until_start_limit` (earlier releases: exit 1 until systemd's start
+  limit leaves the unit `failed`; it also needs a node-agent binary without the
+  #472 stop line and the control plane's `nodes.revoked_at` before every exit
+  line and the start-limit line, because that exit line follows any refused
+  control-plane request) or `unclassified`; it refuses neither. The optional
+  `DB=` assignment selects the product database for the `revoked_at` read, as
+  for `observe-terminal.sh`; without it the host must hold exactly one
+  `ac_m3_` database, or that read is reported unreadable (and the
+  older-release label is not given).
 
 Both restart payloads print `date -u +%FT%TZ` immediately before `systemctl
 restart`. That lab02-clock time is the `--restarted-at` that

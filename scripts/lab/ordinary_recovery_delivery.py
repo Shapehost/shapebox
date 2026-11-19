@@ -191,7 +191,9 @@ class RecoveryDelivery(d.Delivery):
         d.require(helper['boot_id'] == c['boot_id'], 'Host boot differs')
         argv = [str(EXEC_BINARY), c['command'], '--config', d.CONFIG, *arguments(c)]
         lines = ['[Service]', 'TemporaryFileSystem=' + d.quoted(str(EXEC_ROOT) + ':ro'),
-                 'BindReadOnlyPaths=' + d.quoted(c['binary'] + ':' + str(EXEC_BINARY)), 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes', 'ExecStart=',
+                 'BindReadOnlyPaths=' + d.quoted(c['binary'] + ':' + str(EXEC_BINARY)), 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes',
+                 # Reset the node unit's exit-77 lists (#472), as d.override does.
+                 'SuccessExitStatus=', 'RestartPreventExitStatus=', 'ExecStart=',
                  'ExecStart=' + ' '.join(map(d.quoted, argv)), 'TimeoutStartSec=750s',
                  'StandardOutput=file:' + d.quoted(str(self.work / 'output.json')),
                  'StandardError=file:' + d.quoted(str(self.work / 'error.txt'))]

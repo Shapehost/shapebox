@@ -33,6 +33,23 @@ def require(value, message):
         raise RuntimeError(message)
 
 
+def oneshot_node_unit(unit, command):
+    """Lab oneshot copy of the node unit that runs `command` once instead of `run`.
+
+    The node unit counts exit 77 (revoked `run`) as success and never restarts on
+    it (#472). A oneshot copy must not inherit that: systemd would report a
+    command that exits 77 as `Finished`/`Result=success` and, after garbage
+    collection, `ExecMainStatus=0`. The product already exits 1 for every
+    command but `run`; dropping both lines is the second guard."""
+    kept = [line for line in unit.split('\n')
+            if not line.lstrip().startswith(('SuccessExitStatus=', 'RestartPreventExitStatus='))]
+    converted = '\n'.join(kept).replace('Type=simple', 'Type=oneshot').replace(
+        ' run --ensure-enrolled ', ' ' + command + ' ').replace('Restart=on-failure', 'Restart=no')
+    require(' ' + command + ' ' in converted and 'Type=oneshot' in converted and 'Restart=no' in converted,
+        'Oneshot node unit conversion failed')
+    return converted
+
+
 def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
@@ -322,7 +339,7 @@ def resume(path, binary_directory):
         csrf = session['csrf']
         node_unit = UNIT_ROOT / UNITS[0]
         original_unit = node_unit.read_text()
-        recovery = original_unit.replace('Type=simple', 'Type=oneshot').replace(' run --ensure-enrolled ', ' qualification-recover ').replace('Restart=on-failure', 'Restart=no')
+        recovery = oneshot_node_unit(original_unit, 'qualification-recover')
         require(recovery != original_unit, 'Qualification recovery unit transformation failed')
         try:
             node_unit.write_text(recovery)

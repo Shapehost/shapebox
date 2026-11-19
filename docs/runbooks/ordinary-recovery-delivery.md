@@ -291,3 +291,23 @@ runtime; its imports `checkpoint_transition_delivery.py`,
 `checkpoint_transition_handoff.py` and `persistent_user_workflow.py` remain
 identical to the reviewed a0432516 delivery bundle. PR314 publication work is not
 a dependency.
+
+Since the lab-tooling maintenance after #472, both delivery tools' oneshot
+drop-ins also set empty `SuccessExitStatus=` and `RestartPreventExitStatus=`, so
+a node unit from a release with #472 (which lists exit 77 in both) cannot turn a
+delivery command's exit 77 into `Result=success`. Each tool still requires
+`ExecMainStatus=0` with `Result=success` for success; nothing else changed.
+
+- `checkpoint_transition_delivery.py`: this is its only change since a0432516
+  (`d3bbe812c90b7bec…`).
+- `ordinary_recovery_delivery.py`: this is its only change since the
+  private-executable revision above (`0e02b3a8`, `2d7a5aaf0d78f7cb…`, staged
+  for the retained-d03 delivery); that revision already differed from a0432516.
+- `persistent_user_workflow.py` also changed after a0432516 (`12a9b6ed`,
+  `51ed4e87`: the detached package install; its current bytes are pinned in the
+  M3 runbooks), so the "remain identical" sentence above describes the
+  17 November bundle only.
+
+The evidence above is for those earlier bytes. A later delivery run stages the
+files at the merge commit of this change and records their hashes, which no
+runbook pin table lists.

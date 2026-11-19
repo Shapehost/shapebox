@@ -83,7 +83,13 @@ class DeliveryTest(unittest.TestCase):
         self.assertEqual(d.receipt['cli_exit']['InvocationID'], 'new-cli')
         self.assertEqual(self.state['LoadCredential'], self.original['LoadCredential'])
         self.assertFalse(self.override.parent.exists())
-        self.assertIn('Restart=no', base64.b64decode(d.receipt['override']).decode())
+        override = base64.b64decode(d.receipt['override']).decode().split('\n')
+        self.assertIn('Restart=no', override)
+        # The drop-in empties the node unit's exit-77 lists (#472), so a oneshot
+        # command that exits 77 is a failure, not Result=success.
+        self.assertIn('SuccessExitStatus=', override)
+        self.assertIn('RestartPreventExitStatus=', override)
+        self.assertFalse([l for l in override if l.startswith(('SuccessExitStatus=', 'RestartPreventExitStatus=')) and '=' != l[-1]])
 
     def test_failed_cli_exit_is_recorded_before_daemon_restart(self):
         self.exit_status = '17'

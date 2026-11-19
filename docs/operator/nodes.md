@@ -137,7 +137,9 @@ opens the node state checks the marker too: `enroll`, `heartbeat`, `rotate`,
 `node agent failed: node revoked by control plane` and **exit status 1**. A
 oneshot unit derived from the node unit keeps `SuccessExitStatus=77`, so
 systemd would count a 77 as success. Exit status 1 keeps the refused operation
-a failure there.
+a failure there. The lab scripts that derive such units
+(`scripts/lab/test_lab_oneshot_units.py` lists them) also drop or empty
+`SuccessExitStatus=` and `RestartPreventExitStatus=`, as a second guard.
 
 Historical recovery commands (`checkpoint-*-deliver`, `ordinary-resume-*`,
 `retained-*`) do not check the marker. They are explicit operator commands, and
@@ -154,7 +156,11 @@ Do not use `ExecMainStatus=77` as that evidence.
 
 Releases before this change exit 1 on revocation (`node agent failed:
 control-plane request failed`). systemd then restarts the agent until the start
-limit leaves the unit `failed`.
+limit (`Start request repeated too quickly`) leaves the unit `failed`; systemd
+257 then shows `Result=exit-code`, not `start-limit-hit`. Every non-retryable
+control-plane refusal logs that same exit line, so on its own it is not
+evidence of revocation: compare its times with the control plane's
+`nodes.revoked_at`, as `scripts/lab/m3_lab02_qga/observe-revoked.sh` does.
 
 ### Re-using a revoked host
 

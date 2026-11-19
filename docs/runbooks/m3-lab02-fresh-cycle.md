@@ -37,7 +37,7 @@ with `git merge-base --is-ancestor <merge> $REV` for each one:
 | #440 typed close reasons | `74fb93ca` | every desktop, terminal and file-stream close carries a code and reason (rerun 8 failed with an untyped close) |
 | #442 relay fair shares | `d8d94835` | node `relay_project_percent` (default 50); typed `4429 capacity` |
 | #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
-| #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>`** (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), open, head `2a8db02d`, under review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
+| #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | `f2c45c73` (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), merged after its independent review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
 
 The teardown cgroup fix (P-2b) was reviewed and merged as
 `fefb13505019fdd87b7539386129ed80f993a8a8` (PR [#460](https://github.com/ccycv/agents-cloud/pull/460), head
@@ -45,13 +45,15 @@ The teardown cgroup fix (P-2b) was reviewed and merged as
 (`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, two byte-identical builds of that merge
 commit) and the changed file rows.
 
-Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
-is reviewed and merged. Teardown revision r3 (P-9) merged as
+PR #451 was reviewed and merged as `f2c45c73f92d67c8c6d9ae6fc129b0c11ccff786`; that
+merge commit replaced the `<NODE_LOCK_FIX_MERGE>` placeholder of the first
+revision of this runbook. Do not build a release without it, and do not build
+from #451's branch head.
+
+Teardown revision r3 (P-9) merged as
 `b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be` (PR #474, head `af32f26a` after its review fixes); its pins PR filled the
 r3 binary pin (`ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059`, two byte-identical builds of that merge commit) and the
-`teardown-fc2-*.sh` and test-file rows. Until then **phase C cannot start**. Do not build a
-release without it, do not build from #451's branch head, and do not
-substitute another commit.
+`teardown-fc2-*.sh` and test-file rows.
 
 The operator runs `scripts/lab` files from a clean checkout `K`:
 
@@ -101,7 +103,7 @@ stream and fail the run. Node certificates still live 1 h and rotate about every
 | Mac power state (AC, lid open or clamshell with external display, full wake, no sleep in the last 30 min) | required (rerun-8 finding 3) | [A.1](#a1-mac-power-state) (manual) |
 | Mac `127.0.0.1:18443` free before the tunnel | required (rerun-7 cause) | [A.2](#a2-port-18443) (manual) |
 | Sessions younger than their 10 h absolute lifetime | required | re-login (E.3) |
-| Qualification-renewal stall (F4) | not a gate once `<NODE_LOCK_FIX_MERGE>` is deployed; until then it is the residual rerun-8 risk | P-1 |
+| Qualification-renewal stall (F4) | not a gate once `f2c45c73` (#451) is deployed; until then it is the residual rerun-8 risk | P-1 |
 
 The typed close codes from #440 are now visible to the adapter's failure record
 and screenshot through the dashboard status text. They change no gate. Classify
@@ -130,8 +132,8 @@ generation_mismatch`.
 
 | ID | Prerequisite | Who |
 | --- | --- | --- |
-| P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | independent review, then merge |
-| P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
+| P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged (done: `f2c45c73`) | independent review, then merge |
+| P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 (done: PR #454, merge `d717e0a3`) | review, then delegate |
 | P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `fefb13505019fdd87b7539386129ed80f993a8a8`, and its pins PR (done): the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
 | P-2c | The object-store observation fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#object-store-provenance-and-the-corrected-observation)) merged as `19c343e865113946a0c1fd152bb836ef6075d53a` (PR #463): `observe-service-cgroups.sh` counts only the r2 tool's `ownedCgroups` and prints the object store separately ([B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan)); then a pins PR (done) that replaces `<pinned at merge>` in its row (`53d38607…`) and the operator test file's row (`3f3b61d1…`) in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins). The teardown binary is unchanged (r2, `2c67f6f2…`) | independent review, then delegate |
 | P-3 | H1 and H2 answered | human |
@@ -536,7 +538,7 @@ GO=$HOME/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/bin/go
 "$GO" version                                  # go version go1.27.3 darwin/arm64 (Mac vmctl only)
 R=$TOOLS/m3-release-$REV8-$DAY; mkdir -m 0700 "$R" "$R/tools"
 SRC=$R/src; git -C "$K" worktree add --detach "$SRC" "$REV"
-for m in bf5a3752 19d82574 8e1c13cc 74fb93ca d8d94835 0ef22cd9 <NODE_LOCK_FIX_MERGE>; do
+for m in bf5a3752 19d82574 8e1c13cc 74fb93ca d8d94835 0ef22cd9 f2c45c73; do
   git -C "$SRC" merge-base --is-ancestor "$m" HEAD || echo "MISSING $m"; done      # must print nothing
 git -C "$SRC" status --porcelain --ignored                                          # must print nothing
 ( cd "$SRC" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin" ./cmd/vmctl \
@@ -1087,11 +1089,14 @@ T_NODE`, `delete`, `settled`, then `observe-settled.sh`. Each restart payload
 is sent once.
 
 **C** needs H7 and `b.result` = `pass`. It is exactly
-[step C](m3-loopback-origin.md#persistent-m1-step-c-node-revocation-irreversible-defined-not-yet-performed):
+[step C](m3-loopback-origin.md#persistent-m1-step-c-node-revocation-irreversible-performed-once-rerun-9):
 `node_revoke.py $C revoke --node NODE --confirm NODE --acknowledge-irreversible`,
 `node_revoke.py $C verify`, then `observe-revoked.sh` with `SINCE` =
-`requested_at` + 35 s, sent at least 2 minutes after the revoke. Never recreate
-the identity. After C the fresh installation has no usable node; M5 needs a
+`requested_at` + 35 s (and `DB` from the `cp-prepare` receipt if the host
+holds more than one `ac_m3_` database), sent at least 2 minutes after the
+revoke. The payload reports how the agent stopped (`node_agent_behaviour=`):
+`stopped_on_revocation` for a release with #472, `exited_until_start_limit` for
+an earlier one (the 19 November node). Never recreate the identity. After C the fresh installation has no usable node; M5 needs a
 reviewed teardown of this installation first.
 
 ## G. Evidence and reports
@@ -1374,7 +1379,7 @@ entries. The next installation (M5) is a fresh install with its own
 | O-1 | Adapter revision: record the close `reason` next to `closeCode`, treat only `4409` as busy, assert the documented codes for viewer input, revocation and lifecycle closes; make `memory_probe_fake.mjs` send the product's close frames ([#440 note](../reports/gateway-close-reasons-2026-11-18.md#m3-browser-adapter-note-only-nothing-changed-in-scriptslab)) | failures stay diagnosable from the status text and screenshot; no new pin needed now |
 | O-2 | A reviewed `vm.sh` allowlist entry (or helper) for one `exec-job-start`/`exec-job-wait` smoke on the workflow machine, to give #434 its first lab evidence; optionally switch the runner's detached `systemd-run` install to exec jobs (new runner pin) | the fresh image carries the v2 agent, but no lab job runs in this sequence |
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
-| O-4 | `observe-terminal.sh`: the database selection is **done in this PR** (optional `DB=` from the `cp-prepare` receipt; see H2). Still open: read `node_inventory` and `node_qualifications` instead of raw `nodes.state` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | its NODE row shows the raw state (`Validating`), not the computed readiness |
+| O-4 | `observe-terminal.sh`: **done.** The database selection came with PR #452 (optional `DB=` from the `cp-prepare` receipt; see H2). The lab-tooling maintenance after #471/#472 reads the NODE row from `node_inventory` (`inventory_state`, raw `stored_state` beside it) and adds the `node_qualifications` times ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | none once its pins PR fills the `<pinned at merge>` rows in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins) |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
 | O-6 | **Done in source by teardown revision r3: see [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3); the lab run waits for its pins PR, H2′, H3′ and H6′.** Original item: a reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` (P-7, merge `990e7a1e`), with tests `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
 
@@ -1435,8 +1440,10 @@ after its review fixes) and verified against the files at that merge commit.
 | `teardown-fc2-observe.sh` (new, read-only) | `bb4be2aa9d72ea093b48b9fc7756232749824622bc6e5fda13635a2b6f249a4e` |
 | `scripts/lab/test_m3_lab02_fresh.py` (changed: fresh-cycle 2 payload tests) | `074846169e2c8d277644fa94bb2fb690d1259cc0f8ec4c0ba63a5966b96d254e` |
 
-Unchanged pins used here: the QGA payloads and operator helpers in
-[m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
+Pins used here from elsewhere: the QGA payloads and operator helpers in
+[m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)
+(`observe-revoked.sh`, `observe-terminal.sh` and the operator-helper test file
+changed after #471/#472 and read `<pinned at merge>` there until their pins PR),
 the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
 the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
 and the builder `ddb49fc2…`/`a4ac25cb…`. The teardown binary is now r2

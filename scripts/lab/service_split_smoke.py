@@ -56,6 +56,23 @@ def require(value, message):
         raise RuntimeError(message)
 
 
+def oneshot_node_unit(unit, command):
+    """Lab oneshot copy of the node unit that runs `command` once instead of `run`.
+
+    The node unit counts exit 77 (revoked `run`) as success and never restarts on
+    it (#472). A oneshot copy must not inherit that: systemd would report a
+    command that exits 77 as `Finished`/`Result=success` and, after garbage
+    collection, `ExecMainStatus=0`. The product already exits 1 for every
+    command but `run`; dropping both lines is the second guard."""
+    kept = [line for line in unit.split('\n')
+            if not line.lstrip().startswith(('SuccessExitStatus=', 'RestartPreventExitStatus='))]
+    converted = '\n'.join(kept).replace('Type=simple', 'Type=oneshot').replace(
+        ' run --ensure-enrolled ', ' ' + command + ' ').replace('Restart=on-failure', 'Restart=no')
+    require(' ' + command + ' ' in converted and 'Type=oneshot' in converted and 'Restart=no' in converted,
+        'Oneshot node unit conversion failed')
+    return converted
+
+
 def require_lab_storage(path):
     """Pre-existing protected harness storage is an explicit lab prerequisite."""
     path = Path(path)
@@ -1123,7 +1140,7 @@ def main():
             state_path=Path('/var/lib/agents-cloud/service-agent/identity.json')
             prior=json.loads(state_path.read_text()).get('qualification',{})
             original=unit_path.read_text()
-            recovery=original.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+            recovery=oneshot_node_unit(original,'qualification-recover')
             require(recovery!=original,'Delegation recovery command replacement failed')
             command('systemctl','stop','agents-cloud-node.service')
             try:
@@ -1232,7 +1249,7 @@ def main():
                 require(status==200 and offered.get('command'),'No command offered')
                 require(request(next_path,{},opener=delivery_client)==(200,offered),'Lost-response poll changed command')
                 original_unit=unit_path.read_text()
-                receive_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' receive-command ').replace('Restart=on-failure','Restart=no')
+                receive_unit=oneshot_node_unit(original_unit,'receive-command')
                 require(receive_unit!=original_unit,'Delivery command replacement failed')
                 inbox=Path('/var/lib/agents-cloud/service-agent/command-inbox')
                 def receive_once():
@@ -1266,7 +1283,7 @@ def main():
                 require(persistent_cgroup.is_dir(),'Delegated persistent parent missing')
                 require(not any(p.is_dir() for p in persistent_cgroup.iterdir()),'Delegated persistent parent occupied')
                 def runtime_once(action,operation):
-                    run_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-'+action+' --operation '+operation+' ').replace('Restart=on-failure','Restart=no')
+                    run_unit=oneshot_node_unit(original_unit,'runtime-'+action+' --operation '+operation)
                     try:
                         unit_path.write_text(run_unit);command('systemctl','daemon-reload')
                         command('systemctl','reset-failed','agents-cloud-node.service',check=False)
@@ -1290,7 +1307,7 @@ def main():
                     saved_report=json.loads(report_file.read_text());old_receipt=saved_report.pop('receipt')
                     report_file.write_text(json.dumps(saved_report));report_file.chmod(0o600);os.chown(report_file,61002,61002)
                     stop();launch()
-                    reconcile_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-reconcile ').replace('Restart=on-failure','Restart=no')
+                    reconcile_unit=oneshot_node_unit(original_unit,'runtime-reconcile')
                     try:
                         unit_path.write_text(reconcile_unit);command('systemctl','daemon-reload')
                         command('systemctl','start','agents-cloud-node.service')
@@ -1316,7 +1333,7 @@ def main():
                 require(not cgroup.exists() and json.loads((runtime_dir/(operation+'.stopped.json')).read_text())==stopped_runtime,'Terminal start replay relaunched guest')
                 # Start another received assignment, then stop the owning helper.
                 other=next(json.loads(p.read_text()) for p in inbox.glob('*.command.json') if json.loads(p.read_text())['operation_id']!=operation)
-                disconnected_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' runtime-start --operation '+other['operation_id']+' ').replace('Restart=on-failure','Restart=no')
+                disconnected_unit=oneshot_node_unit(original_unit,'runtime-start --operation '+other['operation_id'])
                 try:
                     unit_path.write_text(disconnected_unit);command('systemctl','daemon-reload')
                     command('systemctl','start','--no-block','agents-cloud-node.service')
@@ -1710,7 +1727,7 @@ def main():
                                     # Renew through the existing recovery protocol while the fleet is empty.
                                     # The earlier lifecycle matrix consumes much of the 15-minute lease.
                                     original_browser_unit=unit_path.read_text()
-                                    browser_recovery_unit=original_browser_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+                                    browser_recovery_unit=oneshot_node_unit(original_browser_unit,'qualification-recover')
                                     require(browser_recovery_unit!=original_browser_unit,'Browser recovery command replacement failed')
                                     try:
                                         unit_path.write_text(browser_recovery_unit);command('systemctl','daemon-reload')
@@ -1740,7 +1757,7 @@ def main():
                                     # Retire old-profile pending work before changing the trusted
                                     # qualification workspace. No tenant remains at this boundary.
                                     original_lane_unit=unit_path.read_text()
-                                    recovery_lane_unit=original_lane_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+                                    recovery_lane_unit=oneshot_node_unit(original_lane_unit,'qualification-recover')
                                     require(recovery_lane_unit!=original_lane_unit,'Lane recovery unit replacement failed')
                                     try:
                                         unit_path.write_text(recovery_lane_unit);command('systemctl','daemon-reload')
@@ -1805,7 +1822,7 @@ def main():
             del old['receipt'];del old['accepted']
             state_path.write_text(json.dumps(progress));state_path.chmod(0o600);os.chown(state_path,61002,61002)
             original_unit=unit_path.read_text()
-            recovery_unit=original_unit.replace('Type=simple','Type=oneshot').replace(' run --ensure-enrolled ',' qualification-recover ').replace('Restart=on-failure','Restart=no')
+            recovery_unit=oneshot_node_unit(original_unit,'qualification-recover')
             require(recovery_unit!=original_unit,'Recovery command replacement failed')
             try:
                 unit_path.write_text(recovery_unit)

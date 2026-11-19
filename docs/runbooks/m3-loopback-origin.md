@@ -317,7 +317,8 @@ The scripts that rerun 4 sent or ran are committed in
 file against this table before any later use; a changed file needs review and a
 new pin first. The observe payloads are read-only and run as root on lab02
 through the UUID-pinned QGA runner. The two `m1-restart-*` payloads are
-mutating (unit restarts only) and have not been sent.
+mutating (unit restarts only). Each was sent once, in rerun 9's follow-on B on
+19 November ([report](../reports/m3-lab02-step3-rerun9-2026-11-19.md)).
 
 The operator helpers below replace the rerun-4 copies, which hard-coded that
 run's directories and let `vm.sh` pass any `vmctl user` action. Those bytes
@@ -334,10 +335,10 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-settled.sh` (read-only) | `9d8c364b44857c679d716ba22eeca1a662b86969740b69f1702aef32de55926f` |
 | `observe-tunnel-closed.sh` (read-only) | `449c3b7fa847b96525ffff86f9ba26d53df74a61817e1ce06691391a85f775bb` |
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
-| `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
-| `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `55d85cab510c9eb593d33df885702e46cbaa7683d93d36ae13b36ed36b27ab79` |
-| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `DB` selection) | `b1953f7bdc1e65724f68bb66f24e620d73bf74ab53fc484d8c88d9485bece476` |
+| `m1-restart-cp.sh` (mutating; sent once, rerun 9 B) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
+| `m1-restart-node.sh` (mutating; sent once, rerun 9 B) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
+| `observe-revoked.sh` (read-only; `SINCE` and optional `DB` prepended; changed: reports the node agent's stop behaviour, #472) | `<pinned at merge>` |
+| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `node_inventory` readiness, qualification times, coalesced-validation comment) | `<pinned at merge>` |
 | `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
 | `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
@@ -345,10 +346,10 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/sampler.sh` (read-only) | `e6833355db044defc4dcfb16799046c91f892beeb8844ea112bdd30af6944aab` |
 | `operator/run.sh` (one runner invocation; changed: start conditions) | `d07305e3ea312c08e0a66dac5df0d81f2f467c77623dc525080d560e97967dbe` |
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
-| `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
+| `operator/node_revoke.py` (step C, irreversible; run once, rerun 9 C, node `fb235e48`) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
 | `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `53d38607395aeda0eba3a4a3b95de58e568edf3444355e45eff9cdfa477c1db0` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-service-cgroups.sh` lab02 four-process and pre-install tests) | `3f3b61d10717b592e0638a469a82576698fcf978fe1ccc03725e6a50c7eab20d` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests) | `<pinned at merge>` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -396,6 +397,34 @@ complete past the print bounds. It reads each process's cgroup from the `0::`
 line, as the tool does. The two rows were pinned at merge `19c343e8` of PR #463
 (head `e4ad09fb`, after its review fix) by the fresh-cycle P-2c pins PR, and
 verified against the files at that merge commit.
+
+The lab-tooling maintenance after #471 and #472 changes three rows, marked
+`<pinned at merge>` until the follow-up pins PR fills them from the merge commit:
+
+- `observe-revoked.sh` now reports which stop behaviour it saw, as
+  `node_agent_behaviour=`, and refuses neither: `stopped_on_revocation`
+  (releases with #472: the stop line, `revoked.json` `0600` naming the node,
+  the unit `inactive` with `NRestarts=0`) or `exited_until_start_limit`
+  (earlier releases, such as the 19 November node: exit 1 until the start limit
+  leaves the unit `failed`), otherwise `unclassified`. It reads the exit lines
+  from `requested_at` (`SINCE` − 35 s) and adds the marker and node-unit lines.
+  The heartbeat count, its window and its refusals are unchanged. Because the
+  older release's exit line follows any refused control-plane request, its
+  label also needs a node-agent binary without the #472 stop line, and the
+  control plane's `nodes.revoked_at` (one read-only `SELECT`; optional `DB`
+  prepended as for `observe-terminal.sh`) before every exit line and before
+  systemd's start-limit line. An operator stop or a crash loop for another
+  reason stays `unclassified`. The marker's free-text fields print only as
+  printable ASCII without spaces.
+- `observe-terminal.sh` reads the NODE row from the `node_inventory` view
+  (`inventory_state`, with the raw `stored_state` next to it) and adds a
+  QUALIFICATIONS section with the issue, acceptance, validity and retirement
+  times. Its metrics comment now describes coalesced validation (#471).
+- The test file covers both.
+
+The replaced bytes stay at merge `92e441b4` as provenance: `observe-revoked.sh`
+`55d85cab…` (sent once, in rerun 9's step C), `observe-terminal.sh` `b1953f7b…`
+(never sent) and the test file `3f3b61d1…`.
 
 The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
 `gate-watch.sh` `e5fb4c70…`, `rotation-watch.sh` `88bcf5e0…`, `run.sh`
@@ -511,7 +540,7 @@ the first `fail`, except that delete and settlement always run.
 
 The report records each record's outcome separately, together with the QGA payload outputs.
 
-#### Persistent M1 step C: node revocation (irreversible; defined, not yet performed)
+#### Persistent M1 step C: node revocation (irreversible; performed once, rerun 9)
 
 Revocation ends node `M1_NODE`'s identity permanently. There is no un-revoke.
 A revoked host can only re-enroll with a new ticket and a **new** identity, which
@@ -543,13 +572,38 @@ reviewed step after B, never part of a rerun task by default.
     at least about 2 minutes after the revoke), shows
     on the host:
     - `heartbeats_accepted_since=0`;
-    - node-agent `Control plane unavailable; retrying` lines;
-    - relay errors and no lasting established node relay connection to `:18443`;
-    - the same `identity.json` node ID (identity is not recreated).
+    - no established node relay connection to `:18443`;
+    - the same `identity.json` node ID (identity is not recreated);
+    - how the agent stopped, as `node_agent_behaviour=`. A release with #472
+      (merge `92e441b4`) gives `stopped_on_revocation`: the journal line
+      `node revoked by control plane; stopping`, `revoked.json` (`0600`, naming
+      the node) in `DATA/service-agent/`, and the node unit `inactive` with
+      `NRestarts=0` and no restart loop. Do not use `ExecMainStatus=77` as
+      evidence: systemd may report `0` after a successful exit. An earlier
+      release, such as the 19 November node, gives `exited_until_start_limit`:
+      `node agent failed: control-plane request failed`, exit 1, restarts until
+      systemd's `Start request repeated too quickly` leaves the unit `failed`
+      (systemd 257 shows `Result=exit-code`). Because that exit line follows
+      any refused control-plane request, the label also needs a node-agent
+      binary without the #472 stop line and `cp_revoked_at` (the control
+      plane's `nodes.revoked_at`) before every such line. When the host holds
+      more than one `ac_m3_` database, prepend `DB=` from the `cp-prepare`
+      receipt, as for `observe-terminal.sh`. Either label passes when the
+      heartbeat evidence holds. `unclassified` is not itself a failure; record
+      the printed counts and unit state for review.
   - The control plane refuses the revoked certificate for relays and heartbeats
-    (its relay refusal snapshot refreshes within 10 s). The agent's refused
-    heartbeats in the journal are the observable proof that the certificate is
-    no longer accepted.
+    (its relay refusal snapshot refreshes within 10 s). The observable proof
+    that the certificate is no longer accepted is the frozen `last_heartbeat`
+    with `heartbeats_accepted_since=0`, and on a release with #472 the agent's
+    stop line, which it logs only after a verified `node_revoked` answer.
+
+Step C was performed once, in rerun 9 on 19 November, against node `fb235e48`
+(release `85718976`, before #472). The payload sent then (`55d85cab…`) had no
+`node_agent_behaviour=` line; the report records the shape the revised payload
+calls `exited_until_start_limit`: exit lines, `Start request repeated too
+quickly` at 12:48:42, unit `failed` with `NRestarts=5`
+([report](../reports/m3-lab02-step3-rerun9-2026-11-19.md)). There is no
+un-revoke; a later step C needs a new installation.
 
 ### Runner pin: detached package install
 
