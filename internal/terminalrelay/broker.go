@@ -28,9 +28,36 @@ type peer struct {
 	validate  func(context.Context) error
 	drain     *time.Timer
 	pending   map[string]*pending
-	retired   map[string]bool
-	order     []string
+	// retired holds written calls whose callers stopped waiting before the
+	// node answered, so a late answer is validated and then dropped instead
+	// of ending the connection. order bounds it to maxRetired, oldest first;
+	// answered calls leave both.
+	retired map[string]retiredCall
+	order   []string
 }
+
+// retiredCall is a written call nobody waits for any more. Its timer ends the
+// connection if the node has not answered it answerBound after it was written.
+type retiredCall struct {
+	request Request
+	timer   *time.Timer
+}
+
+// callBound is how long a caller waits for the node's answer; a caller that
+// times out gets ErrUnknown and abandons only its own call. Tests shorten it.
+var callBound = 10 * time.Second
+
+// answerBound is the node liveness rule: a written request still unanswered
+// this long after it was written ends the connection, whether its caller
+// timed out at callBound or gave up earlier. The node bounds each request at
+// 10 s and its answer write at 5 s (nodeclient terminal_relay.go), so a live
+// node answers well inside it. Tests shorten it.
+var answerBound = 15 * time.Second
+
+// maxRetired bounds the unanswered abandoned calls a connection remembers.
+// Beyond it the oldest is forgotten, and its answer then ends the connection,
+// as any unknown answer does.
+const maxRetired = 16
 
 // Broker routes requests to the node's current connection. A replacement
 // connection (the node's make-before-break redial after certificate rotation)
@@ -38,6 +65,13 @@ type peer struct {
 // already carries, bounded by noderelay.DrainBound and its periodic identity
 // check. Requests on a connection that ends fail at once: discovery (a read)
 // with noderelay.ErrReconnecting, a dispatched PTY request with ErrUnknown.
+//
+// Liveness: a caller that gives up, or times out at callBound, abandons only
+// its own call; its late answer is validated and dropped. The connection ends
+// when a written request is still unanswered answerBound after it was written
+// (the node reads requests but does not answer them), when an answer is
+// unknown or invalid, or when more than maxRetired abandoned calls are
+// unanswered and the oldest one's answer arrives.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -141,12 +175,43 @@ func (b *Broker) remove(node string, p *peer) {
 	p.cancel()
 	p.conn.CloseNow()
 }
-func (p *peer) retire(id string) {
-	p.retired[id] = true
-	p.order = append(p.order, id)
-	if len(p.order) > 256 {
-		delete(p.retired, p.order[0])
+
+// retireLocked records a written call whose caller stopped waiting; the
+// caller holds b.mu. Calls already answered leave order here, so only
+// unanswered calls count toward maxRetired.
+func (b *Broker) retireLocked(node string, p *peer, q Request, sent time.Time) {
+	live := p.order[:0]
+	for _, id := range p.order {
+		if _, ok := p.retired[id]; ok {
+			live = append(live, id)
+		}
+	}
+	id := q.ID
+	p.retired[id] = retiredCall{request: q, timer: time.AfterFunc(time.Until(sent.Add(answerBound)), func() { b.expire(node, p, id) })}
+	p.order = append(live, id)
+	if len(p.order) > maxRetired {
+		p.forgetLocked(p.order[0])
 		p.order = p.order[1:]
+	}
+}
+
+// forgetLocked drops a retired call; the caller holds b.mu.
+func (p *peer) forgetLocked(id string) {
+	if r, ok := p.retired[id]; ok {
+		r.timer.Stop()
+		delete(p.retired, id)
+	}
+}
+
+// expire ends the connection when a retired call is still unanswered at its
+// answerBound: the node reads requests but does not answer them.
+func (b *Broker) expire(node string, p *peer, id string) {
+	b.mu.Lock()
+	_, unanswered := p.retired[id]
+	live := b.liveLocked(node, p)
+	b.mu.Unlock()
+	if unanswered && live {
+		b.remove(node, p)
 	}
 }
 func validate(ctx context.Context, fn func(context.Context) error) error {
@@ -178,7 +243,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 	life, cancel := context.WithCancel(b.ctx)
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	p := &peer{writeGate: make(chan struct{}, 1), conn: c, ctx: life, cancel: cancel, validate: fn, pending: map[string]*pending{}, retired: map[string]bool{}}
+	p := &peer{writeGate: make(chan struct{}, 1), conn: c, ctx: life, cancel: cancel, validate: fn, pending: map[string]*pending{}, retired: map[string]retiredCall{}}
 	b.mu.Lock()
 	old := b.peers[node]
 	if b.closed || (old == nil && len(b.peers) >= 64) {
@@ -234,12 +299,16 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 		}
 		item := p.pending[r.ID]
 		if item == nil {
-			known := p.retired[r.ID]
+			// A late answer to an abandoned call is validated like any
+			// other, then dropped; an unknown or invalid one ends the
+			// connection.
+			late, known := p.retired[r.ID]
+			p.forgetLocked(r.ID)
 			b.mu.Unlock()
-			if known {
-				continue
+			if !known || r.ValidateFor(late.request) != nil {
+				return ErrInvalid
 			}
-			return ErrInvalid
+			continue
 		}
 		if r.ValidateFor(item.request) != nil {
 			b.mu.Unlock()
@@ -247,14 +316,13 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 		}
 		delete(p.pending, r.ID)
 		b.count--
-		p.retire(r.ID)
 		item.done <- result{response: r}
 		b.mu.Unlock()
 	}
 }
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, error) {
 	var empty Response
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, callBound)
 	defer cancel()
 	var token [16]byte
 	if _, e := rand.Read(token[:]); e != nil {
@@ -307,12 +375,17 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 	p.pending[q.ID] = item
 	b.count++
 	b.mu.Unlock()
+	// sent is when the request reached the node; a call never written is
+	// not remembered, since the node never answers it.
+	var sent time.Time
 	defer func() {
 		b.mu.Lock()
 		if p.pending[q.ID] == item {
 			delete(p.pending, q.ID)
 			b.count--
-			p.retire(q.ID)
+			if !sent.IsZero() {
+				b.retireLocked(node, p, item.request, sent)
+			}
 		}
 		b.mu.Unlock()
 	}()
@@ -361,6 +434,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 		b.remove(node, p)
 		return empty, lost(q)
 	}
+	sent = time.Now()
 
 	select {
 	case <-ctx.Done():
