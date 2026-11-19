@@ -1613,7 +1613,7 @@ one QGA call. Between plan and apply send nothing else to lab02.
 
    Record `secret_matches=<n>`.
 
-2. **Build (Mac, Docker),** twice from the full 40-hex merge commit `<pinned at merge>`, byte-identical:
+2. **Build (Mac, Docker),** twice from the full 40-hex merge commit `0b1efdbf3de38ca213d0cce308820f9c10bd3198` (PR #481), byte-identical:
 
    ```bash
    for i in 1 2; do
@@ -1622,7 +1622,7 @@ one QGA call. Between plan and apply send nothing else to lab02.
         go build -trimpath -buildvcs=false -o /tmp/lab-m3-purge ./cmd/lab-m3-purge && cat /tmp/lab-m3-purge' > "$E/lab-m3-purge.$i"
    done
    cmp "$E/lab-m3-purge.1" "$E/lab-m3-purge.2" && mv "$E/lab-m3-purge.1" "$E/lab-m3-purge" && rm "$E/lab-m3-purge.2"
-   shasum -a 256 "$E/lab-m3-purge"   # must be the pin: <pinned at merge>
+   shasum -a 256 "$E/lab-m3-purge"   # must be the pin: d92b38add1fad9a26535664e18f93391a1ade2678d10d4d84c3f90fabb28c245
    ```
 
    The pins PR fills `PURGE_SHA=` in `purge-stage.sh` and `purge-run.sh`, and
@@ -1876,6 +1876,12 @@ the report. Deleting snapshots or backups is outside this step.
 Payloads and helpers added for this sequence (`scripts/lab/m3_lab02_fresh/`)
 and the test file. Pinned from merge `a28fd4d6` of PR #452 (head `917b7760`,
 after its review fixes) and verified against the files at that merge commit.
+The five H3′ purge rows were pinned from merge `0b1efdbf` of PR #481 (head
+`fa0f1c93`, after its review fixes): `purge-observe.sh`, `mac-secret-purge.py`
+and the test file as at that merge; `purge-stage.sh` and `purge-run.sh` with
+`PURGE_SHA` filled by the pins PR (the binary from two byte-identical builds
+of that merge, 8,982,218 bytes):
+`d92b38add1fad9a26535664e18f93391a1ade2678d10d4d84c3f90fabb28c245`.
 
 | File | SHA-256 |
 | --- | --- |
@@ -1899,11 +1905,11 @@ after its review fixes) and verified against the files at that merge commit.
 | `teardown-fc2-stage.sh` (new: r3 stage for the 19 November installation) | `7550b152eadc247e57c9d1f325156a664007d489d7dea28805c070305f567792` |
 | `teardown-fc2-run.sh` (new: r3 plan/apply, revocation fixed to `revoked`) | `30ea4b1f62406c5744630a2c79e26d7217644c13efcd1b663465a8840202f27e` |
 | `teardown-fc2-observe.sh` (new, read-only) | `bb4be2aa9d72ea093b48b9fc7756232749824622bc6e5fda13635a2b6f249a4e` |
-| `purge-stage.sh` (new: H3′ purge stage) | `<pinned at merge>` |
-| `purge-run.sh` (new: H3′ purge plan/apply) | `<pinned at merge>` |
-| `purge-observe.sh` (new, read-only) | `<pinned at merge>` |
-| `mac-secret-purge.py` (new, Mac: H3′ part M) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_fresh.py` (changed: H3′ purge payload and Mac purge tests) | `<pinned at merge>` |
+| `purge-stage.sh` (new: H3′ purge stage) | `58a8ee923faabf0bb9bde0f4d7f238ab7724aa62b264d57b116672558716a538` |
+| `purge-run.sh` (new: H3′ purge plan/apply) | `8578949e07f2a4d79e7e9f7947e6d45097a0c21cf8c309809282ec7135d6cbe2` |
+| `purge-observe.sh` (new, read-only) | `6e5c80ad450d9ccbe02832c5a01d5aff7a267210640dc170a41f5f052988bc56` |
+| `mac-secret-purge.py` (new, Mac: H3′ part M) | `472300c239d07e1f8210abe690be4b6f1a52e0464e48a253046c5ced8d69917d` |
+| `scripts/lab/test_m3_lab02_fresh.py` (changed: H3′ purge payload and Mac purge tests) | `260fdbce462512f5c32aea9aa9e0180fe4f8769ebf897850289f9f465a2dc719` |
 
 Pins used here from elsewhere: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)
