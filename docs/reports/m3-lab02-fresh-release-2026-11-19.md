@@ -1,4 +1,8 @@
-# M3 lab02 fresh cycle, phase C: release built (C.1, rebuilt at 85718976); C.2–C.5 not run
+# M3 lab02 fresh cycle, phase C: release built (C.1, rebuilt at 85718976); C.2–C.5 passed in the retry-2 window
+
+**Retry-2 window (11:06–11:15 UTC): C.2–C.5 passed** with the `85718976` build: release verified and
+extracted on lab02, candidate `candidate-tdhzf2wX` built and verified (`CANDIDATE_OK`), parent equal. See
+[C.2–C.5 at 85718976](#c2-c5-retry-2). The sections below record the earlier windows.
 
 **Superseded build.** The `d8f4c148` release below was superseded by the
 [C.1 rebuild at `85718976`](#c1-rebuild) at 10:14 UTC. Do not deliver the
@@ -369,4 +373,228 @@ not to be delivered.
 - This is one Mac build host and a lab test key.
 - Nothing was delivered to or verified on lab02.
 - The guest agent is verified only as a manifest value.
+- Nothing in `docs/implementation-tracker.md` is updated.
+
+<a id="c2-c5-retry-2"></a>
+
+## C.2–C.5 at `85718976` (retry-2 window, 11:06–11:15 UTC)
+
+**Outcome:** **C.2–C.5 passed.**
+
+- The `85718976` release was delivered and verified on lab02, and then
+  extracted.
+- One desktop build produced `candidate-tdhzf2wX` with `builder_exit=0`. Its
+  read-only verification ended `CANDIDATE_OK`.
+- The parent comparison is equal.
+- The P-7 install-tool pin PR was drafted from these values. It is not merged.
+- Phase D was not started.
+
+This window ran after phase B passed (P-5: the teardown was applied and
+independently observed, see the
+[teardown report](m3-lab02-fresh-teardown-2026-11-19.md#rerun-b2r-retry-2)).
+
+### Inputs
+
+- **Human inputs**: H1–H7 as in the teardown report. H4 = REV
+  `857189761865eae23ecc9a50c13922cac2c59feb`, and H5 = `50`. H6 approves
+  windows A, B and C only.
+- **Checkout `K`**: `1d42dabaf84b7a593f22b6209cac63684ee49828`, clean. Every
+  `scripts/lab/m3_lab02_fresh` payload matched its pin row (see the teardown
+  report's retry-2 inputs).
+- **C.1 outputs reused, not rebuilt.** Every Mac-side output of the
+  [C.1 rebuild](#c1-rebuild) was still present in
+  `m3-release-85718976-20261119/` and hash-identical to the recorded values, so
+  the d8f4c148 build was not touched:
+  - archive `dd4c5b2a…`, manifest `a1a07484…`, signature `cad4b915…` and
+    companion `788aacdb…`, in both `build-a/` and `build-b/`;
+  - public key `550783d8…`;
+  - `tools/vmctl-darwin` `63b8f17b…`;
+  - `build.sh` `bdc925e9…` and `src.pack` `e50fd601…`.
+
+  `src/` is still the detached worktree at REV, and
+  `git status --porcelain --ignored` is empty. The manifest's `source_commit`
+  is REV, and its file values are unchanged from the table above.
+- **Evidence**: `~/.local/share/agents-cloud-tools/m3-lab02-fresh-20261119/`
+  (0700, new).
+
+### C.2 deliver and verify (11:06:17–11:06:45Z)
+
+- **Parent before**: `parent-before.json` sha256
+  `40f80fb45b1353ce0e96f9eb35cbcd40dd2559a7dd5c309d5ee13f5e136a7ea3`.
+- **`release-stage.sh REL=85718976 DAY=20261119`** (composed
+  `2ed631aaf7c7b21643bf9179918e79e90637d66a3cadfef76c6b26b96dd65bcf`): created
+  `/opt/agents-cloud-lab/release-m3-85718976-20261119/` and its `dist`, `trust`
+  and `tools`, each root 0700. Output: `release_stage_created`.
+- **Six uploads**, all with `upload_exit=0`:
+  - archive (52,819,197 bytes), manifest (2,236), signature (64) and
+    companion (21,972,758), from `build-a/`;
+  - the public key (113);
+  - `verify-bootstrap.py` from `K` (4,723 bytes, sha256 `34f2592d…` = the
+    payload's `VERIFY_SHA`).
+- **`release-verify.sh`** (composed
+  `dba60f6c7647911c89c9552d51ce4aebc40128cc64b41a209d0ab24561c508dc`) was sent
+  once, with `ARCHIVE_SHA dd4c5b2a…`, `MANIFEST_SHA a1a07484…`, `SIG_SHA cad4b915…`,
+  `COMPANION_SHA 788aacdb…` and `KEY_SHA 550783d8…`. It returned
+  `qga_exit=0`.
+
+| Pass item | Observed | |
+| --- | --- | --- |
+| every `sha256sum -c` line `OK` | 6 × `OK` (archive, manifest, signature, companion, public key, `verify-bootstrap.py`) | = |
+| `openssl_package_files_unmodified` | printed (`/usr/bin/openssl` from package `openssl`) | = |
+| bootstrap receipt `verified: true`, `executed: false` for the companion hash | `{"executed": false, "sha256": "788aacdb…", "size": 21972758, "verified": true, "version": "v0.0.0-lab+m3.85718976"}`, then `bootstrap_verified_companion 788aacdb…` | = |
+| `refused_as_expected` | printed. The wrong version `v0.0.0-lab+other` was refused; its stderr line `Release bootstrap verification failed; no artifact executed.` is the only stderr | = |
+| verify receipt names REV and the archive hash | `verify 857189761865eae23ecc9a50c13922cac2c59feb dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13`; `verify-receipt.json` sha256 `873ade18…` | = |
+| extract | `extract-receipt.json` sha256 `35317895…`; `extracted/` holds `THIRD_PARTY_NOTICES`, 5 `bin/*` (0755), 5 SBOMs, the unit and the sysusers file, all root | = |
+| extracted `bin/*` equal the manifest | `control-plane` `9b0be3d4…`, `control-plane-recovery` `2e1e218f…`, `guest-agent` `656c6a33…`, `node-agent` `5081e3da…`, `vmctl` `788aacdb…`, unit `6178afe7…`, sysusers `648519ac…`: each equals the manifest value | = |
+| `release_verified_and_extracted` | printed | = |
+
+`RELEASE_DIR` for P-7 is `/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted`.
+
+### C.3 stage the desktop builder (11:07:01Z)
+
+- **`desktop-stage.sh REL=85718976 DAY=20261119`** (composed
+  `1da60d3e3858df08269ff8f5160c435c6bdcadc465ac35ea1677a46baa0c0b28`): created
+  `/opt/agents-cloud-lab/desktop-build-85718976-20261119`, root 0700.
+- **Uploads**, from `SRC` (the REV worktree):
+  - `build-desktop-rootfs.sh`: 24,638 bytes, sha256 `ddb49fc2…`;
+  - `normalize-linux-ext4.py`: 10,950 bytes, sha256 `a4ac25cb…`.
+
+  Both equal the builder pins.
+
+### C.4 admission (11:07:09Z)
+
+`desktop-admission.sh AGENT_SHA=656c6a33…` (composed
+`27ac913ccf579f6210291bdf62d1cd49f4f10d98d8e2cdde62a7d2a72b905a8a`) returned
+`qga_exit=0` and **`ADMISSION_OK`**:
+
+- `check_ok input_pins`: the builder, the normalizer, the staged
+  `guest-agent` and `extracted/bin/guest-agent`, each `OK`;
+- `check_ok builder_tools`;
+- `check_ok data_mount`;
+- `check_ok data_free_12gib` (93,848,728 KiB free);
+- `check_ok mem_available_4gib` (15,565,660 KiB);
+- `check_ok host_pins` (busybox, `mke2fs.conf`, `mke2fs`);
+- `check_ok agent_static` (ELF64 EXEC x86-64);
+- boot `d7a1d856…`.
+
+### C.4 the single build (11:07:24–11:14:26Z)
+
+`desktop-build.sh AGENT_SHA=656c6a33…` (composed
+`0811143864864e8212c514655ad64b85a44c83e26035987f204800b9b98e812e`) was sent
+**once**. It ran in the background on the Mac, because `qga.py` polls without a
+bound.
+
+- **Input check**: builder, normalizer and staged agent pins `OK`. Then
+  `build.started` was created, and the builder started at 11:07:25Z.
+- **`Build directory: /var/lib/agents-cloud/desktop-images/candidate-tdhzf2wX`**,
+  so **`CAND` = `candidate-tdhzf2wX`**.
+- **Builder**: `Candidate images prepared at …/candidate-tdhzf2wX; nothing promoted.`
+  ended at 11:14:24Z with **`builder_exit=0`**.
+- **Transient unit** `agents-cloud-desktop-image-tdhzf2wX.service`:
+  `Finished with result: success`, `status=0`, runtime 6 min 59.4 s, CPU 36.1 s.
+- **QGA**: `qga_exit=0`.
+
+### C.5 verify the candidate (11:14:36Z, read-only)
+
+`candidate-verify.sh CANDIDATE=candidate-tdhzf2wX AGENT_SHA=656c6a33…` (composed
+`f027aff1f371e12cea4b38385ffa8db98631b08abf21394546d82d40d6208f6b`) returned
+`qga_exit=0` and **`CANDIDATE_OK`**. These checks printed `check_ok`:
+
+- `builder_exit_0`;
+- `root_0700`;
+- `no_builder_unit_or_mount`;
+- `sha256sums_all`;
+- `sums_agent_row`;
+- `embedded_agent`;
+- `manifest`;
+- `file_stream_enabled`;
+- `apt_indexes_kept` (15 snapshot index files);
+- `hello_listed`;
+- `hello_absent`.
+
+The build manifest reads: `template linux-desktop`, `desktop_policy rfb3.8-raw-v1`, Firefox
+`160.0`, Ubuntu base 24.04.5, snapshot `20261111T000000Z`,
+`source_date_epoch 1794355200`, root 4 GiB, data 1 GiB, `qualified: false`,
+`reproducibility_verified: false`.
+
+**Pins for P-7 (`== pins`):**
+
+| File | SHA-256 |
+| --- | --- |
+| `root.ext4` | `8ea4af04ca278fb6bd661e12480bc222d7fed336193980247e46a4bc58357b9e` |
+| `data.ext4` | `543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828` |
+| `build-manifest.json` | `684d2eaf07fcd444dc6cfc7bf164193455bb35f2873f0f583f44c5b0c7b5f280` |
+| `SHA256SUMS` | `380516237f879841a6936a4617895aaa4f6fc00cb83442165600a2f5a15c614d` |
+| `build.log` (not a P-7 pin) | `21b2eeac18161d0e757beb8c82d1c749db1818ddca5fa675632f4b39b6a65796` |
+
+**`data.ext4` matches the old candidate.** Its hash equals that of the
+18 November candidate `candidate-bXdzgpYY` (`543a7a2d…`). This is expected from
+the pinned builder:
+
+- the data tree holds only `/home/desktop/Desktop`
+  (`build-desktop-rootfs.sh:326–329`);
+- it is formatted with a fixed UUID, hash seed and time (`:384`), then
+  normalized (`:386`);
+- the guest agent goes into the root tree only (`:284`).
+
+`root.ext4` differs, because the new agent is embedded in it
+(`embedded_agent`).
+
+**Parent comparison** (`parent-after.json` sha256 `2a1cab95…`; `go run
+./cmd/lab-m3-teardown parent-compare` from `git archive fefb1350` in
+`golang:1.27.3`):
+
+```json
+{"before_sha256":"40f80fb45b1353ce0e96f9eb35cbcd40dd2559a7dd5c309d5ee13f5e136a7ea3","after_sha256":"2a1cab9542d3b3f73faccbac5783410d41be0aca5dadd864f11be02276c24390","before_observed_at":"2026-11-19T11:06:16.993667+00:00","after_observed_at":"2026-11-19T11:14:45.051613+00:00","equal_except_observed_at":true}
+```
+
+The candidate is **unqualified** until D.7.
+
+The release worktree `m3-release-85718976-20261119/src` was clean, and was
+removed with `git worktree remove` (C.5). `$R/tools`, both builds, `src.pack`,
+`build.sh` and `out.tar` are kept.
+
+### Window close
+
+- `caffeinate` PID 93144 was killed at 11:15:23Z, and `pmset -g assertions` no
+  longer lists it. `WINDOW_S` was 10800, and the window ran 11:02:14–11:15:23Z.
+- Lab gate: `open: fresh cycle B.2r–C (retry 2) finished (2026-11-19T11:15:27Z)`.
+- Phase D was **not started**. H6 does not approve D, E or F.
+
+### Values for P-7 (complete)
+
+| P-7 constant | Value | Source |
+| --- | --- | --- |
+| docstring | `signed release v0.0.0-lab+m3.85718976, candidate candidate-tdhzf2wX` | C.1, C.4 |
+| `CANDIDATE` | `DESKTOP_IMAGES / 'candidate-tdhzf2wX'` | C.4 |
+| `GUEST_AGENT_SHA` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | C.1 manifest, C.2 extracted, C.4 admission |
+| `RELEASE_VERSION` | `'v0.0.0-lab+m3.85718976'` | H4 |
+| `RELEASE_ARCHIVE_SHA` | `dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13` | C.1, C.2 |
+| `RELEASE_DIR` | `Path('/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted')` | C.2 |
+| `RELEASE_PINS` | `bin/control-plane` `9b0be3d4…`, `bin/vmctl` `788aacdb…`, `bin/node-agent` `5081e3da…`; unit `6178afe7…` and sysusers `648519ac…` unchanged | C.1, C.2 |
+| `CANDIDATE_PINS` | root `8ea4af04…`, data `543a7a2d…`, `build-manifest.json` `684d2eaf…`, `SHA256SUMS` `38051623…` | C.5 |
+| `RELAY_PROJECT_PERCENT` | `50`, and `'relay_project_percent': RELAY_PROJECT_PERCENT` in `node_config()` | H5 |
+| comment above `RELEASE_VERSION` | archive `dd4c5b2a…`, manifest `a1a07484…` | C.1 |
+
+The P-7 draft is [PR #466](https://github.com/ccycv/agents-cloud/pull/466)
+(head `ff4a04de`, label `needs-independent-review`). It stays unmerged until it
+has been independently reviewed; then a pins PR records the tool's SHA-256
+(`TOOL_SHA`) before D.
+
+### Private evidence
+
+`~/.local/share/agents-cloud-tools/m3-lab02-fresh-20261119/` (0700) holds:
+
+- the composed payloads;
+- the QGA outputs: `release-stage`, `release-verify`, `desktop-stage`,
+  `desktop-admission`, `desktop-build` (whose `output.txt` holds the full
+  builder log) and `candidate-verify`;
+- `parent-before.json`, `parent-after.json` and `parent-compare.json`.
+
+### What this does not establish
+
+- This is one build host, one lab test key and one candidate build. The
+  candidate's `reproducibility_verified` is `false`, and it is unqualified.
+- The guest agent is checked by hash inside the image (`embedded_agent`). It
+  has not yet run in a guest; that happens in D.7 qualification.
 - Nothing in `docs/implementation-tracker.md` is updated.
