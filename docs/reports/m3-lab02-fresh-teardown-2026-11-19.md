@@ -437,3 +437,132 @@ purpose (B.3: "Lab02 now holds … the object store").
 - **Mac:** the 18 November tunnel is closed; the admin session was refreshed at
   10:11Z; the task key, `known_hosts` and SSH config are still in `$I0/private`
   (B.3 retirement not done).
+
+<a id="object-store-provenance-and-the-corrected-observation"></a>
+
+## Object store provenance and the corrected observation
+
+This section is follow-up analysis of the B.2r stop. It draws only on source and
+committed reports; lab02 was not accessed. It answers the first proposed action
+above: the extra process is expected, and the payload was too broad.
+
+### Who installed the object store, and when
+
+- **It is a lab fixture, not part of the M3 installation.** The only repository
+  source that writes `agents-cloud-local-object-store.service` is the lab-only
+  script `scripts/lab/prepare_local_object_store.py`. In that script:
+  - the service is named at `:29` and its unit text written at `:73–107`;
+  - `agents-cloud-store` is created as UID/GID 61003 at `:215–216`;
+  - only the pinned SeaweedFS 4.53 binary (`SHA`, `:28`) is accepted (`:174`);
+  - the binary is exposed read-only as `/usr/local/bin/agents-cloud-local-store-weed` (`:83`);
+  - the bucket `ac-snapshot-lab` and the argv are set by `:84`, and the limits
+    (one CPU, 1 GiB, 256 tasks) by `:86–88`.
+
+  The script was first run on lab01 on 13 November
+  ([publication engine](m4-snapshot-publication-engine-2026-11-13.md), P0-11 in
+  [prerequisites](../prerequisites.md)). Commit `81a78124` (16 November) bound it
+  and the other lab tools to the reviewed hostname/SMBIOS pairs, which include
+  lab02 (`scripts/lab/lab_identity.py:5–6`).
+- **On lab02, it was prepared during the lab's own provisioning on 16 November.**
+  The [fresh lab02 report](fresh-m0-lab-02-2026-11-16.md#prepared-dependencies-and-local-delivery-bundle)
+  (`:84–91`) credits it under private receipts in `fresh-m0-02-33oqxraz`:
+  - `storage-auth-check`, an authenticated HEAD of the `ac-snapshot-lab` bucket;
+  - `pre-candidate-runtime-check`: PostgreSQL and the object store "each limited
+    to one CPU, 1GiB and 256 tasks".
+
+  The same report (`:259–261`) records the separate bind path
+  `/var/lib/agents-cloud-local-store` at 61003:61003, mode 0700. The report
+  does not name the script; the attribution rests on the matching bucket,
+  limits, path and IDs. The lab02 reboot of 17 November restarted it explicitly
+  ([reboot report](lab02-reboot-149-2026-11-17.md), `:26–28`).
+- **It predates both teardowns and the M3 install.**
+  - The d03 teardowns left it untouched as a lab prerequisite:
+    PID 1011 in [retained-d03-installation-teardown](retained-d03-installation-teardown-2026-11-17.md) `:64`;
+    [retained-d03-peer-cleanup](retained-d03-peer-cleanup-2026-11-17.md) `:91`;
+    `internal/d03teardown/spec.go:52`.
+  - M3 step 2's starting state, before the install tool ran, already lists it
+    as the only loaded `agents-cloud*` unit, with 61003 held by
+    `agents-cloud-store` ([step 2](m3-lab02-step2-2026-11-17.md) `:41`, `:43`).
+  - `scripts/lab/m3_lab02_install.py` never names the unit. Its only reference
+    to it is that 61003 is taken, so the CP account gets an allocated ID (`:409`).
+  - The parent did not install it.
+
+### The r2 teardown preserves it on purpose: no scope gap
+
+The r2 tool (`fefb1350`) treats the object store as an **unrelated unit whose
+identity must not change** (`internal/m3teardown/spec.go:64–65`):
+
+- plan records it (`plan.go:502–506`);
+- every guard re-checks its load state, active state and main PID
+  (`teardown.go:650–660`, called at `:678`);
+- the plan text lists it as left in place (`spec.go:307`).
+
+The teardown runbook already says the tool never touches it
+([m3-lab02-teardown](../runbooks/m3-lab02-teardown.md) `:21`, `:143`, `:248`), and
+fresh-cycle B.3 lists it as left in place on purpose.
+
+It stays because it is a shared lab prerequisite:
+
+- the same-VM S3 fixture for M4 publication and restore tests, which "remains
+  available for subsequent tests" ([fixture](../local-object-store-fixture.md));
+- `scripts/lab/linux_product_fixture.py:69` reads its credentials file.
+
+So B is **not** blocked on the tool. The tool needs no change, and its binary
+pin (`2c67f6f2…`) stands.
+
+By source, r2's `processGuard` leaves PID 1011 alone:
+
+- 61003 is not an owned ID;
+- its cgroup is not under `ownedCgroups`;
+- its exe is outside the installation roots;
+- the script's argv contains no `ownedText` substring.
+
+`TestObjectStoreIsNotOwned` (new, test-only) checks that argv, and nine
+look-alikes that do carry an owned ID, cgroup, exe or path. The teardown's
+fixture process now carries the same argv, so every plan/apply test exercises
+it. The process's real argv on lab02 is still unobserved.
+
+### The observation fix
+
+The `0c4f5f45…` payload counted every process whose cgroup line contained
+`agents-cloud` or `user-999.slice`. That is broader than the tool, and the
+runbook value `owned_processes=3` came from a fixture with no object store. The
+fix keeps the most specific, fail-closed evidence:
+
+- **`owned_processes` uses exactly the tool's set.** `OWNED` in the payload
+  equals `ownedCgroups` (`teardown.go:299`), each with its subtree, the same
+  match as `cgroupUnder`. A test parses the Go line and requires equality. The
+  cgroup is the `0::` line wherever it is in `/proc/<pid>/cgroup`, as the tool
+  reads it (`host_linux.go:214–219`), not just the first line (review fix). An
+  owned extra still shows up in this count and stops the phase.
+- **The object store is evidenced, not exempted.** It is printed as a fourth
+  unit section: `systemctl show`, main-process cgroup, IDs, argv, exe and exe
+  SHA-256, and its cgroup tree. Every other `agents-cloud`/`user-999.slice`
+  process is listed and counted as `other_processes`.
+- **B.2r now expects** `owned_processes=3`, `other_processes=1`, and the object
+  store at its PID with UID/GID 61003 ×4, exe
+  `/usr/local/bin/agents-cloud-local-store-weed`, exe SHA-256 `fa936e61…` and
+  the script's exact argv.
+
+  The pins come from `prepare_local_object_store.py:28`, `:84` and `:24`. The
+  lab02 provisioning recorded neither the hash nor the argv, so the next
+  observation is the first to show them. A different value stops the phase.
+- **Counts are complete.** They stay exact beyond the print bounds.
+- **Tests cover the lab02 four-process shape.** The payload's tests now model
+  it, the pre-install shape and the look-alikes. The `0c4f5f45` payload fails
+  them.
+
+The new payload is pinned `<pinned at merge>` until its pins PR (fresh-cycle
+P-2c). Then B.2r reruns from step 1 in a new window, with new evidence and
+tunnel names.
+
+**Fresh installation (D) and its future teardown:**
+
+- D.1 now sends the same payload before the install. It expects:
+  - the three installation units `not-found`;
+  - `owned_processes=0`;
+  - the object store exactly as in B.2r, with the B.3 PID.
+- The fresh install leaves 61003 taken, so its CP ID is allocated. It must be
+  read from the `cp-prepare` receipt.
+- O-6 (the fresh installation's teardown) must preserve the object store as r2
+  does, and keep the payload's `OWNED` equal to its own owned set.

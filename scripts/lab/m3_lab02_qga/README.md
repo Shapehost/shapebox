@@ -22,13 +22,18 @@ SHA-256; a payload must be committed here before it is sent.
   without it the payload refuses unless there is exactly one.
   Written for the [rerun-8 terminal diagnosis](../../../docs/reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md).
 - `observe-service-cgroups.sh` — read-only; nothing prepended. For the CP, node
-  and helper units: `systemctl show` (MainPID, ControlGroup, ActiveState,
-  NRestarts, Delegate), the main process's `/proc/<pid>/cgroup`, PPid/Uid/Gid,
-  argv, exe path and exe SHA-256, every cgroup in the unit's tree with its
-  `cgroup.procs` and one PPid/Uid/Gid/exe line per member, then every process in
-  a cgroup the step-4 teardown treats as owned. Never reads a process
-  environment, configuration or secret; lists are bounded (32 cgroups, 32 PIDs
-  each, 64 processes). Written to confirm the cause of the 19 November teardown
+  and helper units and the unrelated lab object store
+  (`agents-cloud-local-object-store.service`): `systemctl show` (MainPID,
+  ControlGroup, ActiveState, NRestarts, Delegate), the main process's
+  `/proc/<pid>/cgroup`, PPid/Uid/Gid, argv, exe path and exe SHA-256, every
+  cgroup in the unit's tree with its `cgroup.procs` and one PPid/Uid/Gid/exe
+  line per member. It then lists every process in exactly the cgroups the
+  step-4 teardown treats as owned (`OWNED`, equal to `ownedCgroups` in
+  `internal/m3teardown/teardown.go`, each with its subtree) as `owned_processes`,
+  and every other process in a cgroup naming `agents-cloud` or `user-999.slice`
+  as `other_processes`. Never reads a process environment, configuration or
+  secret. Printed lists are bounded (32 cgroups, 32 PIDs each, 64 owned and 16
+  other process lines); both counts are complete. Written to confirm the cause of the 19 November teardown
   plan refusal (the helper runs in its delegated `supervisor` leaf) before
   re-planning: [fresh-cycle B.2r](../../../docs/runbooks/m3-lab02-fresh-cycle.md#b2r-rerun-after-the-refused-19-november-plan).
 - `m1-restart-cp.sh` — **mutating**: restarts `agents-cloud-control-plane.service` only, then observes.
