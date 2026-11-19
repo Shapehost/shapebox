@@ -38,6 +38,12 @@ What differs from the M3 tool (M5 runbook section D; G2/G4 reviews):
   resume_retirement_policy naming release A's node-agent (G2).
 - Fleet capacity, CP node capacity and project quota are sized for the whole
   chain (E.4 -> F -> I.4 -> K.1); see chain_requirements().
+- The guest is the MINIMAL Linux profile (M5-H3, decided 19 November): release A's
+  guest agent in a build-linux-rootfs.sh --network-rebind candidate under
+  /var/lib/agents-cloud/linux-images, shape 1 vCPU / 512+512 MiB / disk 3072 /
+  snapshot 512 (runbook "Minimal profile"). The desktop candidate is not used.
+  The data directory keeps its name m5-desktop-runtime: the merged G5 payloads
+  and the G4 fault pair bind that path; it is a name only.
 
 Every input is pinned here. Release A (REV_S) and the candidate rebuilt from
 release A's guest agent are `<pinned at merge>` placeholders that a later
@@ -88,9 +94,9 @@ INPUT = Path('/etc/agents-cloud-input')
 INPUT_BIN = Path('/opt/agents-cloud-input')
 SERVICES_ETC = Path('/etc/agents-cloud-services')
 SERVICES_OPT = Path('/opt/agents-cloud-services')
-# lab02's shared data filesystem: the candidate build, the kernel and the image file.
+# lab02's shared data filesystem: the minimal candidate build and the kernel.
 SHARED = Path('/var/lib/agents-cloud')
-DESKTOP_IMAGES = SHARED / 'desktop-images'
+LINUX_IMAGES = SHARED / 'linux-images'          # build-linux-rootfs.sh base directory
 KERNEL = SHARED / 'artifacts' / 'vmlinux-6.1.155'
 KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
 # The lab-owned filesystem, shared with the G4 fault pair (PR #483,
@@ -106,10 +112,12 @@ LAB_IMAGE = LAB_IMAGE_DIR / 'workspace.xfs'
 # would do so only after the image is allocated; data-fs checks the length first.
 FS_LABEL = 'ac-m5-ws'
 XFS_LABEL_MAX = 12
+# The name predates M5-H3 (minimal profile) and stays: #487's observe-qualification.sh
+# and #483's fault pair accept exactly this path.
 DATA = SHARED / 'm5-desktop-runtime'
 RUNTIME = DATA
 WORKSPACE = DATA / 'workspace'
-LAB_DESKTOP_IMAGES = DATA / 'desktop-images'
+LAB_LINUX_IMAGES = DATA / 'linux-images'
 # The G4 fault's project ID: the install sets no project or quota, and it must be unused.
 G4_PROJECT = 46104
 MOUNTINFO = Path('/proc/self/mountinfo')
@@ -136,8 +144,8 @@ RELEASE_PINS = {
     'share/sysusers.d/agents-cloud-control-plane.conf': PLACEHOLDER,
 }
 GUEST_AGENT_SHA = PLACEHOLDER                 # release A's bin/guest-agent
-# Desktop candidate rebuilt from release A's guest agent (B.3 through C.3-C.5);
-# candidate-tdhzf2wX is not allowed.
+# Minimal Linux candidate built from release A's guest agent (runbook B.3, payloads
+# m5_lab02/minimal-*.sh); every earlier desktop or minimal candidate is refused.
 CANDIDATE_NAME = PLACEHOLDER                  # 'candidate-XXXXXXXX'
 CANDIDATE_PINS = {
     'root.ext4': PLACEHOLDER,
@@ -145,7 +153,20 @@ CANDIDATE_PINS = {
     'build-manifest.json': PLACEHOLDER,
     'SHA256SUMS': PLACEHOLDER,
 }
-FORBIDDEN_CANDIDATES = ('candidate-tdhzf2wX', 'candidate-bXdzgpYY')
+# Desktop candidates (M3) and the 16 November minimal candidates (older guest agent, or failed).
+FORBIDDEN_CANDIDATES = ('candidate-tdhzf2wX', 'candidate-bXdzgpYY', 'candidate-YtRcg9uJ', 'candidate-G8jvIrWf',
+                        'candidate-qlJGLlkO', 'candidate-10iAnDk6', 'candidate-I8YA49M5')
+# build-linux-rootfs.sh --network-rebind manifest, every key but 'inputs' (whose hashes the
+# pinned SHA256SUMS and manifest digest cover). An online build has no snapshot_acquisition;
+# a preview build would add preview_ports. Checkpoints of a restricted_ipv4_egress machine
+# need the guest's network-rebind-v1 capability (internal/machines/checkpoint_network.go).
+CANDIDATE_MANIFEST = {
+    'version': 1,
+    'base_url': 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz',
+    'snapshot_url': 'https://snapshot.ubuntu.com/ubuntu/20261111T000000Z', 'source_date_epoch': 1794355200,
+    'root_bytes': 2 << 30, 'data_bytes': 1 << 30, 'qualified': False, 'reproducibility_verified': False,
+    'network_rebind_profile': {'version': 1, 'capability': 'network-rebind-v1', 'interface': 'eth0', 'dns': '1.1.1.1',
+                               'ipv6_disabled': True, 'initial_rebind_sequence': 0}}
 # Node services are started by service-apply but not enabled at boot. The data
 # mount is not persistent either: lab02 must not reboot during M5.
 ENABLE_SERVICE = False
@@ -156,24 +177,38 @@ HELPER_SOCKET = '/run/agents-cloud-helper/helper.sock'
 # M5-H10, decided: 50 (the product default, written explicitly as in fresh-cycle H5).
 RELAY_PROJECT_PERCENT = 50
 RETIREMENT_CONTRACT = 'current-qualified-helper-before-start-v1'
-SHAPE = dict(version=1, vcpus=2, memory_mib=2048, overhead_mib=512, disk_mib=6144, snapshot_mib=6144, pids_max=256)
+# M5-H3 minimal profile at its floor (runbook "Minimal profile"): disk_mib is exactly the
+# candidate's root+data (validateDiskArtifactBudget); snapshot_mib is the smallest round
+# figure whose reserve (disk+snapshot) still holds qualificationArtifactsFit (checked on
+# lab02 by qualification_fit()); memory_mib 512 is half the image's 1024 default, measured
+# at D.7 (qualification boots this shape) and E.2a (guest meminfo/oom_kill) before E.4.
+SHAPE = dict(version=1, vcpus=1, memory_mib=512, overhead_mib=512, disk_mib=3072, snapshot_mib=512, pids_max=64)
 SHAPE_SHA = hashlib.sha256(json.dumps(SHAPE, separators=(',', ':')).encode()).hexdigest()
 
 # ---- capacity for the whole chain ----------------------------------------
-# One desktop machine: its retained disk (disk + snapshot), its compute
+# One machine: its retained disk (disk + snapshot), its compute
 # (memory + overhead), and one capture/copy unit (memory + disk + 64).
 MACHINE_DISK_MIB = SHAPE['disk_mib'] + SHAPE['snapshot_mib']
 MACHINE_MEMORY_MIB = SHAPE['memory_mib'] + SHAPE['overhead_mib']
 COPY_MIB = SHAPE['memory_mib'] + SHAPE['disk_mib'] + 64
-# Qualification reserve: one desktop, as in the M3 desktop contract (unchanged).
-QUALIFICATION_RESERVE = {'vcpus': 2, 'memory_mib': 2560, 'disk_mib': 12288}
+# Qualification reserve: exactly one machine of SHAPE (qualificationConfigurationFits).
+QUALIFICATION_RESERVE = {'vcpus': SHAPE['vcpus'], 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': MACHINE_DISK_MIB}
 # Peak of chain_requirements() below; tests re-derive it step by step.
-CHAIN_DISK_MIB = 61824
-CAPACITY = {'uid_base': 200000, 'gid_base': 200000, 'vcpus': 2, 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB}
-# CP specifications for D.7 (node-capacity-set, project-quota-set). The CP refuses a
-# node capacity above the helper's reported fleet limits (ResourceEnvelope.AllowsCapacity).
-CP_NODE_CAPACITY = {'vcpus': 2, 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB, 'maintenance': False}
-CP_PROJECT_QUOTA = {'pool': 'lab', 'machines': 1, 'vcpus': 2, 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB}
+CHAIN_DISK_MIB = 25472
+CAPACITY = {'uid_base': 200000, 'gid_base': 200000, 'vcpus': SHAPE['vcpus'], 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB}
+# CP specifications for D.7 (node-capacity-set, project-quota-set, template-register). The
+# CP refuses a node capacity above the helper's reported fleet limits
+# (ResourceEnvelope.AllowsCapacity). The template gets artifact_policy_id from D.7's
+# artifact-policy-register response.
+CP_NODE_CAPACITY = {'vcpus': SHAPE['vcpus'], 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB, 'maintenance': False}
+CP_PROJECT_QUOTA = {'pool': 'lab', 'machines': 1, 'vcpus': SHAPE['vcpus'], 'memory_mib': MACHINE_MEMORY_MIB, 'disk_mib': CHAIN_DISK_MIB}
+CP_TEMPLATE = dict({'name': 'm5-linux-minimal', 'pool': 'lab', 'network_mode': 'restricted_ipv4_egress',
+                    'runtime_profile': SHAPE, 'runtime_profile_sha256': SHAPE_SHA},
+                   **{k: SHAPE[k] for k in ('vcpus', 'memory_mib', 'overhead_mib', 'disk_mib', 'snapshot_mib')})
+# qualificationArtifactsFit (internal/hostruntime/qualification_lane.go): 160 MiB of lane
+# journal/probe metadata plus qualificationProvenanceBudgetMiB (17), plus every artifact,
+# Firecracker counted twice, must fit the reserve's disk_mib.
+QUALIFICATION_FIXED_MIB = 160 + 17
 MEMORY_POLICY = {'version': 1,
                  'node': {'memory_max_bytes': 256 << 20, 'swap_max_bytes': 0, 'transfer_slots': 1},
                  'host': {'system_reserve_bytes': 2 << 30, 'helper_reserve_bytes': 256 << 20,
@@ -182,7 +217,7 @@ MEMORY_POLICY = {'version': 1,
 # at least every reservation plus the reserve plus 768 (fleet_linux.go), measured
 # while the reserved bytes may already be on disk, so the filesystem holds both.
 HELPER_FREE_FLOOR_MIB = 768
-LAB_IMAGE_SIZES = {'root.ext4': 4 << 30, 'data.ext4': 1 << 30}  # the desktop manifest's root_bytes/data_bytes
+LAB_IMAGE_SIZES = {'root.ext4': 2 << 30, 'data.ext4': 1 << 30}  # the minimal manifest's root_bytes/data_bytes
 LAB_IMAGE_FILES_MIB = sum(LAB_IMAGE_SIZES.values()) >> 20      # both copies on the lab filesystem
 STATE_MARGIN_MIB = 1024                                     # journals, state, provenance
 XFS_OVERHEAD_PERCENT = 3
@@ -386,11 +421,11 @@ def release_dir():
 
 
 def candidate_dir():
-    return DESKTOP_IMAGES / CANDIDATE_NAME
+    return LINUX_IMAGES / CANDIDATE_NAME
 
 
 def lab_candidate_dir():
-    return LAB_DESKTOP_IMAGES / CANDIDATE_NAME
+    return LAB_LINUX_IMAGES / CANDIDATE_NAME
 
 
 def helper_a():
@@ -491,6 +526,20 @@ def data_fs_need_mib(peak=None, reserve_disk=None):
     free_check = peak + reserve + HELPER_FREE_FLOOR_MIB
     occupied = peak + reserve + LAB_IMAGE_FILES_MIB + STATE_MARGIN_MIB
     return free_check + occupied
+
+
+def qualification_fit():
+    """(counted MiB, reserve MiB, fits) of the helper's qualificationArtifactsFit for the
+    installed smoke profile: the fixed allowance, Firecracker twice, the jailer and the
+    kernel as they are on this host, and the two images at their pinned sizes. The
+    reserve's disk is disk_mib + snapshot_mib, so this is snapshot_mib's floor."""
+    names = list(FIRECRACKER_PINS)
+    sizes = [os.stat(FIRECRACKER_DIR / n).st_size for n in names if n.startswith('firecracker-')] * 2
+    sizes += [os.stat(FIRECRACKER_DIR / n).st_size for n in names if n.startswith('jailer-')]
+    sizes += [os.stat(KERNEL).st_size] + list(LAB_IMAGE_SIZES.values())
+    counted = -(-((QUALIFICATION_FIXED_MIB << 20) + sum(sizes)) >> 20)
+    reserve = QUALIFICATION_RESERVE['disk_mib']
+    return counted, reserve, counted <= reserve
 
 
 def lab_image_mib(need=None):
@@ -849,15 +898,16 @@ def allocate_image(path, size):
 def candidate_pins(candidate=None):
     """Verify the pinned source candidate: exact image/manifest pins and every SHA256SUMS row."""
     candidate = Path(candidate or candidate_dir())
-    require(candidate.parent == DESKTOP_IMAGES and candidate.name == CANDIDATE_NAME and candidate.name not in FORBIDDEN_CANDIDATES
+    require(candidate.parent == LINUX_IMAGES and candidate.name == CANDIDATE_NAME and candidate.name not in FORBIDDEN_CANDIDATES
             and not candidate.is_symlink(), 'invalid candidate path')
     info = candidate.stat()
     require(info.st_uid == ROOT_UID and stat.S_IMODE(info.st_mode) == 0o700, 'candidate protections differ')
     for name in ('build-manifest.json', 'SHA256SUMS'):
         require(digest(candidate / name) == CANDIDATE_PINS[name], 'candidate file differs: ' + name)
     manifest = json.loads((candidate / 'build-manifest.json').read_text())
-    require(manifest.get('qualified') is False and manifest.get('template') == 'linux-desktop' and manifest.get('root_bytes') == 4 << 30
-            and manifest.get('data_bytes') == 1 << 30, 'desktop manifest differs')
+    require(isinstance(manifest, dict) and isinstance(manifest.get('inputs'), dict)
+            and {k: v for k, v in manifest.items() if k != 'inputs'} == CANDIDATE_MANIFEST,
+            'minimal network-rebind manifest differs')
     rows = {}
     for line in (candidate / 'SHA256SUMS').read_text().splitlines():
         sha, name = line.split(maxsplit=1)
@@ -877,7 +927,7 @@ def candidate_pins(candidate=None):
 def lab_candidate_pins():
     """The two image copies on the lab filesystem (what the helper clones)."""
     lab = lab_candidate_dir()
-    for directory in (LAB_DESKTOP_IMAGES, lab):
+    for directory in (LAB_LINUX_IMAGES, lab):
         info = os.lstat(directory)
         require(stat.S_ISDIR(info.st_mode) and info.st_uid == ROOT_UID and stat.S_IMODE(info.st_mode) == 0o700, 'lab image directory protections differ')
     require(sorted(os.listdir(lab)) == ['data.ext4', 'root.ext4'], 'lab image directory holds other files')
@@ -925,7 +975,7 @@ def data_fs(_args):
     fs = verify_data_fs(device, start_boot)
     free = os.statvfs(DATA)
     require(free.f_bavail * free.f_frsize >= data_fs_need_mib() << 20, 'lab filesystem is smaller than the chain needs')
-    mkdir(LAB_DESKTOP_IMAGES, 0o700)
+    mkdir(LAB_LINUX_IMAGES, 0o700)
     mkdir(lab_candidate_dir(), 0o700)
     source = candidate_dir()
     copy_streaming(source / 'root.ext4', lab_candidate_dir() / 'root.ext4', root_sha, 0o400)
@@ -1050,6 +1100,8 @@ def node_prepare(args):
     for name, sha in FIRECRACKER_PINS.items():
         require(digest(FIRECRACKER_DIR / name) == sha, 'Firecracker pin differs')
     require(digest(KERNEL) == KERNEL_SHA, 'kernel pin differs')
+    counted, reserve, fits = qualification_fit()
+    require(fits, 'qualification artifacts (%d MiB) exceed the reserve disk (%d MiB)' % (counted, reserve))
     public_key = execution_public_key()
     journal('account', NODE_USER, uid=NODE_UID, group=NODE_USER, gid=NODE_UID)
     run('groupadd', '--system', '--gid', NODE_UID, NODE_USER)
@@ -1082,7 +1134,8 @@ def node_prepare(args):
         'relay_project_percent': json.loads((INPUT / 'node.json').read_text())['relay_project_percent'],
         'resource_envelope': written['resource_envelope'], 'resume_retirement_policy': written['resume_retirement_policy'],
         'capacity': written['runtime']['capacity'], 'qualification_reserve': written['runtime']['qualification_reserve'],
-        'cp_node_capacity': CP_NODE_CAPACITY, 'cp_project_quota': CP_PROJECT_QUOTA,
+        'cp_node_capacity': CP_NODE_CAPACITY, 'cp_project_quota': CP_PROJECT_QUOTA, 'cp_template': CP_TEMPLATE,
+        'qualification_fit_mib': {'counted': counted, 'reserve': reserve},
         'chain': [{'actor': a, 'step': s, 'checked_mib': c, 'held_after_mib': h} for a, s, c, h in steps], 'chain_peak_mib': peak,
         'data_dir': str(DATA), 'workspace': str(WORKSPACE), 'data_fs': fs, 'data_fs_receipt_sha256': digest(STATE / 'data-fs.json'),
         'inputs': {name: digest(INPUT / name) for name in names}, 'ticket_copied': True, 'ticket_source_removed': str(ticket),
@@ -1176,6 +1229,14 @@ def apply_verify(args):
 
 # ---- preflight -----------------------------------------------------------
 
+def preflight_fit():
+    try:
+        counted, reserve, fits = qualification_fit()
+    except OSError:
+        return None
+    return {'counted': counted, 'reserve': reserve, 'fits': fits}
+
+
 def preflight(_args):
     check_host()
     shared = os.statvfs(LAB_DIR)
@@ -1193,6 +1254,7 @@ def preflight(_args):
            'host_free_floor_bytes': HOST_FREE_FLOOR_MIB << 20,
            'lab_image_fits': shared.f_bavail * shared.f_frsize >= image + (HOST_FREE_FLOOR_MIB << 20),
            'chain_peak_mib': chain_requirements()[1], 'data_fs_need_mib': data_fs_need_mib(),
+           'shape_sha256': SHAPE_SHA, 'qualification_fit_mib': preflight_fit(),
            'state_present': exists(STATE),
            'mem_available_kib': int(next(l.split()[1] for l in Path('/proc/meminfo').read_text().splitlines() if l.startswith('MemAvailable:'))),
            'ip_forward': Path('/proc/sys/net/ipv4/ip_forward').read_text().strip()}

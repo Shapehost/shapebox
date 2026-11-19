@@ -1,9 +1,10 @@
 # lab02 M5 payloads
 
 Used only by [the M5 installed transition runbook](../../../docs/runbooks/m5-lab02-installed-transition.md).
-This directory holds the read-only observation payloads of gap **G5**. The fault
-(G4) and delivery/handoff (G7) payloads are added by their own PRs and listed by
-them.
+This directory holds the read-only observation payloads of gap **G5** and the
+minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3)).
+The fault (G4) and delivery/handoff (G7) payloads are added by their own PRs and
+listed by them.
 
 Every payload is sent once through the UUID-pinned QGA runner, as in the fresh
 cycle (`compose <out.sh> <payload> KEY=VALUE…`, then `send <evidence-dir> <out.sh>`).
@@ -44,6 +45,30 @@ is accepted.
 | `observe-ownership.sh` | `CHECKPOINT=<32 hex>`, optional `OWNER=<32 hex>` | the store: `owner=<owner> source=prepended` or `source=discovered` (the one fleet owner, or the unowned root store, holding the checkpoint; otherwise only `owner=none` or `owner=ambiguous` and the candidates); `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
 | `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries, and the `persistent-ownership` journals of the root and of every fleet owner workspace, with `persistent_ownership_total` (prepared and launched counts) printed first | E.4, F.3, G, H.2, J.1, K.3 |
 | `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts, grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3 |
+| `disk-survey.sh` | nothing | where lab02's disk space goes (M5-H11 sizing): every real filesystem (`df` bytes/human/inodes, tmpfs apart), ext/xfs/vfat mounts with options, `lsblk -b` (name, size, type, filesystem, serial, mount points), loop devices and backing files, swap; per XFS mount `xfs_info`, project-quota state and report (IDs and blocks); journal disk usage; `du -x` of the root filesystem's top-level directories and bounded `du -x --max-depth` (≤ 3) of `/var/lib`, the data XFS, `/opt`, `/srv`, `/home`, `/root`, `/var/log`, `/var/cache`, `/tmp`, `/var/tmp`, `/usr`, `/boot`, Docker/containerd/PostgreSQL/snapd when present; allocated and apparent totals of the data XFS and `/opt/agents-cloud-lab`; every recovery anchor (mode, owner, totals, depth-2 `du`); every `*.dump` below `/opt/agents-cloud-lab` and the anchors; every file over 256 MiB on every real filesystem, `/` included (size, allocated blocks, path). Sizes, modes and paths only: no file content, no write, no quota or mount change. Lowered priority (`renice 19`, `ionice` idle), a 1,200 s whole-survey budget, each `du`/`find` under `timeout -k 10` of at most 300 s, and `budget_exhausted=` lines for whatever the budget skips | [sizing report](../../../docs/reports/m5-lab02-disk-sizing-2026-11-19.md), before M5-H11 |
+
+## Minimal Linux candidate (gap G16, runbook B.3)
+
+M5-H3 chose the minimal Linux profile. These payloads build and verify, in W1,
+one minimal candidate from release A's guest agent with the unchanged
+`build-linux-rootfs.sh` in `--network-rebind` mode (the restricted-network
+checkpoint needs the guest's `network-rebind-v1` capability). They follow the
+fresh-cycle desktop builder payloads (C.3–C.5) and the rules above, except that
+the stage and build payloads change lab02 (each refuses a rerun).
+
+| File | Prepend | Kind | What it does |
+| --- | --- | --- | --- |
+| `minimal-stage.sh` | `REL`, `DAY` | mutating, refuses a rerun | creates `/opt/agents-cloud-lab/linux-build-$REL-$DAY` (root `0700`) for the five builder inputs |
+| `minimal-admission.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating (build stage only), idempotent | copies release A's `bin/guest-agent` into the stage; checks the six files and their pins, the 19 November teardown receipt, no M3/M5 installation path or unit, no builder unit, the builder's tools, host pins, keyring, base directory, 12 GiB free and 4 GiB available memory; `ADMISSION_OK` |
+| `minimal-build.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating, refuses a rerun (`build.started`) | runs `build-linux-rootfs.sh "$S/guest-agent" --network-rebind` once; `builder_exit=` |
+| `minimal-verify.sh` | `CANDIDATE`, `AGENT_SHA` | read-only | candidate checks (sums, agent, the builder's copies of its pinned inputs and BusyBox and the manifest's `inputs` equal to the pins, no cache staging or provenance, sizes, exact manifest, rebind unit and profile, file stream, no preview, the guest commands G8 needs, base and snapshot signatures) and the pins for the G3 pin PR; `CANDIDATE_OK` |
+
+Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_minimal.py`
+(no network, no root; runs the payloads on the fresh-cycle relocated root with
+fakes for `debugfs`, `gpgv` and the builder, and runs the runbook's E.2a guest
+memory gate as printed).
+
+## Observation payload tests
 
 Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_observe.py`
 (no network, no root, no database). Under `/bin/bash` 3.2 they check every
@@ -53,3 +78,14 @@ service configuration, node state and workspace) with fakes for `id`,
 `systemctl` and `runuser`, so every later refusal, the database selection, the
 SQL shape, the allowlisted output and the secret exclusions are exercised. Pins
 are in the runbook's [pin table](../../../docs/runbooks/m5-lab02-installed-transition.md#pins-of-the-committed-m5-files).
+
+`disk-survey.sh` has its own tests:
+`/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_disk_survey.py`.
+They check the text (read-only commands only, every `du`/`find` one-filesystem,
+time-bounded within one survey budget and depth-bounded, lowered priority, no
+here-document, every section bounded), the host refusals before any command,
+and then run it on a relocated temporary root with fakes for `id`, `df`,
+`findmnt`, `lsblk`, `losetup`, `swapon`, `xfs_info`, `xfs_quota`, `journalctl`,
+`stat`, `renice`, `ionice`, `timeout`, `du` and `find` (the `du` and
+`find` fakes walk the tree as GNU `du`/`find` do for the payload's flags and
+refuse any other flag), comparing the whole tree before and after.
