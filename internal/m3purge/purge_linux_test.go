@@ -741,7 +741,7 @@ func TestInventoryRefuses(t *testing.T) {
 		},
 		"nested mount": func(dir string) error {
 			os.Mkdir(dir+"/m", 0o700)
-			return syscall.Mount("tmpfs", dir+"/m", "tmpfs", 0, "size=1m")
+			return syscall.Mount("tmpfs", dir+"/m", "tmpfs", 0, "size=1m,mode=0700")
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
