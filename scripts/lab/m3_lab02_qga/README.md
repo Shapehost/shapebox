@@ -10,6 +10,14 @@ SHA-256; a payload must be committed here before it is sent.
   The prepended lines are shell and are part of the sent payload, so the run
   report records the composed payload's hash as well. `observe-settled.sh` and
   `observe-window.sh` keep the fixed `--since` times of their runs.
+- `observe-terminal.sh` — read-only; one machine's terminal session, ticket,
+  incarnation and runtime-observation rows from the CP database (one `READ ONLY`
+  transaction as the `postgres` OS user; no secrets printed), plus the node,
+  CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
+  `MACHINE`, `SINCE` and `UNTIL` (UTC); it refuses (exit 2, nothing read) unless
+  `MACHINE` is 32 lowercase hex and the window (zero-padded UTC timestamps) is
+  1..7200 s and in the past. The database section is bounded to 400 lines.
+  Written for the [rerun-8 terminal diagnosis](../../../docs/reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md).
 - `m1-restart-cp.sh` — **mutating**: restarts `agents-cloud-control-plane.service` only, then observes.
 - `m1-restart-node.sh` — **mutating**: restarts `agents-cloud-node.service`, and
   `agents-cloud-helper.service` too only when no firecracker/jailer process

@@ -25,6 +25,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -134,6 +135,10 @@ type Client struct {
 	checkpointRecoveryCursor   string
 
 	relays relayHandoff
+
+	// nodeIdentity mirrors state.NodeID for readers that must not wait for mu
+	// (see terminalRelayCurrent). Every write of state.NodeID publishes it.
+	nodeIdentity atomic.Pointer[string]
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -326,8 +331,16 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 			return nil, err
 		}
 	}
+	client.publishNodeIDLocked()
 	success = true
 	return client, nil
+}
+
+// publishNodeIDLocked copies state.NodeID into nodeIdentity. Call it with mu
+// held (or before the client is shared) after every write of state.NodeID.
+func (c *Client) publishNodeIDLocked() {
+	id := c.state.NodeID
+	c.nodeIdentity.Store(&id)
 }
 func (c *Client) Close() {
 	c.mu.Lock()
@@ -498,6 +511,7 @@ func (c *Client) enrollLocked(ctx context.Context) error {
 		return errors.New("issued node differs from expected identity")
 	}
 	c.state.NodeID = result.NodeID
+	c.publishNodeIDLocked()
 	c.state.CertificatePEM = []byte(result.CertificatePEM)
 	return c.save()
 }

@@ -1205,6 +1205,108 @@ class ObserveRevoked(unittest.TestCase):
         self.assertNotIn('heartbeats_accepted_since=0', result.stdout)
 
 
+# Fake runuser for observe-terminal.sh: the database list (FAKE_DBS) for the -c
+# call; the rows call saves its stdin SQL and argv and prints one section, then
+# FAKE_ROWS more lines.
+FAKE_RUNUSER = """#!/bin/sh
+echo "$*" >> "$FAKE_LAB_LOG"
+case "$*" in
+  *pg_database*) printf '%s' "${FAKE_DBS-ac_m3_fc288b41952c
+}" ;;
+  *) cat > "$FAKE_LAB_LOG.sql"; echo ===MACHINE; echo machine generation; [ -z "${FAKE_ROWS-}" ] || seq 1 "$FAKE_ROWS" | sed 's/^/row /' ;;
+esac
+"""
+
+
+class ObserveTerminal(unittest.TestCase):
+    MACHINE = 'aac5b946bdeb3406f10c5590e30fb93c'
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix='m3term-'))
+        self.addCleanup(shutil.rmtree, self.root, True)
+        for name, text in dict(FAKE_LAB, runuser=FAKE_RUNUSER).items():
+            write(self.root / name, text, 0o755)
+        self.log = self.root / 'calls'
+
+    def send(self, machine, since, until, **env):
+        """Prepended assignments, then the file, as one bash script (as the QGA runner sends it)."""
+        lines = ''.join('%s="%s"\n' % (k, v) for k, v in (('MACHINE', machine), ('SINCE', since), ('UNTIL', until)) if v is not None)
+        payload = lines + (QGA / 'observe-terminal.sh').read_text()
+        full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log), **env)
+        return subprocess.run(['/bin/bash', '-c', payload], env=full, capture_output=True, text=True, timeout=30)
+
+    @staticmethod
+    def ago(seconds):
+        return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - seconds))
+
+    def test_refuses_bad_machine_or_window_before_any_read(self):
+        good = (self.MACHINE, self.ago(600), self.ago(60))
+        cases = [(None,) + good[1:], ('',) + good[1:], (self.MACHINE.upper(),) + good[1:],
+                 (self.MACHINE[:31],) + good[1:], (self.MACHINE + 'a',) + good[1:],
+                 ("aac5b946bdeb3406f10c5590e30fb93'",) + good[1:],
+                 (self.MACHINE, None, good[2]), (self.MACHINE, good[1], None),
+                 (self.MACHINE, good[2], good[1]), (self.MACHINE, good[1], good[1]),
+                 (self.MACHINE, self.ago(9000), self.ago(60)), (self.MACHINE, self.ago(60), self.ago(-120)),
+                 (self.MACHINE, '2026-11-19T02:08:30Z', good[2]),
+                 # strptime alone accepts unpadded fields and runs of spaces, which
+                 # would break the PostgreSQL log filter's fixed-width comparison.
+                 (self.MACHINE, '2026-11-19 2:08:30', '2026-11-19 02:18:00'),
+                 (self.MACHINE, '2026-11-19  02:08:30', '2026-11-19 02:18:00'),
+                 (self.MACHINE, '2026-11-19 02:08:30', '2026-11-19 02:18:00 '),
+                 (self.MACHINE, '2026-11-19 02:08:30', '2026-11-19\t02:18:00')]
+        for machine, since, until in cases:
+            result = self.send(machine, since, until)
+            self.assertEqual(result.returncode, 2, (machine, since, until, result.stdout))
+            self.assertIn('refused: ', result.stdout)
+            self.assertNotIn('===ROWS', result.stdout)
+            self.assertFalse(self.log.exists(), (machine, since, until))
+
+    def test_refuses_unless_exactly_one_product_database(self):
+        for dbs in ('', 'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71\n', 'ac_m3_one\n', 'ac_m3_FC288B41952C\n', 'ac_m3_fc288b41952c0\n'):
+            result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_DBS=dbs)
+            self.assertEqual(result.returncode, 2, result.stdout)
+            self.assertIn('refused: expected exactly one ac_m3_ database', result.stdout)
+            self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+    def test_accepts_rerun8_window(self):
+        result = self.send(self.MACHINE, '2026-11-19 02:08:30', '2026-11-19 02:18:00')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('window_s=570', result.stdout)
+
+    def test_reads_rows_in_one_read_only_transaction_and_the_utc_window(self):
+        since, until = self.ago(600), self.ago(60)
+        result = self.send(self.MACHINE, since, until)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for section in ('===ROWS', '===MACHINE', 'rows_rc=0', '===NODE-JOURNAL', '===CP-HELPER-JOURNAL', '===POSTGRES',
+                        '===HELPER-GENERATION-METRICS', '===HOST', '===KERNEL'):
+            self.assertIn(section, result.stdout)
+        # Without the helper socket (or as a non-root sender) the metrics read fails
+        # closed to one line and the payload continues.
+        self.assertRegex(result.stdout, r'helper_metrics=unreadable \w+\n')
+        calls = self.log.read_text()
+        self.assertIn('-v machine=%s -v since=%s -v until=%s -d ac_m3_fc288b41952c' % (self.MACHINE, since, until), calls)
+        self.assertIn('--since %s UTC --until %s UTC' % (since, until), calls)
+        sql = Path(str(self.log) + '.sql').read_text()
+        statements = [l for l in sql.splitlines() if l and not l.startswith('\\')]
+        self.assertEqual(statements[0], 'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;')
+        self.assertEqual(statements[-1], 'COMMIT;')
+        for line in statements[1:-1]:
+            self.assertRegex(line, r'^(SET LOCAL |SELECT )', line)
+            self.assertNotRegex(line.upper(), r'\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY|CALL|DO)\b', line)
+        # Machine identity reaches SQL only as a psql variable, never as spliced text.
+        self.assertNotIn(self.MACHINE, sql)
+        for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease'):
+            self.assertNotIn(secret, sql)
+
+    def test_database_rows_are_bounded(self):
+        result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_ROWS='1000')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = result.stdout.split('===ROWS\n', 1)[1].split('rows_rc=', 1)[0].splitlines()
+        self.assertEqual(len(rows), 401, rows[-3:])
+        self.assertEqual(rows[-1], 'rows_truncated=602')
+        self.assertIn('rows_rc=0', result.stdout)
+
+
 def runbook_pins():
     """`| `file` (note) | `sha256` |` rows of the runbook's QGA payload and helper pin table."""
     text = RUNBOOK.read_text()
