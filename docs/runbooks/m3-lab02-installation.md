@@ -207,13 +207,14 @@ journal:
 ## Tool pins
 
 Fresh-cycle revision (P-7, bound to release `85718976` and candidate
-`candidate-tdhzf2wX`): pinned by the follow-up pins PR after this one merges. Upload only
-these bytes and check the hash on lab02 before `preflight`:
+`candidate-tdhzf2wX`): merged through PR #466 (head `3175847f`, after its
+independent review; merge `990e7a1e`). Upload only these bytes and check the hash
+on lab02 before `preflight`:
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_lab02_install.py` | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_install.py` | `<pinned at merge>` |
+| `scripts/lab/m3_lab02_install.py` | `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` |
+| `scripts/lab/test_m3_lab02_install.py` | `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589` |
 
 The 18 November revision (PR #378, head `38679a59`, merge `15edc036`: tool
 `6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4`, tests
