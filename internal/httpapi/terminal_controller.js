@@ -5,15 +5,17 @@
   const integer = n => Number.isSafeInteger(n) && n >= 0;
   // A ticket request is safe to repeat: issuing one does not touch the shell.
   // The control plane answers 503 node_relay_reconnecting while the node's
-  // relay connection is being replaced (for example certificate rotation).
-  // Only that answer is retried, at most RELAY_RETRIES times with backoff.
+  // relay connection is being replaced (for example certificate rotation),
+  // and 503 node_relay_timeout when the node's live relay did not answer the
+  // discovery in time (busy with earlier requests). Only those answers are
+  // retried, at most RELAY_RETRIES times with backoff.
   const RELAY_RETRIES = 2;
-  const relayReconnecting = error => error?.status === 503 && error?.message === "node_relay_reconnecting";
+  const relayReconnecting = error => error?.status === 503 && (error?.message === "node_relay_reconnecting" || error?.message === "node_relay_timeout");
   function relayRetryDelay(error, attempt) { const advertised = Number(error?.retryAfter); const base = Number.isFinite(advertised) && advertised > 0 && advertised <= 5 ? advertised : 1; return Math.min(base * 1000 * 2 ** attempt, 4000); }
   // Typed gateway close reasons (docs/operator/stream-close-reasons.md). A
   // reason counts only with its documented code. Each maps to the controller
   // status it leaves and a message; only attachment_busy is retried, once.
-  const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+  const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,node_timeout:4504,server_shutdown:1001});
   const CLOSE_STATES = Object.freeze({
     session_ended: ["closed", "The terminal session has ended or expired. Start a new shell explicitly if needed."],
     idle_timeout: ["disconnected", "Disconnected after 60 seconds without terminal traffic. Reconnect explicitly."],
@@ -29,6 +31,7 @@
     capacity: ["disconnected", "The machine's terminal relay is busy. Reconnect shortly."],
     server_error: ["error", "The control plane could not attach the terminal. Reconnect explicitly."],
     node_unavailable: ["disconnected", "The machine host is unavailable or reconnecting. Reconnect shortly."],
+    node_timeout: ["disconnected", "The machine host is busy and did not answer in time; its other streams continue. Reconnect shortly."],
     server_shutdown: ["disconnected", "The control plane is restarting. Reconnect explicitly."]
   });
   const REFUSED_BEFORE_OPEN = "The terminal gateway refused the connection before it opened (sign-in, access, rate limit or capacity). Reconnect explicitly.";

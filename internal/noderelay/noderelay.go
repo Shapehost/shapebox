@@ -72,6 +72,54 @@ func WriteReconnecting(w http.ResponseWriter) {
 	w.Write([]byte(`{"error":"` + Code + `"}` + "\n"))
 }
 
+// ErrAnswerTimeout reports that a caller still waiting for the node's answer
+// reached the broker's per-call bound (callBound in each relay package) while
+// the node's relay connection stayed live. Only that call fails: its request
+// is abandoned like a cancelled caller's (its late answer is validated and
+// dropped) and the connection keeps serving every other request and stream of
+// the node. A call's bound counts from when the call started, but the node
+// reads requests in order and runs only a few at a time, so on a slow but live
+// node a request can wait behind others; that alone must not end the node's
+// other streams. The connection itself ends only by each broker's liveness
+// rule (answerBound on the oldest unanswered request, counted from when it
+// became the oldest), by an invalid answer, or by its identity check. Only
+// callers that know the request is idempotent may retry it.
+var ErrAnswerTimeout = errors.New("node relay answer timeout")
+
+// TimeoutCode is the HTTP error code for ErrAnswerTimeout. Its status is 503
+// and it carries Retry-After: TimeoutRetryAfterSeconds.
+const TimeoutCode = "node_relay_timeout"
+
+// TimeoutRetryAfterSeconds is the advertised client backoff after
+// ErrAnswerTimeout: the node is live but busy, so the retry waits a little
+// longer than a reconnect's.
+const TimeoutRetryAfterSeconds = "2"
+
+// WriteTimeout answers a request whose node call reached its bound while the
+// node's relay connection stayed live.
+func WriteTimeout(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Retry-After", TimeoutRetryAfterSeconds)
+	w.WriteHeader(http.StatusServiceUnavailable)
+	w.Write([]byte(`{"error":"` + TimeoutCode + `"}` + "\n"))
+}
+
+// Transient reports whether e is a typed relay failure an idempotent request
+// may retry: the connection is being replaced (ErrReconnecting) or the node
+// did not answer this call in time on a live connection (ErrAnswerTimeout).
+func Transient(e error) bool {
+	return errors.Is(e, ErrReconnecting) || errors.Is(e, ErrAnswerTimeout)
+}
+
+// WriteTransient answers a Transient failure with its typed 503.
+func WriteTransient(w http.ResponseWriter, e error) {
+	if errors.Is(e, ErrAnswerTimeout) {
+		WriteTimeout(w)
+		return
+	}
+	WriteReconnecting(w)
+}
+
 // RefusalsHeader is set on the control plane's 101 response to a desktop or
 // file-stream relay control connection. Its value RefusalCapacity announces
 // that the control plane accepts Response.Refusal = RefusalCapacity on a

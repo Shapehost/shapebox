@@ -42,7 +42,7 @@ func (h *Handler) previewDiscover(ctx context.Context, p auth.Principal, project
 		return rec, e
 	}
 	response, leaf, e := h.previewBroker.Call(ctx, d.NodeID, previewrelay.Request{Discovery: &d, Grant: g})
-	if errors.Is(e, noderelay.ErrReconnecting) {
+	if noderelay.Transient(e) {
 		return rec, e
 	}
 	if e != nil || response.Discovery == nil {
@@ -108,8 +108,8 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 			rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
 		}
 		if e != nil {
-			if errors.Is(e, noderelay.ErrReconnecting) {
-				noderelay.WriteReconnecting(w)
+			if noderelay.Transient(e) {
+				noderelay.WriteTransient(w, e)
 			} else if errors.Is(e, errPreviewUnavailable) {
 				failure(w, 503, "preview_unavailable")
 			} else {
@@ -150,8 +150,8 @@ func (h *Handler) previewRequest(w http.ResponseWriter, r *http.Request, p auth.
 				rec, e = h.previewDiscover(r.Context(), p, project, machine, rec)
 			}
 			if e != nil {
-				if errors.Is(e, noderelay.ErrReconnecting) {
-					noderelay.WriteReconnecting(w)
+				if noderelay.Transient(e) {
+					noderelay.WriteTransient(w, e)
 				} else if errors.Is(e, errPreviewUnavailable) {
 					failure(w, 503, "preview_unavailable")
 				} else {

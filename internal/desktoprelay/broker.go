@@ -42,10 +42,18 @@ type peer struct {
 // writeTimeout bounds one request frame write on a node connection.
 const writeTimeout = 5 * time.Second
 
-// callBound is how long a call waits for the node's answer. When it passes
-// while the caller still waits, the node connection ends; a caller that gives
-// up first abandons only its own call, which answerBound then covers. Tests
-// shorten it.
+// callBound is how long a call waits for the node's answer, counted from
+// the start of the call. When it passes while the caller still waits, the
+// caller gets noderelay.ErrAnswerTimeout and abandons only its own call,
+// exactly as a caller that gives up does: the pending entry is retired once,
+// its late answer is validated and dropped, and the connection keeps serving
+// every other request and stream of the node. The bound counts from the call's
+// start, not from when the node could start the request (it reads requests in
+// order, runs a few at a time, and an abandoned request keeps its slot until
+// the node finishes it), so on a slow but live node a queued call can pass it;
+// that must not end the node's other streams. Only answerBound, counted from
+// when the request became the oldest unanswered one, ends the connection.
+// Tests shorten it.
 var callBound = 8 * time.Second
 
 // NodeCallBound and NodeWriteBound are the node's own limits (nodeclient
@@ -147,6 +155,15 @@ type Data struct {
 // draining the requests and streams it already carries, bounded by
 // noderelay.DrainBound and its own periodic identity check. Follow-up requests
 // for an open stream go to the connection that opened it.
+//
+// Liveness: a caller that gives up, or still waits when callBound passes
+// (noderelay.ErrAnswerTimeout), abandons only its own call; its late answer
+// is validated and dropped. The connection ends when the oldest written
+// request is still unanswered answerBound after it became the oldest (the node
+// reads requests but does not answer them), when an answer is unknown or
+// invalid, when a request frame cannot be written, or when more than
+// maxRetired abandoned calls are unanswered and the oldest one's answer
+// arrives.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -346,7 +363,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 }
 
 // Call returns noderelay.ErrReconnecting when the selected connection ends
-// before answering, and ErrUnavailable when the node has no connection.
+// before answering, noderelay.ErrAnswerTimeout when the node did not answer
+// within callBound while the caller waited (only this call fails; the
+// connection stays up), and ErrUnavailable when the node has no connection.
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x509.Certificate, error) {
 	select {
 	case b.slots <- struct{}{}:
@@ -433,8 +452,10 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 		if waiting {
 			if parent.Err() == nil {
 				// The node did not answer within the broker's own bound
-				// while the caller still waited: end the connection.
-				p.cancel()
+				// while the caller still waited. Only this call fails,
+				// typed and retryable; the connection's liveness is
+				// answerBound's alone (retire re-armed it above).
+				return Response{}, nil, noderelay.ErrAnswerTimeout
 			}
 			return Response{}, nil, ErrUnavailable
 		}

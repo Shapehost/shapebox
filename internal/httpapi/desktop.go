@@ -100,8 +100,8 @@ func (h *Handler) desktopRequest(w http.ResponseWriter, r *http.Request, p auth.
 				return true
 			}
 			response, leaf, e := h.desktopBroker.Call(r.Context(), d.NodeID, desktoprelay.Request{Discovery: &d, Grant: g})
-			if errors.Is(e, noderelay.ErrReconnecting) {
-				noderelay.WriteReconnecting(w)
+			if noderelay.Transient(e) {
+				noderelay.WriteTransient(w, e)
 				return true
 			}
 			if e != nil || response.Discovery == nil {
@@ -434,7 +434,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 						return
 					}
 					if _, _, e = h.desktopBroker.Call(ctx, a.Identity.NodeID, desktoprelay.Request{Renew: &renew, Grant: grant}); e != nil {
-						fail(closeNodeUnavailable)
+						fail(nodeCallFailure(e))
 						return
 					}
 				}

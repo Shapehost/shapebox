@@ -47,35 +47,6 @@ func reviewNode(t *testing.T, ctx context.Context) (*Broker, *websocket.Conn, *p
 	}
 }
 
-// The broker's own bound still ends a connection whose node does not answer
-// while the caller is waiting; only a caller that gives up first abandons just
-// its call.
-func TestBrokerBoundEndsSilentConnection(t *testing.T) {
-	old := callBound
-	callBound = 200 * time.Millisecond
-	t.Cleanup(func() { callBound = old })
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	b, node, p := reviewNode(t, ctx)
-	done := make(chan error, 1)
-	go func() {
-		_, _, e := b.Call(ctx, "node-a", Request{Close: strings.Repeat("a", 32)})
-		done <- e
-	}()
-	var q Request
-	if e := ReadJSON(ctx, node, &q); e != nil {
-		t.Fatal(e)
-	}
-	if e := <-done; !errors.Is(e, ErrUnavailable) {
-		t.Fatal("silent node", e)
-	}
-	select {
-	case <-p.done:
-	case <-ctx.Done():
-		t.Fatal("silent connection kept after the broker's bound")
-	}
-}
-
 // Concurrent callers that give up at arbitrary points never leave the node a
 // sequence gap or duplicate, never end the shared connection, and release
 // every pending and abandoned entry exactly once.

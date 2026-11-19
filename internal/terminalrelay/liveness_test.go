@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 )
 
@@ -216,7 +217,9 @@ func TestUnansweredCallEndsConnectionAtAnswerBound(t *testing.T) {
 			t.Fatal(e)
 		}
 		read := time.Now()
-		if e := <-done; !errors.Is(e, ErrUnknown) {
+		// The fixture is a discovery, a read: its timeout is typed and
+		// retryable, and still ends only the call.
+		if e := <-done; !errors.Is(e, noderelay.ErrAnswerTimeout) {
 			t.Fatal("timed-out call", e)
 		}
 		if ended(p) {

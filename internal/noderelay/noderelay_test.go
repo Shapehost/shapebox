@@ -1,7 +1,10 @@
 package noderelay
 
 import (
+	"errors"
+	"fmt"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -27,5 +30,29 @@ func TestReconnectingAnswerAndLostWindow(t *testing.T) {
 	}
 	if DrainBound >= 5*time.Minute {
 		t.Fatal("drain bound must stay inside the rotation overlap")
+	}
+}
+
+func TestAnswerTimeoutAnswer(t *testing.T) {
+	w := httptest.NewRecorder()
+	WriteTimeout(w)
+	if w.Code != 503 || w.Header().Get("Retry-After") != "2" || w.Body.String() != `{"error":"node_relay_timeout"}`+"\n" {
+		t.Fatal("typed answer", w.Code, w.Header(), w.Body.String())
+	}
+	for _, c := range []struct {
+		e    error
+		code string
+	}{{ErrReconnecting, Code}, {fmt.Errorf("x: %w", ErrAnswerTimeout), TimeoutCode}} {
+		if !Transient(c.e) {
+			t.Fatal("not transient", c.e)
+		}
+		w := httptest.NewRecorder()
+		WriteTransient(w, c.e)
+		if w.Code != 503 || !strings.Contains(w.Body.String(), `"`+c.code+`"`) {
+			t.Fatal("transient answer", c.e, w.Body.String())
+		}
+	}
+	if Transient(errors.New("other")) || Transient(nil) {
+		t.Fatal("untyped error reported transient")
 	}
 }

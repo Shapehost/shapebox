@@ -415,6 +415,27 @@ test("idempotent calls retry node_relay_reconnecting with bounded backoff", asyn
   );
   assert.equal(calls, 3, "retries are bounded");
 });
+test("idempotent calls retry node_relay_timeout (live but busy node) with its Retry-After", async () => {
+  const sleeps = [];
+  let failures = 1,
+    calls = 0;
+  const c = new FileStreamController({
+    request: async () => {
+      calls++;
+      if (failures-- > 0)
+        throw Object.assign(new Error("node_relay_timeout"), { status: 503, retryAfter: "2" });
+      return { ok: true };
+    },
+    sleep: async (ms) => sleeps.push(ms),
+  });
+  assert.deepEqual(await c.call("/p/prepare", {}, c.epoch, true), { ok: true });
+  assert.equal(calls, 2);
+  assert.deepEqual(sleeps, [2000]);
+  calls = 0;
+  failures = 1;
+  await assert.rejects(c.call("/p/commit", {}, c.epoch, false), /node_relay_timeout/);
+  assert.equal(calls, 1, "a non-idempotent call is not retried");
+});
 test("non-idempotent calls and other errors are never retried", async () => {
   let calls = 0;
   const failWith = (error) =>
@@ -568,7 +589,7 @@ test("the transfer close-code table is the documented set with one message each"
     session_ended: 4000, idle_timeout: 4001, invalid_message: 4002, relay_ended: 4003,
     unauthorized: 4401, revoked: 4403, attachment_busy: 4409, ticket_expired: 4410,
     ticket_used: 4411, generation_mismatch: 4412, session_unavailable: 4422, capacity: 4429,
-    server_error: 4500, node_unavailable: 4503, server_shutdown: 1001,
+    server_error: 4500, node_unavailable: 4503, node_timeout: 4504, server_shutdown: 1001,
   });
   assert.deepEqual(Object.keys(TRANSFER_CLOSE_MESSAGES).sort(), Object.keys(STREAM_CLOSE_CODES).sort());
   assert.equal(new Set(Object.values(TRANSFER_CLOSE_MESSAGES)).size, Object.keys(STREAM_CLOSE_CODES).length);

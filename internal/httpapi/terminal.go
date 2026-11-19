@@ -121,8 +121,8 @@ func (h *Handler) terminalRequest(w http.ResponseWriter, r *http.Request, p auth
 				return true
 			}
 			response, e := h.terminalBroker.Call(r.Context(), rec.NodeID, terminalrelay.Request{Version: 1, Discovery: &d, Grant: g})
-			if errors.Is(e, noderelay.ErrReconnecting) {
-				noderelay.WriteReconnecting(w)
+			if noderelay.Transient(e) {
+				noderelay.WriteTransient(w, e)
 				return true
 			}
 			if e != nil || response.Discovery == nil || response.Discovery.ValidateFor(d) != nil {

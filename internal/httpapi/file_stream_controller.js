@@ -200,13 +200,17 @@ function receipt(r, d, state) {
 const id = (x) => typeof x === "string" && /^[0-9a-f]{32}$/.test(x);
 // The control plane answers 503 node_relay_reconnecting (Retry-After) when the
 // node relay connection carrying a request ended, for example during the
-// node's certificate rotation. Only requests that are safe to repeat for the
+// node's certificate rotation, and 503 node_relay_timeout (Retry-After) when
+// the node's live relay did not answer the request in time (busy with earlier
+// requests; the connection and the node's other streams continue). Only requests that are safe to repeat for the
 // same transfer are retried, at most RELAY_RETRIES times: status reads,
 // prepare (which looks up an acknowledged guest stage first) and stream
 // tickets. Admission, commit and release are never retried automatically.
 export const RELAY_RETRIES = 2;
 export const relayReconnecting = (error) =>
-  error?.status === 503 && error?.message === "node_relay_reconnecting";
+  error?.status === 503 &&
+  (error?.message === "node_relay_reconnecting" ||
+    error?.message === "node_relay_timeout");
 export function relayRetryDelay(error, attempt) {
   const advertised = Number(error?.retryAfter);
   const base =
@@ -219,7 +223,7 @@ export function relayRetryDelay(error, attempt) {
 // reason counts only with its documented code. Transfers are never retried
 // automatically: every reason leaves the transfer for an explicit status
 // check or retry of the same transfer.
-export const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+export const STREAM_CLOSE_CODES = Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,node_timeout:4504,server_shutdown:1001});
 export const TRANSFER_CLOSE_MESSAGES = Object.freeze({
   session_ended: "The transfer has ended, expired or was canceled.",
   idle_timeout: "The transfer connection was idle for too long.",
@@ -235,6 +239,7 @@ export const TRANSFER_CLOSE_MESSAGES = Object.freeze({
   capacity: "The transfer gateway is at capacity. Retry shortly.",
   server_error: "The control plane could not attach the transfer.",
   node_unavailable: "The machine host is unavailable or reconnecting.",
+  node_timeout: "The machine host is busy and did not answer in time; its other streams continue.",
   server_shutdown: "The control plane is restarting.",
 });
 export const REFUSED_BEFORE_OPEN = "The transfer gateway refused the connection before it opened (sign-in, access, rate limit or capacity).";

@@ -43,8 +43,11 @@ type peer struct {
 	headTimer *time.Timer
 }
 
-// callBound is how long a caller waits for the node's answer; a caller that
-// times out gets ErrUnknown and abandons only its own call. Tests shorten it.
+// callBound is how long a caller waits for the node's answer, from the start
+// of the call; a caller that times out abandons only its own call and never
+// ends the connection (only answerBound does). A PTY request then fails with
+// ErrUnknown; a discovery, a read, with noderelay.ErrAnswerTimeout. Tests
+// shorten it.
 var callBound = 10 * time.Second
 
 // NodeCallBound and NodeWriteBound are the node's own limits (nodeclient
@@ -363,6 +366,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 }
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, error) {
 	var empty Response
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, callBound)
 	defer cancel()
 	var token [16]byte
@@ -484,6 +488,14 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 
 	select {
 	case <-ctx.Done():
+		// Only this call is abandoned (the deferred cleanup retires it once);
+		// the connection's liveness is answerBound's alone. A discovery is a
+		// read, so its timeout while the caller still waits is the typed,
+		// retryable noderelay.ErrAnswerTimeout; a PTY request's outcome stays
+		// unknown.
+		if q.Discovery != nil && parent.Err() == nil {
+			return empty, noderelay.ErrAnswerTimeout
+		}
 		return empty, ErrUnknown
 	case <-p.ctx.Done():
 		// remove delivers the typed failure before canceling; prefer it and
