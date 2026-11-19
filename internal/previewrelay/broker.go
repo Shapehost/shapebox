@@ -17,6 +17,8 @@ type pending struct {
 	done chan Response
 }
 type peer struct {
+	// ctx is the connection's own lifetime: it ends when ServeNode returns.
+	ctx      context.Context
 	conn     *websocket.Conn
 	leaf     *x509.Certificate
 	cancel   context.CancelFunc
@@ -25,7 +27,31 @@ type peer struct {
 	mu       sync.Mutex
 	sequence uint64
 	pending  map[string]pending
+	// retired holds calls whose callers stopped waiting after their request
+	// was written, so a late answer is checked and dropped instead of ending
+	// the connection. order bounds it to maxRetired, oldest first.
+	retired map[string]Request
+	order   []string
 }
+
+// writeTimeout bounds one request frame write on a node connection.
+const writeTimeout = 5 * time.Second
+
+// maxRetired bounds the abandoned calls a connection remembers, four times
+// its pending limit. An answer to an older abandoned call ends the connection,
+// as any unknown answer does.
+const maxRetired = 16
+
+// retire records an abandoned call; the caller holds p.mu.
+func (p *peer) retire(q Request) {
+	p.retired[q.ID] = q
+	p.order = append(p.order, q.ID)
+	if len(p.order) > maxRetired {
+		delete(p.retired, p.order[0])
+		p.order = p.order[1:]
+	}
+}
+
 type Data struct {
 	Node, Attachment, SHA string
 	Context               context.Context
@@ -157,7 +183,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 	defer stop()
 	stop = context.AfterFunc(ctx, func() { c.CloseNow() })
 	defer stop()
-	p := &peer{conn: c, leaf: leaf, cancel: cancel, done: make(chan struct{}), pending: map[string]pending{}}
+	p := &peer{ctx: ctx, conn: c, leaf: leaf, cancel: cancel, done: make(chan struct{}), pending: map[string]pending{}, retired: map[string]Request{}}
 	b.mu.Lock()
 	old := b.peers[node]
 	if old == nil && len(b.peers) >= 64 {
@@ -240,6 +266,11 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		entry, ok := p.pending[r.ID]
 		if ok {
 			delete(p.pending, r.ID)
+		} else if q, late := p.retired[r.ID]; late {
+			// A late answer to an abandoned call is validated like any
+			// other, then dropped (entry.done is nil).
+			delete(p.retired, r.ID)
+			entry, ok = pending{q: q}, true
 		}
 		p.mu.Unlock()
 		if !ok {
@@ -255,7 +286,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		if r.OK && entry.q.Discovery != nil && (r.Discovery == nil || !r.Discovery.ValidFor(*entry.q.Discovery)) {
 			return ErrUnavailable
 		}
-		entry.done <- r
+		if entry.done != nil {
+			entry.done <- r
+		}
 	}
 }
 
@@ -268,6 +301,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	default:
 		return Response{}, nil, ErrUnavailable
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	key := ""
@@ -293,15 +327,29 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 		p.mu.Unlock()
 		return Response{}, nil, ErrUnavailable
 	}
-	p.sequence++
-	q.Sequence = p.sequence
+	// The sequence is committed only when the request is written: the node
+	// requires consecutive sequences, so a request that is never sent must
+	// not consume one.
+	q.Sequence = p.sequence + 1
 	if target, _, e := q.Binding(); e != nil || (q.Close == "" && target != node) {
 		p.mu.Unlock()
 		return Response{}, nil, ErrUnavailable
 	}
+	if ctx.Err() != nil {
+		p.mu.Unlock()
+		return Response{}, nil, ErrUnavailable
+	}
+	p.sequence = q.Sequence
 	done := make(chan Response, 1)
 	p.pending[q.ID] = pending{q, done}
-	e := WriteJSON(ctx, p.conn, q)
+	// The connection is shared by every request to the node, and
+	// coder/websocket closes it when the write context ends mid-write, so the
+	// frame is written under the connection's own context and a fixed bound,
+	// never the caller's: a caller that gives up must not close the
+	// connection under other callers.
+	write, endWrite := context.WithTimeout(p.ctx, writeTimeout)
+	e := WriteJSON(write, p.conn, q)
+	endWrite()
 	p.mu.Unlock()
 	if e != nil {
 		p.cancel()
@@ -317,8 +365,34 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 			return Response{}, nil, noderelay.ErrReconnecting
 		}
 	case <-ctx.Done():
-		p.cancel()
-		return Response{}, nil, ErrUnavailable
+		// Only this call is abandoned: its pending entry is forgotten once
+		// (the reader may have taken it first) and a late answer is dropped.
+		p.mu.Lock()
+		_, waiting := p.pending[q.ID]
+		if waiting {
+			delete(p.pending, q.ID)
+			p.retire(q)
+		}
+		p.mu.Unlock()
+		if waiting {
+			if parent.Err() == nil {
+				// The node did not answer within the broker's own bound
+				// while the caller still waited: end the connection.
+				p.cancel()
+			}
+			return Response{}, nil, ErrUnavailable
+		}
+		// The reader already took the answer: it is delivered, or the
+		// connection ends because the answer was invalid.
+		select {
+		case r = <-done:
+		case <-p.done:
+			select {
+			case r = <-done:
+			default:
+				return Response{}, nil, noderelay.ErrReconnecting
+			}
+		}
 	}
 	if key != "" {
 		b.mu.Lock()
