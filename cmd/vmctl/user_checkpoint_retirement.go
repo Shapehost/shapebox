@@ -15,7 +15,12 @@ import (
 )
 
 func readResumeRetirementInput(path string) ([]byte, error) {
-	fail := errors.New("retirement input must be an owned regular single-link JSON file, not writable by other users, at most 65536 bytes")
+	return readOwnedFile(path, 65536, errors.New("retirement input must be an owned regular single-link JSON file, not writable by other users, at most 65536 bytes"))
+}
+
+// readOwnedFile reads one absolute, caller-owned, single-link regular file
+// that no other user can write, of 1..limit bytes, without following links.
+func readOwnedFile(path string, limit int64, fail error) ([]byte, error) {
 	if !filepath.IsAbs(path) || filepath.Clean(path) != path {
 		return nil, fail
 	}
@@ -26,11 +31,11 @@ func readResumeRetirementInput(path string) ([]byte, error) {
 	f := os.NewFile(uintptr(fd), "retirement-input")
 	defer f.Close()
 	var before, after unix.Stat_t
-	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 || before.Mode&0022 != 0 || before.Size < 1 || before.Size > 65536 {
+	if unix.Fstat(fd, &before) != nil || before.Mode&unix.S_IFMT != unix.S_IFREG || before.Uid != uint32(os.Geteuid()) || before.Nlink != 1 || before.Mode&0022 != 0 || before.Size < 1 || before.Size > limit {
 		return nil, fail
 	}
-	raw, e := io.ReadAll(io.LimitReader(f, 65537))
-	if e != nil || len(raw) > 65536 || int64(len(raw)) != before.Size || unix.Fstat(fd, &after) != nil {
+	raw, e := io.ReadAll(io.LimitReader(f, limit+1))
+	if e != nil || int64(len(raw)) > limit || int64(len(raw)) != before.Size || unix.Fstat(fd, &after) != nil {
 		return nil, fail
 	}
 	before.Atim = after.Atim // Reading may update access time; identity/content metadata must stay fixed.
