@@ -468,6 +468,10 @@ Smaller sizings do not rescue it: the helper's free-space check at the K.1
 suspend alone needs 66624 MiB free on the lab filesystem before anything on it
 is counted. So W1's `preflight` will report `lab_image_fits: false` and `data-fs`
 refuses before any change. Do not shrink the constants to make it fit.
+The itemized sizing, the ways to reduce it without weakening the proof (and
+which need product changes) and the read-only lab02 disk survey are in the
+[disk sizing report](../reports/m5-lab02-disk-sizing-2026-11-19.md); M5-H11 is
+decided on it.
 
 Proposed fallback, **M5-H11** (a parent-side change; its own review and
 approval, before W1):
@@ -1119,6 +1123,8 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
 | `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `<pinned at merge>` |
 | other `scripts/lab/m5_lab02/*.sh` (G4) | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
