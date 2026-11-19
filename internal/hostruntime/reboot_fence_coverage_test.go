@@ -28,7 +28,7 @@ var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/reboot_inventory_linux.go:inspectRecoveryInventoryPinned":                "recovery inventory: shared locks on registered ancestors",
 	"internal/hostruntime/reboot_retirement_executor_linux.go:retireRegisteredRootWithPreparation": "recovery executor: configured recovery state directory",
 	"internal/hostruntime/reboot_collection_linux.go:collectRegisteredRoot":                        "recovery collection: configured recovery state directory; requires an existing root fence",
-	"internal/hostruntime/reboot_collection_linux.go:advanceRebootCollection":                      "recovery collection: exclusive lock on a fenced, retired registered root; never an ordinary owner writer",
+	"internal/hostruntime/reboot_collection_linux.go:advanceRebootCollection":                      "recovery collection: exclusive lock on a registered root of a fenced, retired or a cleaned ordinary owner; never an ordinary owner writer",
 	// Outside hostruntime. Only the checkpoint store lives inside an owner
 	// workspace; hostruntime opens it from managers that already hold the
 	// owner lock (not proven by this scan).

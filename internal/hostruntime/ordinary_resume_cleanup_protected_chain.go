@@ -24,6 +24,50 @@ func readOrdinaryCleanupChain(ctx context.Context, p Profile, c OrdinaryResumeCl
 }
 func readOrdinaryCleanupChainBound(ctx context.Context, workspace, profile string, c OrdinaryResumeCleanupCommand, g checkpointProjection) (ordinaryCleanupChain, error) {
 	p := Profile{Workspace: workspace}
+	return ordinaryCleanupChainFrom(ctx, profile, c, g, ordinaryCleanupChainSources{
+		collected: func(id string) (*CheckpointCollectResult, error) {
+			_, completed := checkpointCollectPaths(p.Workspace, id)
+			raw, err := readCheckpointCleanupFile(completed)
+			if os.IsNotExist(err) {
+				return nil, nil
+			}
+			if err != nil {
+				return nil, err
+			}
+			var receipt CheckpointCollectResult
+			if decode(raw, &receipt) != nil || !receipt.ValidFor(receipt.Command) {
+				return nil, ErrRecoveryRequired
+			}
+			verified, found, err := readCheckpointCollected(ctx, p, receipt.Command)
+			if err != nil || !found {
+				return nil, ErrRecoveryRequired
+			}
+			return &verified, nil
+		},
+		prepared: func(id string) (PersistentOwnership, error) { return readPersistentPrepared(p.Workspace, id) },
+		lineageEmpty: func() error {
+			lineage, err := readRestartLineage(p.Workspace)
+			if err != nil || len(lineage.Records) != 0 {
+				return ErrRecoveryRequired
+			}
+			return nil
+		},
+	})
+}
+
+// ordinaryCleanupChainSources supplies the durable records the chain reads
+// besides the checkpoint projection: an existing checkpoint collection receipt
+// (nil when absent), a runtime preparation record, and restart lineage
+// absence. The executor reads them from the protected workspace; the reboot
+// inventory supplies the same records from its pinned snapshot, so both apply
+// exactly one chain rule.
+type ordinaryCleanupChainSources struct {
+	collected    func(checkpointID string) (*CheckpointCollectResult, error)
+	prepared     func(operationID string) (PersistentOwnership, error)
+	lineageEmpty func() error
+}
+
+func ordinaryCleanupChainFrom(ctx context.Context, profile string, c OrdinaryResumeCleanupCommand, g checkpointProjection, src ordinaryCleanupChainSources) (ordinaryCleanupChain, error) {
 	out := ordinaryCleanupChain{Accepted: map[string]ResumeResult{}, Collected: map[string]CheckpointCollectResult{}}
 	fail := func() (ordinaryCleanupChain, error) { return ordinaryCleanupChain{}, ErrRecoveryRequired }
 	if !c.Valid() || c.ProfileSHA256 != profile || len(g.suspends) != len(c.Checkpoints) || len(g.suspended) != len(c.Checkpoints) || len(g.resumes) != len(c.Checkpoints) || len(g.resumed) != len(c.Checkpoints)-1 || len(g.resumeRetirements) != 0 || len(g.aborts) != 0 || len(g.coldClaims) != 0 || len(g.transitionResumes) != 0 || len(g.ordinaryTerminals) != 1 || len(g.ordinaryDisposed) != 1 {
@@ -75,22 +119,12 @@ func readOrdinaryCleanupChainBound(ctx context.Context, workspace, profile strin
 			accepted = &a
 			out.Accepted[r.Identity.OperationID] = a
 		}
-		var collected *CheckpointCollectResult
-		_, completed := checkpointCollectPaths(p.Workspace, pin.CheckpointID)
-		raw, err := readCheckpointCleanupFile(completed)
-		if err == nil {
-			var receipt CheckpointCollectResult
-			if decode(raw, &receipt) != nil || !receipt.ValidFor(receipt.Command) {
-				return fail()
-			}
-			verified, found, err := readCheckpointCollected(ctx, p, receipt.Command)
-			if err != nil || !found {
-				return fail()
-			}
-			collected = &verified
-			out.Collected[pin.CheckpointID] = verified
-		} else if !os.IsNotExist(err) {
+		collected, err := src.collected(pin.CheckpointID)
+		if err != nil {
 			return fail()
+		}
+		if collected != nil {
+			out.Collected[pin.CheckpointID] = *collected
 		}
 		entry, err := OrdinaryResumeCleanupChainEntryFor(s, r, accepted, collected)
 		if err != nil {
@@ -117,13 +151,12 @@ func readOrdinaryCleanupChainBound(ctx context.Context, workspace, profile strin
 			if source.Generation != 1 || source.StartOperationID != c.StartOperationID || source.StartCommandSHA256 != c.StartCommandSHA256 || source.DiskOwnerOperationID != c.DiskOwnerOperationID || len(seen) != len(c.Checkpoints) {
 				return fail()
 			}
-			prepared, err := readPersistentPrepared(p.Workspace, c.StartOperationID)
+			prepared, err := src.prepared(c.StartOperationID)
 			if err != nil || prepared.CommandSHA256 != c.StartCommandSHA256 || prepared.ProfileSHA256 != c.ProfileSHA256 || prepared.BootID != current.Compatibility.HostBootID {
 				return fail()
 			}
 			// A restart lineage is outside this initial generation-one contract.
-			lineage, err := readRestartLineage(p.Workspace)
-			if err != nil || len(lineage.Records) != 0 {
+			if src.lineageEmpty() != nil {
 				return fail()
 			}
 

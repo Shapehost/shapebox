@@ -50,28 +50,12 @@ func ordinaryCleanupProgressAt(root int, c OrdinaryResumeCleanupCommand) (Ordina
 			continue
 		}
 		var record ordinaryCleanupExecutionIntent
-		if ordinaryCleanupRead(root, name, &record) != nil || record.Version != 1 || !record.Execution.Valid() || record.Execution.Command.SHA256() != c.SHA256() {
+		if ordinaryCleanupRead(root, name, &record) != nil {
 			return out, ErrRecoveryRequired
 		}
-		repair := record.Execution.Preparation.Repair
-		generation := repair.Generation
-		if name != ordinaryCleanupExecutionName(id, generation) || out.ExecutionPresent && generation <= out.RepairGeneration {
-			return out, ErrRecoveryRequired
+		if err = ordinaryCleanupProgressStep(&out, c, name, record); err != nil {
+			return out, err
 		}
-		if generation == 0 {
-			if out.ExecutionPresent || !repair.IsZero() || record.PriorExecutionAbsent {
-				return out, ErrRecoveryRequired
-			}
-		} else if out.ExecutionPresent {
-			if record.PriorExecutionAbsent || repair.PriorExecutionSHA256 != out.LastExecutionSHA256 {
-				return out, ErrRecoveryRequired
-			}
-		} else if !record.PriorExecutionAbsent {
-			return out, ErrRecoveryRequired
-		}
-		out.ExecutionPresent = true
-		out.LastExecutionSHA256 = record.Execution.SHA256()
-		out.RepairGeneration = generation
 	}
 	var plan ordinaryCleanupPlan
 	readErr := ordinaryCleanupRead(root, id+".plan.json", &plan)
@@ -85,6 +69,39 @@ func ordinaryCleanupProgressAt(root int, c OrdinaryResumeCleanupCommand) (Ordina
 		return out, ErrRecoveryRequired
 	}
 	return out, nil
+}
+
+// ordinaryCleanupProgressStep applies one recorded execution, visited in name
+// order, to the progress so far. It is the executor's generation rule: an
+// initial record first, then strictly increasing repair generations, each
+// naming the last recorded execution exactly or, with none recorded,
+// declaring its predecessor absent. The reboot inventory applies the same
+// step to its pinned snapshot.
+func ordinaryCleanupProgressStep(out *OrdinaryResumeCleanupProgress, c OrdinaryResumeCleanupCommand, name string, record ordinaryCleanupExecutionIntent) error {
+	id := c.OperationID
+	if record.Version != 1 || !record.Execution.Valid() || record.Execution.Command.SHA256() != c.SHA256() {
+		return ErrRecoveryRequired
+	}
+	repair := record.Execution.Preparation.Repair
+	generation := repair.Generation
+	if name != ordinaryCleanupExecutionName(id, generation) || out.ExecutionPresent && generation <= out.RepairGeneration {
+		return ErrRecoveryRequired
+	}
+	if generation == 0 {
+		if out.ExecutionPresent || !repair.IsZero() || record.PriorExecutionAbsent {
+			return ErrRecoveryRequired
+		}
+	} else if out.ExecutionPresent {
+		if record.PriorExecutionAbsent || repair.PriorExecutionSHA256 != out.LastExecutionSHA256 {
+			return ErrRecoveryRequired
+		}
+	} else if !record.PriorExecutionAbsent {
+		return ErrRecoveryRequired
+	}
+	out.ExecutionPresent = true
+	out.LastExecutionSHA256 = record.Execution.SHA256()
+	out.RepairGeneration = generation
+	return nil
 }
 func ordinaryCleanupRepairMatches(progress OrdinaryResumeCleanupProgress, q OrdinaryResumeCleanupPreparationRequest) bool {
 	if !progress.ValidFor(q.Command) {

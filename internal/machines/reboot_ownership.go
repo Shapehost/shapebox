@@ -25,6 +25,9 @@ type RebootOwnershipClosure struct {
 	GraphSHA256         string                     `json:"graph_sha256"`
 	OldGenerationSHA256 string                     `json:"old_generation_sha256"`
 	Reservations        []RebootReservationBinding `json:"reservations"`
+	// Cleaned lists owners whose machine an accepted ordinary source
+	// cleanup deleted and released: storage only, never retired.
+	Cleaned []RebootCleanedOwnerClosure `json:"cleaned,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP
@@ -99,8 +102,20 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	if e != nil {
 		return empty, e
 	}
-	if len(found) != len(owners) {
-		return empty, ErrConflict
+	// Every other owner must be a cleaned ordinary owner, bound to the exact
+	// accepted cleanup; a live owner must hold no cleanup record at all.
+	for _, o := range g.Owners {
+		if found[o.OwnerOperationID] {
+			if rebootCleanupNodes(o.OwnerOperationID, paths) {
+				return empty, ErrConflict
+			}
+			continue
+		}
+		cleaned, e := rebootCleanedOwner(ctx, tx, registration, o, paths)
+		if e != nil {
+			return empty, e
+		}
+		closure.Cleaned = append(closure.Cleaned, cleaned)
 	}
 	// Read exact commands through the normal canonical decoder, including old
 	// restart/warm routes, rather than trusting fields reconstructed from files.
@@ -191,6 +206,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		return empty, ErrConflict
 	}
 	sort.Slice(closure.Reservations, func(i, j int) bool { return closure.Reservations[i].MachineID < closure.Reservations[j].MachineID })
+	sort.Slice(closure.Cleaned, func(i, j int) bool { return closure.Cleaned[i].MachineID < closure.Cleaned[j].MachineID })
 	return closure, nil
 }
 
@@ -199,6 +215,13 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 // not invalidate the original closure for the next, or bless unrelated changes.
 func validateRebootClosureProgress(ctx context.Context, tx *sql.Tx, in RebootRegistration, original, current RebootOwnershipClosure) error {
 	if original.Version != current.Version || original.GraphSHA256 != current.GraphSHA256 || original.OldGenerationSHA256 != current.OldGenerationSHA256 || len(original.Reservations) != len(current.Reservations) {
+		return ErrConflict
+	}
+	// A cleaned owner has no progress to make within a registration: its
+	// accepted cleanup binding must be exactly the registered one.
+	before, _ := json.Marshal(original.Cleaned)
+	after, _ := json.Marshal(current.Cleaned)
+	if string(before) != string(after) {
 		return ErrConflict
 	}
 	for i, before := range original.Reservations {

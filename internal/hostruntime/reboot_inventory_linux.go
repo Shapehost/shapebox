@@ -432,7 +432,7 @@ func inventorySupportedFamily(name string) bool {
 	switch name {
 	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks",
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily,
-		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily:
+		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
 	}
 	return false
@@ -618,6 +618,10 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 	}
+	cleaned, e := s.parseOrdinaryCleanup(owner, routes)
+	if e != nil {
+		return e
+	}
 	collected, e := s.inspectCheckpointCollections(q, owner, prepared, launched, suspended, resumed, exited, history)
 	if e != nil {
 		return e
@@ -628,6 +632,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	}
 	if e := s.inspectResumeRetirements(q, owner, routes, resumes, suspended, history); e != nil {
 		return e
+	}
+	if cleaned != nil {
+		// A cleaned owner: its runtimes and checkpoint payloads were removed
+		// by the exact completed cleanup bound here.
+		if e := s.bindOrdinaryCleanup(ctx, owner, cleaned, suspends, suspended, resumes, resumed, prepared, collected, restarts, history, ordinary); e != nil {
+			return e
+		}
+		ordinary.cleaned = cleaned
 	}
 	if e := s.inspectOrdinaryResumes(q, owner, routes, resumes, suspends, suspended, prepared, launched, resumed, exited, history, ordinary); e != nil {
 		return e
@@ -652,8 +664,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				return inventoryFailure("containment identity")
 			}
 		}
-		// A collected runtime or a disposed ordinary failed copy is absent.
-		retired := retiredResumes[id] || ordinary.runtimeRemoved(id)
+		// A collected runtime, a disposed ordinary failed copy or a runtime
+		// removed by a completed ordinary cleanup is absent.
+		retired := retiredResumes[id] || ordinary.runtimeRemoved(id) || cleaned.removed(id)
 		for _, phases := range restarts {
 			record := phases[".intent.json"]
 			if record.Spec.PreviousOperationID == id && len(phases) == 5 {
@@ -876,6 +889,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 			continue
 		}
+		if cleaned.collected(m.CheckpointID) {
+			if e := s.bindOrdinaryCleanupCheckpoint(owner, cleaned, id, result, suspended, ordinary); e != nil {
+				return e
+			}
+			continue
+		}
 		manifestPath := base + "checkpoint-artifacts/" + m.CheckpointID + "/manifest.json"
 		var stored checkpoint.Manifest
 		if e := s.consume(manifestPath, "manifest", owner.OwnerOperationID, &stored); e != nil {
@@ -966,19 +985,23 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if _, terminal := ordinary.terminals[id]; terminal {
 			// Launched, never acknowledged: bound to the recovery command's
 			// exact preparation and launch by inspectOrdinaryResumes.
-			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", base+"checkpoint-artifacts/"+command.Manifest.CheckpointID+"/manifest.json")
+			manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
+			if cleaned.collected(command.Manifest.CheckpointID) {
+				manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".ordinary-collected.json"
+			}
+			s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
 			continue
 		}
 		if !inventoryRuntimeMatches(resumed[id].Runtime, prepared[id], launched[id]) {
 			return inventoryFailure("resume runtime identity")
 		}
 		manifestPath := base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + "/manifest.json"
-		if _, ok := collected[command.Manifest.CheckpointID]; ok {
+		if _, ok := collected[command.Manifest.CheckpointID]; ok || cleaned.collected(command.Manifest.CheckpointID) {
 			manifestPath = base + "checkpoint-artifacts/" + command.Manifest.CheckpointID + ".collected.json"
 		}
 		s.edge("manifest_parent", base+"persistent-checkpoints/"+id+".resume-intent.json", manifestPath)
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".resumed.json", base+"persistent-checkpoints/"+id+".resume-intent.json")
-		if retiredResumes[id] {
+		if retiredResumes[id] || cleaned.removed(id) {
 			continue
 		}
 		jail := base + "persistent-disks/" + id + "/jails/firecracker/" + id + "/root/"

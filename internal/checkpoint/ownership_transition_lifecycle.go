@@ -2,7 +2,6 @@ package checkpoint
 
 import (
 	"context"
-	"golang.org/x/sys/unix"
 	"time"
 )
 
@@ -158,7 +157,7 @@ func (s *Store) updateTransition(ctx context.Context, id, pin string, identity R
 			if e = writeTransitionOwner(fd, m, o, nil); e != nil {
 				return e
 			}
-		} else if e = unix.Fsync(fd); e != nil {
+		} else if e = syncDir(fd, "transition-replay-root"); e != nil {
 			return e
 		}
 		out = o

@@ -75,6 +75,9 @@ func (s *Store) RetireAfterResumeDisposals(ctx context.Context, id, pin string, 
 			return ErrRecoveryRequired
 		}
 		if o.Phase == "retired" {
+			if e = replayBarrier(fd); e != nil {
+				return e
+			}
 			out = o
 			return nil
 		}

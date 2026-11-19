@@ -203,3 +203,83 @@ func TestRebootCollectionJournalNames(t *testing.T) {
 		}
 	}
 }
+
+// TestRebootCleanedCollectionCommandBindsCleanup pins the version 2 (cleaned
+// owner) command: it binds the accepted cleanup's receipt by digest to the
+// registered owner record instead of a retirement, selects only that owner,
+// binds no hold, and can never be read as a retirement-backed collection.
+func TestRebootCleanedCollectionCommandBindsCleanup(t *testing.T) {
+	g, retirement, retired, v1, _ := rebootCollectionContract(t)
+	owner := g.Owners[0].OwnerOperationID
+	cleanup := strings.Repeat("1f", 16)
+	record := strings.Repeat("ab", 32)
+	g.Nodes = append(append([]RecoveryGraphNode(nil), g.Nodes...), RecoveryGraphNode{Kind: "result", OwnerOperationID: owner, Path: RebootCleanedOwnerRecordPath(owner, cleanup), Identity: ObjectIdentity{1, 777}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: record})
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
+	if !g.Valid() {
+		t.Fatal("cleaned graph fixture invalid")
+	}
+	fresh := v1.Registration
+	fresh.GraphSHA256 = g.SHA256()
+	binding := RebootCleanedOwnerBinding{OwnerOperationID: owner, CleanupOperationID: cleanup, ResultSHA256: strings.Repeat("cd", 32), RecordSHA256: record}
+	c := RebootCollectionCommand{Version: 2, OperationID: v1.OperationID, ProjectID: v1.ProjectID, MachineID: v1.MachineID, SelectedOwnerIDs: v1.SelectedOwnerIDs, SelectedOperationIDs: v1.SelectedOperationIDs, OwnerSubgraphSHA256: RebootCollectionOwnerSubgraphSHA256(g, v1.ProjectID, v1.MachineID), Registration: fresh, RegistrationSHA256: fresh.SHA256(), Reservations: RebootCollectionReservations{Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}}, IssuedAt: v1.IssuedAt, StorageLossAcknowledged: true, CleanedOwner: &binding}
+	if !c.ValidFor(g) || c.SHA256For(g) == "" {
+		t.Fatal("cleaned collection command refused")
+	}
+	if c.MatchesRetirement(retirement, retired) {
+		t.Fatal("cleaned collection matched a retirement")
+	}
+	cases := map[string]func(*RebootCollectionCommand){
+		"version 1 with cleanup": func(c *RebootCollectionCommand) { c.Version = 1 },
+		"version 3":              func(c *RebootCollectionCommand) { c.Version = 3 },
+		"no binding":             func(c *RebootCollectionCommand) { c.CleanedOwner = nil },
+		"record digest":          func(c *RebootCollectionCommand) { c.CleanedOwner.RecordSHA256 = strings.Repeat("0", 64) },
+		"result digest":          func(c *RebootCollectionCommand) { c.CleanedOwner.ResultSHA256 = "x" },
+		"other cleanup":          func(c *RebootCollectionCommand) { c.CleanedOwner.CleanupOperationID = strings.Repeat("2e", 16) },
+		"other owner":            func(c *RebootCollectionCommand) { c.CleanedOwner.OwnerOperationID = strings.Repeat("9", 32) },
+		"operation is cleanup":   func(c *RebootCollectionCommand) { c.OperationID = cleanup },
+		"retirement bound":       func(c *RebootCollectionCommand) { c.RetirementOperationID = retirement.OperationID },
+		"retirement hash":        func(c *RebootCollectionCommand) { c.RetirementResultSHA256 = strings.Repeat("0", 64) },
+		"machine disk hold":      func(c *RebootCollectionCommand) { c.Reservations.MachineDiskMiB = 8192 },
+		"checkpoint hold": func(c *RebootCollectionCommand) {
+			c.Reservations.Checkpoints = []RebootCollectionCheckpointHold{{CheckpointID: strings.Repeat("5", 32), DiskMiB: 1}}
+		},
+		"nil copies":              func(c *RebootCollectionCommand) { c.Reservations.ResumeCopies = nil },
+		"subgraph":                func(c *RebootCollectionCommand) { c.OwnerSubgraphSHA256 = strings.Repeat("0", 64) },
+		"no storage acknowledged": func(c *RebootCollectionCommand) { c.StorageLossAcknowledged = false },
+	}
+	for name, mutate := range cases {
+		changed := c
+		b := *c.CleanedOwner
+		changed.CleanedOwner = &b
+		mutate(&changed)
+		if changed.ValidFor(g) {
+			t.Error("accepted", name)
+		}
+	}
+	// The bound record must be the owner's registered result record.
+	for name, change := range map[string]func(*RecoveryGraphNode){
+		"kind":  func(n *RecoveryGraphNode) { n.Kind = "intent" },
+		"owner": func(n *RecoveryGraphNode) { n.ContentSHA256 = strings.Repeat("0", 64) },
+	} {
+		other := g
+		other.Nodes = append([]RecoveryGraphNode(nil), g.Nodes...)
+		for i := range other.Nodes {
+			if other.Nodes[i].Path == RebootCleanedOwnerRecordPath(owner, cleanup) {
+				change(&other.Nodes[i])
+			}
+		}
+		sort.Slice(other.Nodes, func(i, j int) bool { return other.Nodes[i].key() < other.Nodes[j].key() })
+		if RebootCleanedOwnerBound(other, binding) {
+			t.Error("bound record substituted", name)
+		}
+	}
+	// Version 1 never carries a cleanup binding.
+	v1.Registration, v1.RegistrationSHA256, v1.OwnerSubgraphSHA256 = fresh, fresh.SHA256(), c.OwnerSubgraphSHA256
+	if !v1.ValidFor(g) {
+		t.Fatal("retirement-backed collection fixture refused on the cleaned graph")
+	}
+	v1.CleanedOwner = &binding
+	if v1.ValidFor(g) {
+		t.Fatal("retirement-backed collection accepted a cleanup binding")
+	}
+}
