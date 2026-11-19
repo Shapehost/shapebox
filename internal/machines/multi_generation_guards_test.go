@@ -252,13 +252,101 @@ func guardScope(e ast.Expr) (string, bool) {
 	return sel.Sel.Name, true
 }
 
-func isSignerSignCheckpoint(c *ast.CallExpr) bool {
+// isSignCheckpoint matches a SignCheckpoint call on any receiver, so a signer
+// copied into a local, a parameter or an interface value is still a signer.
+func isSignCheckpoint(c *ast.CallExpr) bool {
 	sel, ok := c.Fun.(*ast.SelectorExpr)
-	if !ok || sel.Sel.Name != "SignCheckpoint" {
+	return ok && sel.Sel.Name == "SignCheckpoint"
+}
+
+// guardDirectCallViolations requires every reference to one of the named
+// selectors to be the callee of a direct call inside a function declaration.
+// A method value (`f := s.signer.SignCheckpoint`), a package-level function
+// literal or a reference passed elsewhere would otherwise hide the call from
+// the per-function checks.
+func guardDirectCallViolations(parsed []guardSource, names ...string) []string {
+	watched := map[string]bool{}
+	for _, n := range names {
+		watched[n] = true
+	}
+	var out []string
+	for _, s := range parsed {
+		direct := map[*ast.SelectorExpr]bool{}
+		for _, d := range s.file.Decls {
+			fn, ok := d.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			for _, c := range guardCalls(fn.Body, func(c *ast.CallExpr) bool {
+				sel, ok := c.Fun.(*ast.SelectorExpr)
+				return ok && watched[sel.Sel.Name]
+			}) {
+				direct[c.Fun.(*ast.SelectorExpr)] = true
+			}
+		}
+		ast.Inspect(s.file, func(n ast.Node) bool {
+			if sel, ok := n.(*ast.SelectorExpr); ok && watched[sel.Sel.Name] && !direct[sel] {
+				out = append(out, s.name+": "+sel.Sel.Name+" referenced outside a direct call in a function declaration")
+			}
+			return true
+		})
+	}
+	return out
+}
+
+// guardImportViolations refuses a renamed or dot import of executiongrant, so
+// scope constants are always spelled executiongrant.<Scope>.
+func guardImportViolations(parsed []guardSource) []string {
+	var out []string
+	for _, s := range parsed {
+		for _, im := range s.file.Imports {
+			if path, _ := strconv.Unquote(im.Path.Value); strings.HasSuffix(path, "/internal/executiongrant") && im.Name != nil && im.Name.Name != "executiongrant" {
+				out = append(out, s.name+": executiongrant imported as "+im.Name.Name)
+			}
+		}
+	}
+	return out
+}
+
+// guardFencePrologue reports whether fn runs the checkpoint grant prologue
+// (checkpointNode: the node row lock through authenticate, then the machine
+// row lock, then rebootUnfenced), directly or through a one-level
+// transition*Node prologue helper, before limit. Design §4.5 step 1: the node
+// row is the lock that serializes grant issuance against the reboot fence.
+func guardFencePrologue(fn *ast.FuncDecl, limit ast.Node, funcs map[string]*ast.FuncDecl) bool {
+	return len(guardCalls(fn.Body, func(c *ast.CallExpr) bool {
+		if c.Pos() >= limit.Pos() {
+			return false
+		}
+		if guardCallee(c) == "checkpointNode" {
+			return true
+		}
+		helper := guardFunc(funcs, guardCallee(c))
+		return helper != nil && helper != fn && strings.HasPrefix(helper.Name.Name, "transition") && strings.HasSuffix(helper.Name.Name, "Node") && len(guardCalls(helper.Body, func(c *ast.CallExpr) bool { return guardCallee(c) == "checkpointNode" })) > 0
+	})) > 0
+}
+
+// checkpointNodeOrdered pins the prologue itself: authenticate (whose body
+// takes the node row lock through LockIdentity) is a statement before the
+// machine row lock, which is before rebootUnfenced.
+func checkpointNodeOrdered(funcs map[string]*ast.FuncDecl) bool {
+	fn, auth := guardFunc(funcs, "checkpointNode"), guardFunc(funcs, "authenticate")
+	if fn == nil || auth == nil || len(guardCalls(auth.Body, func(c *ast.CallExpr) bool { return guardCallee(c) == "LockIdentity" })) != 1 {
 		return false
 	}
-	inner, ok := sel.X.(*ast.SelectorExpr)
-	return ok && inner.Sel.Name == "signer"
+	at := func(match func(*ast.CallExpr) bool) int {
+		calls := guardCalls(fn.Body, match)
+		if len(calls) != 1 {
+			return -1
+		}
+		return guardStmtIndex(fn.Body, calls[0])
+	}
+	a := at(func(c *ast.CallExpr) bool { return guardCallee(c) == "authenticate" })
+	m := at(func(c *ast.CallExpr) bool {
+		return guardCallee(c) == "QueryRowContext" && len(c.Args) >= 2 && guardString(c.Args[1]) == "SELECT id FROM machines WHERE id=$1 FOR UPDATE"
+	})
+	u := at(func(c *ast.CallExpr) bool { return guardCallee(c) == "rebootUnfenced" })
+	return a >= 0 && m > a && u > m
 }
 
 // requireCommitAfter checks that the statement at i (which obtained the grant)
@@ -293,7 +381,10 @@ func transitionLedgerViolations(t *testing.T, sources map[string]string) []strin
 	t.Helper()
 	parsed := parseGuardSources(t, sources)
 	funcs := guardFuncs(parsed)
-	var out []string
+	out := append(guardDirectCallViolations(parsed, "SignCheckpoint", "signTransitionLifecycle"), guardImportViolations(parsed)...)
+	if !checkpointNodeOrdered(funcs) {
+		out = append(out, "checkpoint_delivery.go:checkpointNode: grant prologue no longer locks the node row, then the machine row, then reads the fence")
+	}
 	// Every transition scope used in production is classified.
 	for _, s := range parsed {
 		ast.Inspect(s.file, func(n ast.Node) bool {
@@ -314,7 +405,7 @@ func transitionLedgerViolations(t *testing.T, sources map[string]string) []strin
 	for _, name := range names {
 		fn := funcs[name]
 		aliases := newGuardAliases(fn.Body)
-		for _, sign := range guardCalls(fn.Body, isSignerSignCheckpoint) {
+		for _, sign := range guardCalls(fn.Body, isSignCheckpoint) {
 			if len(sign.Args) != 7 {
 				out = append(out, name+": unexpected SignCheckpoint arity")
 				continue
@@ -342,6 +433,9 @@ func transitionLedgerViolations(t *testing.T, sources map[string]string) []strin
 				out = append(out, name+": ledger sign is not a top-level statement")
 				continue
 			}
+			if constant && !guardFencePrologue(fn, sign, funcs) {
+				out = append(out, name+": ledger grant signed without the checkpointNode fence prologue")
+			}
 			hash, operation := aliases.text(sign.Args[1]), aliases.text(sign.Args[4])
 			out = append(out, transitionLedgerRowViolations(name, fn.Body, aliases, i, mode, hash, operation)...)
 			if mode == "insert" && !constant {
@@ -360,6 +454,9 @@ func transitionLedgerViolations(t *testing.T, sources map[string]string) []strin
 			}
 			if i := guardStmtIndex(fn.Body, call); i < 0 || !requireCommitAfter(fn.Body, i) {
 				out = append(out, name+": lifecycle grant not followed only by its error return and tx.Commit()")
+			}
+			if !guardFencePrologue(fn, call, funcs) {
+				out = append(out, name+": lifecycle grant signed without the checkpointNode fence prologue")
 			}
 		}
 	}
@@ -404,6 +501,9 @@ func transitionLedgerRowViolations(name string, body *ast.BlockStmt, aliases gua
 		if aliases.text(query.Args[2]) != operation || aliases.text(query.Args[3]) != hash {
 			return []string{name + ": ledger row read is keyed by another operation or execution than the grant"}
 		}
+		if types.ExprString(query.Fun) != "tx.QueryRowContext" {
+			return []string{name + ": ledger row read outside the signing transaction"}
+		}
 		sel, errVar = j, types.ExprString(assign.Lhs[0])
 	}
 	if sel < 0 {
@@ -430,6 +530,9 @@ func transitionLedgerRowViolations(name string, body *ast.BlockStmt, aliases gua
 	case "insert":
 		if len(inserts) != 1 || aliases.text(inserts[0].Args[2]) != operation || aliases.text(inserts[0].Args[3]) != hash {
 			return []string{name + ": no-row branch does not insert the exact ledger row before the grant"}
+		}
+		if types.ExprString(inserts[0].Fun) != "tx.ExecContext" {
+			return []string{name + ": ledger row inserted outside the signing transaction"}
 		}
 	case "existing":
 		if len(inserts) != 0 || len(branch.Body.List) == 0 {
@@ -472,6 +575,10 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 		{"re-signer creates the row", lookup, "if errors.Is(err, sql.ErrNoRows) {\n\t\treturn g, false, tx.Commit()\n\t}", "if errors.Is(err, sql.ErrNoRows) {\n\t\ttx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(operation_id,execution_sha256) VALUES($1,$2)`, input.Request.Command.Identity.OperationID, input.SHA256())\n\t\treturn g, false, tx.Commit()\n\t}"},
 		{"resume grant returned without commit", authorize, "\treturn g, tx.Commit()\n}\n\n// Completion consumes", "\ttx.Commit()\n\treturn g, nil\n}\n\n// Completion consumes"},
 		{"lifecycle scope signed directly", "checkpoint_transition_collect_delivery.go", "s.signTransitionLifecycle(ctx, tx, executiongrant.CheckpointTransitionCollectScope, cp.NodeID, op.Command.Resume.Command.Identity.NodeGenerationSHA256, id, e.SHA256(), e, now, e.ExpiresAt)", "s.signer.SignCheckpoint(executiongrant.CheckpointTransitionCollectScope, e.SHA256(), cp.NodeID, op.Command.Resume.Command.Identity.NodeGenerationSHA256, id, now, e.ExpiresAt)"},
+		{"lifecycle row inserted outside the signing transaction", lifecycle, "if _, err = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants(", "if _, err = s.db.ExecContext(ctx, `INSERT INTO checkpoint_transition_execution_grants("},
+		{"collect grant without the fence prologue", "checkpoint_transition_collect_delivery.go", "checkpointNode(ctx, tx, leaf, op.CheckpointID)", "readCheckpointUnlocked(ctx, tx, op.CheckpointID)"},
+		{"grant prologue without the node lock", "checkpoint_delivery.go", "if e := authenticate(ctx, tx, leaf, node); e != nil {", "if e := error(nil); e != nil {"},
+		{"grant prologue reads the fence before the node lock", "checkpoint_delivery.go", "if e := authenticate(ctx, tx, leaf, node); e != nil {", "if e := rebootUnfenced(ctx, tx, machine); e != nil {\n\t\treturn empty, e\n\t}\n\tif e := authenticate(ctx, tx, leaf, node); e != nil {"},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			v := transitionLedgerViolations(t, mutateGuardSource(t, sources, m.file, m.old, m.new))
@@ -481,16 +588,31 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 			t.Log(strings.Join(v, "; "))
 		})
 	}
-	t.Run("new resume signer", func(t *testing.T) {
-		mutated := map[string]string{}
-		for k, v := range sources {
-			mutated[k] = v
-		}
-		mutated["seeded_signer.go"] = "package machines\nfunc (s *Store) seeded(input any) {\n\ts.signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"
-		if v := transitionLedgerViolations(t, mutated); len(v) == 0 {
-			t.Fatal("guard accepted a new unpinned resume signer")
-		}
-	})
+	// Seeded files: a new signer, and the ways a sign call could hide from a
+	// per-function scan (a copied signer, an interface value, a method value,
+	// a package-level closure, a renamed import).
+	for _, m := range []struct{ name, src string }{
+		{"new resume signer", "func (s *Store) seeded(input any) {\n\ts.signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
+		{"signer copied into a local", "func (s *Store) seeded() {\n\tsigner := s.signer\n\tsigner.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
+		{"signer passed as an interface", "func seeded(g interface {\n\tSignCheckpoint(scope, hash, node, generation, operation string, now, until time.Time) (executiongrant.Grant, error)\n}) {\n\tg.SignCheckpoint(executiongrant.CheckpointTransitionCollectScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
+		{"sign method value", "func (s *Store) seeded() {\n\tsign := s.signer.SignCheckpoint\n\tsign(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
+		{"package-level signing closure", "var seeded = func(s *Store) {\n\ts.signer.SignCheckpoint(executiongrant.CheckpointTransitionResumeScope, \"h\", \"n\", \"g\", \"o\", now, now)\n}\n"},
+		{"lifecycle helper method value", "func (s *Store) seeded(ctx context.Context, tx *sql.Tx) {\n\tsign := s.signTransitionLifecycle\n\tsign(ctx, tx, executiongrant.CheckpointTransitionCollectScope, \"n\", \"g\", \"o\", \"h\", nil, now, now)\n}\n"},
+		{"renamed executiongrant import", "import eg \"github.com/ccycv/agents-cloud/internal/executiongrant\"\n\nvar _ = eg.CheckpointTransitionResumeScope\n"},
+	} {
+		t.Run(m.name, func(t *testing.T) {
+			mutated := map[string]string{}
+			for k, v := range sources {
+				mutated[k] = v
+			}
+			mutated["seeded_signer.go"] = "package machines\n\n" + m.src
+			v := transitionLedgerViolations(t, mutated)
+			if len(v) == 0 {
+				t.Fatal("guard accepted the seeded signer")
+			}
+			t.Log(strings.Join(v, "; "))
+		})
+	}
 	t.Run("new transition scope", func(t *testing.T) {
 		mutated := mutateGuardSource(t, sources, "checkpoint_transition_collect_delivery.go", "executiongrant.CheckpointTransitionCollectScope", "executiongrant.CheckpointTransitionCollectNowScope")
 		if v := transitionLedgerViolations(t, mutated); len(v) == 0 {
@@ -528,11 +650,31 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		for _, c := range guardCalls(f, func(c *ast.CallExpr) bool { return guardCallee(c) == "SignCheckpoint" && len(c.Args) > 0 }) {
-			if scope, ok := guardScope(c.Args[0]); ok && transitionLedgerScopes[scope] {
+		// Any SignCheckpoint reference that is not a direct call with a
+		// constant, non-ledger, non-transition scope is listed, so a copied
+		// signer, a variable scope or a method value cannot hide one.
+		calls := map[*ast.SelectorExpr]*ast.CallExpr{}
+		for _, c := range guardCalls(f, isSignCheckpoint) {
+			calls[c.Fun.(*ast.SelectorExpr)] = c
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			sel, ok := n.(*ast.SelectorExpr)
+			if !ok || sel.Sel.Name != "SignCheckpoint" {
+				return true
+			}
+			c := calls[sel]
+			if c == nil || len(c.Args) == 0 {
+				outside = append(outside, filepath.ToSlash(rel)+":SignCheckpoint value")
+				return true
+			}
+			scope, ok := guardScope(c.Args[0])
+			if !ok {
+				outside = append(outside, filepath.ToSlash(rel)+":"+types.ExprString(c.Args[0]))
+			} else if transitionLedgerScopes[scope] || (strings.HasPrefix(scope, "CheckpointTransition") && !transitionUnledgeredScopes[scope]) {
 				outside = append(outside, filepath.ToSlash(rel)+":"+scope)
 			}
-		}
+			return true
+		})
 		return nil
 	})
 	if e != nil {
@@ -546,7 +688,14 @@ func TestTransitionGrantSigningRequiresLedgerRow(t *testing.T) {
 // ---------------------------------------------------------------------------
 // Guard (b): every machine incarnation is created on a qualified generation.
 
-var incarnationInsertPattern = regexp.MustCompile(`(?i)insert\s+into\s+machine_incarnations\b`)
+// incarnationInsertPattern also matches a schema-qualified or quoted table
+// and MERGE or COPY, so a new site cannot escape by spelling.
+// incarnationFragmentPattern catches SQL assembled from fragments: a string
+// literal that starts with the table name.
+var (
+	incarnationInsertPattern   = regexp.MustCompile(`(?i)\b(?:insert\s+into|merge\s+into|copy)\s+(?:"?public"?\s*\.\s*)?"?machine_incarnations\b`)
+	incarnationFragmentPattern = regexp.MustCompile(`(?i)^\s*(?:"?public"?\s*\.\s*)?"?machine_incarnations\b`)
+)
 
 // readyGenerationSQL is the Ready-generation read every direct site performs:
 // the node's reported generation, joined to its current qualification
@@ -565,9 +714,104 @@ func readyGenerationSQL(s string) bool {
 // incarnationSite is one pinned INSERT INTO machine_incarnations: the
 // expression bound to node_generation_sha256 and the proof, before the
 // insert, that it is a Ready (accepted, current) qualified generation.
+//
+// writes pins, in source order, every write in the function (closures
+// included) to the tracked expressions that carry the generation, and
+// writesBefore names the call that every write before the insert must
+// precede (the insert itself when empty). A reassignment between the proof
+// and the insert therefore changes the pinned list and is reported.
 type incarnationSite struct {
-	generation string
-	proof      func(fn *ast.FuncDecl, aliases guardAliases, insert ast.Node, funcs map[string]*ast.FuncDecl) bool
+	generation   string
+	proof        func(fn *ast.FuncDecl, aliases guardAliases, insert ast.Node, funcs map[string]*ast.FuncDecl) bool
+	tracked      []string
+	writes       []string
+	writesBefore string
+}
+
+type guardWrite struct {
+	text string
+	pos  token.Pos
+}
+
+// guardWrites lists every write in fn to one of the tracked expressions: an
+// assignment or definition, a var declaration with a value, a range
+// variable, or its address taken (Scan(&x), Unmarshal(raw, &x)).
+func guardWrites(fn *ast.FuncDecl, tracked []string) []guardWrite {
+	want := map[string]bool{}
+	for _, t := range tracked {
+		want[t] = true
+	}
+	join := func(es []ast.Expr) string {
+		parts := make([]string, len(es))
+		for i, e := range es {
+			parts[i] = types.ExprString(e)
+		}
+		return strings.Join(parts, ", ")
+	}
+	var out []guardWrite
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch x := n.(type) {
+		case *ast.AssignStmt:
+			for _, l := range x.Lhs {
+				if want[types.ExprString(l)] {
+					out = append(out, guardWrite{join(x.Lhs) + " " + x.Tok.String() + " " + join(x.Rhs), x.Pos()})
+					break
+				}
+			}
+		case *ast.ValueSpec:
+			for _, id := range x.Names {
+				if want[id.Name] && len(x.Values) > 0 {
+					out = append(out, guardWrite{"var " + id.Name + " = " + join(x.Values), x.Pos()})
+					break
+				}
+			}
+		case *ast.RangeStmt:
+			for _, e := range []ast.Expr{x.Key, x.Value} {
+				if e != nil && want[types.ExprString(e)] {
+					out = append(out, guardWrite{"range " + types.ExprString(e), x.Pos()})
+				}
+			}
+		case *ast.UnaryExpr:
+			if x.Op == token.AND && want[types.ExprString(x.X)] {
+				out = append(out, guardWrite{"&" + types.ExprString(x.X), x.Pos()})
+			}
+		}
+		return true
+	})
+	return out
+}
+
+// readyClosureReturns: create selects its node through the fits closure,
+// which scans the Ready generation and returns only it (or "" when the node
+// does not fit); the outer generation is assigned only from that result.
+func readyClosureReturns(fn *ast.FuncDecl, _ guardAliases, _ ast.Node, _ map[string]*ast.FuncDecl) bool {
+	var lit *ast.FuncLit
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		if a, ok := n.(*ast.AssignStmt); ok && len(a.Lhs) == 1 && len(a.Rhs) == 1 && types.ExprString(a.Lhs[0]) == "fits" {
+			lit, _ = a.Rhs[0].(*ast.FuncLit)
+		}
+		return true
+	})
+	if lit == nil || !readyScanBefore("generation")(&ast.FuncDecl{Body: lit.Body}, nil, &ast.Ident{NamePos: lit.Body.Rbrace}, nil) {
+		return false
+	}
+	ready, other := 0, 0
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if _, ok := n.(*ast.FuncLit); ok {
+			return false
+		}
+		if r, ok := n.(*ast.ReturnStmt); ok && len(r.Results) > 0 {
+			switch types.ExprString(r.Results[0]) {
+			case "generation":
+				ready++
+			case `""`:
+			default:
+				other++
+			}
+		}
+		return true
+	})
+	return ready == 1 && other == 0
 }
 
 // readyScanBefore: a Ready-generation read scanned into &v before n.
@@ -728,13 +972,20 @@ func assignedBefore(lhs, rhs string) func(*ast.FuncDecl, guardAliases, ast.Node,
 // (design §4.2). A new site fails the guard until it is pinned here with its
 // proof of an accepted, current qualification.
 var incarnationSites = map[string]incarnationSite{
-	"admission.go:createOnce":                                        {"generation", readyScanBefore("generation")},
-	"snapshot_restore.go:RestoreSnapshot":                            {"generation", readyScanBefore("generation")},
-	"publication_restore.go:RestorePublication":                      {"generation", readyScanBefore("generation")},
-	"restart.go:Start":                                               {"generation", readyScanBefore("generation")},
-	"checkpoint_resume.go:resumeTx":                                  {"c.NodeGeneration", eligibleBefore("checkpointResumeEligible")},
-	"checkpoint_cold.go:ColdRecoverCheckpoint":                       {"currentGeneration", allOf(assignedBefore("c.NodeGeneration", "currentGeneration"), eligibleBefore("checkpointColdEligible"))},
-	"checkpoint_transition_admission.go:admitCheckpointTransitionTx": {"c.NodeGeneration", transitionTargetQualified},
+	"admission.go:createOnce": {"generation", allOf(readyScanBefore("generation"), readyClosureReturns), []string{"generation", "g"},
+		[]string{"&generation", "g, ok, e := fits(candidate, true)", "node, generation = candidate, g"}, ""},
+	"snapshot_restore.go:RestoreSnapshot": {"generation", readyScanBefore("generation"), []string{"generation"},
+		[]string{"&generation"}, ""},
+	"publication_restore.go:RestorePublication": {"generation", readyScanBefore("generation"), []string{"generation"},
+		[]string{"&generation"}, ""},
+	"restart.go:Start": {"generation", readyScanBefore("generation"), []string{"generation"},
+		[]string{"&generation"}, ""},
+	"checkpoint_resume.go:resumeTx": {"c.NodeGeneration", eligibleBefore("checkpointResumeEligible"), []string{"c", "c.NodeGeneration"},
+		[]string{"c := old", "&c"}, "checkpointResumeEligible"},
+	"checkpoint_cold.go:ColdRecoverCheckpoint": {"currentGeneration", allOf(assignedBefore("c.NodeGeneration", "currentGeneration"), eligibleBefore("checkpointColdEligible")), []string{"currentGeneration", "c", "c.NodeGeneration"},
+		[]string{"&currentGeneration", "c := old", "c.NodeGeneration = currentGeneration"}, "checkpointColdEligible"},
+	"checkpoint_transition_admission.go:admitCheckpointTransitionTx": {"c.NodeGeneration", transitionTargetQualified, []string{"c", "c.NodeGeneration"},
+		[]string{"c, e := buildTransitionCommand(old, r, prep, policy, operation, assignment, transitionID, now)"}, ""},
 }
 
 // incarnationGenerationArg is the argument bound to node_generation_sha256.
@@ -779,8 +1030,13 @@ func incarnationViolations(t *testing.T, sources map[string]string) []string {
 		// constant, fragment or helper.
 		literals := 0
 		ast.Inspect(s.file, func(n ast.Node) bool {
-			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING && incarnationInsertPattern.MatchString(guardString(lit)) {
-				literals++
+			if lit, ok := n.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if incarnationInsertPattern.MatchString(guardString(lit)) {
+					literals++
+				}
+				if incarnationFragmentPattern.MatchString(guardString(lit)) {
+					out = append(out, s.name+": machine incarnation SQL assembled from fragments")
+				}
 			}
 			return true
 		})
@@ -809,6 +1065,25 @@ func incarnationViolations(t *testing.T, sources map[string]string) []string {
 				}
 				if !site.proof(fn, aliases, call, funcs) {
 					out = append(out, name+": incarnation inserted without proving its generation is the Ready qualified one")
+				}
+				limit := call.Pos()
+				if site.writesBefore != "" {
+					limit = token.NoPos
+					for _, c := range guardCalls(fn.Body, func(c *ast.CallExpr) bool { return guardCallee(c) == site.writesBefore }) {
+						if limit == token.NoPos {
+							limit = c.Pos()
+						}
+					}
+				}
+				var writes []string
+				for _, w := range guardWrites(fn, site.tracked) {
+					writes = append(writes, w.text)
+					if w.pos >= limit && w.pos < call.Pos() {
+						out = append(out, name+": incarnation generation written after its proof: "+w.text)
+					}
+				}
+				if fmt.Sprintf("%q", writes) != fmt.Sprintf("%q", site.writes) {
+					out = append(out, fmt.Sprintf("%s: writes to the incarnation generation changed: %q", name, writes))
 				}
 			}
 		}
@@ -849,6 +1124,11 @@ func TestEveryMachineIncarnationIsOnAQualifiedGeneration(t *testing.T) {
 		{"transition on an unvalidated target", "checkpoint_transition_admission.go", "c.NodeGeneration = prep.Evidence.TargetNodeGenerationSHA256", "c.NodeGeneration = old.NodeGeneration"},
 		{"transition qualification not of the target", "checkpoint_transition_preparation.go", "r.Evidence.NodeID, r.Evidence.TargetNodeGenerationSHA256, r.ArtifactPolicyID", "r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, r.ArtifactPolicyID"},
 		{"restart insert moved behind a constant", "restart.go", "tx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256,previous_operation_id) VALUES($1,$2,$3,$4,$5,1,$6,$7)`,", "tx.ExecContext(ctx, restartIncarnationSQL,"},
+		{"create generation reassigned after the Ready read", "admission.go", "node, generation = candidate, g", "node, generation = candidate, spec.Pool"},
+		{"create fits returns an unchecked generation", "admission.go", "return generation, true, nil", "return candidate, true, nil"},
+		{"cold generation rewritten after eligibility", "checkpoint_cold.go", "if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(", "currentGeneration = old.NodeGeneration\n\tif _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations("},
+		{"resume command replaced after eligibility", "checkpoint_resume.go", "if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(", "c = old\n\tif _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations("},
+		{"snapshot restore generation decoded after the Ready read", "snapshot_restore.go", "if _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations(", "json.Unmarshal(raw, &generation)\n\tif _, e = tx.ExecContext(ctx, `INSERT INTO machine_incarnations("},
 	} {
 		t.Run(m.name, func(t *testing.T) {
 			mutated := mutateGuardSource(t, sources, m.file, m.old, m.new)
@@ -862,16 +1142,25 @@ func TestEveryMachineIncarnationIsOnAQualifiedGeneration(t *testing.T) {
 			t.Log(strings.Join(v, "; "))
 		})
 	}
-	t.Run("new incarnation site", func(t *testing.T) {
-		mutated := map[string]string{}
-		for k, v := range sources {
-			mutated[k] = v
-		}
-		mutated["seeded_incarnation.go"] = "package machines\nfunc seeded(tx *sql.Tx, ctx context.Context, generation string) {\n\ttx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES($1,$2,$3,$4,1,1,$5)`, \"o\", \"m\", \"n\", \"a\", generation)\n}\n"
-		if v := incarnationViolations(t, mutated); len(v) == 0 {
-			t.Fatal("guard accepted an unpinned incarnation site")
-		}
-	})
+	for _, m := range []struct{ name, src string }{
+		{"new incarnation site", "func seeded(tx *sql.Tx, ctx context.Context, generation string) {\n\ttx.ExecContext(ctx, `INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES($1,$2,$3,$4,1,1,$5)`, \"o\", \"m\", \"n\", \"a\", generation)\n}\n"},
+		{"schema-qualified new site", "func seeded(tx *sql.Tx, ctx context.Context, generation string) {\n\ttx.ExecContext(ctx, `INSERT INTO public.machine_incarnations(operation_id,node_generation_sha256) VALUES($1,$2)`, \"o\", generation)\n}\n"},
+		{"quoted table in a new site", "func seeded(tx *sql.Tx, ctx context.Context, generation string) {\n\ttx.ExecContext(ctx, `insert into \"machine_incarnations\"(operation_id,node_generation_sha256) values($1,$2)`, \"o\", generation)\n}\n"},
+		{"insert assembled from fragments", "func seeded(tx *sql.Tx, ctx context.Context, generation string) {\n\ttx.ExecContext(ctx, \"INSERT INTO \"+\"machine_incarnations(operation_id,node_generation_sha256) VALUES($1,$2)\", \"o\", generation)\n}\n"},
+	} {
+		t.Run(m.name, func(t *testing.T) {
+			mutated := map[string]string{}
+			for k, v := range sources {
+				mutated[k] = v
+			}
+			mutated["seeded_incarnation.go"] = "package machines\n\n" + m.src
+			v := incarnationViolations(t, mutated)
+			if len(v) == 0 {
+				t.Fatal("guard accepted the seeded incarnation site")
+			}
+			t.Log(strings.Join(v, "; "))
+		})
+	}
 
 	root, e := filepath.Abs("../..")
 	if e != nil {

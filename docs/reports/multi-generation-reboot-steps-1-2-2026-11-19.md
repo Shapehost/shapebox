@@ -462,3 +462,149 @@ passed on re-run:
   `full_page_writes=off` and `fsync=off`.
 - Container caps of 1300 MiB each (2.6 GB total), `-p 1`.
 - The lab gate was open for every run. No lab access was used.
+
+## Independent review (2026-11-19)
+
+The review was made against head `4fa40522`. It checked the claims above and made two kinds
+of fix: hardening the guards, and correcting the design doc. No production code changed in
+either.
+
+### Verified as claimed
+
+- **No production change.** The diff against base `d8f4c148` touches only `_test.go`
+  files, the testdata golden and docs. The two helper hooks default to off.
+- **The golden file is derived, not hand-written.** `TestMultiGenerationLineageGolden`
+  builds the pair from the constructor and requires byte equality with the file. The
+  PostgreSQL fixture re-derives every digest from its preimage.
+- **The fixtures use production functions.** Qualification goes through
+  `enrollment.Heartbeat` → `Challenge` → `AcceptQualification`, and artifacts through
+  `ApproveArtifacts`. Admission, delivery and collection are the real transactions. The
+  only hand-inserted rows are:
+  - project, membership and certificate setup;
+  - the deliberately emulated incarnation in
+    `TestIncarnationQualificationCheckRefusesSeededRow`, which the test documents.
+- **The race test is deterministic.** Each order is forced by a third connection that holds
+  the machine row. Each contender is observed parked through `pg_blocking_pids` before
+  release. There are no sleeps on the decision path. Both orders passed at `-count=5`.
+- **The race test pins the right lock.** The grant side reaches `nodes … FOR UPDATE`
+  through `checkpointNode` → `authenticate` → `enrollment.LockIdentity`
+  (`internal/enrollment/rotation.go:38`). The fence side takes it at
+  `reboot_retirement.go:170`. Both happen before either side touches the machine row.
+
+### Defects fixed: guard bypasses (test-only)
+
+Guard (a), grant signing, had these gaps:
+- It recognised a sign only as `<x>.signer.SignCheckpoint(...)` inside a function
+  declaration. It missed a signer copied into a local, a signer passed as a parameter or
+  interface, a method value (`f := s.signer.SignCheckpoint`) and a package-level function
+  literal. Any of these let a new ledger-scope signer through. The same was true of
+  references to `signTransitionLifecycle`.
+- A renamed `executiongrant` import escaped the scope classification.
+- The module-wide walk listed only constant ledger scopes, so it missed a variable scope.
+- The ledger read and insert were not tied to the signing transaction.
+
+The hardened guard:
+- matches `SignCheckpoint` on any receiver;
+- requires every `SignCheckpoint` and `signTransitionLifecycle` reference to be a direct
+  call inside a function declaration;
+- refuses a renamed or dot import of `executiongrant`;
+- lists every non-constant or transition-scoped sign outside the package;
+- requires `tx.QueryRowContext` and `tx.ExecContext` for the ledger read and insert.
+
+It also pins the serialization that the §4.5 finding depends on:
+- every ledger signer and every lifecycle caller runs `checkpointNode` before it signs,
+  either directly or through its one-level `transition*Node` prologue;
+- inside `checkpointNode`, `authenticate` (which calls `LockIdentity`, so it takes the node
+  lock) comes before the machine lock, which comes before `rebootUnfenced`.
+
+There are 10 new mutations, and all of them fail:
+- lifecycle insert outside the transaction;
+- collect without the prologue;
+- prologue without the node lock;
+- fence read before the node lock;
+- signer copied into a local;
+- signer as an interface;
+- method value;
+- package-level closure;
+- lifecycle-helper method value;
+- renamed import.
+
+Guard (b), incarnation qualification:
+- **It matched variables by name.** In `admission.go:createOnce`, the Ready-read proof was
+  satisfied by the `generation` scanned inside the `fits` closure. The insert binds the
+  *outer* `generation`, assigned from `g`. Any reassignment between proof and insert also
+  passed: `node, generation = candidate, spec.Pool`, `currentGeneration = old.NodeGeneration`
+  after the cold eligibility check, `c = old` after resume eligibility, and
+  `json.Unmarshal(raw, &generation)`.
+- The insert regex missed `public.machine_incarnations`, a quoted table name, and SQL
+  assembled from fragments.
+
+Each site now pins, in source order, every write to the expressions that carry the
+generation. That covers assignments, definitions, var values, range variables and
+address-taking. Every write before the insert must precede the site's proof call. `createOnce`
+additionally requires the `fits` closure to return only the Ready-scanned `generation`, or
+`""`. There are 8 new mutations, and all of them fail:
+- the five reassignments above, plus `fits` returning an unchecked value;
+- a schema-qualified new site;
+- a quoted new site;
+- a fragment-assembled insert.
+
+### Is a source scan the right enforcement? (recommendation, not implemented)
+
+A source scan catches drift, not a determined author: it cannot prove dominance, aliasing
+through calls, or runtime values. The two guards should be backed as follows when steps 3+
+land:
+
+- **Grant signing (step 3 or 4).** Make the invariant type-enforced:
+  - an unexported `transitionLedgerRow` value is returned only by one
+    `insertOrLoadTransitionGrant(tx, operation, hash)` helper;
+  - the only function that calls `SignCheckpoint` with a ledger scope takes that value, and
+    signs the row's own key and interval.
+
+  The compiler then enforces "a sign implies a row in this transaction", and the AST guard
+  shrinks to "only this function signs ledger scopes". The 0062 trigger already refuses
+  post-fence inserts at runtime. The §5.1 trigger adds the row-before-fence check in the
+  database.
+- **Incarnation qualification (step 3b, same migration as `generation_unqualified`).** Add
+  a `BEFORE INSERT` trigger on `machine_incarnations`. It requires an accepted
+  `node_qualifications` row with `node_id = NEW.node_id` and
+  `generation_sha256 = NEW.node_generation_sha256`. That is a cheap runtime check that
+  covers every present and future site, including SQL the scan cannot parse. It only
+  constrains inserts, so the 0014 backfill and the five audited fixtures that rewrite
+  qualifications after the fact are unaffected. Keep the source scan as the
+  "Ready, not just accepted" check, which a trigger cannot express cheaply.
+
+### Design doc corrections (in this PR)
+
+- §2 F5, §4.4, §4.5 step 1, the §6 threat table, and §7/§8 now say the **node row** is the
+  lock that serializes grant issuance against the fence. They also say:
+  - the zero-grant check must be a separate statement after the fence's
+    `nodes … FOR UPDATE`;
+  - every grant path must keep the `checkpointNode` prologue;
+  - the step 7 "fold into the locking statement" mutation must target the node-lock
+    statement.
+- §7 step 2 records an explicit **TODO**: the version 3 data types and refusal gates have
+  not landed and must precede step 3.
+- §7 records the **three independent refusal causes**: B4 at `reboot_ownership.go:133`,
+  B5 at `:161`, and the manifest closure at `:190`. It also states the order for retiring
+  them:
+  - step 3b changes all three in one PR;
+  - after it, exactly one named rule (§4.3 rule 3) refuses a transition-crossing owner,
+    with a mutation per rule;
+  - step 5 lifts only that rule, for `collected`.
+
+### Re-runs on the reviewed head
+
+- **PostgreSQL 16.15** (1150 MiB tmpfs, `max_wal_size=96MB`, `-p 1`): the full
+  `internal/machines` integration suite on `4fa40522` gave **325 passed, 2 skipped,
+  0 failed** (629 s). After the guard changes:
+  - both guards and their 38 mutation subtests (21 for grant signing, 17 for incarnations) pass;
+  - the lineage and refusal tests pass;
+  - the race test passes at `-count=5`.
+- `go vet`, with and without `-tags integration`, and `gofmt -l` are clean for both
+  packages.
+- **Linux root** (privileged, 1800 MiB exec `/root` tmpfs, GOCACHE on a volume, PID counter
+  advanced past the fixtures' fixed PIDs): the `internal/hostruntime` subset
+  `TestReboot|TestRecoveryInventory|TestRetainedRecoveryFleet|TestOwnerLock|TestTransition|TestCheckpointTransition|TestMultiGeneration`
+  gave **190 passed, 5 skipped (crash-child helpers), 0 failed**.
+- `docs/implementation-tracker.md` is unchanged.

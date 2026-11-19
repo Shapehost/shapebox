@@ -211,9 +211,14 @@ execution grant that the CP records first.**
    (`:65-77`). With no row it returns `found=false` and signs nothing (`:66-67`). So it
    never creates authority, but it is a second signer that a guard has to allow for (§6).
 
-Both reach the row through `checkpointNode`. That takes `machines … FOR UPDATE`
-(`internal/machines/checkpoint_delivery.go:31`) and then `rebootUnfenced`
-(`internal/machines/checkpoint_delivery.go:34`), so a fenced machine gets neither.
+Both reach the row through `checkpointNode`. That takes `project_quotas … FOR UPDATE`,
+then the **node row** `nodes … FOR UPDATE` (through `authenticate` →
+`enrollment.LockIdentity`, `internal/enrollment/rotation.go:38`), then `machines … FOR UPDATE`
+(`internal/machines/checkpoint_delivery.go:31`), and only then `rebootUnfenced`
+(`internal/machines/checkpoint_delivery.go:34`), so a fenced machine gets neither. Every
+lifecycle signer reaches `checkpointNode` through its `transition*Node` prologue. The node
+row, not the machine row, is the lock that serializes grant issuance against the fence
+(§4.5 step 1; pinned by #459).
 
 Lifecycle scopes (terminal, ambiguous, disposals) also write rows into
 `checkpoint_transition_execution_grants`, through `signTransitionLifecycle`
@@ -247,8 +252,9 @@ no new authority can appear rests on the 0062 trigger on
 `checkpoint_transition_execution_grants` (`migrations/0062_reboot_fence_completeness.sql:145`),
 plus the new trigger in §5.1.
 
-So zero grant rows for the attempt (in the sense above), observed under the machine row
-lock, means no execution authority for that operation was ever handed out.
+So zero grant rows for the attempt (in the sense above), observed in a statement after the
+node row lock (§4.5 step 1), means no execution authority for that operation was ever
+handed out.
 
 **F6. Executor journal writes are create-write-fsync, not rename.** `writeExclusive` does
 `O_CREATE|O_EXCL`, write, `fsync`, then fsyncs the directory
@@ -516,9 +522,10 @@ Each transition attempt of a graph owner (a row in `checkpoint_transition_attemp
 machine lock.
 
 "Grant rows of the attempt" here always means rows keyed by the resume operation **or** by
-any of its lifecycle operations (F5). Each class query is its own statement, run after the
-`FOR UPDATE` that locks the machine (§4.5 step 1). It is never a subquery of that locking
-statement.
+any of its lifecycle operations (F5). Each class query is its own statement, run after both
+the `nodes … FOR UPDATE` that serializes against grant issuance and the held query's
+`FOR UPDATE OF m,r` that locks the machine (§4.5 step 1). It is never a subquery of either
+locking statement.
 
 | Class | CP conditions (all must hold) | Accepted? |
 |---|---|---|
@@ -543,23 +550,50 @@ query, because admission un-released its compute and the reservation stays open
 set must keep `FOR UPDATE OF m,r`.
 
 1. **No authority was ever handed out.**
-   - The class requires zero grant rows and zero command receipts, read while the machine
-     row is locked.
-   - Every execution-grant issuance takes the same row lock first (`checkpointNode`,
-     `machines … FOR UPDATE`, `internal/machines/checkpoint_delivery.go:31`). Both signers
-     of the resume scope do (F5). Each signs only with a row in the same transaction. A
-     grant is returned only on a nil error from the commit
-     (`internal/httpapi/checkpoint_transition_launch.go:53-57`).
-   - **Lock and snapshot requirement (READ COMMITTED).** Two cases:
-     - The retirement transaction's machine lock is granted after a concurrent grant
-       transaction commits. PostgreSQL then re-checks only the locked rows. Subqueries of
-       the locking statement keep that statement's snapshot. So the "zero grant rows" check
-       **must** be a later statement than the `FOR UPDATE`. A later statement takes a fresh
-       snapshot and sees the committed row.
-     - The grant transaction blocks on the machine lock instead. When it gets the lock,
-       `rebootUnfenced` runs as a later statement and sees the fence row.
+   - The class requires zero grant rows and zero command receipts, read in a statement
+     after the node row lock and the machine row lock.
+   - **The serializing lock is the node row, not the machine row** (corrected by #459,
+     which pins it in `TestRebootFenceSerializesWithCheckpointGrantPrologue`). Both sides
+     take `nodes … FOR UPDATE` before anything that decides the outcome:
+     - grant issuance: `checkpointNode` takes `project_quotas … FOR UPDATE`, then
+       `authenticate` → `enrollment.LockIdentity` takes `nodes … FOR UPDATE`
+       (`internal/enrollment/rotation.go:38`), then `machines … FOR UPDATE`
+       (`internal/machines/checkpoint_delivery.go:31`), then `rebootUnfenced`. Both signers
+       of the resume scope and every lifecycle signer (through its `transition*Node`
+       prologue) run it first (F5);
+     - the fence: `AdmitRebootRetirement` takes `nodes … FOR UPDATE`
+       (`internal/machines/reboot_retirement.go:170`) before `validateRebootOwnership`, whose
+       held query then takes the machine lock (`FOR UPDATE OF m,r`).
 
-     Either order is therefore safe, and §8 pins both.
+     The machine lock is therefore always taken second, with the node lock already held,
+     and is never contended between these two transactions. Each signer signs only with a
+     row in the same transaction. A grant is returned only on a nil error from the commit
+     (`internal/httpapi/checkpoint_transition_launch.go:53-57`).
+   - **Lock and snapshot requirement (READ COMMITTED).** The trap applies to the statement
+     that *first* waits on the other transaction, which today is the `nodes … FOR UPDATE`
+     statement on either side. When its lock is granted after the other side commits,
+     PostgreSQL re-checks only the locked row, and subqueries of that statement keep its
+     old snapshot. Every later statement takes a fresh snapshot. Two cases:
+     - The fence's node lock is granted after a concurrent grant transaction commits. The
+       "zero grant rows" check, as a later statement, sees the committed row.
+     - The grant transaction's node lock is granted after the fence commits.
+       `rebootUnfenced`, a later statement, sees the fence row and refuses.
+
+     Either order is therefore safe, and §8 pins both. Requirements for steps 4 and 7:
+     - the "zero grant rows" check (and every §4.4 class query) is a separate statement
+       after the fence's `nodes … FOR UPDATE`. It must **never** be a subquery of the
+       node-locking statement. Folding it into the held query's `FOR UPDATE OF m,r` is
+       harmless today only because the node lock was taken first; do not rely on that;
+     - every grant path must keep taking the node lock (through `checkpointNode`) before
+       `rebootUnfenced` and before signing. A grant path that stopped doing so would make
+       the machine row the first contended lock, and then the machine-lock statement
+       would carry the trap. The step 2 guard (`TestTransitionGrantSigningRequiresLedgerRow`)
+       pins that each ledger signer and lifecycle caller runs that prologue before it
+       signs;
+     - the step 7 race test must pin "both sides take `nodes … FOR UPDATE` first", and the
+       §8 mutation "move the check into the `FOR UPDATE` statement as a subquery" must
+       target the fence's `nodes … FOR UPDATE` statement. Targeting the machine lock
+       would leave the mutation alive.
    - If a commit succeeds but reports an error, the row exists, so the attempt is not
      classified `undelivered`. That is the safe direction.
    - Repair and no-delivery authority need an existing grant row
@@ -837,7 +871,7 @@ it cannot classify.
 | Generation confusion: anchor choice | Anchor = source, hoping target-only checks are skipped | Every record-scoped check uses set membership plus CP binding. The anchor is used only for checks proven equal across the set | Linux root: registration with each member as anchor gives the same accepted graph or the same refusal |
 | Downgrade to v2 | Register a transition root as v2 | v2 keeps the single-generation CP rule and the host's typed refusal | existing #445 tests stay green unchanged |
 | Version 3 with one member | A second spelling of a v2 authority | Refused by set validity | unit |
-| Undelivered claim for a delivered attempt | Hide a grant by racing issuance against the fence | Both sides take `machines … FOR UPDATE` (`checkpointNode`, and the held query `FOR UPDATE OF m,r`). The grant check is a separate statement after the lock (§4.5 step 1). Issuance signs only with a row in its own transaction. The new trigger re-asserts this. The 0062 trigger blocks later grant inserts | PG: concurrent `authorizeTransitionResume` against `AdmitRebootRetirement` on two connections, both lock orders; a mutation that folds the grant check into the locking statement must fail; the trigger refuses an insert with a grant row present |
+| Undelivered claim for a delivered attempt | Hide a grant by racing issuance against the fence | Both sides take `nodes … FOR UPDATE` first (`checkpointNode` through `authenticate`; `AdmitRebootRetirement` at `reboot_retirement.go:170`), then the machine row (`checkpointNode`; the held query `FOR UPDATE OF m,r`). The grant check is a separate statement after the node lock (§4.5 step 1). Issuance signs only with a row in its own transaction. The new trigger re-asserts this. The 0062 trigger blocks later grant inserts | PG: concurrent `authorizeTransitionResume` against `AdmitRebootRetirement` on two connections, both lock orders; a mutation that folds the grant check into the fence's `nodes … FOR UPDATE` statement must fail; the trigger refuses an insert with a grant row present |
 | Re-signing after the fence | `LookupCheckpointTransitionAuthorization` re-signs an existing (expired) row for a fenced machine | `checkpointNode` → `rebootUnfenced` refuses (`internal/machines/checkpoint_transition_selection.go:56`). The re-signed interval is the original one (`:77`) | PG: lookup on a fenced machine refuses |
 | A future signing path without a row | New code signs `CheckpointTransitionResumeScope` without a grant row | New AST guard, in the style of `reboot_fence_coverage_test.go`. Every production `SignCheckpoint(CheckpointTransitionResumeScope, …)` must be preceded, in the same function and transaction, by an `INSERT INTO checkpoint_transition_execution_grants` or by an exact `SELECT … WHERE operation_id=$1 AND execution_sha256=$2` of that row. It must also be followed only by `tx.Commit()`, whose error is returned. Today that allows exactly `authorizeTransitionResume` and `LookupCheckpointTransitionAuthorization`, and it excludes the test-support package `internal/transitiontest` (`fixture.go:131`) | Go unit (AST); the mutation "sign before the select/insert" must fail |
 | Live transition race, same node | A peer is transition-admitted between registration and fence | Retirement re-runs `validateRebootOwnership` and closure progress (`internal/machines/reboot_retirement.go:189-195`). A new incarnation changes the closure, so the fence refuses. After the fence, 0047 blocks new incarnations | PG: admission between `RegisterRebootRoot` and `AdmitRebootRetirement` |
@@ -891,6 +925,49 @@ named test fail. **Steps 3 to 7 require the human security review (§9) first.**
 
    There is no behavior change. The revert test is the gate table itself: dropping a v3
    gate makes `TestRebootV3RefusedEverywhere` fail.
+
+   > **TODO (open; must precede step 3).** #459 landed only part of this step: the
+   > grant-signing guard (`TestTransitionGrantSigningRequiresLedgerRow`), the
+   > incarnation-insert guard (`TestEveryMachineIncarnationIsOnAQualifiedGeneration`, test-only;
+   > the `generation_unqualified` refusal itself stays in step 3b), and the fence/grant race
+   > test. **None of the version 3 data types or refusal gates exist yet**: the set type,
+   > set validity and `OldGenerationsSHA256`; the v3 fields on registration, graph,
+   > request, command, fence and closure; `RecoveryTransitionBinding`; the golden v1/v2
+   > byte and hash test; the set-validity table; and `TestRebootV3RefusedEverywhere`. They
+   > land in their own PR, refusing v3 at every entry point. No step 3 work starts before
+   > that PR merges.
+
+   **Refusal causes that steps 3 to 5 must retire in a stated order.** #459 measured that
+   a version 2 registration of a transition-crossing machine (its lineage fixture, on
+   either lane generation) is refused by **three independent control-plane rules**. Each
+   one alone refuses, so removing any single one leaves every refusal test passing. They
+   fire in this order:
+   1. B4, per-incarnation generation: `generation != registration.OldGenerationSHA256`
+      (`internal/machines/reboot_ownership.go:133`);
+   2. B5, per-command generation: `c.NodeGeneration != registration.OldGenerationSHA256`
+      (`internal/machines/reboot_ownership.go:161`), which fires once B4 is removed;
+   3. the checkpoint-manifest closure: `manifests[id] != receipt.Manifest.SHA256()`
+      (`internal/machines/reboot_ownership.go:190`), which fires once B4 and B5 are removed.
+      A v2 graph can carry only checkpoints on its own qualified generation (B1,
+      `generationGraphMatches`), so the other generation's checkpoint is always missing.
+
+   The host refuses independently as well (B11, `transition_history_cross_generation`).
+   Requirements:
+   - **Step 3b changes all three together, in one PR.** It replaces B4 and B5 with §4.3
+     rules 1 and 2 (every incarnation and command on a set member, with
+     `c.NodeGeneration == incarnation`). It widens the manifest closure to bind each
+     checkpoint to its own member through the v3 graph. A generation change is still
+     refused. Changing only one or two of them is untestable, because the remaining rule
+     masks the change.
+   - **After step 3b, a transition-crossing owner must be refused by exactly one named
+     rule:** §4.3 rule 3 (`generation_straddle_untyped`, or the transition-class refusal of
+     §4.4), not by a leftover B4, B5 or closure mismatch. Step 3b adds a test on the #459
+     lineage fixture (`newMultiGenerationLineagePG`) that asserts that typed reason under
+     v3. It also adds a mutation for each of the three rules: disabling that rule alone
+     must not change the refusal reason.
+   - **Step 5 then lifts only §4.3 rule 3, for the `collected` class**, together with the
+     host classifier that replaces B11 for that class. Version 2 keeps all three rules
+     unchanged. It stays single-generation.
 3. **Helper-upgrade peers (G4): registration and confirmation only.** This is observation
    only: no fence and no storage change. It is the first widening.
    - 3a, host: the v3 inventory. Every owner lies wholly on one member, with no transition
@@ -929,7 +1006,8 @@ named test fail. **Steps 3 to 7 require the human security review (§9) first.**
    - Revert test: `TestRebootRetirementFencesUndeliveredTransition`.
    - Mutations: accepting a grant row must fail `…RefusesIssuedGrant`; widening 0047 to
      any unrouted operation must fail `…RefusesUnlistedUnroutedOperation`; folding the grant
-     check into the locking statement must fail the two-connection race test.
+     check into the fence's `nodes … FOR UPDATE` statement (the first contended lock,
+     §4.5 step 1) must fail the two-connection race test.
 
 Summary:
 
@@ -955,7 +1033,9 @@ must say why. Per class:
 - concurrency tests on two connections, each in both lock orders:
   - `AuthorizeCheckpointTransitionResume` (the exported wrapper of
     `authorizeTransitionResume`) against `AdmitRebootRetirement`. Each order is forced
-    with an advisory-lock or `pg_sleep` hook between the machine lock and the grant read.
+    with an advisory-lock or `pg_sleep` hook between the node lock and the grant read (the node row is the first contended
+    lock on both sides, §4.5 step 1; #459's `TestRebootFenceSerializesWithCheckpointGrantPrologue`
+    forces both orders without hooks by holding the machine row from a third connection).
     Pass condition: either the grant is issued and the retirement refuses `undelivered`,
     or the retirement fences and the grant is refused. Never both;
   - transition admission against the fence;
@@ -991,7 +1071,8 @@ must say why. Per class:
 - v3 with one member;
 - drop the `generation_unqualified` refusal;
 - filter completeness on `retired_at IS NULL`;
-- move the "zero grant rows" check into the `FOR UPDATE` statement as a subquery;
+- move the "zero grant rows" check into the fence's `nodes … FOR UPDATE` statement as a
+  subquery (not the machine lock, where the mutation is harmless; §4.5 step 1);
 - count only resume-keyed grant rows (ignore lifecycle-keyed rows);
 - check absence only by final record name (ignore staging files).
 
