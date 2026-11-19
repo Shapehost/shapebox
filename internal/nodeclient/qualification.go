@@ -129,6 +129,7 @@ func (c *Client) validateQualification() error {
 	}
 	return nil
 }
+
 // qualificationView is what unlocked qualification work reads: a shallow copy
 // of the installed progress taken under mu, the epoch it was taken at, and the
 // hooks and identity in force then. Committed progress is never mutated through

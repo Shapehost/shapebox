@@ -173,10 +173,10 @@ type Client struct {
 	// qualificationEpoch counts commits to state.Qualification (guarded by mu).
 	qualificationEpoch uint64
 
-	cfg                       Config
-	state                     state
-	rootPEM, nodeCA           []byte
-	lock                      *os.File
+	cfg             Config
+	state           state
+	rootPEM, nodeCA []byte
+	lock            *os.File
 
 	checkpointRefusalObserver  CheckpointRefusalObserver
 	checkpointRecoveryObserver CheckpointRecoveryObserver
@@ -390,6 +390,7 @@ func (c *Client) publishNodeIDLocked() {
 	id := c.state.NodeID
 	c.nodeIdentity.Store(&id)
 }
+
 // Close waits for in-flight lifecycle, identity, heartbeat and qualification
 // work, so the state-directory lock is never released under a running
 // operation.
@@ -459,6 +460,7 @@ func (c *Client) save() error {
 	defer dir.Close()
 	return dir.Sync()
 }
+
 // errStateChanged means work done without mu found the state it started from
 // changed before it could commit; the result was discarded. It is retryable.
 var errStateChanged = errors.New("node state changed during unlocked work; result discarded")

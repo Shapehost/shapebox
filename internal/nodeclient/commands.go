@@ -167,6 +167,7 @@ func readCommandFile(path string) ([]byte, error) {
 	}
 	return data, nil
 }
+
 // readCommandInbox reads the durable inbox. The caller holds lifecycleMu and
 // not mu.
 func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[string]machines.CommandReceipt, error) {

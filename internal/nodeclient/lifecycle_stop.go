@@ -96,6 +96,7 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	}
 	return s, true, syncQualificationDir(dir)
 }
+
 // stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).
 func (c *Client) stopRuntimeLocked(ctx context.Context, command machines.Command) (hostruntime.PersistentStatus, error) {
 	return c.stopRuntimeLockedFor(ctx, command, "")

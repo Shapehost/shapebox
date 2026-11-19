@@ -227,6 +227,7 @@ func (c *Client) archiveCompletedRecovery() error {
 	}
 	return syncQualificationDir(c.cfg.StateDirectory)
 }
+
 // PrepareCertificateRecovery is local only (key generation and durable
 // writes), so it holds mu throughout, inside identityMu.
 func (c *Client) PrepareCertificateRecovery(ctx context.Context) (CertificateRecoveryPreparation, error) {
@@ -278,6 +279,7 @@ func (c *Client) PrepareCertificateRecovery(ctx context.Context) (CertificateRec
 	}
 	return p.Preparation, nil
 }
+
 // RedeemCertificateRecovery holds identityMu throughout and mu only for local
 // state: the redemption request runs unlocked, and the replacement is
 // installed only if the same prepared recovery is still durable.

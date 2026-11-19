@@ -17,6 +17,7 @@ func (c *Client) SetQualificationProvenanceHelpers(lookup QualificationProvenanc
 	c.qualificationProvenanceLookup = lookup
 	c.qualificationProvenanceBind = bind
 }
+
 // bindQualificationProvenance binds accepted progress p to its helper
 // provenance. The helper lookup, the authorization request and the helper bind
 // run without mu; the result commits only if p is unchanged
