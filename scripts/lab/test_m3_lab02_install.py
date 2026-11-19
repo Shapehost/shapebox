@@ -90,6 +90,10 @@ class NodeTests(unittest.TestCase):
             self.assertIs(config[flag], True, flag)
         self.assertEqual(config['helper_socket'], '/run/agents-cloud-helper/helper.sock')
 
+    def test_node_config_sets_relay_project_percent_explicitly(self):
+        self.assertEqual(tool.RELAY_PROJECT_PERCENT, 50)
+        self.assertEqual(tool.node_config(self.NODE)['relay_project_percent'], 50)
+
     def test_node_config_fields_exist_in_go_client(self):
         source = (Path(__file__).resolve().parents[2] / 'internal/nodeclient/client.go').read_text()
         for field in tool.node_config(self.NODE):
@@ -128,12 +132,19 @@ class NodeTests(unittest.TestCase):
                 tool.node_prepare(args)
             run.assert_not_called()
 
-    def test_pins_are_the_step2_inputs(self):
-        self.assertEqual(tool.CANDIDATE.name, 'candidate-bXdzgpYY')
-        self.assertTrue(tool.CANDIDATE_PINS['root.ext4'].startswith('36496d08b92a'))
+    def test_pins_are_the_fresh_cycle_inputs(self):
+        self.assertEqual(tool.CANDIDATE.name, 'candidate-tdhzf2wX')
+        self.assertTrue(tool.CANDIDATE_PINS['root.ext4'].startswith('8ea4af04ca27'))
         self.assertTrue(tool.CANDIDATE_PINS['data.ext4'].startswith('543a7a2d4a43'))
-        self.assertTrue(tool.GUEST_AGENT_SHA.startswith('57bd6854'))
-        self.assertTrue(tool.RELEASE_ARCHIVE_SHA.startswith('b9dee4ec'))
+        self.assertTrue(tool.GUEST_AGENT_SHA.startswith('656c6a33'))
+        self.assertEqual(tool.RELEASE_VERSION, 'v0.0.0-lab+m3.85718976')
+        self.assertTrue(tool.RELEASE_ARCHIVE_SHA.startswith('dd4c5b2a'))
+        self.assertEqual(str(tool.RELEASE_DIR), '/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted')
+        self.assertTrue(tool.RELEASE_PINS['bin/control-plane'].startswith('9b0be3d4'))
+        self.assertTrue(tool.RELEASE_PINS['bin/vmctl'].startswith('788aacdb'))
+        self.assertTrue(tool.RELEASE_PINS['bin/node-agent'].startswith('5081e3da'))
+        self.assertTrue(tool.RELEASE_PINS['share/systemd/agents-cloud-control-plane.service'].startswith('6178afe7'))
+        self.assertTrue(tool.RELEASE_PINS['share/sysusers.d/agents-cloud-control-plane.conf'].startswith('648519ac'))
         self.assertEqual(set(tool.RELEASE_PINS), {'bin/control-plane', 'bin/vmctl', 'bin/node-agent',
                                                   'share/systemd/agents-cloud-control-plane.service',
                                                   'share/sysusers.d/agents-cloud-control-plane.conf'})

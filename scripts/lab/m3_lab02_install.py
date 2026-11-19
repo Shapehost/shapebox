@@ -17,8 +17,8 @@ Subcommands, in order:
   node-prepare   service account 61002 and protected node/service-install inputs
                  bound to an issued ticket's reserved node ID and the pinned candidate
 
-Every input is pinned here (signed release v0.0.0-lab+m3.f0544afa, candidate
-candidate-bXdzgpYY, guest agent, Firecracker and kernel); a different input needs
+Every input is pinned here (signed release v0.0.0-lab+m3.85718976, candidate
+candidate-tdhzf2wX, guest agent, Firecracker and kernel); a different input needs
 a reviewed change to this file. Before each host change the tool appends an
 intent line to STATE/journal.jsonl, so an interrupted or refused run leaves an
 exact list of what it may have created for the step-4 teardown.
@@ -68,7 +68,7 @@ INPUT_BIN = Path('/opt/agents-cloud-input')
 DATA = Path('/var/lib/agents-cloud')
 RUNTIME = DATA / 'm3-desktop-runtime'
 DESKTOP_IMAGES = DATA / 'desktop-images'
-CANDIDATE = DESKTOP_IMAGES / 'candidate-bXdzgpYY'
+CANDIDATE = DESKTOP_IMAGES / 'candidate-tdhzf2wX'
 FIRECRACKER_DIR = Path('/opt/agents-cloud-lab/release-v1.16.0-x86_64')
 FIRECRACKER_PINS = {
     'firecracker-v1.16.0-x86_64': '9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61',
@@ -76,25 +76,25 @@ FIRECRACKER_PINS = {
 }
 KERNEL = DATA / 'artifacts' / 'vmlinux-6.1.155'
 KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
-GUEST_AGENT_SHA = '57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686'
-# Signed lab release (archive b9dee4ec…, manifest 6ddb1992…), verified and
-# extracted on lab02 in step 2. File pins are the signed manifest's values.
-RELEASE_VERSION = 'v0.0.0-lab+m3.f0544afa'
-RELEASE_ARCHIVE_SHA = 'b9dee4ecb6a591c93ccdb1401a0e6ae7c9f252e2284ce1b23d600c9eb656821d'
-RELEASE_DIR = Path('/opt/agents-cloud-lab/release-m3-f0544afa-20261117/extracted')
+GUEST_AGENT_SHA = '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356'
+# Signed lab release (archive dd4c5b2a…, manifest a1a07484…), verified and
+# extracted on lab02 in fresh-cycle C.2. File pins are the signed manifest's values.
+RELEASE_VERSION = 'v0.0.0-lab+m3.85718976'
+RELEASE_ARCHIVE_SHA = 'dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13'
+RELEASE_DIR = Path('/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted')
 RELEASE_PINS = {
-    'bin/control-plane': '186efc53ebe7c140005cffb303e5535d1c6071d0532331b69809304d8e58feb6',
-    'bin/vmctl': '47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79',
-    'bin/node-agent': '5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318',
+    'bin/control-plane': '9b0be3d47e4c2891fbaf84a509a862a68c0c3eab0dd3d4975ca41d084cbb464c',
+    'bin/vmctl': '788aacdb4f466d6da3b91c462408963c08098cc9a4f1c4568ff063a8a39e7b00',
+    'bin/node-agent': '5081e3da6d4b1f6d14555acb74a80a182b10405bd5b9699baf7b1afb76fb449f',
     'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
     'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d',
 }
-# Desktop candidate built in step 2 (unqualified).
+# Desktop candidate built in fresh-cycle C.4 (unqualified; values from C.5).
 CANDIDATE_PINS = {
-    'root.ext4': '36496d08b92a010fbdd35a9424a28e90e9f116efc1748e594572baf8602a433a',
+    'root.ext4': '8ea4af04ca278fb6bd661e12480bc222d7fed336193980247e46a4bc58357b9e',
     'data.ext4': '543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828',
-    'build-manifest.json': '98702a88b3c1cbf6a1b2d0fb10727ebb722a32e78595c383ff97c4352e976002',
-    'SHA256SUMS': 'fbaf97b6f2ca1979cf10831e4ee7749f10dab127be42f9b89f396e5693a0d933',
+    'build-manifest.json': '684d2eaf07fcd444dc6cfc7bf164193455bb35f2873f0f583f44c5b0c7b5f280',
+    'SHA256SUMS': '380516237f879841a6936a4617895aaa4f6fc00cb83442165600a2f5a15c614d',
 }
 # Node services are started by service-apply but not enabled at boot; the M1
 # restart checks use explicit restarts (coordinator decision for PR #378).
@@ -104,6 +104,9 @@ SSHD_CHECK_ADDRESSES = ('127.0.0.1', '192.168.122.1')
 SMOKE_UID = 61001
 HELPER_CGROUP = '/sys/fs/cgroup/system.slice/agents-cloud-helper.service'
 HELPER_SOCKET = '/run/agents-cloud-helper/helper.sock'
+# Node relay fair share per project (H5 of the fresh-cycle runbook, D.0): the
+# product default, written explicitly so the node-prepare receipt records it.
+RELAY_PROJECT_PERCENT = 50
 SHAPE = dict(version=1, vcpus=2, memory_mib=2048, overhead_mib=512, disk_mib=6144, snapshot_mib=6144, pids_max=256)
 SHAPE_SHA = hashlib.sha256(json.dumps(SHAPE, separators=(',', ':')).encode()).hexdigest()
 # Desktop fleet of one plus an equal qualification reserve (desktop_fixture.runtime_contract).
@@ -512,7 +515,8 @@ def node_config(reserved):
             'ticket_file': str(INPUT / 'ticket'), 'state_directory': str(DATA / 'service-agent'),
             'expected_node_id': reserved, 'helper_socket': HELPER_SOCKET, 'auto_qualification': True,
             'runtime_reconciliation': True, 'lifecycle_reconciliation': True, 'exec_reconciliation': True,
-            'file_reconciliation': True, 'terminal_relay': True, 'desktop_relay': True, 'file_stream_relay': True}
+            'file_reconciliation': True, 'terminal_relay': True, 'desktop_relay': True, 'file_stream_relay': True,
+            'relay_project_percent': RELAY_PROJECT_PERCENT}
 
 
 def installer_config(node_agent_sha):
