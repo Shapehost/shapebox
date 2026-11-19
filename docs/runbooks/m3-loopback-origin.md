@@ -337,7 +337,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
 | `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `55d85cab510c9eb593d33df885702e46cbaa7683d93d36ae13b36ed36b27ab79` |
-| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` prepended; new, not sent) | `<pinned at merge>` |
+| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` prepended; new, not sent) | `3eacb8c4fef422f22bc9e85c8efe72495c436410a627345c9ec0cb0874a50ee6` |
 | `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
 | `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
@@ -347,13 +347,15 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
 | `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-terminal.sh` tests) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-terminal.sh` tests) | `335485dbe3c3949f04d6afe4bb7ed17bf4212a1c7714fb77e7cc655a516aa147` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
 adds the read-only payload `observe-terminal.sh` and its tests. Its row and the
-test file's row are pinned at that PR's merge; every other row is unchanged. The
-replaced test file bytes (`44c9bd36…`) stay at merge `40619bb8`.
+test file's row were pinned at the merge of PR #444 (head `15a78c3a`, merge
+`0ef22cd9`), after its review fixes, and verified against the files at that
+merge commit; every other row is unchanged. The replaced test file bytes
+(`44c9bd36…`) stay at merge `40619bb8`.
 
 The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
 `gate-watch.sh` `e5fb4c70…`, `rotation-watch.sh` `88bcf5e0…`, `run.sh`
