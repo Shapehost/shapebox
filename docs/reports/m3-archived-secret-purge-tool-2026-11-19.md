@@ -13,8 +13,10 @@ change adds that tool and its procedure:
 - the runbook section
   [Purge archived secrets (H3′)](../runbooks/m3-lab02-fresh-cycle.md#purge-archived-secrets-h3-the-19-november-installation).
 
-The binary pin and the payload pins are `<pinned at merge>`: a pins PR fills
-them from the merge commit. Until then `purge-stage.sh WHAT=binary` and
+The binary pin and the payload pins were `<pinned at merge>` in this PR. The
+pins PR filled them from merge `0b1efdbf3de38ca213d0cce308820f9c10bd3198`:
+`PURGE_SHA` = `d92b38add1fad9a26535664e18f93391a1ade2678d10d4d84c3f90fabb28c245`
+(two byte-identical builds, 8,982,218 bytes). Until then `purge-stage.sh WHAT=binary` and
 `purge-run.sh` refuse.
 
 ## Design
