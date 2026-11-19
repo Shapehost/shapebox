@@ -75,7 +75,7 @@ func TestRebootRegistrationRefusesTransitionAdmittedOwner(t *testing.T) {
 		}
 	}
 	admit()
-	registrations := func() int {
+	registrations := func(t *testing.T) int {
 		t.Helper()
 		var n int
 		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM node_recovery_registrations`).Scan(&n); e != nil {
@@ -83,7 +83,7 @@ func TestRebootRegistrationRefusesTransitionAdmittedOwner(t *testing.T) {
 		}
 		return n
 	}
-	register := func(id string, g hostruntime.RecoveryGraph, oldGeneration hostruntime.HostGeneration) error {
+	register := func(t *testing.T, id string, g hostruntime.RecoveryGraph, oldGeneration hostruntime.HostGeneration) error {
 		t.Helper()
 		r := input.Registration
 		r.RegistrationID = id
@@ -155,11 +155,11 @@ func TestRebootRegistrationRefusesTransitionAdmittedOwner(t *testing.T) {
 		{"target-generation-peer-only", peerOnly, target},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			before := registrations()
-			if e := register(strings.Repeat("c", 32), c.graph, c.generation); !errors.Is(e, ErrConflict) {
+			before := registrations(t)
+			if e := register(t, strings.Repeat("c", 32), c.graph, c.generation); !errors.Is(e, ErrConflict) {
 				t.Fatal("root holding a transition-admitted owner registered", e)
 			}
-			if registrations() != before {
+			if registrations(t) != before {
 				t.Fatal("refused registration wrote state")
 			}
 		})
@@ -172,7 +172,10 @@ func TestRebootRegistrationRefusesTransitionAdmittedOwner(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `DELETE FROM operations WHERE id=$1`, transition); e != nil {
 		t.Fatal(e)
 	}
-	if e := register(strings.Repeat("c", 32), input.Graph, old); e != nil {
+	if e := register(t, strings.Repeat("c", 32), input.Graph, old); e != nil {
 		t.Fatal("registration without the transition incarnation refused", e)
+	}
+	if registrations(t) != 1 {
+		t.Fatal("accepted registration not recorded")
 	}
 }
