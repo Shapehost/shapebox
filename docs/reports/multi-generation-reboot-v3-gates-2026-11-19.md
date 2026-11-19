@@ -83,10 +83,11 @@ Each gate is a single removable line or call. §4 names the test that its remova
 
 | # | Gate | Location |
 |---|---|---|
-| G1 | `RecoveryRootRegistration.valid` refuses a well-formed v3 (`wellFormed() && Version != 3`) | `reboot_retirement.go:378` |
+| G1 | `RecoveryRootRegistration.valid` refuses a well-formed v3 (`wellFormed() && Version != 3`) | `reboot_retirement.go:381` |
 | G2 | `RecoveryGraph.Valid` refuses a well-formed v3 graph | `reboot_retirement.go:227` |
-| G3 | `DecodeRecoveryGraph` returns the typed refusal for a well-formed, canonical v3 graph | `reboot_retirement.go:632` |
+| G3 | `DecodeRecoveryGraph` returns the typed refusal for a well-formed, canonical v3 graph | `reboot_retirement.go:635` |
 | G4 | `RebootV3Refusal` (registration, graph) / `RebootRetirementV3Refusal` / `RebootCollectionV3Refusal` / `RecoveryInventoryRequest.v3Refusal`: the typed checks every entry point calls | `reboot_v3.go:64`, `:76`, `:85`, `:93` |
+| G5 | a node `Transition` binding must name two set members (v1/v2 graphs carry no set, so no v1/v2 node can carry one) | `reboot_retirement.go:280` |
 
 The retirement command, collection command, retirement result, preparation, collection repair
 and collection execution DTOs all refuse v3 through `Registration.ValidFor` → G1/G2. A separate
@@ -135,7 +136,7 @@ therefore unchanged (400 for input, 409 for stored rows).
 
 ## 3. Compatibility evidence
 
-- **Golden v1/v2 bytes and hashes.** Commit `c45a733e` adds
+- **Golden v1/v2 bytes and hashes.** Commit `05eda7ef` adds
   `internal/hostruntime/testdata/reboot-v1-v2-encodings.json` and
   `internal/machines/testdata/reboot-v1-fence-closure.json`. Both were generated on the
   unchanged base, before any v3 field existed. They pin 21 host artifacts (canonical JSON plus
@@ -190,4 +191,89 @@ fence, complete, a fresh registration, and an admitted collection. Only then doe
 stored JSON with triggers disabled (`session_replication_role=replica`). The test says why, and
 then shows that restoring the rows removes every refusal.
 
-RESULTS_PLACEHOLDER
+## 5. Mutation checks
+
+Each production gate or rule was disabled on its own, with `git apply` of a one-line patch,
+and the named test was run. **All 38 mutations were killed by a test failure**: none survived,
+and none was a build failure.
+
+The first sweep had one survivor. The old `g.Version != 3` clause on node transition bindings
+was masked: any v1/v2 graph that passes `validGenerationRole` has no set, so no binding can
+name a member. Commit "Drop the masked version clause" removed that redundant clause. The
+single remaining rule is M12, which is killed.
+
+| # | Gate / rule | Mutation (disable…) | Failing test |
+|---|---|---|---|
+| M01 | G1 | registration valid gate | `TestRebootV3RefusedEverywhere` |
+| M02 | G2 | graph Valid gate | `TestRebootV3RefusedEverywhere` |
+| M03 | G3 | decoder typed branch | `TestRebootV3RefusedEverywhere` |
+| M04 | G4 | gate registration line | `TestRebootV3RefusedEverywhere` |
+| M05 | G4 | gate graph line | `TestRebootV3RefusedEverywhere` |
+| M06 | G4 | gate retirement command line | `TestRebootV3RefusedEverywhere` |
+| M07 | G4 | gate collection command line | `TestRebootV3RefusedEverywhere` |
+| M08 | G4 | gate inventory request line | `TestRebootV3RefusedEverywhere` |
+| M09 | rule | v1v2 registration without set | `TestRebootV3ExactlyOneSpelling` |
+| M10 | rule | set minimum size | `TestRebootV3GenerationSetValidity` |
+| M11 | rule | v1v2 graph without set | `TestRebootV3ExactlyOneSpelling` |
+| M12 | G5 | node transition binding rule | `TestRebootV3ExactlyOneSpelling` |
+| M13 | rule | v1v2 command without undelivered | `TestRebootV3ExactlyOneSpelling` |
+| M14 | rule | v1v2 collection without cleaned transition | `TestRebootV3ExactlyOneSpelling` |
+| M15 | rule | v0v2 request without v3 fields | `TestRebootV3ExactlyOneSpelling` |
+| M16 | rule | set divergence rule | `TestRebootV3GenerationSetValidity` |
+| M17 | rule | set repeated helper rule | `TestRebootV3GenerationSetValidity` |
+| M18 | rule | set anchor rule | `TestRebootV3GenerationSetValidity` |
+| M19 | rule | undelivered path absence | `TestRebootV3StructuralRules` |
+| M20 | rule | set lane binding rule | `TestRebootV3GenerationSetValidity` |
+| M21 | H1 | inventory core gate | `TestRebootV3RefusedByHostExecutors` |
+| M22 | H2 | retirement core gate | `TestRebootV3RefusedByHostExecutors` |
+| M23 | H4 | collection core gate | `TestRebootV3RefusedByHostExecutors` |
+| M24 | H3 | preparation gate | `TestRebootV3RefusedByHostExecutors` |
+| M25 | H5 | helper server retirement | `TestRebootV3RefusedAtHelperBoundary` |
+| M26 | H6 | helper client retirement | `TestRebootV3RefusedAtHelperBoundary` |
+| M27 | H5 | helper server collection | `TestRebootV3RefusedAtHelperBoundary` |
+| M28 | H6 | helper client collection | `TestRebootV3RefusedAtHelperBoundary` |
+| M29 | H5 | helper server preparation | `TestRebootV3RefusedAtHelperBoundary` |
+| M30 | H6 | helper client preparation | `TestRebootV3RefusedAtHelperBoundary` |
+| M31 | H7 | node retirement | `TestRebootV3AuthorityRefusedBeforeHelper` |
+| M32 | H7 | node preparation | `TestRebootV3AuthorityRefusedBeforeHelper` |
+| M33 | H7 | node collection | `TestRebootV3AuthorityRefusedBeforeHelper` |
+| M34 | C4 | fence v2 hash gate | `TestRebootFenceV2HasNoDigest` |
+| M35 | C3 | closure v2 stored gate | `TestRebootV3RefusedAtEveryCPCallSite` |
+| M36 | C1 | RegisterRebootRoot gate | `TestRebootV3RefusedAtEveryCPCallSite` |
+| M37 | C2 | loadRebootRegistration gate | `TestRebootV3RefusedAtEveryCPCallSite` |
+| M38 | H8 | inspector typed reason | `TestInspectorReportsTypedV3Refusal` |
+
+M01–M20, M25–M34 and M38 are unit or Linux-root runs. M35–M37 ran against PostgreSQL. M21–M24
+ran as privileged root.
+
+## 6. Runs
+
+All runs used `golang:1.27.3` with the source streamed in and `GOCACHE` on a volume. No lab
+access was used, and every Docker run was made while the lab gate read "open".
+
+- **PostgreSQL 16.15** (tmpfs 1150 MiB, `max_wal_size=96MB`, `-p 1`): the full
+  `internal/machines` integration suite on `bf085edd` (before the rebase). **329 passed,
+  2 skipped, 0 failed** (579 s). The new CP gate tests also passed under `-race`.
+- **Linux root** (privileged, 2048 MiB exec `/root` tmpfs, `TMPDIR` on it, PID counter
+  advanced). The pattern was `TestReboot|TestRecoveryInventory|TestRetainedRecoveryFleet|TestOwnerLock|TestTransition|TestCheckpointTransition|TestMultiGeneration`
+  over `internal/hostruntime`: **198 passed, 5 skipped, 0 failed** (506 s). `cmd/reboot-inventory-inspect`
+  passed all 4 tests, including `TestInspectorReportsTypedV3Refusal`.
+- **Unit:** `internal/machines`, `internal/localhelper`, `internal/nodeclient`,
+  `internal/httpapi` and `cmd/reboot-inventory-inspect` pass, as do the hostruntime v3,
+  golden and transition-phase guards.
+- **Static checks:** `go build ./...`, `go vet ./internal/... ./cmd/...`,
+  `go vet -tags integration ./internal/machines` and `gofmt -l` are clean.
+- **Rebase:** the base moved to `92d1a24f` (#457, #460–#462: relay brokers, M3 teardown, lab
+  report). No file overlaps with this change. After the rebase, build, vet and the unit suites
+  of every touched package were re-run and pass.
+
+## 7. Follow-ups (not in this PR)
+
+- **HTTP reason.** The CP HTTP layer maps the typed refusals to the unchanged
+  `invalid_request` / `conflict` bodies. Exposing `reason` in the JSON body would be an API
+  change, so this PR leaves it out.
+- **Step 3a/3b** must lift G1/G2 and H1 only for G4 helper-upgrade peers. It must also:
+  - add completeness, `generation_unqualified` and the Q6 cgroup rule on the CP;
+  - fill closure v2 (C2 keeps refusing until then);
+  - follow the B4/B5/closure refusal order recorded in §7.
+- **Q1–Q11** human security review before any step 3+ work.
