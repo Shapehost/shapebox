@@ -139,6 +139,11 @@ python3 /reviewed/source/ordinary_recovery_delivery.py \
   --execute-stopped-recovery-delivery
 ```
 
+The import closure is this file plus `checkpoint_transition_delivery.py` and
+`checkpoint_transition_handoff.py` (both standard library only since M5 G7). It
+still imports them by name, so stage the three files together and do not run it
+under `python3 -I`.
+
 The work directory must be new. Keep all output and receipts, including failures.
 This action is one exact CLI delivery; it does not authorize a fresh recovery
 operation, a normal resume, deletion or resource release.
@@ -163,6 +168,11 @@ CLI exit and typed helper/CP receipt. The distinct product repair operation hand
 an interrupted recovery execution; this wrapper repairs only its service override.
 
 ## Validation boundary
+
+**Systemd 257 (M5 G7).** `scripts/lab/run_m5_delivery_systemd.sh` reruns
+`test_ordinary_recovery_delivery_systemd.py` on systemd 257 (debian:trixie):
+9 tests pass. It needs a `/run` tmpfs mounted with `exec`, and before the
+shared `identity()` waited for the exec it raced the helper's start.
 
 Eleven focused adapter tests pass for success/failure while leaving the daemon
 stopped, lost reply without redelivery, uncertain/old exit refusal, wrong helper
