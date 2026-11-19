@@ -179,3 +179,107 @@ func TestRebootRegistrationRefusesTransitionAdmittedOwner(t *testing.T) {
 		t.Fatal("accepted registration not recorded")
 	}
 }
+
+// TestTransitionAdmissionIncarnationIsCrossGeneration pins the premise that
+// TestRebootRegistrationRefusesTransitionAdmittedOwner emulates: the real
+// admission transaction, before anything is delivered, appends exactly one
+// machine incarnation, on the transition's target node generation, after
+// incarnations that are all on the checkpoint's source generation. Its row
+// has the shape the reboot test inserts (same machine and node, the next
+// generation, epoch 1, the previous operation). If admission ever wrote the
+// attempt on the source generation, deferred it to delivery, or put it on
+// another node, the reboot test would no longer model admission and this
+// test fails.
+func TestTransitionAdmissionIncarnationIsCrossGeneration(t *testing.T) {
+	s, db, ctx, cert, old, p, ev, artifact := transitionPreparationFixture(t)
+	if e := s.ApproveCheckpointTransitionPolicy(ctx, "admin", "lab", "policy", p); e != nil {
+		t.Fatal(e)
+	}
+	prep, _, e := s.PrepareCheckpointTransition(ctx, "admin", execProject, old.MachineID, "prep", p.PolicyID, artifact, ev)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, cert, prep.ID, ev.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles_generation_sha256',$1::text,'runtime_profiles',jsonb_build_array($2::text)) WHERE id=$3`, ev.TargetNodeGenerationSHA256, old.Template.EffectiveRuntimeProfile().SHA256(), old.NodeID); e != nil {
+		t.Fatal(e)
+	}
+	if ev.SourceNodeGenerationSHA256 == ev.TargetNodeGenerationSHA256 {
+		t.Fatal("fixture transition does not change generation")
+	}
+	type incarnation struct {
+		operation, node, assignment, generationSHA256, previous string
+		generation, epoch                                       int64
+	}
+	read := func() []incarnation {
+		t.Helper()
+		rows, e := db.QueryContext(ctx, `SELECT operation_id,node_id,assignment_id,node_generation_sha256,COALESCE(previous_operation_id,''),generation,assignment_epoch FROM machine_incarnations WHERE machine_id=$1 ORDER BY generation`, old.MachineID)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer rows.Close()
+		var out []incarnation
+		for rows.Next() {
+			var i incarnation
+			if e := rows.Scan(&i.operation, &i.node, &i.assignment, &i.generationSHA256, &i.previous, &i.generation, &i.epoch); e != nil {
+				t.Fatal(e)
+			}
+			out = append(out, i)
+		}
+		if e := rows.Err(); e != nil {
+			t.Fatal(e)
+		}
+		return out
+	}
+	before := read()
+	if len(before) == 0 {
+		t.Fatal("fixture machine has no incarnation")
+	}
+	var current string
+	if e = db.QueryRowContext(ctx, `SELECT current_operation_id FROM machines WHERE id=$1`, old.MachineID).Scan(&current); e != nil {
+		t.Fatal(e)
+	}
+	for _, i := range before {
+		if i.generationSHA256 != ev.SourceNodeGenerationSHA256 || i.node != old.NodeID {
+			t.Fatal("pre-admission incarnation off the source generation", i)
+		}
+	}
+	admitted, _, e := admitTransitionTest(ctx, s, db, old.MachineID, "admit", prep.ID)
+	if e != nil {
+		t.Fatal("admission", e)
+	}
+	after := read()
+	if len(after) != len(before)+1 {
+		t.Fatalf("admission wrote %d incarnations", len(after)-len(before))
+	}
+	for n := range before {
+		if after[n] != before[n] {
+			t.Fatal("admission rewrote a source incarnation", after[n])
+		}
+	}
+	last := after[len(after)-1]
+	var prior *incarnation
+	for n := range before {
+		if before[n].operation == current {
+			prior = &before[n]
+		}
+	}
+	c := admitted.Command
+	if prior == nil || last.operation != c.OperationID || last.node != old.NodeID || last.assignment != c.AssignmentID || last.generation != prior.generation+1 || last.epoch != 1 || last.previous != current {
+		t.Fatal("transition incarnation shape differs from the reboot test's emulation", last, prior, current)
+	}
+	if last.generationSHA256 != ev.TargetNodeGenerationSHA256 || last.generationSHA256 == ev.SourceNodeGenerationSHA256 || c.NodeGeneration != last.generationSHA256 {
+		t.Fatal("transition incarnation not on the target generation", last)
+	}
+	// Exactly the predicate validateRebootOwnership applies per owner: the
+	// machine's incarnations on its node now span two generations, so no
+	// single-generation registration can hold it.
+	var generations int
+	if e = db.QueryRowContext(ctx, `SELECT count(DISTINCT node_generation_sha256) FROM machine_incarnations WHERE machine_id=$1 AND node_id=$2`, old.MachineID, old.NodeID).Scan(&generations); e != nil {
+		t.Fatal(e)
+	}
+	if generations != 2 {
+		t.Fatal("admitted machine incarnations span", generations, "generations")
+	}
+}

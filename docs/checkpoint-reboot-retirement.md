@@ -162,16 +162,16 @@ A root that holds any checkpoint execution-environment transition history is ref
     - a registration binds exactly one `OldGeneration`;
     - the inventory requires every suspend of an owner to name it;
     - `validateRebootOwnership` requires every incarnation of every graph owner to be on it, and never lets a held owner be omitted.
-  - So a transition-admitted machine is unregistrable under either generation, at whatever phase the transition reached. That includes the control-plane-settled ones: a collected transition whose successor is suspended, and a cleaned, deleted owner. It also includes an attempt admitted but never delivered, which leaves no transition record on the host at all.
+  - So a transition-admitted machine is unregistrable under either generation, at whatever phase the transition reached. That includes the control-plane-settled collected transition whose successor is suspended, and an attempt admitted but never delivered, which leaves no transition record on the host at all. A cleaned (deleted, released) transition owner is no longer held, so this rule does not apply to it; its root is refused by the host instead (the retained `checkpoint-transition-deletions` family), and `rebootCleanedOwner` accepts only an ordinary cleanup.
   - Binding transition history needs a reviewed multi-generation reboot contract: the registration, fence, graph and retirement would bind a source/target generation pair. That is a design change, not a binding exercise.
-- **Host inventory.** `RecoveryRefusalTransitionHistory` (`transition_history_cross_generation`) names the first offending path for each of these, before any record is decoded:
+- **Host inventory.** `RecoveryRefusalTransitionHistory` (`transition_history_cross_generation`) names the offending path for each of these, before any owner record is bound (families during the walk; phases and metadata right after it, lexicographically first, reading only the metadata's `version` header):
   - every `checkpoint-transition-*` family;
   - the 10 `.transition-*` phases in `persistent-checkpoints`;
   - the store's version 3 transition ownership and transition collection metadata (`<id>.ownership.json`, `<id>.collection-intent.json`, `<id>.collected.json`) in `checkpoint-artifacts`.
 
-  A source-scan guard pins every runtime `.transition-*.json` literal to that list.
-- **Control plane.** No new rule. `TestRebootRegistrationRefusesTransitionAdmittedOwner` drives `RegisterRebootRoot` with transition admission's exact incarnation write. It is refused, with nothing written, for:
+  A source-scan guard parses the runtime and store sources and requires every string literal or constant concatenation containing `.transition-` to be exactly a refused phase, so a phase name assembled at run time from a `.transition-` fragment cannot appear unclassified. A cross-family corpus test checks precision in every supported history group: exact transition records get the typed reason, near misses (case, id shape, unknown phase, wrong family, nesting, symlinks, other versions or names) keep their pre-existing refusal. A transition record under a name without `.transition-` stays refused by the existing validators, only untyped.
+- **Control plane.** No new rule. `TestRebootRegistrationRefusesTransitionAdmittedOwner` drives `RegisterRebootRoot` with the incarnation row transition admission writes; `TestTransitionAdmissionIncarnationIsCrossGeneration` pins, on the real admission transaction, that admission writes exactly that row on the target generation. The registration is refused, with nothing written, for:
   - the source generation and the target generation;
   - the full graph, and a graph that omits the transitioned owner.
 
-  Removing that one row makes the identical registration succeed. Registration binding and the collection plan already refuse a transition predecessor disposal in place of a resume disposal receipt (`rebootTypedResumeDisposals`), and that is unchanged.
+  Removing the emulated admission rows makes the identical registration succeed. Registration binding and the collection plan already refuse a transition predecessor disposal in place of a resume disposal receipt (`rebootTypedResumeDisposals`), and that is unchanged.

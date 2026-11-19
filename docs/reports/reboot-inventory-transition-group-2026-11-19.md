@@ -46,7 +46,11 @@ generation, together with every peer on that root. That covers every phase:
 - terminal or ambiguous, with or without disposal;
 - successor-collected: the old checkpoint is `retired` and the machine is **not** CP-busy,
   so this is the state the brief preferred to accept;
-- cleaned: the machine is deleted.
+- cleaned: the machine is deleted and its reservation released, so the control plane no
+  longer counts it as held. The root is still refused, by the host: the cleanup leaves the
+  owner directory with `checkpoint-transition-deletions`, the inventory refuses that
+  family, and an unclaimed owner directory refuses too. A graph that claims the owner is
+  refused by `rebootCleanedOwner`, which accepts only an ordinary cleanup.
 
 Even an attempt that was admitted but never delivered blocks the root. The host then holds
 no transition record and its inventory would be accepted, but the control plane refuses.
@@ -98,14 +102,30 @@ carry both generations themselves.
     collection metadata. Only transition claims and collections use schema version 3
     under these names: ordinary collection records are version 1, and v1/v2 collections
     are versions 1 and 2.
-  - `refuseTransitionHistory` runs right after the walk, before any record is decoded. It
-    names the lexicographically first offending path, so the reason does not depend on
-    which unrelated validator would have failed first.
+  - `refuseTransitionHistory` runs right after the walk, before any owner record is bound
+    (the metadata probe reads only the `version` header). It names the lexicographically
+    first offending phase or metadata path, so the reason does not depend on which
+    unrelated validator would have failed first. A transition family is reported earlier,
+    by the walk, in directory-read order, and a walk-level refusal of something else (an
+    unsupported root context, a non-transition unsupported family, an unsafe object) can
+    still be reported first. Either way the root is refused.
 
-  Previously, `.transition-resumed.json` matched the supported `.resumed.json` case and was
-  refused by its identity check, and a version 3 ownership failed `checkpoint ownership`.
+  Previously, every transition phase failed `unsupported checkpoint phase` (no phase
+  suffix matches a supported one: `.transition-resumed.json` ends in `-resumed.json`, not
+  `.resumed.json`), a version 3 ownership failed `checkpoint ownership`, and version 3
+  collection metadata without a supported collection was an unconsumed record.
   Both were fail-closed, but neither said why. Nothing that was accepted before is refused
   now, and nothing that was refused before is accepted now.
+
+  Why that holds: the only acceptance-relevant change is the early `return` of
+  `refuseTransitionHistory` (the walk change only relabels a refusal it already returned).
+  The base inventory requires every file to be consumed by a validator, and no validator
+  can consume what the early check refuses: no supported phase suffix is a suffix of a
+  `.transition-*` phase (the `persistent-checkpoints` switch falls to its default), and every
+  ownership and collection consumer requires schema version 1 or 2 (`Ownership.valid`,
+  `collectionVersionValid`, the `collected.Version != 1` check of ordinary cleanup). The
+  review checked it empirically too (see Tests: the shadow differential and the
+  cross-family corpus).
 
 ### Control plane
 
@@ -133,22 +153,55 @@ fixture published through `checkpoint.Store`):
 - `TestRebootInventoryRefusesPendingHistoryFamilies`. Each of the 9 transition families,
   and each of the 10 transition phases, is now refused with
   `RecoveryRefusalTransitionHistory` naming the exact path. The phases are valid resume
-  records under the phase name, and they are refused by name before decoding: the
-  `.transition-resumed.json` case no longer reaches the `.resumed.json` validator.
-- `TestRebootInventoryTransitionPhasesClassified` (new). A source scan checks every
-  `.transition-*.json` literal in the runtime sources against the production refusal list,
-  and that list against the pinned pending list in both directions. A new phase cannot
-  appear without a decision.
+  records under the phase name, and they are refused by name before decoding. (Review
+  correction: no phase ever reached a supported validator; on base all 10 fail
+  `unsupported checkpoint phase`.)
+- `TestRebootInventoryTransitionPhasesClassified` (new; hardened in review). It parses
+  (`go/parser`) the non-test sources of `internal/hostruntime` and `internal/checkpoint`,
+  unquotes every string literal (raw strings and escapes included) and folds every
+  constant concatenation of literals. Every resulting string that contains
+  `.transition-` must be exactly a phase refused by name, so a fragment that would
+  assemble a phase at run time (`".transition-" + kind + ".json"`, a format string) fails
+  until it is classified. The production list must equal the pinned pending list, and
+  every pinned phase must still appear in the runtime sources. A transition record under
+  a name without `.transition-` is outside this guard: it stays refused by the existing
+  validators (unsupported checkpoint phase, unconsumed record), only without the typed
+  reason.
+- `TestRebootInventoryTransitionRefusalCorpus` (added in review). Nine accepted roots,
+  one per supported history group: plain prepared owners, warm suspend/resume, a
+  version 1 collection with real plans, retired and disposed never-launched resumes
+  (#413), a version 2 collection bound to its disposal (#427), ordinary terminal recovery
+  with and without failed-copy disposal (#424) and an ordinary cleaned owner (#437). In
+  each, every exact transition record (10 phases, a family, version 3 ownership,
+  collection intent and receipt) is refused with the typed reason naming its path, and
+  17 near misses are refused with the pre-existing reason and never with the typed one:
+  uppercase, short and prefixed ids, a differently cased phase or family, an unknown
+  `.transition-` phase, a `.tmp` suffix, a nested phase, a phase in `checkpoint-artifacts`,
+  a symlink under a phase name, version 3 under the `.ordinary-collection-intent.json`
+  name, in `persistent-checkpoints`, nested, or under a prefixed or uppercase checkpoint
+  id, a string `"3"` version and version 4.
+  Every mutation is undone in place and the root must be accepted again. The plain root
+  holds no checkpoint, so its ownership-based cases are skipped.
 - `TestRebootInventoryRefusesTransitionStoreMetadata` (new). The claimed checkpoint's
   ownership is rewritten with schema version 3. Version 3 collection intent and collection
   receipt metadata are refused too, and the untouched v1 fixture is accepted first.
 - `TestRebootInventoryHistoryFamiliesClassified` (unchanged) still pins all 9 transition
   families as pending.
 
+**Shadow differential (review, not committed).** A temporary patch made every early
+transition refusal re-run the same inventory with the early check skipped, which is the
+base inventory apart from the family label, and panic if that run accepted the root. With
+it, the Linux-root suite `TestReboot*|TestRecoveryInventory*|TestRetainedRecoveryFleet*|
+TestOwnerLock*` (102 top-level tests pass, including the corpus; the 2 skips are
+crash-child helpers) produced 127 early refusals, and the base run refused every one of
+them: 100 `unsupported checkpoint phase`, 18 unconsumed version 3 collection records,
+8 `checkpoint ownership` and 1 `ordinary_cleanup_chain`. None was accepted.
+
 **PostgreSQL** (`reboot_transition_integration_test.go`):
 `TestRebootRegistrationRefusesTransitionAdmittedOwner` builds a two-owner reboot fixture
-and applies transition admission's exact `operations` and `machine_incarnations` writes,
-on a target generation that differs only in the helper. It drives the real
+and applies the `machine_incarnations` row transition admission writes (with a placeholder
+`operations` row for its foreign key), on a target generation that differs only in the
+helper. It drives the real
 `RegisterRebootRoot` call site. Each of these is refused with `ErrConflict`, and no
 registration row is written:
 
@@ -166,7 +219,20 @@ The full transition admission transaction is not used here, by necessity. Its fi
 (`transitionPreparationFixture`) uses synthetic generation digests (`ProfileSHA256` is not a
 profile hash) that cannot form a valid reboot graph or registration
 (`generationGraphMatches`, `qualifiedLaneBinding`). The test applies the admission's
-incarnation write byte for byte instead.
+incarnation write instead. Only that row matters to registration:
+`validateRebootOwnership` reads `operation_id` and `node_generation_sha256` of the
+machine's incarnations on the node, and admission's other writes (`machines` current
+operation and generation, compute un-release, checkpoint `transitioning`, attempt rows)
+can only add refusal causes.
+
+`TestTransitionAdmissionIncarnationIsCrossGeneration` (added in review) pins that premise
+on the real `admitCheckpointTransitionTx` with `transitionPreparationFixture`: admission
+appends exactly one incarnation (same machine and node, the current operation's
+generation + 1, epoch 1, `previous_operation_id` = the current operation), on the target
+generation, after source-generation incarnations it leaves untouched, so the machine's
+incarnations on its node span two generation digests. If admission ever wrote the attempt
+on the source generation or deferred it to delivery, this test fails, while the reboot
+test, which only emulates the row, would keep passing.
 
 **Mutation checks.** Each check below was disabled in turn, and each made the named test
 fail:
@@ -178,6 +244,18 @@ fail:
 | phase probe | all 10 phase cases |
 | version 3 metadata probe | all 3 `TestRebootInventoryRefusesTransitionStoreMetadata` cases |
 | `validateRebootOwnership` incarnation generation rule | `TestRebootRegistrationRefusesTransitionAdmittedOwner/source-generation-with-transition-route` (the lookup then reaches the command and returns `ErrUnauthorized`). The other cases stay refused, because the missing route or the omitted held owner refuses them too |
+
+Review mutations (each run on a fresh copy of the source; all killed):
+
+| Mutation | Failing test |
+|---|---|
+| a runtime file assembling a phase, `".transition-" + kind + ".json"` | `TestRebootInventoryTransitionPhasesClassified` (the old regex scan passes it) |
+| a phase spelled with an escape, `"\x2etransition-handoff.json"` | `TestRebootInventoryTransitionPhasesClassified` (the old regex scan passes it) |
+| phase probe without the exact operation-id check | corpus `warm`: the uppercase, short and prefixed id near misses become typed |
+| metadata probe accepting any version `>= 3` | corpus `warm`: version 4 becomes typed |
+| metadata probe without the exact checkpoint-id check | corpus `warm`: the prefixed and uppercase id near misses become typed (this survived the first corpus, which had no such near miss; both cases were added) |
+| phase probe dropped | corpus `ordinary-cleaned`: every phase falls back to `unsupported checkpoint phase` |
+| admission writes the attempt's incarnation on the source generation (`old.NodeGeneration`) | `TestTransitionAdmissionIncarnationIsCrossGeneration`; `TestRebootRegistrationRefusesTransitionAdmittedOwner` still passes, which is why the premise test is needed |
 
 ## Validation
 
@@ -195,6 +273,20 @@ container. The source was streamed into each container; nothing was bind-mounted
 | New host tests (families, phases, phase guard, v3 metadata) | All 22 subtests pass, plus the 2 top-level guards |
 | PostgreSQL `./internal/machines -run 'Reboot\|Retirement\|Collection\|CheckpointTransition\|TransitionAdmission'` | 52 top-level tests pass, including the new test (5 cases) |
 | PostgreSQL `-race`: new test, `TestRebootRetirementRegistration*`, `TestRebootRegistrationAcceptsCleanedOrdinaryOwner` | Pass |
+
+Review validation (same environment, with the Linux-root container capped at 2.4 GB and
+`/root` on a 1.3 GB `exec` tmpfs; PostgreSQL 16.15 on a 1.1 GB tmpfs, capped at 700 MB,
+next to a 1.9 GB Go container), on the final tree:
+
+| Check | Result |
+|---|---|
+| gofmt; `go vet` (`hostruntime` linux and darwin, `machines`, `checkpoint`, `machines -tags integration`); `go build ./...` | Clean |
+| Linux root `TestReboot*\|TestRecoveryInventory*\|TestRetainedRecoveryFleet*\|TestOwnerLock*` | 102 top-level tests pass (2 crash-child skips); the corpus runs 268 subtests and skips 11 (the plain root's ownership and symlink cases) |
+| Shadow differential over the same suite | 127 early refusals, every one refused by the base path too (above) |
+| Linux root `-race`: corpus `warm` and `ordinary-cleaned`, the phase guard, families/phases, v3 metadata | Pass |
+| PostgreSQL `./internal/machines -run 'Reboot\|Retirement\|Collection\|CheckpointTransition\|TransitionAdmission'` | 53 top-level tests pass, including `TestTransitionAdmissionIncarnationIsCrossGeneration` |
+| PostgreSQL `-race`: both transition tests, `TestRebootRetirementRegistration*` | Pass |
+| Review mutations (7) | Each fails its named test |
 | Mutation checks (5) | Each fails its named test |
 
 A first host run mounted only `/root/tmp` as tmpfs and failed 13
@@ -220,6 +312,46 @@ reviews, not a change in behavior.
    - CP binding by digest of `checkpoint_transition_lifecycle` results at registration and
      in the collection plan, with transition busy clauses at the same time;
    - a cleaned-transition-owner rule analogous to 0067.
+
+   The single-generation assumption is not one rule but a set of bindings, each of which
+   the contract must replace with a per-record generation drawn from the bound lineage.
+   Found in review (base `d8d94835`):
+   - **Registration and authority.** `RecoveryRootRegistration` carries one
+     `OldGeneration`/`OldGenerationSHA256`; `validateRebootOwnership` checks one accepted
+     `node_qualifications` row for it; `RebootOwnershipClosure`, the retirement command and
+     receipt, the collection command (`reboot_collection.go`: `rr.OldGenerationSHA256 !=
+     r.OldGenerationSHA256`) and the predecessor chain (`reboot_retirement.go`) all carry
+     that one digest. The current-generation side (`CurrentGeneration`, confirmation by
+     generation observation) is unaffected: it is the post-reboot generation either way.
+   - **Held-owner scope.** The held set is "reservation open on the node and some
+     incarnation on `OldGenerationSHA256`" (`validateRebootOwnership`); it must become "on
+     any generation of the lineage", or a registration on one side lets the other side's
+     incarnations escape the omission rule.
+   - **Per-incarnation and per-command binding.** Every incarnation must be on
+     `OldGenerationSHA256` and have a route, and every routed command must have
+     `c.NodeGeneration == OldGenerationSHA256` (`loadCommand` check). With a lineage, each
+     incarnation's generation must be the one its command names, in lineage order (source
+     incarnations strictly before the transition incarnation, nothing on the source after
+     it), and the transition command's `CheckpointTransition` proof must name exactly that
+     source/target pair.
+   - **Admitted but undelivered attempts.** Admission writes the target incarnation before
+     delivery, so a root can hold no host record of an attempt the CP admitted. The
+     contract must bind that absence explicitly (no route, no `.transition-execution.json`,
+     and a fence that makes later delivery impossible, as the no-delivery terminal path
+     does), not infer it from a missing route, which today is a refusal.
+   - **Host inventory.** Suspend intents (`suspend identity`), the collection family
+     (`c.NodeGenerationSHA256 != q.OldGeneration.hash()`), resume retirement and ordinary
+     resume sources (`source.NodeGenerationSHA256`) all compare with
+     `q.OldGeneration.hash()`; transition records name the target. Boot-scoped checks
+     (`HostBootID`, prepared `BootID`) and workspace identity compare with the one
+     `OldGeneration` too; the contract must state whether every lineage generation shares
+     the pre-reboot boot and root (a helper change without a reboot) or bind them per
+     generation. Artifact pins are compared with the
+     one `FleetProfile`; that holds only while `ValidateCheckpointTransitionDiff` keeps the
+     generations differing in the helper and delegated cgroup identity alone.
+   - **Cleaned owners.** `rebootCleanedOwner` requires an incarnation on
+     `OldGenerationSHA256` and an accepted *ordinary* cleanup; a transition-cleaned owner
+     needs its own rule bound to the `checkpoint-transition-deletions` result.
 2. **Helper upgrades in general.** The same single-generation rule refuses any machine
    whose incarnations straddle a helper upgrade, transition or not. A registration on the
    new generation refuses every machine started before the upgrade. This is not new, but it
