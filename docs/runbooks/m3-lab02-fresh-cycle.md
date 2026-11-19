@@ -39,10 +39,11 @@ with `git merge-base --is-ancestor <merge> $REV` for each one:
 | #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
 | #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>`** (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), open, head `2a8db02d`, under review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
 
-Placeholder rule: `<TEARDOWN_R2_MERGE>` is the full 40-hex merge commit of the
-teardown cgroup fix (P-2b) once it is reviewed and merged; the r2 binary pin
-written `<pinned at merge>` in B.1 is filled by its pins PR. Phase B cannot
-re-plan before both exist.
+The teardown cgroup fix (P-2b) was reviewed and merged as
+`fefb13505019fdd87b7539386129ed80f993a8a8` (PR [#460](https://github.com/ccycv/agents-cloud/pull/460), head
+`f813b25f` after its review fixes). Its pins PR filled the r2 binary pin in B.1
+(`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, two byte-identical builds of that merge
+commit) and the changed file rows.
 
 Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
 is reviewed and merged. Until then **phase C cannot start**. Do not build a
@@ -118,7 +119,7 @@ generation_mismatch`.
 | Minimal Linux rootfs (`build-linux-rootfs.sh`) | not built in this sequence | M3 uses only the `linux-desktop` template. Rebuild it with the new agent before any workflow that uses the minimal image (deferred) | — |
 | Android rootfs | not needed | raw exec and jobs are refused for Android | — |
 | Kernel `vmlinux-6.1.155`, Firecracker/jailer v1.16.0 | unchanged on lab02 | — | install-tool pins `e20e46d0…`, `9b15fcdc…`, `86314fcb…` |
-| Step-4 teardown binary `lab-m3-teardown`, revision r2 (accepts the helper's delegated `supervisor` cgroup) | Mac, disposable `golang:1.27.3` container, `git archive <TEARDOWN_R2_MERGE>` | B.1 | `<pinned at merge>` (the reviewer's builds from the merge commit). The `2043a18d` binary `421c981e…` refused the plan on 19 November and is not used again |
+| Step-4 teardown binary `lab-m3-teardown`, revision r2 (accepts the helper's delegated `supervisor` cgroup) | Mac, disposable `golang:1.27.3` container, `git archive fefb13505019fdd87b7539386129ed80f993a8a8` | B.1 | `2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e` (two byte-identical builds of the merge commit). The `2043a18d` binary `421c981e…` refused the plan on 19 November and is not used again |
 | Artifact policy, node capacity, project quota, template | CP API over the tunnel | `vmctl user …-register/-set` (D.7) | the returned IDs |
 
 ## Blocking prerequisites
@@ -127,7 +128,7 @@ generation_mismatch`.
 | --- | --- | --- |
 | P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | independent review, then merge |
 | P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
-| P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `<TEARDOWN_R2_MERGE>`, and its pins PR: the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
+| P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `fefb13505019fdd87b7539386129ed80f993a8a8`, and its pins PR (done): the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
 | P-3 | H1 and H2 answered | human |
 | P-4 | Release built (C.1) from `REV` (H4) | delegate |
 | P-5 | Teardown applied and independently observed (B) | delegate |
@@ -297,15 +298,14 @@ The teardown plan refuses otherwise.
 ### B.1 Build the teardown binary (Mac, Docker)
 
 Build revision r2: the teardown with the helper cgroup fix, from the full
-40-hex merge commit `<TEARDOWN_R2_MERGE>` (P-2b). It needs P-2b; until the pins
-PR fills the hash below, `teardown-stage.sh WHAT=binary` and `teardown-run.sh`
-refuse (`teardown binary pin is not filled in`).
+40-hex merge commit `fefb13505019fdd87b7539386129ed80f993a8a8` (PR #460, P-2b). Both
+`teardown-stage.sh WHAT=binary` and `teardown-run.sh` carry the hash below.
 
 ```bash
-git -C "$K" archive <TEARDOWN_R2_MERGE> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
+git -C "$K" archive fefb13505019fdd87b7539386129ed80f993a8a8 | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
   'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
    go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > "$E/lab-m3-teardown"
-shasum -a 256 "$E/lab-m3-teardown"   # must be the r2 pin: `<pinned at merge>`
+shasum -a 256 "$E/lab-m3-teardown"   # must be 2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e
 ```
 
 A different hash stops the phase. Do not build from another revision, and
@@ -447,7 +447,7 @@ manifest) means a plan got further than the refusal; stop and report.
 ```bash
 compose "$E/observe-teardown.sh" "$X/teardown-observe.sh" DB=<H2>; send "$E/observe-teardown" "$E/observe-teardown.sh"
 /usr/bin/python3 "$PO" "$E/parent-after.json"
-git -C "$K" archive <TEARDOWN_R2_MERGE> | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
+git -C "$K" archive fefb13505019fdd87b7539386129ed80f993a8a8 | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
   'mkdir /src && cd /src && tar -xf - && go run ./cmd/lab-m3-teardown parent-compare --before /e/parent-before.json --after /e/parent-after.json'
 ```
 
@@ -1108,8 +1108,8 @@ after its review fixes) and verified against the files at that merge commit.
 
 | File | SHA-256 |
 | --- | --- |
-| `teardown-stage.sh` (changed: r2 binary, `WHAT=bindir`) | `<pinned at merge>` |
-| `teardown-run.sh` (changed: r2 binary) | `<pinned at merge>` |
+| `teardown-stage.sh` (changed: r2 binary, `WHAT=bindir`) | `cdc1f59b1e699b825da6438c2db9dbdbd46a94460cfdf9aa4f36d99355b067a4` |
+| `teardown-run.sh` (changed: r2 binary) | `da968fd8a6eb364ea584d1e39609ac7344ac274912cb749a8350cafe355e1e70` |
 | `teardown-observe.sh` (read-only) | `c4a5ea65b9feb7666bd687001588bca35d33db3dafd8b99061d2361dd26abf0b` |
 | `release-stage.sh` | `8460c6d7e2ac2f375d798ef3687596279abe791d0bb0de1028e4f6db6e977281` |
 | `release-verify.sh` | `d61ccf2f826652198ba6fd21ed6b30588e587114680eddad97143d2f8cc7e5ac` |
@@ -1125,17 +1125,21 @@ after its review fixes) and verified against the files at that merge commit.
 | `node-apply.sh` | `90004c6e8585e40349cf3ffa13462d79b3e57dadfc6fb7314c9cb92cab822bea` |
 | `tunnel-supervisor.sh` (Mac) | `27d241174c6f688bb998ae61b0a232afcc177f47d2c8a107b9142a77d2977a6a` |
 | `bootstrap_redeem.py` (Mac) | `623044933e3440f164233a41806a936ee251f7d30b1739c12c33b04412e55617` |
-| `scripts/lab/test_m3_lab02_fresh.py` (changed: r2 and `WHAT=bindir` tests) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_fresh.py` (changed: r2 and `WHAT=bindir` tests) | `7c11faa0d20242f9c4b22b9e51f2cd6b2653cc8405990099713e2e9b72f05c4a` |
 
 Unchanged pins used here: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
 the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
 the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
 and the builder `ddb49fc2…`/`a4ac25cb…`. The teardown binary is now r2
-(`<pinned at merge>`, built from `<TEARDOWN_R2_MERGE>`).
+(`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, built from `fefb13505019fdd87b7539386129ed80f993a8a8`).
 
-The teardown cgroup fix changes `teardown-stage.sh`, `teardown-run.sh` and the
-test file. Their earlier bytes (`fad90517…`, `c051d7f5…`, `0267dbbb…`), pinned
+The teardown cgroup fix (PR #460, merge `fefb1350`, head
+`f813b25f`) changes `teardown-stage.sh`, `teardown-run.sh` and the test file.
+Their rows were pinned by its pins PR: the test file's row from the merge commit;
+the two payload rows from their bytes with `TEARDOWN_SHA` filled in by that pins
+PR (the only change to them after the merge), verified against the files at its
+merge commit. Their earlier bytes (`fad90517…`, `c051d7f5…`, `0267dbbb…`), pinned
 at merge `a28fd4d6`, stay the 19 November run's provenance (they ran the
 `2043a18d` binary) and must not be sent again.
 

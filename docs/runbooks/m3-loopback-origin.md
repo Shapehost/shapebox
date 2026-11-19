@@ -347,8 +347,8 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
 | `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
-| `observe-service-cgroups.sh` (read-only; nothing prepended; new, not sent) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-service-cgroups.sh` tests) | `<pinned at merge>` |
+| `observe-service-cgroups.sh` (read-only; nothing prepended; new, not sent) | `0c4f5f45a87987d5da1d60e2b60d89ed70d5d555413b378142a754f185d71cd5` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-service-cgroups.sh` tests) | `144adffc0d358f14b3b33efbdbc43c427bda0372b5d3d9d9e45b0c7c74d3bc91` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -376,8 +376,9 @@ for the CP, node and helper units, `systemctl show` (`MainPID`, `ControlGroup`,
 tree with its `cgroup.procs` (one identity line per member), every process in a
 cgroup the teardown treats as owned, and the three runtime cgroup roots. It reads
 no environment, configuration or secret and writes nothing; each list is bounded.
-Its row and the test file's row are `<pinned at merge>`; the fresh-cycle P-2b
-pins PR fills them. The replaced test file bytes (`daea3884…`) stay at merge
+Its row and the test file's row were pinned at merge `fefb1350` of PR #460
+(head `f813b25f`, after its review fixes) by the fresh-cycle P-2b pins PR and
+verified against the files at that merge commit. The replaced test file bytes (`daea3884…`) stay at merge
 `a28fd4d6`.
 
 The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
