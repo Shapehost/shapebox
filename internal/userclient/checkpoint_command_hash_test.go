@@ -2,10 +2,14 @@ package userclient
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
 )
 
@@ -137,5 +141,120 @@ func TestCheckpointCommandHashAcceptsDisposalStatusShape(t *testing.T) {
 		if e != nil || got.CommandSHA256 != c.CommandSHA256 {
 			t.Fatal(c.Kind, e)
 		}
+	}
+}
+
+// insertBefore places extra immediately before the first occurrence of anchor.
+func insertBefore(t *testing.T, body []byte, anchor, extra string) []byte {
+	t.Helper()
+	i := bytes.Index(body, []byte(anchor))
+	if i < 0 {
+		t.Fatalf("anchor %s absent", anchor)
+	}
+	return append(append(append([]byte{}, body[:i]...), extra...), body[i:]...)
+}
+
+// encoding/json keeps the last of duplicate keys and matches field names
+// case-insensitively, so an earlier duplicate is what a reader sees while the
+// later one is what would be hashed. Every such response is refused.
+func TestCheckpointCommandHashRefusesDuplicateKeys(t *testing.T) {
+	zero := strings.Repeat("0", 32)
+	for _, c := range admissiontest.Cases() {
+		for name, body := range map[string][]byte{
+			"envelope":          insertBefore(t, c.Body, `"`+c.Envelope+`":`, `"`+c.Envelope+`":{},`),
+			"envelope_replayed": insertBefore(t, c.Body, `"replayed":`, `"replayed":true,`),
+			"exact":             insertBefore(t, c.Body, `"operation_id":"`, `"operation_id":"`+zero+`",`),
+			"case_folded":       insertBefore(t, c.Body, `"operation_id":"`, `"OPERATION_ID":"`+zero+`",`),
+			"kelvin_folded":     insertBefore(t, c.Body, `"checkpoint_id":"`, "\"chec\u212apoint_id\":\""+zero+`",`),
+			"long_s_folded":     insertBefore(t, c.Body, `"issued_at":"`, "\"i\u017f\u017fued_at\":\"2026-01-01T00:00:00Z\","),
+		} {
+			if got, e := CheckpointCommandHash(c.Kind, body); e == nil {
+				t.Fatalf("%s/%s accepted: %+v", c.Kind, name, got)
+			}
+		}
+	}
+}
+
+func TestUniqueKeys(t *testing.T) {
+	for in, want := range map[string]bool{
+		`{"a":[{"k":1},{"k":2}],"b":{"k":1},"k":[1,{"k":{}}],"c":[]}`: true,
+		`[{"a":1},{"a":1}]`:                  true,
+		`{"a":{"b":1},"c":{"b":2}}`:          true,
+		`"scalar"`:                           true,
+		`{"a":1,"a":1}`:                      false,
+		`{"a":{"x":1,"X":2}}`:                false,
+		`[{"a":1,"a":1}]`:                    false,
+		`{"a":[1,2],"a":3}`:                  false,
+		`{"a":{"b":1},"a":2}`:                false,
+		`{"a":[{"b":1}],"c":{"d":[]},"A":0}`: false,
+		"{\"sx\":1,\"\u017fx\":2}":           false,
+	} {
+		if got := uniqueKeys([]byte(in)); got != want {
+			t.Fatalf("%s: got %v want %v", in, got, want)
+		}
+	}
+}
+
+// The ownership-observation response carries an execution grant. It is not an
+// admission, is refused under every kind, and no refusal echoes its contents.
+func TestCheckpointCommandHashRefusesOwnershipObservationGrant(t *testing.T) {
+	const signature = "c2VjcmV0LWdyYW50LXNpZ25hdHVyZQ"
+	at := time.Date(2026, 11, 19, 12, 0, 0, 0, time.UTC)
+	q := transitiontest.Observation(at)
+	grant := map[string]any{"payload": map[string]any{"scope": "checkpoint_transition_ownership_observation", "operation_id": q.ChallengeID, "command_sha256": q.SHA256()}, "signature": signature}
+	for _, body := range []map[string]any{
+		{"request": q, "grant": grant},
+		{"checkpoint": q, "grant": grant},
+		{"checkpoint": q, "replayed": false},
+	} {
+		raw, e := json.Marshal(body)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, kind := range append(CheckpointCommandHashKinds(), "transition-observation") {
+			got, e := CheckpointCommandHash(kind, raw)
+			if e == nil || got != (CommandHash{}) || strings.Contains(e.Error(), signature) || strings.Contains(e.Error(), q.ChallengeID) {
+				t.Fatalf("%s: observation response yielded %+v, %v", kind, got, e)
+			}
+		}
+	}
+}
+
+// Independent cross-check of two goldens: the domain-separated SHA-256 of the
+// command bytes exactly as the CP wrote them, with the domain strings written
+// here as literals rather than taken from the hostruntime code under test.
+func TestCheckpointCommandHashGoldenIndependentPreimage(t *testing.T) {
+	for kind, domain := range map[string]string{
+		"resume-disposal":    "agents-cloud/checkpoint-resume-disposal-command/v1",
+		"transition-cleanup": "agents-cloud/checkpoint-transition-cleanup-command/v1",
+	} {
+		var c admissiontest.Case
+		for _, x := range admissiontest.Cases() {
+			if x.Kind == kind {
+				c = x
+			}
+		}
+		var envelope, inner map[string]json.RawMessage
+		if json.Unmarshal(c.Body, &envelope) != nil || json.Unmarshal(envelope[c.Envelope], &inner) != nil {
+			t.Fatal(kind, "decode")
+		}
+		command := inner["command"]
+		sum := sha256.Sum256(append([]byte(domain+"\x00"), command...))
+		if len(command) < 1000 || hex.EncodeToString(sum[:]) != c.CommandSHA256 {
+			t.Fatalf("%s: independent preimage hash %x differs from golden %s", kind, sum, c.CommandSHA256)
+		}
+	}
+}
+
+// The offline bound is the user client's 2 MiB response bound plus the newline
+// `vmctl user` prints; it is written as a literal, not the constant under test.
+func TestCheckpointCommandHashInputBound(t *testing.T) {
+	c := admissiontest.Cases()[0]
+	pad := func(n int) []byte { return append(bytes.Repeat([]byte(" "), n-len(c.Body)), c.Body...) }
+	if got, e := CheckpointCommandHash(c.Kind, pad(2097153)); e != nil || got.CommandSHA256 != c.CommandSHA256 {
+		t.Fatal("bound refused", e)
+	}
+	if _, e := CheckpointCommandHash(c.Kind, pad(2097154)); e == nil {
+		t.Fatal("bound exceeded")
 	}
 }

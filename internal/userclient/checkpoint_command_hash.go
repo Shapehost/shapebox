@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"strings"
+	"unicode"
 
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
@@ -36,7 +38,9 @@ func CheckpointCommandHashKinds() []string {
 // journals a selection (internal/nodeclient/checkpoint.go binding()). A typed
 // SHA256() returns "" for an invalid command, which is refused here. Unknown
 // fields are refused, so a response from a different release cannot yield a
-// hash computed over silently dropped fields.
+// hash computed over silently dropped fields. Duplicate object keys are
+// refused at every depth, so the bytes an operator reads cannot name one
+// command while the decoder (which keeps the last duplicate) hashes another.
 func CheckpointCommandHash(kind string, raw []byte) (CommandHash, error) {
 	out := CommandHash{Version: 1, Kind: kind, NodeCommand: "checkpoint-transition-deliver", Phase: kind}
 	var e error
@@ -147,6 +151,9 @@ func decodeAdmission(raw []byte, field string, value any) error {
 	if len(raw) == 0 || len(raw) > maxDocument+1 {
 		return errors.New("admission response must be 1..2097153 bytes")
 	}
+	if !uniqueKeys(raw) {
+		return errors.New("admission response repeats an object key")
+	}
 	var envelope map[string]json.RawMessage
 	d := json.NewDecoder(bytes.NewReader(raw))
 	if d.Decode(&envelope) != nil || envelope == nil {
@@ -172,4 +179,70 @@ func decodeAdmission(raw []byte, field string, value any) error {
 		return errors.New("admission response does not match the requested kind")
 	}
 	return nil
+}
+
+// uniqueKeys reports whether no JSON object in raw names the same key twice,
+// comparing keys as encoding/json matches struct fields: case-insensitively
+// under Unicode simple folding (so "operation_id", "OPERATION_ID" and a Kelvin
+// sign for "K" all collide). Malformed input is left to the decoder.
+func uniqueKeys(raw []byte) bool {
+	type frame struct {
+		keys    map[string]bool // nil for an array
+		wantKey bool
+	}
+	var stack []*frame
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	for {
+		t, e := d.Token()
+		if e != nil {
+			return true // io.EOF, or malformed input the strict decode refuses
+		}
+		var top *frame
+		if len(stack) > 0 {
+			top = stack[len(stack)-1]
+		}
+		if top != nil && top.keys != nil && top.wantKey {
+			k, ok := t.(string)
+			if !ok {
+				// The closing brace of this object.
+				stack = stack[:len(stack)-1]
+				if len(stack) > 0 && stack[len(stack)-1].keys != nil {
+					stack[len(stack)-1].wantKey = true
+				}
+				continue
+			}
+			folded := foldKey(k)
+			if top.keys[folded] {
+				return false
+			}
+			top.keys[folded] = true
+			top.wantKey = false
+			continue
+		}
+		switch t {
+		case json.Delim('{'):
+			stack = append(stack, &frame{keys: map[string]bool{}, wantKey: true})
+		case json.Delim('['):
+			stack = append(stack, &frame{})
+		case json.Delim(']'):
+			stack = stack[:len(stack)-1]
+			if len(stack) > 0 && stack[len(stack)-1].keys != nil {
+				stack[len(stack)-1].wantKey = true
+			}
+		default:
+			if top != nil && top.keys != nil {
+				top.wantKey = true
+			}
+		}
+	}
+}
+
+// foldKey mirrors encoding/json's case-insensitive field-name fold.
+func foldKey(k string) string {
+	var b strings.Builder
+	for _, r := range k {
+		b.WriteRune(unicode.ToUpper(unicode.ToLower(r)))
+	}
+	return b.String()
 }
