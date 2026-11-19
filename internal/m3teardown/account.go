@@ -8,15 +8,6 @@ import (
 	"strings"
 )
 
-func accountSpec(name string) (AccountSpec, bool) {
-	for _, a := range Accounts() {
-		if a.Name == name {
-			return a, true
-		}
-	}
-	return AccountSpec{}, false
-}
-
 // parseAccount derives one fixed account's state from full getent output and
 // the subordinate ID files.
 func parseAccount(spec AccountSpec, passwd, group, subuid, subgid string) (AccountState, error) {

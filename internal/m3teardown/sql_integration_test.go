@@ -81,7 +81,7 @@ func TestStateQueriesAgainstMigratedSchema(t *testing.T) {
 		t.Fatalf("node row %+v", cp.Nodes)
 	}
 	var cat DatabaseCatalog
-	query(admin, catalogSQL[:len(catalogSQL)-2], &cat)
+	query(admin, catalogSQL()[:len(catalogSQL())-2], &cat)
 	if cat.DatabaseExists || cat.RoleExists || cat.Connections != 0 || len(cat.RoleDatabases) != 0 {
 		t.Fatalf("catalog for absent names %+v", cat)
 	}

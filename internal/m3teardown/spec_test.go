@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"os"
 	"path"
 	"regexp"
@@ -12,25 +13,43 @@ import (
 	"testing"
 )
 
-// The 18 November installation's inputs, frozen at the bytes that ran: the
-// tool (6754ca3c…), its tests, the installation runbook revision the allowlist
-// was reviewed against, and the release's shipped unit and sysusers file
-// (f0544afa). The live scripts/lab/m3_lab02_install.py and installation runbook
-// are re-pinned for a fresh installation (docs/runbooks/m3-lab02-fresh-cycle.md),
-// so this teardown's tests read these copies, never the live files.
-const (
-	installTool      = "testdata/install-20261118/m3_lab02_install.py"
-	installToolTests = "testdata/install-20261118/test_m3_lab02_install.py"
-	installRunbook   = "testdata/install-20261118/m3-lab02-installation.md.txt"
-	// The release's shipped unit and sysusers file as installed (f0544afa).
-	installUnit     = "testdata/install-20261118/agents-cloud-control-plane.service"
-	installSysusers = "testdata/install-20261118/agents-cloud-control-plane.conf"
-	// SHA-256 of installRunbook (docs/runbooks/m3-lab02-installation.md at 6cbc688a).
-	installRunbookSHA256 = "b2cd94213516202d7cd83d02736e908bd151b2db5d98679135d73ff6089880be"
-	// SHA-256 of installSysusers (packaging/sysusers.d/agents-cloud-control-plane.conf
-	// at f0544afa, the release's share/sysusers.d file).
-	installSysusersSHA256 = "648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d"
-)
+// Each installation's inputs, frozen at the bytes that ran: the install tool,
+// its tests, the installation runbook revision the allowlist was reviewed
+// against, and the release's shipped unit and sysusers file. The live
+// scripts/lab/m3_lab02_install.py and installation runbook are re-pinned for
+// every fresh installation (docs/runbooks/m3-lab02-fresh-cycle.md), so these
+// tests read the copies, never the live files. Both sets stay: TestMain runs
+// the package once per installation.
+type frozenInputs struct {
+	dir string
+	// SHA-256 of the runbook copy (docs/runbooks/m3-lab02-installation.md at
+	// 6cbc688a for 18 November, at e38e5bd0, the phase-D checkout, for 19 November).
+	runbookSHA256 string
+	// SHA-256 of the sysusers copy (packaging/sysusers.d/agents-cloud-control-plane.conf
+	// at the release commit: f0544afa and 85718976 ship the same file).
+	sysusersSHA256 string
+}
+
+var frozen = map[string]frozenInputs{
+	"m3-20261118": {"testdata/install-20261118", "b2cd94213516202d7cd83d02736e908bd151b2db5d98679135d73ff6089880be", "648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d"},
+	"m3-20261119": {"testdata/install-20261119", "aafe28b1b5ee4f349a50249cf19cf382fb7592a8cc4e2ed27b7ff9769521a2eb", "648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d"},
+}
+
+func frozenSet() frozenInputs {
+	fi, ok := frozen[selected.Name]
+	if !ok {
+		panic("no frozen inputs for " + selected.Name)
+	}
+	return fi
+}
+
+func installTool() string      { return frozenSet().dir + "/m3_lab02_install.py" }
+func installToolTests() string { return frozenSet().dir + "/test_m3_lab02_install.py" }
+func installRunbook() string   { return frozenSet().dir + "/m3-lab02-installation.md.txt" }
+
+// The release's shipped unit and sysusers file as installed.
+func installUnit() string     { return frozenSet().dir + "/agents-cloud-control-plane.service" }
+func installSysusers() string { return frozenSet().dir + "/agents-cloud-control-plane.conf" }
 
 func read(t *testing.T, p string) string {
 	t.Helper()
@@ -42,25 +61,25 @@ func read(t *testing.T, p string) string {
 }
 
 func TestProductionPins(t *testing.T) {
-	tool := read(t, installTool)
+	tool := read(t, installTool())
 	if s := sha256.Sum256([]byte(tool)); hex.EncodeToString(s[:]) != ToolSHA256 {
-		t.Fatal("install tool bytes differ from the pinned 6754ca3c… revision")
+		t.Fatalf("install tool bytes differ from the pinned %s… revision", ToolSHA256[:8])
 	}
-	tests := read(t, installToolTests)
+	tests := read(t, installToolTests())
 	if s := sha256.Sum256([]byte(tests)); hex.EncodeToString(s[:]) != ToolTestSHA256 {
 		t.Fatal("install tool tests differ from the pin")
 	}
-	if s := sha256.Sum256([]byte(read(t, installRunbook))); hex.EncodeToString(s[:]) != installRunbookSHA256 {
+	if s := sha256.Sum256([]byte(read(t, installRunbook()))); hex.EncodeToString(s[:]) != frozenSet().runbookSHA256 {
 		t.Fatal("frozen installation runbook differs from the reviewed revision")
 	}
 	if s := sha256.Sum256([]byte(FragmentText)); hex.EncodeToString(s[:]) != FragmentSHA256 || !strings.HasPrefix(FragmentSHA256, "2fd3c295") {
 		t.Fatal("fragment text does not hash to the recorded 2fd3c295…")
 	}
-	unit := read(t, installUnit)
+	unit := read(t, installUnit())
 	if s := sha256.Sum256([]byte(unit)); hex.EncodeToString(s[:]) != CPUnitSHA256 {
 		t.Fatal("shipped control-plane unit differs from the installed pin")
 	}
-	if !strings.Contains(unit, "ExecStart="+strings.Join(serviceIdentities(false)[CPUnit].Cmdline, " ")+"\n") {
+	if !strings.Contains(unit, "ExecStart="+strings.Join(serviceIdentities(cpAccount(labCPID, labCPID), false)[CPUnit].Cmdline, " ")+"\n") {
 		t.Fatal("control-plane identity differs from the shipped unit")
 	}
 	for name, pin := range map[string]string{"bin/control-plane": ControlPlaneSHA256, "bin/vmctl": VMCTLSHA256, "bin/node-agent": NodeAgentSHA256, "share/systemd/agents-cloud-control-plane.service": CPUnitSHA256} {
@@ -73,11 +92,14 @@ func TestProductionPins(t *testing.T) {
 			t.Fatalf("runtime pin %s differs from the install tool", name)
 		}
 	}
-	sysusers := read(t, installSysusers)
-	if s := sha256.Sum256([]byte(sysusers)); hex.EncodeToString(s[:]) != installSysusersSHA256 {
+	sysusers := read(t, installSysusers())
+	if s := sha256.Sum256([]byte(sysusers)); hex.EncodeToString(s[:]) != frozenSet().sysusersSHA256 {
 		t.Fatal("frozen sysusers file differs from the release's 648519ac… file")
 	}
-	if !strings.Contains(sysusers, `u `+CPUser+` 61003 "`+CPGecos+`" `+NoHome+` `+NoLogin) {
+	// The release asks for 61003, which the lab object store holds, so the
+	// installed account has an allocated system ID read from the receipt;
+	// that requested ID itself is never accepted.
+	if !strings.Contains(sysusers, `u `+CPUser+` 61003 "`+CPGecos+`" `+NoHome+` `+NoLogin) || ObjectStoreU != 61003 || validCPAccount(cpAccount(ObjectStoreU, ObjectStoreU)) {
 		t.Fatal("control-plane account differs from the shipped sysusers line")
 	}
 	for _, v := range []string{DatabaseName, DatabaseRole} {
@@ -85,14 +107,47 @@ func TestProductionPins(t *testing.T) {
 			t.Fatalf("database identity %q is not an install-tool name", v)
 		}
 	}
-	if len(ReceiptPrefixes) != 4 || len(JournalPrefix) != 8 || len(ServicePlanPrefix) != 8 || len(AuthorizedKeyPrefix) != 8 {
+	if len(ReceiptPrefixes) != 4 || (JournalPrefix != "" && len(JournalPrefix) != 8) {
 		t.Fatal("recorded prefixes changed")
+	}
+	for _, p := range append([]string{ServicePlanPrefix, AuthorizedKeyPrefix}, ReceiptPrefixes["route-account"], ReceiptPrefixes["cp-prepare"], ReceiptPrefixes["cp-start"], ReceiptPrefixes["node-prepare"]) {
+		if len(p) != 8 && len(p) != 64 {
+			t.Fatalf("recorded pin %q is neither a report prefix nor a full SHA-256", p)
+		}
+	}
+	checkInstallationNaming(t, tool)
+}
+
+// checkInstallationNaming ties the installation's paths and inputs to the
+// frozen tool: the tool directory and stage follow the runbook naming, and
+// the release and candidate it read, its relay share and its node account
+// are the installation's.
+func checkInstallationNaming(t *testing.T, tool string) {
+	t.Helper()
+	in := selected
+	day := strings.ReplaceAll(in.Day, "-", "")
+	if in.Name != "m3-"+day || ToolDir != LabRoot+"/m3-install-"+ToolSHA256[:8]+"-"+day || Stage != LabRoot+"/m3-teardown-"+day || StateDir != Stage+"/state" {
+		t.Fatalf("installation naming differs: %s %s %s", in.Name, ToolDir, Stage)
+	}
+	if in.TicketSource != "" && path.Dir(in.TicketSource) != ToolDir {
+		t.Fatal("recorded ticket source is not the uploaded copy in the tool directory")
+	}
+	consts := pyPaths(t, tool)
+	if len(in.Inputs) != 2 || path.Dir(consts["RELEASE_DIR"]) != in.Inputs[0] || consts["RELEASE_DIR"] != in.Inputs[0]+"/extracted" || consts["CANDIDATE"] != in.Inputs[1] || path.Dir(in.Inputs[1]) != DesktopImages {
+		t.Fatalf("release or candidate input differs from the install tool: %v %s %s", in.Inputs, consts["RELEASE_DIR"], consts["CANDIDATE"])
+	}
+	relay := regexp.MustCompile(`(?m)^RELAY_PROJECT_PERCENT = (\d+)$`).FindStringSubmatch(tool)
+	if (in.RelayProjectPercent == 0) != (relay == nil) || (relay != nil && relay[1] != fmt.Sprint(in.RelayProjectPercent)) {
+		t.Fatalf("relay share %d differs from the install tool %v", in.RelayProjectPercent, relay)
+	}
+	if !strings.Contains(tool, fmt.Sprintf("NODE_UID = %d", NodeUID)) {
+		t.Fatal("node account differs from the install tool")
 	}
 }
 
 // TestFragmentMatchesInstallTool evaluates sshd_fragment() from the tool source.
 func TestFragmentMatchesInstallTool(t *testing.T) {
-	tool := read(t, installTool)
+	tool := read(t, installTool())
 	start := strings.Index(tool, "def sshd_fragment():")
 	end := strings.Index(tool[start:], "% (FWD_USER, PORT)")
 	if start < 0 || end < 0 {
@@ -191,12 +246,15 @@ func pyTuple(t *testing.T, tool string, consts map[string]string, name string) [
 // operator's upload directory for the tool. The product's runtime directory
 // is not archived; the helper stop must remove it.
 func TestAllowlistEqualsInstallToolHostChanges(t *testing.T) {
-	tool := read(t, installTool)
+	tool := read(t, installTool())
 	consts := pyPaths(t, tool)
 	if consts["STATE"] != InstallState || consts["RUNTIME"] != RuntimeRoot || consts["SSHD_FRAGMENT"] != SSHDFragment || consts["FWD_HOME"] != ForwardHome || consts["CA_DIR"] != CADir {
 		t.Fatalf("install tool constants differ: %v", consts)
 	}
 	created := map[string]bool{InstallState: true}
+	if consts["CANDIDATE"] == "" || consts["RELEASE_DIR"] == "" {
+		t.Fatal("install tool input constants not resolved")
+	}
 	for _, name := range []string{"CP_PATHS", "NODE_PATHS", "ROUTE_PATHS"} {
 		for _, p := range pyTuple(t, tool, consts, name) {
 			created[p] = true
@@ -217,7 +275,7 @@ func TestAllowlistEqualsInstallToolHostChanges(t *testing.T) {
 	}
 
 	// The runbook's recorded host-change table.
-	rb := read(t, installRunbook)
+	rb := read(t, installRunbook())
 	start := strings.Index(rb, "## Host changes made by this tool")
 	end := strings.Index(rb, "## Teardown checklist (step 4)")
 	if start < 0 || end < start {
@@ -233,7 +291,9 @@ func TestAllowlistEqualsInstallToolHostChanges(t *testing.T) {
 		if !strings.HasPrefix(tok, "/") {
 			continue
 		}
-		covered := LeftInPlace[tok] != "" || accountFiles[tok]
+		// /run/sshd is a host change only when ssh.service was inactive
+		// (18 November: left in place); on 19 November it was not created.
+		covered := LeftInPlace[tok] != "" || accountFiles[tok] || (tok == RunSSHD && selected.SSHActive)
 		for _, e := range Allowlist() {
 			if e.Origin == OriginTool && under(tok, e.Source) {
 				covered = true
@@ -251,7 +311,9 @@ func TestAllowlistEqualsInstallToolHostChanges(t *testing.T) {
 				t.Fatal("enablement link missing from the recorded host changes")
 			}
 		case e.Source == ToolDir:
-			if !strings.Contains(rb[end:], "`"+ToolDir+"`") {
+			// The 18 November runbook names the directory; later revisions name
+			// its pattern, which checkInstallationNaming binds ToolDir to.
+			if !strings.Contains(rb[end:], "`"+ToolDir+"`") && !strings.Contains(rb[end:], "`"+LabRoot+"/m3-install-<TOOL8>-<DAY>`") {
 				t.Fatal("tool directory missing from the teardown checklist")
 			}
 		default:
@@ -260,7 +322,7 @@ func TestAllowlistEqualsInstallToolHostChanges(t *testing.T) {
 			}
 		}
 	}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(cpAccount(0, 0)) {
 		if !tokens[a.Name] {
 			t.Fatalf("account %s is not a recorded host change", a.Name)
 		}
@@ -304,8 +366,14 @@ func TestJournalCoveredByAllowlist(t *testing.T) {
 				t.Fatalf("journaled %s %s is not covered", l.Kind, l.Target)
 			}
 		case "account":
-			if _, ok := accountSpec(l.Target); !ok {
+			if !fixedAccountName(l.Target) {
 				t.Fatalf("journaled account %s is not removed", l.Target)
+			}
+		case "reload":
+			// Reversed by the sshd step, which reloads ssh.service after the
+			// fragment is archived when it is active.
+			if l.Target != SSHUnit || !selected.SSHActive {
+				t.Fatalf("unexpected reload of %s", l.Target)
 			}
 		case "postgres-role":
 			if l.Target != DatabaseRole {
@@ -329,19 +397,29 @@ func TestJournalCoveredByAllowlist(t *testing.T) {
 	if len(ExpectedJournal()) != 57 {
 		t.Fatal("expected journal must be the recorded 57 lines")
 	}
-	tool := read(t, installTool)
+	tool := read(t, installTool())
 	if n := strings.Count(tool, "journal('"); n != 18 {
 		t.Fatalf("install tool journal call sites changed (%d); review ExpectedJournal", n)
 	}
 }
 
 func TestCheckJournal(t *testing.T) {
+	// One time for every line: inside the installation window, or on its day.
+	at := func(clock string) string { return selected.Day + "T" + clock + "Z" }
+	base, earlier, outside := at("06:24:00"), at("06:00:00"), ""
+	ticket := "/root/ticket"
+	if selected.JournalFrom != "" {
+		base, earlier, outside = at("11:44:00"), at("11:43:00"), at("11:40:59")
+	}
+	if selected.TicketSource != "" {
+		ticket = selected.TicketSource
+	}
 	build := func(lines []JournalLine, mutate func(i int, m map[string]any)) []byte {
 		var b bytes.Buffer
 		for i, l := range lines {
-			m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": "2026-11-18T06:24:00Z"}
+			m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": base}
 			if l.Target == ticketSourceMarker {
-				m["target"] = "/root/ticket"
+				m["target"] = ticket
 			}
 			for k, v := range l.Extra {
 				m[k] = v
@@ -363,7 +441,7 @@ func TestCheckJournal(t *testing.T) {
 	restore := bind(raw)
 	j, err := checkJournal(raw)
 	restore()
-	if err != nil || j.TicketSource != "/root/ticket" || j.Lines != 57 {
+	if err != nil || j.TicketSource != ticket || j.Lines != 57 {
 		t.Fatalf("valid journal refused: %v %+v", err, j)
 	}
 	cases := map[string][]byte{
@@ -379,17 +457,33 @@ func TestCheckJournal(t *testing.T) {
 		}),
 		"time backwards": build(ExpectedJournal(), func(i int, m map[string]any) {
 			if i == 5 {
-				m["time"] = "2026-11-18T06:00:00Z"
+				m["time"] = earlier
 			}
 		}),
-		"other day": build(ExpectedJournal(), func(i int, m map[string]any) { m["time"] = "2026-11-19T06:00:00Z" }),
+		"other day": build(ExpectedJournal(), func(i int, m map[string]any) { m["time"] = "2026-11-17T11:44:00Z" }),
 		"ticket relative": build(ExpectedJournal(), func(i int, m map[string]any) {
 			if m["kind"] == "removed" && m["command"] == "node-prepare" {
 				m["target"] = "ticket"
 			}
 		}),
-		"reordered":  build(append(append([]JournalLine{}, ExpectedJournal()[1:2]...), append(ExpectedJournal()[:1:1], ExpectedJournal()[2:]...)...), nil),
-		"no newline": bytes.TrimSuffix(raw, []byte("\n")),
+		"reordered":                          build(append(append([]JournalLine{}, ExpectedJournal()[1:2]...), append(ExpectedJournal()[:1:1], ExpectedJournal()[2:]...)...), nil),
+		"no newline":                         bytes.TrimSuffix(raw, []byte("\n")),
+		"other installation's route-account": build(otherRoute(), nil),
+		"other ticket source": build(ExpectedJournal(), func(i int, m map[string]any) {
+			if m["kind"] == "removed" && m["command"] == "node-prepare" {
+				m["target"] = LabRoot + "/m3-install-00000000-20261119/node.ticket"
+			}
+		}),
+	}
+	if outside != "" {
+		cases["outside the installation window"] = build(ExpectedJournal(), func(i int, m map[string]any) {
+			if i == 0 {
+				m["time"] = outside
+			}
+		})
+	}
+	if selected.TicketSource == "" {
+		delete(cases, "other ticket source")
 	}
 	for name, c := range cases {
 		restore := bind(c)
@@ -408,7 +502,7 @@ func TestPrintAllowlistNamesEveryEntry(t *testing.T) {
 			t.Fatalf("allowlist output omits %s", e.Source)
 		}
 	}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(cpAccount(0, 0)) {
 		if !strings.Contains(b.String(), "userdel "+a.Name) {
 			t.Fatalf("allowlist output omits account %s", a.Name)
 		}
@@ -416,7 +510,7 @@ func TestPrintAllowlistNamesEveryEntry(t *testing.T) {
 }
 
 func TestParseAccount(t *testing.T) {
-	spec, _ := accountSpec(CPUser)
+	spec := cpAccount(labCPID, labCPID)
 	passwd := "root:x:0:0:root:/root:/bin/bash\nagents-cloud-cp:x:987:987:Agents Cloud control plane:/nonexistent:/usr/sbin/nologin\n"
 	group := "root:x:0:\nagents-cloud-cp:x:987:\n"
 	a, err := parseAccount(spec, passwd, group, "", "")
@@ -493,14 +587,26 @@ func TestHelperDelegationMatchesProduct(t *testing.T) {
 	if !strings.Contains(helper, "Delegate=cpu memory pids") || !strings.Contains(helper, "User=root") {
 		t.Fatal("helper unit delegation differs")
 	}
-	cp := read(t, installUnit)
+	cp := read(t, installUnit())
 	if strings.Contains(cp, "Delegate") || !strings.Contains(cp, "ProtectControlGroups=yes") || !strings.Contains(cp, "User=agents-cloud-cp") {
 		t.Fatal("control-plane unit could leave its unit cgroup")
 	}
-	if ids := serviceIdentities(true); ids[CPUnit].Cgroup != "/system.slice/"+CPUnit || ids[NodeUnit].Cgroup != "/system.slice/"+NodeUnit || ids[HelperUnit].Cgroup != HelperSupervisorCgroup {
+	acct := cpAccount(labCPID, labCPID)
+	if ids := serviceIdentities(acct, true); ids[CPUnit].Cgroup != "/system.slice/"+CPUnit || ids[NodeUnit].Cgroup != "/system.slice/"+NodeUnit || ids[HelperUnit].Cgroup != HelperSupervisorCgroup {
 		t.Fatal("only the helper may expect its delegated leaf")
 	}
-	if ids := serviceIdentities(false); ids[HelperUnit].Cgroup != "/system.slice/"+HelperUnit {
+	if ids := serviceIdentities(acct, false); ids[HelperUnit].Cgroup != "/system.slice/"+HelperUnit {
 		t.Fatal("an undelegated helper must expect its unit cgroup")
 	}
+}
+
+// otherRoute is the expected journal with the other route-account shape: the
+// /run/sshd line where this installation reloaded ssh, or the reverse.
+func otherRoute() []JournalLine {
+	orig := selected
+	other := *orig
+	other.SSHActive = !orig.SSHActive
+	selected = &other
+	defer func() { selected = orig }()
+	return ExpectedJournal()
 }

@@ -25,9 +25,13 @@ type JournalLine struct {
 const ticketSourceMarker = "<uploaded-ticket>"
 
 // ExpectedJournal is the exact intent sequence that the reviewed install tool
-// (6754ca3c…) writes for the recorded 18 November run: route-account with
-// /run/sshd created and no ssh reload (ssh.service was inactive), cp-prepare,
-// cp-start and node-prepare. Every line precedes its host change.
+// writes for the selected installation: route-account, cp-prepare, cp-start
+// and node-prepare. Every line precedes its host change. The two tool
+// revisions (6754ca3c… and f18bcf15…) journal the same way; only
+// route-account depends on the host: with ssh.service inactive (18 November)
+// it creates /run/sshd before anything else and does not reload ssh, with
+// ssh.service active (19 November) it creates no directory and journals the
+// reload after writing the fragment.
 func ExpectedJournal() []JournalLine {
 	l := func(cmd, kind, target string, extra ...any) JournalLine {
 		j := JournalLine{Command: cmd, Kind: kind, Target: target}
@@ -40,7 +44,7 @@ func ExpectedJournal() []JournalLine {
 		return j
 	}
 	r, c, s, n := "route-account", "cp-prepare", "cp-start", "node-prepare"
-	return []JournalLine{
+	route := []JournalLine{
 		l(r, "directory", InstallState),
 		l(r, "directory", RunSSHD),
 		l(r, "account", ForwardUser, "group", ForwardUser),
@@ -49,6 +53,20 @@ func ExpectedJournal() []JournalLine {
 		l(r, "file", ForwardHome+"/.ssh/authorized_keys"),
 		l(r, "file", SSHDFragment),
 		l(r, "file", InstallState+"/route-account.json"),
+	}
+	if selected.SSHActive {
+		route = []JournalLine{
+			l(r, "directory", InstallState),
+			l(r, "account", ForwardUser, "group", ForwardUser),
+			l(r, "directory", ForwardHome),
+			l(r, "directory", ForwardHome+"/.ssh"),
+			l(r, "file", ForwardHome+"/.ssh/authorized_keys"),
+			l(r, "file", SSHDFragment),
+			l(r, "reload", SSHUnit),
+			l(r, "file", InstallState+"/route-account.json"),
+		}
+	}
+	return append(route, []JournalLine{
 
 		l(c, "account", CPUser, "group", CPUser),
 		l(c, "directory", CPOpt),
@@ -101,7 +119,23 @@ func ExpectedJournal() []JournalLine {
 		l(n, "file", InputEtc+"/smoke-profile.json"),
 		l(n, "file", InputEtc+"/services.json"),
 		l(n, "file", InstallState+"/node-prepare.json"),
+	}...)
+}
+
+// journalWindow is the accepted time range of the install journal: the
+// installation day, or the recorded installation window within it.
+func journalWindow() (time.Time, time.Time) {
+	day, _ := time.Parse("2006-01-02", selected.Day)
+	from, to := day, day.Add(24*time.Hour-time.Second)
+	if selected.JournalFrom != "" {
+		f, err1 := time.Parse("2006-01-02T15:04:05", selected.Day+"T"+selected.JournalFrom)
+		t, err2 := time.Parse("2006-01-02T15:04:05", selected.Day+"T"+selected.JournalTo)
+		if err1 != nil || err2 != nil {
+			return to, from // an unparsable window accepts nothing
+		}
+		from, to = f, t
 	}
+	return from, to
 }
 
 // JournalBinding is what plan records from the install journal.
@@ -128,6 +162,7 @@ func checkJournal(raw []byte) (JournalBinding, error) {
 	if len(lines) != len(want) {
 		return b, fmt.Errorf("install journal has %d lines, the expected plan has %d", len(lines), len(want))
 	}
+	from, to := journalWindow()
 	var prev time.Time
 	for i, line := range lines {
 		var got map[string]any
@@ -138,7 +173,7 @@ func checkJournal(raw []byte) (JournalBinding, error) {
 		}
 		ts, _ := got["time"].(string)
 		at, err := time.Parse("2006-01-02T15:04:05Z", ts)
-		if err != nil || at.Before(prev) || at.Format("2006-01-02") != "2026-11-18" {
+		if err != nil || at.Before(prev) || at.Format("2006-01-02") != selected.Day || at.Before(from) || at.After(to) {
 			return b, fmt.Errorf("install journal line %d has an unexpected time", i+1)
 		}
 		prev = at
@@ -151,7 +186,7 @@ func checkJournal(raw []byte) (JournalBinding, error) {
 		if w.Target == ticketSourceMarker {
 			// The uploaded ticket was removed by node-prepare; plan requires it
 			// absent. It may have been uploaded into the tool directory.
-			if !filepath.IsAbs(target) || filepath.Clean(target) != target || target == "/" {
+			if !filepath.IsAbs(target) || filepath.Clean(target) != target || target == "/" || (selected.TicketSource != "" && target != selected.TicketSource) {
 				return b, fmt.Errorf("install journal line %d: invalid ticket source", i+1)
 			}
 			b.TicketSource = target
@@ -197,6 +232,7 @@ type Receipts struct {
 		Fragment      string `json:"fragment"`
 		FragmentSHA   string `json:"fragment_sha256"`
 		RunSSHD       bool   `json:"run_sshd_created"`
+		SSHWas        string `json:"ssh_service_was"`
 		Reloaded      bool   `json:"reloaded"`
 	}
 	CP struct {
@@ -232,6 +268,8 @@ type Receipts struct {
 		Inputs         map[string]string `json:"inputs"`
 		TicketSource   string            `json:"ticket_source_removed"`
 		EnableService  bool              `json:"enable_service"`
+		// RelayProjectPercent is absent (nil) in the 6754ca3c… receipts.
+		RelayProjectPercent *int `json:"relay_project_percent"`
 	}
 }
 
@@ -255,11 +293,15 @@ func checkReceipts(r *Receipts, ticketSource string) error {
 	if ro.Account.Name != ForwardUser || ro.Account.UID != ForwardUID || ro.Account.GID != ForwardGID || ro.Account.Home != ForwardHome || ro.Account.Shell != NoLogin {
 		return errors.New("route-account receipt account differs")
 	}
-	if ro.Fragment != SSHDFragment || ro.FragmentSHA != FragmentSHA256 || !strings.HasPrefix(ro.AuthorizedKey, AuthorizedKeyPrefix) || !hexPin.MatchString(ro.AuthorizedKey) || !ro.RunSSHD || ro.Reloaded {
+	if ro.Fragment != SSHDFragment || ro.FragmentSHA != FragmentSHA256 || !strings.HasPrefix(ro.AuthorizedKey, AuthorizedKeyPrefix) || !hexPin.MatchString(ro.AuthorizedKey) {
 		return errors.New("route-account receipt differs from the recorded run")
 	}
+	// ssh.service inactive: /run/sshd created, no reload; active: reloaded.
+	if active := selected.SSHActive; ro.RunSSHD == active || ro.Reloaded != active || (active && ro.SSHWas != "active") || (!active && ro.SSHWas != "" && ro.SSHWas != "inactive") {
+		return errors.New("route-account receipt ssh handling differs from the recorded run")
+	}
 	cp := r.CP
-	if cp.Account.Name != CPUser || cp.Account.UID != CPUID || cp.Account.GID != CPGID || cp.Started {
+	if cp.Account.Name != CPUser || !validCPAccount(cpAccount(cp.Account.UID, cp.Account.GID)) || cp.Started {
 		return errors.New("cp-prepare receipt account differs")
 	}
 	if cp.Database.Role != DatabaseRole || cp.Database.Name != DatabaseName {
@@ -282,6 +324,9 @@ func checkReceipts(r *Receipts, ticketSource string) error {
 	}
 	if n.TicketSource != ticketSource {
 		return errors.New("node-prepare receipt ticket source differs from the journal")
+	}
+	if want := selected.RelayProjectPercent; (want == 0) != (n.RelayProjectPercent == nil) || (n.RelayProjectPercent != nil && *n.RelayProjectPercent != want) {
+		return errors.New("node-prepare receipt relay_project_percent differs from the installation")
 	}
 	want := []string{"node.json", "preflight.json", "runtime-trust.json", "smoke-profile.json", "services.json", "server-ca.pem", "node-ca.pem"}
 	if len(n.Inputs) != len(want) {

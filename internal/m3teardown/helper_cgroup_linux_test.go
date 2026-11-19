@@ -215,7 +215,7 @@ func TestApplyRechecksDelegatedHelper(t *testing.T) {
 		cg   string
 	}{
 		"undelegated identity on delegated config": {func(m *Manifest) {
-			m.HelperDelegated, m.Services = false, serviceIdentities(false)
+			m.HelperDelegated, m.Services = false, serviceIdentities(m.CPAccount, false)
 		}, "/system.slice/" + HelperUnit},
 		"helper config hash not inventoried": {func(m *Manifest) {
 			m.HelperConfigSHA256 = digest([]byte(`{"socket_path":"/run/agents-cloud-helper/helper.sock"}`))

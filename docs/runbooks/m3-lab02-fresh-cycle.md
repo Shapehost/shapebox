@@ -46,7 +46,9 @@ The teardown cgroup fix (P-2b) was reviewed and merged as
 commit) and the changed file rows.
 
 Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
-is reviewed and merged. Until then **phase C cannot start**. Do not build a
+is reviewed and merged. `<R3_MERGE>` is the full 40-hex merge commit of the PR
+that adds teardown revision r3 (P-9), and r3's `<pinned at merge>` values are
+filled from that commit by its pins PR. Until then **phase C cannot start**. Do not build a
 release without it, do not build from #451's branch head, and do not
 substitute another commit.
 
@@ -120,6 +122,7 @@ generation_mismatch`.
 | Android rootfs | not needed | raw exec and jobs are refused for Android | — |
 | Kernel `vmlinux-6.1.155`, Firecracker/jailer v1.16.0 | unchanged on lab02 | — | install-tool pins `e20e46d0…`, `9b15fcdc…`, `86314fcb…` |
 | Step-4 teardown binary `lab-m3-teardown`, revision r2 (accepts the helper's delegated `supervisor` cgroup) | Mac, disposable `golang:1.27.3` container, `git archive fefb13505019fdd87b7539386129ed80f993a8a8` | B.1 | `2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e` (two byte-identical builds of the merge commit). The `2043a18d` binary `421c981e…` refused the plan on 19 November and is not used again |
+| Step-4 teardown binary `lab-m3-teardown`, revision r3 (the 19 November installation: receipt-bound CP account, revoked node unit down, fresh tool and inputs) | Mac, disposable `golang:1.27.3` container, `git archive <R3_MERGE>`, twice | [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3), step 4 | `<pinned at merge>` (P-9) |
 | Artifact policy, node capacity, project quota, template | CP API over the tunnel | `vmctl user …-register/-set` (D.7) | the returned IDs |
 
 ## Blocking prerequisites
@@ -136,6 +139,7 @@ generation_mismatch`.
 | P-6 | Candidate built and verified on lab02 (C.2–C.5) | delegate |
 | P-7 | **Install-tool pin PR**: `scripts/lab/m3_lab02_install.py`, its tests and the installation runbook bound to the outputs of P-4 and P-6 and to H5 ([exact change list](#p-7-the-install-tool-pin-pr)), reviewed and merged; then a pins PR that records the tool's SHA-256 (done: PR #466 merged as `990e7a1efaa91c1cad7d3a58cf16106dc5609983`; `TOOL_SHA` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee`) | delegate drafts, independent review |
 | P-8 | Fresh installation Ready (D) | delegate |
+| P-9 | Fresh-cycle 2 teardown (r3, [section](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3)) merged as `<R3_MERGE>`, then a pins PR that fills r3's binary SHA-256 (two byte-identical builds of that merge commit) into `TEARDOWN_SHA=` of `teardown-fc2-stage.sh` and `teardown-fc2-run.sh` and into that section, and replaces `<pinned at merge>` in their rows and the test file's row of [the pin table](#pins-of-the-committed-fresh-cycle-files) | independent review, then delegate |
 
 Phase E needs P-8. Phase F needs a passing E. The release can be built (C.1) as
 soon as P-1 and H4 exist, in parallel with B, because it touches only the Mac.
@@ -1129,6 +1133,239 @@ next to each file pin, and every outcome separately):
 Each report states what it does **not** establish (for example: one run, one
 host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 
+## Fresh-cycle 2 teardown: the 19 November installation (O-6, revision r3)
+
+Status: **reviewed source only; not run.** This section tears down the
+installation that phase D made on 19 November
+([install report](../reports/m3-lab02-fresh-install-2026-11-19.md)), so that
+lab02 is clean for the next milestone step (M5, the installed transition
+proof). It uses teardown revision **r3** (`cmd/lab-m3-teardown` and
+`internal/m3teardown` at `<R3_MERGE>`, the merge commit of the PR that adds this
+section) and the payloads `teardown-fc2-stage.sh`, `teardown-fc2-run.sh` and
+`teardown-fc2-observe.sh`. The r2 payloads and binary stay pinned history and
+are never sent again. Everything in [Conventions](#conventions-for-every-phase)
+applies, including the stop conditions.
+
+### State it starts from
+
+From the [rerun-9 report](../reports/m3-lab02-step3-rerun9-2026-11-19.md#closing-and-final-state)
+(closing state at 12:50:35 UTC on 19 November):
+
+- boot `d7a1d856…`; CP active (`MainPID` 85295 after the B restart), helper
+  active (`MainPID` 83467), network `active`/`exited`;
+- **node `fb235e48527d8c1a2f7c2796216921b7` Revoked** (F/C at 12:47:40Z under
+  H7). Its agent exits with `node agent failed: control-plane request failed`,
+  and after `StartLimitBurst=5` the unit is **`failed`, `NRestarts=5`,
+  `MainPID=0`**. Nobody has touched it since;
+- both machines `deleted`/`deleted`, no VMM, no retained disk, no tunnel
+  (`rerun9` closed at 12:50:05, `observe-tunnel-closed.sh` clean);
+- the object store (`agents-cloud-local-object-store.service`, UID/GID 61003,
+  `MainPID` 1011) is a preserved lab fixture, as in r2.
+
+### What r3 binds (and how it differs from r2)
+
+r3 keeps r2's whole procedure (stops, forwarding rollback, verified dump,
+`renameat2` archive, sshd check, unit unload, account removal, receipt) and
+r2's helper rule (`supervisor` cgroup exactly when `helper.json` names the
+smoke profile). The values that belong to one installation now live in one
+`Installation` record (`internal/m3teardown/spec.go`). The command binds only
+`Install20261119`; the 18 November record stays so that its shape keeps being
+tested (every package test runs once per installation).
+
+| Binding | 19 November value (r3) | r2 (18 November) |
+| --- | --- | --- |
+| Install tool | `/opt/agents-cloud-lab/m3-install-f18bcf15-20261119`: `m3_lab02_install.py` `f18bcf15…` root `0400`, `m3-forward.pub` `b3695e28…` root `0400` (sealed by `install-seal.sh`), optionally the tests `13386d66…`; the uploaded `node.ticket` must be gone | `6754ca3c…`, key `0666`, tests `3b5c99ea…` |
+| Frozen test inputs | `internal/m3teardown/testdata/install-20261119/` (tool, tests, installation runbook at `e38e5bd0`, the release's unit and sysusers file at `85718976`) | `testdata/install-20261118/`, kept |
+| Install journal | the exact 57 lines, route-account in its **ssh-active** form (no `/run/sshd` line; `reload ssh.service` after the fragment), every time between 2026-11-19 11:41:00 and 11:48:00 UTC. Its hash was not recorded during D, so plan prints the full hash for review | `/run/sshd` form, prefix `9453a695` |
+| Receipts | full SHA-256: route-account `bd40d0f0…`, cp-prepare `05584b0a…`, cp-start `45a49905…`, node-prepare `57e7f3b2…`; route-account `run_sshd_created: false`, `ssh_service_was: active`, `reloaded: true`; node-prepare `relay_project_percent: 50` | prefixes |
+| Control-plane account | **read from the cp-prepare receipt** (987/987 on 19 November): a system ID (100–999), never 61003, never the forwarding IDs; it must equal the NSS account, the running CP's IDs and the owners under `/etc/agents-cloud/private`, and is bound into the manifest (`control_plane_account`) | fixed 987 |
+| Relay share | `relay_project_percent` 50 in the receipt and in `/etc/agents-cloud-input/node.json` (that one key is read; nothing is printed) | absent |
+| Release and pins | release `85718976` (`control-plane` `9b0be3d4…`, `vmctl` `788aacdb…`, `node-agent` `5081e3da…`), unit `6178afe7…`; service plan file `78498266…`; authorized key `9834482b…` | `f0544afa` |
+| Release and candidate inputs | `/opt/agents-cloud-lab/release-m3-85718976-20261119` and `/var/lib/agents-cloud/desktop-images/candidate-tdhzf2wX` must exist; their direct children are recorded at plan and must not change; they stay | listings without them |
+| Node unit | running its exact identity, **or (revoked only) down with no process**: `failed`/`failed`, `inactive`/`dead` or `activating`/`auto-restart`, still loaded from exactly `/etc/systemd/system/agents-cloud-node.service`, no drop-in, not enabled, its bytes equal to the install journal's record, and its `/run/credentials` directory already gone. Step 01 stops it (ending any pending restart) and resets a failed unit | stopped or restarting accepted for node and helper alike |
+| Helper unit | running its exact identity, or `inactive`/`dead` with no runtime directory; never failed or restarting | as node |
+| Revocation | `--revocation revoked`, fixed by `teardown-fc2-run.sh`. The tool never revokes: it reads the node row in its read-only `REPEATABLE READ READ ONLY` snapshot and requires exactly node `fb235e48…`, pool `lab`, state `Revoked` with `revoked_at` set, at plan, before the first stop and again after the CP stop | revoked or not-reached |
+| Stage, state, anchors | `/opt/agents-cloud-lab/m3-teardown-20261119/` (`teardown-r3/`, `state/`); anchors `…-recovery-m3-20261119` | `…-20261118` |
+| Manifest/receipt | version 2: adds `installation`, `control_plane_account`, `relay_project_percent` | version 1 |
+
+The node-agent unit change for revoked nodes (`RestartPreventExitStatus`) that
+another PR makes affects **future** installations only. The 19 November unit
+file is bound byte for byte by the install journal's record, so r3 neither
+needs nor accepts a changed unit there.
+
+### Human inputs for this teardown
+
+Record each answer verbatim in the report and stop if one is missing. This
+section does not decide them.
+
+| ID | Decision | Form of the answer |
+| --- | --- | --- |
+| **H1** | Revocation path: **`revoked`, already decided by the record.** The node was revoked in F/C under H7. Nothing is revoked here, and no decision record is staged | none (fixed in `teardown-fc2-run.sh`) |
+| **H2′** | Database `ac_m3_dcaab8a3b8ff` (role `ac_m3_0efe0a077c80`): `keep` (the evidence stays queryable; a stale login role stays on the shared PostgreSQL) or `drop` (after the verified dump) | `keep` or `drop`, stated explicitly: `teardown-fc2-run.sh` has no default. The 18 November database was dropped (H2 = `drop`), so `keep` leaves exactly one `ac_m3_*` database |
+| **H3′** | Purge of the archived secrets in the four `m3-20261119` anchors (server CA key, execution key, node issuer and identity, database URL, ticket copies) | `retain` or `purge`, recorded as given ("not decided" if none). There is no purge tool and the teardown takes no H3 input: `purge` needs its own reviewed PR and run |
+| **H6′** | Approval of this PR, of its pins PR, and of the lab window | review approval; window approval in the task brief |
+
+### Procedure
+
+Use a new evidence directory, `E=$TOOLS/m3-lab02-teardown-fc2-$DAY`
+(`mkdir -m 0700`), and, only for the optional API cross-check in step 2, the
+tunnel name `teardown-fc2-$DAY`. Never reuse `install`, `rerun9` or the
+`m3-lab02-teardown-20261119-b2r2` names. `K` is a clean checkout at or after the
+pins merge of this section.
+
+1. **Pre-checks.** [A.1](#a1-mac-power-state), [A.3](#a3-docker) and the lab
+   gate (it must begin with `open`). Then the baseline:
+
+   ```bash
+   E=$TOOLS/m3-lab02-teardown-fc2-$DAY; mkdir -m 0700 "$E"
+   /usr/bin/python3 "$PO" "$E/parent-before.json"
+   compose "$E/observe-0.sh" "$K/scripts/lab/m3_lab02_qga/observe-state.sh";               send "$E/observe-0" "$E/observe-0.sh"
+   compose "$E/tunnel-closed.sh" "$K/scripts/lab/m3_lab02_qga/observe-tunnel-closed.sh";   send "$E/tunnel-closed" "$E/tunnel-closed.sh"
+   ```
+
+   Expect boot `d7a1d856…`, no `reboot-required`, CP and helper active, node
+   `failed` with `MainPID=0`, `identity.json` naming `fb235e48…`, `no_vmm`,
+   0 established SSH sessions, `no_forward_procs` and no `/run/user/999`.
+2. **Optional API cross-check (read-only).** Only if the report wants the
+   product's view next to the tool's snapshot: A.2, then a tunnel named
+   `teardown-fc2-$DAY` from `I1=$TOOLS/m3-lab02-install-20261119` with the
+   committed supervisor, the administrator login and `user nodes` (`Revoked`)
+   and `user machines --project 5e6d91a24343968d2a3981a205fb6e61` (both
+   `deleted`) with `m3-release-85718976-20261119/tools/vmctl-darwin`
+   (`63b8f17b…`). Then close the tunnel exactly as in
+   [B.0](#b0-workload-and-node-preconditions-over-the-old-tunnel) and resend
+   `observe-tunnel-closed.sh`. The plan refuses any forwarding session.
+3. **Cgroup observation (read-only).** Send the pinned
+   `observe-service-cgroups.sh` (nothing prepended) as in
+   [B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan). Expected:
+   CP `main_proc_cgroup=0::/system.slice/agents-cloud-control-plane.service;`,
+   all four IDs the `cp-prepare` receipt's (`987`), exe `9b0be3d4…`; helper in
+   `…/agents-cloud-helper.service/supervisor`, `Uid: 0 0 0 0;Gid: 61002 …`,
+   exe `5081e3da…`, `main_cmdline` naming
+   `/opt/agents-cloud-services/releases/5081e3da…/node-agent helper --config /etc/agents-cloud-services/helper.json`;
+   node `ActiveState=failed`, `main_pid_none`, no process in its unit cgroup
+   (an empty `ControlGroup` prints `control_group_unexpected=[] (tree not read)`);
+   **`owned_processes=2`** (the CP and helper main PIDs); `other_processes=1`
+   (the object store, PID 1011, exe `fa936e61…`, the same argv as B.2r); the
+   three runtime roots `absent`. Anything else stops the phase.
+4. **Build r3 (Mac, Docker).** From the full 40-hex merge commit `<R3_MERGE>`,
+   twice, byte-identical:
+
+   ```bash
+   for i in 1 2; do
+     git -C "$K" archive <R3_MERGE> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
+       'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+        go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > "$E/lab-m3-teardown.$i"
+   done
+   cmp "$E/lab-m3-teardown.1" "$E/lab-m3-teardown.2" && mv "$E/lab-m3-teardown.1" "$E/lab-m3-teardown" && rm "$E/lab-m3-teardown.2"
+   shasum -a 256 "$E/lab-m3-teardown"   # must be <pinned at merge> (r3)
+   ```
+
+   r3's binary pin is `<pinned at merge>`: the reviewer fills it from two
+   builds of the merge commit in the pins PR, together with `TEARDOWN_SHA=` in
+   both `teardown-fc2-*.sh` payloads and their rows in
+   [the pin table](#pins-of-the-committed-fresh-cycle-files). A different hash
+   stops the phase. Never stage r2 (`2c67f6f2…`) or `2043a18d` (`421c981e…`)
+   for this installation: both are bound to the 18 November one.
+5. **Stage.**
+
+   ```bash
+   compose "$E/stage-dirs.sh" "$X/teardown-fc2-stage.sh" WHAT=dirs;     send "$E/stage-dirs" "$E/stage-dirs.sh"
+   /usr/bin/python3 "$U" "$E/lab-m3-teardown" /opt/agents-cloud-lab/m3-teardown-20261119/teardown-r3/lab-m3-teardown
+   compose "$E/stage-binary.sh" "$X/teardown-fc2-stage.sh" WHAT=binary; send "$E/stage-binary" "$E/stage-binary.sh"
+   ```
+
+   `WHAT=dirs` refuses an existing stage. `WHAT=binary` refuses anything but
+   the single-link binary in `teardown-r3/` and checks the pin in the same call.
+6. **Plan (read-only; writes the private manifest under `state/`).**
+
+   ```bash
+   compose "$E/plan.sh" "$X/teardown-fc2-run.sh" ACTION=plan DATABASE=<H2′>
+   send "$E/plan" "$E/plan.sh"
+   ```
+
+   Review the output. Every item must hold; any difference stops the phase:
+
+   - `installation: m3-20261119` and the allowlist lines for
+     `m3-install-f18bcf15-20261119`, anchors `…-m3-20261119` and state
+     `/opt/agents-cloud-lab/m3-teardown-20261119/state`;
+   - `install_journal`: 57 lines, `first_time`/`last_time` inside
+     11:41:00–11:48:00 on 2026-11-19, `ticket_source`
+     `/opt/agents-cloud-lab/m3-install-f18bcf15-20261119/node.ticket`; record its
+     `sha256` (first recorded here);
+   - `install_receipts_sha256` equal to the four full values above;
+   - `control_plane_account` `{"name":"agents-cloud-cp","uid":987,"gid":987,…}`,
+     equal to the install report's `cp-prepare` row and to step 3;
+     `relay_project_percent: 50`;
+   - `control_plane`: `nodes` exactly
+     `[{"id":"fb235e48527d8c1a2f7c2796216921b7","pool":"lab","state":"Revoked","revoked":true}]`,
+     `machines_not_deleted: 0`, every hold and `checkpoints_open` `0`,
+     `schema_present: true`;
+   - `revocation: "revoked"`, `revocation_decision: null`, `database` = H2′;
+   - `services`: CP UID/GID 987 in `/system.slice/agents-cloud-control-plane.service`,
+     node in `/system.slice/agents-cloud-node.service`, helper in
+     `/system.slice/agents-cloud-helper.service/supervisor`;
+     `helper_delegated_cgroup: true`;
+   - `install_secret_inputs_unhashed` exactly
+     `["/etc/agents-cloud-services/ticket"]`; an empty
+     `orphaned_ownership_after_account_removal`;
+   - the `entries` list: 21 rows, `/var/lib/agents-cloud-node` present or not
+     (optional), every other row present.
+
+   Record the printed `manifest_sha256`. **Between plan and apply, send
+   nothing else to lab02.**
+7. **Apply.**
+
+   ```bash
+   compose "$E/apply.sh" "$X/teardown-fc2-run.sh" ACTION=apply MANIFEST_SHA=<reviewed manifest sha256>
+   send "$E/apply" "$E/apply.sh"
+   ```
+
+   Expected: `stopped_units`, `node_revoked: true`, `control_plane_account`
+   987, `database_present` matching H2′, `sshd_reloaded: true` (ssh.service is
+   active), `runtime_acceptance: false`. An interrupted or refused apply follows
+   [Interruption](m3-lab02-teardown.md#interruption) (re-send the same composed
+   `apply.sh` only after an interruption, never after a refusal without review).
+8. **Independent observation and parent comparison.**
+
+   ```bash
+   compose "$E/observe-teardown.sh" "$X/teardown-fc2-observe.sh" DB=<H2′> CP_ID=<control_plane_account.uid from the plan>
+   send "$E/observe-teardown" "$E/observe-teardown.sh"
+   /usr/bin/python3 "$PO" "$E/parent-after.json"
+   git -C "$K" archive <R3_MERGE> | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
+     'mkdir /src && cd /src && tar -xf - && go run ./cmd/lab-m3-teardown parent-compare --before /e/parent-before.json --after /e/parent-after.json'
+   ```
+
+   Pass: `absent_failures=0` (including `/run/credentials/agents-cloud-node.service`);
+   the four units `not-found`/`inactive`; no 18443 listener; four
+   `m3-20261119` anchors root `0700`; the release `extracted/` and the
+   candidate directory present; no account or group for the three names or for
+   999, `CP_ID` and 61002 (61003 is the object store's and stays);
+   `ip_forward=0`, empty nft ruleset, 0 iptables rules, no `ac*` namespace;
+   `sshd_t_ok`; the database and role listings empty for `drop`, exactly
+   `ac_m3_dcaab8a3b8ff`/`ac_m3_0efe0a077c80` for `keep`; the dump hash equal to
+   `state/complete.json`; object store and PostgreSQL main PIDs equal to the
+   plan's; `/run/sshd` present (ssh.service owns it) and `/run/user/999`
+   absent; `no_vmm`; the parent comparison equal (a difference caused by
+   another project's containers is recorded and needs a reviewer's decision,
+   as in the install report).
+9. **Mac.** Move the 19 November task key, `known_hosts` and
+   `task-guest-ssh.conf` out of `$I1/private` into a new `0700`
+   `$TOOLS/m3-lab02-install-20261119-retired/` (archive, do not delete). H3′
+   stays separate.
+10. **Report** `docs/reports/m3-lab02-fc2-teardown-<DAY>.md`: H1 (fixed),
+    H2′, H3′ and H6′ verbatim; steps 1–3; both build hashes; the plan review
+    with each value; the manifest SHA; the apply output; the observation table;
+    the parent comparison; the Mac cleanup; what stays on lab02.
+
+Lab02 then holds, on purpose: PostgreSQL (and, for `keep`, the one
+`ac_m3_*` database), the object store, both releases (`release-m3-f0544afa-20261117`,
+`release-m3-85718976-20261119`), both candidates (`candidate-bXdzgpYY`,
+`candidate-tdhzf2wX`), the d03d, `m3-20261118` and `m3-20261119` anchors, both
+teardown stages, `/run/sshd` and the three pre-existing GID-61002 `/run`
+entries. The next installation (M5) is a fresh install with its own
+`Installation` record and teardown revision.
+
 ## Non-blocking follow-ups found while preparing this runbook
 
 | ID | Item | Effect if not done |
@@ -1138,7 +1375,7 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
 | O-4 | `observe-terminal.sh`: the database selection is **done in this PR** (optional `DB=` from the `cp-prepare` receipt; see H2). Still open: read `node_inventory` and `node_qualifications` instead of raw `nodes.state` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | its NODE row shows the raw state (`Validating`), not the computed readiness |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
-| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` (P-7, merge `990e7a1e`), with tests `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
+| O-6 | **Done in source by teardown revision r3: see [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3); the lab run waits for its pins PR, H2′, H3′ and H6′.** Original item: a reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee` (P-7, merge `990e7a1e`), with tests `13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
 
 ## Gap list: human-only vs delegate
 
@@ -1192,7 +1429,10 @@ after its review fixes) and verified against the files at that merge commit.
 | `node-apply.sh` | `90004c6e8585e40349cf3ffa13462d79b3e57dadfc6fb7314c9cb92cab822bea` |
 | `tunnel-supervisor.sh` (Mac) | `27d241174c6f688bb998ae61b0a232afcc177f47d2c8a107b9142a77d2977a6a` |
 | `bootstrap_redeem.py` (Mac) | `623044933e3440f164233a41806a936ee251f7d30b1739c12c33b04412e55617` |
-| `scripts/lab/test_m3_lab02_fresh.py` (changed: r2 and `WHAT=bindir` tests) | `7c11faa0d20242f9c4b22b9e51f2cd6b2653cc8405990099713e2e9b72f05c4a` |
+| `teardown-fc2-stage.sh` (new: r3 stage for the 19 November installation) | `<pinned at merge>` |
+| `teardown-fc2-run.sh` (new: r3 plan/apply, revocation fixed to `revoked`) | `<pinned at merge>` |
+| `teardown-fc2-observe.sh` (new, read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_fresh.py` (changed: fresh-cycle 2 payload tests) | `<pinned at merge>` |
 
 Unchanged pins used here: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
@@ -1209,6 +1449,14 @@ PR (the only change to them after the merge), verified against the files at its
 merge commit. Their earlier bytes (`fad90517…`, `c051d7f5…`, `0267dbbb…`), pinned
 at merge `a28fd4d6`, stay the 19 November run's provenance (they ran the
 `2043a18d` binary) and must not be sent again.
+
+Teardown revision r3 (P-9) adds the three `teardown-fc2-*.sh` payloads and
+changes the test file. Their rows stay `<pinned at merge>` until the pins PR:
+the test file's and `teardown-fc2-observe.sh`'s rows from the merge commit; the
+two other payload rows from their bytes with `TEARDOWN_SHA` filled in by that
+pins PR (the only change to them after the merge). The previous test-file pin
+`7c11faa0…` (from #460's pins PR) describes the r2-era file. The r2 payload
+rows above are unchanged.
 
 ## Validation of this revision
 

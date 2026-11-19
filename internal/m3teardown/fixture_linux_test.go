@@ -14,12 +14,14 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---------- fake host ----------
 
 type fakeHost struct {
 	env        *Env
+	cpAcct     AccountSpec
 	id         HostIdentity
 	units      map[string]UnitState
 	procs      map[int]Process
@@ -46,11 +48,16 @@ type fakeHost struct {
 	recovers   int
 	reloads    int
 	sshReloads int
+	resets     map[string]int
 	drops      []string
 }
 
-var before = json.RawMessage(`{"boot_id":"` + BootID + `","values":{"ip_forward":0}}`)
-var target = json.RawMessage(`{"boot_id":"` + BootID + `","values":{"ip_forward":1}}`)
+func forwardingBefore() json.RawMessage {
+	return json.RawMessage(`{"boot_id":"` + BootID + `","values":{"ip_forward":0}}`)
+}
+func forwardingTarget() json.RawMessage {
+	return json.RawMessage(`{"boot_id":"` + BootID + `","values":{"ip_forward":1}}`)
+}
 
 const (
 	cpPID     = 3001
@@ -60,8 +67,8 @@ const (
 	storePID  = 1011
 )
 
-func newFakeHost(e *Env) *fakeHost {
-	h := &fakeHost{env: e, id: HostIdentity{Hostname, VMUUID, BootID}, fwd: "prepared", stops: map[string]int{}, residue: map[string]bool{}, listening: true}
+func newFakeHost(e *Env, cp AccountSpec) *fakeHost {
+	h := &fakeHost{env: e, cpAcct: cp, id: HostIdentity{Hostname, VMUUID, BootID}, fwd: "prepared", stops: map[string]int{}, resets: map[string]int{}, residue: map[string]bool{}, listening: true}
 	loaded := func(u, active, sub string, pid int, file string) UnitState {
 		return UnitState{LoadState: "loaded", ActiveState: active, SubState: sub, MainPID: pid, FragmentPath: UnitDir + "/" + u, UnitFileState: file, NeedDaemonReload: "no"}
 	}
@@ -77,7 +84,7 @@ func newFakeHost(e *Env) *fakeHost {
 	// The installed helper.json names the smoke profile (see
 	// installedHelperConfig), so the real helper runs in its delegated
 	// supervisor cgroup: HelperSupervisorCgroup, not the unit cgroup.
-	ids := serviceIdentities(true)
+	ids := serviceIdentities(cp, true)
 	mk := func(pid int, id ServiceIdentity) Process {
 		return Process{PID: pid, PPID: 1, UIDs: []uint32{id.UID, id.UID, id.UID, id.UID}, GIDs: []uint32{id.GID, id.GID, id.GID, id.GID}, StartTicks: uint64(pid) * 10, Exe: id.Exe, Cmdline: id.Cmdline, Cgroup: id.Cgroup}
 	}
@@ -89,7 +96,7 @@ func newFakeHost(e *Env) *fakeHost {
 	h.procs[helperPID] = helper
 	h.exeSHA = map[int]string{cpPID: ControlPlaneSHA256, nodePID: NodeAgentSHA256, helperPID: NodeAgentSHA256}
 	h.accounts = map[string]AccountState{}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(cp) {
 		h.accounts[a.Name] = expectedAccount(a)
 	}
 	h.running = []string{CPUnit, NodeUnit, HelperUnit, ObjectStoreUnit, PostgresUnit, "qemu-guest-agent.service"}
@@ -117,7 +124,11 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		h.stops[unit]++
 		u := h.units[unit]
 		pid := u.MainPID
-		u.ActiveState, u.SubState, u.MainPID = "inactive", "dead", 0
+		// Like systemd, a stop leaves a failed unit failed until reset-failed.
+		if u.ActiveState != "failed" {
+			u.ActiveState, u.SubState = "inactive", "dead"
+		}
+		u.MainPID = 0
 		h.units[unit] = u
 		delete(h.procs, pid)
 		h.running = remove(h.running, unit)
@@ -130,9 +141,10 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 			h.listening = false
 		}
 	case "reset-failed":
+		h.resets[unit]++
 		u := h.units[unit]
 		if u.ActiveState == "failed" {
-			u.ActiveState = "inactive"
+			u.ActiveState, u.SubState = "inactive", "dead"
 		}
 		h.units[unit] = u
 	case "reload":
@@ -220,13 +232,13 @@ func (h *fakeHost) ForwardingRolledBack(context.Context) (json.RawMessage, error
 	if h.fwd != "rolled_back" {
 		return nil, errors.New("not rolled back")
 	}
-	return before, nil
+	return forwardingBefore(), nil
 }
 func (h *fakeHost) ObserveForwarding(context.Context) (json.RawMessage, error) {
 	if h.fwd == "rolled_back" {
-		return before, nil
+		return forwardingBefore(), nil
 	}
-	return target, nil
+	return forwardingTarget(), nil
 }
 func (h *fakeHost) RuntimeDrained(context.Context) error   { return h.drainErr }
 func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
@@ -245,11 +257,11 @@ func (h *fakeHost) NetworkRecover(context.Context) ([]byte, error) {
 	h.fwd = "rolled_back"
 	return []byte(`{"scope":"owned_same_boot_forwarding","status":"rolled_back"}` + "\n"), nil
 }
-func (h *fakeHost) Account(_ context.Context, name string) (AccountState, error) {
-	if _, ok := accountSpec(name); !ok {
+func (h *fakeHost) Account(_ context.Context, spec AccountSpec) (AccountState, error) {
+	if !fixedAccount(spec) {
 		return AccountState{}, errors.New("account outside teardown scope")
 	}
-	b, _ := json.Marshal(h.accounts[name])
+	b, _ := json.Marshal(h.accounts[spec.Name])
 	var a AccountState
 	json.Unmarshal(b, &a)
 	return a, nil
@@ -265,6 +277,9 @@ func (h *fakeHost) PasswdNames(context.Context) ([]string, error) {
 	return out, nil
 }
 func (h *fakeHost) RemoveAccount(_ context.Context, kind, name string) error {
+	if !fixedAccountName(name) {
+		return errors.New("account action outside teardown scope")
+	}
 	a := h.accounts[name]
 	switch kind {
 	case "user":
@@ -351,8 +366,10 @@ func (h *fakeHost) DropDatabase(_ context.Context, kind string) error {
 
 type fixture struct {
 	t        *testing.T
+	in       *Installation // the fixture's copy of the selected installation, with synthetic pins
 	env      *Env
 	host     *fakeHost
+	cp       AccountSpec
 	ticket   string
 	pubB64   string
 	receipts map[string]map[string]any
@@ -393,6 +410,15 @@ func setPin(t *testing.T, p *string, v string) {
 	t.Cleanup(func() { *p = old })
 }
 
+// pinOf is how the installation records a pin: the full value when its
+// real pin is a full SHA-256, otherwise the report's 8-hex prefix.
+func pinOf(real, sha string) string {
+	if len(real) == 64 {
+		return sha
+	}
+	return sha[:8]
+}
+
 func setReceiptPrefix(t *testing.T, name, v string) {
 	old := ReceiptPrefixes[name]
 	ReceiptPrefixes[name] = v
@@ -407,12 +433,23 @@ func (f *fixture) writeJSON(p string, v any, mode os.FileMode) string {
 	return f.file(p, string(b)+"\n", mode)
 }
 
+// journalTime is the time of journal line i: inside the installation's
+// recorded window, or on its day.
+func (f *fixture) journalTime(i int) string {
+	start := "06:23:00"
+	if f.in.JournalFrom != "" {
+		start = "11:42:39"
+	}
+	at, _ := time.Parse("2006-01-02T15:04:05", f.in.Day+"T"+start)
+	return at.Add(time.Duration(i*3) * time.Second).Format("2006-01-02T15:04:05Z")
+}
+
 // writeJournal writes the install journal with the given lines and binds the
-// prefix pin to it.
+// prefix pin to it when the installation recorded one.
 func (f *fixture) writeJournal(lines []JournalLine) {
 	var b strings.Builder
 	for i, l := range lines {
-		m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": fmt.Sprintf("2026-11-18T06:%02d:%02dZ", 23+i/20, i%60)}
+		m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": f.journalTime(i)}
 		if l.Target == ticketSourceMarker {
 			m["target"] = f.ticket
 		}
@@ -424,60 +461,98 @@ func (f *fixture) writeJournal(lines []JournalLine) {
 		b.WriteByte('\n')
 	}
 	os.Chmod(f.env.path(InstallJournal), 0o600)
-	setPin(f.t, &JournalPrefix, f.file(InstallJournal, b.String(), 0o600)[:8])
+	sha := f.file(InstallJournal, b.String(), 0o600)
+	if f.in.JournalPrefix != "" {
+		setPin(f.t, &JournalPrefix, sha[:8])
+	}
 }
 
 func (f *fixture) writeReceipt(name string) {
-	setReceiptPrefix(f.t, name, f.writeJSON(InstallState+"/"+name+".json", f.receipts[name], 0o400)[:8])
+	os.Chmod(f.env.path(InstallState+"/"+name+".json"), 0o600)
+	os.Remove(f.env.path(InstallState + "/" + name + ".json"))
+	setReceiptPrefix(f.t, name, pinOf(f.in.ReceiptPrefixes[name], f.writeJSON(InstallState+"/"+name+".json", f.receipts[name], 0o400)))
 }
 
-func newFixture(t *testing.T) *fixture {
+// newFixture builds the selected installation (see TestMain) on a temporary
+// root, with the control-plane account at labCPID.
+func newFixture(t *testing.T) *fixture { return newFixtureCP(t, labCPID) }
+
+// newFixtureCP builds the selected installation with the control-plane
+// account at the given system ID, as sysusers would have allocated it.
+func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root required for ownership fixtures; run in the bounded Linux container")
 	}
+	// A copy of the selected installation carries the synthetic pins.
+	base := selected
+	in := *base
+	in.ReceiptPrefixes = map[string]string{}
+	for k, v := range base.ReceiptPrefixes {
+		in.ReceiptPrefixes[k] = v
+	}
 	root := t.TempDir()
 	os.Chmod(root, 0o755)
 	e := &Env{Root: root, Rename: renameNoReplace, MountID: mountID}
-	f := &fixture{t: t, env: e, ticket: "/root/m3-upload/ticket"}
+	cp := cpAccount(cpID, cpID)
+	f := &fixture{t: t, in: &in, env: e, cp: cp, ticket: "/root/m3-upload/ticket"}
+	if in.TicketSource != "" {
+		f.ticket = in.TicketSource
+	}
+	raw := append([]byte{0, 0, 0, 0x0b}, []byte("ssh-ed25519")...)
+	raw = append(raw, 0, 0, 0, 0x20)
+	raw = append(raw, []byte(strings.Repeat("k", 32))...)
+	f.pubB64 = base64.StdEncoding.EncodeToString(raw)
+	pub := "ssh-ed25519 " + f.pubB64 + " operator\n"
+	in.ToolSHA256 = digest([]byte("tool"))
+	in.ToolTestSHA256 = digest([]byte("tool tests"))
+	if in.ToolKeySHA256 != "" {
+		in.ToolKeySHA256 = digest([]byte(pub))
+	}
+	in.ControlPlaneSHA256 = digest([]byte("cp-binary"))
+	in.VMCTLSHA256 = digest([]byte("vmctl-binary"))
+	in.NodeAgentSHA256 = digest([]byte("node-agent-binary"))
+	in.FirecrackerSHA256 = digest([]byte("firecracker"))
+	in.JailerSHA256 = digest([]byte("jailer"))
+	in.CPUnitSHA256 = digest([]byte("[Unit]\ncontrol plane\n"))
+	Use(&in)
+	t.Cleanup(func() { Use(base) })
+
 	for _, d := range []string{"/etc", UnitDir, WantsDir, "/etc/ssh", "/etc/ssh/sshd_config.d", "/opt", "/var", "/var/lib", DataRoot, "/run", "/run/credentials", "/root"} {
 		f.dir(d, 0o755)
 	}
-	f.dir("/opt/agents-cloud-lab", 0o700)
+	f.dir(LabRoot, 0o700)
 	f.dir(Stage, 0o700)
-	f.dir("/opt/agents-cloud-lab/release-m3-f0544afa-20261117", 0o755)
-	f.dir(DataRoot+"/desktop-images", 0o755)
+	f.dir(DesktopImages, 0o755)
 	f.dir(DataRoot+"/artifacts", 0o755)
+	// The installation's release and candidate inputs, which stay.
+	f.dir(in.Inputs[0]+"/extracted/bin", 0o755)
+	f.file(in.Inputs[0]+"/extracted/bin/control-plane", "cp-binary", 0o755)
+	f.dir(in.Inputs[1], 0o755)
+	f.file(in.Inputs[1]+"/root.ext4", "root image", 0o644)
+	f.file(in.Inputs[1]+"/build-manifest.json", "{}", 0o644)
 	f.file("/etc/ssh/sshd_config.d/50-cloud-init.conf", "PasswordAuthentication no\n", 0o600)
 	if err := os.Symlink("/usr/lib/systemd/system/ssh.service", e.path(WantsDir+"/ssh.service")); err != nil {
 		t.Fatal(err)
 	}
 	f.file(UnitDir+"/"+ObjectStoreUnit, "[Unit]\nstore\n", 0o644)
 
-	// Pins bound to synthetic bytes.
-	setPin(t, &ToolSHA256, f.file(ToolDir+"/m3_lab02_install.py", "tool", 0o400))
+	f.file(ToolDir+"/m3_lab02_install.py", "tool", 0o400)
 	os.Chmod(e.path(ToolDir), 0o700)
-	setPin(t, &ToolTestSHA256, digest([]byte("tool tests")))
-	setPin(t, &ControlPlaneSHA256, digest([]byte("cp-binary")))
-	setPin(t, &VMCTLSHA256, digest([]byte("vmctl-binary")))
-	setPin(t, &NodeAgentSHA256, digest([]byte("node-agent-binary")))
-	setPin(t, &FirecrackerSHA256, digest([]byte("firecracker")))
-	setPin(t, &JailerSHA256, digest([]byte("jailer")))
-	setPin(t, &CPUnitSHA256, digest([]byte("[Unit]\ncontrol plane\n")))
-	f.host = newFakeHost(e)
+	f.host = newFakeHost(e, cp)
 	e.Host = f.host
+	if in.SSHActive {
+		// ssh.service was active at route-account (19 November) and still is.
+		f.host.units[SSHUnit] = UnitState{LoadState: "loaded", ActiveState: "active", SubState: "running", MainPID: 700, FragmentPath: "/usr/lib/systemd/system/ssh.service", UnitFileState: "enabled"}
+	}
 
 	// Route account.
-	raw := append([]byte{0, 0, 0, 0x0b}, []byte("ssh-ed25519")...)
-	raw = append(raw, 0, 0, 0, 0x20)
-	raw = append(raw, []byte(strings.Repeat("k", 32))...)
-	f.pubB64 = base64.StdEncoding.EncodeToString(raw)
-	f.file(ToolDir+"/m3-forward.pub", "ssh-ed25519 "+f.pubB64+" operator\n", 0o666)
+	f.file(ToolDir+"/m3-forward.pub", pub, os.FileMode(in.ToolKeyMode))
 	f.dir(ForwardHome, 0o755)
 	f.dir(ForwardHome+"/.ssh", 0o755)
 	authLine := fmt.Sprintf("restrict,port-forwarding,permitopen=\"127.0.0.1:%d\",command=\"/usr/bin/false\" ssh-ed25519 %s m3-forward\n", CPPort, f.pubB64)
 	authSHA := f.file(ForwardHome+"/.ssh/authorized_keys", authLine, 0o644)
-	setPin(t, &AuthorizedKeyPrefix, authSHA[:8])
+	setPin(t, &AuthorizedKeyPrefix, pinOf(base.AuthorizedKeyPrefix, authSHA))
 	if f.file(SSHDFragment, FragmentText, 0o644) != FragmentSHA256 {
 		t.Fatal("fragment text pin")
 	}
@@ -492,9 +567,9 @@ func newFixture(t *testing.T) *fixture {
 	f.file(ControlPlaneExe, "cp-binary", 0o755)
 	f.file(VMCTL, "vmctl-binary", 0o755)
 	f.dir(CPEtc, 0o750)
-	f.chown(CPEtc, 0, CPGID)
+	f.chown(CPEtc, 0, int(cp.GID))
 	configSHA := f.file(CPConfig, `{"listen":"127.0.0.1:18443"}`, 0o640)
-	f.chown(CPConfig, 0, CPGID)
+	f.chown(CPConfig, 0, int(cp.GID))
 	caSHA := f.file(CPEtc+"/server-ca.pem", "server ca", 0o644)
 	nodeCASHA := f.file(CPEtc+"/node-ca.pem", "node ca", 0o644)
 	f.dir(CPPriv, 0o700)
@@ -505,10 +580,10 @@ func newFixture(t *testing.T) *fixture {
 		if name == "server.pem" {
 			certSHA = s
 		}
-		f.chown(CPPriv+"/"+name, CPUID, CPGID)
+		f.chown(CPPriv+"/"+name, int(cp.UID), int(cp.GID))
 	}
-	f.chown(CPPriv, CPUID, CPGID)
-	f.chown(CPPriv+"/node-ca", CPUID, CPGID)
+	f.chown(CPPriv, int(cp.UID), int(cp.GID))
+	f.chown(CPPriv+"/node-ca", int(cp.UID), int(cp.GID))
 	f.dir(CADir, 0o700)
 	for name, content := range map[string]string{"ca-key.pem": "ca key", "ca.pem": "server ca", "server.csr": "csr", "server.pem": "leaf", "server.ext": "ext"} {
 		f.file(CADir+"/"+name, content, 0o600)
@@ -522,10 +597,13 @@ func newFixture(t *testing.T) *fixture {
 	for _, n := range []string{"node.json", "preflight.json", "runtime-trust.json", "smoke-profile.json", "services.json"} {
 		inputs[n] = f.file(InputEtc+"/"+n, `{"input":"`+n+`"}`, 0o600)
 	}
+	if in.RelayProjectPercent != 0 {
+		inputs["node.json"] = f.file(InputEtc+"/node.json", fmt.Sprintf(`{"input":"node.json","relay_project_percent":%d}`, in.RelayProjectPercent), 0o600)
+	}
 	inputs["server-ca.pem"] = f.file(InputEtc+"/server-ca.pem", "server ca", 0o644)
 	inputs["node-ca.pem"] = f.file(InputEtc+"/node-ca.pem", "node ca", 0o644)
 	f.file(InputEtc+"/ticket", "ticket secret", 0o600)
-	setPin(t, &ServicePlanPrefix, f.file(InputEtc+"/service-plan.json", `{"plan":1}`, 0o600)[:8])
+	setPin(t, &ServicePlanPrefix, pinOf(base.ServicePlanPrefix, f.file(InputEtc+"/service-plan.json", `{"plan":1}`, 0o600)))
 	f.dir(RuntimeRoot, 0o700)
 	f.file(RuntimeRoot+"/"+FirecrackerName, "firecracker", 0o555)
 	f.file(RuntimeRoot+"/"+JailerName, "jailer", 0o555)
@@ -585,13 +663,21 @@ func newFixture(t *testing.T) *fixture {
 	f.dir(HelperRuntimeDir, 0o750)
 	f.dir(NodeCredentials, 0o700)
 
-	// Install tool journal and receipts.
+	// Install tool journal and receipts (the receipt shapes the tool writes).
 	f.dir(InstallState, 0o700)
+	sshWas := "inactive"
+	if in.SSHActive {
+		sshWas = "active"
+	}
+	node := map[string]any{"account": map[string]any{"name": NodeUser, "uid": NodeUID, "gid": NodeGID}, "reserved_node_id": ReservedNodeID, "node_agent_sha256": NodeAgentSHA256, "inputs": inputs, "ticket_source_removed": f.ticket, "enable_service": false}
+	if in.RelayProjectPercent != 0 {
+		node["relay_project_percent"] = in.RelayProjectPercent
+	}
 	f.receipts = map[string]map[string]any{
-		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": true, "ssh_service_was": "inactive", "reloaded": false},
-		"cp-prepare":    {"account": map[string]any{"name": CPUser, "uid": CPUID, "gid": CPGID}, "binaries": map[string]string{ControlPlaneExe: ControlPlaneSHA256, VMCTL: VMCTLSHA256}, "config_sha256": configSHA, "unit_sha256": CPUnitSHA256, "database": map[string]any{"role": DatabaseRole, "name": DatabaseName}, "server_ca_sha256": caSHA, "server_cert_sha256": certSHA, "node_ca_sha256": nodeCASHA, "started": false},
+		"route-account": {"account": map[string]any{"name": ForwardUser, "uid": ForwardUID, "gid": ForwardGID, "home": ForwardHome, "shell": NoLogin}, "authorized_key_sha256": authSHA, "fragment": SSHDFragment, "fragment_sha256": FragmentSHA256, "run_sshd_created": !in.SSHActive, "ssh_service_was": sshWas, "reloaded": in.SSHActive},
+		"cp-prepare":    {"account": map[string]any{"name": CPUser, "uid": cp.UID, "gid": cp.GID}, "binaries": map[string]string{ControlPlaneExe: ControlPlaneSHA256, VMCTL: VMCTLSHA256}, "config_sha256": configSHA, "unit_sha256": CPUnitSHA256, "database": map[string]any{"role": DatabaseRole, "name": DatabaseName}, "server_ca_sha256": caSHA, "server_cert_sha256": certSHA, "node_ca_sha256": nodeCASHA, "started": false},
 		"cp-start":      {"listener": "127.0.0.1:18443", "health": true},
-		"node-prepare":  {"account": map[string]any{"name": NodeUser, "uid": NodeUID, "gid": NodeGID}, "reserved_node_id": ReservedNodeID, "node_agent_sha256": NodeAgentSHA256, "inputs": inputs, "ticket_source_removed": f.ticket, "enable_service": false},
+		"node-prepare":  node,
 	}
 	for name := range f.receipts {
 		f.writeReceipt(name)
@@ -600,9 +686,32 @@ func newFixture(t *testing.T) *fixture {
 	return f
 }
 
+// revokedHelperDown puts the helper unit into a no-process state.
+func (f *fixture) revokedHelperDown(active, sub string) {
+	f.t.Helper()
+	u := f.host.units[HelperUnit]
+	delete(f.host.procs, u.MainPID)
+	u.ActiveState, u.SubState, u.MainPID = active, sub, 0
+	f.host.units[HelperUnit] = u
+	f.host.running = remove(f.host.running, HelperUnit)
+	os.RemoveAll(f.env.path(HelperRuntimeDir))
+}
+
+// revokedNodeDown puts the node unit into one of the forms a revoked node
+// agent leaves it in (no process; systemd removed its credentials).
+func (f *fixture) revokedNodeDown(active, sub string) {
+	f.t.Helper()
+	u := f.host.units[NodeUnit]
+	delete(f.host.procs, u.MainPID)
+	u.ActiveState, u.SubState, u.MainPID = active, sub, 0
+	f.host.units[NodeUnit] = u
+	f.host.running = remove(f.host.running, NodeUnit)
+	os.RemoveAll(f.env.path(NodeCredentials))
+}
+
 // installedHelperConfig has the shape vmctl node service-apply writes
-// (generatedHelperConfig, internal/serviceinstall/apply.go at f0544afa) for
-// the 18 November plan, which sets smoke_profile_file. Values that do not
+// (generatedHelperConfig, internal/serviceinstall/apply.go at f0544afa and
+// 85718976) for both installations' plans, which set smoke_profile_file. Values that do not
 // affect the teardown are synthetic.
 const installedHelperConfig = `{
   "allowed_uid": 61002,

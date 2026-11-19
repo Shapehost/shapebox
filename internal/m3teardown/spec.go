@@ -1,7 +1,10 @@
-// Package m3teardown is the one-run, exact-allowlisted teardown of the
-// persistent M3 installation on lab02 (execution-order step 4). It is bound
-// to one host, one boot, one install journal (scripts/lab/m3_lab02_install.py
-// 6754ca3c…), one control-plane database and one reserved node identity.
+// Package m3teardown is the one-run, exact-allowlisted teardown of one
+// persistent M3 installation on lab02. It is bound to one host, one boot, one
+// install journal (scripts/lab/m3_lab02_install.py), one control-plane
+// database and one reserved node identity: the values of one Installation.
+// Two installations are known: the 18 November one (torn down on 19 November
+// by revision r2, kept so that its shape stays tested) and the 19 November
+// fresh installation, which the command binds (Current).
 //
 // It stops the control-plane, node, helper and forwarding units, rolls back
 // owned forwarding with the product command, takes a verified dump of the
@@ -23,18 +26,12 @@ import (
 const (
 	Hostname = "agents-cloud-m0-02"
 	VMUUID   = "cb9d447f-5fc1-4e42-9358-4db0d7925d83"
-	// BootID is the boot on which the installation ran service-apply. The
-	// forwarding journal is per boot, so any other boot is refused.
-	BootID = "d7a1d856-0f6c-4926-9782-064907e41b68"
+	NodePool = "lab"
 
-	ReservedNodeID = "a29b9f4691c8a799a6e3359ac8bf3351"
-	NodePool       = "lab"
-	DatabaseName   = "ac_m3_fc288b41952c"
-	DatabaseRole   = "ac_m3_1bb86ccdff71"
-
-	ArchiveID       = "m3-20261118"
-	ManifestVersion = 1
-	ReceiptVersion  = 1
+	// Version 2 adds the installation name, the receipt-bound control-plane
+	// account and the relay share (revision r3).
+	ManifestVersion = 2
+	ReceiptVersion  = 2
 	manifestName    = "manifest.json"
 	lockName        = "lock"
 	receiptName     = "complete.json"
@@ -48,12 +45,6 @@ const (
 	anchorOwnerName = "owner.json"
 	anchorCreating  = ".creating"
 
-	// Stage is created by the operator (root 0700) before plan. It holds the
-	// staged binary directory, the optional revocation decision and the
-	// teardown state (manifest, step journal, database dump, receipt).
-	Stage    = "/opt/agents-cloud-lab/m3-teardown-20261118"
-	StateDir = Stage + "/state"
-
 	UnitDir     = "/etc/systemd/system"
 	WantsDir    = UnitDir + "/multi-user.target.wants"
 	CPUnit      = "agents-cloud-control-plane.service"
@@ -66,7 +57,8 @@ const (
 	PostgresUnit    = "postgresql@16-main.service"
 	CPPort          = 18443
 
-	// Paths created by scripts/lab/m3_lab02_install.py.
+	// Paths created by scripts/lab/m3_lab02_install.py in every installation
+	// (the tool directory is per installation: Installation.ToolDir).
 	InstallState    = "/var/lib/agents-cloud-m3"
 	InstallJournal  = InstallState + "/journal.jsonl"
 	CPEtc           = "/etc/agents-cloud"
@@ -83,7 +75,8 @@ const (
 	InputOpt        = "/opt/agents-cloud-input"
 	DataRoot        = "/var/lib/agents-cloud"
 	RuntimeRoot     = DataRoot + "/m3-desktop-runtime"
-	ToolDir         = "/opt/agents-cloud-lab/m3-install-6754ca3c-20261118"
+	LabRoot         = "/opt/agents-cloud-lab"
+	DesktopImages   = DataRoot + "/desktop-images"
 
 	// Paths created by the product installer (vmctl node service-apply).
 	ConfigRoot       = "/etc/agents-cloud-services"
@@ -97,13 +90,17 @@ const (
 	HelperRuntimeDir = "/run/agents-cloud-helper"
 	NodeCredentials  = "/run/credentials/" + NodeUnit
 
-	// Accounts (observed in the 18 November installation report).
+	// Accounts. The forwarding account (useradd --system) was 999/988 in
+	// both installations and is bound exactly; the node account's IDs are
+	// the tool's NODE_UID. The control-plane account comes from the
+	// release's sysusers line, which asks for 61003; that ID belongs to the
+	// lab object store, so systemd-sysusers allocates a free system ID. Its
+	// IDs are read from the installation's cp-prepare receipt at plan time,
+	// checked (validCPAccount) and bound into the manifest.
 	ForwardUser  = "ac-m3-forward"
 	ForwardUID   = 999
 	ForwardGID   = 988
 	CPUser       = "agents-cloud-cp"
-	CPUID        = 987
-	CPGID        = 987
 	CPGecos      = "Agents Cloud control plane"
 	NodeUser     = "agents-cloud"
 	NodeUID      = 61002
@@ -119,36 +116,236 @@ const (
 	ParentQuarantinedVMUUID = "7d884427-4524-4109-a73b-fc847229a72d"
 )
 
-// Hash pins. Full values come from the reviewed tool, the signed release
-// manifest and the deterministic sshd fragment; the install journal and
-// receipts were recorded only as 8-hex prefixes in the installation report,
-// so plan checks the prefix and records the full value in the manifest.
-// They are variables only so package tests can bind synthetic fixtures.
-var (
-	ToolSHA256          = "6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4"
-	ToolTestSHA256      = "3b5c99ea7b6bc35d6b022801133e44d81419a0d63e81a668f43a00f54e600966"
-	CPUnitSHA256        = "6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696"
-	ControlPlaneSHA256  = "186efc53ebe7c140005cffb303e5535d1c6071d0532331b69809304d8e58feb6"
-	VMCTLSHA256         = "47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79"
-	NodeAgentSHA256     = "5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318"
-	FirecrackerSHA256   = "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61"
-	JailerSHA256        = "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33"
-	FragmentSHA256      = "2fd3c295f3f65daff874322d555e3f934b86f8e6a1aa2e40dc7c5ed452abf753"
-	JournalPrefix       = "9453a695"
-	ServicePlanPrefix   = "c9f6710b"
-	AuthorizedKeyPrefix = "297bfb6a"
-	ReceiptPrefixes     = map[string]string{
-		"route-account": "12048bc9",
-		"cp-prepare":    "25c39b6e",
-		"cp-start":      "2e6064c6",
-		"node-prepare":  "38d86803",
-	}
-)
-
 const (
 	FirecrackerName = "firecracker-v1.16.0-x86_64"
 	JailerName      = "jailer-v1.16.0-x86_64"
 )
+
+// Installation is everything that differs between two runs of the install
+// tool on lab02. Full hashes come from the reviewed tool, the signed release
+// manifest and the installation's own receipts; a value recorded only as an
+// 8-hex prefix in a report is checked as a prefix, and plan records the full
+// value in the manifest.
+type Installation struct {
+	// Name is the archive suffix of the anchors and the anchor owner records.
+	Name string
+	// Day is the UTC day of every install journal line. JournalFrom and
+	// JournalTo, when set, bound the lines to the installation window.
+	Day         string
+	JournalFrom string
+	JournalTo   string
+	// BootID is the boot on which the installation ran service-apply. The
+	// forwarding journal is per boot, so any other boot is refused.
+	BootID         string
+	ReservedNodeID string
+	DatabaseName   string
+	DatabaseRole   string
+	// Stage is created by the operator (root 0700) before plan. It holds the
+	// staged binary directory, the optional revocation decision and the
+	// teardown state (manifest, step journal, database dump, receipt).
+	Stage string
+	// ToolDir is the operator's upload directory for the install tool.
+	ToolDir        string
+	ToolSHA256     string
+	ToolTestSHA256 string
+	// ToolKeyMode is the mode of the uploaded public key (0666 as uploaded on
+	// 18 November; sealed root 0400 by install-seal.sh on 19 November).
+	ToolKeyMode   uint32
+	ToolKeySHA256 string
+	// TicketSource is the uploaded ticket that node-prepare removed, when
+	// the installation recorded it ("" = bound from the journal only).
+	TicketSource string
+
+	CPUnitSHA256       string
+	ControlPlaneSHA256 string
+	VMCTLSHA256        string
+	NodeAgentSHA256    string
+	FirecrackerSHA256  string
+	JailerSHA256       string
+	FragmentSHA256     string
+
+	// JournalPrefix is the recorded install journal hash (prefix); "" when
+	// the installation did not record it.
+	JournalPrefix       string
+	ServicePlanPrefix   string
+	AuthorizedKeyPrefix string
+	ReceiptPrefixes     map[string]string
+
+	// SSHActive: ssh.service was active at route-account, so the tool
+	// reloaded it (journal "reload") instead of creating /run/sshd.
+	SSHActive bool
+	// RelayProjectPercent is the node relay share the tool wrote into
+	// node.json and recorded in node-prepare (0: the tool wrote none).
+	RelayProjectPercent int
+	// Inputs are the release and candidate directories the installation
+	// used. They stay; plan requires them and every guard keeps their direct
+	// children unchanged.
+	Inputs []string
+}
+
+// Install20261118 is the 18 November installation (release f0544afa,
+// candidate-bXdzgpYY, node a29b9f46…), torn down on 19 November by r2. Its
+// values are the r2 constants; testdata/install-20261118 freezes its inputs.
+var Install20261118 = &Installation{
+	Name:                "m3-20261118",
+	Day:                 "2026-11-18",
+	BootID:              "d7a1d856-0f6c-4926-9782-064907e41b68",
+	ReservedNodeID:      "a29b9f4691c8a799a6e3359ac8bf3351",
+	DatabaseName:        "ac_m3_fc288b41952c",
+	DatabaseRole:        "ac_m3_1bb86ccdff71",
+	Stage:               LabRoot + "/m3-teardown-20261118",
+	ToolDir:             LabRoot + "/m3-install-6754ca3c-20261118",
+	ToolSHA256:          "6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4",
+	ToolTestSHA256:      "3b5c99ea7b6bc35d6b022801133e44d81419a0d63e81a668f43a00f54e600966",
+	ToolKeyMode:         0o666,
+	CPUnitSHA256:        "6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696",
+	ControlPlaneSHA256:  "186efc53ebe7c140005cffb303e5535d1c6071d0532331b69809304d8e58feb6",
+	VMCTLSHA256:         "47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79",
+	NodeAgentSHA256:     "5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318",
+	FirecrackerSHA256:   "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+	JailerSHA256:        "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+	FragmentSHA256:      "2fd3c295f3f65daff874322d555e3f934b86f8e6a1aa2e40dc7c5ed452abf753",
+	JournalPrefix:       "9453a695",
+	ServicePlanPrefix:   "c9f6710b",
+	AuthorizedKeyPrefix: "297bfb6a",
+	ReceiptPrefixes: map[string]string{
+		"route-account": "12048bc9",
+		"cp-prepare":    "25c39b6e",
+		"cp-start":      "2e6064c6",
+		"node-prepare":  "38d86803",
+	},
+	Inputs: []string{LabRoot + "/release-m3-f0544afa-20261117", DesktopImages + "/candidate-bXdzgpYY"},
+}
+
+// Install20261119 is the 19 November fresh installation (fresh-cycle phase
+// D: release 85718976, candidate-tdhzf2wX, node fb235e48…, revoked in F/C).
+// The receipt, authorized-key, service-plan and public-key hashes are the
+// full values the install tool and the payloads printed
+// (docs/reports/m3-lab02-fresh-install-2026-11-19.md); the journal's hash was
+// not recorded, so its exact line sequence, its window and the full receipt
+// hashes bind it, and plan prints its full hash for review.
+// testdata/install-20261119 freezes the tool (f18bcf15…) and its inputs.
+var Install20261119 = &Installation{
+	Name:                "m3-20261119",
+	Day:                 "2026-11-19",
+	JournalFrom:         "11:41:00",
+	JournalTo:           "11:48:00",
+	BootID:              "d7a1d856-0f6c-4926-9782-064907e41b68",
+	ReservedNodeID:      "fb235e48527d8c1a2f7c2796216921b7",
+	DatabaseName:        "ac_m3_dcaab8a3b8ff",
+	DatabaseRole:        "ac_m3_0efe0a077c80",
+	Stage:               LabRoot + "/m3-teardown-20261119",
+	ToolDir:             LabRoot + "/m3-install-f18bcf15-20261119",
+	ToolSHA256:          "f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee",
+	ToolTestSHA256:      "13386d66164db140dd30b2ce2953c3ae6a9a9b65666349a505bc96c079ef2589",
+	ToolKeyMode:         0o400,
+	ToolKeySHA256:       "b3695e28eb687a3020afe44cdc5be41068fc59fe168b2822d0483064cecd4b64",
+	TicketSource:        LabRoot + "/m3-install-f18bcf15-20261119/node.ticket",
+	CPUnitSHA256:        "6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696",
+	ControlPlaneSHA256:  "9b0be3d47e4c2891fbaf84a509a862a68c0c3eab0dd3d4975ca41d084cbb464c",
+	VMCTLSHA256:         "788aacdb4f466d6da3b91c462408963c08098cc9a4f1c4568ff063a8a39e7b00",
+	NodeAgentSHA256:     "5081e3da6d4b1f6d14555acb74a80a182b10405bd5b9699baf7b1afb76fb449f",
+	FirecrackerSHA256:   "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+	JailerSHA256:        "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+	FragmentSHA256:      "2fd3c295f3f65daff874322d555e3f934b86f8e6a1aa2e40dc7c5ed452abf753",
+	ServicePlanPrefix:   "784982662603192a655e8d887ccf2568f3897ee082cc6fd8c1b24ea7eb767779",
+	AuthorizedKeyPrefix: "9834482b7b01af1e2089951d68002791db2d8f5c9aa7bc18bde339423074895d",
+	ReceiptPrefixes: map[string]string{
+		"route-account": "bd40d0f0c286f41d4975bf9950bfe2375af4ebf4c3179f5a8a220c3f1db524bb",
+		"cp-prepare":    "05584b0adb0c9bd5d6fe0daf6b4cb8dd0d9faf53b21f31edd4a4d2b638016c1d",
+		"cp-start":      "45a499052a5089b394b17a1d186885cc562fe8e041050aabd5796fc025626dd4",
+		"node-prepare":  "57e7f3b2ca1d1591752b8a29d1e6d5f61019f4129dd712a2ae726e0146c3dea6",
+	},
+	SSHActive:           true,
+	RelayProjectPercent: 50,
+	Inputs:              []string{LabRoot + "/release-m3-85718976-20261119", DesktopImages + "/candidate-tdhzf2wX"},
+}
+
+// Current is the installation the command tears down.
+var Current = Install20261119
+
+// The selected installation's values. Use sets every one of them; nothing
+// else assigns them outside package tests.
+var (
+	selected *Installation
+
+	ArchiveID      string
+	BootID         string
+	ReservedNodeID string
+	DatabaseName   string
+	DatabaseRole   string
+	Stage          string
+	StateDir       string
+	DecisionFile   string
+	ToolDir        string
+
+	ToolSHA256          string
+	ToolTestSHA256      string
+	CPUnitSHA256        string
+	ControlPlaneSHA256  string
+	VMCTLSHA256         string
+	NodeAgentSHA256     string
+	FirecrackerSHA256   string
+	JailerSHA256        string
+	FragmentSHA256      string
+	JournalPrefix       string
+	ServicePlanPrefix   string
+	AuthorizedKeyPrefix string
+	ReceiptPrefixes     map[string]string
+
+	// Anchors are the per-filesystem root-owned 0700 archive locations (the
+	// e604 and d03d pattern) with this installation's own suffix.
+	Anchors []string
+	// LeftInPlace are host changes the install tool recorded that the
+	// teardown deliberately does not reverse, with the reason.
+	LeftInPlace map[string]string
+)
+
+func init() { Use(Current) }
+
+// Use binds the package to one installation. The command binds Current once
+// at start; package tests switch between the known installations.
+func Use(in *Installation) {
+	selected = in
+	ArchiveID = in.Name
+	BootID = in.BootID
+	ReservedNodeID = in.ReservedNodeID
+	DatabaseName = in.DatabaseName
+	DatabaseRole = in.DatabaseRole
+	Stage = in.Stage
+	StateDir = in.Stage + "/state"
+	DecisionFile = in.Stage + "/revocation-decision.json"
+	ToolDir = in.ToolDir
+	ToolSHA256 = in.ToolSHA256
+	ToolTestSHA256 = in.ToolTestSHA256
+	CPUnitSHA256 = in.CPUnitSHA256
+	ControlPlaneSHA256 = in.ControlPlaneSHA256
+	VMCTLSHA256 = in.VMCTLSHA256
+	NodeAgentSHA256 = in.NodeAgentSHA256
+	FirecrackerSHA256 = in.FirecrackerSHA256
+	JailerSHA256 = in.JailerSHA256
+	FragmentSHA256 = in.FragmentSHA256
+	JournalPrefix = in.JournalPrefix
+	ServicePlanPrefix = in.ServicePlanPrefix
+	AuthorizedKeyPrefix = in.AuthorizedKeyPrefix
+	ReceiptPrefixes = map[string]string{}
+	for k, v := range in.ReceiptPrefixes {
+		ReceiptPrefixes[k] = v
+	}
+	Anchors = []string{
+		"/etc/.agents-cloud-recovery-" + in.Name,
+		"/opt/.agents-cloud-recovery-" + in.Name,
+		"/var/lib/.agents-cloud-recovery-" + in.Name,
+		DataRoot + "/.recovery-" + in.Name,
+	}
+	LeftInPlace = map[string]string{}
+	if !in.SSHActive {
+		LeftInPlace[RunSSHD] = "tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)"
+	}
+}
+
+// Selected is the bound installation.
+func Selected() *Installation { return selected }
 
 // FragmentText is the exact sshd fragment that route-account writes.
 const FragmentText = "# agents-cloud M3 lab02 forwarding account: local forward to the CP origin only.\n" +
@@ -166,15 +363,6 @@ const FragmentText = "# agents-cloud M3 lab02 forwarding account: local forward 
 	"    PermitTTY no\n" +
 	"    PermitUserRC no\n" +
 	"    ForceCommand /usr/bin/false\n"
-
-// Anchors are the per-filesystem root-owned 0700 archive locations (the e604
-// and d03d pattern) with this teardown's own suffix.
-var Anchors = []string{
-	"/etc/.agents-cloud-recovery-" + ArchiveID,
-	"/opt/.agents-cloud-recovery-" + ArchiveID,
-	"/var/lib/.agents-cloud-recovery-" + ArchiveID,
-	DataRoot + "/.recovery-" + ArchiveID,
-}
 
 type mutation string
 
@@ -247,35 +435,85 @@ type AccountSpec struct {
 	Shell string `json:"shell"`
 }
 
-func Accounts() []AccountSpec {
+// Accounts is the exact removal order, with the control-plane account's IDs
+// as bound from the installation's cp-prepare receipt.
+func Accounts(cp AccountSpec) []AccountSpec {
 	return []AccountSpec{
 		{ForwardUser, ForwardUID, ForwardGID, "", ForwardHome, NoLogin},
-		{CPUser, CPUID, CPGID, CPGecos, NoHome, NoLogin},
+		cp,
 		{NodeUser, NodeUID, NodeGID, "", NoHome, NoLogin},
 	}
+}
+
+// cpAccount is the control-plane account spec for receipt-bound IDs.
+func cpAccount(uid, gid uint32) AccountSpec {
+	return AccountSpec{CPUser, uid, gid, CPGecos, NoHome, NoLogin}
+}
+
+// systemID is a free system ID that systemd-sysusers or useradd --system can
+// allocate (SYS_UID_MIN 100 .. SYS_UID_MAX 999 on lab02's Ubuntu).
+func systemID(id uint32) bool { return id >= 100 && id <= 999 }
+
+// validCPAccount accepts only the control-plane account with system IDs that
+// no other teardown or lab account holds: not the forwarding account's, not
+// the node, smoke or runtime IDs, and never the object store's 61003 (which
+// the sysusers line requests and which therefore must not be adopted).
+func validCPAccount(a AccountSpec) bool {
+	if a != cpAccount(a.UID, a.GID) || !systemID(a.UID) || !systemID(a.GID) {
+		return false
+	}
+	return a.UID != ForwardUID && a.GID != ForwardGID
+}
+
+// fixedAccount reports whether spec is one of the three accounts this
+// teardown may observe or remove, in its only accepted form.
+func fixedAccount(spec AccountSpec) bool {
+	switch spec.Name {
+	case ForwardUser:
+		return spec == AccountSpec{ForwardUser, ForwardUID, ForwardGID, "", ForwardHome, NoLogin}
+	case NodeUser:
+		return spec == AccountSpec{NodeUser, NodeUID, NodeGID, "", NoHome, NoLogin}
+	case CPUser:
+		return validCPAccount(spec)
+	}
+	return false
+}
+
+func fixedAccountName(name string) bool {
+	return name == ForwardUser || name == CPUser || name == NodeUser
 }
 
 // Units the teardown stops, in order, then archives.
 var installUnits = []string{NodeUnit, HelperUnit, NetworkUnit, CPUnit}
 
-// Listings whose direct children must be unchanged except for the
-// allowlisted sources leaving and the anchors arriving. /etc is excluded
-// because account removal rewrites the passwd files.
-var preservedListings = []string{"/opt", "/opt/agents-cloud-lab", "/var/lib", DataRoot, UnitDir, WantsDir, "/etc/ssh/sshd_config.d"}
-
-// LeftInPlace are host changes the install tool recorded that the teardown
-// deliberately does not reverse, with the reason.
-var LeftInPlace = map[string]string{
-	RunSSHD: "tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)",
+// preservedListings are the directories whose direct children must be
+// unchanged except for the allowlisted sources leaving and the anchors
+// arriving, plus the installation's release and candidate directories. /etc
+// is excluded because account removal rewrites the passwd files.
+func preservedListings() []string {
+	return append([]string{"/opt", LabRoot, "/var/lib", DataRoot, UnitDir, WantsDir, "/etc/ssh/sshd_config.d"}, selected.Inputs...)
 }
 
 // PrintAllowlist writes the exact static scope without touching the host.
 func PrintAllowlist(w io.Writer) {
+	in := selected
+	journal := "sha256 not recorded: exact sequence"
+	if JournalPrefix != "" {
+		journal = "sha256 " + JournalPrefix + "…"
+	}
+	if in.JournalFrom != "" {
+		journal += fmt.Sprintf(", lines %sT%sZ..%sT%sZ", in.Day, in.JournalFrom, in.Day, in.JournalTo)
+	} else {
+		journal += ", lines on " + in.Day
+	}
+	fmt.Fprintf(w, "installation: %s\n", in.Name)
 	fmt.Fprintf(w, "scope: one-run teardown of the persistent M3 installation on %s uuid %s boot %s\n", Hostname, VMUUID, BootID)
-	fmt.Fprintf(w, "binding: install journal %s (57 lines, sha256 %s…), install tool %s sha256 %s, node %s pool %s\n", InstallJournal, JournalPrefix, ToolDir, ToolSHA256, ReservedNodeID, NodePool)
+	fmt.Fprintf(w, "binding: install journal %s (57 lines, %s), install tool %s sha256 %s, node %s pool %s\n", InstallJournal, journal, ToolDir, ToolSHA256, ReservedNodeID, NodePool)
+	fmt.Fprintf(w, "binding: route-account %s; node-prepare relay_project_percent %s\n", routeShape(in), relayShape(in))
 	fmt.Fprintf(w, "precondition: database %s (role %s) read-only snapshot: no undeleted machine, zero unreleased machine/checkpoint/snapshot/publication/transfer holds, no open checkpoint, exactly node %s\n", DatabaseName, DatabaseRole, ReservedNodeID)
-	fmt.Fprintf(w, "precondition: node revoked (--revocation revoked), or --revocation not-reached with a reviewed decision record under %s\n", Stage)
-	fmt.Fprintf(w, "step 01-node-stop: systemctl stop %s (exe %s/releases/%s/node-agent)\n", NodeUnit, ReleaseRoot, NodeAgentSHA256)
+	fmt.Fprintf(w, "precondition: node revoked (--revocation revoked: observed Revoked in that snapshot; no revocation step), or --revocation not-reached with a reviewed decision record under %s\n", Stage)
+	fmt.Fprintf(w, "precondition: %s active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; %s active and running, or inactive/dead\n", NodeUnit, HelperUnit)
+	fmt.Fprintf(w, "step 01-node-stop: systemctl stop %s (exe %s/releases/%s/node-agent); reset-failed if it is failed with no process\n", NodeUnit, ReleaseRoot, NodeAgentSHA256)
 	fmt.Fprintf(w, "step 02-helper-stop: systemctl stop %s\n", HelperUnit)
 	fmt.Fprintf(w, "step 03-forwarding-rollback: %s node network-recover --config %s (vmctl sha256 %s; boot %s only)\n", VMCTL, NetworkConfig, VMCTLSHA256, BootID)
 	fmt.Fprintf(w, "step 04-network-unit-stop: systemctl stop %s (no ExecStop)\n", NetworkUnit)
@@ -296,14 +534,33 @@ func PrintAllowlist(w io.Writer) {
 	}
 	fmt.Fprintf(w, "  %s: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload %s only if active\n", archiveStep(0), SSHUnit)
 	fmt.Fprintf(w, "step 11-units-unloaded: systemctl daemon-reload; %s must be not-found\n", strings.Join(installUnits, " "))
-	for _, a := range Accounts() {
-		fmt.Fprintf(w, "step 12-account-%s: userdel %s; groupdel %s if it remains (uid %d gid %d home %s shell %s; no files removed)\n", a.Name, a.Name, a.Name, a.UID, a.GID, a.Home, a.Shell)
+	for _, a := range Accounts(cpAccount(0, 0)) {
+		ids := fmt.Sprintf("uid %d gid %d", a.UID, a.GID)
+		if a.Name == CPUser {
+			ids = "uid and gid from the cp-prepare receipt (system IDs, bound in the manifest)"
+		}
+		fmt.Fprintf(w, "step 12-account-%s: userdel %s; groupdel %s if it remains (%s home %s shell %s; no files removed)\n", a.Name, a.Name, a.Name, ids, a.Home, a.Shell)
 	}
-	left := make([]string, 0, len(LeftInPlace))
+	left := make([]string, 0, len(LeftInPlace)+1)
 	for p, why := range LeftInPlace {
 		left = append(left, p+" ("+why+")")
 	}
 	sort.Strings(left)
-	fmt.Fprintf(w, "left in place: %s; PostgreSQL itself, %s, the release, candidate and kernel inputs\n", strings.Join(left, "; "), ObjectStoreUnit)
+	left = append(left, "PostgreSQL itself", ObjectStoreUnit, "the release and candidate inputs "+strings.Join(in.Inputs, " "), "the kernel inputs")
+	fmt.Fprintf(w, "left in place: %s\n", strings.Join(left, "; "))
 	fmt.Fprintf(w, "state: %s\n", StateDir)
+}
+
+func routeShape(in *Installation) string {
+	if in.SSHActive {
+		return "ssh.service was active and reloaded (journal reload ssh.service; no /run/sshd created)"
+	}
+	return "ssh.service was inactive (journal directory /run/sshd; no reload)"
+}
+
+func relayShape(in *Installation) string {
+	if in.RelayProjectPercent == 0 {
+		return "absent"
+	}
+	return fmt.Sprintf("%d (receipt and %s/node.json)", in.RelayProjectPercent, InputEtc)
 }

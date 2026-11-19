@@ -1,6 +1,8 @@
 // Command lab-m3-teardown is the one-run, exact-allowlisted teardown of the
-// persistent M3 installation on lab02 (execution-order step 4). See
-// docs/runbooks/m3-lab02-teardown.md.
+// persistent M3 installation on lab02 (execution-order step 4). This revision
+// (r3) is bound to the 19 November fresh installation (m3teardown.Current);
+// see docs/runbooks/m3-lab02-teardown.md and the fresh-cycle 2 teardown in
+// docs/runbooks/m3-lab02-fresh-cycle.md.
 package main
 
 import (
@@ -25,6 +27,7 @@ func main() {
 const usage = "usage: lab-m3-teardown allowlist | plan --boot-id ID --revocation revoked|not-reached [--database keep|drop] | apply --manifest-sha256 SHA | parent-compare --before FILE --after FILE"
 
 func run(args []string, out io.Writer) error {
+	m3teardown.Use(m3teardown.Current)
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -119,7 +122,8 @@ func run(args []string, out io.Writer) error {
 			rows = append(rows, row{e.Source, e.Target, e.Present, len(e.Inventory)})
 		}
 		return m3teardown.WriteJSON(out, map[string]any{
-			"manifest": m3teardown.StateDir + "/manifest.json", "manifest_sha256": sha, "entries": rows,
+			"installation": m.Installation, "manifest": m3teardown.StateDir + "/manifest.json", "manifest_sha256": sha, "entries": rows,
+			"control_plane_account": m.CPAccount, "relay_project_percent": m.RelayProjectPercent,
 			"install_journal": m.Journal, "install_receipts_sha256": m.ReceiptSHA256,
 			"control_plane": m.ControlPlane, "revocation": m.Revocation, "revocation_decision": m.Decision,
 			"database": m.Database, "ssh_service_active": m.SSHActive,
