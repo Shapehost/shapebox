@@ -86,6 +86,7 @@ func TestRebootRetirementCrashChild(t *testing.T) {
 			os.Exit(77)
 		}
 	}
+	armJournalDeath(t)
 	if _, e = retireRegisteredRootWithJournalHook(context.Background(), input.Policy, input.Execution, observe, hook); e != nil {
 		t.Fatal(e)
 	}
