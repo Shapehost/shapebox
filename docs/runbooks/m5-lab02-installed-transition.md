@@ -1467,6 +1467,13 @@ PR #494 at `203dab55`, reviewed without lab access after merging the base
   #492's wrappers are standard-library only and pin the installed
   `smoke-profile.json`. No G17 branch is pushed yet; its row and the
   recommended `SIZE_GIB` are consistent.
+- **Survey (#495, merged during this review).** Its fit table covers the
+  1024 MiB minimal shapes only. For the chosen shape, the 65,536 MiB image plus
+  G3's 16 GiB floor (81,920 MiB) would also fit the measured 89,058 MiB free on
+  the existing data XFS (about 7 GiB margin before W1's candidate build), and
+  the direct workspace needs 59,904 MiB there. That is a note for the
+  coordinator, not a change: M5-H11 (dedicated disk) stands, and moving the
+  image would change G3's and #483's image path.
 
 Fixed in review:
 
