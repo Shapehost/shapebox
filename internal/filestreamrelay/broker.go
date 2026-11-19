@@ -32,6 +32,11 @@ type peer struct {
 	// the connection. order bounds it to maxRetired, oldest first.
 	retired map[string]Request
 	order   []string
+	// head is the sequence of the oldest written request the node has not
+	// answered, whether its caller waits or gave up (0: none); headTimer
+	// enforces answerBound on it.
+	head      uint64
+	headTimer *time.Timer
 }
 
 // writeTimeout bounds one request frame write on a node connection.
@@ -39,8 +44,32 @@ const writeTimeout = 5 * time.Second
 
 // callBound is how long a call waits for the node's answer. When it passes
 // while the caller still waits, the node connection ends; a caller that gives
-// up first abandons only its own call. Tests shorten it.
+// up first abandons only its own call, which answerBound then covers. Tests
+// shorten it.
 var callBound = 30 * time.Second
+
+// NodeCallBound and NodeWriteBound are the node's own limits (nodeclient
+// file_stream_relay.go): it ends the work for each request NodeCallBound after it
+// starts the request, and gives up writing the answer after NodeWriteBound.
+const (
+	NodeCallBound  = 28 * time.Second
+	NodeWriteBound = 4 * time.Second
+)
+
+// answerMargin covers transit and scheduling around the node's limits.
+const answerMargin = 3 * time.Second
+
+// answerBound is the connection's liveness rule: the oldest written request
+// still unanswered answerBound after it became the oldest ends the connection,
+// whether its caller still waits or gave up. The node reads requests in order
+// and runs a few at a time, so a request can wait on the node behind earlier
+// ones; its clock therefore starts only once every earlier request was
+// answered, when the node has a free slot and starts it. A live node then
+// answers within NodeCallBound+NodeWriteBound, so a cancelled caller never
+// ends the connection of a live node, however slow its helper or long its
+// queue; a node that reads requests but never answers them is reconnected.
+// Tests shorten it.
+var answerBound = NodeCallBound + NodeWriteBound + answerMargin
 
 // maxRetired bounds the unanswered abandoned calls a connection remembers,
 // four times its pending limit. Beyond it the oldest is forgotten, and its
@@ -60,8 +89,49 @@ func (p *peer) retire(q Request) {
 	p.retired[q.ID] = q
 	p.order = append(live, q.ID)
 	if len(p.order) > maxRetired {
+		// A forgotten call's answer ends the connection when it arrives.
 		delete(p.retired, p.order[0])
 		p.order = p.order[1:]
+	}
+	p.watchHead()
+}
+
+// watchHead restarts the answerBound clock when the oldest unanswered written
+// request changes; the caller holds p.mu. Every pending entry was written:
+// Call adds it and writes it under p.mu.
+func (p *peer) watchHead() {
+	var oldest uint64
+	for _, e := range p.pending {
+		if oldest == 0 || e.q.Sequence < oldest {
+			oldest = e.q.Sequence
+		}
+	}
+	for _, q := range p.retired {
+		if oldest == 0 || q.Sequence < oldest {
+			oldest = q.Sequence
+		}
+	}
+	if oldest == p.head {
+		return
+	}
+	if p.headTimer != nil {
+		p.headTimer.Stop()
+		p.headTimer = nil
+	}
+	p.head = oldest
+	if oldest != 0 {
+		p.headTimer = time.AfterFunc(answerBound, func() { p.expire(oldest) })
+	}
+}
+
+// expire ends the connection when request head is still the oldest
+// unanswered one answerBound after it became the oldest.
+func (p *peer) expire(head uint64) {
+	p.mu.Lock()
+	due := p.head == head
+	p.mu.Unlock()
+	if due {
+		p.cancel()
 	}
 }
 
@@ -206,6 +276,12 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 			p.drain.Stop()
 		}
 		b.mu.Unlock()
+		p.mu.Lock()
+		if p.headTimer != nil {
+			p.headTimer.Stop()
+		}
+		p.head = 0
+		p.mu.Unlock()
 		c.CloseNow()
 		// Responses already read were delivered above; every other waiter
 		// fails now instead of at its deadline.
@@ -246,6 +322,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 			// other, then dropped (entry.done is nil).
 			delete(p.retired, r.ID)
 			entry, ok = pending{q: q}, true
+		}
+		if ok {
+			p.watchHead()
 		}
 		p.mu.Unlock()
 		if !ok {
@@ -332,6 +411,9 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	write, endWrite := context.WithTimeout(p.ctx, writeTimeout)
 	e := WriteJSON(write, p.conn, q)
 	endWrite()
+	if e == nil {
+		p.watchHead()
+	}
 	p.mu.Unlock()
 	if e != nil {
 		p.cancel()

@@ -137,7 +137,7 @@ func (c *Client) desktopRelaySession(parent context.Context, link relayLink, con
 			defer wg.Done()
 			defer func() { <-slots }()
 			response := desktoprelay.Response{ID: q.ID, RequestSHA256: hash}
-			call, end := context.WithTimeout(ctx, 8*time.Second)
+			call, end := context.WithTimeout(ctx, desktoprelay.NodeCallBound)
 			defer end()
 			switch {
 			case q.Discovery != nil:
@@ -241,7 +241,7 @@ func (c *Client) desktopRelaySession(parent context.Context, link relayLink, con
 					desktoprelay.Copy(streamCtx, guest, desktoprelay.Stream(streamCtx, data))
 				}()
 			}
-			write, endWrite := context.WithTimeout(ctx, 4*time.Second)
+			write, endWrite := context.WithTimeout(ctx, desktoprelay.NodeWriteBound)
 			defer endWrite()
 			if desktoprelay.WriteJSON(write, conn, response) != nil {
 				cancel()

@@ -129,7 +129,7 @@ func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, 
 			defer wg.Done()
 			defer func() { <-slots }()
 			response := filestreamrelay.Response{ID: q.ID, RequestSHA256: hash}
-			call, end := context.WithTimeout(ctx, 28*time.Second)
+			call, end := context.WithTimeout(ctx, filestreamrelay.NodeCallBound)
 			defer end()
 			switch {
 			case q.Discovery != nil:
@@ -275,7 +275,7 @@ func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, 
 					filestreamrelay.Copy(streamCtx, guest, filestreamrelay.Stream(streamCtx, data))
 				}()
 			}
-			write, endWrite := context.WithTimeout(ctx, 4*time.Second)
+			write, endWrite := context.WithTimeout(ctx, filestreamrelay.NodeWriteBound)
 			defer endWrite()
 			if filestreamrelay.WriteJSON(write, conn, response) != nil {
 				cancel()
