@@ -204,6 +204,9 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		return errQualificationExpired
 	}
 	if v.progress.Receipt == nil {
+		if v.smoke == nil {
+			return &RequestError{Retryable: true}
+		}
 		// Started is durable before the microVM runs.
 		if e := c.commitQualification(p, &v, func() { p.Started = true }); e != nil {
 			return e
