@@ -1331,6 +1331,178 @@ class ObserveTerminal(unittest.TestCase):
         self.assertIn('rows_rc=0', result.stdout)
 
 
+# observe-service-cgroups.sh reads /etc, /sys and /proc. The tests rewrite each
+# absolute path of those trees in the payload text to a temporary root (as the
+# fresh-cycle tests do) that models lab02 on 19 November: the helper main process
+# in its delegated supervisor leaf, the node and CP in their unit cgroups.
+FAKE_SYSTEMCTL_SHOW = r"""#!/usr/bin/python3
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ['FAKE_LAB_LOG'], 'a') as f:
+    f.write('systemctl ' + ' '.join(a) + '\n')
+assert a[0] == 'show' and a[1] == '-p', a
+units = json.loads(os.environ['FAKE_UNITS'])
+props, unit = a[2].split(','), a[-1]
+u = units.get(unit, {})
+for k in props:
+    v = str(u.get(k, ''))
+    print(v if '--value' in a else '%s=%s' % (k, v))
+"""
+FAKE_SHA256SUM_FILE = r"""#!/usr/bin/python3
+import hashlib, sys
+for p in sys.argv[1:]:
+    print('%s  %s' % (hashlib.sha256(open(p, 'rb').read()).hexdigest(), p))
+"""
+PROC_RE = re.compile(r'(?<![\w.$/-])/(?:etc|sys|proc)(?=/)')
+HELPER_UNIT = 'agents-cloud-helper.service'
+LAB_IDS = {'agents-cloud-control-plane.service': (39958, 987, 987, '/opt/agents-cloud/bin/control-plane'),
+           'agents-cloud-node.service': (40053, 61002, 61002, '/opt/agents-cloud-services/releases/x/node-agent'),
+           HELPER_UNIT: (40035, 0, 61002, '/opt/agents-cloud-services/releases/x/node-agent')}
+
+
+class ObserveServiceCgroups(unittest.TestCase):
+    PAYLOAD = QGA / 'observe-service-cgroups.sh'
+
+    def setUp(self):
+        self.base = Path(os.path.realpath(tempfile.mkdtemp(prefix='m3cg-')))
+        self.addCleanup(shutil.rmtree, self.base, True)
+        self.root, self.bin, self.log = self.base / 'root', self.base / 'bin', self.base / 'calls'
+        write(self.root / 'etc/hostname', 'agents-cloud-m0-02\n', 0o644)
+        write(self.root / 'sys/class/dmi/id/product_uuid', 'CB9D447F-5FC1-4E42-9358-4DB0D7925D83\n', 0o644)
+        write(self.root / 'proc/sys/kernel/random/boot_id', 'd7a1d856-0f6c-4926-9782-064907e41b68\n', 0o644)
+        for name, text in (('systemctl', FAKE_SYSTEMCTL_SHOW), ('sha256sum', FAKE_SHA256SUM_FILE),
+                           ('id', '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n')):
+            write(self.bin / name, text, 0o755)
+        self.units = {}
+        for unit, (pid, uid, gid, exe) in LAB_IDS.items():
+            cg = '/system.slice/' + unit + ('/supervisor' if unit == HELPER_UNIT else '')
+            self.unit(unit, pid)
+            self.proc(pid, uid, gid, exe, cg)
+            self.cgroup(cg, [pid])
+        self.cgroup('/system.slice/' + HELPER_UNIT, [], 'cpu memory pids')
+        for leaf in ('smoke', 'persistent'):
+            self.cgroup('/system.slice/%s/%s' % (HELPER_UNIT, leaf), [], 'cpu memory pids')
+        self.proc(1, 0, 0, '/usr/lib/systemd/systemd', '/init.scope')
+
+    def unit(self, unit, pid, cg=None):
+        self.units[unit] = {'Id': unit, 'LoadState': 'loaded', 'ActiveState': 'active', 'SubState': 'running',
+                            'MainPID': pid, 'ControlGroup': cg or '/system.slice/' + unit, 'NRestarts': 0,
+                            'ExecMainStartTimestamp': 'Wed 2026-11-18 06:35:27 UTC',
+                            'Delegate': 'yes' if unit == HELPER_UNIT else 'no'}
+
+    def proc(self, pid, uid, gid, exe, cg, cmdline=None):
+        d = self.root / 'proc' / str(pid)
+        write(d / 'cgroup', '0::%s\n' % cg, 0o644)
+        write(d / 'status', 'Name:\tx\nUmask:\t0077\nPPid:\t1\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\nVmRSS:\t1 kB\n'
+              % ((uid,) * 4 + (gid,) * 4), 0o644)
+        write(d / 'cmdline', '\0'.join(cmdline or [exe, '--config', '/etc/x.json']) + '\0', 0o644)
+        write(d / 'environ', 'DATABASE_URL=postgres://secret\0', 0o400)
+        target = self.root / exe.lstrip('/')
+        if not target.exists():
+            write(target, 'binary ' + exe, 0o555)
+        if not (d / 'exe').exists():
+            os.symlink(str(target), str(d / 'exe'))
+
+    def cgroup(self, cg, pids, subtree=''):
+        d = self.root / 'sys/fs/cgroup' / cg.lstrip('/')
+        write(d / 'cgroup.procs', ''.join('%d\n' % p for p in pids), 0o644)
+        write(d / 'cgroup.subtree_control', subtree + '\n', 0o644)
+
+    def send(self, **env):
+        text = PROC_RE.sub(lambda m: str(self.root) + m.group(0), self.PAYLOAD.read_text())
+        full = {'PATH': '%s:/usr/bin:/bin' % self.bin, 'LC_ALL': 'C', 'FAKE_LAB_LOG': str(self.log),
+                'FAKE_UNITS': json.dumps(self.units)}
+        full.update(env)
+        return subprocess.run(['/bin/bash', '-c', text], env=full, capture_output=True, text=True, timeout=60)
+
+    def section(self, out, unit):
+        return out.split('== %s\n' % unit, 1)[1].split('\n== ', 1)[0]
+
+    def test_refuses_another_host_before_any_read(self):
+        write(self.root / 'etc/hostname', 'agents-cloud-m0-01\n', 0o644)
+        result = self.send()
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertEqual(result.stdout, 'refused: not lab02 (hostname)\n')
+        self.assertFalse(self.log.exists())
+        write(self.root / 'etc/hostname', 'agents-cloud-m0-02\n', 0o644)
+        write(self.root / 'sys/class/dmi/id/product_uuid', '7D884427-4524-4109-A73B-FC847229A72D\n', 0o644)
+        self.assertIn('refused: not lab02 (SMBIOS UUID)', self.send().stdout)
+        self.assertFalse(self.log.exists())
+
+    def test_prints_the_lab02_delegated_helper_shape(self):
+        result = self.send()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        out = result.stdout
+        self.assertTrue(out.rstrip().endswith('observe_service_cgroups_done'), out)
+        helper = self.section(out, HELPER_UNIT)
+        self.assertIn('MainPID=40035\n', helper)
+        self.assertIn('ControlGroup=/system.slice/agents-cloud-helper.service\n', helper)
+        self.assertIn('NRestarts=0\n', helper)
+        self.assertIn('main_proc_cgroup=0::/system.slice/agents-cloud-helper.service/supervisor;\n', helper)
+        self.assertIn('main_status=Name: x;PPid: 1;Uid: 0 0 0 0;Gid: 61002 61002 61002 61002;\n', helper)
+        self.assertIn('main_cmdline=/opt/agents-cloud-services/releases/x/node-agent --config /etc/x.json \n', helper)
+        exe = self.root / 'opt/agents-cloud-services/releases/x/node-agent'
+        self.assertIn('main_exe=%s\n' % exe, helper)
+        self.assertIn('main_exe_sha256=%s\n' % sha(exe), helper)
+        # The unit cgroup holds no process; the supervisor leaf holds exactly the main PID.
+        self.assertIn('cgroup=/system.slice/agents-cloud-helper.service procs_count=0 subtree_control=[cpu memory pids]\n', helper)
+        self.assertIn('cgroup=/system.slice/agents-cloud-helper.service/supervisor procs_count=1 subtree_control=[]\n'
+                      '  pid=40035 PPid: 1;Uid: 0 0 0 0;Gid: 61002 61002 61002 61002; exe=%s' % exe, helper)
+        for leaf in ('smoke', 'persistent'):
+            self.assertIn('cgroup=/system.slice/agents-cloud-helper.service/%s procs_count=0' % leaf, helper)
+        for unit in ('agents-cloud-control-plane.service', 'agents-cloud-node.service'):
+            pid = LAB_IDS[unit][0]
+            sec = self.section(out, unit)
+            self.assertIn('main_proc_cgroup=0::/system.slice/%s;' % unit, sec)
+            self.assertIn('cgroup=/system.slice/%s procs_count=1' % unit, sec)
+            self.assertIn('  pid=%d ' % pid, sec)
+        owned = out.split('== every process in a cgroup the teardown treats as owned\n', 1)[1]
+        self.assertIn('owned_processes=3\n', owned)
+        self.assertNotIn('pid=1 ', owned)
+        self.assertIn('absent agents-cloud-helper-smoke\n', out)
+
+    def test_reads_no_environment_configuration_or_secret(self):
+        text = self.PAYLOAD.read_text()
+        for word in ('/environ', 'helper.json', 'node.json', 'control-plane.json', 'private', 'ticket', 'psql', 'runuser'):
+            self.assertNotIn(word, text)
+        result = self.send()
+        self.assertNotIn('secret', result.stdout)
+        # Read-only: systemctl is asked only to show, and nothing is redirected into a file.
+        calls = self.log.read_text().splitlines()
+        self.assertTrue(calls and all(c.startswith('systemctl show -p ') for c in calls), calls)
+        code = '\n'.join(l for l in text.splitlines() if not l.lstrip().startswith('#'))
+        self.assertNotRegex(code, r'(?<![<2])>\s*[^&\s]')
+        self.assertNotRegex(code, r'\b(rm|mv|kill|chmod|chown|mkdir|tee|touch|truncate|dd)\b')
+        self.assertEqual(re.findall(r'systemctl (\S+)', code), ['show'] * 3)
+
+    def test_unexpected_control_group_is_reported_not_walked(self):
+        self.unit(HELPER_UNIT, 40035, cg='/system.slice/other.service')
+        self.cgroup('/system.slice/other.service', [40035])
+        result = self.send()
+        helper = self.section(result.stdout, HELPER_UNIT)
+        self.assertIn('control_group_unexpected=[/system.slice/other.service] (tree not read)', helper)
+        self.assertNotIn('cgroup=/system.slice/other.service', result.stdout)
+        self.unit(HELPER_UNIT, 'x;id')
+        helper = self.section(self.send().stdout, HELPER_UNIT)
+        self.assertIn('main_pid_invalid\nmain_pid_none\n', helper)
+
+    def test_output_is_bounded(self):
+        many = list(range(50000, 50070))
+        for p in many:
+            self.proc(p, 0, 0, '/usr/bin/sleep', '/system.slice/%s/persistent' % HELPER_UNIT)
+        self.cgroup('/system.slice/%s/persistent' % HELPER_UNIT, many + [50070])
+        for i in range(40):
+            self.cgroup('/system.slice/%s/smoke/op%02d' % (HELPER_UNIT, i), [])
+        out = self.send().stdout
+        helper = self.section(out, HELPER_UNIT)
+        self.assertIn('/persistent procs_count=71 ', helper)
+        self.assertIn('  procs_truncated\n', helper)
+        self.assertEqual(helper.count('\ncgroup='), 32, helper)
+        self.assertTrue(helper.endswith('cgroups_truncated'), helper[-200:])
+        self.assertIn('owned_processes_truncated\n', out)
+        self.assertLess(len(out.splitlines()), 400)
+
+
 def runbook_pins():
     """`| `file` (note) | `sha256` |` rows of the runbook's QGA payload and helper pin table."""
     text = RUNBOOK.read_text()

@@ -74,11 +74,19 @@ func newFakeHost(e *Env) *fakeHost {
 		ObjectStoreUnit: {LoadState: "loaded", ActiveState: "active", SubState: "running", MainPID: storePID, FragmentPath: UnitDir + "/" + ObjectStoreUnit},
 		PostgresUnit:    {LoadState: "loaded", ActiveState: "active", SubState: "running", MainPID: pgPID, FragmentPath: "/usr/lib/systemd/system/postgresql@.service"},
 	}
-	ids := serviceIdentities()
+	// The installed helper.json names the smoke profile (see
+	// installedHelperConfig), so the real helper runs in its delegated
+	// supervisor cgroup: HelperSupervisorCgroup, not the unit cgroup.
+	ids := serviceIdentities(true)
 	mk := func(pid int, id ServiceIdentity) Process {
 		return Process{PID: pid, PPID: 1, UIDs: []uint32{id.UID, id.UID, id.UID, id.UID}, GIDs: []uint32{id.GID, id.GID, id.GID, id.GID}, StartTicks: uint64(pid) * 10, Exe: id.Exe, Cmdline: id.Cmdline, Cgroup: id.Cgroup}
 	}
 	h.procs = map[int]Process{cpPID: mk(cpPID, ids[CPUnit]), nodePID: mk(nodePID, ids[NodeUnit]), helperPID: mk(helperPID, ids[HelperUnit])}
+	// Written out, not taken from the code under test: where PrepareDelegatedCgroups
+	// puts the real helper (the 2043a18d fixture copied the tool's expectation here).
+	helper := h.procs[helperPID]
+	helper.Cgroup = "/system.slice/agents-cloud-helper.service/supervisor"
+	h.procs[helperPID] = helper
 	h.exeSHA = map[int]string{cpPID: ControlPlaneSHA256, nodePID: NodeAgentSHA256, helperPID: NodeAgentSHA256}
 	h.accounts = map[string]AccountState{}
 	for _, a := range Accounts() {
@@ -539,7 +547,7 @@ func newFixture(t *testing.T) *fixture {
 		release:                            f.file(release, "node-agent-binary", 0o555),
 		NetworkConfig:                      f.file(NetworkConfig, `{"version":1,"data_dir":"`+DataRoot+`","plan_sha256":"`+planSHA+`"}`, 0o600),
 		ConfigRoot + "/node.json":          f.file(ConfigRoot+"/node.json", `{"node":true}`, 0o600),
-		ConfigRoot + "/helper.json":        f.file(HelperConfig, `{"helper":true}`, 0o600),
+		ConfigRoot + "/helper.json":        f.file(HelperConfig, installedHelperConfig, 0o600),
 		ConfigRoot + "/ticket":             f.file(ConfigRoot+"/ticket", "ticket secret", 0o600),
 		ConfigRoot + "/smoke-profile.json": f.file(ConfigRoot+"/smoke-profile.json", `{"workspace":"`+RuntimeRoot+`/workspace"}`, 0o600),
 		ConfigRoot + "/server-ca.pem":      f.file(ConfigRoot+"/server-ca.pem", "server ca", 0o600),
@@ -590,6 +598,49 @@ func newFixture(t *testing.T) *fixture {
 	}
 	f.writeJournal(ExpectedJournal())
 	return f
+}
+
+// installedHelperConfig has the shape vmctl node service-apply writes
+// (generatedHelperConfig, internal/serviceinstall/apply.go at f0544afa) for
+// the 18 November plan, which sets smoke_profile_file. Values that do not
+// affect the teardown are synthetic.
+const installedHelperConfig = `{
+  "allowed_uid": 61002,
+  "preflight_config_file": "/etc/agents-cloud-services/preflight.json",
+  "runtime_capacity": {"vcpu": 2},
+  "runtime_trust_file": "/etc/agents-cloud-services/runtime-trust.json",
+  "smoke_profile_file": "/etc/agents-cloud-services/smoke-profile.json",
+  "socket_gid": 61002,
+  "socket_path": "/run/agents-cloud-helper/helper.sock"
+}`
+
+// setHelperConfig rewrites the installed helper.json and the install
+// journal's record of it, as if service-apply had written these bytes.
+func (f *fixture) setHelperConfig(text string, withProfile bool) {
+	f.t.Helper()
+	sha := f.file(HelperConfig, text, 0o600)
+	var done map[string]any
+	b, err := os.ReadFile(f.env.path(ServiceJournal + "/complete.json"))
+	if err != nil || json.Unmarshal(b, &done) != nil {
+		f.t.Fatal("complete.json", err)
+	}
+	var files []any
+	for _, x := range done["files"].([]any) {
+		r := x.(map[string]any)
+		switch r["path"] {
+		case HelperConfig:
+			r["sha256"] = sha
+		case HelperSmokeProfile:
+			if !withProfile {
+				os.Remove(f.env.path(HelperSmokeProfile))
+				continue
+			}
+		}
+		files = append(files, r)
+	}
+	done["files"] = files
+	os.Remove(f.env.path(ServiceJournal + "/complete.json"))
+	f.writeJSON(ServiceJournal+"/complete.json", done, 0o600)
 }
 
 func (f *fixture) decision(nodeID string) {

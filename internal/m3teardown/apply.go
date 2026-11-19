@@ -67,7 +67,7 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if m.Version != ManifestVersion || m.Scope != scope || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
 		return nil, errors.New("manifest is not bound to this teardown")
 	}
-	if !reflect.DeepEqual(m.Services, serviceIdentities()) {
+	if !reflect.DeepEqual(m.Services, serviceIdentities(m.HelperDelegated)) || !hexPin.MatchString(m.HelperConfigSHA256) {
 		return nil, errors.New("manifest service identities differ")
 	}
 	if m.Database != DatabaseKeep && m.Database != DatabaseDrop {
@@ -379,7 +379,9 @@ func (e *Env) verifyServiceGone(ctx context.Context, unit string) error {
 	if !stopped(u) || (u.LoadState != "loaded" && u.LoadState != "not-found") {
 		return fmt.Errorf("%s not stopped: %s/%s pid %d", unit, u.ActiveState, u.SubState, u.MainPID)
 	}
-	id := serviceIdentities()[unit]
+	// Exe and command line do not depend on the helper delegation; the
+	// unit cgroup check below covers the delegated children too.
+	id := serviceIdentities(false)[unit]
 	cg := "/system.slice/" + unit
 	procs, err := e.Host.Processes()
 	if err != nil {
@@ -452,7 +454,7 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 		return err
 	}
 	st[unit] = true
-	allowed, err := e.liveServices(ctx, st)
+	allowed, err := e.liveServices(ctx, m.Services, st)
 	if err != nil {
 		return err
 	}

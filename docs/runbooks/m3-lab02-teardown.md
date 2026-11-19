@@ -40,7 +40,7 @@ The tool refuses to plan or apply unless all of these match.
 | Tool directory | `/opt/agents-cloud-lab/m3-install-6754ca3c-20261118` (root `0700`). It holds exactly `m3_lab02_install.py` (`6754ca3c…`, `0400`), `m3-forward.pub` (root `0666`, the one key in `authorized_keys`) and, optionally, `test_m3_lab02_install.py` (`3b5c99ea…`) |
 | Tool-created trees | Each tree must be exactly its recorded shape. Every path, kind, owner and mode is fixed, and file hashes are bound to the receipts. Examples: `/etc/agents-cloud` root:987 `0750`; `private/` 987 `0700` with exactly `database-url`, `server.pem`, `server-key.pem`, `node-ca/{ca,ca-key}.pem`, `execution.key` and `bootstrap.token`; the fragment `2fd3c295…`; the CP unit `6178afe7…`; the binaries `186efc53…`, `47ea4c99…` and `5a629e1d…`; and Firecracker `9b15fcdc…` and jailer `86314fcb…`. `service-plan.json` (`c9f6710b…`) is the one product-written input |
 | Product installation | `network.json` and `service-install/complete.json` bind the installation. Every installed file is inside the product entries and unchanged since `service-apply`. The only unhashed secret input is `/etc/agents-cloud-services/ticket`. The network journal holds exactly this boot's `intent.json` and `complete.json` |
-| Services | CP `agents-cloud-control-plane.service` active and **enabled**, listening on 18443. Its exact process is `control-plane --config … --terminal-relay --desktop-relay --file-stream-relay` as 987:987. Node and helper are not enabled at boot. Each is either running its exact identity (`node-agent run …` as 61002, `node-agent helper …` as root:61002, both exe `5a629e1d…`), stopped, or waiting in `auto-restart` with no process (for example a revoked node agent). Network oneshot active/exited. No other link, drop-in or shadow fragment names these units |
+| Services | CP `agents-cloud-control-plane.service` active and **enabled**, listening on 18443. Its exact process is `control-plane --config … --terminal-relay --desktop-relay --file-stream-relay` as 987:987. Node and helper are not enabled at boot. Each is either running its exact identity (`node-agent run …` as 61002, `node-agent helper …` as root:61002, both exe `5a629e1d…`), stopped, or waiting in `auto-restart` with no process (for example a revoked node agent). Cgroups: the CP and node main processes are in exactly `/system.slice/<unit>`. The helper main process is in exactly `/system.slice/agents-cloud-helper.service/supervisor` when the installed `helper.json` sets `smoke_profile_file` to `/etc/agents-cloud-services/smoke-profile.json` (the 18 November installation does), otherwise in exactly its unit cgroup; plan derives this from `helper.json`, requires those bytes and the smoke profile to be the ones the product install journal records, and binds the result into the manifest (`helper_delegated_cgroup`, `services`). No other process may be anywhere in these cgroups Network oneshot active/exited. No other link, drop-in or shadow fragment names these units |
 | Accounts | `ac-m3-forward` 999:988 (home `/var/lib/agents-cloud-m3-forward`), `agents-cloud-cp` 987:987 (`Agents Cloud control plane`, `/nonexistent`), `agents-cloud` 61002:61002 (`/nonexistent`). All use `/usr/sbin/nologin`, with no other name on the IDs, no supplementary memberships, no subordinate IDs and no mail spool |
 | Database | Database `ac_m3_fc288b41952c`, owned by role `ac_m3_1bb86ccdff71`. The role can log in, is not privileged, owns only this database and is a member of no role |
 
@@ -51,8 +51,12 @@ fragment. Since the [fresh-cycle runbook](m3-lab02-fresh-cycle.md) re-pins the
 live install tool for a new installation, these tests read frozen copies of the
 18 November inputs in `internal/m3teardown/testdata/install-20261118/` (the tool
 `6754ca3c…`, its tests `3b5c99ea…`, the installation runbook revision
-`b2cd9421…` and the unit and sysusers files). The build pin below is unchanged:
-the binary is built from `git archive` of `2043a18d…`, not from the working tree.
+`b2cd9421…` and the unit and sysusers files). The binary is built from
+`git archive` of a reviewed merge commit, not from the working tree. The current
+revision is **r2** (`<TEARDOWN_R2_MERGE>`, see [step 1](#procedure-for-the-reviewed-lab-run)).
+The first revision, `2043a18d…` (`421c981e…`), refused the 19 November plan
+because it expected the helper in its unit cgroup
+([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md)); do not use it.
 
 ## Preconditions (before staging the tool)
 
@@ -155,30 +159,33 @@ Use the established path: strict SSH to the parent, `virsh domuuid` pinned to
 anything on lab01, on the parent (beyond read-only observation) or on the
 witness endpoint.
 
-1. Build from the reviewed merge commit of #419,
-   `2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7`, in a disposable
-   `golang:1.27.3` container. Use `git archive`, so neither a working tree nor
-   VCS stamping can change the bytes:
+1. Build revision r2 from the reviewed merge commit of the teardown cgroup
+   fix, `<TEARDOWN_R2_MERGE>` (full 40 hex), in a disposable `golang:1.27.3`
+   container. Use `git archive`, so neither a working tree nor VCS stamping can
+   change the bytes:
 
    ```sh
-   git archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm golang:1.27.3 sh -c \
+   git archive <TEARDOWN_R2_MERGE> | docker run -i --rm golang:1.27.3 sh -c \
      'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > lab-m3-teardown
    sha256sum lab-m3-teardown
    ```
 
-   The expected SHA-256 is
-   `421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4`. Three
-   independent builds of this tree produced it. If the hash differs, stop.
+   The expected SHA-256 is `<pinned at merge>`; the reviewer fills it from
+   independent builds of the merge commit. If the hash differs, stop.
    Building from a later revision needs its own review, and a new pin here.
-   Use the first 12 hex digits of the commit (`2043a18de000`) as `<rev12>`
-   below.
+   The binary directory is `teardown-r2` (the fresh-cycle payloads name it).
+   The first revision (`2043a18d…`, `421c981e…`, directory
+   `teardown-2043a18de000`) refused the 19 November plan and stays unused in
+   the stage.
 
 2. Take the parent "before" observation with the private `parent-observe.py`
    collector.
 3. Stage the tool:
    1. Create the root `0700` stage `/opt/agents-cloud-lab/m3-teardown-20261118`
-      and a root `0700` `teardown-<rev12>/` inside it.
+      and a root `0700` `teardown-r2/` inside it. After the refused 19 November
+      plan the stage exists: add only `teardown-r2/` (fresh-cycle
+      [B.2r](m3-lab02-fresh-cycle.md#b2r-rerun-after-the-refused-19-november-plan)).
    2. Deliver the binary through UUID-checked QGA as root, mode `0500`,
       single-link.
    3. Verify its hash in a separate QGA call.
@@ -191,7 +198,7 @@ witness endpoint.
    inventories, including credential-file hashes, so never publish it.
 
    ```sh
-   T=/opt/agents-cloud-lab/m3-teardown-20261118/teardown-<rev12>/lab-m3-teardown
+   T=/opt/agents-cloud-lab/m3-teardown-20261118/teardown-r2/lab-m3-teardown
    "$T" plan --boot-id d7a1d856-0f6c-4926-9782-064907e41b68 --revocation revoked
    # or: --revocation not-reached; add --database drop only by decision
    ```
@@ -205,7 +212,10 @@ witness endpoint.
      `machines_not_deleted: 0` and every hold `0`;
    - `install_secret_inputs_unhashed` is exactly
      `["/etc/agents-cloud-services/ticket"]`;
-   - `database` and `revocation` are the reviewed choices.
+   - `database` and `revocation` are the reviewed choices;
+   - `helper_delegated_cgroup` is `true` and `services` names the helper cgroup
+     `/system.slice/agents-cloud-helper.service/supervisor` and the CP and node
+     cgroups `/system.slice/<unit>`.
 
    Also review `orphaned_ownership_after_account_removal`. It is expected to be
    empty. The three root-owned `/run` entries with GID 61002 recorded in step
@@ -271,8 +281,9 @@ but no completion continues only from a recognized state:
 An interrupted `network-recover` that leaves neither the prepared nor the
 rolled-back state is refused for coordinator review. Never delete step records,
 anchors, `.creating` directories or the dump to force a retry. A refused `plan`
-writes nothing but the empty state directory and lock, so it can be repeated
-after the cause is resolved. A manifest makes the tool one-run: after a refused
+writes nothing but the state directory and its empty lock; the next plan reuses
+both (`TestPlanRepeatsOnRefusedPlanLeftovers`), so it can be repeated after the
+cause is resolved and reviewed. A manifest makes the tool one-run: after a refused
 `apply`, review the step journal before anything else.
 
 ## Decisions
@@ -378,6 +389,28 @@ The package test binary also ran `TestRealPostgresAdapter` inside a
   Separate tests cover a fragment that changes another account's effective
   `sshd` settings (refused after the fragment alone moved, and refused again
   on resume), a tampered completed dump, and a manifest free of secret bytes.
+- **Helper cgroup (r2):** the fixture now models the real helper: `helper.json`
+  in the shape `service-apply` writes, with `smoke_profile_file`, and the
+  helper main process in `…/agents-cloud-helper.service/supervisor`, written out
+  rather than taken from the code under test. The `2043a18d` tool fails its own
+  plan/apply tests on that fixture with the lab02 message (`… main process 3003
+  is not the exact service identity`). `TestPlanAcceptsLab02DelegatedHelper`
+  plans and applies the lab02 shape; `TestPlanAcceptsUndelegatedHelper` keeps
+  the unit cgroup when the key is absent. `TestHelperCgroupLookalikesRefused`
+  refuses 28 variants without writing a manifest: `supervisor2`, `super`,
+  deeper nesting, `smoke`/`persistent`, a sibling unit's `supervisor`, the node
+  unit, another slice, the unit cgroup while the profile is set, `supervisor`
+  without the profile, a second process in `supervisor` (with or without the
+  main PID there), a different exe, UID, GID, exe hash or argv, the CP or node in
+  a `supervisor` child, a wrong, empty or non-string profile path, helper bytes
+  the journal does not record, a profile key without the installed profile and
+  the reverse, and an unprotected or missing `helper.json`.
+  `TestApplyRechecksDelegatedHelper` refuses apply (nothing stopped or moved)
+  when the helper later sits elsewhere, or the manifest's delegation flag
+  disagrees with its identities. `TestHelperStopRequiresNoDelegatedResidue`
+  refuses a process left in `supervisor` after the helper stop.
+  `TestHelperDelegationMatchesProduct` pins the product source lines that place
+  the helper and the node/CP unit settings that keep them in their unit cgroup.
 - **Real adapters:**
   - out-of-scope `systemctl`, unit, account, database, dump-path and `sshd`
     queries are refused before execution;

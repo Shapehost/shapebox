@@ -123,6 +123,7 @@ func run(args []string, out io.Writer) error {
 			"install_journal": m.Journal, "install_receipts_sha256": m.ReceiptSHA256,
 			"control_plane": m.ControlPlane, "revocation": m.Revocation, "revocation_decision": m.Decision,
 			"database": m.Database, "ssh_service_active": m.SSHActive,
+			"services": m.Services, "helper_delegated_cgroup": m.HelperDelegated, "helper_config_sha256": m.HelperConfigSHA256,
 			"install_secret_inputs_unhashed":           m.InstallSecretInputs,
 			"orphaned_ownership_after_account_removal": m.OrphanedOwnership, "applied": false,
 		})

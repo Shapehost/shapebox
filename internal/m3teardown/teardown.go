@@ -89,12 +89,42 @@ type ServiceIdentity struct {
 
 func nodeAgentExe() string { return ReleaseRoot + "/releases/" + NodeAgentSHA256 + "/node-agent" }
 
-func serviceIdentities() map[string]ServiceIdentity {
+// HelperSupervisorCgroup is the one delegated child cgroup the helper moves
+// its own main process into before it serves, when its installed
+// configuration names the smoke profile. At the installed release f0544afa:
+//   - internal/serviceinstall/apply.go:450 writes
+//     "smoke_profile_file": HelperSmokeProfile into helper.json whenever the
+//     service plan has a smoke profile (the 18 November plan has one);
+//   - cmd/node-agent/helper.go:44-53 calls hostruntime.PrepareDelegatedCgroups
+//     before localhelper.Serve when that key is set;
+//   - internal/hostruntime/cgroup_linux.go:159-183 writes the helper's own PID
+//     into <DelegatedCgroupRoot>/supervisor, and verifyDelegatedCgroups
+//     (:198-206) refuses to serve unless /proc/self/cgroup is exactly
+//     "0::/system.slice/agents-cloud-helper.service/supervisor".
+//
+// The helper unit has Delegate=cpu memory pids and runs as root, so it can
+// do this. The node unit (User=61002, ProtectControlGroups=yes, no Delegate)
+// and the control-plane unit (User=agents-cloud-cp, ProtectControlGroups=yes,
+// no Delegate) cannot leave their unit cgroup, so they keep it exactly.
+const (
+	HelperSupervisorCgroup = "/system.slice/" + HelperUnit + "/supervisor"
+	HelperSmokeProfile     = ConfigRoot + "/smoke-profile.json"
+)
+
+// serviceIdentities returns the exact identities. helperDelegated is derived
+// at plan time from the installed helper.json (see helperDelegation) and is
+// bound into the manifest: the helper main process is then required in
+// exactly HelperSupervisorCgroup, otherwise in exactly its unit cgroup.
+func serviceIdentities(helperDelegated bool) map[string]ServiceIdentity {
 	agent := nodeAgentExe()
+	helperCgroup := "/system.slice/" + HelperUnit
+	if helperDelegated {
+		helperCgroup = HelperSupervisorCgroup
+	}
 	return map[string]ServiceIdentity{
 		CPUnit:     {CPUnit, ControlPlaneExe, ControlPlaneSHA256, []string{ControlPlaneExe, "--config", CPConfig, "--terminal-relay", "--desktop-relay", "--file-stream-relay"}, CPUID, CPGID, "/system.slice/" + CPUnit},
 		NodeUnit:   {NodeUnit, agent, NodeAgentSHA256, []string{agent, "run", "--ensure-enrolled", "--config", NodeCredentials + "/node.json"}, NodeUID, NodeGID, "/system.slice/" + NodeUnit},
-		HelperUnit: {HelperUnit, agent, NodeAgentSHA256, []string{agent, "helper", "--config", HelperConfig}, 0, NodeGID, "/system.slice/" + HelperUnit},
+		HelperUnit: {HelperUnit, agent, NodeAgentSHA256, []string{agent, "helper", "--config", HelperConfig}, 0, NodeGID, helperCgroup},
 	}
 }
 
@@ -138,6 +168,8 @@ type Manifest struct {
 	Catalog             DatabaseCatalog              `json:"database_catalog"`
 	ControlPlane        ControlPlaneState            `json:"control_plane"`
 	Services            map[string]ServiceIdentity   `json:"services"`
+	HelperDelegated     bool                         `json:"helper_delegated_cgroup"`
+	HelperConfigSHA256  string                       `json:"helper_config_sha256"`
 	Units               map[string]UnitState         `json:"units"`
 	Unrelated           map[string]UnitState         `json:"unrelated_units"`
 	SSHActive           bool                         `json:"ssh_service_active"`
@@ -313,7 +345,7 @@ func ownedReason(p Process, ancestor bool) string {
 // liveServices validates every installation service that has not been
 // stopped by this run: an active unit must run exactly its identity; a unit
 // already stopped must have no main process. It returns the allowed PIDs.
-func (e *Env) liveServices(ctx context.Context, mustBeStopped map[string]bool) (map[int]uint64, error) {
+func (e *Env) liveServices(ctx context.Context, ids map[string]ServiceIdentity, mustBeStopped map[string]bool) (map[int]uint64, error) {
 	allowed := map[int]uint64{}
 	procs, err := e.Host.Processes()
 	if err != nil {
@@ -323,7 +355,6 @@ func (e *Env) liveServices(ctx context.Context, mustBeStopped map[string]bool) (
 	for _, p := range procs {
 		byPID[p.PID] = p
 	}
-	ids := serviceIdentities()
 	for _, unit := range []string{CPUnit, NodeUnit, HelperUnit} {
 		u, err := e.Host.Unit(ctx, unit)
 		if err != nil {
@@ -338,8 +369,9 @@ func (e *Env) liveServices(ctx context.Context, mustBeStopped map[string]bool) (
 		if u.SubState != "running" || u.MainPID <= 1 {
 			return nil, fmt.Errorf("%s is not running steadily: %s pid %d", unit, u.SubState, u.MainPID)
 		}
+		id, known := ids[unit]
 		p, ok := byPID[u.MainPID]
-		if !ok || !sameIdentity(p, ids[unit]) {
+		if !known || !ok || !sameIdentity(p, id) {
 			return nil, fmt.Errorf("%s main process %d is not the exact service identity", unit, u.MainPID)
 		}
 		if sha, err := e.Host.ExeSHA256(p.PID); err != nil || sha != ids[unit].ExeSHA256 {
@@ -646,7 +678,7 @@ func (e *Env) guard(ctx context.Context, m *Manifest, mustBeStopped map[string]b
 	if err := e.checkUnrelated(ctx, m); err != nil {
 		return err
 	}
-	allowed, err := e.liveServices(ctx, mustBeStopped)
+	allowed, err := e.liveServices(ctx, m.Services, mustBeStopped)
 	if err != nil {
 		return err
 	}
