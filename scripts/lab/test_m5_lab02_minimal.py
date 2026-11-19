@@ -144,6 +144,10 @@ class Pins(unittest.TestCase):
         self.assertIn('\nB=/var/lib/agents-cloud/linux-images\n', text('minimal-admission.sh'))
         self.assertIn('-ge 12582912 ]] || fail', builder)
         self.assertIn('-ge 4194304 ]] || fail', builder)
+        # The admission floors are the builder's own (free data and MemAvailable, in KiB).
+        admission = text('minimal-admission.sh')
+        self.assertIn("CHECK=data_free_12gib check test \"$(df -Pk /var/lib/agents-cloud | awk 'NR==2 {print $4}')\" -ge 12582912\n", admission)
+        self.assertIn("CHECK=mem_available_4gib check test \"$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)\" -ge 4194304\n", admission)
         self.assertIn("'agents-cloud-linux-image-*'", text('minimal-admission.sh'))
         self.assertIn('--unit="agents-cloud-linux-image-${run##*-}"', builder)
 

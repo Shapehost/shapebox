@@ -1425,6 +1425,77 @@ After the user decided M5-H3 (minimal) and M5-H11 (dedicated disk of about
 5. Gap list: G3 row, new G16 and G17, wave 4b; human inputs M5-H3 and M5-H11
    decided.
 
+### Independent review of the minimal profile revision (19 November)
+
+PR #494 at `203dab55`, reviewed without lab access after merging the base
+(#491, #492, #493). Checked and confirmed:
+
+- **Floors.** `disk_mib` 3072: `validateDiskArtifactBudget`
+  (`artifact_bounds.go:26-41`) refuses root + data above `disk_mib`, and the
+  builder truncates to exactly 2 GiB + 1 GiB (`build-linux-rootfs.sh:394-395`).
+  `snapshot_mib` 512: `qualificationConfigurationFits` requires the reserve to
+  equal `disk + snapshot` (`qualification_lane.go:333`) and
+  `qualificationArtifactsFit` counts 160 + 17 MiB plus Firecracker, jailer,
+  kernel, root, data and Firecracker again (`profileArtifacts`,
+  `persistent_boot.go:5-11`), matching `qualification_fit()`; `node-prepare`
+  refuses before its first journal entry. Elsewhere `snapshot_mib` only
+  relaxes checks when smaller (`persistent_linux.go:45`). Shape digest
+  `0881026e…` re-derived with Go 1.27.3 (`runtimeprofile.Shape.SHA256`).
+- **Memory 512** is unmeasured (see the [shape row](#the-shape-the-smallest-the-proof-runs-on));
+  journald's 32 MiB cap is in the builder (`:384`). The risk of an OOM after
+  E.2a is low (the successor resumes the same memory image), and J.2 detects
+  one that hits the probe unit; E.2a sits before the checkpoint (E.4) and
+  before every M5-H6 irreversible step (the first is F.3).
+- **Sizing** re-derived with the report's `4M + 12c + 1792 + I`: every CP,
+  helper, need and image figure holds. The `SIZE_GIB` columns mixed rows with
+  and without the stated 1 GiB spare; corrected (chosen 72 / 84).
+- **Network rebind.** CP refusal `checkpointNetworkQualified`/`Source`
+  (`internal/machines/checkpoint_network.go`, called at `checkpoint.go:130` and
+  `checkpoint_resume.go:42`); helper `checkpointNetworkReady`
+  (`internal/hostruntime/checkpoint_network.go:20`) needs the `network-rebind-v1`
+  capability, announced only with `--firecracker-network-rebind`
+  (`cmd/guest-agent/main.go:26`); the desktop unit lacks it
+  (`build-desktop-rootfs.sh:295`); the builder's `--network-rebind` writes it
+  (`build-linux-rootfs.sh:342-344`). The pinned builder bytes `572104ed…` and its
+  four siblings equal the 16 November builder (`snapshot-builder-terminal.json`,
+  source `59418209`), which built `candidate-YtRcg9uJ` with the exact
+  network-rebind profile, **but in local-snapshot-cache mode**: all three online
+  attempts that day failed on snapshot HTTP 502/503. B.3 runs online (stated
+  above); a fetch failure stops B.3 without harm.
+- **G4/G5/G7.** #483's `fault-quota-set.sh` derives `need` from the manifest
+  (3648, limit 1824, floor 8064); #487 binds `m5-desktop-runtime/service-agent`;
+  #492's wrappers are standard-library only and pin the installed
+  `smoke-profile.json`. No G17 branch is pushed yet; its row and the
+  recommended `SIZE_GIB` are consistent.
+
+Fixed in review:
+
+1. `minimal-verify.sh` did not bind the candidate to the pinned builder: the
+   manifest check excludes `inputs`, so a candidate from other builder bytes
+   writing the same manifest printed `CANDIDATE_OK`, and a package-cache-only
+   build writes the same manifest. New checks `builder_inputs_pinned`,
+   `manifest_inputs_pinned` and `no_cache`.
+2. `SIZE_GIB` table (above).
+3. Qualification records but does not require `NetworkRebind`
+   (`runner_linux.go:322`): text corrected; `minimal-verify.sh` is the guard.
+4. E.2a accepted a timed-out or canceled exec; it now requires what
+   `m5_continuity.py` requires. A test runs the gate exactly as printed here.
+   J.2a records the same read after the transition.
+5. The G7 row's `desktop_fixture` import claim was stale after #492.
+
+Tests after the review: G3 `test_m5_lab02_install` 60 OK under Python 3.12
+(`python:3.12-slim`, as root and as uid 1000, so the 4 payload tests also ran);
+`test_m5_lab02_minimal` 21 OK under `/usr/bin/python3` 3.9 and `/bin/bash`
+3.2; `test_m5_lab02_observe` 56, `test_m5_continuity` 24, `test_m3_lab02_fresh`
+77, `test_m5_lab02_disk_survey` 17, `test_m5_delivery_payloads` 23 OK; `bash -n`
+on every `m5_lab02/*.sh`, `m5_lab02_install/*.sh` and the builder. Mutations,
+each in its own copy with an unmutated baseline that passes: the PR's 26 plus
+15 new (kernel omitted from `qualification_fit`, stage rerun, builder-unit and
+teardown-receipt checks, embedded agent, the 4 new verify checks with BusyBox,
+4 E.2a gate bounds): 40 killed; the survivor (admission's 12 GiB free floor
+lowered) is now killed by a test that binds both admission floors to the
+builder's.
+
 ## Review corrections (19 November)
 
 An independent review of PR #480 at `28326657` checked every cited source line
