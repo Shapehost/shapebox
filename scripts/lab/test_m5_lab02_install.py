@@ -396,6 +396,19 @@ class ConfigTests(unittest.TestCase):
         self.assertIn('installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)', go('internal/localhelper/server.go'))
         self.assertIn('No full-copy fallback', go('internal/hostruntime/storage_linux.go'))
 
+    def test_node_state_is_where_the_g5_observation_payload_reads_it(self):
+        # #487: observe-qualification.sh accepts STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent
+        # (prepended in D.8); the installer binds <data_dir>/service-agent (apply.go).
+        state = str(tool.DATA / 'service-agent')
+        self.assertEqual(state, '/var/lib/agents-cloud/m5-desktop-runtime/service-agent')
+        self.assertEqual(tool.node_config('a' * 32)['state_directory'], state)
+        self.assertEqual(tool.installer_config('3' * 64)['data_dir'], str(tool.DATA))
+        self.assertIn('state := filepath.Join(p.Config.Installer.DataDir, "service-agent")', go('internal/serviceinstall/apply.go'))
+        observe = (LAB / 'm5_lab02' / 'observe-qualification.sh').read_text()
+        self.assertIn('  %s) S=%s ;;' % (state, state), observe)
+        runbook = go('docs/runbooks/m5-lab02-installed-transition.md')
+        self.assertIn('observe-qualification.sh" STATE=%s;' % state, runbook)
+
     def test_control_plane_config_fields_exist_in_strict_go_config(self):
         source = go('internal/config/config.go')
         for field in tool.control_plane_config():

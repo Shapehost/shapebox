@@ -414,10 +414,13 @@ PR, the forwarding key and SSH user `ac-m5-forward`):
 | D.7 | `vmctl user …` | `node-capacity.json` and `project-quota.json` are the receipt's `cp_node_capacity` and `cp_project_quota`, copied, never typed |
 | D.8 | `node-apply.sh ATTEMPT=replay` | replay with **release A's vmctl** (the payload checks `VMCTL_SHA` and `apply-verify` checks the installed vmctl is release A's): replay recomputes `helper.json` from the plan, and a different binary's output makes it refuse. Expect `replayed: true` and the same policy everywhere |
 
-The read-only observation payloads (G5) must read the node state from
-`/var/lib/agents-cloud/m5-desktop-runtime/service-agent`, not
-`/var/lib/agents-cloud/service-agent`, and the workspace from the installed
-smoke profile.
+The read-only observation payloads (G5, #487) read the node state from
+`/var/lib/agents-cloud/m5-desktop-runtime/service-agent` (D.8 prepends it as
+`STATE`), which is exactly where this install puts it: the tool's `node.json`
+`state_directory` is `<data_dir>/service-agent`, and the installer creates that
+directory there (`internal/serviceinstall/apply.go:149`). They read the
+workspace from the installed smoke profile. A test binds the tool's path to the
+one `observe-qualification.sh` accepts.
 
 <a id="sizing"></a>Sizing, from the admission checks (one desktop machine of
 the 2048/512/6144/6144 shape; copy unit `memory_mib + disk_mib + 64` = 8256 MiB,
