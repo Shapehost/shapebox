@@ -6,6 +6,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/ccycv/agents-cloud/internal/noderelaytest"
 	"github.com/coder/websocket"
 	"net/http"
 	"net/http/httptest"
@@ -372,5 +373,87 @@ func TestBrokerDrainingConnectionsBounded(t *testing.T) {
 			t.Fatal("draining bound", live, draining)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// A caller that gives up while its request frame is being written must not
+// close the node connection every other request shares: coder/websocket
+// closes a connection whose write context ends before the write returns. The
+// listener pauses the broker's write after the frame reached the node.
+func TestCallerCancelDuringWriteKeepsSharedConnection(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	b := New(ctx)
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
+		if e == nil {
+			_ = b.ServeNode(r.Context(), "node-a", c, func(context.Context) error { return nil })
+		}
+	}))
+	pause := noderelaytest.Wrap(srv.Listener)
+	srv.Listener = pause
+	srv.Start()
+	t.Cleanup(func() { pause.Resume(); b.Close(); srv.Close() })
+	node, _, e := websocket.Dial(ctx, "ws"+strings.TrimPrefix(srv.URL, "http"), &websocket.DialOptions{Subprotocols: []string{Subprotocol}, CompressionMode: websocket.CompressionDisabled})
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { node.CloseNow() })
+	var p *peer
+	for end := time.Now().Add(2 * time.Second); p == nil; time.Sleep(time.Millisecond) {
+		b.mu.Lock()
+		p = b.peers["node-a"]
+		b.mu.Unlock()
+		if p == nil && time.Now().After(end) {
+			t.Fatal("peer not registered")
+		}
+	}
+	q := fixtureRequest(t)
+	pause.Pause()
+	callCtx, stop := context.WithCancel(ctx)
+	done := make(chan error, 1)
+	go func() { _, e := b.Call(callCtx, "node-a", q); done <- e }()
+	select {
+	case <-pause.Sent:
+	case <-ctx.Done():
+		t.Fatal("request not written")
+	}
+	stop()
+	pause.Resume()
+	if e = <-done; !errors.Is(e, ErrUnknown) {
+		t.Fatal("canceled dispatched call", e)
+	}
+	first, e := ReadRequest(ctx, node)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = WriteResponse(ctx, node, response(first)); e != nil {
+		t.Fatal("late answer to the canceled call", e)
+	}
+	go func() {
+		r, e := b.Call(ctx, "node-a", q)
+		if e == nil && r.Discovery == nil {
+			e = ErrInvalid
+		}
+		done <- e
+	}()
+	next, e := ReadRequest(ctx, node)
+	if e != nil {
+		t.Fatal("shared connection closed by a canceled caller", e)
+	}
+	if next.Sequence != 2 {
+		t.Fatal("sequence", next.Sequence)
+	}
+	if e = WriteResponse(ctx, node, response(next)); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal("request after a canceled caller", e)
+	}
+	b.mu.Lock()
+	same := b.peers["node-a"] == p && p.ctx.Err() == nil
+	b.mu.Unlock()
+	if !same {
+		t.Fatal("connection replaced or ended")
 	}
 }

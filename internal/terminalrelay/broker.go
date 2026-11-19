@@ -349,7 +349,11 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 	q.Sequence = p.sequence
 	item.request = q
 	b.mu.Unlock()
-	writeCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+	// The connection is shared by every request to the node, and
+	// coder/websocket closes it when the write context ends mid-write, so the
+	// frame is written under the connection's own context and a fixed bound,
+	// never the caller's: a caller that gives up only stops waiting below.
+	writeCtx, stop := context.WithTimeout(p.ctx, 5*time.Second)
 	e = WriteRequest(writeCtx, p.conn, q)
 	stop()
 	<-p.writeGate
