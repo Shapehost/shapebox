@@ -150,3 +150,28 @@ Accepting an ordinary source cleanup (`CompleteOrdinaryResumeCleanup`) deletes t
 - **Host inventory (`reboot_inventory_ordinary_cleanup_linux.go`).** `ordinary-resume-cleanups` is now a supported family. An owner holding it is accepted only as the exact closure of one completed cleanup of its single failed ordinary resume: the receipt; the plan and its 3n shards by digest; execution records in executor order (`ordinaryCleanupProgressStep`), the latest producing the receipt; the source chain rebuilt from the retained records with the executor's own rule (`ordinaryCleanupChainFrom`) and the plan totals (`ordinaryCleanupPlanChainFrom`); every store collection the cleanup performed (`checkpoint.ValidateOrdinaryTerminalCollectionSnapshot` for the terminal checkpoint, `checkpoint.ValidateCollectionSnapshot` for accepted predecessors), with retained provenance and the failed claimant's untouched `resume_claimed` ownership; the absence of every shard tree and of any entry in `persistent-disks`, `checkpoint-captures` and `ordinary-resume-quarantine`; and the failed-copy disposal's preserved objects bound to the objects the cleanup plan pinned before removing them. Staged, foreign, orphan, nested, second-cleanup and later-execution records refuse. Every record is an owner-private node, so typed collection removes them with the owner.
 - **Collection (version 2 `RebootCollectionCommand`).** `AdmitRebootCollection` on a cleaned owner of a fresh confirmed registration creates version 2 authority: `CleanedOwner` binds the cleanup operation, the typed result digest and the raw record digest (checked against the graph by `ValidFor`), there is no retirement and the reservation set is empty. The row names `cleanup_operation_id` instead of `retirement_operation_id` (exactly one, enforced by a check constraint; an insert trigger requires an accepted cleanup of that machine, released and never fenced). Every grant and the completion recheck the cleaned preconditions and the exact binding. Completion records the receipt and releases nothing. On the node, `CollectRegisteredRoot` refuses if any retirement journal names the machine or its owner; when no registry entry exists yet it creates the same root fence a retirement would, inside the pinned inventory and before its intent (an interrupted empty entry is recovered as retirement does). The quarantine, deletion and receipt steps are the existing ones.
 - **Order with peers.** Either order works: collecting the cleaned owner first leaves the peer retirable from a fresh registration; retiring the peer first leaves the cleaned owner collectable on the same registry. A registration that still shows a collected cleaned owner refuses.
+
+## Transition history: refused, cross-generation (source level)
+
+A root that holds any checkpoint execution-environment transition history is refused at registration, on both sides, for every family and phase. The root, and with it every peer machine on it, stays held and unregistered. Report: [reboot-inventory-transition-group-2026-11-19](reports/reboot-inventory-transition-group-2026-11-19.md).
+
+- **Why no phase can be bound.**
+  - A transition resumes a checkpoint captured on a source node generation into a target generation. `ResumeTransitionProof.ValidFor` requires that the target differs from the source.
+  - Transition admission records the attempt as a `machine_incarnations` row on the target generation, after the source's incarnations.
+  - Everything in this contract is single-generation:
+    - a registration binds exactly one `OldGeneration`;
+    - the inventory requires every suspend of an owner to name it;
+    - `validateRebootOwnership` requires every incarnation of every graph owner to be on it, and never lets a held owner be omitted.
+  - So a transition-admitted machine is unregistrable under either generation, at whatever phase the transition reached. That includes the control-plane-settled ones: a collected transition whose successor is suspended, and a cleaned, deleted owner. It also includes an attempt admitted but never delivered, which leaves no transition record on the host at all.
+  - Binding transition history needs a reviewed multi-generation reboot contract: the registration, fence, graph and retirement would bind a source/target generation pair. That is a design change, not a binding exercise.
+- **Host inventory.** `RecoveryRefusalTransitionHistory` (`transition_history_cross_generation`) names the first offending path for each of these, before any record is decoded:
+  - every `checkpoint-transition-*` family;
+  - the 10 `.transition-*` phases in `persistent-checkpoints`;
+  - the store's version 3 transition ownership and transition collection metadata (`<id>.ownership.json`, `<id>.collection-intent.json`, `<id>.collected.json`) in `checkpoint-artifacts`.
+
+  A source-scan guard pins every runtime `.transition-*.json` literal to that list.
+- **Control plane.** No new rule. `TestRebootRegistrationRefusesTransitionAdmittedOwner` drives `RegisterRebootRoot` with transition admission's exact incarnation write. It is refused, with nothing written, for:
+  - the source generation and the target generation;
+  - the full graph, and a graph that omits the transitioned owner.
+
+  Removing that one row makes the identical registration succeed. Registration binding and the collection plan already refuse a transition predecessor disposal in place of a resume disposal receipt (`rebootTypedResumeDisposals`), and that is unchanged.

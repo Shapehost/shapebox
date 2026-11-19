@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -15,14 +16,17 @@ import (
 
 // rebootInventoryPendingFamilies are the owner-workspace record families that
 // integration added after the 15 November reboot inventory and that are not
-// yet parsed or bound to the retained graph, so a root holding any of them is
+// parsed or bound to the retained graph, so a root holding any of them is
 // refused before registration. The never-launched resume retirement and
 // disposal families (checkpoint-resume-*), ordinary launched-resume recovery
 // and failed-copy disposal (ordinary-resume-{recovery,disposals,quarantine})
 // and completed ordinary source cleanup (ordinary-resume-cleanups) are
-// supported. Every transition family stays pending. Support must be added per
-// family with full semantic binding (records, quarantined trees, ownership
-// changes), never by accepting the directory name.
+// supported. Every transition family is refused with the typed
+// RecoveryRefusalTransitionHistory reason: transition history spans two node
+// generations, and a reboot registration binds exactly one (see that
+// constant). Support must be added per family with full semantic binding
+// (records, quarantined trees, ownership changes), never by accepting the
+// directory name.
 var rebootInventoryPendingFamilies = []string{
 	"checkpoint-transition-ambiguous-disposals",
 	"checkpoint-transition-ambiguous-quarantine",
@@ -36,9 +40,10 @@ var rebootInventoryPendingFamilies = []string{
 }
 
 // rebootInventoryPendingPhases are post-15-November records written into the
-// supported persistent-checkpoints family. They are refused the same way. The
-// resume retirement and disposal phases and the ordinary terminal and
-// disposal phases are supported.
+// supported persistent-checkpoints family. They are all transition phases,
+// refused by name with RecoveryRefusalTransitionHistory before any record is
+// decoded. The resume retirement and disposal phases and the ordinary terminal
+// and disposal phases are supported.
 var rebootInventoryPendingPhases = []string{
 	".transition-ambiguous-disposed.json", ".transition-ambiguous-intent.json", ".transition-ambiguous.json",
 	".transition-disposed.json", ".transition-execution.json", ".transition-predecessor-disposed.json",
@@ -107,8 +112,8 @@ func TestRebootInventoryRefusesPendingHistoryFamilies(t *testing.T) {
 			inventoryJSON(t, q.FleetProfile.Workspace, relative+"/"+resumed.Command.Identity.OperationID+".json", map[string]int{"version": 1})
 			_, e := InspectRecoveryInventory(context.Background(), q)
 			var refusal *RecoveryInventoryRefusal
-			if !errors.As(e, &refusal) || refusal.Reason != "unsupported_family" || refusal.Path != relative || !errors.Is(e, ErrRecoveryRequired) {
-				t.Fatalf("pending family not refused by name: %#v %v", refusal, e)
+			if !errors.As(e, &refusal) || refusal.Reason != RecoveryRefusalTransitionHistory || refusal.Path != relative || !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("pending transition family not refused by name: %#v %v", refusal, e)
 			}
 		})
 	}
@@ -128,11 +133,107 @@ func TestRebootInventoryRefusesPendingHistoryFamilies(t *testing.T) {
 			}
 			_, e = InspectRecoveryInventory(context.Background(), q)
 			var refusal *RecoveryInventoryRefusal
-			// Some new suffixes share a supported suffix (".transition-resumed.json"
-			// ends in ".resumed.json") and fail that phase's identity check instead;
-			// every one must be a typed refusal.
-			if !errors.As(e, &refusal) || !errors.Is(e, ErrRecoveryRequired) {
-				t.Fatalf("pending phase not refused: %#v %v", refusal, e)
+			// Refused by name, before decoding: ".transition-resumed.json" ends in
+			// the supported ".resumed.json" and must not reach that validator.
+			want := "fleet/" + owner + "/persistent-checkpoints/" + resumed.Command.Identity.OperationID + phase
+			if !errors.As(e, &refusal) || refusal.Reason != RecoveryRefusalTransitionHistory || refusal.Path != want || !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("pending transition phase not refused by name: %#v %v", refusal, e)
+			}
+		})
+	}
+}
+
+// TestRebootInventoryTransitionPhasesClassified pins the transition phases the
+// runtime writes into persistent-checkpoints: every ".transition-*.json"
+// literal in the runtime sources is refused by name, and the production list
+// equals the pinned pending list, so no phase can be dropped or added silently.
+func TestRebootInventoryTransitionPhasesClassified(t *testing.T) {
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal := regexp.MustCompile(`"(\.transition-[a-z]+(?:-[a-z]+)*\.json)"`)
+	found := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		raw, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range literal.FindAllStringSubmatch(string(raw), -1) {
+			found[m[1]] = true
+		}
+	}
+	pinned := map[string]bool{}
+	for _, phase := range rebootInventoryPendingPhases {
+		pinned[phase] = true
+	}
+	production := map[string]bool{}
+	for _, phase := range rebootInventoryTransitionPhases {
+		production[phase] = true
+		if !pinned[phase] {
+			t.Errorf("refused transition phase %s is not pinned as pending", phase)
+		}
+		if !inventoryTransitionPhase(strings.Repeat("a", 32) + phase) {
+			t.Errorf("transition phase %s not refused by name", phase)
+		}
+	}
+	for phase := range pinned {
+		if !production[phase] {
+			t.Errorf("pinned pending phase %s is not refused by name", phase)
+		}
+	}
+	for phase := range found {
+		if !production[phase] {
+			t.Errorf("runtime transition phase %s is not refused by name", phase)
+		}
+	}
+	if len(found) == 0 {
+		t.Fatal("source scan found no transition phases")
+	}
+}
+
+// TestRebootInventoryRefusesTransitionStoreMetadata covers transition history
+// that leaves no transition family or phase behind: the checkpoint store's
+// version 3 transition ownership and transition collection metadata. Each is
+// refused with the typed cross-generation reason naming the file; the
+// untouched version 1 records of the same fixture inventory cleanly.
+func TestRebootInventoryRefusesTransitionStoreMetadata(t *testing.T) {
+	for _, suffix := range []string{".ownership.json", ".collection-intent.json", ".collected.json"} {
+		t.Run(strings.TrimSuffix(strings.TrimPrefix(suffix, "."), ".json"), func(t *testing.T) {
+			q, suspended, _, _ := inventoryWarmFixture(t)
+			if _, e := InspectRecoveryInventory(context.Background(), q); e != nil {
+				t.Fatal("baseline fixture refused", e)
+			}
+			owner := q.Owners[0].OwnerOperationID
+			relative := "fleet/" + owner + "/checkpoint-artifacts/" + suspended.Manifest.CheckpointID + suffix
+			file := filepath.Join(q.FleetProfile.Workspace, relative)
+			// The claimed version 1 ownership, rewritten with the transition
+			// schema version (ownership), or placed as collection metadata.
+			raw, e := os.ReadFile(filepath.Join(q.FleetProfile.Workspace, "fleet", owner, "checkpoint-artifacts", suspended.Manifest.CheckpointID+".ownership.json"))
+			if e != nil {
+				t.Fatal(e)
+			}
+			var value map[string]any
+			if e = json.Unmarshal(raw, &value); e != nil {
+				t.Fatal(e)
+			}
+			if value["version"] != float64(1) {
+				t.Fatalf("fixture ownership version %v", value["version"])
+			}
+			value["version"] = 3
+			if raw, e = json.Marshal(value); e != nil {
+				t.Fatal(e)
+			}
+			if e = os.WriteFile(file, raw, 0600); e != nil {
+				t.Fatal(e)
+			}
+			_, e = InspectRecoveryInventory(context.Background(), q)
+			var refusal *RecoveryInventoryRefusal
+			if !errors.As(e, &refusal) || refusal.Reason != RecoveryRefusalTransitionHistory || refusal.Path != relative || !errors.Is(e, ErrRecoveryRequired) {
+				t.Fatalf("version 3 transition metadata not refused by name: %#v %v", refusal, e)
 			}
 		})
 	}
