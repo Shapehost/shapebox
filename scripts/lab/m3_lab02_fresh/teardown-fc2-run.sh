@@ -33,7 +33,7 @@ BOOT=d7a1d856-0f6c-4926-9782-064907e41b68
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop (see the teardown runbook)'
 T=/opt/agents-cloud-lab/m3-teardown-20261119/teardown-r3/lab-m3-teardown
 # The SHA-256 of the binary built from this revision's merge commit (fresh-cycle 2 teardown, step 3).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r3 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-fc2-stage.sh WHAT=binary)'
