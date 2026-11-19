@@ -1,9 +1,14 @@
-# M3 lab02 fresh cycle, phase B: step-4 teardown STOPPED (plan refused; B.2r stopped at the cgroup observation)
+# M3 lab02 fresh cycle, phase B: step-4 teardown APPLIED in B.2r retry 2 (first plan refused; first B.2r stopped at the cgroup observation)
 
 19 November 2026, 09:02–09:11 UTC. Phases A and B of
 [the fresh-cycle runbook](../runbooks/m3-lab02-fresh-cycle.md), following
 [the teardown runbook](../runbooks/m3-lab02-teardown.md), against the 18 November
 installation (release `f0544afa`, node `a29b9f4691c8a799a6e3359ac8bf3351`).
+
+**Retry 2 (11:01–11:06 UTC): B PASSED.** With the corrected observation (PR #463, pins #465), B.2r
+matched every expected value (`owned_processes=3`, `other_processes=1` = the object store). The r2
+plan (manifest `102d906d…`) passed review, apply completed, and the B.3 observation and parent comparison
+pass. See [Retry 2 of B.2r](#rerun-b2r-retry-2). The sections below it record the two earlier stops.
 
 **Rerun window (10:10–10:15 UTC): B STOPPED again, at B.2r step 2**, before
 anything was staged. The read-only cgroup observation printed
@@ -567,3 +572,272 @@ names.
   read from the `cp-prepare` receipt.
 - O-6 (the fresh installation's teardown) must preserve the object store as r2
   does, and keep the payload's `OWNED` equal to its own owned set.
+
+<a id="rerun-b2r-retry-2"></a>
+
+## Retry 2 of B.2r: teardown APPLIED and independently observed (11:01–11:06 UTC)
+
+The third window of 19 November reran
+[B.2r](../runbooks/m3-lab02-fresh-cycle.md#b2r-rerun-after-the-refused-19-november-plan)
+from step 1, after the object-store observation fix (PR #463, merge `19c343e8`)
+and its pins (P-2c, PR #465, merge `1d42daba`).
+
+**Outcome: B passed.**
+
+- The cgroup observation matched every runbook value: `owned_processes=3`,
+  `other_processes=1`, and that one is the object store with the pinned exe
+  hash and argv.
+- The r2 binary was built to its pin, staged and planned. The plan review
+  passed every checklist item.
+- Apply completed in one send, with H1 = `not-reached` and H2 = `drop`.
+- The B.3 observation shows `absent_failures=0`, and the parent comparison is
+  equal.
+- lab02 stayed on boot `d7a1d856…`, with no reboot and no `reboot-required`.
+
+### Inputs
+
+- **Human inputs**: unchanged from the morning (see
+  [Human inputs](#human-inputs-verbatim-decided-by-the-user-on-2026-11-19)).
+  - H1 = `not-reached`;
+  - H2 = `drop`;
+  - H3 = `retain`;
+  - H4 = REV `857189761865eae23ecc9a50c13922cac2c59feb` (the integration tip
+    at the C.1 rebuild; includes #451, #456, #457 and #460);
+  - H5 = `50`;
+  - H6 = windows A, B and C approved (D, E and F not approved);
+  - H7 not given.
+- **Checkout `K`**: a clean worktree at
+  `origin/codex/network-retention-integration`
+  `1d42dabaf84b7a593f22b6209cac63684ee49828`, the tip at 11:01 UTC (the merge of
+  PR #465). `git status --porcelain --ignored` was empty.
+- **Pins**: all 37 rows matched.
+  - The fresh-cycle table has 18 rows, including `teardown-stage.sh`
+    `cdc1f59b…`, `teardown-run.sh` `da968fd8…` and `teardown-observe.sh`
+    `c4a5ea65…`.
+  - The [m3-loopback-origin](../runbooks/m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)
+    table has 19 rows, including `observe-service-cgroups.sh` `53d38607…` and
+    the operator-helper test file `3f3b61d1…`.
+  - Both teardown payloads carry `TEARDOWN_SHA=2c67f6f2…`.
+  - `qga.py` `47478b0b…`, `upload.py` `e0832e63…`, `parent-observe.py`
+    `9c2fc155…`.
+- **Lab gate**: `closed: fresh cycle B.2r–C (retry 2) in progress (2026-11-19T11:01:43Z)`
+  at the start. The operator's own Docker runs (B.1, parent comparison) ran
+  under its own hold, as A.3 allows.
+- **Evidence**: `~/.local/share/agents-cloud-tools/m3-lab02-teardown-20261119-b2r2/`
+  (0700). This is a new directory: the morning's `…-20261119/` and the second
+  window's `…-20261119-b2r/` both exist.
+- **Tunnel name**: `teardown-20261119-b2r2`. Its log is
+  `$I0/tunnel-teardown-20261119-b2r2.jsonl`.
+
+### A. Pre-checks (11:02 UTC)
+
+| Check | Result |
+| --- | --- |
+| A.1 power | `Now drawing from 'AC Power'`. `AppleClamshellState = Yes` and `AppleClamshellCausesSleep = No` (external display). `CPU Graphics Audio Network`. The newest Sleep/DarkWake line is 02:34:06 +0200 (00:34 UTC). The later 08:43:56 +0200 line is a FullWake. **pass** |
+| caffeinate | `caffeinate -dims -t 10800`, PID 93144, from 11:02:14Z (see the [release report](m3-lab02-fresh-release-2026-11-19.md#c2-c5-retry-2) for its end) |
+| A.2 port 18443 | no listener, `lsof_exit=1`. **pass** |
+| A.3 Docker | Colima 29.2.1, `golang:1.27.3` `e519d3b0…` arm64 |
+| A.4 `observe-0` (composed `ba5299d2…`, equal to the earlier windows) | **pass**: boot `d7a1d856…`, no `reboot-required`. CP 39958, helper 40035 and node 40053 active with the same start times and `NRestarts=0`. `identity.json` names `a29b9f4691c8a799a6e3359ac8bf3351`. A listener on 127.0.0.1:18443, 13 fleet entries, `ip_forward` 1, 0 established SSH sessions, `no_vmm` |
+| parent before | `parent-before.json` sha256 `7fe0589d89c13e765ad1302cf892958385f3649d236eb071c05e1912d0b8b8e0` |
+
+### B.0 (11:02–11:03 UTC)
+
+- **Tunnel**: opened with `tunnel-supervisor.sh` (supervisor 95379, ssh 95390,
+  11:02:39Z). The old vmctl was `891e5325…`. Admin login: `Signed in.`
+
+| Query | Result |
+| --- | --- |
+| `user nodes` | `a29b9f46…` `Ready` (computed), sequence 3011, certificate until 11:25:17Z |
+| `node-maintenance-plan` | `machines: []`, `runtime_drained: true`, `retained_disks: 0` |
+| `user machines` (`ab279269…`) | the same 6 machines, each `deleted`/`deleted` |
+
+**pass.** H1 = `not-reached`, so no revoke was sent.
+
+- **Tunnel close**: supervisor 95379 was killed, and `supervisor-exit` was
+  logged at 11:03:01Z. After 20 s there was no 18443 listener and neither
+  process remained.
+- **`observe-tunnel-closed.sh`** (composed `df8f2da5…`): 0 sessions,
+  `no_forward_procs`, no `/run/user/999`. **pass**
+
+### B.2r step 2: `observe-service-cgroups.sh` (11:03:26Z)
+
+The composed payload is `4b5fc52bddd660587a6dda4b74b65e70bcfaf84315e991e3b589d8697458f83a`,
+and the output (`output.txt`) is `c2a8cc35…`. It printed `qga_exit=0` and
+`observe_service_cgroups_done` on boot `d7a1d856…`.
+
+| Runbook expectation | Observed | |
+| --- | --- | --- |
+| helper `MainPID` the running helper, `NRestarts=0` | 40035, `NRestarts=0`, started 2026-11-18 06:35:27 UTC | = |
+| helper `ControlGroup=/system.slice/agents-cloud-helper.service` | same (`Delegate=yes`, `cpu memory pids`) | = |
+| `main_proc_cgroup=0::/system.slice/agents-cloud-helper.service/supervisor;` | same | = |
+| `Uid: 0 0 0 0;Gid: 61002 61002 61002 61002;` | same (`PPid: 1`) | = |
+| helper `main_cmdline` `…/releases/5a629e1d…/node-agent helper --config /etc/agents-cloud-services/helper.json`, exe `5a629e1deb65…` | same; exe `5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318` | = |
+| helper tree: unit `procs_count=0`, `supervisor` exactly the main PID, `smoke` and `persistent` 0, no other child | unit 0 `[cpu memory pids]`; `persistent` 0; `smoke` 0; `supervisor` 1 (`pid=40035`); nothing else | = |
+| CP: `0::/system.slice/agents-cloud-control-plane.service`, unit holding only the main PID, no child, 987 ×4, exe `186efc53…` | pid 39958, same cgroup, `procs_count=1`, `subtree_control=[]`, 987 ×4, exe `186efc53ebe7…`, argv `… --terminal-relay --desktop-relay --file-stream-relay` | = |
+| node: `0::/system.slice/agents-cloud-node.service`, only the main PID, no child, 61002 ×4, exe `5a629e1d…` | pid 40053, same, `procs_count=1`, 61002 ×4, `node-agent run --ensure-enrolled --config /run/credentials/agents-cloud-node.service/node.json` | = |
+| `owned_processes=3` (the three main PIDs) | `owned_processes=3`: 39958, 40035, 40053 | = |
+| object store `ActiveState=active`, `MainPID` 1011 | `active`/`running`, `MainPID=1011`, `NRestarts=0`, started 2026-11-17 07:44:39 UTC | = |
+| `ControlGroup=/system.slice/agents-cloud-local-object-store.service`, `main_proc_cgroup=0::…object-store.service;` | same | = |
+| `Uid: 61003 ×4;Gid: 61003 ×4;` | same (`PPid: 1`) | = |
+| `main_exe=/usr/local/bin/agents-cloud-local-store-weed`, `main_exe_sha256=fa936e61bfb11f33c1f823045c4007e7da4b8b38bb6adc3b970f132d832e805b` | same | = |
+| `main_cmdline` exactly the runbook argv plus a trailing space | **byte-equal**, compared by script against runbook line 446 plus `" "` (`ARGV_EQUAL`) | = |
+| object store unit cgroup: exactly that PID, no child | `procs_count=1`, `subtree_control=[]`, `pid=1011` | = |
+| `other_processes=1`: that PID, `cgroup_line=0::/system.slice/agents-cloud-local-object-store.service`, same IDs and exe | same | = |
+| three runtime roots `absent` | `absent agents-cloud-m0`, `agents-cloud-helper-smoke`, `agents-cloud-helper-persistent` | = |
+
+This is the first lab02 observation of the object store's exe hash and argv.
+Both equal the values from `prepare_local_object_store.py` (`:28`, `:84`).
+
+### B.1 r2 binary (11:03:47–11:04:01Z)
+
+```
+git archive fefb13505019fdd87b7539386129ed80f993a8a8 | docker run -i --rm --memory 2600m golang:1.27.3 … go build -trimpath -buildvcs=false …
+build_exit=0
+2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e  lab-m3-teardown
+```
+
+This equals the pin.
+
+### B.2r step 4: stage
+
+| Send | Composed sha256 | Result |
+| --- | --- | --- |
+| `teardown-stage.sh WHAT=bindir` (11:04:05Z) | `473ce70553871f25c3f56dabe767bcba8057ceb962b7efc4fbbf36d67bf6ab88` | `teardown_stage_bindir_done`. The stage held exactly the three leftovers (see the list after this table), plus the new root 0700 `teardown-r2/` |
+| `upload.py` r2 binary (11:04:14Z) | — | `uploaded 11582782` |
+| `teardown-stage.sh WHAT=binary` | `4bdc2c3b1dbf64661a7b9faf4c51ba76fe10d9a6306ce1fa5a4a4c058bff160b` | `…/teardown-r2/lab-m3-teardown: OK`, root:root 500, 1 link, 11582782 bytes |
+
+The three leftovers in the stage:
+
+- `revocation-decision.json`, root 600, 1 link, 488 bytes;
+- `state/lock`, root 600, 0 bytes;
+- `teardown-2043a18de000/lab-m3-teardown`, root 500, 1 link.
+
+**The decision record** was not re-uploaded and `WHAT=decision` was not sent,
+as the B.2r table requires. The staged file is the morning's 488-byte root 0600
+record. The plan's `revocation_decision` equals, key for key, the local copy
+`m3-lab02-teardown-20261119/revocation-decision.json` (sha256 `959743ff…`, 488
+bytes). It has exactly the six keys. The byte hash of the lab02 copy was not
+re-read in this window: no pinned read-only payload prints it, and none was
+improvised. Its size, mode and content (as parsed by the tool) match.
+
+### B.2r step 5: plan and review (11:04:32Z)
+
+- **Payload**: `teardown-run.sh ACTION=plan REVOCATION=not-reached DATABASE=drop`,
+  composed `f66dfd71977978e49865cf5a98c30db0915114cbb50f2912752df750459c89b6`.
+- **Result**: `qga_exit=0`, binary hash `OK`.
+- **Manifest**: written to `state/manifest.json`, **manifest SHA-256
+  `102d906d9c401bd2c68bd715d42838b9e1cfdeda69a3b068ecd08cd6c24db29c`**.
+
+| Checklist item ([teardown runbook](../runbooks/m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run) step 4, fresh-cycle B.2) | Plan output | |
+| --- | --- | --- |
+| allowlist equals the table | steps `01-node-stop` … `12-account-agents-cloud`. That includes `10-archive-00`…`20` (21 moves, in the table's order, with the same targets and classes) and the four anchors. Left in place: `/run/sshd`, PostgreSQL, the object store, release, candidate and kernel inputs | = |
+| `install_journal.sha256` prefix `9453a695`, 57 lines, expected `ticket_source` | `9453a6955b88…`, 57 lines, `ticket_source` `/opt/agents-cloud-lab/m3-install-6754ca3c-20261118/node.ticket`, 06:24:15Z–06:28:13Z | = |
+| four receipt prefixes | `route-account` `12048bc9…`, `cp-prepare` `25c39b6e…`, `cp-start` `2e6064c6…`, `node-prepare` `38d86803…` | = |
+| `control_plane` exactly node `a29b9f46…`, `machines_not_deleted: 0`, every hold 0 | one node `a29b9f46…` pool `lab`, raw state `Validating`, `revoked: false`. 6 machines, `machines_not_deleted: 0`, every reservation, checkpoint, snapshot, publication and transfer count 0. 93 public tables, schema present | = |
+| `install_secret_inputs_unhashed` exactly `["/etc/agents-cloud-services/ticket"]` | same | = |
+| `database` = H2, `revocation` = H1 | `drop`, `not-reached` | = |
+| `revocation_decision` equals the staged record | equal (see above) | = |
+| `helper_delegated_cgroup: true`; helper cgroup `…/supervisor`; CP and node `/system.slice/<unit>`, equal to the step-2 observation | `true` (`helper_config_sha256` `fe4f99c0…`). The `services` exe, exe sha, argv, UID/GID and cgroup of all three equal the step-2 observation | = |
+| `orphaned_ownership_after_account_removal` empty | `null` | = |
+
+Nothing else was sent to lab02 between the plan and the apply.
+
+### B.2r step 5: apply (11:05:00–11:05:06Z)
+
+- **Payload**: `teardown-run.sh ACTION=apply MANIFEST_SHA=102d906d…`, composed
+  `06688db5efc5ca13b9a9b7125309acf298e52318950f5d700a0b478510bc9594`.
+- **Result**: one send, `qga_exit=0`, binary hash `OK`. stderr was empty.
+
+The tool's receipt (its own record, not the absence evidence) contains:
+
+| Field | Value |
+| --- | --- |
+| `manifest_sha256` / `install_journal_sha256` | `102d906d…` / `9453a695…` |
+| `revocation` / `node_revoked` | `not-reached` / `false` |
+| `stopped_units` | node, helper, network, control plane (in that order) |
+| `database_dump` | `state/database.dump`, sha256 `45bce15c6862a5bac5d6fde6ba450666c24bdf2b0918aa51e80b868214c3b139`, 556,900 bytes, `pg_restore --list` sha256 `74c65de6…`, 93 tables, 93 `TABLE DATA` |
+| `database` / `database_present` | `drop` / `false` (database `ac_m3_fc288b41952c` and role `ac_m3_1bb86ccdff71` dropped after the verified dump) |
+| sshd | `sshd_reloaded: true`, `sshd_other_accounts_unchanged: true` |
+| `archived` | 21 entries, each `present: true`, with inventory sha256 prefixes `873f753d`, `0b65df28`, `8d568d7c`, `6509bdcd`, `f510403c`, `324e4b98`, `229af93e`, `e1d4c03a`, `99e051ba`, `a5879d8c`, `706d04e7`, `4ffc671d`, `75d3cd89`, `a7039522`, `f6adc0af`, `0e438aaa`, `6224fbed`, `81a8fecd`, `fcb2c351`, `eab35cd1`, `87cbe517` (steps 10-archive-00…20 in order) |
+| `anchors` | the four `…recovery-m3-20261118` anchors |
+| `accounts_removed` | `ac-m3-forward`, `agents-cloud-cp`, `agents-cloud` |
+| absences | `services_absent`, `install_paths_absent`, `listener_absent`, `forwarding_removed` all `true` |
+| other | `forwarding_snapshot` taken on boot `d7a1d856…` (kernel `6.8.0-149-generic`, `all/forwarding 0` after the rollback). `left_in_place` `/run/sshd`. `unrelated_running_services_added: []`. `independent_observation: required` |
+
+### B.3 independent observation (11:05:16Z) and parent comparison
+
+- **Payload**: `teardown-observe.sh DB=drop`, composed
+  `8c6920ef03b0aa2fbf561561d10d6722189fb44add6d67cf59970b6b0e7936c5`.
+- **Result**: `qga_exit=0`, boot `d7a1d856…`.
+
+| Runbook pass item | Observed | |
+| --- | --- | --- |
+| `absent_failures=0` | `absent_failures=0` | = |
+| four units `not-found`/`inactive` | CP, node, helper, network: `LoadState=not-found`, `ActiveState=inactive` | = |
+| no 18443 listener | none | = |
+| paths absent | all 19 listed paths `absent`, including `/run/agents-cloud-helper` and `/run/user/999` | = |
+| four anchors root 0700 | `root:root 700` ×4 | = |
+| no account or group for the three names or IDs 999/987/61002 | nothing printed | = |
+| `ip_forward=0`, empty nft ruleset, 0 iptables rules, no `ac*` namespace | `ip_forward=0`, `iptables_rules=0`, empty ruleset, no namespace | = |
+| `sshd_t_ok` | `sshd_t_ok`. `sshd -T` sha256 `3c0ae89a…` | = |
+| database listing matches H2 (drop: nothing) | no `ac_m3_*` database listed | = |
+| dump hash equals the receipt | `45bce15c…` = the receipt; `dump_table_data=93` | = |
+| object store and PostgreSQL main PIDs equal the plan's | object store `MainPID=1011` (= step 2). PostgreSQL `postgresql@16-main.service` `MainPID=878`; see the note after this table | = |
+| `/run/sshd` present, `/run/user/999` absent | `drwxr-xr-x root root /run/sshd` (Nov 18 06:24); `/run/user/999` absent | = |
+| `no_vmm` | `no_vmm` | = |
+
+**PostgreSQL PID.** The plan's PostgreSQL PID is bound in the private
+manifest. The tool's guard re-checked it as unchanged before every mutating
+step, and the receipt lists `unrelated_running_services_added: []`. No earlier
+public observation in this cycle prints the PostgreSQL PID, so 878 is recorded
+here as the post-teardown value.
+
+The parent comparison ran `go run ./cmd/lab-m3-teardown parent-compare` from
+`git archive fefb1350` in `golang:1.27.3`, with `parent-after.json` sha256
+`a67f518d…`:
+
+```json
+{"before_sha256":"7fe0589d89c13e765ad1302cf892958385f3649d236eb071c05e1912d0b8b8e0","after_sha256":"a67f518de86775430f43132a1cf97e954d4cfb0209802ff47a1ab8aacf6c1146","before_observed_at":"2026-11-19T11:02:29.720069+00:00","after_observed_at":"2026-11-19T11:05:27.264672+00:00","equal_except_observed_at":true}
+```
+
+**B.3 passes.**
+
+### Mac cleanup (11:06Z)
+
+The 18 November task key (`m3-forward-key` and `.pub`), `m3-guest-known-hosts`
+and `task-guest-ssh.conf` were moved with `mv -n`, not deleted, from
+`$I0/private` into the new 0700
+`~/.local/share/agents-cloud-tools/m3-lab02-install-20261118-retired/`. None of
+the four remain in `$I0/private`.
+
+The passwords, sessions, token and ticket copies stay in `$I0/private`. H3 =
+`retain` applies to the lab02 anchors, and nothing was purged.
+
+### State left
+
+- **lab02**:
+  - Present: PostgreSQL (PID 878), the object store (PID 1011, untouched), the
+    old release `release-m3-f0544afa-20261117` and candidate
+    `candidate-bXdzgpYY`, the d03d anchors, the four new M3 anchors, `/run/sshd`
+    and the pre-existing GID-61002 `/run` entries (now unmapped).
+  - The stage `/opt/agents-cloud-lab/m3-teardown-20261118/` holds:
+    - `teardown-2043a18de000/` (never run);
+    - `teardown-r2/lab-m3-teardown`;
+    - `revocation-decision.json`;
+    - `state/`: lock, `manifest.json`, step records, `database.dump` (0400)
+      and the receipt.
+  - Node `a29b9f46…` was never revoked. Its archived identity is in a
+    root-only anchor, and the database that held its row is dropped (the dump
+    keeps it).
+- **Mac**: the 18 November tunnel is closed, and the task SSH material is
+  retired as above.
+
+### What this does not establish
+
+- The tool's receipt is not the absence evidence. The B.3 observation and the
+  parent comparison are.
+- M1 revocation stays **open**: H1 = `not-reached` on the old node. It is to be
+  proved on the fresh node (F, step C; H7 not given).
+- H3 = `retain`: the archived secrets in the four anchors stay, and no purge
+  tool exists.
+- Nothing in `docs/implementation-tracker.md` is updated.
