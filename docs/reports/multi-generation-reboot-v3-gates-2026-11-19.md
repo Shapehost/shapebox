@@ -148,6 +148,15 @@ therefore unchanged (400 for input, 409 for stored rows).
 
   The test is unchanged in the feature commit and still passes (§5). The existing
   `TestRebootLegacyRoleBytesRemainUnchanged` also passes.
+
+  The review added `testdata/reboot-v1-v2-wire-encodings.json`, generated on `05eda7ef` (the
+  base plus the golden test only), with 9 more artifacts:
+  - a v1 graph whose node carries a checkpoint manifest (the node struct gained a field right
+    after `Manifest`), and its command;
+  - the retirement receipt;
+  - the v1 and v2 retirement execution envelopes;
+  - the v1 collection execution envelope and the v2 cleaned collection execution envelope;
+  - the v2 cleaned collection intent and inventory request.
 - **Round trips.** Each pinned v1/v2 graph decodes through `DecodeRecoveryGraph` and
   re-encodes byte-identically, and so does each pinned registration through the strict decoder.
 - **Existing suites** (§5) pass unchanged, including the #459 guards
@@ -160,7 +169,21 @@ response is now typed:
 
 - helper IPC: a 400 with the reason, where preparation used to return 409;
 - node agent: a typed error instead of "invalid recovery authority";
-- inspector: `reboot_registration_v3_unsupported` instead of `invalid_binding`.
+- inspector: `reboot_registration_v3_unsupported` instead of `invalid_binding`;
+- CP HTTP (added in review): the same status and `error` code as before, plus
+  `"reason":"reboot_registration_v3_unsupported"` in the JSON body. Every other error body is
+  unchanged (`TestRebootV3RefusalReasonInBody`).
+
+**Explicit null keys (review).** `encoding/json` decodes `null` (or `""`) for a v3 key into the
+same zero value as an absent key, so validity cannot tell them apart. Two things hold instead:
+
+- The canonical decoders (graph, journals) refuse those bytes.
+- The strict decoders (helper IPC, node agent, CP ingress) decode them to exactly the original
+  v1/v2 value, with its bytes and digest unchanged.
+
+So a null key is never a second spelling of any stored row, journal or hash
+(`TestRebootV3NullKeysAreNotASecondSpelling`). This is the property every existing `omitempty`
+reboot field already has, `cleaned_owner` among them.
 
 **Lenient JSON reads.** A stored v1/v2 row is read with lenient `json.Unmarshal`. Such a row
 that carried a v3 key would now be invalid, where before the key was silently ignored. No real
@@ -269,9 +292,6 @@ access was used, and every Docker run was made while the lab gate read "open".
 
 ## 7. Follow-ups (not in this PR)
 
-- **HTTP reason.** The CP HTTP layer maps the typed refusals to the unchanged
-  `invalid_request` / `conflict` bodies. Exposing `reason` in the JSON body would be an API
-  change, so this PR leaves it out.
 - **Step 3a/3b** must lift G1/G2 and H1 only for G4 helper-upgrade peers. It must also:
   - add completeness, `generation_unqualified` and the Q6 cgroup rule on the CP;
   - fill closure v2 (C2 keeps refusing until then);
