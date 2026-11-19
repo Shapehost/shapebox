@@ -171,6 +171,18 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	if _, _, e = s.CompleteSuspend(f.ctx, cert, sr); e != nil {
 		t.Fatal("successor completion", e)
 	}
+	// M5 G15: the machine's one compute hold (the transition's) is released by
+	// the successor suspend, and the ordinary successor resume fits a node with
+	// exactly one machine of compute, as the M5 install tool's fleet is sized.
+	// The helper mirrors this (TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet).
+	var vcpus, memory int64
+	var released bool
+	if e = f.db.QueryRowContext(f.ctx, `SELECT vcpus,memory_mib,compute_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1 AND released_at IS NULL`, machine).Scan(&vcpus, &memory, &released); e != nil || !released {
+		t.Fatal("successor suspend kept the transition's compute", released, e)
+	}
+	if _, e = f.db.ExecContext(f.ctx, `UPDATE node_capacities SET vcpus=$1,memory_mib=$2 WHERE node_id=$3`, vcpus, memory, evidence.NodeID); e != nil {
+		t.Fatal("one-machine node capacity", e)
+	}
 	ordinary, _, e := s.Resume(f.ctx, actor, f.project, machine, "ordinary-successor")
 	if e != nil {
 		t.Fatal(e)
@@ -191,6 +203,10 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	resumed := hostruntime.ResumeResult{Version: 1, Command: rc, Status: resumedStatus, Runtime: checkpoint.RuntimeIdentity{OperationID: current.OperationID, CommandSHA256: current.SHA256(), HostBootID: rc.CurrentCompatibility.HostBootID, PID: 200, StartTicks: 2, CgroupDevice: 1, CgroupInode: 4}, CompletedAt: time.Now().UTC()}
 	if _, _, e = s.CompleteResume(f.ctx, cert, resumed); e != nil {
 		t.Fatal("ordinary successor completion", e)
+	}
+	var holds int
+	if e = f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM machine_reservations WHERE node_id=$1 AND released_at IS NULL AND compute_released_at IS NULL`, evidence.NodeID).Scan(&holds); e != nil || holds != 1 {
+		t.Fatal("ordinary successor compute holds", holds, e)
 	}
 	stop, _, e := s.Stop(f.ctx, actor, f.project, machine, "stop-successor")
 	if e != nil {

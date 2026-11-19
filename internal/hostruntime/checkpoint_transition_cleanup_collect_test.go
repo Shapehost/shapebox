@@ -12,57 +12,11 @@ import (
 )
 
 func TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge(t *testing.T) {
-	m, r, o := transitionExecutionOnDiskFixture(t, true)
-	// The successor is protected metadata for collection, not a restore-ready
-	// payload fixture. Actual consumed store/capture/backing/runtime files exist.
-	now := time.Now().UTC().Add(-time.Minute)
-	next := SuspendCommand{Version: 1, CheckpointID: strings.Repeat("2", 32), Source: r.Command.Manifest.Source, Compatibility: r.Command.CurrentCompatibility, Resources: r.Command.Manifest.Resources, IssuedAt: now}
-	next.Source.SuspendCommandSHA256 = ""
-	next.Source.SuspendOperationID = strings.Repeat("3", 32)
-	next.Source.StartOperationID = r.Command.Identity.OperationID
-	next.Source.StartCommandSHA256 = r.Command.SHA256()
-	next.Source.Generation = r.Command.Identity.MachineGeneration
-	next.Source.AssignmentID = r.Command.Identity.AssignmentID
-	next.Source.AssignmentEpoch = r.Command.Identity.AssignmentEpoch
-	next.Source.NodeGenerationSHA256 = r.Command.Identity.NodeGenerationSHA256
-	next.Source.ArtifactPolicyID = r.Command.TargetArtifactPolicyID
-	manifest := r.Command.Manifest
-	manifest.CheckpointID = next.CheckpointID
-	manifest.Source = next.ManifestSource()
-	manifest.CreatedAt = now.Add(time.Second)
-	exit := checkpoint.ExitProof{Runtime: r.Runtime, ReceiptSHA256: strings.Repeat("4", 64), ExitedAt: now.Add(2 * time.Second)}
-	successor := SuspendResult{Version: 1, Command: next, Manifest: manifest, SourceExit: exit, CompletedAt: now.Add(3 * time.Second)}
-	if !successor.ValidFor(next) {
-		t.Fatal("invalid successor")
-	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer store.Close()
-	o, err = store.RecordTransitionExit(context.Background(), r.Command.Manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), exit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
-	for name, v := range map[string]any{r.Command.Identity.OperationID + ".resume-exited.json": exit, next.Source.SuspendOperationID + ".suspend-intent.json": next, next.Source.SuspendOperationID + ".suspended.json": successor} {
-		if err = writeExclusive(dir, name, v); err != nil {
-			t.Fatal(err)
-		}
-	}
+	m, r, _ := transitionExecutionOnDiskFixture(t, true)
+	successor, o := writeTransitionSuccessor(t, m, r)
+	next, manifest := successor.Command, successor.Manifest
+	now := next.IssuedAt
 	payload := filepath.Join(m.p.Workspace, "checkpoint-artifacts", next.CheckpointID)
-	if err = os.Mkdir(payload, 0700); err != nil {
-		t.Fatal(err)
-	}
-	raw, _ := json.Marshal(manifest.Canonical())
-	if err = os.WriteFile(filepath.Join(payload, "manifest.json"), raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	owner := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &exit}
-	raw, _ = json.Marshal(owner)
-	if err = os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
 	graph, err := readCheckpointAccountingProjection(context.Background(), m.p)
 	if err != nil {
 		t.Fatal(err)
@@ -97,4 +51,75 @@ func TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge(t *testing.T) {
 	if err != nil || graph.active || graph.diskMiB != want {
 		t.Fatal("wrong remaining debt", graph.active, graph.diskMiB, want, err)
 	}
+}
+
+// writeTransitionSuccessor records the successor capture of r's running
+// transition runtime in the order Suspend does: intent, published payload and
+// source-exited ownership (with the backend's capture files), RecordTransitionExit, the transition's resume-exited
+// proof, then the suspended receipt. The payload is sparse zeros of the source
+// artifact sizes, so the store verifies it (it is never restored).
+func writeTransitionSuccessor(t *testing.T, m *PersistentManager, r TransitionResumeResult) (SuspendResult, checkpoint.TransitionOwnership) {
+	t.Helper()
+	now := time.Now().UTC().Add(-time.Minute)
+	next := SuspendCommand{Version: 1, CheckpointID: strings.Repeat("2", 32), Source: r.Command.Manifest.Source, Compatibility: r.Command.CurrentCompatibility, Resources: r.Command.Manifest.Resources, IssuedAt: now}
+	next.Source.SuspendCommandSHA256 = ""
+	next.Source.SuspendOperationID = strings.Repeat("3", 32)
+	next.Source.StartOperationID = r.Command.Identity.OperationID
+	next.Source.StartCommandSHA256 = r.Command.SHA256()
+	next.Source.Generation = r.Command.Identity.MachineGeneration
+	next.Source.AssignmentID = r.Command.Identity.AssignmentID
+	next.Source.AssignmentEpoch = r.Command.Identity.AssignmentEpoch
+	next.Source.NodeGenerationSHA256 = r.Command.Identity.NodeGenerationSHA256
+	next.Source.ArtifactPolicyID = r.Command.TargetArtifactPolicyID
+	manifest := r.Command.Manifest
+	manifest.CheckpointID = next.CheckpointID
+	manifest.Source = next.ManifestSource()
+	manifest.CreatedAt = now.Add(time.Second)
+	exit := checkpoint.ExitProof{Runtime: r.Runtime, ReceiptSHA256: strings.Repeat("4", 64), ExitedAt: now.Add(2 * time.Second)}
+	successor := SuspendResult{Version: 1, Command: next, Manifest: manifest, SourceExit: exit, CompletedAt: now.Add(3 * time.Second)}
+	if !successor.ValidFor(next) {
+		t.Fatal("invalid successor")
+	}
+	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
+	if err := writeExclusive(dir, next.Source.SuspendOperationID+".suspend-intent.json", next); err != nil {
+		t.Fatal(err)
+	}
+	// The backend capture's files, then the published payload.
+	capture := filepath.Join(m.p.Workspace, "checkpoint-captures", next.CheckpointID)
+	if err := os.MkdirAll(capture, 0700); err != nil {
+		t.Fatal(err)
+	}
+	payload := filepath.Join(m.p.Workspace, "checkpoint-artifacts", next.CheckpointID)
+	if err := os.Mkdir(payload, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for name, a := range map[string]checkpoint.Artifact{checkpoint.RootFileName: manifest.Artifacts.Root, checkpoint.DataFileName: manifest.Artifacts.Data, checkpoint.MemoryFileName: manifest.Artifacts.Memory, checkpoint.StateFileName: manifest.Artifacts.State} {
+		transitionSparseFile(t, filepath.Join(capture, name), a.Bytes, 0600)
+		transitionSparseFile(t, filepath.Join(payload, name), a.Bytes, 0600)
+	}
+	raw, _ := json.Marshal(manifest.Canonical())
+	if err := os.WriteFile(filepath.Join(payload, "manifest.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := checkpoint.Ownership{Version: 1, CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &exit}
+	raw, _ = json.Marshal(owner)
+	if err := os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	o, err := store.RecordTransitionExit(context.Background(), r.Command.Manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), exit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(dir, r.Command.Identity.OperationID+".resume-exited.json", exit); err != nil {
+		t.Fatal(err)
+	}
+	if err = writeExclusive(dir, next.Source.SuspendOperationID+".suspended.json", successor); err != nil {
+		t.Fatal(err)
+	}
+	return successor, o
 }

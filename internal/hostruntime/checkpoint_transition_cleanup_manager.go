@@ -39,6 +39,12 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	if !transitionCleanupMatches(c, profileHash(m.p), g) {
 		return z, ErrRecoveryRequired
 	}
+	// Captures an earlier typed collection (K.2) already retired, collected
+	// and removed. The projection above revalidated each protected record.
+	_, collected, e := transitionCollectedDisk(ctx, m.p.Workspace, profileHash(m.p), g)
+	if e != nil {
+		return z, e
+	}
 	if old, found, err := transitionCleanupCompleted(m.p, g); err != nil || found {
 		if found && !old.ValidFor(c) {
 			return z, ErrProfileConflict
@@ -129,7 +135,14 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	// debt remains until this final receipt, irrespective of collector progress.
 	for _, pin := range c.Checkpoints {
 		s := byID[pin.CheckpointID]
-		if owner, typed := g.transitionOwners[s.Command.Source.SuspendOperationID]; typed {
+		if owner, typed := g.transitionOwners[s.Command.Source.SuspendOperationID]; typed && collected[pin.CheckpointID] {
+			// Its payload is gone; the store's collection receipt must name
+			// exactly the retired owner this cleanup's edge binds.
+			receipt, done, err := store.ReadTransitionCollectionMetadata(ctx, pin.CheckpointID, pin.ManifestSHA256)
+			if err != nil || !done || !receipt.Valid() || owner.Phase != "transition_retired" || receipt.Ownership.SHA256() != owner.SHA256() {
+				return z, ErrRecoveryRequired
+			}
+		} else if typed {
 			refs, complete := checkpointOwnerDisposalRefs(g, owner.PriorOwnership)
 			if !complete {
 				return z, ErrRecoveryRequired
