@@ -4,7 +4,7 @@
 # machine directory, <workspace>/fleet/<OWNER>, so that the helper's post-claim
 # space check refuses the next resume while its pre-claim fleet check still passes:
 #   pre-claim  fleet_capacity: statfs(<workspace>), needs (reserved disk + 768) MiB
-#              (internal/hostruntime/fleet_checkpoint.go:206-219, fleet_linux.go:33-38)
+#              (internal/hostruntime/fleet_checkpoint.go:211-225, fleet_linux.go:33-38)
 #   post-claim checkpointSpace: statfs(<workspace>/fleet/<OWNER>), needs
 #              Bavail >= (memory_mib + disk_mib + 64) MiB / Bsize + 1
 #              (internal/hostruntime/checkpoint_backend_linux.go:107-121)

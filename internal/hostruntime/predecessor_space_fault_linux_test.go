@@ -25,7 +25,7 @@ import (
 // claimed, never-launched ordinary resume by filling the workspace filesystem
 // so that checkpointSpace refuses after ClaimResume and the intent write. The
 // installed helper is a PersistentFleet (localhelper/server.go:92), whose
-// Resume runs fleet_capacity before the claim (fleet_checkpoint.go:206-219):
+// Resume runs fleet_capacity before the claim (fleet_checkpoint.go:211-225):
 // qualificationResourceCapacity -> fleetHostResourceCapacity, which needs
 // Bavail*Bsize >= (reserved disk + 768) MiB on the same workspace filesystem
 // (fleet_linux.go:33-38). The reserved disk already includes this attempt's
@@ -96,7 +96,7 @@ func g4Bavail(t *testing.T, path string) (blocks, bsize uint64) {
 }
 
 // The fleet's weakest possible pre-claim request for this resume: only the
-// attempt's own reservation (fleet_checkpoint.go:213), no source checkpoint
+// attempt's own reservation (fleet_checkpoint.go:218), no source checkpoint
 // (fleet.go:353), no qualification reserve (qualification_lane.go:145-146).
 // On lab02 every one of those is added, so the real check is stricter still.
 func g4FleetCapacity(p Profile, workspace string) error {

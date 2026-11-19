@@ -1,0 +1,21 @@
+[Unit]
+Description=Agents Cloud privileged local helper
+After=local-fs.target agents-cloud-network.service
+Requires=agents-cloud-network.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+[Service]
+Type=notify
+NotifyAccess=main
+Delegate=cpu memory pids
+User=root
+Group=61002
+ExecStart=/opt/agents-cloud-services/releases/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/node-agent helper --config /etc/agents-cloud-services/helper.json
+RuntimeDirectory=agents-cloud-helper
+RuntimeDirectoryMode=0750
+UMask=0077
+Restart=on-failure
+RestartSec=10s
+TimeoutStopSec=40s
+[Install]
+WantedBy=multi-user.target
