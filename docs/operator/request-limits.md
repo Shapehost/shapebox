@@ -232,9 +232,14 @@ behind earlier ones. Two separate bounds apply:
   reconnected, and every request on it then fails `node_relay_reconnecting` or
   `node_unavailable`.
 
-A connection also ends on an invalid or unknown answer. It remembers at most 16
-abandoned requests that are still unanswered; the answer to an older, forgotten
-one ends the connection.
+A connection also ends on an invalid or unknown answer. It carries at most 16
+unanswered requests (callers still waiting plus abandoned requests whose answer
+has not arrived). While it carries 16, a new request is refused without being
+sent, answered like a call timeout (`503 node_relay_timeout`, a stream closed
+`4504 node_timeout`; a terminal request keeps its busy answer, `4429
+capacity`), so no abandoned request is ever forgotten and a late answer never
+ends the connection. The refusals stop as soon as the node answers; a node that
+stops answering is reconnected by the liveness rule above.
 
 ## Preview gateway
 

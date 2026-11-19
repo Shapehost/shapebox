@@ -270,6 +270,7 @@ func TestNodeCallFailureMapsAnswerTimeout(t *testing.T) {
 		want streamClose
 	}{
 		{timeout, closeNodeTimeout},
+		{fmt.Errorf("renew: %w", noderelay.ErrAnswerBacklog), closeNodeTimeout},
 		{noderelay.ErrReconnecting, closeNodeUnavailable},
 		{errors.New("unavailable"), closeNodeUnavailable},
 		{capacity, closeCapacity},

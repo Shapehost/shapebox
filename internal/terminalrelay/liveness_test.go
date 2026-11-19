@@ -128,8 +128,8 @@ func TestDuplicateAnswerEndsConnection(t *testing.T) {
 	waitEnded(t, ctx, p, "duplicate answer accepted")
 }
 
-// The connection forgets an abandoned call only when more than maxRetired
-// abandoned calls are still unanswered. Answers already received do not count:
+// The connection never forgets an abandoned call: at maxRetired unanswered
+// calls it refuses new ones instead. Answers already received do not count:
 // a slow call abandoned before many quick ones keeps its late answer valid.
 func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 	b, dial := fixtureBroker(t)
@@ -165,17 +165,41 @@ func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 		t.Fatal("late answer to the slow call ended the connection", e)
 	}
 
-	// Beyond the bound of unanswered abandoned calls the oldest is
-	// forgotten: its answer is unknown and ends the connection.
+	// While maxRetired abandoned calls are unanswered, a new call is refused
+	// unsent (ErrBusy) instead of the oldest abandoned call being forgotten:
+	// every late answer stays valid and the connection stays up. Once an
+	// answer arrives, a new call is admitted with the next sequence.
 	oldest, _ := abandonWritten(t, ctx, b, c)
-	for i := 1; i <= maxRetired; i++ {
+	for i := 1; i < maxRetired; i++ {
 		abandonWritten(t, ctx, b, c)
 	}
 	remembered(t, ctx, b, p, maxRetired)
+	refusedCtx, refusedStop := context.WithTimeout(ctx, time.Second)
+	_, e = b.Call(refusedCtx, "node-a", fixtureRequest(t))
+	refusedStop()
+	if !errors.Is(e, ErrBusy) {
+		t.Fatal("call admitted beyond the unanswered backlog", e)
+	}
 	if e = WriteResponse(ctx, c, response(oldest)); e != nil {
 		t.Fatal(e)
 	}
-	waitEnded(t, ctx, p, "answer to a forgotten call accepted")
+	remembered(t, ctx, b, p, maxRetired-1)
+	go func() { _, e := b.Call(ctx, "node-a", fixtureRequest(t)); done <- e }()
+	if next, e = ReadRequest(ctx, c); e != nil {
+		t.Fatal("answer to the oldest abandoned call ended the connection", e)
+	}
+	if next.Sequence != 3*maxRetired+3 {
+		t.Fatal("sequence after a refused call", next.Sequence)
+	}
+	if e = WriteResponse(ctx, c, response(next)); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal("admitted call", e)
+	}
+	if ended(p) {
+		t.Fatal("connection ended")
+	}
 }
 
 // A node that reads requests but never answers is reconnected even when its

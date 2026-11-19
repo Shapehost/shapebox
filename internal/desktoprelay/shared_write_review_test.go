@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 )
 
@@ -156,8 +157,8 @@ func TestConcurrentCancelsKeepSequenceAndConnection(t *testing.T) {
 	t.Log("answered", ok.Load(), "gave up", abandoned.Load(), "frames", sent)
 }
 
-// The connection forgets an abandoned call only when more than maxRetired
-// abandoned calls are still unanswered. Answers already received do not count:
+// The connection never forgets an abandoned call: at maxRetired unanswered
+// calls it refuses new ones instead. Answers already received do not count:
 // a slow call abandoned before many quick ones keeps its late answer valid.
 func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -233,16 +234,51 @@ func TestSlowAbandonedCallOutlivesAnsweredOnes(t *testing.T) {
 	default:
 	}
 
-	// Beyond the bound of unanswered abandoned calls the oldest is
-	// forgotten: its answer is unknown and ends the connection.
+	// While maxRetired abandoned calls are unanswered, a new call is refused
+	// unsent (typed ErrAnswerBacklog) instead of the oldest abandoned call
+	// being forgotten: every late answer stays valid and the connection stays
+	// up. Once an answer arrives, a new call is admitted with the next
+	// sequence (the refused call consumed none).
 	oldest := abandon(0)
-	for i := 1; i <= maxRetired; i++ {
+	for i := 1; i < maxRetired; i++ {
 		abandon(i)
 	}
+	refusedCtx, refusedStop := context.WithTimeout(ctx, time.Second)
+	_, _, e := b.Call(refusedCtx, "node-a", Request{Close: strings.Repeat("e", 32)})
+	refusedStop()
+	if !errors.Is(e, noderelay.ErrAnswerBacklog) || !errors.Is(e, noderelay.ErrAnswerTimeout) {
+		t.Fatal("call admitted beyond the unanswered backlog", e)
+	}
 	answer(oldest)
+	for {
+		p.mu.Lock()
+		left := len(p.retired)
+		p.mu.Unlock()
+		if left == maxRetired-1 {
+			break
+		}
+		select {
+		case <-p.done:
+			t.Fatal("answer to the oldest abandoned call ended the connection")
+		case <-ctx.Done():
+			t.Fatal("oldest answer not read", left)
+		case <-time.After(time.Millisecond):
+		}
+	}
+	go func() { _, _, e := b.Call(ctx, "node-a", Request{Close: strings.Repeat("d", 32)}); done <- e }()
+	if e := ReadJSON(ctx, node, &q); e != nil {
+		t.Fatal("connection ended", e)
+	}
+	if q.Sequence != 3*maxRetired+3 {
+		t.Fatal("sequence after a refused call", q.Sequence)
+	}
+	answer(q)
+	if e := <-done; e != nil {
+		t.Fatal("admitted call", e)
+	}
 	select {
 	case <-p.done:
-	case <-ctx.Done():
-		t.Fatal("answer to a forgotten call accepted")
+		t.Fatal("connection ended")
+	default:
 	}
 }

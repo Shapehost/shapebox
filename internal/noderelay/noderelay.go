@@ -5,6 +5,7 @@ package noderelay
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 	"time"
 )
@@ -85,6 +86,15 @@ func WriteReconnecting(w http.ResponseWriter) {
 // became the oldest), by an invalid answer, or by its identity check. Only
 // callers that know the request is idempotent may retry it.
 var ErrAnswerTimeout = errors.New("node relay answer timeout")
+
+// ErrAnswerBacklog is an ErrAnswerTimeout refused before sending: the node's
+// relay connection already carries as many unanswered requests (callers still
+// waiting plus abandoned calls whose answer has not arrived) as its broker
+// remembers. The request is never written, so repeating it is always safe; it
+// is answered like ErrAnswerTimeout. Refusing new work keeps every unanswered
+// request remembered, so a late answer never ends the connection as unknown;
+// a node that stops answering is still reconnected by the liveness rule.
+var ErrAnswerBacklog = fmt.Errorf("%w: too many unanswered requests", ErrAnswerTimeout)
 
 // TimeoutCode is the HTTP error code for ErrAnswerTimeout. Its status is 503
 // and it carries Retry-After: TimeoutRetryAfterSeconds.

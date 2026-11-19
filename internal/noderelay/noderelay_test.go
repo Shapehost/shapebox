@@ -42,7 +42,7 @@ func TestAnswerTimeoutAnswer(t *testing.T) {
 	for _, c := range []struct {
 		e    error
 		code string
-	}{{ErrReconnecting, Code}, {fmt.Errorf("x: %w", ErrAnswerTimeout), TimeoutCode}} {
+	}{{ErrReconnecting, Code}, {fmt.Errorf("x: %w", ErrAnswerTimeout), TimeoutCode}, {fmt.Errorf("x: %w", ErrAnswerBacklog), TimeoutCode}} {
 		if !Transient(c.e) {
 			t.Fatal("not transient", c.e)
 		}
@@ -51,6 +51,9 @@ func TestAnswerTimeoutAnswer(t *testing.T) {
 		if w.Code != 503 || !strings.Contains(w.Body.String(), `"`+c.code+`"`) {
 			t.Fatal("transient answer", c.e, w.Body.String())
 		}
+	}
+	if !errors.Is(ErrAnswerBacklog, ErrAnswerTimeout) || errors.Is(ErrAnswerTimeout, ErrAnswerBacklog) {
+		t.Fatal("backlog refusal must be a typed answer timeout")
 	}
 	if Transient(errors.New("other")) || Transient(nil) {
 		t.Fatal("untyped error reported transient")

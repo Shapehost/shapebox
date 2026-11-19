@@ -79,9 +79,13 @@ const answerMargin = 3 * time.Second
 // Tests shorten it.
 var answerBound = NodeCallBound + NodeWriteBound + answerMargin
 
-// maxRetired bounds the unanswered abandoned calls a connection remembers,
-// four times its pending limit. Beyond it the oldest is forgotten, and its
-// answer then ends the connection, as any unknown answer does.
+// maxRetired bounds the unanswered requests a connection carries, whether
+// their callers wait or gave up (four times its pending limit). Call refuses a
+// new request with noderelay.ErrAnswerBacklog, without writing it, while the
+// connection carries maxRetired, so an abandoned call is never forgotten and
+// its late answer never ends the connection as unknown. retire still forgets
+// the oldest beyond the bound as a last resort; Call's refusal makes that
+// unreachable.
 const maxRetired = 16
 
 // retire records an abandoned call; the caller holds p.mu. Calls whose late
@@ -192,9 +196,9 @@ func (d *Data) close() {
 // is validated and dropped. The connection ends when the oldest written
 // request is still unanswered answerBound after it became the oldest (the node
 // reads requests but does not answer them), when an answer is unknown or
-// invalid, when a request frame cannot be written, or when more than
-// maxRetired abandoned calls are unanswered and the oldest one's answer
-// arrives.
+// invalid, or when a request frame cannot be written. While it carries
+// maxRetired unanswered requests, new calls are refused with
+// noderelay.ErrAnswerBacklog instead.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -404,7 +408,9 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 // Call returns noderelay.ErrReconnecting when the selected connection ends
 // before answering, noderelay.ErrAnswerTimeout when the node did not answer
 // within callBound while the caller waited (only this call fails; the
-// connection stays up), and ErrUnavailable when the node has no connection.
+// connection stays up), noderelay.ErrAnswerBacklog (unsent) while the
+// connection carries maxRetired unanswered requests, and ErrUnavailable when
+// the node has no connection.
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x509.Certificate, error) {
 	select {
 	case b.slots <- struct{}{}:
@@ -437,6 +443,12 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	if len(p.pending) >= 4 {
 		p.mu.Unlock()
 		return Response{}, nil, ErrUnavailable
+	}
+	// Every retired call was pending first, so admitting only below the
+	// bound keeps retired within it: no abandoned call is forgotten.
+	if len(p.pending)+len(p.retired) >= maxRetired {
+		p.mu.Unlock()
+		return Response{}, nil, noderelay.ErrAnswerBacklog
 	}
 	// The sequence is committed only when the request is written: the node
 	// requires consecutive sequences, so a request that is never sent must

@@ -3,9 +3,12 @@ package terminalrelay
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/guestpty"
 	"github.com/ccycv/agents-cloud/internal/noderelay"
 )
 
@@ -82,5 +85,42 @@ func TestWaitingCallerTimeoutKeepsSlowNodeConnection(t *testing.T) {
 	}
 	if ended(p) {
 		t.Fatal("connection ended")
+	}
+}
+
+// A PTY request is not a read: when its caller still waits at callBound, its
+// outcome stays unknown (ErrUnknown, never the retryable
+// noderelay.ErrAnswerTimeout), and only that call is abandoned.
+func TestWaitingPTYTimeoutStaysUnknown(t *testing.T) {
+	oldCall, oldAnswer := callBound, answerBound
+	t.Cleanup(func() { callBound, answerBound = oldCall, oldAnswer })
+	callBound, answerBound = 300*time.Millisecond, 5*time.Second
+	b, dial := fixtureBroker(t)
+	c := dial()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	p := currentPeer(t, b)
+	d := fixtureRequest(t).Discovery
+	q := guestpty.Request{Version: 1, Op: "inspect", Identity: guestpty.Identity{SessionID: strings.Repeat("7", 32), OpenID: strings.Repeat("8", 32), ProjectID: d.ProjectID, MachineID: d.MachineID, AssignmentID: d.AssignmentID, StartOperationID: d.StartOperationID, StartCommandSHA256: d.StartCommandSHA256, NodeID: d.NodeID, NodeGenerationSHA256: d.NodeGenerationSHA256, MachineGeneration: 1, AssignmentEpoch: 1, AgentEpoch: strings.Repeat("9", 32)}}
+	hash, e := q.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	key, _ := executiongrant.GenerateKey()
+	signer, _ := executiongrant.NewSigner(key)
+	grant, e := signer.SignPTY(hash, d.NodeID, d.NodeGenerationSHA256, d.StartOperationID, q.Identity.SessionID, time.Now())
+	if e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() { _, e := b.Call(ctx, "node-a", Request{Version: 1, PTY: &q, Grant: grant}); done <- e }()
+	if _, e = ReadRequest(ctx, c); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; !errors.Is(e, ErrUnknown) || errors.Is(e, noderelay.ErrAnswerTimeout) {
+		t.Fatal("waiting PTY request past its bound", e)
+	}
+	if ended(p) {
+		t.Fatal("a waiting caller's own deadline ended the shared connection")
 	}
 }
