@@ -27,20 +27,29 @@ const agentTestNode = "fb235e48527d8c1a2f7c2796216921b7"
 
 func TestExitStatusForRevocation(t *testing.T) {
 	var out bytes.Buffer
-	if code := exitStatus(nodeclient.ErrNodeRevoked, &out); code != nodeclient.RevokedExitStatus || out.String() != "node revoked by control plane; stopping\n" {
+	if code := exitStatus([]string{"run"}, nodeclient.ErrNodeRevoked, &out); code != nodeclient.RevokedExitStatus || out.String() != "node revoked by control plane; stopping\n" {
 		t.Fatalf("revoked: %d %q", code, out.String())
 	}
 	out.Reset()
-	if code := exitStatus(errors.Join(nodeclient.ErrNodeRevoked, errors.New("marker detail")), &out); code != nodeclient.RevokedExitStatus || !strings.HasPrefix(out.String(), "node revoked by control plane; stopping\n") || !strings.Contains(out.String(), "marker detail") {
+	if code := exitStatus([]string{"run"}, errors.Join(nodeclient.ErrNodeRevoked, errors.New("marker detail")), &out); code != nodeclient.RevokedExitStatus || !strings.HasPrefix(out.String(), "node revoked by control plane; stopping\n") || !strings.Contains(out.String(), "marker detail") {
 		t.Fatalf("revoked with detail: %d %q", code, out.String())
 	}
 	out.Reset()
-	if code := exitStatus(&nodeclient.RequestError{Status: 403}, &out); code != 1 || out.String() != "node agent failed: control-plane request failed\n" {
+	if code := exitStatus([]string{"run"}, &nodeclient.RequestError{Status: 403}, &out); code != 1 || out.String() != "node agent failed: control-plane request failed\n" {
 		t.Fatalf("other failure: %d %q", code, out.String())
 	}
 	out.Reset()
-	if code := exitStatus(nil, &out); code != 0 || out.Len() != 0 {
+	if code := exitStatus([]string{"run"}, nil, &out); code != 0 || out.Len() != 0 {
 		t.Fatal("success", code)
+	}
+	// Only the service command exits 77. A one-shot command (often run from a
+	// copy of the node unit that keeps SuccessExitStatus=77) fails with 1, so
+	// systemd never reports the refused operation as a success.
+	for _, args := range [][]string{{"qualification-recover"}, {"receive-command"}, {"runtime-start"}, {"heartbeat"}, {"reboot-observe"}, nil} {
+		out.Reset()
+		if code := exitStatus(args, nodeclient.ErrNodeRevoked, &out); code != 1 || out.String() != "node agent failed: node revoked by control plane\n" {
+			t.Fatalf("one-shot %v: %d %q", args, code, out.String())
+		}
 	}
 	if nodeclient.RevokedExitStatus == 1 || nodeclient.RevokedExitStatus == 2 || nodeclient.RevokedExitStatus > 125 {
 		t.Fatal("revoked exit status collides with ordinary, panic or shell statuses")
@@ -131,7 +140,7 @@ func TestRunStopsOnVerifiedRevocationAndStaysStopped(t *testing.T) {
 	cp.answer(403, `{"error":"node_revoked","node_id":"`+agentTestNode+`"}`)
 	args := []string{"run", "--ensure-enrolled", "--config", cp.config}
 	var out bytes.Buffer
-	if code := exitStatus(run(args), &out); code != nodeclient.RevokedExitStatus || out.String() != nodeclient.RevokedMessage+"\n" {
+	if code := exitStatus(args, run(args), &out); code != nodeclient.RevokedExitStatus || out.String() != nodeclient.RevokedMessage+"\n" {
 		t.Fatalf("first start: %d %q", code, out.String())
 	}
 	if cp.redeemed.Load() != 1 || cp.heartbeats.Load() != 1 {
@@ -145,12 +154,24 @@ func TestRunStopsOnVerifiedRevocationAndStaysStopped(t *testing.T) {
 	cp.answer(200, `{}`)
 	for i := 0; i < 2; i++ {
 		out.Reset()
-		if code := exitStatus(run(args), &out); code != nodeclient.RevokedExitStatus || out.String() != nodeclient.RevokedMessage+"\n" {
+		if code := exitStatus(args, run(args), &out); code != nodeclient.RevokedExitStatus || out.String() != nodeclient.RevokedMessage+"\n" {
 			t.Fatalf("restart: %d %q", code, out.String())
 		}
 	}
 	if cp.redeemed.Load() != 1 || cp.heartbeats.Load() != 1 {
 		t.Fatal("restart with marker reached the control plane", cp.redeemed.Load(), cp.heartbeats.Load())
+	}
+	// A one-shot command on the revoked host (as the lab's oneshot copies of
+	// the node unit run it) is refused locally and fails with status 1.
+	for _, command := range []string{"heartbeat", "qualification-recover", "receive-command"} {
+		out.Reset()
+		oneShot := []string{command, "--config", cp.config}
+		if code := exitStatus(oneShot, run(oneShot), &out); code != 1 || out.String() != "node agent failed: node revoked by control plane\n" {
+			t.Fatalf("%s on a revoked host: %d %q", command, code, out.String())
+		}
+	}
+	if cp.redeemed.Load() != 1 || cp.heartbeats.Load() != 1 {
+		t.Fatal("one-shot command with marker reached the control plane", cp.redeemed.Load(), cp.heartbeats.Load())
 	}
 }
 
@@ -200,7 +221,7 @@ func TestRunRetriesTransientUnavailability(t *testing.T) {
 	os.Stderr = stderr
 	writer.Close()
 	log := <-captured
-	if runErr != nil || exitStatus(runErr, io.Discard) != 0 {
+	if runErr != nil || exitStatus([]string{"run"}, runErr, io.Discard) != 0 {
 		t.Fatal("transient run result", runErr)
 	}
 	if strings.Count(log, "Control plane unavailable; retrying") < 2 || strings.Contains(log, nodeclient.RevokedMessage) {

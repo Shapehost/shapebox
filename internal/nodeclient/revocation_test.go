@@ -338,6 +338,28 @@ func TestRevocationMarkerOnStart(t *testing.T) {
 			t.Fatal("marker for another identity", e)
 		}
 	})
+	// Only identity.json removed: the marker refuses before a new key is
+	// generated or saved, so the host keeps no fresh identity.
+	t.Run("kept marker, removed identity", func(t *testing.T) {
+		cp := newRevocationCP(t)
+		c := cp.enrolled(t)
+		c.Close()
+		identity := filepath.Join(cp.cfg.StateDirectory, "identity.json")
+		if e := os.Remove(identity); e != nil {
+			t.Fatal(e)
+		}
+		write(t, cp.cfg, `{"version":1,"node_id":"`+revokedTestNode+`","certificate_sha256":"","path":"/v1/nodes/heartbeat","observed_at":"2026-11-19T12:47:40Z"}`, 0600)
+		again, e := Open(cp.cfg)
+		if again != nil {
+			again.Close()
+		}
+		if !errors.Is(e, ErrNodeRevoked) || !strings.Contains(e.Error(), "remove the whole state directory") {
+			t.Fatal("marker without identity", e)
+		}
+		if _, e = os.Lstat(identity); !errors.Is(e, os.ErrNotExist) {
+			t.Fatal("a new identity was saved on a revoked host", e)
+		}
+	})
 	for name, tc := range map[string]struct {
 		data string
 		mode os.FileMode

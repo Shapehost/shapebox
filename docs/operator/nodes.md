@@ -129,9 +129,28 @@ again before any network request. It does not heartbeat, and it does not redeem
 the ticket. Every other failure still exits 1, and `Restart=on-failure` restarts
 it as before.
 
+Only the service command `node-agent run` exits 77. Every other command that
+opens the node state checks the marker too: `enroll`, `heartbeat`, `rotate`,
+`qualification-recover`, `receive-command`, `runtime-*`, `lifecycle-reconcile`,
+`reboot-*`, `certificate-recovery-*` and `checkpoint-transition-evidence`/
+`-accept`/`-resume`. On a revoked host each of them fails with
+`node agent failed: node revoked by control plane` and **exit status 1**. A
+oneshot unit derived from the node unit keeps `SuccessExitStatus=77`, so
+systemd would count a 77 as success. Exit status 1 keeps the refused operation
+a failure there.
+
 Historical recovery commands (`checkpoint-*-deliver`, `ordinary-resume-*`,
 `retained-*`) do not check the marker. They are explicit operator commands, and
 the control plane refuses a revoked node's credentials for them anyway.
+
+When systemd reports a successful exit, it can discard the unit's exit status
+(`ExecMainStatus` reads `0`). Evidence that a revoked agent stopped is
+therefore:
+- the journal line `node revoked by control plane; stopping`;
+- `revoked.json` in the state directory;
+- `NRestarts=0`.
+
+Do not use `ExecMainStatus=77` as that evidence.
 
 Releases before this change exit 1 on revocation (`node agent failed:
 control-plane request failed`). systemd then restarts the agent until the start

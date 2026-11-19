@@ -324,6 +324,11 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 		if existingOnly {
 			return nil, errors.New("installed identity required for historical recovery")
 		}
+		// A marker without an identity (identity.json removed but the state
+		// directory kept) refuses before a new key is generated or saved.
+		if err = client.checkRevocationMarker(); err != nil {
+			return nil, err
+		}
 		key, csr, e := nodepki.GenerateKeyCSR()
 		if e != nil {
 			return nil, e

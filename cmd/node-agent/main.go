@@ -27,20 +27,24 @@ import (
 )
 
 func main() {
-	if code := exitStatus(run(os.Args[1:]), os.Stderr); code != 0 {
+	if code := exitStatus(os.Args[1:], run(os.Args[1:]), os.Stderr); code != 0 {
 		os.Exit(code)
 	}
 }
 
 // exitStatus maps run's result to the process exit status. A verified
-// revocation (or its durable marker) logs one recognisable line and exits with
-// nodeclient.RevokedExitStatus, which the service unit neither restarts nor
-// marks failed. Every other error keeps status 1.
-func exitStatus(err error, stderr io.Writer) int {
+// revocation (or its durable marker) seen by the service command `run` logs one
+// recognisable line and exits with nodeclient.RevokedExitStatus, which the
+// service unit neither restarts nor marks failed. Every other command that
+// meets a revocation (one-shot operator or lab commands, often started from a
+// copy of the node unit that keeps SuccessExitStatus) fails with status 1, so
+// systemd never counts the refused operation as a success. Every other error
+// keeps status 1.
+func exitStatus(args []string, err error, stderr io.Writer) int {
 	if err == nil {
 		return 0
 	}
-	if errors.Is(err, nodeclient.ErrNodeRevoked) {
+	if errors.Is(err, nodeclient.ErrNodeRevoked) && len(args) > 0 && args[0] == "run" {
 		fmt.Fprintln(stderr, nodeclient.RevokedMessage)
 		// Extra detail only when there is any (an unpersisted marker or a
 		// marker naming another identity).
