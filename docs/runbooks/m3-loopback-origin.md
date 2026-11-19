@@ -337,8 +337,8 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating; sent once, rerun 9 B) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating; sent once, rerun 9 B) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `observe-revoked.sh` (read-only; `SINCE` and optional `DB` prepended; changed: reports the node agent's stop behaviour, #472) | `<pinned at merge>` |
-| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `node_inventory` readiness, qualification times, coalesced-validation comment) | `<pinned at merge>` |
+| `observe-revoked.sh` (read-only; `SINCE` and optional `DB` prepended; changed: reports the node agent's stop behaviour, #472) | `387de0ff00fe0afac2d2c6ed37f8513eb49761495c3128a69bf7e96984520d44` |
+| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `node_inventory` readiness, qualification times, coalesced-validation comment) | `6f4de6adb06aebf77463a75756d4f9fbe63d41a56d065bf7f92372d3a41877a0` |
 | `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
 | `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
@@ -349,7 +349,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/node_revoke.py` (step C, irreversible; run once, rerun 9 C, node `fb235e48`) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
 | `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `53d38607395aeda0eba3a4a3b95de58e568edf3444355e45eff9cdfa477c1db0` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests) | `9e269a5e597f3e4e35a3467f97c04d5176959b694d9d1cf1dee781434c59ec27` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -398,8 +398,9 @@ line, as the tool does. The two rows were pinned at merge `19c343e8` of PR #463
 (head `e4ad09fb`, after its review fix) by the fresh-cycle P-2c pins PR, and
 verified against the files at that merge commit.
 
-The lab-tooling maintenance after #471 and #472 changes three rows, marked
-`<pinned at merge>` until the follow-up pins PR fills them from the merge commit:
+The lab-tooling maintenance after #471 and #472 changes three rows. They were
+pinned at merge `f01b9f1d` of PR #476 (head `b2275dbb`, after its review fixes)
+by its pins PR, and verified against the files at that merge commit:
 
 - `observe-revoked.sh` now reports which stop behaviour it saw, as
   `node_agent_behaviour=`, and refuses neither: `stopped_on_revocation`
