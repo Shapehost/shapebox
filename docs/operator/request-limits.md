@@ -127,9 +127,9 @@ tenant's usage.
 | Preview gateway (proxied streams) | control plane | 32 | 8 | **8** (the project share of the 16 preview data connections) | `429 {"error":"preview_capacity","scope":...}` |
 | Preview management | control plane | 16 | 4 | not applied (the project is authorized later, inside the store) | `429 {"error":"preview_capacity","scope":...}` |
 | Node relay control / data connections (desktop, file stream, preview) | control plane | 64 / 16 | — | via the browser pool that feeds them (below) | `429` with the pool code and `scope:"node"\|"global"` |
-| Desktop relay streams | node, per relay connection | 2 | — | 1 | open answered `ok:false` (unchanged) |
-| File-stream relay streams | node, per relay connection | 2 | — | 1 | open answered `ok:false` (unchanged) |
-| Preview relay streams | node, per relay connection | 4 | — | 2 | open answered `ok:false` (unchanged) |
+| Desktop relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
+| File-stream relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
+| Preview relay streams | node, per relay connection | 4 | — | 2 | `409 preview unavailable` (unchanged, untyped) |
 
 Control-plane user and project shares come from `stream_shares`
 (`user_percent`, `project_percent`; default 25 and 50, validated
@@ -151,10 +151,19 @@ at the project share of the 16 data connections (8 by default; 16 with
 control connection per project, using the project named in the open request
 the control plane bound to its grant (desktop and preview `identity.project_id`,
 file stream `command.project_id`). The node cannot attribute a stream to a
-user, so there is no node-side user share. A refused open is answered exactly
-like the existing capacity refusal (`ok:false`, logged
-`stage=open_capacity scope=project|global`); the control plane and the browser
-see the same unavailable result as when the node is full. The share is set in
+user, so there is no node-side user share. The project bound is checked
+before the node's whole-connection bound, so a project at its share is always
+refused for its share, whatever other projects hold. A refused open is answered
+`ok:false` and logged `stage=open_capacity scope=project|global`. For desktop
+and file streams a project-share refusal is also typed (`refusal:"capacity"`)
+and the browser stream is closed `4429 capacity`
+([stream close reasons](stream-close-reasons.md)); every other refusal,
+including the node's whole-connection bound, stays the untyped
+`4503 node_unavailable`, so no other project's usage is revealed. The node
+types the refusal only on a relay connection whose upgrade response carried
+`Agents-Cloud-Relay-Refusals: capacity` (control planes from this release on):
+an older control plane, which rejects unknown response fields, keeps getting
+the untyped answer. Preview refusals stay untyped (`409`). The share is set in
 the node agent configuration:
 
 ```json
@@ -162,14 +171,28 @@ the node agent configuration:
 ```
 
 Zero or absent selects 50. Valid values are 1 to 100; 100 restores the previous
-behaviour (one project may use every stream of the node). **With the default,
+behaviour (one project may use every stream of the node). The node agent
+configuration is decoded strictly: set the key only on node agents from this
+release on (an older agent refuses to start with it). **With the default,
 one project gets 1 of 2 desktop streams, 1 of 2 file streams and 2 of 4
 preview streams on each node.** A node that serves a single project (for
 example a lab host) and needs two concurrent desktop or file streams of that
 project, or more than two concurrent preview requests, must set 100. The
 control plane grants one live desktop attachment per machine, so one desktop
 per project per node is enough unless a project runs several desktop machines
-on one node.
+on one node. Preview is the most visible case: each proxied HTTP request is one
+relay stream, so with the default a page that issues more than two concurrent
+requests to a single-project node gets `409` for the excess (four before this
+setting existed).
+
+**Reattach after a close.** A desktop or file-stream close request is answered
+only after the stream has released its node slot (bounded at 1 s), and the
+control plane releases the machine's single desktop attachment, or the
+transfer, only after that answer. A reattach of the same machine that the
+control plane admits therefore finds the project's node slot free; the one-slot
+default does not refuse a disconnect-then-reconnect sequence. Only a degraded
+teardown (close answer timed out, node not answering) can still refuse the
+next attach once, as `node_unavailable` or `capacity`.
 
 Scope: every share is per control-plane process or per node relay connection,
 like the in-process request limits. Several control-plane processes each apply

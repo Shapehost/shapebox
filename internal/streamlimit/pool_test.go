@@ -146,6 +146,9 @@ func TestAcquireProjectBoundsProjectsOnlyAndReleasesOnce(t *testing.T) {
 	b1 := take("b", "")     // while another project can still attach
 	take("b", "")
 	take("c", ScopeGlobal)
+	// A project at its share is refused for its own share even when the pool
+	// is also full: the reported scope never depends on other projects.
+	take("a", ScopeProject)
 	if _, users, projects := p.InUse(); users != 0 || projects != 2 {
 		t.Fatal("project-only slots counted users", users, projects)
 	}

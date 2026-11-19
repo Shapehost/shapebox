@@ -59,7 +59,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 	}
 	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
 	defer cancel()
-	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/file-stream-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{filestreamrelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
+	conn, upgrade, e := websocket.Dial(ctx, origin+"/v1/nodes/file-stream-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{filestreamrelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return filestreamrelay.ErrUnavailable
 	}
@@ -73,12 +73,14 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 	link.up(cert)
 	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
 	defer func() { cancel(); monitor() }()
-	return c.fileStreamRelaySession(ctx, link, conn, node, socket, origin, client, helpers)
+	return c.fileStreamRelaySession(ctx, link, conn, typedRefusals(upgrade), node, socket, origin, client, helpers)
 }
 
 // fileStreamRelaySession serves one control connection. Its active streams are
-// bounded by relayStreams: 2 in total and the project share per project.
-func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, conn *websocket.Conn, node, socket, origin string, client *http.Client, helpers FileStreamHelpers) error {
+// bounded by relayStreams: 2 in total and the project share per project. A
+// project-share refusal is typed only when refusals is set (the control
+// plane announced noderelay.RefusalsHeader).
+func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, conn *websocket.Conn, refusals bool, node, socket, origin string, client *http.Client, helpers FileStreamHelpers) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
@@ -173,10 +175,11 @@ func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, 
 				}
 			case q.Close != "":
 				mu.Lock()
-				close := active[q.Close]
+				close, done := active[q.Close], activeDone[q.Close]
 				mu.Unlock()
 				if close != nil {
 					close()
+					awaitRelease(call, done)
 				}
 				response.OK = true
 			case q.Open != nil:
@@ -194,6 +197,7 @@ func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, 
 				mu.Unlock()
 				if !acquired {
 					slog.Info("file_stream_node", "stage", "open_capacity", "outcome", "failed", "scope", string(scope))
+					response.Refusal = openRefusal(refusals, scope)
 					close()
 					break
 				}

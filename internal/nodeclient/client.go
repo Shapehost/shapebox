@@ -172,7 +172,7 @@ func (c Config) Validate() error {
 		return errors.New("invalid helper socket path")
 	}
 	if c.RelayProjectPercent < 0 || c.RelayProjectPercent > 100 {
-		return errors.New("relay_project_percent must be between 1 and 100")
+		return errors.New("relay_project_percent must be between 1 and 100 (0 or absent selects the default)")
 	}
 	if c.MetricsListen != "" {
 		if err := metrics.ValidateListen(c.MetricsListen, false); err != nil {

@@ -19,6 +19,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
@@ -90,7 +91,8 @@ type relayKind struct {
 	name            string
 	capacity, share int
 	echoAck         bool
-	run             func(c *Client, ctx context.Context, conn *websocket.Conn, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error
+	typed           bool // the relay types project-share refusals when announced
+	run             func(c *Client, ctx context.Context, conn *websocket.Conn, refusals bool, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error
 	open            func(seq uint64, id, project, stream string) any
 	close           func(seq uint64, id, stream string) any
 }
@@ -101,9 +103,9 @@ const testNode = "node-a"
 
 func relayKinds() []relayKind {
 	nonce := strings.Repeat("e", 64)
-	desktop := relayKind{name: "desktop", capacity: desktopRelayStreams, share: 1,
-		run: func(c *Client, ctx context.Context, conn *websocket.Conn, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
-			return c.desktopRelaySession(ctx, relayLink{}, conn, testNode, "/unused", origin, client, DesktopHelpers{Open: func(ctx context.Context, _ string, o guestdesktop.Open, _ executiongrant.Grant) (net.Conn, error) {
+	desktop := relayKind{name: "desktop", capacity: desktopRelayStreams, share: 1, typed: true,
+		run: func(c *Client, ctx context.Context, conn *websocket.Conn, refusals bool, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
+			return c.desktopRelaySession(ctx, relayLink{}, conn, refusals, testNode, "/unused", origin, client, DesktopHelpers{Open: func(ctx context.Context, _ string, o guestdesktop.Open, _ executiongrant.Grant) (net.Conn, error) {
 				return open(ctx, o.Identity.AttachmentID)
 			}})
 		},
@@ -116,9 +118,9 @@ func relayKinds() []relayKind {
 			return desktoprelay.Request{ID: id, Sequence: seq, Close: stream}
 		},
 	}
-	file := relayKind{name: "file stream", capacity: fileStreamRelayStreams, share: 1,
-		run: func(c *Client, ctx context.Context, conn *websocket.Conn, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
-			return c.fileStreamRelaySession(ctx, relayLink{}, conn, testNode, "/unused", origin, client, FileStreamHelpers{Open: func(ctx context.Context, _ string, _ string, command guestfilestream.Command, _ guestfilestream.Descriptor, _ executiongrant.Grant) (net.Conn, error) {
+	file := relayKind{name: "file stream", capacity: fileStreamRelayStreams, share: 1, typed: true,
+		run: func(c *Client, ctx context.Context, conn *websocket.Conn, refusals bool, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
+			return c.fileStreamRelaySession(ctx, relayLink{}, conn, refusals, testNode, "/unused", origin, client, FileStreamHelpers{Open: func(ctx context.Context, _ string, _ string, command guestfilestream.Command, _ guestfilestream.Descriptor, _ executiongrant.Grant) (net.Conn, error) {
 				return open(ctx, command.TransferID)
 			}})
 		},
@@ -137,7 +139,7 @@ func relayKinds() []relayKind {
 		},
 	}
 	preview := relayKind{name: "preview", capacity: previewRelayStreams, share: 2, echoAck: true,
-		run: func(c *Client, ctx context.Context, conn *websocket.Conn, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
+		run: func(c *Client, ctx context.Context, conn *websocket.Conn, _ bool, origin string, client *http.Client, open func(context.Context, string) (net.Conn, error)) error {
 			return c.previewRelaySession(ctx, relayLink{}, conn, testNode, "/unused", origin, client, PreviewHelpers{Open: func(ctx context.Context, _ string, o guestpreview.Open, _ executiongrant.Grant) (net.Conn, error) {
 				return open(ctx, o.Identity.AttachmentID)
 			}})
@@ -172,9 +174,31 @@ type relayHarness struct {
 	data       map[string]*websocket.Conn
 	helperFail atomic.Bool
 	dataReject atomic.Bool
+	// slowClose delays closing the node's end of every helper connection,
+	// which the node does while it tears a stream down.
+	slowClose atomic.Int64
+	refusal   string // Response.Refusal of the last call
+}
+
+// slowConn delays Close by the harness's slowClose.
+type slowConn struct {
+	net.Conn
+	h *relayHarness
+}
+
+func (c slowConn) Close() error {
+	time.Sleep(time.Duration(c.h.slowClose.Load()))
+	return c.Conn.Close()
 }
 
 func startRelay(t *testing.T, kind relayKind) *relayHarness {
+	t.Helper()
+	return startRelayTyped(t, kind, false)
+}
+
+// startRelayTyped starts a session as if the control plane's upgrade had
+// (refusals) or had not announced typed refusals.
+func startRelayTyped(t *testing.T, kind relayKind, refusals bool) *relayHarness {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
@@ -220,7 +244,7 @@ func startRelay(t *testing.T, kind relayKind) *relayHarness {
 		h.mu.Lock()
 		h.guests[stream] = guest
 		h.mu.Unlock()
-		return node, nil
+		return slowConn{node, h}, nil
 	}
 	captured := make(chan *relayStreams, 1)
 	relayStreamsHook = func(s *relayStreams) { captured <- s }
@@ -232,7 +256,7 @@ func startRelay(t *testing.T, kind relayKind) *relayHarness {
 			return
 		}
 		defer c.CloseNow()
-		h.done <- kind.run(&Client{}, ctx, c, dataServer.URL, dataServer.Client(), open)
+		h.done <- kind.run(&Client{}, ctx, c, refusals, dataServer.URL, dataServer.Client(), open)
 	}))
 	t.Cleanup(control.Close)
 	conn, _, e := websocket.Dial(ctx, control.URL, nil)
@@ -264,13 +288,15 @@ func (h *relayHarness) call(q func(seq uint64, id string) any) bool {
 			h.t.Fatal("read", e)
 		}
 		var r struct {
-			ID string `json:"id"`
-			OK bool   `json:"ok"`
+			ID      string `json:"id"`
+			OK      bool   `json:"ok"`
+			Refusal string `json:"refusal"`
 		}
 		if json.Unmarshal(raw, &r) != nil {
 			h.t.Fatal("response", string(raw))
 		}
 		if r.ID == id {
+			h.refusal = r.Refusal
 			return r.OK
 		}
 	}
@@ -423,5 +449,105 @@ func TestNodeRelayStreamsReleasedOnEveryExitPath(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A project-share refusal is typed capacity only on a connection whose
+// control plane announced it, and only for the project share: the global
+// bound and a duplicate stream id stay untyped, and so does every refusal
+// on a connection without the announcement (older control planes reject
+// unknown response fields). Preview refusals are never typed.
+func TestNodeRelayTypesOnlyAnnouncedProjectShareRefusals(t *testing.T) {
+	for _, kind := range relayKinds() {
+		for _, announced := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s/announced=%v", kind.name, announced), func(t *testing.T) {
+				h := startRelayTyped(t, kind, announced)
+				a, b, c := hexID(0xa), hexID(0xb), hexID(0xc)
+				for i := 0; i < kind.share; i++ {
+					if !h.open(a, hexID(100+i)) || h.refusal != "" {
+						t.Fatal("open a", i, h.refusal)
+					}
+				}
+				want := ""
+				if announced && kind.typed {
+					want = noderelay.RefusalCapacity
+				}
+				if h.open(a, hexID(150)) || h.refusal != want {
+					t.Fatalf("project share refusal %q, want %q", h.refusal, want)
+				}
+				for i := 0; i < kind.capacity-kind.share; i++ {
+					if !h.open(b, hexID(200+i)) {
+						t.Fatal("open b", i)
+					}
+				}
+				// The pool is full: a project below its share gets the
+				// untyped refusal, a project at its share still its own.
+				if h.open(c, hexID(300)) || h.refusal != "" {
+					t.Fatalf("global refusal typed %q", h.refusal)
+				}
+				if h.open(a, hexID(151)) || h.refusal != want {
+					t.Fatalf("project share refusal with a full pool %q, want %q", h.refusal, want)
+				}
+				if h.open(c, hexID(100)) || h.refusal != "" {
+					t.Fatalf("duplicate stream refusal typed %q", h.refusal)
+				}
+			})
+		}
+	}
+}
+
+// A close request is answered only after the stream released its slot, so the
+// control plane, which releases the machine's attachment (or the transfer)
+// after that answer, can admit a same-project reattach that the node then
+// accepts even when the node's teardown is slow. Preview closes are not
+// followed by an attachment release and keep answering at once.
+func TestNodeRelayCloseAnsweredAfterSlotRelease(t *testing.T) {
+	for _, kind := range relayKinds() {
+		if !kind.typed {
+			continue
+		}
+		t.Run(kind.name, func(t *testing.T) {
+			h := startRelay(t, kind)
+			a := hexID(0xa)
+			if !h.open(a, hexID(1)) {
+				t.Fatal("open")
+			}
+			h.slowClose.Store(int64(200 * time.Millisecond))
+			start := time.Now()
+			h.closeStream(hexID(1))
+			if n := h.streams.inUse(); n != 0 {
+				t.Fatal("close answered before the slot was released", n, time.Since(start))
+			}
+			if !h.open(a, hexID(2)) {
+				t.Fatal("reattach after the close answer refused")
+			}
+			// A teardown slower than the bound is answered at the bound.
+			h.slowClose.Store(int64(2 * relayCloseWait))
+			start = time.Now()
+			h.closeStream(hexID(2))
+			if waited := time.Since(start); waited < relayCloseWait || waited > 2*relayCloseWait {
+				t.Fatal("close wait bound", waited)
+			}
+			h.settle(0)
+			// Closing an unknown stream answers at once.
+			start = time.Now()
+			h.closeStream(hexID(3))
+			if waited := time.Since(start); waited > relayCloseWait/2 {
+				t.Fatal("unknown close waited", waited)
+			}
+		})
+	}
+}
+
+func TestTypedRefusalsNeedTheUpgradeAnnouncement(t *testing.T) {
+	with := &http.Response{Header: http.Header{}}
+	with.Header.Set(noderelay.RefusalsHeader, noderelay.RefusalCapacity)
+	other := &http.Response{Header: http.Header{}}
+	other.Header.Set(noderelay.RefusalsHeader, "everything")
+	if !typedRefusals(with) || typedRefusals(other) || typedRefusals(&http.Response{Header: http.Header{}}) || typedRefusals(nil) {
+		t.Fatal("announcement")
+	}
+	if openRefusal(true, streamlimit.ScopeProject) != noderelay.RefusalCapacity || openRefusal(false, streamlimit.ScopeProject) != "" || openRefusal(true, streamlimit.ScopeGlobal) != "" || openRefusal(true, "") != "" {
+		t.Fatal("refusal")
 	}
 }

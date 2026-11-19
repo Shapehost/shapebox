@@ -211,6 +211,10 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 		if e != nil || r.RequestSHA256 != hash {
 			return ErrUnavailable
 		}
+		// Only a refused open may be typed, and only as project capacity.
+		if r.Refusal != "" && (r.OK || entry.q.Open == nil || r.Refusal != noderelay.RefusalCapacity) {
+			return ErrUnavailable
+		}
 		if r.OK && entry.q.Discovery != nil && (r.Discovery == nil || !r.Discovery.ValidFor(*entry.q.Discovery)) {
 			return ErrUnavailable
 		}
@@ -291,6 +295,9 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 		b.mu.Unlock()
 	}
 	if !r.OK {
+		if r.Refusal == noderelay.RefusalCapacity {
+			return r, p.leaf, ErrCapacity
+		}
 		return r, p.leaf, ErrUnavailable
 	}
 	return r, p.leaf, nil

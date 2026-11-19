@@ -158,3 +158,139 @@ Runs (`golang:1.27.3`, source streamed into the container):
 - No lab or installed-stack evidence; no two-project run on one real node.
 - No shared (cross-process) stream accounting.
 - `docs/implementation-tracker.md` not edited (coordinator-owned).
+
+## Independent review (2026-11-19)
+
+Rebased onto `codex/network-retention-integration` at `1782c1ed` (PR #440
+typed close reasons and PR #443 merged); the rebase was clean.
+
+### M3 lab desktop sequences with the one-slot default
+
+The pinned adapter (`scripts/lab/persistent_workflow_browser.mjs`, PR #436)
+attaches one desktop at a time on one machine: control, 41 s renewal,
+disconnect then reattach, operator release then viewer attach, viewer refusal
+then operator reattach for revocation, then the lifecycle probe. Every
+reattach waits `releaseSettleMs` (4 s) after the previous socket closed and is
+retried once if the gateway upgrades and closes before any data.
+
+How a node refusal reaches the browser: the node answers the open after the
+WebSocket upgrade and ticket consume, so the gateway closes the upgraded
+socket with no data. Before this review that was `4503 node_unavailable`;
+now a project-share refusal is `4429 capacity` (below). The adapter classifies
+both as `refused`, so its one retry covers them for every reattach (all of
+which pass a release time); the first attach of a phase and the probe have no
+retry, but no other desktop stream of the project exists then.
+
+Ordering on the control plane: when a desktop stream ends, the gateway closes
+its side of the node data connection, sends the node a close request, waits
+for the answer (3 s bound), and only then releases the machine's single desktop
+attachment in the store. A reattach is admitted by the store only after that
+release. Before this review the node answered the close request at once and
+released the stream's slot when its copy loop ended, so the two raced; in
+practice the node's teardown (milliseconds after the data connection closed)
+wins long before the 4 s settle, but nothing guaranteed it. The fix makes the
+order deterministic (see below), so with the default share the adapter's
+disconnect→reconnect, viewer and revocation sequences are not refused by the
+node unless the node's close answer times out (a degraded node, where the old
+two-slot bound would only have hidden the overlap). The M3 lab install
+(`scripts/lab/m3_lab02_install.py`, `node_config`) therefore needs no
+`relay_project_percent`; it was not edited (the tool is SHA-pinned by
+`internal/m3teardown`, and changing it would block teardown of the installed
+lab).
+
+The default stays 50. A share that applies only while two projects hold
+streams, or a placement-based switch, would let a node's refusal reveal
+whether another project is active on (or placed on) the same node; 100 by
+default would leave SEC-54 open unless configured. The single-project capacity
+cost (1 desktop / 1 file / 2 preview streams per project per node; preview
+pages issuing more than two concurrent requests get `409` for the excess) is
+documented, and `relay_project_percent: 100` restores the previous bounds. That
+choice remains the coordinator's.
+
+### Defects fixed
+
+1. **Reattach overlap** (operational). Desktop and file-stream close requests
+   are now answered after the stream left the session and released its slot
+   (`awaitRelease`, at most `relayCloseWait` = 1 s, below the control plane's
+   3 s close call, whose expiry would close the whole relay connection). The
+   desktop session gained the `activeDone` map the file-stream session already
+   had; every removal path (open failure, stream end, session end) closes it.
+   Test: `TestNodeRelayCloseAnsweredAfterSlotRelease` (teardown slowed to
+   200 ms: the slot is free when the close is answered and the same project's
+   reattach is admitted; a teardown slower than the bound is answered at the
+   bound; an unknown id is answered at once).
+2. **Scope order leaked other projects' usage.** `AcquireProject` checked the
+   global bound first, so a project at its share was refused as `project` or
+   `global` depending on whether other projects filled the node. It now checks
+   the project bound first: a project-share refusal depends only on that
+   project's own streams.
+3. **Untyped node refusal** (post-#440). The node now types a project-share
+   refusal (`Response.Refusal = "capacity"`, desktop and file stream) and the
+   gateway closes the browser stream `4429 capacity`; every other node
+   refusal, including the node's global bound and duplicate ids, stays
+   `4503 node_unavailable`. Compatibility: relay responses are decoded with
+   unknown fields disallowed, so an older control plane would drop the relay
+   connection on the new field. The control plane therefore announces support
+   with `Agents-Cloud-Relay-Refusals: capacity` on its 101 response to the
+   desktop and file-stream control routes (not the data routes), and the node
+   types refusals only on connections whose upgrade carried it. An older node
+   never sends the field. The brokers accept the field only on a refused open
+   and only with that value; anything else ends the connection as a protocol
+   violation. Preview refusals stay untyped (`409`).
+4. Config error text now says that 0/absent selects the default; operator
+   docs note that the node configuration is strict (an older agent refuses
+   the new key).
+
+Reviewed without change: project attribution (the project is the one the
+control plane bound into the open request from the stored attachment or
+transfer; only the control plane can send requests on the mTLS relay
+connection, and the helper verifies the grant over the same request hash, so a
+browser cannot choose it; an empty project would share one bucket and cannot
+bypass the cap); slot release on every exit path including session end and
+node-agent shutdown; relay handover (each connection has its own pool, close
+requests are routed to the owning connection, the draining pool is discarded
+with its session: no double count, no leak, the documented per-connection
+scope); the refactor (the loop bodies moved unchanged into `*RelaySession`
+apart from admission/release; defer order is equivalent); the preview gateway
+`NewWithin` arithmetic; SEC-55 remains a proposal for a human decision.
+
+Revert sensitivity of the review fixes: 15 of 15 mutants killed (close wait
+removed, desktop and file; refusal typed for any scope; typed without the
+announcement; refusal never set, desktop and file; announcement ignored;
+global-first order, node and pool tests; broker validation removed, desktop
+and file; broker mapping removed, desktop and file; validation accepting
+non-open refusals, desktop and file), and 6 of 6 integration mutants
+(header removed from the desktop or file-stream control route, header also
+sent on the data route, capacity mapping removed in `nodeOpenRefusal`, the
+desktop gateway or the file-stream gateway ignoring it).
+
+New tests: `TestNodeRelayTypesOnlyAnnouncedProjectShareRefusals`,
+`TestNodeRelayCloseAnsweredAfterSlotRelease`,
+`TestTypedRefusalsNeedTheUpgradeAnnouncement` (`internal/nodeclient`);
+`TestOpenRefusalTypedOnlyForRefusedOpens` (`internal/desktoprelay`,
+`internal/filestreamrelay`); `TestNodeProjectShareRefusalClosesTypedCapacity`
+(`internal/httpapi`, integration: real control-route upgrade with the
+fixture's node certificate, header on control routes only, `4429 capacity`
+for a typed refusal and `4503 node_unavailable` otherwise, desktop and file
+stream); `TestAcquireProjectBoundsProjectsOnlyAndReleasesOnce` extended.
+
+Review runs (`golang:1.27.3`, source streamed in; `postgres:16.15` on a
+1.1 GiB tmpfs, `max_wal_size=96MB`, `wal_level=minimal`, `fsync=off`):
+
+- `gofmt -l ./internal ./cmd`, `go build ./...`, `go vet` of the touched
+  packages (with and without `-tags integration` for `internal/httpapi`):
+  clean.
+- `go test -race -p 1 -count=1` of `internal/previewgateway`,
+  `internal/streamlimit`, `internal/previewrelay`, `internal/desktoprelay`,
+  `internal/filestreamrelay`, `internal/noderelay`, `internal/httpapi`
+  (unit): pass. `internal/nodeclient` (whole package, 425 s): every test
+  passes except `TestLifecyclePriorityRotatesPastTimedOutHead`, which fails
+  the same way on the unchanged base `1782c1ed` (3 of 3 runs alone, both
+  trees); it is lifecycle-priority code this PR does not touch.
+- `go test -race -p 1 -count=1 -tags integration ./internal/httpapi` (whole
+  package): pass (251 s).
+- `node --test internal/httpapi/*.mjs`: 190 pass. The pinned M3 adapter's
+  `persistent_workflow_browser_signals_test.mjs` and
+  `persistent_workflow_browser_test.mjs`: pass. No dashboard or adapter file
+  changed; the adapter's Chromium desktop suite drives a fake gateway and is
+  unaffected by node or gateway Go code, so it was not run.

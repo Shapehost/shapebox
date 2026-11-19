@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	fs "github.com/ccycv/agents-cloud/internal/guestfilestream"
@@ -21,6 +22,10 @@ const MaxControl = 16 << 10
 const MaxWarmControl = 128 << 10
 
 var ErrUnavailable = errors.New("file stream unavailable")
+
+// ErrCapacity is the open refusal the node typed noderelay.RefusalCapacity
+// (the stream's project holds its node relay share). It wraps ErrUnavailable.
+var ErrCapacity = fmt.Errorf("%w: project relay share", ErrUnavailable)
 
 type Operation struct {
 	Action     string         `json:"action"`
@@ -79,6 +84,9 @@ type Response struct {
 	OK            bool                `json:"ok"`
 	Discovery     *fs.DiscoveryResult `json:"discovery,omitempty"`
 	Status        *fs.Status          `json:"status,omitempty"`
+	// Refusal types a refused open (noderelay.RefusalCapacity); sent only on
+	// connections whose upgrade carried noderelay.RefusalsHeader.
+	Refusal string `json:"refusal,omitempty"`
 }
 type DataHello struct {
 	Nonce         string `json:"nonce"`

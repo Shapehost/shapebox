@@ -102,17 +102,21 @@ func (p *Pool) Acquire(user, project string) (func(), Scope, bool) {
 	return func() { once.Do(func() { p.release(user, project) }) }, "", true
 }
 
-// AcquireProject takes one slot bounded only globally and per project, for
+// AcquireProject takes one slot bounded only per project and globally, for
 // pools whose streams carry no attributable user (node relay streams). The
-// release function is idempotent and must run on every exit path.
+// project bound is checked first, so a ScopeProject refusal depends only on
+// the project's own streams: a project at its share is refused the same way
+// whether or not other projects fill the pool (the refusing scope may be
+// reported to that project). The release function is idempotent and must run
+// on every exit path.
 func (p *Pool) AcquireProject(project string) (func(), Scope, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	switch {
-	case p.used >= p.total:
-		return nil, ScopeGlobal, false
 	case p.projects[project] >= p.project:
 		return nil, ScopeProject, false
+	case p.used >= p.total:
+		return nil, ScopeGlobal, false
 	}
 	p.used++
 	p.projects[project]++
