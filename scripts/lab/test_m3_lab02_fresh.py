@@ -1025,6 +1025,43 @@ class MacSecretPurge(unittest.TestCase):
         os.chmod(str(self.dir / 'node.ticket'), 0o644)
         with self.assertRaises(self.mod.Refused):
             self.mod.plan(str(self.dir), str(self.state))
+        os.chmod(str(self.dir / 'node.ticket'), 0o600)
+        # A second name outside the directory: only the link count shows it.
+        os.link(str(self.dir / 'bootstrap.token'), str(self.home / 'copy'))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+        os.unlink(str(self.home / 'copy'))
+        os.symlink('/etc/hosts', str(self.dir / 'state-viewer/link'))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+        self.assertFalse((self.state / 'plan.json').exists())
+
+    def test_plan_is_one_run(self):
+        self.mod.plan(str(self.dir), str(self.state))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+
+    def test_changes_while_apply_runs_refuse(self):
+        for name, change in (('later secret rewritten', lambda: (self.dir / 'operator.password').write_text('pw-oq')),
+                             ('kept file changed', lambda: (self.dir / 'server-ca.pem').write_text('cb'))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                sha, _ = self.mod.plan(str(self.dir), str(self.state))
+                real_unlink = os.unlink
+                fired = {}
+
+                def unlink(p, *a, **k):
+                    real_unlink(p, *a, **k)
+                    if not fired:
+                        fired['x'] = True
+                        change()
+                with mock.patch.object(self.mod.os, 'unlink', unlink):
+                    with self.assertRaises(self.mod.Refused):
+                        self.mod.apply(str(self.dir), str(self.state), sha)
+                self.assertFalse((self.state / 'receipt.json').exists())
+                if name == 'later secret rewritten':
+                    self.assertTrue((self.dir / 'operator.password').exists())
 
     def test_crash_resume(self):
         for crash_at in range(3):

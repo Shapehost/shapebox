@@ -154,10 +154,12 @@ var tamperCases = []struct {
 		os.Symlink("/etc/shadow", f.p(expectedRemovals[5]))
 	}},
 	{"secret hardlinked", func(f *fixture) {
-		os.Link(f.p(expectedRemovals[7]), f.p("/var/lib/.agents-cloud-recovery-m3-20261119/server-ca/copy"))
+		// The second name is outside every anchor: only the link count shows it.
+		os.Link(f.p(expectedRemovals[7]), f.p("/hardlink-copy"))
 	}},
 	{"secret replaced by an equal copy", func(f *fixture) { f.replaceWithCopy(expectedRemovals[3], cpID) }},
 	{"secret mode widened", func(f *fixture) { os.Chmod(f.p(expectedRemovals[0]), 0o644) }},
+	{"secret deleted by someone else", func(f *fixture) { os.Remove(f.p(expectedRemovals[2])) }},
 	{"secret owner changed", func(f *fixture) { os.Chown(f.p(expectedRemovals[9]), 0, 0) }},
 	{"unexpected file in a target", func(f *fixture) {
 		os.WriteFile(f.p("/etc/.agents-cloud-recovery-m3-20261119/control-plane-configuration/private/extra"), []byte("x"), 0o600)
@@ -252,7 +254,7 @@ func TestTamperingBeforePlanRefuses(t *testing.T) {
 				t.Fatal("refused plan changed the archive")
 			}
 			for _, p := range expectedRemovals {
-				if _, err := os.Lstat(f.p(p)); err != nil && !strings.Contains(tc.name, "symlink") {
+				if _, err := os.Lstat(f.p(p)); err != nil && !strings.Contains(tc.name, "symlink") && tc.name != "secret deleted by someone else" {
 					t.Fatalf("refused plan removed %s", p)
 				}
 			}
@@ -277,7 +279,7 @@ func TestTamperingBetweenPlanAndApplyRefuses(t *testing.T) {
 			}
 			// Nothing was removed: every secret (or what replaced it) is present.
 			for _, p := range expectedRemovals {
-				if _, err := os.Lstat(f.p(p)); err != nil && !strings.Contains(tc.name, "anchor directory") {
+				if _, err := os.Lstat(f.p(p)); err != nil && !strings.Contains(tc.name, "anchor directory") && !(tc.name == "secret deleted by someone else" && p == expectedRemovals[2]) {
 					t.Fatalf("refused apply removed %s", p)
 				}
 			}
@@ -342,7 +344,8 @@ func TestOptionalAndPatternSecrets(t *testing.T) {
 		sh[m3teardown.NodeState] = append(sh[m3teardown.NodeState], fl(".identity-12345", nodeID, nodeID, 0o600, "tmp key"),
 			fl("certificate-recovery.json", nodeID, nodeID, 0o600, "pending"), fl("private-key.bak", nodeID, nodeID, 0o600, "unknown"),
 			fl("certificate-recovery-"+strings.Repeat("A", 64)+".json", nodeID, nodeID, 0o600, "upper"))
-		sh[m3teardown.ConfigRoot] = append(sh[m3teardown.ConfigRoot], fl("publication-credentials.json", 0, 0, 0o600, "creds"))
+		sh[m3teardown.ConfigRoot] = append(sh[m3teardown.ConfigRoot], fl("publication-credentials.json", 0, 0, 0o600, "creds"),
+			fl("old-ticket", 0, 0, 0o600, "not the ticket"))
 	})
 	_, p := f.mustPlan()
 	got := map[string]string{}
@@ -358,12 +361,12 @@ func TestOptionalAndPatternSecrets(t *testing.T) {
 			t.Fatalf("%s classified %q", path, got[path])
 		}
 	}
-	for _, kept := range []string{sa + "private-key.bak", sa + "certificate-recovery-" + strings.Repeat("A", 64) + ".json"} {
+	for _, kept := range []string{sa + "private-key.bak", "/etc/.agents-cloud-recovery-m3-20261119/services-configuration/old-ticket", sa + "certificate-recovery-" + strings.Repeat("A", 64) + ".json"} {
 		if _, ok := got[kept]; ok {
 			t.Fatalf("removal outside the allowlist: %s", kept)
 		}
 	}
-	if !reflect.DeepEqual(p.KeptSecretLike, []string{sa + "private-key.bak"}) {
+	if !reflect.DeepEqual(p.KeptSecretLike, []string{"/etc/.agents-cloud-recovery-m3-20261119/services-configuration/old-ticket", sa + "private-key.bak"}) {
 		t.Fatalf("kept secret-like %v", p.KeptSecretLike)
 	}
 	if len(p.Removals) != len(expectedRemovals)+3 {
@@ -572,5 +575,264 @@ func (f *fixture) replaceWithCopy(logical string, uid int) {
 	os.Chown(p+".new", uid, uid)
 	if err = os.Rename(p+".new", p); err != nil {
 		f.t.Fatal(err)
+	}
+}
+
+// TestProductionAdapters exercises the real host adapters in the container.
+func TestProductionAdapters(t *testing.T) {
+	mounts, err := mountPoints()
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := false
+	for _, m := range mounts {
+		root = root || m == "/"
+	}
+	if !root {
+		t.Fatalf("mount table lacks /: %v", mounts)
+	}
+	if got := unescapeMount(`/a\040b\011c\134d`); got != "/a b\tc\\d" {
+		t.Fatalf("unescape %q", got)
+	}
+	if ty, err := fsType("/"); err != nil || ty == 0 {
+		t.Fatalf("statfs: %x %v", ty, err)
+	}
+	dir := t.TempDir()
+	p := dir + "/held"
+	os.WriteFile(p, []byte("x"), 0o600)
+	var st syscall.Stat_t
+	syscall.Stat(p, &st)
+	if pids, err := openHolders(uint64(st.Dev), st.Ino); err != nil || len(pids) != 0 {
+		t.Fatalf("holders of an unopened file: %v %v", pids, err)
+	}
+	for _, how := range []string{"exec 3<'%s'"} {
+		cmd := exec.Command("sh", "-c", fmt.Sprintf(how+"; echo ready; exec sleep 60", p))
+		out, _ := cmd.StdoutPipe()
+		cmd.Start()
+		buf := make([]byte, 6)
+		out.Read(buf)
+		pids, err := openHolders(uint64(st.Dev), st.Ino)
+		cmd.Process.Kill()
+		cmd.Wait()
+		if err != nil || len(pids) != 1 || pids[0] != cmd.Process.Pid {
+			t.Fatalf("holder not found: %v %v", pids, err)
+		}
+	}
+	// A mapping without a descriptor is found through /proc/<pid>/maps.
+	f, _ := os.Open(p)
+	data, err := syscall.Mmap(int(f.Fd()), 0, 1, syscall.PROT_READ, syscall.MAP_SHARED)
+	f.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pids, err := openHolders(uint64(st.Dev), st.Ino)
+	syscall.Munmap(data)
+	if err != nil || len(pids) != 1 || pids[0] != os.Getpid() {
+		t.Fatalf("mapping holder not found: %v %v", pids, err)
+	}
+}
+
+// rewriteTeardown changes the teardown's manifest and receipt and re-binds
+// everything that names the manifest (receipt, step records, owner records,
+// Bound), so that only the change itself can be refused.
+func (f *fixture) rewriteTeardown(mm func(*m3teardown.Manifest), rm func(*m3teardown.Receipt)) {
+	f.t.Helper()
+	read := func(name string, v any) {
+		b, err := os.ReadFile(f.p(TeardownState + "/" + name))
+		if err != nil || json.Unmarshal(b, v) != nil {
+			f.t.Fatal(name, err)
+		}
+	}
+	var m m3teardown.Manifest
+	read(teardownManifest, &m)
+	if mm != nil {
+		mm(&m)
+	}
+	sha := f.writeRecord(TeardownState+"/"+teardownManifest, m)
+	var rc m3teardown.Receipt
+	read(teardownReceipt, &rc)
+	rc.ManifestSHA256 = sha
+	if rm != nil {
+		rm(&rc)
+	}
+	f.writeRecord(TeardownState+"/"+teardownReceipt, rc)
+	for _, n := range []string{teardownSettledStep, teardownForwardStep} {
+		var st teardownStep
+		read(n, &st)
+		st.ManifestSHA256 = sha
+		f.writeRecord(TeardownState+"/"+n, st)
+	}
+	for _, a := range AnchorsOf(Installation) {
+		f.writeRecord(a+"/"+teardownAnchorOwner, map[string]string{"archive_id": Installation, "manifest_sha256": sha})
+	}
+	Bound.ManifestSHA256 = sha
+}
+
+func TestTeardownRecordBindings(t *testing.T) {
+	t.Run("rewritten unchanged is accepted", func(t *testing.T) {
+		f := newFixture(t, nil)
+		f.rewriteTeardown(nil, nil)
+		f.mustPlan()
+	})
+	for name, change := range map[string]func(f *fixture){
+		"manifest is not the reviewed one": func(f *fixture) { Bound.ManifestSHA256 = strings.Repeat("d", 64) },
+		"manifest installation": func(f *fixture) {
+			f.rewriteTeardown(func(m *m3teardown.Manifest) { m.Installation = Retained }, nil)
+		},
+		"receipt installation": func(f *fixture) {
+			f.rewriteTeardown(nil, func(rc *m3teardown.Receipt) { rc.Installation = Retained })
+		},
+		"receipt inventory digest": func(f *fixture) {
+			f.rewriteTeardown(nil, func(rc *m3teardown.Receipt) { rc.Archived[9].InventorySHA256 = strings.Repeat("e", 64) })
+		},
+		"receipt not completed": func(f *fixture) {
+			f.rewriteTeardown(nil, func(rc *m3teardown.Receipt) { rc.InstallPathsAbsent = false })
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			change(f)
+			if _, _, err := f.plan(); err == nil {
+				t.Fatal("plan accepted")
+			}
+		})
+	}
+}
+
+func TestRecordedSecretOwnerAndModeRefuse(t *testing.T) {
+	for name, extra := range map[string]func(map[string][]node){
+		"node identity owned by root": func(sh map[string][]node) {
+			for i, n := range sh[m3teardown.NodeState] {
+				if n.rel == "identity.json" {
+					sh[m3teardown.NodeState][i].uid, sh[m3teardown.NodeState][i].gid = 0, 0
+				}
+			}
+		},
+		"ticket group-readable": func(sh map[string][]node) {
+			for i, n := range sh[m3teardown.ConfigRoot] {
+				if n.rel == "ticket" {
+					sh[m3teardown.ConfigRoot][i].mode = 0o640
+				}
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, extra)
+			if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "owner-only file") {
+				t.Fatalf("plan: %v", err)
+			}
+		})
+	}
+}
+
+// TestInventoryRefuses: the walker itself refuses what the teardown's
+// inventory refused, independently of the comparison with its records.
+func TestInventoryRefuses(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root required")
+	}
+	for name, mk := range map[string]func(dir string) error{
+		"symlink child": func(dir string) error { return os.Symlink("/etc", dir+"/l") },
+		"hardlink":      func(dir string) error { os.WriteFile(dir+"/a", nil, 0o600); return os.Link(dir+"/a", dir+"/../b") },
+		"fifo":          func(dir string) error { return syscall.Mkfifo(dir+"/p", 0o600) },
+		"setuid file": func(dir string) error {
+			os.WriteFile(dir+"/s", nil, 0o600)
+			return os.Chmod(dir+"/s", os.ModeSetuid|0o700)
+		},
+		"nested mount": func(dir string) error {
+			os.Mkdir(dir+"/m", 0o700)
+			return syscall.Mount("tmpfs", dir+"/m", "tmpfs", 0, "size=1m")
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			e := testEnv(root)
+			os.MkdirAll(root+"/x/tree", 0o700)
+			if err := mk(root + "/x/tree"); err != nil {
+				t.Fatal(err)
+			}
+			defer syscall.Unmount(root+"/x/tree/m", 0)
+			if _, err := e.inventory("/x/tree"); err == nil {
+				t.Fatal("inventory accepted it")
+			}
+		})
+	}
+}
+
+// TestMidApplyChangesRefuse changes a later file (or a kept one) while apply
+// runs, after its whole-archive check, and requires the per-file and final
+// checks to refuse.
+func TestMidApplyChangesRefuse(t *testing.T) {
+	cases := []struct {
+		name, point string
+		do          func(f *fixture)
+		check       func(t *testing.T, f *fixture)
+	}{
+		{"later secret chmod", "after-sync:2", func(f *fixture) { os.Chmod(f.p(expectedRemovals[3]), 0o400) }, func(t *testing.T, f *fixture) {
+			if ok, _ := exists(f.p(stepFile(3, "intent"))); ok {
+				t.Fatal("intent written for a file that is not the recorded one")
+			}
+		}},
+		{"later secret deleted", "after-sync:2", func(f *fixture) { os.Remove(f.p(expectedRemovals[3])) }, nil},
+		{"kept file changed before the receipt", "before-receipt", func(f *fixture) {
+			os.WriteFile(f.p("/etc/.agents-cloud-recovery-m3-20261119/control-plane-configuration/server-ca.pem"), []byte("other"), 0o644)
+		}, func(t *testing.T, f *fixture) {
+			if ok, _ := exists(f.p(StateDir + "/" + receiptName)); ok {
+				t.Fatal("receipt written")
+			}
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t, nil)
+			sha, _ := f.mustPlan()
+			f.env.Fault = func(p string) error {
+				if p == tc.point {
+					tc.do(f)
+				}
+				return nil
+			}
+			if _, err := f.apply(sha); err == nil {
+				t.Fatal("apply accepted a change made while it ran")
+			}
+			if tc.check != nil {
+				tc.check(t, f)
+			}
+		})
+	}
+}
+
+func TestCompletionWithoutIntentRefuses(t *testing.T) {
+	f := newFixture(t, nil)
+	sha, _ := f.mustPlan()
+	f.env.Fault = func(p string) error {
+		if p == "after-sync:0" {
+			return errCrash
+		}
+		return nil
+	}
+	f.apply(sha)
+	f.env.Fault = nil
+	p, _ := f.env.loadPlan(sha)
+	r := p.Removals[0]
+	os.Remove(f.p(stepFile(0, "intent")))
+	f.writeRecord(stepFile(0, "done"), stepRecord{PlanSHA256: sha, Index: 0, Path: r.Path, Class: r.Class, Record: r.Record, Removed: true})
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "without intent") {
+		t.Fatalf("apply: %v", err)
+	}
+}
+
+func TestChangedReceiptRefuses(t *testing.T) {
+	f := newFixture(t, nil)
+	sha, _ := f.mustPlan()
+	rc, err := f.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rc.KeptPaths++
+	os.Remove(f.p(StateDir + "/" + receiptName))
+	f.writeRecord(StateDir+"/"+receiptName, rc)
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "receipt differs") {
+		t.Fatalf("apply over a changed receipt: %v", err)
 	}
 }
