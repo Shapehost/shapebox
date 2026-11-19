@@ -251,14 +251,14 @@ one is missing. None has a default.
 | --- | --- | --- | --- |
 | **M5-H1** | Frozen candidate: `REV_S` (40 hex) after its independent review (G12); and what happens to PR #138 (description updated to that review, or closed as superseded) | B | the commit, the review link, and `update` or `close` for #138 |
 | **M5-H2** | Helper pair and policy: approve `REV_T` (G9) and the helper-pair audit document; the transition policy's `policy_id` (32 hex), `not_before`, `expires_at` (recommended: the W5 window plus 2 h, never more than 24 h), `allow_cgroup_recreation: true` (required: the handoff recreates the helper cgroup) and `audit_evidence_sha256` (the audit document's SHA-256) | B (pair), I.1 (policy) | the values, written by the approver; the delegate never chooses a policy ID or window |
-| **M5-H3** | Guest image (recommended: fresh desktop candidate, B.3) and the capacity numbers that G3 computes (fleet `disk_mib`, `memory_mib`, qualification reserve, workspace filesystem size) | B.3, G3 | `desktop` or `minimal`, and the numbers as merged in G3 |
+| **M5-H3** | Guest image (recommended: fresh desktop candidate, B.3) and the capacity numbers that G3 computes (fleet `disk_mib`, `memory_mib`, qualification reserve, workspace filesystem size; [G3 values](#g3-the-m5-install-tool): 2 vCPU / 2560 MiB / 61824 MiB, reserve 2 / 2560 / 12288, image 160768 MiB) | B.3, G3 | `desktop` or `minimal`, and the numbers as merged in G3 |
 | **M5-H4** | Approval of the injected predecessor fault: a filler file on the lab-owned workspace filesystem, created after the source checkpoint and removed right after the refused resume (F.2) | F | `approve` in writing |
 | **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
 | **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
 | **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
-| **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5) | G3 | an integer |
+| **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5). **Decided: `50`** (G3 writes it explicitly) | G3 | an integer |
 
 ## Why lab02 must not reboot
 
@@ -340,13 +340,14 @@ release A. What differs from the M3 install:
 | --- | --- | --- |
 | `resource_envelope` in the service-install config | absent: `helper.json` has no `resource_policy`, so qualification records no resource envelope and the transition contract and the handoff both refuse | `true`, with the same `resource_policy`, `runtime` and `qualification_reserve` |
 | `helper.json` `resume_retirement_policy` | absent; the installer cannot write it | version 2, `historical_helper_sha256 = HELPER_A`, `historical_provenance_sha256 = ""`, `historical_helper_path = /opt/agents-cloud-services/releases/<HELPER_A>/node-agent`, `contract = current-qualified-helper-before-start-v1` ([contract](../checkpoint-transition-launch.md#current-helper-retirement-prerequisite)); written by the installer (G2), present **before the first qualification** |
-| Runtime workspace | `/var/lib/agents-cloud/m3-desktop-runtime/workspace` on lab02's shared filesystem | on a lab-owned XFS filesystem of a fixed size (G4), so that the F.2 filler cannot touch shared storage |
-| Fleet capacity and qualification reserve | 2 vCPU / 2560 MiB / 12288 MiB, reserve equal | sized by G3 for the full chain: source checkpoint, claimed-attempt copy until its disposal, transition target copy, successor capture, qualification reserve (M5-H3) |
+| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`). The candidate's `root.ext4`/`data.ext4` are copied onto it ([why](#g3-the-m5-install-tool)) |
+| Fleet capacity and qualification reserve | 2 vCPU / 2560 MiB / 12288 MiB, reserve equal | fleet, CP node capacity and project quota 2 vCPU / 2560 MiB / **61824 MiB** (the chain peak at K.1, [G3](#g3-the-m5-install-tool)); reserve 2 / 2560 / 12288 unchanged |
 | Users and projects | admin, owner, operator, viewer, foreign owner, foreign | admin (platform administrator, owner of the target project) and operator only; the transition API needs administrator plus project write (`checkpoint-transition-admission.md`) |
 | Template and artifact policy | one policy (helper = release A `bin/node-agent`) | the same policy **A**, plus a second policy **B** registered in H.4 (helper = `HELPER_B`; every other artifact equal) |
-| `relay_project_percent` | 50 | M5-H10 |
+| `relay_project_percent` | 50 | 50 (M5-H10) |
 | Publication / object store | none | none |
 
+The step-by-step procedure is in [G3: the M5 install tool](#g3-the-m5-install-tool).
 D.1–D.8 pass conditions are unchanged except: the plan shows
 `resource_envelope` opted in (the plan action "Opt in to fresh helper
 resource-envelope observations") and, as its last action, "Write version-2
@@ -367,6 +368,83 @@ Pass: the current qualification's `challenge.id`, `provenance_sha256`
 `qualification-provenance/`; root and lane helpers both `HELPER_A`; resource
 envelope present. A node that is Ready without a provenance capture stops D.
 Leave the installation running.
+
+#### G3: the M5 install tool
+
+`scripts/lab/m5_lab02_install.py` (derived from the reviewed M3 tool, which is
+unchanged) and its payloads in `scripts/lab/m5_lab02_install/` replace the M3
+tool and `install-tool.sh`, `install-stage.sh`, `install-seal.sh`,
+`node-plan.sh` and `node-apply.sh` of the fresh cycle. The tool runs only on
+lab02 as `python3 -I` (Ubuntu 24.04's Python 3.12; it needs 3.11+ for
+`hashlib.file_digest`); the Mac only uploads it. Its release A and candidate
+constants are `<pinned at merge>` until the G3 pin PR fills them from B.2/B.3
+(as P-7 did); until then every subcommand except `preflight` refuses before
+any host change, and `preflight` lists the unfilled names in `pins_missing`.
+
+Why the lab XFS is the installer `data_dir`, not a mount inside it. The
+installed helper validates every generation observation with
+`installer.ValidateRuntimeWorkspace` (`internal/localhelper/server.go`), which
+refuses a workspace that is not strictly below the data directory or not on
+the data directory's mount (`internal/installer/preflight.go`). A workspace
+that is itself a mount point below `/var/lib/agents-cloud` would therefore
+never qualify. The helper also clones the rootfs and data disk into the
+workspace with `FICLONE` and has no full-copy fallback
+(`internal/hostruntime/storage_linux.go`), so both images must be on the same
+filesystem: `data-fs` copies them there (hash-verified, `0400`) and the smoke
+profile points at those copies. The installer then puts `service-agent`,
+`service-install` (its journal and `complete.json`) and `service-network` on
+the lab filesystem too.
+
+Sequence (variables as in fresh-cycle D, with `X5I=$K/scripts/lab/m5_lab02_install`,
+`S=/opt/agents-cloud-lab/m5-install-$TOOL8-$DAY`, `TOOL_SHA` from the G3 pin
+PR, the forwarding key and SSH user `ac-m5-forward`):
+
+| Step | Payload | Notes |
+| --- | --- | --- |
+| D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []`, `data_mounts: []`, every `lab_tools` true, `lab_image_fits: true` (free space on `/opt/agents-cloud-lab`'s filesystem ≥ image + 16 GiB), PostgreSQL active, `ip_forward` `0` |
+| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless nothing exists at the image directory or the mount point and nothing is mounted there; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
+| D.2 | `install-tool.sh STEP=route-account` | as fresh-cycle D.2 with user `ac-m5-forward` |
+| D.3 | `STEP=cp-prepare`, `STEP=cp-start` | database role/name `ac_m5_*` |
+| D.4 | `vmctl user …` | **admin and operator only**: no owner, viewer, foreign owner or foreign user/project; operator gets `operator` on the target project |
+| D.5 | `install-stage.sh WHAT=ticket`, `install-tool.sh STEP=node-prepare NODE=…` | the receipt carries `resource_envelope: true`, the `resume_retirement_policy` (version 2, `HELPER_A`, `/opt/agents-cloud-services/releases/<HELPER_A>/node-agent`, contract `current-qualified-helper-before-start-v1`), the fleet capacity, `cp_node_capacity`, `cp_project_quota`, the chain table and `relay_project_percent: 50` |
+| D.6 | `node-plan.sh` (adds `TOOL8 DAY TOOL_SHA`), then `node-apply.sh ATTEMPT=apply` (adds `TOOL8 DAY TOOL_SHA`) | `node-plan.sh` ends with the tool's read-only `plan-review`: refuses unless `resource_envelope` is true, the plan's policy is exactly the expected one, the **last** proposed action is the retirement-policy action naming `HELPER_A` and its path, the envelope action is just before it, no publication or reboot-recovery action, `data_dir` and the snapshot's mount ID are the lab mount, capacity and reserve as above, `enable_service` false. `node-apply.sh` keeps the result as `$S/apply-result-apply.json` and runs `apply-verify`: status, `replayed: false`, services active, and the same policy in the result, the installed `complete.json` and `helper.json`; `helper.json` also carries the resource policy and the capacity; the installed node-agent hashes to `HELPER_A` |
+| D.7 | `vmctl user …` | `node-capacity.json` and `project-quota.json` are the receipt's `cp_node_capacity` and `cp_project_quota`, copied, never typed |
+| D.8 | `node-apply.sh ATTEMPT=replay` | replay with **release A's vmctl** (the payload checks `VMCTL_SHA` and `apply-verify` checks the installed vmctl is release A's): replay recomputes `helper.json` from the plan, and a different binary's output makes it refuse. Expect `replayed: true` and the same policy everywhere |
+
+The read-only observation payloads (G5) must read the node state from
+`/var/lib/agents-cloud/m5-desktop-runtime/service-agent`, not
+`/var/lib/agents-cloud/service-agent`, and the workspace from the installed
+smoke profile.
+
+<a id="sizing"></a>Sizing, from the admission checks (one desktop machine of
+the 2048/512/6144/6144 shape; copy unit `memory_mib + disk_mib + 64` = 8256 MiB,
+machine disk `disk_mib + snapshot_mib` = 12288 MiB):
+
+| Step | CP (node capacity and project quota) | Helper (fleet limits) |
+| --- | --- | --- |
+| E.4 suspend | 12288 + 3 × 8256 = 37056 (`internal/machines/checkpoint.go`) | 12288 + 2 × 8256 = 28800 (`fleet_checkpoint.go`) |
+| F.3 resume (claimed, refused) | no disk (first resume; `checkpoint_resume.go`) | 28800 + 8256 = 37056 |
+| F.5 disposal | checkpoint 3 × 8256 → 2 × 8256 (`checkpoint_resume_disposal.go`) | retired copy released |
+| I.4 / I.5 transition | 28800 + 8256 = 37056 (`checkpoint_transition_admission.go`) | 28800 + 8256 = 37056 (`checkpoint_transition_launch_linux.go`) |
+| K.1 successor suspend | 37056 + 3 × 8256 = **61824** | 37056 + 2 × 8256 = 53568 |
+| K.1 ordinary resume | no disk | 53568 + 8256 = **61824** |
+
+Both peak at 61824 MiB, so the fleet, the CP node capacity and the project
+quota are 2 vCPU / 2560 MiB / 61824 MiB (the CP also refuses a node capacity
+above the helper's reported fleet limits, `ResourceEnvelope.AllowsCapacity`).
+The 19 November 12288 MiB refuses at E.4. Without F.5 before I.3, K.1 would
+need 70080 MiB. The helper's own free-space check needs every reservation plus
+the qualification reserve plus 768 MiB free (`fleet_linux.go`), measured while
+those reservations may already occupy the disk, so the lab filesystem needs
+(61824 + 12288 + 768) free on top of (61824 + 12288) occupied, plus the 5120 MiB
+image copies and a 1024 MiB state margin: 155136 MiB usable, an image of
+160768 MiB with 3 % XFS overhead. `data-fs` checks the usable figure after
+`mkfs`. This also leaves the G4 fault's pre-claim floor (2 × 8256 + 768 =
+17280 MiB) with a wide margin at F.3. The image must fit
+`/opt/agents-cloud-lab`'s filesystem with 16 GiB to spare (W1 measures it
+read-only with `preflight`). If it does not fit, the lever is the K order
+(collecting the old capture before the successor suspend would lower the peak);
+that is a runbook change needing its own review.
 
 ### E. Source workload and checkpoint (window W3, part 1)
 
@@ -786,6 +864,37 @@ byte-identical, pinned. Its human inputs are M5-H7 (revocation), M5-H8
 (database) and M5-H9 (secrets), and its apply needs **M5-H6(h)** after the plan
 review. It runs on the **same boot** as I.4.
 
+### r4 and the lab filesystem
+
+What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
+
+- **Journal and receipts.** The tool's journal and receipts are in
+  `/var/lib/agents-cloud-m5-install` (host filesystem). The installer's journal
+  (`service-install/intent.json`, `complete.json` with
+  `resume_retirement_policy`), the node state (`service-agent`) and
+  `service-network` are **on the lab filesystem**: r4 must read and archive them
+  before it unmounts, and its strict decoders must declare the policy key.
+- **Order.** Stop node, helper and network units; verify no VMM, jailer or
+  runtime UID; the transition-aware workspace drain; the G4 fault record shows
+  `cleared` (no project 46104 usage or limit; project IDs and quota records live
+  inside the filesystem and go with it); archive as above; `umount` the mount
+  point (refuse if busy; never lazy); `losetup -d` the device named in the
+  `data-fs` receipt only after checking its `backing_file` is the image; remove
+  the image, its directory and the then empty mount point; remove the tool's
+  other paths (CP, inputs, accounts, route account) as r3 does.
+- **Nothing persistent.** The tool writes no fstab entry or mount unit, and the
+  services are not enabled at boot. A reboot loses the loop device and the
+  mount. `service-apply`, and so replay, refuses unless the observed data
+  device, inode and mount ID equal the plan's snapshot (`sameHost`,
+  `internal/serviceinstall/apply.go`), so after a remount the installation
+  cannot be replayed and must be torn down (and after I.4 a reboot is an
+  escalation in any case).
+- **Same boot.** The `data-fs` receipt records the boot ID; `node-prepare`,
+  `plan-review` and `apply-verify` refuse on another boot, and r4 should too.
+- **Copies.** The two image copies and the Firecracker/jailer copies are inside
+  the lab filesystem; the source candidate in `/var/lib/agents-cloud/desktop-images`
+  and the kernel are only read.
+
 ## Settlement and stop table
 
 | Where it stops | State left | Typed settlement (each needs its own review decision) |
@@ -814,14 +923,14 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | M5 install tool (`scripts/lab/m5_lab02_install.py`, or a parameterised M3 tool) and its runbook rows: `resource_envelope: true`, the G2 policy, the G4 workspace filesystem, capacity and qualification reserve sized for the whole chain with a test that reproduces the CP's reservation arithmetic for E.4 → F → I.4 → K.1 (the 19 November `disk_mib` 12288 with a 6144 MiB disk shape and 6144 MiB snapshots is unlikely to hold source checkpoint + target copy + successor capture), admin and operator only, M5-H10. The G4 filesystem size follows from the same arithmetic plus `checkpointSpace`'s doubled capture requirement (`2 × (memory_mib + disk_mib + 64)` MiB free at each suspend, `checkpoint_backend_linux.go:107-121`) and the qualification lane's own use; it must fit lab02's free space, measured read-only in W1 (no lab02 storage figure is in the repository today). Then its pin PR from B's outputs (as P-7) | install | W2 |
+| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity 61824 MiB with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. Then its pin PR from B's outputs (as P-7) | install | W2 |
 | **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it; then CP integration from that refused attempt through retirement, disposal and transition **preparation** (preparation requires the machine still `suspended`/`suspended` with the failed resume as its current operation and no pending disposal, `checkpoint_transition_preparation.go:168-188`). The image is fully allocated (`fallocate`, never sparse), so the lab-owned filesystem cannot overcommit lab02's shared filesystem; its creation and removal are journaled for r4. The filler's floor must leave room for the helper's small journal writes; the runbook runs F.2–F.3 right after a qualification renewal (F.2), and the tests show what a renewal does if it does start while the filler is present. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
 | **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
 | **G7** | Delivery and handoff payloads: `deliver.sh` (stage the delivery wrapper and its closure once, write a 0600 `delivery.json` from prepended values, one run per new work directory, print the receipt; `python3 -B -E -s`, not `-I`), `handoff-stage.sh`/`handoff-run.sh` (H.1/H.2). Plus the **first real-systemd qualification** of both wrappers (disposable systemd container) against the units the current installer emits: the node unit now has `SuccessExitStatus`/`RestartPreventExitStatus` (#472) and the helper `Requires=agents-cloud-network.service`; the handoff was tested before both; both wrappers have only fake-systemd or container tests ("Actual same-unit execution must be qualified on the isolated lab before relying on it"). Pin rows for the wrappers and their 6-file import closure, which no runbook pins today. `deliver.sh` prints each delivery's wall time, which sets the [I timing budget](#timing-of-i2i5) | F.4 | W3 |
 | **G8** | `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
 | **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read by an existing code path; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged | B | W1 |
-| **G10** | Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G4 filesystem (unmount, detach, remove); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
+| **G10** | Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11** | M5 pins PR: commits the B.2 `manifest-cmp.py` as `scripts/lab/m5_manifest_compare.py` with a test against two real `release-build` outputs, and fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
 | **G12** | Frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
@@ -866,6 +975,8 @@ None of the M5 payloads exist yet. G11 fills this table.
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02_install/*.sh` (G3) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_delivery.py` and closure | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_handoff.py` and closure | `<pinned at merge>` |
 | teardown r4 binary (G10) | `<pinned at merge>` |
