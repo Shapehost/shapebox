@@ -67,7 +67,7 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if m.Version != ManifestVersion || m.Scope != scope || m.Hostname != Hostname || m.VMUUID != VMUUID || m.BootID != BootID {
 		return nil, errors.New("manifest is not bound to this teardown")
 	}
-	if !reflect.DeepEqual(m.Services, serviceIdentities()) {
+	if !reflect.DeepEqual(m.Services, serviceIdentities(m.HelperDelegated)) || !hexPin.MatchString(m.HelperConfigSHA256) {
 		return nil, errors.New("manifest service identities differ")
 	}
 	if m.Database != DatabaseKeep && m.Database != DatabaseDrop {
@@ -113,7 +113,31 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if len(m.Unrelated) != 2 || m.Unrelated[PostgresUnit].MainPID <= 1 {
 		return nil, errors.New("manifest unrelated units differ")
 	}
+	if !helperBindingConsistent(&m) {
+		return nil, errors.New("manifest helper configuration binding differs")
+	}
 	return &m, nil
+}
+
+// helperBindingConsistent re-checks, at apply, what plan derived from one read
+// of the installed configuration: the recorded helper.json hash is the one the
+// manifest's own inventory holds, and the helper is delegated exactly when that
+// inventory holds the smoke profile. The entries themselves are re-inventoried
+// against the manifest before every mutating step (verifyEntries).
+func helperBindingConsistent(m *Manifest) bool {
+	var cfg, profile []Record
+	for _, en := range m.Entries {
+		for rel, rec := range en.Inventory {
+			switch filepath.Join(en.Source, rel) {
+			case HelperConfig:
+				cfg = append(cfg, rec)
+			case HelperSmokeProfile:
+				profile = append(profile, rec)
+			}
+		}
+	}
+	return len(cfg) == 1 && cfg[0].Kind == "file" && hexPin.MatchString(m.HelperConfigSHA256) && cfg[0].SHA256 == m.HelperConfigSHA256 &&
+		len(profile) <= 1 && (len(profile) == 1 && profile[0].Kind == "file") == m.HelperDelegated
 }
 
 type stepRecord struct {
@@ -379,7 +403,9 @@ func (e *Env) verifyServiceGone(ctx context.Context, unit string) error {
 	if !stopped(u) || (u.LoadState != "loaded" && u.LoadState != "not-found") {
 		return fmt.Errorf("%s not stopped: %s/%s pid %d", unit, u.ActiveState, u.SubState, u.MainPID)
 	}
-	id := serviceIdentities()[unit]
+	// Exe and command line do not depend on the helper delegation; the
+	// unit cgroup check below covers the delegated children too.
+	id := serviceIdentities(false)[unit]
 	cg := "/system.slice/" + unit
 	procs, err := e.Host.Processes()
 	if err != nil {
@@ -452,7 +478,7 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 		return err
 	}
 	st[unit] = true
-	allowed, err := e.liveServices(ctx, st)
+	allowed, err := e.liveServices(ctx, m.Services, st)
 	if err != nil {
 		return err
 	}

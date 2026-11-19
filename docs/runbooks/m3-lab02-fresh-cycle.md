@@ -39,6 +39,11 @@ with `git merge-base --is-ancestor <merge> $REV` for each one:
 | #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
 | #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>`** (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), open, head `2a8db02d`, under review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
 
+Placeholder rule: `<TEARDOWN_R2_MERGE>` is the full 40-hex merge commit of the
+teardown cgroup fix (P-2b) once it is reviewed and merged; the r2 binary pin
+written `<pinned at merge>` in B.1 is filled by its pins PR. Phase B cannot
+re-plan before both exist.
+
 Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
 is reviewed and merged. Until then **phase C cannot start**. Do not build a
 release without it, do not build from #451's branch head, and do not
@@ -113,7 +118,7 @@ generation_mismatch`.
 | Minimal Linux rootfs (`build-linux-rootfs.sh`) | not built in this sequence | M3 uses only the `linux-desktop` template. Rebuild it with the new agent before any workflow that uses the minimal image (deferred) | — |
 | Android rootfs | not needed | raw exec and jobs are refused for Android | — |
 | Kernel `vmlinux-6.1.155`, Firecracker/jailer v1.16.0 | unchanged on lab02 | — | install-tool pins `e20e46d0…`, `9b15fcdc…`, `86314fcb…` |
-| Step-4 teardown binary `lab-m3-teardown` | Mac, disposable `golang:1.27.3` container, `git archive 2043a18d…` | B.1 | `421c981e…` (three independent builds) |
+| Step-4 teardown binary `lab-m3-teardown`, revision r2 (accepts the helper's delegated `supervisor` cgroup) | Mac, disposable `golang:1.27.3` container, `git archive <TEARDOWN_R2_MERGE>` | B.1 | `<pinned at merge>` (the reviewer's builds from the merge commit). The `2043a18d` binary `421c981e…` refused the plan on 19 November and is not used again |
 | Artifact policy, node capacity, project quota, template | CP API over the tunnel | `vmctl user …-register/-set` (D.7) | the returned IDs |
 
 ## Blocking prerequisites
@@ -122,6 +127,7 @@ generation_mismatch`.
 | --- | --- | --- |
 | P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | independent review, then merge |
 | P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
+| P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `<TEARDOWN_R2_MERGE>`, and its pins PR: the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
 | P-3 | H1 and H2 answered | human |
 | P-4 | Release built (C.1) from `REV` (H4) | delegate |
 | P-5 | Teardown applied and independently observed (B) | delegate |
@@ -214,10 +220,22 @@ If another process listens, do not stop it. Wait or report.
 
 ### A.3 Docker
 
-Phases C.1, E and the tests use Docker. Before each Docker run, the
-coordinator's lab gate status file named in the task brief must begin with
-`open`. Cap each container at `--memory 2600m`. For phase E the reviewed
-`gate-watch.sh` is the memory gate.
+Phases B.1, B.3 (parent comparison), C.1, E and the tests use Docker. Cap each
+container at `--memory 2600m`. For phase E the reviewed `gate-watch.sh` is the
+memory gate.
+
+The coordinator's lab-gate status file (named in the task brief) tells other
+agents whether they may start Docker work. While a lab operator is active it is
+**closed**: the operator writes `closed: <phase> in progress (<UTC>)` to it at
+the start of its window and `open: <outcome> (<UTC>)` at the end, as the brief
+says. The operator's own Docker runs inside its window (B.1, the B.3 parent
+comparison, C.1, E) are exempt from that hold and run while the file reads the
+operator's own `closed:` line. Every other Docker run, including test runs
+outside an operator window, needs the file to begin with `open`. If the file
+reads `closed` with a hold that is not the operator's own, the operator does
+not start Docker work and reports. (The 19 November operator followed the
+brief and ran B.1, the parent comparison and C.1 under its own hold; [gate file
+note](../reports/m3-lab02-fresh-teardown-2026-11-19.md#gate-file-note).)
 
 ### A.4 lab02 and parent baseline (read-only)
 
@@ -278,20 +296,31 @@ The teardown plan refuses otherwise.
 
 ### B.1 Build the teardown binary (Mac, Docker)
 
+Build revision r2: the teardown with the helper cgroup fix, from the full
+40-hex merge commit `<TEARDOWN_R2_MERGE>` (P-2b). It needs P-2b; until the pins
+PR fills the hash below, `teardown-stage.sh WHAT=binary` and `teardown-run.sh`
+refuse (`teardown binary pin is not filled in`).
+
 ```bash
-git -C "$K" archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
+git -C "$K" archive <TEARDOWN_R2_MERGE> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
   'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
    go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > "$E/lab-m3-teardown"
-shasum -a 256 "$E/lab-m3-teardown"   # must be 421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4
+shasum -a 256 "$E/lab-m3-teardown"   # must be the r2 pin: `<pinned at merge>`
 ```
 
-A different hash stops the phase. Do not build from another revision.
+A different hash stops the phase. Do not build from another revision, and
+never stage the `2043a18d` binary (`421c981e…`) again: it refuses every plan
+while the helper runs.
 
 ### B.2 Stage, plan, review, apply
 
+**After the refused 19 November plan, go to [B.2r](#b2r-rerun-after-the-refused-19-november-plan)
+instead of the first block below.** The first block is for a stage that does
+not exist yet.
+
 ```bash
 compose "$E/stage-dirs.sh" "$X/teardown-stage.sh" WHAT=dirs;   send "$E/stage-dirs" "$E/stage-dirs.sh"
-/usr/bin/python3 "$U" "$E/lab-m3-teardown" /opt/agents-cloud-lab/m3-teardown-20261118/teardown-2043a18de000/lab-m3-teardown
+/usr/bin/python3 "$U" "$E/lab-m3-teardown" /opt/agents-cloud-lab/m3-teardown-20261118/teardown-r2/lab-m3-teardown
 compose "$E/stage-binary.sh" "$X/teardown-stage.sh" WHAT=binary; send "$E/stage-binary" "$E/stage-binary.sh"
 ```
 
@@ -319,7 +348,10 @@ the allowlist, `install_journal.sha256` prefix `9453a695` with 57 lines, the
 four receipt prefixes, `control_plane` with exactly node `a29b9f46…`,
 `machines_not_deleted: 0` and every hold `0`,
 `install_secret_inputs_unhashed` exactly `["/etc/agents-cloud-services/ticket"]`,
-and `database`/`revocation` equal to H2/H1. An empty
+and `database`/`revocation` equal to H2/H1. Also check
+`helper_delegated_cgroup: true` and `services` with the helper cgroup
+`/system.slice/agents-cloud-helper.service/supervisor` and the CP and node
+cgroups `/system.slice/<unit>`, equal to the B.2r observation. An empty
 `orphaned_ownership_after_account_removal` is expected. Record the printed
 manifest SHA-256. Any difference stops the phase. A refused plan can be repeated
 only after the cause is resolved and reviewed.
@@ -336,12 +368,86 @@ An interrupted or refused apply: follow [Interruption](m3-lab02-teardown.md#inte
 exactly (re-send the same composed `apply.sh` only for an interruption, never
 after a refusal without review).
 
+### B.2r Rerun after the refused 19 November plan
+
+On 19 November the plan of the `2043a18d` binary refused before it wrote a
+manifest ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md)). Nothing on
+lab02 changed. The stage `/opt/agents-cloud-lab/m3-teardown-20261118/` (root
+`0700`) still holds exactly:
+
+- `teardown-2043a18de000/lab-m3-teardown`, the refused binary (root `0500`);
+- `revocation-decision.json` (root `0600`, sha256 `959743ff…`, the H1 =
+  `not-reached` record);
+- `state/`, root `0700`, holding only the empty root `0600` `lock` that the
+  refused plan created.
+
+How each leftover is handled:
+
+| Leftover | Rule |
+| --- | --- |
+| `state/` and `state/lock` | **Kept.** The tool accepts them: `prepareState` reuses an existing root `0700` `state/`, `lock()` reopens an existing empty root `0600` single-link `lock`, and a plan refuses only if `manifest.json`, `steps`, the dump or `complete.json` exist. `TestPlanRepeatsOnRefusedPlanLeftovers` runs exactly this sequence. Do not delete or recreate them |
+| `teardown-2043a18de000/` | **Kept, never run.** It is outside the allowlist and the guarded listings. `teardown-run.sh` names only `teardown-r2/` |
+| `revocation-decision.json` | **Kept, not re-uploaded.** The plan reads it as before; its `revocation_decision` output must equal the record above |
+| `teardown-stage.sh WHAT=dirs` | **Not sent.** It refuses an existing stage. `WHAT=bindir` adds `teardown-r2/` instead |
+
+`WHAT=bindir` refuses unless the stage is exactly that: root `0700`, only those
+three entries (each optional), `teardown-2043a18de000/` a root `0700` directory
+holding only `lab-m3-teardown` (root `0500`, one link; it is neither read nor
+run), the decision record a root `0600` single-link file, and `state/` holding
+nothing but the empty lock. Every name is compared whole, so a name with a space,
+newline or glob character is refused. A stage with anything else (for example a
+manifest) means a plan got further than the refusal; stop and report.
+
+1. Re-run [A.1–A.4](#a-pre-checks-before-each-lab-window) and [B.0](#b0-workload-and-node-preconditions-over-the-old-tunnel)
+   for the new window (the node and machine checks, then the closed tunnel).
+2. **Confirm the cause, read-only, before re-planning.** Send the pinned
+   `observe-service-cgroups.sh` (no prepended values):
+
+   ```bash
+   compose "$E/observe-cgroups.sh" "$K/scripts/lab/m3_lab02_qga/observe-service-cgroups.sh"
+   send "$E/observe-cgroups" "$E/observe-cgroups.sh"
+   ```
+
+   Expected, matching the r2 tool:
+
+   - helper: `MainPID` the running helper (40035 on 19 November, `NRestarts=0`),
+     `ControlGroup=/system.slice/agents-cloud-helper.service`,
+     `main_proc_cgroup=0::/system.slice/agents-cloud-helper.service/supervisor;`,
+     `Uid: 0 0 0 0;Gid: 61002 61002 61002 61002;`, `main_cmdline` exactly
+     `/opt/agents-cloud-services/releases/5a629e1d…/node-agent helper --config /etc/agents-cloud-services/helper.json`
+     and `main_exe_sha256` `5a629e1deb65…`;
+   - in the helper's tree: the unit cgroup with `procs_count=0`, the
+     `supervisor` leaf with exactly the main PID, and `smoke` and `persistent`
+     with `procs_count=0` and no child cgroup;
+   - CP and node: `main_proc_cgroup` exactly `0::/system.slice/<unit>`, their
+     unit cgroup holding exactly the main PID and no child cgroup; the CP as
+     `987` and the node as `61002` (all four IDs); exe `186efc53…` and
+     `5a629e1d…`;
+   - `owned_processes=3` (the three main processes), and the three runtime
+     roots `absent`.
+
+   Anything else (another PID in any of these cgroups, another child cgroup,
+   another cgroup for the CP or node, a different helper argv or GID) stops the
+   phase: the r2 tool would refuse it too, and the cause then needs a new
+   review. Record the composed hash and the output in the report.
+3. Build r2 ([B.1](#b1-build-the-teardown-binary-mac-docker)).
+4. Stage it next to the old binary:
+
+   ```bash
+   compose "$E/stage-bindir.sh" "$X/teardown-stage.sh" WHAT=bindir;  send "$E/stage-bindir" "$E/stage-bindir.sh"
+   /usr/bin/python3 "$U" "$E/lab-m3-teardown" /opt/agents-cloud-lab/m3-teardown-20261118/teardown-r2/lab-m3-teardown
+   compose "$E/stage-binary.sh" "$X/teardown-stage.sh" WHAT=binary; send "$E/stage-binary" "$E/stage-binary.sh"
+   ```
+
+5. Plan, review and apply exactly as in B.2 from "Plan (read-only …)", with the
+   same H1 and H2 (`REVOCATION=not-reached DATABASE=drop` on 19 November).
+
 ### B.3 Independent observation and parent comparison
 
 ```bash
 compose "$E/observe-teardown.sh" "$X/teardown-observe.sh" DB=<H2>; send "$E/observe-teardown" "$E/observe-teardown.sh"
 /usr/bin/python3 "$PO" "$E/parent-after.json"
-git -C "$K" archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
+git -C "$K" archive <TEARDOWN_R2_MERGE> | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
   'mkdir /src && cd /src && tar -xf - && go run ./cmd/lab-m3-teardown parent-compare --before /e/parent-before.json --after /e/parent-after.json'
 ```
 
@@ -1002,8 +1108,8 @@ after its review fixes) and verified against the files at that merge commit.
 
 | File | SHA-256 |
 | --- | --- |
-| `teardown-stage.sh` | `fad905172ca9298c5c82fb2ad802782a8773b530db0d3bf0614de602bfac355b` |
-| `teardown-run.sh` | `c051d7f55c425fb4ed536ff29b2b6098c5a3f14636fd91b8b20daed12d94f912` |
+| `teardown-stage.sh` (changed: r2 binary, `WHAT=bindir`) | `<pinned at merge>` |
+| `teardown-run.sh` (changed: r2 binary) | `<pinned at merge>` |
 | `teardown-observe.sh` (read-only) | `c4a5ea65b9feb7666bd687001588bca35d33db3dafd8b99061d2361dd26abf0b` |
 | `release-stage.sh` | `8460c6d7e2ac2f375d798ef3687596279abe791d0bb0de1028e4f6db6e977281` |
 | `release-verify.sh` | `d61ccf2f826652198ba6fd21ed6b30588e587114680eddad97143d2f8cc7e5ac` |
@@ -1019,13 +1125,19 @@ after its review fixes) and verified against the files at that merge commit.
 | `node-apply.sh` | `90004c6e8585e40349cf3ffa13462d79b3e57dadfc6fb7314c9cb92cab822bea` |
 | `tunnel-supervisor.sh` (Mac) | `27d241174c6f688bb998ae61b0a232afcc177f47d2c8a107b9142a77d2977a6a` |
 | `bootstrap_redeem.py` (Mac) | `623044933e3440f164233a41806a936ee251f7d30b1739c12c33b04412e55617` |
-| `scripts/lab/test_m3_lab02_fresh.py` | `0267dbbb2d28120295cf22e947e13d8891e44c75d79563a2381cf939da7dff67` |
+| `scripts/lab/test_m3_lab02_fresh.py` (changed: r2 and `WHAT=bindir` tests) | `<pinned at merge>` |
 
 Unchanged pins used here: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
 the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
 the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
-the teardown binary `421c981e…` and the builder `ddb49fc2…`/`a4ac25cb…`.
+and the builder `ddb49fc2…`/`a4ac25cb…`. The teardown binary is now r2
+(`<pinned at merge>`, built from `<TEARDOWN_R2_MERGE>`).
+
+The teardown cgroup fix changes `teardown-stage.sh`, `teardown-run.sh` and the
+test file. Their earlier bytes (`fad90517…`, `c051d7f5…`, `0267dbbb…`), pinned
+at merge `a28fd4d6`, stay the 19 November run's provenance (they ran the
+`2043a18d` binary) and must not be sent again.
 
 ## Validation of this revision
 
@@ -1062,6 +1174,18 @@ commit; no lab access):
   byte-identical (about 80 s), no private key in the output, and the output
   verified by `vmctl release verify` with the public key (a wrong version is
   refused).
+- Teardown cgroup fix (r2, no lab access): `go test`/`go vet`/`gofmt` of
+  `internal/m3teardown` and `cmd/lab-m3-teardown` in `golang:1.27.3` as root
+  pass; seven targeted mutations of the fix are each caught; the `2043a18d`
+  tool fails its own plan/apply tests on the corrected fixture with the lab02
+  message. The independent review added an apply-time check that the manifest's
+  `helper_config_sha256` and `helper_delegated_cgroup` agree with its own
+  inventory of `helper.json` and the smoke profile, an undelegated plan **and
+  apply** test, three more look-alikes, and whole-name matching plus the old
+  binary directory's exact shape in `WHAT=bindir`; each is revert-sensitive. The fresh-cycle suite (48 tests) and the operator-helper suite (81
+  tests, including `observe-service-cgroups.sh`) pass under `/usr/bin/python3`
+  3.9 and `/bin/bash` 3.2. The r2 payloads refuse until the pins PR fills
+  `TEARDOWN_SHA`.
 - Not established: none of these payloads has run on lab02; the real
   `debugfs`, `systemd-run`, `release extract` and teardown behaviour is
   established only by the lab run and its independent observations.

@@ -6,8 +6,9 @@
 # REVOCATION and DATABASE are the human decisions H1 and H2 of
 # docs/runbooks/m3-lab02-fresh-cycle.md; apply takes nothing else, because the
 # manifest binds them. The boot ID is fixed (the teardown refuses any other boot).
-# A refused plan writes only the empty state directory and lock; after a refused
-# or interrupted apply, review the step journal before anything else.
+# A refused plan writes only the state directory and its empty lock; the tool
+# accepts both on the next plan. After a refused or interrupted apply, review the
+# step journal before anything else.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${ACTION-}" in
@@ -27,8 +28,11 @@ esac
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 BOOT=d7a1d856-0f6c-4926-9782-064907e41b68
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop (see the teardown runbook)'
-T=/opt/agents-cloud-lab/m3-teardown-20261118/teardown-2043a18de000/lab-m3-teardown
-echo "421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
+T=/opt/agents-cloud-lab/m3-teardown-20261118/teardown-r2/lab-m3-teardown
+# The SHA-256 of the binary built from this revision's merge commit (fresh-cycle runbook B.1).
+TEARDOWN_SHA='<pinned at merge>'
+[[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the teardown fix)'
+echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'
 date -u +%FT%TZ
 if [ "$ACTION" = plan ]; then

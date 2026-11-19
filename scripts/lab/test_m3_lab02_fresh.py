@@ -15,6 +15,7 @@ import importlib.util
 import json
 import os
 import re
+import shutil
 import stat
 import subprocess
 import tempfile
@@ -164,14 +165,19 @@ class FixedPins(unittest.TestCase):
 
     def test_teardown_pins_equal_the_reviewed_teardown(self):
         runbook = (ROOT / 'docs/runbooks/m3-lab02-teardown.md').read_text()
+        fresh = (ROOT / 'docs/runbooks/m3-lab02-fresh-cycle.md').read_text()
         spec = (ROOT / 'internal/m3teardown/spec.go').read_text()
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
             text = (FRESH / name).read_text()
-            self.assertIn('421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4', text)
+            # Both payloads carry the same binary pin: the placeholder until the pins PR, then 64 hex.
+            self.assertEqual(teardown_pin(name), TEARDOWN_PIN, name)
             self.assertIn('/opt/agents-cloud-lab/m3-teardown-20261118', text)
-            self.assertIn('/teardown-2043a18de000/lab-m3-teardown', text)
-        self.assertIn('`421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4`', runbook)
-        self.assertIn('git archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7', runbook)
+            self.assertIn('/teardown-r2/lab-m3-teardown', text)
+            # The refused 2043a18d binary (421c981e…) is never run again.
+            self.assertNotIn('421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4', text)
+        for doc in (runbook, fresh):
+            self.assertIn('`%s`' % TEARDOWN_PIN, doc)
+            self.assertIn('teardown-r2/lab-m3-teardown', doc)
         self.assertIn('"d7a1d856-0f6c-4926-9782-064907e41b68"', spec)
         self.assertIn('BOOT=d7a1d856-0f6c-4926-9782-064907e41b68', (FRESH / 'teardown-run.sh').read_text())
         self.assertIn('/opt/agents-cloud-lab/m3-teardown-20261118/revocation-decision.json', runbook)
@@ -310,7 +316,17 @@ RELOCATED_FAKES = {
 PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
 LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
 LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
-TEARDOWN_PIN = '421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4'
+PIN_PLACEHOLDER = '<pinned at merge>'
+
+
+def teardown_pin(name):
+    """The TEARDOWN_SHA value a teardown payload carries: 64 hex, or the placeholder before the pins PR."""
+    found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (FRESH / name).read_text(), re.M)
+    assert len(found) == 1 and (found[0] == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', found[0])), (name, found)
+    return found[0]
+
+
+TEARDOWN_PIN = teardown_pin('teardown-run.sh')
 
 
 class Relocated(unittest.TestCase):
@@ -371,13 +387,13 @@ class RelocatedTeardown(Relocated):
 
     def stage(self):
         s = self.at(self.STAGE)
-        (s / 'teardown-2043a18de000').mkdir(parents=True, mode=0o700)
+        (s / 'teardown-r2').mkdir(parents=True, mode=0o700)
         os.chmod(s, 0o700)
         return s
 
     def fake_tool(self, mode=0o500):
         """A stand-in teardown binary: records its argv and its parent's command line."""
-        tool = self.stage() / 'teardown-2043a18de000' / 'lab-m3-teardown'
+        tool = self.stage() / 'teardown-r2' / 'lab-m3-teardown'
         self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\nps -o args= -p $PPID > "%s.parent"\necho tool_ran\n'
                    % (self.log, self.log), mode)
         return tool, sha(tool)
@@ -385,17 +401,18 @@ class RelocatedTeardown(Relocated):
     def test_stage_dirs_once(self):
         result = self.send('teardown-stage.sh', {'WHAT': 'dirs'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(self.mode(self.at(self.STAGE + '/teardown-2043a18de000')), 0o700)
+        self.assertEqual(self.mode(self.at(self.STAGE + '/teardown-r2')), 0o700)
         self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'dirs'}), 'already exists')
 
     def test_stage_binary_refuses_links_and_checks_the_pin(self):
         tool, digest = self.fake_tool(0o644)
         link = tool.parent / 'other'
         os.link(str(tool), str(link))
-        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'binary'}), 'not a single-link regular file')
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(TEARDOWN_PIN, 'f' * 64)]),
+                            'not a single-link regular file')
         self.assertEqual(self.mode(tool), 0o644)
         link.unlink()
-        result = self.send('teardown-stage.sh', {'WHAT': 'binary'})
+        result = self.send('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(TEARDOWN_PIN, 'f' * 64)])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('FAILED', result.stdout)
         self.assertNotIn('teardown_stage_binary_done', result.stdout)
@@ -429,7 +446,7 @@ class RelocatedTeardown(Relocated):
     def test_run_checks_boot_pin_and_mode_before_exec(self):
         tool, digest = self.fake_tool()
         plan = {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'}
-        self.assert_refused(self.send('teardown-run.sh', plan), 'differs from its pin')
+        self.assert_refused(self.send('teardown-run.sh', plan, pins=[(TEARDOWN_PIN, 'f' * 64)]), 'differs from its pin')
         os.chmod(tool, 0o700)
         self.assert_refused(self.send('teardown-run.sh', plan, pins=[(TEARDOWN_PIN, digest)]), 'not root 0500 single-link')
         os.chmod(tool, 0o500)
@@ -452,6 +469,107 @@ class RelocatedTeardown(Relocated):
             # exec: the tool replaced the QGA shell, so no process holding the payload
             # text (which names the stage) is its parent while its process guard runs.
             self.assertNotIn('refuse()', Path(str(self.log) + '.parent').read_text())
+
+
+    def test_unfilled_pin_refuses_before_touching_the_binary(self):
+        tool, _ = self.fake_tool(0o644)
+        for name, values in (('teardown-stage.sh', {'WHAT': 'binary'}),
+                             ('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'})):
+            result = self.send(name, values, pins=[(TEARDOWN_PIN, PIN_PLACEHOLDER)])
+            self.assert_refused(result, 'teardown binary pin is not filled in')
+        self.assertEqual(self.mode(tool), 0o644)
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def refused_plan_leftovers(self):
+        """The stage as the refused 19 November plan left it on lab02."""
+        s = self.at(self.STAGE)
+        (s / 'teardown-2043a18de000').mkdir(parents=True, mode=0o700)
+        self.write(s / 'teardown-2043a18de000' / 'lab-m3-teardown', 'old binary', 0o500)
+        self.write(s / 'revocation-decision.json', '{}', 0o600)
+        (s / 'state').mkdir(mode=0o700)
+        self.write(s / 'state' / 'lock', '', 0o600)
+        os.chmod(s, 0o700)
+        return s
+
+    def test_bindir_adds_only_the_new_binary_directory_to_the_refused_plan_stage(self):
+        s = self.refused_plan_leftovers()
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'dirs'}), 'already exists (re-staging uses WHAT=bindir)')
+        result = self.send('teardown-stage.sh', {'WHAT': 'bindir'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('teardown_stage_bindir_done', result.stdout)
+        self.assertEqual(sorted(os.listdir(str(s))), ['revocation-decision.json', 'state', 'teardown-2043a18de000', 'teardown-r2'])
+        self.assertEqual(self.mode(s / 'teardown-r2'), 0o700)
+        self.assertEqual(os.listdir(str(s / 'teardown-r2')), [])
+        self.assertEqual((s / 'teardown-2043a18de000' / 'lab-m3-teardown').read_text(), 'old binary')
+        self.assertEqual(os.listdir(str(s / 'state')), ['lock'])
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'bindir'}), 'teardown-r2 already exists')
+
+    def test_bindir_accepts_a_stage_without_decision_or_state(self):
+        s = self.at(self.STAGE)
+        (s / 'teardown-2043a18de000').mkdir(parents=True, mode=0o700)
+        self.write(s / 'teardown-2043a18de000' / 'lab-m3-teardown', 'old binary', 0o500)
+        os.chmod(s, 0o700)
+        result = self.send('teardown-stage.sh', {'WHAT': 'bindir'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_bindir_refuses_anything_beyond_the_refused_plan(self):
+        cases = {
+            'no stage': (lambda s: shutil.rmtree(str(s)), 'is not the existing root 0700 stage'),
+            'stage mode': (lambda s: os.chmod(s, 0o755), 'is not the existing root 0700 stage'),
+            'extra entry': (lambda s: self.write(s / 'notes.txt', 'x'), 'unexpected stage entry notes.txt'),
+            'manifest written': (lambda s: self.write(s / 'state' / 'manifest.json', '{}'),
+                                 'state holds manifest.json: a plan wrote more than its lock'),
+            'steps written': (lambda s: (s / 'state' / 'steps').mkdir(), 'state holds steps'),
+            'lock not empty': (lambda s: self.write(s / 'state' / 'lock', 'x'), 'state/lock is not an empty root 0600'),
+            'lock mode': (lambda s: os.chmod(s / 'state' / 'lock', 0o644), 'state/lock is not an empty root 0600'),
+            'lock link': (lambda s: (os.unlink(str(s / 'state' / 'lock')), os.symlink('/etc/hostname', str(s / 'state' / 'lock'))),
+                          'state/lock is not an empty root 0600'),
+            'state mode': (lambda s: os.chmod(s / 'state', 0o755), 'state is not a root 0700 directory'),
+            'state file': (lambda s: (shutil.rmtree(str(s / 'state')), self.write(s / 'state', 'x')),
+                           'state is not a root 0700 directory'),
+            'new dir exists': (lambda s: (s / 'teardown-r2').mkdir(), 'teardown-r2 already exists'),
+            # Names are compared whole: word-split `ls` output would read these as allowed names.
+            'name with a space': (lambda s: (s / 'state state').mkdir(), 'unexpected stage entry state state'),
+            'name with a newline': (lambda s: self.write(s / 'state\nlock', 'x'), 'unexpected stage entry state'),
+            'state entry with a space': (lambda s: self.write(s / 'state' / 'lock lock', ''),
+                                         'state holds lock lock: a plan wrote more than its lock'),
+            'state dot entry': (lambda s: self.write(s / 'state' / '.manifest.json.tmp', '{}'),
+                                'state holds .manifest.json.tmp'),
+            'stage dot entry': (lambda s: self.write(s / '.hidden', 'x'), 'unexpected stage entry .hidden'),
+            'glob entry': (lambda s: self.write(s / '*', 'x'), 'unexpected stage entry *'),
+            # The old binary directory holds only the refused binary as WHAT=binary left it.
+            'old dir extra file': (lambda s: self.write(s / 'teardown-2043a18de000' / 'lab-m3-teardown.new', 'x', 0o500),
+                                   'teardown-2043a18de000 holds lab-m3-teardown.new'),
+            'old dir empty': (lambda s: os.unlink(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown')),
+                              'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary mode': (lambda s: os.chmod(s / 'teardown-2043a18de000' / 'lab-m3-teardown', 0o755),
+                                'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary link': (lambda s: (os.unlink(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown')),
+                                           os.symlink('/bin/sh', str(s / 'teardown-2043a18de000' / 'lab-m3-teardown'))),
+                                'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary hard link': (lambda s: os.link(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown'), str(s.parent / 'linked')),
+                                     'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old dir mode': (lambda s: os.chmod(s / 'teardown-2043a18de000', 0o755),
+                             'teardown-2043a18de000 is not a root 0700 directory'),
+            'old dir file': (lambda s: (shutil.rmtree(str(s / 'teardown-2043a18de000')), self.write(s / 'teardown-2043a18de000', 'x')),
+                             'teardown-2043a18de000 is not a root 0700 directory'),
+            'decision dir': (lambda s: (os.unlink(str(s / 'revocation-decision.json')), (s / 'revocation-decision.json').mkdir()),
+                             'revocation-decision.json is not a root 0600 single-link file'),
+            'decision link': (lambda s: (os.unlink(str(s / 'revocation-decision.json')),
+                                         os.symlink('/etc/hostname', str(s / 'revocation-decision.json'))),
+                              'revocation-decision.json is not a root 0600 single-link file'),
+            'decision mode': (lambda s: os.chmod(s / 'revocation-decision.json', 0o644),
+                              'revocation-decision.json is not a root 0600 single-link file'),
+        }
+        for name, (mutate, text) in cases.items():
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                s = self.refused_plan_leftovers()
+                mutate(s)
+                self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'bindir'}), text)
+                if name != 'new dir exists' and s.exists():
+                    self.assertFalse((s / 'teardown-r2').exists(), name)
 
 
 class RelocatedRelease(Relocated):

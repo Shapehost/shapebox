@@ -117,11 +117,52 @@ func (e *Env) installBinding(m *Manifest) error {
 			return fmt.Errorf("install journal does not record %s", u)
 		}
 	}
+	// The helper configuration that decided the expected helper cgroup must
+	// be the installed one, byte for byte; a delegated helper also needs the
+	// installed smoke profile it names.
+	helperBound := false
+	for _, f := range done.Files {
+		if f.Path == HelperConfig && f.SHA256 == m.HelperConfigSHA256 {
+			helperBound = true
+		}
+	}
+	if !helperBound {
+		return errors.New("helper configuration is not the one the install journal records")
+	}
+	if m.HelperDelegated != seen[HelperSmokeProfile] {
+		return errors.New("helper smoke profile differs from the install journal")
+	}
 	sort.Strings(m.InstallSecretInputs)
 	if !reflect.DeepEqual(m.InstallSecretInputs, []string{ConfigRoot + "/ticket"}) {
 		return errors.New("install journal secret inputs differ")
 	}
 	return nil
+}
+
+// helperDelegation reads the installed helper configuration (root 0600,
+// written by vmctl node service-apply) and reports whether it names the
+// smoke profile, which makes the helper run in HelperSupervisorCgroup. Only
+// that one key is interpreted, and nothing from the file is printed. An
+// absent key means no delegation; any value other than the exact installed
+// profile path is refused.
+func (e *Env) helperDelegation() (bool, string, error) {
+	var cfg map[string]json.RawMessage
+	r, err := e.readJSON(HelperConfig, e.rootOnly(), 0o600, &cfg)
+	if err != nil {
+		return false, "", fmt.Errorf("helper configuration: %w", err)
+	}
+	if !hexPin.MatchString(r.SHA256) {
+		return false, "", errors.New("helper configuration has no sha256")
+	}
+	raw, ok := cfg["smoke_profile_file"]
+	if !ok {
+		return false, r.SHA256, nil
+	}
+	var profile string
+	if err = json.Unmarshal(raw, &profile); err != nil || profile != HelperSmokeProfile {
+		return false, "", errors.New("helper configuration names an unexpected smoke profile")
+	}
+	return true, r.SHA256, nil
 }
 
 // checkControlPlane binds the database catalog and the typed workload state.
@@ -236,7 +277,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, err
 	}
 	m := &Manifest{Version: ManifestVersion, Scope: scope, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
-		Services: serviceIdentities(), Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
+		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
 	decisionPresent, err := exists(e.path(DecisionFile))
 	if err != nil {
 		return "", nil, err
@@ -269,7 +310,13 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}); err != nil {
 		return "", nil, err
 	}
-	allowed, err := e.liveServices(ctx, nil)
+	// The helper's expected cgroup follows from its installed configuration;
+	// installBinding later binds the bytes read here to the install journal.
+	if m.HelperDelegated, m.HelperConfigSHA256, err = e.helperDelegation(); err != nil {
+		return "", nil, err
+	}
+	m.Services = serviceIdentities(m.HelperDelegated)
+	allowed, err := e.liveServices(ctx, m.Services, nil)
 	if err != nil {
 		return "", nil, err
 	}

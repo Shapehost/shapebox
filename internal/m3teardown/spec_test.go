@@ -60,7 +60,7 @@ func TestProductionPins(t *testing.T) {
 	if s := sha256.Sum256([]byte(unit)); hex.EncodeToString(s[:]) != CPUnitSHA256 {
 		t.Fatal("shipped control-plane unit differs from the installed pin")
 	}
-	if !strings.Contains(unit, "ExecStart="+strings.Join(serviceIdentities()[CPUnit].Cmdline, " ")+"\n") {
+	if !strings.Contains(unit, "ExecStart="+strings.Join(serviceIdentities(false)[CPUnit].Cmdline, " ")+"\n") {
 		t.Fatal("control-plane identity differs from the shipped unit")
 	}
 	for name, pin := range map[string]string{"bin/control-plane": ControlPlaneSHA256, "bin/vmctl": VMCTLSHA256, "bin/node-agent": NodeAgentSHA256, "share/systemd/agents-cloud-control-plane.service": CPUnitSHA256} {
@@ -451,4 +451,56 @@ func keys(m map[string]bool) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// TestHelperDelegationMatchesProduct ties the helper's expected cgroup to the
+// product code that places it (see HelperSupervisorCgroup), and checks that
+// the node and CP units cannot leave their unit cgroups.
+func TestHelperDelegationMatchesProduct(t *testing.T) {
+	for file, want := range map[string][]string{
+		"../hostruntime/cgroup.go": {
+			`const DelegatedCgroupRoot = "/sys/fs/cgroup/system.slice/agents-cloud-helper.service"`,
+			`const delegatedCgroupRelative = "/system.slice/agents-cloud-helper.service"`,
+		},
+		"../hostruntime/cgroup_linux.go": {
+			`supervisor := filepath.Join(DelegatedCgroupRoot, "supervisor")`,
+			`os.WriteFile(filepath.Join(supervisor, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0644)`,
+			`strings.TrimSpace(member) != "0::"+delegatedCgroupRelative+"/supervisor"`,
+		},
+		"../../cmd/node-agent/helper.go": {
+			`if cfg.SmokeProfileFile != "" {`,
+			`hostruntime.PrepareDelegatedCgroups(ctx, profile, limits...)`,
+		},
+		"../serviceinstall/plan.go":  {`const configRoot = "/etc/agents-cloud-services"`},
+		"../serviceinstall/apply.go": {`helper["smoke_profile_file"] = configRoot + "/smoke-profile.json"`, `add(configRoot+"/smoke-profile.json", *p.SmokeProfile, maxJSON, 0600)`},
+	} {
+		text := read(t, file)
+		for _, w := range want {
+			if !strings.Contains(text, w) {
+				t.Fatalf("%s no longer contains %q: re-review the helper cgroup expectation", file, w)
+			}
+		}
+	}
+	if HelperSupervisorCgroup != "/system.slice/agents-cloud-helper.service/supervisor" || HelperSmokeProfile != "/etc/agents-cloud-services/smoke-profile.json" || HelperUnit != "agents-cloud-helper.service" {
+		t.Fatal("helper delegation constants differ from the product")
+	}
+	units := read(t, "../serviceinstall/units.go")
+	node := units[strings.Index(units, "node := `"):strings.Index(units, "helper := `")]
+	helper := units[strings.Index(units, "helper := `"):strings.Index(units, "if p.Forwarding != nil")]
+	if strings.Contains(node, "Delegate") || !strings.Contains(node, "ProtectControlGroups=yes") || !strings.Contains(node, "User=61002") {
+		t.Fatal("node unit could leave its unit cgroup")
+	}
+	if !strings.Contains(helper, "Delegate=cpu memory pids") || !strings.Contains(helper, "User=root") {
+		t.Fatal("helper unit delegation differs")
+	}
+	cp := read(t, installUnit)
+	if strings.Contains(cp, "Delegate") || !strings.Contains(cp, "ProtectControlGroups=yes") || !strings.Contains(cp, "User=agents-cloud-cp") {
+		t.Fatal("control-plane unit could leave its unit cgroup")
+	}
+	if ids := serviceIdentities(true); ids[CPUnit].Cgroup != "/system.slice/"+CPUnit || ids[NodeUnit].Cgroup != "/system.slice/"+NodeUnit || ids[HelperUnit].Cgroup != HelperSupervisorCgroup {
+		t.Fatal("only the helper may expect its delegated leaf")
+	}
+	if ids := serviceIdentities(false); ids[HelperUnit].Cgroup != "/system.slice/"+HelperUnit {
+		t.Fatal("an undelegated helper must expect its unit cgroup")
+	}
 }

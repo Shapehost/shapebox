@@ -19,8 +19,8 @@ sent, and the report records its SHA-256 next to the file's pin. Each payload:
 
 | File | Kind | What it does | Phase |
 | --- | --- | --- | --- |
-| `teardown-stage.sh` | mutating, refuses a rerun (`dirs`) | creates the teardown stage; seals the uploaded binary (`421c981e…`, root `0500`, single link, hash checked) or the decision record (the tool's own rules) | B |
-| `teardown-run.sh` | mutating (`apply`); `plan` writes only the tool's private manifest | `plan` (`REVOCATION`, `DATABASE`) or `apply` (`MANIFEST_SHA`) of the pinned teardown, exec'd after its hash, mode and boot checks; never names a guarded path | B |
+| `teardown-stage.sh` | mutating, refuses a rerun (`dirs`, `bindir`) | creates the teardown stage (`dirs`), or only `teardown-r2/` in the stage the refused 19 November plan left (`bindir`, which refuses any other content); seals the uploaded r2 binary (pin `TEARDOWN_SHA`, root `0500`, single link, hash checked) or the decision record (the tool's own rules) | B |
+| `teardown-run.sh` | mutating (`apply`); `plan` writes only the tool's private manifest | `plan` (`REVOCATION`, `DATABASE`) or `apply` (`MANIFEST_SHA`) of the pinned r2 teardown, exec'd after its hash, mode and boot checks; never names a guarded path | B |
 | `teardown-observe.sh` | read-only | independent post-teardown observation (`DB=keep\|drop`) | B |
 | `release-stage.sh` | mutating, refuses a rerun | creates the release delivery directory | C |
 | `release-verify.sh` | mutating (stage only), refuses a rerun once extracted | authenticates and extracts the uploaded release; refuses any extra upload; the companion runs only after the bootstrap verified it; installs nothing | C |
