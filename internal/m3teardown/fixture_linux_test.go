@@ -173,7 +173,7 @@ func (h *fakeHost) Processes() ([]Process, error) {
 		{PID: 1, UIDs: root, GIDs: root, Exe: "/usr/lib/systemd/systemd", Cgroup: "/init.scope"},
 		{PID: 3999, PPID: 1, UIDs: root, GIDs: root, Exe: "/usr/bin/bash", Cmdline: []string{"sh", "-c", "teardown"}, Cgroup: "/system.slice/qemu-guest-agent.service"},
 		{PID: 4000, PPID: 3999, UIDs: root, GIDs: root, Exe: Stage + "/teardown/lab-m3-teardown", Cgroup: "/system.slice/qemu-guest-agent.service"},
-		{PID: storePID, PPID: 1, UIDs: []uint32{ObjectStoreU, ObjectStoreU, ObjectStoreU, ObjectStoreU}, GIDs: []uint32{ObjectStoreU, ObjectStoreU, ObjectStoreU, ObjectStoreU}, Exe: "/usr/local/bin/agents-cloud-local-store-weed", Cgroup: "/system.slice/" + ObjectStoreUnit},
+		{PID: storePID, PPID: 1, UIDs: []uint32{ObjectStoreU, ObjectStoreU, ObjectStoreU, ObjectStoreU}, GIDs: []uint32{ObjectStoreU, ObjectStoreU, ObjectStoreU, ObjectStoreU}, Exe: "/usr/local/bin/agents-cloud-local-store-weed", Cmdline: strings.Fields(labObjectStoreArgv), Cgroup: "/system.slice/" + ObjectStoreUnit},
 		{PID: pgPID, PPID: 1, UIDs: []uint32{113, 113, 113, 113}, GIDs: []uint32{120, 120, 120, 120}, Exe: "/usr/lib/postgresql/16/bin/postgres", Cmdline: []string{"/usr/lib/postgresql/16/bin/postgres", "-D", "/var/lib/postgresql/16/main"}, Cgroup: "/system.slice/system-postgresql.slice/" + PostgresUnit},
 	}
 	pids := []int{}

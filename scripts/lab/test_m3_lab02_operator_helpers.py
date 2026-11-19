@@ -1334,7 +1334,10 @@ class ObserveTerminal(unittest.TestCase):
 # observe-service-cgroups.sh reads /etc, /sys and /proc. The tests rewrite each
 # absolute path of those trees in the payload text to a temporary root (as the
 # fresh-cycle tests do) that models lab02 on 19 November: the helper main process
-# in its delegated supervisor leaf, the node and CP in their unit cgroups.
+# in its delegated supervisor leaf, the node and CP in their unit cgroups, and the
+# pre-existing lab object store (PID 1011, UID/GID 61003) in its own unit cgroup.
+# That fourth process is what the B.2r observation printed (owned_processes=4
+# under the earlier, broader pattern).
 FAKE_SYSTEMCTL_SHOW = r"""#!/usr/bin/python3
 import json, os, sys
 a = sys.argv[1:]
@@ -1355,6 +1358,43 @@ for p in sys.argv[1:]:
 """
 PROC_RE = re.compile(r'(?<![\w.$/-])/(?:etc|sys|proc)(?=/)')
 HELPER_UNIT = 'agents-cloud-helper.service'
+STORE_UNIT = 'agents-cloud-local-object-store.service'
+STORE_PID, STORE_ID, STORE_EXE = 1011, 61003, '/usr/local/bin/agents-cloud-local-store-weed'
+
+
+def object_store_argv():
+    """The object store's argv as scripts/lab/prepare_local_object_store.py writes its ExecStart."""
+    text = (REPO / 'scripts/lab/prepare_local_object_store.py').read_text()
+    bind = re.search(r"^BIND=Path\('([^']+)'\)$", text, re.M).group(1)
+    line = re.search(r'^ExecStart=(.+)$', text, re.M).group(1)
+    assert line.count('{') == 1 and '{BIND}' in line, line
+    return line.replace('{BIND}', bind).split(' ')
+
+
+def teardown_owned_cgroups():
+    """internal/m3teardown ownedCgroups, with its spec.go constants resolved."""
+    spec = (REPO / 'internal/m3teardown/spec.go').read_text()
+    consts = dict(re.findall(r'^\s+(\w+)\s+=\s+"([^"]*)"$', spec, re.M))
+    consts.update(re.findall(r'^\s+(\w+)\s+=\s+(\d+)$', spec, re.M))
+    src = (REPO / 'internal/m3teardown/teardown.go').read_text()
+    body = re.search(r'^var ownedCgroups = \[\]string\{(.+)\}$', src, re.M).group(1)
+    out = []
+    for item in re.split(r',\s*(?![^(]*\))', body):
+        item = item.strip()
+        m = re.fullmatch(r'"([^"]*)" \+ (\w+)', item)
+        if m:
+            out.append(m.group(1) + consts[m.group(2)])
+            continue
+        m = re.fullmatch(r'"([^"]*)"', item)
+        if m:
+            out.append(m.group(1))
+            continue
+        m = re.fullmatch(r'fmt\.Sprintf\("([^"]*)", (\w+)\)', item)
+        assert m and m.group(1).count('%d') == 1, item
+        out.append(m.group(1).replace('%d', consts[m.group(2)]))
+    return out
+
+
 LAB_IDS = {'agents-cloud-control-plane.service': (39958, 987, 987, '/opt/agents-cloud/bin/control-plane'),
            'agents-cloud-node.service': (40053, 61002, 61002, '/opt/agents-cloud-services/releases/x/node-agent'),
            HELPER_UNIT: (40035, 0, 61002, '/opt/agents-cloud-services/releases/x/node-agent')}
@@ -1382,6 +1422,9 @@ class ObserveServiceCgroups(unittest.TestCase):
         self.cgroup('/system.slice/' + HELPER_UNIT, [], 'cpu memory pids')
         for leaf in ('smoke', 'persistent'):
             self.cgroup('/system.slice/%s/%s' % (HELPER_UNIT, leaf), [], 'cpu memory pids')
+        self.unit(STORE_UNIT, STORE_PID)
+        self.proc(STORE_PID, STORE_ID, STORE_ID, STORE_EXE, '/system.slice/' + STORE_UNIT, object_store_argv())
+        self.cgroup('/system.slice/' + STORE_UNIT, [STORE_PID])
         self.proc(1, 0, 0, '/usr/lib/systemd/systemd', '/init.scope')
 
     def unit(self, unit, pid, cg=None):
@@ -1456,10 +1499,142 @@ class ObserveServiceCgroups(unittest.TestCase):
             self.assertIn('main_proc_cgroup=0::/system.slice/%s;' % unit, sec)
             self.assertIn('cgroup=/system.slice/%s procs_count=1' % unit, sec)
             self.assertIn('  pid=%d ' % pid, sec)
-        owned = out.split('== every process in a cgroup the teardown treats as owned\n', 1)[1]
-        self.assertIn('owned_processes=3\n', owned)
+        owned, other = self.owned(out)
+        self.assertEqual(owned.count('  pid='), 3, owned)
+        for pid in (39958, 40035, 40053):
+            self.assertIn('  pid=%d ' % pid, owned)
+        self.assertTrue(owned.endswith('owned_processes=3\n'), owned)
         self.assertNotIn('pid=1 ', owned)
+        self.assertNotIn('pid=%d ' % STORE_PID, owned)
+        # The lab02 shape: exactly the object store outside the owned set, in its own unit cgroup.
+        store_exe = self.root / STORE_EXE.lstrip('/')
+        self.assertEqual(other, '  cgroup_line=0::/system.slice/%s\n'
+                                '  pid=1011 PPid: 1;Uid: 61003 61003 61003 61003;Gid: 61003 61003 61003 61003; exe=%s\n'
+                                'other_processes=1\n' % (STORE_UNIT, store_exe))
         self.assertIn('absent agents-cloud-helper-smoke\n', out)
+
+    def owned(self, out):
+        """The owned-process block (through owned_processes=) and the other-process block (through other_processes=)."""
+        rest = out.split('== every process in a cgroup the teardown treats as owned\n', 1)[1]
+        owned, rest = rest.split('== every other process in a cgroup naming agents-cloud or user-999.slice (not owned by the teardown)\n', 1)
+        return owned, rest.split('== runtime cgroup roots', 1)[0]
+
+    def test_prints_the_object_store_unit_identity(self):
+        out = self.send().stdout
+        store = self.section(out, STORE_UNIT)
+        self.assertIn('MainPID=1011\n', store)
+        self.assertIn('ControlGroup=/system.slice/%s\n' % STORE_UNIT, store)
+        self.assertIn('main_proc_cgroup=0::/system.slice/%s;\n' % STORE_UNIT, store)
+        self.assertIn('main_status=Name: x;PPid: 1;Uid: 61003 61003 61003 61003;Gid: 61003 61003 61003 61003;\n', store)
+        self.assertIn('main_cmdline=%s \n' % ' '.join(object_store_argv()), store)
+        exe = self.root / STORE_EXE.lstrip('/')
+        self.assertIn('main_exe=%s\n' % exe, store)
+        self.assertIn('main_exe_sha256=%s\n' % sha(exe), store)
+        self.assertIn('cgroup=/system.slice/%s procs_count=1 subtree_control=[]\n  pid=1011 ' % STORE_UNIT, store)
+        self.assertEqual(store.count('\ncgroup='), 1, store)
+        # The argv fits the 1024-byte bound whole and names no path or account the teardown owns.
+        argv = ' '.join(object_store_argv())
+        self.assertLess(len(argv), 1024)
+        for owned in ('/opt/agents-cloud/', '/etc/agents-cloud/', '/etc/agents-cloud-services', '/etc/agents-cloud-input',
+                      '/opt/agents-cloud-input', '/opt/agents-cloud-services', '/var/lib/agents-cloud-m3',
+                      '/var/lib/agents-cloud/', '/var/lib/agents-cloud-node', '/opt/agents-cloud-lab/m3-install-', 'ac-m3-forward'):
+            self.assertNotIn(owned, argv)
+
+    def test_teardown_fixture_uses_the_prepared_object_store_argv(self):
+        go = (REPO / 'internal/m3teardown/object_store_test.go').read_text()
+        self.assertIn('const labObjectStoreArgv = "%s"\n' % ' '.join(object_store_argv()), go)
+
+    def test_owned_set_is_exactly_the_teardowns(self):
+        owned = re.search(r"^OWNED='([^']*)'$", self.PAYLOAD.read_text(), re.M).group(1).split(' ')
+        self.assertEqual(owned, teardown_owned_cgroups())
+        self.assertEqual(len(owned), 8)
+        self.assertNotIn('/system.slice/' + STORE_UNIT, owned)
+
+    def test_cgroups_are_classified_as_the_teardown_does(self):
+        # (cgroup, owned by the tool's cgroupUnder): each root and a path below it is
+        # owned; a sibling that only shares a prefix is not, and is reported as other.
+        cases = [('/system.slice/agents-cloud-network.service', True),
+                 ('/system.slice/agents-cloud-node.service/extra', True),
+                 ('/agents-cloud-m0', True), ('/agents-cloud-m0/vm-1/leaf', True),
+                 ('/agents-cloud-helper-persistent/x', True),
+                 ('/user.slice/user-999.slice/session-3.scope', True),
+                 ('/agents-cloud-m0x', False), ('/system.slice/agents-cloud-node.service-x', False),
+                 ('/system.slice/agents-cloud-helper.services', False), ('/user.slice/user-999.slice-x', False),
+                 ('/system.slice/' + STORE_UNIT + '/extra', False), ('/system.slice/agents-cloud-other.service', False)]
+        for i, (cg, _) in enumerate(cases):
+            self.proc(60000 + i, 0, 0, '/usr/bin/sleep', cg)
+        # Neither owned nor naming agents-cloud/user-999.slice: not listed at all.
+        self.proc(60100, 0, 0, '/usr/bin/sleep', '/system.slice/cron.service')
+        self.proc(60101, 0, 0, '/usr/bin/sleep', '/user.slice/user-9990.slice')
+        owned, other = self.owned(self.send().stdout)
+        for i, (cg, is_owned) in enumerate(cases):
+            line = '  pid=%d ' % (60000 + i)
+            self.assertIn(line, owned if is_owned else other, cg)
+            self.assertNotIn(line, other if is_owned else owned, cg)
+        self.assertNotIn('pid=60100 ', owned + other)
+        self.assertNotIn('pid=60101 ', owned + other)
+        self.assertTrue(owned.endswith('owned_processes=%d\n' % (3 + sum(o for _, o in cases))), owned)
+        self.assertTrue(other.endswith('other_processes=%d\n' % (1 + sum(not o for _, o in cases))), other)
+
+    def test_cgroup_is_the_unified_line_as_the_teardown_reads_it(self):
+        # host_linux.go takes the "0::" line wherever it is in /proc/<pid>/cgroup.
+        # A first line from another hierarchy must not move an owned process to
+        # other, nor make an unowned one owned.
+        node = '/system.slice/agents-cloud-node.service'
+        files = {60200: '12:pids:%s\n1:name=systemd:%s\n0::%s\n' % (node, node, node),
+                 60201: '1:name=systemd:%s\n0::/system.slice/agents-cloud-other.service\n' % node,
+                 60202: '1:name=systemd:/system.slice/agents-cloud-other.service\n'}
+        for pid, text in files.items():
+            self.proc(pid, 0, 0, '/usr/bin/sleep', '/unused')
+            write(self.root / 'proc' / str(pid) / 'cgroup', text, 0o644)
+        owned, other = self.owned(self.send().stdout)
+        self.assertIn('  cgroup=%s\n  pid=60200 ' % node, owned)
+        self.assertTrue(owned.endswith('owned_processes=4\n'), owned)
+        self.assertIn('  cgroup_line=0::/system.slice/agents-cloud-other.service\n  pid=60201 ', other)
+        self.assertIn('  cgroup_line=1:name=systemd:/system.slice/agents-cloud-other.service\n  pid=60202 ', other)
+        self.assertTrue(other.endswith('other_processes=3\n'), other)
+
+    def test_other_process_is_reported_as_classified(self):
+        # The other block is the snapshot taken when the process was classified;
+        # nothing under /proc is read again after the scan.
+        self.proc(60300, 0, 0, '/usr/bin/sleep', '/system.slice/agents-cloud-other.service')
+        _, other = self.owned(self.send().stdout)
+        self.assertIn('  cgroup_line=0::/system.slice/agents-cloud-other.service\n  pid=60300 PPid: 1;', other)
+        text = self.PAYLOAD.read_text()
+        loop = text.split("echo '== every other process", 1)[1].split("echo '== runtime cgroup roots", 1)[0]
+        self.assertNotIn('/proc/', loop)
+
+    def test_second_object_store_process_is_counted(self):
+        # The runbook expects exactly one other process; a second one in the store's cgroup shows as 2.
+        self.proc(1012, STORE_ID, STORE_ID, STORE_EXE, '/system.slice/' + STORE_UNIT)
+        self.cgroup('/system.slice/' + STORE_UNIT, [STORE_PID, 1012])
+        out = self.send().stdout
+        owned, other = self.owned(out)
+        self.assertTrue(owned.endswith('owned_processes=3\n'), owned)
+        self.assertIn('  pid=1012 ', other)
+        self.assertTrue(other.endswith('other_processes=2\n'), other)
+        self.assertIn('cgroup=/system.slice/%s procs_count=2 ' % STORE_UNIT, self.section(out, STORE_UNIT))
+
+    def test_pre_install_shape(self):
+        # Fresh-cycle D.1: no installation unit loaded, only the object store.
+        for unit, (pid, _, _, _) in LAB_IDS.items():
+            self.units[unit] = {'Id': unit, 'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead',
+                                'MainPID': 0, 'ControlGroup': '', 'NRestarts': 0}
+            shutil.rmtree(str(self.root / 'proc' / str(pid)))
+        shutil.rmtree(str(self.root / 'sys/fs/cgroup/system.slice' / HELPER_UNIT))
+        for unit in ('agents-cloud-control-plane.service', 'agents-cloud-node.service'):
+            shutil.rmtree(str(self.root / 'sys/fs/cgroup/system.slice' / unit))
+        result = self.send()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for unit in LAB_IDS:
+            sec = self.section(result.stdout, unit)
+            self.assertIn('LoadState=not-found\n', sec)
+            self.assertTrue(sec.endswith('main_pid_none\ncontrol_group_unexpected=[] (tree not read)'), sec)
+        owned, other = self.owned(result.stdout)
+        self.assertEqual(owned, 'owned_processes=0\n')
+        self.assertIn('  pid=1011 ', other)
+        self.assertTrue(other.endswith('other_processes=1\n'), other)
+        self.assertIn('MainPID=1011\n', self.section(result.stdout, STORE_UNIT))
 
     def test_reads_no_environment_configuration_or_secret(self):
         text = self.PAYLOAD.read_text()
@@ -1500,7 +1675,16 @@ class ObserveServiceCgroups(unittest.TestCase):
         self.assertEqual(helper.count('\ncgroup='), 32, helper)
         self.assertTrue(helper.endswith('cgroups_truncated'), helper[-200:])
         self.assertIn('owned_processes_truncated\n', out)
-        self.assertLess(len(out.splitlines()), 400)
+        for p in range(51000, 51020):
+            self.proc(p, STORE_ID, STORE_ID, STORE_EXE, '/system.slice/agents-cloud-other.service')
+        out = self.send().stdout
+        owned, other = self.owned(out)
+        # Printed lines are bounded; the counts stay complete (70 + the three main processes; 20 + the store).
+        self.assertEqual(owned.count('  pid='), 64)
+        self.assertTrue(owned.endswith('owned_processes_truncated\nowned_processes=73\n'), owned[-200:])
+        self.assertEqual(other.count('  pid='), 16)
+        self.assertTrue(other.endswith('other_processes_truncated\nother_processes=21\n'), other[-200:])
+        self.assertLess(len(out.splitlines()), 450)
 
 
 def runbook_pins():
