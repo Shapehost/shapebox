@@ -14,15 +14,21 @@ an existing product command. Run only the tool revision pinned in
 ## Pinned inputs
 
 The tool hard-codes every input. A different input needs a reviewed change to
-the tool. These inputs come from the
-[step 2 evidence report](../reports/m3-lab02-step2-2026-11-17.md):
+the tool. These inputs are the fresh cycle's (phase C of
+[the fresh-cycle runbook](m3-lab02-fresh-cycle.md)), from
+[the release report](../reports/m3-lab02-fresh-release-2026-11-19.md). The
+18 November installation used release `f0544afa` and candidate
+`candidate-bXdzgpYY` from the
+[step 2 evidence report](../reports/m3-lab02-step2-2026-11-17.md); its frozen
+copies are under `internal/m3teardown/testdata/install-20261118/`.
 
 | Input | Pin |
 | --- | --- |
-| Signed lab release `v0.0.0-lab+m3.f0544afa` | archive `b9dee4ecb6a591c93ccdb1401a0e6ae7c9f252e2284ce1b23d600c9eb656821d`, extracted at `/opt/agents-cloud-lab/release-m3-f0544afa-20261117/extracted` |
-| Release files (signed-manifest values) | `bin/control-plane` `186efc53…`, `bin/vmctl` `47ea4c99…`, `bin/node-agent` `5a629e1d…`, CP unit `6178afe7…`, CP sysusers `648519ac…` |
-| Desktop candidate `candidate-bXdzgpYY` (unqualified) | root `36496d08b92a010fbdd35a9424a28e90e9f116efc1748e594572baf8602a433a`, data `543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828`, manifest `98702a88…`, `SHA256SUMS` `fbaf97b6…`; the tool also checks every `SHA256SUMS` row |
-| Guest agent | `57bd68541f8f0b57b4e8ace6fb6cca518cf973bd9812cc314b74e1a2978a0686` |
+| Signed lab release `v0.0.0-lab+m3.85718976` (source `857189761865eae23ecc9a50c13922cac2c59feb`, lab test key `550783d8…`) | archive `dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13`, manifest `a1a07484…`, extracted at `/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted` |
+| Release files (signed-manifest values) | `bin/control-plane` `9b0be3d4…`, `bin/vmctl` `788aacdb…`, `bin/node-agent` `5081e3da…`, CP unit `6178afe7…`, CP sysusers `648519ac…` |
+| Desktop candidate `candidate-tdhzf2wX` (unqualified) | root `8ea4af04ca278fb6bd661e12480bc222d7fed336193980247e46a4bc58357b9e`, data `543a7a2d4a43a49f40257e9f8c425b07447d27be1f0e7222777dfddb7e69f828`, manifest `684d2eaf…`, `SHA256SUMS` `38051623…`; the tool also checks every `SHA256SUMS` row |
+| Guest agent (the release's `bin/guest-agent`) | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` |
+| Node `relay_project_percent` | `50`, written explicitly in `node.json` (H5) |
 | Firecracker/jailer v1.16.0, kernel 6.1.155 | as in the tool (unchanged lab pins) |
 
 ## Coordinator decisions (review of PR #378)
@@ -38,6 +44,15 @@ the tool. These inputs come from the
    accepted. The tool refuses, and removes the fragment it wrote, if any other
    account's effective settings change. The step-4 teardown removes the fragment
    (see [Teardown checklist](#teardown-checklist-step-4)).
+5. **Node relay share (fresh cycle, H5).** `relay_project_percent` is `50`, the
+   product default, written explicitly in `node.json` so the `node-prepare`
+   receipt records it: as `relay_project_percent` (read back from the written
+   file) and in the `node.json` input hash
+   ([fresh-cycle D.0](m3-lab02-fresh-cycle.md#d0-node-configuration-relay_project_percent)).
+   The tool refuses any value that is not an integer from 1 to 100 (the node
+   client's range; `0` would silently mean the default) before a host change.
+   A stream closed with `4429 capacity` during the step-3 rerun is a share
+   finding: record it and stop; do not switch to `100` inside the run.
 
 ## Tool boundaries
 
@@ -161,8 +176,9 @@ journal:
    role. Remove `/etc/agents-cloud`, `/opt/agents-cloud`,
    `/var/lib/agents-cloud-m3-ca` and the `agents-cloud-cp` account and group.
 4. **Evidence.** Preserve a sanitized copy of the journal and receipts, then
-   remove `/var/lib/agents-cloud-m3` and the 18 November tool directory
-   `/opt/agents-cloud-lab/m3-install-6754ca3c-20261118`, which holds the tool and
+   remove `/var/lib/agents-cloud-m3` and the tool directory
+   `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY>` (`TOOL8` = the first 8 hex
+   of the pinned tool below; the 18 November one was `m3-install-6754ca3c-20261118`), which holds the tool and
    the `0666` uploaded public key. Verify that every path, account, unit,
    listener (18443) and the database are absent. Take a bounded parent
    comparison. Leave `/run/sshd` to `ssh.service`.
@@ -170,6 +186,9 @@ journal:
 ## Validation of this revision
 
 - `python3.12 -m unittest test_m3_lab02_install` (from `scripts/lab`) passes.
+  The tool needs Python 3.11 or later (`hashlib.file_digest`). It runs only on
+  lab02 under its `python3` (3.12); the Mac's `/usr/bin/python3` 3.9 is not a
+  supported interpreter for the tool or its tests.
   The tests cover the refusal paths of every subcommand before any host change,
   fragment removal, journal ordering, secret-free output and the pins.
 - A disposable Ubuntu 24.04 container ran `route-account` against real OpenSSH
@@ -187,10 +206,16 @@ journal:
 
 ## Tool pins
 
-Merged through PR #378 (head `38679a59`, merge `15edc036`). Upload only these
-bytes and check the hash on lab02 before `preflight`:
+Fresh-cycle revision (P-7, bound to release `85718976` and candidate
+`candidate-tdhzf2wX`): pinned by the follow-up pins PR after this one merges. Upload only
+these bytes and check the hash on lab02 before `preflight`:
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m3_lab02_install.py` | `6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4` |
-| `scripts/lab/test_m3_lab02_install.py` | `3b5c99ea7b6bc35d6b022801133e44d81419a0d63e81a668f43a00f54e600966` |
+| `scripts/lab/m3_lab02_install.py` | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_install.py` | `<pinned at merge>` |
+
+The 18 November revision (PR #378, head `38679a59`, merge `15edc036`: tool
+`6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4`, tests
+`3b5c99ea7b6bc35d6b022801133e44d81419a0d63e81a668f43a00f54e600966`) is the
+torn-down installation's provenance; do not upload it again.
