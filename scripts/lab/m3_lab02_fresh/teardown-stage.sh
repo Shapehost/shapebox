@@ -34,11 +34,17 @@ binary)
 decision)
   D=$S/revocation-decision.json
   [ -f "$D" ] && [ ! -L "$D" ] && [ "$(stat -c %h "$D")" = 1 ] || refuse 'decision record is not a single-link regular file'
-  python3 -I -c 'import json,sys
-d=json.load(open(sys.argv[1]))
+  # The same rules as the tool's readDecision (internal/m3teardown/plan.go): at most
+  # 4096 bytes, exactly these keys, version the integer 1, each text 1..1024 bytes.
+  python3 -I -c 'import json,os,sys
+assert os.path.getsize(sys.argv[1])<=4096
+def once(pairs):
+    assert len(pairs)==len(dict(pairs)), "duplicate key"
+    return dict(pairs)
+d=json.load(open(sys.argv[1],"rb"),object_pairs_hook=once)
 assert sorted(d)==["decided_by","decision","node_id","reason","reference","version"], sorted(d)
-assert d["version"]==1 and d["node_id"]=="a29b9f4691c8a799a6e3359ac8bf3351" and d["decision"]=="teardown_without_revocation"
-assert all(isinstance(d[k],str) and d[k].strip() for k in ("reason","decided_by","reference"))
+assert type(d["version"]) is int and d["version"]==1 and d["node_id"]=="a29b9f4691c8a799a6e3359ac8bf3351" and d["decision"]=="teardown_without_revocation"
+assert all(isinstance(d[k],str) and d[k].strip() and len(d[k].encode())<=1024 for k in ("reason","decided_by","reference"))
 print("decision_record_ok")' "$D" || refuse 'decision record keys or values differ from the runbook'
   chown root:root "$D"
   chmod 0600 "$D"

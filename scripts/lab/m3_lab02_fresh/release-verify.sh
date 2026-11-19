@@ -9,7 +9,10 @@
 # OpenSSL check, independent bootstrap (companion not executed), a wrong-version
 # refusal, then the authenticated companion's `release verify` and `release
 # extract` into a new extracted/. Refuses (exit 2) before any change if a
-# prepended value is malformed, the host differs or extracted/ exists.
+# prepended value is malformed, the host differs, extracted/ exists or the stage
+# holds anything but the six uploaded single-link regular files. Every later
+# failure (a hash, the bootstrap, the companion) stops the payload before the
+# next step; the companion never runs unless the bootstrap verified it.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [[ ${REL-} =~ ^[0-9a-f]{8}$ ]] || refuse 'REL must be prepended as 8 lowercase hex digits'
@@ -28,8 +31,19 @@ V=v0.0.0-lab+m3.$REL
 B=agents-cloud-$V-linux-amd64
 [ -d "$T" ] && [ ! -L "$T" ] && [ "$(stat -c '%u:%a' "$T")" = 0:700 ] || refuse "$T is not the root 0700 release stage"
 [ -e "$T/extracted" ] || [ -L "$T/extracted" ] && refuse "$T/extracted already exists"
-set -e
-chown -R root:root "$T/dist" "$T/trust" "$T/tools"
+shopt -s dotglob nullglob
+want=" dist/$B.tar.gz dist/$B.manifest.json dist/$B.manifest.sig dist/$B.vmctl trust/release-signing-test.pub.pem tools/verify-bootstrap.py "
+for d in dist trust tools; do
+  [ -d "$T/$d" ] && [ ! -L "$T/$d" ] || refuse "$T/$d is not a directory"
+  for f in "$T/$d"/*; do
+    case "$want" in *" $d/${f##*/} "*) ;; *) refuse "unexpected file $d/${f##*/}" ;; esac
+    [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %h "$f")" = 1 ] || refuse "$d/${f##*/} is not a single-link regular file"
+  done
+done
+for f in $want; do [ -f "$T/$f" ] || refuse "$f missing (upload it first)"; done
+shopt -u dotglob nullglob
+set -e -o pipefail
+chown root:root "$T/dist" "$T/trust" "$T/tools" "$T"/dist/* "$T"/trust/* "$T"/tools/*
 chmod 0400 "$T"/dist/* "$T"/trust/* "$T"/tools/*
 printf '%s\n' "$ARCHIVE_SHA  $T/dist/$B.tar.gz" "$MANIFEST_SHA  $T/dist/$B.manifest.json" \
   "$SIG_SHA  $T/dist/$B.manifest.sig" "$COMPANION_SHA  $T/dist/$B.vmctl" \
@@ -38,7 +52,12 @@ dpkg -S /usr/bin/openssl
 dpkg -V openssl && echo openssl_package_files_unmodified
 echo '== bootstrap (companion not executed)'
 python3 -I "$T/tools/verify-bootstrap.py" --trusted-key "$T/trust/release-signing-test.pub.pem" --manifest "$T/dist/$B.manifest.json" \
-  --signature "$T/dist/$B.manifest.sig" --companion "$T/dist/$B.vmctl" --version "$V" --openssl /usr/bin/openssl | tee "$T/bootstrap-receipt.json"
+  --signature "$T/dist/$B.manifest.sig" --companion "$T/dist/$B.vmctl" --version "$V" --openssl /usr/bin/openssl > "$T/bootstrap-receipt.json"
+cat "$T/bootstrap-receipt.json"
+python3 -I -c 'import json,sys
+r=json.load(open(sys.argv[1]))
+assert r.get("verified") is True and r.get("executed") is False and r.get("sha256")==sys.argv[2] and r.get("version")==sys.argv[3], r
+print("bootstrap_verified_companion", r["sha256"])' "$T/bootstrap-receipt.json" "$COMPANION_SHA" "$V"
 echo '== negative: wrong version'
 if python3 -I "$T/tools/verify-bootstrap.py" --trusted-key "$T/trust/release-signing-test.pub.pem" --manifest "$T/dist/$B.manifest.json" \
   --signature "$T/dist/$B.manifest.sig" --companion "$T/dist/$B.vmctl" --version v0.0.0-lab+other --openssl /usr/bin/openssl; then

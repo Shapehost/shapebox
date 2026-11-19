@@ -2,7 +2,7 @@
 # `vmctl node service-plan`, with the installed vmctl checked in the same payload.
 # Prepend:
 #   VMCTL_SHA=<64 hex: the new release's bin/vmctl>
-# Refuses if the plan file already exists. Prints the plan's hash and the fields
+# Refuses if the plan file already exists; a failed preflight stops before service-plan. Prints the plan's hash and the fields
 # the reviewer confirms before apply (boot enablement, agent pin, qualification,
 # forwarding, memory policy, proposed actions). Stop on NeedsReboot.
 set -u
@@ -17,7 +17,9 @@ echo "$VMCTL_SHA  $V" | sha256sum -c --strict - || refuse 'installed vmctl diffe
 [ -e "$P" ] || [ -L "$P" ] && refuse "$P already exists"
 echo '== preflight'
 "$V" node install --preflight --config /etc/agents-cloud-input/preflight.json
-echo "preflight_exit=$?"
+rc=$?
+echo "preflight_exit=$rc"
+[ "$rc" = 0 ] || { echo 'preflight failed: stop (no plan written)'; exit "$rc"; }
 if [ -e /var/run/reboot-required ]; then echo 'reboot_required: stop'; exit 1; fi
 echo '== service-plan'
 "$V" node service-plan --config /etc/agents-cloud-input/services.json --output "$P"
@@ -29,6 +31,7 @@ sha256sum "$P"
 python3 -I -c 'import json,sys
 p=json.load(open(sys.argv[1]))
 c=p["config"]
-print(json.dumps({"plan_sha256":p.get("plan_sha256"),"enable_service":c["installer"].get("enable_service"),
- "agent":p.get("agent"),"automatic_qualification":p.get("automatic_qualification"),"forwarding":p.get("forwarding") is not None,
+# enable_service and automatic_qualification are omitempty in the Go plan: absent means false.
+print(json.dumps({"plan_sha256":p.get("plan_sha256"),"enable_service":c["installer"].get("enable_service",False),
+ "agent":p.get("agent"),"automatic_qualification":p.get("automatic_qualification",False),"forwarding":p.get("forwarding") is not None,
  "resource_policy":c.get("resource_policy"),"reboot_recovery":c.get("reboot_recovery"),"proposed_actions":p.get("proposed_actions")},indent=1,sort_keys=True))' "$P"

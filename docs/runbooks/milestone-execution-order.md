@@ -257,7 +257,7 @@ schema does not make concurrent installations safe.
    a failed revocation or restart check. Record each outcome separately.
 4. **Next sequence (19 November):** the [fresh-cycle runbook](m3-lab02-fresh-cycle.md)
    orders this teardown, a new signed lab release with #407, #410, #434,
-   #440, #442, #444 and the pending node-agent lock fix, a fresh installation,
+   #440, #442, #444 and the node-agent lock fix #451 (under review), a fresh installation,
    the step-3 rerun and M1 follow-ons B and C, with the human decisions as
    explicit inputs.
    Perform explicit typed workload and installation teardown. Verify terminal

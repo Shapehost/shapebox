@@ -1228,9 +1228,10 @@ class ObserveTerminal(unittest.TestCase):
             write(self.root / name, text, 0o755)
         self.log = self.root / 'calls'
 
-    def send(self, machine, since, until, **env):
+    def send(self, machine, since, until, db=None, **env):
         """Prepended assignments, then the file, as one bash script (as the QGA runner sends it)."""
-        lines = ''.join('%s="%s"\n' % (k, v) for k, v in (('MACHINE', machine), ('SINCE', since), ('UNTIL', until)) if v is not None)
+        lines = ''.join('%s="%s"\n' % (k, v) for k, v in (('MACHINE', machine), ('SINCE', since), ('UNTIL', until), ('DB', db))
+                        if v is not None)
         payload = lines + (QGA / 'observe-terminal.sh').read_text()
         full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log), **env)
         return subprocess.run(['/bin/bash', '-c', payload], env=full, capture_output=True, text=True, timeout=30)
@@ -1267,6 +1268,29 @@ class ObserveTerminal(unittest.TestCase):
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn('refused: expected exactly one ac_m3_ database', result.stdout)
             self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+    def test_db_selects_one_of_several_product_databases(self):
+        # H2 = keep in the fresh cycle leaves the old database next to the new one.
+        two = 'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71\n'
+        result = self.send(self.MACHINE, self.ago(600), self.ago(60), db='ac_m3_1bb86ccdff71', FAKE_DBS=two)
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('database=ac_m3_1bb86ccdff71\n', result.stdout)
+        self.assertIn('-d ac_m3_1bb86ccdff71', self.log.read_text())
+        self.assertNotIn('-d ac_m3_fc288b41952c', self.log.read_text())
+
+    def test_db_must_be_a_listed_product_database(self):
+        two = 'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71\n'
+        for db, text in (('ac_m3_0123456789ab', 'refused: database ac_m3_0123456789ab not found'),
+                         ('', 'refused: DB must be'), ('ac_m3_FC288B41952C', 'refused: DB must be'),
+                         ('ac_m3_fc288b41952', 'refused: DB must be'), ('postgres', 'refused: DB must be'),
+                         ("ac_m3_fc288b41952c' -c 'x", 'refused: DB must be'),
+                         ('ac_m3_fc288b41952c\nac_m3_1bb86ccdff71', 'refused: DB must be')):
+            if self.log.exists():
+                self.log.unlink()
+            result = self.send(self.MACHINE, self.ago(600), self.ago(60), db=db, FAKE_DBS=two)
+            self.assertEqual(result.returncode, 2, (db, result.stdout))
+            self.assertIn(text, result.stdout, db)
+            self.assertFalse(Path(str(self.log) + '.sql').exists(), db)
 
     def test_accepts_rerun8_window(self):
         result = self.send(self.MACHINE, '2026-11-19 02:08:30', '2026-11-19 02:18:00')

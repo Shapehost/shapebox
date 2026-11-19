@@ -17,6 +17,9 @@ SHA-256; a payload must be committed here before it is sent.
   `MACHINE`, `SINCE` and `UNTIL` (UTC); it refuses (exit 2, nothing read) unless
   `MACHINE` is 32 lowercase hex and the window (zero-padded UTC timestamps) is
   1..7200 s and in the past. The database section is bounded to 400 lines.
+  Optional `DB=ac_m3_<12 hex>` (from the installation's `cp-prepare` receipt)
+  selects the product database when more than one `ac_m3_` database exists;
+  without it the payload refuses unless there is exactly one.
   Written for the [rerun-8 terminal diagnosis](../../../docs/reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md).
 - `m1-restart-cp.sh` — **mutating**: restarts `agents-cloud-control-plane.service` only, then observes.
 - `m1-restart-node.sh` — **mutating**: restarts `agents-cloud-node.service`, and

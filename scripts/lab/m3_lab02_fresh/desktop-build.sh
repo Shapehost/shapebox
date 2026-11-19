@@ -5,6 +5,9 @@
 # 3 GiB, 1 h) and writes an unqualified candidate to
 # /var/lib/agents-cloud/desktop-images/candidate-XXXXXXXX ("Build directory:" line).
 # Never resend after a failure: the candidate directory and build.log are evidence.
+# The payload refuses a second send itself: it creates $S/build.started (mkdir,
+# atomic) after the input checks and before the builder starts, and refuses when
+# that marker exists.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [[ ${REL-} =~ ^[0-9a-f]{8}$ ]] || refuse 'REL must be prepended as 8 lowercase hex digits'
@@ -20,6 +23,7 @@ S=/opt/agents-cloud-lab/desktop-build-$REL-$DAY
 [ -z "$(systemctl list-units --all --no-legend --plain 'agents-cloud-desktop-image-*')" ] || refuse 'a desktop builder unit already exists'
 printf '%s\n' "$BUILDER_SHA  $S/build-desktop-rootfs.sh" "$NORMALIZER_SHA  $S/normalize-linux-ext4.py" "$AGENT_SHA  $S/guest-agent" \
   | sha256sum -c --strict - || refuse 'build input pins differ'
+mkdir -m 0700 "$S/build.started" 2>/dev/null || refuse "$S/build.started exists: the builder was already started from this stage"
 date -u +%FT%TZ
 "$S/build-desktop-rootfs.sh" "$S/guest-agent"
 rc=$?

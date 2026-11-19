@@ -17,23 +17,23 @@ sent, and the report records its SHA-256 next to the file's pin. Each payload:
    `cb9d447f-5fc1-4e42-9358-4db0d7925d83`;
 3. refuses an existing target instead of adopting it.
 
-| File | Kind | Phase |
-| --- | --- | --- |
-| `teardown-stage.sh` | creates the teardown stage, seals the uploaded binary (`421c981e…`) or the decision record | B |
-| `teardown-run.sh` | `plan` (`REVOCATION`, `DATABASE`) or `apply` (`MANIFEST_SHA`) of the pinned teardown, exec'd after its hash check; never names a guarded path | B |
-| `teardown-observe.sh` | read-only | B: independent post-teardown observation (`DB=keep\|drop`) |
-| `release-stage.sh` | creates the release delivery directory | C |
-| `release-verify.sh` | authenticates and extracts the uploaded release; installs nothing | C |
-| `desktop-stage.sh` | creates the builder upload directory | C |
-| `desktop-admission.sh` | copies the release's guest agent into the stage; checks pins, teardown completion and builder headroom | C |
-| `desktop-build.sh` | runs the pinned desktop builder once | C |
-| `candidate-verify.sh` | read-only candidate verification and pin output | C |
-| `install-stage.sh` | creates the tool directory (`WHAT=dir`) or the empty ticket target (`WHAT=ticket`) | D |
-| `install-seal.sh` | makes the uploaded tool and public key root `0400`; checks the tool hash | D |
-| `install-tool.sh` | runs one install-tool subcommand with fixed arguments | D |
-| `fetch.sh` | prints the public server CA or (secret) the bootstrap token | D |
-| `node-plan.sh` | installer preflight and `service-plan` | D |
-| `node-apply.sh` | `service-apply` of the reviewed plan (`ATTEMPT=apply\|replay`) | D |
+| File | Kind | What it does | Phase |
+| --- | --- | --- | --- |
+| `teardown-stage.sh` | mutating, refuses a rerun (`dirs`) | creates the teardown stage; seals the uploaded binary (`421c981e…`, root `0500`, single link, hash checked) or the decision record (the tool's own rules) | B |
+| `teardown-run.sh` | mutating (`apply`); `plan` writes only the tool's private manifest | `plan` (`REVOCATION`, `DATABASE`) or `apply` (`MANIFEST_SHA`) of the pinned teardown, exec'd after its hash, mode and boot checks; never names a guarded path | B |
+| `teardown-observe.sh` | read-only | independent post-teardown observation (`DB=keep\|drop`) | B |
+| `release-stage.sh` | mutating, refuses a rerun | creates the release delivery directory | C |
+| `release-verify.sh` | mutating (stage only), refuses a rerun once extracted | authenticates and extracts the uploaded release; refuses any extra upload; the companion runs only after the bootstrap verified it; installs nothing | C |
+| `desktop-stage.sh` | mutating, refuses a rerun | creates the builder upload directory | C |
+| `desktop-admission.sh` | mutating (build stage only), idempotent | copies the release's guest agent into the stage; checks pins, teardown completion and builder headroom | C |
+| `desktop-build.sh` | mutating, refuses a rerun (`build.started`) | runs the pinned desktop builder once | C |
+| `candidate-verify.sh` | read-only | candidate verification and pin output | C |
+| `install-stage.sh` | mutating, refuses a rerun | creates the tool directory (`WHAT=dir`) or the empty ticket target (`WHAT=ticket`) | D |
+| `install-seal.sh` | mutating (tool directory only), idempotent | makes the uploaded tool and public key root `0400`; refuses any other file; checks the tool hash | D |
+| `install-tool.sh` | `preflight` read-only; other steps mutating, one-shot (the tool refuses its own paths) | runs one install-tool subcommand with fixed arguments | D |
+| `fetch.sh` | read-only (`bootstrap-token` output is secret) | prints the public server CA or the bootstrap token | D |
+| `node-plan.sh` | writes only the plan file, refuses a rerun | installer preflight (stops on failure) and `service-plan` | D |
+| `node-apply.sh` | mutating (product replay is idempotent) | `service-apply` of the reviewed plan (`ATTEMPT=apply\|replay`) | D |
 
 Mac side:
 
@@ -42,8 +42,11 @@ Mac side:
   `<install-dir>/tunnel-<name>.jsonl`. Close it by killing the recorded
   `supervisor_pid`.
 - `bootstrap_redeem.py` — the single `POST /v1/bootstrap` redemption. Needs a
-  Python with TLS 1.3 (uv `python3.12`).
+  Python with TLS 1.3 (uv `python3.12`), run with `-I` (it refuses otherwise); it
+  ignores every proxy setting.
 
 Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_fresh.py`
-(about 10 s, no network, no root). Pins are in the runbook's
+(about 40 s, no network, no root). Besides the value checks, they run each
+mutating payload past its host check on a relocated temporary root with fakes
+for the GNU-only and root-only tools, so every later refusal is exercised. Pins are in the runbook's
 [pin table](../../../docs/runbooks/m3-lab02-fresh-cycle.md#pins-of-the-committed-fresh-cycle-files).

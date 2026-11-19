@@ -7,10 +7,13 @@ password only from owner-only 0600 files, verifies TLS against the supplied
 server CA only, and prints only non-secret metadata (status, user, expiry,
 relay flags). One request, no retry: a failure leaves the token as the CP left
 it (inspect, then use only the documented `vmctl bootstrap --renew-expired`).
+The request ignores every proxy setting (environment and macOS system proxies):
+it goes only to the tunnel's loopback origin. The secret files are opened with
+O_NOFOLLOW and must be the same file that was checked.
 
-Usage (Python with TLS 1.3, e.g. uv python3.12; the Xcode 3.9 LibreSSL build
-cannot reach the CP):
-  bootstrap_redeem.py TOKEN_FILE PASSWORD_FILE CA_FILE EMAIL PROJECT
+Usage (Python with TLS 1.3, e.g. uv python3.12, in isolated mode; the Xcode 3.9
+LibreSSL build cannot reach the CP):
+  python3.12 -I bootstrap_redeem.py TOKEN_FILE PASSWORD_FILE CA_FILE EMAIL PROJECT
 Exit: 0 redeemed (HTTP 200), 2 refused before or by the request.
 """
 import json
@@ -35,8 +38,12 @@ def private_file(path):
     info = os.lstat(path)
     if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o600:
         raise Refused('%s must be an owner-only 0600 regular file' % path)
-    with open(path) as stream:
-        return stream.read()
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd) as stream:
+        opened = os.fstat(stream.fileno())
+        if (opened.st_dev, opened.st_ino) != (info.st_dev, info.st_ino) or not stat.S_ISREG(opened.st_mode):
+            raise Refused('%s changed while it was opened' % path)
+        return stream.read(65536)
 
 
 def request(token_file, password_file, ca_file, email, project):
@@ -57,7 +64,19 @@ def request(token_file, password_file, ca_file, email, project):
     return req, ssl.create_default_context(cafile=ca_file)
 
 
+def opener(context):
+    """Direct HTTPS only: an empty ProxyHandler disables environment and system proxies."""
+    return urllib.request.build_opener(urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+
+
+def isolated():
+    return bool(sys.flags.isolated)
+
+
 def main(argv):
+    if not isolated():
+        print(json.dumps({'refused': 'run with python3 -I (isolated mode)'}))
+        return 2
     if len(argv) != 5:
         print(json.dumps({'refused': 'usage: TOKEN_FILE PASSWORD_FILE CA_FILE EMAIL PROJECT'}))
         return 2
@@ -67,7 +86,7 @@ def main(argv):
         print(json.dumps({'refused': str(error)}))
         return 2
     try:
-        with urllib.request.urlopen(req, context=context, timeout=60) as response:
+        with opener(context).open(req, timeout=60) as response:
             out = json.loads(response.read())
             out.pop('csrf', None)
             print(json.dumps({'status': response.status, 'user': out.get('user'), 'expires_at': out.get('expires_at'),

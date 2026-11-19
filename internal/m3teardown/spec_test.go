@@ -27,6 +27,9 @@ const (
 	installSysusers = "testdata/install-20261118/agents-cloud-control-plane.conf"
 	// SHA-256 of installRunbook (docs/runbooks/m3-lab02-installation.md at 6cbc688a).
 	installRunbookSHA256 = "b2cd94213516202d7cd83d02736e908bd151b2db5d98679135d73ff6089880be"
+	// SHA-256 of installSysusers (packaging/sysusers.d/agents-cloud-control-plane.conf
+	// at f0544afa, the release's share/sysusers.d file).
+	installSysusersSHA256 = "648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d"
 )
 
 func read(t *testing.T, p string) string {
@@ -71,6 +74,9 @@ func TestProductionPins(t *testing.T) {
 		}
 	}
 	sysusers := read(t, installSysusers)
+	if s := sha256.Sum256([]byte(sysusers)); hex.EncodeToString(s[:]) != installSysusersSHA256 {
+		t.Fatal("frozen sysusers file differs from the release's 648519ac… file")
+	}
 	if !strings.Contains(sysusers, `u `+CPUser+` 61003 "`+CPGecos+`" `+NoHome+` `+NoLogin) {
 		t.Fatal("control-plane account differs from the shipped sysusers line")
 	}

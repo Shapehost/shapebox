@@ -12,11 +12,13 @@ Mac-side helpers refuse unsafe inputs without opening a connection.
 """
 import hashlib
 import importlib.util
+import json
 import os
 import re
 import stat
 import subprocess
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -208,6 +210,559 @@ class FixedPins(unittest.TestCase):
             self.assertIn(p, observe, p)
 
 
+# ---------- payloads past the host check, on a relocated root ----------
+#
+# The lab02 payloads need root, lab02's identity files and GNU tools. To exercise
+# every refusal after the host check, these tests rewrite each absolute /etc,
+# /opt, /var, /sys, /proc and /run path in the payload text to the same path
+# under a temporary root that holds lab02's hostname, SMBIOS UUID and boot ID,
+# and put small fakes for the GNU-only or root-only tools (stat -c, sha256sum,
+# chown, install, systemctl, ...) first on PATH. Files owned by the test user
+# read as root through the fake stat. Nothing else in the payload changes, except
+# a fixed pin that a test replaces with the hash of its fake binary.
+
+FAKE_STAT = r"""#!/usr/bin/python3
+import os, stat, sys
+a = sys.argv[1:]
+if a[:1] != ['-c'] or len(a) < 3:
+    sys.exit('fake stat: only -c FORMAT FILE... is supported')
+root_uid, rc = int(os.environ['FAKE_ROOT_UID']), 0
+for p in a[2:]:
+    try:
+        s = os.lstat(p)
+    except OSError:
+        sys.stderr.write("stat: cannot stat '%s'\n" % p)
+        rc = 1
+        continue
+    uid = 0 if s.st_uid == root_uid else s.st_uid
+    gid = 0 if s.st_uid == root_uid else s.st_gid
+    out = a[1]
+    for k, v in (('%U', 'root' if uid == 0 else str(uid)), ('%G', 'root' if gid == 0 else str(gid)),
+                 ('%u', str(uid)), ('%a', '%o' % stat.S_IMODE(s.st_mode)), ('%h', str(s.st_nlink)),
+                 ('%s', str(s.st_size)), ('%n', p)):
+        out = out.replace(k, v)
+    print(out)
+sys.exit(rc)
+"""
+
+FAKE_SHA256SUM = r"""#!/usr/bin/python3
+import hashlib, sys
+a = sys.argv[1:]
+files = [x for x in a if x == '-' or not x.startswith('-')]
+def digest(p):
+    data = sys.stdin.buffer.read() if p == '-' else open(p, 'rb').read()
+    return hashlib.sha256(data).hexdigest()
+if '-c' in a:
+    src = files[0] if files else '-'
+    lines = (sys.stdin.read() if src == '-' else open(src).read()).splitlines()
+    bad = 0
+    for line in lines:
+        want, path = line.split('  ', 1)
+        try:
+            ok = digest(path) == want
+        except OSError:
+            ok = False
+        print('%s: %s' % (path, 'OK' if ok else 'FAILED'))
+        bad += not ok
+    sys.exit(1 if bad or not lines else 0)
+rc = 0
+for p in files or ['-']:
+    try:
+        print('%s  %s' % (digest(p), p))
+    except OSError:
+        sys.stderr.write('sha256sum: %s: No such file or directory\n' % p)
+        rc = 1
+sys.exit(rc)
+"""
+
+FAKE_INSTALL = r"""#!/usr/bin/python3
+import os, shutil, sys
+a, mode, rest, i = sys.argv[1:], None, [], 0
+while i < len(a):
+    if a[i] == '-m':
+        mode, i = int(a[i + 1], 8), i + 2
+    elif a[i] in ('-o', '-g'):
+        i += 2
+    else:
+        rest, i = rest + [a[i]], i + 1
+src, dst = rest
+shutil.copyfile(src, dst)
+if mode is not None:
+    os.chmod(dst, mode)
+"""
+
+RELOCATED_FAKES = {
+    'stat': FAKE_STAT,
+    'sha256sum': FAKE_SHA256SUM,
+    'install': FAKE_INSTALL,
+    'id': '#!/bin/sh\n[ "$1" = -u ] && { echo 0; exit 0; }\nexec /usr/bin/id "$@"\n',
+    'chown': '#!/bin/sh\necho "chown $*" >> "$FAKE_LOG"\n',
+    'systemctl': '#!/bin/sh\necho "systemctl $*" >> "$FAKE_LOG"\ncase "$*" in\n'
+                 '  *list-units*) printf "%s" "${FAKE_UNITS-}" ;;\n'
+                 '  *"-p LoadState --value"*) echo "${FAKE_LOADSTATE-not-found}" ;;\n'
+                 '  *) echo Id=fake ;;\nesac\n',
+    'dpkg': '#!/bin/sh\necho "dpkg $*"\n',
+    'find': '#!/bin/sh\necho "find $*"\n',
+    'readelf': '#!/bin/sh\necho "readelf $*"\n',
+    'findmnt': '#!/bin/sh\nexit 1\n',
+    'uname': '#!/bin/sh\n[ "$1" = -m ] && { echo x86_64; exit 0; }\nexec /usr/bin/uname "$@"\n',
+}
+PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
+LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
+LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
+TEARDOWN_PIN = '421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4'
+
+
+class Relocated(unittest.TestCase):
+    """Base: a temporary lab02 root and the fakes."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(os.path.realpath(self.tmp.name))
+        self.root, self.bin, self.log = base / 'root', base / 'bin', base / 'calls'
+        for d in ('etc', 'sys/class/dmi/id', 'proc/sys/kernel/random', 'opt/agents-cloud-lab', 'var/lib/agents-cloud',
+                  'var/run'):
+            (self.root / d).mkdir(parents=True)
+        (self.root / 'etc/hostname').write_text('agents-cloud-m0-02\n')
+        (self.root / 'sys/class/dmi/id/product_uuid').write_text(LAB02_UUID.upper() + '\n')
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text(LAB02_BOOT + '\n')
+        self.bin.mkdir()
+        for name, text in RELOCATED_FAKES.items():
+            self.write(self.bin / name, text, 0o755)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def write(path, text, mode=0o600):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text) if isinstance(text, str) else path.write_bytes(text)
+        os.chmod(path, mode)
+        return path
+
+    def at(self, lab_path):
+        """The relocated path of an absolute lab02 path."""
+        return self.root / lab_path.lstrip('/')
+
+    def send(self, name, values, pins=(), **env):
+        text = (FRESH / name).read_text() if '/' not in name else (ROOT / name).read_text()
+        for old, new in pins:
+            self.assertIn(old, text)
+            text = text.replace(old, new)
+        text = PATH_RE.sub(lambda m: str(self.root) + m.group(0), text)
+        header = ''.join("%s='%s'\n" % (k, v) for k, v in values.items())
+        full = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.root), 'LC_ALL': 'C',
+                'FAKE_ROOT_UID': str(os.getuid()), 'FAKE_LOG': str(self.log)}
+        full.update(env)
+        return subprocess.run([BASH, '-c', header + text], capture_output=True, text=True, timeout=60, env=full)
+
+    def assert_refused(self, result, text):
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertIn('refused: ', result.stdout)
+        self.assertIn(text, result.stdout)
+
+    def mode(self, path):
+        return stat.S_IMODE(os.lstat(str(path)).st_mode)
+
+
+class RelocatedTeardown(Relocated):
+    STAGE = '/opt/agents-cloud-lab/m3-teardown-20261118'
+
+    def stage(self):
+        s = self.at(self.STAGE)
+        (s / 'teardown-2043a18de000').mkdir(parents=True, mode=0o700)
+        os.chmod(s, 0o700)
+        return s
+
+    def fake_tool(self, mode=0o500):
+        """A stand-in teardown binary: records its argv and its parent's command line."""
+        tool = self.stage() / 'teardown-2043a18de000' / 'lab-m3-teardown'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\nps -o args= -p $PPID > "%s.parent"\necho tool_ran\n'
+                   % (self.log, self.log), mode)
+        return tool, sha(tool)
+
+    def test_stage_dirs_once(self):
+        result = self.send('teardown-stage.sh', {'WHAT': 'dirs'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.mode(self.at(self.STAGE + '/teardown-2043a18de000')), 0o700)
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'dirs'}), 'already exists')
+
+    def test_stage_binary_refuses_links_and_checks_the_pin(self):
+        tool, digest = self.fake_tool(0o644)
+        link = tool.parent / 'other'
+        os.link(str(tool), str(link))
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'binary'}), 'not a single-link regular file')
+        self.assertEqual(self.mode(tool), 0o644)
+        link.unlink()
+        result = self.send('teardown-stage.sh', {'WHAT': 'binary'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('FAILED', result.stdout)
+        self.assertNotIn('teardown_stage_binary_done', result.stdout)
+        result = self.send('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(TEARDOWN_PIN, digest)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.mode(tool), 0o500)
+        tool.unlink()
+        os.symlink('/bin/sh', str(tool))
+        self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(TEARDOWN_PIN, digest)]),
+                            'not a single-link regular file')
+
+    def test_stage_decision_matches_the_tool_rules(self):
+        record = self.stage() / 'revocation-decision.json'
+        good = '{"version":1,"node_id":"a29b9f4691c8a799a6e3359ac8bf3351","decision":"teardown_without_revocation",' \
+               '"reason":"r","decided_by":"d","reference":"x"}'
+        self.write(record, good, 0o644)
+        result = self.send('teardown-stage.sh', {'WHAT': 'decision'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('decision_record_ok', result.stdout)
+        self.assertEqual(self.mode(record), 0o600)
+        bad = [good.replace('"version":1', '"version":true'), good.replace('"version":1', '"version":1.0'),
+               good.replace('"reason":"r"', '"reason":" "'), good.replace('"reason":"r"', '"reason":"%s"' % ('r' * 1025)),
+               good.replace('"reference":"x"', '"reference":"x","extra":"y"'),
+               good.replace('"reason":"r"', '"reason":"r","reason":"s"'),
+               good.replace('a29b9f4691c8a799a6e3359ac8bf3351', 'b' * 32), good.replace('teardown_without', 'teardown_with')]
+        for text in bad:
+            self.write(record, text, 0o644)
+            self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'decision'}), 'decision record')
+            self.assertEqual(self.mode(record), 0o644, text)
+
+    def test_run_checks_boot_pin_and_mode_before_exec(self):
+        tool, digest = self.fake_tool()
+        plan = {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'}
+        self.assert_refused(self.send('teardown-run.sh', plan), 'differs from its pin')
+        os.chmod(tool, 0o700)
+        self.assert_refused(self.send('teardown-run.sh', plan, pins=[(TEARDOWN_PIN, digest)]), 'not root 0500 single-link')
+        os.chmod(tool, 0o500)
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text('0' * 8 + LAB02_BOOT[8:] + '\n')
+        self.assert_refused(self.send('teardown-run.sh', plan, pins=[(TEARDOWN_PIN, digest)]), 'not on the installation boot')
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def test_run_execs_the_pinned_tool_with_exactly_the_decisions(self):
+        tool, digest = self.fake_tool()
+        for values, argv in (
+                ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'not-reached', '--database', 'drop']),
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'keep']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
+            result = self.send('teardown-run.sh', values, pins=[(TEARDOWN_PIN, digest)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('tool_ran', result.stdout)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+            # exec: the tool replaced the QGA shell, so no process holding the payload
+            # text (which names the stage) is its parent while its process guard runs.
+            self.assertNotIn('refuse()', Path(str(self.log) + '.parent').read_text())
+
+
+class RelocatedRelease(Relocated):
+    REL, DAY = H8, '20261120'
+    T = '/opt/agents-cloud-lab/release-m3-0123abcd-20261120'
+    B = 'agents-cloud-v0.0.0-lab+m3.0123abcd-linux-amd64'
+    VERIFY = r"""import json, sys
+a = dict(zip(sys.argv[1::2], sys.argv[2::2]))
+mode = __import__('os').environ.get('FAKE_VERIFY', 'ok')
+if mode == 'fail' or (a['--version'] != 'v0.0.0-lab+m3.0123abcd' and mode != 'acceptall'):
+    sys.exit('Release bootstrap verification failed; no artifact executed.')
+import hashlib
+digest = hashlib.sha256(open(a['--companion'], 'rb').read()).hexdigest()
+print(json.dumps({'verified': mode != 'lie', 'executed': False, 'sha256': digest, 'version': a['--version']}))
+"""
+    COMPANION = """#!/bin/sh
+echo "$1 $2" >> "%s.companion"
+if [ "$2" = verify ]; then echo '{"operation":"verify","manifest":{"source_commit":"c","archive":{"sha256":"a"}}}'; exit 0; fi
+while [ $# -gt 1 ]; do [ "$1" = --destination ] && d=$2; shift; done
+mkdir -p "$d/bin" "$d/share/systemd" && echo x > "$d/bin/x" && echo u > "$d/share/systemd/u" && echo '{"operation":"extract"}'
+"""
+
+    def setUp(self):
+        super().setUp()
+        t = self.at(self.T)
+        for d in ('dist', 'trust', 'tools'):
+            (t / d).mkdir(parents=True)
+        os.chmod(t, 0o700)
+        self.files = {}
+        for suffix in ('tar.gz', 'manifest.json', 'manifest.sig'):
+            self.files[suffix] = self.write(t / 'dist' / ('%s.%s' % (self.B, suffix)), suffix)
+        self.files['vmctl'] = self.write(t / 'dist' / (self.B + '.vmctl'), self.COMPANION % self.log, 0o644)
+        self.files['key'] = self.write(t / 'trust/release-signing-test.pub.pem', 'public key')
+        self.verify = self.write(t / 'tools/verify-bootstrap.py', self.VERIFY)
+        self.values = {'REL': self.REL, 'DAY': self.DAY, 'ARCHIVE_SHA': sha(self.files['tar.gz']),
+                       'MANIFEST_SHA': sha(self.files['manifest.json']), 'SIG_SHA': sha(self.files['manifest.sig']),
+                       'COMPANION_SHA': sha(self.files['vmctl']), 'KEY_SHA': sha(self.files['key'])}
+        self.pins = [('34f2592d2625502c0e3983ebd02b2277a0edf529a6e604a331d4088531d749b6', sha(self.verify))]
+
+    def companion_ran(self):
+        return Path(str(self.log) + '.companion').exists()
+
+    def test_stage_refuses_an_existing_directory(self):
+        self.assert_refused(self.send('release-stage.sh', {'REL': self.REL, 'DAY': self.DAY}), 'already exists')
+        result = self.send('release-stage.sh', {'REL': self.REL, 'DAY': '20261121'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.mode(self.at('/opt/agents-cloud-lab/release-m3-0123abcd-20261121/dist')), 0o700)
+
+    def test_verified_release_is_extracted(self):
+        result = self.send('release-verify.sh', self.values, pins=self.pins)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        for line in ('bootstrap_verified_companion', 'refused_as_expected', 'release_verified_and_extracted'):
+            self.assertIn(line, result.stdout)
+        self.assertEqual(Path(str(self.log) + '.companion').read_text().split(), ['release', 'verify', 'release', 'extract'])
+        self.assertEqual(self.mode(self.files['tar.gz']), 0o400)
+
+    def test_refuses_before_any_change(self):
+        t = self.at(self.T)
+        extra = self.write(t / 'dist/other.bin', 'x')
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'unexpected file dist/other.bin')
+        extra.unlink()
+        hidden = self.write(t / 'tools/.hidden', 'x')
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'unexpected file tools/.hidden')
+        hidden.unlink()
+        self.files['key'].unlink()
+        os.symlink(str(self.files['tar.gz']), str(self.files['key']))
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'not a single-link regular file')
+        self.files['key'].unlink()
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'missing')
+        self.write(self.files['key'], 'public key')
+        (t / 'extracted').mkdir()
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'already exists')
+        (t / 'extracted').rmdir()
+        os.chmod(t, 0o755)
+        self.assert_refused(self.send('release-verify.sh', self.values, pins=self.pins), 'not the root 0700 release stage')
+        self.assertEqual(self.mode(self.files['tar.gz']), 0o600)
+        self.assertFalse(self.companion_ran())
+
+    def test_companion_never_runs_unless_the_bootstrap_verified_it(self):
+        cases = [(dict(self.values, ARCHIVE_SHA='f' * 64), {}, 'FAILED'),
+                 (self.values, {'FAKE_VERIFY': 'fail'}, 'Release bootstrap verification failed'),
+                 (self.values, {'FAKE_VERIFY': 'lie'}, 'AssertionError'),
+                 (dict(self.values, COMPANION_SHA=self.values['KEY_SHA']), {}, 'FAILED'),
+                 (self.values, {'FAKE_VERIFY': 'acceptall'}, 'UNEXPECTED_ACCEPT')]
+        for values, env, text in cases:
+            result = self.send('release-verify.sh', values, pins=self.pins, **env)
+            self.assertNotEqual(result.returncode, 0, (env, result.stdout))
+            self.assertIn(text, result.stdout + result.stderr, env)
+            self.assertNotIn('release_verified_and_extracted', result.stdout)
+            self.assertFalse(self.companion_ran(), (env, result.stdout))
+            self.assertFalse(self.at(self.T + '/extracted').exists())
+
+
+class RelocatedDesktop(Relocated):
+    S = '/opt/agents-cloud-lab/desktop-build-0123abcd-20261120'
+    R = '/opt/agents-cloud-lab/release-m3-0123abcd-20261120/extracted'
+    VALUES = {'REL': H8, 'DAY': '20261120'}
+
+    def setUp(self):
+        super().setUp()
+        self.s = self.at(self.S)
+        self.s.mkdir(parents=True, mode=0o700)
+        os.chmod(self.s, 0o700)
+        self.agent = self.write(self.at(self.R + '/bin/guest-agent'), 'agent', 0o500)
+        self.values = dict(self.VALUES, AGENT_SHA=sha(self.agent))
+
+    def builder(self):
+        builder = self.write(self.s / 'build-desktop-rootfs.sh',
+                             '#!/bin/sh\necho "$1" >> "%s.builder"\necho "Build directory: /x/candidate-AbC123xy"\n' % self.log, 0o500)
+        normalizer = self.write(self.s / 'normalize-linux-ext4.py', 'n', 0o500)
+        self.write(self.s / 'guest-agent', 'agent', 0o500)
+        return [('ddb49fc234aeac7197e0e65f45eaef7ff04a8b4cd9760a71b56af5c7ec6b9b78', sha(builder)),
+                ('a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1', sha(normalizer))]
+
+    def builds(self):
+        p = Path(str(self.log) + '.builder')
+        return p.read_text().splitlines() if p.exists() else []
+
+    def test_stage_refuses_an_existing_directory(self):
+        self.assert_refused(self.send('desktop-stage.sh', self.VALUES), 'already exists')
+
+    def test_admission_refuses_before_copying_the_agent(self):
+        self.assert_refused(self.send('desktop-admission.sh', self.values), 'teardown receipt missing')
+        self.write(self.at('/opt/agents-cloud-lab/m3-teardown-20261118/state/complete.json'), '{}')
+        for path in ('/etc/agents-cloud-services', '/var/lib/agents-cloud/service-agent', '/var/lib/agents-cloud-node'):
+            self.at(path).mkdir(parents=True)
+            self.assert_refused(self.send('desktop-admission.sh', self.values), 'installation path still present: ')
+            self.at(path).rmdir()
+        self.assert_refused(self.send('desktop-admission.sh', self.values, FAKE_LOADSTATE='loaded'), 'unit still loaded')
+        self.assert_refused(self.send('desktop-admission.sh', self.values, FAKE_UNITS='agents-cloud-desktop-image-x.service'),
+                            'builder unit already exists')
+        self.assertFalse((self.s / 'guest-agent').exists())
+        result = self.send('desktop-admission.sh', self.values)
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('check_FAILED input_pins', result.stdout)
+        self.assertTrue(result.stdout.rstrip().endswith('ADMISSION_FAILED'))
+
+    def test_build_runs_the_pinned_builder_once(self):
+        pins = self.builder()
+        self.assert_refused(self.send('desktop-build.sh', self.values), 'build input pins differ')
+        self.assert_refused(self.send('desktop-build.sh', dict(self.values, AGENT_SHA='e' * 64), pins=pins), 'pins differ')
+        self.assert_refused(self.send('desktop-build.sh', self.values, pins=pins, FAKE_UNITS='agents-cloud-desktop-image-x'),
+                            'builder unit already exists')
+        self.assertEqual(self.builds(), [])
+        self.assertFalse((self.s / 'build.started').exists())
+        result = self.send('desktop-build.sh', self.values, pins=pins)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('builder_exit=0', result.stdout)
+        self.assertEqual(self.builds(), [str(self.s / 'guest-agent')])
+        self.assert_refused(self.send('desktop-build.sh', self.values, pins=pins), 'already started')
+        self.assertEqual(len(self.builds()), 1)
+
+
+class RelocatedInstall(Relocated):
+    S = '/opt/agents-cloud-lab/m3-install-0123abcd-20261120'
+    TOOL = 'import json,sys\nprint(json.dumps(sys.argv[1:]))\nsys.exit(int(__import__("os").environ.get("FAKE_TOOL_RC","0")))\n'
+
+    def setUp(self):
+        super().setUp()
+        self.s = self.at(self.S)
+
+    def tool_dir(self, mode=0o400):
+        """The tool directory, named (as on lab02) by the tool hash's first 8 hex digits."""
+        digest = hashlib.sha256(self.TOOL.encode()).hexdigest()
+        self.s = self.at('/opt/agents-cloud-lab/m3-install-%s-20261120' % digest[:8])
+        self.s.mkdir(parents=True, mode=0o700)
+        os.chmod(self.s, 0o700)
+        tool = self.write(self.s / 'm3_lab02_install.py', self.TOOL, mode)
+        self.write(self.s / 'm3-forward.pub', 'ssh-ed25519 AAAA m3-forward', mode)
+        return tool, digest
+
+    def values(self, digest, **extra):
+        return dict({'TOOL8': digest[:8], 'DAY': '20261120', 'TOOL_SHA': digest}, **extra)
+
+    def test_stage_dir_and_ticket_once(self):
+        v = {'TOOL8': H8, 'DAY': '20261120'}
+        self.assert_refused(self.send('install-stage.sh', dict(v, WHAT='ticket')), 'not the root 0700 tool directory')
+        self.assertEqual(self.send('install-stage.sh', dict(v, WHAT='dir')).returncode, 0)
+        self.assertEqual(self.mode(self.s), 0o700)
+        self.assert_refused(self.send('install-stage.sh', dict(v, WHAT='dir')), 'already exists')
+        self.assertEqual(self.send('install-stage.sh', dict(v, WHAT='ticket')).returncode, 0)
+        ticket = self.s / 'node.ticket'
+        self.assertEqual((self.mode(ticket), ticket.stat().st_size), (0o600, 0))
+        self.assert_refused(self.send('install-stage.sh', dict(v, WHAT='ticket')), 'already exists')
+
+    def test_seal_refuses_anything_but_the_uploaded_files(self):
+        tool, digest = self.tool_dir(0o600)
+        for name in ('other.py', '.hidden', '..hidden'):
+            extra = self.write(self.s / name, 'x')
+            self.assert_refused(self.send('install-seal.sh', self.values(digest)), 'unexpected file ' + name)
+            extra.unlink()
+        os.link(str(tool), str(self.s / 'test_m3_lab02_install.py'))
+        self.assert_refused(self.send('install-seal.sh', self.values(digest)), 'not a single-link regular file')
+        (self.s / 'test_m3_lab02_install.py').unlink()
+        self.assertEqual(self.mode(tool), 0o600)
+        result = self.send('install-seal.sh', self.values(digest[:8] + 'f' * 56))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('install_tool_sealed', result.stdout)
+        result = self.send('install-seal.sh', self.values(digest))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual((self.mode(tool), self.mode(self.s / 'm3-forward.pub')), (0o400, 0o400))
+
+    def test_tool_runs_only_sealed_and_pinned_with_fixed_arguments(self):
+        tool, digest = self.tool_dir(0o600)
+        self.assert_refused(self.send('install-tool.sh', self.values(digest, STEP='preflight')), 'not sealed')
+        os.chmod(tool, 0o400)
+        self.assert_refused(self.send('install-tool.sh', self.values(digest[:8] + 'f' * 56, STEP='preflight')),
+                            'hash differs')
+        s = str(self.s)
+        for step, extra, argv in (
+                ('preflight', {}, ['preflight']), ('cp-prepare', {}, ['cp-prepare']),
+                ('route-account', {}, ['route-account', '--public-key-file', s + '/m3-forward.pub']),
+                ('cp-start', {}, ['cp-start', '--ttl', '15m']),
+                ('node-prepare', {'NODE': NODE}, ['node-prepare', '--reserved-node-id', NODE, '--ticket-file', s + '/node.ticket'])):
+            result = self.send('install-tool.sh', self.values(digest, STEP=step, **extra))
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn(json.dumps(argv) + '\n', result.stdout)
+            self.assertIn('tool_exit=0', result.stdout)
+        result = self.send('install-tool.sh', self.values(digest, STEP='cp-prepare'), FAKE_TOOL_RC='3')
+        self.assertEqual(result.returncode, 3)
+        self.assertIn('tool_exit=3', result.stdout)
+
+
+class RelocatedNode(Relocated):
+    VMCTL = """#!/bin/sh
+echo "$*" >> "%s.vmctl"
+case "$*" in
+  "node install --preflight "*) echo '{"state":"PreflightPassed"}'; exit "${FAKE_PREFLIGHT_RC-0}" ;;
+  "node service-plan "*) printf '%%s\\n' '{"plan_sha256":"p","config":{"installer":{}},"agent":{"sha256":"a"},"forwarding":{},"proposed_actions":["x"]}' > "$6" ;;
+  "node service-apply "*) echo '{"state":"SplitServicesRunning"}' ;;
+esac
+"""
+
+    def setUp(self):
+        super().setUp()
+        self.vmctl = self.write(self.at('/opt/agents-cloud/bin/vmctl'), self.VMCTL % self.log, 0o500)
+        self.at('/etc/agents-cloud-input').mkdir(parents=True)
+        self.plan = self.at('/etc/agents-cloud-input/service-plan.json')
+
+    def calls(self):
+        p = Path(str(self.log) + '.vmctl')
+        return [l.split(' --')[0] for l in p.read_text().splitlines()] if p.exists() else []
+
+    def test_plan_refuses_and_stops_on_a_failed_preflight(self):
+        self.assert_refused(self.send('node-plan.sh', {'VMCTL_SHA': H64}), 'installed vmctl differs')
+        v = {'VMCTL_SHA': sha(self.vmctl)}
+        self.write(self.plan, '{}')
+        self.assert_refused(self.send('node-plan.sh', v), 'already exists')
+        self.plan.unlink()
+        self.assertEqual(self.calls(), [])
+        result = self.send('node-plan.sh', v, FAKE_PREFLIGHT_RC='1')
+        self.assertEqual(result.returncode, 1, result.stdout)
+        self.assertIn('preflight_exit=1', result.stdout)
+        self.assertEqual(self.calls(), ['node install'])
+        self.assertFalse(self.plan.exists())
+        self.write(self.at('/var/run/reboot-required'), '')
+        result = self.send('node-plan.sh', v)
+        self.assertIn('reboot_required: stop', result.stdout)
+        self.assertFalse(self.plan.exists())
+
+    def test_plan_prints_the_review_fields_with_omitted_booleans_as_false(self):
+        result = self.send('node-plan.sh', {'VMCTL_SHA': sha(self.vmctl)})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        fields = json.loads(result.stdout[result.stdout.index('{\n'):])
+        self.assertIs(fields['enable_service'], False)
+        self.assertIs(fields['automatic_qualification'], False)
+        self.assertEqual(self.calls(), ['node install', 'node service-plan'])
+
+    def test_apply_needs_the_reviewed_plan_and_vmctl(self):
+        self.write(self.plan, '{"plan":1}')
+        good = {'VMCTL_SHA': sha(self.vmctl), 'PLAN_SHA': sha(self.plan), 'ATTEMPT': 'apply'}
+        for bad in (dict(good, PLAN_SHA=H64), dict(good, VMCTL_SHA=H64)):
+            self.assert_refused(self.send('node-apply.sh', bad), 'differs from the reviewed hash')
+        self.assertEqual(self.calls(), [])
+        result = self.send('node-apply.sh', good)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(Path(str(self.log) + '.vmctl').read_text(), 'node service-apply --plan %s\n' % self.plan)
+
+
+class RelocatedFetch(Relocated):
+    def test_prints_only_a_regular_file(self):
+        ca = self.at('/etc/agents-cloud/server-ca.pem')
+        self.assert_refused(self.send('fetch.sh', {'WHAT': 'server-ca'}), 'missing')
+        ca.parent.mkdir(parents=True)
+        os.symlink(str(self.at('/etc/hostname')), str(ca))
+        self.assert_refused(self.send('fetch.sh', {'WHAT': 'server-ca'}), 'missing')
+        ca.unlink()
+        self.write(ca, 'CERT\n')
+        self.assertEqual(self.send('fetch.sh', {'WHAT': 'server-ca'}).stdout, 'CERT\n')
+
+
+class RunbookPins(unittest.TestCase):
+    PLACEHOLDER = '<pinned at merge>'
+
+    def test_every_fresh_file_has_one_pin_row_and_filled_rows_match(self):
+        text = (ROOT / 'docs/runbooks/m3-lab02-fresh-cycle.md').read_text()
+        section = text[text.index('## Pins of the committed fresh-cycle files'):]
+        section = section[:section.index('\n## ', 5)]
+        rows = {}
+        for name, value in re.findall(r'^\| `([^`]+)`[^|]*\| `([^`]+)` \|$', section, re.M):
+            self.assertNotIn(name, rows)
+            rows[name] = value
+        expected = {p.name for p in FRESH.iterdir() if p.is_file() and p.name != 'README.md' and not p.name.startswith('.')}
+        expected.add('scripts/lab/test_m3_lab02_fresh.py')
+        self.assertEqual(set(rows), expected, 'every fresh-cycle payload and helper needs exactly one pin row')
+        for name, value in rows.items():
+            if value != self.PLACEHOLDER:
+                path = ROOT / name if name.startswith('scripts/') else FRESH / name
+                self.assertEqual(value, sha(path), name)
+
+
 class TunnelSupervisor(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -251,6 +806,38 @@ class TunnelSupervisor(unittest.TestCase):
         self.conf.write_text('Host other\n')
         self.assert_refused(self.run_supervisor(str(self.root), 'r1'), 'Host m3-lab02-forward')
 
+    def test_killing_the_supervisor_stops_ssh_and_records_it(self):
+        pid_file = Path(self.tmp.name) / 'ssh-pid'
+        (self.fake / 'ssh').write_text('#!/bin/sh\necho $$ > %s\nexec sleep 300\n' % pid_file)
+        env = {'PATH': '%s:/usr/bin:/bin' % self.fake, 'LC_ALL': 'C'}
+        sup = subprocess.Popen([BASH, str(FRESH / 'tunnel-supervisor.sh'), str(self.root), 'r2'], env=env,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            for _ in range(100):
+                if pid_file.exists() and pid_file.read_text().strip():
+                    break
+                time.sleep(0.05)
+            ssh_pid = int(pid_file.read_text())
+            log = self.root / 'tunnel-r2.jsonl'
+            start = json.loads(log.read_text().splitlines()[0])
+            self.assertEqual((start['supervisor_pid'], start['ssh_pid']), (sup.pid, ssh_pid))
+            os.kill(sup.pid, 15)
+            sup.wait(timeout=10)
+            for _ in range(100):
+                try:
+                    os.kill(ssh_pid, 0)
+                except OSError:
+                    break
+                time.sleep(0.05)
+            else:
+                os.kill(ssh_pid, 9)
+                self.fail('ssh outlived its supervisor')
+            self.assertEqual([json.loads(l)['event'] for l in log.read_text().splitlines()], ['start', 'supervisor-exit'])
+        finally:
+            if sup.poll() is None:
+                sup.kill()
+            sup.communicate()
+
     def test_records_start_and_exit_and_refuses_a_reused_name(self):
         result = self.run_supervisor(str(self.root), 'r1')
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -279,18 +866,82 @@ class BootstrapRedeem(unittest.TestCase):
     def tearDown(self):
         self.tmp.cleanup()
 
-    def main(self, *args):
-        with mock.patch.object(self.mod.urllib.request, 'urlopen', side_effect=AssertionError('no request may be sent')):
+    def main(self, *args, isolated=True):
+        with mock.patch.object(self.mod, 'opener', side_effect=AssertionError('no request may be sent')), \
+                mock.patch.object(self.mod.urllib.request, 'urlopen', side_effect=AssertionError('no request may be sent')), \
+                mock.patch.object(self.mod, 'isolated', return_value=isolated), \
+                mock.patch.object(self.mod.ssl, 'HAS_TLSv1_3', True):
             return self.mod.main([str(a) for a in args])
 
     def test_refuses_without_sending(self):
+        good = (self.token, self.password, self.ca, 'm3-admin@lab02.agents-cloud.test', 'm3-target')
+        self.assertEqual(self.main(*good, isolated=False), 2)
         self.assertEqual(self.main(), 2)
+        self.token.rename(self.token.with_name('real-token'))
+        os.symlink(str(self.token.with_name('real-token')), str(self.token))
+        self.assertEqual(self.main(*good), 2)
+        self.token.unlink()
+        self.token.with_name('real-token').rename(self.token)
         os.chmod(self.token, 0o644)
         self.assertEqual(self.main(self.token, self.password, self.ca, 'm3-admin@lab02.agents-cloud.test', 'm3-target'), 2)
         os.chmod(self.token, 0o600)
         self.assertEqual(self.main(self.token, self.password, self.ca, 'not an email', 'm3-target'), 2)
         self.password.write_text('short\n')
         self.assertEqual(self.main(self.token, self.password, self.ca, 'm3-admin@lab02.agents-cloud.test', 'm3-target'), 2)
+
+    def test_reached_only_after_every_check(self):
+        """The positive control for the refusals: valid inputs reach the (mocked) request."""
+        sent = []
+
+        class Answer:
+            status = 200
+
+            def read(self):
+                return json.dumps({'user': {'id': 'u1'}, 'csrf': 'secret-csrf', 'expires_at': 'e',
+                                   'terminal_relay_enabled': True}).encode()
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+        class Opener:
+            def open(self, req, timeout):
+                sent.append((req.full_url, json.loads(req.data)['token'], timeout))
+                return Answer()
+
+        with mock.patch.object(self.mod, 'opener', return_value=Opener()), \
+                mock.patch.object(self.mod, 'isolated', return_value=True), \
+                mock.patch.object(self.mod.ssl, 'HAS_TLSv1_3', True), \
+                mock.patch.object(self.mod.ssl, 'create_default_context', return_value='ctx'), \
+                mock.patch('sys.stdout', new_callable=__import__('io').StringIO) as out:
+            rc = self.mod.main([str(self.token), str(self.password), str(self.ca), 'm3-admin@lab02.agents-cloud.test', 'm3-target'])
+        self.assertEqual(rc, 0)
+        self.assertEqual(sent, [('https://127.0.0.1:18443/v1/bootstrap', 't' * 40, 60)])
+        self.assertNotIn('secret-csrf', out.getvalue())
+        self.assertNotIn('t' * 40, out.getvalue())
+
+    def test_opener_ignores_environment_and_system_proxies(self):
+        env = {'HTTPS_PROXY': 'http://192.0.2.9:3128', 'https_proxy': 'http://192.0.2.9:3128', 'ALL_PROXY': 'http://192.0.2.9:1'}
+        proxy = self.mod.urllib.request.ProxyHandler
+        with mock.patch.dict(os.environ, env):
+            handlers = self.mod.opener(self.mod.ssl.create_default_context()).handlers
+            default = self.mod.urllib.request.build_opener().handlers
+        # Control: the default opener (what urlopen uses) would send through the proxy.
+        self.assertTrue([h for h in default if isinstance(h, proxy) and 'https' in h.proxies])
+        self.assertEqual([h for h in handlers if isinstance(h, proxy)], [])
+        self.assertFalse([h for h in handlers if type(h).__name__ == 'HTTPSHandler' and h._context is None])
+
+    def test_refuses_unless_run_isolated(self):
+        args = [str(self.token), str(self.password), str(self.ca), 'm3-admin@lab02.agents-cloud.test', 'm3-target']
+        script = str(FRESH / 'bootstrap_redeem.py')
+        plain = subprocess.run(['/usr/bin/python3', script] + args, capture_output=True, text=True, timeout=30)
+        self.assertEqual(plain.returncode, 2)
+        self.assertIn('isolated', plain.stdout)
+        isolated = subprocess.run(['/usr/bin/python3', '-I', script] + args, capture_output=True, text=True, timeout=30)
+        self.assertEqual(isolated.returncode, 2)
+        self.assertNotIn('isolated', isolated.stdout)
 
     def test_password_rule_matches_the_product(self):
         auth = (ROOT / 'internal/auth/auth.go').read_text()

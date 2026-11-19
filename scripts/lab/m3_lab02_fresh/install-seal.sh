@@ -15,11 +15,12 @@ refuse() { echo "refused: $*"; exit 2; }
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 S=/opt/agents-cloud-lab/m3-install-$TOOL8-$DAY
 [ -d "$S" ] && [ ! -L "$S" ] && [ "$(stat -c '%u:%a' "$S")" = 0:700 ] || refuse "$S is not the root 0700 tool directory"
-for f in "$S"/* "$S"/.[!.]*; do
-  [ -e "$f" ] || [ -L "$f" ] || continue
+shopt -s dotglob nullglob
+for f in "$S"/*; do
   case "${f##*/}" in m3_lab02_install.py|m3-forward.pub|test_m3_lab02_install.py) ;; *) refuse "unexpected file ${f##*/}" ;; esac
   [ -f "$f" ] && [ ! -L "$f" ] && [ "$(stat -c %h "$f")" = 1 ] || refuse "${f##*/} is not a single-link regular file"
 done
+shopt -u dotglob nullglob
 [ -f "$S/m3_lab02_install.py" ] && [ -f "$S/m3-forward.pub" ] || refuse 'tool or public key missing'
 set -e
 chown root:root "$S"/*

@@ -37,10 +37,11 @@ with `git merge-base --is-ancestor <merge> $REV` for each one:
 | #440 typed close reasons | `74fb93ca` | every desktop, terminal and file-stream close carries a code and reason (rerun 8 failed with an untyped close) |
 | #442 relay fair shares | `d8d94835` | node `relay_project_percent` (default 50); typed `4429 capacity` |
 | #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
-| node-agent lock fix (F4: `Heartbeat` holds `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>` (PR `<NODE_LOCK_FIX_PR>`, not yet open)** | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) |
+| #451 node-agent lock holds (F3, F4: `Heartbeat` held `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>`** (PR [#451](https://github.com/ccycv/agents-cloud/pull/451), open, head `2a8db02d`, under review) | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)); also fixes a #407 regression: the terminal relay did not reconnect after a gateway drop until the next rotation, so without it the B restarts (`m1-restart-cp.sh`) would leave terminals down |
 
-Placeholder rule: until `<NODE_LOCK_FIX_MERGE>` is a reviewed merge commit,
-**phase C cannot start**. Do not build a release without it, and do not
+Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
+is reviewed and merged. Until then **phase C cannot start**. Do not build a
+release without it, do not build from #451's branch head, and do not
 substitute another commit.
 
 The operator runs `scripts/lab` files from a clean checkout `K`:
@@ -61,8 +62,8 @@ one is missing.
 | ID | Decision | Needed by | Form of the answer |
 | --- | --- | --- | --- |
 | **H1** | Teardown revocation path: `revoked` (revoke node `a29b9f46…` now, with the raw `vmctl user node-revoke` of the teardown runbook) or `not-reached` (tear down without revocation; M1 revocation stays open for the old node and is proved on the fresh node in F/C) | B | `revoked` or `not-reached`. For `not-reached`, also the decision record's `reason`, `decided_by` and `reference` strings (written to `revocation-decision.json` exactly as in [the teardown runbook](m3-lab02-teardown.md#preconditions-before-staging-the-tool)) |
-| **H2** | Old database `ac_m3_fc288b41952c`: `keep` (default; evidence stays queryable, a stale login role stays on the shared PostgreSQL) or `drop` (after the verified dump) | B | `keep` or `drop`. Consequence of `keep`: two `ac_m3_*` databases exist after D, and the pinned read-only `observe-terminal.sh` refuses (it requires exactly one) until a reviewed revision selects the database named in the new `cp-prepare` receipt (see O-4) |
-| **H3** | Purge of the archived secrets in the four teardown anchors (server CA key, execution key, node issuer and identity, database URL, ticket copies) | after B; does not block C–F | `retain` (default) or `purge`. **There is no committed purge tool.** `purge` therefore needs its own reviewed PR and run; the delegate does nothing for `purge` in this sequence |
+| **H2** | Old database `ac_m3_fc288b41952c`: `keep` (the tool's default; evidence stays queryable, a stale login role stays on the shared PostgreSQL) or `drop` (after the verified dump) | B | `keep` or `drop`, stated explicitly (the payload has no default). Consequence of `keep`: two `ac_m3_*` databases exist after D, so `observe-terminal.sh` (if a terminal diagnosis is needed in E) must be sent with `DB=<database.name of the new cp-prepare receipt>`; without `DB` it refuses (it then requires exactly one) |
+| **H3** | Purge of the archived secrets in the four teardown anchors (server CA key, execution key, node issuer and identity, database URL, ticket copies) | after B; does not block C–F | `retain` or `purge`, recorded as given (if no answer was given, record "not decided": the anchors stay as the teardown left them). **There is no committed purge tool and the teardown takes no H3 input.** `purge` therefore needs its own reviewed PR and run; the delegate does nothing for `purge` in this sequence |
 | **H4** | The release source commit `REV` and its version `v0.0.0-lab+m3.<REV8>` | C | a full 40-hex commit that passes the merge checks above |
 | **H5** | Node `relay_project_percent` for the fresh install | P-7 (install-tool pin PR) | **Recommended: `50`, written explicitly.** See [D.0](#d0-node-configuration-relay_project_percent) |
 | **H6** | Approval of each pin PR (P-2, P-7) and of each lab window (B, C, D, E) | each phase | review approval on the PR; window approval in the task brief |
@@ -104,10 +105,10 @@ generation_mismatch`.
 
 | Artifact | Built where | How | Pinned by |
 | --- | --- | --- | --- |
-| Signed lab release `v0.0.0-lab+m3.<REV8>` (archive, manifest, signature, companion `vmctl`; inside: `control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`, `vmctl`, unit, sysusers, SBOMs) | **Mac**, from a clean detached worktree at `REV` | `release-build` with the darwin Go 1.27.3 toolchain, twice, byte-identical (C.1) | archive and manifest SHA-256 from the build, re-verified on lab02 by `release-verify.sh` |
-| Disposable release signing key (Ed25519 PKCS8) | Mac, inside a disposable `golang:1.27.3` container (OpenSSL 3.5) | `openssl genpkey` (C.1). **Lab-only test key; not a production release** | public key SHA-256 |
+| Signed lab release `v0.0.0-lab+m3.<REV8>` (archive, manifest, signature, companion `vmctl`; inside: `control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`, `vmctl`, unit, sysusers, SBOMs) | **Mac, inside one disposable `--network none` `golang:1.27.3` container**, from a git pack of exactly `REV` and a module cache downloaded beforehand | `release-build` (built in the same container) with the container's Go 1.27.3, twice, byte-identical (C.1) | archive and manifest SHA-256 from the build, re-verified on lab02 by `release-verify.sh` |
+| Disposable release signing key (Ed25519 PKCS8) | generated, used and discarded inside that same build container (OpenSSL 3.5); only the public key leaves it | `openssl genpkey` (C.1). **Lab-only test key; not a production release** | public key SHA-256 |
 | Guest agent for the image | none separately: the release's own `bin/guest-agent` (static, `CGO_ENABLED=0`) | taken from the verified extraction on lab02 (C.4) | the signed manifest's `bin/guest-agent` value |
-| Mac `vmctl-darwin` (runner, helpers) | Mac, same worktree and toolchain | `go build -trimpath` twice, byte-identical (C.1) | `VMCTL_SHA256` in `operator.conf` and the runner config |
+| Mac `vmctl-darwin` (runner, helpers) | Mac, from the detached worktree at `REV`, darwin Go 1.27.3 toolchain (no key involved) | `go build -trimpath` twice, byte-identical (C.1) | `VMCTL_SHA256` in `operator.conf` and the runner config |
 | Desktop candidate (`root.ext4`, `data.ext4`, manifest) | **lab02 only**: the builder refuses any other host, needs root, 12 GiB free, 4 GiB RAM and the pinned Ubuntu snapshot | `build-desktop-rootfs.sh` (`ddb49fc2…`, unchanged since `1801d2a0`) via `desktop-build.sh` (C.4) | values printed by `candidate-verify.sh` |
 | Minimal Linux rootfs (`build-linux-rootfs.sh`) | not built in this sequence | M3 uses only the `linux-desktop` template. Rebuild it with the new agent before any workflow that uses the minimal image (deferred) | — |
 | Android rootfs | not needed | raw exec and jobs are refused for Android | — |
@@ -119,7 +120,7 @@ generation_mismatch`.
 
 | ID | Prerequisite | Who |
 | --- | --- | --- |
-| P-1 | Node-agent lock fix PR `<NODE_LOCK_FIX_PR>` reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | another delegate, then review |
+| P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | independent review, then merge |
 | P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
 | P-3 | H1 and H2 answered | human |
 | P-4 | Release built (C.1) from `REV` (H4) | delegate |
@@ -153,8 +154,8 @@ send() { /usr/bin/python3 "$Q" "$1" < "$2"; echo "qga_exit=$?"; }
 ```
 
 Before the first use in a phase, check `shasum -a 256` of `qga.py`, `upload.py`
-and `parent-observe.py` against the values above, and of every file under
-`$X` and `$K/scripts/lab/m3_lab02_qga` against [the pin
+and `parent-observe.py` against the values above, and of every payload and
+helper under `$X` and `$K/scripts/lab/m3_lab02_qga` against [the pin
 tables](#pins-of-the-committed-fresh-cycle-files). A mismatch stops the phase.
 
 **Stop conditions that apply everywhere.** Stop, keep every file, and report,
@@ -185,10 +186,23 @@ pmset -g log | grep -E '^[0-9-]+ [0-9:]+ [+-][0-9]+ (Sleep|DarkWake|Wake) ' | ta
 #   pass: the newest Sleep or DarkWake line is more than 30 minutes old
 ```
 
-If all pass, keep the Mac awake for the window and record the PID:
-`caffeinate -dimsu & echo "caffeinate_pid=$!"`. Kill it at the end of the
-window. If any check fails, do not start the window. Lid and display are a
-human action.
+If all pass, keep the Mac awake for the window only, with a hard bound equal to
+the window's planned length in seconds (`WINDOW_S`, at most 14400):
+
+```bash
+caffeinate -dims -t "$WINDOW_S" & echo "caffeinate_pid=$!"
+pmset -g assertions | grep -E 'caffeinate|PreventUserIdleSystemSleep|PreventSystemSleep'
+```
+
+`caffeinate` changes no `pmset` setting. It holds power assertions only while it
+runs: `-i` idle sleep, `-s` system sleep (on AC only), `-m` disk sleep and `-d`
+display sleep (the display stays on for the window; rerun 8 lost full wake).
+It does not keep a closed lid awake without an external display. At the end of
+the window, `kill <caffeinate_pid>`; `-t` ends it anyway if the kill is
+forgotten. Check `pmset -g assertions` no longer lists it; the user's own power
+settings then apply again unchanged. Record the start, the end and `WINDOW_S`.
+If any check fails, do not start the window. Lid and display are a human
+action.
 
 ### A.2 Port 18443
 
@@ -352,57 +366,102 @@ pre-existing GID-61002 `/run` entries.
 
 ## C. New release, guest agent and desktop candidate
 
-Needs P-1, P-2 and H4. C.1 runs on the Mac; C.2–C.5 need P-5 (after the
+Needs P-1, P-2 and H4. C.1 runs on the Mac (and its Docker); C.2–C.5 need P-5 (after the
 teardown is observed, so the builder cannot run beside the old installation
 and the teardown guard never sees new paths).
 
 ### C.1 Build the signed lab release and Mac vmctl (Mac)
 
+The release is built and signed inside **one** disposable `--network none`
+container. The signing key is generated there, used by `release-build` there
+and discarded with the container (`--rm`); it is never written to the Mac, a
+volume or the output stream. Only the two builds, their result files and the
+public key leave the container. (Before this review the key was generated in a
+container but written to `$R/keys` on the Mac.) The container needs the Go
+modules offline, so a first container, with network but without any key,
+downloads them into a named volume that the build container mounts read-only.
+
 ```bash
 REV=<H4, 40 hex>; REV8=${REV:0:8}; VER=v0.0.0-lab+m3.$REV8
 GO=$HOME/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/bin/go
-"$GO" version                                  # go version go1.27.3 darwin/arm64
-R=$TOOLS/m3-release-$REV8-$DAY; mkdir -m 0700 "$R" "$R/keys" "$R/tools"
+"$GO" version                                  # go version go1.27.3 darwin/arm64 (Mac vmctl only)
+R=$TOOLS/m3-release-$REV8-$DAY; mkdir -m 0700 "$R" "$R/tools"
 SRC=$R/src; git -C "$K" worktree add --detach "$SRC" "$REV"
 for m in bf5a3752 19d82574 8e1c13cc 74fb93ca d8d94835 0ef22cd9 <NODE_LOCK_FIX_MERGE>; do
   git -C "$SRC" merge-base --is-ancestor "$m" HEAD || echo "MISSING $m"; done      # must print nothing
 git -C "$SRC" status --porcelain --ignored                                          # must print nothing
-( cd "$SRC" && CGO_ENABLED=0 "$GO" build -trimpath -o "$R/tools/release-build" ./cmd/release-build \
-  && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin" ./cmd/vmctl \
+( cd "$SRC" && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin" ./cmd/vmctl \
   && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin-2" ./cmd/vmctl )
 cmp "$R/tools/vmctl-darwin" "$R/tools/vmctl-darwin-2" && rm "$R/tools/vmctl-darwin-2"
 "$GO" version -m "$R/tools/vmctl-darwin" | grep -E 'vcs.revision|vcs.modified'   # = REV, false
-# Disposable test signing key (lab only), generated in a network-less container:
-( umask 077; docker run --rm --network none --memory 256m golang:1.27.3 openssl genpkey -algorithm ed25519 > "$R/keys/release-signing-test.key" )
-docker run --rm -i --network none --memory 256m golang:1.27.3 openssl pkey -pubout < "$R/keys/release-signing-test.key" > "$R/release-signing-test.pub.pem"
+# 1. Module cache (network; no key; the source of REV only to resolve the module graph):
+MOD=m3-release-$REV8-gomod; docker volume create "$MOD"
+git -C "$K" archive "$REV" | docker run -i --rm --memory 2600m -v "$MOD:/root/go/pkg/mod" golang:1.27.3 sh -euc \
+  'export GOPATH=/root/go GOTOOLCHAIN=local GOFLAGS=-mod=readonly; mkdir /m && cd /m && tar -xf - && go mod download && go list -deps ./cmd/... >/dev/null && go mod verify'
+# 2. Exactly REV's objects (commit, trees, blobs; no history) as a git pack:
+git -C "$K" rev-list --objects --no-walk "$REV" | git -C "$K" pack-objects --stdout -q > "$R/src.pack"
+# 3. Key, release-build and both builds in one network-less container; stdout is a tar of /out only:
+cat > "$R/build.sh" <<'BUILD'
+set -eu
+umask 077
+export GOPATH=/root/go GOTOOLCHAIN=local
+git init -q /src && cd /src
+git index-pack --stdin >/dev/null
+echo "$REV" > .git/shallow
+git update-ref refs/heads/release "$REV" && git symbolic-ref HEAD refs/heads/release && git reset -q --hard
+test "$(git rev-parse HEAD)" = "$REV" && test -z "$(git status --porcelain --ignored)"
+mkdir -m 0700 /k /out
+openssl genpkey -algorithm ed25519 -out /k/release-signing-test.key
+openssl pkey -in /k/release-signing-test.key -pubout -out /out/release-signing-test.pub.pem
+CGO_ENABLED=0 go build -mod=readonly -trimpath -o /k/release-build ./cmd/release-build
 for b in a b; do
-  /usr/bin/time -p "$R/tools/release-build" --repository "$SRC" --output "$R/build-$b" --version "$VER" \
-    --signing-key-file "$R/keys/release-signing-test.key" --go "$GO" > "$R/build-$b.result.json" 2> "$R/build-$b.stderr"
+  /k/release-build --repository /src --output /out/build-$b --version "$VER" \
+    --signing-key-file /k/release-signing-test.key --go /usr/local/go/bin/go > /out/build-$b.result.json
 done
-( cd "$R" && diff -r build-a build-b && shasum -a 256 build-a/* release-signing-test.pub.pem )
+diff -r /out/build-a /out/build-b >&2
+test -z "$(git status --porcelain --ignored)"
+go version >&2
+tar -C /out -cf - .
+BUILD
+docker run -i --rm --network none --memory 2600m -e REV="$REV" -e VER="$VER" -v "$MOD:/root/go/pkg/mod:ro" \
+  golang:1.27.3 sh -c "$(cat "$R/build.sh")" < "$R/src.pack" > "$R/out.tar"; echo "build_exit=$?"
+tar -tvf "$R/out.tar"                         # build-a/, build-b/, build-{a,b}.result.json, release-signing-test.pub.pem; nothing else
+( cd "$R" && tar -xf out.tar && diff -r build-a build-b && shasum -a 256 build-a/* release-signing-test.pub.pem build.sh src.pack )
+docker volume rm "$MOD"
 git -C "$SRC" status --porcelain --ignored                                          # still nothing
 ```
 
-Pass: no `MISSING`, clean before and after, the two builds identical. Record
-the archive, manifest, signature, companion and public-key hashes, and read the
-manifest's file values (they are the pins for P-7 and for C.4):
+Pass: no `MISSING`; clean before and after; `build_exit=0` (the container
+exits non-zero, and `out.tar` is empty or truncated, if any step fails,
+including a difference between the two builds); `go version go1.27.3
+linux/arm64` on stderr; the listing holds no private key; the two builds are
+identical. Any other result stops C; do not reuse `out.tar` from a failed run.
+Record the archive, manifest, signature, companion and public-key hashes and the
+`build.sh` and `src.pack` hashes, and read the manifest's file values (they are
+the pins for P-7 and for C.4):
 
 ```bash
 /usr/bin/python3 -c 'import json,sys;m=json.load(open(sys.argv[1]))
-print("source_commit", m.get("source_commit"))
+print("source_commit", m.get("source_commit"), "go_version", m.get("go_version"))
 for f in m["files"]: print(f["sha256"], f["path"])' "$R/build-a/agents-cloud-$VER-linux-amd64.manifest.json"
 ```
 
-If the manifest's layout differs from this reader, stop and report the raw
-manifest keys; do not guess. Expected: `share/systemd/agents-cloud-control-plane.service`
-`6178afe7…` and `share/sysusers.d/agents-cloud-control-plane.conf` `648519ac…`
-(`packaging/` is unchanged since `f0544afa`). A different unit or sysusers hash
-stops C (the install tool and the teardown assumptions would need review).
+`source_commit` must be `REV`. If the manifest's layout differs from this reader,
+stop and report the raw manifest keys; do not guess. Expected:
+`share/systemd/agents-cloud-control-plane.service` `6178afe7…` and
+`share/sysusers.d/agents-cloud-control-plane.conf` `648519ac…` (`packaging/` is
+unchanged since `f0544afa`). A different unit or sysusers hash stops C (the
+install tool and the teardown assumptions would need review).
 
-The signing key never leaves `$R/keys`. Keep it until the release is extracted
-on lab02, then delete it (`rm -P`) and record that in the report. This is a
-**disposable test key**: the result is a lab release, not a production one
-(D-03/D-04 stay open).
+This is a **disposable test key**: the result is a lab release, not a production
+one (D-03/D-04 stay open). Its signature is checked on lab02 in C.2, by the
+independent `verify-bootstrap.py` and by the authenticated companion's `release
+verify` and `release extract`, against the uploaded public key. The install tool
+then checks the extracted files against the signed manifest's values (P-7
+`RELEASE_PINS`); it does not check the signature itself. This flow (module
+volume, pack, network-less build, two identical builds, `vmctl release verify`
+of the output with the public key, a wrong version refused) was exercised during
+the PR #452 review at `dab40cc7`, without lab access.
 
 ### C.2 Deliver and verify the release on lab02
 
@@ -420,10 +479,13 @@ send "$E/release-verify" "$E/release-verify.sh"
 ```
 
 Pass: every `sha256sum -c` line `OK`, `openssl_package_files_unmodified`, the
-bootstrap receipt `verified: true` and `executed: false`, `refused_as_expected`,
+bootstrap receipt `verified: true` and `executed: false` for the companion hash
+(`bootstrap_verified_companion`; the payload stops before the companion runs
+otherwise), `refused_as_expected`,
 the verify receipt naming `REV` and the archive hash, and the extracted
 `bin/*` hashes equal the manifest values. The payload refuses a second time
-(extracted exists); do not resend.
+(extracted exists), and it refuses any file in `dist/`, `trust/` or `tools/`
+other than the six uploads; do not resend.
 
 ### C.3 Stage the desktop builder
 
@@ -448,7 +510,8 @@ send "$E/desktop-build" "$E/desktop-build.sh"                  # one send; about
 Read `Build directory: /var/lib/agents-cloud/desktop-images/candidate-XXXXXXXX`
 from the output; that basename is `CAND`. `builder_exit=0` is required. On any
 other exit, keep the candidate directory and `build.log`, and stop. A rebuild
-is a new reviewed decision.
+is a new reviewed decision: `desktop-build.sh` creates `build.started` in the
+stage before the builder starts and refuses any later send from that stage.
 
 ### C.5 Verify the candidate (read-only)
 
@@ -531,9 +594,13 @@ E=$I                                          # QGA evidence lives here; secret-
 - 50 is the product default that the #442 review analysed against exactly this
   adapter's sequences (one machine, one desktop at a time, sequential file
   transfers). With the review's close-ordering fix, the node answers a close
-  only after the stream's slot is released, and the adapter waits 4 s and
-  retries once before every reattach. The M3 acceptance should run on the
-  default that closes SEC-54, not on a widened lab-only bound.
+  only after the stream's slot is released, and the adapter waits
+  `releaseSettleMs` (4 s) after the previous close before every reattach and
+  retries a refused reattach once. At 50 a project holds 1 of the 2 desktop and
+  1 of the 2 file-stream slots of a relay connection (`relay_shares.go`), and the
+  control plane already allows only one live desktop attachment per machine.
+  The M3 acceptance should run on the default that closes SEC-54, not on a
+  widened lab-only bound.
 - Writing it explicitly (equal to absent) puts the reviewed value in the
   `node-prepare` receipt's input hashes, so the report cannot be misread.
 - `100` (the pre-#442 bounds) would hide a share regression and leave SEC-54
@@ -638,7 +705,7 @@ compose "$E/fetch-ca.sh" "$X/fetch.sh" WHAT=server-ca; send "$E/fetch-ca" "$E/fe
 compose "$P/fetch-token.sh" "$X/fetch.sh" WHAT=bootstrap-token; send "$P/fetch-token" "$P/fetch-token.sh" > /dev/null
 ( umask 077; tr -d '\n' < "$P/fetch-token/output.txt" > "$P/bootstrap.token" ); rm -r "$P/fetch-token"
 PY312=$(uv python find 3.12)    # uv CPython 3.12 (TLS 1.3); the Xcode 3.9 build cannot reach the CP
-"$PY312" -I -c 'import ssl,sys,urllib.request;c=ssl.create_default_context(cafile=sys.argv[1]);print(urllib.request.urlopen("https://127.0.0.1:18443/healthz",context=c,timeout=10).status)' "$P/server-ca.pem"   # 200
+"$PY312" -I -c 'import ssl,sys,urllib.request as u;c=ssl.create_default_context(cafile=sys.argv[1]);print(u.build_opener(u.ProxyHandler({}),u.HTTPSHandler(context=c)).open("https://127.0.0.1:18443/healthz",timeout=10).status)' "$P/server-ca.pem"   # 200 (no proxy)
 ```
 
 The token expires 15 minutes after `cp-start`. Redeem it once:
@@ -857,7 +924,7 @@ files):
 | Directory (`$TOOLS/…`, `0700`) | Holds |
 | --- | --- |
 | `m3-lab02-teardown-<DAY>/` | composed payloads, QGA outputs, plan/apply output, manifest SHA, decision record copy, parent before/after, the teardown binary |
-| `m3-release-<REV8>-<DAY>/` | worktree, two builds, results, public key, `tools/`; the signing key until deleted |
+| `m3-release-<REV8>-<DAY>/` | worktree, `src.pack`, `build.sh`, `out.tar`, two builds, results, public key, `tools/` (no signing key: it never leaves the build container) |
 | `m3-lab02-fresh-<DAY>/` | delivery, admission, build, candidate-verify outputs, parent before/after |
 | `m3-lab02-install-<DAY>/` | `private/` (key, SSH config, passwords, sessions, token, ticket), install QGA outputs, receipts copies, tunnel logs |
 | `m3-step3-rerun9-<DAY>/` | `LOG_DIR`: executor stage, configs, gate/rotation/sampler logs, `run-1`, `run.pins`, `m1/` |
@@ -870,8 +937,10 @@ next to each file pin, and every outcome separately):
    apply result; the B.3 observation table; parent comparison; Mac cleanup;
    state left on lab02; H3 status.
 2. `docs/reports/m3-lab02-fresh-build-<DAY>.md` — `REV`, the merge-check
-   output, toolchain, both build hashes and equality, manifest file values,
-   key lifecycle (created, deleted), delivery and verification receipts,
+   output, toolchains (container and Mac), `build.sh` and `src.pack` hashes,
+   both build hashes and equality, manifest file values, the key's public hash
+   (the private key existed only inside the build container), delivery and
+   verification receipts,
    admission checks, builder exit and duration, candidate checks and pins,
    parent comparison.
 3. `docs/reports/m3-lab02-fresh-install-<DAY>.md` — the per-step table of the
@@ -894,7 +963,7 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 | O-1 | Adapter revision: record the close `reason` next to `closeCode`, treat only `4409` as busy, assert the documented codes for viewer input, revocation and lifecycle closes; make `memory_probe_fake.mjs` send the product's close frames ([#440 note](../reports/gateway-close-reasons-2026-11-18.md#m3-browser-adapter-note-only-nothing-changed-in-scriptslab)) | failures stay diagnosable from the status text and screenshot; no new pin needed now |
 | O-2 | A reviewed `vm.sh` allowlist entry (or helper) for one `exec-job-start`/`exec-job-wait` smoke on the workflow machine, to give #434 its first lab evidence; optionally switch the runner's detached `systemd-run` install to exec jobs (new runner pin) | the fresh image carries the v2 agent, but no lab job runs in this sequence |
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
-| O-4 | `observe-terminal.sh` revision that takes the database name (from the new `cp-prepare` receipt) instead of requiring exactly one `ac_m3_*` database; also read `node_inventory` and `node_qualifications` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | with H2 = `keep` the pinned payload refuses on the fresh install |
+| O-4 | `observe-terminal.sh`: the database selection is **done in this PR** (optional `DB=` from the `cp-prepare` receipt; see H2). Still open: read `node_inventory` and `node_qualifications` instead of raw `nodes.state` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | its NODE row shows the raw state (`Validating`), not the computed readiness |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
 | O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors) | needed before M5 reuses the fixed service identity |
 
@@ -960,22 +1029,39 @@ the teardown binary `421c981e…` and the builder `ddb49fc2…`/`a4ac25cb…`.
 
 ## Validation of this revision
 
+Author's revision (`dab40cc7`) and the independent review (PR #452 review
+commit; no lab access):
+
 - `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_fresh.py`
-  under Python 3.9.6 and `/bin/bash` 3.2.57: 20 tests OK; also OK under uv
-  Python 3.12. The tests prove that each lab02 payload refuses every missing or
-  malformed prepended value before anything runs, that well-formed values reach
-  only the root/host check, that the fixed pins equal the repository's
-  `verify-bootstrap.py`, builder, normalizer and the builder's host pins and the
-  teardown runbook's binary pin, that the teardown payloads never name a path
-  or account the teardown's process guard refuses, and that the Mac helpers
-  refuse unsafe inputs without starting `ssh` or sending a request. Two
-  deliberate mutations (a removed value check, a removed argument binding) each
-  failed the suite.
+  under Python 3.9.6 and `/bin/bash` 3.2.57, and under uv Python 3.12: 44 tests
+  OK. They prove that each lab02 payload refuses every missing or malformed
+  prepended value before anything runs and that well-formed values reach only
+  the root/host check. The `Relocated*` tests then run every mutating payload
+  past its host check, on a temporary root with lab02's identity files and
+  fakes for the GNU-only and root-only tools, and exercise each later refusal:
+  existing targets, links and extra files, unsealed or mis-hashed tools and
+  binaries, the wrong boot, the decision-record rules, a failed preflight, a
+  second builder start, and every way the release bootstrap can fail; they also
+  check the exact argv the teardown tool, the install tool and `vmctl` receive,
+  and that `teardown-run.sh` execs the tool. The fixed pins equal the
+  repository's `verify-bootstrap.py`, builder, normalizer, the builder's host
+  pins and the teardown runbook's binary pin; the teardown payloads never name a
+  path or account the teardown's process guard refuses; every file here has one
+  pin row; and the Mac helpers refuse unsafe inputs without starting `ssh` or
+  sending a request. Each review fix was checked against the author's payload:
+  the new tests fail there (8 relocated tests, 4 `bootstrap_redeem.py` tests).
+- `test_m3_lab02_operator_helpers.py` (`observe-terminal.sh` `DB` selection):
+  OK; the two new tests fail on the `0ef22cd9` payload.
 - `go test -count=1 ./internal/m3teardown/ ./cmd/lab-m3-teardown/` and `go vet`
   in `golang:1.27.3` (`M3_TEARDOWN_CONTAINER=1`): OK, `gofmt` clean. With the
-  live install tool, installation runbook and packaged unit each edited, the
-  pin, fragment, allowlist and journal tests still pass; editing any frozen copy
-  fails `TestProductionPins`.
+  live install tool, its tests, the installation runbook and the packaged unit
+  and sysusers file each edited, the teardown tests still pass; editing any
+  frozen copy (now including the sysusers file, hash-checked) fails
+  `TestProductionPins`. `git archive 2043a18d` still builds `421c981e…`.
+- C.1 as written here was run on the Mac at `dab40cc7`: two network-less builds
+  byte-identical (about 80 s), no private key in the output, and the output
+  verified by `vmctl release verify` with the public key (a wrong version is
+  refused).
 - Not established: none of these payloads has run on lab02; the real
   `debugfs`, `systemd-run`, `release extract` and teardown behaviour is
   established only by the lab run and its independent observations.
