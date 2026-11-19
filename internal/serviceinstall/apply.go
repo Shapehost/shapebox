@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	protected "github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
 	"github.com/ccycv/agents-cloud/internal/nodeclient"
 	"github.com/ccycv/agents-cloud/internal/servicecredentials"
@@ -34,6 +35,8 @@ type Result struct {
 	Node        ServiceState `json:"node"`
 	Helper      ServiceState `json:"helper"`
 	Replayed    bool         `json:"replayed"`
+	// Read back from the installed helper.json; absent without a policy.
+	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 }
 type record struct {
 	Path   string `json:"path"`
@@ -50,6 +53,9 @@ type completion struct {
 	Files       []record `json:"files"`
 	State       record   `json:"state"`
 	MountTarget record   `json:"mount_target"`
+	// Policy read back from the written helper.json; omitted when unplanned
+	// so receipts of installs without it are byte-for-byte unchanged.
+	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 }
 
 func inspect(ctx context.Context, unit string) (ServiceState, error) {
@@ -249,6 +255,11 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 		}
 		done.Files = append(done.Files, r)
 	}
+	if p.Config.ResumeRetirementPolicy != nil {
+		if done.ResumeRetirementPolicy, e = readBackRetirementPolicy(p, configRoot+"/helper.json"); e != nil {
+			return result, e
+		}
+	}
 	done.State, e = recordPath(state, 0700, true)
 	if e != nil {
 		return result, e
@@ -289,6 +300,7 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e != nil {
 		return result, e
 	}
+	result.ResumeRetirementPolicy = done.ResumeRetirementPolicy
 	b, _ := json.Marshal(done)
 	if e = exclusive(filepath.Join(journal, "complete.json"), b, 0600); e != nil {
 		return result, e
@@ -440,9 +452,7 @@ func inputs(ctx context.Context, p Plan) ([]inputFile, error) {
 		cfg, _ := json.Marshal(networkConfig{1, p.Config.Installer.DataDir, p.Digest})
 		files = append(files, inputFile{networkConfigPath, cfg, 0600, false}, inputFile{unitPath(networkUnitName), []byte(p.Forwarding.Unit), 0644, false})
 	}
-	helper := generatedHelperConfig(p)
-	hb, _ := json.MarshalIndent(helper, "", "  ")
-	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", hb, 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
+	return append(files, inputFile{configRoot + "/node.json", node, 0600, false}, inputFile{configRoot + "/ticket", ticket, 0600, true}, inputFile{configRoot + "/helper.json", helperConfigBytes(p), 0600, false}, inputFile{unitPath(nodeUnitName), []byte(p.NodeUnit), 0644, false}, inputFile{unitPath(helperUnitName), []byte(p.HelperUnit), 0644, false}), nil
 }
 
 func installationUnits(p Plan) []string {
@@ -470,6 +480,9 @@ func generatedHelperConfig(p Plan) map[string]any {
 	}
 	if p.Config.ResourceEnvelope {
 		helper["resource_policy"] = p.Config.ResourcePolicy
+	}
+	if p.Config.ResumeRetirementPolicy != nil {
+		helper["resume_retirement_policy"] = p.Config.ResumeRetirementPolicy
 	}
 	return helper
 }
