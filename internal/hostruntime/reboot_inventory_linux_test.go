@@ -59,6 +59,12 @@ var inventoryFixtureBootID string
 // command hash of the fixture's claimed resume (required by ordinary recovery).
 var inventoryFixtureMachineCommandSHA256 string
 
+// inventoryFixtureCompatibility, when set, rewrites the checkpoint fixture's
+// RAM compatibility before anything is hashed, so a fixture can bind it to
+// full generation evidence (checkpoint compatibility permits an arbitrary
+// host ID; transition evidence requires the observed machine-ID digest).
+var inventoryFixtureCompatibility func(*checkpoint.Compatibility)
+
 // inventoryFixtureSourcePID is the PID of the checkpoint fixture's recorded
 // source exit. Executors that prove the old process absent read /proc for it,
 // so fixtures driving them choose one that cannot exist.
@@ -286,6 +292,9 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 	source.Source.DataDiskSHA256 = q.FleetProfile.DataDisk.SHA256
 	source.Source.InitrdSHA256 = q.FleetProfile.Initrd.SHA256
 	source.Compatibility.HostBootID = q.OldGeneration.BootID
+	if inventoryFixtureCompatibility != nil {
+		inventoryFixtureCompatibility(&source.Compatibility)
+	}
 	source.IssuedAt = sourcePrepared.PreparedAtUTC.Add(time.Second)
 	manifest.Source = source.ManifestSource()
 	manifest.Compatibility = source.Compatibility
