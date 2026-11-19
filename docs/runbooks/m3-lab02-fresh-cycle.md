@@ -46,9 +46,10 @@ The teardown cgroup fix (P-2b) was reviewed and merged as
 commit) and the changed file rows.
 
 Placeholder rule: `<NODE_LOCK_FIX_MERGE>` is the merge commit of PR #451 once it
-is reviewed and merged. `<R3_MERGE>` is the full 40-hex merge commit of the PR
-that adds teardown revision r3 (P-9), and r3's `<pinned at merge>` values are
-filled from that commit by its pins PR. Until then **phase C cannot start**. Do not build a
+is reviewed and merged. Teardown revision r3 (P-9) merged as
+`b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be` (PR #474, head `af32f26a` after its review fixes); its pins PR filled the
+r3 binary pin (`ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059`, two byte-identical builds of that merge commit) and the
+`teardown-fc2-*.sh` and test-file rows. Until then **phase C cannot start**. Do not build a
 release without it, do not build from #451's branch head, and do not
 substitute another commit.
 
@@ -122,7 +123,7 @@ generation_mismatch`.
 | Android rootfs | not needed | raw exec and jobs are refused for Android | — |
 | Kernel `vmlinux-6.1.155`, Firecracker/jailer v1.16.0 | unchanged on lab02 | — | install-tool pins `e20e46d0…`, `9b15fcdc…`, `86314fcb…` |
 | Step-4 teardown binary `lab-m3-teardown`, revision r2 (accepts the helper's delegated `supervisor` cgroup) | Mac, disposable `golang:1.27.3` container, `git archive fefb13505019fdd87b7539386129ed80f993a8a8` | B.1 | `2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e` (two byte-identical builds of the merge commit). The `2043a18d` binary `421c981e…` refused the plan on 19 November and is not used again |
-| Step-4 teardown binary `lab-m3-teardown`, revision r3 (the 19 November installation: receipt-bound CP account, revoked node unit down, fresh tool and inputs) | Mac, disposable `golang:1.27.3` container, `git archive <R3_MERGE>`, twice | [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3), step 4 | `<pinned at merge>` (P-9) |
+| Step-4 teardown binary `lab-m3-teardown`, revision r3 (the 19 November installation: receipt-bound CP account, revoked node unit down, fresh tool and inputs) | Mac, disposable `golang:1.27.3` container, `git archive b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be`, twice | [Fresh-cycle 2 teardown](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3), step 4 | `ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059` (P-9) |
 | Artifact policy, node capacity, project quota, template | CP API over the tunnel | `vmctl user …-register/-set` (D.7) | the returned IDs |
 
 ## Blocking prerequisites
@@ -139,7 +140,7 @@ generation_mismatch`.
 | P-6 | Candidate built and verified on lab02 (C.2–C.5) | delegate |
 | P-7 | **Install-tool pin PR**: `scripts/lab/m3_lab02_install.py`, its tests and the installation runbook bound to the outputs of P-4 and P-6 and to H5 ([exact change list](#p-7-the-install-tool-pin-pr)), reviewed and merged; then a pins PR that records the tool's SHA-256 (done: PR #466 merged as `990e7a1efaa91c1cad7d3a58cf16106dc5609983`; `TOOL_SHA` `f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee`) | delegate drafts, independent review |
 | P-8 | Fresh installation Ready (D) | delegate |
-| P-9 | Fresh-cycle 2 teardown (r3, [section](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3)) merged as `<R3_MERGE>`, then a pins PR that fills r3's binary SHA-256 (two byte-identical builds of that merge commit) into `TEARDOWN_SHA=` of `teardown-fc2-stage.sh` and `teardown-fc2-run.sh` and into that section, and replaces `<pinned at merge>` in their rows and the test file's row of [the pin table](#pins-of-the-committed-fresh-cycle-files) | independent review, then delegate |
+| P-9 | Fresh-cycle 2 teardown (r3, [section](#fresh-cycle-2-teardown-the-19-november-installation-o-6-revision-r3)) merged as `b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be`, then a pins PR that fills r3's binary SHA-256 (two byte-identical builds of that merge commit) into `TEARDOWN_SHA=` of `teardown-fc2-stage.sh` and `teardown-fc2-run.sh` and into that section, and replaces `<pinned at merge>` in their rows and the test file's row of [the pin table](#pins-of-the-committed-fresh-cycle-files) | independent review, then delegate |
 
 Phase E needs P-8. Phase F needs a passing E. The release can be built (C.1) as
 soon as P-1 and H4 exist, in parallel with B, because it touches only the Mac.
@@ -1140,7 +1141,7 @@ installation that phase D made on 19 November
 ([install report](../reports/m3-lab02-fresh-install-2026-11-19.md)), so that
 lab02 is clean for the next milestone step (M5, the installed transition
 proof). It uses teardown revision **r3** (`cmd/lab-m3-teardown` and
-`internal/m3teardown` at `<R3_MERGE>`, the merge commit of the PR that adds this
+`internal/m3teardown` at `b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be`, the merge commit of the PR that adds this
 section) and the payloads `teardown-fc2-stage.sh`, `teardown-fc2-run.sh` and
 `teardown-fc2-observe.sh`. The r2 payloads and binary stay pinned history and
 are never sent again. Everything in [Conventions](#conventions-for-every-phase)
@@ -1248,23 +1249,23 @@ pins merge of this section.
    **`owned_processes=2`** (the CP and helper main PIDs); `other_processes=1`
    (the object store, PID 1011, exe `fa936e61…`, the same argv as B.2r); the
    three runtime roots `absent`. Anything else stops the phase.
-4. **Build r3 (Mac, Docker).** From the full 40-hex merge commit `<R3_MERGE>`,
+4. **Build r3 (Mac, Docker).** From the full 40-hex merge commit `b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be`,
    twice, byte-identical:
 
    ```bash
    for i in 1 2; do
-     git -C "$K" archive <R3_MERGE> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
+     git -C "$K" archive b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
        'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
         go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > "$E/lab-m3-teardown.$i"
    done
    cmp "$E/lab-m3-teardown.1" "$E/lab-m3-teardown.2" && mv "$E/lab-m3-teardown.1" "$E/lab-m3-teardown" && rm "$E/lab-m3-teardown.2"
-   shasum -a 256 "$E/lab-m3-teardown"   # must be <pinned at merge> (r3)
+   shasum -a 256 "$E/lab-m3-teardown"   # must be ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059 (r3)
    ```
 
-   r3's binary pin is `<pinned at merge>`: the reviewer fills it from two
-   builds of the merge commit in the pins PR, together with `TEARDOWN_SHA=` in
+   r3's binary pin is `ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059` (two byte-identical builds of
+   the merge commit, filled by the pins PR together with `TEARDOWN_SHA=` in
    both `teardown-fc2-*.sh` payloads and their rows in
-   [the pin table](#pins-of-the-committed-fresh-cycle-files). A different hash
+   [the pin table](#pins-of-the-committed-fresh-cycle-files)). A different hash
    stops the phase. Never stage r2 (`2c67f6f2…`) or `2043a18d` (`421c981e…`)
    for this installation: both are bound to the 18 November one.
 5. **Stage.**
@@ -1332,7 +1333,7 @@ pins merge of this section.
    compose "$E/observe-teardown.sh" "$X/teardown-fc2-observe.sh" DB=<H2′> CP_ID=<control_plane_account.uid from the plan>
    send "$E/observe-teardown" "$E/observe-teardown.sh"
    /usr/bin/python3 "$PO" "$E/parent-after.json"
-   git -C "$K" archive <R3_MERGE> | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
+   git -C "$K" archive b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
      'mkdir /src && cd /src && tar -xf - && go run ./cmd/lab-m3-teardown parent-compare --before /e/parent-before.json --after /e/parent-after.json'
    ```
 
@@ -1429,17 +1430,19 @@ after its review fixes) and verified against the files at that merge commit.
 | `node-apply.sh` | `90004c6e8585e40349cf3ffa13462d79b3e57dadfc6fb7314c9cb92cab822bea` |
 | `tunnel-supervisor.sh` (Mac) | `27d241174c6f688bb998ae61b0a232afcc177f47d2c8a107b9142a77d2977a6a` |
 | `bootstrap_redeem.py` (Mac) | `623044933e3440f164233a41806a936ee251f7d30b1739c12c33b04412e55617` |
-| `teardown-fc2-stage.sh` (new: r3 stage for the 19 November installation) | `<pinned at merge>` |
-| `teardown-fc2-run.sh` (new: r3 plan/apply, revocation fixed to `revoked`) | `<pinned at merge>` |
-| `teardown-fc2-observe.sh` (new, read-only) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_fresh.py` (changed: fresh-cycle 2 payload tests) | `<pinned at merge>` |
+| `teardown-fc2-stage.sh` (new: r3 stage for the 19 November installation) | `7550b152eadc247e57c9d1f325156a664007d489d7dea28805c070305f567792` |
+| `teardown-fc2-run.sh` (new: r3 plan/apply, revocation fixed to `revoked`) | `30ea4b1f62406c5744630a2c79e26d7217644c13efcd1b663465a8840202f27e` |
+| `teardown-fc2-observe.sh` (new, read-only) | `bb4be2aa9d72ea093b48b9fc7756232749824622bc6e5fda13635a2b6f249a4e` |
+| `scripts/lab/test_m3_lab02_fresh.py` (changed: fresh-cycle 2 payload tests) | `074846169e2c8d277644fa94bb2fb690d1259cc0f8ec4c0ba63a5966b96d254e` |
 
 Unchanged pins used here: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
 the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
 the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
 and the builder `ddb49fc2…`/`a4ac25cb…`. The teardown binary is now r2
-(`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, built from `fefb13505019fdd87b7539386129ed80f993a8a8`).
+(`2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`, built from `fefb13505019fdd87b7539386129ed80f993a8a8`). The
+fresh-cycle 2 teardown uses r3 instead
+(`ba5e392c4d9123acbf12f56251b8cdb7ba56a257a13b9e24a92ecf8a77e24059`, built from `b9cf99a78e1a6c5efd7e6f9061dacb0d4ba3f5be`).
 
 The teardown cgroup fix (PR #460, merge `fefb1350`, head
 `f813b25f`) changes `teardown-stage.sh`, `teardown-run.sh` and the test file.
@@ -1451,10 +1454,11 @@ at merge `a28fd4d6`, stay the 19 November run's provenance (they ran the
 `2043a18d` binary) and must not be sent again.
 
 Teardown revision r3 (P-9) adds the three `teardown-fc2-*.sh` payloads and
-changes the test file. Their rows stay `<pinned at merge>` until the pins PR:
-the test file's and `teardown-fc2-observe.sh`'s rows from the merge commit; the
-two other payload rows from their bytes with `TEARDOWN_SHA` filled in by that
-pins PR (the only change to them after the merge). The previous test-file pin
+changes the test file. Their rows were pinned by its pins PR: the test file's
+and `teardown-fc2-observe.sh`'s rows from merge `b9cf99a7` (PR #474, head
+`af32f26a`, after its review fixes); the two other payload rows from their
+bytes with `TEARDOWN_SHA` filled in by that pins PR (the only change to them
+after the merge), verified against the files at its merge commit. The previous test-file pin
 `7c11faa0…` (from #460's pins PR) describes the r2-era file. The r2 payload
 rows above are unchanged.
 
