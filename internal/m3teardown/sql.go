@@ -5,8 +5,9 @@ import "regexp"
 var dbIdent = regexp.MustCompile(`^ac_m3_[0-9a-f]{12}$`)
 
 // catalogSQL runs on the maintenance database as postgres. Names are the
-// fixed constants, checked against dbIdent before use.
-const catalogSQL = `SELECT json_build_object(
+// selected installation's, checked against dbIdent before use.
+func catalogSQL() string {
+	return `SELECT json_build_object(
  'database_exists', EXISTS(SELECT 1 FROM pg_database WHERE datname='` + DatabaseName + `'),
  'role_exists', EXISTS(SELECT 1 FROM pg_roles WHERE rolname='` + DatabaseRole + `'),
  'database_owner', COALESCE((SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname='` + DatabaseName + `'),''),
@@ -17,6 +18,7 @@ const catalogSQL = `SELECT json_build_object(
  'connections', (SELECT count(*) FROM pg_stat_activity WHERE datname='` + DatabaseName + `' AND pid<>pg_backend_pid())
 );
 `
+}
 
 // controlPlaneQuery is one read-only REPEATABLE READ snapshot of the typed
 // workload state inside the installation's database. It issues no write.

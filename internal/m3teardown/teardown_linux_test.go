@@ -42,7 +42,7 @@ func (f *fixture) assertTornDown(r *Receipt, db string) {
 			t.Fatalf("unit %s remains: %+v", u, s)
 		}
 	}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(f.cp) {
 		if !f.host.accounts[a.Name].absent() {
 			t.Fatalf("account %s remains", a.Name)
 		}
@@ -95,8 +95,13 @@ func TestPlanApplyKeepRevoked(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.assertTornDown(r, DatabaseKeep)
-	if r.SSHDReloaded || f.host.sshReloads != 0 || !r.NodeRevoked {
-		t.Fatal("ssh reloaded while inactive, or revocation not recorded")
+	// ssh.service is reloaded after the fragment leaves exactly when it is
+	// active (19 November), never while inactive (18 November).
+	if want := selected.SSHActive; r.SSHDReloaded != want || (f.host.sshReloads == 1) != want || !r.NodeRevoked {
+		t.Fatal("ssh reload differs from the ssh.service state, or revocation not recorded")
+	}
+	if r.Installation != ArchiveID || r.CPAccount != f.cp || m.CPAccount != f.cp || m.RelayProjectPercent != selected.RelayProjectPercent {
+		t.Fatalf("installation bindings %s %+v %+v %d", r.Installation, r.CPAccount, m.CPAccount, m.RelayProjectPercent)
 	}
 	if got := f.ino(Anchors[0] + "/control-plane-configuration/private/execution.key"); got != inode {
 		t.Fatal("archive did not preserve the inode")
@@ -240,8 +245,6 @@ func TestPlanRefusals(t *testing.T) {
 		"receipt prefix differs": func(f *fixture) { setReceiptPrefix(f.t, "cp-start", "00000000") },
 		"receipt account": func(f *fixture) {
 			f.receipts["cp-prepare"]["account"] = map[string]any{"name": CPUser, "uid": 61003, "gid": 61003}
-			os.Chmod(f.env.path(InstallState+"/cp-prepare.json"), 0o600)
-			os.Remove(f.env.path(InstallState + "/cp-prepare.json"))
 			f.writeReceipt("cp-prepare")
 		},
 		"receipt missing": func(f *fixture) {
@@ -251,11 +254,14 @@ func TestPlanRefusals(t *testing.T) {
 		"ticket source remains": func(f *fixture) { f.file(f.ticket, "ticket", 0o600) },
 		"unexpected private file": func(f *fixture) {
 			f.file(CPPriv+"/extra.pem", "x", 0o600)
-			f.chown(CPPriv+"/extra.pem", CPUID, CPGID)
+			f.chown(CPPriv+"/extra.pem", int(f.cp.UID), int(f.cp.GID))
 		},
-		"config content changed": func(f *fixture) { f.file(CPConfig, `{"listen":"0.0.0.0:18443"}`, 0o640); f.chown(CPConfig, 0, CPGID) },
-		"private key mode":       func(f *fixture) { os.Chmod(f.env.path(CPPriv+"/server-key.pem"), 0o640) },
-		"fragment changed":       func(f *fixture) { f.file(SSHDFragment, FragmentText+"    PermitOpen any\n", 0o644) },
+		"config content changed": func(f *fixture) {
+			f.file(CPConfig, `{"listen":"0.0.0.0:18443"}`, 0o640)
+			f.chown(CPConfig, 0, int(f.cp.GID))
+		},
+		"private key mode": func(f *fixture) { os.Chmod(f.env.path(CPPriv+"/server-key.pem"), 0o640) },
+		"fragment changed": func(f *fixture) { f.file(SSHDFragment, FragmentText+"    PermitOpen any\n", 0o644) },
 		"authorized key differs": func(f *fixture) {
 			f.file(ToolDir+"/m3-forward.pub", "ssh-ed25519 "+strings.Repeat("A", 68)+"\n", 0o666)
 		},
@@ -415,7 +421,7 @@ func (f *fixture) nothingMoved() {
 	if len(f.host.drops) != 0 {
 		f.t.Fatal("database dropped")
 	}
-	for _, a := range Accounts() {
+	for _, a := range Accounts(f.cp) {
 		if f.host.accounts[a.Name].User == nil {
 			f.t.Fatal("account removed")
 		}

@@ -141,7 +141,9 @@ type Host interface {
 	// NetworkRecover executes the pinned vmctl network-recover with the fixed
 	// installed config and returns stdout.
 	NetworkRecover(context.Context) ([]byte, error)
-	Account(ctx context.Context, name string) (AccountState, error)
+	// Account observes one of the three fixed accounts (fixedAccount); the
+	// control-plane account's IDs are the receipt-bound ones.
+	Account(ctx context.Context, spec AccountSpec) (AccountState, error)
 	// PasswdNames lists every account name (for the sshd comparison).
 	PasswdNames(context.Context) ([]string, error)
 	// RemoveAccount accepts only "user" (userdel) or "group" (groupdel) of

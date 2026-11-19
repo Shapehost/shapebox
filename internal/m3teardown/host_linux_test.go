@@ -39,8 +39,10 @@ func TestRealHostAdaptersRefuseOutOfScope(t *testing.T) {
 			t.Fatalf("account action %v accepted", c)
 		}
 	}
-	if _, err = h.Account(ctx, "root"); err == nil {
-		t.Fatal("account outside scope observed")
+	for _, spec := range []AccountSpec{{Name: "root"}, cpAccount(ObjectStoreU, ObjectStoreU), {NodeUser, 61003, 61003, "", NoHome, NoLogin}} {
+		if _, err = h.Account(ctx, spec); err == nil {
+			t.Fatalf("account outside scope observed: %+v", spec)
+		}
 	}
 	if err = h.DropDatabase(ctx, "cluster"); err == nil {
 		t.Fatal("database action outside scope accepted")
@@ -114,15 +116,15 @@ func TestRealAccountRemoval(t *testing.T) {
 	run("useradd", "--system", "--uid", "61002", "--gid", "61002", "--no-user-group", "--home-dir", NoHome, "--no-create-home", "--shell", NoLogin, NodeUser)
 	h := linuxHost{}
 	ctx := context.Background()
-	for _, spec := range Accounts() {
-		a, err := h.Account(ctx, spec.Name)
+	for _, spec := range Accounts(cpAccount(987, 987)) {
+		a, err := h.Account(ctx, spec)
 		if err != nil || !equalAccount(a, expectedAccount(spec)) {
 			t.Fatalf("real account %s not recognized: %+v %v", spec.Name, a, err)
 		}
 		if err = h.RemoveAccount(ctx, "user", spec.Name); err != nil {
 			t.Fatal(err)
 		}
-		if a, err = h.Account(ctx, spec.Name); err != nil || a.User != nil || len(a.UIDNames) != 0 {
+		if a, err = h.Account(ctx, spec); err != nil || a.User != nil || len(a.UIDNames) != 0 {
 			t.Fatal("user remains", a, err)
 		}
 		if a.Group != nil {
@@ -130,7 +132,7 @@ func TestRealAccountRemoval(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if a, err = h.Account(ctx, spec.Name); err != nil || !a.absent() {
+		if a, err = h.Account(ctx, spec); err != nil || !a.absent() {
 			t.Fatalf("account %s not removed: %+v", spec.Name, a)
 		}
 	}

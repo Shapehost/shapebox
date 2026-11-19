@@ -49,13 +49,19 @@ VALID = {
     'teardown-observe.sh': {'DB': 'keep'},
     'teardown-stage.sh': {'WHAT': 'dirs'},
     'teardown-run.sh': {'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
+    'teardown-fc2-observe.sh': {'DB': 'keep', 'CP_ID': '987'},
+    'teardown-fc2-stage.sh': {'WHAT': 'dirs'},
+    'teardown-fc2-run.sh': {'ACTION': 'plan', 'DATABASE': 'keep'},
 }
 # The step-4 tool's process guard (internal/m3teardown/teardown.go ownedText) refuses any
 # process whose command line contains one of these; the QGA bash's command line is the payload.
 GUARDED_TEXT = ('/opt/agents-cloud/', '/etc/agents-cloud/', '/etc/agents-cloud-services', '/etc/agents-cloud-input',
                 '/opt/agents-cloud-input', '/opt/agents-cloud-services', '/var/lib/agents-cloud-m3',
                 '/var/lib/agents-cloud/service-', '/var/lib/agents-cloud/m3-desktop-runtime', '/var/lib/agents-cloud-node',
-                'm3-install-6754ca3c-20261118', 'ac-m3-forward')
+                'm3-install-6754ca3c-20261118', 'm3-install-f18bcf15-20261119', 'ac-m3-forward')
+# The fresh-cycle 2 teardown (revision r3) of the 19 November installation.
+FC2_STAGE = '/opt/agents-cloud-lab/m3-teardown-20261119'
+FC2_PAYLOADS = ('teardown-fc2-stage.sh', 'teardown-fc2-run.sh')
 BAD = ['', 'X', H8 + '0', H64[:63], 'A' * 64, "0123abcd x", '../0123ab', '2026112', '20261120;id', 'candidate-short',
        'other', 'keep;id']
 
@@ -132,15 +138,33 @@ class PayloadValidation(unittest.TestCase):
 
     def test_teardown_payloads_never_name_guarded_paths(self):
         guard = (ROOT / 'internal/m3teardown/teardown.go').read_text()
-        self.assertIn('var ownedText = []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, '
+        self.assertIn('\treturn []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, '
                       '"/var/lib/agents-cloud-m3", NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser}', guard)
-        for name in ('teardown-stage.sh', 'teardown-run.sh'):
+        self.assertIn('func ownedText() []string {', guard)
+        for name in ('teardown-stage.sh', 'teardown-run.sh') + FC2_PAYLOADS:
             text = (FRESH / name).read_text()
             for guarded in GUARDED_TEXT:
                 self.assertNotIn(guarded, text, (name, guarded))
-        run = (FRESH / 'teardown-run.sh').read_text()
-        self.assertEqual(len(re.findall(r'^\s*exec "\$T" ', run, re.M)), 2)
-        self.assertEqual(run.count('"$T" '), 2)
+        for name in ('teardown-run.sh', 'teardown-fc2-run.sh'):
+            run = (FRESH / name).read_text()
+            self.assertEqual(len(re.findall(r'^\s*exec "\$T" ', run, re.M)), 2, name)
+            self.assertEqual(run.count('"$T" '), 2, name)
+
+    def test_fc2_run_binds_action_arguments_and_fixes_revocation(self):
+        for values in ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'},
+                       {'ACTION': 'apply', 'MANIFEST_SHA': H64, 'REVOCATION': 'revoked'},
+                       {'ACTION': 'plan', 'DATABASE': 'keep', 'REVOCATION': 'revoked'},
+                       {'ACTION': 'plan', 'DATABASE': 'keep', 'REVOCATION': 'not-reached'},
+                       {'ACTION': 'plan', 'DATABASE': 'keep', 'MANIFEST_SHA': H64},
+                       {'ACTION': 'apply'}, {'ACTION': 'plan'}):
+            result = send('teardown-fc2-run.sh', values)
+            self.assertEqual(result.returncode, 2, values)
+            self.assertNotIn('root', result.stdout, values)
+        self.assertIn(send('teardown-fc2-run.sh', {'ACTION': 'apply', 'MANIFEST_SHA': H64}).stdout.strip(),
+                      ('refused: run as root', 'refused: not lab02 (hostname)'))
+        stage = (FRESH / 'teardown-fc2-stage.sh').read_text()
+        for name in ('decision', 'bindir'):
+            self.assertNotIn('%s)' % name, stage)
 
     def test_install_seal_binds_tool_prefix(self):
         result = send('install-seal.sh', dict(VALID['install-seal.sh'], TOOL_SHA='d' * 64))
@@ -182,6 +206,52 @@ class FixedPins(unittest.TestCase):
         self.assertIn('BOOT=d7a1d856-0f6c-4926-9782-064907e41b68', (FRESH / 'teardown-run.sh').read_text())
         self.assertIn('/opt/agents-cloud-lab/m3-teardown-20261118/revocation-decision.json', runbook)
 
+    def test_fc2_teardown_pins_equal_the_reviewed_teardown(self):
+        fresh = (ROOT / 'docs/runbooks/m3-lab02-fresh-cycle.md').read_text()
+        spec = (ROOT / 'internal/m3teardown/spec.go').read_text()
+        main = (ROOT / 'cmd/lab-m3-teardown/main.go').read_text()
+        pin = teardown_pin('teardown-fc2-run.sh')
+        self.assertEqual(teardown_pin('teardown-fc2-stage.sh'), pin)
+        # r3 is a new binary: never the r2 pin, never the refused 2043a18d binary.
+        self.assertNotIn(pin, ('2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e',
+                               '421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4'))
+        for name in FC2_PAYLOADS:
+            text = (FRESH / name).read_text()
+            self.assertIn(FC2_STAGE, text)
+            self.assertIn('/teardown-r3/lab-m3-teardown', text)
+            self.assertNotIn('m3-teardown-20261118', text)
+            self.assertNotIn('teardown-r2', text)
+        self.assertIn('\tStage:               LabRoot + "/m3-teardown-20261119",\n', spec)
+        self.assertIn('var Current = Install20261119\n', spec)
+        self.assertIn('m3teardown.Use(m3teardown.Current)', main)
+        run = (FRESH / 'teardown-fc2-run.sh').read_text()
+        self.assertIn('BOOT=d7a1d856-0f6c-4926-9782-064907e41b68', run)
+        self.assertIn('exec "$T" plan --boot-id "$BOOT" --revocation revoked --database "$DATABASE"', run)
+        self.assertIn('`%s`' % pin, fresh)
+        self.assertIn('teardown-r3/lab-m3-teardown', fresh)
+
+    def test_fc2_observation_is_the_first_observation_for_the_fresh_installation(self):
+        old = (FRESH / 'teardown-observe.sh').read_text()
+        new = (FRESH / 'teardown-fc2-observe.sh').read_text()
+        block = lambda text: set(re.findall(r'(/[A-Za-z0-9._/-]+)', text.split('for p in', 1)[1].split('; do', 1)[0]))
+        swapped = {p.replace('m3-install-6754ca3c-20261118', 'm3-install-f18bcf15-20261119') for p in block(old)}
+        self.assertEqual(block(new), swapped | {'/run/credentials/agents-cloud-node.service'})
+        for anchor in ('/etc/.agents-cloud-recovery-m3-20261119', '/opt/.agents-cloud-recovery-m3-20261119',
+                       '/var/lib/.agents-cloud-recovery-m3-20261119', '/var/lib/agents-cloud/.recovery-m3-20261119',
+                       FC2_STAGE + '/state/database.dump', '/opt/agents-cloud-lab/release-m3-85718976-20261119/extracted',
+                       '/var/lib/agents-cloud/desktop-images/candidate-tdhzf2wX'):
+            self.assertIn(anchor, new)
+        self.assertNotIn('20261118', new)
+        # The control-plane ID is an input (from the plan's receipt-bound account), never assumed.
+        for line in new.splitlines():
+            if line.startswith('getent '):
+                self.assertNotIn('987', line)
+                self.assertIn('"$CP_ID"', line)
+        # The tool directory and release/candidate inputs are the tool's own.
+        spec = (ROOT / 'internal/m3teardown/spec.go').read_text()
+        self.assertIn('\tToolDir:             LabRoot + "/m3-install-f18bcf15-20261119",\n', spec)
+        self.assertIn('Inputs:              []string{LabRoot + "/release-m3-85718976-20261119", DesktopImages + "/candidate-tdhzf2wX"},', spec)
+
     def test_verify_bootstrap_pin_equals_repository_file(self):
         self.assertEqual(self.pin('release-verify.sh', 'VERIFY_SHA'), sha(ROOT / 'scripts/release/verify-bootstrap.py'))
 
@@ -200,7 +270,8 @@ class FixedPins(unittest.TestCase):
         observe = (FRESH / 'teardown-observe.sh').read_text()
         self.assertIn('/opt/agents-cloud-lab/m3-teardown-20261118/state/complete.json', admission)
         spec = (ROOT / 'internal/m3teardown/spec.go').read_text()
-        self.assertIn('Stage    = "/opt/agents-cloud-lab/m3-teardown-20261118"', spec)
+        self.assertIn('\tStage:               LabRoot + "/m3-teardown-20261118",\n', spec)
+        self.assertIn('\tLabRoot         = "/opt/agents-cloud-lab"\n', spec)
         paths = set(re.findall(r'(/(?:etc|opt|var)/[A-Za-z0-9._/-]+)', admission.split('for p in', 1)[1].split('; do', 1)[0]))
         self.assertGreaterEqual(len(paths), 15)
         for p in paths:
@@ -570,6 +641,94 @@ class RelocatedTeardown(Relocated):
                 self.assert_refused(self.send('teardown-stage.sh', {'WHAT': 'bindir'}), text)
                 if name != 'new dir exists' and s.exists():
                     self.assertFalse((s / 'teardown-r2').exists(), name)
+
+
+class RelocatedTeardownFC2(Relocated):
+    """The fresh-cycle 2 payloads (revision r3) on a relocated lab02 root."""
+    PIN = teardown_pin('teardown-fc2-run.sh')
+
+    def stage(self):
+        s = self.at(FC2_STAGE)
+        (s / 'teardown-r3').mkdir(parents=True, mode=0o700)
+        os.chmod(s, 0o700)
+        return s
+
+    def fake_tool(self, mode=0o500):
+        tool = self.stage() / 'teardown-r3' / 'lab-m3-teardown'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\nps -o args= -p $PPID > "%s.parent"\necho tool_ran\n'
+                   % (self.log, self.log), mode)
+        return tool, sha(tool)
+
+    def test_stage_dirs_once(self):
+        result = self.send('teardown-fc2-stage.sh', {'WHAT': 'dirs'})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('teardown_fc2_stage_dirs_done', result.stdout)
+        self.assertEqual(self.mode(self.at(FC2_STAGE)), 0o700)
+        self.assertEqual(self.mode(self.at(FC2_STAGE + '/teardown-r3')), 0o700)
+        self.assertEqual(os.listdir(str(self.at(FC2_STAGE))), ['teardown-r3'])
+        self.assert_refused(self.send('teardown-fc2-stage.sh', {'WHAT': 'dirs'}), 'already exists')
+        # The 18 November stage is a different directory and stays untouched.
+        self.assertFalse(self.at('/opt/agents-cloud-lab/m3-teardown-20261118').exists())
+
+    def test_stage_binary_refuses_links_extras_and_checks_the_pin(self):
+        self.assert_refused(self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, 'f' * 64)]),
+                            'teardown-r3 is not the root 0700 binary directory')
+        tool, digest = self.fake_tool(0o644)
+        link = tool.parent / 'other'
+        os.link(str(tool), str(link))
+        self.assert_refused(self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)]),
+                            'not a single-link regular file')
+        os.unlink(str(link))
+        self.write(tool.parent / '.hidden', 'x')
+        self.assert_refused(self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)]),
+                            'teardown-r3 holds .hidden')
+        os.unlink(str(tool.parent / '.hidden'))
+        self.assertEqual(self.mode(tool), 0o644)
+        result = self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, 'f' * 64)])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('FAILED', result.stdout)
+        self.assertNotIn('teardown_fc2_stage_binary_done', result.stdout)
+        result = self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(self.mode(tool), 0o500)
+        tool.unlink()
+        os.symlink('/bin/sh', str(tool))
+        self.assert_refused(self.send('teardown-fc2-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)]),
+                            'not a single-link regular file')
+
+    def test_run_checks_boot_pin_and_mode_before_exec(self):
+        tool, digest = self.fake_tool()
+        plan = {'ACTION': 'plan', 'DATABASE': 'keep'}
+        self.assert_refused(self.send('teardown-fc2-run.sh', plan, pins=[(self.PIN, 'f' * 64)]), 'differs from its pin')
+        os.chmod(tool, 0o700)
+        self.assert_refused(self.send('teardown-fc2-run.sh', plan, pins=[(self.PIN, digest)]), 'not root 0500 single-link')
+        os.chmod(tool, 0o500)
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text('0' * 8 + LAB02_BOOT[8:] + '\n')
+        self.assert_refused(self.send('teardown-fc2-run.sh', plan, pins=[(self.PIN, digest)]), 'not on the installation boot')
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def test_run_execs_the_pinned_tool_with_the_revoked_path(self):
+        tool, digest = self.fake_tool()
+        for values, argv in (
+                ({'ACTION': 'plan', 'DATABASE': 'drop'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop']),
+                ({'ACTION': 'plan', 'DATABASE': 'keep'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'keep']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
+            result = self.send('teardown-fc2-run.sh', values, pins=[(self.PIN, digest)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('tool_ran', result.stdout)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+            self.assertNotIn('refuse()', Path(str(self.log) + '.parent').read_text())
+
+    def test_unfilled_pin_refuses_before_touching_the_binary(self):
+        tool, _ = self.fake_tool(0o644)
+        for name, values in (('teardown-fc2-stage.sh', {'WHAT': 'binary'}),
+                             ('teardown-fc2-run.sh', {'ACTION': 'plan', 'DATABASE': 'keep'})):
+            result = self.send(name, values, pins=[(self.PIN, PIN_PLACEHOLDER)])
+            self.assert_refused(result, 'teardown binary pin is not filled in')
+        self.assertEqual(self.mode(tool), 0o644)
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
 
 
 class RelocatedRelease(Relocated):

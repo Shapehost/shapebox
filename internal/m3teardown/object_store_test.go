@@ -25,7 +25,8 @@ func labObjectStoreProcess() Process {
 // exactly as it runs, alone; it would treat the same process as owned if it
 // carried any installation identity, cgroup or path.
 func TestObjectStoreIsNotOwned(t *testing.T) {
-	if r := ownedReason(labObjectStoreProcess(), false); r != "" {
+	cp := cpAccount(labCPID, labCPID)
+	if r := ownedReason(labObjectStoreProcess(), false, cp); r != "" {
 		t.Fatalf("object store treated as owned: %s", r)
 	}
 	for _, cg := range ownedCgroups {
@@ -35,7 +36,8 @@ func TestObjectStoreIsNotOwned(t *testing.T) {
 	}
 	cases := map[string]func(p *Process){
 		"node uid":              func(p *Process) { p.UIDs[2] = NodeUID },
-		"cp gid":                func(p *Process) { p.GIDs[0] = CPGID },
+		"cp gid":                func(p *Process) { p.GIDs[0] = labCPID },
+		"cp uid":                func(p *Process) { p.UIDs[1] = labCPID },
 		"forward gid":           func(p *Process) { p.GIDs[3] = ForwardGID },
 		"node unit cgroup":      func(p *Process) { p.Cgroup = "/system.slice/" + NodeUnit + "/x" },
 		"runtime cgroup":        func(p *Process) { p.Cgroup = "/agents-cloud-m0/vm" },
@@ -47,7 +49,7 @@ func TestObjectStoreIsNotOwned(t *testing.T) {
 	for name, mutate := range cases {
 		p := labObjectStoreProcess()
 		mutate(&p)
-		if ownedReason(p, false) == "" {
+		if ownedReason(p, false, cp) == "" {
 			t.Errorf("%s: look-alike not treated as owned", name)
 		}
 	}

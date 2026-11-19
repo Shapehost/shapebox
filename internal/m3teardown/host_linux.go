@@ -424,10 +424,9 @@ func readOptional(path string) (string, error) {
 	return string(b), err
 }
 
-func (linuxHost) Account(ctx context.Context, name string) (AccountState, error) {
+func (linuxHost) Account(ctx context.Context, spec AccountSpec) (AccountState, error) {
 	var a AccountState
-	spec, ok := accountSpec(name)
-	if !ok {
+	if !fixedAccount(spec) {
 		return a, errors.New("account outside teardown scope")
 	}
 	passwd, err := run(ctx, 20*time.Second, 4<<20, "/usr/bin/getent", "passwd")
@@ -465,7 +464,7 @@ func (linuxHost) PasswdNames(ctx context.Context) ([]string, error) {
 }
 
 func (linuxHost) RemoveAccount(ctx context.Context, kind, name string) error {
-	if _, ok := accountSpec(name); !ok {
+	if !fixedAccountName(name) {
 		return errors.New("account action outside teardown scope")
 	}
 	var err error
@@ -528,7 +527,10 @@ func decodeOne(b []byte, out any) error {
 
 func (linuxHost) Catalog(ctx context.Context) (DatabaseCatalog, error) {
 	var c DatabaseCatalog
-	b, err := psql(ctx, "postgres", catalogSQL)
+	if !dbIdent.MatchString(DatabaseName) || !dbIdent.MatchString(DatabaseRole) {
+		return c, errors.New("database identity invalid")
+	}
+	b, err := psql(ctx, "postgres", catalogSQL())
 	if err != nil {
 		return c, err
 	}
