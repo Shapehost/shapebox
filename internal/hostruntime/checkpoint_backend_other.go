@@ -10,6 +10,6 @@ import (
 func CurrentCheckpointCompatibility(context.Context, Profile) (checkpoint.Compatibility, error) {
 	return checkpoint.Compatibility{}, ErrRecoveryRequired
 }
-func startCheckpointPersistentSession(context.Context, Profile, string, string, checkpoint.Manifest, string) (persistentBackend, error) {
+func startCheckpointPersistentSession(context.Context, Profile, string, string, checkpoint.Manifest, string, func(context.Context, Profile) (checkpoint.Compatibility, error)) (persistentBackend, error) {
 	return nil, ErrRecoveryRequired
 }
