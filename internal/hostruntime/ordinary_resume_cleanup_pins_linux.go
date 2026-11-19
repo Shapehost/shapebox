@@ -141,10 +141,10 @@ func ordinaryCleanupRemoveTree(ctx context.Context, root int, c OrdinaryResumeCl
 		if got != want {
 			return ErrRecoveryRequired
 		}
-		if err = unix.Unlinkat(dir, leaf, flags); err != nil {
+		if err = durableNamespace(unlinkKind(flags), "payload:"+name, func() error { return unix.Unlinkat(dir, leaf, flags) }); err != nil {
 			return err
 		}
-		if err = unix.Fsync(dir); err != nil {
+		if err = durableSyncDir(dir, "payload-dir:"+name); err != nil {
 			return err
 		}
 		if hook != nil {
@@ -153,5 +153,5 @@ func ordinaryCleanupRemoveTree(ctx context.Context, root int, c OrdinaryResumeCl
 			}
 		}
 	}
-	return unix.Fsync(parent)
+	return durableSyncDir(parent, "cleanup-parent")
 }

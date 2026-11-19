@@ -54,14 +54,14 @@ func readRebootJournal(dirfd int, name string, out any) error {
 	if e != nil || string(raw) != string(canonical) {
 		return ErrRecoveryRequired
 	}
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, "read:"+name); e != nil {
 		return e
 	}
 	var after, named unix.Stat_t
 	if unix.Fstat(fd, &after) != nil || unix.Fstatat(dirfd, name, &named, unix.AT_SYMLINK_NOFOLLOW) != nil || !inventorySameStat(st, after) || !inventorySameStat(st, named) {
 		return ErrRecoveryRequired
 	}
-	return unix.Fsync(dirfd)
+	return durableSyncDir(dirfd, "read:"+name)
 }
 
 func retireRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error)) (RebootRetirementResult, error) {
@@ -156,12 +156,16 @@ func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPo
 		}
 		// Retained root/fleet/owner locks still exclude all ordinary writers here.
 		created := false
-		if e = unix.Mkdirat(statefd, rebootRootKey(root), 0700); e == nil {
+		if e = durableNamespace("mkdir", "reboot-root", func() error { return unix.Mkdirat(statefd, rebootRootKey(root), 0700) }); e == nil {
 			created = true
-			if e = unix.Fsync(statefd); e != nil {
-				return e
-			}
 		} else if !os.IsExist(e) {
+			return e
+		}
+		// The registry directory's own entry must be durable before anything
+		// inside it counts, including on replay: a run that died (or whose
+		// fsync failed) after mkdir leaves a name a power cut can remove
+		// together with every fence, intent and result published in it.
+		if e = durableSyncDir(statefd, "reboot-root"); e != nil {
 			return e
 		}
 		dirfd, e := unix.Openat(statefd, rebootRootKey(root), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
@@ -421,19 +425,19 @@ func writeRebootJournalWithHook(dirfd int, name string, value any, hook func(str
 	}
 	f := os.NewFile(uintptr(fd), name)
 	reached("opened")
-	if _, e = f.Write(raw); e != nil {
+	if _, e = durableWriter(f, "reboot:"+name).Write(raw); e != nil {
 		f.Close()
 		return e
 	}
 	reached("written")
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, "reboot:"+name); e != nil {
 		f.Close()
 		return e
 	}
 	reached("file_synced")
 	// Publish only complete, fsynced bytes. A crash before exclusive linking
 	// leaves no named partial intent that could permanently poison replay.
-	if e = unix.Linkat(fd, "", dirfd, name, unix.AT_EMPTY_PATH); e != nil {
+	if e = durableNamespace("link", "reboot:"+name, func() error { return unix.Linkat(fd, "", dirfd, name, unix.AT_EMPTY_PATH) }); e != nil {
 		f.Close()
 		return e
 	}
@@ -441,7 +445,7 @@ func writeRebootJournalWithHook(dirfd int, name string, value any, hook func(str
 	if e = f.Close(); e != nil {
 		return e
 	}
-	if e = unix.Fsync(dirfd); e != nil {
+	if e = durableSyncDir(dirfd, "reboot:"+name); e != nil {
 		return e
 	}
 	reached("directory_synced")

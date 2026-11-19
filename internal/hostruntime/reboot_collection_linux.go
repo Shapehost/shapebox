@@ -136,6 +136,13 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	}
 	rootFence := rebootRootFence{1, p.NodeID, c.Registration.Root}
 	if registered {
+		// The registry entry may have been created by a run that died, or
+		// whose fsync failed, right after mkdir. Its name must be durable
+		// before any fence, intent or result in it counts and before the
+		// collection removes anything on their strength.
+		if e = durableSyncDir(statefd, "reboot-root"); e != nil {
+			return empty, e
+		}
 		var fence rebootRootFence
 		if e = readRebootJournal(dirfd, "root.json", &fence); os.IsNotExist(e) && c.Version == 2 {
 			// A crash after this collection created the registry entry may
@@ -178,10 +185,10 @@ func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in Reboo
 	// graph, and before the collection intent.
 	publish := func() error {
 		if !registered {
-			if e := unix.Mkdirat(statefd, key, 0700); e != nil {
+			if e := durableNamespace("mkdir", "reboot-root", func() error { return unix.Mkdirat(statefd, key, 0700) }); e != nil {
 				return ErrRecoveryRequired
 			}
-			if e := unix.Fsync(statefd); e != nil {
+			if e := durableSyncDir(statefd, "reboot-root"); e != nil {
 				return e
 			}
 			if e := openRegistry(); e != nil {

@@ -355,6 +355,7 @@ func TestOrdinaryCleanupCrashChild(t *testing.T) {
 	m := &PersistentManager{ctx: ctx, p: input.OwnerProfile}
 	f := &PersistentFleet{ctx: ctx, p: input.RootProfile, dir: input.FleetDirectory, managers: map[string]*PersistentManager{input.Command.DiskOwnerOperationID: m}, limits: FleetLimits{UIDBase: m.p.UID, GIDBase: m.p.GID}}
 	e := prepareOrdinaryCleanupDisk(t, f, input.Command)
+	armJournalDeath(t)
 	_, err = f.executeOrdinaryResumeCleanup(ctx, e, func(stage string) error {
 		if stage == input.Boundary {
 			os.Exit(42)

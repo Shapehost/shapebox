@@ -136,7 +136,7 @@ func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicat
 		if n == 0 {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, name), true)
+		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		var r publicationAllocation
 		if e != nil || decode(raw, &r) != nil || r.Version != 1 || r.Attempt != n || r.DirectoryInode == 0 || r.UID != p.UID || r.GID != p.GID || r.Pair.CommandSHA256 != s.Restore.CommandSHA256 || r.Pair.Root.Inode == 0 || r.Pair.Data.Inode == 0 || r.Pair.Root.Inode == r.Pair.Data.Inode || r.Pair.Root.Device != r.DirectoryDevice || r.Pair.Data.Device != r.DirectoryDevice || r.Pair.Root.Bytes != s.Source.Snapshot.Root.Bytes || r.Pair.Data.Bytes != s.Source.Snapshot.Data.Bytes || r.Pair.Root.SHA256 != s.Source.Snapshot.Root.SHA256 || r.Pair.Data.SHA256 != s.Source.Snapshot.Data.SHA256 {
 			return nil, ErrRecoveryRequired
@@ -145,6 +145,10 @@ func readPublicationAllocations(p Profile, s PublicationRestoreSpec) ([]publicat
 			records[n] = map[string]publicationAllocation{}
 		}
 		records[n][kind] = r
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if e := syncDir(dir); e != nil {
+		return nil, e
 	}
 	out := make([]publicationAllocationState, 0, len(records))
 	for n := 1; n <= len(records); n++ {

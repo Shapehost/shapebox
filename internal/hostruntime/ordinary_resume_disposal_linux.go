@@ -322,14 +322,14 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 		if err = s.revalidate(ctx); err != nil {
 			return out, err
 		}
-		if err = unix.Renameat2(s.source, id, s.quarantine, id, unix.RENAME_NOREPLACE); err != nil {
+		if err = durableNamespace("rename", "quarantine", func() error { return unix.Renameat2(s.source, id, s.quarantine, id, unix.RENAME_NOREPLACE) }); err != nil {
 			return out, err
 		}
 		s.quarantined = true
-		if err = unix.Fsync(s.source); err != nil {
+		if err = durableSyncDir(s.source, "quarantine-source"); err != nil {
 			return out, err
 		}
-		if err = unix.Fsync(s.quarantine); err != nil {
+		if err = durableSyncDir(s.quarantine, "quarantine"); err != nil {
 			return out, err
 		}
 		// Rename changes only the root directory ctime. Pin that exact change before
@@ -339,6 +339,18 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 			return out, ErrRecoveryRequired
 		}
 		s.tree.objects[0].object.CtimeNS = st.Ctim.Nano()
+	} else {
+		// Replay found the tree already quarantined. The earlier rename may
+		// have outlived its process or a failed fsync, so make it durable
+		// before payload unlinks and the receipt depend on it.
+		if err = durableSyncDir(s.source, "quarantine-source"); err != nil {
+			return out, err
+		}
+		if s.quarantine >= 0 {
+			if err = durableSyncDir(s.quarantine, "quarantine"); err != nil {
+				return out, err
+			}
+		}
 	}
 	if err = boundary("quarantine_renamed"); err != nil {
 		return out, err
@@ -383,10 +395,10 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 		if got != expected {
 			return out, ErrRecoveryRequired
 		}
-		if err = unix.Unlinkat(parent, leaf, flags); err != nil {
+		if err = durableNamespace(unlinkKind(flags), "payload:"+name, func() error { return unix.Unlinkat(parent, leaf, flags) }); err != nil {
 			return out, err
 		}
-		if err = unix.Fsync(parent); err != nil {
+		if err = durableSyncDir(parent, "payload-dir:"+name); err != nil {
 			return out, err
 		}
 		if err = boundary("after_unlink_" + name); err != nil {
@@ -397,7 +409,7 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 	if unix.Fstatat(s.quarantine, id, &st, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 		return out, ErrRecoveryRequired
 	}
-	if err = unix.Fsync(s.quarantine); err != nil {
+	if err = durableSyncDir(s.quarantine, "quarantine"); err != nil {
 		return out, err
 	}
 	s.tree.Close()

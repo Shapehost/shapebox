@@ -59,7 +59,7 @@ func readPublicationImportAborts(workspace string) (map[string]publicationImport
 			return nil, ErrRecoveryRequired
 		}
 		op := name[:32]
-		raw, e := readJournalMode(filepath.Join(dir, name), true)
+		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		if e != nil {
 			return nil, e
 		}
@@ -81,6 +81,10 @@ func readPublicationImportAborts(workspace string) (map[string]publicationImport
 			return nil, ErrRecoveryRequired
 		}
 		out[op] = s
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if e := syncDir(dir); e != nil {
+		return nil, e
 	}
 	if len(out) > 1024 {
 		return nil, ErrRecoveryRequired

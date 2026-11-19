@@ -50,9 +50,11 @@ func TestTransitionTerminalCrashChild(t *testing.T) {
 		} else {
 			e = prepareTransitionNeverFixture(t, f, in.Command)
 		}
+		armJournalDeath(t)
 		_, err = f.executeTransitionNeverTerminal(context.Background(), e, hook)
 	} else {
 		e := prepareTransitionDisposalFixture(t, f, *in.Disposal)
+		armJournalDeath(t)
 		_, err = f.disposeTransitionCopy(context.Background(), e, hook)
 	}
 	t.Fatalf("crash boundary not reached: %v", err)

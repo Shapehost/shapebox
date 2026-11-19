@@ -119,7 +119,7 @@ func retirementTree(ctx context.Context, parent int, name string, uid uint32) (*
 		// A historical partial clone may have failed before its original fsync.
 		// Establish data and child-entry durability during preparation, never
 		// by spending the short mutation grant on potentially slow writeback.
-		if e := unix.Fsync(fd); e != nil {
+		if e := durableSyncFD(fd, "pin:"+name); e != nil {
 			return e
 		}
 		var after unix.Stat_t

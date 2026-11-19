@@ -223,6 +223,7 @@ func TestClaimedRetirementCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := prepareClaimedFixture(t, f, in.Command)
+	armJournalDeath(t)
 	_, err = f.retireCheckpointResume(context.Background(), execution, func(point string) error {
 		if point == in.Boundary {
 			os.Exit(93)

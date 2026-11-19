@@ -96,7 +96,7 @@ func snapshotRestoreReferencesAbsent(workspace, id string) error {
 		if f.IsDir() || len(f.Name()) != 37 || !operationPattern.MatchString(f.Name()[:32]) || f.Name()[32:] != ".json" {
 			return ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, f.Name()), true)
+		raw, e := readJournalFile(filepath.Join(dir, f.Name()), true)
 		var r snapshotRestoreRecord
 		if e != nil || decode(raw, &r) != nil || !r.valid() || r.Spec.OperationID != f.Name()[:32] {
 			return ErrRecoveryRequired
@@ -109,7 +109,8 @@ func snapshotRestoreReferencesAbsent(workspace, id string) error {
 			return ErrBusy
 		}
 	}
-	return nil
+	// One directory barrier for every record read above (see scanJournal).
+	return syncDir(dir)
 }
 func (f *PersistentFleet) RestoreSnapshot(ctx context.Context, s SnapshotRestoreSpec) (PersistentStatus, error) {
 	f.mu.Lock()

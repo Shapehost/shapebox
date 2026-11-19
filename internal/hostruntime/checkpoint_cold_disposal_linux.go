@@ -262,12 +262,12 @@ func removeColdDisposalFiles(ctx context.Context, p Profile, c CheckpointColdRec
 			unix.Close(fd)
 			return openErr
 		}
-		err = unix.Unlinkat(fd, file.Name, 0)
+		err = durableNamespace("unlink", "payload:"+file.Name, func() error { return unix.Unlinkat(fd, file.Name, 0) })
 		if err == unix.ENOENT {
 			err = nil
 		}
 		if err == nil {
-			err = unix.Fsync(fd)
+			err = durableSyncDir(fd, "payload-dir:"+file.Name)
 		}
 		unix.Close(fd)
 		if err != nil {
@@ -291,12 +291,12 @@ func removeColdDisposalFiles(ctx context.Context, p Profile, c CheckpointColdRec
 			unix.Close(parent)
 			return ErrRecoveryRequired
 		}
-		err = unix.Unlinkat(parent, components[i], unix.AT_REMOVEDIR)
+		err = durableNamespace("rmdir", "payload:"+components[i], func() error { return unix.Unlinkat(parent, components[i], unix.AT_REMOVEDIR) })
 		if err == unix.ENOENT {
 			err = nil
 		}
 		if err == nil {
-			err = unix.Fsync(parent)
+			err = durableSyncDir(parent, "payload-dir:"+components[i])
 		}
 		unix.Close(parent)
 		if err != nil {

@@ -108,7 +108,7 @@ func readRestartLineage(workspace string) (restartLineage, error) {
 		if suffix == "" || !operationPattern.MatchString(id) {
 			return out, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, name), true)
+		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		if e != nil {
 			return out, e
 		}

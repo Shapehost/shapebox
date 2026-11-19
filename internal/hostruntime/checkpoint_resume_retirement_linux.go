@@ -449,12 +449,18 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		if unix.Fstatat(s.sourceParent, id, &actual, unix.AT_SYMLINK_NOFOLLOW) != nil || uint64(actual.Dev) != s.plan.Objects[0].Device || actual.Ino != s.plan.Objects[0].Inode {
 			return z, ErrRecoveryRequired
 		}
-		if err := unix.Renameat2(s.sourceParent, id, s.quarantineParent, id, unix.RENAME_NOREPLACE); err != nil {
+		if err := durableNamespace("rename", "quarantine", func() error {
+			return unix.Renameat2(s.sourceParent, id, s.quarantineParent, id, unix.RENAME_NOREPLACE)
+		}); err != nil {
 			return z, err
 		}
-		if unix.Fsync(s.sourceParent) != nil || unix.Fsync(s.quarantineParent) != nil {
-			return z, ErrRecoveryRequired
-		}
+	}
+	// Both parents are fsynced on every pass, including a replay that found
+	// the tree already quarantined: the earlier rename may have outlived its
+	// process or failed fsync only in the page cache, and the receipt and
+	// ownership commit below must not outlive it.
+	if s.sourceParent >= 0 && durableSyncDir(s.sourceParent, "quarantine-source") != nil || s.quarantineParent >= 0 && durableSyncDir(s.quarantineParent, "quarantine") != nil {
+		return z, ErrRecoveryRequired
 	}
 	if len(s.tree.objects) > 0 {
 		var destination, held unix.Stat_t
@@ -531,7 +537,12 @@ func retirementWriteExactFrom(root int, dir, name string, v any, staging string)
 		if err != nil || json.Compact(&compact, raw) != nil || !bytes.Equal(compact.Bytes(), expected) {
 			return ErrRecoveryRequired
 		}
-		return nil
+		// Replay: the bytes were fsynced before the no-replace rename, but the
+		// rename itself is durable only after dst is fsynced. A writer that
+		// died, or whose dst fsync failed, left a name that a power cut may
+		// remove; callers go on to quarantine, unlink payload or report
+		// success on the strength of this record.
+		return durableSyncDir(dst, "replay:"+name)
 	}
 	if e != unix.ENOENT {
 		return e
@@ -542,7 +553,7 @@ func retirementEnsureDirectory(root int, name string) (int, error) {
 	if name != "ordinary-resume-disposals" && name != "ordinary-resume-quarantine" && name != "ordinary-resume-recovery" && name != "checkpoint-resume-retirements" && name != "checkpoint-resume-quarantine" && name != "checkpoint-resume-disposals" {
 		return -1, ErrInvalid
 	}
-	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {
+	if e := durableNamespace("mkdir", "ensure:"+name, func() error { return unix.Mkdirat(root, name, 0700) }); e != nil && e != unix.EEXIST {
 		return -1, e
 	}
 	fd, e := deleteOpen(root, name)
@@ -554,7 +565,7 @@ func retirementEnsureDirectory(root int, name string) (int, error) {
 		unix.Close(fd)
 		return -1, ErrRecoveryRequired
 	}
-	if e = unix.Fsync(root); e != nil {
+	if e = durableSyncDir(root, "ensure:"+name); e != nil {
 		unix.Close(fd)
 		return -1, e
 	}
@@ -663,8 +674,16 @@ func retirementAtomicPublishFrom(root, dst int, staging, name string, v any) err
 	}
 	defer unix.Close(src)
 	temp := ".publish-" + name + ".tmp"
-	fd, e := unix.Openat(src, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
+	fd := -1
+	e = durableNamespace("create", "staging:"+name, func() error {
+		var err error
+		fd, err = unix.Openat(src, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
+		return err
+	})
 	if e != nil {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
 		return e
 	}
 	f := os.NewFile(uintptr(fd), temp)
@@ -677,25 +696,28 @@ func retirementAtomicPublishFrom(root, dst int, staging, name string, v any) err
 	if e != nil {
 		return e
 	}
-	if e = f.Truncate(0); e != nil {
+	// A staging file left by a failed attempt is truncated and rewritten, so
+	// its fsync covers freshly dirtied pages; a failed data fsync is never
+	// retried on the same pages.
+	if e = durableTruncate(f, 0, "staging:"+name); e != nil {
 		return e
 	}
-	if _, e = f.WriteAt(raw, 0); e != nil {
+	if _, e = durableWriteAt(f, raw, 0, "staging:"+name); e != nil {
 		return e
 	}
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, "staging:"+name); e != nil {
 		return e
 	}
-	if e = unix.Fsync(src); e != nil {
+	if e = durableSyncDir(src, "staging-dir:"+name); e != nil {
 		return e
 	}
-	if e = unix.Renameat2(src, temp, dst, name, unix.RENAME_NOREPLACE); e != nil {
+	if e = durableNamespace("rename", "publish:"+name, func() error { return unix.Renameat2(src, temp, dst, name, unix.RENAME_NOREPLACE) }); e != nil {
 		return e
 	}
-	if e = unix.Fsync(dst); e != nil {
+	if e = durableSyncDir(dst, "publish:"+name); e != nil {
 		return e
 	}
-	return unix.Fsync(src)
+	return durableSyncDir(src, "staging-dir:"+name)
 }
 
 func retirementNetworkAbsent(ctx context.Context, p Profile, c ResumeCommand) error {

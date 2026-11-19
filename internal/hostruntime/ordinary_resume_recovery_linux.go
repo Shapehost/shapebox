@@ -85,7 +85,17 @@ func ordinaryReadAt(root int, dir, name string, out any) error {
 	if err != nil {
 		return err
 	}
-	return decode(raw, out)
+	if err = decode(raw, out); err != nil {
+		return err
+	}
+	// Records are published by fsynced no-replace renames, but a writer whose
+	// destination fsync failed (or that died before it) leaves a name a power
+	// cut may remove. Lookups report success and executors act on what this
+	// returns, so make the entry durable first.
+	if err = durableSyncFile(f, "read:"+name); err != nil {
+		return err
+	}
+	return durableSyncDir(parent, "read:"+name)
 }
 func ordinaryStrictExecutorsAbsent(c OrdinaryResumeRecoveryCommand) error {
 	// Any occupant, including a reused PID, is a refusal. Never signal it.

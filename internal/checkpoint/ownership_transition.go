@@ -247,8 +247,14 @@ func (s *Store) claimTransitionResume(ctx context.Context, id, pin string, proof
 	return out, fresh, err
 }
 
-// LookupTransitionOwnership returns only durable ownership evidence, never new
-// launch authority. Ordinary consumers continue to fail closed on version 3.
+// LookupTransitionOwnership is a plain read of the current (volatile) transition
+// ownership record, like Ownership. It issues no fsync, so its result is not a
+// durability statement: a record whose rename or directory fsync was
+// interrupted may still be visible here and lost by a power cut. It never
+// grants new launch authority. Callers act only through mutating calls
+// (ClaimTransitionResume, RecordTransition*, RetireTransition, the collectors),
+// which make the record durable before reporting success. Ordinary consumers
+// continue to fail closed on version 3.
 func (s *Store) LookupTransitionOwnership(ctx context.Context, id, pin string) (TransitionOwnership, bool, error) {
 	var out TransitionOwnership
 	found := false

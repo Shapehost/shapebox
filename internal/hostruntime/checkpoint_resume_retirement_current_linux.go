@@ -165,7 +165,7 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 		if suffix != ".capture.json" {
 			continue
 		}
-		capture, err := readQualificationProvenance(root, id)
+		capture, err := readQualificationProvenanceData(root, id)
 		if err != nil {
 			return zero, empty, err
 		}
@@ -179,6 +179,10 @@ func (f *PersistentFleet) currentRetirementCapture(ctx context.Context, root *qu
 	}
 	if match.Version == 0 {
 		return zero, empty, ErrNotFound
+	}
+	// One directory barrier for every capture read above (see scanJournal).
+	if err := qualificationCaptureBarrier(root); err != nil {
+		return zero, empty, err
 	}
 	env, err := match.EnvironmentForCompatibility(match.RootCompatibility)
 	if err != nil {

@@ -247,7 +247,7 @@ func readPool(workspace string) (map[string]poolEntry, error) {
 		if kind == "" || !operationPattern.MatchString(id) {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, name), true)
+		raw, e := readJournalFile(filepath.Join(dir, name), true)
 		if e != nil {
 			return nil, e
 		}

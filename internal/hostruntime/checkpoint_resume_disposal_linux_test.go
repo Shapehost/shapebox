@@ -252,6 +252,7 @@ func TestResumeDisposalCrashChild(t *testing.T) {
 		t.Fatal(err)
 	}
 	execution := prepareDisposalFixture(t, f, in.Command)
+	armJournalDeath(t)
 	_, err = f.disposeCheckpointResume(context.Background(), execution, func(point string) error {
 		if point == in.Boundary {
 			os.Exit(93)

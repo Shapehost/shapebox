@@ -300,6 +300,7 @@ func TestOrdinaryDisposalCrashChild(t *testing.T) {
 	owner := input.Command.Recovery.Command.Resume.Manifest.Source.DiskOwnerOperationID
 	f := &PersistentFleet{ctx: ctx, p: input.RootProfile, dir: input.FleetDirectory, managers: map[string]*PersistentManager{owner: m}, limits: FleetLimits{UIDBase: m.p.UID, GIDBase: m.p.GID}}
 	e := prepareOrdinaryDisposalDisk(t, f, input.Command)
+	armJournalDeath(t)
 	_, err = f.executeOrdinaryResumeDisposal(ctx, e, func(point string) error {
 		if point == input.Boundary {
 			os.Exit(42)

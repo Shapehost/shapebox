@@ -137,7 +137,7 @@ func ordinaryDisposalTree(ctx context.Context, parent int, name string, uid uint
 		// Establish data and child-entry durability during preparation, never
 		// by spending the short mutation grant on potentially slow writeback.
 		if st.Mode&unix.S_IFMT == unix.S_IFREG || st.Mode&unix.S_IFMT == unix.S_IFDIR {
-			if e := unix.Fsync(fd); e != nil {
+			if e := durableSyncFD(fd, "pin:"+name); e != nil {
 				return e
 			}
 		}

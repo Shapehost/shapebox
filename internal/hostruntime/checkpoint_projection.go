@@ -107,6 +107,13 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 	if !g.present {
 		return g, nil
 	}
+	// Every record below is evidence for a replay, a lookup that reports
+	// success, or a later launch or deletion. Each file's bytes are fsynced as
+	// it is read; this barrier makes every name read below durable (callers
+	// hold the workspace lock, so the listing cannot grow underneath it).
+	if e = syncDir(dir); e != nil {
+		return g, e
+	}
 	for _, name := range names {
 		if e = ctx.Err(); e != nil {
 			return g, e
@@ -114,9 +121,9 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		var raw []byte
 		var err error
 		if strings.HasSuffix(name, ".resume-recovery.json") {
-			raw, err = readCheckpointCleanupFile(filepath.Join(dir, name))
+			raw, err = readCheckpointCleanupData(filepath.Join(dir, name))
 		} else {
-			raw, err = readJournalMode(filepath.Join(dir, name), true)
+			raw, err = readJournalFile(filepath.Join(dir, name), true)
 		}
 		if err != nil {
 			return g, err
