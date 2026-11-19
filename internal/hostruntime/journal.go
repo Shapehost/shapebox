@@ -124,7 +124,28 @@ func ownedByCurrentUser(s os.FileInfo) bool {
 	return ok && st.Uid == uint32(os.Geteuid())
 }
 func readJournal(path string) ([]byte, error) { return readJournalMode(path, true) }
+
+// readJournalMode with durable=true is a durability statement about the record
+// it returns: the file's bytes are fsynced and so is the directory entry that
+// names it. A writer that died (or whose fsync failed) between creating or
+// renaming the record and fsyncing its directory leaves a name that only the
+// page cache knows; a replay that trusted it without the directory barrier
+// could report success, launch or delete, and a power cut would then remove
+// the record it acted on. A failed fsync is returned, never retried here.
 func readJournalMode(path string, durable bool) ([]byte, error) {
+	b, e := readJournalFile(path, durable)
+	if e != nil || !durable {
+		return b, e
+	}
+	if e = syncDir(filepath.Dir(path)); e != nil {
+		return nil, e
+	}
+	return b, nil
+}
+
+// readJournalFile fsyncs only the file's data when durable is set; callers
+// reading a whole directory issue one directory barrier themselves.
+func readJournalFile(path string, durable bool) ([]byte, error) {
 	s, e := os.Lstat(path)
 	if e != nil {
 		return nil, e
@@ -144,7 +165,7 @@ func readJournalMode(path string, durable bool) ([]byte, error) {
 		return nil, e
 	}
 	defer f.Close()
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, "read:"+filepath.Base(path)); e != nil {
 		return nil, e
 	}
 	return b, nil
@@ -155,26 +176,48 @@ func syncDir(path string) error {
 		return e
 	}
 	defer f.Close()
-	return f.Sync()
+	return durableSyncDirFile(f, "dir:"+filepath.Base(path))
 }
 
-// Exclusive files intentionally remain on write/sync failure; next invocation fails closed.
+// writeExclusive publishes an immutable record in place with O_EXCL.
+// Exclusive files intentionally remain on write/sync failure; the next
+// invocation fails closed. A failed write or data fsync truncates the file to
+// zero bytes first: after a failed fsync Linux may have dropped the dirty
+// pages while the page cache still returns the full bytes, and a later fsync
+// of the same inode reports success. Without the truncation a replay that
+// compares bytes (or fsyncs on read) would accept a record that was never
+// durable. An empty record never decodes, so every reader fails closed.
 func writeExclusive(dir, name string, value any) error {
 	b, e := json.Marshal(value)
 	if e != nil {
 		return e
 	}
-	f, e := os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	var f *os.File
+	e = durableNamespace("create", "exclusive:"+name, func() error {
+		var err error
+		f, err = os.OpenFile(filepath.Join(dir, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+		return err
+	})
 	if e != nil {
+		if f != nil {
+			f.Close()
+		}
 		return e
 	}
-	if _, e = f.Write(b); e != nil {
+	poison := func(e error) error {
+		if te := durableTruncate(f, 0, "poison:"+name); te != nil {
+			// Cannot empty it: remove the name instead, so a replay rewrites
+			// the record rather than trusting unflushed bytes.
+			e = errors.Join(e, te, durableNamespace("unlink", "poison:"+name, func() error { return os.Remove(filepath.Join(dir, name)) }))
+		}
 		f.Close()
 		return e
 	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
+	if _, e = durableWriter(f, "exclusive:"+name).Write(b); e != nil {
+		return poison(e)
+	}
+	if e = durableSyncFile(f, "exclusive:"+name); e != nil {
+		return poison(e)
 	}
 	if e = f.Close(); e != nil {
 		return e

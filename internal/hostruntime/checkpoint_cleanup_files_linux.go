@@ -155,10 +155,10 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 		if e != nil || uint64(st.Dev) != file.Object.Device || st.Ino != file.Object.Inode || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size != file.Artifact.Bytes {
 			return ErrRecoveryRequired
 		}
-		if e = unix.Unlinkat(dir, file.Name, 0); e != nil {
+		if e = durableNamespace("unlink", "payload:"+file.Name, func() error { return unix.Unlinkat(dir, file.Name, 0) }); e != nil {
 			return e
 		}
-		if e = unix.Fsync(dir); e != nil {
+		if e = durableSyncDir(dir, "payload-dir:"+file.Name); e != nil {
 			return e
 		}
 	}
@@ -173,10 +173,10 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 		if e = unix.Fstatat(parent, base, &st, unix.AT_SYMLINK_NOFOLLOW); e != nil || st.Ino != object.Inode || uint64(st.Dev) != object.Device {
 			return ErrRecoveryRequired
 		}
-		if e = unix.Unlinkat(parent, base, unix.AT_REMOVEDIR); e != nil {
+		if e = durableNamespace("rmdir", "payload:"+base, func() error { return unix.Unlinkat(parent, base, unix.AT_REMOVEDIR) }); e != nil {
 			return e
 		}
-		return unix.Fsync(parent)
+		return durableSyncDir(parent, "payload-dir:"+base)
 	}
 	return nil
 }

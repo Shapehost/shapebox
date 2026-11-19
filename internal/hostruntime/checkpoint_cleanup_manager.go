@@ -25,7 +25,22 @@ func readCheckpointCleanupFile(path string) ([]byte, error) {
 	if e = unix.Fstat(fd, &st); e != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&0777 != 0600 || st.Uid != uint32(os.Geteuid()) || st.Nlink != 1 || st.Size < 1 || st.Size > checkpointCleanupMetadataLimit {
 		return nil, ErrRecoveryRequired
 	}
-	return io.ReadAll(io.LimitReader(f, checkpointCleanupMetadataLimit+1))
+	raw, e := io.ReadAll(io.LimitReader(f, checkpointCleanupMetadataLimit+1))
+	if e != nil {
+		return nil, e
+	}
+	// Every caller treats an existing record as committed evidence: a replay
+	// that reports success, or that retires, collects, drains or unlinks on
+	// its strength. The writer may have died before its fsyncs, or its
+	// directory fsync may have failed, so complete both barriers here before
+	// the record is trusted. A failed barrier is returned, never retried.
+	if e = durableSyncFile(f, "read:"+filepath.Base(path)); e != nil {
+		return nil, e
+	}
+	if e = syncDir(filepath.Dir(path)); e != nil {
+		return nil, e
+	}
+	return raw, nil
 }
 func checkpointCleanupMatches(c CheckpointCleanupCommand, p Profile, g checkpointProjection) bool {
 	return checkpointCleanupMatchesProfile(c, profileHash(p), g)

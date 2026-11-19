@@ -336,10 +336,10 @@ func (f *PersistentFleet) disposeTransitionCopy(ctx context.Context, e Transitio
 		if got != expected {
 			return z, ErrRecoveryRequired
 		}
-		if err = unix.Unlinkat(parent, leaf, flags); err != nil {
+		if err = durableNamespace(unlinkKind(flags), "payload:"+name, func() error { return unix.Unlinkat(parent, leaf, flags) }); err != nil {
 			return z, err
 		}
-		if err = unix.Fsync(parent); err != nil {
+		if err = durableSyncDir(parent, "payload-dir:"+name); err != nil {
 			return z, err
 		}
 		if err = boundary("after_unlink_" + name); err != nil {
@@ -350,7 +350,7 @@ func (f *PersistentFleet) disposeTransitionCopy(ctx context.Context, e Transitio
 	if unix.Fstatat(s.quarantine, id, &absent, unix.AT_SYMLINK_NOFOLLOW) != unix.ENOENT {
 		return z, ErrRecoveryRequired
 	}
-	if err = unix.Fsync(s.quarantine); err != nil {
+	if err = durableSyncDir(s.quarantine, "quarantine"); err != nil {
 		return z, err
 	}
 	// Drop all payload descriptors before publishing released storage authority.

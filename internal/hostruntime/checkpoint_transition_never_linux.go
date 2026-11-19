@@ -455,12 +455,18 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 		if unix.Fstatat(s.sourceParent, id, &actual, unix.AT_SYMLINK_NOFOLLOW) != nil || uint64(actual.Dev) != s.plan.Objects[0].Device || actual.Ino != s.plan.Objects[0].Inode {
 			return z, ErrRecoveryRequired
 		}
-		if err := unix.Renameat2(s.sourceParent, id, s.quarantineParent, id, unix.RENAME_NOREPLACE); err != nil {
+		if err := durableNamespace("rename", "quarantine", func() error {
+			return unix.Renameat2(s.sourceParent, id, s.quarantineParent, id, unix.RENAME_NOREPLACE)
+		}); err != nil {
 			return z, err
 		}
-		if unix.Fsync(s.sourceParent) != nil || unix.Fsync(s.quarantineParent) != nil {
-			return z, ErrRecoveryRequired
-		}
+	}
+	// Both parents are fsynced on every pass, including a replay that found
+	// the tree already quarantined: the earlier rename may have outlived its
+	// process or failed fsync only in the page cache, and the receipt and
+	// ownership commit below must not outlive it.
+	if s.sourceParent >= 0 && durableSyncDir(s.sourceParent, "quarantine-source") != nil || s.quarantineParent >= 0 && durableSyncDir(s.quarantineParent, "quarantine") != nil {
+		return z, ErrRecoveryRequired
 	}
 	if len(s.tree.objects) > 0 {
 		var destination, held unix.Stat_t
@@ -613,7 +619,7 @@ func transitionEnsureDirectory(root int, name string) (int, error) {
 	if name != "checkpoint-transition-predecessor-disposals" && name != "checkpoint-transition-ambiguous-disposals" && name != "checkpoint-transition-ambiguous-retirements" && name != "checkpoint-transition-ambiguous-quarantine" && name != "checkpoint-transition-retirements" && name != "checkpoint-transition-quarantine" && name != "checkpoint-transition-disposals" {
 		return -1, ErrInvalid
 	}
-	if e := unix.Mkdirat(root, name, 0700); e != nil && e != unix.EEXIST {
+	if e := durableNamespace("mkdir", "ensure:"+name, func() error { return unix.Mkdirat(root, name, 0700) }); e != nil && e != unix.EEXIST {
 		return -1, e
 	}
 	fd, e := deleteOpen(root, name)
@@ -625,7 +631,7 @@ func transitionEnsureDirectory(root int, name string) (int, error) {
 		unix.Close(fd)
 		return -1, ErrRecoveryRequired
 	}
-	if e = unix.Fsync(root); e != nil {
+	if e = durableSyncDir(root, "ensure:"+name); e != nil {
 		unix.Close(fd)
 		return -1, e
 	}

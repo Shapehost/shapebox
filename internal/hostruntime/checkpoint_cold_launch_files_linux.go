@@ -199,7 +199,7 @@ func removeColdOwnedFiles(ctx context.Context, p Profile, cold CheckpointColdRec
 	id := cold.Identity.OperationID
 	work, e := deleteOpen(parent, id)
 	if e == unix.ENOENT && replay {
-		return unix.Fsync(parent)
+		return durableSyncDir(parent, "payload-parent:"+id)
 	}
 	if e != nil {
 		return e
@@ -270,10 +270,10 @@ func removeColdOwnedFiles(ctx context.Context, p Profile, cold CheckpointColdRec
 			if x.Mode&unix.S_IFMT == unix.S_IFDIR {
 				flags = unix.AT_REMOVEDIR
 			}
-			e = unix.Unlinkat(fd, name, flags)
+			e = durableNamespace(unlinkKind(flags), "payload:"+name, func() error { return unix.Unlinkat(fd, name, flags) })
 		}
 		if e == nil {
-			e = unix.Fsync(fd)
+			e = durableSyncDir(fd, "payload-dir:"+name)
 		}
 		if owned {
 			unix.Close(fd)
@@ -292,10 +292,10 @@ func removeColdOwnedFiles(ctx context.Context, p Profile, cold CheckpointColdRec
 	if coldLaunchEntry("", st) != expected[""] {
 		return ErrRecoveryRequired
 	}
-	if e = unix.Unlinkat(parent, id, unix.AT_REMOVEDIR); e != nil {
+	if e = durableNamespace("rmdir", "payload:"+id, func() error { return unix.Unlinkat(parent, id, unix.AT_REMOVEDIR) }); e != nil {
 		return e
 	}
-	return unix.Fsync(parent)
+	return durableSyncDir(parent, "payload-parent:"+id)
 }
 
 func verifyColdLaunchDead(p PersistentOwnership, l LaunchedOwnership) error {

@@ -132,10 +132,10 @@ func ownershipDir(workspace string, create bool) (*os.File, *os.File, error) {
 		return fail(ErrRecoveryRequired)
 	}
 	if create {
-		if e = unix.Mkdirat(fd, "persistent-ownership", 0700); e != nil && e != unix.EEXIST {
+		if e = durableNamespace("mkdir", "ensure:persistent-ownership", func() error { return unix.Mkdirat(fd, "persistent-ownership", 0700) }); e != nil && e != unix.EEXIST {
 			return fail(e)
 		}
-		if e = work.Sync(); e != nil {
+		if e = durableSyncDirFile(work, "ensure:persistent-ownership"); e != nil {
 			return fail(e)
 		}
 	}
@@ -201,10 +201,10 @@ func ownershipRead(dir *os.File, name string, value any) error {
 	if e != nil || !bytes.Equal(canonical, b) {
 		return ErrRecoveryRequired
 	}
-	if e = f.Sync(); e != nil {
+	if e = durableSyncFile(f, "read:"+name); e != nil {
 		return e
 	}
-	return dir.Sync()
+	return durableSyncDirFile(dir, "read:"+name)
 }
 func ownershipWrite(dir *os.File, name string, value any) error {
 	b, e := json.Marshal(value)
@@ -227,7 +227,15 @@ func ownershipWrite(dir *os.File, name string, value any) error {
 	if !exists && len(entries) >= 2048 {
 		return ErrRecoveryRequired
 	}
-	fd, e := unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	fd := -1
+	e = durableNamespace("create", "ownership:"+name, func() error {
+		var err error
+		fd, err = unix.Openat(int(dir.Fd()), name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+		return err
+	})
+	if e != nil && fd >= 0 {
+		unix.Close(fd)
+	}
 	if errors.Is(e, unix.EEXIST) {
 		var existing json.RawMessage
 		if e = ownershipRead(dir, name, &existing); e != nil {
@@ -243,13 +251,22 @@ func ownershipWrite(dir *os.File, name string, value any) error {
 	}
 	f := os.NewFile(uintptr(fd), name)
 	defer f.Close()
-	if _, e = f.Write(b); e != nil {
+	// As in writeExclusive: a record whose write or data fsync failed is
+	// truncated, so the EEXIST replay above (which fsyncs again and compares
+	// bytes) can never accept bytes that a power cut may not preserve.
+	poison := func(e error) error {
+		if te := durableTruncate(f, 0, "poison:"+name); te != nil {
+			e = errors.Join(e, te, durableNamespace("unlink", "poison:"+name, func() error { return unix.Unlinkat(int(dir.Fd()), name, 0) }))
+		}
 		return e
 	}
-	if e = f.Sync(); e != nil {
-		return e
+	if _, e = durableWriter(f, "ownership:"+name).Write(b); e != nil {
+		return poison(e)
 	}
-	return dir.Sync()
+	if e = durableSyncFile(f, "ownership:"+name); e != nil {
+		return poison(e)
+	}
+	return durableSyncDirFile(dir, "ownership:"+name)
 }
 func writePersistentPrepared(workspace string, r PersistentOwnership) error {
 	if e := r.Validate(); e != nil {

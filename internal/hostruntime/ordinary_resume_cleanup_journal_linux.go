@@ -17,7 +17,7 @@ const ordinaryCleanupJournalDirectory = OrdinaryResumeCleanupFamily
 
 func ordinaryCleanupDirectory(root int, create bool) (int, error) {
 	if create {
-		if err := unix.Mkdirat(root, ordinaryCleanupJournalDirectory, 0700); err != nil && err != unix.EEXIST {
+		if err := durableNamespace("mkdir", "ensure:"+ordinaryCleanupJournalDirectory, func() error { return unix.Mkdirat(root, ordinaryCleanupJournalDirectory, 0700) }); err != nil && err != unix.EEXIST {
 			return -1, err
 		}
 	}
@@ -26,7 +26,7 @@ func ordinaryCleanupDirectory(root int, create bool) (int, error) {
 		return -1, err
 	}
 	if create {
-		if err = unix.Fsync(root); err != nil {
+		if err = durableSyncDir(root, "ensure:"+ordinaryCleanupJournalDirectory); err != nil {
 			unix.Close(fd)
 			return -1, err
 		}
@@ -59,7 +59,14 @@ func ordinaryCleanupRead(root int, name string, out any) error {
 	if len(raw) > ordinaryCleanupJournalMaxBytes || decode(raw, out) != nil {
 		return ErrRecoveryRequired
 	}
-	return nil
+	// Lookups report success and executors unlink payload on the strength of
+	// these records. Each was published by a fsynced no-replace rename, but a
+	// writer whose directory fsync failed (or that died before it) leaves a
+	// name a power cut may remove: make the entry durable first.
+	if err = durableSyncFile(f, "read:"+name); err != nil {
+		return err
+	}
+	return durableSyncDir(dir, "read:"+name)
 }
 
 // Writes are immutable no-replace publications. Only unpublished staging is
@@ -83,14 +90,22 @@ func ordinaryCleanupWrite(root int, name string, value any) error {
 		if !bytes.Equal(existing, raw) {
 			return ErrRecoveryRequired
 		}
-		return unix.Fsync(dir)
+		return durableSyncDir(dir, "replay:"+name)
 	}
 	if !os.IsNotExist(err) {
 		return err
 	}
 	temp := ".publish-" + name + ".tmp"
-	fd, err := unix.Openat(dir, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
+	fd := -1
+	err = durableNamespace("create", "staging:"+name, func() error {
+		var e error
+		fd, e = unix.Openat(dir, temp, unix.O_RDWR|unix.O_CREAT|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0600)
+		return e
+	})
 	if err != nil {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
 		return err
 	}
 	f := os.NewFile(uintptr(fd), temp)
@@ -99,20 +114,20 @@ func ordinaryCleanupWrite(root int, name string, value any) error {
 	if unix.Fstat(fd, &st) != nil || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Mode&07777 != 0600 || st.Uid != 0 || st.Nlink != 1 {
 		return ErrRecoveryRequired
 	}
-	if err = f.Truncate(0); err != nil {
+	if err = durableTruncate(f, 0, "staging:"+name); err != nil {
 		return err
 	}
-	if _, err = f.WriteAt(raw, 0); err != nil {
+	if _, err = durableWriteAt(f, raw, 0, "staging:"+name); err != nil {
 		return err
 	}
-	if err = f.Sync(); err != nil {
+	if err = durableSyncFile(f, "staging:"+name); err != nil {
 		return err
 	}
-	if err = unix.Fsync(dir); err != nil {
+	if err = durableSyncDir(dir, "staging-dir:"+name); err != nil {
 		return err
 	}
-	if err = unix.Renameat2(dir, temp, dir, name, unix.RENAME_NOREPLACE); err != nil {
+	if err = durableNamespace("rename", "publish:"+name, func() error { return unix.Renameat2(dir, temp, dir, name, unix.RENAME_NOREPLACE) }); err != nil {
 		return err
 	}
-	return unix.Fsync(dir)
+	return durableSyncDir(dir, "publish:"+name)
 }

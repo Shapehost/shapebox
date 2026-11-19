@@ -413,6 +413,8 @@ func writeColdRecoveryExact(dir, name string, value any) error {
 		if !bytes.Equal(existing, raw) {
 			return ErrRecoveryRequired
 		}
+		// Replay: readCheckpointCleanupFile fsynced the record and its
+		// directory, so the step is durable before it is reported.
 		return nil
 	}
 	if !os.IsNotExist(e) {
