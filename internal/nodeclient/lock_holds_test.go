@@ -146,6 +146,7 @@ func newLockHarness(t *testing.T, hold string, autoQualification bool) *lockHarn
 			h.holdAt(r.Context(), "rotate")
 			json.NewEncoder(w).Encode(issuedIdentity{NodeID: lockHoldNode, CertificatePEM: string(issue(input["csr_pem"])), CAPEM: string(ca)})
 		case "/v1/nodes/rotate/ack":
+			h.holdAt(r.Context(), "rotate_ack")
 			json.NewEncoder(w).Encode(map[string]bool{"acknowledged": true})
 		case "/v1/nodes/terminal-relay":
 			sum := sha256.Sum256(r.TLS.PeerCertificates[0].Raw)
