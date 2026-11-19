@@ -197,6 +197,142 @@ All runs use `golang:1.27.3` with the source streamed, in a `--privileged` conta
   - The model walk must not perturb the fixtures. With plain `os.ReadDir`/`os.ReadFile`, three fixtures refused. A single read of any one path did not reproduce it, so the trigger is not pinned; with `O_NOATIME` reads none refuses.
 - **No lab.** Helper and VMM boundaries under load, and real power cuts, remain lab items.
 
+## Independent review (2026-11-19)
+
+**Verdict:** D1–D6 are correct, and all but two of the rows are revert-sensitive (the two gaps are listed under follow-ups). The review fixed two things on the branch. First, a performance regression that D1 introduced in directory scans. Second, the same D1/D4 defect class in qualification provenance records, which gate transition launches.
+
+### R1. D1 cost: one directory barrier per scan, not per record
+
+D1 made `readJournalMode(path, true)` fsync the record's directory as well as the record. Ten scan loops call it once per record in the same directory:
+
+- fleet entries, on every fleet operation, under `f.mu`;
+- the smoke journal (`scanJournal`, up to 2048 records);
+- the network pool and the restart lineage;
+- the snapshot store, export, restore-reference and publication import/allocation scans;
+- the resume fence.
+
+On ext4, `fsync` of a directory always calls `ext4_force_commit`, a full jbd2 commit. Fast commit does not apply to directories. On XFS a directory fsync forces the log.
+
+Benchmark: 200 records on the Docker VM's ext4-backed overlay, with a background writer emulating VM I/O. The PR head's per-record barrier took 160–210 ms, against 25–36 ms before the PR and 25–36 ms with the fix. With no background writer it was 24 ms against 17–22 ms. Extrapolated, the 2048-record journal costs about 1.6 s more per scan on a busy host.
+
+**Fix.** Scans read with `readJournalFile` (the file fsync is kept) and call `syncDir(dir)` once, after the last read and before any record is trusted. That is the same guarantee: a directory fsync persists the directory's current listing, which contains every name read, because callers hold the profile or fleet lock. The projection already did this, but it barriered before its reads. Its `.resume-recovery.json` reads now use `readCheckpointCleanupData`, so they no longer add a barrier per record. `readPool` and `readRestartLineage` already ended in `syncDir(dir)`, so only their per-record barriers were dropped.
+
+A per-process "fsync each directory once" cache was rejected. A record created later by another process, or left by a dead writer, would never be covered.
+
+Tests:
+- `TestJournalDirectoryScansFsyncTheDirectoryOnceAfterReading` covers fleet entries and `scanJournal`. It requires every record fsynced and exactly one directory barrier, issued after the last read.
+- `TestJournalScanReadersBarrierTheirDirectory` is an AST guard. Every function that reads with `readJournalFile`, `readCheckpointCleanupData` or `readQualificationProvenanceData` must barrier the same directory expression after its last read. The projection is allowed to barrier before.
+
+### R2. Qualification provenance: the D1 and D4 class on a launch-gating path
+
+`capture.json` and `accepted.json` under `qualification-provenance/` are read by:
+
+- `LookupQualificationProvenance`;
+- the acceptance replay (`AcceptQualificationProvenance` returns the existing record as success);
+- `LookupAcceptedQualificationProvenance`;
+- transition evidence and current retirement, which gate a transition launch and a retirement on them.
+
+The readers fsynced the file only. A writer that died between its file fsync and its directory fsync left a name that a power cut could remove after a launch had been authorized on it.
+
+The writers wrote the record in place with `O_EXCL` and left the full bytes after a failed write or data fsync. A later read's fsync then succeeds on Linux, so the record was accepted (D4).
+
+**Fix.**
+- Both readers fsync the capture directory.
+- The two capture scans read with `readQualificationProvenanceData` and call `qualificationCaptureBarrier` once.
+- Both writers route through the seam and poison a failed record (truncate it, or unlink it if truncation fails), as `writeExclusive` does. Readers already refuse an empty record (`st.Size < 1`).
+
+Tests:
+- `TestQualificationProvenanceReadsBarrierTheCaptureDirectory` (4 rows).
+- `TestQualificationProvenanceFailedFsyncIsNeverAccepted` (capture and acceptance).
+
+### R3. Coverage
+
+`ordinaryCleanupRead` (D1) had no row in `TestJournalReplayReportsSuccessOnlyAfterADirectoryBarrier`. Its revert was caught by nothing. Its replay twin, `ordinaryCleanupWrite`, has its own barrier. The row is added.
+
+### Audit, no further defect
+
+- **Completeness.** I checked every exact-match early return (`bytes.Equal`, `existing != nil`, `os.IsExist`, `EEXIST`) in `internal/hostruntime`:
+  - every `s.existing` comes from a barriered `readJournalMode`;
+  - `writeColdRecoveryExact` goes through `readCheckpointCleanupFile`;
+  - `ownershipWrite`'s `EEXIST` goes through `ownershipRead` (file and directory);
+  - every mkdir/`EEXIST` helper fsyncs its parent on every call.
+- **The unrouted sequences, statically:**
+  - *Cold launch and contained recovery.* `drained.json` is read through a barrier, and `intent.json` shares its directory and was completed before the drain. The fence in `persistent-checkpoints` was fully written, directory fsync included, before `intent.json`.
+  - *Transition ambiguous and predecessor disposal.* The intent replays through `retirementWriteExact` (D2), the receipt through `readJournalMode`, and the unlink loop fsyncs each parent.
+  - *v2 reboot collection.* D6 barriers before any registry read. A fresh entry gets mkdir and then an fsync. Intents, markers and results are published by `linkat` and then a directory fsync, and read through `readRebootJournal` (file and directory).
+- **`checkpointResumeRetirement` current-writer `Revalidate`** reads `resume-intent.json` without a barrier. It is only a still-present check during execution. Prepare already read the intent durably through the projection. Not changed.
+- **D4.** An empty or short record is refused by every reader:
+  - `readCheckpointCleanupFile`, `ownershipRead`, `ordinaryReadAt`, `ordinaryCleanupRead` and the qualification readers check `st.Size < 1`;
+  - every `readJournalMode(...) == nil` branch decodes and returns `ErrProfileConflict` or `ErrRecoveryRequired` on failure (14 sites checked);
+  - the reboot inventory fails closed on undecodable records.
+
+  An empty record is never treated as absent, so it is never re-created with different content. After a power cut the name may vanish, which is safe because nothing acted on it. The bytes may also survive torn or zero-filled, which fails to decode. Or they may survive complete, in which case the record is durable and is what the writer intended.
+
+  Truncate-or-unlink is sound. A concurrent reader between the failed fsync and the truncate is excluded: writers and readers hold the profile flock (`persistentProfileLock`), or `f.mu` plus the fleet lock.
+- **Seam.**
+  - With a nil hook, each wrapper is exactly the original call. `durableWriter` returns the `*os.File`, and `Fstat`/`Fd()` are taken only on the hook path.
+  - The guard rejects assignment, initialisation and taking the address in production files.
+  - The writer-side poison truncation is a deliberate production change, not seam behaviour.
+- **Model fidelity.** It is pessimistic where it matters:
+  - No credit is given to a file fsync for its directory entry, or to a journal commit for unrelated directories.
+  - A failed fsync vouches for nothing.
+  - Poisoning is cleared only by truncating to zero. Linux would also write later new dirty pages, so the model is stricter than the kernel.
+
+  Two limits are optimistic:
+  - (a) With more than 6 change groups, only the empty, full, single-group and all-but-one subsets are enumerated.
+  - (b) Unsynced data is lost, torn or complete as one choice per state, not per file. Uniform loss is the worst case for "intent present" invariants, but a mix such as receipt complete with intent lost is not enumerated.
+
+  Neither hides a defect found here.
+
+  **Cross-directory rename atomicity** holds on:
+  - ext4: a directory fsync is a full jbd2 commit, and fast commit marks cross-directory directory renames ineligible;
+  - XFS: a rename is one transaction, and a directory fsync forces the log to the directory's LSN.
+
+  It was not assessed for btrfs. Cold recovery needs reflink, so the workspace is XFS (or btrfs). `HostGeneration.FilesystemType` is recorded but not restricted.
+
+### Revert sensitivity (re-run on the review head)
+
+Each row removes only that fix and keeps the seam routing.
+
+| Removed | Result |
+|---|---|
+| D1 `readJournalMode` barrier | killed: `TestJournalReplay…/readJournalMode` |
+| D1 `readCheckpointCleanupFile` barrier (covers D3) | killed: `readCheckpointCleanupFile` and `writeColdRecoveryExact` rows |
+| D1 `ordinaryReadAt` barrier | killed |
+| D1 `ordinaryCleanupRead` barrier | killed (new row; survived before the review) |
+| D1 projection barrier | killed: `projection` row and the scan guard |
+| D2 replay barrier | killed: `retirementWriteExactFrom` row |
+| D4 `writeExclusive` truncation | killed: `TestJournalFailedDataFsyncIsNeverAcceptedOnReplay/writeColdRecoveryExact` |
+| D4 `ownershipWrite` truncation | killed: `…/ownershipWrite` |
+| D5: resume retirement, transition never, ordinary disposal | killed: `TestQuarantineReplayFsyncsBothParents` (one row each) |
+| D5: ambiguous executor | **survives**: no fixture or row (follow-up) |
+| D6: retirement executor (barrier only when created) | killed: reboot-retirement I/O matrix, `EIO-after#0 mkdir reboot-root` |
+| D6: v2 collection | survives, as documented: static only, with no executor fixture |
+| R1: every scan barrier (11 sites), and per-record barriers restored in fleet or journal | killed: scan guard or the once-after-reading test (13/13) |
+| R2: capture or acceptance poison, read barriers, and the two capture-scan barriers | killed (6/6) |
+
+### Results on the review head
+
+All runs used `golang:1.27.3` in a `--privileged` container (root), with `--tmpfs /root`, `TMPDIR=/root/tmp`, the Go build cache on disk and a 1.5 GB cap.
+
+| Run | Result |
+|---|---|
+| `gofmt -l`, `go vet` (hostruntime, checkpoint), `go build ./...`, `GOOS=darwin` build | clean / OK |
+| Power loss, all 10 sequences | 1,038 operations, 1,264 states, **0 violations** |
+| I/O errors and interruption, stride 3, all 10 sequences | 1,214 injections, 363,065 states, **0 failing injections**. Retries failed closed: transition-launch 122 (by design), transition-repair 3. |
+| Process death, stride 3 | 200 deaths, PASS. One transition-repair replay failed closed. |
+| `-race -p 1`: seam, journal, scan-barrier, replay, quarantine, qualification and power-loss tests | PASS, no data race |
+| Full `go test ./internal/hostruntime` (I/O and death matrices skipped; they ran above) | 22 failures on head and the **identical 22 on base** `11cca350` under the same environment: reflink (`FICLONE`) cold fixtures and the qualified-amd64 host tests. |
+
+Environment note: with `GOTMPDIR` on overlayfs, `go test` placed temp directories there and `TestRebootJournalPublicationIsExclusiveAndCanonical` failed on base with `EOPNOTSUPP` (`O_TMPFILE`). Keep the test temp directory on the `/root` tmpfs.
+
+### Follow-ups (not in this PR)
+
+1. A fixture and D5 row for the transition ambiguous executor's quarantine replay.
+2. A v2 reboot collection executor fixture, so that D6 there becomes revert-sensitive.
+3. Restrict `HostGeneration.FilesystemType` to XFS and ext4 (or assess btrfs) for the rename-atomicity assumption.
+4. `captureDirectory(create)` mkdir/fsync is not routed through the seam.
+
 ## Commands
 
 ```
