@@ -56,7 +56,9 @@ merged in #489) needs a 160,768 MiB (157 GiB) fully allocated XFS image plus
   - Workspace directly on the data XFS, with no image: needs 76,288 MiB free
     even at G3's fully conservative bound.
   - A fully allocated image on the data XFS: needs 88–90 GiB, so it only fits
-    together with the K.2 reorder or a smaller snapshot budget.
+    together with the K.2 reorder (whose resume step is **unconfirmed**, see
+    [lever 3](#part-a-ways-to-reduce-it-without-weakening-the-proof)) or a
+    smaller snapshot budget.
 
   The desktop shape fits no layout on lab02 at the conservative bound. It
   needs a parent-side disk.
@@ -221,8 +223,15 @@ Notes on each lever:
      (`qualification_lane.go:114-127`): about 3.3 GiB for the minimal image,
      against `R` = 3,584 at `snapshot_mib` 512.
 
-   The minimal rootfs has systemd and bash (`build-linux-rootfs.sh:265`), which
-   is all the G8 probe needs in the guest (`m5_continuity.py:59, 129`).
+   The G8 probe needs bash, coreutils (`mkfifo`, `sha256sum`, `sleep`,
+   `cat`, `date`) and `systemd-run` in the guest (`m5_continuity.py:59`,
+   `:127-140`, `:166`, `:230-231`). The minimal rootfs is the signed Ubuntu Base
+   tarball (`build-linux-rootfs.sh:203`; its Essential packages include bash
+   and coreutils) plus `systemd-sysv` and the rest of the package list at
+   `:265`; `systemd-sysv` depends on `systemd`, which ships `systemd-run`. The
+   build removes none of these (`:215-300`, `:386-390`). This is read from the
+   package set, not checked on a built minimal image; W1's qualification would
+   be the first run of the probe on it.
 
    Cost: one minimal candidate must be built and qualified on lab02 in W1 (the
    runbook's [B.3](../runbooks/m5-lab02-installed-transition.md#b3-guest-image)
@@ -231,10 +240,26 @@ Notes on each lever:
 
    A shrunk `snapshot_mib` only limits offline persistent snapshots, which the
    proof does not use.
-2. **K.2 before the K.1 resume.** The CP admits the collection while the
-   machine is suspended on its successor: `currentMatches` for
-   `DesiredState == "suspended"`, successor state `suspended`
-   (`internal/machines/checkpoint_transition_collect.go:89, 118, 125`). The
+2. **K.2 before the K.1 resume.** Confirmed in code and by existing tests:
+   - The CP admits the collection while the machine is suspended on its
+     successor: `currentMatches` for `DesiredState == "suspended"`, successor
+     state `suspended` (`internal/machines/checkpoint_transition_collect.go:89,
+     118, 125`). A suspend does not change `current_operation_id`, so the
+     successor's start operation still matches. The CP integration test
+     `TestTransitionCollectionPreservesSuccessorAllocations/suspended`
+     (`checkpoint_transition_collect_integration_test.go:15`) runs exactly this
+     order: successor suspend, then collection, with no ordinary resume.
+   - The helper's `transitionCollectMatches` needs the successor's suspend
+     receipt in `g.suspended`
+     (`internal/hostruntime/checkpoint_transition_cleanup_collect.go:27`). That
+     map keeps every suspend receipt (`checkpoint_projection.go:254`), so either
+     order passes. `TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge`
+     collects with the successor only suspended.
+
+   **Unconfirmed:** the ordinary K.1 resume *after* the collection. No CP or
+   helper test resumes a successor after its predecessor was collected, and
+   the helper refuses that resume today in either order (G15). Neither has
+   this order been run on lab02, nor has the G15 owner confirmed it. The
    helper releases 3`c` on collection
    (`checkpoint_transition_cleanup_collect.go:216`,
    `checkpoint_projection.go:813`). The helper's peak drops from `M + 6c` to
@@ -247,8 +272,9 @@ Notes on each lever:
      **compute** half of G15.
    - It does **not** remove the projection-bound refusal: the owner and
      typed-disposal records stay (`:76-79`). G15 still needs its product fix.
-   - The G15 owner should confirm the K.2-first order before the runbook
-     adopts it.
+   - The G15 owner must confirm the K.2-first order, and G15's fix needs a
+     test of the ordinary resume after collection, before the runbook adopts
+     it.
 3. **Physical occupancy.** On the lab filesystem, disks are reflinked at
    capture and at resume (`checkpoint_backend_linux.go:221, 479`). Memory and
    state are byte-copied (`:223, 481`). The bytes physically present at the
@@ -324,7 +350,7 @@ a current parent capacity observation first.
 ### B.1 lab02 payload
 
 `scripts/lab/m5_lab02/disk-survey.sh` (tests:
-`scripts/lab/test_m5_lab02_disk_survey.py`, 14 tests, `/bin/bash` 3.2 and
+`scripts/lab/test_m5_lab02_disk_survey.py`, 17 tests, `/bin/bash` 3.2 and
 `/usr/bin/python3` 3.9). Nothing is prepended. It refuses (exit 2) unless it
 runs as root on host `agents-cloud-m0-02` with SMBIOS UUID
 `cb9d447f-5fc1-4e42-9358-4db0d7925d83`, before any other command.
@@ -339,7 +365,8 @@ It prints, each section bounded:
 - per XFS mount: `xfs_info`, `xfs_quota -x -c 'state -p'` and
   `-c 'report -p -n -b -N'`;
 - `journalctl --disk-usage`;
-- `du -x -k -s` of the root filesystem's top-level directories;
+- `du -x -k -s` of the root filesystem's top-level directories (including
+  `/lost+found`, `/media` and `/mnt`);
 - bounded `du -x -k --max-depth` (≤ 3, largest first) of `/var/lib`, the data
   XFS, `/opt`, `/srv`, `/home`, `/root`, `/var/log`, `/var/cache`, `/tmp`,
   `/var/tmp`, `/usr`, `/boot`, and Docker, containerd, PostgreSQL and snapd
@@ -349,7 +376,9 @@ It prints, each section bounded:
   `/var/lib/agents-cloud/.recovery-*`): mode, owner, totals, depth-2 `du`;
 - every `*.dump` below `/opt/agents-cloud-lab` and the anchors: size,
   allocated blocks, mode, owner, path;
-- every file over 256 MiB on the real filesystems: size, allocated blocks,
+- every file over 256 MiB on every real filesystem, each walked from its
+  mount point (so all of `/`, including top-level files such as a swap file):
+  size, allocated blocks,
   path.
 
 It reads no file content. It writes nothing:
@@ -359,7 +388,13 @@ It reads no file content. It writes nothing:
 - `xfs_quota` runs only `state` and `report`.
 
 Every `du` and `find` is limited to one filesystem (`-x`/`-xdev`), runs under
-`timeout 300` and prints its exit status (124 = timed out). Names pass through
+`timeout -k 10` and prints its exit status (124 = timed out). Runtime is bounded:
+after the host checks the shell lowers its own priority (`renice -n 19`,
+`ionice -c 3`; every child inherits it, and the result is printed). The whole
+survey has a 1,200 s budget, under the Mac side's 30 minute limit. Each
+`du`/`find` gets the smaller of 300 s and what is left. Once less than 10 s
+is left, every remaining `du`/`find` is skipped and a `budget_exhausted=`
+line is printed in its place. Names pass through
 a printable-ASCII filter and lines are cut at 300 characters. The whole output
 is capped at 1,600 lines; a missing `===END` line means the cap was reached.
 
@@ -378,7 +413,11 @@ filtering, the anchors, the dumps and sparse files. These mutations are each cau
 - the large-file size;
 - `sort` without `-S`;
 - the symlink refusal;
-- a hard-coded `du_status`.
+- a hard-coded `du_status`;
+- (review) a `du`/`find` without its budget slice, a fixed `timeout 300`, the
+  300 s cap, the 10 s threshold, an ignored budget constant, no `renice`, a
+  different `ionice` class, the old fixed large-file roots (which missed
+  top-level files of `/`), no `uniq`, the extended top-level list.
 
 Send it as the other M5 payloads are sent, after the pin PR:
 `send "$E/disk-survey" "$X5/disk-survey.sh"`. Record the file's SHA-256 beside
@@ -439,6 +478,8 @@ parent's 100 GiB reserve rule ([summary](#summary)).
   19 November reports.
 - The physical-occupancy figures (lever 4) are bounds from code paths, not
   measurements.
-- K.2-before-resume (lever 3) is admitted by the CP code as read here. It is
-  not yet confirmed by a test or by the G15 owner.
+- K.2-before-resume (lever 3): **the collection step is confirmed** by the CP
+  code and by existing CP and helper tests. **The ordinary resume after it is
+  unconfirmed:** there is no test, the helper refuses it today (G15), and the
+  G15 owner has not confirmed the order.
 - The minimal profile has not been built or qualified on lab02.

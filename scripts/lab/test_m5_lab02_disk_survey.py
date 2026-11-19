@@ -8,11 +8,11 @@ The payload needs root on lab02. These tests check its text (read-only commands
 only, every du/find bounded to one filesystem, no here-document, every section
 bounded), that it refuses before running anything off lab02, and then run it past
 the host check on a relocated temporary root with fakes for id, df, findmnt,
-lsblk, losetup, swapon, xfs_info, xfs_quota, journalctl, stat, timeout, du and
-find. The du and find fakes walk the temporary tree the way GNU du/find do for
+lsblk, losetup, swapon, xfs_info, xfs_quota, journalctl, stat, renice, ionice,
+timeout, du and find. The du and find fakes walk the temporary tree the way GNU du/find do for
 the flags the payload uses and refuse any other flag, so the anchors, dumps,
-sparse files, absent trees, name filtering, bounds and timeouts are exercised
-on real directory trees. No file content is read and nothing is written.
+sparse files, absent trees, name filtering, bounds, timeouts and the runtime
+budget are exercised on real directory trees. No file content is read and nothing is written.
 """
 import hashlib
 import os
@@ -28,7 +28,7 @@ PAYLOAD = LAB / 'm5_lab02' / 'disk-survey.sh'
 BASH = '/bin/bash'
 LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
 LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
-PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run|home|srv|root|tmp|usr|boot|snap|bin|lib|sbin)(?=[/\s;)]|$)', re.M)
+PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run|home|srv|root|tmp|usr|boot|snap|bin|lib|sbin|mnt|media|lost\+found)(?=[/\s;)]|$)', re.M)
 SECRET = 'SECRET-MATERIAL-5b2e'
 SECTIONS = ('===FILESYSTEMS', '===FILESYSTEMS-HUMAN', '===INODES', '===TMPFS', '===MOUNTS', '===BLOCK-DEVICES',
             '===LOOP-DEVICES', '===SWAP', '===XFS', '===JOURNAL', '===ROOT-FS-TOP', '===TREES', '===ANCHORS', '===DUMPS',
@@ -79,6 +79,12 @@ elif name == 'xfs_quota':
     print('#0 %s used for %s' % (a[2], a[3]) if a[2].startswith('report') else 'Project quota state on %s' % a[3])
     for i in range(int(os.environ.get('FAKE_FLOOD', '0'))):
         print('xfs_quota flood %d' % i)
+elif name in ('renice', 'ionice'):
+    # Only the survey shell itself (the fake's parent), lowest CPU / idle I/O class.
+    want = (['-n', '19'] if name == 'renice' else ['-c', '3']) + ['-p', str(os.getppid())]
+    if a != want:
+        sys.exit('fake %s: unexpected arguments %r' % (name, a))
+    print('%s done' % name)
 elif name == 'id':
     if a != ['-u']:
         sys.exit('fake id: only -u')
@@ -121,14 +127,16 @@ else:
 """
 
 FAKE_TIMEOUT = '#!/usr/bin/python3\n' + LOG + r"""
+import time
 log('timeout')
 a = sys.argv[1:]
-if len(a) < 2 or a[0] != '300' or a[1] not in ('du', 'find'):
+if len(a) < 4 or a[:2] != ['-k', '10'] or not a[2].isdigit() or not 10 <= int(a[2]) <= 300 or a[3] not in ('du', 'find'):
     sys.exit('fake timeout: unexpected arguments %r' % a)
+time.sleep(float(os.environ.get('FAKE_TIMEOUT_SLEEP', '0')))
 status = os.environ.get('FAKE_TIMEOUT_STATUS')
 if status:
     sys.exit(int(status))
-os.execvp(a[1], a[1:])
+os.execvp(a[3], a[3:])
 """
 
 # GNU du for exactly: -x -k (-s | --max-depth=N) [--apparent-size] PATH.
@@ -234,6 +242,7 @@ sys.exit(status)
 
 FAKES = {'df': FAKE_SIMPLE, 'lsblk': FAKE_SIMPLE, 'losetup': FAKE_SIMPLE, 'swapon': FAKE_SIMPLE, 'journalctl': FAKE_SIMPLE,
          'xfs_info': FAKE_SIMPLE, 'xfs_quota': FAKE_SIMPLE, 'id': FAKE_SIMPLE, 'stat': FAKE_SIMPLE,
+         'renice': FAKE_SIMPLE, 'ionice': FAKE_SIMPLE,
          'findmnt': FAKE_FINDMNT, 'timeout': FAKE_TIMEOUT, 'du': FAKE_DU, 'find': FAKE_FIND}
 
 
@@ -267,12 +276,12 @@ class Text(unittest.TestCase):
         du = [c for _, _, c in code_lines() if re.search(r'\bdu\b', c)]
         self.assertGreaterEqual(len(du), 5)
         for c in du:
-            self.assertIn('timeout 300 du -x -k ', c)
+            self.assertIn('timeout -k 10 "$left" du -x -k ', c)
             self.assertTrue(re.search(r'du -x -k (-s|--max-depth=)', c), c)
         finds = [c for _, _, c in code_lines() if re.search(r'\bfind\b', c)]
         self.assertEqual(len(finds), 2)
         for c in finds:
-            self.assertIn('timeout 300 find "${roots[@]}" -xdev ', c)
+            self.assertIn('timeout -k 10 "$left" find "${roots[@]}" -xdev ', c)
             self.assertIn(' -type f ', c)
             self.assertIn('-printf', c)
         self.assertEqual(re.findall(r"xfs_quota -x -c '([^']*)'", text), ['state -p', 'report -p -n -b -N'])
@@ -284,13 +293,25 @@ class Text(unittest.TestCase):
             if re.search(r'\bsort\b', c):
                 self.assertIn('sort -S 32M ', c)
 
+    def test_runtime_is_budgeted_and_deprioritized(self):
+        codes = [c for _, _, c in code_lines()]
+        timed = [c for c in codes if re.search(r'\b(du|find)\b', c)]
+        self.assertTrue(all('timeout -k 10 "$left" ' in c for c in timed), timed)
+        self.assertFalse([c for c in codes if re.search(r'timeout (?!-k 10 "\$left" )', c)])
+        # One budget slice per timed command (each command's own timeout is sliced).
+        slices = [c for c in codes if re.search(r'\bslice\b', c) and not c.strip().startswith('slice()')]
+        self.assertEqual(len(slices), len(timed), (slices, timed))
+        self.assertEqual(re.findall(r'^SURVEY_SECONDS=(\d+)$', PAYLOAD.read_text(), re.M), ['1200'])
+        self.assertIn('renice -n 19 -p $$ >/dev/null 2>&1; niced=$?', codes)
+        self.assertIn('ionice -c 3 -p $$ >/dev/null 2>&1; ioniced=$?', codes)
+
     def test_host_checks_come_first_and_output_is_bounded(self):
         text = PAYLOAD.read_text()
         body = text[text.index('set -u'):]
         host = body.index("[ \"$(id -u)\" = 0 ] || refuse 'run as root'")
         self.assertLess(host, body.index('= agents-cloud-m0-02 ]'))
         self.assertLess(body.index('= agents-cloud-m0-02 ]'), body.index('= %s ]' % LAB02_UUID))
-        first_action = min(body.index(x) for x in ('date -u', 'df ', 'du ', 'find ', 'findmnt', 'cat /proc'))
+        first_action = min(body.index(x) for x in ('date -u', 'df ', 'du ', 'find ', 'findmnt', 'cat /proc', 'renice', 'ionice'))
         self.assertLess(body.index('= %s ]' % LAB02_UUID), first_action)
         self.assertTrue(body.rstrip().endswith('} 2>&1 | bounded 1600'))
         for n, line, code in code_lines():
@@ -343,7 +364,11 @@ class Relocated(unittest.TestCase):
         self.write(self.at('/var/lib/agents-cloud/bad\x1bname/f'), b'b')
         self.at('/usr/share').mkdir(parents=True)
         os.symlink('usr/bin', str(self.at('/bin')))
-        self.env = {'FAKE_XFS': str(self.data), 'FAKE_EXT': str(self.at('/boot'))}
+        # Large files outside the directories the trees list: at /'s top level and below /mnt.
+        self.sparse(self.at('/swap.img'), 512 << 20)
+        self.sparse(self.at('/mnt/stray/old.raw'), 400 << 20)
+        # / is a real mount, as on lab02 (ext4 vda1); the data XFS is its own mount.
+        self.env = {'FAKE_XFS': str(self.data), 'FAKE_EXT': '%s:%s' % (self.root, self.at('/boot'))}
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -365,8 +390,11 @@ class Relocated(unittest.TestCase):
     def at(self, lab_path):
         return self.root / lab_path.lstrip('/')
 
-    def send(self, **env):
+    def send(self, budget=None, **env):
         text = PATH_RE.sub(lambda m: str(self.root) + m.group(0), PAYLOAD.read_text())
+        if budget is not None:
+            self.assertEqual(text.count('\nSURVEY_SECONDS=1200\n'), 1)
+            text = text.replace('\nSURVEY_SECONDS=1200\n', '\nSURVEY_SECONDS=%d\n' % budget)
         full = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.home), 'LC_ALL': 'C',
                 'FAKE_LOG': str(self.log)}
         full.update(self.env)
@@ -408,9 +436,9 @@ class HostChecks(Relocated):
 
 
 class Survey(Relocated):
-    def run_ok(self, **env):
+    def run_ok(self, budget=None, **env):
         before = self.snapshot()
-        result = self.send(**env)
+        result = self.send(budget, **env)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(result.stderr, '')
         self.assertEqual(self.snapshot(), before, 'the payload changed the tree')
@@ -422,6 +450,7 @@ class Survey(Relocated):
         self.assertRegex(lines[0], r'^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$')
         self.assertEqual(lines[1], 'boot_id=' + LAB02_BOOT)
         self.assertEqual(lines[2], 'uptime_seconds=12345.67')
+        self.assertEqual(lines[3], 'priority renice_status=0 ionice_status=0 budget_seconds=1200')
         positions = [lines.index(s) for s in SECTIONS]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(lines[-1], '===END')
@@ -451,7 +480,13 @@ class Survey(Relocated):
         self.assertIsNotNone(m)
         self.assertGreater(int(m.group(2)), 300 * 1024)
         self.assertLess(int(m.group(1)), 1024)
-        self.assertRegex(out, r'\n314572800 \d+ %s/m5-image/workspace.xfs\n' % re.escape(str(self.data)))
+        self.assertEqual(len(re.findall(r'^314572800 \d+ %s/m5-image/workspace.xfs$' % re.escape(str(self.data)), out, re.M)), 1)
+        # Large files anywhere on / (not only below the listed directories), largest first.
+        large = re.findall(r'^(\d+) \d+ (\S+)$', out[out.index('===LARGE-FILES'):], re.M)
+        self.assertEqual(large, [('536870912', r + '/swap.img'), ('419430400', r + '/mnt/stray/old.raw'),
+                                 ('314572800', str(self.data) + '/m5-image/workspace.xfs')])
+        self.assertRegex(out, r'top=%s/mnt kib=\d+' % re.escape(r))
+        self.assertIn('top=%s/media absent' % r, out)
         # Every anchor, with mode, totals and a depth-2 du; contents never read.
         anchors = re.findall(r'^anchor=(\S+) mode=(\S+) ', out, re.M)
         self.assertEqual([a for a, _ in anchors], [r + '/etc/.agents-cloud-recovery-m3-20261119', r + '/opt/.agents-cloud-recovery-m3-20261119',
@@ -473,8 +508,10 @@ class Survey(Relocated):
         self.run_ok()
         tools = {line.split(' ', 1)[0] for line in self.calls().splitlines()}
         self.assertEqual(tools, {'id', 'df', 'findmnt', 'lsblk', 'losetup', 'swapon', 'xfs_info', 'xfs_quota', 'journalctl',
-                                 'timeout', 'du', 'stat', 'find'})
+                                 'timeout', 'du', 'stat', 'find', 'renice', 'ionice'})
         for line in self.calls().splitlines():
+            if line.startswith('timeout '):
+                self.assertRegex(line, r'^timeout -k 10 300 (du|find) ')
             if line.startswith('du '):
                 self.assertRegex(line, r'^du -x -k (-s|-s --apparent-size|--max-depth=[0-3]) /')
             if line.startswith('find '):
@@ -501,6 +538,29 @@ class Survey(Relocated):
         self.assertIn('anchors_total=35', out)
         self.assertTrue(out.endswith('===END\n'))
 
+    def test_exhausted_budget_skips_every_traversal(self):
+        out = self.run_ok(budget=5)
+        self.assertFalse(re.search(r'^(timeout|du|find) ', self.calls(), re.M), self.calls())
+        skipped = re.findall(r'^budget_exhausted=(.*)$', out, re.M)
+        self.assertIn('large-files', skipped)
+        self.assertIn('dumps', skipped)
+        self.assertIn('tree %s/var/lib/agents-cloud' % self.root, skipped)
+        self.assertIn('top %s/usr' % self.root, skipped)
+        self.assertIn('anchor %s/var/lib/agents-cloud/.recovery-d03d' % self.root, skipped)
+        self.assertNotIn('du_status=', out)
+        self.assertNotIn('find_status=', out)
+        self.assertTrue(out.endswith('===END\n'))
+
+    def test_budget_shrinks_timeouts_then_skips(self):
+        out = self.run_ok(budget=13, FAKE_TIMEOUT_SLEEP='1')
+        limits = [int(x) for x in re.findall(r'^timeout -k 10 (\d+) ', self.calls(), re.M)]
+        self.assertTrue(limits, self.calls())
+        self.assertTrue(all(10 <= x <= 13 for x in limits), limits)
+        self.assertLess(len(limits), 6)
+        self.assertIn('budget_exhausted=', out)
+        self.assertIn('budget_exhausted=large-files', out)
+        self.assertTrue(out.endswith('===END\n'))
+
     def test_timeouts_print_their_status(self):
         out = self.run_ok(FAKE_TIMEOUT_STATUS='124')
         self.assertGreaterEqual(out.count('du_status=124'), 10)
@@ -523,7 +583,7 @@ class Survey(Relocated):
         out = self.run_ok(FAKE_FLOOD='100', FAKE_DU_FLOOD='100', FAKE_XFS=':'.join([str(self.data)] * 10))
         lines = out.splitlines()
         self.assertEqual(sum(1 for x in lines if x.startswith('xfs=')), 8)
-        self.assertEqual(len(lines), 3 + 1600 + 1)
+        self.assertEqual(len(lines), 4 + 1600 + 1)  # date, boot_id, uptime, priority
         self.assertRegex(lines[-1], r'^lines_truncated=\d+$')
         self.assertNotIn('===END', lines)
 
