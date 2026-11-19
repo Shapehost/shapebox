@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
 )
 
 const NodeServiceName = "agents-cloud-node.service"
@@ -52,6 +54,8 @@ Group=root
 ExecStart=/opt/agents-cloud-node/releases/AGENT_SHA/node-agent run --ensure-enrolled --config /etc/agents-cloud-node/node.json
 Restart=on-failure
 RestartSec=10s
+SuccessExitStatus=REVOKED_EXIT
+RestartPreventExitStatus=REVOKED_EXIT
 TimeoutStopSec=30s
 UMask=0077
 NoNewPrivileges=yes
@@ -74,6 +78,9 @@ ReadWritePaths=DATA_PATH/node-agent
 [Install]
 WantedBy=multi-user.target
 `
+	// A revoked node agent exits with RevokedExitStatus: neither a failure
+	// nor a restart (nodeclient/revocation.go).
+	unit = strings.ReplaceAll(unit, "REVOKED_EXIT", strconv.Itoa(nodeclient.RevokedExitStatus))
 	unit = strings.ReplaceAll(unit, "AGENT_SHA", p.Agent.SHA256)
 	unit = strings.ReplaceAll(unit, "DATA_PATH", p.Config.DataDir)
 	return []byte(unit), nil

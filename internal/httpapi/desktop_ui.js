@@ -2,9 +2,11 @@ import RFB from '/vendor/novnc/core/rfb.js';
 
 // A desktop ticket request is safe to repeat. The control plane answers 503
 // node_relay_reconnecting while the node's relay connection is being replaced
-// (for example certificate rotation); only that answer is retried, boundedly.
+// (for example certificate rotation), and 503 node_relay_timeout when the
+// node's live relay did not answer this request in time (busy with earlier
+// requests); only those answers are retried, boundedly.
 const RELAY_RETRIES=2;
-const relayReconnecting=error=>error?.status===503&&error?.message==='node_relay_reconnecting';
+const relayReconnecting=error=>error?.status===503&&(error?.message==='node_relay_reconnecting'||error?.message==='node_relay_timeout');
 function relayRetryDelay(error,attempt){const advertised=Number(error?.retryAfter);const base=Number.isFinite(advertised)&&advertised>0&&advertised<=5?advertised:1;return Math.min(base*1000*2**attempt,4000);}
 async function issueTicket(request,current,wait=ms=>new Promise(r=>setTimeout(r,ms)),notice=()=>{}){
  for(let attempt=0;;attempt++){
@@ -15,7 +17,7 @@ async function issueTicket(request,current,wait=ms=>new Promise(r=>setTimeout(r,
 
 // Typed gateway close reasons (docs/operator/stream-close-reasons.md). A reason
 // counts only with its documented code; anything else is an untyped close.
-const STREAM_CLOSE_CODES=Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+const STREAM_CLOSE_CODES=Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,node_timeout:4504,server_shutdown:1001});
 const CLOSE_MESSAGES=Object.freeze({
  session_ended:'This desktop session has ended. Close access, then Connect creates a new session.',
  idle_timeout:'Disconnected after 60 seconds without desktop activity. Reconnect explicitly.',
@@ -31,6 +33,7 @@ const CLOSE_MESSAGES=Object.freeze({
  capacity:'The desktop session or gateway is at capacity. Retry shortly.',
  server_error:'The control plane could not attach the desktop. Retry shortly.',
  node_unavailable:'The machine host is unavailable or reconnecting. Retry shortly.',
+ node_timeout:'The machine host is busy and did not answer in time; its other streams continue. Retry shortly.',
  server_shutdown:'The control plane is restarting. Reconnect explicitly.'
 });
 // A refusal before the upgrade is an HTTP answer the browser cannot read.

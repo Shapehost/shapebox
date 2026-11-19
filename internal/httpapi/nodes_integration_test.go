@@ -192,9 +192,9 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		t.Fatalf("ack failed: %d", status)
 	}
 	heartbeat["sequence"] = 2
-	status, _ = request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
-	if status != 403 {
-		t.Fatal("retired identity accepted")
+	status, refused := request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 403 || refused["error"] != "unauthorized" || refused["node_id"] != nil {
+		t.Fatal("retired identity accepted or refused as revoked", status, refused)
 	}
 	status, node = request(newClient, "/v1/nodes/heartbeat", heartbeat, false)
 	if status != 200 || node["state"] != "Validating" {
@@ -205,8 +205,55 @@ func TestEnrollmentHTTPRequiresMTLSAndRevocation(t *testing.T) {
 		t.Fatal("revoke failed")
 	}
 	heartbeat["sequence"] = 3
-	status, _ = request(newClient, "/v1/nodes/heartbeat", heartbeat, false)
-	if status != 403 {
-		t.Fatal("revoked identity accepted on existing connection")
+	revokedAnswer := map[string]any{"error": "node_revoked", "node_id": identity["node_id"]}
+	status, refused = request(newClient, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 403 || len(refused) != 2 || refused["error"] != revokedAnswer["error"] || refused["node_id"] != revokedAnswer["node_id"] {
+		t.Fatal("revoked identity not refused with the typed revocation on existing connection", status, refused)
+	}
+	// Rotation and qualification answer the same typed revocation; the node
+	// agent stops on it (nodeclient.ErrNodeRevoked).
+	nextKey := map[string]string{"rotation_key": "fedcba9876543210fedcba9876543210", "csr_pem": string(newCSR)}
+	for path, body := range map[string]any{"/v1/nodes/rotate": nextKey, "/v1/nodes/qualification/status": map[string]string{"key": "0123456789abcdef0123456789abcdef"}} {
+		status, refused = request(newClient, path, body, false)
+		if status != 403 || refused["error"] != "node_revoked" || refused["node_id"] != identity["node_id"] {
+			t.Fatal("revoked identity not typed", path, status, refused)
+		}
+	}
+	// The retired certificate of the same node also names the revocation:
+	// the control plane matched it to this node before answering.
+	status, refused = request(nodeClient, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 403 || refused["error"] != "node_revoked" || refused["node_id"] != identity["node_id"] {
+		t.Fatal("retired certificate of a revoked node", status, refused)
+	}
+	// Without a verified client certificate nothing is disclosed.
+	status, refused = request(client, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 401 || refused["error"] != "node_identity_required" {
+		t.Fatal("unauthenticated request learned the revocation", status, refused)
+	}
+	// A certificate from the node issuer that no node holds is refused
+	// without naming any node.
+	strayKey, strayCSR, err := nodepki.GenerateKeyCSR()
+	if err != nil {
+		t.Fatal(err)
+	}
+	strayRequest, err := nodepki.ParseCSR(strayCSR)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strayPEM, _, err := issuer.Issue(strayRequest, identity["node_id"].(string), "default")
+	if err != nil {
+		t.Fatal(err)
+	}
+	strayPair, err := tls.X509KeyPair(strayPEM, strayKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strayTransport := transport.Clone()
+	strayTransport.TLSClientConfig = transport.TLSClientConfig.Clone()
+	strayTransport.TLSClientConfig.Certificates = []tls.Certificate{strayPair}
+	defer strayTransport.CloseIdleConnections()
+	status, refused = request(&http.Client{Transport: strayTransport, Timeout: 10 * time.Second}, "/v1/nodes/heartbeat", heartbeat, false)
+	if status != 403 || refused["error"] != "unauthorized" || refused["node_id"] != nil {
+		t.Fatal("unregistered certificate named the revoked node", status, refused)
 	}
 }

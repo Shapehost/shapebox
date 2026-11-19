@@ -23,6 +23,10 @@ func (c *Client) ExecutePreparedRebootRetirement(ctx context.Context, operation 
 	if e := c.postBounded(ctx, "/v1/nodes/recovery/prepare-authorize", map[string]string{"operation_id": operation}, &authority, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
 		return empty, e
 	}
+	// Step 2 gate (design §7): typed refusal of version 3 authority.
+	if e := hostruntime.RebootRetirementV3Refusal(authority.Command, authority.Graph); e != nil {
+		return empty, e
+	}
 	if !authority.Command.ValidFor(authority.Graph) || authority.Command.OperationID != operation || authority.Command.Registration.NodeID != node || authority.Grant.Payload.Scope != executiongrant.RebootPreparationScope {
 		return empty, errors.New("invalid preparation authority")
 	}

@@ -16,6 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 )
 
@@ -70,7 +71,7 @@ func TestStreamCloseReasonsAreOneDocumentedContract(t *testing.T) {
 		}
 		want[r.Reason], codes[r.Code] = int(r.Code), true
 	}
-	if len(want) != 15 {
+	if len(want) != 16 {
 		t.Fatal("reason count changed; update docs/operator/stream-close-reasons.md and the dashboard", len(want))
 	}
 	for _, file := range []string{"desktop_ui.js", "terminal_controller.js", "file_stream_controller.js"} {
@@ -256,5 +257,31 @@ func TestShutdownOr(t *testing.T) {
 	cancel()
 	if shutdownOr(ctx, closeRevoked) != closeServerShutdown {
 		t.Fatal("stopped gateway")
+	}
+}
+
+// A node call that timed out on a live relay connection closes only its stream,
+// typed node_timeout; every other untyped node failure stays node_unavailable.
+func TestNodeCallFailureMapsAnswerTimeout(t *testing.T) {
+	timeout := fmt.Errorf("open: %w", noderelay.ErrAnswerTimeout)
+	capacity := errors.New("capacity")
+	for _, c := range []struct {
+		e    error
+		want streamClose
+	}{
+		{timeout, closeNodeTimeout},
+		{fmt.Errorf("renew: %w", noderelay.ErrAnswerBacklog), closeNodeTimeout},
+		{noderelay.ErrReconnecting, closeNodeUnavailable},
+		{errors.New("unavailable"), closeNodeUnavailable},
+		{capacity, closeCapacity},
+	} {
+		if got := nodeOpenRefusal(c.e, capacity); got != c.want {
+			t.Fatal("open", c.e, got)
+		}
+		if c.want != closeCapacity {
+			if got := nodeCallFailure(c.e); got != c.want {
+				t.Fatal("renewal", c.e, got)
+			}
+		}
 	}
 }

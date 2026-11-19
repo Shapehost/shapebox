@@ -166,6 +166,10 @@ func TestConcurrentRedemptionExactReplayAndFencing(t *testing.T) {
 	if _, err = s.Heartbeat(ctx, cert, 2, []byte(`{}`)); !errors.Is(err, ErrUnauthorized) {
 		t.Fatal("revoked heartbeat accepted")
 	}
+	var revoked *RevokedError
+	if !errors.As(err, &revoked) || revoked.NodeID != n.ID {
+		t.Fatal("revoked heartbeat not typed", err)
+	}
 	if _, err = s.Redeem(ctx, ticket.Token, request); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("revoked identity replayed")
 	}

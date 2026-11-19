@@ -147,12 +147,19 @@ test('ticket retries only node_relay_reconnecting, bounded, then attaches the sa
  const c=fixture();let other=0;c.api.ticket=async()=>{other++;throw Object.assign(Error('terminal_unavailable'),{status:503});};
  assert.equal(await c.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)}),false);assert.equal(other,1);
 });
+test('ticket retries node_relay_timeout (live but busy node) with its Retry-After',async()=>{
+ const a=fixture();let failures=1;const ticket=a.api.ticket;let tickets=0;
+ a.api.ticket=async(...v)=>{tickets++;if(failures-->0)throw Object.assign(Error('node_relay_timeout'),{status:503,retryAfter:'2'});return ticket(...v);};
+ const pending=a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});await new Promise(r=>setImmediate(r));
+ const wait=[...a.timers.values()].find(t=>t.ms===2000);assert.ok(wait,'backoff uses Retry-After');wait.f();
+ assert.equal(await pending,true);assert.equal(tickets,2);assert.equal(a.sockets.length,1);
+});
 
 // Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
 const closeCodes=Object.fromEntries([...source.match(/STREAM_CLOSE_CODES = Object\.freeze\(\{([^}]*)\}\)/)[1].matchAll(/(\w+):(\d+)/g)].map(m=>[m[1],Number(m[2])]));
 const busyTimers=a=>[...a.timers.entries()].filter(([,t])=>t.ms===3000);
 test('the terminal close-code table is the documented set',()=>{
- assert.deepEqual(closeCodes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+ assert.deepEqual(closeCodes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,node_timeout:4504,server_shutdown:1001});
 });
 test('attachment_busy before the open proof retries exactly once and then reports the cause',async()=>{
  const a=fixture();await a.c.connect({project:'1'.repeat(32),machine:'2'.repeat(32)});a.sockets[0].onopen();

@@ -11,6 +11,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
@@ -164,6 +165,12 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(http.StatusTooManyRequests)
 		fmt.Fprintf(w, `{"error":"preview_capacity","scope":%q}`+"\n", busy.scope)
+		return
+	}
+	if errors.Is(err, noderelay.ErrAnswerTimeout) {
+		// The node's relay is live but did not answer this open in time
+		// (busy with earlier requests); only this request failed.
+		noderelay.WriteTimeout(w)
 		return
 	}
 	if err != nil {

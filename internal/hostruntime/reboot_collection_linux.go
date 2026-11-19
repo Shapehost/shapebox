@@ -33,6 +33,11 @@ import (
 //	result:<writer stage>       deletion receipt published
 func collectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in RebootCollectionExecution, observe func(context.Context) (GenerationObservation, error), procRoot string, hook func(string)) (RebootCollectionResult, error) {
 	var empty RebootCollectionResult
+	// Step 2 gate (design §7): no version 3 collection before any observation,
+	// lock or journal.
+	if e := RebootCollectionV3Refusal(in.Command, in.Graph); e != nil {
+		return empty, e
+	}
 	if ctx == nil || observe == nil || os.Geteuid() != 0 || !in.Valid() || procRoot == "" {
 		return empty, ErrInvalid
 	}

@@ -122,8 +122,8 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 			return true
 		}
 		reply, leaf, e := h.fileStreamBroker.Call(r.Context(), d.NodeID, filestreamrelay.Request{Discovery: &d, Grant: g})
-		if errors.Is(e, noderelay.ErrReconnecting) {
-			noderelay.WriteReconnecting(w)
+		if noderelay.Transient(e) {
+			noderelay.WriteTransient(w, e)
 			return true
 		}
 		if e != nil || reply.Discovery == nil {
@@ -139,8 +139,8 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 	// Lookup recovers an acknowledged guest stage without retransmitting bytes.
 	if action == "prepare" && (record.Phase == "allocated" || record.Phase == "prepared") {
 		recovered, x := h.fileStreamControl(r.Context(), p, project, machine, id, "lookup")
-		if errors.Is(x, noderelay.ErrReconnecting) {
-			noderelay.WriteReconnecting(w)
+		if noderelay.Transient(x) {
+			noderelay.WriteTransient(w, x)
 			return true
 		}
 		if x == nil && recovered.Descriptor != nil {
@@ -152,12 +152,12 @@ func (h *Handler) fileStreamRequest(w http.ResponseWriter, r *http.Request, p au
 		}
 	}
 	record, e = h.fileStreamControl(r.Context(), p, project, machine, id, action)
-	if errors.Is(e, noderelay.ErrReconnecting) {
+	if noderelay.Transient(e) {
 		// Prepare (lookup, then prepare) is safe to repeat for the same
 		// transfer. Commit and release keep the conflict answer: their callers
 		// inspect status before any retry.
 		if action == "prepare" {
-			noderelay.WriteReconnecting(w)
+			noderelay.WriteTransient(w, e)
 			return true
 		}
 		e = machines.ErrConflict
@@ -180,7 +180,7 @@ func (h *Handler) fileStreamControl(ctx context.Context, p auth.Principal, proje
 	}
 	o := filestreamrelay.Operation{Action: action, Command: *r.Command, Descriptor: d}
 	reply, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, fileStreamControlRequest(r, o, g))
-	if errors.Is(e, noderelay.ErrReconnecting) {
+	if noderelay.Transient(e) {
 		return r, e
 	}
 	if e != nil || reply.Status == nil {
@@ -466,7 +466,7 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 				refusal := streamRefusal(err)
 				if err == nil {
 					_, _, err = h.fileStreamBroker.Call(check, r.Command.NodeID, filestreamrelay.Request{Renew: &o, Grant: grant})
-					refusal = closeNodeUnavailable
+					refusal = nodeCallFailure(err)
 				}
 				end()
 				if err != nil {

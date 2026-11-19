@@ -28,6 +28,13 @@ type RebootOwnershipClosure struct {
 	// Cleaned lists owners whose machine an accepted ordinary source
 	// cleanup deleted and released: storage only, never retired.
 	Cleaned []RebootCleanedOwnerClosure `json:"cleaned,omitempty"`
+	// Closure v2 fields (design §4.3, §5.2): the generation-set scope, each
+	// owner's exact lineage, the classified transitions and the
+	// transition-cleaned owners. Version 1 never carries them.
+	OldGenerationsSHA256 string                           `json:"old_generations_sha256,omitempty"`
+	Lineages             []RebootOwnerLineage             `json:"lineages,omitempty"`
+	Transitions          []RebootTransitionClosure        `json:"transitions,omitempty"`
+	CleanedTransitions   []RebootCleanedTransitionClosure `json:"cleaned_transitions,omitempty"`
 }
 
 // validateRebootOwnership derives authority exclusively from the original CP

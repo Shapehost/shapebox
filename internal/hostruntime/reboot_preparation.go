@@ -75,6 +75,10 @@ func (m *RebootPreparationManager) Close() {
 }
 func (m *RebootPreparationManager) Prepare(ctx context.Context, in RebootRetirementExecution) (RebootPreparation, error) {
 	var empty RebootPreparation
+	// Step 2 gate (design §7): no version 3 preparation, worker or lock.
+	if e := RebootRetirementV3Refusal(in.Command, in.Graph); e != nil {
+		return empty, e
+	}
 	if ctx == nil || m.observe == nil || !in.Command.ValidFor(in.Graph) || in.Grant.Payload.Scope != executiongrant.RebootPreparationScope {
 		return empty, ErrInvalid
 	}

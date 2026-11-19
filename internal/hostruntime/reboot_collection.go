@@ -131,6 +131,26 @@ type RebootCollectionCommand struct {
 	IssuedAt                time.Time                    `json:"issued_at"`
 	StorageLossAcknowledged bool                         `json:"storage_loss_acknowledged"`
 	CleanedOwner            *RebootCleanedOwnerBinding   `json:"cleaned_owner,omitempty"`
+	// CleanedTransition is the version 3 cleaned-transition variant (design
+	// §3 G2, §5.2). Versions 1 and 2 never carry it.
+	CleanedTransition *RebootCleanedTransitionBinding `json:"cleaned_transition,omitempty"`
+}
+
+// RebootCleanedTransitionBinding names the accepted transition cleanup
+// (checkpoint_transition_lifecycle kind cleanup) that deleted and released a
+// version 3 cleaned owner. ResultSHA256 is the typed result the control plane
+// accepted; RecordSHA256 is the raw digest of the helper's completed record.
+// The exact record path is bound by design step 6, not here.
+type RebootCleanedTransitionBinding struct {
+	OwnerOperationID   string `json:"owner_operation_id"`
+	ResumeOperationID  string `json:"resume_operation_id"`
+	CleanupOperationID string `json:"cleanup_operation_id"`
+	ResultSHA256       string `json:"result_sha256"`
+	RecordSHA256       string `json:"record_sha256"`
+}
+
+func (b RebootCleanedTransitionBinding) valid() bool {
+	return operationPattern.MatchString(b.OwnerOperationID) && operationPattern.MatchString(b.ResumeOperationID) && operationPattern.MatchString(b.CleanupOperationID) && b.OwnerOperationID != b.ResumeOperationID && b.OwnerOperationID != b.CleanupOperationID && b.ResumeOperationID != b.CleanupOperationID && digestPattern.MatchString(b.ResultSHA256) && digestPattern.MatchString(b.RecordSHA256)
 }
 
 // RebootRetirementCommandSHA256 is the graph-independent hash of a retirement
@@ -240,6 +260,11 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 	if !operationPattern.MatchString(c.OperationID) || !operationPattern.MatchString(c.ProjectID) || !operationPattern.MatchString(c.MachineID) || c.OperationID == c.Registration.RegistrationID || !c.Registration.ValidFor(g) || c.RegistrationSHA256 != c.Registration.SHA256() || !checkpointTime(c.IssuedAt) || c.IssuedAt.Before(c.Registration.IssuedAt) || !c.IssuedAt.Before(c.Registration.ExpiresAt) || !c.StorageLossAcknowledged {
 		return false
 	}
+	// A version 3 registration is collected only by a version 3 command, and
+	// a version 3 command binds only a version 3 registration.
+	if (c.Version == RebootRegistrationVersion3) != (c.Registration.Version == RebootRegistrationVersion3) || (c.Version != RebootRegistrationVersion3 && c.CleanedTransition != nil) {
+		return false
+	}
 	switch c.Version {
 	case 1:
 		if c.CleanedOwner != nil || !operationPattern.MatchString(c.RetirementOperationID) || c.OperationID == c.RetirementOperationID || !digestPattern.MatchString(c.RetirementCommandSHA256) || !digestPattern.MatchString(c.RetirementResultSHA256) || !c.Reservations.valid() {
@@ -248,6 +273,10 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 	case 2:
 		b := c.CleanedOwner
 		if b == nil || c.RetirementOperationID != "" || c.RetirementCommandSHA256 != "" || c.RetirementResultSHA256 != "" || !c.Reservations.cleanedEmpty() || c.OperationID == b.CleanupOperationID || len(c.SelectedOwnerIDs) != 1 || c.SelectedOwnerIDs[0] != b.OwnerOperationID || !RebootCleanedOwnerBound(g, *b) {
+			return false
+		}
+	case RebootRegistrationVersion3:
+		if !c.version3VariantValid(g) {
 			return false
 		}
 	default:
@@ -275,6 +304,31 @@ func (c RebootCollectionCommand) ValidFor(g RecoveryGraph) bool {
 	return c.OwnerSubgraphSHA256 != "" && c.OwnerSubgraphSHA256 == RebootCollectionOwnerSubgraphSHA256(g, c.ProjectID, c.MachineID)
 }
 
+// version3VariantValid: exactly one of the retirement, cleaned-ordinary and
+// cleaned-transition variants, each with the rules of its version 1 or 2
+// counterpart (design §5.2).
+func (c RebootCollectionCommand) version3VariantValid(g RecoveryGraph) bool {
+	retired := c.RetirementOperationID != "" || c.RetirementCommandSHA256 != "" || c.RetirementResultSHA256 != ""
+	variants := 0
+	for _, present := range []bool{retired, c.CleanedOwner != nil, c.CleanedTransition != nil} {
+		if present {
+			variants++
+		}
+	}
+	switch {
+	case variants != 1:
+		return false
+	case retired:
+		return operationPattern.MatchString(c.RetirementOperationID) && c.OperationID != c.RetirementOperationID && digestPattern.MatchString(c.RetirementCommandSHA256) && digestPattern.MatchString(c.RetirementResultSHA256) && c.Reservations.valid()
+	case c.CleanedOwner != nil:
+		b := c.CleanedOwner
+		return c.Reservations.cleanedEmpty() && c.OperationID != b.CleanupOperationID && len(c.SelectedOwnerIDs) == 1 && c.SelectedOwnerIDs[0] == b.OwnerOperationID && RebootCleanedOwnerBound(g, *b)
+	default:
+		b := c.CleanedTransition
+		return b.valid() && c.Reservations.cleanedEmpty() && c.OperationID != b.CleanupOperationID && c.OperationID != b.ResumeOperationID && len(c.SelectedOwnerIDs) == 1 && c.SelectedOwnerIDs[0] == b.OwnerOperationID
+	}
+}
+
 func (c RebootCollectionCommand) SHA256For(g RecoveryGraph) string {
 	if !c.ValidFor(g) {
 		return ""
@@ -289,7 +343,7 @@ func (c RebootCollectionCommand) MatchesRetirement(retirement RebootRetirementCo
 	if c.Version != 1 || retirement.OperationID != c.RetirementOperationID || RebootRetirementCommandSHA256(retirement) != c.RetirementCommandSHA256 || RebootRetirementResultSHA256(result) != c.RetirementResultSHA256 || result.CommandSHA256 != c.RetirementCommandSHA256 {
 		return false
 	}
-	if retirement.ProjectID != c.ProjectID || retirement.MachineID != c.MachineID || r.NodeID != o.NodeID || r.RootDescriptorSHA256 != o.RootDescriptorSHA256 || r.OldGenerationSHA256 != o.OldGenerationSHA256 || r.Version != o.Version || r.GenerationWorkspaceRole != o.GenerationWorkspaceRole {
+	if retirement.ProjectID != c.ProjectID || retirement.MachineID != c.MachineID || r.NodeID != o.NodeID || r.RootDescriptorSHA256 != o.RootDescriptorSHA256 || r.OldGenerationSHA256 != o.OldGenerationSHA256 || r.OldGenerationsSHA256 != o.OldGenerationsSHA256 || r.Version != o.Version || r.GenerationWorkspaceRole != o.GenerationWorkspaceRole {
 		return false
 	}
 	if len(retirement.SelectedOwnerIDs) != len(c.SelectedOwnerIDs) || len(retirement.SelectedOperationIDs) != len(c.SelectedOperationIDs) {

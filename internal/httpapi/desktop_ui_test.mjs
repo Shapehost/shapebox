@@ -106,7 +106,7 @@ test('concurrent orientation selection cannot overtake a pending close or rotati
  h.ui.id='still-owned';let closed;h.ui.api=async()=>{closed=true;return {}};await h.ui.close();assert.equal(closed,true);assert.equal(h.ui.rotationBlocked,true);
  await h.ui.orientationChange({orientation:'landscape',ready:true});assert.equal(h.ui.rotationBlocked,false);assert.equal(h.element('desktop-connect').disabled,false);
 });
-test('desktop ticket retries only node_relay_reconnecting and boundedly',async()=>{
+test('desktop ticket retries only node_relay_reconnecting or node_relay_timeout, boundedly',async()=>{
  const run=async(failures,error)=>{
   const elements=new Map(),sockets=[],waits=[];let tickets=0;
   const element=id=>{if(!elements.has(id))elements.set(id,{textContent:'',disabled:false,addEventListener(){},removeEventListener(){},replaceChildren(){},querySelector(){return null;}});return elements.get(id);};
@@ -119,6 +119,17 @@ test('desktop ticket retries only node_relay_reconnecting and boundedly',async()
  let r=await run(1,reconnecting);assert.equal(r.tickets,2);assert.equal(r.sockets.length,1);assert.deepEqual(r.waits,[1000]);
  r=await run(5,reconnecting);assert.equal(r.tickets,3);assert.equal(r.sockets.length,0);assert.deepEqual(r.waits,[1000,2000]);
  r=await run(5,()=>Object.assign(Error('desktop_unavailable'),{status:503}));assert.equal(r.tickets,1);assert.equal(r.sockets.length,0);
+ // A live but busy node: the same bounded retry, paced by its Retry-After.
+ const timeout=()=>Object.assign(Error('node_relay_timeout'),{status:503,retryAfter:'2'});
+ r=await run(1,timeout);assert.equal(r.tickets,2);assert.equal(r.sockets.length,1);assert.deepEqual(r.waits,[2000]);
+ r=await run(5,timeout);assert.equal(r.tickets,3);assert.equal(r.sockets.length,0);assert.deepEqual(r.waits,[2000,4000]);
+ r=await run(5,()=>Object.assign(Error('node_relay_timeout'),{status:409}));assert.equal(r.tickets,1);
+});
+test('node_timeout names a busy host and waits for an explicit Connect',async()=>{
+ const h=harness(async path=>path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}});
+ await refusedAfterOpen(h,{code:4504,reason:'node_timeout'});
+ assert.match(h.element('desktop-status').textContent,/busy and did not answer in time; its other streams continue/);
+ assert.equal(pendingRetries(h).length,0);assert.equal(h.element('desktop-connect').disabled,false);
 });
 
 // Typed close reasons (stream_close.go, docs/operator/stream-close-reasons.md).
@@ -133,7 +144,7 @@ async function refusedAfterOpen(h,event){
  return socket;
 }
 test('the close-code table is the documented set',()=>{
- assert.deepEqual(codes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+ assert.deepEqual(codes,{session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,node_timeout:4504,server_shutdown:1001});
 });
 test('attachment_busy names the cause and retries exactly once with a new ticket',async()=>{
  const calls=[];const h=harness(async path=>{calls.push(path);return path.endsWith('/tickets')?{ticket:'t'}:{desktop:{id:'d'}};});

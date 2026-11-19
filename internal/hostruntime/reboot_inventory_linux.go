@@ -215,6 +215,10 @@ func inspectRecoveryInventoryHeld(ctx context.Context, q RecoveryInventoryReques
 
 func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequest, complete func(RecoveryGraph, func() error) error) (RecoveryGraph, error) {
 	var empty RecoveryGraph
+	// Step 2 gate (design §7): no version 3 inventory before any root access.
+	if e := q.v3Refusal(); e != nil {
+		return empty, e
+	}
 	if !q.validGenerationRole() || q.NodeID == "" || len(q.NodeID) > 128 || !utf8.ValidString(q.NodeID) || strings.IndexFunc(q.NodeID, unicode.IsControl) >= 0 || ctx == nil || os.Geteuid() != 0 || !q.Root.Valid() || !rebootProfileValid(q.FleetProfile) || !q.FleetLimits.Valid() || !rebootGenerationValid(q.OldGeneration) || len(q.Owners) == 0 || len(q.Owners) > 1024 {
 		return empty, ErrInvalid
 	}

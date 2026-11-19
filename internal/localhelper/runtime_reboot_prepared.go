@@ -34,6 +34,11 @@ func (h *runtimeHandler) serveRebootPrepared(w http.ResponseWriter, r *http.Requ
 			http.Error(w, "invalid preparation", 400)
 			return
 		}
+		// Step 2 gate (design §7): typed refusal of version 3 authority.
+		if hostruntime.RebootRetirementV3Refusal(in.Command, in.Graph) != nil {
+			http.Error(w, hostruntime.RebootRefusalV3Unsupported, 400)
+			return
+		}
 		out, e = h.rebootPreparations.Prepare(r.Context(), in)
 	} else {
 		var in hostruntime.RebootPreparedCommit
@@ -53,6 +58,9 @@ func (h *runtimeHandler) serveRebootPrepared(w http.ResponseWriter, r *http.Requ
 }
 func RuntimePrepareReboot(ctx context.Context, socket string, in hostruntime.RebootRetirementExecution) (hostruntime.RebootPreparation, error) {
 	var out hostruntime.RebootPreparation
+	if e := hostruntime.RebootRetirementV3Refusal(in.Command, in.Graph); e != nil {
+		return out, e
+	}
 	raw, e := json.Marshal(in)
 	if e != nil || len(raw) > 2*hostruntime.MaxRebootContractBytes {
 		return out, hostruntime.ErrInvalid
