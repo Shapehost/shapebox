@@ -25,8 +25,8 @@ func EnableDesktopRelay(handler http.Handler, b *desktoprelay.Broker, ctx contex
 	h.desktopBroker = b
 	h.desktopContext = ctx
 	h.desktopSlots = streamlimit.New(desktopStreamCapacity, h.shares)
-	h.desktopDataSlots = make(chan struct{}, 16)
-	h.desktopControlSlots = make(chan struct{}, 64)
+	h.desktopDataSlots = make(chan struct{}, relayDataCapacity)
+	h.desktopControlSlots = make(chan struct{}, relayControlCapacity)
 	h.startNodeRevocations(ctx)
 	return nil
 }

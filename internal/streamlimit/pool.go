@@ -1,5 +1,8 @@
-// Package streamlimit bounds long-lived browser streams globally and per
-// principal, so one user or one project cannot occupy a whole shared pool.
+// Package streamlimit bounds long-lived browser streams and relay streams
+// globally and per principal, so one user or one project cannot occupy a whole
+// shared pool. Every pool is per process: fairness across control-plane
+// processes or across nodes is out of scope (like the per-process ceilings of
+// the request limits).
 package streamlimit
 
 import (
@@ -62,6 +65,22 @@ func New(total int, s Shares) *Pool {
 	return &Pool{total: total, user: share(total, s.UserPercent), project: share(total, s.ProjectPercent), users: map[string]int{}, projects: map[string]int{}}
 }
 
+// NewWithin is New for a pool whose every stream also occupies one slot of a
+// downstream pool of capacity relay (a node relay data pool). The project
+// ceiling is additionally bounded by the project share of the downstream pool
+// and the user ceiling by the resulting project ceiling, so one project cannot
+// hold more than its share of the downstream pool through this one, whatever
+// the two capacities are.
+func NewWithin(total, relay int, s Shares) *Pool {
+	if relay < 1 {
+		panic("streamlimit: invalid relay capacity")
+	}
+	p := New(total, s)
+	p.project = min(p.project, share(relay, s.ProjectPercent))
+	p.user = min(p.user, p.project)
+	return p
+}
+
 // Acquire takes one slot or reports the first bound that refused it, checked
 // global, then project, then user. The release function is idempotent and must
 // be deferred by the caller on every exit path.
@@ -81,6 +100,33 @@ func (p *Pool) Acquire(user, project string) (func(), Scope, bool) {
 	p.projects[project]++
 	var once sync.Once
 	return func() { once.Do(func() { p.release(user, project) }) }, "", true
+}
+
+// AcquireProject takes one slot bounded only globally and per project, for
+// pools whose streams carry no attributable user (node relay streams). The
+// release function is idempotent and must run on every exit path.
+func (p *Pool) AcquireProject(project string) (func(), Scope, bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	switch {
+	case p.used >= p.total:
+		return nil, ScopeGlobal, false
+	case p.projects[project] >= p.project:
+		return nil, ScopeProject, false
+	}
+	p.used++
+	p.projects[project]++
+	var once sync.Once
+	return func() { once.Do(func() { p.releaseProject(project) }) }, "", true
+}
+
+func (p *Pool) releaseProject(project string) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.used--
+	if p.projects[project]--; p.projects[project] <= 0 {
+		delete(p.projects, project)
+	}
 }
 
 func (p *Pool) release(user, project string) {

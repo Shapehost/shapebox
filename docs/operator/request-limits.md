@@ -107,6 +107,78 @@ hold at most 32 of 64 control slots and 8 of 16 data slots, so a single-node
 installation that needs a whole pool must raise the share to 100. The terminal
 relay has no pool and is charged only to the node request bucket.
 
+## Stream and relay fair shares
+
+Long-lived streams are bounded by concurrent slots, not by request rate. Every
+pool has a global capacity per process and caps one user and one project at a
+share of it, so one tenant cannot hold a whole pool while another tenant still
+needs to attach. Slots are taken at the existing admission point, after the
+cookie and the resource are authorized (never on an unverified path segment),
+and released exactly once on every exit path (normal close, error, revocation,
+session or process end). Refusals reveal only the refusing scope, never another
+tenant's usage.
+
+| Pool | Where | Global | Per user | Per project | Refusal |
+| --- | --- | ---: | ---: | ---: | --- |
+| Operation-event SSE | control plane | 32 | 8 (plus 2 per auth session) | 16 | `429 {"error":"too_many_streams","scope":...}` |
+| Terminal | control plane | 64 | 16 | 32 | `429 {"error":"terminal_capacity","scope":...}` |
+| Desktop | control plane | 8 | 2 | 4 | `429 {"error":"desktop_capacity","scope":...}` |
+| File stream | control plane | 8 | 2 | 4 | `429 {"error":"file_stream_capacity","scope":...}` |
+| Preview gateway (proxied streams) | control plane | 32 | 8 | **8** (the project share of the 16 preview data connections) | `429 {"error":"preview_capacity","scope":...}` |
+| Preview management | control plane | 16 | 4 | not applied (the project is authorized later, inside the store) | `429 {"error":"preview_capacity","scope":...}` |
+| Node relay control / data connections (desktop, file stream, preview) | control plane | 64 / 16 | — | via the browser pool that feeds them (below) | `429` with the pool code and `scope:"node"\|"global"` |
+| Desktop relay streams | node, per relay connection | 2 | — | 1 | open answered `ok:false` (unchanged) |
+| File-stream relay streams | node, per relay connection | 2 | — | 1 | open answered `ok:false` (unchanged) |
+| Preview relay streams | node, per relay connection | 4 | — | 2 | open answered `ok:false` (unchanged) |
+
+Control-plane user and project shares come from `stream_shares`
+(`user_percent`, `project_percent`; default 25 and 50, validated
+`1 <= user_percent <= project_percent <= 100`). A share is rounded down but is
+always at least one slot. Each node relay pool additionally caps one node at
+`request_limits.node_relay_percent` (see [node relay shares](#node-relay-shares)).
+
+**Relay data connections and projects.** A node dials one data connection per
+stream; the control plane takes its data slot before it can tell which project
+the stream belongs to (the slot bounds unpaired handshakes before database
+work). The project share of a data pool is therefore enforced by the browser
+pool that feeds it: desktop and file streams already hold at most 4 of 16 data
+connections per project, and the preview gateway, whose 32 slots would let one
+project hold all 16 preview data connections, now caps a project (and a user)
+at the project share of the 16 data connections (8 by default; 16 with
+`project_percent: 100`).
+
+**Node relay streams.** The node agent caps the active streams of each relay
+control connection per project, using the project named in the open request
+the control plane bound to its grant (desktop and preview `identity.project_id`,
+file stream `command.project_id`). The node cannot attribute a stream to a
+user, so there is no node-side user share. A refused open is answered exactly
+like the existing capacity refusal (`ok:false`, logged
+`stage=open_capacity scope=project|global`); the control plane and the browser
+see the same unavailable result as when the node is full. The share is set in
+the node agent configuration:
+
+```json
+"relay_project_percent": 50
+```
+
+Zero or absent selects 50. Valid values are 1 to 100; 100 restores the previous
+behaviour (one project may use every stream of the node). **With the default,
+one project gets 1 of 2 desktop streams, 1 of 2 file streams and 2 of 4
+preview streams on each node.** A node that serves a single project (for
+example a lab host) and needs two concurrent desktop or file streams of that
+project, or more than two concurrent preview requests, must set 100. The
+control plane grants one live desktop attachment per machine, so one desktop
+per project per node is enough unless a project runs several desktop machines
+on one node.
+
+Scope: every share is per control-plane process or per node relay connection,
+like the in-process request limits. Several control-plane processes each apply
+their pools in full, and during a node relay handover (make-before-break after
+certificate rotation) the old and the new relay connection each apply their
+own bounds while the old one drains. Fairness across processes or across a
+handover is out of scope. The terminal relay carries short PTY requests, not
+streams: its per-node in-flight window (2 requests) has no project share.
+
 ## Preview gateway
 
 The preview listener (`internal/previewgateway`) charges every request that
@@ -307,6 +379,12 @@ TLS-terminating proxy. Per-node limits key the certificate identity, not the
 address, so node traffic is unaffected by proxy configuration.
 
 ## Not covered
+
+- Stream and relay fair shares are per process and per node relay connection
+  ([above](#stream-and-relay-fair-shares)); there is no fairness across
+  control-plane processes, and the terminal relay's per-node in-flight PTY
+  window is not shared per project. The node-side project share has local
+  tests only (no lab host, no real browser population).
 
 - Preview gateway: a distributed forged-request flood refuses new previews
   (bootstrap) and sessions not recognized yet; `trusted_proxies` does not

@@ -88,14 +88,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **58** · medium: **248** · low: **265**
-- Status: open: **189** · needs-lab-evidence: **46** · accepted-risk-proposed: **49** · fixed: **298**
-- Category: security: **124** · reliability: **226** · operability: **93** · test-infra: **139**
+- Severity (proposed): blocker: **11** · high: **58** · medium: **249** · low: **266**
+- Status: open: **189** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **299**
+- Category: security: **126** · reliability: **226** · operability: **93** · test-infra: **139**
 - Found by review and fixed: **121**. Found by review and not yet fixed: **22**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 53 | 4 | 10 | 23 | 16 | 21 | 5 | 12 | 15 |
+| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 55 | 4 | 10 | 24 | 17 | 21 | 5 | 13 | 16 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 30 | 0 | 0 | 103 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **582** | **11** | **58** | **248** | **265** | **189** | **46** | **49** | **298** |
+| **Total** | **584** | **11** | **58** | **249** | **266** | **189** | **46** | **50** | **299** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -489,7 +489,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
-53 findings.
+55 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -546,6 +546,8 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-53"></a>**SEC-53** | Request limiter constructor panicked on invalid limits | reliability | low — Misconfiguration crashes process instead of refusing | fixed ([#388](https://github.com/ccycv/agents-cloud/pull/388)) · review | `docs/implementation-tracker.md:585`; [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (5de7ba77); `docs/reports/m7-03-request-limits-2026-11-18.md:60` | none |
 | <a name="sec-18"></a>**SEC-18** | F1: foreign/unknown ids answer 503 instead of 403 — Status: fixed in source by [#406](https://github.com/ccycv/agents-cloud/pull/406): unknown and foreign path ids answer exactly like a non-member (`403 unauthorized`, `404 not_found` for operation reads, `403 *_denied` for attach upgrades); review of #406 also found body-named ids (transition preparation, recovery root registration, repair operation ids) answering a state `409` for another project's record and fixed them the same way. | security | low (source) — Source rates it low/robustness; no existence oracle, but 503 masks outages and invites retries | fixed ([#406](https://github.com/ccycv/agents-cloud/pull/406)) · review | `docs/security/threat-model.md:225`; `docs/security/threat-model.md:95`; `docs/security/threat-model.md:292`; [#320](https://github.com/ccycv/agents-cloud/pull/320) body (Findings F1); `internal/machines/unknown.go:20`; [#406](https://github.com/ccycv/agents-cloud/pull/406) commits 36294bf0, f87f824d | Human confirms the convention (threat model §8) |
 | <a name="sec-23"></a>**SEC-23** | Overflow bucket debt refunded when key gets own bucket — Codex finding. | security | low — Per-key bound roughly doubled during key floods; global ceilings still apply | fixed ([#406](https://github.com/ccycv/agents-cloud/pull/406)) · review | [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (ratelimit.go:128); `internal/ratelimit/ratelimit.go:137`; `docs/operator/request-limits.md:177`; [#406](https://github.com/ccycv/agents-cloud/pull/406) commits 45c3282d, b186eff2 | none |
+| <a name="sec-54"></a>**SEC-54** | One project could hold every active relay stream of a node and, through the preview gateway, every preview data connection of a process — Status: fixed in source by the stream fair-share PR: the node agent caps each relay connection's active desktop/file/preview streams per project (`relay_project_percent`, default 50 %), and the preview gateway caps a project at the project share of the 16 preview data connections. | security | medium — Needs a project member; denies other projects' desktop, file and preview streams on a shared node or process | fixed (stream fair-share PR) | `docs/operator/request-limits.md` (Stream and relay fair shares); `docs/security/threat-model.md:110`; `docs/reports/stream-fair-share-2026-11-18.md` | Independent review; lab evidence with two projects on one node |
+| <a name="sec-55"></a>**SEC-55** | Stream and relay fair shares are per process and per node relay connection — no fairness across control-plane processes, two bounds during a relay handover, no node-side per-user share, no project share on the terminal relay's in-flight PTY window | security | low — A tenant can take its share once per process; the PTY window holds short requests only | accepted-risk-proposed | `docs/operator/request-limits.md` (Stream and relay fair shares); `docs/operator/known-gaps.md`; `docs/security/threat-model.md` §5 item 18 | Human accept residual or require shared stream accounting |
 
 ### REL — M7-05 release, supply chain and security policy
 

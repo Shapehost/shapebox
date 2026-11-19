@@ -106,3 +106,58 @@ func TestPoolConcurrentAcquireNeverExceedsBounds(t *testing.T) {
 		t.Fatal(n, peak)
 	}
 }
+
+// A pool feeding a smaller downstream relay pool never lets one project hold
+// more than the project share of the downstream pool.
+func TestNewWithinBoundsProjectByDownstreamShare(t *testing.T) {
+	for _, c := range []struct {
+		total, relay  int
+		s             Shares
+		user, project int
+	}{
+		{32, 16, DefaultShares(), 8, 8},    // preview gateway over the preview data pool
+		{8, 16, DefaultShares(), 2, 4},     // desktop/file: the downstream pool is not binding
+		{32, 16, Shares{100, 100}, 16, 16}, // one project may fill the downstream pool only when configured
+		{32, 16, Shares{10, 20}, 3, 3},
+		{4, 1, DefaultShares(), 1, 1},
+	} {
+		total, user, project := NewWithin(c.total, c.relay, c.s).Limits()
+		if total != c.total || user != c.user || project != c.project {
+			t.Fatal(c, total, user, project)
+		}
+		if project > max(1, c.relay*c.s.ProjectPercent/100) || user > project {
+			t.Fatal("downstream share exceeded", c)
+		}
+	}
+}
+
+func TestAcquireProjectBoundsProjectsOnlyAndReleasesOnce(t *testing.T) {
+	p := New(4, Shares{50, 50}) // project 2
+	take := func(project string, want Scope) func() {
+		t.Helper()
+		release, scope, ok := p.AcquireProject(project)
+		if want == "" && !ok || want != "" && (ok || scope != want) {
+			t.Fatalf("%s: want %q, got ok=%v scope=%s", project, want, ok, scope)
+		}
+		return release
+	}
+	a1, a2 := take("a", ""), take("a", "")
+	take("a", ScopeProject) // a flood from one project stops at its share
+	b1 := take("b", "")     // while another project can still attach
+	take("b", "")
+	take("c", ScopeGlobal)
+	if _, users, projects := p.InUse(); users != 0 || projects != 2 {
+		t.Fatal("project-only slots counted users", users, projects)
+	}
+	a1()
+	a1()
+	if slots, _, _ := p.InUse(); slots != 3 {
+		t.Fatal("double release", slots)
+	}
+	take("c", "")()
+	a2()
+	b1()
+	if slots, _, projects := p.InUse(); slots != 1 || projects != 1 {
+		t.Fatal("release", slots, projects)
+	}
+}

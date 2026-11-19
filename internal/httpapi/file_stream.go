@@ -26,8 +26,8 @@ func EnableFileStreamRelay(handler http.Handler, b *filestreamrelay.Broker, ctx 
 	h.fileStreamBroker = b
 	h.fileStreamContext = ctx
 	h.fileStreamSlots = streamlimit.New(fileStreamCapacity, h.shares)
-	h.fileStreamDataSlots = make(chan struct{}, 16)
-	h.fileStreamControlSlots = make(chan struct{}, 64)
+	h.fileStreamDataSlots = make(chan struct{}, relayDataCapacity)
+	h.fileStreamControlSlots = make(chan struct{}, relayControlCapacity)
 	h.startNodeRevocations(ctx)
 	go h.fileStreamCleanup(ctx)
 	return nil

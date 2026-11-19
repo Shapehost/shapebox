@@ -41,8 +41,9 @@ type Gateway struct {
 	policy previeworigin.Policy
 	store  authority
 	broker *previewrelay.Broker
-	// slots bounds proxied preview streams globally, per user and per project.
-	// It is taken only after AttachPreview authenticated the preview session.
+	// slots bounds proxied preview streams globally, per user and per project
+	// (newSlots). It is taken only after AttachPreview authenticated the
+	// preview session.
 	slots *streamlimit.Pool
 	// limits charges every request before any authority or relay work
 	// (limits.go). Nil only in unit-test literals.
@@ -52,6 +53,15 @@ type Gateway struct {
 // PreviewStreamCapacity is the gateway's global proxied-stream bound.
 const PreviewStreamCapacity = 32
 
+// newSlots is the proxied-stream pool. Every proxied stream also holds one of
+// the control plane's previewrelay.DataCapacity node data connections, so the
+// project (and user) ceiling is also bounded by the project share of that
+// smaller pool: with the default shares one project holds at most 8 of the 16
+// data connections instead of all of them.
+func newSlots(shares streamlimit.Shares) *streamlimit.Pool {
+	return streamlimit.NewWithin(PreviewStreamCapacity, previewrelay.DataCapacity, shares)
+}
+
 func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *previewrelay.Broker, shares streamlimit.Shares, limits config.PreviewLimits) (*Gateway, error) {
 	if ctx == nil || p.BaseOrigin() == "" || s == nil || b == nil || shares.Validate() != nil {
 		return nil, errUnavailable
@@ -60,7 +70,7 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 	if err != nil {
 		return nil, err
 	}
-	return &Gateway{ctx: ctx, policy: p, store: s, broker: b, slots: streamlimit.New(PreviewStreamCapacity, shares), limits: l}, nil
+	return &Gateway{ctx: ctx, policy: p, store: s, broker: b, slots: newSlots(shares), limits: l}, nil
 }
 
 // busyError is a typed pool refusal, answered with 429 and the refusing scope.

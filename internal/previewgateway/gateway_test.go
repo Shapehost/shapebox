@@ -85,7 +85,7 @@ func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	f := &fakeAuthority{}
-	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: streamlimit.New(PreviewStreamCapacity, streamlimit.DefaultShares())}, f, host
+	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: newSlots(streamlimit.DefaultShares())}, f, host
 }
 func TestBootstrapStrictCookieLandingNoURLSecret(t *testing.T) {
 	g, f, host := testGateway(t)
