@@ -257,7 +257,7 @@ lab gate reading `open`.
   Command:
   `d=$(mktemp -d); M3PURGE_EXPORT=$d go test -run TestExportAppliedArchiveForPurge ./internal/m3teardown && M3PURGE_EXPORT=$d go test -run TestEndToEnd ./internal/m3purge`.
 - **`/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_fresh.py`**
-  (Python 3.9.6, `/bin/bash` 3.2.57): MUTATION_PY_TOTAL tests OK.
+  (Python 3.9.6, `/bin/bash` 3.2.57): 73 tests OK (the purge and Mac subsets also pass under uv Python 3.12).
   - **Payload checks.** The three new payloads refuse every malformed value by
     name before anything runs. `purge-run.sh` refuses the 18 November anchors,
     three anchors or an extra anchor, and inputs on the wrong action.
@@ -286,7 +286,7 @@ lab gate reading `open`.
 Each check was mutated away, one at a time, in a container copy (the worktree
 was never edited), and the suite was run against it.
 
-- **Go:** MUTATION_GO_RESULT.
+- **Go:** 41 of 43 killed.
 - **Mac helper:** 15 of 15 killed.
 
 The first Go pass had 17 survivors. Most were checks shadowed by an earlier
@@ -305,11 +305,23 @@ check on its own path:
 - an `old-ticket` look-alike.
 
 The remaining survivors are listed with the reason each cannot be reached
-separately. MUTATION_GO_SURVIVORS
+separately:
+
+- **The ambiguous-classification refusal.** It cannot be reached with the
+  current table, which has no overlapping rows. `TestSecretsTable` pins the
+  table, so a later overlapping row is a reviewed change.
+- **The mid-read stability check in `hashFD`.** A size, mtime or ctime change
+  while one file is being read needs a racing writer, so no deterministic test
+  can exercise it. The ctime/mtime comparison just before `unlinkat` is
+  exercised (`change after verify`, killed).
+
+The second pass also exposed a fixture defect. tmpfs mounts with mode `1777`,
+so the nested-mount walker test was refused by the sticky-bit check and never
+reached the device check. With `mode=0700` that mutation is killed too.
 
 ## Reproducible build
 
-From the PR head `BUILD_COMMIT`, run twice, byte-identical:
+From `b56d94f78876729b24279dd13f0bb05a0967895a` (later commits in this PR change only Markdown), run twice, byte-identical:
 
 ```bash
 git archive <commit> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
@@ -317,7 +329,7 @@ git archive <commit> | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
    go build -trimpath -buildvcs=false -o /tmp/lab-m3-purge ./cmd/lab-m3-purge && cat /tmp/lab-m3-purge'
 ```
 
-The result is `BUILD_SHA` (BUILD_SIZE bytes). This is not the pin: the pin is
+The result is `0186a734b883e16a2b37b0c287934f518feadf67552c9b705433f0840737b054` (8,969,878 bytes); `cmp` found the two builds identical. This is not the pin: the pin is
 built the same way from the merge commit by the pins PR, and the runbook's
 step L.2 checks it.
 
