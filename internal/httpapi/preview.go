@@ -23,8 +23,8 @@ func EnablePreviewRelay(handler http.Handler, b *previewrelay.Broker, ctx contex
 	h.previewBroker = b
 	h.previewContext = ctx
 	h.previewPolicy = policy
-	h.previewControlSlots = make(chan struct{}, 64)
-	h.previewDataSlots = make(chan struct{}, 16)
+	h.previewControlSlots = make(chan struct{}, relayControlCapacity)
+	h.previewDataSlots = make(chan struct{}, previewrelay.DataCapacity)
 	h.previewManagementSlots = streamlimit.New(previewManagementCapacity, h.shares)
 	h.startNodeRevocations(ctx)
 	return nil

@@ -60,9 +60,9 @@ The dashboard (`desktop_ui.js`, `terminal_controller.js`,
 | 4411 | `ticket_used` | The caller's own ticket for this session was already consumed (desktop, terminal) | No retry |
 | 4412 | `generation_mismatch` | The machine's runtime (node, start operation, assignment or generation) changed since the session was created, for example after a restart | No retry. A new session is needed |
 | 4422 | `session_unavailable` | The session is not in a state that accepts a stream (not ready yet, or its last outcome is uncertain) | No retry |
-| 4429 | `capacity` | A per-session quota or the node's terminal relay is full. The pool-capacity refusal stays HTTP 429 before the upgrade | No retry |
+| 4429 | `capacity` | A per-session quota or the node's terminal relay is full, or (desktop, file stream) the node refused the stream because the machine's project already holds its node relay share (`relay_project_percent`, [request limits](request-limits.md#stream-and-relay-fair-shares)); that refusal depends only on the project's own streams on the node. The pool-capacity refusal stays HTTP 429 before the upgrade | No retry |
 | 4500 | `server_error` | The control plane failed (database or internal error) | No retry |
-| 4503 | `node_unavailable` | The node did not answer, is reconnecting, or its data stream did not arrive within 8 s | No retry |
+| 4503 | `node_unavailable` | The node did not answer, is reconnecting, refused the open for any reason other than its project share (including its whole-node bound, so other projects' usage is not revealed), or its data stream did not arrive within 8 s. A node agent or control plane predating typed node refusals reports a project-share refusal here too | No retry |
 | 1001 | `server_shutdown` | The control-plane process is stopping | No retry |
 
 Library-level codes still occur: 1009 when a browser message exceeds the

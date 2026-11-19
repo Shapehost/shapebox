@@ -8,9 +8,11 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
 	"github.com/ccycv/agents-cloud/internal/guestfilestream"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"log/slog"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -57,7 +59,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 	}
 	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
 	defer cancel()
-	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/file-stream-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{filestreamrelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
+	conn, upgrade, e := websocket.Dial(ctx, origin+"/v1/nodes/file-stream-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{filestreamrelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return filestreamrelay.ErrUnavailable
 	}
@@ -71,6 +73,21 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 	link.up(cert)
 	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
 	defer func() { cancel(); monitor() }()
+	return c.fileStreamRelaySession(ctx, link, conn, typedRefusals(upgrade), node, socket, origin, client, helpers)
+}
+
+// fileStreamRelaySession serves one control connection. Its active streams are
+// bounded by relayStreams: 2 in total and the project share per project. A
+// project-share refusal is typed only when refusals is set (the control
+// plane announced noderelay.RefusalsHeader).
+func (c *Client) fileStreamRelaySession(parent context.Context, link relayLink, conn *websocket.Conn, refusals bool, node, socket, origin string, client *http.Client, helpers FileStreamHelpers) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
+	defer stop()
+	c.mu.Lock()
+	streams := newRelayStreams(fileStreamRelayStreams, c.cfg.relayProjectPercent())
+	c.mu.Unlock()
 	var mu sync.Mutex
 	active := map[string]context.CancelFunc{}
 	activeDone := map[string]chan struct{}{}
@@ -158,23 +175,29 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 				}
 			case q.Close != "":
 				mu.Lock()
-				close := active[q.Close]
+				close, done := active[q.Close], activeDone[q.Close]
 				mu.Unlock()
 				if close != nil {
 					close()
+					awaitRelease(call, done)
 				}
 				response.OK = true
 			case q.Open != nil:
 				streamCtx, close := context.WithCancel(ctx)
 				mu.Lock()
-				acquired := active[q.Open.Command.TransferID] == nil && len(active) < 2
+				var scope streamlimit.Scope
+				acquired := active[q.Open.Command.TransferID] == nil
+				if acquired {
+					scope, acquired = streams.admit(q.Open.Command.TransferID, q.Open.Command.ProjectID)
+				}
 				if acquired {
 					active[q.Open.Command.TransferID] = close
 					activeDone[q.Open.Command.TransferID] = make(chan struct{})
 				}
 				mu.Unlock()
 				if !acquired {
-					slog.Info("file_stream_node", "stage", "open_capacity", "outcome", "failed")
+					slog.Info("file_stream_node", "stage", "open_capacity", "outcome", "failed", "scope", string(scope))
+					response.Refusal = openRefusal(refusals, scope)
 					close()
 					break
 				}
@@ -219,6 +242,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 					}
 					mu.Lock()
 					delete(active, q.Open.Command.TransferID)
+					streams.release(q.Open.Command.TransferID)
 					closeDone := activeDone[q.Open.Command.TransferID]
 					delete(activeDone, q.Open.Command.TransferID)
 					if closeDone != nil {
@@ -239,6 +263,7 @@ func (c *Client) fileStreamRelayOnce(parent context.Context, link relayLink) err
 					defer func() {
 						mu.Lock()
 						delete(active, q.Open.Command.TransferID)
+						streams.release(q.Open.Command.TransferID)
 						closeDone := activeDone[q.Open.Command.TransferID]
 						delete(activeDone, q.Open.Command.TransferID)
 						if closeDone != nil {

@@ -8,9 +8,11 @@ import (
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"log/slog"
 	"net"
+	"net/http"
 	"sync"
 	"time"
 )
@@ -55,7 +57,7 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 	}
 	ctx, cancel := context.WithDeadline(parent, leaf.NotAfter)
 	defer cancel()
-	conn, _, e := websocket.Dial(ctx, origin+"/v1/nodes/desktop-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{desktoprelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
+	conn, upgrade, e := websocket.Dial(ctx, origin+"/v1/nodes/desktop-relay", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{desktoprelay.ControlProtocol}, CompressionMode: websocket.CompressionDisabled})
 	if e != nil {
 		return desktoprelay.ErrUnavailable
 	}
@@ -69,8 +71,34 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 	link.up(cert)
 	monitor := c.watchRelayIdentity(ctx, link, node, cert, cancel)
 	defer func() { cancel(); monitor() }()
+	return c.desktopRelaySession(ctx, link, conn, typedRefusals(upgrade), node, socket, origin, client, helpers)
+}
+
+// desktopRelaySession serves one control connection. Its active streams are
+// bounded by relayStreams: 2 in total and the project share per project. A
+// project-share refusal is typed only when refusals is set (the control
+// plane announced noderelay.RefusalsHeader).
+func (c *Client) desktopRelaySession(parent context.Context, link relayLink, conn *websocket.Conn, refusals bool, node, socket, origin string, client *http.Client, helpers DesktopHelpers) error {
+	ctx, cancel := context.WithCancel(parent)
+	defer cancel()
+	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
+	defer stop()
+	c.mu.Lock()
+	streams := newRelayStreams(desktopRelayStreams, c.cfg.relayProjectPercent())
+	c.mu.Unlock()
 	var mu sync.Mutex
 	active := map[string]context.CancelFunc{}
+	// activeDone[id] is closed when stream id has left active and released
+	// its slot (remove), so a close request can answer after the release.
+	activeDone := map[string]chan struct{}{}
+	remove := func(id string) {
+		delete(active, id)
+		streams.release(id)
+		if done := activeDone[id]; done != nil {
+			delete(activeDone, id)
+			close(done)
+		}
+	}
 	var wg sync.WaitGroup
 	defer func() {
 		cancel()
@@ -125,22 +153,29 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 				response.OK = exists && helpers.Renew(call, socket, *q.Renew, q.Grant) == nil
 			case q.Close != "":
 				mu.Lock()
-				close := active[q.Close]
+				close, done := active[q.Close], activeDone[q.Close]
 				mu.Unlock()
 				if close != nil {
 					close()
+					awaitRelease(call, done)
 				}
 				response.OK = true
 			case q.Open != nil:
 				streamCtx, close := context.WithCancel(ctx)
 				mu.Lock()
-				acquired := active[q.Open.Identity.AttachmentID] == nil && len(active) < 2
+				var scope streamlimit.Scope
+				acquired := active[q.Open.Identity.AttachmentID] == nil
+				if acquired {
+					scope, acquired = streams.admit(q.Open.Identity.AttachmentID, q.Open.Identity.ProjectID)
+				}
 				if acquired {
 					active[q.Open.Identity.AttachmentID] = close
+					activeDone[q.Open.Identity.AttachmentID] = make(chan struct{})
 				}
 				mu.Unlock()
 				if !acquired {
-					slog.Info("desktop_node", "stage", "open_capacity", "outcome", "failed")
+					slog.Info("desktop_node", "stage", "open_capacity", "outcome", "failed", "scope", string(scope))
+					response.Refusal = openRefusal(refusals, scope)
 					close()
 					break
 				}
@@ -184,7 +219,7 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 						data.CloseNow()
 					}
 					mu.Lock()
-					delete(active, q.Open.Identity.AttachmentID)
+					remove(q.Open.Identity.AttachmentID)
 					mu.Unlock()
 
 					break
@@ -199,7 +234,7 @@ func (c *Client) desktopRelayOnce(parent context.Context, link relayLink) error 
 					defer data.CloseNow()
 					defer func() {
 						mu.Lock()
-						delete(active, q.Open.Identity.AttachmentID)
+						remove(q.Open.Identity.AttachmentID)
 						mu.Unlock()
 
 					}()

@@ -25,8 +25,8 @@ func EnableDesktopRelay(handler http.Handler, b *desktoprelay.Broker, ctx contex
 	h.desktopBroker = b
 	h.desktopContext = ctx
 	h.desktopSlots = streamlimit.New(desktopStreamCapacity, h.shares)
-	h.desktopDataSlots = make(chan struct{}, 16)
-	h.desktopControlSlots = make(chan struct{}, 64)
+	h.desktopDataSlots = make(chan struct{}, relayDataCapacity)
+	h.desktopControlSlots = make(chan struct{}, relayControlCapacity)
 	h.startNodeRevocations(ctx)
 	return nil
 }
@@ -187,6 +187,11 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 		if e != nil {
 			failure(w, 401, "node_identity_required")
 			return true
+		}
+		if node {
+			// This control plane accepts typed project-share refusals
+			// (noderelay.RefusalsHeader); a node types none without it.
+			w.Header().Set(noderelay.RefusalsHeader, noderelay.RefusalCapacity)
 		}
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 		if e != nil {
@@ -349,7 +354,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 	}
 	stage = "node_open"
 	if _, _, e = h.desktopBroker.Call(ctx, a.Identity.NodeID, desktoprelay.Request{Open: &q, Grant: g, Nonce: nonce}); e != nil {
-		return
+		return nodeOpenRefusal(e, desktoprelay.ErrCapacity)
 	}
 	check, end = context.WithTimeout(ctx, 4*time.Second)
 	stage = "post_open_authorize"

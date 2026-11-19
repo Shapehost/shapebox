@@ -23,6 +23,11 @@ const DataProtocol = "agents-cloud-node-preview-data-v1"
 const MaxControl = 16 << 10
 const MaxChunk = 32 << 10
 
+// DataCapacity bounds the node preview data connections one control-plane
+// process accepts (internal/httpapi). Every proxied preview stream holds one,
+// so the preview gateway caps a project at the project share of this pool.
+const DataCapacity = 16
+
 var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 var hex64 = regexp.MustCompile(`^[0-9a-f]{64}$`)
 var ErrUnavailable = errors.New("preview relay unavailable")

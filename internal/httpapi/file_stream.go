@@ -26,8 +26,8 @@ func EnableFileStreamRelay(handler http.Handler, b *filestreamrelay.Broker, ctx 
 	h.fileStreamBroker = b
 	h.fileStreamContext = ctx
 	h.fileStreamSlots = streamlimit.New(fileStreamCapacity, h.shares)
-	h.fileStreamDataSlots = make(chan struct{}, 16)
-	h.fileStreamControlSlots = make(chan struct{}, 64)
+	h.fileStreamDataSlots = make(chan struct{}, relayDataCapacity)
+	h.fileStreamControlSlots = make(chan struct{}, relayControlCapacity)
 	h.startNodeRevocations(ctx)
 	go h.fileStreamCleanup(ctx)
 	return nil
@@ -244,6 +244,11 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 			failure(w, 401, "node_identity_required")
 			return true
 		}
+		if node {
+			// This control plane accepts typed project-share refusals
+			// (noderelay.RefusalsHeader); a node types none without it.
+			w.Header().Set(noderelay.RefusalsHeader, noderelay.RefusalCapacity)
+		}
 		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
 		if e != nil {
 			return true
@@ -424,7 +429,7 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 	defer cleanup()
 	_, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, filestreamrelay.Request{Open: &o, Grant: g, Nonce: nonce})
 	if e != nil {
-		return closeNodeUnavailable
+		return nodeOpenRefusal(e, filestreamrelay.ErrCapacity)
 	}
 	defer func() {
 		x, end := context.WithTimeout(context.Background(), 3*time.Second)

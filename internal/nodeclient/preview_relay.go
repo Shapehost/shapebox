@@ -8,6 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"log/slog"
 	"net"
@@ -77,6 +78,9 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 	defer cancel()
 	stop := context.AfterFunc(ctx, func() { conn.CloseNow() })
 	defer stop()
+	c.mu.Lock()
+	streams := newRelayStreams(previewRelayStreams, c.cfg.relayProjectPercent())
+	c.mu.Unlock()
 	var mu sync.Mutex
 	type activity struct {
 		cancel   context.CancelFunc
@@ -154,13 +158,17 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 			case q.Open != nil:
 				streamCtx, close := context.WithCancel(ctx)
 				mu.Lock()
-				acquired := active[q.Open.Identity.AttachmentID] == nil && len(active) < 4
+				var scope streamlimit.Scope
+				acquired := active[q.Open.Identity.AttachmentID] == nil
+				if acquired {
+					scope, acquired = streams.admit(q.Open.Identity.AttachmentID, q.Open.Identity.ProjectID)
+				}
 				if acquired {
 					active[q.Open.Identity.AttachmentID] = &activity{cancel: close, done: make(chan struct{}), identity: q.Open.Identity}
 				}
 				mu.Unlock()
 				if !acquired {
-					slog.Info("preview_node", "stage", "open_capacity", "outcome", "failed")
+					slog.Info("preview_node", "stage", "open_capacity", "outcome", "failed", "scope", string(scope))
 					close()
 					break
 				}
@@ -204,6 +212,7 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 					mu.Lock()
 					entry := active[q.Open.Identity.AttachmentID]
 					delete(active, q.Open.Identity.AttachmentID)
+					streams.release(q.Open.Identity.AttachmentID)
 					if entry != nil {
 						closeActivity(entry.done)
 					}
@@ -223,6 +232,7 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 						mu.Lock()
 						entry := active[q.Open.Identity.AttachmentID]
 						delete(active, q.Open.Identity.AttachmentID)
+						streams.release(q.Open.Identity.AttachmentID)
 						if entry != nil {
 							closeActivity(entry.done)
 						}

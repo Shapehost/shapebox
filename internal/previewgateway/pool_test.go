@@ -2,6 +2,7 @@ package previewgateway
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 )
 
@@ -73,7 +75,9 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 		user, project string
 	}{
 		{streamlimit.ScopeUser, func(int) string { return "user-a" }, func(i int) string { return string(rune('p' + i)) }, 8, "user-a", "project-z"},
-		{streamlimit.ScopeProject, func(i int) string { return string(rune('u' + i/4)) }, func(int) string { return "project-a" }, 16, "user-z", "project-a"},
+		// The project ceiling is the project share of the 16 node preview data
+		// connections (8), not of the 32 gateway slots (16).
+		{streamlimit.ScopeProject, func(i int) string { return string(rune('u' + i/4)) }, func(int) string { return "project-a" }, 8, "user-z", "project-a"},
 	} {
 		t.Run(string(c.scope), func(t *testing.T) {
 			g, f, host := testGateway(t)
@@ -98,6 +102,12 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 			if slots, _, _ := g.slots.InUse(); slots != c.hold {
 				t.Fatal("refusal changed pool occupancy", slots)
 			}
+			// Another tenant can still attach while the flooding one is refused.
+			other, scope, ok := g.slots.Acquire("user-other", "project-other")
+			if !ok {
+				t.Fatal("other tenant starved", scope)
+			}
+			other()
 			for _, release := range held {
 				release()
 			}
@@ -138,5 +148,43 @@ func TestGatewaySlotReleasedWhenAttachFailsAfterSlot(t *testing.T) {
 		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
 			t.Fatal("slot leaked", panics, slots, users, projects)
 		}
+	}
+}
+
+// The production pool caps one project at the project share of the control
+// plane's node preview data connections, so one project's previews cannot hold
+// every data connection of the process.
+func TestGatewayProjectShareBoundedByPreviewDataPool(t *testing.T) {
+	total, user, project := newSlots(streamlimit.DefaultShares()).Limits()
+	if total != PreviewStreamCapacity || project != previewrelay.DataCapacity/2 || user != 8 {
+		t.Fatal(total, user, project)
+	}
+	if _, _, project = newSlots(streamlimit.Shares{UserPercent: 100, ProjectPercent: 100}).Limits(); project != previewrelay.DataCapacity {
+		t.Fatal("full share", project)
+	}
+	g, _, _ := testGateway(t)
+	var held []func()
+	for i := 0; ; i++ {
+		release, scope, ok := g.slots.Acquire(fmt.Sprint("user-", i%4), "project-a")
+		if !ok {
+			if scope != streamlimit.ScopeProject || i != previewrelay.DataCapacity/2 {
+				t.Fatal("project flood", i, scope)
+			}
+			break
+		}
+		held = append(held, release)
+	}
+	for i := 0; i < previewrelay.DataCapacity/2; i++ {
+		release, scope, ok := g.slots.Acquire(fmt.Sprint("user-b", i%4), "project-b")
+		if !ok {
+			t.Fatal("second project starved", i, scope)
+		}
+		held = append(held, release)
+	}
+	for _, release := range held {
+		release()
+	}
+	if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
+		t.Fatal("leak", slots, users, projects)
 	}
 }

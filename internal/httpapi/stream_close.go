@@ -87,6 +87,18 @@ func streamRefusal(e error) streamClose {
 	return closeServerError
 }
 
+// nodeOpenRefusal maps a failed node open call to its close reason: capacity
+// when the node refused the stream because its project holds its node relay
+// share (the relay's ErrCapacity; it depends only on that project's own
+// streams on the node), node_unavailable for every other failure, including
+// the node's global bound, so no other project's usage is revealed.
+func nodeOpenRefusal(e, capacity error) streamClose {
+	if errors.Is(e, capacity) {
+		return closeCapacity
+	}
+	return closeNodeUnavailable
+}
+
 // streamCloseGrace bounds how long a typed close waits for the peer's echo
 // before the transport is torn down. The close frame itself is written first;
 // once it is sent no further data frame reaches the browser.

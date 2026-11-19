@@ -59,6 +59,12 @@ type Config struct {
 	// exported, keyed by a closed volume name (MetricsVolumes). Paths are
 	// never label values. The state directory is always monitored.
 	MetricsFilesystems map[string]string `json:"metrics_filesystems,omitempty"`
+	// RelayProjectPercent caps one project's active desktop, file-stream and
+	// preview relay streams at this percentage of each relay connection's
+	// stream bound, rounded down but at least one (relay_shares.go). Zero
+	// selects DefaultRelayProjectPercent; 100 lets one project use the whole
+	// bound, as before.
+	RelayProjectPercent int `json:"relay_project_percent,omitempty"`
 }
 
 // MetricsVolumes are the configurable filesystem volume names.
@@ -164,6 +170,9 @@ func (c Config) Validate() error {
 	}
 	if c.HelperSocket != "" && (!filepath.IsAbs(c.HelperSocket) || filepath.Clean(c.HelperSocket) != c.HelperSocket || len(c.HelperSocket) > 100) {
 		return errors.New("invalid helper socket path")
+	}
+	if c.RelayProjectPercent < 0 || c.RelayProjectPercent > 100 {
+		return errors.New("relay_project_percent must be between 1 and 100 (0 or absent selects the default)")
 	}
 	if c.MetricsListen != "" {
 		if err := metrics.ValidateListen(c.MetricsListen, false); err != nil {

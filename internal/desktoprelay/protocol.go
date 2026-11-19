@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
 	"github.com/coder/websocket"
@@ -24,6 +25,10 @@ const MaxChunk = 32 << 10
 
 var ErrUnavailable = errors.New("desktop relay unavailable")
 
+// ErrCapacity is the open refusal the node typed noderelay.RefusalCapacity
+// (the stream's project holds its node relay share). It wraps ErrUnavailable.
+var ErrCapacity = fmt.Errorf("%w: project relay share", ErrUnavailable)
+
 type Request struct {
 	ID        string                  `json:"id"`
 	Sequence  uint64                  `json:"sequence"`
@@ -39,6 +44,9 @@ type Response struct {
 	Discovery     *guestdesktop.DiscoveryResult `json:"discovery,omitempty"`
 	RequestSHA256 string                        `json:"request_sha256"`
 	OK            bool                          `json:"ok"`
+	// Refusal types a refused open (noderelay.RefusalCapacity); sent only on
+	// connections whose upgrade carried noderelay.RefusalsHeader.
+	Refusal string `json:"refusal,omitempty"`
 }
 type DataHello struct {
 	Nonce         string `json:"nonce"`
