@@ -10,9 +10,9 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 )
 
 func TestLifecyclePriorityDeletesBeforeHundredHistoricalProbes(t *testing.T) {
@@ -131,8 +131,17 @@ func TestLifecyclePriorityRotatesPastTimedOutHead(t *testing.T) {
 		c.AssignmentID = fmt.Sprintf("%032x", i+300)
 		commands[c.OperationID] = c
 	}
+	head, next := fmt.Sprintf("%032x", 1), fmt.Sprintf("%032x", 33)
+	// The first tick is interrupted while its head is in flight. The interruption
+	// is driven by the head request itself rather than a wall-clock budget, so
+	// slow pre-hint work (inbox reads under -race) cannot expire the tick before
+	// the head is reached and make the assertion vacuous or flaky.
+	tickCtx, interrupt := context.WithCancel(context.Background())
+	defer interrupt()
+	var mu sync.Mutex
 	var pages []string
-	var reached atomic.Bool
+	attempts := [2][]string{}
+	tick := 0
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/v1/nodes/commands/next":
@@ -140,7 +149,9 @@ func TestLifecyclePriorityRotatesPastTimedOutHead(t *testing.T) {
 		case "/v1/nodes/commands/lifecycle-priority":
 			var q map[string]string
 			json.NewDecoder(r.Body).Decode(&q)
+			mu.Lock()
 			pages = append(pages, q["after"])
+			mu.Unlock()
 			start := 1
 			if q["after"] != "" {
 				fmt.Sscanf(q["after"], "%x", &start)
@@ -158,12 +169,14 @@ func TestLifecyclePriorityRotatesPastTimedOutHead(t *testing.T) {
 		case "/v1/nodes/commands/authorize-stop":
 			var q map[string]string
 			json.NewDecoder(r.Body).Decode(&q)
-			if q["operation_id"] == fmt.Sprintf("%032x", 1) {
+			mu.Lock()
+			attempts[tick] = append(attempts[tick], q["operation_id"])
+			mu.Unlock()
+			if q["operation_id"] == head {
+				// The head never answers: it only ends when the tick is interrupted.
+				interrupt()
 				<-r.Context().Done()
 				return
-			}
-			if q["operation_id"] == fmt.Sprintf("%032x", 33) {
-				reached.Store(true)
 			}
 			http.Error(w, "fresh grant refused", 409)
 		default:
@@ -187,15 +200,31 @@ func TestLifecyclePriorityRotatesPastTimedOutHead(t *testing.T) {
 		t.Error("unexpected start")
 		return hostruntime.PersistentStatus{}, errors.New("unexpected")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
-	defer cancel()
-	if e := c.ReconcileLifecycle(ctx); e == nil {
-		t.Fatal("timeout hidden")
+	if e := c.ReconcileLifecycle(tickCtx); e == nil {
+		t.Fatal("interrupted head hidden")
+	}
+	mu.Lock()
+	tick = 1
+	first := append([]string(nil), attempts[0]...)
+	mu.Unlock()
+	if len(pages) != 1 || pages[0] != "" || len(first) != 1 || first[0] != head {
+		t.Fatalf("first tick did not stop at its interrupted head: pages=%q attempts=%q", pages, first)
 	}
 	if e := c.ReconcileLifecycle(context.Background()); e == nil {
 		t.Fatal("refusals hidden")
 	}
-	if len(pages) != 2 || pages[1] != fmt.Sprintf("%032x", 1) || !reached.Load() {
-		t.Fatal("priority page did not advance past interrupted head", pages, reached.Load())
+	mu.Lock()
+	defer mu.Unlock()
+	second := attempts[1]
+	if len(pages) != 2 || pages[1] != head {
+		t.Fatalf("priority page did not advance past interrupted head: pages=%q", pages)
+	}
+	if len(second) != lifecycleBatchLimit || second[0] != fmt.Sprintf("%032x", 2) || second[len(second)-1] != next {
+		t.Fatalf("second tick did not rotate past interrupted head: attempts=%q", second)
+	}
+	for _, id := range second {
+		if id == head {
+			t.Fatal("interrupted head retried before later priority items")
+		}
 	}
 }
