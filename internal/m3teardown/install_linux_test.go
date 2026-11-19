@@ -524,6 +524,7 @@ func TestLoadManifestRefusesForgedBindings(t *testing.T) {
 			m.ReceiptSHA256["cp-prepare"] = p + strings.Repeat("0", 64-len(p))
 		},
 		"receipt missing": func(m *Manifest) { delete(m.ReceiptSHA256, "node-prepare") },
+		"extra receipt":   func(m *Manifest) { m.ReceiptSHA256["preflight"] = strings.Repeat("a", 64) },
 		"receipt not the installation's pin": func(m *Manifest) {
 			for i := range m.Entries {
 				if m.Entries[i].Source == InstallState {
@@ -563,4 +564,93 @@ func TestLoadManifestRefusesForgedBindings(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestReviewR3Bindings closes the gaps the r3 review's mutations found: each
+// subtest fails with one of the review's surviving mutations applied.
+func TestReviewR3Bindings(t *testing.T) {
+	// Every other check agrees with the receipt here (NSS, the running CP,
+	// the owners under /etc/agents-cloud), so only validCPAccount on the
+	// receipt refuses, and it must refuse at plan, before any manifest.
+	for _, id := range []uint32{1000, 50} {
+		t.Run(fmt.Sprintf("consistent control-plane account %d outside the system IDs", id), func(t *testing.T) {
+			f := newFixtureCP(t, id)
+			_, _, err := f.plan(RevocationRevoked, DatabaseKeep)
+			if err == nil || !strings.Contains(err.Error(), "cp-prepare receipt account differs") {
+				t.Fatalf("plan: %v", err)
+			}
+			if ok, _ := exists(f.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("refused plan wrote a manifest")
+			}
+		})
+	}
+	// A unit this run has not begun to stop may be down only in its accepted
+	// form (installUnitAccepted); a stop intent is what lets resume accept
+	// any other down unit. The CP and helper crashing after plan refuses
+	// before the first stop.
+	down := map[string]func(f *fixture){
+		"control plane failed after plan": func(f *fixture) {
+			u := f.host.units[CPUnit]
+			delete(f.host.procs, u.MainPID)
+			u.ActiveState, u.SubState, u.MainPID = "failed", "failed", 0
+			f.host.units[CPUnit] = u
+		},
+		"control plane stopped after plan": func(f *fixture) {
+			u := f.host.units[CPUnit]
+			delete(f.host.procs, u.MainPID)
+			u.ActiveState, u.SubState, u.MainPID = "inactive", "dead", 0
+			f.host.units[CPUnit] = u
+		},
+		"helper failed after plan": func(f *fixture) {
+			u := f.host.units[HelperUnit]
+			delete(f.host.procs, u.MainPID)
+			u.ActiveState, u.SubState, u.MainPID = "failed", "failed", 0
+			f.host.units[HelperUnit] = u
+		},
+	}
+	for name, mutate := range down {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.revokedNodeDown("failed", "failed")
+			sha := f.mustPlan(RevocationRevoked, DatabaseKeep)
+			mutate(f)
+			if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted state") {
+				t.Fatalf("apply: %v", err)
+			}
+			f.nothingMoved()
+			if len(f.host.stops)+len(f.host.resets) != 0 || f.host.recovers != 0 {
+				t.Fatalf("units touched before the refusal: %v %v", f.host.stops, f.host.resets)
+			}
+		})
+	}
+	t.Run("stray process with only the control-plane gid", func(t *testing.T) {
+		f := newFixtureCP(t, 986)
+		f.host.extra = []Process{{PID: 5301, PPID: 1, UIDs: []uint32{1500, 1500, 1500, 1500}, GIDs: []uint32{986, 986, 986, 986}, Exe: "/usr/bin/sleep", Cgroup: "/system.slice/other.service"}}
+		if _, _, err := f.plan(RevocationRevoked, DatabaseKeep); err == nil || !strings.Contains(err.Error(), "installation or runtime gid") {
+			t.Fatalf("stray control-plane-gid process not refused: %v", err)
+		}
+	})
+	// Files outside the allowlist that the control-plane account owns (by
+	// UID or GID alone) would be orphaned by its removal: plan reports them.
+	t.Run("preserved entries owned by the control-plane account are reported", func(t *testing.T) {
+		f := newFixtureCP(t, 986)
+		f.dir("/opt/stray-cp-uid", 0o755)
+		f.chown("/opt/stray-cp-uid", 986, 0)
+		f.dir("/opt/stray-cp-gid", 0o755)
+		f.chown("/opt/stray-cp-gid", 0, 986)
+		_, m, err := f.plan(RevocationRevoked, DatabaseKeep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := []string{"/opt/stray-cp-gid", "/opt/stray-cp-uid"}
+		got := []string{}
+		for _, p := range m.OrphanedOwnership {
+			if strings.HasPrefix(p, "/opt/stray-cp-") {
+				got = append(got, p)
+			}
+		}
+		if strings.Join(got, ",") != strings.Join(want, ",") {
+			t.Fatalf("orphaned ownership %v", m.OrphanedOwnership)
+		}
+	})
 }

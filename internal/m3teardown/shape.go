@@ -172,7 +172,8 @@ func (e *Env) checkShape(source string, inv Inventory, rules map[string]rule) er
 	return nil
 }
 
-// checkUploadedKey requires the 0666 uploaded public key to be the single
+// checkUploadedKey requires the uploaded public key (mode and, when pinned,
+// bytes per the installation: toolShapes) to be the single
 // ed25519 key that authorized_keys restricts.
 func (e *Env) checkUploadedKey() error {
 	pub, err := e.readSmall(ToolDir + "/m3-forward.pub")

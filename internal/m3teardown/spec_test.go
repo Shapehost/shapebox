@@ -546,9 +546,11 @@ func TestCheckJournal(t *testing.T) {
 				m["time"] = at(selected.CommandStarts["route-account"])
 			}
 		})
-		cases["route-account line after cp-prepare started"] = build(ExpectedJournal(), func(i int, m map[string]any) {
-			if m["command"] == "route-account" && m["kind"] == "file" && strings.HasSuffix(m["target"].(string), "route-account.json") {
-				m["time"] = at("11:43:21")
+		// A middle command's upper bound: cp-start lines after node-prepare
+		// started (node-prepare's own lines later still, so the order holds).
+		cases["cp-start lines after node-prepare started"] = build(ExpectedJournal(), func(i int, m map[string]any) {
+			if m["command"] == "cp-start" || m["command"] == "node-prepare" {
+				m["time"] = at("11:44:50")
 			}
 		})
 	}

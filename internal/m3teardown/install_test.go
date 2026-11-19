@@ -223,3 +223,17 @@ func TestPrintAllowlistNamesTheInstallation(t *testing.T) {
 		t.Fatal("allowlist assumes a control-plane ID")
 	}
 }
+
+// TestOwnedReasonControlPlaneGID: a process holding only the receipt-bound
+// control-plane GID is owned even when that GID differs from the UID (the
+// lab02 account is 987/987, so the fixture cannot tell the two apart).
+func TestOwnedReasonControlPlaneGID(t *testing.T) {
+	cp := cpAccount(986, 985)
+	p := Process{PID: 5302, UIDs: []uint32{1500, 1500, 1500, 1500}, GIDs: []uint32{1500, 985, 1500, 1500}, Exe: "/usr/bin/sleep", Cgroup: "/system.slice/other.service"}
+	if r := ownedReason(p, false, cp); r != "installation or runtime gid" {
+		t.Fatalf("control-plane gid not owned: %q", r)
+	}
+	if r := ownedReason(p, false, AccountSpec{}); r != "" {
+		t.Fatalf("unrelated process owned before the account is known: %q", r)
+	}
+}
