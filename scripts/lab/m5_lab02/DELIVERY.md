@@ -36,9 +36,12 @@ Every payload is sent once through the UUID-pinned QGA runner, with the
 6. prints no secret. The ticket is never pinned, read or printed, and no
    config's contents are printed.
 
-Exit codes: `0` done; `2` refused before anything changed; anything else means
-stop, keep the run directory and never resend. `3` is a tool exit of 2 remapped,
-or a seal that stopped after it began.
+Exit codes: `0` done (for `deliver.sh`, only a pass: see below); `2` refused
+before anything changed; anything else means stop, keep the run directory and
+never resend. `3` is a tool exit of 2 remapped, or a seal that stopped after it
+began. `4` (`deliver.sh` only) means the wrapper finished but the delivery is not
+a pass: the CLI exited 0 without the node's typed receipt for this request, or a
+recovery restored the daemon after a CLI that failed.
 
 ## Stable CLI (also used by the G14 chain driver)
 
@@ -97,11 +100,33 @@ Output, in order:
 - `output.json`, the CLI's stdout (bounded to 64 KiB, with its SHA-256). It
   holds `evidence_sha256` at I.2 and `delivery_completed` otherwise;
 - `error.txt`;
-- `systemctl show` of both units;
+- `node_receipt=`: `typed` when `output.json` is one version-1 JSON object that
+  answers exactly this request (`checkpoint-recovery-deliver`,
+  `checkpoint-transition-deliver`, `ordinary-resume-recovery-deliver`: `phase`,
+  `operation_id`, `command_sha256` equal to the request and
+  `delivery_completed: true`; `checkpoint-transition-resume`: `checkpoint_id`,
+  `command_sha256`, `delivery_completed: true`; `checkpoint-transition-accept`:
+  `preparation.id` = `PREPARATION`, `execution_authorized: false`;
+  `checkpoint-transition-evidence`: an `evidence` object, 64-hex
+  `evidence_sha256` and `policy_sha256`, `execution_authorized: false`),
+  otherwise `absent` or `mismatch: …`;
+- `delivery_pass=`: `true` only with the receipt stage `restored`,
+  `daemon_restored=true`, the CLI's exit `1`/`0`/`success` and
+  `node_receipt=typed`;
+- `systemctl show` of both units (with `NRestarts`);
 - `tool_exit=`.
 
-A pass is `tool_exit=0`, `command_exit=0`, `command_result=success` and
-`daemon_restored=true`.
+A pass is `tool_exit=0`, which `deliver.sh` prints only with
+`delivery_pass=true`. A wrapper exit 0 without it becomes `tool_exit=4`.
+
+The wrapper refuses, before it changes anything, a node daemon that systemd
+restarted on its own since its last start (`NRestarts` ≠ 0). The start-limit
+reset it runs before each start it issues (`reset-failed`; every delivery
+starts the unit twice) therefore cannot hide a crash loop. A restored daemon
+must still be the same running process 2 s after its exec, with `NRestarts=0`,
+or the run stops at `daemon_start_intent` (`daemon_restored=false`). After
+inspecting the journal, an explicit `systemctl restart` sets `NRestarts` back to
+0. The wrapper never retries a start.
 
 Files under `/opt/agents-cloud-lab/m5-delivery-$TOOL8-$DAY/runs/`:
 `$WORK.delivery.json` (the 0600 wrapper config), `$WORK/` (the wrapper's
@@ -159,7 +184,9 @@ or `MODE=recover GATE=recover` (once, on the retained `runs/$WORK`).
 - `scripts/lab/run_m5_delivery_systemd.sh <new evidence dir>` (Docker) builds
   the fake node-agent (`scripts/lab/testdata/m5_fake_node_agent`, revisions A
   and B). It runs `test_m5_delivery_systemd.py`, which sends these exact
-  payloads against real systemd 257 in a disposable privileged container. The
+  payloads against real systemd 257 (`debian:trixie`, the default) or 255
+  (`M5_SYSTEMD_IMAGE=ubuntu:24.04`, lab02's major) in a disposable privileged
+  container. The
   units are the installer's own output
   (`scripts/lab/testdata/m5_delivery_units`, kept equal by
   `TestM5DeliveryUnitGoldensAreInstallerOutput`). The run also covers the older

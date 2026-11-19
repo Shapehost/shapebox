@@ -205,8 +205,12 @@ wrapper stops only that recorded, completed oneshot before it restores the daemo
 It compares `LoadCredential` in its typed D-Bus form, because `systemctl show`
 prints it as `[unprintable]`. It runs `systemctl reset-failed` before each node
 start it issues, because the unit allows 5 starts in 300 s and a loaded (for
-example enabled) unit keeps that counter across `daemon-reload`. It also waits a
-bounded time for the restarted daemon's exec. The actual command exit is
+example enabled) unit keeps that counter across `daemon-reload`. So that the
+reset cannot hide a crash loop, it refuses, before any change, a daemon with
+`NRestarts` ≠ 0 (systemd restarted it on its own since its last explicit start;
+an explicit start or `reset-failed` sets it to 0 on systemd 255 and 257). It
+also waits a bounded time for the restarted daemon's exec, and requires the same
+process still running 2 s later with `NRestarts=0`. The actual command exit is
 recorded before restoring the daemon;
 a failed CLI remains failed even when daemon restoration succeeds. The source
 unit is never rewritten. Unknown changes, helper identity changes and uncertain
@@ -229,12 +233,14 @@ protocol tests. The wrapper imports only the standard library and runs under
 
 **Real systemd (M5 G7).** `scripts/lab/run_m5_delivery_systemd.sh` runs the
 wrapper through the lab02 payloads (`scripts/lab/m5_lab02/deliver.sh`) against
-systemd 257 in a disposable privileged container. It uses the installer's own
+systemd 257 (`debian:trixie`) and 255 (`ubuntu:24.04`, lab02's major) in a
+disposable privileged container. It uses the installer's own
 node, helper and network units and a fake node-agent. These runs found the
 garbage-collection, `[unprintable]`, exec-race and start-limit defects above,
 and they are fixed. This is still **not installed KVM acceptance**: a real
-node-agent CLI and lab02's systemd 255 are first exercised in the M5 lab window
-(F.4).
+node-agent CLI and lab02 itself are first exercised in the M5 lab window (F.4).
+`deliver.sh` reports a pass only when the CLI's stdout is the node's typed
+receipt for exactly the request.
 
 ### Remaining installed proof gates and branch dependencies
 
