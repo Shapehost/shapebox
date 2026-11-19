@@ -13,6 +13,41 @@ async function issueTicket(request,current,wait=ms=>new Promise(r=>setTimeout(r,
  }
 }
 
+// Typed gateway close reasons (docs/operator/stream-close-reasons.md). A reason
+// counts only with its documented code; anything else is an untyped close.
+const STREAM_CLOSE_CODES=Object.freeze({session_ended:4000,idle_timeout:4001,invalid_message:4002,relay_ended:4003,unauthorized:4401,revoked:4403,attachment_busy:4409,ticket_expired:4410,ticket_used:4411,generation_mismatch:4412,session_unavailable:4422,capacity:4429,server_error:4500,node_unavailable:4503,server_shutdown:1001});
+const CLOSE_MESSAGES=Object.freeze({
+ session_ended:'This desktop session has ended. Close access, then Connect creates a new session.',
+ idle_timeout:'Disconnected after 60 seconds without desktop activity. Reconnect explicitly.',
+ invalid_message:'The desktop gateway refused the connection request. Reconnect explicitly.',
+ relay_ended:'The desktop stream ended. Reconnect checks this session again.',
+ unauthorized:'Desktop access is not authorized. Sign in again or ask a project owner for access.',
+ revoked:'Desktop access was revoked or lapsed. Reconnect explicitly, or close access and start a new session.',
+ attachment_busy:'Another desktop session is attached to this machine. Disconnect it, then reconnect.',
+ ticket_expired:'The desktop ticket expired before it was used. Reconnect explicitly.',
+ ticket_used:'The desktop ticket was already used. Reconnect explicitly.',
+ generation_mismatch:'The machine restarted or moved since this desktop session was created. Close access, then connect again.',
+ session_unavailable:'This desktop session is not ready for a connection. Retry shortly.',
+ capacity:'The desktop session or gateway is at capacity. Retry shortly.',
+ server_error:'The control plane could not attach the desktop. Retry shortly.',
+ node_unavailable:'The machine host is unavailable or reconnecting. Retry shortly.',
+ server_shutdown:'The control plane is restarting. Reconnect explicitly.'
+});
+// A refusal before the upgrade is an HTTP answer the browser cannot read.
+const REFUSED_BEFORE_OPEN='The desktop gateway refused the connection before it opened (sign-in, access, rate limit or capacity). Reconnect explicitly.';
+// attachment_busy is retried once: the gateway releases a machine's previous
+// attachment up to ~3 s after that stream closes. Every other reason waits for
+// an explicit Connect, which also cancels a pending retry. The delay exceeds
+// the pinned M3 browser adapter's own 5 s retry (scripts/lab, PR #435), so the
+// adapter's explicit Connect comes first.
+// A busy refusal leaves its ticket unconsumed until it expires (30 s), and a
+// session holds at most 2 unconsumed tickets. So no automatic retry follows a
+// busy refusal while an earlier refused ticket of this panel may still be live:
+// that retry would be the third ticket. The pinned adapter waits for exactly
+// that expiry in this case, and its explicit Connect must still come first.
+const BUSY_RETRY_MS=7000,BUSY_RETRIES=1,REFUSED_TICKET_LIVE_MS=31000;
+function closeReason(event){const reason=typeof event?.reason==='string'?event.reason:'';return Object.hasOwn(STREAM_CLOSE_CODES,reason)&&STREAM_CLOSE_CODES[reason]===event?.code?reason:'';}
+
 // Tickets stay in memory and travel only in the first WebSocket message.
 // Gateway policy independently enforces viewer input restrictions.
 export class DesktopUI {
@@ -22,7 +57,7 @@ export class DesktopUI {
   this.machine=machine;this.frame=null;this.android=android;this.orientation="portrait";this.width=720;this.height=1280;this.rotationBlocked=false;this.rotationPending=false;this.orientationChanging=false;
   this.el("desktop-orientation-label").hidden=!android;this.el("desktop-orientation").value="portrait";
   const selection=()=>{this.orientationChange({orientation:this.el("desktop-orientation").value,ready:true},{selection:true}).catch(error=>this.state(error.message));};this.el("desktop-orientation").addEventListener("change",selection);this.listeners=[];this.removeOrientation=()=>this.el("desktop-orientation").removeEventListener("change",selection);
-  this.key=crypto.randomUUID();this.id=null;this.listeners=[];
+  this.key=crypto.randomUUID();this.id=null;this.listeners=[];this.busyRetries=0;this.retryTimer=null;this.busyRefusedAt=[];
   this.bind('desktop-connect',()=>this.connect());
   this.bind('desktop-disconnect',()=>this.disconnect());
   this.bind('desktop-screenshot',()=>this.screenshot());
@@ -32,8 +67,9 @@ export class DesktopUI {
  }
  bind(id,fn){const target=this.el(id);const handler=()=>{Promise.resolve().then(fn).catch(()=>{if(!this.dead)this.state('Desktop unavailable. Retry explicitly or dismiss the panel.');});};target.addEventListener('click',handler);this.listeners.push(()=>target.removeEventListener('click',handler));}
  state(message){if(this.dead)return;this.el('desktop-status').textContent=message;this.el('desktop-orientation').disabled=this.busy||this.orientationChanging||this.rotationPending;this.el('desktop-connect').disabled=this.busy||!!this.socket||this.rotationBlocked;this.el('desktop-disconnect').disabled=!this.socket;this.el('desktop-close').disabled=this.busy||!this.id;this.el('desktop-screenshot').disabled=this.busy||!this.socket||!this.frame;}
- async connect(){
+ async connect({automatic=false}={}){
   if(this.dead||this.busy||this.socket||this.rotationBlocked)return;
+  clearTimeout(this.retryTimer);this.retryTimer=null;if(!automatic)this.busyRetries=0;
   this.busy=true;const serial=++this.serial;this.state('Connecting securely…');
   try {
    if(!this.id){const created=await this.api(this.base,'POST',{key:this.key,mode:this.mode,...(this.orientation==="landscape"?{orientation:"landscape"}:{})});if(this.dead||serial!==this.serial)return;this.id=created.desktop.id;const policy=created.desktop.discovery;this.android=policy?.policy_id==='android-rfb3.8-raw-v1'||policy?.policy_id==='android-rfb3.8-raw-landscape-v1';if(this.android){this.width=policy.width;this.height=policy.height;if(!((this.width===720&&this.height===1280)||(this.width===1280&&this.height===720)))throw Error('Unexpected signed geometry');}}
@@ -41,26 +77,51 @@ export class DesktopUI {
    if(this.dead||serial!==this.serial)return;
    const url=(location.protocol==='https:'?'wss://':'ws://')+location.host+this.base+'/'+encodeURIComponent(this.id)+'/attach';
    const socket=new WebSocket(url,'agents-cloud-desktop-v1');this.socket=socket;socket.binaryType='arraybuffer';
+   // Registered before the onerror/onclose assignments below, so they run
+   // before those handlers (and before noVNC's, which replace them once RFB
+   // attaches). They note the close event and whether this panel's own handler
+   // is about to handle the event; the listeners registered after the
+   // assignments then add the typed close reason.
+   let closed=null,opened=false,own=false,ownError=null,ownClose=null;
+   socket.addEventListener('error',()=>{own=this.socket===socket&&ownError!==null&&socket.onerror===ownError;});
+   socket.addEventListener('close',event=>{closed=event;own=this.socket===socket&&ownClose!==null&&socket.onclose===ownClose;});
    this.timer=setTimeout(()=>{if(this.socket===socket){this.disconnect();this.state('Connection timed out. Reconnect explicitly.');}},15000);
    socket.onopen=()=>{
     if(this.dead||serial!==this.serial){socket.close();return;}
+    opened=true;
     let ticket=issued.ticket;issued.ticket=null;socket.send(JSON.stringify({ticket}));ticket=null;
     try {
      const rfb=new RFB(this.el('desktop-screen'),socket,{shared:true});this.rfb=rfb;
      rfb.viewOnly=this.mode==='view';rfb.scaleViewport=true;rfb.resizeSession=false;rfb.clipViewport=false;
      rfb.addEventListener('connect',()=>{if(this.dead||this.socket!==socket)return;clearTimeout(this.timer);this.state(this.mode==='view'?'Connected in view-only mode.':(this.android?'Android control: tap, drag/swipe, Home, Escape, arrows, Enter and Backspace. Use Android applications for literal text input and rotation.':'Connected. Keyboard and pointer control this machine.'));});
      rfb.addEventListener('completeframe',event=>{if(this.dead||this.socket!==socket||event.detail.width!==this.width||event.detail.height!==this.height)return;const canvas=this.el('desktop-screen').querySelector('canvas');if(!canvas||canvas.width!==this.width||canvas.height!==this.height)return;const copy=document.createElement('canvas');copy.width=this.width;copy.height=this.height;copy.getContext('2d').drawImage(canvas,0,0);this.frame={canvas:copy,session:this.id,serial:this.serial,socket,captured:Date.now()};this.state(this.el('desktop-status').textContent);});
-     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.state('Disconnected. Reconnect checks this session again.');});
+     rfb.addEventListener('disconnect',()=>{if(this.socket!==socket)return;this.rfb=null;this.disconnect();this.closedBy(closed);});
      rfb.addEventListener('credentialsrequired',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Unexpected guest authentication. Connection refused.');});
      rfb.addEventListener('securityfailure',()=>{if(this.dead||this.socket!==socket)return;this.disconnect();this.state('Desktop handshake refused.');});
     } catch {this.disconnect();this.state('Desktop components could not connect.');}
    };
    socket.onerror=()=>{if(this.socket===socket){this.disconnect();this.state('Desktop connection unavailable.');}};
    socket.onclose=()=>{if(this.socket===socket){this.disconnect();this.state('Disconnected. Reconnect checks this session again.');}};
+   ownError=socket.onerror;ownClose=socket.onclose;
+   socket.addEventListener('error',()=>{if(own&&!opened&&!this.dead)this.state(REFUSED_BEFORE_OPEN);});
+   socket.addEventListener('close',event=>{if(own)this.closedBy(event);});
   } catch {if(!this.dead&&serial===this.serial)this.state('Desktop unavailable. Retry the same session explicitly.');}
   finally {if(!this.dead&&serial===this.serial){this.busy=false;this.state(this.el('desktop-status').textContent);}}
  }
- disconnect(){this.frame=null;++this.serial;clearTimeout(this.timer);const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb){rfb.disconnect();}else if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
+ // Runs after the panel disconnected the closed socket; it replaces the
+ // generic message with the typed reason and schedules the single busy retry.
+ closedBy(event){
+  if(this.dead||this.socket)return;const reason=closeReason(event);
+  if(reason==='attachment_busy'){
+   const now=Date.now(),earlier=this.busyRefusedAt.filter(at=>at+REFUSED_TICKET_LIVE_MS>now);this.busyRefusedAt=[...earlier,now];
+   if(this.busyRetries<BUSY_RETRIES&&earlier.length===0){
+    this.busyRetries++;this.state(CLOSE_MESSAGES.attachment_busy+' Retrying once in 7 seconds…');
+    this.retryTimer=setTimeout(()=>{this.retryTimer=null;this.connect({automatic:true});},BUSY_RETRY_MS);return;
+   }
+  }
+  if(reason)this.state(CLOSE_MESSAGES[reason]);
+ }
+ disconnect(){this.frame=null;++this.serial;clearTimeout(this.timer);clearTimeout(this.retryTimer);this.retryTimer=null;const socket=this.socket,rfb=this.rfb;this.socket=null;this.rfb=null;this.busy=false;if(rfb){rfb.disconnect();}else if(socket){socket.onopen=socket.onclose=socket.onerror=null;socket.close();}this.el('desktop-screen').replaceChildren();this.state('Disconnected. Reconnect checks this session again.');}
  async orientationChange(value,{selection=false}={}){
   if(this.dead||!["portrait","landscape"].includes(value.orientation))throw Error('Display unavailable');
   if(this.busy||this.orientationChanging||(selection&&this.rotationPending)){

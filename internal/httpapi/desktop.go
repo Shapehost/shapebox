@@ -279,21 +279,29 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	defer release()
-	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	c, sc, e := acceptBrowserStream(w, r, protocol)
 	if e != nil {
 		return true
 	}
 	defer c.CloseNow()
-	stop = context.AfterFunc(ctx, func() { c.CloseNow() })
+	// Every exit after the upgrade sends one typed close (stream_close.go).
+	// Shutdown sends its close before it cancels the stream's reads.
+	reason := closeServerError
+	defer func() { sc.close(shutdownOr(h.desktopContext, reason)) }()
+	stop()
+	stop = context.AfterFunc(h.desktopContext, func() { sc.close(closeServerShutdown); cancel() })
 	defer stop()
-	first, end := context.WithTimeout(ctx, 5*time.Second)
+	closeStop := context.AfterFunc(ctx, func() { sc.close(shutdownOr(h.desktopContext, closeServerError)) })
+	defer closeStop()
 	var hello struct {
 		Ticket string `json:"ticket"`
 	}
-	e = desktoprelay.ReadJSON(first, c, &hello)
-	end()
+	late := sc.closeAfter(5*time.Second, closeInvalidMessage)
+	e = desktoprelay.ReadJSON(ctx, c, &hello)
+	late()
 	if e != nil {
-		slog.Info("desktop_gateway", "stage", "ticket_read", "outcome", "failed")
+		reason = closeInvalidMessage
+		slog.Info("desktop_gateway", "stage", "ticket_read", "outcome", "failed", "close_reason", reason.Reason)
 		return true
 	}
 	check, end = context.WithTimeout(ctx, 5*time.Second)
@@ -301,7 +309,8 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 	hello.Ticket = ""
 	end()
 	if e != nil {
-		slog.Info("desktop_gateway", "stage", "ticket_consume", "outcome", "failed")
+		reason = streamRefusal(e)
+		slog.Info("desktop_gateway", "stage", "ticket_consume", "outcome", "failed", "close_reason", reason.Reason)
 		return true
 	}
 	defer func() {
@@ -309,13 +318,19 @@ func (h *Handler) desktopSocket(w http.ResponseWriter, r *http.Request) bool {
 		defer end()
 		h.machines.ReleaseDesktopAttachment(cleanup, p, parts[0], parts[2], parts[4], a.Identity.AttachmentID)
 	}()
-	h.desktopAttached(ctx, c, p, parts[0], parts[2], parts[4], a)
+	reason = h.desktopAttached(ctx, c, sc, p, parts[0], parts[2], parts[4], a)
 	return true
 }
-func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Conn, p auth.Principal, project, machine, id string, a machines.DesktopAttachment) {
+
+// desktopAttached returns the close reason for its own exit paths; reasons
+// found by the maintenance goroutines are sent by them before they cancel.
+func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Conn, sc *streamCloser, p auth.Principal, project, machine, id string, a machines.DesktopAttachment) (reason streamClose) {
 	stage := "prepare"
 	outcome := "failed"
-	defer func() { slog.Info("desktop_gateway", "stage", stage, "outcome", outcome) }()
+	reason = closeNodeUnavailable
+	defer func() {
+		slog.Info("desktop_gateway", "stage", stage, "outcome", outcome, "close_reason", sc.reasonOr(reason).Reason)
+	}()
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	q := guestdesktop.Open{Version: 1, Identity: a.Identity, ExpiresAt: a.ExpiresAt}
@@ -330,7 +345,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 	g, e := h.machines.AuthorizeDesktopRequest(check, p, project, machine, id, q.Request())
 	end()
 	if e != nil {
-		return
+		return streamRefusal(e)
 	}
 	stage = "node_open"
 	if _, _, e = h.desktopBroker.Call(ctx, a.Identity.NodeID, desktoprelay.Request{Open: &q, Grant: g, Nonce: nonce}); e != nil {
@@ -341,7 +356,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 	_, e = h.machines.CheckDesktopAttachment(check, p, project, machine, id, a.Identity.AttachmentID)
 	end()
 	if e != nil {
-		return
+		return streamRefusal(e)
 	}
 	defer func() {
 		closeCtx, end := context.WithTimeout(context.Background(), 3*time.Second)
@@ -353,6 +368,16 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 	case server := <-data.Ready:
 		slog.Info("desktop_gateway", "stage", "data_ready", "outcome", "ready")
 		defer server.Close()
+		// A maintenance refusal cuts the guest side at once, then sends its
+		// reason; the relay teardown it triggers sends the same reason. The
+		// browser side is not cancelled first: a cancelled read would drop
+		// the socket without a close frame.
+		fail := func(r streamClose) {
+			sc.prefer(r)
+			server.Close()
+			sc.close(r)
+			cancel()
+		}
 		browserStream := desktoprelay.Stream(ctx, browser)
 		done := make(chan struct{})
 		renewDone := make(chan struct{})
@@ -366,14 +391,14 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 					return
 				case <-ticker.C:
 					if desktoprelay.Idle(browserStream, 60*time.Second) || desktoprelay.Idle(server, 60*time.Second) {
-						cancel()
+						fail(closeIdle)
 						return
 					}
 					check, end := context.WithTimeout(ctx, 4*time.Second)
 					_, e := h.machines.CheckDesktopAttachment(check, p, project, machine, id, a.Identity.AttachmentID)
 					end()
 					if e != nil {
-						cancel()
+						fail(streamRefusal(e))
 						return
 					}
 				}
@@ -392,7 +417,7 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 					renewed, e := h.machines.RenewDesktopAttachment(check, p, project, machine, id, a.Identity.AttachmentID)
 					end()
 					if e != nil {
-						cancel()
+						fail(streamRefusal(e))
 						return
 					}
 					renew := guestdesktop.Renew{Version: 1, Identity: renewed.Identity, ExpiresAt: renewed.ExpiresAt}
@@ -400,11 +425,11 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 					grant, e := h.machines.AuthorizeDesktopRequest(check, p, project, machine, id, renew.Request())
 					end()
 					if e != nil {
-						cancel()
+						fail(streamRefusal(e))
 						return
 					}
 					if _, _, e = h.desktopBroker.Call(ctx, a.Identity.NodeID, desktoprelay.Request{Renew: &renew, Grant: grant}); e != nil {
-						cancel()
+						fail(closeNodeUnavailable)
 						return
 					}
 				}
@@ -412,13 +437,19 @@ func (h *Handler) desktopAttached(parent context.Context, browser *websocket.Con
 		}()
 
 		stage = "rfb_relay"
-		if err := desktoprfb.RelayPolicy(ctx, browserStream, server, desktoprfb.Mode(a.Identity.Mode), a.Identity.Policy); err == nil {
+		// The relay closes the browser side itself; closingConn sends the
+		// relay_ended reason first unless another reason was already sent.
+		client := closingConn{Conn: browserStream, closer: sc, fallback: closeRelayEnded}
+		if err := desktoprfb.RelayPolicy(ctx, client, server, desktoprfb.Mode(a.Identity.Mode), a.Identity.Policy); err == nil {
 			outcome = "completed"
 		}
+		reason = closeRelayEnded
 		cancel()
 		<-done
 		<-renewDone
 	case <-ctx.Done():
+		reason = shutdownOr(h.desktopContext, closeServerError)
 	case <-time.After(8 * time.Second):
 	}
+	return
 }

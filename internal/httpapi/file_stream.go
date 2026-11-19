@@ -335,20 +335,28 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 		return true
 	}
 	defer release()
-	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	c, sc, e := acceptBrowserStream(w, r, protocol)
 	if e != nil {
 		return true
 	}
 	defer c.CloseNow()
-	stop = context.AfterFunc(ctx, func() { c.CloseNow() })
+	// Every exit after the upgrade sends one typed close (stream_close.go).
+	// Shutdown sends its close before it cancels the stream's reads.
+	reason := closeServerError
+	defer func() { sc.close(shutdownOr(h.fileStreamContext, reason)) }()
+	stop()
+	stop = context.AfterFunc(h.fileStreamContext, func() { sc.close(closeServerShutdown); cancel() })
 	defer stop()
-	first, end := context.WithTimeout(ctx, 5*time.Second)
+	closeStop := context.AfterFunc(ctx, func() { sc.close(shutdownOr(h.fileStreamContext, closeServerError)) })
+	defer closeStop()
 	var hello struct {
 		Ticket string `json:"ticket"`
 	}
-	e = filestreamrelay.ReadJSON(first, c, &hello)
-	end()
+	late := sc.closeAfter(5*time.Second, closeInvalidMessage)
+	e = filestreamrelay.ReadJSON(ctx, c, &hello)
+	late()
 	if e != nil {
+		reason = closeInvalidMessage
 		return true
 	}
 	check, end = context.WithTimeout(ctx, 5*time.Second)
@@ -356,6 +364,7 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 	hello.Ticket = ""
 	end()
 	if e != nil {
+		reason = streamRefusal(e)
 		return true
 	}
 	defer func() {
@@ -363,7 +372,7 @@ func (h *Handler) fileStreamSocket(w http.ResponseWriter, r *http.Request) bool 
 		defer cancel()
 		h.machines.EndFileTransferAttachment(x, record.ID, attachment)
 	}()
-	h.fileStreamAttached(ctx, c, p, record, attachment)
+	reason = h.fileStreamAttached(ctx, c, sc, p, record, attachment)
 	return true
 }
 func transferPayload(ctx context.Context, destination, source net.Conn, d fs.Descriptor) error {
@@ -388,7 +397,10 @@ func transferPayload(ctx context.Context, destination, source net.Conn, d fs.Des
 	}
 	return other
 }
-func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.Conn, p auth.Principal, r machines.FileTransfer, attachment string) {
+
+// fileStreamAttached returns the close reason for its own exit paths; the
+// renewal goroutine sends its reason itself before it cancels.
+func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.Conn, sc *streamCloser, p auth.Principal, r machines.FileTransfer, attachment string) (reason streamClose) {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	action := "read"
@@ -398,18 +410,21 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 	scope := filestreamrelay.Scope(action)
 	project, machine := r.Discovery.ProjectID, r.Discovery.MachineID
 	r, g, e := h.machines.AuthorizeFileTransfer(ctx, p, project, machine, r.ID, scope, attachment)
-	if e != nil || r.Command == nil || r.Descriptor == nil {
-		return
+	if e != nil {
+		return streamRefusal(e)
+	}
+	if r.Command == nil || r.Descriptor == nil {
+		return closeSessionUnavailable
 	}
 	o := filestreamrelay.Operation{Action: action, Command: *r.Command, Descriptor: r.Descriptor}
 	nonce, data, cleanup, e := h.fileStreamBroker.Prepare(ctx, r.Command.NodeID, r.ID, g.Payload.CommandSHA256)
 	if e != nil {
-		return
+		return closeNodeUnavailable
 	}
 	defer cleanup()
 	_, leaf, e := h.fileStreamBroker.Call(ctx, r.Command.NodeID, filestreamrelay.Request{Open: &o, Grant: g, Nonce: nonce})
 	if e != nil {
-		return
+		return closeNodeUnavailable
 	}
 	defer func() {
 		x, end := context.WithTimeout(context.Background(), 3*time.Second)
@@ -420,12 +435,14 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 	select {
 	case server = <-data.Ready:
 	case <-ctx.Done():
-		return
+		return shutdownOr(h.fileStreamContext, closeServerError)
 	case <-time.After(8 * time.Second):
-		return
+		return closeNodeUnavailable
 	}
 	defer server.Close()
-	client := filestreamrelay.Stream(ctx, browser)
+	// transferPayload closes the browser side itself on failure; closingConn
+	// sends relay_ended first unless another reason was already sent.
+	var client net.Conn = closingConn{Conn: filestreamrelay.Stream(ctx, browser), closer: sc, fallback: closeRelayEnded}
 	defer client.Close()
 	stop := context.AfterFunc(ctx, func() { server.Close(); client.Close() })
 	defer stop()
@@ -441,11 +458,18 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 			case <-ticker.C:
 				check, end := context.WithTimeout(ctx, 4*time.Second)
 				_, grant, err := h.machines.AuthorizeFileTransfer(check, p, project, machine, r.ID, scope, attachment)
+				refusal := streamRefusal(err)
 				if err == nil {
 					_, _, err = h.fileStreamBroker.Call(check, r.Command.NodeID, filestreamrelay.Request{Renew: &o, Grant: grant})
+					refusal = closeNodeUnavailable
 				}
 				end()
 				if err != nil {
+					// Cut the guest side at once, then send the reason
+					// (see desktopAttached).
+					sc.prefer(refusal)
+					server.Close()
+					sc.close(refusal)
 					cancel()
 					return
 				}
@@ -453,22 +477,28 @@ func (h *Handler) fileStreamAttached(parent context.Context, browser *websocket.
 		}
 	}()
 	defer func() { cancel(); <-done }()
+	// Registered last so it runs first: the returned reason is sent before
+	// cancellation closes the browser side with relay_ended.
+	defer func() { sc.close(reason) }()
 	if action == "write" {
 		e = transferPayload(ctx, server, client, *r.Descriptor)
 	} else {
 		e = transferPayload(ctx, client, server, *r.Descriptor)
 	}
 	if e != nil {
-		return
+		return closeRelayEnded
 	}
 	var status fs.Status
 	if fs.ReadMetadata(server, &status) != nil || !status.ValidFor(*r.Command) {
-		return
+		return closeNodeUnavailable
 	}
 	if _, e = h.machines.CompleteFileTransferStatus(ctx, leaf, scope, status); e != nil {
-		return
+		return streamRefusal(e)
 	}
-	fs.WriteMetadata(client, status)
+	if fs.WriteMetadata(client, status) != nil {
+		return closeServerError
+	}
+	return closeSessionEnded
 }
 
 func (h *Handler) fileStreamCleanup(ctx context.Context) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/base64"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"time"
@@ -72,12 +73,37 @@ func (s *Store) ConsumeFileTransferTicket(ctx context.Context, p auth.Principal,
 		return empty, "", e
 	}
 	n, e := result.RowsAffected()
-	if e != nil || n != 1 {
+	if e != nil {
 		return empty, "", ErrConflict
+	}
+	if n != 1 {
+		return empty, "", transferTicketRefusal(ctx, tx, identifier, hash)
 	}
 	return r, attachment, tx.Commit()
 }
 func (s *Store) EndFileTransferAttachment(ctx context.Context, id, attachment string) error {
 	_, e := s.db.ExecContext(ctx, `UPDATE file_transfers SET attachment_expires_at=NULL WHERE id=$1 AND attachment_id=$2`, id, attachment)
 	return e
+}
+
+// transferTicketRefusal classifies a ticket that did not consume. As for
+// desktops, a live attachment is reported first, whatever token was presented
+// (so a replay during the stream stays ErrAttachmentBusy, an ErrConflict). A
+// transfer keeps only its current ticket (consumption clears it), so otherwise
+// a used, replaced, unknown or foreign token is one indistinguishable
+// ErrUnauthorized.
+func transferTicketRefusal(ctx context.Context, tx *sql.Tx, id string, hash []byte) error {
+	var current, expired, busy bool
+	if e := tx.QueryRowContext(ctx, `SELECT COALESCE(ticket_hash=$2,false),COALESCE(ticket_expires_at<=clock_timestamp(),false),COALESCE(attachment_expires_at>clock_timestamp(),false) FROM file_transfers WHERE id=$1`, id, hash).Scan(&current, &expired, &busy); e != nil {
+		return ErrConflict
+	}
+	switch {
+	case busy:
+		return ErrAttachmentBusy
+	case !current:
+		return ErrUnauthorized
+	case expired:
+		return ErrTicketExpired
+	}
+	return ErrConflict
 }

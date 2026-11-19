@@ -110,7 +110,7 @@ func (s *Store) ConsumeDesktopTicketFor(ctx context.Context, p auth.Principal, p
 		return out, e
 	}
 	if live != 0 {
-		return out, ErrConflict
+		return out, ErrAttachmentBusy
 	}
 	var retained int
 	if e = tx.QueryRowContext(ctx, `SELECT count(*) FROM desktop_attachments WHERE desktop_id=$1`, id).Scan(&retained); e != nil {
@@ -136,7 +136,7 @@ func (s *Store) ConsumeDesktopTicketFor(ctx context.Context, p auth.Principal, p
 		return out, e
 	}
 	if n != 1 {
-		return out, ErrConflict
+		return out, desktopTicketRefusal(ctx, tx, hash, id)
 	}
 	identity := guestdesktop.Identity{Runtime: r.Discovery.Runtime, Policy: r.Discovery.Policy, Epochs: r.Result.Epochs, SessionID: id, AttachmentID: attachment, Mode: r.Discovery.Mode}
 	raw, _ := json.Marshal(identity)
@@ -175,7 +175,7 @@ func (s *Store) desktopAttachment(ctx context.Context, p auth.Principal, project
 	var raw []byte
 	e = tx.QueryRowContext(ctx, `SELECT identity,expires_at FROM desktop_attachments WHERE id=$1 AND desktop_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp() FOR UPDATE`, attachment, id).Scan(&raw, &out.ExpiresAt)
 	if errors.Is(e, sql.ErrNoRows) {
-		return out, ErrConflict
+		return out, ErrStreamRevoked
 	}
 	if e != nil {
 		return out, e
@@ -232,4 +232,24 @@ func (s *Store) ReleaseDesktopAttachment(ctx context.Context, p auth.Principal, 
 		return ErrConflict
 	}
 	return tx.Commit()
+}
+
+// desktopTicketRefusal classifies a ticket that did not consume. The lookup is
+// scoped to this already-authorized desktop session, so a ticket issued for any
+// other session (another user's included) is indistinguishable from an unknown
+// one.
+func desktopTicketRefusal(ctx context.Context, tx *sql.Tx, hash []byte, id string) error {
+	var used, expired bool
+	e := tx.QueryRowContext(ctx, `SELECT consumed_at IS NOT NULL,expires_at<=clock_timestamp() FROM desktop_tickets WHERE token_hash=$1 AND desktop_id=$2`, hash, id).Scan(&used, &expired)
+	switch {
+	case errors.Is(e, sql.ErrNoRows):
+		return ErrUnauthorized
+	case e != nil:
+		return e
+	case used:
+		return ErrTicketUsed
+	case expired:
+		return ErrTicketExpired
+	}
+	return ErrConflict
 }

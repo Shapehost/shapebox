@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/binary"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/guestdesktop"
@@ -281,6 +282,19 @@ func TestDesktopGatewayOneUseModeAndIndependentRevocation(t *testing.T) {
 			}
 			if timeout, ok := e.(net.Error); ok && timeout.Timeout() {
 				t.Fatal("revocation did not close before read deadline", e)
+			}
+			// The browser learns why: a viewer's refused input ends the relay,
+			// a revoked auth session is unauthorized, a deleted session revoked.
+			want := closeRelayEnded
+			if mode == "control" {
+				want = closeUnauthorized
+				if deleteMode {
+					want = closeRevoked
+				}
+			}
+			var closed websocket.CloseError
+			if !errors.As(e, &closed) || closed.Code != want.Code || closed.Reason != want.Reason {
+				t.Fatalf("close %v, want %d %q", e, want.Code, want.Reason)
 			}
 			if mode == "view" {
 				select {

@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import vm from "node:vm";
+import {
+  REFUSED_BEFORE_OPEN,
+  TRANSFER_CLOSE_MESSAGES,
+} from "./file_stream_controller.js";
 const source = readFileSync(
   new URL("./file_stream_ui.js", import.meta.url),
   "utf8",
@@ -47,6 +51,7 @@ function harness() {
     }
     async download(q) {
       calls.push(["download", q]);
+      if (this.failWith) throw this.failWith;
     }
     async retry() {
       calls.push(["retry"]);
@@ -66,6 +71,8 @@ function harness() {
   vm.runInNewContext(source, {
     window,
     FileStreamController: Controller,
+    REFUSED_BEFORE_OPEN,
+    TRANSFER_CLOSE_MESSAGES,
     Blob,
     crypto: { randomUUID: () => "a-b-c" },
     URL: {
@@ -235,4 +242,25 @@ test("late upload failure cannot overwrite newer successful cancellation", async
   assert.equal(h.el("file-transfer-upload").disabled, false);
   assert.equal(h.el("file-transfer-retry").disabled, true);
   assert.equal(h.el("file-transfer-id").textContent, "Transfer owned");
+});
+
+test("a typed close reason explains needs_attention and keeps the recovery advice", async () => {
+  for (const [closeReason, cause] of [
+    ["attachment_busy", TRANSFER_CLOSE_MESSAGES.attachment_busy],
+    ["unauthorized", TRANSFER_CLOSE_MESSAGES.unauthorized],
+    ["refused_before_open", REFUSED_BEFORE_OPEN],
+  ]) {
+    const h = harness();
+    h.el("file-transfer-name").value = "report.txt";
+    h.controller.failWith = Object.assign(new Error("closed"), { closeReason });
+    await h.ui.start("get");
+    const text = h.el("file-transfer-status").textContent;
+    assert.ok(text.startsWith(cause + " "), text);
+    assert.match(text, /Check status or retry the same transfer/);
+  }
+  const h = harness();
+  h.el("file-transfer-name").value = "report.txt";
+  h.controller.failWith = Object.assign(new Error("closed"), { closeReason: "<b>forged</b>" });
+  await h.ui.start("get");
+  assert.match(h.el("file-transfer-status").textContent, /^Transfer outcome needs checking/);
 });

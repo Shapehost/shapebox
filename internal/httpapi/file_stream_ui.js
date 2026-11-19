@@ -1,4 +1,4 @@
-import { FileStreamController } from "/file-stream-controller.js";
+import { FileStreamController, REFUSED_BEFORE_OPEN, TRANSFER_CLOSE_MESSAGES } from "/file-stream-controller.js";
 
 const LIMIT = 64 * 1024 * 1024;
 const activePhases = new Set([
@@ -78,8 +78,19 @@ export class FileStreamUI {
     this.transferId = s.transferId || this.transferId;
     const busy = activePhases.has(s.phase),
       unresolved = !terminalPhases.has(s.phase) && s.phase !== "idle";
+    // A typed close reason explains why attention is needed; the advice to
+    // check status or retry the same transfer stays.
+    const cause =
+      s.phase === "needs_attention" && typeof s.closeReason === "string"
+        ? s.closeReason === "refused_before_open"
+          ? REFUSED_BEFORE_OPEN
+          : Object.hasOwn(TRANSFER_CLOSE_MESSAGES, s.closeReason)
+            ? TRANSFER_CLOSE_MESSAGES[s.closeReason]
+            : ""
+        : "";
     this.el("file-transfer-status").textContent =
-      names[s.phase] || "Transfer status: " + String(s.phase);
+      (cause ? cause + " " : "") +
+      (names[s.phase] || "Transfer status: " + String(s.phase));
     this.el("file-transfer-id").textContent = this.transferId
       ? "Transfer " + this.transferId
       : "";
@@ -109,10 +120,15 @@ export class FileStreamUI {
     const operation = ++this.operation;
     try {
       await fn();
-    } catch {
+    } catch (error) {
       if (!this.dead && operation === this.operation) {
         this.phase = "needs_attention";
-        this.changed({ phase: "needs_attention" });
+        this.changed({
+          phase: "needs_attention",
+          ...(typeof error?.closeReason === "string" && error.closeReason
+            ? { closeReason: error.closeReason }
+            : {}),
+        });
       }
     }
   }

@@ -116,14 +116,14 @@ func terminalLoadAuthorized(ctx context.Context, tx *sql.Tx, p auth.Principal, p
 		return empty, ErrUnauthorized
 	}
 	if r.NodeID != current.NodeID || r.StartOperationID != current.OperationID || r.StartCommandSHA256 != current.SHA256() || r.AssignmentID != current.AssignmentID || r.NodeGenerationSHA256 != current.NodeGeneration || r.MachineGeneration != current.Generation || r.AssignmentEpoch != current.Epoch {
-		return empty, ErrConflict
+		return empty, ErrGenerationChanged
 	}
 	var databaseNow time.Time
 	if e = tx.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&databaseNow); e != nil {
 		return empty, e
 	}
 	if !allowClosed && (r.Phase == "closed" || !databaseNow.Before(r.ExpiresAt)) {
-		return empty, ErrConflict
+		return empty, ErrStreamEnded
 	}
 	if e = terminalPrincipal(ctx, tx, p, project); e != nil {
 		return empty, e
@@ -340,7 +340,7 @@ func (s *Store) AuthorizeTerminal(ctx context.Context, p auth.Principal, project
 		return empty, e
 	}
 	if !live || r.AttachmentID != attachmentID || r.AttachmentExpiresAt == nil {
-		return empty, ErrConflict
+		return empty, ErrStreamRevoked
 	}
 	switch action {
 	case "open":

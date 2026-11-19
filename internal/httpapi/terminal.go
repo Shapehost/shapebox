@@ -301,22 +301,29 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	defer release()
-	c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{protocol}, CompressionMode: websocket.CompressionDisabled})
+	c, sc, e := acceptBrowserStream(w, r, protocol)
 	if e != nil {
 		return true
 	}
 	defer c.CloseNow()
 	c.SetReadLimit(8192)
-	// Cancellation closes the hijacked socket, including on process shutdown.
-	closeStop := context.AfterFunc(ctx, func() { c.CloseNow() })
+	// Every exit after the upgrade sends one typed close (stream_close.go).
+	// Shutdown sends its close before it cancels the stream's reads.
+	reason := closeServerError
+	defer func() { sc.close(shutdownOr(h.terminalContext, reason)) }()
+	stop()
+	stop = context.AfterFunc(h.terminalContext, func() { sc.close(closeServerShutdown); cancel() })
+	defer stop()
+	closeStop := context.AfterFunc(ctx, func() { sc.close(shutdownOr(h.terminalContext, closeServerError)) })
 	defer closeStop()
-	firstCtx, done := context.WithTimeout(ctx, 5*time.Second)
 	var first struct {
 		Ticket string `json:"ticket"`
 	}
-	e = terminalRead(firstCtx, c, &first)
-	done()
+	late := sc.closeAfter(5*time.Second, closeInvalidMessage)
+	e = terminalRead(ctx, c, &first)
+	late()
 	if e != nil {
+		reason = closeInvalidMessage
 		return true
 	}
 	callCtx, done := context.WithTimeout(ctx, 5*time.Second)
@@ -324,6 +331,7 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 	first.Ticket = ""
 	done()
 	if e != nil {
+		reason = streamRefusal(e)
 		return true
 	}
 	defer func() {
@@ -332,13 +340,16 @@ func (h *Handler) terminalSocket(w http.ResponseWriter, r *http.Request) bool {
 		h.machines.ReleaseTerminalAttachment(cleanup, p, parts[0], parts[2], attachment.TerminalID, attachment.ID)
 	}()
 	if attachment.TerminalID != parts[4] {
+		reason = closeUnauthorized
 		return true
 	}
-	h.terminalAttached(ctx, c, p, parts[0], parts[2], parts[4], attachment.ID)
+	reason = h.terminalAttached(ctx, c, sc, p, parts[0], parts[2], parts[4], attachment.ID)
 	return true
 }
 
-func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p auth.Principal, project, machine, id, attachment string) {
+// terminalAttached returns the close reason for its own exit paths; the
+// maintenance goroutine sends its reason itself before it cancels.
+func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, sc *streamCloser, p auth.Principal, project, machine, id, attachment string) streamClose {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	// Keep lease and revocation work independent from a blocked browser read.
@@ -361,6 +372,7 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 				}
 				done()
 				if e != nil {
+					sc.close(streamRefusal(e))
 					cancel()
 					return
 				}
@@ -369,30 +381,40 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 	}()
 	defer func() { cancel(); <-maintenanceDone }()
 	dispatched := false
+	// callReason is the close reason of the last failed call.
+	callReason := closeServerError
 	call := func(q guestpty.Request) (guestpty.Result, error) {
 		dispatched = false
 		callCtx, done := context.WithTimeout(ctx, 8*time.Second)
 		defer done()
 		g, e := h.machines.AuthorizeTerminalRequest(callCtx, p, project, machine, id, attachment, q)
 		if e != nil {
+			callReason = streamRefusal(e)
 			return guestpty.Result{}, e
 		}
 		dispatched = true
 		response, e := h.terminalBroker.Call(callCtx, q.Identity.NodeID, terminalrelay.Request{Version: 1, PTY: &q, Grant: g})
 		if e != nil {
+			callReason = closeNodeUnavailable
+			if errors.Is(e, terminalrelay.ErrBusy) {
+				callReason = closeCapacity
+			}
 			if errors.Is(e, terminalrelay.ErrUnavailable) || errors.Is(e, terminalrelay.ErrBusy) {
 				dispatched = false
 			}
 			return guestpty.Result{}, e
 		}
 		if response.PTY == nil || response.PTY.ValidateFor(q) != nil {
+			callReason = closeNodeUnavailable
 			return guestpty.Result{}, errors.New("invalid response")
 		}
 		if _, e = h.machines.AuthorizeTerminal(callCtx, p, project, machine, id, attachment, q.Op); e != nil {
+			callReason = streamRefusal(e)
 			return guestpty.Result{}, e
 		}
 		if q.Op == "input" && len(q.Data) > 0 && response.PTY.Status == "running" {
 			if e = h.machines.RecordTerminalInput(callCtx, p, project, machine, id, q.Identity.MachineGeneration, q.Sequence); e != nil && !errors.Is(e, machines.ErrConflict) {
+				callReason = streamRefusal(e)
 				return guestpty.Result{}, e
 			}
 		}
@@ -402,7 +424,7 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 	rec, e := h.machines.GetTerminal(check, p, project, machine, id)
 	done()
 	if e != nil {
-		return
+		return streamRefusal(e)
 	}
 	uncertain := func() {
 		if !dispatched {
@@ -417,16 +439,16 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 	}
 	q, e := rec.OpenRequest()
 	if e != nil {
-		return
+		return closeSessionUnavailable
 	}
 	result, e := call(q)
 	if e != nil {
 		uncertain()
-		return
+		return callReason
 	}
 	if result.Status == "unknown" {
 		uncertain()
-		return
+		return closeSessionUnavailable
 	}
 	// A validated original-open proof can establish an ended guest session.
 	// Transport and UNKNOWN outcomes above never authorize replacement.
@@ -436,22 +458,22 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 		// A failed write leaves the original session eligible for explicit replay.
 		result.WriterLease = ""
 		if terminalWrite(ctx, c, result) != nil {
-			return
+			return closeServerError
 		}
 		check, done = context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		_, _ = h.machines.CloseTerminal(check, p, project, machine, id)
 		done()
-		return
+		return closeSessionEnded
 	}
 	if result.Status != "running" || result.WriterLease == "" || result.NextSequence < 1 {
-		return
+		return closeSessionUnavailable
 	}
 	if rec.Phase != "open" {
 		check, done = context.WithTimeout(ctx, 5*time.Second)
 		rec, e = h.machines.RecordTerminalPhase(check, p, project, machine, id, rec.Phase, "open", rec.Revision, &result)
 		done()
 		if e != nil {
-			return
+			return streamRefusal(e)
 		}
 	}
 	lease := result.WriterLease
@@ -460,43 +482,45 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 	_, e = h.machines.AuthorizeTerminal(check, p, project, machine, id, attachment, "open")
 	done()
 	if e != nil {
-		return
+		return streamRefusal(e)
 	}
 	if terminalWrite(ctx, c, result) != nil {
-		return
+		return closeServerError
 	}
 	for {
-		readCtx, done := context.WithTimeout(ctx, 60*time.Second)
+		// No read deadline: an expired read context would drop the socket
+		// without a close frame, so the idle bound sends idle_timeout instead.
+		idle := sc.closeAfter(60*time.Second, closeIdle)
 		var frame terminalFrame
-		e = terminalRead(readCtx, c, &frame)
-		done()
+		e = terminalRead(ctx, c, &frame)
+		idle()
 		if e != nil {
-			return
+			return closeInvalidMessage
 		}
 		q, e = frame.request(rec, lease)
 		if e != nil {
-			return
+			return closeInvalidMessage
 		}
 		result, e = call(q)
 		if e != nil {
 			uncertain()
-			return
+			return callReason
 		}
 		if result.Status == "unknown" {
 			uncertain()
 			result.WriterLease = ""
 			terminalWrite(ctx, c, result)
-			return
+			return closeSessionUnavailable
 		}
 		if frame.Op == "open" {
 			if result.WriterLease == "" {
-				return
+				return closeSessionUnavailable
 			}
 			lease = result.WriterLease
 		}
 		result.WriterLease = ""
 		if terminalWrite(ctx, c, result) != nil {
-			return
+			return closeServerError
 		}
 		// Retained output must drain before an observed natural end closes
 		// metadata and releases its live-session quota.
@@ -504,7 +528,7 @@ func (h *Handler) terminalAttached(ctx context.Context, c *websocket.Conn, p aut
 			check, done := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 			h.machines.CloseTerminal(check, p, project, machine, id)
 			done()
-			return
+			return closeSessionEnded
 		}
 	}
 }
