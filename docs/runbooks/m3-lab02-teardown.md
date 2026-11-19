@@ -53,7 +53,7 @@ live install tool for a new installation, these tests read frozen copies of the
 `6754ca3c…`, its tests `3b5c99ea…`, the installation runbook revision
 `b2cd9421…` and the unit and sysusers files). The binary is built from
 `git archive` of a reviewed merge commit, not from the working tree. The current
-revision is **r2** (`<TEARDOWN_R2_MERGE>`, see [step 1](#procedure-for-the-reviewed-lab-run)).
+revision is **r2** (`fefb13505019fdd87b7539386129ed80f993a8a8`, see [step 1](#procedure-for-the-reviewed-lab-run)).
 The first revision, `2043a18d…` (`421c981e…`), refused the 19 November plan
 because it expected the helper in its unit cgroup
 ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md)); do not use it.
@@ -160,19 +160,20 @@ anything on lab01, on the parent (beyond read-only observation) or on the
 witness endpoint.
 
 1. Build revision r2 from the reviewed merge commit of the teardown cgroup
-   fix, `<TEARDOWN_R2_MERGE>` (full 40 hex), in a disposable `golang:1.27.3`
+   fix, `fefb13505019fdd87b7539386129ed80f993a8a8` (PR #460), in a disposable `golang:1.27.3`
    container. Use `git archive`, so neither a working tree nor VCS stamping can
    change the bytes:
 
    ```sh
-   git archive <TEARDOWN_R2_MERGE> | docker run -i --rm golang:1.27.3 sh -c \
+   git archive fefb13505019fdd87b7539386129ed80f993a8a8 | docker run -i --rm golang:1.27.3 sh -c \
      'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
       go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > lab-m3-teardown
    sha256sum lab-m3-teardown
    ```
 
-   The expected SHA-256 is `<pinned at merge>`; the reviewer fills it from
-   independent builds of the merge commit. If the hash differs, stop.
+   The expected SHA-256 is
+   `2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e`. Two independent builds
+   of the merge commit produced it. If the hash differs, stop.
    Building from a later revision needs its own review, and a new pin here.
    The binary directory is `teardown-r2` (the fresh-cycle payloads name it).
    The first revision (`2043a18d…`, `421c981e…`, directory

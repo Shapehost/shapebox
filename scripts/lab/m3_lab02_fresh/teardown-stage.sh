@@ -24,7 +24,7 @@ case "${WHAT-}" in dirs|bindir|binary|decision) ;; *) refuse 'WHAT must be prepe
 S=/opt/agents-cloud-lab/m3-teardown-20261118
 B=$S/teardown-r2/lab-m3-teardown
 # The SHA-256 of the binary built from this revision's merge commit (fresh-cycle runbook B.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='2c67f6f2620601bc81f312345c3ea03935f9f32510dcfe9b4c8cc6f42a5d098e'
 set -e
 umask 077
 case "$WHAT" in
