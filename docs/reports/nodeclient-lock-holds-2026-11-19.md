@@ -296,3 +296,97 @@ package rerun. It is a pre-existing flake; this PR does not change
   - no heartbeat iteration holds up a terminal request;
   - the relay reconnects after a gateway restart.
 - `docs/implementation-tracker.md` is unchanged.
+
+## Independent review (19 November 2026)
+
+**No product defect found.** The review added tests for claims the first round
+did not pin, re-ran the 10 mutations, and added 8 more.
+
+### What was checked
+
+- **Lock graph.** A call-graph pass over every non-test function in
+  `internal/nodeclient` found:
+  - No path calls a lock-taking function (`post`, `nodeID`,
+    `commitQualification`, `setLifecycleHook`, or any of their callers)
+    while holding `c.mu`.
+  - No path under `lifecycleMu` takes a worker lock or takes `lifecycleMu`
+    again.
+  - Every worker→lifecycle edge goes downward: `checkpointMu` and
+    `publicationRestoreMu` to `lifecycleMu`.
+- **Field access.** Code reachable only under `lifecycleMu` touches only:
+  - lifecycle hooks, which are set under both `lifecycleMu` and `c.mu`;
+  - immutable `cfg`;
+  - `lock`, which only `Close` clears, under every lock;
+  - `state`, through `nodeID()` or `post`.
+
+  The inbox, stop, deletion and runtime-report journals are read only under
+  `lifecycleMu`. `RuntimeCommand` reads the publication-restore journal
+  while the restore worker writes it under `publicationRestoreMu` only. The
+  base has the same pattern, so it is not a regression.
+- **Commit-if-unchanged.** Every writer of `state.Qualification` (`qualify`,
+  `RecoverQualification`) runs under `qualificationMu`. `NodeID` is written
+  only when it was empty. In production, then, the epoch and pointer checks
+  can't fail spuriously, and no fresh result can be dropped forever.
+  - Rotation install and acknowledgement, enrollment and certificate
+    recovery all commit under `identityMu`.
+  - Certificate changes don't affect qualification, which is bound to the
+    node, not the certificate.
+- **Production concurrency.** `cmd/node-agent` runs enroll, rotate,
+  heartbeat and lifecycle in one loop. The new overlaps are workers and
+  relays against that loop, and the analysis above covers them.
+
+### Added tests (`lock_holds_review_test.go`)
+
+| Test | Pins |
+|---|---|
+| `TestCloseWaitsForEveryLongLock` (`lifecycle`, `identity`, `heartbeat`, `qualification`) | `Close` waits for work held under each long lock alone, keeps the state lock until then, and does not hold `c.mu` while waiting |
+| `TestQualificationRecoveryWaitsForRenewal` | `RecoverQualification` waits on `qualificationMu` for a renewal's smoke and does not mark its progress for retirement |
+| `TestRotationAcknowledgementKeepsReplacedPending` | the ack POST runs without `c.mu`; a replaced pending rotation survives the ack (`errStateChanged`) |
+| `TestQualificationRetirementRefusesChangedChallengeOrAcceptance` | the aliased-decode fix: a retire reply naming a changed challenge or acceptance is refused, nothing is archived, and progress in memory and on disk is unchanged; the history lookup runs without `c.mu` |
+
+### Mutations
+
+m1–m10 from the table above were re-applied and re-run, and all 10 were
+killed with the messages recorded there. The 8 new mutations, all killed:
+
+| Mutation | Killed by |
+|---|---|
+| m11: drop the acknowledgement's pending check | `TestRotationAcknowledgementKeepsReplacedPending` |
+| m12: decode the retire reply into the committed `status` again | `TestQualificationRetirementRefusesChangedChallengeOrAcceptance` (both subtests) |
+| m13: drop `qualificationMu` from `RecoverQualification` | `TestQualificationRecoveryWaitsForRenewal` |
+| m14–m17: drop `lifecycleMu`, `identityMu`, `heartbeatMu`, `qualificationMu` from `Close` | the matching `TestCloseWaitsForEveryLongLock` subtest |
+| m18: hold `c.mu` across the recovery history lookup | `TestQualificationRetirementRefusesChangedChallengeOrAcceptance` |
+
+The enrollment and certificate-recovery commit checks remain untested. Both
+paths are serialized by `identityMu`, so the checks are defensive.
+
+### `internal/terminalrelay` flake (not this PR)
+
+`TestBrokerPendingLimitAndCanceledLateResult` failing with "node relay
+reconnecting" is a real broker race:
+
+- `Broker.Call` writes with a context derived from the caller's.
+- `coder/websocket` v1.8.15 `writeFrame` arms `context.AfterFunc(ctx, c.close)`
+  and disarms it only after the flush.
+- So a caller that cancels after its frame reached the node, but before
+  `WriteRequest` returned, closes the shared node connection. Every other
+  request on it then fails with reconnecting or unknown.
+
+The test hits the race when `stop()` lands in that window. Evidence:
+
+- **Deterministic reproduction** (scratch test, not committed). It pauses the
+  server-side `net.Conn.Write` after the bytes are sent, then cancels the
+  caller. The connection died on 5 of 5 `-race` runs: `Live` was false and
+  the next call got "node relay reconnecting".
+- **Stress.** The unmodified test, run 400 times with `-race` beside 8
+  CPU-burning loops, failed:
+  - 68 times at `broker_test.go:153` with "node relay reconnecting";
+  - more times at `:160` with "broken pipe", from the same closed
+    connection.
+
+The desktop, file-stream and preview brokers write with the caller's context
+the same way.
+
+Suggested follow-up: write to the shared connection with a context derived
+from the connection (`p.ctx`) plus the 5 s bound, not from the caller's
+context.
