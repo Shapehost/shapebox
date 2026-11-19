@@ -699,8 +699,19 @@ asserts the new prefixes (rename it to `test_pins_are_the_fresh_cycle_inputs`),
 and a new test asserts `node_config(...)['relay_project_percent'] == 50`.
 `test_node_config_fields_exist_in_go_client` already proves the key exists in
 `internal/nodeclient/client.go`. Run
-`python3.12 -m unittest test_m3_lab02_install` from `scripts/lab`, and
-`/usr/bin/python3 -B -m unittest test_m3_lab02_install` (3.9), both passing.
+`python3.12 -B -m unittest test_m3_lab02_install` from `scripts/lab`; it must
+pass. The tool and its tests need Python 3.11 or later (`hashlib.file_digest`),
+so they do not run under the Mac's `/usr/bin/python3` 3.9: there 9 tests error
+with `AttributeError` (8 on the base `1d42daba`). That is not a gap: the tool
+runs only on lab02, as `python3 -I` in `install-tool.sh` (Ubuntu 24.04's
+Python 3.12, the same interpreter that ran the 18 November revision, which
+also uses `hashlib.file_digest`), and the Mac only uploads its bytes.
+
+The independent review of P-7 (PR #466) added, beyond this list: the tool
+refuses a `RELAY_PROJECT_PERCENT` that is not an integer from 1 to 100 before
+any host change, and the `node-prepare` receipt records the value read back
+from the written `node.json` as `relay_project_percent`, next to that file's
+hash in `inputs`.
 
 `docs/runbooks/m3-lab02-installation.md`: the Pinned inputs table, the tool
 directory name (`m3-install-<TOOL8>-<DAY>`) in the teardown checklist, the
@@ -1127,7 +1138,7 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
 | O-4 | `observe-terminal.sh`: the database selection is **done in this PR** (optional `DB=` from the `cp-prepare` receipt; see H2). Still open: read `node_inventory` and `node_qualifications` instead of raw `nodes.state` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | its NODE row shows the raw state (`Validating`), not the computed readiness |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
-| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups` | needed before M5 reuses the fixed service identity |
+| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups`. Bind the fresh install tool, not 18 November's: `internal/m3teardown`'s `ToolSHA256` (`6754ca3c…`), `ToolTestSHA256` and `ToolDir` (`m3-install-6754ca3c-20261118`) describe the torn-down installation only. The fresh tool is `scripts/lab/m3_lab02_install.py` `<pinned at merge>` (P-7), with tests `<pinned at merge>`, in `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY of D>`; freeze those bytes as new testdata, as `testdata/install-20261118/` does for the old run. Its `node-prepare` receipt adds `relay_project_percent` (`checkReceipts` decodes receipts leniently, so r2 is unaffected; bind the value in the new revision) | needed before M5 reuses the fixed service identity |
 
 ## Gap list: human-only vs delegate
 

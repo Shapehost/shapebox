@@ -510,13 +510,20 @@ def move_ticket(source, target):
     os.unlink(source)
 
 
+def relay_project_percent():
+    """H5: an explicit share in the node client's range (0 would mean absent, i.e. the default)."""
+    value = RELAY_PROJECT_PERCENT
+    require(type(value) is int and 1 <= value <= 100, 'relay_project_percent must be an integer from 1 to 100')
+    return value
+
+
 def node_config(reserved):
     return {'server_url': ORIGIN, 'server_ca_file': str(INPUT / 'server-ca.pem'), 'node_ca_file': str(INPUT / 'node-ca.pem'),
             'ticket_file': str(INPUT / 'ticket'), 'state_directory': str(DATA / 'service-agent'),
             'expected_node_id': reserved, 'helper_socket': HELPER_SOCKET, 'auto_qualification': True,
             'runtime_reconciliation': True, 'lifecycle_reconciliation': True, 'exec_reconciliation': True,
             'file_reconciliation': True, 'terminal_relay': True, 'desktop_relay': True, 'file_stream_relay': True,
-            'relay_project_percent': RELAY_PROJECT_PERCENT}
+            'relay_project_percent': relay_project_percent()}
 
 
 def installer_config(node_agent_sha):
@@ -591,6 +598,7 @@ def disk_budget_ok():
 def node_prepare(args):
     check_host()
     require(NODE_ID.match(args.reserved_node_id), 'reserved node ID must be 32 lowercase hex')
+    config = node_config(args.reserved_node_id)
     require(exists(STATE / 'cp-start.json'), 'control plane is not started')
     require(not any(exists(p) for p in NODE_PATHS), 'node installation paths already exist')
     require(account(NODE_USER) is None and not uid_used(NODE_UID) and not gid_used(NODE_UID), 'service identity 61002 already in use')
@@ -623,7 +631,7 @@ def node_prepare(args):
     write(INPUT / 'server-ca.pem', (ETC / 'server-ca.pem').read_bytes(), 0o644)
     write(INPUT / 'node-ca.pem', (ETC / 'node-ca.pem').read_bytes(), 0o644)
     move_ticket(ticket, INPUT / 'ticket')
-    write(INPUT / 'node.json', json.dumps(node_config(args.reserved_node_id), indent=2) + '\n', 0o600)
+    write(INPUT / 'node.json', json.dumps(config, indent=2) + '\n', 0o600)
     write(INPUT / 'preflight.json', json.dumps(installer_config(node_agent_sha), indent=2) + '\n', 0o600)
     write(INPUT / 'runtime-trust.json', json.dumps({'node_id': args.reserved_node_id, 'public_key': public_key}) + '\n', 0o600)
     write(INPUT / 'smoke-profile.json', json.dumps(smoke_profile(CANDIDATE, root_sha, data_sha), indent=2) + '\n', 0o600)
@@ -633,6 +641,7 @@ def node_prepare(args):
         'account': {'name': NODE_USER, 'uid': NODE_UID, 'gid': NODE_UID}, 'reserved_node_id': args.reserved_node_id,
         'candidate': str(CANDIDATE), 'candidate_manifest_sha256': manifest_sha, 'root_sha256': root_sha, 'data_sha256': data_sha,
         'guest_agent_sha256': GUEST_AGENT_SHA, 'node_agent_sha256': node_agent_sha, 'shape_sha256': SHAPE_SHA,
+        'relay_project_percent': json.loads((INPUT / 'node.json').read_text())['relay_project_percent'],
         'inputs': {name: digest(INPUT / name) for name in names}, 'ticket_copied': True, 'ticket_source_removed': str(ticket),
         'ticket_digest_recorded': False, 'enable_service': ENABLE_SERVICE, 'next': 'vmctl node service-plan --config %s --output %s' % (INPUT / 'services.json', INPUT / 'service-plan.json')})
 

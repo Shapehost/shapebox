@@ -46,7 +46,11 @@ copies are under `internal/m3teardown/testdata/install-20261118/`.
    (see [Teardown checklist](#teardown-checklist-step-4)).
 5. **Node relay share (fresh cycle, H5).** `relay_project_percent` is `50`, the
    product default, written explicitly in `node.json` so the `node-prepare`
-   receipt's input hashes record it ([fresh-cycle D.0](m3-lab02-fresh-cycle.md#d0-node-configuration-relay_project_percent)).
+   receipt records it: as `relay_project_percent` (read back from the written
+   file) and in the `node.json` input hash
+   ([fresh-cycle D.0](m3-lab02-fresh-cycle.md#d0-node-configuration-relay_project_percent)).
+   The tool refuses any value that is not an integer from 1 to 100 (the node
+   client's range; `0` would silently mean the default) before a host change.
    A stream closed with `4429 capacity` during the step-3 rerun is a share
    finding: record it and stop; do not switch to `100` inside the run.
 
@@ -182,6 +186,9 @@ journal:
 ## Validation of this revision
 
 - `python3.12 -m unittest test_m3_lab02_install` (from `scripts/lab`) passes.
+  The tool needs Python 3.11 or later (`hashlib.file_digest`). It runs only on
+  lab02 under its `python3` (3.12); the Mac's `/usr/bin/python3` 3.9 is not a
+  supported interpreter for the tool or its tests.
   The tests cover the refusal paths of every subcommand before any host change,
   fragment removal, journal ordering, secret-free output and the pins.
 - A disposable Ubuntu 24.04 container ran `route-account` against real OpenSSH

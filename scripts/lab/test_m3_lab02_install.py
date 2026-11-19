@@ -94,6 +94,16 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(tool.RELAY_PROJECT_PERCENT, 50)
         self.assertEqual(tool.node_config(self.NODE)['relay_project_percent'], 50)
 
+    def test_relay_project_percent_must_be_an_explicit_integer_in_the_client_range(self):
+        # internal/nodeclient/client.go accepts 1..100; 0 (or absent) would silently select the default.
+        for good in (1, 50, 100):
+            with mock.patch.object(tool, 'RELAY_PROJECT_PERCENT', good):
+                self.assertEqual(tool.node_config(self.NODE)['relay_project_percent'], good)
+        for bad in (0, -1, 101, True, 50.0, '50', None):
+            with mock.patch.object(tool, 'RELAY_PROJECT_PERCENT', bad):
+                with self.assertRaisesRegex(tool.Refused, 'relay_project_percent must be an integer from 1 to 100'):
+                    tool.node_config(self.NODE)
+
     def test_node_config_fields_exist_in_go_client(self):
         source = (Path(__file__).resolve().parents[2] / 'internal/nodeclient/client.go').read_text()
         for field in tool.node_config(self.NODE):
@@ -463,6 +473,55 @@ class NodeRefusalTests(unittest.TestCase):
                     tool.node_prepare(self.args(root))
             self.assertEqual(host.ran('groupadd') + host.ran('useradd'), [])
             self.assertTrue((root / 'upload-ticket').exists())
+
+    def test_invalid_relay_project_percent_refuses_before_any_change(self):
+        with sandbox() as root:
+            self.ready()
+            host = FakeHost({('systemctl', 'show'): 'not-found\n'})
+            with self.node_env(host), mock.patch.object(tool, 'RELAY_PROJECT_PERCENT', 0):
+                with self.assertRaisesRegex(tool.Refused, 'relay_project_percent'):
+                    tool.node_prepare(self.args(root))
+            self.assertEqual(host.calls, [])
+            self.assertTrue((root / 'upload-ticket').exists())
+            self.assertFalse(tool.INPUT.exists())
+
+    def test_success_writes_relay_project_percent_once_and_receipt_records_it(self):
+        with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'node-prepare'}):
+            self.ready()
+            release, firecracker = root / 'release', root / 'firecracker'
+            (release / 'bin').mkdir(parents=True)
+            (release / 'bin/node-agent').write_bytes(b'node-agent')
+            firecracker.mkdir()
+            fc_pins = {}
+            for name in tool.FIRECRACKER_PINS:
+                (firecracker / name).write_bytes(name.encode())
+                fc_pins[name] = sha(name.encode())
+            (root / 'kernel').write_bytes(b'kernel')
+            tool.ETC.mkdir()
+            (tool.ETC / 'server-ca.pem').write_text('server-ca')
+            (tool.ETC / 'node-ca.pem').write_text('node-ca')
+            user = mock.Mock(pw_uid=tool.NODE_UID, pw_gid=tool.NODE_UID, pw_dir='/nonexistent', pw_shell='/usr/sbin/nologin')
+            host = FakeHost({('systemctl', 'show'): 'not-found\n'})
+            with self.node_env(host), mock.patch.object(tool, 'account', side_effect=[None, user]), \
+                    mock.patch.object(tool, 'candidate_pins', return_value=('1' * 64, '2' * 64, '3' * 64)), \
+                    mock.patch.object(tool, 'check_release'), mock.patch.object(tool, 'RELEASE_PINS', {'bin/node-agent': sha(b'node-agent')}), \
+                    mock.patch.object(tool, 'FIRECRACKER_DIR', firecracker), mock.patch.object(tool, 'FIRECRACKER_PINS', fc_pins), \
+                    mock.patch.object(tool, 'KERNEL', root / 'kernel'), mock.patch.object(tool, 'KERNEL_SHA', sha(b'kernel')), \
+                    mock.patch.object(tool, 'execution_public_key', return_value='public-key'), \
+                    mock.patch('grp.getgrall', return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+                out = tool.node_prepare(self.args(root))
+            raw = (tool.INPUT / 'node.json').read_bytes()
+            self.assertEqual(raw.count(b'"relay_project_percent"'), 1)
+            self.assertEqual(json.loads(raw), tool.node_config(self.NODE))
+            self.assertEqual(json.loads(raw)['relay_project_percent'], 50)
+            journal = [json.loads(l) for l in (tool.STATE / 'journal.jsonl').read_text().splitlines()]
+            self.assertEqual([l['target'] for l in journal].count(str(tool.INPUT / 'node.json')), 1)
+            receipt = json.loads((tool.STATE / 'node-prepare.json').read_text())
+            self.assertEqual(receipt['relay_project_percent'], 50)
+            self.assertEqual(receipt['inputs']['node.json'], hashlib.sha256(raw).hexdigest())
+            self.assertEqual(out['receipt_sha256'], hashlib.sha256((tool.STATE / 'node-prepare.json').read_bytes()).hexdigest())
+            self.assertEqual([c[0] for c in host.calls if c[0] in ('groupadd', 'useradd')], ['groupadd', 'useradd'])
+            self.assertFalse((root / 'upload-ticket').exists())
 
     def test_move_ticket_leaves_one_protected_copy(self):
         with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'node-prepare'}):
