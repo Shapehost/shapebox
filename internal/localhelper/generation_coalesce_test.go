@@ -10,6 +10,7 @@ import (
 	"go/token"
 	"math/rand"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +24,9 @@ import (
 const coalesceWait = 10 * time.Second
 
 type validationOutcome struct {
-	err   error
-	panic bool
+	err    error
+	panic  bool
+	goexit bool
 }
 
 // scriptedValidation is one validation run of the fake observer. The test
@@ -55,6 +57,9 @@ func (s *validationScript) observe(ctx context.Context) (hostruntime.GenerationO
 	case o := <-v.release:
 		if o.panic {
 			panic("injected validation fault")
+		}
+		if o.goexit {
+			runtime.Goexit()
 		}
 		if o.err != nil {
 			return hostruntime.GenerationObservation{}, o.err
@@ -176,13 +181,58 @@ func TestGenerationCoalescingNeverJoinsValidationStartedBeforeArrival(t *testing
 	}
 }
 
+// TestGenerationCoalescingRunStartBoundary pins both edges of the pending run.
+// It does not start while the current run is in flight, even though a caller
+// is waiting for it. Once it has started, it is no longer joinable: a caller
+// that registers after the start receives a later run, not the one that was
+// promoted just before it arrived.
+func TestGenerationCoalescingRunStartBoundary(t *testing.T) {
+	h := newCoalesceHarness()
+	a := h.call(context.Background())
+	h.registered(t, 1)
+	run1 := h.script.next(t)
+	b := h.call(context.Background())
+	h.registered(t, 1)
+	// The pending run waits for run 1 to end.
+	h.script.noStart(t)
+	run1.release <- validationOutcome{}
+	success(t, a, 1)
+	run2 := h.script.next(t)
+	// Run 2 is now in flight. C arrives after its start.
+	c := h.call(context.Background())
+	h.registered(t, 1)
+	h.c.mu.Lock()
+	joined := h.c.next == nil
+	h.c.mu.Unlock()
+	if joined {
+		t.Fatal("caller arriving after run 2 started did not register on a pending run")
+	}
+	run2.release <- validationOutcome{}
+	success(t, b, 2)
+	select {
+	case r := <-c:
+		t.Fatalf("request served by %q, a validation that started before it arrived (err %v)", r.obs.SHA256, r.err)
+	case run3 := <-h.script.starts:
+		pending(t, c)
+		run3.release <- validationOutcome{}
+		success(t, c, 3)
+	case <-time.After(coalesceWait):
+		t.Fatal("neither a result nor a new validation")
+	}
+	h.script.noStart(t)
+}
+
 // TestGenerationCoalescingFreshnessUnderConcurrency checks the same property
 // with a logical clock across many racing callers: every result comes from a
 // run whose start tick is later than the caller's arrival tick.
 func TestGenerationCoalescingFreshnessUnderConcurrency(t *testing.T) {
 	var clock atomic.Int64
-	var runs atomic.Int64
+	var runs, active, overlaps atomic.Int64
 	observe := func(ctx context.Context) (hostruntime.GenerationObservation, error) {
+		if active.Add(1) > 1 {
+			overlaps.Add(1)
+		}
+		defer active.Add(-1)
 		start := clock.Add(1)
 		runs.Add(1)
 		time.Sleep(time.Duration(rand.Intn(500)) * time.Microsecond)
@@ -215,6 +265,9 @@ func TestGenerationCoalescingFreshnessUnderConcurrency(t *testing.T) {
 	close(errs)
 	for e := range errs {
 		t.Error(e)
+	}
+	if overlaps.Load() != 0 {
+		t.Errorf("%d validation runs overlapped another run", overlaps.Load())
 	}
 	t.Logf("%d calls, %d validation runs", calls.Load(), runs.Load())
 }
@@ -278,6 +331,7 @@ func TestGenerationCoalescingErrorReachesEveryJoinerWithoutStaleSuccess(t *testi
 	}{
 		{"error", validationOutcome{err: hostruntime.ErrRecoveryRequired}, hostruntime.ErrRecoveryRequired},
 		{"panic", validationOutcome{panic: true}, errGenerationValidationPanicked},
+		{"goexit", validationOutcome{goexit: true}, errGenerationValidationPanicked},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newCoalesceHarness()

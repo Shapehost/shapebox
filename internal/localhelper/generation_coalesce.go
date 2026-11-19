@@ -8,7 +8,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
-var errGenerationValidationPanicked = errors.New("generation validation panicked")
+var errGenerationValidationPanicked = errors.New("generation validation did not return")
 
 // coalesceGeneration lets concurrent requests share one fresh generation
 // validation without weakening the freshness rule: every caller receives the
@@ -112,29 +112,27 @@ func (c *generationCoalescer) leave(run *generationRun) bool {
 	return true
 }
 
-func (c *generationCoalescer) execute(run *generationRun) {
-	result, err := c.observeRecovered(run.ctx)
-	run.cancel()
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	run.result, run.err = result, err
-	close(run.done)
-	c.running = nil
-	if next := c.next; next != nil {
-		c.next = nil
-		c.running = next
-		go c.execute(next)
-	}
-}
-
-// observeRecovered turns a panic into an error for every caller of the run.
+// execute runs one validation and then, under mu, publishes its outcome and
+// starts the pending run. The defaults are what the run's callers receive when
+// the validation does not return normally: a panic or runtime.Goexit ends the
+// run as an error, never as an empty success, and never leaves running set.
 // The validation runs on its own goroutine, where net/http's per-request
 // recovery would no longer apply.
-func (c *generationCoalescer) observeRecovered(ctx context.Context) (result hostruntime.GenerationObservation, err error) {
+func (c *generationCoalescer) execute(run *generationRun) {
+	result, err := hostruntime.GenerationObservation{}, errGenerationValidationPanicked
 	defer func() {
-		if recover() != nil {
-			result, err = hostruntime.GenerationObservation{}, errGenerationValidationPanicked
+		_ = recover() // a panic keeps the default error
+		run.cancel()
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		run.result, run.err = result, err
+		close(run.done)
+		c.running = nil
+		if next := c.next; next != nil {
+			c.next = nil
+			c.running = next
+			go c.execute(next)
 		}
 	}()
-	return c.observe(ctx)
+	result, err = c.observe(run.ctx)
 }

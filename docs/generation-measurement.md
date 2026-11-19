@@ -67,8 +67,12 @@ Effect on the counters (field names and schema unchanged, `version` 1):
   be lower than operation counts, and the labels split differently. For
   example, a PTY request that shares a pending run first registered by a
   heartbeat observation is counted under `other`, and that run's artifacts
-  under `observation`. Total runs are the sum of a role's artifact counts
-  across operations (for example `helper`).
+  under `observation`. The sum of a role's artifact counts across operations
+  (for example `helper`) counts the runs whose first request was measured.
+  Reboot preparation is not measured (its manager holds the generation
+  callback from before the metrics wrapper, as before coalescing), so a run it
+  registers first counts no artifacts, while measured requests that share that
+  run still count their operations.
 - **Active/max-active** count requests in the generation callback, including
   those waiting for a shared run, not concurrent validation runs. Validation
   runs no longer overlap.
