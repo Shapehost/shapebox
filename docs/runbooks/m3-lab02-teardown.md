@@ -47,7 +47,12 @@ The tool refuses to plan or apply unless all of these match.
 Pins are package variables in `internal/m3teardown/spec.go`.
 `TestProductionPins` and `TestFragmentMatchesInstallTool` fail if they drift
 from the install tool, the shipped unit and sysusers files, or the recorded
-fragment.
+fragment. Since the [fresh-cycle runbook](m3-lab02-fresh-cycle.md) re-pins the
+live install tool for a new installation, these tests read frozen copies of the
+18 November inputs in `internal/m3teardown/testdata/install-20261118/` (the tool
+`6754ca3c…`, its tests `3b5c99ea…`, the installation runbook revision
+`b2cd9421…` and the unit and sysusers files). The build pin below is unchanged:
+the binary is built from `git archive` of `2043a18d…`, not from the working tree.
 
 ## Preconditions (before staging the tool)
 

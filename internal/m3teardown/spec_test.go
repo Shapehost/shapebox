@@ -12,9 +12,24 @@ import (
 	"testing"
 )
 
+// The 18 November installation's inputs, frozen at the bytes that ran: the
+// tool (6754ca3c…), its tests, the installation runbook revision the allowlist
+// was reviewed against, and the release's shipped unit and sysusers file
+// (f0544afa). The live scripts/lab/m3_lab02_install.py and installation runbook
+// are re-pinned for a fresh installation (docs/runbooks/m3-lab02-fresh-cycle.md),
+// so this teardown's tests read these copies, never the live files.
 const (
-	installTool    = "../../scripts/lab/m3_lab02_install.py"
-	installRunbook = "../../docs/runbooks/m3-lab02-installation.md"
+	installTool      = "testdata/install-20261118/m3_lab02_install.py"
+	installToolTests = "testdata/install-20261118/test_m3_lab02_install.py"
+	installRunbook   = "testdata/install-20261118/m3-lab02-installation.md.txt"
+	// The release's shipped unit and sysusers file as installed (f0544afa).
+	installUnit     = "testdata/install-20261118/agents-cloud-control-plane.service"
+	installSysusers = "testdata/install-20261118/agents-cloud-control-plane.conf"
+	// SHA-256 of installRunbook (docs/runbooks/m3-lab02-installation.md at 6cbc688a).
+	installRunbookSHA256 = "b2cd94213516202d7cd83d02736e908bd151b2db5d98679135d73ff6089880be"
+	// SHA-256 of installSysusers (packaging/sysusers.d/agents-cloud-control-plane.conf
+	// at f0544afa, the release's share/sysusers.d file).
+	installSysusersSHA256 = "648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d"
 )
 
 func read(t *testing.T, p string) string {
@@ -31,14 +46,17 @@ func TestProductionPins(t *testing.T) {
 	if s := sha256.Sum256([]byte(tool)); hex.EncodeToString(s[:]) != ToolSHA256 {
 		t.Fatal("install tool bytes differ from the pinned 6754ca3c… revision")
 	}
-	tests := read(t, "../../scripts/lab/test_m3_lab02_install.py")
+	tests := read(t, installToolTests)
 	if s := sha256.Sum256([]byte(tests)); hex.EncodeToString(s[:]) != ToolTestSHA256 {
 		t.Fatal("install tool tests differ from the pin")
+	}
+	if s := sha256.Sum256([]byte(read(t, installRunbook))); hex.EncodeToString(s[:]) != installRunbookSHA256 {
+		t.Fatal("frozen installation runbook differs from the reviewed revision")
 	}
 	if s := sha256.Sum256([]byte(FragmentText)); hex.EncodeToString(s[:]) != FragmentSHA256 || !strings.HasPrefix(FragmentSHA256, "2fd3c295") {
 		t.Fatal("fragment text does not hash to the recorded 2fd3c295…")
 	}
-	unit := read(t, "../../packaging/systemd/agents-cloud-control-plane.service")
+	unit := read(t, installUnit)
 	if s := sha256.Sum256([]byte(unit)); hex.EncodeToString(s[:]) != CPUnitSHA256 {
 		t.Fatal("shipped control-plane unit differs from the installed pin")
 	}
@@ -55,7 +73,10 @@ func TestProductionPins(t *testing.T) {
 			t.Fatalf("runtime pin %s differs from the install tool", name)
 		}
 	}
-	sysusers := read(t, "../../packaging/sysusers.d/agents-cloud-control-plane.conf")
+	sysusers := read(t, installSysusers)
+	if s := sha256.Sum256([]byte(sysusers)); hex.EncodeToString(s[:]) != installSysusersSHA256 {
+		t.Fatal("frozen sysusers file differs from the release's 648519ac… file")
+	}
 	if !strings.Contains(sysusers, `u `+CPUser+` 61003 "`+CPGecos+`" `+NoHome+` `+NoLogin) {
 		t.Fatal("control-plane account differs from the shipped sysusers line")
 	}
