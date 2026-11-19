@@ -32,9 +32,46 @@ without retaining their messages. No IDs, hashes, paths, URLs or tokens are labe
 Collector locks protect short in-memory updates and snapshots only. No lock is held
 while validating or reading disk. The measurement's cancellation callback is joined
 before returning, without changing the existing operation cancellation, grants,
-lease/drain ordering or validation result. Every request still performs fresh,
-sequential full-artifact validation. There is no cache, singleflight, parallel
-hashing or metadata shortcut.
+lease/drain ordering or validation result.
+
+## Coalesced validation
+
+Every request is served against a fresh, sequential, full-artifact validation
+that **started at or after the request arrived**. Concurrent requests may share
+one such validation (`internal/localhelper/generation_coalesce.go`):
+
+- At most one validation runs at a time. A request that arrives while none runs
+  starts one.
+- A request that arrives while a validation runs never joins it. It waits for
+  the next run, which starts when the current one ends, and which every
+  request that arrived in the meantime shares.
+- Nothing is cached. When a run has ended, the next request starts a new run.
+  A failed run returns its error to every request that shared it, and never
+  falls back to an earlier success.
+- A request whose context ends stops waiting at once. The run continues for
+  the other requests. When the last request of a run leaves, the run is
+  canceled, and that request returns once the run stops. A pending run whose
+  requests all left never starts.
+
+There is no metadata (inode, mtime, size) shortcut, and no parallel hashing.
+The public observation, runtime requests and reboot preparation all share this
+one coalescer.
+
+Effect on the counters (field names and schema unchanged, `version` 1):
+
+- **Operations** still count each request once, with that request's outcome.
+  Operation nanoseconds now include the time spent waiting for the shared run,
+  up to about two validations for a request that arrives during a run.
+- **Artifacts** count the validation work actually done: once per run, under
+  the operation label of the run's first request. Artifact counts can therefore
+  be lower than operation counts, and the labels split differently. For
+  example, a PTY request that shares a pending run first registered by a
+  heartbeat observation is counted under `other`, and that run's artifacts
+  under `observation`. Total runs are the sum of a role's artifact counts
+  across operations (for example `helper`).
+- **Active/max-active** count requests in the generation callback, including
+  those waiting for a shared run, not concurrent validation runs. Validation
+  runs no longer overlap.
 
 Compare counter deltas around an isolated workload and record source revision,
 operation counts, logical bytes, elapsed time, active peak and outcome counts.

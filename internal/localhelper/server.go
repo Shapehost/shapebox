@@ -77,9 +77,12 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			}
 			return preflightPolicy(config, snapshot)
 		}
-		generation = func(ctx context.Context) (hostruntime.GenerationObservation, error) {
+		// Every generation consumer (the public observation, runtime requests and
+		// reboot preparation) shares this one coalescer. A caller only receives
+		// a validation that started after it arrived; see coalesceGeneration.
+		generation = coalesceGeneration(func(ctx context.Context) (hostruntime.GenerationObservation, error) {
 			return hostruntime.ObserveGenerationWithPolicy(resourceContext(ctx, c), qualificationProfile, policy)
-		}
+		})
 		if c.RuntimeTrustFile != "" {
 			trust, e := loadRuntimeTrust(c.RuntimeTrustFile)
 			if e != nil {
