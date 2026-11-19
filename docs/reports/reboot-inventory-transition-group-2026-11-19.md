@@ -5,7 +5,8 @@ Scope: the transition group that
 left refused (9 families, 10 phases). Local source work only. No lab host was used.
 
 Branch: `t3/reboot-inventory-transition-group`, from `codex/network-retention-integration`
-at `96d9db74` (#441 merged). No migration and no control-plane production code changed.
+at `96d9db74` (#441 merged), rebased onto `1782c1ed` (#440 and #443 merged; neither touches
+`internal/hostruntime`). No migration and no control-plane production code changed.
 
 ## Outcome: every transition family and phase stays refused, now for a precise reason
 
@@ -172,15 +173,36 @@ fail:
 
 | Disabled check | Failing test |
 |---|---|
-| typed family reason in the walk | MUTATION-FAMILY |
-| `refuseTransitionHistory` call | MUTATION-SCAN |
-| phase probe | MUTATION-PHASE |
-| version 3 metadata probe | MUTATION-META |
-| `validateRebootOwnership` incarnation generation rule | MUTATION-CP |
+| typed family reason in the walk | `TestRebootInventoryRefusesPendingHistoryFamilies`, all 9 family cases |
+| `refuseTransitionHistory` call | all 10 phase cases, and all 3 `TestRebootInventoryRefusesTransitionStoreMetadata` cases |
+| phase probe | all 10 phase cases |
+| version 3 metadata probe | all 3 `TestRebootInventoryRefusesTransitionStoreMetadata` cases |
+| `validateRebootOwnership` incarnation generation rule | `TestRebootRegistrationRefusesTransitionAdmittedOwner/source-generation-with-transition-route` (the lookup then reaches the command and returns `ErrUnauthorized`). The other cases stay refused, because the missing route or the omitted held owner refuses them too |
 
 ## Validation
 
-VALIDATION
+Go 1.27.3 linux/arm64 ran in bounded containers on the shared Colima VM. The Linux-root
+container was privileged, capped at 2.6 GB, had `/root` on a 1.4 GB `exec` tmpfs with
+`TMPDIR=/root/tmp`, and kept `GOCACHE` on a disk volume. PostgreSQL 16.15 ran on tmpfs with
+`wal_level=minimal` and `max_wal_size=96MB`, capped at 512 MB, next to a 2.1 GB Go
+container. The source was streamed into each container; nothing was bind-mounted.
+
+| Check | Result |
+|---|---|
+| gofmt; `go vet` for linux and darwin, with and without `-tags integration` (`hostruntime`, `machines`); `go build ./...` | Clean |
+| Linux root hostruntime: `TestReboot*`, `TestRebootInventory*`, `TestRebootCollection*`, `TestRetainedRecoveryFleet*`, `TestRecoveryInventory*`, `TestOwnerLock*` | 101 top-level tests pass. The only skips are 2 crash-child helpers that run solely as subprocesses |
+| Linux root `-race`: `TestRebootInventory*`, `TestRebootCollectionRemoves*` | 52 top-level tests pass |
+| New host tests (families, phases, phase guard, v3 metadata) | All 22 subtests pass, plus the 2 top-level guards |
+| PostgreSQL `./internal/machines -run 'Reboot\|Retirement\|Collection\|CheckpointTransition\|TransitionAdmission'` | 52 top-level tests pass, including the new test (5 cases) |
+| PostgreSQL `-race`: new test, `TestRebootRetirementRegistration*`, `TestRebootRegistrationAcceptsCleanedOrdinaryOwner` | Pass |
+| Mutation checks (5) | Each fails its named test |
+
+A first host run mounted only `/root/tmp` as tmpfs and failed 13
+`TestRebootCollection*`/`TestRebootPrepared*`/`TestRebootRetirement*` tests with
+`retire operation not supported`. Re-run on both base `1782c1ed` and this head with `/root`
+itself on tmpfs, as #424 and #437 did, all 29 of those top-level tests pass on both (the
+2 skips are crash-child helpers). This is the environment lesson already recorded by those
+reviews, not a change in behavior.
 
 ## Remaining gaps
 
