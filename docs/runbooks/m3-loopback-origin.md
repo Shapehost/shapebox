@@ -347,8 +347,8 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
 | `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
-| `observe-service-cgroups.sh` (read-only; nothing prepended; new, not sent) | `0c4f5f45a87987d5da1d60e2b60d89ed70d5d555413b378142a754f185d71cd5` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-service-cgroups.sh` tests) | `144adffc0d358f14b3b33efbdbc43c427bda0372b5d3d9d9e45b0c7c74d3bc91` |
+| `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-service-cgroups.sh` lab02 four-process and pre-install tests) | `<pinned at merge>` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -380,6 +380,20 @@ Its row and the test file's row were pinned at merge `fefb1350` of PR #460
 (head `f813b25f`, after its review fixes) by the fresh-cycle P-2b pins PR and
 verified against the files at that merge commit. The replaced test file bytes (`daea3884…`) stay at merge
 `a28fd4d6`.
+
+Those bytes (`observe-service-cgroups.sh` `0c4f5f45…`, test file `144adffc…`)
+were sent once, in the B.2r window of 19 November, and stay at merge `85718976`
+as that observation's provenance. They must not be sent again. Their owned-process
+pattern matched any cgroup naming `agents-cloud`, so it also counted lab02's
+pre-existing object store and printed `owned_processes=4`
+([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#object-store-provenance-and-the-corrected-observation)).
+
+The revised payload counts as `owned_processes` only the cgroups of the r2
+tool's `ownedCgroups`, each with its subtree. It prints the object store as a
+fourth unit section, with its argv and exe SHA-256, and counts every other
+`agents-cloud`/`user-999.slice` process as `other_processes`. Both counts stay
+complete past the print bounds. The two rows are `<pinned at merge>` until the
+fresh-cycle P-2c pins PR fills them from the merged files.
 
 The replaced #420 bytes (`operator_config.py` `0c118315…`, `vm.sh` `6a2323b2…`,
 `gate-watch.sh` `e5fb4c70…`, `rotation-watch.sh` `88bcf5e0…`, `run.sh`

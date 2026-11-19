@@ -129,6 +129,7 @@ generation_mismatch`.
 | P-1 | Node-agent lock fix PR [#451](https://github.com/ccycv/agents-cloud/pull/451) reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | independent review, then merge |
 | P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
 | P-2b | The teardown cgroup fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#cause-from-source)) merged as `fefb13505019fdd87b7539386129ed80f993a8a8`, and its pins PR (done): the r2 binary SHA-256 built from that merge commit replaces `<pinned at merge>` in `TEARDOWN_SHA=` of `teardown-stage.sh` and `teardown-run.sh`, in [B.1](#b1-build-the-teardown-binary-mac-docker) and in [the teardown runbook](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run); then the file rows of the pin tables (here and the `observe-service-cgroups.sh` row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)) | independent review, then delegate |
+| P-2c | The object-store observation fix ([report](../reports/m3-lab02-fresh-teardown-2026-11-19.md#object-store-provenance-and-the-corrected-observation)) merged: `observe-service-cgroups.sh` counts only the r2 tool's `ownedCgroups` and prints the object store separately ([B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan)); then a pins PR that replaces `<pinned at merge>` in its row and the operator test file's row in [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins). The teardown binary is unchanged (r2, `2c67f6f2…`) | independent review, then delegate |
 | P-3 | H1 and H2 answered | human |
 | P-4 | Release built (C.1) from `REV` (H4) | delegate |
 | P-5 | Teardown applied and independently observed (B) | delegate |
@@ -423,12 +424,48 @@ manifest) means a plan got further than the refusal; stop and report.
      unit cgroup holding exactly the main PID and no child cgroup; the CP as
      `987` and the node as `61002` (all four IDs); exe `186efc53…` and
      `5a629e1d…`;
-   - `owned_processes=3` (the three main processes), and the three runtime
-     roots `absent`.
+   - `owned_processes=3`: exactly the three main PIDs. The payload counts only
+     processes in the cgroups of the r2 tool's `ownedCgroups`
+     (`internal/m3teardown/teardown.go:299`) or below them; a test keeps its
+     `OWNED` list equal to that line;
+   - the unrelated object store (section `== agents-cloud-local-object-store.service`):
+     `ActiveState=active`, `MainPID` the object store (1011 on 17 and
+     19 November, boot `d7a1d856…`),
+     `ControlGroup=/system.slice/agents-cloud-local-object-store.service`,
+     `main_proc_cgroup=0::/system.slice/agents-cloud-local-object-store.service;`,
+     `Uid: 61003 61003 61003 61003;Gid: 61003 61003 61003 61003;`,
+     `main_exe=/usr/local/bin/agents-cloud-local-store-weed`,
+     `main_exe_sha256=fa936e61bfb11f33c1f823045c4007e7da4b8b38bb6adc3b970f132d832e805b`,
+     `main_cmdline` exactly the argv below (plus a trailing space), and its
+     unit cgroup holding exactly that PID with no child cgroup;
+   - `other_processes=1`: exactly that PID, with
+     `cgroup_line=0::/system.slice/agents-cloud-local-object-store.service` and
+     the same IDs and exe; and the three runtime roots `absent`.
 
-   Anything else (another PID in any of these cgroups, another child cgroup,
-   another cgroup for the CP or node, a different helper argv or GID) stops the
-   phase: the r2 tool would refuse it too, and the cause then needs a new
+   ```text
+   /usr/local/bin/agents-cloud-local-store-weed mini -dir=/var/lib/agents-cloud-local-store -ip=127.0.0.1 -ip.bind=127.0.0.1 -bucket=ac-snapshot-lab -webdav=false -admin.ui=false -admin.port=12535 -admin.port.grpc=22535 -admin.port.legacy=0 -metricsPort=0 -master.port=9333 -master.port.grpc=19333 -volume.port=9340 -volume.port.grpc=19340 -volume.port.public=0 -filer.port=8888 -filer.port.grpc=18888 -filer.port.public=0 -s3.port=8333 -s3.port.grpc=18333 -s3.port.https=0 -s3.port.iceberg=0 -s3.port.lance=0 -debug=false
+   ```
+
+   Where the object store values come from: lab02's provisioning on 16 November
+   ([fresh lab02](../reports/fresh-m0-lab-02-2026-11-16.md#prepared-dependencies-and-local-delivery-bundle))
+   prepared it with the reviewed fixture script, which accepts only the
+   SeaweedFS 4.53 binary pinned as `SHA` (`scripts/lab/prepare_local_object_store.py:28`,
+   checked at `:174`). The script creates `agents-cloud-store` as UID/GID 61003
+   (`:215–216`), runs the binary through a read-only bind at
+   `/usr/local/bin/agents-cloud-local-store-weed` (`:83`), and writes the argv as
+   its `ExecStart` (`:84`, with `BIND` from `:24`). The lab02 report records the
+   service's limits and an authenticated bucket check but not this hash or argv,
+   so this observation is the first to show them. A test keeps the argv above,
+   the payload fixture and the teardown's Go fixture equal to the script's
+   `ExecStart`. The argv names no `ownedText` path, so r2's `processGuard` leaves
+   the process alone (`TestObjectStoreIsNotOwned`).
+
+   Anything else stops the phase: another PID in any of these cgroups, another
+   child cgroup, another cgroup for the CP or node, a different helper argv or
+   GID, a second process in the object store's cgroup, any other
+   `other_processes` entry, or a different object store PID, IDs, exe hash or
+   argv. The r2 tool would refuse an owned extra too; a changed object store is
+   a new fact that needs review. In both cases the cause then needs a new
    review. Record the composed hash and the output in the report.
 3. Build r2 ([B.1](#b1-build-the-teardown-binary-mac-docker)).
 4. Stage it next to the old binary:
@@ -453,7 +490,8 @@ git -C "$K" archive fefb13505019fdd87b7539386129ed80f993a8a8 | docker run -i --r
 
 Pass: `absent_failures=0`; the four units `not-found`/`inactive`; no 18443
 listener; four anchors root `0700`; no account or group for the three names or
-IDs 999/987/61002; `ip_forward=0`, empty nft ruleset, 0 iptables rules, no `ac*`
+IDs 999/987/61002 (`agents-cloud-store`, 61003, is the object store's account
+and stays); `ip_forward=0`, empty nft ruleset, 0 iptables rules, no `ac*`
 namespace; `sshd_t_ok`; the database listing matches H2; the dump hash equals
 the one in `state/complete.json`; object store and PostgreSQL main PIDs equal
 the plan's; `/run/sshd` present and `/run/user/999` absent; `no_vmm`; and the
@@ -744,6 +782,24 @@ Pass: `tool_exit=0`, `port_free: true`, `paths_present: []`,
 `accounts_present: []`, `uid_gid_61002_used: false`, `state_present: false`,
 `desktop_disk_budget_ok: true`, PostgreSQL `active`, `ip_forward` `0`, and
 `run_gid_61002` equal to the three known `/run` entries.
+
+Then the read-only cgroup observation (nothing prepended), so that the fresh
+installation starts from a known process set:
+
+```bash
+compose "$E/observe-cgroups.sh" "$K/scripts/lab/m3_lab02_qga/observe-service-cgroups.sh"
+send "$E/observe-cgroups" "$E/observe-cgroups.sh"
+```
+
+Pass: the CP, node and helper sections each `LoadState=not-found`,
+`main_pid_none` and `control_group_unexpected=[] (tree not read)`;
+`owned_processes=0`; the object store section and `other_processes=1` exactly as
+in [B.2r step 2](#b2r-rerun-after-the-refused-19-november-plan), with the same
+`MainPID` as the B.3 observation; the three runtime roots `absent`. The
+installation does not create, adopt or change the object store or its account.
+UID/GID 61003 stays taken, so the shipped CP sysusers file allocates another
+system ID (`scripts/lab/m3_lab02_install.py:409`; 987 on 18 November). Read the
+fresh CP ID from the `cp-prepare` receipt; do not assume 987.
 
 ### D.2 Route account and tunnel
 
@@ -1071,7 +1127,7 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 | O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
 | O-4 | `observe-terminal.sh`: the database selection is **done in this PR** (optional `DB=` from the `cp-prepare` receipt; see H2). Still open: read `node_inventory` and `node_qualifications` instead of raw `nodes.state` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | its NODE row shows the raw state (`Validating`), not the computed readiness |
 | O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
-| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors) | needed before M5 reuses the fixed service identity |
+| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors). Keep the object store (`agents-cloud-local-object-store.service`, `agents-cloud-store` 61003, `/var/lib/agents-cloud-local-store`, `/var/lib/agents-cloud/local-object-store` and its backing file) as an unrelated, preserved lab prerequisite, as r2 does (`plan.go:502`, `checkUnrelated`). Take the CP UID/GID from the fresh `cp-prepare` receipt, not r2's fixed 987. Keep `observe-service-cgroups.sh`'s `OWNED` equal to the new tool's `ownedCgroups` | needed before M5 reuses the fixed service identity |
 
 ## Gap list: human-only vs delegate
 
@@ -1190,6 +1246,23 @@ commit; no lab access):
   tests, including `observe-service-cgroups.sh`) pass under `/usr/bin/python3`
   3.9 and `/bin/bash` 3.2. The r2 payloads refuse until the pins PR fills
   `TEARDOWN_SHA`.
+- Object-store observation fix (no lab access): `test_m3_lab02_operator_helpers.py`
+  and `test_m3_lab02_fresh.py` pass under `/usr/bin/python3` 3.9 and
+  `/bin/bash` 3.2. The `observe-service-cgroups.sh` fixture now models the lab02
+  four-process shape, with the object store at PID 1011, UID/GID 61003 and the
+  script's argv. The tests check the following:
+  - `owned_processes=3` and `other_processes=1` on the lab02 shape, and `owned_processes=0` on the pre-install shape;
+  - the object store section;
+  - the cgroup classification, including prefix look-alikes and children;
+  - complete counts beyond the print bounds;
+  - equality of `OWNED` and the Go `ownedCgroups`, and of the script's argv with the Go fixture's.
+
+  The `0c4f5f45` payload fails 7 of these tests. Widening the subtree match to a
+  bare prefix match, or dropping an `OWNED` entry, makes the tests fail. Go (test files only,
+  so the r2 binary is unchanged): `go test`/`go vet`/`gofmt` of
+  `internal/m3teardown` and `cmd/lab-m3-teardown` pass in `golang:1.27.3` as
+  root. The fixture's object store now carries its real argv, and
+  `TestObjectStoreIsNotOwned` covers it and 9 owned look-alikes.
 - Not established: none of these payloads has run on lab02; the real
   `debugfs`, `systemd-run`, `release extract` and teardown behaviour is
   established only by the lab run and its independent observations.

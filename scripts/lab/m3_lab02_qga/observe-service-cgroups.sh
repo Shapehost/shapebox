@@ -5,14 +5,20 @@
 # (docs/reports/m3-lab02-fresh-teardown-2026-11-19.md) before re-planning.
 # Nothing is prepended.
 #
-# For the control-plane, node and helper units it prints: systemctl show
+# For the control-plane, node and helper units, and for the unrelated lab object
+# store that the teardown records and leaves running, it prints: systemctl show
 # (ActiveState, SubState, MainPID, ControlGroup, NRestarts, start time, Delegate);
 # for the main process: /proc/<pid>/cgroup, PPid/Uid/Gid, cmdline, exe path and
 # exe sha256; then every cgroup in the unit's tree with its cgroup.procs and
 # subtree_control, and one identity line (PPid/Uid/Gid/exe) per member. Then every
-# process whose cgroup the teardown treats as owned, and the three runtime cgroup
-# roots. It never reads a process environment, configuration, credentials or
-# keys, and writes nothing. Each list is bounded (32 cgroups, 32 PIDs per cgroup, 64 processes).
+# process in exactly the cgroups the teardown treats as owned (OWNED below, equal
+# to internal/m3teardown ownedCgroups, each with its subtree), counted as
+# owned_processes, and separately every other process whose cgroup names
+# agents-cloud or user-999.slice, counted as other_processes. Then the three
+# runtime cgroup roots. It never reads a process environment, configuration,
+# credentials or keys, and writes nothing. Each printed list is bounded (32
+# cgroups, 32 PIDs per cgroup, 64 owned and 16 other process lines); the two
+# counts are always complete.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [ "$(id -u)" = 0 ] || refuse 'run as root'
@@ -21,13 +27,23 @@ refuse() { echo "refused: $*"; exit 2; }
 date -u +%FT%TZ
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 CG=/sys/fs/cgroup
+OWNED='/system.slice/agents-cloud-control-plane.service /system.slice/agents-cloud-helper.service /system.slice/agents-cloud-node.service /system.slice/agents-cloud-network.service /agents-cloud-m0 /agents-cloud-helper-smoke /agents-cloud-helper-persistent /user.slice/user-999.slice'
 # ident <pid>: one bounded line, PPid/Uid/Gid from status and the exe link only.
 ident() {
   local st
   st=$(grep -E '^(PPid|Uid|Gid):' "/proc/$1/status" 2>/dev/null | tr -s ' \t' ' ' | tr '\n' ';')
   echo "  pid=$1 ${st:-status=unreadable} exe=$(readlink "/proc/$1/exe" 2>/dev/null || echo unreadable)"
 }
-for u in agents-cloud-control-plane.service agents-cloud-node.service agents-cloud-helper.service; do
+# owned_cg <cgroup>: the teardown's cgroupUnder against every OWNED root (the
+# root itself or a path below it; quoted patterns match literally).
+owned_cg() {
+  local o
+  for o in $OWNED; do
+    case "$1" in "$o" | "$o"/*) return 0 ;; esac
+  done
+  return 1
+}
+for u in agents-cloud-control-plane.service agents-cloud-node.service agents-cloud-helper.service agents-cloud-local-object-store.service; do
   echo "== $u"
   systemctl show -p Id,LoadState,ActiveState,SubState,MainPID,ControlGroup,NRestarts,ExecMainStartTimestamp,Delegate,DelegateControllers "$u" | grep -v '^$'
   pid=$(systemctl show -p MainPID --value "$u")
@@ -67,20 +83,43 @@ for u in agents-cloud-control-plane.service agents-cloud-node.service agents-clo
 done
 echo '== every process in a cgroup the teardown treats as owned'
 n=0
+m=0
+other=''
 for f in /proc/[0-9]*/cgroup; do
   line=$(head -n 1 "$f" 2>/dev/null) || continue
+  p=${f%/cgroup}
+  p=${p##*/}
+  case "$line" in
+  0::/*) cg=${line#0::} ;;
+  *) cg='' ;;
+  esac
+  if [ -n "$cg" ] && owned_cg "$cg"; then
+    n=$((n + 1))
+    if [ "$n" -le 64 ]; then
+      echo "  cgroup=$cg"
+      ident "$p"
+    elif [ "$n" -eq 65 ]; then
+      echo "owned_processes_truncated"
+    fi
+    continue
+  fi
   case "$line" in
   *agents-cloud* | *user-999.slice*)
-    n=$((n + 1))
-    if [ "$n" -gt 64 ]; then echo "owned_processes_truncated"; break; fi
-    p=${f%/cgroup}
-    p=${p##*/}
-    echo "  cgroup=${line#0::}"
-    ident "$p"
+    m=$((m + 1))
+    if [ "$m" -le 16 ]; then
+      other="$other$p "
+    fi
     ;;
   esac
 done
 echo "owned_processes=$n"
+echo '== every other process in a cgroup naming agents-cloud or user-999.slice (not owned by the teardown)'
+for p in $other; do
+  echo "  cgroup_line=$(head -n 1 "/proc/$p/cgroup" 2>/dev/null)"
+  ident "$p"
+done
+[ "$m" -gt 16 ] && echo "other_processes_truncated"
+echo "other_processes=$m"
 echo '== runtime cgroup roots outside the helper unit'
 for r in agents-cloud-m0 agents-cloud-helper-smoke agents-cloud-helper-persistent; do
   if [ -e "$CG/$r" ]; then echo "PRESENT $r"; else echo "absent $r"; fi
