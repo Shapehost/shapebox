@@ -1,14 +1,16 @@
 # M5 G4: the claimed, never-launched predecessor — design note
 
-Status: **blocked; a human decision is needed.** This is the design note for gap
-**G4** of the [M5 installed transition runbook](m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order).
-The planned fault fills the lab-owned workspace filesystem so that the helper's
-free-space check refuses the resume after the claim. **That cannot work on the
-installed helper.** A filler of any size is refused *before* the claim. The
-refusal would leave a pre-claim refusal, the same kind `prelaunch_refusal_fixture.py`
-already produces, and retirement cannot use it. For that reason this PR commits
-no `fault-fill.sh`/`fault-clear.sh`. It commits the proof and the one
-deterministic alternative found, and asks which way to go.
+Status: **option D chosen (19 November); fault pair committed; G4b open.** This is
+the design note for gap **G4** of the [M5 installed transition runbook](m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order).
+The original plan filled the lab-owned workspace filesystem so that the helper's
+free-space check would refuse the resume after the claim. **That cannot work on
+the installed helper**: a filler of any size is refused *before* the claim (the
+kind of refusal `prelaunch_refusal_fixture.py` already produces, which retirement
+cannot use). The user chose option D below, a temporary XFS project quota on
+exactly the machine's fleet directory, and M5-H4 was amended to approve it.
+This PR commits the proof, the payload pair
+`scripts/lab/m5_lab02/fault-quota-set.sh` / `fault-quota-clear.sh`, their tests,
+and the [filesystem contract](#filesystem-contract-for-g3) G3 must create.
 
 No lab access was used. Nothing was sent to lab02.
 
@@ -77,7 +79,7 @@ AGENTS_CLOUD_G4_XFS_ROOT=/mnt/plain AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT=/mnt/pq \
 | A | Filler on the lab-owned filesystem, placed before F.3 (the plan) | — | no | **impossible** (above) |
 | B | Filler placed *after* the claim, by a watcher that sees the intent appear and `fallocate`s before `checkpointSpace` | no. The window is one `CurrentCheckpointCompatibility` call, which runs `firecracker --version` and `jailer --version` (`checkpoint_backend_linux.go:27-70`): tens of ms. Landing late lets the full memory copy hit `ENOSPC` after the copy directory exists (`:457-518`). Landing later still lets the resume launch | no, but it watches product journals | reject |
 | C | Kill the helper after the claim, during artifact hashing | timing, seconds | yes (kills the product process); the recovery path is different | reject |
-| **D** | **XFS project quota on the fleet owner directory** `<workspace>/fleet/<owner>` | **yes** | **yes**: it changes the owner directory's fsxattr (project ID, `PROJINHERIT`) | the only candidate; needs a decision |
+| **D** | **XFS project quota on the fleet owner directory** `<workspace>/fleet/<owner>` | **yes** | **yes**: it changes the owner directory's fsxattr (project ID, `PROJINHERIT`) | **chosen** (amended M5-H4) |
 
 ### Option D in detail
 
@@ -102,51 +104,104 @@ owner directory therefore lowers only the post-claim check.
   (`qualification_lane.go:58`), outside the owner directory. So a renewal during
   the fault sees no limit, unlike with the filler (see below).
 
-What D costs:
+What D costs, and how the payloads bound it:
 
-1. It changes product inode metadata on one directory for the length of F.3.
-   This breaks the "never on a product path" rule G4 was given, so it needs an
-   amended **M5-H4** that names the directory and the two attributes.
-2. The lab filesystem must be mounted with `prjquota` **at install** (G3). XFS
+1. It changes product inode metadata (project ID, `PROJINHERIT`) on exactly one
+   directory for the length of F.3. The amended **M5-H4** names that directory
+   and the two attributes.
+2. The lab filesystem must be mounted with `prjquota` **at install** (G3): XFS
    cannot enable quota accounting on a remount.
-3. The payload pair would refuse unless all of the following hold:
-   - the owner directory is the one bound to `CHECKPOINT`'s ownership record,
-     and its fsxattr is project 0 with no `PROJINHERIT`;
-   - its direct children are exactly `{checkpoint-artifacts, persistent-checkpoints, …}`
-     as recorded before;
-   - the filesystem is the G4 mount.
+3. A new *direct* child of the machine directory created while the quota holds
+   would inherit the project ID. The helper creates none before
+   `checkpointSpace` (it creates `persistent-disks/<operation>` only in the copy
+   that follows, `checkpoint_backend_linux.go:457`); the clear payload detects one
+   (changed child set, project still in the quota report) and does not report
+   success.
 
-   The clear payload would compare the recorded `xfs_io stat` and the direct
-   children, and refuse to report success if either differs. The project ID and
-   its quota record live on the lab-owned filesystem; G10 (r4) removes them along
-   with the filesystem.
-4. It must still be qualified on a real fleet: a Linux root test that drives
-   `PersistentFleet.Resume` under the quota and shows `resume_claimed`, the
-   intent, and no copy, prepared or launched record. Then the CP and retirement
-   integration that the G4 row lists.
+## The payload pair
 
-If D is rejected, a fresh claimed-never-launched predecessor has no lab-only
-route. The options left are a reviewed product change, for example a typed test
-hook, which is out of G4's scope, or dropping the fresh predecessor from the M5
-proof.
+Both run once per send through the UUID-pinned QGA runner, like every lab02
+payload: prepended `CHECKPOINT`, `OWNER` (the manifest's
+`source.disk_owner_operation_id`, which is the fleet directory name,
+`fleet_checkpoint.go:55`) and `MODE=apply|verify`, each validated by a fixed
+pattern before anything else; root, hostname and SMBIOS UUID checked next.
+
+| | `fault-quota-set.sh` | `fault-quota-clear.sh` |
+| --- | --- | --- |
+| Refuses unless | no record for `CHECKPOINT` and no other uncleared record; the smoke profile's workspace is `WS`; `WS` is the mount point of an `rw,prjquota` XFS on a loop device backed by `IMAGE`; `WS/fleet/OWNER` is root 0700 on that mount, alone holds the checkpoint's ownership record, its manifest names `OWNER` and gives the shape, and the record is version 1 `source_exited` revision 1 without resume; `WS`, the directory, `checkpoint-artifacts` and `persistent-checkpoints` are project 0 without `PROJINHERIT`; project 46104 has no row in the quota report; `WS` has at least `2 × need + 768` MiB available | the set record for `CHECKPOINT` exists and names `OWNER`, the directory and project 46104; the same mount checks; the directory is the recorded inode (`dev:ino`); with `MODE=apply`, the record is not already marked cleared |
+| Apply | records the directory's `fsxattr.xflags`/`fsxattr.projid` lines, full `xfs_io stat`, inode and sorted direct children; then `xfs_io chproj 46104` + `chattr +P` on the directory and `xfs_quota limit -p bhard=<need/2>m 46104`; then checks `checkpointSpace`'s predicate fails on the directory and the fleet floor still holds on `WS`, and writes `set.done` | removes the limit (`bsoft=0 bhard=0`), restores the recorded flag and project ID (each idempotent), then requires: fsxattr lines byte-identical to the record, the same direct children, no row for 46104 in `report -p -b -i` (no block or inode left with the project anywhere), and `statfs` on the directory reporting the whole filesystem again; only then writes `cleared`. Otherwise prints each difference and exits 1; it can be resent until it succeeds |
+| Verify | every check above, prints the plan, writes nothing | prints the same comparison and `fault_quota_state=clear` or `set_or_partial`, writes nothing |
+
+`need` is `memory_mib + disk_mib + 64` from the checkpoint's own manifest, the
+exact quantity `checkpointSpace` uses; the limit is `need / 2` MiB, so the
+directory's `Bavail` (limit minus project usage, which is zero because nothing
+under it is tagged) is far below `need / Bsize + 1`. For the desktop shape that
+is a 4128 MiB limit against an 8256 MiB need.
+
+Fixed values: `WS=/var/lib/agents-cloud/m5-desktop-runtime/workspace`,
+`IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`,
+`STATE=/opt/agents-cloud-lab/m5-g4-fault` (root 0700, one subdirectory per
+checkpoint), project `46104`.
+
+## Filesystem contract for G3
+
+The M5 install tool (G3) must create, before the node's first qualification and
+journaled for r4 (G10):
+
+- a fully allocated image (`fallocate`, never sparse, so the lab filesystem
+  cannot overcommit lab02's shared filesystem) at exactly
+  `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, sized by G3's
+  arithmetic;
+- `mkfs.xfs` with its defaults (reflink on: the helper's storage probe needs it);
+- a loop device on it, mounted **`rw,prjquota`** (enforced project quota; not
+  `pqnoenforce`, which `statfs` ignores) at exactly the workspace
+  `/var/lib/agents-cloud/m5-desktop-runtime/workspace`, root 0700, named as
+  `workspace` in the smoke profile;
+- no project ID, `PROJINHERIT` flag or quota limit of its own.
+
+r4 removes the project's quota record with the filesystem (unmount, detach,
+remove).
+
+## Tests
+
+- `scripts/lab/test_m5_lab02_fault.py` (`/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_fault.py`):
+  value validation, host checks, constants, the cited helper threshold source
+  lines, and pin rows; then both payloads on a relocated lab02 root with fakes
+  that simulate one XFS with project quota (`statfs` on a `PROJINHERIT`
+  directory with a limit reports the limit): every set and clear refusal leaves no
+  mutation; apply and verify; rerun refusal; an interrupted set cleared; residue
+  (a new tagged direct child, a removed child) reported until it is gone.
+- The class `RealXFS` in the same file runs both payloads, unchanged except for
+  the relocated paths, against a real loop XFS mounted `prjquota` (Linux, root,
+  xfsprogs, `AGENTS_CLOUD_G4_REAL_XFS=1`): set, the predicates through
+  `os.statvfs`, an ownership rename and intent larger than the limit written
+  untagged, clear with byte-identical fsxattr, rerun refusals; and a new direct
+  child reported as residue until removed.
+- The Go tests above.
+- Mutation check on the payloads: 11 of 11 weakened checks fail the fake suite.
+  The 11 were: the `prjquota`, backing-file, fleet-floor, project-in-use and
+  source_exited checks in set; a doubled limit; and in clear, the residue row,
+  the project-ID restore, the child set, the cleared-rerun refusal and the inode
+  binding.
+
+## Still open (G4b)
+
+A Linux root test that drives `PersistentFleet.Resume` under the quota to
+`resume_claimed` with the intent and no copy, prepared or launched record (it
+needs a synthetic suspended fleet checkpoint and `CurrentCheckpointCompatibility`
+without KVM); the CP state that follows; v2 retirement admission and delivery
+accepting it; and CP integration from that attempt through retirement, disposal
+and transition preparation, as the runbook's G4 row lists.
 
 ## Qualification renewal collision
 
 The review of #480 found that the node renews its qualification about every
 14 minutes (`internal/nodeclient/qualification.go:265`). With a filler (A), a
-renewal shares the workspace filesystem through the lane's capacity check and
-its smoke run. It can fail, cost the node its Ready state, and then the CP
-refuses F.3 before the helper is even asked. Under D, the lane does not see the
-quota. F.2–F.3 should still start right after a renewal is accepted
+renewal would have shared the workspace filesystem through the lane's capacity
+check and smoke run, could fail, cost the node its Ready state, and then the CP
+would refuse F.3 before the helper is asked. Under D the lane, in
+`<workspace>/qualification` (`qualification_lane.go:58`), does not see the
+quota. F.2 still starts right after a renewal is accepted
 (`observe-qualification.sh`: newest acceptance at most 2 minutes old, no
-challenge pending). F.3 needs a Ready node, and the retirement's provenance
-selection (E.4/F.4) must not be made ambiguous by a renewal racing the window.
-
-## Decision needed
-
-1. Accept **D** (amend M5-H4, G3 mounts with `prjquota`, the G4 payload pair is
-   built against the owner directory as above). Or
-2. Choose a product-side route, or drop the fresh predecessor from M5.
-
-Until then G3 should still mount its lab filesystem with `prjquota`, which costs
-nothing if D is not chosen, and the runbook's F.2–F.3 must not be run.
+challenge pending), because F.3 needs a Ready node and a renewal racing the
+window would make E.4/F.4's provenance selection ambiguous.
