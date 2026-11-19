@@ -125,9 +125,62 @@ func TestTransitionLifecycleTypedReplayAndCheckpointTargets(t *testing.T) {
 	if string(bodies[4]) != "{}" {
 		t.Fatal("fresh challenge gained a request key")
 	}
-	for _, bad := range []struct{ action, body string }{{"checkpoint-transition-cleanup", `{"force":true}`}, {"checkpoint-transition-resume", `{"preparation_id":"bad"}`}, {"checkpoint-transition-disposal", `{"terminal_id":"bad"}`}, {"arbitrary", `{}`}} {
+	for _, bad := range []struct{ action, body string }{{"checkpoint-transition-cleanup", `{"force":true}`}, {"checkpoint-transition-resume", `{"preparation_id":"bad"}`}, {"checkpoint-transition-disposal", `{"terminal_operation_id":"bad"}`}, {"arbitrary", `{}`}} {
 		if _, e := c.SubmitCheckpointTransition(context.Background(), "bad", "project", id, bad.action, []byte(bad.body)); e == nil {
 			t.Fatal("invalid admission accepted", bad.action)
 		}
+	}
+}
+
+// The disposal admissions must send exactly the server's body: the handler in
+// internal/httpapi/checkpoint_transition_recovery_request.go decodes
+// {key, terminal_operation_id} with unknown fields rejected.
+func TestTransitionDisposalAdmissionsSendServerFieldNames(t *testing.T) {
+	type wire struct {
+		Key        string `json:"key"`
+		TerminalID string `json:"terminal_operation_id"`
+	}
+	var got []wire
+	var paths []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		var in wire
+		d := json.NewDecoder(r.Body)
+		d.DisallowUnknownFields()
+		if e := d.Decode(&in); e != nil || in.Key == "" || in.TerminalID == "" {
+			w.WriteHeader(400)
+			return
+		}
+		got = append(got, in)
+		paths = append(paths, r.URL.Path)
+		w.Write([]byte(`{"checkpoint":{}}`))
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	machine, terminal := strings.Repeat("a", 32), strings.Repeat("d", 32)
+	actions := []string{"checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal"}
+	for _, action := range actions {
+		if _, e := c.SubmitCheckpointTransition(context.Background(), action, "project", machine, action, []byte(`{"terminal_operation_id":"`+terminal+`"}`)); e != nil {
+			t.Fatal(action, e)
+		}
+	}
+	if len(got) != len(actions) {
+		t.Fatal("server rejected a disposal body", got)
+	}
+	for i, action := range actions {
+		if got[i].TerminalID != terminal || paths[i] != "/v1/projects/project/machines/"+machine+"/"+action {
+			t.Fatal("disposal admission changed", action, got[i], paths[i])
+		}
+	}
+	// The old client field is an unknown input field now, refused before any request.
+	if _, e := c.SubmitCheckpointTransition(context.Background(), "old-field", "project", machine, actions[0], []byte(`{"terminal_id":"`+terminal+`"}`)); e == nil || len(got) != len(actions) {
+		t.Fatal("old field name accepted")
 	}
 }
