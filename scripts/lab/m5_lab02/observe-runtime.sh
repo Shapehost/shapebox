@@ -17,9 +17,14 @@
 #   is never read;
 # - every process holding a /dev/kvm descriptor, and every process whose UID is in
 #   the helper's runtime UID range (runtime_capacity.uid_base .. +1023);
-# - the root workspace's fleet entries and runtime journals
+# - the root workspace's fleet routing entries, and the runtime journals
 #   (persistent-ownership/*.prepared.json, *.launched.json and the rest of that
-#   directory): names, owner, mode and size, never contents.
+#   directory) of the unowned root workspace and of every fleet owner workspace
+#   <workspace>/fleet/<owner> (the installed helper's persistent fleet keeps each
+#   machine's journals there, internal/hostruntime/fleet.go PersistentFleet.manager;
+#   at most 64 owners): names, owner, mode and size, never contents; then
+#   persistent_ownership_total with the prepared and launched counts over all of
+#   them (selected by OPERATION when it is given).
 # Output is bounded. It writes nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -127,7 +132,7 @@ P_PATH = r'/[A-Za-z0-9._/@:+-]{0,200}'
 FLAGS = {'--id': r'[a-z0-9][a-z0-9-]{0,63}', '--uid': r'[0-9]{1,10}', '--gid': r'[0-9]{1,10}', '--exec-file': P_PATH,
          '--chroot-base-dir': P_PATH, '--netns': P_PATH, '--api-sock': P_PATH, '--parent-cgroup': P_PATH, '--cgroup-version': r'[12]',
          '--cgroup': r'[a-z0-9_.]{1,40}=[A-Za-z0-9._/-]{1,64}', '--resource-limit': r'[a-z-]{1,32}=[0-9]{1,20}',
-         '--seccomp-level': r'[0-2]', '--level': r'[A-Za-z]{1,16}', '--': None, '--new-pid-ns': None, '--daemonize': None}
+         '--seccomp-level': r'[0-2]', '--level': r'(Error|Warning|Info|Debug|Trace|Off)', '--': None, '--new-pid-ns': None, '--daemonize': None}
 
 
 def arguments(raw):
@@ -240,28 +245,54 @@ if not (isinstance(ws, str) and PATH.fullmatch(ws) and os.path.normpath(ws) == w
     print('workspace=invalid')
     sys.exit(0)
 print('workspace=%s' % ws)
-for sub in ('fleet', 'persistent-ownership'):
-    d = os.path.join(ws, sub)
+ID = re.compile(r'[0-9a-f]{32}')
+NAME = re.compile(r'[0-9a-f]{32}(\.[a-z0-9-]{1,48})*')
+owners = []
+try:
+    for o in sorted(os.listdir(os.path.join(ws, 'fleet'))):
+        if ID.fullmatch(o) and stat.S_ISDIR(os.lstat(os.path.join(ws, 'fleet', o)).st_mode):
+            owners.append(o)
+    print('fleet_owners=%d%s' % (len(owners), ' (64 listed)' if len(owners) > 64 else ''))
+except FileNotFoundError:
+    print('fleet_owners=absent')
+except OSError as e:
+    print('fleet_owners=unreadable %s' % type(e).__name__)
+listing = []
+for sub in ['fleet', 'persistent-ownership'] + ['fleet/%s/persistent-ownership' % o for o in owners[:64]]:
     try:
-        names = sorted(os.listdir(d))
+        names = sorted(os.listdir(os.path.join(ws, sub)))
     except FileNotFoundError:
-        print('%s=absent' % sub)
-        continue
+        names = None
     except OSError as e:
-        print('%s=unreadable %s' % (sub, type(e).__name__))
+        names = type(e).__name__
+    listing.append((sub, names))
+# The total first, so the output bound never hides it.
+journals = [names for sub, names in listing if sub != 'fleet' and isinstance(names, list)]
+chosen_all = [n for names in journals for n in names if operation == '-' or n.startswith(operation)]
+print('persistent_ownership_total directories=%d unreadable=%d entries=%d selected=%d prepared=%d launched=%d' % (
+    len(journals), sum(isinstance(names, str) for sub, names in listing if sub != 'fleet'), sum(map(len, journals)), len(chosen_all),
+    sum(1 for n in chosen_all if ID.fullmatch(n[:32]) and n[32:] == '.prepared.json'),
+    sum(1 for n in chosen_all if ID.fullmatch(n[:32]) and n[32:] == '.launched.json')))
+for sub, names in listing:
+    if names is None:
+        if not sub.startswith('fleet/'):
+            print('%s=absent' % sub)
         continue
+    if isinstance(names, str):
+        print('%s=unreadable %s' % (sub, names))
+        continue
+    d = os.path.join(ws, sub)
     chosen = [n for n in names if operation == '-' or n.startswith(operation)]
     kinds = {}
     for n in names:
-        m = re.fullmatch(r'[0-9a-f]{32}(\.[a-z0-9-]{1,48})*', n)
+        m = NAME.fullmatch(n)
         k = m.group(0)[32:] if m else '<unprintable>'
         kinds[k] = kinds.get(k, 0) + 1
     print('%s entries=%d selected=%d by_suffix=%s' % (sub, len(names), len(chosen), ','.join('%s:%d' % kv for kv in sorted(kinds.items())) or 'none'))
     for n in chosen[:40]:
         try:
             st = os.lstat(os.path.join(d, n))
-            print('  %s name=%s uid=%d mode=%o size=%d' % (sub, n if re.fullmatch(r'[0-9a-f]{32}(\.[a-z0-9-]{1,48})*', n) else '<unprintable>',
-                                                          st.st_uid, stat.S_IMODE(st.st_mode), st.st_size))
+            print('  %s name=%s uid=%d mode=%o size=%d' % (sub, n if NAME.fullmatch(n) else '<unprintable>', st.st_uid, stat.S_IMODE(st.st_mode), st.st_size))
         except OSError as e:
             print('  %s name=<unreadable> %s' % (sub, type(e).__name__))
     if len(chosen) > 40:

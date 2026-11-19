@@ -3,10 +3,22 @@
 # (docs/runbooks/m5-lab02-installed-transition.md, F.1, F.3, F.4 and I.2).
 # Prepend:
 #   CHECKPOINT=<32 hex>   the checkpoint ID from E.4
+# Optional:
+#   OWNER=<32 hex>   the fleet owner (the machine's owner operation ID, the name of
+#        its <workspace>/fleet/<OWNER> directory). Without it the payload uses the
+#        one store that holds this checkpoint (its ownership record or manifest
+#        directory) among <workspace>/fleet/<owner>/checkpoint-artifacts and the
+#        unowned <workspace>/checkpoint-artifacts, and prints none or every
+#        candidate (and nothing else) when there is not exactly one.
 #
 # The workspace is the root workspace of the installed smoke profile
-# (/etc/agents-cloud-services/smoke-profile.json `workspace`). It prints:
-# - <workspace>/checkpoint-artifacts/<CHECKPOINT>.ownership.json: owner, mode,
+# (/etc/agents-cloud-services/smoke-profile.json `workspace`). The installed helper
+# runs the persistent fleet (internal/localhelper/server.go), whose manager for a
+# machine works in <workspace>/fleet/<owner> (internal/hostruntime/fleet.go
+# PersistentFleet.manager): its checkpoint store, persistent-checkpoints and
+# persistent-ownership are there, not in the root workspace. <store> below is
+# that owner's checkpoint-artifacts. It prints:
+# - <store>/<CHECKPOINT>.ownership.json: owner, mode,
 #   links and size; the version, revision, phase, resume operation, runtime and
 #   resume-exit presence and each retired attempt (version 2), or the transition
 #   proof's IDs (version 3); the file's SHA-256 and its typed digest (the helper's
@@ -18,29 +30,33 @@
 #   null or a string of a fixed identifier, digest, boot-ID, time or phase form
 #   (it holds IDs, digests, PIDs, start ticks, cgroup inodes, phases and times);
 #   otherwise `ownership_json=withheld`;
-# - <workspace>/checkpoint-artifacts/<CHECKPOINT>/manifest.json: its SHA-256 (the
+# - <store>/<CHECKPOINT>/manifest.json: its SHA-256 (the
 #   manifest digest for a canonical manifest), whether it equals the ownership's
 #   manifest_sha256, and its source, compatibility boot, resources and artifact
 #   sizes;
-# - every workspace entry (one level below each top-level workspace directory)
-#   whose name starts with the checkpoint ID or with an operation or transition ID
-#   that the ownership or manifest names: directory, name, kind, owner, mode and
-#   size, never contents. This shows the resume intent and any prepared or
+# - every entry one level below each directory of the owner workspace and of the
+#   root workspace (which holds the fleet routing records) whose name starts with
+#   the checkpoint ID, the owner or an operation or transition ID that the
+#   ownership or manifest names: directory, name, kind, owner, mode and size,
+#   never contents. This shows the resume intent and any prepared or
 #   launched journal of an attempt (F.3: none may exist).
 # It never prints a receipt, command or journal body. Output is bounded. It writes
 # nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 [[ ${CHECKPOINT-} =~ ^[0-9a-f]{32}$ ]] || refuse 'CHECKPOINT must be prepended as 32 lowercase hex'
+if [ -n "${OWNER+set}" ]; then
+  [[ $OWNER =~ ^[0-9a-f]{32}$ ]] || refuse 'OWNER must be prepended as 32 lowercase hex'
+fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 date -u +%FT%TZ
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "checkpoint=$CHECKPOINT"
-python3 -I - /etc/agents-cloud-services/smoke-profile.json "$CHECKPOINT" "$(cat /proc/sys/kernel/random/boot_id)" <<'PY' 2>&1 | cut -c1-66000 | awk 'NR<=200{print} END{if(NR>200)print "output_truncated="NR-200}'
+python3 -I - /etc/agents-cloud-services/smoke-profile.json "$CHECKPOINT" "$(cat /proc/sys/kernel/random/boot_id)" "${OWNER:--}" <<'PY' 2>&1 | cut -c1-66000 | awk 'NR<=200{print} END{if(NR>200)print "output_truncated="NR-200}'
 import hashlib, json, os, re, stat, sys
-profile_path, checkpoint, boot = sys.argv[1:4]
+profile_path, checkpoint, boot, owner_id = sys.argv[1:5]
 P = {
     'id': re.compile(r'[0-9a-f]{32}'), 'hex': re.compile(r'[0-9a-f]{64}'),
     'time': re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})'),
@@ -130,8 +146,47 @@ if not (isinstance(ws, str) and P['path'].fullmatch(ws) and os.path.normpath(ws)
     print('workspace=invalid')
     sys.exit(0)
 print('workspace=%s' % ws)
-store = os.path.join(ws, 'checkpoint-artifacts')
-named = {checkpoint}
+
+
+def holds(base):
+    """Whether <base>/checkpoint-artifacts has this checkpoint's record or manifest directory."""
+    for name in (checkpoint + '.ownership.json', checkpoint):
+        try:
+            os.lstat(os.path.join(base, 'checkpoint-artifacts', name))
+            return True
+        except OSError:
+            pass
+    return False
+
+
+# --- which store: the fleet owner's (prepended or the one holding it) or the unowned root store
+if owner_id != '-':
+    print('owner=%s source=prepended' % owner_id)
+    base = os.path.join(ws, 'fleet', owner_id)
+else:
+    candidates = ['root'] if holds(ws) else []
+    try:
+        owners = sorted(os.listdir(os.path.join(ws, 'fleet')))
+    except FileNotFoundError:
+        owners = []
+    except OSError as e:
+        print('fleet=unreadable %s' % type(e).__name__)
+        owners = []
+    for o in owners[:2048]:
+        try:
+            owned = P['id'].fullmatch(o) and stat.S_ISDIR(os.lstat(os.path.join(ws, 'fleet', o)).st_mode) and holds(os.path.join(ws, 'fleet', o))
+        except OSError:
+            owned = False
+        if owned:
+            candidates.append(o)
+    if len(candidates) != 1:
+        print('owner=%s candidates=%s' % ('none' if not candidates else 'ambiguous', ','.join(candidates[:16]) or 'none'))
+        sys.exit(0)
+    owner_id = '-' if candidates[0] == 'root' else candidates[0]
+    print('owner=%s source=discovered' % ('none layout=root' if owner_id == '-' else owner_id))
+    base = ws if owner_id == '-' else os.path.join(ws, 'fleet', owner_id)
+store = os.path.join(base, 'checkpoint-artifacts')
+named = {checkpoint} | ({owner_id} if owner_id != '-' else set())
 
 # --- ownership
 owner = None
@@ -205,19 +260,20 @@ except FileNotFoundError:
 except Exception as e:
     print('manifest=unreadable %s' % reason(e))
 
-# --- workspace entries named by these IDs (names and metadata only)
+# --- workspace entries named by these IDs (names and metadata only): the owner
+# workspace's directories, then the root workspace's (fleet routing records)
 named = sorted(named)[:32]
 print('named_ids=%s' % ','.join(named))
 lines, scanned = 0, 0
-try:
-    tops = sorted(os.listdir(ws))[:96]
-except OSError as e:
-    print('workspace=unreadable %s' % type(e).__name__)
-    tops = []
-for top in tops:
-    d = os.path.join(ws, top)
+tops = []
+for label, root in ([('', ws)] if base == ws else [('fleet/%s/' % owner_id, base), ('', ws)]):
     try:
-        if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,63}', top) or not stat.S_ISDIR(os.lstat(d).st_mode):
+        tops += [(label + top, os.path.join(root, top)) for top in sorted(os.listdir(root))[:96]]
+    except OSError as e:
+        print('workspace=unreadable %s%s' % (label, type(e).__name__))
+for top, d in tops:
+    try:
+        if not re.fullmatch(r'(fleet/[0-9a-f]{32}/)?[a-z0-9][a-z0-9-]{0,63}', top) or not stat.S_ISDIR(os.lstat(d).st_mode):
             continue
         names = os.listdir(d)
     except OSError:

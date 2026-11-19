@@ -8,6 +8,11 @@
 #        the newest capture whose lane generation equals the manifest's
 #        source.node_generation_sha256, completed no later than its created_at,
 #        and accepted no later than created_at + 5 s.
+#   STATE=<node state directory>   exactly one of
+#          /var/lib/agents-cloud/service-agent  (default: installer data_dir
+#             /var/lib/agents-cloud, the M3 installation)
+#          /var/lib/agents-cloud/m5-desktop-runtime/service-agent  (the M5
+#             installation: installer data_dir /var/lib/agents-cloud/m5-desktop-runtime)
 #
 # It prints, as key=value lines:
 # - the helper configuration's retirement policy, resource policy presence,
@@ -39,6 +44,12 @@ fi
 if [ -n "${CHECKPOINT+set}" ]; then
   [[ $CHECKPOINT =~ ^[0-9a-f]{32}$ ]] || refuse 'CHECKPOINT must be prepended as 32 lowercase hex'
 fi
+[ -n "${STATE+set}" ] || STATE=/var/lib/agents-cloud/service-agent
+case $STATE in
+  /var/lib/agents-cloud/service-agent) S=/var/lib/agents-cloud/service-agent ;;
+  /var/lib/agents-cloud/m5-desktop-runtime/service-agent) S=/var/lib/agents-cloud/m5-desktop-runtime/service-agent ;;
+  *) refuse 'STATE must be prepended as /var/lib/agents-cloud/service-agent or /var/lib/agents-cloud/m5-desktop-runtime/service-agent' ;;
+esac
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
@@ -53,7 +64,7 @@ fi
 date -u +%FT%TZ
 echo "boot_id=$(cat /proc/sys/kernel/random/boot_id)"
 echo "database=$db"
-S=/var/lib/agents-cloud/service-agent
+echo "state=$S"
 C=/etc/agents-cloud-services
 echo ===FILES
 python3 -I - "$S/identity.json" "$C/helper.json" "$C/smoke-profile.json" "${CHECKPOINT:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=260{print} END{if(NR>260)print "files_truncated="NR-260}'
@@ -330,9 +341,23 @@ if checkpoint != '-' and ws is not None:
         else:
             print('source_challenge_id=none')
 PY
-node=$(python3 -I -c 'import json,re,sys
+node=$(python3 -I -c 'import json,os,re,stat,sys
+n=None
 try:
-    n=json.load(open(sys.argv[1])).get("node_id")
+    fd=os.open(sys.argv[1],os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC)
+    try:
+        st=os.fstat(fd)
+        if stat.S_ISREG(st.st_mode) and 0<st.st_size<=1<<20:
+            raw=b""
+            while len(raw)<=1<<20:
+                c=os.read(fd,(1<<20)+1-len(raw))
+                if not c:
+                    break
+                raw+=c
+            d=json.loads(raw.decode("utf-8")) if len(raw)<=1<<20 else None
+            n=d.get("node_id") if isinstance(d,dict) else None
+    finally:
+        os.close(fd)
 except Exception:
     n=None
 print(n if isinstance(n,str) and re.fullmatch("[0-9a-f]{32}",n) else "")' "$S/identity.json" 2>/dev/null)

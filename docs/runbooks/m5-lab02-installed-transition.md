@@ -74,7 +74,8 @@ PR #479) is the input. This runbook starts only after:
   boot ID everywhere below);
 - the lab object store (`agents-cloud-local-object-store.service`, UID/GID
   61003) is present and unchanged. **M5 does not use it**: checkpoint
-  artifacts stay in the helper workspace (`<workspace>/checkpoint-artifacts`),
+  artifacts stay in the helper workspace (the fleet owner's
+  `<workspace>/fleet/<owner>/checkpoint-artifacts`),
   and no publication backend is configured.
 
 If any of these is not true, stop.
@@ -354,7 +355,7 @@ policy (read back by the G2 receipt; the plan does not print it), and the D.8
 state observation also runs `observe-qualification.sh` [G5]:
 
 ```bash
-compose "$E/observe-qualification.sh" "$X5/observe-qualification.sh"; send "$E/observe-qualification" "$E/observe-qualification.sh"
+compose "$E/observe-qualification.sh" "$X5/observe-qualification.sh" STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent; send "$E/observe-qualification" "$E/observe-qualification.sh"
 ```
 
 Pass: the current qualification's `challenge.id`, `provenance_sha256`
@@ -420,8 +421,13 @@ after the suspend and none before it on this generation) stops E.
 ### F. Predecessor: one claimed, never-launched resume (window W3, part 2)
 
 F.1. `observe-ownership.sh` [G5] prints the protected
-`<workspace>/checkpoint-artifacts/<CHECKPOINT>.ownership.json` and the
-manifest. Pass: phase `source_exited`, revision 1, no resume.
+`<workspace>/fleet/<owner>/checkpoint-artifacts/<CHECKPOINT>.ownership.json`
+and the manifest. The installed helper runs the persistent fleet, whose
+manager for the machine works in `<workspace>/fleet/<owner>`
+(`internal/hostruntime/fleet.go`, `PersistentFleet.manager`); the payload
+prints `owner=<owner> source=discovered` when exactly one store holds the
+checkpoint, or `OWNER=<32 hex>` can be prepended. Pass: one owner, phase
+`source_exited`, revision 1, no resume.
 
 F.2. Under **M5-H4**, and only right after a qualification renewal on A was
 accepted (`observe-qualification.sh`: newest acceptance at most 2 minutes old,
@@ -457,8 +463,9 @@ Pass, all of:
 
 - `observe-ownership.sh`: phase `resume_claimed`, `resume` set, `runtime` and
   `resume_exit` absent;
-- `observe-runtime.sh`: no VMM, no jailer, no prepared or launched journal for
-  the attempt;
+- `observe-runtime.sh` with `OPERATION=<the attempt's operation ID>`: no VMM,
+  no jailer, and `persistent_ownership_total` with `prepared=0 launched=0`
+  (it covers every fleet owner's `persistent-ownership`);
 - the CP shows the attempt failed and the machine not running (record the
   exact state; G4's tests define the expected one);
 - `fault-clear.sh` removed exactly its own filler and `statfs` is back.
@@ -812,7 +819,7 @@ window that needs it.
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
 | **G3** | M5 install tool (`scripts/lab/m5_lab02_install.py`, or a parameterised M3 tool) and its runbook rows: `resource_envelope: true`, the G2 policy, the G4 workspace filesystem, capacity and qualification reserve sized for the whole chain with a test that reproduces the CP's reservation arithmetic for E.4 → F → I.4 → K.1 (the 19 November `disk_mib` 12288 with a 6144 MiB disk shape and 6144 MiB snapshots is unlikely to hold source checkpoint + target copy + successor capture), admin and operator only, M5-H10. The G4 filesystem size follows from the same arithmetic plus `checkpointSpace`'s doubled capture requirement (`2 × (memory_mib + disk_mib + 64)` MiB free at each suspend, `checkpoint_backend_linux.go:107-121`) and the qualification lane's own use; it must fit lab02's free space, measured read-only in W1 (no lab02 storage figure is in the repository today). Then its pin PR from B's outputs (as P-7) | install | W2 |
 | **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it; then CP integration from that refused attempt through retirement, disposal and transition **preparation** (preparation requires the machine still `suspended`/`suspended` with the failed resume as its current operation and no pending disposal, `checkpoint_transition_preparation.go:168-188`). The image is fully allocated (`fallocate`, never sparse), so the lab-owned filesystem cannot overcommit lab02's shared filesystem; its creation and removal are journaled for r4. The filler's floor must leave room for the helper's small journal writes; the runbook runs F.2–F.3 right after a qualification renewal (F.2), and the tests show what a renewal does if it does start while the filler is present. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
-| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `CHECKPOINT=` to `observe-ownership.sh` (and to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
+| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
 | **G7** | Delivery and handoff payloads: `deliver.sh` (stage the delivery wrapper and its closure once, write a 0600 `delivery.json` from prepended values, one run per new work directory, print the receipt; `python3 -B -E -s`, not `-I`), `handoff-stage.sh`/`handoff-run.sh` (H.1/H.2). Plus the **first real-systemd qualification** of both wrappers (disposable systemd container) against the units the current installer emits: the node unit now has `SuccessExitStatus`/`RestartPreventExitStatus` (#472) and the helper `Requires=agents-cloud-network.service`; the handoff was tested before both; both wrappers have only fake-systemd or container tests ("Actual same-unit execution must be qualified on the isolated lab before relying on it"). Pin rows for the wrappers and their 6-file import closure, which no runbook pins today. `deliver.sh` prints each delivery's wall time, which sets the [I timing budget](#timing-of-i2i5) | F.4 | W3 |
 | **G8** | `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |

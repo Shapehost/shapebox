@@ -15,6 +15,7 @@ file refusal, the allowlisted output and the secret exclusions.
 import hashlib
 import json
 import os
+import random
 import re
 import shlex
 import shutil
@@ -35,11 +36,18 @@ MACHINE = 'aac5b946bdeb3406f10c5590e30fb93c'
 DBNAME = 'ac_m5_0123456789ab'
 REQUIRED = {'observe-ownership.sh': {'CHECKPOINT': CP}, 'observe-holds.sh': {'MACHINE': MACHINE},
             'observe-qualification.sh': {}, 'observe-runtime.sh': {}}
-OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP}, 'observe-holds.sh': {'DB': DBNAME},
-            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {}}
+STATE_M3 = '/var/lib/agents-cloud/service-agent'
+STATE_M5 = '/var/lib/agents-cloud/m5-desktop-runtime/service-agent'
+OWNER = 'ab' * 16
+OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
+            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}}
 BAD_ID = ['', 'X', CP[:31], CP + '0', CP.upper(), 'c0' * 15 + 'g0', CP + ' x', CP + '\nx', "c0c0'; id", '../' + CP[3:]]
 BAD_DB = ['', 'ac_m3_', 'ac_m4_0123456789ab', 'ac_m3_0123456789AB', 'ac_m3_0123456789a', 'ac_m3_0123456789abc', 'postgres',
           "ac_m3_0123456789ab' -c 'x", 'ac_m3_0123456789ab\nac_m5_0123456789ab']
+BAD_STATE = ['', 'relative', STATE_M3 + '/', STATE_M5 + '/', STATE_M3 + '\n', '/var/lib/agents-cloud/m3-desktop-runtime/service-agent',
+             '/var/lib/agents-cloud/m5-desktop-runtime/../service-agent', '/var/lib/agents-cloud//service-agent', '-' + STATE_M3,
+             STATE_M3 + ' ' + STATE_M5, '/tmp/service-agent', 'm5']
+BAD = {'DB': BAD_DB, 'STATE': BAD_STATE}
 LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
 LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
 PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
@@ -90,7 +98,7 @@ class Validation(unittest.TestCase):
         for name in PAYLOADS:
             valid = dict(REQUIRED[name], **OPTIONAL[name])
             for key in valid:
-                for bad in (BAD_DB if key == 'DB' else BAD_ID):
+                for bad in BAD.get(key, BAD_ID):
                     result = send_plain(name, dict(valid, **{key: bad}))
                     self.assertEqual(result.returncode, 2, (name, key, bad, result.stdout))
                     self.assertEqual(result.stdout.count('\n'), 1, (name, key, bad, result.stdout))
@@ -269,7 +277,8 @@ class Relocated(unittest.TestCase):
 
     def send(self, name, values, **env):
         text = PATH_RE.sub(lambda m: str(self.root) + m.group(0), (M5 / name).read_text())
-        header = ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items())
+        relocate = lambda v: PATH_RE.sub(lambda m: str(self.root) + m.group(0), v)
+        header = ''.join('%s=%s\n' % (k, shlex.quote(relocate(v))) for k, v in values.items())
         full = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.root), 'LC_ALL': 'C',
                 'FAKE_LOG': str(self.log), 'FAKE_UNITS': json.dumps(self.units)}
         full.update(env)
@@ -559,6 +568,44 @@ class Qualification(Relocated):
         self.assertIn('node_challenge id=invalid epoch=1', out)
         self.assertIn('node_accepted challenge=%s epoch=invalid scope=invalid' % ('3' * 32), out)
 
+    def test_state_selects_the_m3_default_or_the_m5_node_state(self):
+        out = self.run_ok()
+        self.assertIn('state=%s\n' % self.at(STATE_M3), out)
+        self.assertIn('node_id=%s' % NODE, out)
+        m5_node = '5' * 32
+        self.write(self.at(STATE_M5 + '/identity.json'), json.dumps({'node_id': m5_node, 'key_pem': SECRET}))
+        os.unlink(str(self.log))
+        out = self.run_ok({'STATE': STATE_M5})
+        self.assertIn('state=%s\n' % self.at(STATE_M5), out)
+        self.assertIn('node_id=%s' % m5_node, out)
+        self.assertIn('-v node=%s ' % m5_node, self.calls())
+        self.assertNotIn('-v node=%s ' % NODE, self.calls())
+        self.assertIn('node_id=%s' % NODE, self.run_ok({'STATE': STATE_M3}))
+        # Any other directory is refused before anything is read.
+        os.unlink(str(self.log))
+        result = self.send('observe-qualification.sh', {'STATE': '/var/lib/agents-cloud/m3-desktop-runtime/service-agent'})
+        self.assertEqual(result.returncode, 2)
+        self.assertRegex(result.stdout, r'^refused: STATE must be prepended as \S+/var/lib/agents-cloud/service-agent or ')
+        self.assertEqual(self.calls(), '')
+
+    def test_node_id_for_the_rows_is_read_without_following_and_bounded(self):
+        ident = self.at(STATE_M3 + '/identity.json')
+        target = self.write(self.root / 'elsewhere.json', json.dumps({'node_id': NODE}))
+        for kind, expected in (('symlink', 'identity=unreadable OSError'), ('fifo', 'identity=unreadable not_a_regular_file'),
+                               ('large', 'identity=unreadable size_out_of_bounds')):
+            os.unlink(str(ident))
+            if kind == 'symlink':
+                os.symlink(str(target), str(ident))
+            elif kind == 'fifo':
+                os.mkfifo(str(ident))  # an unbounded open() of it never returns
+            else:
+                self.write(ident, json.dumps({'node_id': NODE, 'pad': 'x' * (1 << 20)}))
+            self.forget_sql()
+            out = self.run_ok()
+            self.assertIn(expected, out, kind)
+            self.assertIn('cp_rows=skipped (node_id unreadable)', out, kind)
+            self.assertFalse(Path(str(self.log) + '.sql').exists(), kind)
+
     def test_captures_acceptances_and_newest(self):
         a, _ = self.capture('a' * 32, self.now - 1800, self.now - 1795)
         b, gen = self.capture('b' * 32, self.now - 100, self.now - 95, helper=HELPER_B, epoch=2)
@@ -661,11 +708,15 @@ def ownership_v1(phase='source_exited', revision=1, resume=None):
 
 
 class Ownership(Relocated):
+    """The unowned root store (<workspace>/checkpoint-artifacts); FleetOwnership reruns every test on the fleet layout."""
     RESUME = '4' * 32
+    FLEET = False
 
     def setUp(self):
         super().setUp()
-        self.store = self.ws / 'checkpoint-artifacts'
+        self.base = self.ws / 'fleet' / OWNER if self.FLEET else self.ws
+        self.prefix = 'fleet/%s/' % OWNER if self.FLEET else ''
+        self.store = self.base / 'checkpoint-artifacts'
         manifest = {'kind': 'full', 'version': 1, 'checkpoint_id': CP, 'source': {
             'machine_id': MACHINE, 'project_id': '2' * 32, 'node_id': NODE, 'generation': 2, 'assignment_id': '3' * 32,
             'start_operation_id': '5' * 32, 'suspend_operation_id': '6' * 32, 'disk_owner_operation_id': '5' * 32,
@@ -686,8 +737,8 @@ class Ownership(Relocated):
         self.write(self.store / (CP + '.ownership.json'), body + (b'\n' if newline else b''))
         return body
 
-    def run_ok(self):
-        result = self.send('observe-ownership.sh', {'CHECKPOINT': CP})
+    def run_ok(self, values=None):
+        result = self.send('observe-ownership.sh', dict({'CHECKPOINT': CP}, **(values or {})))
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('Traceback', result.stdout)
         self.assertNotIn(SECRET, result.stdout)
@@ -712,23 +763,25 @@ class Ownership(Relocated):
 
     def test_claimed_attempt_and_its_journals(self):
         body = self.owner(ownership_v1('resume_claimed', 2, self.RESUME))
-        pc = self.ws / 'persistent-checkpoints'
+        pc = self.base / 'persistent-checkpoints'
         self.write(pc / (self.RESUME + '.resume-intent.json'), 'INTENT-' + SECRET)
-        self.write(self.ws / 'persistent-ownership' / (self.RESUME + '.prepared.json'), 'PREPARED-' + SECRET)
+        self.write(self.base / 'persistent-ownership' / (self.RESUME + '.prepared.json'), 'PREPARED-' + SECRET)
         self.write(pc / ('1' * 32 + '.resume-intent.json'), 'other')
         self.write(self.store / (CP + '.provenance.json'), 'P-' + SECRET)
         self.write(self.ws / 'qualification-provenance' / (self.RESUME + '.capture.json'), 'x')
-        (self.ws / 'fleet').mkdir()
+        (self.ws / 'fleet').mkdir(exist_ok=True)
         self.write(self.ws / 'unrelated.json', 'x')
         out = self.run_ok()
         self.assertIn('ownership_json=%s\n' % body.decode(), out)
         self.assertIn('ownership version=1 revision=2 phase=resume_claimed', out)
         self.assertIn('ownership resume=%s resume_machine_generation=3 runtime=absent resume_exit=absent' % self.RESUME, out)
-        self.assertIn('entry dir=persistent-checkpoints name=%s.resume-intent.json kind=file' % self.RESUME, out)
-        self.assertIn('entry dir=persistent-ownership name=%s.prepared.json kind=file' % self.RESUME, out)
-        self.assertIn('entry dir=checkpoint-artifacts name=%s kind=dir' % CP, out)
-        self.assertIn('entry dir=checkpoint-artifacts name=%s.provenance.json kind=file' % CP, out)
-        self.assertIn('entry dir=checkpoint-artifacts name=%s.ownership.json kind=file' % CP, out)
+        p = self.prefix
+        self.assertIn('entry dir=%spersistent-checkpoints name=%s.resume-intent.json kind=file' % (p, self.RESUME), out)
+        self.assertIn('entry dir=%spersistent-ownership name=%s.prepared.json kind=file' % (p, self.RESUME), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s kind=dir' % (p, CP), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s.provenance.json kind=file' % (p, CP), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s.ownership.json kind=file' % (p, CP), out)
+        self.assertIn('entry dir=qualification-provenance name=%s.capture.json kind=file' % self.RESUME, out)
         self.assertNotIn('1' * 32 + '.resume-intent', out)
         self.assertIn('named_ids=', out)
         for i in (CP, self.RESUME, '5' * 32, '6' * 32):
@@ -823,6 +876,56 @@ class Ownership(Relocated):
             self.assertNotIn('ownership', out)
 
 
+class FleetOwnership(Ownership):
+    """The installed helper's layout: <workspace>/fleet/<owner>/checkpoint-artifacts (PersistentFleet.manager)."""
+    FLEET = True
+    OTHER = 'cd' * 16
+
+    def test_store_is_found_under_its_fleet_owner(self):
+        body = self.owner(ownership_v1())
+        self.write(self.ws / 'fleet' / (OWNER + '.json'), '{"note":"ROUTE-%s"}' % SECRET)
+        self.write(self.ws / 'fleet' / (self.RESUME + '.json'), '{}')
+        (self.ws / 'fleet' / self.OTHER).mkdir()  # another owner, without this checkpoint
+        out = self.run_ok()
+        self.assertIn('owner=%s source=discovered\n' % OWNER, out)
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        self.assertIn('matches_ownership=yes', out)
+        self.assertIn(OWNER, self.line(out, 'named_ids='))
+        self.assertIn('entry dir=fleet name=%s kind=dir' % OWNER, out)
+        self.assertIn('entry dir=fleet name=%s.json kind=file' % OWNER, out)
+        self.assertIn('entry dir=fleet/%s/checkpoint-artifacts name=%s.ownership.json kind=file' % (OWNER, CP), out)
+        self.assertNotIn(self.OTHER, out)
+
+    def test_prepended_owner_is_used_as_given(self):
+        body = self.owner(ownership_v1())
+        out = self.run_ok({'OWNER': OWNER})
+        self.assertIn('owner=%s source=prepended\n' % OWNER, out)
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        out = self.run_ok({'OWNER': self.OTHER})
+        self.assertIn('owner=%s source=prepended\n' % self.OTHER, out)
+        self.assertIn('ownership=absent', out)
+        self.assertIn('manifest=absent', out)
+        self.assertNotIn('ownership_json', out)
+
+    def test_no_or_several_stores_print_only_the_candidates(self):
+        body = self.owner(ownership_v1())
+        shutil.copytree(str(self.base), str(self.ws / 'fleet' / self.OTHER))
+        out = self.run_ok()
+        self.assertIn('owner=ambiguous candidates=%s,%s\n' % (OWNER, self.OTHER), out)
+        self.assertNotIn('ownership', out)
+        self.assertNotIn('manifest', out)
+        shutil.rmtree(str(self.ws / 'fleet' / self.OTHER))
+        self.write(self.ws / 'checkpoint-artifacts' / (CP + '.ownership.json'), body + b'\n')
+        self.assertIn('owner=ambiguous candidates=root,%s\n' % OWNER, self.run_ok())
+        shutil.rmtree(str(self.ws / 'checkpoint-artifacts'))
+        # A symlinked owner directory is never a candidate.
+        os.rename(str(self.base), str(self.root / 'moved'))
+        os.symlink(str(self.root / 'moved'), str(self.base))
+        out = self.run_ok()
+        self.assertIn('owner=none candidates=none\n', out)
+        self.assertNotIn('ownership', out)
+
+
 class Runtime(Relocated):
     JAILER_ARGS = ('--id', 'a' * 32, '--exec-file', '/opt/agents-cloud-services/releases/x/firecracker', '--uid', '200003', '--gid', '200003',
                    '--chroot-base-dir', '/var/lib/agents-cloud/m5-runtime/jail', '--netns', '/run/netns/ac-a1', '--', '--api-sock', '/api.socket',
@@ -907,6 +1010,32 @@ class Runtime(Relocated):
         args = [l for l in self.run_ok().splitlines() if l.startswith('  args=jailer')][0]
         self.assertLessEqual(len(args), 2 + len('args=') + 400)
 
+    def test_argument_filter_fuzz_with_planted_secrets(self):
+        """A planted secret prints only where it has the exact value form of the known flag right before it."""
+        text = (M5 / 'observe-runtime.sh').read_text()
+        py = text[text.index("<<'PY'"):]
+        py = py[py.index('\n') + 1:py.index("print('===UNIT-PROCESSES')")]
+        ns = {}
+        exec(compile(py.replace('helper_path, profile_path, operation = sys.argv[1:4]', ''), 'observe-runtime', 'exec'), ns)
+        arguments, flags = ns['arguments'], ns['FLAGS']
+        rnd = random.Random(20261119)
+        secrets = [SECRET, 'ghp_' + 'A' * 36, 'sk-ant-api03-' + 'x' * 20, 'eyJhbGciOi.eyJzdWIi.sig', 'p@ss w0rd', '$(id)', 'a\nb',
+                   '/etc/shadow:' + SECRET, 'Bearer XYZ', 'Zm9vYmFyYmF6', 'token=abc', 'f' * 32, 'secretlevel']
+        names = list(flags) + ['--token', '--secret', '-t', '--config-file', '--metadata', '-', '---id', '--ID', '--level']
+        for _ in range(3000):
+            secret = rnd.choice(secrets)
+            argv = [rnd.choice(['jailer', 'firecracker', '/usr/bin/jailer', secret])]
+            for _ in range(rnd.randint(0, 10)):
+                flag, pos = rnd.choice(names), rnd.randrange(4)
+                argv += [[flag + '=' + secret], [flag, secret], [flag], [secret]][pos]
+            out = arguments('\0'.join(argv))
+            self.assertLessEqual(len(out), 400)
+            self.assertNotIn('\n', out)
+            if secret in out:
+                shaped = [f for f, form in flags.items() if form and re.fullmatch(form, secret)]
+                self.assertTrue(any(re.search(r'(^| )%s[= ]%s( |$)' % (re.escape(f), re.escape(secret)), out) for f in shaped), (argv, out))
+        self.assertEqual(arguments('firecracker\0--level\0secretlevel\0--level=Debug'), 'firecracker --level <value> --level=Debug')
+
     def test_operation_filter(self):
         out = self.run_ok({'OPERATION': 'b' * 32})
         self.assertIn('persistent-ownership entries=4 selected=1', out)
@@ -925,6 +1054,26 @@ class Runtime(Relocated):
         self.assertIn('helper_cgroup=absent', out)
         self.assertIn('cgroup_inode=absent', out)
         self.assertIn('persistent-ownership=absent', out)
+        self.assertIn('fleet_owners=0', out)
+        self.assertIn('persistent_ownership_total directories=0 unreadable=0 entries=0 selected=0 prepared=0 launched=0', out)
+
+    def test_fleet_owner_journals_are_listed_and_counted_first(self):
+        own = self.ws / 'fleet' / OWNER / 'persistent-ownership'
+        self.write(own / ('c' * 32 + '.prepared.json'), 'P-' + SECRET)
+        self.write(own / ('c' * 32 + '.launched.json'), 'L-' + SECRET)
+        self.write(own / ('c' * 32 + '.containment.json'), 'x')
+        (self.ws / 'fleet' / ('cd' * 16)).mkdir()  # an owner without journals
+        os.symlink(str(own.parent), str(self.ws / 'fleet' / ('ef' * 16)))  # not an owner directory
+        out = self.run_ok()
+        self.assertIn('fleet_owners=2\n', out)
+        self.assertIn('fleet/%s/persistent-ownership entries=3 selected=3 by_suffix=.containment.json:1,.launched.json:1,.prepared.json:1' % OWNER, out)
+        self.assertIn('  fleet/%s/persistent-ownership name=%s.launched.json uid=' % (OWNER, 'c' * 32), out)
+        self.assertNotIn('ef' * 16 + '/persistent-ownership', out)
+        self.assertIn('persistent_ownership_total directories=2 unreadable=0 entries=7 selected=7 prepared=3 launched=2\n', out)
+        self.assertLess(out.index('persistent_ownership_total'), out.index('fleet entries='))
+        out = self.run_ok({'OPERATION': 'c' * 32})
+        self.assertIn('persistent_ownership_total directories=2 unreadable=0 entries=7 selected=3 prepared=1 launched=1\n', out)
+        self.assertNotIn('name=%s.launched.json' % ('a' * 32), out)
 
     def test_bad_workspace_or_config(self):
         self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': '/tmp/../etc'}))

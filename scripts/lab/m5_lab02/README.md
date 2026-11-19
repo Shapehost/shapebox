@@ -28,15 +28,21 @@ file's pin. Each payload:
    against a fixed form (otherwise printed as `invalid`). Output is bounded.
 
 Paths: the root workspace is the installed smoke profile's `workspace`
-(`/etc/agents-cloud-services/smoke-profile.json`); the node state is
-`/var/lib/agents-cloud/service-agent` (bound to `/var/lib/agents-cloud-node` in the
-node unit), as for the M3 installation.
+(`/etc/agents-cloud-services/smoke-profile.json`). The installed helper runs the
+persistent fleet, so a machine's checkpoint store, `persistent-checkpoints` and
+`persistent-ownership` are in its owner workspace `<workspace>/fleet/<owner>`
+(`internal/hostruntime/fleet.go`, `PersistentFleet.manager`); the qualification
+captures stay in the root workspace. The node state is `<data_dir>/service-agent`
+(bound to `/var/lib/agents-cloud-node` in the node unit): `STATE=` selects
+`/var/lib/agents-cloud/m5-desktop-runtime/service-agent` (the M5 installation,
+G3) and defaults to `/var/lib/agents-cloud/service-agent` (M3); no other value
+is accepted.
 
 | File | Prepend | What it prints | Runbook |
 | --- | --- | --- | --- |
-| `observe-qualification.sh` | optional `DB=`, optional `CHECKPOINT=<32 hex>` | helper retirement policy, resource policy, reserve and capacity; running helper and node executable SHA-256; node `identity.json` qualification progress (allowlisted fields only); every capture/acceptance in `<workspace>/qualification-provenance/` with root/lane helper, resource envelope, lane generation, typed provenance digest, `accepted_at`, `valid_until`, age and remaining seconds; `newest_acceptance`, `pending_at_node`; CP node row, newest 40 qualification rows and pending challenges. With `CHECKPOINT`, the E.4 source selection: `source_challenge_id`, `source_provenance_sha256` | D.8, E.3, E.4, F.2, H.2, H.3, I.2 |
-| `observe-ownership.sh` | `CHECKPOINT=<32 hex>` | `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
-| `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries and `persistent-ownership` journals | E.4, F.3, G, H.2, J.1, K.3 |
+| `observe-qualification.sh` | optional `DB=`, optional `CHECKPOINT=<32 hex>`, optional `STATE=` (one of the two node state paths above) | helper retirement policy, resource policy, reserve and capacity; running helper and node executable SHA-256; node `identity.json` qualification progress (allowlisted fields only); every capture/acceptance in `<workspace>/qualification-provenance/` with root/lane helper, resource envelope, lane generation, typed provenance digest, `accepted_at`, `valid_until`, age and remaining seconds; `newest_acceptance`, `pending_at_node`; CP node row, newest 40 qualification rows and pending challenges. With `CHECKPOINT`, the E.4 source selection: `source_challenge_id`, `source_provenance_sha256` | D.8, E.3, E.4, F.2, H.2, H.3, I.2 |
+| `observe-ownership.sh` | `CHECKPOINT=<32 hex>`, optional `OWNER=<32 hex>` | the store: `owner=<owner> source=prepended` or `source=discovered` (the one fleet owner, or the unowned root store, holding the checkpoint; otherwise only `owner=none` or `owner=ambiguous` and the candidates); `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
+| `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries, and the `persistent-ownership` journals of the root and of every fleet owner workspace, with `persistent_ownership_total` (prepared and launched counts) printed first | E.4, F.3, G, H.2, J.1, K.3 |
 | `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts, grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3 |
 
 Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_observe.py`
