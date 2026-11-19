@@ -27,10 +27,30 @@ import (
 )
 
 func main() {
-	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "node agent failed:", err)
-		os.Exit(1)
+	if code := exitStatus(run(os.Args[1:]), os.Stderr); code != 0 {
+		os.Exit(code)
 	}
+}
+
+// exitStatus maps run's result to the process exit status. A verified
+// revocation (or its durable marker) logs one recognisable line and exits with
+// nodeclient.RevokedExitStatus, which the service unit neither restarts nor
+// marks failed. Every other error keeps status 1.
+func exitStatus(err error, stderr io.Writer) int {
+	if err == nil {
+		return 0
+	}
+	if errors.Is(err, nodeclient.ErrNodeRevoked) {
+		fmt.Fprintln(stderr, nodeclient.RevokedMessage)
+		// Extra detail only when there is any (an unpersisted marker or a
+		// marker naming another identity).
+		if err != nodeclient.ErrNodeRevoked {
+			fmt.Fprintln(stderr, "revocation detail:", err)
+		}
+		return nodeclient.RevokedExitStatus
+	}
+	fmt.Fprintln(stderr, "node agent failed:", err)
+	return 1
 }
 func run(args []string) error {
 	component := "node-agent"
@@ -554,6 +574,11 @@ func run(args []string) error {
 		observability.observe(client)
 		if ctx.Err() != nil {
 			return nil
+		}
+		// A verified revocation is final: return before the next iteration,
+		// so the deferred cancels stop every worker and relay.
+		if errors.Is(err, nodeclient.ErrNodeRevoked) {
+			return err
 		}
 		if err != nil && (args[0] != "run" || !nodeclient.Retryable(err)) {
 			return err

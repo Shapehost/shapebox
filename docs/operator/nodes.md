@@ -95,6 +95,64 @@ control-plane reservations. Do the typed workload teardown first
 A fenced control-plane restore revokes **every** node
 ([backup and restore](backup-restore.md)).
 
+### What the node agent does after revocation
+
+The control plane answers a revoked node's heartbeat, rotation and
+qualification requests with `403 {"error":"node_revoked","node_id":"<id>"}`.
+It does so only after the request's mTLS client certificate verified against
+the node CA and matched, by fingerprint and serial, a certificate of that node.
+Any other refused certificate keeps the plain `403 {"error":"unauthorized"}`,
+and a request without a client certificate keeps `401 node_identity_required`.
+
+`node-agent` treats only that exact answer as a revocation, and only when all of
+these hold: the request presented its client certificate, the server chain
+verified against the pinned server CA over TLS 1.3, and `node_id` is the
+installed identity. A transport failure, an untrusted server, a `5xx`, a `429`
+or any other refusal never counts, so a network attacker cannot stop a healthy
+node this way. Transient unavailability keeps the usual loop, which logs
+`Control plane unavailable; retrying with bounded backoff`.
+
+On a verified revocation the agent:
+
+1. logs `node revoked by control plane; stopping`;
+2. writes the durable marker `revoked.json` (mode `0600`) in its state directory
+   (`DATA/service-agent/`, seen by the unit as `/var/lib/agents-cloud-node`);
+3. refuses every later control-plane connection from that process, relays
+   included, and stops its workers and relays;
+4. exits with status **77**.
+
+The node unit has `SuccessExitStatus=77` and `RestartPreventExitStatus=77`, so
+systemd neither restarts the agent nor marks the unit failed. The unit reads
+`inactive (dead)`, with no restart loop and no start-limit failure. Any later
+start, manual or at boot, finds the marker, logs the same line and exits 77
+again before any network request. It does not heartbeat, and it does not redeem
+the ticket. Every other failure still exits 1, and `Restart=on-failure` restarts
+it as before.
+
+Historical recovery commands (`checkpoint-*-deliver`, `ordinary-resume-*`,
+`retained-*`) do not check the marker. They are explicit operator commands, and
+the control plane refuses a revoked node's credentials for them anyway.
+
+Releases before this change exit 1 on revocation (`node agent failed:
+control-plane request failed`). systemd then restarts the agent until the start
+limit leaves the unit `failed`.
+
+### Re-using a revoked host
+
+There is no un-revoke and no automatic re-enrollment. To put the host back into
+service:
+
+1. Do the typed workload teardown
+   ([uninstall](uninstall.md#order-typed-workload-teardown-first)). The
+   control plane still holds the revoked node's records.
+2. Tear the installation down. At minimum, remove the **whole** agent state
+   directory `DATA/service-agent/`: identity, sequence, journals and
+   `revoked.json`. Do not delete only `identity.json`. A kept marker that names
+   another identity still stops the agent, with `revocation marker names node
+   …, not the installed identity`.
+3. Issue a new enrollment ticket and install again with a fresh service plan.
+   The node gets a **new** node ID.
+
 ## Certificate rotation (renewal)
 
 Node certificates last one hour. `node-agent run` rotates within 15 minutes of

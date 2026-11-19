@@ -46,12 +46,34 @@ func lockIdentity(ctx context.Context, tx *sql.Tx, presented *x509.Certificate) 
 	}
 	e = tx.QueryRowContext(ctx, `SELECT n.pool,c.status FROM nodes n JOIN node_certificates c ON c.node_id=n.id WHERE n.id=$1 AND c.fingerprint=$2 AND n.state='Validating' AND n.revoked_at IS NULL AND c.not_before<=clock_timestamp() AND c.not_after>clock_timestamp() AND (c.status='active' OR (c.status='overlap' AND c.overlap_until>clock_timestamp()))`, id, fingerprint).Scan(&pool, &status)
 	if errors.Is(e, sql.ErrNoRows) {
+		// The certificate is this node's (fingerprint and serial matched
+		// above, after transport chain verification). Only then is a
+		// revocation named, so it reaches nobody but the revoked node.
+		var revoked bool
+		if e = tx.QueryRowContext(ctx, `SELECT revoked_at IS NOT NULL FROM nodes WHERE id=$1`, id).Scan(&revoked); e != nil {
+			err = e
+			return
+		}
+		if revoked {
+			err = &RevokedError{NodeID: id}
+			return
+		}
 		err = ErrUnauthorized
 		return
 	}
 	err = e
 	return
 }
+
+// RevokedError is a refusal of a certificate that belongs to a revoked node.
+// It is an ErrUnauthorized, so every existing refusal path is unchanged; the
+// node API alone answers it with the typed node_revoked body (nodeError).
+type RevokedError struct{ NodeID string }
+
+func (e *RevokedError) Error() string { return "node revoked" }
+
+// Is keeps errors.Is(err, ErrUnauthorized) true for revoked certificates.
+func (e *RevokedError) Is(target error) bool { return target == ErrUnauthorized }
 func validateIssued(csr *x509.CertificateRequest, nodeID string, certPEM, caPEM []byte) (*x509.Certificate, error) {
 	if len(certPEM) > 16384 || len(caPEM) > 16384 {
 		return nil, ErrInvalid

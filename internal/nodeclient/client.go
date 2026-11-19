@@ -187,6 +187,11 @@ type Client struct {
 	// nodeIdentity mirrors state.NodeID for readers that must not wait for mu
 	// (see terminalRelayCurrent). Every write of state.NodeID publishes it.
 	nodeIdentity atomic.Pointer[string]
+
+	// revoked is set (under mu) once the control plane answered a verified
+	// revocation (revocation.go). It is never cleared: every later
+	// identity-bearing connection, relays included, is refused locally.
+	revoked bool
 }
 
 func LoadConfig(path string) (Config, error) {
@@ -345,6 +350,14 @@ func openClient(c Config, existingOnly bool) (*Client, error) {
 	if c.ExpectedNodeID != "" && client.state.NodeID != "" && c.ExpectedNodeID != client.state.NodeID {
 		return nil, errors.New("installed node differs from expected identity")
 	}
+	// A revoked host stops before any network or enrollment work. Historical
+	// recovery commands are explicit operator tools and are not gated; the
+	// control plane refuses a revoked node's credentials for them anyway.
+	if !existingOnly {
+		if err = client.checkRevocationMarker(); err != nil {
+			return nil, err
+		}
+	}
 	csr, err := nodepki.ParseCSR(client.state.CSRPEM)
 	if err != nil {
 		return nil, errors.New("invalid persisted CSR")
@@ -485,6 +498,9 @@ func (c *Client) setLifecycleHook(set func()) {
 // httpClient reads the installed identity; the caller holds mu. post takes the
 // snapshot itself and must be called without mu.
 func (c *Client) httpClient(withIdentity bool) (*http.Client, *http.Transport, error) {
+	if withIdentity && c.revoked {
+		return nil, nil, ErrNodeRevoked
+	}
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(c.rootPEM) {
 		return nil, nil, errors.New("invalid server CA")
@@ -512,6 +528,7 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 	// A caller still holding mu deadlocks here, by design.
 	c.mu.Lock()
 	client, tr, err := c.httpClient(identity)
+	node, certPEM := c.state.NodeID, c.state.CertificatePEM
 	c.mu.Unlock()
 	if err != nil {
 		return err
@@ -536,6 +553,9 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		return errors.New("response exceeds bound")
 	}
 	if response.StatusCode != 200 {
+		if verifiedRevocation(response, body, identity, node) {
+			return c.recordRevocation(node, certPEM, path)
+		}
 		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 	}
 	if err = json.Unmarshal(body, output); err != nil {

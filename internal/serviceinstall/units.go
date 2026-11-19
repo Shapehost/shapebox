@@ -3,6 +3,8 @@ package serviceinstall
 import (
 	"strconv"
 	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/nodeclient"
 )
 
 func renderUnits(p Plan) (string, string) {
@@ -27,6 +29,8 @@ BindPaths=STATE:/var/lib/agents-cloud-node
 ReadWritePaths=/var/lib/agents-cloud-node
 Restart=on-failure
 RestartSec=10s
+SuccessExitStatus=REVOKED_EXIT
+RestartPreventExitStatus=REVOKED_EXIT
 TimeoutStopSec=30s
 UMask=0077
 NoNewPrivileges=yes
@@ -77,6 +81,9 @@ WantedBy=multi-user.target
 	if p.Config.ResourcePolicy != nil {
 		node = strings.Replace(node, "MemoryDenyWriteExecute=yes", "MemoryDenyWriteExecute=yes\nMemoryMax="+strconv.FormatUint(p.Config.ResourcePolicy.Node.MemoryMaxBytes, 10)+"\nMemorySwapMax=0", 1)
 	}
+	// A revoked node agent exits with RevokedExitStatus: neither a failure
+	// nor a restart (nodeclient/revocation.go).
+	node = strings.ReplaceAll(node, "REVOKED_EXIT", strconv.Itoa(nodeclient.RevokedExitStatus))
 	node = strings.ReplaceAll(node, "BINARY", binary)
 	node = strings.ReplaceAll(node, "STATE", p.Config.Installer.DataDir+"/service-agent")
 	return node, strings.ReplaceAll(helper, "BINARY", binary)
