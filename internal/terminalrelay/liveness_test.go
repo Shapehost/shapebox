@@ -247,7 +247,7 @@ func TestAnsweredAbandonedCallKeepsConnectionPastBound(t *testing.T) {
 	remembered(t, ctx, b, p, 0)
 	// A bound timer that fires as the answer arrives finds the call
 	// answered and leaves the connection alone.
-	b.expire("node-a", p, q.ID)
+	b.expire("node-a", p, q.Sequence)
 	time.Sleep(3 * answerBound)
 	if ended(p) {
 		t.Fatal("answered abandoned call ended the connection at its bound")

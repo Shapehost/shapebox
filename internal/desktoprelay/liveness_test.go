@@ -35,11 +35,11 @@ func abandonWritten(t *testing.T, ctx context.Context, b *Broker, node *websocke
 
 // A node that reads requests but never answers is reconnected even when every
 // caller gives up before the broker's bound: the abandoned call ends the
-// connection callBound after it was written, not when its caller gave up.
+// connection answerBound after it was written, not when its caller gave up.
 func TestAbandonedUnansweredCallEndsConnectionAtBound(t *testing.T) {
-	old := callBound
-	callBound = 400 * time.Millisecond
-	t.Cleanup(func() { callBound = old })
+	old := answerBound
+	answerBound = 400 * time.Millisecond
+	t.Cleanup(func() { answerBound = old })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	b, node, p := reviewNode(t, ctx)
@@ -54,7 +54,7 @@ func TestAbandonedUnansweredCallEndsConnectionAtBound(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("silent node kept after its abandoned call passed the bound")
 	}
-	if elapsed := time.Since(read); elapsed < callBound/2 {
+	if elapsed := time.Since(read); elapsed < answerBound/2 {
 		t.Fatal("connection ended before the bound", elapsed)
 	}
 	if live, _ := b.Live("node-a"); live {
@@ -65,9 +65,9 @@ func TestAbandonedUnansweredCallEndsConnectionAtBound(t *testing.T) {
 // An abandoned call answered before its bound leaves the connection serving:
 // the bound applies only to calls still unanswered.
 func TestAnsweredAbandonedCallKeepsConnectionPastBound(t *testing.T) {
-	old := callBound
-	callBound = 300 * time.Millisecond
-	t.Cleanup(func() { callBound = old })
+	old := answerBound
+	answerBound = 300 * time.Millisecond
+	t.Cleanup(func() { answerBound = old })
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	b, node, p := reviewNode(t, ctx)
@@ -93,11 +93,11 @@ func TestAnsweredAbandonedCallKeepsConnectionPastBound(t *testing.T) {
 	}
 	// A bound timer that fires as the answer arrives finds the call
 	// answered and leaves the connection alone.
-	p.expire(q.ID)
+	p.expire(q.Sequence)
 	select {
 	case <-p.done:
 		t.Fatal("answered abandoned call ended the connection at its bound")
-	case <-time.After(3 * callBound):
+	case <-time.After(3 * answerBound):
 	}
 	done := make(chan error, 1)
 	go func() {

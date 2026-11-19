@@ -18,6 +18,8 @@ type result struct {
 type pending struct {
 	request Request
 	done    chan result
+	// written is set once the request reached the node.
+	written bool
 }
 type peer struct {
 	writeGate chan struct{}
@@ -32,27 +34,41 @@ type peer struct {
 	// node answered, so a late answer is validated and then dropped instead
 	// of ending the connection. order bounds it to maxRetired, oldest first;
 	// answered calls leave both.
-	retired map[string]retiredCall
+	retired map[string]Request
 	order   []string
-}
-
-// retiredCall is a written call nobody waits for any more. Its timer ends the
-// connection if the node has not answered it answerBound after it was written.
-type retiredCall struct {
-	request Request
-	timer   *time.Timer
+	// head is the sequence of the oldest written request the node has not
+	// answered, whether its caller waits or gave up (0: none); headTimer
+	// enforces answerBound on it.
+	head      uint64
+	headTimer *time.Timer
 }
 
 // callBound is how long a caller waits for the node's answer; a caller that
 // times out gets ErrUnknown and abandons only its own call. Tests shorten it.
 var callBound = 10 * time.Second
 
-// answerBound is the node liveness rule: a written request still unanswered
-// this long after it was written ends the connection, whether its caller
-// timed out at callBound or gave up earlier. The node bounds each request at
-// 10 s and its answer write at 5 s (nodeclient terminal_relay.go), so a live
-// node answers well inside it. Tests shorten it.
-var answerBound = 15 * time.Second
+// NodeCallBound and NodeWriteBound are the node's own limits (nodeclient
+// terminal_relay.go): it ends the work for each request NodeCallBound after it
+// starts the request, and gives up writing the answer after NodeWriteBound.
+const (
+	NodeCallBound  = 10 * time.Second
+	NodeWriteBound = 5 * time.Second
+)
+
+// answerMargin covers transit and scheduling around the node's limits.
+const answerMargin = 3 * time.Second
+
+// answerBound is the connection's liveness rule: the oldest written request
+// still unanswered answerBound after it became the oldest ends the connection,
+// whether its caller still waits, timed out at callBound or gave up. The node
+// reads requests in order and runs two at a time, so a request can wait on the
+// node behind earlier ones; its clock therefore starts only once every earlier
+// request was answered, when the node has a free slot and starts it. A live
+// node then answers within NodeCallBound+NodeWriteBound, so a cancelled caller
+// never ends the connection of a live node, however slow its helper or long
+// its queue; a node that reads requests but never answers them is
+// reconnected. Tests shorten it.
+var answerBound = NodeCallBound + NodeWriteBound + answerMargin
 
 // maxRetired bounds the unanswered abandoned calls a connection remembers.
 // Beyond it the oldest is forgotten, and its answer then ends the connection,
@@ -68,10 +84,10 @@ const maxRetired = 16
 //
 // Liveness: a caller that gives up, or times out at callBound, abandons only
 // its own call; its late answer is validated and dropped. The connection ends
-// when a written request is still unanswered answerBound after it was written
-// (the node reads requests but does not answer them), when an answer is
-// unknown or invalid, or when more than maxRetired abandoned calls are
-// unanswered and the oldest one's answer arrives.
+// when the oldest written request is still unanswered answerBound after it
+// became the oldest (the node reads requests but does not answer them), when
+// an answer is unknown or invalid, or when more than maxRetired abandoned
+// calls are unanswered and the oldest one's answer arrives.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -123,6 +139,10 @@ func lost(q Request) error {
 	return ErrUnknown
 }
 func (b *Broker) failLocked(p *peer) {
+	if p.headTimer != nil {
+		p.headTimer.Stop()
+	}
+	p.head = 0
 	for id, item := range p.pending {
 		delete(p.pending, id)
 		b.count--
@@ -179,38 +199,57 @@ func (b *Broker) remove(node string, p *peer) {
 // retireLocked records a written call whose caller stopped waiting; the
 // caller holds b.mu. Calls already answered leave order here, so only
 // unanswered calls count toward maxRetired.
-func (b *Broker) retireLocked(node string, p *peer, q Request, sent time.Time) {
+func (b *Broker) retireLocked(node string, p *peer, q Request) {
 	live := p.order[:0]
 	for _, id := range p.order {
 		if _, ok := p.retired[id]; ok {
 			live = append(live, id)
 		}
 	}
-	id := q.ID
-	p.retired[id] = retiredCall{request: q, timer: time.AfterFunc(time.Until(sent.Add(answerBound)), func() { b.expire(node, p, id) })}
-	p.order = append(live, id)
+	p.retired[q.ID] = q
+	p.order = append(live, q.ID)
 	if len(p.order) > maxRetired {
-		p.forgetLocked(p.order[0])
+		// A forgotten call's answer ends the connection when it arrives.
+		delete(p.retired, p.order[0])
 		p.order = p.order[1:]
 	}
+	b.watchHeadLocked(node, p)
 }
 
-// forgetLocked drops a retired call; the caller holds b.mu.
-func (p *peer) forgetLocked(id string) {
-	if r, ok := p.retired[id]; ok {
-		r.timer.Stop()
-		delete(p.retired, id)
+// watchHeadLocked restarts the answerBound clock when the oldest unanswered
+// written request changes; the caller holds b.mu.
+func (b *Broker) watchHeadLocked(node string, p *peer) {
+	var oldest uint64
+	for _, item := range p.pending {
+		if item.written && (oldest == 0 || item.request.Sequence < oldest) {
+			oldest = item.request.Sequence
+		}
+	}
+	for _, q := range p.retired {
+		if oldest == 0 || q.Sequence < oldest {
+			oldest = q.Sequence
+		}
+	}
+	if oldest == p.head {
+		return
+	}
+	if p.headTimer != nil {
+		p.headTimer.Stop()
+		p.headTimer = nil
+	}
+	p.head = oldest
+	if oldest != 0 {
+		p.headTimer = time.AfterFunc(answerBound, func() { b.expire(node, p, oldest) })
 	}
 }
 
-// expire ends the connection when a retired call is still unanswered at its
-// answerBound: the node reads requests but does not answer them.
-func (b *Broker) expire(node string, p *peer, id string) {
+// expire ends the connection when request head is still the oldest
+// unanswered one answerBound after it became the oldest.
+func (b *Broker) expire(node string, p *peer, head uint64) {
 	b.mu.Lock()
-	_, unanswered := p.retired[id]
-	live := b.liveLocked(node, p)
+	due := p.head == head && b.liveLocked(node, p)
 	b.mu.Unlock()
-	if unanswered && live {
+	if due {
 		b.remove(node, p)
 	}
 }
@@ -243,7 +282,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 	life, cancel := context.WithCancel(b.ctx)
 	stop := context.AfterFunc(ctx, cancel)
 	defer stop()
-	p := &peer{writeGate: make(chan struct{}, 1), conn: c, ctx: life, cancel: cancel, validate: fn, pending: map[string]*pending{}, retired: map[string]retiredCall{}}
+	p := &peer{writeGate: make(chan struct{}, 1), conn: c, ctx: life, cancel: cancel, validate: fn, pending: map[string]*pending{}, retired: map[string]Request{}}
 	b.mu.Lock()
 	old := b.peers[node]
 	if b.closed || (old == nil && len(b.peers) >= 64) {
@@ -303,9 +342,10 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 			// other, then dropped; an unknown or invalid one ends the
 			// connection.
 			late, known := p.retired[r.ID]
-			p.forgetLocked(r.ID)
+			delete(p.retired, r.ID)
+			b.watchHeadLocked(node, p)
 			b.mu.Unlock()
-			if !known || r.ValidateFor(late.request) != nil {
+			if !known || r.ValidateFor(late) != nil {
 				return ErrInvalid
 			}
 			continue
@@ -316,6 +356,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 		}
 		delete(p.pending, r.ID)
 		b.count--
+		b.watchHeadLocked(node, p)
 		item.done <- result{response: r}
 		b.mu.Unlock()
 	}
@@ -375,16 +416,14 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 	p.pending[q.ID] = item
 	b.count++
 	b.mu.Unlock()
-	// sent is when the request reached the node; a call never written is
-	// not remembered, since the node never answers it.
-	var sent time.Time
+	// A call never written is not remembered: the node never answers it.
 	defer func() {
 		b.mu.Lock()
 		if p.pending[q.ID] == item {
 			delete(p.pending, q.ID)
 			b.count--
-			if !sent.IsZero() {
-				b.retireLocked(node, p, item.request, sent)
+			if item.written {
+				b.retireLocked(node, p, item.request)
 			}
 		}
 		b.mu.Unlock()
@@ -429,12 +468,19 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 	writeCtx, stop := context.WithTimeout(p.ctx, 5*time.Second)
 	e = WriteRequest(writeCtx, p.conn, q)
 	stop()
+	if e == nil {
+		// Marked before the next request can be written, so the oldest
+		// written request is always known.
+		b.mu.Lock()
+		item.written = true
+		b.watchHeadLocked(node, p)
+		b.mu.Unlock()
+	}
 	<-p.writeGate
 	if e != nil {
 		b.remove(node, p)
 		return empty, lost(q)
 	}
-	sent = time.Now()
 
 	select {
 	case <-ctx.Done():

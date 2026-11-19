@@ -126,7 +126,7 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 			defer wg.Done()
 			defer func() { <-slots }()
 			response := previewrelay.Response{ID: q.ID, RequestSHA256: hash}
-			call, end := context.WithTimeout(ctx, 8*time.Second)
+			call, end := context.WithTimeout(ctx, previewrelay.NodeCallBound)
 			defer end()
 			switch {
 			case q.Discovery != nil:
@@ -242,7 +242,7 @@ func (c *Client) previewRelaySession(parent context.Context, link relayLink, con
 					previewrelay.Copy(streamCtx, guest, previewrelay.Stream(streamCtx, data))
 				}()
 			}
-			write, endWrite := context.WithTimeout(ctx, 4*time.Second)
+			write, endWrite := context.WithTimeout(ctx, previewrelay.NodeWriteBound)
 			defer endWrite()
 			if previewrelay.WriteJSON(write, conn, response) != nil {
 				cancel()

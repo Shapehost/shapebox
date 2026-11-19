@@ -14,7 +14,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const terminalRelayRequestTimeout = 10 * time.Second
+const terminalRelayRequestTimeout = terminalrelay.NodeCallBound
 
 type RuntimePTY func(context.Context, string, guestpty.Request, executiongrant.Grant) (guestpty.Result, error)
 type RuntimePTYDiscovery func(context.Context, string, guestpty.Discovery, executiongrant.Grant) (guestpty.DiscoveryResult, error)
@@ -111,7 +111,7 @@ func terminalRelaySessionDrain(parent context.Context, conn *websocket.Conn, nod
 				out.PTY = nil
 				out.ErrorCode = "unknown"
 			}
-			writeCtx, done := context.WithTimeout(ctx, 5*time.Second)
+			writeCtx, done := context.WithTimeout(ctx, terminalrelay.NodeWriteBound)
 			defer done()
 			if terminalrelay.WriteResponse(writeCtx, conn, out) != nil {
 				cancel()
