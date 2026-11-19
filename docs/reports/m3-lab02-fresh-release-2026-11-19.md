@@ -1,4 +1,8 @@
-# M3 lab02 fresh cycle, phase C: release built (C.1); C.2–C.5 not run
+# M3 lab02 fresh cycle, phase C: release built (C.1, rebuilt at 85718976); C.2–C.5 not run
+
+**Superseded build.** The `d8f4c148` release below was superseded by the
+[C.1 rebuild at `85718976`](#c1-rebuild) at 10:14 UTC. Do not deliver the
+`d8f4c148` build or use its values for P-7.
 
 19 November 2026, 09:08–09:11 UTC. Phase C of
 [the fresh-cycle runbook](../runbooks/m3-lab02-fresh-cycle.md).
@@ -184,4 +188,185 @@ There is no signing key: it never left the build container.
 - This is one Mac build host and a lab test key.
 - Nothing was delivered to or verified on lab02, and no candidate was built.
 - The guest agent is verified only as a manifest value, not inside an image.
+- Nothing in `docs/implementation-tracker.md` is updated.
+
+<a id="c1-rebuild"></a>
+
+## C.1 rebuild at `85718976` (second window, 10:13–10:15 UTC)
+
+**Outcome:**
+
+- **C.1 passed.** `v0.0.0-lab+m3.85718976` was built twice in one
+  `--network none` container, and the two builds are byte-identical.
+- **C.2–C.5 were not run again.** They need P-5, and phase B stopped at B.2r
+  step 2 (see the [teardown report](m3-lab02-fresh-teardown-2026-11-19.md#rerun-b2r)).
+  Nothing was delivered to lab02, and no candidate exists.
+- **The P-7 draft was not opened.** The brief requires every constant to be
+  filled from the build outputs, and `CANDIDATE`, `CANDIDATE_PINS` and
+  `RELEASE_DIR` exist only after C.2–C.5.
+- **The earlier `d8f4c148` build is superseded** and must not be delivered.
+
+### REV (H4) and merge checks
+
+`REV = 857189761865eae23ecc9a50c13922cac2c59feb` is the
+`codex/network-retention-integration` tip at this window's start (10:10 UTC,
+the merge of PR #461). The version is `v0.0.0-lab+m3.85718976`.
+
+`<NODE_LOCK_FIX_MERGE>` is `f2c45c73f92d67c8c6d9ae6fc129b0c11ccff786` (PR #451:
+`MERGED`, head `5eb00d4d`, 2026-11-19T06:55:44Z, rechecked with `gh pr view`).
+The merge loop covered the runbook's seven merges plus the brief's #456
+`d8f4c148`, #457 `c4e409d6` and #460 `fefb1350`:
+
+```
+for m in bf5a3752 19d82574 8e1c13cc 74fb93ca d8d94835 0ef22cd9 f2c45c73… d8f4c148 c4e409d6 fefb1350; do git -C "$SRC" merge-base --is-ancestor "$m" HEAD || echo "MISSING $m"; done
+(no output)
+git -C "$SRC" status --porcelain --ignored        (no output, before and after)
+```
+
+`SRC` = `~/.local/share/agents-cloud-tools/m3-release-85718976-20261119/src`, a
+detached worktree at REV, kept for C.3.
+
+### Toolchains
+
+These are the same as in the morning window:
+
+- Mac: `go version go1.27.3 darwin/arm64`.
+- Container: `golang:1.27.3`, image `e519d3b0…`. Its stderr printed
+  `go version go1.27.3 linux/arm64`.
+
+### Mac vmctl
+
+- Two `go build -trimpath` builds (`CGO_ENABLED=0`, darwin/arm64) were
+  identical (`cmp`).
+- `vcs.revision=857189761865eae23ecc9a50c13922cac2c59feb`, `vcs.modified=false`.
+- `tools/vmctl-darwin`: `63b8f17b84cc6a2c45638993a1c41c5bb87f1a4933885e2c17add9aaec7914ff`
+  (`VMCTL_MAC` for D/E).
+
+### Signed release
+
+1. **Module volume** `m3-release-85718976-gomod`: `all modules verified`. It was
+   removed afterwards.
+2. **`src.pack`**: 19,820,645 bytes, sha256
+   `e50fd6014bb8674ebe1f77c6ccc1d4918eb09f185097de2c43f2eb4c90f0d87b`.
+3. **`build.sh`**, extracted verbatim from the runbook heredoc: sha256
+   `bdc925e9f0de6555beb4c279c6603434d727e5a729ffcfb2770242a28b3bc885`. This is
+   unchanged from the morning.
+4. **The container** ran from 10:14:08 to 10:14:55Z (47 s) and printed
+   `build_exit=0`. `out.tar` is 149,606,400 bytes, sha256 `3c650eb6…`.
+
+The listing holds only `build-a/` and `build-b/` (each with `.tar.gz`,
+`.manifest.json`, `.manifest.sig` and `.vmctl`), the two result files (they
+differ only in the `/out/build-a` vs `/out/build-b` paths) and
+`release-signing-test.pub.pem`. **No private key is among them.**
+`diff -r build-a build-b`: identical.
+
+| File (`agents-cloud-v0.0.0-lab+m3.85718976-linux-amd64.*`) | SHA-256 (build-a = build-b) |
+| --- | --- |
+| `tar.gz` (archive, 52,819,197 bytes) | `dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13` |
+| `manifest.json` | `a1a07484a1cc302375e344e058189b090136f205b2ee775be7b7305d807925c3` |
+| `manifest.sig` | `cad4b915576dd3c41f396a8fec27c879f4fbbe24ee002cc3e75709af5fe40e32` |
+| `vmctl` (companion) | `788aacdb4f466d6da3b91c462408963c08098cc9a4f1c4568ff063a8a39e7b00` |
+
+**Public key** (a new disposable lab-only test key):
+
+```
+-----BEGIN PUBLIC KEY-----
+MCowBQYDK2VwAyEAxwZvPYskjuzl18e3I2lw3RxPN1JG6ifIPoCOY8hfGpo=
+-----END PUBLIC KEY-----
+```
+
+- `release-signing-test.pub.pem`: sha256 `550783d88edfe7df168f3277f566699f92ba2c22ab6ccd165fdf04056f113382`
+  (`KEY_SHA` for C.2).
+- Manifest `key_id`: `375afb2797315c4852caf895c9255add2eea66449f2b7686618b5f7236a8470d`.
+
+### Manifest
+
+The manifest's keys are `arch`, `archive`, `files`, `format`, `go_version`,
+`key_id`, `os`, `product`, `source_commit` and `version`, as the runbook's
+reader expects. Its header:
+
+- `version` `v0.0.0-lab+m3.85718976`;
+- **`source_commit` `857189761865eae23ecc9a50c13922cac2c59feb` (= REV)**;
+- `go_version` `go1.27.3`.
+
+Its `archive` sha256 equals the archive hash above.
+
+| Manifest path | SHA-256 |
+| --- | --- |
+| `THIRD_PARTY_NOTICES` | `8ece64adcf8ed9fd04fd0ea07dce724c105a32a1ae190ecdaee75e7a0eaf9f51` |
+| `bin/control-plane` | `9b0be3d47e4c2891fbaf84a509a862a68c0c3eab0dd3d4975ca41d084cbb464c` |
+| `bin/control-plane-recovery` | `2e1e218fda8939f654a295dedf9da2ada0e63c541da0af91cb754666265f82ec` |
+| `bin/guest-agent` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` |
+| `bin/node-agent` | `5081e3da6d4b1f6d14555acb74a80a182b10405bd5b9699baf7b1afb76fb449f` |
+| `bin/vmctl` | `788aacdb4f466d6da3b91c462408963c08098cc9a4f1c4568ff063a8a39e7b00` |
+| `sbom/control-plane-recovery.spdx.json` | `16c53ac428601c917042e8d5fcfdad84440572072c8163ef5532899c81f6c4c1` |
+| `sbom/control-plane.spdx.json` | `43efe90008889d4ec680de5970becd182b34d3f9e12370965e39433e3dfc2c41` |
+| `sbom/guest-agent.spdx.json` | `4fd093cf043cb203cf4620adf94ebad65da12107391e2c5176b04e2e0306d906` |
+| `sbom/node-agent.spdx.json` | `2861d14dcfc8205126b724e13a40d1d2c1c734e46a168dd2c03626af60ca147b` |
+| `sbom/vmctl.spdx.json` | `4f61958b1b21d6ee3d624b498528c3a569185b1089923eee48cc6a219508115c` |
+| `share/systemd/agents-cloud-control-plane.service` | `6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696` (**= expected `6178afe7…`**) |
+| `share/sysusers.d/agents-cloud-control-plane.conf` | `648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d` (**= expected `648519ac…`**) |
+
+Compared with `d8f4c148`:
+
+- `bin/guest-agent` and `bin/control-plane-recovery` are byte-identical.
+- `bin/control-plane`, `bin/node-agent`, `bin/vmctl`, `THIRD_PARTY_NOTICES` and
+  every SBOM differ. That is expected: between `d8f4c148` and `85718976`, #457
+  (relay late-answer liveness), #459 (multi-generation reboot steps 1–2) and #460
+  change `internal/` packages linked into those binaries, and the SBOMs and notices
+  carry the source commit.
+
+**Extra Mac check (not a runbook step).** The C.1 `vmctl-darwin release verify`
+on build-a with the new public key:
+
+- REV's version: exit 0, `"operation":"verify"`, `source_commit` = REV;
+- `v0.0.0-lab+m3.deadbeef`: `release verify failed: invalid release artifact`,
+  exit 1.
+
+### C.2–C.5: not run
+
+| Step | Status and inputs ready for it |
+| --- | --- |
+| C.2 deliver and verify | not run (needs P-5). `REL=85718976`, `ARCHIVE_SHA dd4c5b2a…`, `MANIFEST_SHA a1a07484…`, `SIG_SHA cad4b915…`, `COMPANION_SHA 788aacdb…`, `KEY_SHA 550783d8…` |
+| C.3 stage the builder | not run |
+| C.4 admission and build | not run. `AGENT_SHA` = `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` |
+| C.5 verify the candidate | not run |
+
+`m3-lab02-fresh-20261119/` was not created on the Mac. No `release-m3-85718976-*`
+or `desktop-build-85718976-*` path exists on lab02.
+
+### Values for P-7 from this C.1 (they replace the `d8f4c148` table above)
+
+| P-7 constant | Value |
+| --- | --- |
+| `RELEASE_VERSION` | `'v0.0.0-lab+m3.85718976'` |
+| `RELEASE_ARCHIVE_SHA` | `dd4c5b2a6d730e7dca15eabc1a919cd69e9ef8a434e422b6828175bc7bc16a13` |
+| `GUEST_AGENT_SHA` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` |
+| `RELEASE_PINS` | `bin/control-plane` `9b0be3d4…`, `bin/vmctl` `788aacdb…`, `bin/node-agent` `5081e3da…`; unit `6178afe7…` and sysusers `648519ac…` unchanged |
+| comment above `RELEASE_VERSION` | archive `dd4c5b2a…`, manifest `a1a07484…` |
+| `RELAY_PROJECT_PERCENT` | `50` (H5) |
+| `RELEASE_DIR` | `/opt/agents-cloud-lab/release-m3-85718976-<DAY of C.2>/extracted` (unknown until C.2) |
+| `CANDIDATE`, `CANDIDATE_PINS`, docstring candidate | unknown until C.4/C.5 |
+
+These values hold only while this build, with its test key, is the one
+delivered.
+
+### Private evidence
+
+`~/.local/share/agents-cloud-tools/m3-release-85718976-20261119/` (0700) holds:
+
+- `src/` (the worktree), `src.pack`, `build.sh`, `build.stderr`, `out.tar`;
+- `build-a/`, `build-b/` and the result files;
+- `release-signing-test.pub.pem`;
+- `tools/vmctl-darwin`;
+- the two `verify-*.out` files.
+
+There is no signing key. The `d8f4c148` directory is kept as provenance and is
+not to be delivered.
+
+### What this does not establish
+
+- This is one Mac build host and a lab test key.
+- Nothing was delivered to or verified on lab02.
+- The guest agent is verified only as a manifest value.
 - Nothing in `docs/implementation-tracker.md` is updated.

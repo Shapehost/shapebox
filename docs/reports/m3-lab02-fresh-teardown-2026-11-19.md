@@ -1,11 +1,16 @@
-# M3 lab02 fresh cycle, phase B: step-4 teardown STOPPED (plan refused)
+# M3 lab02 fresh cycle, phase B: step-4 teardown STOPPED (plan refused; B.2r stopped at the cgroup observation)
 
 19 November 2026, 09:02–09:11 UTC. Phases A and B of
 [the fresh-cycle runbook](../runbooks/m3-lab02-fresh-cycle.md), following
 [the teardown runbook](../runbooks/m3-lab02-teardown.md), against the 18 November
 installation (release `f0544afa`, node `a29b9f4691c8a799a6e3359ac8bf3351`).
 
-**Outcome: B STOPPED at B.2.** The read-only `plan` of `lab-m3-teardown`
+**Rerun window (10:10–10:15 UTC): B STOPPED again, at B.2r step 2**, before
+anything was staged. The read-only cgroup observation printed
+`owned_processes=4` instead of the expected 3; the extra process is the
+preserved local object store. See [Rerun window B.2r](#rerun-b2r).
+
+**Outcome of the first window (09:02–09:11 UTC): B STOPPED at B.2.** The read-only `plan` of `lab-m3-teardown`
 (`421c981e…`, built from `2043a18d`) refused:
 
 ```
@@ -249,3 +254,186 @@ reopened at 09:11:33Z.
 - M1 revocation stays open for the old node, as H1 decided, and is to be proved
   on the fresh node (F, step C).
 - Nothing in `docs/implementation-tracker.md` is updated.
+
+<a id="rerun-b2r"></a>
+
+## Rerun window B.2r: STOPPED at step 2 (10:10–10:15 UTC)
+
+The second window of 19 November followed
+[B.2r](../runbooks/m3-lab02-fresh-cycle.md#b2r-rerun-after-the-refused-19-november-plan)
+with the r2 teardown (PR #460, merge `fefb1350`; pins PR #461, merge `85718976`).
+
+**Outcome: B STOPPED at B.2r step 2.** The read-only `observe-service-cgroups.sh`
+printed `owned_processes=4`. The runbook expects exactly `owned_processes=3`
+(the three main processes). The extra process is PID 1011, the pre-existing local
+object store (`agents-cloud-local-object-store.service`, UID/GID 61003). Every
+helper, CP and node value matched the runbook, including the helper in exactly
+`/system.slice/agents-cloud-helper.service/supervisor`.
+
+The runbook and the brief say: anything other than the expected values stops
+the phase. So none of these was sent or done:
+
+- `WHAT=bindir`;
+- the binary upload;
+- `WHAT=binary`;
+- the plan;
+- the apply;
+- the B.3 observation.
+
+The r2 binary was not built (B.1), because the phase stopped before step 3.
+Only read-only payloads reached lab02. lab02 is unchanged (the parent
+comparison is equal), and the 18 November installation still runs.
+
+### Inputs
+
+- H1–H6: unchanged from the morning (see [Human inputs](#human-inputs-verbatim-decided-by-the-user-on-2026-11-19)),
+  with H4 now the tip at this window's start. H7 was not given.
+- H1 = `not-reached`. The staged decision record was not re-read in this
+  window, because the stop came before `WHAT=bindir`.
+- Checkout `K`: a clean worktree at
+  `origin/codex/network-retention-integration`
+  `857189761865eae23ecc9a50c13922cac2c59feb` (the tip at 10:10 UTC, the merge of
+  PR #461). `git status --porcelain --ignored` was empty.
+- Pins:
+  - All 18 rows of the fresh-cycle pin table matched (teardown-stage.sh
+    `cdc1f59b…`, teardown-run.sh `da968fd8…`, test file `7c11faa0…`).
+  - Every `m3_lab02_qga` row in
+    [m3-loopback-origin](../runbooks/m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins)
+    matched, including `observe-service-cgroups.sh` `0c4f5f45…` and the
+    operator-helper test file `144adffc…`.
+  - `qga.py` was `47478b0b…`, `upload.py` `e0832e63…` and `parent-observe.py`
+    `9c2fc155…`.
+- Lab gate: `closed: fresh cycle B.2r–C in progress (2026-11-19T10:10:06Z)` at
+  the start, and `open: … finished (2026-11-19T10:15:25Z)` at the end.
+- Evidence: `~/.local/share/agents-cloud-tools/m3-lab02-teardown-20261119-b2r/`
+  (0700). This is a new directory, because the runbook's `m3-lab02-teardown-$DAY`
+  already held the morning's evidence and the `send` evidence names
+  (`observe-0`, …) must not exist yet. It is a Mac-side naming change only.
+- Tunnel name: `teardown-20261119-b2r`. `tunnel-supervisor.sh` refuses an
+  existing log, and `tunnel-teardown-20261119.jsonl` was the morning's.
+
+### A. Pre-checks (10:10–10:11 UTC)
+
+| Check | Result |
+| --- | --- |
+| A.1 power | `Now drawing from 'AC Power'`. `AppleClamshellState = Yes` and `AppleClamshellCausesSleep = No` (external display). `CPU Graphics Audio Network`. The newest Sleep/DarkWake line was 02:34:06 +0200 (00:34 UTC); the later 08:43:56 +0200 line is a FullWake. **pass** |
+| caffeinate | `caffeinate -dims -t 10800`, PID 5607, from 10:11:04Z. Killed at 10:15:25Z; `pmset -g assertions` no longer lists it |
+| A.2 port 18443 | no listener, `lsof_exit=1`. **pass** |
+| A.3 Docker | Colima, `golang:1.27.3` `e519d3b0…` arm64. The gate was held by this operator; its own Docker runs (the parent comparison, C.1) ran under its own hold, as A.3 allows |
+| A.4 `observe-0` (composed `ba5299d2…`, equal to the morning's) | boot `d7a1d856…`, no `reboot-required`. CP 39958, helper 40035, node 40053 active, `NRestarts=0`, the same start times. `identity.json` names `a29b9f4691c8a799a6e3359ac8bf3351`. 13 fleet entries, 0 established SSH sessions, `no_vmm`, `ip_forward` 1. **pass** |
+| parent before | `parent-before.json` sha256 `1e7a47405d88c1abac0b91e1d4ebcb8554198607104065675d352d667a822e7c` |
+
+### B.0 (10:11–10:12 UTC)
+
+- The tunnel was opened by `tunnel-supervisor.sh` (supervisor 7666, ssh 7675,
+  start 10:11:29Z), using the old vmctl `891e5325…`.
+- The administrator logged in again: `Signed in.`
+
+| Query | Result |
+| --- | --- |
+| `user nodes` | `a29b9f46…` `Ready`, sequence 2921, heartbeat 10:11:34Z, certificate until 10:39:06Z |
+| `node-maintenance-plan` | `machines: []`, `runtime_drained: true`, `retained_disks: 0` |
+| `user machines` (`ab279269…`) | the same 6 machines, each `deleted`/`deleted` |
+
+**pass.** H1 = `not-reached`, so no revoke was sent.
+
+- Supervisor 7666 was killed and logged `supervisor-exit` at 10:11:47Z. After
+  20 s there was no 18443 listener and neither process remained.
+- `observe-tunnel-closed.sh` (composed `df8f2da5…`, equal to the morning's)
+  showed 0 sessions, `no_forward_procs` and no `/run/user/999`. **pass**
+
+### B.2r step 2: `observe-service-cgroups.sh` (10:12:13Z, composed `6cb839bb678d8dce59961efcb7894f5f4bf1f251a5b7f81e3dcf5446b0a1fb24`)
+
+`qga_exit=0`, `observe_service_cgroups_done`, boot `d7a1d856…`.
+
+| Runbook expectation | Observed | |
+| --- | --- | --- |
+| helper `MainPID` the running helper, `NRestarts=0` | 40035, `NRestarts=0`, started 2026-11-18 06:35:27 UTC | = |
+| helper `ControlGroup=/system.slice/agents-cloud-helper.service` | same (`Delegate=yes`, `cpu memory pids`) | = |
+| `main_proc_cgroup=0::/system.slice/agents-cloud-helper.service/supervisor;` | same | = |
+| `Uid: 0 0 0 0;Gid: 61002 61002 61002 61002;` | same (`PPid: 1`) | = |
+| `main_cmdline` `/opt/agents-cloud-services/releases/5a629e1d…/node-agent helper --config /etc/agents-cloud-services/helper.json` | same | = |
+| helper `main_exe_sha256` `5a629e1deb65…` | `5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318` | = |
+| helper tree: unit cgroup `procs_count=0`, `supervisor` exactly the main PID, `smoke` and `persistent` `procs_count=0`, no other child cgroup | unit `procs_count=0 [cpu memory pids]`; `persistent` 0; `smoke` 0; `supervisor` 1 (`pid=40035`); no other cgroup | = |
+| CP: `main_proc_cgroup=0::/system.slice/agents-cloud-control-plane.service`, unit holding exactly the main PID, no child, 987 ×4, exe `186efc53…` | same; pid 39958; argv `/opt/agents-cloud/bin/control-plane --config /etc/agents-cloud/control-plane.json --terminal-relay --desktop-relay --file-stream-relay`; exe `186efc53ebe7…` | = |
+| node: `0::/system.slice/agents-cloud-node.service`, exactly the main PID, no child, 61002 ×4, exe `5a629e1d…` | same; pid 40053; argv `…/node-agent run --ensure-enrolled --config /run/credentials/agents-cloud-node.service/node.json` | = |
+| **`owned_processes=3` (the three main processes)** | **`owned_processes=4`**: 39958, 40035, 40053 **and `pid=1011` in `/system.slice/agents-cloud-local-object-store.service`, `Uid/Gid 61003 ×4`, exe `/usr/local/bin/agents-cloud-local-store-weed`** | **differs** |
+| the three runtime roots `absent` | `absent` ×3 | = |
+
+#### Why the count differs (from source only; not a host observation)
+
+The payload counts every process whose first `/proc/<pid>/cgroup` line contains
+`agents-cloud` or `user-999.slice`. That pattern is broader than the tool.
+
+The tool's `ownedReason` (`internal/m3teardown/teardown.go:302–343` at
+`85718976`) checks four things:
+
+- UIDs 61002, 61001, 987, 999 and the runtime range, and GID 988;
+- `firecracker`/`jailer` executables;
+- executables under the installation roots;
+- the `ownedCgroups` list (`teardown.go:299`): the CP, helper, node and network
+  units, the three runtime roots, and `user-999.slice`.
+
+Then, for non-ancestor processes, it looks for `ownedText` in the cmdline.
+
+The object store's UID/GID is `ObjectStoreU` 61003 (`spec.go:114`), which is not
+an owned ID. Its cgroup is not in the list, and its exe is under
+`/usr/local/bin`. The tool also lists the unit as an unrelated, preserved
+service (`plan.go:502`, `knownUnits`). So by source the tool would **probably not**
+treat PID 1011 as owned.
+
+Two things are **not established**:
+
+- The process's cmdline was not observed. The payload prints argv only for the
+  three main processes, and an `ownedText` substring in it would make the tool
+  refuse.
+- The payload's own test fixture (`test_m3_lab02_operator_helpers.py:1460`,
+  `test_prints_the_lab02_delegated_helper_shape`) models no object-store
+  process, so it asserts 3.
+
+The runbook value `owned_processes=3` was most likely derived from that fixture,
+not from lab02. The morning's notes said the object store is left in place on
+purpose (B.3: "Lab02 now holds … the object store").
+
+### After the stop (read-only)
+
+- `observe-state.sh` (`observe-1`, composed `ba5299d2…`, 10:13:04Z) matched
+  `observe-0`: the same boot, PIDs, start times, `NRestarts=0`, node ID,
+  listener, `ip_forward` 1, 0 sessions and `no_vmm`. `identity.json`'s hash
+  changes on every heartbeat.
+- Parent comparison (`go run ./cmd/lab-m3-teardown parent-compare` from
+  `git archive fefb1350` in `golang:1.27.3`):
+
+```json
+{"before_sha256":"1e7a47405d88c1abac0b91e1d4ebcb8554198607104065675d352d667a822e7c","after_sha256":"76a839537d37687d0edfb829b37854a6b521fd50d948125b3216e4ef341f25d7","before_observed_at":"2026-11-19T10:11:13.917948+00:00","after_observed_at":"2026-11-19T10:13:05.004997+00:00","equal_except_observed_at":true}
+```
+
+### Proposed next actions (review decisions, not done here)
+
+1. Decide whether `owned_processes=4`, with the extra process being the
+   preserved object store, is acceptable for B.2r. If it is, correct the
+   runbook's expected value. Either:
+   - expect 3 main processes plus exactly the object-store main process (unit
+     `agents-cloud-local-object-store.service`, UID/GID 61003); or
+   - narrow the payload's pattern to the tool's `ownedCgroups`, with a new
+     payload pin, and add the object store to the payload fixture.
+
+   Then re-send B.2r from step 1 in a new window.
+2. Before the plan, a reviewer may want the object store's argv checked against
+   `ownedText` (a read-only payload change). The r2 `processGuard` refuses at
+   plan time if it matches, so the plan itself would also expose it without
+   mutating anything.
+
+### State left
+
+- **lab02:** exactly as after the morning window. The 18 November installation
+  is running, and node `a29b9f46…` is unrevoked and Ready. The stage
+  `/opt/agents-cloud-lab/m3-teardown-20261118/` holds:
+  - `teardown-2043a18de000/lab-m3-teardown`;
+  - `revocation-decision.json`;
+  - `state/lock`.
+
+  There is no `teardown-r2/`.
+- **Mac:** the 18 November tunnel is closed; the admin session was refreshed at
+  10:11Z; the task key, `known_hosts` and SSH config are still in `$I0/private`
+  (B.3 retirement not done).
