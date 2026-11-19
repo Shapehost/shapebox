@@ -462,7 +462,7 @@ one is missing. None has a default.
 | **M5-H1** | Frozen candidate: `REV_S` (40 hex) after its independent review (G12); and what happens to PR #138 (description updated to that review, or closed as superseded) | B | the commit, the review link, and `update` or `close` for #138 |
 | **M5-H2** | Helper pair and policy: approve `REV_T` (G9) and the helper-pair audit document; the transition policy's `policy_id` (32 hex), `not_before`, `expires_at` (recommended: the W5 window plus 2 h, never more than 24 h), `allow_cgroup_recreation: true` (required: the handoff recreates the helper cgroup) and `audit_evidence_sha256` (the audit document's SHA-256) | B (pair), I.1 (policy) | the values, written by the approver; the delegate never chooses a policy ID or window |
 | **M5-H3** | Guest image and the capacity numbers that G3 computes. **Decided 19 November: `minimal`** ([B.3](#b3-guest-image-the-minimal-linux-candidate)); numbers as merged in G3 for the shape 1 / 512 + 512 / 3072 / 512: fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB ([derivation](#sizing-derivation)) | B.3, G3 | decided |
-| **M5-H4** | Approval of the injected predecessor fault: a filler file on the lab-owned workspace filesystem, created after the source checkpoint and removed right after the refused resume (F.2) | F | `approve` in writing |
+| **M5-H4** | Approval (**amended 19 November**: option D of the [G4 design note](m5-g4-predecessor-fault.md), chosen by the user) of the injected predecessor fault: a temporary XFS project quota on exactly the machine's fleet directory `<workspace>/fleet/<OWNER>` on the G3 lab filesystem. `fault-quota-set.sh` sets that one directory's project ID to 46104 with `PROJINHERIT` and a project hard limit of half the resume's `memory_mib + disk_mib + 64`, right before F.3; `fault-quota-clear.sh` removes the limit and restores the directory's recorded project ID and flags byte for byte right after F.3. Nothing else on the filesystem, and no file or record of the product, is changed | F.2, F.3 | `approve` in writing |
 | **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
 | **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
 | **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
@@ -557,7 +557,7 @@ release A. What differs from the M3 install:
 | --- | --- | --- |
 | `resource_envelope` in the service-install config | absent: `helper.json` has no `resource_policy`, so qualification records no resource envelope and the transition contract and the handoff both refuse | `true`, with the same `resource_policy`, `runtime` and `qualification_reserve` |
 | `helper.json` `resume_retirement_policy` | absent; the installer cannot write it | version 2, `historical_helper_sha256 = HELPER_A`, `historical_provenance_sha256 = ""`, `historical_helper_path = /opt/agents-cloud-services/releases/<HELPER_A>/node-agent`, `contract = current-qualified-helper-before-start-v1` ([contract](../checkpoint-transition-launch.md#current-helper-retirement-prerequisite)); written by the installer (G2), present **before the first qualification** |
-| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`; the directory name predates M5-H3 and is kept because #487 and #483 bind it). The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
+| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`, a directory on that mount, not its own mount: the helper's `ValidateRuntimeWorkspace` refuses a workspace that is the `data_dir` or on another mount, and `FICLONE` copies need one filesystem; [G4 contract](m5-g4-predecessor-fault.md#filesystem-contract-for-g3)). The directory name predates M5-H3 and is kept because #487 and #483 bind it. The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
 | Fleet capacity and qualification reserve | 2 vCPU / 2560 MiB / 12288 MiB, reserve equal | fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / **25472 MiB** (the chain peak at K.1, [sizing](#sizing)); reserve 1 / 1024 / 3584 (one minimal machine) |
 | Users and projects | admin, owner, operator, viewer, foreign owner, foreign | admin (platform administrator, owner of the target project) and operator only; the transition API needs administrator plus project write (`checkpoint-transition-admission.md`) |
 | Template and artifact policy | `linux-desktop` template; one policy (helper = release A `bin/node-agent`) | template `m5-linux-minimal` (`restricted_ipv4_egress`, shape digest `0881026e…`) from the `node-prepare` receipt's `cp_template`; policy **A** with the minimal candidate's `rootfs`/`data_disk` from `minimal-verify.sh`, plus a second policy **B** registered in H.4 (helper = `HELPER_B`; every other artifact equal) |
@@ -829,48 +829,84 @@ prints `owner=<owner> source=discovered` when exactly one store holds the
 checkpoint, or `OWNER=<32 hex>` can be prepended. Pass: one owner, phase
 `source_exited`, revision 1, no resume.
 
-F.2. Under **M5-H4**, and only right after a qualification renewal on A was
-accepted (`observe-qualification.sh`: newest acceptance at most 2 minutes old,
-no challenge pending), create the filler [G4]. The node renews about every
-14 minutes (`internal/nodeclient/qualification.go:265`); a renewal that runs
-while the filler holds the workspace filesystem can fail its smoke run and cost
-the node its Ready state, and then the CP refuses F.3 before the helper ever
-claims. F.2 → F.3 → `fault-clear.sh` takes well under that interval:
+F.2. Under the amended **M5-H4**, and only right after a qualification renewal
+on A was accepted (`observe-qualification.sh`: newest acceptance at most
+2 minutes old, no challenge pending), set the fault [G4]. The node renews about
+every 14 minutes (`internal/nodeclient/qualification.go:265`). The quota is on
+the machine directory only and the qualification lane works in
+`<workspace>/qualification`, so a renewal does not see it; F.2 still starts right
+after one because F.3 needs a Ready node and a renewal racing the window would
+make E.4/F.4's provenance selection ambiguous. F.2 → F.3 → clear takes well under
+the interval. `OWNER` is the manifest's `source.disk_owner_operation_id` (F.1);
+the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:207`):
 
 ```bash
-compose "$E/fault-fill.sh" "$X5/fault-fill.sh" NEED_MIB=<memory_mib + disk_mib + 64 from the template shape>
-send "$E/fault-fill" "$E/fault-fill.sh"
+compose "$E/fault-verify.sh" "$X5/fault-quota-set.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=verify
+send "$E/fault-verify" "$E/fault-verify.sh"           # read-only; must end fault_quota_set_verified
+compose "$E/fault-set.sh" "$X5/fault-quota-set.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=apply
+send "$E/fault-set" "$E/fault-set.sh"                 # must end fault_quota_set
 ```
 
-The payload refuses unless the workspace is the G4 filesystem, prints
-`statfs` before and after, and leaves `Bavail` below the resume's requirement
-(`internal/hostruntime/checkpoint_backend_linux.go:107-121`: XFS, at least
-`memory_mib + disk_mib + 64` MiB free) and above a fixed floor so that small
-journal writes still succeed.
+Why it works ([G4 design note](m5-g4-predecessor-fault.md)): the fleet's
+pre-claim `fleet_capacity` runs `statfs` on the workspace and needs (reserved
+disk + reserve + 768) MiB (`fleet_checkpoint.go:211-225`, `fleet_linux.go:33-38`);
+the post-claim `checkpointSpace` runs `statfs` on the machine directory and needs
+`memory_mib + disk_mib + 64` MiB (`checkpoint_backend_linux.go:107-121`). XFS
+answers `statfs` on a `PROJINHERIT` directory from its project quota, so the limit
+lowers only the second. The payload refuses unless the workspace is a directory on the G3
+filesystem mounted at its parent (XFS, `rw,prjquota`, loop-backed by the G3 image)
+and not a mount of its own, and the directory is a
+root 0700 directory that alone holds this checkpoint, whose manifest names
+`OWNER`, whose record is version 1 `source_exited` revision 1 without resume, and
+whose fsxattr (and that of the mount root, the workspace and the existing `checkpoint-artifacts`
+and `persistent-checkpoints`) is project 0 without `PROJINHERIT`; it also refuses
+unless the workspace has at least `2 × need + 768` MiB available (a necessary
+condition for `fleet_capacity`: the source checkpoint's and the attempt's shares).
+It records the directory's fsxattr lines, inode and direct children under
+`/opt/agents-cloud-lab/m5-g4-fault/<CHECKPOINT>/`, refuses a second run, and
+checks both predicates after setting. A non-zero exit after `set.started`: send
+the clear payload at once and stop.
 
-F.3. Resume once, under **M5-H6(a)**:
+F.3. Resume once, under **M5-H6(a)**, then clear immediately, whatever the result:
 
 ```bash
 "$V" user resume "${C[@]}" --state-dir "$P/state-operator" --request m5-$DAY-resume-1 --project <TARGET> --machine <MACHINE> > "$E/resume-1.json" 2>&1; echo "resume_exit=$?"
-compose "$E/fault-clear.sh" "$X5/fault-clear.sh"; send "$E/fault-clear" "$E/fault-clear.sh"     # immediately, whatever the result
+compose "$E/fault-clear.sh" "$X5/fault-quota-clear.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=apply
+send "$E/fault-clear" "$E/fault-clear.sh"             # must end fault_quota_cleared
+compose "$E/fault-cleared.sh" "$X5/fault-quota-clear.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=verify
+send "$E/fault-cleared" "$E/fault-cleared.sh"         # read-only; must print fault_quota_state=clear and record=cleared
 ```
 
-The helper claims the checkpoint (`manager_claim`), writes
-`<operation>.resume-intent.json` (`manager_intent`), then the backend refuses
-at its space check before any copy, prepared or launched record
-(`persistent_checkpoint_manager.go:345-365`, `checkpoint_backend_linux.go:380`).
-Pass, all of:
+The fleet passes `fleet_capacity`; the helper claims the checkpoint
+(`manager_claim`) and writes `<operation>.resume-intent.json` (`manager_intent`),
+both inside directories that existed before the fault and so stay project 0;
+then `checkpointSpace` refuses on the machine directory before any copy,
+prepared or launched record (`persistent_checkpoint_manager.go:352-363`,
+`checkpoint_backend_linux.go:380`). Pass, all of:
 
 - `observe-ownership.sh`: phase `resume_claimed`, `resume` set, `runtime` and
   `resume_exit` absent;
 - `observe-runtime.sh` with `OPERATION=<the attempt's operation ID>`: no VMM,
   no jailer, and `persistent_ownership_total` with `prepared=0 launched=0`
   (it covers every fleet owner's `persistent-ownership`);
-- the CP shows the attempt failed and the machine not running (record the
-  exact state; G4's tests define the expected one);
-- `fault-clear.sh` removed exactly its own filler and `statfs` is back.
+- the CP still holds the attempt: the machine has desired state `running` and
+  observed state `resuming` (or `resume_refused`) on the resume operation as its
+  current operation, the checkpoint row is `resuming` with that resume command
+  and no resume receipt, and the machine's reservation is held. Retirement
+  admission requires exactly this (`internal/machines/checkpoint_prelaunch.go:17-38`,
+  `checkpoint_resume_retirement.go:76-79`), and only a completed retirement
+  (F.4) moves the machine back to `suspended`
+  (`checkpoint_resume_retirement.go:240`). "Running" here is the CP's desired
+  state, not a launched VM; `observe-runtime.sh` is the evidence that nothing
+  launched. Record the exact rows (`observe-holds.sh`);
+- `fault-quota-clear.sh` printed `owner_fsxattr=restored`, `owner_children=unchanged`,
+  `project_46104=absent` (no block or inode on the filesystem carries the
+  project) and `owner_statfs=whole_filesystem`. Any difference (exit 1) stops
+  the proof; the clear payload may be resent until it succeeds, and refuses once
+  it has.
 
-If the resume launched (machine `running`), the fault did not hold: stop, keep
+If the resume launched (resume receipt recorded and machine observed `running`,
+or a VMM in `observe-runtime.sh`), the fault did not hold: stop, keep
 the machine running, settle by ordinary stop and delete in a later reviewed
 window, and start again from E with a new machine. If any prepared or launched
 evidence exists, the attempt is outside never-launched retirement: stop
@@ -1288,7 +1324,7 @@ window that needs it.
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
 | **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
-| **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it; then CP integration from that refused attempt through retirement, disposal and transition **preparation** (preparation requires the machine still `suspended`/`suspended` with the failed resume as its current operation and no pending disposal, `checkpoint_transition_preparation.go:168-188`). The image is fully allocated (`fallocate`, never sparse), so the lab-owned filesystem cannot overcommit lab02's shared filesystem; its creation and removal are journaled for r4. The filler's floor must leave room for the helper's small journal writes; the runbook runs F.2–F.3 right after a qualification renewal (F.2), and the tests show what a renewal does if it does start while the filler is present. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
+| **G4** | **Fault pair done in PR #483** (option D, amended M5-H4): [design note](m5-g4-predecessor-fault.md); `fault-quota-set.sh`/`fault-quota-clear.sh` with `MODE=apply|verify`; fake-tool tests (bash 3.2, Python 3.9) and the same payloads run unchanged on a real loop XFS with `prjquota`; Go real-XFS tests that a workspace filler is refused before the claim and that the owner-directory quota separates the two checks and restores exactly. **G4b host side done in the review of #483:** a Linux root real-XFS test drives the product `PersistentFleet.Resume` under the quota to `resume_claimed` with the intent and no copy/prepared/launched record (control without the quota reaches the copy), the fault clears byte for byte, and never-launched retirement (v1) completes on that attempt. **Still open (G4b CP side):** an integration test of the CP state that follows (from the code: machine desired `running`, observed `resuming`, checkpoint `resuming`, reservation held, until F.4); v2 retirement admission and delivery accepting it; CP integration from that attempt through retirement, disposal and transition **preparation** (`checkpoint_transition_preparation.go:168-188`). Today `prelaunch_refusal_fixture.py` produces only a **pre**-claim refusal, which retirement cannot use | F | G4b before W3 |
 | **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
 | **G7** | **Done in PR (G7), pins `<pinned at merge>`.** Payloads `scripts/lab/m5_lab02/delivery-stage.sh` (F.0), `deliver.sh` (F.4, F.5, I.2, I.3, I.5, K.2, K.3 and the settlement phases), `handoff-stage.sh` (H.1) and `handoff-run.sh` (H.2, `MODE=recover` for the reviewed `--recover`). Their stable CLI, which G14 calls, is in `scripts/lab/m5_lab02/DELIVERY.md`. Each mutating payload checks the sealed tool (and the handoff config) hash right before it runs it, refuses a rerun, requires the step's M5-H6 token in `GATE` (`h6b`, `h6c`, `h6d`, `h6e`, `h6f`, `h6g`; `settle` for the settlement phases; `recover`), prints no secret, and parses under bash 3.2. Both wrappers now import only the standard library (six helpers copied from `persistent_user_workflow.py`, kept equal by a parity test), so each file is its own closure and runs as `python3 -I -B`. **First real-systemd qualification** (`scripts/lab/run_m5_delivery_systemd.sh`, systemd 257, a disposable privileged container, the installer's own units through `TestM5DeliveryUnitGoldensAreInstallerOutput`, a fake node-agent A/B). It found and fixed five defects that fake-systemd tests could not show: (1) a successful oneshot with `RemainAfterExit=no` is garbage-collected and its exit reads as 0, so every successful delivery waited 780 s and was retained as uncertain. The override now uses `RemainAfterExit=yes`, and the wrapper stops only the recorded, completed oneshot. (2) `LoadCredential` prints as `[unprintable]`, so the evidence delivery (I.2) always refused. It is now compared in typed D-Bus form. (3) A `Type=simple` start returns before exec, so the executable check after restoring the daemon (and after the handoff's target start) raced `systemd-executor`. Both now wait a bounded time. (4) The handoff wrote the target node-agent through the caller's umask: under `umask 077` it was `0500`, so UID 61002 failed with 203/EXEC **after admission reopened**. The mode is now set explicitly. (5) With the node unit loaded (for example enabled), `StartLimitBurst=5`/300 s survives `daemon-reload` on systemd 255 and 257 alike (probed on both), and every delivery starts the unit twice, so the I chain's third daemon restore would hit `start-limit-hit`. The wrapper now runs `reset-failed` before each start it issues. Delivery wall time in the container was 0.55–0.78 s with a fake CLI; W3 still measures it on lab02 (`delivery_wall_ms`). **Review** (same PR): the reset must not hide a crash loop, so the wrapper refuses a node daemon with `NRestarts` ≠ 0 before any change (an explicit start or `reset-failed` sets it to 0 and each automatic restart increments it; probed on 255.4 and 257.13), and a restored daemon must still be the same process 2 s after exec; a pass (`tool_exit=0`) now also requires the node's typed receipt for exactly the request (`node_receipt=typed`, `delivery_pass=true`; otherwise exit 4); the parity test binds every module-level name the copied helpers use; and the real-systemd suite also runs on systemd 255 (`M5_SYSTEMD_IMAGE=ubuntu:24.04`; 9/9, 6/6 and 9/9 on 255.4 and 257.13). With the 2 s settle check, container delivery wall time is 2.7–3.0 s | F.4 | W3 |
@@ -1352,7 +1388,8 @@ file is its whole closure.
 | `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
-| other `scripts/lab/m5_lab02/*.sh` (G4) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/fault-quota-set.sh` | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/fault-quota-clear.sh` | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
@@ -1381,7 +1418,7 @@ file is its whole closure.
   delivery wrapper allowlist (`checkpoint_transition_delivery.py:27-29,76-95`),
   the service installer's helper config (`internal/serviceinstall/apply.go:455-475`)
   and units (`units.go`), the resume claim order
-  (`persistent_checkpoint_manager.go:345-365`) and space check
+  (`persistent_checkpoint_manager.go:352-371`) and space check
   (`checkpoint_backend_linux.go:107-121`).
 - G1, in a disposable `golang:1.27.3` container from `git ls-files` of this
   revision: `go vet ./internal/userclient`, `go test ./internal/userclient

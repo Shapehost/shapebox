@@ -369,11 +369,11 @@ func (b *checkpointVersionBuffer) Write(p []byte) (int, error) {
 	return b.buffer.Write(p)
 }
 
-func startCheckpointPersistentSession(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, artifactRoot string) (persistentBackend, error) {
+func startCheckpointPersistentSession(ctx context.Context, p Profile, id, commandSHA string, m checkpoint.Manifest, artifactRoot string, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (persistentBackend, error) {
 	if !m.Valid() || !operationPattern.MatchString(id) || !digestPattern.MatchString(commandSHA) || persistentNetworkMode(p) != m.Source.NetworkMode || m.Resources != p.RuntimeShape() || !checkpointProfileMatches(p, m) {
 		return nil, ErrInvalid
 	}
-	current, e := CurrentCheckpointCompatibility(ctx, p)
+	current, e := observe(ctx, p)
 	if e != nil || current != m.Compatibility {
 		return nil, ErrRecoveryRequired
 	}

@@ -88,7 +88,7 @@ func TestCheckpointSnapshotOutputPinsOnlyOwnedRegularInode(t *testing.T) {
 	}
 }
 func TestCheckpointRestoreRejectsInvalidBindingBeforeFilesystem(t *testing.T) {
-	_, e := startCheckpointPersistentSession(context.Background(), Profile{}, "", "", checkpoint.Manifest{}, "/not-a-checkpoint")
+	_, e := startCheckpointPersistentSession(context.Background(), Profile{}, "", "", checkpoint.Manifest{}, "/not-a-checkpoint", CurrentCheckpointCompatibility)
 	if e != ErrInvalid {
 		t.Fatalf("invalid restore reached filesystem: %v", e)
 	}
