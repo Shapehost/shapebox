@@ -1,6 +1,8 @@
 # Lab02 M5 step 5: installed same-boot checkpoint transition proof
 
-Status: **reviewed plan only; not runnable at `ebe43da0`.** This runbook turns
+Status: **independently reviewed plan only; not runnable at `ebe43da0`.** The
+[review corrections](#review-corrections-19-november) changed B.2, the timing of
+H and I, the human gates and the gap list. This runbook turns
 [step 5 of the execution order](milestone-execution-order.md#serialized-lab02-sequence)
 into one ordered procedure for a lab-operator delegate, in the form of the
 [M3 fresh-cycle runbook](m3-lab02-fresh-cycle.md). Several steps need tooling
@@ -59,8 +61,9 @@ installation ([section](m3-lab02-fresh-cycle.md#fresh-cycle-2-teardown-the-19-no
 The coordinator's lab gate recorded at 16:46 UTC on 19 November that r3 was
 applied (manifest `0950696e…`, database dropped), its observation had
 `absent_failures=0`, and the parent comparison was equal. That is a status
-note, not the report; the report is the input. This runbook starts only
-after:
+note, not the report; the report
+([`m3-lab02-fresh-cycle2-teardown-2026-11-19.md`](../reports/m3-lab02-fresh-cycle2-teardown-2026-11-19.md),
+PR #479) is the input. This runbook starts only after:
 
 - the r3 teardown report says applied and independently observed, with no
   CP/node/helper unit, no `/etc/agents-cloud-services`,
@@ -127,21 +130,31 @@ node runs the same relays and qualification.
 ### B.1 Two source revisions
 
 `release-build` compiles with `-trimpath -buildvcs=false -ldflags=-buildid=`
-and embeds no version (`internal/releasebuild/build.go:231`). Two releases of
-the same commit under two version strings therefore have byte-identical
-`node-agent` binaries, which is not a helper change. The proof needs two
-commits:
+and embeds no version in any binary (`internal/releasebuild/build.go:231`). Two
+releases of the same commit under two version strings therefore have
+byte-identical `node-agent` binaries, which is not a helper change. The version
+and the source commit are written only into the supply-chain files:
+`THIRD_PARTY_NOTICES` (`internal/releasebuild/notices.go:16`) and one
+`sbom/<binary>.spdx.json` per binary (`internal/releasebuild/sbom.go:188-203`),
+which also carry each binary's SHA-256 and size. The proof needs two commits:
 
 - **`REV_S`** (source, helper A): one reviewed integration commit that
-  contains every merge above **and** the merged gap PRs G1–G8. It is frozen
+  contains every merge above **and** the merged gap PRs G1–G8 and G14. It is frozen
   for the whole step. The independent review of `REV_S` is the "frozen M5
   candidate review" (G12, M5-H1).
 - **`REV_T`** (target, helper B): exactly one reviewed commit **whose parent is
   `REV_S`** and whose diff only adds a build marker under `cmd/node-agent/`
-  (G9). The release built from it differs from release A in `bin/node-agent`
-  only. The delegate checks this on the two signed manifests (B.2): every
-  other file value, including `bin/guest-agent`, `bin/control-plane` and
-  `bin/vmctl`, is equal. A difference elsewhere stops B.
+  (G9). The marker must be **linked into the binary** (a value that an existing
+  `node-agent` code path reads); a file the compiler ignores, or a symbol the
+  linker drops as dead code, leaves `HELPER_B = HELPER_A`. The release built
+  from `REV_T` differs from release A in `bin/node-agent` and in the
+  version-bearing supply-chain files only. The delegate checks this on the two
+  signed manifests and archives (B.2): every other file, including
+  `bin/guest-agent`, `bin/control-plane`, `bin/control-plane-recovery`,
+  `bin/vmctl` (and so the `.vmctl` companion, a copy of it) and the packaged
+  `share/` files, is equal in hash, size and mode; and the supply-chain files
+  are equal once the version, source commit and node-agent hash and size are
+  normalized. Anything else stops B.
 
 This is deliberately the smallest honest helper pair. It proves the transition
 protocol and lifecycle on real KVM. It does not prove that a behavioural
@@ -156,22 +169,50 @@ twice, unchanged except for these values:
 | --- | --- | --- |
 | `REV` | `REV_S` | `REV_T` |
 | `VER` | `v0.0.0-lab+m5.<REV_S8>` | `v0.0.0-lab+m5.<REV_T8>` |
-| merge check list in C.1 | add `f5327853 92e441b4 aaacc278 07182a4e 55158d7f e296ba79` and the G1–G8 merges | as A, plus `git rev-parse REV_T^ = REV_S` and `git diff --name-only REV_S REV_T` = the G9 file only |
+| merge check list in C.1 | add `f5327853 92e441b4 aaacc278 07182a4e 55158d7f e296ba79` and the G1–G8 and G14 merges | as A, plus `git rev-parse REV_T^ = REV_S` and `git diff --name-only REV_S REV_T` = the G9 file only |
 | Mac `vmctl-darwin` | built from `REV_S` | not built (B's `vmctl` is never used) |
 
 Each build uses its own disposable key inside its own `--network none`
 container, as in C.1. Record both archive, manifest, signature, companion and
-public-key hashes. Then compare the manifests:
+public-key hashes. Then compare the two builds (both are this run's own
+outputs; the script only reads them). A plain "only `bin/node-agent` differs"
+check cannot pass: `THIRD_PARTY_NOTICES` and all five `sbom/*.spdx.json` embed
+the version and source commit, so they always differ
+([B.1](#b1-two-source-revisions)). The check therefore requires an exact
+differing set and normalizes the supply-chain files:
 
 ```bash
-/usr/bin/python3 -c 'import json,sys
-a,b=(json.load(open(p)) for p in sys.argv[1:3]); fa={f["path"]:f["sha256"] for f in a["files"]}; fb={f["path"]:f["sha256"] for f in b["files"]}
-d=sorted(k for k in fa.keys()|fb.keys() if fa.get(k)!=fb.get(k)); print("differs", d); sys.exit(d!=["bin/node-agent"])' \
-  "$RA/build-a/agents-cloud-$VER_A-linux-amd64.manifest.json" "$RB/build-a/agents-cloud-$VER_B-linux-amd64.manifest.json"; echo "manifest_cmp=$?"
+cat > "$E/manifest-cmp.py" <<'PY'
+import json, sys, tarfile
+da, db, va, vb = sys.argv[1:5]
+def load(d, v):
+    base = "%s/agents-cloud-%s-linux-amd64" % (d, v)
+    m = json.load(open(base + ".manifest.json"))
+    return m, {f["path"]: (f["sha256"], f["size"], f["mode"]) for f in m["files"]}, tarfile.open(base + ".tar.gz")
+ma, fa, ta = load(da, va); mb, fb, tb = load(db, vb)
+names = ("control-plane", "control-plane-recovery", "guest-agent", "node-agent", "vmctl")
+supply = {"THIRD_PARTY_NOTICES"} | {"sbom/%s.spdx.json" % n for n in names}
+d = sorted(k for k in fa.keys() | fb.keys() if fa.get(k) != fb.get(k))
+print("differs", d)
+na, nb = fa["bin/node-agent"], fb["bin/node-agent"]
+ok = fa.keys() == fb.keys() and set(d) == {"bin/node-agent"} | supply and na[0] != nb[0]
+subs = [(vb, va), (mb["source_commit"], ma["source_commit"]), (nb[0], na[0]),
+        ("Shipped binary, %d bytes" % nb[1], "Shipped binary, %d bytes" % na[1])]
+for p in sorted(supply):
+    x = ta.extractfile(p).read().decode(); y = tb.extractfile(p).read().decode()
+    for s, r in subs:
+        y = y.replace(s, r)
+    print(p, "normalized_equal" if x == y else "DIFFERS"); ok = ok and x == y
+print("helper_a", na[0]); print("helper_b", nb[0]); sys.exit(0 if ok else 1)
+PY
+/usr/bin/python3 -I "$E/manifest-cmp.py" "$RA/build-a" "$RB/build-a" "$VER_A" "$VER_B" > "$E/manifest-cmp.txt"; echo "manifest_cmp=$?"
 ```
 
-Pass: `differs ['bin/node-agent']`, `manifest_cmp=0`. `HELPER_A` and
-`HELPER_B` are the two `bin/node-agent` values.
+Pass: `manifest_cmp=0`; `differs` lists exactly `THIRD_PARTY_NOTICES`,
+`bin/node-agent` and the five `sbom/*.spdx.json`; each supply-chain file
+`normalized_equal`. `HELPER_A` and `HELPER_B` are the printed
+`helper_a`/`helper_b` values (distinct by the check). G11 commits this script
+with a pin, so the window runs the pinned file rather than this listing.
 
 Deliver and verify each release on lab02 with
 [C.2](m3-lab02-fresh-cycle.md#c2-deliver-and-verify-the-release-on-lab02)
@@ -191,6 +232,16 @@ need a first build and template on lab02 and is not recommended for the first
 run. The capacity question in [G3](#gap-list-prerequisite-prs-in-order)
 applies to either image.
 
+Whichever image is chosen must carry release A's `guest-agent` (built from
+`REV_S`), because the continuity probe (G8) runs through guest exec and needs
+the current exec protocol, including the #434 long-running exec jobs that
+required a rootfs rebuild. The fresh-cycle candidate satisfies this only if it
+is rebuilt from release A in W1; reusing the 19 November candidate
+(`candidate-tdhzf2wX`) is not allowed, because `REV_S` contains newer source.
+The desktop shape (`memory_mib` 2048, `disk_mib` 6144) is what makes every
+capture, copy and space check in this runbook large (F.2, G3, G4); the time
+those copies take on lab02 also feeds the I timing budget.
+
 ## Human inputs
 
 The delegate records each answer verbatim in the phase's report and stops if
@@ -202,8 +253,8 @@ one is missing. None has a default.
 | **M5-H2** | Helper pair and policy: approve `REV_T` (G9) and the helper-pair audit document; the transition policy's `policy_id` (32 hex), `not_before`, `expires_at` (recommended: the W5 window plus 2 h, never more than 24 h), `allow_cgroup_recreation: true` (required: the handoff recreates the helper cgroup) and `audit_evidence_sha256` (the audit document's SHA-256) | B (pair), I.1 (policy) | the values, written by the approver; the delegate never chooses a policy ID or window |
 | **M5-H3** | Guest image (recommended: fresh desktop candidate, B.3) and the capacity numbers that G3 computes (fleet `disk_mib`, `memory_mib`, qualification reserve, workspace filesystem size) | B.3, G3 | `desktop` or `minimal`, and the numbers as merged in G3 |
 | **M5-H4** | Approval of the injected predecessor fault: a filler file on the lab-owned workspace filesystem, created after the source checkpoint and removed right after the refused resume (F.2) | F | `approve` in writing |
-| **M5-H5** | Approval of each gap PR (G2–G11) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
-| **M5-H6** | Go-ahead for each **irreversible** step, in writing, at the step: (a) the retirement of the claimed attempt (F.4; the attempt can never resume); (b) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (c) the transition admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)); (d) the final cleanup (K.3; fences the machine to deleted) | F.4, H.2, I.4, K.3 | `go` per step |
+| **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
+| **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
 | **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
@@ -235,8 +286,9 @@ no sandbox for lab commands). Its general stop conditions apply, plus:
   (timeout, transport error, wrapper receipt not `command_exit: 0`): stop,
   keep the work directory, **never** start a new delivery run for the same
   operation without a review decision ([settlement](#settlement-and-stop-table));
-- the preparation (I.2) older than 8 minutes before admission (I.4) is sent:
-  stop before I.4 (the CP refuses after 9 minutes);
+- any of the [I.2–I.5 deadlines](#timing-of-i2i5) missed (the preparation's
+  9 minutes, or the target qualification acceptance's 15 minutes): stop at the
+  next step boundary; never send the next step late;
 - a continuity check fails (J.2, K.1): record the failure, do **not** retry,
   and continue only with the typed settlement steps (J–K) under M5-H6;
 - a `4429 capacity` or capacity refusal at any admission: record and stop;
@@ -327,11 +379,19 @@ E.2. Start the continuity probe [G8] from the Mac:
 ```
 
 `start` generates a 32-byte nonce on the Mac (0600, never sent elsewhere),
-starts one transient guest unit that keeps the nonce and a counter only in a
-shell variable (RAM; no file), and writes a disk marker file with a random
-body. `probe` returns guest `boot_id`, the unit's PID and start ticks, the
-counter, an HMAC of a fresh challenge under the nonce (so the nonce never
-crosses the wire), the marker SHA-256 and the guest clock.
+starts one transient guest unit that keeps the nonce and a counter only in
+process memory (no file, not even on the guest's `/run` tmpfs), and writes a
+disk marker file with a random body. The nonce crosses the authenticated exec
+channel **exactly once**, in `start`, in the exec environment (guest exec has
+no stdin: `internal/guestprotocol/protocol.go:47-55`); never in argv, a unit
+property or a file. The unit must leave the exec's process group (as the
+existing counter does with `systemd-run`,
+`scripts/lab/managed_checkpoint_fixture.py:68-69`), because guest exec kills
+the whole group when the command returns
+(`internal/guestprotocol/server_linux.go:276-278`). `probe` returns guest
+`boot_id`, the unit's PID and start ticks, the counter, an HMAC of a fresh
+challenge under the nonce (so the nonce never crosses the wire again), the
+marker SHA-256 and the guest clock.
 
 E.3. Confirm with `observe-qualification.sh` that the node has a current
 accepted qualification on helper A with a provenance capture, and that no
@@ -363,7 +423,13 @@ F.1. `observe-ownership.sh` [G5] prints the protected
 `<workspace>/checkpoint-artifacts/<CHECKPOINT>.ownership.json` and the
 manifest. Pass: phase `source_exited`, revision 1, no resume.
 
-F.2. Under **M5-H4**, create the filler [G4]:
+F.2. Under **M5-H4**, and only right after a qualification renewal on A was
+accepted (`observe-qualification.sh`: newest acceptance at most 2 minutes old,
+no challenge pending), create the filler [G4]. The node renews about every
+14 minutes (`internal/nodeclient/qualification.go:265`); a renewal that runs
+while the filler holds the workspace filesystem can fail its smoke run and cost
+the node its Ready state, and then the CP refuses F.3 before the helper ever
+claims. F.2 → F.3 → `fault-clear.sh` takes well under that interval:
 
 ```bash
 compose "$E/fault-fill.sh" "$X5/fault-fill.sh" NEED_MIB=<memory_mib + disk_mib + 64 from the template shape>
@@ -376,7 +442,7 @@ The payload refuses unless the workspace is the G4 filesystem, prints
 `memory_mib + disk_mib + 64` MiB free) and above a fixed floor so that small
 journal writes still succeed.
 
-F.3. Resume once:
+F.3. Resume once, under **M5-H6(a)**:
 
 ```bash
 "$V" user resume "${C[@]}" --state-dir "$P/state-operator" --request m5-$DAY-resume-1 --project <TARGET> --machine <MACHINE> > "$E/resume-1.json" 2>&1; echo "resume_exit=$?"
@@ -403,7 +469,7 @@ window, and start again from E with a new machine. If any prepared or launched
 evidence exists, the attempt is outside never-launched retirement: stop
 ([settlement](#settlement-and-stop-table)).
 
-F.4. Retirement (helper A), under **M5-H6(a)**. Write the input from F.3's
+F.4. Retirement (helper A), under **M5-H6(b)**. Write the input from F.3's
 ownership output and E.3's provenance digest:
 
 ```json
@@ -429,8 +495,12 @@ the daemon restored with the same unit hash, helper PID unchanged, and
 `observe-ownership.sh` shows version 2, phase `resume_retryable`, one retired
 attempt.
 
-F.5. Disposal of the retired attempt's copy (helper A; recommended before the
-handoff, so that no predecessor disposal is needed after it):
+F.5. Disposal of the retired attempt's copy, under **M5-H6(c)** (helper A;
+recommended before the handoff, so that no predecessor disposal is needed after
+it; preparation refuses while a disposal is pending,
+`internal/machines/checkpoint_transition_preparation.go:188`). The refused
+attempt never wrote a copy, so the disposal releases the CP's copy reservation
+and records the helper's typed disposal; it deletes no bytes:
 
 ```bash
 "$V" user checkpoint-resume-dispose "${C[@]}" "${A[@]}" --request m5-$DAY-dispose --project <TARGET> --machine <MACHINE> \
@@ -471,7 +541,12 @@ helper unit has a drop-in. The tool runs as `python3 -B -E -s`, not `-I`,
 because `-I` drops the script directory from `sys.path` and the closure would
 not import.
 
-H.2. Under **M5-H6(b)**, run the handoff once:
+H.2. Under **M5-H6(d)**, and only right after a qualification renewal on A
+was accepted (newest acceptance at most 2 minutes old, no challenge pending),
+run the handoff once. A renewal's smoke microVM runs inside the helper cgroup;
+if one is running, the handoff refuses *after* freezing the cgroup ("Active KVM
+workload prevents handoff", `checkpoint_transition_handoff.py`, `no_kvm`), and
+the frozen state then needs the reviewed `--recover`:
 
 ```bash
 compose "$E/handoff-run.sh" "$X5/handoff-run.sh" WORK=handoff-$DAY; send "$E/handoff-run" "$E/handoff-run.sh"
@@ -493,8 +568,12 @@ reopened ([handoff runbook](checkpoint-transition-handoff.md#interrupted-runs)).
 
 H.3. Target qualification. The restarted node reports a new generation and
 qualifies automatically. Pass, within 10 minutes: `vmctl user nodes` shows
-Ready; `observe-qualification.sh` shows a new `TARGET_CHALLENGE` with root and
-lane helper `HELPER_B`, resource envelope, provenance capture.
+Ready; `observe-qualification.sh` shows a new accepted challenge with an epoch
+above the source's, root and lane helper `HELPER_B`, resource envelope,
+provenance capture. This challenge proves B qualified; it is **not**
+`TARGET_CHALLENGE`. Its acceptance is valid for 15 minutes and is renewed, so
+the evidence names the challenge that is newest at I.2
+([timing](#timing-of-i2i5)).
 
 H.4. Register artifact policy B (helper = `HELPER_B`, all else equal to A,
 from the B.2 manifest, never hand-typed) with `vmctl user
@@ -504,8 +583,54 @@ the transition, and policy A stays.
 
 ### I. Transition (window W5, part 1)
 
-The preparation lives 9 minutes. I.2–I.4 run back to back; prepare the input
-files before I.2.
+I.1 may run any time inside the policy window. I.2–I.5 are one timed chain,
+run by the G14 driver, under one **M5-H6(e)** given before I.2.
+
+#### Timing of I.2–I.5
+
+Two clocks bound the chain:
+
+- **Preparation: 9 minutes.** The CP stores the preparation with
+  `expires_at = now + 9 min` (`internal/machines/checkpoint_transition_preparation.go:241`);
+  acceptance (I.3) and admission (I.4) must land before it.
+- **Target qualification acceptance: 15 minutes, usually the tighter one.** The
+  evidence binds one target challenge. Its acceptance is valid for 15 minutes
+  (`internal/enrollment/qualification.go:165`), and the helper refuses once
+  `valid_until` has passed (`internal/hostruntime/checkpoint_transition_provenance.go:81`).
+  It checks this when it assembles the evidence (I.2,
+  `checkpoint_transition_evidence.go:129`) and twice in the launch (I.5,
+  `checkpoint_transition_launch_linux.go:154,213`). The node renews when less
+  than a minute is left (`internal/nodeclient/qualification.go:265`), so a
+  challenge is the newest for about 14 minutes. A renewal does not invalidate
+  the old acceptance early, but nothing extends it.
+
+So:
+
+1. `TARGET_CHALLENGE` is chosen **at I.2**, not at H.3: the newest accepted
+   challenge on B, from `observe-qualification.sh` (G5 prints `accepted_at` and
+   `valid_until`). I.2 starts only if that acceptance is at most 2 minutes old
+   and no renewal is pending; otherwise wait for the next renewal. Starting
+   right after a renewal also keeps the next renewal's smoke microVM out of the
+   chain for about 12 minutes.
+2. The chain needs three node-agent deliveries (I.2, I.3, I.5), each of which
+   stops and restarts the node daemon, plus three CP calls and one command
+   hash. W3's two deliveries (F.4, F.5) measure the delivery cost on lab02
+   through the real `compose`/`send` path; record each one's wall time. W5 may
+   start only if three measured deliveries, plus a launch allowance for the
+   full-disk target copy, fit in 10 minutes. Otherwise stop and redesign
+   (for example, run the deliveries from one lab02-side payload).
+3. The driver checks the clock before each step and stops at a step boundary,
+   without retry, if I.4 would be sent more than 7 minutes after I.3's prepare,
+   or if I.5 would start with less than the measured launch allowance plus
+   2 minutes left before `valid_until`. A stop before I.4 leaves no admission,
+   only an expired preparation (stop table). A stop between I.4 and I.5 leaves
+   an admitted transition that was never delivered; it is settled through the
+   typed `checkpoint-transition-terminal` `never_launched` and disposal phases
+   (G4's and G14's tests must show that path works after the target acceptance
+   has expired).
+
+By hand, with IDs copied between `vmctl` outputs and payload variables, the
+chain does not reliably fit, so it is not run by hand.
 
 I.1. Approve the transition policy (M5-H2), as the administrator:
 
@@ -524,7 +649,9 @@ I.1. Approve the transition policy (M5-H2), as the administrator:
 I.2. Evidence. Selectors (`version: 1`, `node_id`, `manifest` from E.4,
 `prior_ownership` = the F.5 `resume_retryable` ownership from `vmctl user
 checkpoint`'s `retry_ownership`, `policy` = I.1's, `source_challenge_id` =
-`SOURCE_CHALLENGE`, `target_challenge_id` = `TARGET_CHALLENGE`):
+`SOURCE_CHALLENGE`, `target_challenge_id` = `TARGET_CHALLENGE` chosen as in
+[timing](#timing-of-i2i5) step 1). The steps below show what the G14 driver
+does at each step; they are not typed by hand:
 
 ```bash
 /usr/bin/python3 "$U" "$P/selectors.json" <stage>/selectors.json
@@ -549,8 +676,8 @@ send "$E/deliver-accept" "$E/deliver-accept.sh"
 
 Pass: `execution_authorized: false`; the accept receipt `command_exit: 0`.
 
-I.4. Admission, under **M5-H6(c)**, no later than 8 minutes after I.3's
-timestamp:
+I.4. Admission (covered by **M5-H6(e)**), no later than 7 minutes after I.3's
+prepare timestamp:
 
 ```bash
 "$V" user checkpoint-transition-resume "${C[@]}" "${A[@]}" --request m5-$DAY-transition --project <TARGET> --machine <MACHINE> \
@@ -569,7 +696,8 @@ compose "$E/deliver-launch.sh" "$X5/deliver.sh" NODE_SHA=<HELPER_B> COMMAND=chec
 send "$E/deliver-launch" "$E/deliver-launch.sh"
 ```
 
-Pass: receipt `command_exit: 0` and `delivery_completed`.
+Pass: receipt `command_exit: 0` and `delivery_completed`, finished before
+`TARGET_CHALLENGE`'s `valid_until`.
 
 ### J. Continuity and ordinary observation (window W5, part 2)
 
@@ -603,7 +731,7 @@ suspend` / `resume`, new request names), then `m5_continuity.py probe` and
 binds the target generation; the transition payload is dropped on the
 ordinary resume ([launch doc](../checkpoint-transition-launch.md#delivery-and-durable-recovery)).
 
-K.2. Collect the old capture:
+K.2. Collect the old capture, under **M5-H6(f)**:
 
 ```bash
 "$V" user checkpoint-transition-collect "${C[@]}" "${A[@]}" --request m5-$DAY-collect --project <TARGET> --checkpoint <CHECKPOINT> \
@@ -615,7 +743,7 @@ Pass: receipt `command_exit: 0`; only the old capture/copy allocation is
 released; the successor and current disk allocations stay.
 
 K.3. Stop the machine (ordinary `vmctl user stop`), then, under
-**M5-H6(d)**, final cleanup:
+**M5-H6(g)**, final cleanup:
 
 ```bash
 "$V" user checkpoint-transition-cleanup "${C[@]}" "${A[@]}" --request m5-$DAY-cleanup --project <TARGET> --machine <MACHINE> \
@@ -651,7 +779,8 @@ workspace), and its workspace drain check knows no transition directories.
 Teardown needs **r4** (G10): drafted after D (it binds this installation's
 journal and receipts, as r3 bound 19 November's), reviewed, built twice
 byte-identical, pinned. Its human inputs are M5-H7 (revocation), M5-H8
-(database) and M5-H9 (secrets). It runs on the **same boot** as I.4.
+(database) and M5-H9 (secrets), and its apply needs **M5-H6(h)** after the plan
+review. It runs on the **same boot** as I.4.
 
 ## Settlement and stop table
 
@@ -665,7 +794,8 @@ byte-identical, pinned. Its human inputs are M5-H7 (revocation), M5-H8
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
-| I.2–I.3 refused, or preparation expired | no admission, nothing launched | a new preparation is allowed after review (new request names); evidence again if the target challenge changed |
+| I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline | no admission, nothing launched | a new preparation is allowed after review (new request names), with new evidence on the then-newest target challenge |
+| driver stopped between I.4 and I.5 on a deadline, or I.5 refused because the target acceptance expired before launch | admitted transition, never delivered or refused before launch | `checkpoint-transition-terminal` `never_launched`, then the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)); no second transition in this run |
 | I.5 uncertain (no receipt, lost reply) | admitted transition, launch unknown | the node's lookup-only replay of the **same** checkpoint and command hash (a new wrapper run, reviewed); then, if not running, `checkpoint-transition-terminal`/`-ambiguous` and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `--recover` after inspection; lookup-first replay of the same operation |
@@ -680,20 +810,31 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | M5 install tool (`scripts/lab/m5_lab02_install.py`, or a parameterised M3 tool) and its runbook rows: `resource_envelope: true`, the G2 policy, the G4 workspace filesystem, capacity and qualification reserve sized for the whole chain with a test that reproduces the CP's reservation arithmetic for E.4 → F → I.4 → K.1 (the 19 November `disk_mib` 12288 with a 6144 MiB disk shape and 6144 MiB snapshots is unlikely to hold source checkpoint + target copy + successor capture), admin and operator only, M5-H10. Then its pin PR from B's outputs (as P-7) | install | W2 |
-| **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
-| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
+| **G3** | M5 install tool (`scripts/lab/m5_lab02_install.py`, or a parameterised M3 tool) and its runbook rows: `resource_envelope: true`, the G2 policy, the G4 workspace filesystem, capacity and qualification reserve sized for the whole chain with a test that reproduces the CP's reservation arithmetic for E.4 → F → I.4 → K.1 (the 19 November `disk_mib` 12288 with a 6144 MiB disk shape and 6144 MiB snapshots is unlikely to hold source checkpoint + target copy + successor capture), admin and operator only, M5-H10. The G4 filesystem size follows from the same arithmetic plus `checkpointSpace`'s doubled capture requirement (`2 × (memory_mib + disk_mib + 64)` MiB free at each suspend, `checkpoint_backend_linux.go:107-121`) and the qualification lane's own use; it must fit lab02's free space, measured read-only in W1 (no lab02 storage figure is in the repository today). Then its pin PR from B's outputs (as P-7) | install | W2 |
+| **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it; then CP integration from that refused attempt through retirement, disposal and transition **preparation** (preparation requires the machine still `suspended`/`suspended` with the failed resume as its current operation and no pending disposal, `checkpoint_transition_preparation.go:168-188`). The image is fully allocated (`fallocate`, never sparse), so the lab-owned filesystem cannot overcommit lab02's shared filesystem; its creation and removal are journaled for r4. The filler's floor must leave room for the helper's small journal writes; the runbook runs F.2–F.3 right after a qualification renewal (F.2), and the tests show what a renewal does if it does start while the filler is present. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
+| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
-| **G7** | Delivery and handoff payloads: `deliver.sh` (stage the delivery wrapper and its closure once, write a 0600 `delivery.json` from prepended values, one run per new work directory, print the receipt; `python3 -B -E -s`, not `-I`), `handoff-stage.sh`/`handoff-run.sh` (H.1/H.2). Plus the **first real-systemd qualification** of both wrappers (disposable systemd container) against the units the current installer emits: the node unit now has `SuccessExitStatus`/`RestartPreventExitStatus` (#472) and the helper `Requires=agents-cloud-network.service`; the handoff was tested before both; both wrappers have only fake-systemd or container tests ("Actual same-unit execution must be qualified on the isolated lab before relying on it"). Pin rows for the wrappers and their 6-file import closure, which no runbook pins today | F.4 | W3 |
-| **G8** | `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
-| **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build-marker file under `cmd/node-agent/`, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged | B | W1 |
+| **G7** | Delivery and handoff payloads: `deliver.sh` (stage the delivery wrapper and its closure once, write a 0600 `delivery.json` from prepended values, one run per new work directory, print the receipt; `python3 -B -E -s`, not `-I`), `handoff-stage.sh`/`handoff-run.sh` (H.1/H.2). Plus the **first real-systemd qualification** of both wrappers (disposable systemd container) against the units the current installer emits: the node unit now has `SuccessExitStatus`/`RestartPreventExitStatus` (#472) and the helper `Requires=agents-cloud-network.service`; the handoff was tested before both; both wrappers have only fake-systemd or container tests ("Actual same-unit execution must be qualified on the isolated lab before relying on it"). Pin rows for the wrappers and their 6-file import closure, which no runbook pins today. `deliver.sh` prints each delivery's wall time, which sets the [I timing budget](#timing-of-i2i5) | F.4 | W3 |
+| **G8** | `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
+| **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read by an existing code path; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged | B | W1 |
 | **G10** | Teardown r4 for this installation: bind its journal and receipts (drafted after D); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G4 filesystem (unmount, detach, remove); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
-| **G11** | M5 pins PR: fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
-| **G12** | Frozen candidate review of `REV_S` (after G1–G8 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
+| **G11** | M5 pins PR: commits the B.2 `manifest-cmp.py` as `scripts/lab/m5_manifest_compare.py` with a test against two real `release-build` outputs, and fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
+| **G12** | Frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
+| **G14** | Transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 
-Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G12 (freeze `REV_S`) →
-G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
+Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G12 (freeze
+`REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
+
+The dependencies allow parallel dispatch:
+
+| Wave | PRs (each its own branch on the integration branch, own review) | Depends on |
+| --- | --- | --- |
+| 1 | **G2** installer `resume_retirement_policy` (Go); **G6** `vmctl checkpoint command-hash` (Go); **G5** observation payloads; **G8** continuity probe; **G4** fault design note + root tests (no installer change yet) | none; no file overlap between them |
+| 2 | **G7** delivery/handoff payloads + real-systemd qualification against the units G2's installer emits; **G3** M5 install tool (needs G2 and G4's filesystem contract) | G2 (both), G4 (G3) |
+| 3 | **G14** transition chain driver | G5, G6, G7 |
+| 4 | **G12** frozen review of `REV_S`; then **G9** `REV_T` and audit document | all Go and script PRs above |
+| 5 | W1 (B) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |
 
 ### Non-blocking follow-ups found while preparing this runbook
 
@@ -718,6 +859,8 @@ None of the M5 payloads exist yet. G11 fills this table.
 | --- | --- |
 | `scripts/lab/m5_lab02/*.sh` (G5, G7, G4) | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
+| `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
+| `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_delivery.py` and closure | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_handoff.py` and closure | `<pinned at merge>` |
@@ -739,3 +882,52 @@ None of the M5 payloads exist yet. G11 fills this table.
   userclient tests passed. Natively with Go 1.27.3, the new test fails with the
   old `terminal_id` tag restored and passes with the fix.
 - No lab access; nothing was sent to lab02.
+
+## Review corrections (19 November)
+
+An independent review of PR #480 at `28326657` checked every cited source line
+again on `ebe43da0` and changed the plan as follows. No lab access.
+
+1. **B.2 manifest check could never pass.** `THIRD_PARTY_NOTICES` and every
+   `sbom/<binary>.spdx.json` embed the version and source commit
+   (`notices.go:16`, `sbom.go:188-203`), so "only `bin/node-agent` differs" was
+   false for every pair. Replaced with an exact differing set plus normalized
+   supply-chain comparison. The script was run against synthetic builds: it
+   passes a valid pair, and fails when `node-agent` is identical or `vmctl`
+   differs.
+2. **G9 marker must change the binary.** An ignored file or an unreferenced
+   symbol leaves `HELPER_B = HELPER_A`.
+3. **The I chain is bounded by the target acceptance (15 minutes), not only by
+   the preparation (9 minutes).** `TARGET_CHALLENGE` is chosen at I.2, not H.3.
+   Timing rules, measured delivery cost from W3, and a scripted driver (new
+   **G14**) replace the hand-run chain. M5-H6's admission go is given once
+   before I.2.
+4. **Qualification renewals (about every 14 minutes) collide with F.2 and H.2.**
+   The filler can fail a renewal, and a renewal's smoke microVM makes the handoff
+   refuse after freezing. Both steps now start right after a renewal.
+5. **Human gates.** Added explicit go-aheads for the faulted resume (F.3, the
+   durable claim), the disposal (F.5), the collection (K.2) and the r4 apply.
+6. **Continuity probe.** The nonce has to cross the exec channel once, at
+   `start` (guest exec has no stdin); the probe unit has to leave the exec
+   process group.
+7. **Gap list.** G3 sizing includes the doubled capture space check and a
+   measured lab02 free-space figure; G4 adds full allocation, CP integration
+   through preparation, and renewal behaviour; G5 prints acceptance validity;
+   G11 commits the compare script; G12 waits for G14. A dispatch table groups
+   the PRs into waves.
+
+The claims checked and left as they were: #138's diff against integration is
+empty and its base and main are contained. The M3 install has no
+`resource_envelope`, and `generatedHelperConfig` cannot write
+`resume_retirement_policy`; v2 also requires `qualification_reserve` and
+`resource_policy` (`internal/localhelper/config.go:65`). The claim → intent →
+space-check order holds. The retirement, evidence and capture-order checks are
+as cited. Every reboot path refuses v3 (`internal/hostruntime/reboot_v3.go:30`).
+The handoff config schema, the unit and preflight rewrite rules and the
+`python3 -I` closure problem are as cited: the handoff tool and the delivery
+wrapper both import `persistent_user_workflow` at top level, which pulls in
+four fixtures. Checkpoints do not use the object store: the local
+checkpoint-artifact store needs no publication backend. G1 is correct:
+`internal/httpapi/checkpoint_transition_recovery_request.go:107-111` is the only
+server decoder, and no other client in the repository (Go, Python, shell,
+docs) sends `terminal_id` for these routes.
