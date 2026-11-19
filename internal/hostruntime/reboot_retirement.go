@@ -274,7 +274,10 @@ func (g RecoveryGraph) wellFormed() bool {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
 			return false
 		}
-		if n.Transition != nil && (g.Version != RebootRegistrationVersion3 || !n.Transition.valid(members)) {
+		// A transition binding must name two set members. Versions 1 and 2
+		// carry no set (validGenerationRole), so members is empty and no
+		// version 1 or 2 node can carry a binding.
+		if n.Transition != nil && !n.Transition.valid(members) {
 			return false
 		}
 		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || (n.Kind != "network" && n.Kind != "qualification-network")) {
