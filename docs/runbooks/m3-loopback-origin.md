@@ -337,7 +337,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `m1-restart-cp.sh` (mutating, not sent) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating, not sent) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
 | `observe-revoked.sh` (read-only; `SINCE` prepended; new, not sent) | `55d85cab510c9eb593d33df885702e46cbaa7683d93d36ae13b36ed36b27ab79` |
-| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `DB` selection) | `<pinned at merge>` |
+| `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `DB` selection) | `b1953f7bdc1e65724f68bb66f24e620d73bf74ab53fc484d8c88d9485bece476` |
 | `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
 | `operator/gate-watch.sh` (read-only; changed: memory-headroom gate) | `7f807067d1ee863a1c9d2d4c2aed4ce7cf7fe8bfcaf7f6ffb73c8bbecd420d63` |
@@ -347,7 +347,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/m1_live.py` (follow-on B; new) | `3dd6b742d1e770794c687dda0bef834ab4c9811bc4517d96ccd260d3ab24e2f5` |
 | `operator/node_revoke.py` (step C, irreversible; new, not run) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-terminal.sh` `DB` tests) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-terminal.sh` `DB` tests) | `daea38844472d7da66a049f323518ebde0dad5ce09b504d7091ee1bfcd034dc4` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
@@ -362,7 +362,8 @@ optional `DB=ac_m3_<12 hex>` to `observe-terminal.sh`. With the old database kep
 by the step-4 teardown (H2 = `keep`), two `ac_m3_` databases exist; the payload
 then reads the one named in the fresh installation's `cp-prepare` receipt
 (`database.name`). Without `DB` it still requires exactly one. Its row and the
-test file's row are `<pinned at merge>` until the pins follow-up. The bytes sent
+test file's row were pinned at merge `a28fd4d6` of PR #452 (head `917b7760`) and
+verified against the files at that merge commit. The bytes sent
 once for rerun 8 (`observe-terminal.sh` `3eacb8c4…`, test file `335485db…`) stay
 at merge `0ef22cd9` as that observation's provenance.
 

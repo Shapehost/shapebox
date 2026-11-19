@@ -997,29 +997,29 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 ## Pins of the committed fresh-cycle files
 
 Payloads and helpers added for this sequence (`scripts/lab/m3_lab02_fresh/`)
-and the test file. Each `<pinned at merge>` is filled by the pins PR (P-2) from
-the merged files.
+and the test file. Pinned from merge `a28fd4d6` of PR #452 (head `917b7760`,
+after its review fixes) and verified against the files at that merge commit.
 
 | File | SHA-256 |
 | --- | --- |
-| `teardown-stage.sh` | `<pinned at merge>` |
-| `teardown-run.sh` | `<pinned at merge>` |
-| `teardown-observe.sh` (read-only) | `<pinned at merge>` |
-| `release-stage.sh` | `<pinned at merge>` |
-| `release-verify.sh` | `<pinned at merge>` |
-| `desktop-stage.sh` | `<pinned at merge>` |
-| `desktop-admission.sh` | `<pinned at merge>` |
-| `desktop-build.sh` | `<pinned at merge>` |
-| `candidate-verify.sh` (read-only) | `<pinned at merge>` |
-| `install-stage.sh` | `<pinned at merge>` |
-| `install-seal.sh` | `<pinned at merge>` |
-| `install-tool.sh` | `<pinned at merge>` |
-| `fetch.sh` (read-only; secret output for `bootstrap-token`) | `<pinned at merge>` |
-| `node-plan.sh` | `<pinned at merge>` |
-| `node-apply.sh` | `<pinned at merge>` |
-| `tunnel-supervisor.sh` (Mac) | `<pinned at merge>` |
-| `bootstrap_redeem.py` (Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m3_lab02_fresh.py` | `<pinned at merge>` |
+| `teardown-stage.sh` | `fad905172ca9298c5c82fb2ad802782a8773b530db0d3bf0614de602bfac355b` |
+| `teardown-run.sh` | `c051d7f55c425fb4ed536ff29b2b6098c5a3f14636fd91b8b20daed12d94f912` |
+| `teardown-observe.sh` (read-only) | `c4a5ea65b9feb7666bd687001588bca35d33db3dafd8b99061d2361dd26abf0b` |
+| `release-stage.sh` | `8460c6d7e2ac2f375d798ef3687596279abe791d0bb0de1028e4f6db6e977281` |
+| `release-verify.sh` | `d61ccf2f826652198ba6fd21ed6b30588e587114680eddad97143d2f8cc7e5ac` |
+| `desktop-stage.sh` | `252cccbebcddb3c67db57d82bbfd686b5b272334cc4f7a739fd9ee6af466f23e` |
+| `desktop-admission.sh` | `3e6144e70c73943f281a5d4448514d3d8e1180dc946c3b9309827334e440f9f6` |
+| `desktop-build.sh` | `e3912dc7278ee418d85811aebab5cf5cd73486104964a119caa17172dbb9a0a5` |
+| `candidate-verify.sh` (read-only) | `c6894a0110f2e31095782786b70dda1ced0362f080ff76274631540f0526647e` |
+| `install-stage.sh` | `9a391d4a941d77a9b2b343626b4913a5c720d838f54769b47fd75431fab6adca` |
+| `install-seal.sh` | `8277857e70d1306b9c5a35e85f9cc67c8e0fcf1feb4a85e801a6aa31116c5a59` |
+| `install-tool.sh` | `e30df3e6cd2dcb9adcf5e9509249115a60c1c00b3e5556babd7d3bff306b666f` |
+| `fetch.sh` (read-only; secret output for `bootstrap-token`) | `2493f341f6fa291989a7d1c2001982677f73aa3a7e6f7a37e8d12699fa031ab9` |
+| `node-plan.sh` | `4c9705496a08f6c722b6ee4c16a7c7e293d4b985cabc1e1af0491dffccb82619` |
+| `node-apply.sh` | `90004c6e8585e40349cf3ffa13462d79b3e57dadfc6fb7314c9cb92cab822bea` |
+| `tunnel-supervisor.sh` (Mac) | `27d241174c6f688bb998ae61b0a232afcc177f47d2c8a107b9142a77d2977a6a` |
+| `bootstrap_redeem.py` (Mac) | `623044933e3440f164233a41806a936ee251f7d30b1739c12c33b04412e55617` |
+| `scripts/lab/test_m3_lab02_fresh.py` | `0267dbbb2d28120295cf22e947e13d8891e44c75d79563a2381cf939da7dff67` |
 
 Unchanged pins used here: the QGA payloads and operator helpers in
 [m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
