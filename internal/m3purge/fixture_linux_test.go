@@ -197,7 +197,7 @@ func (f *fixture) writeArchive(name string, state bool, extra func(map[string][]
 	for _, a := range anchors {
 		f.mk(d(".", 0, 0, 0o700), a)
 	}
-	b := Binding{Anchors: anchors, InventoryPrefixes: map[string]string{}, JournalSHA256: strings.Repeat("1", 64), DumpSHA256: strings.Repeat("2", 64)}
+	b := Binding{Anchors: anchors, InventoryPrefixes: map[string]string{}, JournalSHA256: strings.Repeat("1", 64), DumpSHA256: digest([]byte("PGDMP"))}
 	m := m3teardown.Manifest{Version: 2, Scope: teardownScope, Installation: name, Hostname: m3teardown.Hostname, VMUUID: m3teardown.VMUUID, BootID: m3teardown.BootID,
 		Revocation: "revoked", Database: "drop", Journal: m3teardown.JournalBinding{SHA256: b.JournalSHA256, Lines: 57},
 		CPAccount: m3teardown.AccountSpec{Name: m3teardown.CPUser, UID: cpID, GID: cpID, Gecos: m3teardown.CPGecos, Home: m3teardown.NoHome, Shell: m3teardown.NoLogin}}

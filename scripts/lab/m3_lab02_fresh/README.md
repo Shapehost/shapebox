@@ -50,8 +50,10 @@ Mac side:
 - `mac-secret-purge.py observe|plan|apply` — H3′ part M: the allowlisted,
   journaled purge of the retired 19 November operator secrets in
   `agents-cloud-tools/m3-lab02-install-20261119-retired` (passwords, bootstrap
-  token, ticket copy, task SSH private key, CLI sessions). `/usr/bin/python3 -I`
-  (3.9) only; it refuses otherwise.
+  token, ticket copy, task SSH private key, `state-*/session.json`). It never
+  moves files, and plan/apply refuse while any of those names is still in
+  `m3-lab02-install-20261119/private` (H10). `/usr/bin/python3 -I` (3.9) only;
+  it refuses otherwise.
 - `bootstrap_redeem.py` — the single `POST /v1/bootstrap` redemption. Needs a
   Python with TLS 1.3 (uv `python3.12`), run with `-I` (it refuses otherwise); it
   ignores every proxy setting.

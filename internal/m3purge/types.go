@@ -90,6 +90,10 @@ type Plan struct {
 	Anchors        []AnchorState        `json:"anchors"`
 	Before         map[string]Inventory `json:"anchors_before"`
 	Retained       []RetainedAnchor     `json:"retained_anchors"`
+	// TeardownState is the teardown's whole state directory (lock, manifest,
+	// step records, database dump, receipt), kept as evidence and required
+	// unchanged before the first removal and after the last.
+	TeardownState Inventory `json:"teardown_state"`
 }
 
 // RemovedFile is one completed removal.

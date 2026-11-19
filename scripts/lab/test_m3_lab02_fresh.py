@@ -870,6 +870,8 @@ class RelocatedPurge(Relocated):
         self.write(self.at(data + '/service-agent/certificate-recovery-' + 'a' * 64 + '.json'), secret_text + ' recovery')
         self.write(self.at(data + '/service-agent/certificate-recovery-' + 'g' * 64 + '.json'), 'not a match')
         self.write(self.at(data + '/service-agent/.identity-12x'), 'not a match')
+        self.write(self.at(data + '/service-agent/.certificate-recovery-4711'), secret_text + ' tmp recovery')
+        self.write(self.at(data + '/service-agent/.certificate-recovery-47x'), 'not a match')
         os.makedirs(str(self.at(anchors[1] + '/install-tool')))
 
     def test_observe_lists_identities_tags_secrets_and_withholds_ticket_hashes(self):
@@ -890,15 +892,17 @@ class RelocatedPurge(Relocated):
         self.assertIn('certificate-recovery-' + 'a' * 64 + '.json class=node-certificate-recovery', out)
         self.assertIn('certificate-recovery-' + 'g' * 64 + '.json\n', out)
         self.assertIn('service-agent/.identity-12x\n', out)
-        self.assertIn('secret_matches=5\n', out)
+        self.assertIn('service-agent/.certificate-recovery-4711 class=node-certificate-recovery', out)
+        self.assertIn('service-agent/.certificate-recovery-47x\n', out)
+        self.assertIn('secret_matches=6\n', out)
         self.assertEqual(out.count('retained='), 4)
         self.assertIn('MISSING complete.json', out)
-        self.assertTrue(out.endswith('secret_matches=5\n'), out[-200:])
+        self.assertTrue(out.endswith('secret_matches=6\n'), out[-200:])
         # After a purge the tags are gone.
         for rel in ('control-plane-configuration/private/server-key.pem', 'input-configuration/ticket'):
             os.unlink(str(self.at(ANCHORS19[0] + '/' + rel)))
         os.unlink(str(self.at(ANCHORS19[2] + '/server-ca/ca-key.pem')))
-        for rel in ('identity.json', 'certificate-recovery-' + 'a' * 64 + '.json'):
+        for rel in ('identity.json', 'certificate-recovery-' + 'a' * 64 + '.json', '.certificate-recovery-4711'):
             os.unlink(str(self.at(ANCHORS19[3] + '/service-agent/' + rel)))
         self.assertTrue(self.send('purge-observe.sh', {'WHEN': 'after'}).stdout.endswith('secret_matches=0\n'))
 
@@ -927,6 +931,7 @@ class MacSecretPurge(unittest.TestCase):
                  'bootstrap.token': 'tok', 'node.ticket': 'ticket', 'm3-forward-key': 'PRIVATE KEY',
                  'm3-forward-key.pub': 'ssh-ed25519 AAAA', 'm3-guest-known-hosts': 'hosts', 'task-guest-ssh.conf': 'conf',
                  'server-ca.pem': 'ca', 'fetch-token.sh': '#!/bin/sh\n', 'state-admin/session.json': 'cookie',
+                 'state-admin/.lock': '', 'state-admin/request-operator-m3-20261119-quota.json': '{"key":"k"}',
                  'state-admin/nested/cache.json': 'c2', 'state-viewer/session.json': 'cookie2'}
         for rel, text in files.items():
             p = self.dir / rel
@@ -942,7 +947,7 @@ class MacSecretPurge(unittest.TestCase):
         self.tmp.cleanup()
 
     REMOVED = ['admin.password', 'bootstrap.token', 'foreign-owner.password', 'm3-forward-key', 'node.ticket',
-               'operator.password', 'state-admin/nested/cache.json', 'state-admin/session.json', 'state-viewer/session.json']
+               'operator.password', 'state-admin/session.json', 'state-viewer/session.json']
 
     def listing(self):
         out = set()
@@ -961,6 +966,9 @@ class MacSecretPurge(unittest.TestCase):
         self.assertEqual(self.listing(), before - set(self.REMOVED))
         self.assertIn('m3-forward-key.pub', rc['kept'])
         self.assertIn('state-admin/nested', rc['kept'])
+        # Only the session is a CLI credential: request records, the lock and other state stay.
+        for kept in ('state-admin/.lock', 'state-admin/request-operator-m3-20261119-quota.json', 'state-admin/nested/cache.json'):
+            self.assertIn(kept, rc['kept'])
         # Idempotent.
         self.assertEqual(self.mod.apply(str(self.dir), str(self.state), sha)[0], rsha)
         with self.assertRaises(self.mod.Refused):
@@ -1108,7 +1116,7 @@ class MacSecretPurge(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertIn(' withheld node.ticket class=enrollment-ticket', result.stdout)
         self.assertNotIn(hashlib.sha256(b'ticket').hexdigest(), result.stdout)
-        self.assertTrue(result.stdout.endswith('secret_matches=9\n'))
+        self.assertTrue(result.stdout.endswith('i1_private_matches=0\nsecret_matches=8\n'), result.stdout)
         for secret in ('pw-admin', 'PRIVATE KEY', 'cookie'):
             self.assertNotIn(secret, result.stdout)
         result = subprocess.run(['/usr/bin/python3', '-I', str(MAC_PURGE), 'plan', '--dir', str(self.dir), '--state', str(self.state)],
@@ -1119,7 +1127,116 @@ class MacSecretPurge(unittest.TestCase):
         self.assertIn('keep file m3-forward-key.pub', result.stdout)
         self.assertIn('kept_secret_like fetch-token.sh', result.stdout)
         sha_line = result.stdout.strip().splitlines()[-1]
-        self.assertRegex(sha_line, r'^plan_sha256=[0-9a-f]{64} removals=9$')
+        self.assertRegex(sha_line, r'^plan_sha256=[0-9a-f]{64} removals=8$')
+
+
+    def i1_private(self, files):
+        private = self.home / '.local/share/agents-cloud-tools/m3-lab02-install-20261119/private'
+        for rel, text in files.items():
+            p = private / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            os.chmod(str(p), 0o600)
+        return private
+
+    def test_refuses_while_allowlisted_files_are_still_in_i1_private(self):
+        # Non-secret installation files there are fine (the 19 November layout).
+        private = self.i1_private({'server-ca.pem': 'ca', 'role-owner.json': '{}', '.lock': '', 'fetch-token.sh': '#!/bin/sh\n',
+                                   'state-admin/.lock': '', 'state-admin/request-operator-x.json': '{}'})
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        for rel in ('admin.password', 'bootstrap.token', 'node.ticket', 'state-owner/session.json'):
+            with self.subTest(rel):
+                self.i1_private({rel: 'secret'})
+                before = self.listing()
+                with self.assertRaises(self.mod.Refused) as cm:
+                    self.mod.apply(str(self.dir), str(self.state), sha)
+                self.assertIn(rel, str(cm.exception))
+                self.assertNotIn('secret', str(cm.exception).replace('secret_', ''))
+                self.assertEqual(self.listing(), before)
+                self.assertFalse((self.state / 'steps').exists())
+                self.assertTrue((private / rel).exists())
+                os.unlink(str(private / rel))
+        self.i1_private({'viewer.password': 'pw'})
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.home / 'other-state'))
+        self.assertFalse((self.home / 'other-state').exists())
+        lines = self.mod.observe_leftovers()
+        self.assertEqual(lines, ['still_in_i1_private account-password viewer.password', 'i1_private_matches=1'])
+        # A symlinked $I1/private is refused, not followed.
+        os.unlink(str(private / 'viewer.password'))
+        os.rename(str(private), str(private) + '.real')
+        os.symlink(str(private) + '.real', str(private))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.observe_leftovers()
+        os.unlink(str(private))
+        os.rename(str(private) + '.real', str(private))
+        self.mod.apply(str(self.dir), str(self.state), sha)
+
+    def test_directory_swapped_around_a_secret_during_apply_refuses(self):
+        # The same inode, moved into a replacement directory after the whole-directory check:
+        # only the per-directory identity check (descriptors from D down) sees it.
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        real_unlink = os.unlink
+        fired = {}
+
+        def unlink(p, *a, **k):
+            real_unlink(p, *a, **k)
+            if not fired:
+                fired['x'] = True
+                v = self.dir / 'state-viewer'
+                os.mkdir(str(self.dir / 'state-viewer.new'), 0o700)
+                os.rename(str(v / 'session.json'), str(self.dir / 'state-viewer.new/session.json'))
+                os.rename(str(v), str(self.dir / 'state-viewer.old'))
+                os.rename(str(self.dir / 'state-viewer.new'), str(v))
+        with mock.patch.object(self.mod.os, 'unlink', unlink):
+            with self.assertRaises(self.mod.Refused) as cm:
+                self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertIn('state-viewer', str(cm.exception))
+        self.assertTrue((self.dir / 'state-viewer/session.json').exists())
+        self.assertFalse((self.state / 'receipt.json').exists())
+
+    def test_unlink_acts_on_the_verified_directory_not_the_path(self):
+        # The directory is swapped after its descriptor was opened and checked: the verified
+        # inode (now under state-viewer.old) is the one removed; the replacement at the old
+        # path is untouched, and the final check refuses.
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        real_lstat = os.lstat
+        looks = {'n': 0}
+
+        def lstat(p, *a, **k):
+            st = real_lstat(p, *a, **k)
+            if k.get('dir_fd') is not None and p == 'session.json':
+                looks['n'] += 1
+                if looks['n'] == 4:  # 1-3: state-admin's three looks; 4: state-viewer's first
+                    v = self.dir / 'state-viewer'
+                    os.rename(str(v), str(self.dir / 'state-viewer.old'))
+                    os.mkdir(str(v), 0o700)
+                    (v / 'session.json').write_text('other')
+            return st
+        with mock.patch.object(self.mod.os, 'lstat', lstat):
+            with self.assertRaises(self.mod.Refused):
+                self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertEqual((self.dir / 'state-viewer/session.json').read_text(), 'other')
+        self.assertFalse((self.dir / 'state-viewer.old/session.json').exists())
+        self.assertFalse((self.state / 'receipt.json').exists())
+
+    def test_change_after_verify_refuses(self):
+        # A chmod to the same mode after the hash: inode, size and links are unchanged,
+        # only ctime shows it.
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        real_write = self.mod.write_new
+
+        def write_new(path, v):
+            out = real_write(path, v)
+            if path.endswith('000.intent.json'):
+                time.sleep(0.01)
+                os.chmod(str(self.dir / 'admin.password'), 0o600)
+            return out
+        with mock.patch.object(self.mod, 'write_new', write_new):
+            with self.assertRaises(self.mod.Refused) as cm:
+                self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertIn('changed after it was verified', str(cm.exception))
+        self.assertTrue((self.dir / 'admin.password').exists())
 
 
 class RelocatedRelease(Relocated):

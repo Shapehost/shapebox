@@ -138,7 +138,7 @@ func run(args []string, out io.Writer, env *m3purge.Env) error {
 		return enc.Encode(map[string]any{
 			"installation": p.Installation, "plan": m3purge.StateDir + "/plan.json", "plan_sha256": sha, "plan_boot_id": p.PlanBootID,
 			"teardown": p.Teardown, "removals": rows, "removal_count": len(rows), "kept_secret_like_names": p.KeptSecretLike,
-			"anchors": as, "retained_anchors": rs, "applied": false,
+			"anchors": as, "retained_anchors": rs, "teardown_state_paths": len(p.TeardownState), "applied": false,
 		})
 	case "apply":
 		if err := only("plan-sha256"); err != nil {

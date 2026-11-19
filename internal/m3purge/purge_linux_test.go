@@ -201,10 +201,26 @@ var tamperCases = []struct {
 		b, _ := os.ReadFile(p)
 		os.WriteFile(p, []byte(strings.Replace(string(b), `"mode":384`, `"mode":256`, 1)), 0o600)
 	}},
+	{"teardown database dump changed", func(f *fixture) {
+		p := f.p(TeardownState + "/" + teardownDump)
+		os.Chmod(p, 0o600)
+		os.WriteFile(p, []byte("PGDMQ"), 0o600)
+		os.Chmod(p, 0o400)
+	}},
+	{"teardown database dump removed", func(f *fixture) { os.Remove(f.p(TeardownState + "/" + teardownDump)) }},
+	{"teardown state gained a file", func(f *fixture) {
+		os.WriteFile(f.p(TeardownState+"/steps/99-extra.json"), []byte("{}\n"), 0o600)
+	}},
 	{"teardown running", nil}, // an exclusive flock held by another process (see exclusiveLock)
 	{"secret held open", func(f *fixture) { f.held = append(f.held, f.p(expectedRemovals[8])) }},
 	{"mount under an anchor", func(f *fixture) {
 		f.env.Mounts = func() ([]string, error) { return []string{"/", f.p(AnchorsOf(Installation)[2] + "/server-ca")}, nil }
+	}},
+	{"mount under the teardown state", func(f *fixture) {
+		f.env.Mounts = func() ([]string, error) { return []string{"/", f.p(TeardownState + "/steps")}, nil }
+	}},
+	{"mount under the purge stage", func(f *fixture) {
+		f.env.Mounts = func() ([]string, error) { return []string{"/", f.p(Stage + "/state")}, nil }
 	}},
 	{"other filesystem type", func(f *fixture) {
 		f.env.FSType = func(string) (int64, error) { return 0x794c7630, nil } // overlayfs
@@ -240,8 +256,8 @@ func TestTamperingBeforePlanRefuses(t *testing.T) {
 			if tc.name == "teardown running" {
 				stop := exclusiveLock(t, f.p(TeardownState+"/"+teardownLock))
 				defer stop()
-			} else if tc.name == "retained anchor changed" {
-				t.Skip("plan records the retained anchors; a change is only observable after plan")
+			} else if tc.name == "retained anchor changed" || tc.name == "teardown state gained a file" {
+				t.Skip("plan records the retained anchors and the teardown state; a change is only observable after plan")
 			} else {
 				tc.do(f)
 			}
@@ -337,12 +353,31 @@ func TestTamperedPlanRefuses(t *testing.T) {
 	if _, err := f.apply(strings.Repeat("c", 64)); err == nil {
 		t.Fatal("accepted an unreviewed plan sha")
 	}
+	// A plan whose reviewed kept-secret-like list hides a name is refused too.
+	_, p = f.mustPlanAgain()
+	p.KeptSecretLike = []string{"/etc/.agents-cloud-recovery-m3-20261119/control-plane-configuration/private/hidden.key"}
+	os.Remove(f.p(StateDir + "/" + planName))
+	sha = f.writeRecord(StateDir+"/"+planName, p)
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "differs from what the teardown records") {
+		t.Fatalf("apply of a plan with an edited kept list: %v", err)
+	}
+	if ok, _ := exists(f.p(StateDir + "/" + stepsDirName + "/000.intent.json")); ok {
+		t.Fatal("intent written for an edited plan")
+	}
+}
+
+// mustPlanAgain clears a refused plan's state and plans again.
+func (f *fixture) mustPlanAgain() (string, *Plan) {
+	f.t.Helper()
+	os.RemoveAll(f.p(StateDir))
+	return f.mustPlan()
 }
 
 func TestOptionalAndPatternSecrets(t *testing.T) {
 	f := newFixture(t, func(sh map[string][]node) {
 		sh[m3teardown.NodeState] = append(sh[m3teardown.NodeState], fl(".identity-12345", nodeID, nodeID, 0o600, "tmp key"),
 			fl("certificate-recovery.json", nodeID, nodeID, 0o600, "pending"), fl("private-key.bak", nodeID, nodeID, 0o600, "unknown"),
+			fl(".certificate-recovery-678", nodeID, nodeID, 0o600, "tmp recovery"),
 			fl("certificate-recovery-"+strings.Repeat("A", 64)+".json", nodeID, nodeID, 0o600, "upper"))
 		sh[m3teardown.ConfigRoot] = append(sh[m3teardown.ConfigRoot], fl("publication-credentials.json", 0, 0, 0o600, "creds"),
 			fl("old-ticket", 0, 0, 0o600, "not the ticket"))
@@ -355,6 +390,7 @@ func TestOptionalAndPatternSecrets(t *testing.T) {
 	sa := "/var/lib/agents-cloud/.recovery-m3-20261119/service-agent/"
 	for path, class := range map[string]string{
 		sa + ".identity-12345": "node-identity", sa + "certificate-recovery.json": "node-certificate-recovery",
+		sa + ".certificate-recovery-678": "node-certificate-recovery",
 		"/etc/.agents-cloud-recovery-m3-20261119/services-configuration/publication-credentials.json": "publication-credentials",
 	} {
 		if got[path] != class {
@@ -369,7 +405,7 @@ func TestOptionalAndPatternSecrets(t *testing.T) {
 	if !reflect.DeepEqual(p.KeptSecretLike, []string{"/etc/.agents-cloud-recovery-m3-20261119/services-configuration/old-ticket", sa + "private-key.bak"}) {
 		t.Fatalf("kept secret-like %v", p.KeptSecretLike)
 	}
-	if len(p.Removals) != len(expectedRemovals)+3 {
+	if len(p.Removals) != len(expectedRemovals)+4 {
 		t.Fatalf("%d removals", len(p.Removals))
 	}
 }
@@ -774,6 +810,34 @@ func TestMidApplyChangesRefuse(t *testing.T) {
 			}
 		}},
 		{"later secret deleted", "after-sync:2", func(f *fixture) { os.Remove(f.p(expectedRemovals[3])) }, nil},
+		{"secret opened after the pre-flight holder check", "after-intent:3", func(f *fixture) {
+			f.held = append(f.held, f.p(expectedRemovals[3]))
+			f.t.Cleanup(f.hold())
+		}, func(t *testing.T, f *fixture) {
+			if _, err := os.Lstat(f.p(expectedRemovals[3])); err != nil {
+				t.Fatal("a held file was removed")
+			}
+			if ok, _ := exists(f.p(stepFile(3, "done"))); ok {
+				t.Fatal("completion recorded for a held file")
+			}
+		}},
+		{"teardown dump changed during the purge", "after-sync:4", func(f *fixture) {
+			p := f.p(TeardownState + "/" + teardownDump)
+			os.Chmod(p, 0o600)
+			os.WriteFile(p, []byte("PGDMQ"), 0o600)
+			os.Chmod(p, 0o400)
+		}, func(t *testing.T, f *fixture) {
+			if ok, _ := exists(f.p(StateDir + "/" + receiptName)); ok {
+				t.Fatal("receipt written")
+			}
+		}},
+		{"retained anchor changed during the purge", "after-sync:4", func(f *fixture) {
+			os.WriteFile(f.p("/etc/.agents-cloud-recovery-m3-20261118/control-plane-configuration/server-ca.pem"), []byte("other"), 0o644)
+		}, func(t *testing.T, f *fixture) {
+			if ok, _ := exists(f.p(StateDir + "/" + receiptName)); ok {
+				t.Fatal("receipt written")
+			}
+		}},
 		{"kept file changed before the receipt", "before-receipt", func(f *fixture) {
 			os.WriteFile(f.p("/etc/.agents-cloud-recovery-m3-20261119/control-plane-configuration/server-ca.pem"), []byte("other"), 0o644)
 		}, func(t *testing.T, f *fixture) {

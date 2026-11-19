@@ -33,6 +33,7 @@ func TestSecretsTable(t *testing.T) {
 		{"node-identity", "/var/lib/agents-cloud/service-agent", `re:\.identity-[0-9]+`, "node_account"},
 		{"node-certificate-recovery", "/var/lib/agents-cloud/service-agent", "certificate-recovery.json", "node_account"},
 		{"node-certificate-recovery", "/var/lib/agents-cloud/service-agent", `re:certificate-recovery-[0-9a-f]{64}\.json`, "node_account"},
+		{"node-certificate-recovery", "/var/lib/agents-cloud/service-agent", `re:\.certificate-recovery-[0-9]+`, "node_account"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("secrets table\n got %v\nwant %v", got, want)
@@ -45,13 +46,21 @@ func TestSecretsTable(t *testing.T) {
 }
 
 func TestSecretMatchIsWholeName(t *testing.T) {
-	var id, rec Secret
+	var id, rec, tmp Secret
 	for _, s := range Secrets() {
 		if s.Pattern != "" && s.Class == "node-identity" {
 			id = s
 		}
-		if s.Pattern != "" && s.Class == "node-certificate-recovery" {
+		if s.Pattern != "" && s.Class == "node-certificate-recovery" && rec.Pattern == "" {
 			rec = s
+		} else if s.Pattern != "" && s.Class == "node-certificate-recovery" {
+			tmp = s
+		}
+	}
+	for rel, want := range map[string]bool{".certificate-recovery-123": true, ".certificate-recovery-": false, ".certificate-recovery-1.json": false,
+		"certificate-recovery-123": false, "a/.certificate-recovery-1": false} {
+		if tmp.match(rel) != want {
+			t.Fatalf("%q: %v", rel, !want)
 		}
 	}
 	for rel, want := range map[string]bool{".identity-1": true, ".identity-": false, "x.identity-1": false, ".identity-1x": false, "a/.identity-1": false} {

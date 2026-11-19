@@ -401,6 +401,9 @@ func (e *Env) Apply(_ context.Context, sha string) (*Receipt, error) {
 	if !reflect.DeepEqual(ret, p.Retained) {
 		return nil, errors.New("a retained (m3-20261118) anchor changed since plan")
 	}
+	if ts, err := e.teardownState(d); err != nil || !reflect.DeepEqual(ts, p.TeardownState) {
+		return nil, fmt.Errorf("the teardown state changed since plan (%v)", err)
+	}
 	if err = e.checkAnchors(p, states, invs, gone, maybe); err != nil {
 		return nil, err
 	}
@@ -459,6 +462,9 @@ func (e *Env) Apply(_ context.Context, sha string) (*Receipt, error) {
 	}
 	if !reflect.DeepEqual(ret, p.Retained) {
 		return nil, errors.New("a retained (m3-20261118) anchor changed during the purge")
+	}
+	if ts, err := e.teardownState(d); err != nil || !reflect.DeepEqual(ts, p.TeardownState) {
+		return nil, fmt.Errorf("the teardown state changed during the purge (%v)", err)
 	}
 	if err = e.checkAnchors(p, states, invs, all, nil); err != nil {
 		return nil, err

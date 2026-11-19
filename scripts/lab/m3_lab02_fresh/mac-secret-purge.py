@@ -15,8 +15,13 @@ D must be exactly ~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-re
 outside D. Only regular, single-link files whose names the allowlist (SECRET_RULES)
 matches are removed; every other path is kept and listed, and anything unexpected (a
 symlink, a hardlink, a special file, a path or identity that changed since plan) refuses
-before the first removal. Nothing is overwritten: see the runbook for what unlink does on
-APFS (snapshots, Time Machine).
+before the first removal. Each file is unlinked by name through a descriptor of its
+directory, after its identity is checked again through that descriptor. Plan and apply
+also refuse while any allowlisted name is still in the installation's
+~/.local/share/agents-cloud-tools/m3-lab02-install-20261119/private ($I1/private): this
+helper never moves files, so a purge that left those copies behind would be partial.
+observe lists them (names only). Nothing is overwritten: see the runbook for what unlink
+does on APFS (snapshots, Time Machine).
 """
 import argparse
 import hashlib
@@ -28,6 +33,7 @@ import sys
 
 TOOLS = os.path.join('.local', 'share', 'agents-cloud-tools')
 NAME = 'm3-lab02-install-20261119-retired'
+I1_PRIVATE = os.path.join('m3-lab02-install-20261119', 'private')
 RETAINED = '20261118'
 VERSION = 1
 MAX_FILE = 64 << 20
@@ -39,7 +45,9 @@ SECRET_RULES = (
     ('bootstrap-token', r'bootstrap\.token'),
     ('enrollment-ticket', r'node\.ticket'),
     ('task-ssh-private-key', r'm3-forward-key'),
-    ('cli-session', r'state-[A-Za-z0-9_-]+/(?:[^/]+/)*[^/]+'),
+    # The CLI session (cookie and CSRF token, internal/userclient). The request records
+    # beside it hold idempotency keys and request bodies, not credentials: they are kept.
+    ('cli-session', r'state-[a-z][a-z-]*/session\.json'),
 )
 SECRET_LIKE = re.compile(r'(?i)(key|token|ticket|secret|passw|credential|session|cookie)')
 
@@ -85,8 +93,11 @@ def sha256_fd(fd, size):
     return h.hexdigest()
 
 
-def record(path, rel):
-    st = os.lstat(path)
+def record(path, rel, dir_fd=None, times=None):
+    """The identity of one path (sha256 for a file), without following a link. With
+    dir_fd, path is a name in that directory. times receives the hashed file's
+    (st_ctime_ns, st_mtime_ns)."""
+    st = os.lstat(path, dir_fd=dir_fd)
     r = {'dev': st.st_dev, 'ino': st.st_ino, 'uid': st.st_uid, 'mode': '%04o' % stat.S_IMODE(st.st_mode)}
     if stat.S_ISDIR(st.st_mode):
         r['kind'] = 'dir'
@@ -95,7 +106,7 @@ def record(path, rel):
             raise Refused('refusing hardlinked file %s' % rel)
         if st.st_size > MAX_FILE:
             raise Refused('file exceeds bound %s' % rel)
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW, dir_fd=dir_fd)
         try:
             fst = os.fstat(fd)
             if (fst.st_dev, fst.st_ino) != (st.st_dev, st.st_ino):
@@ -104,6 +115,8 @@ def record(path, rel):
             after = os.fstat(fd)
             if after.st_mtime_ns != fst.st_mtime_ns or after.st_ctime_ns != fst.st_ctime_ns:
                 raise Refused('file changed while hashing %s' % rel)
+            if times is not None:
+                times[:] = [after.st_ctime_ns, after.st_mtime_ns]
         finally:
             os.close(fd)
     elif stat.S_ISLNK(st.st_mode):
@@ -159,12 +172,65 @@ def fsync_dir(p):
 
 
 def read_record(path):
-    st = os.lstat(path)
-    if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_size > MAX_RECORD:
-        raise Refused('unprotected record %s' % path)
-    with open(path, 'rb') as f:
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    with os.fdopen(fd, 'rb') as f:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.getuid() or stat.S_IMODE(st.st_mode) != 0o600 or st.st_size > MAX_RECORD:
+            raise Refused('unprotected record %s' % path)
         raw = f.read(MAX_RECORD + 1)
     return raw, hashlib.sha256(raw).hexdigest()
+
+
+def leftovers():
+    """Allowlisted names still in $I1/private (names only; nothing is opened or read)."""
+    home = os.path.realpath(os.path.expanduser('~'))
+    root = os.path.join(home, TOOLS, I1_PRIVATE)
+    if not os.path.lexists(root):
+        return []
+    if os.path.realpath(root) != root or not stat.S_ISDIR(os.lstat(root).st_mode):
+        raise Refused('%s is not a directory without a symlink on its path' % root)
+    out = []
+
+    def walk(rel):
+        for n in sorted(os.listdir(os.path.join(root, rel) if rel else root)):
+            child = n if not rel else rel + '/' + n
+            if stat.S_ISDIR(os.lstat(os.path.join(root, child)).st_mode):
+                walk(child)
+            else:
+                out.extend((c, child) for c, rx in SECRET_RULES if re.fullmatch(rx, child))
+    walk('')
+    return out
+
+
+def require_no_leftovers():
+    left = leftovers()
+    if left:
+        raise Refused('%d allowlisted file(s) still in $I1/private (%s): this helper does not move files; '
+                      'archive them into the retired directory first (runbook part M) or stop'
+                      % (len(left), ', '.join(rel for _, rel in left[:8])))
+
+
+def open_parent(d, rel, before):
+    """A descriptor of rel's directory, opened from D down without following links, each
+    directory the inode the plan recorded; and rel's last component."""
+    def check(fd, key):
+        st = os.fstat(fd)
+        if not stat.S_ISDIR(st.st_mode) or (st.st_dev, st.st_ino) != (before[key]['dev'], before[key]['ino']):
+            raise Refused('directory %s is not the one the plan recorded' % key)
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(d, flags)
+    try:
+        check(fd, '.')
+        parts = rel.split('/')
+        for i, c in enumerate(parts[:-1]):
+            nfd = os.open(c, flags, dir_fd=fd)
+            os.close(fd)
+            fd = nfd
+            check(fd, '/'.join(parts[:i + 1]))
+    except BaseException:
+        os.close(fd)
+        raise
+    return fd, parts[-1]
 
 
 def state_dir(s, d, create):
@@ -200,6 +266,7 @@ def derive(d):
 
 def plan(d, s):
     d = bound_dir(d)
+    require_no_leftovers()
     s = state_dir(s, d, True)
     for n in ('plan.json', 'steps', 'receipt.json'):
         if os.path.lexists(os.path.join(s, n)):
@@ -219,6 +286,7 @@ def step_path(s, i, kind):
 
 def apply(d, s, sha):
     d = bound_dir(d)
+    require_no_leftovers()
     s = state_dir(s, d, False)
     if not re.fullmatch(r'[0-9a-f]{64}', sha or ''):
         raise Refused('exact plan sha256 required')
@@ -283,24 +351,33 @@ def apply(d, s, sha):
             body, _ = read_record(step_path(s, r['index'], 'done'))
             removed.append(dict(r, absent_at_resume=b'absent_at_resume' in body))
             continue
-        parent = os.path.dirname(path)
-        if not os.path.lexists(path):
+        fd, name = open_parent(d, r['rel'], p['before'])
+        try:
+            try:
+                os.lstat(name, dir_fd=fd)
+            except FileNotFoundError:
+                if r['index'] not in maybe:
+                    raise Refused('%s is absent without an intent' % r['rel'])
+                os.fsync(fd)
+                write_new(step_path(s, r['index'], 'done'), dict(step(r, 'done'), absent_at_resume=True))
+                removed.append(dict(r, absent_at_resume=True))
+                continue
+            seen = []
+            if record(name, r['rel'], dir_fd=fd, times=seen) != r['record']:
+                raise Refused('refusing %s: it is not the file the plan recorded' % r['rel'])
             if r['index'] not in maybe:
-                raise Refused('%s is absent without an intent' % r['rel'])
-            fsync_dir(parent)
-            write_new(step_path(s, r['index'], 'done'), dict(step(r, 'done'), absent_at_resume=True))
-            removed.append(dict(r, absent_at_resume=True))
-            continue
-        if record(path, r['rel']) != r['record']:
-            raise Refused('refusing %s: it is not the file the plan recorded' % r['rel'])
-        if r['index'] not in maybe:
-            write_new(step_path(s, r['index'], 'intent'), step(r, 'intent'))
-        last = os.lstat(path)
-        rec = r['record']
-        if (last.st_dev, last.st_ino, last.st_nlink, last.st_size) != (rec['dev'], rec['ino'], 1, rec['size']):
-            raise Refused('refusing %s: changed after it was verified' % r['rel'])
-        os.unlink(path)
-        fsync_dir(parent)
+                write_new(step_path(s, r['index'], 'intent'), step(r, 'intent'))
+            # Last look through the same directory descriptor: the same inode, unchanged
+            # since it was hashed (ctime moves on any write, chmod, chown or new link).
+            last = os.lstat(name, dir_fd=fd)
+            rec = r['record']
+            if ((last.st_dev, last.st_ino, last.st_nlink, last.st_size) != (rec['dev'], rec['ino'], 1, rec['size'])
+                    or [last.st_ctime_ns, last.st_mtime_ns] != seen):
+                raise Refused('refusing %s: changed after it was verified' % r['rel'])
+            os.unlink(name, dir_fd=fd)
+            os.fsync(fd)
+        finally:
+            os.close(fd)
         write_new(step_path(s, r['index'], 'done'), step(r, 'done'))
         removed.append(dict(r, absent_at_resume=False))
     after = inventory(d)
@@ -333,6 +410,12 @@ def observe(d):
     return lines
 
 
+def observe_leftovers():
+    """Names only: allowlisted files still in $I1/private."""
+    left = leftovers()
+    return ['still_in_i1_private %s %s' % (c, rel) for c, rel in left] + ['i1_private_matches=%d' % len(left)]
+
+
 def main(argv):
     ap = argparse.ArgumentParser(prog='mac-secret-purge.py')
     ap.add_argument('action', choices=('plan', 'apply', 'observe'))
@@ -346,6 +429,7 @@ def main(argv):
                 raise Refused('observe takes only --dir')
             lines = observe(a.dir)
             print('\n'.join(lines))
+            print('\n'.join(observe_leftovers()))
             print('secret_matches=%d' % sum(' class=' in x for x in lines))
         elif a.action == 'plan':
             if not a.state or a.plan_sha256:

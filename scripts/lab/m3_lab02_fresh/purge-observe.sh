@@ -31,6 +31,7 @@ class_of() {
     service-agent/identity.json) echo node-identity ;;
     service-agent/.identity-*) case "${1#service-agent/.identity-}" in ''|*[!0-9]*) ;; *) echo node-identity ;; esac ;;
     service-agent/certificate-recovery.json) echo node-certificate-recovery ;;
+    service-agent/.certificate-recovery-*) case "${1#service-agent/.certificate-recovery-}" in ''|*[!0-9]*) ;; *) echo node-certificate-recovery ;; esac ;;
     service-agent/certificate-recovery-*.json)
       h=${1#service-agent/certificate-recovery-}; h=${h%.json}
       [ ${#h} = 64 ] && case "$h" in *[!0-9a-f]*) ;; *) echo node-certificate-recovery ;; esac ;;

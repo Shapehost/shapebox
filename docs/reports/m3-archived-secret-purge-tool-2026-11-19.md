@@ -70,8 +70,9 @@ Required classes must be present, or plan refuses. The table:
 - **Publication credentials** (optional, when installed).
 - **Node identity**: `identity.json` (required) and an interrupted
   `.identity-<digits>`.
-- **Certificate recovery state**: `certificate-recovery.json` and
-  `certificate-recovery-<64 hex>.json`.
+- **Certificate recovery state**: `certificate-recovery.json`,
+  `certificate-recovery-<64 hex>.json` and an interrupted
+  `.certificate-recovery-<digits>` (added in review).
 
 Recorded files with secret-looking names that no class names are kept and
 listed for review. None exist in the 19 November shape.
@@ -92,6 +93,9 @@ listed for review. None exist in the 19 November shape.
 - **Holders.** No process holds a secret through a file descriptor or a
   mapping.
 - **Retained anchors.** The `m3-20261118` anchors are inventoried in full.
+- **Teardown state** (added in review). The whole teardown state directory is
+  inventoried with sha256; the records the tool read and `database.dump` must
+  be the ones the receipt binds.
 
 `apply --plan-sha256` re-derives the removal set and requires it to equal the
 plan. It re-takes every observation, checks open holders for every pending
@@ -106,9 +110,11 @@ removal, and then takes each file in turn:
 4. It calls `unlinkat`, fsyncs the directory, and writes an fsynced `done`
    record.
 
-At the end the tool requires three things: each anchor equals the plan minus
-exactly the removed paths; the retained anchors are unchanged; and the
-teardown records are unchanged. It then fsyncs each touched directory once
+Apply requires the teardown state directory unchanged before the first
+removal. At the end the tool requires four things: each anchor equals the
+plan minus exactly the removed paths; the retained anchors are unchanged; the
+teardown records re-derive to the plan; and the teardown state directory,
+dump included, is unchanged. It then fsyncs each touched directory once
 more and writes the receipt. The receipt holds the removals, the before and
 after listings of every directory that held a removed file, and the before
 and after inventory digests and full after inventories of the anchors.
@@ -138,13 +144,17 @@ What unlink gives here:
   images on the parent (or their copies and snapshots), and the parent's SSD
   can still recover them.
 
-The tool does **not** overwrite, for three reasons, set out in full in the
-runbook:
+The tool does **not** overwrite. An overwrite would reduce what is
+recoverable for some files, but it would not give erasure, for the reasons
+set out in full in the runbook:
 
 - earlier copies already sit in free space (the leaf key the install tool
   unlinked, the uploaded ticket, and the node's temporary identity files);
-- an overwrite writes new blocks under copy-on-write layers: XFS reflink,
-  qcow2 snapshots and the SSD's flash translation layer;
+- for a file with no earlier copy on the ext4 root filesystem, an in-place
+  overwrite would likely remove the guest-visible bytes (qcow2 without
+  snapshots rewrites a cluster in place), but nothing below is assured:
+  qcow2 snapshots and backing files, XFS reflink, the parent's filesystem and
+  backups, and the SSD's flash translation layer can all keep old blocks;
 - it would add a crash state, a file whose name remains but whose bytes no
   longer match its record, which breaks verify-before-unlink and resume.
 
@@ -159,7 +169,7 @@ anything now.
 
 Erasing the media would mean retiring lab02's disk images, which is an owner
 decision outside this tool. The teardown dump stays as evidence. It holds the
-dropped database's rows, and the tool never reads it.
+dropped database's rows; the tool only hashes it, to prove it unchanged.
 
 ### The Mac (part M)
 
@@ -172,7 +182,8 @@ plan, apply and observe steps follow the same discipline as the lab02 tool:
 - a full-directory inventory with device, inode, mode, owner, links, size and
   sha256;
 - a name allowlist: `*.password`, `bootstrap.token`, `node.ticket`,
-  `m3-forward-key`, and the files under `state-*/`;
+  `m3-forward-key`, and `state-*/session.json` (narrowed in review from
+  every file under `state-*/`);
 - verification of the whole directory before the first removal;
 - a per-file check before each removal;
 - per-file intent and done records with fsync, resume, and a receipt;
@@ -182,11 +193,11 @@ The runbook makes it a separate step with its own go-ahead (H9). It records
 APFS local snapshots, Time Machine destinations and the FileVault status,
 because unlink on APFS does not reach those.
 
-There is a discrepancy to settle at M.1. The teardown report lists the
-passwords, token, ticket and sessions in `$I1/private`, and only the task key
-in the retired directory. The coordinator reports all of them archived into
-the retired directory. The helper acts only on the retired directory, and the
-runbook stops if any of them is still in `$I1/private`.
+The location question is settled (review, below): the passwords, token,
+ticket and sessions are in `$I1/private`, and only the task SSH files are in
+the retired directory. The helper refuses while any allowlisted name is still
+in `$I1/private`, and the runbook adds H10 (archive them into the retired
+directory with `mv -n`, or keep them and not run part M).
 
 ## Tests
 
@@ -340,6 +351,78 @@ step L.2 checks it.
   only from the plan and the observation. The real device and inode numbers
   are not known either: a reboot since the teardown that renumbered a device
   would make plan refuse.
-- The Mac discrepancy above is settled only at M.1.
+- Where the Mac files are was settled by a read-only listing in review; part
+  M still needs H10.
 - No media-level erasure: see the threat model.
 - `docs/implementation-tracker.md` is not updated.
+
+## Independent review (2026-11-19)
+
+Reviewed at head `48a0c783` against `codex/network-retention-integration`,
+without lab access. The core holds: the removal set is the hash-bound
+manifest's recorded inventories filtered through exact relative paths and
+anchored whole-name patterns of one source tree each; every component from
+the anchor down is opened with `O_NOFOLLOW|O_DIRECTORY` and compared with its
+recorded inode; each file is re-identified through that descriptor, hashed,
+journaled, re-checked (inode, links, ctime, mtime, holders) and removed with
+`unlinkat` on that descriptor; the 18 November anchors are never opened for
+writing and are compared in full before the first and after the last
+removal; resume accepts only byte-exact journal records for planned indexes.
+The remaining window is a rename inside a root `0700` anchor between the last
+`fstatat` and `unlinkat`, which needs root (or a holder of a descriptor
+opened before the archive) and is not closable with POSIX calls.
+
+Fixed in review:
+
+1. **Teardown state not verified (overclaim).** The receipt said
+   `teardown_state_unchanged: true` and the package said the dump was
+   "verified unchanged", but only the four records the tool reads were
+   re-hashed. Plan now inventories the whole teardown state directory (dump
+   included, which must equal the receipt's `database_dump.sha256`), and apply
+   requires it unchanged before the first removal and after the last. Tests:
+   dump changed or removed (before plan and between plan and apply), a new
+   file in the state (between plan and apply), and the dump changed during
+   apply.
+2. **Missing class: interrupted certificate-recovery write.** The node agent
+   writes `certificate-recovery.json`, which holds the node private key,
+   through `os.CreateTemp(dir, ".certificate-recovery-")`. A leftover
+   `.certificate-recovery-<digits>` matched no class and no secret-like name,
+   so it would have been kept silently. Added as an optional class (Go table,
+   observe payload, tests).
+3. **Mac: `$I1/private` not checked.** The helper's plan and apply now refuse
+   while any allowlisted name is still in `$I1/private`; observe lists those
+   names (`still_in_i1_private`, `i1_private_matches=<n>`). Nothing there is
+   opened or read.
+4. **Mac: session rule too broad.** `state-*/…` matched every file under a
+   session directory, including the CLI's `request-*.json` records
+   (idempotency keys and request bodies, `internal/userclient`) and its
+   `.lock`. It is now exactly `state-<name>/session.json` (cookie and CSRF
+   token); the rest is kept and listed.
+5. **Mac: unlink by path.** The helper now reaches each file's directory
+   through `O_NOFOLLOW|O_DIRECTORY` descriptors from the retired directory
+   down (each the recorded inode), re-identifies the file through that
+   descriptor, compares ctime and mtime with the hash, and unlinks the name
+   through the descriptor. Plan and journal records are opened with
+   `O_NOFOLLOW`.
+6. **Threat model wording.** The runbook said an overwrite "would not change
+   whether the key material can be recovered". For a file with no earlier copy
+   on the ext4 root filesystem, an in-place overwrite would likely remove the
+   guest-visible bytes. The text now says what an overwrite would and would not
+   do, and that the no-overwrite decision rests on the credentials being dead.
+   It also notes the ext4 `inline_data` exception to "file contents are not
+   journaled".
+
+**Mac location (read-only listing; names, sizes and modes only).**
+`~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired/` holds
+`m3-forward-key` (399 bytes), `m3-forward-key.pub`, `m3-guest-known-hosts` and
+`task-guest-ssh.conf`, all `0600`. `$I1/private` still holds the six
+`*.password` files, `bootstrap.token`, `node.ticket`, `fetch-token.sh`,
+`server-ca.pem`, the installation's JSON inputs, a `.lock`, and the six
+`state-*` directories, each with `session.json` and `.lock` (`admin` and
+`operator` also with `request-*.json`). The teardown report was right; the
+later coordinator note was not. Nothing was moved or deleted.
+
+**Mutations.** The 43 Go and 15 Mac mutations of the original pass were
+re-run against the reviewed code, plus 16 Go and 8 Mac mutations of the
+review's own (results in the PR review comment). Survivors are listed there
+with the reason each is shadowed or unreachable.

@@ -51,6 +51,7 @@ const (
 	teardownManifest       = "manifest.json"
 	teardownReceipt        = "complete.json"
 	teardownLock           = "lock"
+	teardownDump           = "database.dump"
 	teardownSettledStep    = "steps/06-paths-settled.done.json"
 	teardownForwardStep    = "steps/03-forwarding-rollback.done.json"
 	teardownStepsSettled   = "06-paths-settled"
@@ -153,6 +154,8 @@ func Secrets() []Secret {
 		{Class: "node-identity", Source: node, Pattern: `\.identity-[0-9]+`, Owner: OwnerNode, Why: "an interrupted identity write (temporary copy of identity.json)"},
 		{Class: "node-certificate-recovery", Source: node, Rel: "certificate-recovery.json", Owner: OwnerNode, Why: "certificate recovery state with its private key"},
 		{Class: "node-certificate-recovery", Source: node, Pattern: `certificate-recovery-[0-9a-f]{64}\.json`, Owner: OwnerNode, Why: "archived certificate recovery with its private key"},
+		// internal/nodeclient saveCertificateRecovery: os.CreateTemp(dir, ".certificate-recovery-").
+		{Class: "node-certificate-recovery", Source: node, Pattern: `\.certificate-recovery-[0-9]+`, Owner: OwnerNode, Why: "an interrupted certificate recovery write (temporary copy with its private key)"},
 	}
 }
 

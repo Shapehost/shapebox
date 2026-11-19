@@ -238,6 +238,24 @@ func (e *Env) observe(d *derived) (Identity, []AnchorState, map[string]Inventory
 	return id, states, invs, ret, err
 }
 
+// teardownState inventories the teardown's whole state directory, which the
+// purge keeps as evidence. The records the purge read and the database dump
+// must be the ones the teardown's receipt binds.
+func (e *Env) teardownState(d *derived) (Inventory, error) {
+	inv, err := e.inventory(TeardownState)
+	if err != nil {
+		return nil, fmt.Errorf("teardown state: %w", err)
+	}
+	want := map[string]string{teardownManifest: d.Teardown.ManifestSHA256, teardownReceipt: d.Teardown.ReceiptSHA256,
+		teardownSettledStep: d.Teardown.SettledSHA256, teardownForwardStep: d.Teardown.ForwardingSHA256, teardownDump: d.Teardown.DumpSHA256}
+	for name, sha := range want {
+		if r, ok := inv[name]; !ok || r.Kind != "file" || r.SHA256 != sha {
+			return nil, fmt.Errorf("teardown state %s differs from the teardown's records", name)
+		}
+	}
+	return inv, nil
+}
+
 // Plan verifies that the archive is exactly what the teardown recorded and
 // writes the reviewed plan. It changes nothing in the archive. It is one-run:
 // an existing plan, journal or receipt refuses.
@@ -274,6 +292,9 @@ func (e *Env) Plan(_ context.Context, o PlanOptions) (string, *Plan, error) {
 	}
 	p := &Plan{Version: Version, Scope: scope, Installation: Installation, Hostname: id.Hostname, VMUUID: id.ProductUUID, PlanBootID: id.BootID,
 		Teardown: d.Teardown, Secrets: Secrets(), Removals: d.Removals, KeptSecretLike: d.KeptSecretLike, Anchors: states, Before: map[string]Inventory{}, Retained: ret}
+	if p.TeardownState, err = e.teardownState(d); err != nil {
+		return "", nil, err
+	}
 	for _, st := range states {
 		if err = compareAnchor(st.Path, invs[st.Path], expectedAnchor(d, st)); err != nil {
 			return "", nil, err

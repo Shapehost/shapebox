@@ -1417,7 +1417,7 @@ refuses:
 | `enrollment-ticket` | `input-configuration` and `services-configuration` | `ticket` | root | yes (both) |
 | `publication-credentials` | `services-configuration` | `publication-credentials.json` | root | no |
 | `node-identity` | `service-agent` (settled) | `identity.json`; `.identity-<digits>` (an interrupted write) | 61002 | `identity.json` yes |
-| `node-certificate-recovery` | `service-agent` | `certificate-recovery.json`, `certificate-recovery-<64 hex>.json` | 61002 | no |
+| `node-certificate-recovery` | `service-agent` | `certificate-recovery.json`, `certificate-recovery-<64 hex>.json`, `.certificate-recovery-<digits>` (an interrupted write) | 61002 | no |
 
 Everything else stays: certificates, configuration, binaries, unit files, the
 install tool and journal, the receipts, the network and install journals, the
@@ -1447,6 +1447,13 @@ Before it writes `plan.json`, it requires the following:
   mappings in `/proc`).
 - **Retained anchors.** The four `m3-20261118` anchors are inventoried in full,
   so that apply can prove they are unchanged.
+- **Teardown state.** The whole teardown state directory (lock,
+  `manifest.json`, `steps/`, `database.dump`, `complete.json`) is inventoried
+  with sha256. The manifest, receipt, the two step records it read and the
+  dump must be the ones the receipt binds (`database.dump` = the receipt's
+  `database_dump.sha256`). Apply requires the directory unchanged before the
+  first removal and after the last, so `teardown_state_unchanged: true` in the
+  receipt is an observation, not an assumption.
 
 Apply re-derives the removal set from the teardown records and the class
 table, and requires it to equal the plan. It re-takes every observation above.
@@ -1500,30 +1507,42 @@ What unlink provides here:
   parent's backups. Below that is the parent's own filesystem and its SSD,
   whose flash translation layer keeps old pages until garbage collection.
 - **What ext4 and XFS journal.** ext4 in its default `data=ordered` mode
-  journals metadata only, so the secrets were never written to the journal.
-  XFS journals metadata only.
+  journals metadata only, and XFS journals metadata only, so file contents
+  are not written to either journal. One exception: an ext4 filesystem with
+  the `inline_data` feature stores files of up to about 60 bytes (the token
+  and ticket sizes) inside the inode, which is metadata and is journaled.
+  Ubuntu's default `mke2fs.conf` does not enable `inline_data`; this
+  procedure does not observe the feature list.
 
 What purge gives, then, is that no path on lab02 names these files any more.
 Nothing that reads the filesystem can reach them: tools, `tar` or `rsync`
 backups of the tree, or a later teardown or install. What it does not give is
 erasure of the media.
 
-An overwrite before unlink would not change that, so the tool does none:
+An overwrite before unlink would reduce what is recoverable for some files,
+but it would not give erasure either, and the tool does none:
 
 - **Earlier copies are already in free space.** The install tool wrote the TLS
   leaf key to `/var/lib/agents-cloud-m3-ca/server-key.pem` and then unlinked
   it after copying it to the CP (frozen tool, line 441). node-prepare removed
-  the uploaded `node.ticket`. The node agent writes `identity.json` through a
-  temporary file and a rename. None of those freed blocks can be overwritten
-  by name. Overwriting the archived copies would not change whether the key
-  material can be recovered from the disk.
-- **Copy-on-write layers keep the old bytes.** On XFS, an extent shared by a
-  reflink is copied on write. On a qcow2 image with snapshots, so is a cluster.
-  The SSD remaps every write. In each case an overwrite writes new blocks and
-  leaves the old ones.
+  the uploaded `node.ticket` after copying it. The node agent writes
+  `identity.json` through a temporary file and a rename. None of those freed
+  blocks can be overwritten by name, so for these secrets an overwrite of the
+  archived copy leaves the earlier bytes recoverable.
+- **Where an overwrite would help, it guarantees nothing.** For a secret with
+  no earlier copy on the root filesystem (ext4, no reflink), an in-place
+  overwrite normally rewrites the same guest blocks, and qcow2 without
+  snapshots rewrites an allocated cluster in place, so the guest-visible bytes
+  would likely be gone. Below that nothing is assured: a qcow2 cluster held by
+  a snapshot or a backing file is copied on write, an XFS extent shared by a
+  reflink is copied on write, the parent's own filesystem and backups may keep
+  old blocks, and the SSD remaps every write.
 - **It would break resume.** An overwrite adds a crash state, a file whose name
   remains but whose bytes no longer match the record. The identity check before
   unlink, and the resume model, depend on that never happening.
+
+So the purge removes names, not bytes, and the decision not to overwrite rests
+on the control below, not on an overwrite being useless.
 
 **The control is that these credentials no longer authorize anything**:
 
@@ -1543,7 +1562,7 @@ this tool.
 
 - the teardown's `database.dump` (`9dcd9629…`, root `0400`): kept as evidence.
   It is the dropped database, including whatever credential hashes and public
-  keys the schema stores. The tool does not read it;
+  keys the schema stores. The tool only hashes it, to prove it unchanged;
 - the QGA evidence directories on the Mac (they hold no secret file
   contents);
 - the 18 November anchors (H3) and the d03d anchors.
@@ -1559,6 +1578,7 @@ makes plan or apply refuse. That is a stop for review, never a retry.
 | **H3′** | Purge the `m3-20261119` archived secrets | given: `purge` (2026-11-19, teardown report). Record verbatim |
 | **H8** | Approval of this tool's PR and its pins PR, and of the lab window for part L | review approval; window approval in the task brief |
 | **H9** | Part M: go-ahead to purge the Mac's retired copies, after reviewing the M.2 plan | explicit "purge the Mac plan `<plan_sha256>`" |
+| **H10** | Part M: archive the 14 allowlisted files still in `$I1/private` into the retired directory first (`archive`), or keep them (`keep`: part M is not run). See [Part M](#part-m-mac-separate-after-part-l-passed) | `archive` or `keep` |
 
 ### Part L: lab02
 
@@ -1643,6 +1663,10 @@ one QGA call. Between plan and apply send nothing else to lab02.
    - **`anchors`.** Four rows on `ext4` or `xfs`. The path counts equal step 1.
    - **`retained_anchors`.** Four rows `present: true`. The counts equal
      step 1's `retained=` lines.
+   - **`teardown_state_paths`.** The number of paths in the teardown state
+     directory (its root, the lock, `manifest.json`, `steps/` and each step
+     record, `database.dump`, `complete.json`); step 1 prints
+     `teardown_steps=<n>`.
 
    Record `plan_sha256`.
 5. **Apply.**
@@ -1689,8 +1713,8 @@ The Mac half is `mac-secret-purge.py` in `$X`, run with `/usr/bin/python3 -I`
 (3.9; it refuses without `-I`). It acts only on
 `~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired`
 (`D`), which must be a `0700` directory owned by you with no symlink on its
-path. Its state goes in a new `0700` directory outside `D`. It uses the same
-plan → review → apply discipline as part L:
+path. It never moves files. Its state goes in a new `0700` directory outside
+`D`. It uses the same plan → review → apply discipline as part L:
 
 - **Plan.** It records each path's device, inode, mode, owner, links, size
   and sha256.
@@ -1700,20 +1724,69 @@ plan → review → apply discipline as part L:
   - `bootstrap.token`;
   - `node.ticket`;
   - `m3-forward-key` (the task SSH private key);
-  - every regular file under a `state-*/` directory (CLI sessions).
+  - `state-<name>/session.json` (the CLI sessions: cookie and CSRF token).
 - **Kept.** It keeps everything else and lists it: `m3-forward-key.pub`,
-  `m3-guest-known-hosts`, `task-guest-ssh.conf`, `server-ca.pem` and
-  `fetch-token.sh` (listed as `kept_secret_like`; check that it holds no
-  token), plus the emptied `state-*` directories.
+  `m3-guest-known-hosts`, `task-guest-ssh.conf`, and in each `state-*`
+  directory the `.lock` and the `request-*.json` records (idempotency keys
+  and request bodies of a control plane that no longer runs; not
+  credentials).
+- **`$I1/private`.** Plan and apply refuse while any allowlisted name is still
+  in `$I1/private` (`~/.local/share/agents-cloud-tools/m3-lab02-install-20261119/private`);
+  observe lists those names (`still_in_i1_private <class> <name>`, then
+  `i1_private_matches=<n>`). A purge of `D` alone would leave those copies
+  and look complete.
 - **Apply.** It re-verifies the whole directory before the first removal. Per
-  file it writes an fsynced intent record, unlinks, fsyncs the directory and
-  writes a done record. It resumes from that journal and writes a receipt.
+  file it opens the file's directory through `O_NOFOLLOW|O_DIRECTORY`
+  descriptors from `D` down (each the inode the plan recorded), re-checks the
+  file through that descriptor, writes an fsynced intent record, checks that
+  inode, size, links, ctime and mtime are unchanged since the hash, unlinks
+  the name through the descriptor, fsyncs the directory and writes a done
+  record. It resumes from that journal and writes a receipt.
 
-The teardown report records the passwords, the bootstrap token, `node.ticket`
-and the `state-*` sessions in `$I1/private`, and only the task key in the
-retired directory. Since then, the coordinator has reported all of them moved
-into `D`. M.1 checks this. If any of them is still in `$I1/private`, stop and
-ask: this step does not move files.
+**Where the files are (read-only listing, 2026-11-19, names, sizes and modes
+only).** The review of the tool listed both directories:
+
+- `D` holds only the four files that teardown step 9 moved:
+  `m3-forward-key` (399 bytes), `m3-forward-key.pub`, `m3-guest-known-hosts`
+  and `task-guest-ssh.conf`, all `0600`.
+- `$I1/private` still holds the six `*.password` files, `bootstrap.token`,
+  `node.ticket`, `fetch-token.sh`, `server-ca.pem`, the installation's JSON
+  inputs (`role-*.json`, `project-*.json`, `node-capacity.json`,
+  `artifact-policy.json`, `desktop-template.json`, `project-quota.json`), a
+  `.lock`, and the six `state-*` directories (`admin`, `operator`, `owner`,
+  `viewer`, `foreign`, `foreign-owner`), each with `.lock`, `session.json`
+  and, for `admin` and `operator`, `request-*.json` records.
+
+This matches the teardown report, not the later coordinator note: the
+passwords, the token, the ticket and the sessions were never moved into `D`.
+As things stand, M.1 shows `secret_matches=1` (the task key) and
+`i1_private_matches=14`, and M.2 refuses. Part M therefore needs one more
+owner decision first:
+
+| ID | Decision | Form |
+| --- | --- | --- |
+| **H10** | The 14 allowlisted files still in `$I1/private`: `archive` (move them into `D` with M.0, then purge them with the rest in M.2–M.3) or `keep` (they stay "kept by policy" as the teardown report says; part M is then not run, and the task key stays archived in `D`) | `archive` or `keep`, stated explicitly |
+
+**M.0 (only for H10 = `archive`).** Move, never copy, the 14 files into `D`.
+`mv` within one APFS volume is a rename: it writes no second copy of the
+bytes. The six `state-*` directories move whole, so their kept request records
+and locks come with them:
+
+```bash
+I1=$TOOLS/m3-lab02-install-20261119; M=$TOOLS/m3-lab02-install-20261119-retired
+ls -la "$I1/private" "$M" > "$E/mac-m0-before.txt"                                                     # names only
+for n in admin.password operator.password owner.password viewer.password foreign.password \
+         foreign-owner.password bootstrap.token node.ticket state-admin state-operator state-owner \
+         state-viewer state-foreign state-foreign-owner; do
+  [ -e "$M/$n" ] || [ -L "$M/$n" ] && { echo "refused: $M/$n exists"; break; }
+  [ -e "$I1/private/$n" ] && [ ! -L "$I1/private/$n" ] || { echo "refused: $I1/private/$n missing or a symlink"; break; }
+  mv -n "$I1/private/$n" "$M/$n" || break
+done
+ls -la "$I1/private" "$M" > "$E/mac-m0-after.txt"                                                      # names only
+```
+
+A `refused:` line stops part M: review, never force. M.1 then shows
+`i1_private_matches=0` and 15 `class=` lines in `D`.
 
 ```bash
 M=$TOOLS/m3-lab02-install-20261119-retired
@@ -1723,17 +1796,21 @@ ls -la "$TOOLS/m3-lab02-install-20261119/private" > "$E/mac-i1-private.txt"     
 /usr/bin/python3 -I "$X/mac-secret-purge.py" plan --dir "$M" --state "$MS" | tee "$E/mac-plan.txt"     # M.2
 # review; H9 names the plan_sha256
 /usr/bin/python3 -I "$X/mac-secret-purge.py" apply --dir "$M" --state "$MS" --plan-sha256 <plan_sha256> | tee "$E/mac-apply.txt"   # M.3
-/usr/bin/python3 -I "$X/mac-secret-purge.py" observe --dir "$M" | tee "$E/mac-observe-after.txt"      # M.4: secret_matches=0
+/usr/bin/python3 -I "$X/mac-secret-purge.py" observe --dir "$M" | tee "$E/mac-observe-after.txt"      # M.4: secret_matches=0, i1_private_matches=0
 tmutil listlocalsnapshots / > "$E/mac-local-snapshots.txt"; tmutil destinationinfo > "$E/mac-tm-destinations.txt" 2>&1
 fdesetup status > "$E/mac-filevault.txt"
 ```
 
-Review M.2:
+Review M.1 and M.2:
 
-- the `remove` lines are exactly the files above (no ticket hash is printed);
-- every other path is a `keep` line;
-- `kept_secret_like` lists only `fetch-token.sh`, or entries reviewed one by
-  one.
+- M.1: `i1_private_matches=0`. Anything else stops part M;
+- the `remove` lines are exactly the 15 files above: six passwords,
+  `bootstrap.token`, `node.ticket`, `m3-forward-key` and six
+  `state-*/session.json` (no ticket hash is printed);
+- every other path is a `keep` line, including each `request-*.json` and
+  `.lock`;
+- `kept_secret_like` is empty (`fetch-token.sh` stays in `$I1/private`; it is
+  a composed payload, not a token), or each entry is reviewed one by one.
 
 On the Mac's APFS volume, unlink removes the name. The blocks can survive in
 APFS local snapshots and in Time Machine backups taken while the files
@@ -1742,14 +1819,15 @@ the report. Deleting snapshots or backups is outside this step.
 
 **Report** `docs/reports/m3-lab02-archived-secret-purge-<DAY>.md`:
 
-- H3′, H8 and H9 verbatim;
+- H3′, H8, H9 and H10 verbatim;
 - both build hashes;
 - step 1 and step 6 (counts and `secret_matches`);
 - the plan review item by item;
 - the plan and receipt hashes;
 - the apply output;
 - the parent comparison;
-- part M (M.1–M.4 and the three Mac observations);
+- H10 verbatim, and part M (M.0 for `archive`, M.1–M.4, the three Mac
+  observations), or "not run" for `keep`;
 - what remains, by design: the dump, the Mac evidence, and the media-level
   limits above.
 
