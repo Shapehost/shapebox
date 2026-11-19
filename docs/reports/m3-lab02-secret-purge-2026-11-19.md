@@ -1,6 +1,7 @@
 # Lab02 archived-secret purge (H3′) of the 19 November installation, 2026-11-19
 
-**Result: part L applied; part M not run (stopped for review).**
+**Result: pass. Part L applied on lab02, and part M applied on the Mac after
+the coordinator accepted one difference.**
 
 On 2026-11-19, from 18:33 to 18:39 UTC, part L of
 [Purge archived secrets (H3′)](../runbooks/m3-lab02-fresh-cycle.md#purge-archived-secrets-h3-the-19-november-installation)
@@ -25,13 +26,28 @@ the XFS directory `service-agent` (the parent of the removed `identity.json`)
 changed size from `4096` to `183`. Its inode, owner, mode and link count did
 not change. The new size is exactly XFS's short-form size for its eight
 remaining entries ([below](#the-unlisted-difference)), so this is the
-directory being stored inside its inode after the unlink. The runbook does not
-list it as an allowed difference, though. The brief says that an unexpected
-state stops the run, and part M runs only if part L passed. So part M (the Mac
-move and purge) was **not started**. The Mac is unchanged: the 14 files are
-still in `$I1/private`, and the task key is still in the `-retired/`
-directory. Part M needs the owner to accept this difference first (see
-[What is needed to continue](#what-is-needed-to-continue)).
+directory being stored inside its inode after the unlink.
+
+The runbook did not list this as an allowed difference, so the operator
+stopped before part M and reported. The coordinator then decided that part L
+**passed** and accepted the difference for this run. The coordinator also had
+the runbook's step 6 extended: "size of a directory that directly contained a
+removed file may change; inode/owner/mode/nlink must not". That change is
+part of this PR.
+
+Part M then ran as written (18:42:22–18:42:52 UTC):
+
+- **M.0** moved the 14 files from `$I1/private` into the `-retired/`
+  directory (`mv -n`, no `refused:`).
+- **M.1** showed `i1_private_matches=0` and 15 `class=` lines.
+- **M.2** planned exactly those 15 removals: plan
+  `cdee3f5e4c93c12c3a4743ede71ed15f99ceab32f24b9ff6d3c8d1d291756b89`.
+- **M.3** removed them: receipt
+  `9eabc21d731408dc259d59b295df8e46e6ebce213dc6382b45dbaf83624e1f59`.
+- **M.4** shows `secret_matches=0` and `i1_private_matches=0`.
+
+On the Mac there are no APFS local snapshots and no Time Machine destination,
+and FileVault is on.
 
 The runbook names this report `m3-lab02-archived-secret-purge-<DAY>.md`. The
 task brief named this file, so this is the report that section asks for.
@@ -42,8 +58,9 @@ task brief named this file, so this is the report that section asks for.
 | --- | --- | --- |
 | H3′ | "H3′ = purge" | Part L purged the nine archived secrets on lab02 |
 | H8 | "H8 = lab02 purge window APPROVED now" | Window 18:33–18:39 UTC. The tool PR (#481) and its pins PR (#486) were already merged |
-| H10 | "H10 = archive then purge (move the 14 Mac secret files — 6 \*.password, bootstrap.token, node.ticket, 6 state-\*/session.json — from `$I1/private` into `~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired/` with the runbook's `mv -n` same-volume rename step, then purge all 15 including the task key)" | **Not acted on.** Part M was stopped before M.0 |
-| H9 | "H9 = Mac purge go-ahead YES (given via H10's \"archive then purge\")" | **Not acted on.** No Mac plan was made, so no `plan_sha256` exists for it |
+| H10 | "H10 = archive then purge (move the 14 Mac secret files — 6 \*.password, bootstrap.token, node.ticket, 6 state-\*/session.json — from `$I1/private` into `~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired/` with the runbook's `mv -n` same-volume rename step, then purge all 15 including the task key)" | M.0 moved the 14 files, then M.2–M.3 purged all 15 |
+| H9 | "H9 = Mac purge go-ahead YES (given via H10's \"archive then purge\")" | Applied to the reviewed Mac plan `cdee3f5e…` |
+| Coordinator (after part L) | "Part L PASSED. The only extra difference — the `service-agent` directory's size 4096 → 183 with inode/owner/mode/link count unchanged — is the expected XFS short-form directory conversion after unlinking `identity.json` from the directory that held removed secrets; it is a size-only change on a directory that contained a planned removal. Accept it for this run, record the reasoning in the report, and add to the runbook's allowed-differences list: \"size of a directory that directly contained a removed file may change; inode/owner/mode/nlink must not\". Then proceed with Part M exactly as written" | Part L recorded as passed. The runbook's step 6 now allows that difference. Part M ran |
 
 ## Inputs
 
@@ -61,7 +78,7 @@ task brief named this file, so this is the report that section asks for.
   | `purge-stage.sh` | `58a8ee923faabf0bb9bde0f4d7f238ab7724aa62b264d57b116672558716a538` | = |
   | `purge-run.sh` | `8578949e07f2a4d79e7e9f7947e6d45097a0c21cf8c309809282ec7135d6cbe2` | = |
   | `purge-observe.sh` | `6e5c80ad450d9ccbe02832c5a01d5aff7a267210640dc170a41f5f052988bc56` | = |
-  | `mac-secret-purge.py` | `472300c239d07e1f8210abe690be4b6f1a52e0464e48a253046c5ced8d69917d` | = (not run) |
+  | `mac-secret-purge.py` | `472300c239d07e1f8210abe690be4b6f1a52e0464e48a253046c5ced8d69917d` | = (checked again before part M) |
   | `test_m3_lab02_fresh.py` | `260fdbce462512f5c32aea9aa9e0180fe4f8769ebf897850289f9f465a2dc719` | = |
 
   Both `purge-stage.sh` and `purge-run.sh` carry
@@ -72,6 +89,8 @@ task brief named this file, so this is the report that section asks for.
   operator's own Docker runs (the two builds and the parent comparison) ran
   under that hold, as A.3 allows. At the end it was set to
   `open: H3′ purge part L finished — lab02 9 archived secrets unlinked (plan 9e3229d7, receipt 1357283d), secret_matches=0, 18 Nov anchors and teardown state unchanged, parent equal; part M NOT run (stopped for review: XFS dir-size line in observe diff) (2026-11-19T18:39:05Z)`.
+  Part M is Mac-only and uses no Docker, so it ran after that line without
+  closing the gate again.
 - **Evidence.** `~/.local/share/agents-cloud-tools/m3-lab02-secret-purge-20261119/`
   (`0700`, new). It holds:
   - each composed payload;
@@ -79,7 +98,12 @@ task brief named this file, so this is the report that section asks for.
     file and `stderr.txt` empty for all six sends;
   - the binary;
   - both parent observations and `parent-compare.txt`;
-  - `plan-review.txt` (the scripted checklist).
+  - `plan-review.txt` (the scripted checklist);
+  - for part M: `mac-m0-before.txt`, `mac-m0-after.txt`, `mac-i1-private.txt`
+    (all `ls -la`, names and modes only), `mac-observe-before.txt`,
+    `mac-plan.txt`, `mac-apply.txt`, `mac-observe-after.txt`,
+    `mac-local-snapshots.txt`, `mac-tm-destinations.txt` and
+    `mac-filevault.txt`.
 - **Shell.** The pre-checks, the step-1 observation, the builds and the stage
   sends ran in zsh, not `/bin/bash`. From the plan on, everything ran in
   `/bin/bash`. Those early commands use no flag arrays and no `$X:` forms. Each
@@ -227,7 +251,7 @@ interruption, so there was no resend.
 | Pass item | Observed | |
 | --- | --- | --- |
 | `secret_matches=0` | `secret_matches=0`. Every anchor shows `secret_matches=0`, with paths 34 (`/etc`, was 41), 15 (`/opt`), 17 (`/var/lib`, was 18) and 171 (`/var/lib/agents-cloud`, was 172) | = |
-| each anchor's lines equal step 1's minus exactly the removed paths; only `when=`, the date, the removed lines and the per-anchor counts differ | the nine removed lines, the four `anchor=` count lines, `when=` and the date differ. **One more line differs**: `dir 61002:61002 700 8 4096 136552817 - service-agent` became `dir 61002:61002 700 8 183 136552817 - service-agent`. See [below](#the-unlisted-difference) | **≠ (one line)** |
+| each anchor's lines equal step 1's minus exactly the removed paths; only `when=`, the date, the removed lines and the per-anchor counts differ | the nine removed lines, the four `anchor=` count lines, `when=` and the date differ. **One more line differs**: `dir 61002:61002 700 8 4096 136552817 - service-agent` became `dir 61002:61002 700 8 183 136552817 - service-agent`. See [below](#the-unlisted-difference) | = (that line accepted by the coordinator; now allowed by the runbook) |
 | the four `retained=` lines and the teardown state hashes byte-equal to step 1 | the four `retained=` lines, the five teardown-state hash lines and `teardown_steps=70` (10 lines) are byte-equal (`cmp`) | = |
 | `plan.json` and `receipt.json` present; receipt sha256 = apply's | `plan.json` `9e3229d7…` (= `plan_sha256`, 372,492 B). `receipt.json` `1357283d…` (= apply's `receipt_sha256`, 77,911 B). Both root `0600`. `purge_steps=18` (an intent and a done record per file) | = |
 | parent comparison equal | see below | = |
@@ -278,44 +302,122 @@ requires to equal the plan minus the removed paths, passed.
 The ext4 anchors do not shrink directories on unlink, so their parent
 directories kept size 4096.
 
-**Why part M was stopped anyway.** The runbook's step-6 rule names exactly
-which lines may differ, and a parent directory's size is not among them. The
-brief says any unexpected state stops the run, never to improvise, and to run
-part M only if part L passed. A literal reading leaves part L not passed on
-this one line. Part M is a second, irreversible removal of a different
-machine's files, so the operator stopped there rather than judge this
-deviation alone.
+**The stop, and the decision.** Step 6's rule named exactly which lines may
+differ, and a parent directory's size was not among them. The brief said that
+any unexpected state stops the run, and that part M runs only if part L
+passed. So the operator stopped before part M and reported (the first version
+of this PR). The coordinator decided that part L passed, for the reasoning
+above: the change is size-only, on a directory that directly held a planned
+removal, and its inode, owner, mode and nlink are unchanged.
 
-## Part M: not run
+This PR adds that allowance to the runbook's step 6. The size of a directory
+that directly contained a removed file may change; its inode, owner, mode and
+nlink must not. The runbook's tests (`scripts/lab/test_m3_lab02_fresh.py`,
+77 tests) pass with the change.
 
-H10 (archive, then purge) and H9 (yes) were given. Part M was stopped before
-M.0 because of [the unlisted difference](#the-unlisted-difference). On the
-Mac, nothing was moved, listed, planned or removed:
+## Part M: Mac (18:42:22–18:42:52 UTC)
 
-- the 14 allowlisted files (six `*.password`, `bootstrap.token`, `node.ticket`,
-  six `state-*/session.json`) are still in `$I1/private`;
-- the task key `m3-forward-key` is still in
-  `~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired/`;
-- `~/.local/share/agents-cloud-tools/m3-lab02-mac-purge-20261119` was not
-  created.
+Part M ran after the coordinator's decision, as written, in `/bin/bash`.
 
-So this report has no M.0 move evidence, no M.1–M.4 output, no Mac
-`plan_sha256` or receipt, and no APFS snapshot, Time Machine or FileVault
-observation.
+- **Helper:** `mac-secret-purge.py` `472300c2…`, which equals the pin, run
+  with `/usr/bin/python3 -I`.
+- **Retired directory:** `D` = `~/.local/share/agents-cloud-tools/m3-lab02-install-20261119-retired`.
+- **State:** `MS` = `~/.local/share/agents-cloud-tools/m3-lab02-mac-purge-20261119`.
+  It was absent before; the helper created it `0700`.
+- **No contents were printed.** Evidence holds names, modes, sizes, inodes and
+  sha256 values only, and the ticket hash is withheld.
 
-## What is needed to continue
+### M.0: move (H10 = archive)
 
-1. **The owner accepts or rejects the `service-agent` size line.** It needs
-   either an explicit acceptance of this one difference for this run, or a
-   runbook change that adds "the size of a directory that held a removed file
-   (XFS short-form)" to step 6's allowed differences.
-2. **If accepted, part M runs as written.** Do M.0 (the `mv -n` loop, with
-   `ls -la` names only before and after), then M.1 (must show
-   `i1_private_matches=0` and 15 `class=` lines). Then do the M.2 plan review
-   (15 `remove` lines, `kept_secret_like` empty or reviewed) and M.3 apply
-   with the reviewed `plan_sha256` under H9, followed by M.4 and the three
-   snapshot, backup and FileVault observations. Part M touches no lab02 state,
-   so it needs no new lab window.
+The runbook's loop ran once. It printed no `refused:` line and every `mv -n`
+succeeded. `mac-m0-before.txt` and `mac-m0-after.txt` hold the `ls -la`
+listings, which show names and modes only.
+
+| | Before | After |
+| --- | --- | --- |
+| `D` | `m3-forward-key`, `m3-forward-key.pub`, `m3-guest-known-hosts`, `task-guest-ssh.conf` (all `-rw-------`) | those four, plus `admin.password`, `operator.password`, `owner.password`, `viewer.password`, `foreign.password`, `foreign-owner.password`, `bootstrap.token`, `node.ticket` (all `-rw-------`) and `state-admin`, `state-operator`, `state-owner`, `state-viewer`, `state-foreign`, `state-foreign-owner` (all `drwx------`) |
+| `$I1/private` | the 14 names above, plus `.lock`, `artifact-policy.json`, `desktop-template.json`, `fetch-token.sh`, `node-capacity.json`, `project-foreign.json`, `project-quota.json`, `role-operator.json`, `role-owner.json`, `role-viewer.json`, `server-ca.pem` | only `.lock`, `artifact-policy.json`, `desktop-template.json`, `fetch-token.sh`, `node-capacity.json`, `project-foreign.json`, `project-quota.json`, `role-operator.json`, `role-owner.json`, `role-viewer.json`, `server-ca.pem` (all `-rw-------`) |
+
+Each moved file kept its mode (`0600`) and its modification time. The
+`state-*` directories moved whole, with their `.lock` and `request-*.json`
+records. `D` and `$I1/private` are on the same APFS volume, so each `mv` was a
+rename.
+
+### M.1: observe (`mac-observe-before.txt`)
+
+The helper exited 0 and printed 70 lines. **`i1_private_matches=0`,
+`secret_matches=15`.**
+
+The 15 `class=` lines are:
+
+- six `account-password` (`admin`, `operator`, `owner`, `viewer`,
+  `foreign`, `foreign-owner`; 33 bytes each);
+- `bootstrap-token` (43 bytes);
+- `enrollment-ticket` `node.ticket` (44 bytes, hash withheld);
+- `task-ssh-private-key` `m3-forward-key` (399 bytes, `1e1153ae…`);
+- six `cli-session` `state-*/session.json` (244 bytes each).
+
+All of them are owner 501, `0600`.
+
+`m3-forward-key.pub` is `b3695e28…`, equal to the teardown report's value.
+`m3-guest-known-hosts` is `5c0fae64…` and `task-guest-ssh.conf` is
+`6eed40cb…`; both are equal too.
+
+`mac-i1-private.txt` holds the M.1 `ls -la` of `$I1/private`: the 11 kept
+names above.
+
+### M.2: plan and review (`mac-plan.txt`)
+
+The helper exited 0. The plan's sha256 is
+**`cdee3f5e4c93c12c3a4743ede71ed15f99ceab32f24b9ff6d3c8d1d291756b89`**, which
+equals the sha256 of `MS/plan.json` (`0600`).
+
+| Review item (runbook) | Plan | |
+| --- | --- | --- |
+| M.1 `i1_private_matches=0` | `0` | = |
+| `remove` lines are exactly the 15 files: six passwords, `bootstrap.token`, `node.ticket`, `m3-forward-key`, six `state-*/session.json`; no ticket hash | 15 `remove` lines: 6 `account-password`, `bootstrap-token`, `enrollment-ticket` (`sha256=withheld`), `task-ssh-private-key`, 6 `cli-session`. A script compared each line's class, path, mode, size and sha256 with its M.1 `class=` line: equal | = |
+| every other path is a `keep` line, including each `request-*.json` and `.lock` | 52 `keep` lines. A script found that they equal every M.1 path without `class=` (apart from `.`): `m3-forward-key.pub`, `m3-guest-known-hosts`, `task-guest-ssh.conf`, the 6 `state-*` directories, 6 `.lock`, 15 `state-admin/request-*.json` and 21 `state-operator/request-*.json` | = |
+| `kept_secret_like` empty, or each entry reviewed | none printed. `m3-forward-key.pub` matches the secret-like pattern but is excluded by design: public keys (`.pub`) are skipped at `mac-secret-purge.py:260` | = |
+
+### M.3: apply (`mac-apply.txt`)
+
+- **Command:** `apply --plan-sha256 cdee3f5e…`, run once at 18:42:51Z. It
+  exited 0.
+- **Output:** 15 `removed` lines, the same 15 classes and paths as the plan,
+  each with `absent_at_resume=false`.
+- **Result:** `kept=52`,
+  **`receipt_sha256=9eabc21d731408dc259d59b295df8e46e6ebce213dc6382b45dbaf83624e1f59`**.
+  This equals the sha256 of `MS/receipt.json` (`0600`).
+- **Journal:** `MS/steps` holds 30 records, an intent and a done record for
+  each of the 15 files (`000`–`014`).
+
+### M.4: observe after (`mac-observe-after.txt`)
+
+The helper exited 0. **`i1_private_matches=0`, `secret_matches=0`.**
+
+The `diff` of M.1 and M.4 shows exactly the 15 removed lines and the
+`secret_matches` count. No other line differs.
+
+`D` now holds only `m3-forward-key.pub`, `m3-guest-known-hosts`,
+`task-guest-ssh.conf` and the six `state-*` directories, each with its
+`.lock` and, for `admin` and `operator`, its request records.
+
+### Snapshots, backups and FileVault (18:42:52Z)
+
+| Observation | Command | Result |
+| --- | --- | --- |
+| APFS local snapshots | `tmutil listlocalsnapshots /` (exit 0) | `Snapshots for disk /:` with no entry: **no local snapshot** |
+| Time Machine | `tmutil destinationinfo` (exit 0) | `tmutil: No destinations configured.` **No backup destination** |
+| FileVault | `fdesetup status` (exit 0) | `FileVault is On.` |
+
+What unlink leaves on the Mac:
+
+- On APFS, unlink removes the name. The freed blocks stay in the volume's
+  free space until reused, encrypted at rest by FileVault.
+- At the time of observation, no local snapshot and no Time Machine
+  destination held a copy.
+- This observation does not cover backups made outside Time Machine, or
+  snapshots created and deleted before 18:42Z.
 
 ## State left
 
@@ -329,16 +431,30 @@ observation.
   - `/opt/agents-cloud-lab/m3-purge-20261119/` holds `purge-r1/lab-m3-purge`
     (`d92b38ad…`, root `0500`) and `state/`, with `plan.json`, `receipt.json`
     and 18 step records.
-- **Mac:** unchanged by this run (see part M). The caffeinate assertion has
-  ended, and the lab gate reads `open`.
+- **Mac:**
+  - The 15 secret files are unlinked.
+  - `$I1/private` holds no allowlisted name. Its 11 kept files are listed in
+    [M.0](#m0-move-h10--archive).
+  - The `-retired/` directory holds the public key, `m3-guest-known-hosts`,
+    `task-guest-ssh.conf` and the six `state-*` directories, with their locks
+    and request records.
+  - `~/.local/share/agents-cloud-tools/m3-lab02-mac-purge-20261119/` holds
+    the plan, the receipt and 30 step records.
+  - The caffeinate assertion has ended, and the lab gate reads `open`.
 
 ## What remains, by design
 
 - **The teardown's `database.dump`** (`9dcd9629…`, root `0400`) is kept as
   evidence. Only its hash was read.
-- **The Mac QGA evidence directories** hold no secret contents. The step-1
-  observation and the plan and receipt hold sha256 values of the removed
-  files, not their bytes, and the ticket hashes are withheld.
+- **The Mac QGA evidence directories** hold no secret contents. The
+  observations, plans and receipts on both sides hold sha256 values of the
+  removed files, not their bytes, and every ticket hash is withheld.
+- **On the Mac,** the `fetch-token.sh` composed payload and the
+  installation's JSON inputs stay in `$I1/private`. So do the `state-*`
+  request records and locks in the `-retired/` directory. They are not
+  credentials, as the runbook's part M says.
+- **Mac media.** Unlinked APFS blocks remain until reused, under FileVault.
+  No local snapshot or Time Machine destination existed at 18:42:52Z.
 - **Media-level limits** ([What unlink does](../runbooks/m3-lab02-fresh-cycle.md#what-unlink-does-on-lab02-and-why-there-is-no-overwrite)):
   - The purge removed names, not bytes. Nothing was overwritten.
   - The freed blocks stay in the guest's ext4 and XFS free space, in the
@@ -354,7 +470,10 @@ observation.
   comparison are the independent evidence.
 - The `inline_data` feature of lab02's root ext4 was not observed (as the
   runbook notes).
-- Part M has not run. The Mac copies of the passwords, the token, the ticket,
-  the sessions and the task key are not purged.
+- The Mac helper's receipt is its own record. The M.4 observation is the
+  same helper's read-only mode, not an independent tool. The `ls -la`
+  listings and the M.1/M.4 diff are the cross-check.
+- The Mac observations do not cover backups made outside Time Machine, or
+  snapshots that existed between the files' creation and 18:42Z.
 - Nothing in `docs/implementation-tracker.md` was updated. The runbook's status
   line ("reviewed source only; not run") is left for a follow-up docs change.

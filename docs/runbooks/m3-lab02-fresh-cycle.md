@@ -1699,7 +1699,12 @@ one QGA call. Between plan and apply send nothing else to lab02.
    - `secret_matches=0`;
    - each anchor's lines equal step 1's minus exactly the removed paths (diff
      the two outputs; only `when=`, the date, the removed lines and the
-     per-anchor counts may differ);
+     per-anchor counts may differ). One more difference is allowed: the size
+     of a directory that directly contained a removed file may change; its
+     inode, owner, mode and nlink must not. On XFS the unlink can turn such a
+     directory into short form, stored in its inode (the 19 November run saw
+     `service-agent` go from 4096 to 183, its eight remaining entries;
+     [report](../reports/m3-lab02-secret-purge-2026-11-19.md#the-unlisted-difference));
    - the four `retained=` lines and the teardown state hashes are byte-equal to
      step 1;
    - `plan.json` and `receipt.json` are present, with the receipt's sha256
