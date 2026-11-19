@@ -43,8 +43,11 @@ type peer struct {
 	headTimer *time.Timer
 }
 
-// callBound is how long a caller waits for the node's answer; a caller that
-// times out gets ErrUnknown and abandons only its own call. Tests shorten it.
+// callBound is how long a caller waits for the node's answer, from the start
+// of the call; a caller that times out abandons only its own call and never
+// ends the connection (only answerBound does). A PTY request then fails with
+// ErrUnknown; a discovery, a read, with noderelay.ErrAnswerTimeout. Tests
+// shorten it.
 var callBound = 10 * time.Second
 
 // NodeCallBound and NodeWriteBound are the node's own limits (nodeclient
@@ -70,9 +73,12 @@ const answerMargin = 3 * time.Second
 // reconnected. Tests shorten it.
 var answerBound = NodeCallBound + NodeWriteBound + answerMargin
 
-// maxRetired bounds the unanswered abandoned calls a connection remembers.
-// Beyond it the oldest is forgotten, and its answer then ends the connection,
-// as any unknown answer does.
+// maxRetired bounds the unanswered requests a connection carries, whether
+// their callers wait or gave up. Call refuses a new request with ErrBusy,
+// without writing it, while the connection carries maxRetired, so an abandoned
+// call is never forgotten and its late answer never ends the connection as
+// unknown. retireLocked still forgets the oldest beyond the bound as a last
+// resort; Call's refusal makes that unreachable.
 const maxRetired = 16
 
 // Broker routes requests to the node's current connection. A replacement
@@ -86,8 +92,8 @@ const maxRetired = 16
 // its own call; its late answer is validated and dropped. The connection ends
 // when the oldest written request is still unanswered answerBound after it
 // became the oldest (the node reads requests but does not answer them), when
-// an answer is unknown or invalid, or when more than maxRetired abandoned
-// calls are unanswered and the oldest one's answer arrives.
+// an answer is unknown or invalid. While it carries maxRetired unanswered
+// requests, new calls are refused with ErrBusy instead.
 type Broker struct {
 	mu       sync.Mutex
 	ctx      context.Context
@@ -363,6 +369,7 @@ func (b *Broker) ServeNode(ctx context.Context, node string, c *websocket.Conn, 
 }
 func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, error) {
 	var empty Response
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, callBound)
 	defer cancel()
 	var token [16]byte
@@ -409,7 +416,9 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 		b.mu.Unlock()
 		return empty, notSent
 	}
-	if b.count >= 64 || len(p.pending) >= 2 {
+	// Every retired call was pending first, so admitting only below
+	// maxRetired keeps retired within it: no abandoned call is forgotten.
+	if b.count >= 64 || len(p.pending) >= 2 || len(p.pending)+len(p.retired) >= maxRetired {
 		b.mu.Unlock()
 		return empty, ErrBusy
 	}
@@ -484,6 +493,14 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, er
 
 	select {
 	case <-ctx.Done():
+		// Only this call is abandoned (the deferred cleanup retires it once);
+		// the connection's liveness is answerBound's alone. A discovery is a
+		// read, so its timeout while the caller still waits is the typed,
+		// retryable noderelay.ErrAnswerTimeout; a PTY request's outcome stays
+		// unknown.
+		if q.Discovery != nil && parent.Err() == nil {
+			return empty, noderelay.ErrAnswerTimeout
+		}
 		return empty, ErrUnknown
 	case <-p.ctx.Done():
 		// remove delivers the typed failure before canceling; prefer it and

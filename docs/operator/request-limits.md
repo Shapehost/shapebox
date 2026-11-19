@@ -202,6 +202,45 @@ own bounds while the old one drains. Fairness across processes or across a
 handover is out of scope. The terminal relay carries short PTY requests, not
 streams: its per-node in-flight window (2 requests) has no project share.
 
+### Node relay call bounds
+
+Each request the control plane sends over a node's relay connection (desktop,
+file stream, preview and terminal) shares that connection with every other
+request and stream of the node. The node reads requests in order and runs only
+a few at a time (terminal 2, the others 4), so a request can wait on the node
+behind earlier ones. Two separate bounds apply:
+
+- **Per call.** A caller waits at most its call bound, counted from the start
+  of the call: desktop and preview 8 s, file stream 30 s, terminal 10 s. When it
+  passes, only that call fails and its request is abandoned; the node's answer,
+  if it comes later, is checked and dropped. The relay connection stays up.
+  The failure is typed: an HTTP request answers
+  `503 {"error":"node_relay_timeout"}` with `Retry-After: 2` (desktop, terminal,
+  file and preview ticket or discovery requests, file prepare, and preview
+  gateway requests; file commit and release keep their `409` conflict answer, as
+  for a reconnect, because their outcome is uncertain), and a browser stream is
+  closed `4504 node_timeout` ([stream close reasons](stream-close-reasons.md)).
+  The dashboard retries `node_relay_timeout` like `node_relay_reconnecting`: at
+  most twice, only for requests that are safe to repeat. A terminal PTY request
+  that times out keeps its unknown outcome.
+- **Per connection (liveness).** The connection ends only when the oldest
+  request still unanswered (whether its caller waits, timed out or gave up) has
+  had no answer for the node's own limits plus 3 s since it became the oldest:
+  desktop and preview 15 s, file stream 35 s, terminal 18 s. A live node always
+  answers within that once it starts a request, so a slow but answering node
+  keeps its connection; a node that reads requests but never answers them is
+  reconnected, and every request on it then fails `node_relay_reconnecting` or
+  `node_unavailable`.
+
+A connection also ends on an invalid or unknown answer. It carries at most 16
+unanswered requests (callers still waiting plus abandoned requests whose answer
+has not arrived). While it carries 16, a new request is refused without being
+sent, answered like a call timeout (`503 node_relay_timeout`, a stream closed
+`4504 node_timeout`; a terminal request keeps its busy answer, `4429
+capacity`), so no abandoned request is ever forgotten and a late answer never
+ends the connection. The refusals stop as soon as the node answers; a node that
+stops answering is reconnected by the liveness rule above.
+
 ## Preview gateway
 
 The preview listener (`internal/previewgateway`) charges every request that

@@ -11,6 +11,7 @@ import (
 
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/noderelay"
 	"github.com/coder/websocket"
 )
 
@@ -49,6 +50,7 @@ var (
 	closeCapacity           = streamClose{4429, "capacity"}
 	closeServerError        = streamClose{4500, "server_error"}
 	closeNodeUnavailable    = streamClose{4503, "node_unavailable"}
+	closeNodeTimeout        = streamClose{4504, "node_timeout"}
 	closeServerShutdown     = streamClose{websocket.StatusGoingAway, "server_shutdown"}
 )
 
@@ -57,7 +59,8 @@ var streamCloseReasons = []streamClose{
 	closeSessionEnded, closeIdle, closeInvalidMessage, closeRelayEnded,
 	closeUnauthorized, closeRevoked, closeAttachmentBusy, closeTicketExpired,
 	closeTicketUsed, closeGenerationMismatch, closeSessionUnavailable,
-	closeCapacity, closeServerError, closeNodeUnavailable, closeServerShutdown,
+	closeCapacity, closeServerError, closeNodeUnavailable, closeNodeTimeout,
+	closeServerShutdown,
 }
 
 // streamRefusal maps a store error from an attach, authorize or renew call to
@@ -95,6 +98,18 @@ func streamRefusal(e error) streamClose {
 func nodeOpenRefusal(e, capacity error) streamClose {
 	if errors.Is(e, capacity) {
 		return closeCapacity
+	}
+	return nodeCallFailure(e)
+}
+
+// nodeCallFailure maps a failed node call for a stream (open or renewal) that
+// is not a typed refusal: node_timeout when the node's relay connection is
+// live but did not answer this call within the broker's bound
+// (noderelay.ErrAnswerTimeout; only this stream ends, the node's other streams
+// continue, and a new attempt may succeed), node_unavailable otherwise.
+func nodeCallFailure(e error) streamClose {
+	if errors.Is(e, noderelay.ErrAnswerTimeout) {
+		return closeNodeTimeout
 	}
 	return closeNodeUnavailable
 }
