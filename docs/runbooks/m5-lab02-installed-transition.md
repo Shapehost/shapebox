@@ -74,7 +74,8 @@ PR #479) is the input. This runbook starts only after:
   boot ID everywhere below);
 - the lab object store (`agents-cloud-local-object-store.service`, UID/GID
   61003) is present and unchanged. **M5 does not use it**: checkpoint
-  artifacts stay in the helper workspace (`<workspace>/checkpoint-artifacts`),
+  artifacts stay in the helper workspace (the fleet owner's
+  `<workspace>/fleet/<owner>/checkpoint-artifacts`),
   and no publication backend is configured.
 
 If any of these is not true, stop.
@@ -305,7 +306,7 @@ M5 uses no browser stream. Keep the Mac awake (`caffeinate`) for each window.
 in the fresh cycle (`TOOLS`, `Q`, `U`, `PO`, `compose`, `send`). New:
 
 ```bash
-X5=$K/scripts/lab/m5_lab02          # [G5][G7] M5 payloads (not committed yet)
+X5=$K/scripts/lab/m5_lab02          # [G5] observation payloads committed; [G7][G4] payloads not yet
 E=$TOOLS/m5-lab02-<phase>-$DAY      # one new evidence directory per window
 C=(--origin https://127.0.0.1:18443 --ca-file "$P/server-ca.pem")
 A=(--state-dir "$P/state-admin")
@@ -360,7 +361,7 @@ any service start (G2). The D.8
 state observation also runs `observe-qualification.sh` [G5]:
 
 ```bash
-compose "$E/observe-qualification.sh" "$X5/observe-qualification.sh"; send "$E/observe-qualification" "$E/observe-qualification.sh"
+compose "$E/observe-qualification.sh" "$X5/observe-qualification.sh" STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent; send "$E/observe-qualification" "$E/observe-qualification.sh"
 ```
 
 Pass: the current qualification's `challenge.id`, `provenance_sha256`
@@ -512,26 +513,45 @@ as in the [workflow](linux-user-workflow.md)), wait for `running`.
 E.2. Start the continuity probe [G8] from the Mac:
 
 ```bash
-/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" start  "${C[@]}" --state-dir "$P/state-operator" \
+/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" start --vmctl "$V" "${C[@]}" --state-dir "$P/state-operator" \
   --project <TARGET> --machine <MACHINE> --nonce-file "$P/nonce" > "$E/continuity-start.json"
-/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" probe  "${C[@]}" --state-dir "$P/state-operator" \
+/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" probe --vmctl "$V" "${C[@]}" --state-dir "$P/state-operator" \
   --project <TARGET> --machine <MACHINE> > "$E/continuity-0.json"
+/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" verify --nonce-file "$P/nonce" "$E/continuity-0.json"
 ```
 
+Pass: `start` exits 0 with `"passed": true` (it launches the unit and
+verifies one probe under the nonce), and `verify` exits 0. Exit 1 is a failed
+check (the `failed` list names it); exit 2 is a refusal or a `vmctl`/guest
+failure (stderr names the exec request). After a failed or uncertain `start`,
+stop: the nonce file is kept and is never reused, and the guest may already
+hold the unit, so a second `start` on the same machine refuses.
+
 `start` generates a 32-byte nonce on the Mac (0600, never sent elsewhere),
-starts one transient guest unit that keeps the nonce and a counter only in
-process memory (no file, not even on the guest's `/run` tmpfs), and writes a
-disk marker file with a random body. The nonce crosses the authenticated exec
+starts one transient guest unit (`agents-cloud-m5-continuity.service`) that
+keeps the nonce and a counter only in process memory (no file, not even on
+the guest's `/run` tmpfs), and has it write a disk marker
+(`/var/lib/agents-cloud-m5-continuity/marker`) whose body is an HMAC under the
+nonce. The nonce crosses the authenticated exec
 channel **exactly once**, in `start`, in the exec environment (guest exec has
 no stdin: `internal/guestprotocol/protocol.go:47-55`); never in argv, a unit
-property or a file. The unit must leave the exec's process group (as the
+property or a file. In the guest the launcher hands it to the unit through a
+0600 FIFO in a 0700 `/run` directory (kernel pipe buffer only, removed once
+read). Its exposure on the exec path (control-plane `command_private` for up
+to 20 minutes and until the purge clears it, the node's exec inbox until the
+result is reported, the launcher's `/proc/<pid>/environ` for seconds) and in
+every checkpoint memory image of the machine until it is collected is listed
+in the tool's header. Plain
+bounded exec is used, not #434 exec jobs: an active exec job refuses suspend
+(`ErrExecJobActive`), and every probe call finishes well inside 30 s. The unit must leave the exec's process group (as the
 existing counter does with `systemd-run`,
 `scripts/lab/managed_checkpoint_fixture.py:68-69`), because guest exec kills
 the whole group when the command returns
 (`internal/guestprotocol/server_linux.go:276-278`). `probe` returns guest
-`boot_id`, the unit's PID and start ticks, the counter, an HMAC of a fresh
-challenge under the nonce (so the nonce never crosses the wire again), the
-marker SHA-256 and the guest clock.
+`boot_id`, the unit's PID and start ticks, the counter, the challenges the
+unit answered before (up to 32), an HMAC under the nonce over all of these
+and a fresh challenge (so the nonce never crosses the wire again), the marker
+SHA-256 and the guest clock.
 
 E.3. Confirm with `observe-qualification.sh` that the node has a current
 accepted qualification on helper A with a provenance capture, and that no
@@ -560,8 +580,13 @@ after the suspend and none before it on this generation) stops E.
 ### F. Predecessor: one claimed, never-launched resume (window W3, part 2)
 
 F.1. `observe-ownership.sh` [G5] prints the protected
-`<workspace>/checkpoint-artifacts/<CHECKPOINT>.ownership.json` and the
-manifest. Pass: phase `source_exited`, revision 1, no resume.
+`<workspace>/fleet/<owner>/checkpoint-artifacts/<CHECKPOINT>.ownership.json`
+and the manifest. The installed helper runs the persistent fleet, whose
+manager for the machine works in `<workspace>/fleet/<owner>`
+(`internal/hostruntime/fleet.go`, `PersistentFleet.manager`); the payload
+prints `owner=<owner> source=discovered` when exactly one store holds the
+checkpoint, or `OWNER=<32 hex>` can be prepended. Pass: one owner, phase
+`source_exited`, revision 1, no resume.
 
 F.2. Under **M5-H4**, and only right after a qualification renewal on A was
 accepted (`observe-qualification.sh`: newest acceptance at most 2 minutes old,
@@ -597,8 +622,9 @@ Pass, all of:
 
 - `observe-ownership.sh`: phase `resume_claimed`, `resume` set, `runtime` and
   `resume_exit` absent;
-- `observe-runtime.sh`: no VMM, no jailer, no prepared or launched journal for
-  the attempt;
+- `observe-runtime.sh` with `OPERATION=<the attempt's operation ID>`: no VMM,
+  no jailer, and `persistent_ownership_total` with `prepared=0 launched=0`
+  (it covers every fleet owner's `persistent-ownership`);
 - the CP shows the attempt failed and the machine not running (record the
   exact state; G4's tests define the expected one);
 - `fault-clear.sh` removed exactly its own filler and `statfs` is back.
@@ -849,14 +875,25 @@ only in that Firecracker, and the node daemon back to `active`.
 J.2. Guest continuity:
 
 ```bash
-/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" probe "${C[@]}" --state-dir "$P/state-operator" \
+/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" probe --vmctl "$V" "${C[@]}" --state-dir "$P/state-operator" \
   --project <TARGET> --machine <MACHINE> > "$E/continuity-1.json"
 /usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" compare --nonce-file "$P/nonce" "$E/continuity-0.json" "$E/continuity-1.json"
 ```
 
-Pass (`compare` exit 0): same guest `boot_id`, same PID and start ticks, HMAC
-valid under the nonce, counter greater, marker hash equal, guest clock not
-behind the host by more than the probe's allowance.
+Pass (`compare` exit 0, `"passed": true`): same guest `boot_id`, same PID and
+start ticks, both HMACs valid under the nonce (each binds boot ID, PID, start
+ticks, counter, that probe's fresh challenge and the challenges answered
+before it), counter strictly greater, the earlier probe's challenge among
+those the later probe's unit had answered (a restore of an older memory
+image keeps the PID and start ticks and its counter can run past the earlier
+value, but it never answered that challenge), challenges distinct, marker
+hash equal to the one the nonce implies in both, unit `active` in both, each
+guest clock within the probe's host bracket ± 5 s (`--clock-allowance`), and
+the guest clock not behind the earlier probe. The clock checks confirm the
+restore's guest clock synchronisation, not continuity: every checkpoint
+restore resets the guest clock to the host's
+(`internal/hostruntime/persistent_linux.go:379-388`). Any other result is the
+J.2 continuity failure of the stop list.
 
 J.3. Ordinary observation: within 2 minutes, `vmctl user machines` shows the
 machine `running` on the current operation, and `observe-holds.sh` shows the
@@ -866,8 +903,8 @@ source checkpoint still held.
 ### K. Successor lifecycle, collection, cleanup (window W5, part 3)
 
 K.1. Successor suspend, then ordinary resume, as the operator (`vmctl user
-suspend` / `resume`, new request names), then `m5_continuity.py probe` and
-`compare` against `continuity-1.json`. Pass as J.2. The successor checkpoint
+suspend` / `resume`, new request names), then `m5_continuity.py probe` into
+`continuity-2.json` and `compare` of `continuity-1.json` with it. Pass as J.2. The successor checkpoint
 binds the target generation; the transition payload is dropped on the
 ordinary resume ([launch doc](../checkpoint-transition-launch.md#delivery-and-durable-recovery)).
 
@@ -983,10 +1020,10 @@ window that needs it.
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
 | **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity 61824 MiB with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. Then its pin PR from B's outputs (as P-7) | install | W2 |
 | **G4** | Predecessor fault: design note and tooling. The workspace on a lab-owned, fixed-size, loop-backed XFS filesystem created by the install tool (or an XFS project quota, if review prefers it); payloads `fault-fill.sh`/`fault-clear.sh` that create and remove one owned filler. Linux root tests (disposable container) that: the helper accepts that workspace (protected ancestry, retained-binary walker, qualification lane on the same filesystem); a resume refused by `checkpointSpace` leaves `resume_claimed` with intent and no prepared/launched record; the CP state that follows; and v2 retirement admission and delivery accept it; then CP integration from that refused attempt through retirement, disposal and transition **preparation** (preparation requires the machine still `suspended`/`suspended` with the failed resume as its current operation and no pending disposal, `checkpoint_transition_preparation.go:168-188`). The image is fully allocated (`fallocate`, never sparse), so the lab-owned filesystem cannot overcommit lab02's shared filesystem; its creation and removal are journaled for r4. The filler's floor must leave room for the helper's small journal writes; the runbook runs F.2–F.3 right after a qualification renewal (F.2), and the tests show what a renewal does if it does start while the filler is present. Needs M5-H4. Today nothing creates a claimed-then-refused attempt: the proposed fault is only described (`checkpoint-transition-launch.md`, "Actual fresh predecessor creation remains open"), and `prelaunch_refusal_fixture.py` produces a **pre**-claim refusal, which retirement cannot use | F | W2 (the filesystem is created at install) |
-| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
+| **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
 | **G7** | Delivery and handoff payloads: `deliver.sh` (stage the delivery wrapper and its closure once, write a 0600 `delivery.json` from prepended values, one run per new work directory, print the receipt; `python3 -B -E -s`, not `-I`), `handoff-stage.sh`/`handoff-run.sh` (H.1/H.2). Plus the **first real-systemd qualification** of both wrappers (disposable systemd container) against the units the current installer emits: the node unit now has `SuccessExitStatus`/`RestartPreventExitStatus` (#472) and the helper `Requires=agents-cloud-network.service`; the handoff was tested before both; both wrappers have only fake-systemd or container tests ("Actual same-unit execution must be qualified on the isolated lab before relying on it"). Pin rows for the wrappers and their 6-file import closure, which no runbook pins today. `deliver.sh` prints each delivery's wall time, which sets the [I timing budget](#timing-of-i2i5) | F.4 | W3 |
-| **G8** | `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
+| **G8** | **Built (G8 PR):** `scripts/lab/m5_continuity.py` with `test_m5_continuity.py`; `verify` added for a single probe; the review added the answered-challenge history (the later probe must have answered the earlier probe's challenge, which the counter cannot show after a restore of an older memory image); continuity semantics kept equal to `managed_checkpoint_fixture.validate_continuity` by a parity test instead of a shared module, so the tool stays one `python3 -I` file with no sibling import. Original scope: `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
 | **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read by an existing code path; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged | B | W1 |
 | **G10** | Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11** | M5 pins PR: commits the B.2 `manifest-cmp.py` as `scripts/lab/m5_manifest_compare.py` with a test against two real `release-build` outputs, and fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
@@ -1025,11 +1062,19 @@ The dependencies allow parallel dispatch:
 
 ## Pins of the committed M5 files
 
-None of the M5 payloads exist yet. G11 fills this table.
+The G5 observation payloads are committed (PR for G5); the other M5 payloads do
+not exist yet. A pins PR after each merge replaces `<pinned at merge>` with the
+merged file's SHA-256; G11 fills the rest of this table.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/*.sh` (G5, G7, G4) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/observe-ownership.sh` (G5, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
+| other `scripts/lab/m5_lab02/*.sh` (G7, G4) | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
