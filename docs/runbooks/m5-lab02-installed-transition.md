@@ -1123,8 +1123,8 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
 | `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
+| `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | other `scripts/lab/m5_lab02/*.sh` (G4) | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |

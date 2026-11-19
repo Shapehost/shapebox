@@ -3,8 +3,14 @@
 Status: **source analysis and a committed, unsent payload.** Nothing was run
 on lab02, the parent host or the Mac for this report, and nothing was deleted
 or changed anywhere. Part A is complete. Part B is a read-only QGA payload
-(`scripts/lab/m5_lab02/disk-survey.sh`, pin `<pinned at merge>`) and the way to
-read its output. The coordinator sends it after review and pinning.
+(`scripts/lab/m5_lab02/disk-survey.sh`) and the way to read its output. It
+was reviewed and merged in #491 (merge commit `dc2d2808`) and is pinned:
+
+- payload SHA-256 `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179`;
+- tests SHA-256 `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5`.
+
+The coordinator may send it. Check the SHA-256 of the bytes sent against the
+pin first.
 
 Question: "check what uses the disk that much, why we do not have [space]".
 Context: the M5 transition runbook's G3 install tool
