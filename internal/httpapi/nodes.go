@@ -460,7 +460,14 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 	return true
 }
 func nodeError(w http.ResponseWriter, err error) {
+	var revoked *enrollment.RevokedError
 	switch {
+	case errors.As(err, &revoked):
+		// Typed revocation for the node agent: only lockIdentity produces it,
+		// after the mTLS certificate matched this node. The agent stops for
+		// good on it (nodeclient.ErrNodeRevoked), so it must stay distinct
+		// from every other 403.
+		writeJSON(w, 403, map[string]string{"error": "node_revoked", "node_id": revoked.NodeID})
 	case errors.Is(err, enrollment.ErrInvalid):
 		failure(w, 400, "invalid_request")
 	case errors.Is(err, enrollment.ErrUnauthorized):

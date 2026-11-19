@@ -23,6 +23,10 @@ an installation:
    (for example [ordinary recovery delivery](../runbooks/ordinary-recovery-delivery.md),
    [retained peer cleanup](../runbooks/retained-peer-cleanup.md)).
 3. Revoke the node identity if the node will not return ([nodes](nodes.md#revocation)).
+   The agent then stops with exit status 77, writes `DATA/service-agent/revoked.json`
+   and leaves the unit `inactive`. It will not start again until that state
+   directory is removed. Re-using the host needs a new ticket and a new
+   identity ([re-using a revoked host](nodes.md#re-using-a-revoked-host)).
 
 ## What the installer created, and what it leaves
 
