@@ -25,6 +25,9 @@ sent, and the report records its SHA-256 next to the file's pin. Each payload:
 | `teardown-fc2-stage.sh` | mutating, refuses a rerun (`dirs`) | fresh-cycle 2: creates `m3-teardown-20261119/teardown-r3/` (`dirs`); seals the uploaded r3 binary (pin `TEARDOWN_SHA`, root `0500`, single link, alone in its directory, hash checked) | fresh-cycle 2 teardown |
 | `teardown-fc2-run.sh` | mutating (`apply`); `plan` writes only the tool's private manifest | fresh-cycle 2: `plan` (`DATABASE`; the revocation path is fixed to `revoked`) or `apply` (`MANIFEST_SHA`) of the pinned r3 teardown, exec'd after its hash, mode and boot checks; never names a guarded path | fresh-cycle 2 teardown |
 | `teardown-fc2-observe.sh` | read-only | fresh-cycle 2: independent post-teardown observation (`DB=keep\|drop`, `CP_ID` from the plan's receipt-bound account) | fresh-cycle 2 teardown |
+| `purge-stage.sh` | mutating, refuses a rerun (`dirs`) | H3′: creates `m3-purge-20261119/purge-r1/` once the 19 November teardown receipt exists (`dirs`); seals the uploaded purge binary (pin `PURGE_SHA`, root `0500`, single link, alone in its directory, hash checked) | H3′ purge |
+| `purge-run.sh` | mutating (`apply` unlinks the planned files); `plan` writes only the tool's private plan | H3′: `plan` (`MANIFEST_SHA`, `ANCHORS` from the teardown report) or `apply` (`PLAN_SHA`) of the pinned `lab-m3-purge`, exec'd after its hash and mode checks | H3′ purge |
+| `purge-observe.sh` | read-only | H3′: lists the four `m3-20261119` anchors (names, identities, sha256, never contents; ticket hashes withheld) with `class=` tags for the allowlisted secrets, summarises the retained `m3-20261118` anchors and the teardown state (`WHEN=before\|after`) | H3′ purge |
 | `release-stage.sh` | mutating, refuses a rerun | creates the release delivery directory | C |
 | `release-verify.sh` | mutating (stage only), refuses a rerun once extracted | authenticates and extracts the uploaded release; refuses any extra upload; the companion runs only after the bootstrap verified it; installs nothing | C |
 | `desktop-stage.sh` | mutating, refuses a rerun | creates the builder upload directory | C |
@@ -44,6 +47,13 @@ Mac side:
   (`ssh -N -T -L 127.0.0.1:18443:127.0.0.1:18443`), logging to
   `<install-dir>/tunnel-<name>.jsonl`. Close it by killing the recorded
   `supervisor_pid`.
+- `mac-secret-purge.py observe|plan|apply` — H3′ part M: the allowlisted,
+  journaled purge of the retired 19 November operator secrets in
+  `agents-cloud-tools/m3-lab02-install-20261119-retired` (passwords, bootstrap
+  token, ticket copy, task SSH private key, `state-*/session.json`). It never
+  moves files, and plan/apply refuse while any of those names is still in
+  `m3-lab02-install-20261119/private` (H10). `/usr/bin/python3 -I` (3.9) only;
+  it refuses otherwise.
 - `bootstrap_redeem.py` — the single `POST /v1/bootstrap` redemption. Needs a
   Python with TLS 1.3 (uv `python3.12`), run with `-I` (it refuses otherwise); it
   ignores every proxy setting.
