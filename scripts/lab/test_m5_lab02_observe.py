@@ -1,0 +1,1089 @@
+"""Tests for the read-only M5 observation payloads (G5) in scripts/lab/m5_lab02/.
+
+Run from the repository root under the Mac interpreters (/bin/bash 3.2,
+/usr/bin/python3 3.9):
+  /usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_observe.py
+
+The payloads need root on lab02. These tests prove that each one refuses every
+missing or malformed prepended value before anything runs, that well-formed values
+reach only the root/host identity check, and then run each payload past that check
+on a relocated temporary root (lab02's identity files, a fake /proc and cgroup
+tree, service configuration, node state and workspace) with fakes for id,
+systemctl and runuser. That exercises the database selection, the SQL shape, every
+file refusal, the allowlisted output and the secret exclusions.
+"""
+import hashlib
+import json
+import os
+import random
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[1]
+M5 = LAB / 'm5_lab02'
+BASH = '/bin/bash'
+PAYLOADS = ('observe-qualification.sh', 'observe-ownership.sh', 'observe-runtime.sh', 'observe-holds.sh')
+CP = 'c0' * 16
+MACHINE = 'aac5b946bdeb3406f10c5590e30fb93c'
+DBNAME = 'ac_m5_0123456789ab'
+REQUIRED = {'observe-ownership.sh': {'CHECKPOINT': CP}, 'observe-holds.sh': {'MACHINE': MACHINE},
+            'observe-qualification.sh': {}, 'observe-runtime.sh': {}}
+STATE_M3 = '/var/lib/agents-cloud/service-agent'
+STATE_M5 = '/var/lib/agents-cloud/m5-desktop-runtime/service-agent'
+OWNER = 'ab' * 16
+OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
+            'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}}
+BAD_ID = ['', 'X', CP[:31], CP + '0', CP.upper(), 'c0' * 15 + 'g0', CP + ' x', CP + '\nx', "c0c0'; id", '../' + CP[3:]]
+BAD_DB = ['', 'ac_m3_', 'ac_m4_0123456789ab', 'ac_m3_0123456789AB', 'ac_m3_0123456789a', 'ac_m3_0123456789abc', 'postgres',
+          "ac_m3_0123456789ab' -c 'x", 'ac_m3_0123456789ab\nac_m5_0123456789ab']
+BAD_STATE = ['', 'relative', STATE_M3 + '/', STATE_M5 + '/', STATE_M3 + '\n', '/var/lib/agents-cloud/m3-desktop-runtime/service-agent',
+             '/var/lib/agents-cloud/m5-desktop-runtime/../service-agent', '/var/lib/agents-cloud//service-agent', '-' + STATE_M3,
+             STATE_M3 + ' ' + STATE_M5, '/tmp/service-agent', 'm5']
+BAD = {'DB': BAD_DB, 'STATE': BAD_STATE}
+LAB02_UUID = 'cb9d447f-5fc1-4e42-9358-4db0d7925d83'
+LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
+PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
+SECRET = 'SECRET-MATERIAL-7f3a'
+HELPER_A = 'a1' * 32
+HELPER_B = 'b2' * 32
+NODE = 'fb235e48' + '0' * 24
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def iso(seconds):
+    return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(seconds)) + '.123456789Z'
+
+
+def go_json(doc):
+    return json.dumps(doc, separators=(',', ':'), ensure_ascii=False).encode()
+
+
+def send_plain(name, values):
+    """As the QGA runner sends it (bash -c), assignment lines prepended; no relocation."""
+    header = ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items())
+    env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': tempfile.gettempdir(), 'LC_ALL': 'C'}
+    return subprocess.run([BASH, '-c', header + (M5 / name).read_text()], capture_output=True, text=True, timeout=30, env=env)
+
+
+class Validation(unittest.TestCase):
+    def test_payload_set_parses_under_bash_32(self):
+        self.assertEqual(sorted(p.name for p in M5.glob('observe-*.sh')), sorted(PAYLOADS))
+        version = subprocess.run([BASH, '-c', 'echo $BASH_VERSION'], capture_output=True, text=True).stdout
+        self.assertTrue(version.startswith('3.2'), version)
+        for name in PAYLOADS:
+            result = subprocess.run([BASH, '-n', str(M5 / name)], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, name + result.stderr)
+
+    def test_missing_required_values_refuse_before_anything(self):
+        for name, required in REQUIRED.items():
+            for key in required:
+                values = {k: v for k, v in required.items() if k != key}
+                result = send_plain(name, values)
+                self.assertEqual(result.returncode, 2, name)
+                self.assertEqual(result.stdout, result.stdout.splitlines()[0] + '\n', name + result.stdout)
+                self.assertRegex(result.stdout, r'^refused: %s must be prepended' % key)
+
+    def test_each_malformed_value_is_refused_by_name(self):
+        for name in PAYLOADS:
+            valid = dict(REQUIRED[name], **OPTIONAL[name])
+            for key in valid:
+                for bad in BAD.get(key, BAD_ID):
+                    result = send_plain(name, dict(valid, **{key: bad}))
+                    self.assertEqual(result.returncode, 2, (name, key, bad, result.stdout))
+                    self.assertEqual(result.stdout.count('\n'), 1, (name, key, bad, result.stdout))
+                    self.assertRegex(result.stdout, r'^refused: %s must be prepended' % key, (name, key, bad))
+
+    def test_well_formed_values_reach_only_the_identity_check(self):
+        for name in PAYLOADS:
+            for values in (REQUIRED[name], dict(REQUIRED[name], **OPTIONAL[name])):
+                result = send_plain(name, values)
+                self.assertEqual(result.returncode, 2, name)
+                self.assertIn(result.stdout.strip(), ('refused: run as root', 'refused: not lab02 (hostname)'), name)
+
+    def test_values_and_host_are_checked_before_any_action(self):
+        for name in PAYLOADS:
+            text = (M5 / name).read_text()
+            body = text[text.index('set -u'):]
+            host = body.index("[ \"$(id -u)\" = 0 ] || refuse 'run as root'")
+            self.assertLess(host, body.index('= agents-cloud-m0-02 ]'))
+            self.assertLess(body.index('= agents-cloud-m0-02 ]'), body.index('= %s ]' % LAB02_UUID))
+            for action in ('date -u', 'python3', 'runuser', 'systemctl', 'cat /proc'):
+                if action in body:
+                    self.assertLess(body.index('= %s ]' % LAB02_UUID), body.index(action), (name, action))
+            for key in set(REQUIRED[name]) | set(OPTIONAL[name]):
+                self.assertLess(body.index('%s must be prepended' % key), host, (name, key))
+
+    @staticmethod
+    def segments(text):
+        """(kind, line number, line): bash lines, and the bodies of the PY and SQL here-documents."""
+        kind, out = 'bash', []
+        for n, line in enumerate(text.splitlines(), 1):
+            if kind == 'bash':
+                out.append(('bash', n, line))
+                if "<<'PY'" in line:
+                    kind = 'py'
+                elif "<<'SQL'" in line:
+                    kind = 'sql'
+            elif line in ('PY', 'SQL'):
+                kind = 'bash'
+            else:
+                out.append((kind, n, line))
+        return out
+
+    def test_payloads_only_read(self):
+        """No write, delete, ownership/mode change or unit action anywhere in the text."""
+        common = [r'\bsystemctl\b(?!.*\bshow\b)', r"'systemctl', '(?!show)", r'/environ\b', r'\bkill\b']
+        forbidden = {
+            'bash': [r'\brm\b', r'\bmv\b', r'\bcp\b', r'\binstall\b', r'\bmkdir\b', r'\btouch\b', r'\bchmod\b', r'\bchown\b',
+                     r'\btee\b', r'\bdd\b', r'\btruncate\b', r'\bln\b', r'\bsed -i', r'\bmkfifo\b',
+                     r'>(?!&1\b|/dev/null\b)'],
+            'py': [r'O_WRONLY', r'O_RDWR', r'O_CREAT', r'O_TRUNC', r'O_APPEND', r"open\([^)]*'[wax+]", r'open\([^)]*,\s*\'r[^b\']',
+                   r'\.write\(', r'\bos\.(remove|unlink|rename|replace|mkdir|makedirs|rmdir|chmod|chown|symlink|link|truncate|kill|system|popen|exec)',
+                   r'\bshutil\.', r'\bsubprocess\.(Popen|call|check_call|check_output)', r'\bsocket\b'],
+            'sql': [r'\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|REVOKE|COPY|CALL|DO|VACUUM|LOCK|SAVEPOINT)\b',
+                    r'pg_terminate|pg_cancel|setval|nextval|lo_import|lo_export|pg_read|dblink|\\(?!pset footer off$|echo ===)'],
+        }
+        for name in PAYLOADS:
+            for kind, n, line in self.segments((M5 / name).read_text()):
+                if line.lstrip().startswith('#') or not line.strip():
+                    continue
+                code = re.sub(r"'[^'\n]*'", "''", line) if kind == 'bash' else line
+                if kind == 'sql' and re.fullmatch(r'\\echo ===[A-Z-]+', line):
+                    code = '\\echo ==='  # a section label, not a statement
+                for pattern in forbidden[kind] + common:
+                    self.assertIsNone(re.search(pattern, code), '%s:%d %s: %s' % (name, n, pattern, line))
+            subprocess_calls = re.findall(r'subprocess\.run\(\[([^\]]*)\]', (M5 / name).read_text())
+            for call in subprocess_calls:
+                self.assertTrue(call.startswith("'systemctl', 'show', "), (name, call))
+
+    def test_runbook_pin_rows(self):
+        text = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
+        section = text[text.index('## Pins of the committed M5 files'):]
+        section = section[:section.index('\n## ', 5)]
+        rows = dict(re.findall(r'^\| `(scripts/lab/m5_lab02/observe-[a-z]+\.sh|scripts/lab/m5_lab02/README\.md|'
+                               r'scripts/lab/test_m5_lab02_observe\.py)`[^|]*\| `([^`]+)` \|$', section, re.M))
+        expected = {'scripts/lab/m5_lab02/' + n for n in PAYLOADS} | {'scripts/lab/m5_lab02/README.md',
+                                                                       'scripts/lab/test_m5_lab02_observe.py'}
+        self.assertEqual(set(rows), expected)
+        for path, value in rows.items():
+            if value != '<pinned at merge>':
+                self.assertEqual(value, sha(ROOT / path), path)
+
+
+# ---------- payloads past the host check, on a relocated root ----------
+
+FAKE_SYSTEMCTL = r"""#!/usr/bin/python3
+import json, os, sys
+a = sys.argv[1:]
+with open(os.environ['FAKE_LOG'], 'a') as f:
+    f.write('systemctl ' + ' '.join(a) + '\n')
+if not a or a[0] != 'show':
+    sys.exit('fake systemctl: only show')
+units = json.loads(os.environ.get('FAKE_UNITS', '{}'))
+unit = a[-1]
+props, value = [], '--value' in a
+for i, x in enumerate(a):
+    if x == '-p':
+        props += a[i + 1].split(',')
+u = units.get(unit, {})
+for p in props:
+    v = u.get(p, '0' if p in ('MainPID', 'NRestarts') else '')
+    print(v if value else '%s=%s' % (p, v))
+"""
+
+FAKE_RUNUSER = r"""#!/bin/sh
+echo "runuser $*" >> "$FAKE_LOG"
+case "$*" in
+  *pg_database*) [ -z "${FAKE_DBLIST_FAIL-}" ] || exit 2; printf '%s' "${FAKE_DBS-ac_m5_0123456789ab
+}" ;;
+  *) cat > "$FAKE_LOG.sql"; echo ===FIRST; echo header; [ -z "${FAKE_ROWS-}" ] || seq 1 "$FAKE_ROWS" | sed 's/^/row /' ;;
+esac
+"""
+
+FAKES = {
+    'id': '#!/bin/sh\n[ "$1" = -u ] && { echo "${FAKE_UID-0}"; exit 0; }\nexec /usr/bin/id "$@"\n',
+    'systemctl': FAKE_SYSTEMCTL,
+    'runuser': FAKE_RUNUSER,
+}
+
+
+class Relocated(unittest.TestCase):
+    """A temporary lab02 root: identity files, configs, node state, workspace, /proc and cgroups."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        base = Path(os.path.realpath(self.tmp.name))
+        self.root, self.bin, self.log = base / 'root', base / 'bin', base / 'calls'
+        self.write(self.at('/etc/hostname'), 'agents-cloud-m0-02\n')
+        self.write(self.at('/sys/class/dmi/id/product_uuid'), LAB02_UUID.upper() + '\n')
+        self.write(self.at('/proc/sys/kernel/random/boot_id'), LAB02_BOOT + '\n')
+        for name, text in FAKES.items():
+            self.write(self.bin / name, text, 0o755)
+        self.ws = self.at('/var/lib/agents-cloud/m5-runtime/workspace')
+        self.ws.mkdir(parents=True)
+        os.chmod(str(self.ws), 0o700)
+        self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'),
+                   json.dumps({'version': 1, 'workspace': str(self.ws), 'uid': 61010, 'restricted_network': True}))
+        self.write(self.at('/etc/agents-cloud-services/helper.json'), json.dumps({
+            'socket_path': '/run/agents-cloud-helper/helper.sock', 'runtime_trust_file': '/etc/agents-cloud-services/runtime-trust.json',
+            'runtime_capacity': {'uid_base': 200000, 'gid_base': 200000, 'vcpus': 2, 'memory_mib': 8192, 'disk_mib': 40960},
+            'qualification_reserve': {'vcpus': 1, 'memory_mib': 768, 'disk_mib': 4096},
+            'resource_policy': {'version': 1, 'note': SECRET},
+            'resume_retirement_policy': {'version': 2, 'historical_helper_sha256': HELPER_A, 'historical_provenance_sha256': '',
+                                         'historical_helper_path': '/opt/agents-cloud-services/releases/%s/node-agent' % HELPER_A,
+                                         'contract': 'current-qualified-helper-before-start-v1'}}))
+        self.units = {}
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    @staticmethod
+    def write(path, text, mode=0o600):
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text) if isinstance(text, str) else path.write_bytes(text)
+        os.chmod(str(path), mode)
+        return path
+
+    def at(self, lab_path):
+        return self.root / lab_path.lstrip('/')
+
+    def process(self, pid, name, uid=0, gid=0, ppid=1, cgroup='/', args=(), kvm=0, exe=None, start=123456):
+        p = self.at('/proc/%d' % pid)
+        self.write(p / 'status', 'Name:\t%s\nUmask:\t0022\nPPid:\t%d\nUid:\t%d\t%d\t%d\t%d\nGid:\t%d\t%d\t%d\t%d\n'
+                   % (name, ppid, uid, uid, uid, uid, gid, gid, gid, gid), 0o644)
+        fields = ['S', str(ppid)] + ['0'] * 17 + [str(start)] + ['0'] * 30
+        self.write(p / 'stat', '%d (%s) %s\n' % (pid, name, ' '.join(fields)), 0o644)
+        self.write(p / 'cgroup', '0::%s\n' % cgroup, 0o644)
+        self.write(p / 'cmdline', '\0'.join((name,) + tuple(args)) + '\0', 0o644)
+        self.write(p / 'environ', 'TOKEN=%s\0' % SECRET, 0o600)
+        (p / 'fd').mkdir()
+        os.symlink('/dev/null', str(p / 'fd' / '0'))
+        for i in range(kvm):
+            os.symlink('/dev/kvm', str(p / 'fd' / str(10 + i)))
+        if exe is not None:
+            os.symlink(str(exe), str(p / 'exe'))
+
+    def send(self, name, values, **env):
+        text = PATH_RE.sub(lambda m: str(self.root) + m.group(0), (M5 / name).read_text())
+        relocate = lambda v: PATH_RE.sub(lambda m: str(self.root) + m.group(0), v)
+        header = ''.join('%s=%s\n' % (k, shlex.quote(relocate(v))) for k, v in values.items())
+        full = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.root), 'LC_ALL': 'C',
+                'FAKE_LOG': str(self.log), 'FAKE_UNITS': json.dumps(self.units)}
+        full.update(env)
+        return subprocess.run([BASH, '-c', header + text], capture_output=True, text=True, timeout=60, env=full)
+
+    def sql(self):
+        return Path(str(self.log) + '.sql').read_text()
+
+    def forget_sql(self):
+        if Path(str(self.log) + '.sql').exists():
+            os.unlink(str(self.log) + '.sql')
+
+    def calls(self):
+        return self.log.read_text() if self.log.exists() else ''
+
+    def assert_refused(self, result, text):
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, 'refused: %s\n' % text)
+
+
+class HostChecks(Relocated):
+    def test_root_hostname_and_uuid_refuse_before_any_read(self):
+        for name in PAYLOADS:
+            values = REQUIRED[name]
+            self.assert_refused(self.send(name, values, FAKE_UID='1000'), 'run as root')
+            self.write(self.at('/etc/hostname'), 'agents-cloud-m0-01\n')
+            self.assert_refused(self.send(name, values), 'not lab02 (hostname)')
+            self.write(self.at('/etc/hostname'), 'agents-cloud-m0-02\n')
+            self.write(self.at('/sys/class/dmi/id/product_uuid'), '00000000-0000-0000-0000-000000000000\n')
+            self.assert_refused(self.send(name, values), 'not lab02 (SMBIOS UUID)')
+            self.write(self.at('/sys/class/dmi/id/product_uuid'), LAB02_UUID + '\n')
+            self.assertEqual(self.calls(), '', name)
+
+
+class DatabaseSelection(Relocated):
+    DB_PAYLOADS = ('observe-qualification.sh', 'observe-holds.sh')
+
+    def setUp(self):
+        super().setUp()
+        self.write(self.at('/var/lib/agents-cloud/service-agent/identity.json'), json.dumps({'node_id': NODE}))
+
+    def test_exactly_one_database_without_db(self):
+        for name in self.DB_PAYLOADS:
+            self.forget_sql()
+            for dbs in ('', 'ac_m3_fc288b41952c\nac_m5_1bb86ccdff71\n', 'ac_m3_one\n', 'ac_m3_FC288B41952C\n', 'ac_m3_fc288b41952c0\n'):
+                result = self.send(name, REQUIRED[name], FAKE_DBS=dbs)
+                self.assert_refused(result, 'expected exactly one ac_m3_/ac_m5_ database (prepend DB=<cp-prepare database.name> to select one)')
+                self.assertFalse(Path(str(self.log) + '.sql').exists(), (name, dbs))
+            for one in ('ac_m3_fc288b41952c\n', 'ac_m5_1bb86ccdff71\n'):
+                result = self.send(name, REQUIRED[name], FAKE_DBS=one)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn('database=%s' % one.strip(), result.stdout)
+                self.assertIn('-d %s' % one.strip(), self.calls())
+
+    def test_db_selects_one_of_several_and_must_exist(self):
+        two = 'ac_m3_fc288b41952c\nac_m5_1bb86ccdff71\n'
+        for name in self.DB_PAYLOADS:
+            self.log.unlink() if self.log.exists() else None
+            result = self.send(name, dict(REQUIRED[name], DB='ac_m5_1bb86ccdff71'), FAKE_DBS=two)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('-d ac_m5_1bb86ccdff71', self.calls())
+            self.assertNotIn('-d ac_m3_fc288b41952c', self.calls())
+            os.unlink(str(self.log) + '.sql')
+            result = self.send(name, dict(REQUIRED[name], DB='ac_m3_0123456789ab'), FAKE_DBS=two)
+            self.assert_refused(result, 'database ac_m3_0123456789ab not found')
+            self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+    def test_database_list_failure_refuses(self):
+        for name in self.DB_PAYLOADS:
+            self.forget_sql()
+            self.assert_refused(self.send(name, REQUIRED[name], FAKE_DBLIST_FAIL='1'), 'database list unreadable')
+            self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+
+SQL_FORBIDDEN_COLUMNS = ('request_key', 'retirement_key', 'issuer_id', 'issuer_user_id', 'cert_fingerprint', 'cert_serial',
+                         'capabilities', 'manifest', 'evidence', 'execution', 'policy', 'discovery', 'discovery_result')
+# jsonb columns that may appear only as a presence test or a named scalar field
+JSONB = ('receipt', 'command', 'result', 'preparation_request', 'request', 'execution', 'retry_ownership', 'policy', 'evidence',
+         'resume_receipt', 'suspend_receipt', 'cleanup_receipt', 'collect_receipt', 'release_receipt', 'abort_receipt',
+         'resume_command', 'suspend_command', 'cleanup_command', 'collect_command', 'abort_command', 'discovery',
+         'discovery_result', 'recovery_probe', 'recovery_observation', 'refusal_probe', 'refusal_observation',
+         'reboot_compute_release_receipt', 'reboot_storage_release_receipt', 'source_cleanup_receipt', 'manifest', 'capabilities')
+
+
+class SQLShape(Relocated):
+    def setUp(self):
+        super().setUp()
+        self.write(self.at('/var/lib/agents-cloud/service-agent/identity.json'), json.dumps({'node_id': NODE}))
+
+    def statements(self, name, values):
+        result = self.send(name, values)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('rows_rc=0', result.stdout)
+        sql = self.sql()
+        return result, sql, [l for l in sql.splitlines() if l and not l.startswith('\\')]
+
+    def check(self, name, values, variable, value):
+        result, sql, statements = self.statements(name, values)
+        self.assertEqual(statements[:5], ['BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;', "SET LOCAL statement_timeout = '15s';",
+                                          "SET LOCAL lock_timeout = '1s';", "SET LOCAL TIME ZONE 'UTC';", statements[4]])
+        self.assertEqual(statements[-1], 'COMMIT;')
+        self.assertEqual(sum(s.startswith('BEGIN') for s in statements), 1)
+        for line in statements[4:-1]:
+            self.assertTrue(line.startswith('SELECT ') and line.endswith(';') and line.count(';') == 1, line)
+            self.assertNotIn('*', line.replace('count(*)', ''), line)
+            for column in SQL_FORBIDDEN_COLUMNS:
+                self.assertIsNone(re.search(r'\.%s\b(?![_-]|->>)' % column, line), (column, line))
+            for column in JSONB:
+                for m in re.finditer(r'\b[a-z]\.%s\b(?!_)' % column, line):
+                    rest = line[m.end():]
+                    self.assertTrue(rest.startswith(' IS NOT NULL') or rest.startswith("->>'") or rest.startswith("->'retired_attempts'"),
+                                    (column, line[m.start():m.start() + 80]))
+        self.assertIn('-v ON_ERROR_STOP=1', self.calls())
+        self.assertIn('-v %s=%s' % (variable, value), self.calls())
+        self.assertNotIn(value, sql)
+        self.assertIn(":'%s'" % variable, sql)
+        return result, sql
+
+    def test_holds_sql(self):
+        _, sql = self.check('observe-holds.sh', REQUIRED['observe-holds.sh'], 'machine', MACHINE)
+        for section in ('MACHINE', 'MACHINE-RESERVATION', 'CHECKPOINTS', 'CHECKPOINT-RESERVATIONS', 'COLD-SOURCES', 'ATTEMPTS',
+                        'COPY-RELEASES', 'RETIREMENTS', 'RETIREMENT-EXECUTIONS', 'DISPOSALS', 'DISPOSAL-EXECUTIONS',
+                        'TRANSITION-PREPARATIONS', 'TRANSITION-POLICIES', 'TRANSITION-ATTEMPTS', 'TRANSITION-GRANTS',
+                        'TRANSITION-LIFECYCLE', 'TRANSITION-OWNER-OBSERVATIONS', 'OPEN-HOLDS', 'NODE-HOLDS'):
+            self.assertIn('\\echo ===%s\n' % section, sql)
+        # The attempt-copy hold is the product's admission accounting, verbatim in substance.
+        store = (ROOT / 'internal/machines/store.go').read_text()
+        for predicate in ('NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL)',
+                          'NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id)',
+                          'NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)',
+                          'FROM machine_checkpoint_reservations WHERE ', 'AND released_at IS NULL',
+                          'FILTER (WHERE compute_released_at IS NULL)', 'FILTER (WHERE disk_released_at IS NULL)',
+                          'FROM machine_checkpoint_cold_recoveries WHERE ', 'AND source_disk_released_at IS NULL'):
+            self.assertIn(predicate, store)
+        holds = [l for l in sql.splitlines() if l.startswith('SELECT (SELECT count(*) FROM machine_reservations r')][0]
+        for predicate in ('NOT EXISTS (SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id AND d.result IS NOT NULL)',
+                          'NOT EXISTS (SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id = a.operation_id)',
+                          'NOT EXISTS (SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id = a.operation_id)',
+                          'r.released_at IS NULL AND r.compute_released_at IS NULL', 'r.released_at IS NULL AND r.disk_released_at IS NULL',
+                          'k.source_disk_released_at IS NULL'):
+            self.assertIn(predicate, holds)
+        self.assertIn("jsonb_typeof(t.retry_ownership->'retired_attempts') WHEN 'array'", sql)
+        # Every attempt-copy hold in both summaries carries all three release predicates.
+        node = [l for l in sql.splitlines() if l.startswith('SELECT n.node_id AS node')][0]
+        for line, copies in ((holds, 2), (node, 1)):
+            self.assertEqual(line.count('FROM checkpoint_resume_attempts a WHERE'), copies)
+            for start in ('FROM checkpoint_resume_disposals d WHERE d.resume_operation_id = a.operation_id',
+                          'FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id = a.operation_id',
+                          'FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id = a.operation_id'):
+                self.assertEqual(line.count(start), copies, start)
+            self.assertEqual(line.count('d.resume_operation_id = a.operation_id AND d.result IS NOT NULL)'), copies)
+
+    def test_qualification_sql(self):
+        _, sql = self.check('observe-qualification.sh', {}, 'node', NODE)
+        for section in ('NODE', 'QUALIFICATIONS', 'PENDING'):
+            self.assertIn('\\echo ===%s\n' % section, sql)
+        self.assertIn('q.accepted_at IS NULL AND q.retired_at IS NULL AND q.expires_at > now()', sql)
+        self.assertNotIn('q.receipt', sql)
+
+    def test_every_table_exists_in_the_migrations(self):
+        migrations = '\n'.join(p.read_text() for p in (ROOT / 'migrations').glob('*.sql'))
+        defined = set(re.findall(r'CREATE (?:TABLE|VIEW|OR REPLACE VIEW) (?:IF NOT EXISTS )?([a-z_]+)', migrations))
+        for name in ('observe-holds.sh', 'observe-qualification.sh'):
+            text = (M5 / name).read_text()
+            sql = text[text.index("<<'SQL'"):]
+            for table in set(re.findall(r'\b(?:FROM|JOIN) ([a-z_]+)', sql)):
+                self.assertIn(table, defined, (name, table))
+
+    def test_node_id_must_be_32_hex_to_read_rows(self):
+        for node in ('', 'FB235E48' + '0' * 24, NODE + '0', "x' OR 'a'='a"):
+            self.write(self.at('/var/lib/agents-cloud/service-agent/identity.json'), json.dumps({'node_id': node}))
+            if Path(str(self.log) + '.sql').exists():
+                os.unlink(str(self.log) + '.sql')
+            result = self.send('observe-qualification.sh', {})
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('cp_rows=skipped (node_id unreadable)', result.stdout)
+            self.assertFalse(Path(str(self.log) + '.sql').exists(), node)
+
+    def test_database_rows_are_bounded(self):
+        result = self.send('observe-holds.sh', REQUIRED['observe-holds.sh'], FAKE_ROWS='1000')
+        rows = result.stdout.split('===ROWS\n', 1)[1].split('rows_rc=', 1)[0].splitlines()
+        self.assertEqual(len(rows), 401)
+        self.assertEqual(rows[-1], 'rows_truncated=602')
+        result = self.send('observe-qualification.sh', {}, FAKE_ROWS='1000')
+        rows = result.stdout.split('===CP\n', 1)[1].split('rows_rc=', 1)[0].splitlines()
+        self.assertEqual(len(rows), 121)
+        self.assertEqual(rows[-1], 'rows_truncated=882')
+
+
+class Qualification(Relocated):
+    def setUp(self):
+        super().setUp()
+        self.now = time.time()
+        self.helper_bin = self.write(self.at('/opt/agents-cloud-services/releases/%s/node-agent' % HELPER_A), b'\x7fELF helper A', 0o755)
+        self.units = {'agents-cloud-helper.service': {'MainPID': '4100'}, 'agents-cloud-node.service': {'MainPID': '4200'}}
+        self.process(4100, 'node-agent', exe=self.helper_bin)
+        self.process(4200, 'node-agent', uid=61002, exe=self.helper_bin)
+        self.identity({'challenge': self.challenge('1' * 32, 1, -900), 'accepted': self.accepted('1' * 32, 1, -890)})
+        self.prov = self.ws / 'qualification-provenance'
+        self.prov.mkdir()
+        os.chmod(str(self.prov), 0o700)
+
+    def identity(self, qualification):
+        q = {'provenance_sha256': 'e' * 64, 'retirement_key': 'RETIRE-' + SECRET, 'key': 'KEY-' + SECRET, 'generation': 'f' * 64, 'started': True,
+             'receipt': {'operation_id': '1' * 32, 'evidence': {'note': SECRET}}}
+        q.update(qualification)
+        self.write(self.at('/var/lib/agents-cloud/service-agent/identity.json'), json.dumps({
+            'qualification': q, 'pending_rotation': {'key_pem': SECRET}, 'key_pem': '-----BEGIN PRIVATE KEY-----%s' % SECRET,
+            'csr_pem': 'CSR' + SECRET, 'certificate_pem': 'CERT' + SECRET, 'node_id': NODE, 'sequence': 5,
+            'server_url': 'https://127.0.0.1:18443', 'server_ca_sha256': 'a' * 64, 'node_ca_sha256': 'b' * 64}))
+
+    def challenge(self, cid, epoch, offset):
+        return {'id': cid, 'node_id': NODE, 'epoch': epoch, 'generation_sha256': 'f' * 64,
+                'issued_at': iso(self.now + offset), 'expires_at': iso(self.now + offset + 300)}
+
+    def accepted(self, cid, epoch, offset):
+        return {'challenge_id': cid, 'epoch': epoch, 'generation_sha256': 'f' * 64, 'receipt_sha256': 'd' * 64,
+                'accepted_at': iso(self.now + offset), 'valid_until': iso(self.now + offset + 900), 'scope': 'linux_smoke_only', 'ready': True}
+
+    def capture(self, cid, completed, accepted=None, helper=HELPER_A, epoch=1, boot=LAB02_BOOT, provenance=None, generation_override=None):
+        lane = {'resource_envelope': {'version': 1}, 'version': 1, 'boot_id': boot, 'helper_sha256': helper, 'workspace_inode': 7}
+        lane_hash = hashlib.sha256(go_json(lane)).hexdigest()
+        doc = {'version': 1, 'root': {'resource_envelope': {'version': 1}, 'version': 1, 'boot_id': boot, 'helper_sha256': helper},
+               'lane': lane, 'receipt': {'version': 2, 'operation_id': cid, 'scope': 'linux_smoke_only', 'generation_sha256': generation_override or lane_hash,
+                                         'evidence': {'note': 'RECEIPT-' + SECRET}},
+               'receipt_sha256': 'd' * 64, 'started_at': iso(completed - 60), 'completed_at': iso(completed)}
+        raw = go_json(doc)
+        self.write(self.prov / (cid + '.capture.json'), raw)
+        digest = hashlib.sha256(b'agents-cloud/qualification-provenance/v1\x00' + raw).hexdigest()
+        if accepted is not None:
+            self.write(self.prov / (cid + '.accepted.json'), go_json({'version': 1, 'acceptance': {
+                'version': 1, 'node_id': NODE, 'challenge_id': cid, 'epoch': epoch, 'generation_sha256': lane_hash, 'receipt_sha256': 'd' * 64,
+                'provenance_sha256': provenance or digest, 'accepted_at': iso(accepted), 'valid_until': iso(accepted + 900)},
+                'grant': {'payload': {'scope': 'linux_qualification_provenance_accept'}, 'signature': 'SIG-' + SECRET}}))
+        return digest, lane_hash
+
+    def manifest(self, created, generation):
+        self.write(self.ws / 'checkpoint-artifacts' / CP / 'manifest.json',
+                   go_json({'kind': 'full', 'version': 1, 'checkpoint_id': CP, 'source': {'node_generation_sha256': generation},
+                            'created_at': iso(created)}))
+
+    def run_ok(self, values=None):
+        result = self.send('observe-qualification.sh', values or {})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        return result.stdout
+
+    def line(self, out, prefix):
+        found = [l for l in out.splitlines() if l.startswith(prefix)]
+        self.assertEqual(len(found), 1, (prefix, out))
+        return found[0]
+
+    def test_configuration_identity_and_executables_without_secrets(self):
+        out = self.run_ok()
+        self.assertIn('resume_retirement_policy version=2 historical_helper_sha256=%s historical_provenance_sha256=empty '
+                      'historical_helper_path=/opt/agents-cloud-services/releases/%s/node-agent contract=current-qualified-helper-before-start-v1'
+                      % (HELPER_A, HELPER_A), out)
+        self.assertIn('resource_policy=present', out)
+        self.assertIn('qualification_reserve vcpus=1 memory_mib=768 disk_mib=4096', out)
+        self.assertIn('runtime_capacity uid_base=200000 gid_base=200000 vcpus=2 memory_mib=8192 disk_mib=40960', out)
+        exe = sha(self.helper_bin)
+        self.assertIn('helper_main_pid=4100 exe=%s exe_sha256=%s' % (self.helper_bin, exe), out)
+        self.assertIn('node_main_pid=4200 exe=%s exe_sha256=%s' % (self.helper_bin, exe), out)
+        self.assertRegex(out, r'workspace=%s kind=dir uid=\d+ mode=700 ' % re.escape(str(self.ws)))
+        self.assertIn('node_id=%s' % NODE, out)
+        self.assertIn('node_qualification generation=%s started=true receipt=present provenance_sha256=%s provenance_unavailable=false fence=absent retirement=absent'
+                      % ('f' * 64, 'e' * 64), out)
+        self.assertIn('node_challenge id=%s epoch=1 generation=%s' % ('1' * 32, 'f' * 64), out)
+        self.assertIn('node_accepted challenge=%s epoch=1 scope=linux_smoke_only ready=true' % ('1' * 32), out)
+        self.assertIn('pending_at_node=none', out)
+        self.assertIn('identity uid=', out)
+        for word in ('KEY-', 'RETIRE-', 'BEGIN PRIVATE', 'CSR', 'CERT', 'server_url', '18443'):
+            self.assertNotIn(word, out)
+
+    def test_pending_challenge_at_node(self):
+        self.identity({'challenge': self.challenge('2' * 32, 2, -20), 'accepted': None, 'started': False, 'receipt': None,
+                       'provenance_sha256': ''})
+        out = self.run_ok()
+        self.assertIn('pending_at_node=%s' % ('2' * 32), out)
+        self.assertIn('node_challenge id=%s epoch=2' % ('2' * 32), out)
+
+    def test_values_outside_fixed_forms_print_as_invalid(self):
+        self.identity({'challenge': dict(self.challenge('3' * 32, 1, -20), id='3' * 31 + 'G'),
+                       'accepted': dict(self.accepted('3' * 32, 1, -10), scope='linux smoke\n' + SECRET, epoch='1')})
+        out = self.run_ok()
+        self.assertIn('node_challenge id=invalid epoch=1', out)
+        self.assertIn('node_accepted challenge=%s epoch=invalid scope=invalid' % ('3' * 32), out)
+
+    def test_state_selects_the_m3_default_or_the_m5_node_state(self):
+        out = self.run_ok()
+        self.assertIn('state=%s\n' % self.at(STATE_M3), out)
+        self.assertIn('node_id=%s' % NODE, out)
+        m5_node = '5' * 32
+        self.write(self.at(STATE_M5 + '/identity.json'), json.dumps({'node_id': m5_node, 'key_pem': SECRET}))
+        os.unlink(str(self.log))
+        out = self.run_ok({'STATE': STATE_M5})
+        self.assertIn('state=%s\n' % self.at(STATE_M5), out)
+        self.assertIn('node_id=%s' % m5_node, out)
+        self.assertIn('-v node=%s ' % m5_node, self.calls())
+        self.assertNotIn('-v node=%s ' % NODE, self.calls())
+        self.assertIn('node_id=%s' % NODE, self.run_ok({'STATE': STATE_M3}))
+        # Any other directory is refused before anything is read.
+        os.unlink(str(self.log))
+        result = self.send('observe-qualification.sh', {'STATE': '/var/lib/agents-cloud/m3-desktop-runtime/service-agent'})
+        self.assertEqual(result.returncode, 2)
+        self.assertRegex(result.stdout, r'^refused: STATE must be prepended as \S+/var/lib/agents-cloud/service-agent or ')
+        self.assertEqual(self.calls(), '')
+
+    def test_node_id_for_the_rows_is_read_without_following_and_bounded(self):
+        ident = self.at(STATE_M3 + '/identity.json')
+        target = self.write(self.root / 'elsewhere.json', json.dumps({'node_id': NODE}))
+        for kind, expected in (('symlink', 'identity=unreadable OSError'), ('fifo', 'identity=unreadable not_a_regular_file'),
+                               ('large', 'identity=unreadable size_out_of_bounds')):
+            os.unlink(str(ident))
+            if kind == 'symlink':
+                os.symlink(str(target), str(ident))
+            elif kind == 'fifo':
+                os.mkfifo(str(ident))  # an unbounded open() of it never returns
+            else:
+                self.write(ident, json.dumps({'node_id': NODE, 'pad': 'x' * (1 << 20)}))
+            self.forget_sql()
+            out = self.run_ok()
+            self.assertIn(expected, out, kind)
+            self.assertIn('cp_rows=skipped (node_id unreadable)', out, kind)
+            self.assertFalse(Path(str(self.log) + '.sql').exists(), kind)
+
+    def test_captures_acceptances_and_newest(self):
+        a, _ = self.capture('a' * 32, self.now - 1800, self.now - 1795)
+        b, gen = self.capture('b' * 32, self.now - 100, self.now - 95, helper=HELPER_B, epoch=2)
+        self.capture('c' * 32, self.now - 50)  # capture without acceptance (in progress)
+        out = self.run_ok()
+        self.assertIn('captures_total=3 accepted_total=2 captures_without_acceptance=1 acceptances_without_capture=0 unreadable=0', out)
+        cap = self.line(out, 'capture challenge=%s' % ('b' * 32))
+        self.assertIn('mode=600 nlink=1', cap)
+        self.assertIn('receipt_operation_matches=yes scope=linux_smoke_only canonical=yes root_helper=%s lane_helper=%s root_envelope=present lane_envelope=present root_boot_id=%s'
+                      % (HELPER_B, HELPER_B, LAB02_BOOT), cap)
+        self.assertIn('  lane_generation=%s lane_hash_matches_receipt=yes receipt_sha256=%s provenance_sha256=%s' % (gen, 'd' * 64, b), out)
+        acc = self.line(out, 'accepted challenge=%s' % ('b' * 32))
+        self.assertIn('challenge_matches=yes epoch=2', acc)
+        self.assertRegex(acc, r'age_s=9[5-9] remaining_s=80[0-5] grant=present')
+        self.assertIn('  node=%s generation_matches_capture=yes receipt_matches_capture=yes provenance_matches_capture=yes' % NODE, out)
+        newest = self.line(out, 'newest_acceptance ')
+        self.assertIn('challenge=%s epoch=2' % ('b' * 32), newest)
+        self.assertIn('provenance_sha256=%s lane_helper=%s' % (b, HELPER_B), newest)
+        self.assertNotIn('SIG-', out)
+        self.assertNotIn('RECEIPT-', out)
+        # The printed digest is the domain-separated hash of the exact file bytes.
+        raw = (self.prov / ('a' * 32 + '.capture.json')).read_bytes()
+        self.assertEqual(a, hashlib.sha256(b'agents-cloud/qualification-provenance/v1\x00' + raw).hexdigest())
+        self.assertIn('provenance_sha256=%s' % a, out)
+
+    def test_mismatches_are_reported(self):
+        self.capture('a' * 32, self.now - 100, self.now - 95, provenance='9' * 64)
+        self.capture('b' * 32, self.now - 90, self.now - 85, generation_override='8' * 64)
+        out = self.run_ok()
+        self.assertIn('provenance_matches_capture=no', out)
+        self.assertIn('lane_generation=%s lane_hash_matches_receipt=no' % ('8' * 64), out)
+
+    def test_unsafe_or_odd_records_are_not_read(self):
+        self.capture('a' * 32, self.now - 100, self.now - 95)
+        target = self.write(self.root / 'elsewhere.json', go_json({'secret': SECRET}))
+        os.symlink(str(target), str(self.prov / ('b' * 32 + '.capture.json')))
+        self.write(self.prov / ('c' * 32 + '.capture.json'), b'x' * 70000)
+        self.write(self.prov / 'notes.txt', SECRET)
+        os.mkfifo(str(self.prov / ('d' * 32 + '.accepted.json')))
+        out = self.run_ok()
+        self.assertIn('capture challenge=%s unreadable OSError' % ('b' * 32), out)
+        self.assertIn('capture challenge=%s unreadable ValueError' % ('c' * 32), out)
+        self.assertIn('accepted challenge=%s unreadable ValueError' % ('d' * 32), out)
+        self.assertIn('provenance_entries=6 unexpected_names=1', out)
+        self.assertIn('unreadable=3', out)
+
+    def test_capture_list_is_bounded(self):
+        for i in range(60):
+            self.capture('%032x' % (i + 1), self.now - 6000 + i * 60, self.now - 6000 + i * 60 + 5)
+        out = self.run_ok()
+        self.assertIn('captures_omitted_oldest=12', out)
+        self.assertEqual(len([l for l in out.splitlines() if l.startswith('capture challenge=')]), 48)
+        self.assertNotIn('capture challenge=%032x ' % 1, out)
+        self.assertIn('newest_acceptance challenge=%032x ' % 60, out)
+
+    def test_workspace_must_be_a_clean_absolute_path(self):
+        for ws in ('relative/ws', str(self.ws) + '/../x', str(self.ws) + '/', '/', str(self.ws) + ' x', 17, None):
+            self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': ws}))
+            out = self.run_ok({'CHECKPOINT': CP})
+            self.assertIn('workspace=invalid', out)
+            self.assertNotIn('provenance_dir', out)
+            self.assertNotIn('manifest', out)
+
+    def test_source_selection_for_a_checkpoint(self):
+        created = self.now - 600
+        old, gen = self.capture('a' * 32, created - 900, created - 895)
+        src, _ = self.capture('b' * 32, created - 100, created - 96)
+        self.capture('c' * 32, created - 50, created + 6)           # accepted more than 5 s after created_at
+        self.capture('d' * 32, created + 30, created + 31)          # completed after created_at
+        self.capture('f' * 32, created + 2, created + 3)            # completed after created_at, accepted within 5 s
+        self.capture('e' * 32, created - 40, created - 35, boot='00000000-0000-0000-0000-000000000000')  # other generation
+        self.manifest(created, gen)
+        out = self.run_ok({'CHECKPOINT': CP})
+        self.assertIn('manifest checkpoint_matches=yes', out)
+        self.assertIn('source_node_generation=%s' % gen, out)
+        self.assertIn('source_candidates=2', out)
+        self.assertIn('source_challenge_id=%s source_provenance_sha256=%s' % ('b' * 32, src), out)
+        # No candidate: every capture completed after the checkpoint.
+        self.manifest(created - 2000, gen)
+        out = self.run_ok({'CHECKPOINT': CP})
+        self.assertIn('source_candidates=0', out)
+        self.assertIn('source_challenge_id=none', out)
+        self.assertNotIn('source_challenge_id=' + 'a' * 32, out)
+
+    def test_no_checkpoint_no_selection(self):
+        self.capture('a' * 32, self.now - 100, self.now - 95)
+        out = self.run_ok()
+        self.assertNotRegex(out, r'(?m)^(source_|manifest )')
+
+
+def ownership_v1(phase='source_exited', revision=1, resume=None):
+    doc = {'version': 1, 'checkpoint_id': CP, 'manifest_sha256': None, 'revision': revision, 'phase': phase,
+           'source_exit': {'runtime': {'operation_id': '5' * 32, 'command_sha256': '6' * 64, 'host_boot_id': LAB02_BOOT, 'pid': 4321,
+                                       'start_ticks': 99887766, 'cgroup_device': 5, 'cgroup_inode': 12345},
+                           'receipt_sha256': '7' * 64, 'exited_at': '2026-11-20T10:00:00.5Z'}}
+    if resume:
+        doc['resume'] = {'operation_id': resume, 'command_sha256': '8' * 64, 'machine_generation': 3, 'assignment_id': '9' * 32,
+                         'assignment_epoch': 1, 'node_generation_sha256': 'f' * 64}
+    return doc
+
+
+class Ownership(Relocated):
+    """The unowned root store (<workspace>/checkpoint-artifacts); FleetOwnership reruns every test on the fleet layout."""
+    RESUME = '4' * 32
+    FLEET = False
+
+    def setUp(self):
+        super().setUp()
+        self.base = self.ws / 'fleet' / OWNER if self.FLEET else self.ws
+        self.prefix = 'fleet/%s/' % OWNER if self.FLEET else ''
+        self.store = self.base / 'checkpoint-artifacts'
+        manifest = {'kind': 'full', 'version': 1, 'checkpoint_id': CP, 'source': {
+            'machine_id': MACHINE, 'project_id': '2' * 32, 'node_id': NODE, 'generation': 2, 'assignment_id': '3' * 32,
+            'start_operation_id': '5' * 32, 'suspend_operation_id': '6' * 32, 'disk_owner_operation_id': '5' * 32,
+            'node_generation_sha256': 'f' * 64, 'profile_sha256': 'e' * 64, 'artifact_policy_id': 'policy-a.1',
+            'network_mode': 'restricted_ipv4_egress'},
+            'compatibility': {'host_boot_id': LAB02_BOOT}, 'resources': {'version': 1, 'vcpus': 2, 'memory_mib': 2048, 'overhead_mib': 256,
+                                                                       'disk_mib': 6144, 'snapshot_mib': 6144},
+            'artifacts': {'root': {'bytes': 1}, 'data': {'bytes': 2}, 'memory': {'bytes': 3}, 'state': {'bytes': 4}},
+            'created_at': '2026-11-20T10:00:01Z'}
+        self.manifest_raw = go_json(manifest)
+        self.write(self.store / CP / 'manifest.json', self.manifest_raw)
+        self.manifest_sha = hashlib.sha256(self.manifest_raw).hexdigest()
+
+    def owner(self, doc, newline=True):
+        if doc.get('manifest_sha256', '') is None:
+            doc['manifest_sha256'] = self.manifest_sha
+        body = go_json(doc)
+        self.write(self.store / (CP + '.ownership.json'), body + (b'\n' if newline else b''))
+        return body
+
+    def run_ok(self, values=None):
+        result = self.send('observe-ownership.sh', dict({'CHECKPOINT': CP}, **(values or {})))
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        return result.stdout
+
+    def test_source_exited_record_is_printed_exactly(self):
+        body = self.owner(ownership_v1())
+        out = self.run_ok()
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        self.assertIn('ownership version=1 revision=1 phase=source_exited checkpoint_matches=yes manifest_sha256=%s' % self.manifest_sha, out)
+        self.assertIn('ownership resume=absent resume_machine_generation=none runtime=absent resume_exit=absent source_exit=present', out)
+        self.assertIn('trailing_newline=yes canonical=yes file_sha256=%s' % hashlib.sha256(body + b'\n').hexdigest(), out)
+        typed = hashlib.sha256(b'agents-cloud/checkpoint-prior-ownership/v1\x00' + body).hexdigest()
+        self.assertIn('ownership_typed_sha256=%s domain=agents-cloud/checkpoint-prior-ownership/v1' % typed, out)
+        self.assertIn('manifest uid=', out)
+        self.assertIn('canonical=yes sha256=%s matches_ownership=yes checkpoint_matches=yes' % self.manifest_sha, out)
+        self.assertIn('manifest_source machine=%s project=%s node=%s generation=2' % (MACHINE, '2' * 32, NODE), out)
+        self.assertIn('artifact_policy=policy-a.1 network_mode=restricted_ipv4_egress', out)
+        self.assertIn('host_boot_id=%s host_boot_is_current=yes' % LAB02_BOOT, out)
+        self.assertIn('manifest_resources vcpus=2 memory_mib=2048 overhead_mib=256 disk_mib=6144 snapshot_mib=6144', out)
+        self.assertIn('manifest_artifact_bytes root=1 data=2 memory=3 state=4', out)
+
+    def test_claimed_attempt_and_its_journals(self):
+        body = self.owner(ownership_v1('resume_claimed', 2, self.RESUME))
+        pc = self.base / 'persistent-checkpoints'
+        self.write(pc / (self.RESUME + '.resume-intent.json'), 'INTENT-' + SECRET)
+        self.write(self.base / 'persistent-ownership' / (self.RESUME + '.prepared.json'), 'PREPARED-' + SECRET)
+        self.write(pc / ('1' * 32 + '.resume-intent.json'), 'other')
+        self.write(self.store / (CP + '.provenance.json'), 'P-' + SECRET)
+        self.write(self.ws / 'qualification-provenance' / (self.RESUME + '.capture.json'), 'x')
+        (self.ws / 'fleet').mkdir(exist_ok=True)
+        self.write(self.ws / 'unrelated.json', 'x')
+        out = self.run_ok()
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        self.assertIn('ownership version=1 revision=2 phase=resume_claimed', out)
+        self.assertIn('ownership resume=%s resume_machine_generation=3 runtime=absent resume_exit=absent' % self.RESUME, out)
+        p = self.prefix
+        self.assertIn('entry dir=%spersistent-checkpoints name=%s.resume-intent.json kind=file' % (p, self.RESUME), out)
+        self.assertIn('entry dir=%spersistent-ownership name=%s.prepared.json kind=file' % (p, self.RESUME), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s kind=dir' % (p, CP), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s.provenance.json kind=file' % (p, CP), out)
+        self.assertIn('entry dir=%scheckpoint-artifacts name=%s.ownership.json kind=file' % (p, CP), out)
+        self.assertIn('entry dir=qualification-provenance name=%s.capture.json kind=file' % self.RESUME, out)
+        self.assertNotIn('1' * 32 + '.resume-intent', out)
+        self.assertIn('named_ids=', out)
+        for i in (CP, self.RESUME, '5' * 32, '6' * 32):
+            self.assertIn(i, self.line(out, 'named_ids='))
+        for word in ('INTENT-', 'PREPARED-', 'P-'):
+            self.assertNotIn(word + SECRET, out)
+
+    def line(self, out, prefix):
+        found = [l for l in out.splitlines() if l.startswith(prefix)]
+        self.assertEqual(len(found), 1, (prefix, out))
+        return found[0]
+
+    def test_retryable_version_2_with_retired_attempts(self):
+        doc = ownership_v1('resume_retryable', 4)
+        doc = {'retired_attempts': [{'version': 1, 'resume': ownership_v1('x', 1, self.RESUME)['resume'], 'manifest_sha256': self.manifest_sha,
+                                     'receipt_sha256': '1' * 64, 'quarantine_sha256': '2' * 64, 'retained_disk_mib': 0,
+                                     'retired_at': '2026-11-20T10:05:00Z'}], **doc}
+        doc['version'] = 2
+        body = self.owner(doc)
+        out = self.run_ok()
+        self.assertIn('ownership version=2 revision=4 phase=resume_retryable', out)
+        self.assertIn('retired_attempts=1', out)
+        self.assertIn('retired_attempt index=0 resume_operation=%s machine_generation=3 retained_disk_mib=0 retired_at=2026-11-20T10:05:00Z' % self.RESUME, out)
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+
+    def test_transition_version_3_digest_domain(self):
+        prior = ownership_v1('resume_retryable', 4)
+        prior.update(version=2, manifest_sha256=self.manifest_sha)
+        doc = {'version': 3, 'checkpoint_id': CP, 'manifest_sha256': self.manifest_sha, 'revision': 1, 'phase': 'claimed', 'prior_ownership': prior,
+               'transition': {'version': 1, 'transition_id': '7' * 32, 'operation_id': '8' * 32, 'policy_sha256': '1' * 64, 'evidence_sha256': '2' * 64,
+                              'target_node_generation_sha256': '3' * 64, 'prior_revision': 4},
+               'resume': ownership_v1('x', 1, '8' * 32)['resume']}
+        body = self.owner(doc)
+        out = self.run_ok()
+        typed = hashlib.sha256(b'agents-cloud/checkpoint-transition-ownership/v3\x00' + body).hexdigest()
+        self.assertIn('ownership_typed_sha256=%s domain=agents-cloud/checkpoint-transition-ownership/v3' % typed, out)
+        self.assertIn('transition id=%s operation=%s policy_sha256=%s evidence_sha256=%s target_generation=%s prior_phase=resume_retryable prior_revision=4'
+                      % ('7' * 32, '8' * 32, '1' * 64, '2' * 64, '3' * 64), out)
+        self.assertIn('transition unlaunched_retirement=absent ambiguous_retirement=absent prior_disposals=0 transition_disposal=absent', out)
+        self.assertIn('7' * 32, self.line(out, 'named_ids='))
+
+    def test_record_with_an_unexpected_value_is_withheld(self):
+        for odd in ({'note': SECRET}, {'phase': 'Resume Claimed'}, {'Extra': 1}, {'pid': 1.5}):
+            doc = ownership_v1()
+            doc.update(odd)
+            self.owner(doc)
+            out = self.run_ok()
+            self.assertIn('ownership_json=withheld (a key or value outside the fixed forms)', out)
+            self.assertNotIn('ownership_json={', out)
+
+    def test_non_canonical_record_is_reported(self):
+        doc = ownership_v1()
+        doc['manifest_sha256'] = self.manifest_sha
+        self.write(self.store / (CP + '.ownership.json'), json.dumps(doc, indent=1) + '\n')
+        out = self.run_ok()
+        self.assertIn('canonical=no', out)
+
+    def test_unsafe_ownership_files_are_not_read(self):
+        target = self.write(self.root / 'elsewhere.json', go_json(ownership_v1()))
+        os.symlink(str(target), str(self.store / (CP + '.ownership.json')))
+        out = self.run_ok()
+        self.assertIn('ownership=unreadable OSError', out)
+        self.assertNotIn('ownership_json', out)
+        os.unlink(str(self.store / (CP + '.ownership.json')))
+        self.write(self.store / (CP + '.ownership.json'), b' ' * 65537)
+        self.assertIn('ownership=unreadable size_out_of_bounds', self.run_ok())
+        os.unlink(str(self.store / (CP + '.ownership.json')))
+        (self.store / (CP + '.ownership.json')).mkdir()
+        self.assertIn('ownership=unreadable not_a_regular_file', self.run_ok())
+        os.rmdir(str(self.store / (CP + '.ownership.json')))
+        self.write(self.store / (CP + '.ownership.json'), '[1]\n')
+        self.assertIn('ownership=unreadable not_an_object', self.run_ok())
+        os.unlink(str(self.store / (CP + '.ownership.json')))
+        out = self.run_ok()
+        self.assertIn('ownership=absent', out)
+        self.assertIn('matches_ownership=no', out)
+
+    def test_manifest_mismatch_and_absence(self):
+        doc = ownership_v1()
+        doc['manifest_sha256'] = '0' * 64
+        self.owner(doc)
+        self.assertIn('matches_ownership=no', self.run_ok())
+        os.unlink(str(self.store / CP / 'manifest.json'))
+        self.assertIn('manifest=absent', self.run_ok())
+
+    def test_workspace_must_be_a_clean_absolute_path(self):
+        self.owner(ownership_v1())
+        for ws in ('relative', str(self.ws) + '/..', '/'):
+            self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': ws}))
+            out = self.run_ok()
+            self.assertIn('workspace=invalid', out)
+            self.assertNotIn('ownership', out)
+
+
+class FleetOwnership(Ownership):
+    """The installed helper's layout: <workspace>/fleet/<owner>/checkpoint-artifacts (PersistentFleet.manager)."""
+    FLEET = True
+    OTHER = 'cd' * 16
+
+    def test_store_is_found_under_its_fleet_owner(self):
+        body = self.owner(ownership_v1())
+        self.write(self.ws / 'fleet' / (OWNER + '.json'), '{"note":"ROUTE-%s"}' % SECRET)
+        self.write(self.ws / 'fleet' / (self.RESUME + '.json'), '{}')
+        (self.ws / 'fleet' / self.OTHER).mkdir()  # another owner, without this checkpoint
+        out = self.run_ok()
+        self.assertIn('owner=%s source=discovered\n' % OWNER, out)
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        self.assertIn('matches_ownership=yes', out)
+        self.assertIn(OWNER, self.line(out, 'named_ids='))
+        self.assertIn('entry dir=fleet name=%s kind=dir' % OWNER, out)
+        self.assertIn('entry dir=fleet name=%s.json kind=file' % OWNER, out)
+        self.assertIn('entry dir=fleet/%s/checkpoint-artifacts name=%s.ownership.json kind=file' % (OWNER, CP), out)
+        self.assertNotIn(self.OTHER, out)
+
+    def test_prepended_owner_is_used_as_given(self):
+        body = self.owner(ownership_v1())
+        out = self.run_ok({'OWNER': OWNER})
+        self.assertIn('owner=%s source=prepended\n' % OWNER, out)
+        self.assertIn('ownership_json=%s\n' % body.decode(), out)
+        out = self.run_ok({'OWNER': self.OTHER})
+        self.assertIn('owner=%s source=prepended\n' % self.OTHER, out)
+        self.assertIn('ownership=absent', out)
+        self.assertIn('manifest=absent', out)
+        self.assertNotIn('ownership_json', out)
+
+    def test_no_or_several_stores_print_only_the_candidates(self):
+        body = self.owner(ownership_v1())
+        shutil.copytree(str(self.base), str(self.ws / 'fleet' / self.OTHER))
+        out = self.run_ok()
+        self.assertIn('owner=ambiguous candidates=%s,%s\n' % (OWNER, self.OTHER), out)
+        self.assertNotIn('ownership', out)
+        self.assertNotIn('manifest', out)
+        shutil.rmtree(str(self.ws / 'fleet' / self.OTHER))
+        self.write(self.ws / 'checkpoint-artifacts' / (CP + '.ownership.json'), body + b'\n')
+        self.assertIn('owner=ambiguous candidates=root,%s\n' % OWNER, self.run_ok())
+        shutil.rmtree(str(self.ws / 'checkpoint-artifacts'))
+        # A symlinked owner directory is never a candidate.
+        os.rename(str(self.base), str(self.root / 'moved'))
+        os.symlink(str(self.root / 'moved'), str(self.base))
+        out = self.run_ok()
+        self.assertIn('owner=none candidates=none\n', out)
+        self.assertNotIn('ownership', out)
+
+
+class Runtime(Relocated):
+    JAILER_ARGS = ('--id', 'a' * 32, '--exec-file', '/opt/agents-cloud-services/releases/x/firecracker', '--uid', '200003', '--gid', '200003',
+                   '--chroot-base-dir', '/var/lib/agents-cloud/m5-runtime/jail', '--netns', '/run/netns/ac-a1', '--', '--api-sock', '/api.socket',
+                   '--token=' + SECRET + '"$(id)', '--secret-flag', SECRET, 'positional-' + SECRET, '--uid=' + SECRET, '--id', 'x y')
+    EXPECTED_JAILER = ('jailer --id %s --exec-file /opt/agents-cloud-services/releases/x/firecracker --uid 200003 --gid 200003 '
+                       '--chroot-base-dir /var/lib/agents-cloud/m5-runtime/jail --netns /run/netns/ac-a1 -- --api-sock /api.socket '
+                       '--<other>=<value> --<other> <value> <value> --uid=<value> --id <value>' % ('a' * 32))
+
+    def setUp(self):
+        super().setUp()
+        self.helper_bin = self.write(self.at('/opt/agents-cloud-services/releases/%s/node-agent' % HELPER_B), b'\x7fELF helper B', 0o755)
+        self.cg = self.at('/sys/fs/cgroup/system.slice/agents-cloud-helper.service')
+        for sub in ('supervisor', 'persistent/' + 'a' * 32, 'smoke'):
+            self.write(self.cg / sub / 'cgroup.procs', '', 0o644)
+        self.write(self.cg / 'supervisor' / 'cgroup.procs', '4100\n', 0o644)
+        self.write(self.cg / 'persistent' / ('a' * 32) / 'cgroup.procs', '5001\n5002\n', 0o644)
+        self.write(self.cg / 'cgroup.procs', '', 0o644)
+        self.write(self.at('/sys/fs/cgroup/system.slice/agents-cloud-node.service/cgroup.procs'), '4200\n', 0o644)
+        self.units = {'agents-cloud-helper.service': {'MainPID': '4100', 'ControlGroup': '/system.slice/agents-cloud-helper.service',
+                                                      'ActiveState': 'active', 'Id': 'agents-cloud-helper.service'},
+                      'agents-cloud-node.service': {'MainPID': '4200', 'ControlGroup': '/system.slice/agents-cloud-node.service', 'ActiveState': 'active'},
+                      'agents-cloud-network.service': {'MainPID': '0', 'ControlGroup': '', 'ActiveState': 'active'}}
+        self.process(4100, 'node-agent', exe=self.helper_bin, cgroup='/system.slice/agents-cloud-helper.service/supervisor')
+        self.process(4200, 'node-agent', uid=61002, exe=self.helper_bin, cgroup='/system.slice/agents-cloud-node.service')
+        persistent = '/system.slice/agents-cloud-helper.service/persistent/' + 'a' * 32
+        self.process(5001, 'jailer', uid=0, ppid=4100, cgroup=persistent,
+                     args=self.JAILER_ARGS)
+        self.process(5002, 'firecracker', uid=200003, gid=200003, ppid=5001, cgroup=persistent, kvm=2, start=777,
+                     args=('--api-sock', '/api.socket'))
+        self.process(5003, 'qemu-helper', uid=0, kvm=1)
+        self.process(5004, 'sleep', uid=200005)
+        own = self.ws / 'persistent-ownership'
+        self.write(own / ('a' * 32 + '.prepared.json'), 'P-' + SECRET)
+        self.write(own / ('a' * 32 + '.launched.json'), 'L-' + SECRET)
+        self.write(own / ('b' * 32 + '.prepared.json'), 'x')
+        self.write(own / 'odd name\n.json', 'x')
+        self.write(self.ws / 'fleet' / ('a' * 32 + '.json'), '{}')
+
+    def run_ok(self, values=None):
+        result = self.send('observe-runtime.sh', values or {})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertNotIn('$(id)', result.stdout)
+        return result.stdout
+
+    def test_units_cgroups_processes_and_journals(self):
+        out = self.run_ok()
+        inode = os.stat(str(self.cg)).st_ino
+        self.assertIn('helper control_group=/system.slice/agents-cloud-helper.service cgroup_inode=%d main_pid=4100 exe=%s exe_sha256=%s '
+                      'proc_cgroup=/system.slice/agents-cloud-helper.service/supervisor' % (inode, self.helper_bin, sha(self.helper_bin)), out)
+        self.assertIn('network control_group=none cgroup_inode=none main_pid=none', out)
+        self.assertIn('cgroup=/system.slice/agents-cloud-helper.service inode=%d procs=0' % inode, out)
+        self.assertIn('cgroup=/system.slice/agents-cloud-helper.service/persistent/%s inode=%d procs=2'
+                      % ('a' * 32, os.stat(str(self.cg / 'persistent' / ('a' * 32))).st_ino), out)
+        self.assertIn('runtime_uid_base=200000', out)
+        vmm = [l for l in out.splitlines() if l.startswith('vmm pid=')]
+        self.assertEqual(len(vmm), 2, out)
+        self.assertIn('vmm pid=5002 name=firecracker ppid=5001 uid=200003,200003 gid=200003,200003 start_ticks=777 '
+                      'cgroup=/system.slice/agents-cloud-helper.service/persistent/%s cgroup_inode=%d kvm_fds=2'
+                      % ('a' * 32, os.stat(str(self.cg / 'persistent' / ('a' * 32))).st_ino), out)
+        self.assertIn('vmm_processes=2', out)
+        self.assertIn('kvm_holder pid=5002 name=firecracker kvm_fds=2', out)
+        self.assertIn('kvm_holder pid=5003 name=qemu-helper kvm_fds=1', out)
+        self.assertIn('kvm_holders=2', out)
+        self.assertIn('runtime_uid_process pid=5002 name=firecracker uid=200003,200003', out)
+        self.assertIn('runtime_uid_process pid=5004 name=sleep uid=200005,200005', out)
+        self.assertIn('runtime_uid_processes=2', out)
+        self.assertIn('persistent-ownership entries=4 selected=4 by_suffix=.launched.json:1,.prepared.json:2,<unprintable>:1', out)
+        self.assertIn('  persistent-ownership name=%s.launched.json uid=' % ('a' * 32), out)
+        self.assertIn('  persistent-ownership name=<unprintable>', out)
+        self.assertIn('fleet entries=1 selected=1 by_suffix=.json:1', out)
+        self.assertNotIn('odd name', out)
+
+    def test_arguments_are_bounded_and_sanitized(self):
+        out = self.run_ok()
+        self.assertIn('  args=%s\n' % self.EXPECTED_JAILER, out)
+        self.assertIn('  args=firecracker --api-sock /api.socket\n', out)
+        # Long argument lists stay bounded.
+        shutil.rmtree(str(self.at('/proc/5001')))
+        self.process(5001, 'jailer', args=('--id', 'a' * 32) * 200)
+        args = [l for l in self.run_ok().splitlines() if l.startswith('  args=jailer')][0]
+        self.assertLessEqual(len(args), 2 + len('args=') + 400)
+
+    def test_argument_filter_fuzz_with_planted_secrets(self):
+        """A planted secret prints only where it has the exact value form of the known flag right before it."""
+        text = (M5 / 'observe-runtime.sh').read_text()
+        py = text[text.index("<<'PY'"):]
+        py = py[py.index('\n') + 1:py.index("print('===UNIT-PROCESSES')")]
+        ns = {}
+        exec(compile(py.replace('helper_path, profile_path, operation = sys.argv[1:4]', ''), 'observe-runtime', 'exec'), ns)
+        arguments, flags = ns['arguments'], ns['FLAGS']
+        rnd = random.Random(20261119)
+        secrets = [SECRET, 'ghp_' + 'A' * 36, 'sk-ant-api03-' + 'x' * 20, 'eyJhbGciOi.eyJzdWIi.sig', 'p@ss w0rd', '$(id)', 'a\nb',
+                   '/etc/shadow:' + SECRET, 'Bearer XYZ', 'Zm9vYmFyYmF6', 'token=abc', 'f' * 32, 'secretlevel']
+        names = list(flags) + ['--token', '--secret', '-t', '--config-file', '--metadata', '-', '---id', '--ID', '--level']
+        for _ in range(3000):
+            secret = rnd.choice(secrets)
+            argv = [rnd.choice(['jailer', 'firecracker', '/usr/bin/jailer', secret])]
+            for _ in range(rnd.randint(0, 10)):
+                flag, pos = rnd.choice(names), rnd.randrange(4)
+                argv += [[flag + '=' + secret], [flag, secret], [flag], [secret]][pos]
+            out = arguments('\0'.join(argv))
+            self.assertLessEqual(len(out), 400)
+            self.assertNotIn('\n', out)
+            if secret in out:
+                shaped = [f for f, form in flags.items() if form and re.fullmatch(form, secret)]
+                self.assertTrue(any(re.search(r'(^| )%s[= ]%s( |$)' % (re.escape(f), re.escape(secret)), out) for f in shaped), (argv, out))
+        self.assertEqual(arguments('firecracker\0--level\0secretlevel\0--level=Debug'), 'firecracker --level <value> --level=Debug')
+
+    def test_operation_filter(self):
+        out = self.run_ok({'OPERATION': 'b' * 32})
+        self.assertIn('persistent-ownership entries=4 selected=1', out)
+        self.assertIn('  persistent-ownership name=%s.prepared.json' % ('b' * 32), out)
+        self.assertNotIn('name=%s.launched.json' % ('a' * 32), out)
+
+    def test_no_vmm_and_no_helper_cgroup(self):
+        for pid in (5001, 5002, 5003, 5004):
+            shutil.rmtree(str(self.at('/proc/%d' % pid)))
+        shutil.rmtree(str(self.cg))
+        shutil.rmtree(str(self.ws / 'persistent-ownership'))
+        out = self.run_ok()
+        self.assertIn('vmm_processes=0', out)
+        self.assertIn('kvm_holders=0', out)
+        self.assertIn('runtime_uid_processes=0', out)
+        self.assertIn('helper_cgroup=absent', out)
+        self.assertIn('cgroup_inode=absent', out)
+        self.assertIn('persistent-ownership=absent', out)
+        self.assertIn('fleet_owners=0', out)
+        self.assertIn('persistent_ownership_total directories=0 unreadable=0 entries=0 selected=0 prepared=0 launched=0', out)
+
+    def test_fleet_owner_journals_are_listed_and_counted_first(self):
+        own = self.ws / 'fleet' / OWNER / 'persistent-ownership'
+        self.write(own / ('c' * 32 + '.prepared.json'), 'P-' + SECRET)
+        self.write(own / ('c' * 32 + '.launched.json'), 'L-' + SECRET)
+        self.write(own / ('c' * 32 + '.containment.json'), 'x')
+        (self.ws / 'fleet' / ('cd' * 16)).mkdir()  # an owner without journals
+        os.symlink(str(own.parent), str(self.ws / 'fleet' / ('ef' * 16)))  # not an owner directory
+        out = self.run_ok()
+        self.assertIn('fleet_owners=2\n', out)
+        self.assertIn('fleet/%s/persistent-ownership entries=3 selected=3 by_suffix=.containment.json:1,.launched.json:1,.prepared.json:1' % OWNER, out)
+        self.assertIn('  fleet/%s/persistent-ownership name=%s.launched.json uid=' % (OWNER, 'c' * 32), out)
+        self.assertNotIn('ef' * 16 + '/persistent-ownership', out)
+        self.assertIn('persistent_ownership_total directories=2 unreadable=0 entries=7 selected=7 prepared=3 launched=2\n', out)
+        self.assertLess(out.index('persistent_ownership_total'), out.index('fleet entries='))
+        out = self.run_ok({'OPERATION': 'c' * 32})
+        self.assertIn('persistent_ownership_total directories=2 unreadable=0 entries=7 selected=3 prepared=1 launched=1\n', out)
+        self.assertNotIn('name=%s.launched.json' % ('a' * 32), out)
+
+    def test_bad_workspace_or_config(self):
+        self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': '/tmp/../etc'}))
+        self.write(self.at('/etc/agents-cloud-services/helper.json'), '{')
+        out = self.run_ok()
+        self.assertIn('helper_config=unreadable', out)
+        self.assertIn('runtime_uid_base=none', out)
+        self.assertIn('workspace=invalid', out)
+        self.assertNotIn('persistent-ownership', out)
+
+
+if __name__ == '__main__':
+    unittest.main()
