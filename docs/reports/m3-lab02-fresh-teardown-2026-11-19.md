@@ -531,7 +531,9 @@ fix keeps the most specific, fail-closed evidence:
 
 - **`owned_processes` uses exactly the tool's set.** `OWNED` in the payload
   equals `ownedCgroups` (`teardown.go:299`), each with its subtree, the same
-  match as `cgroupUnder`. A test parses the Go line and requires equality. An
+  match as `cgroupUnder`. A test parses the Go line and requires equality. The
+  cgroup is the `0::` line wherever it is in `/proc/<pid>/cgroup`, as the tool
+  reads it (`host_linux.go:214–219`), not just the first line (review fix). An
   owned extra still shows up in this count and stops the phase.
 - **The object store is evidenced, not exempted.** It is printed as a fourth
   unit section: `systemctl show`, main-process cgroup, IDs, argv, exe and exe

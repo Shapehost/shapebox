@@ -86,7 +86,11 @@ n=0
 m=0
 other=''
 for f in /proc/[0-9]*/cgroup; do
-  line=$(head -n 1 "$f" 2>/dev/null) || continue
+  # The teardown's Process.Cgroup is the "0::" line wherever it is in the file
+  # (host_linux.go, the last one); a file without one falls back to its first
+  # line, which can only be reported as other.
+  line=$(grep '^0::' "$f" 2>/dev/null | tail -n 1)
+  [ -n "$line" ] || line=$(head -n 1 "$f" 2>/dev/null) || continue
   p=${f%/cgroup}
   p=${p##*/}
   case "$line" in
@@ -107,17 +111,17 @@ for f in /proc/[0-9]*/cgroup; do
   *agents-cloud* | *user-999.slice*)
     m=$((m + 1))
     if [ "$m" -le 16 ]; then
-      other="$other$p "
+      # Kept as read now: the line that was classified, and the identity with it.
+      other="$other  cgroup_line=$line
+$(ident "$p")
+"
     fi
     ;;
   esac
 done
 echo "owned_processes=$n"
 echo '== every other process in a cgroup naming agents-cloud or user-999.slice (not owned by the teardown)'
-for p in $other; do
-  echo "  cgroup_line=$(head -n 1 "/proc/$p/cgroup" 2>/dev/null)"
-  ident "$p"
-done
+printf '%s' "$other"
 [ "$m" -gt 16 ] && echo "other_processes_truncated"
 echo "other_processes=$m"
 echo '== runtime cgroup roots outside the helper unit'

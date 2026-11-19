@@ -1576,6 +1576,34 @@ class ObserveServiceCgroups(unittest.TestCase):
         self.assertTrue(owned.endswith('owned_processes=%d\n' % (3 + sum(o for _, o in cases))), owned)
         self.assertTrue(other.endswith('other_processes=%d\n' % (1 + sum(not o for _, o in cases))), other)
 
+    def test_cgroup_is_the_unified_line_as_the_teardown_reads_it(self):
+        # host_linux.go takes the "0::" line wherever it is in /proc/<pid>/cgroup.
+        # A first line from another hierarchy must not move an owned process to
+        # other, nor make an unowned one owned.
+        node = '/system.slice/agents-cloud-node.service'
+        files = {60200: '12:pids:%s\n1:name=systemd:%s\n0::%s\n' % (node, node, node),
+                 60201: '1:name=systemd:%s\n0::/system.slice/agents-cloud-other.service\n' % node,
+                 60202: '1:name=systemd:/system.slice/agents-cloud-other.service\n'}
+        for pid, text in files.items():
+            self.proc(pid, 0, 0, '/usr/bin/sleep', '/unused')
+            write(self.root / 'proc' / str(pid) / 'cgroup', text, 0o644)
+        owned, other = self.owned(self.send().stdout)
+        self.assertIn('  cgroup=%s\n  pid=60200 ' % node, owned)
+        self.assertTrue(owned.endswith('owned_processes=4\n'), owned)
+        self.assertIn('  cgroup_line=0::/system.slice/agents-cloud-other.service\n  pid=60201 ', other)
+        self.assertIn('  cgroup_line=1:name=systemd:/system.slice/agents-cloud-other.service\n  pid=60202 ', other)
+        self.assertTrue(other.endswith('other_processes=3\n'), other)
+
+    def test_other_process_is_reported_as_classified(self):
+        # The other block is the snapshot taken when the process was classified;
+        # nothing under /proc is read again after the scan.
+        self.proc(60300, 0, 0, '/usr/bin/sleep', '/system.slice/agents-cloud-other.service')
+        _, other = self.owned(self.send().stdout)
+        self.assertIn('  cgroup_line=0::/system.slice/agents-cloud-other.service\n  pid=60300 PPid: 1;', other)
+        text = self.PAYLOAD.read_text()
+        loop = text.split("echo '== every other process", 1)[1].split("echo '== runtime cgroup roots", 1)[0]
+        self.assertNotIn('/proc/', loop)
+
     def test_second_object_store_process_is_counted(self):
         # The runbook expects exactly one other process; a second one in the store's cgroup shows as 2.
         self.proc(1012, STORE_ID, STORE_ID, STORE_EXE, '/system.slice/' + STORE_UNIT)

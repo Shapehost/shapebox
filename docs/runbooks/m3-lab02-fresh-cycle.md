@@ -1253,11 +1253,13 @@ commit; no lab access):
   script's argv. The tests check the following:
   - `owned_processes=3` and `other_processes=1` on the lab02 shape, and `owned_processes=0` on the pre-install shape;
   - the object store section;
-  - the cgroup classification, including prefix look-alikes and children;
+  - the cgroup classification, including prefix look-alikes and children, and
+    the `0::` line read wherever it is in the file, as the tool reads it;
+  - the other-process lines printed as they were classified (no second `/proc` read);
   - complete counts beyond the print bounds;
   - equality of `OWNED` and the Go `ownedCgroups`, and of the script's argv with the Go fixture's.
 
-  The `0c4f5f45` payload fails 7 of these tests. Widening the subtree match to a
+  The `0c4f5f45` payload fails 9 of these tests, and the PR head `5844a3cf` payload (first line only, `/proc` re-read) fails the 2 review-fix tests. Widening the subtree match to a
   bare prefix match, or dropping an `OWNED` entry, makes the tests fail. Go (test files only,
   so the r2 binary is unchanged): `go test`/`go vet`/`gofmt` of
   `internal/m3teardown` and `cmd/lab-m3-teardown` pass in `golang:1.27.3` as
