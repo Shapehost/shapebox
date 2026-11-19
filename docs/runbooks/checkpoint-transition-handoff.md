@@ -110,10 +110,24 @@ source PID during recovery. A protected leaf beneath a writable or non-root-owne
 ancestor is refused, while the same bytes under a restored safe chain pass.
 The stub source is retained as `checkpoint_transition_handoff_stub_test.go.txt`;
 build two static fixtures with `-X main.revision=source` and `target`, staged as
-`/opt/handoff-test/source` and `target` with root ownership alongside the script
-and import closure. Set `AGENTS_HANDOFF_TEST_CONTAINER=isolated-local-systemd`
+`/opt/handoff-test/source` and `target` with root ownership alongside the script.
+The script imports only the standard library, so the script is its whole closure,
+and it runs under `python3 -I`. Set `AGENTS_HANDOFF_TEST_CONTAINER=isolated-local-systemd`
 only inside this disposable test environment. These tests do not qualify a real
 node-agent runtime, perform a production upgrade or prove workload recovery.
+
+**Systemd 257 and the installer's units (M5 G7).** `scripts/lab/run_m5_delivery_systemd.sh`
+reruns these six tests on systemd 257 (all pass). Its own test drives the
+lab02 payloads `handoff-stage.sh`/`handoff-run.sh` on the units the service
+installer emits: a node unit with `User=61002` and the #472 exit lists, and a
+`Type=notify` helper that `Requires=agents-cloud-network.service`. It found
+that the tool created the target node-agent with the caller's umask. Under the
+payload's `umask 077` that file was `0500`, which UID 61002 cannot execute, so
+the target node failed with 203/EXEC after admission reopened. The fixtures
+above run the node as root, which hid this. `write_new` now sets the mode
+explicitly. The tool also waits a bounded time for the target node's exec,
+because a `Type=simple` start returns before `/proc/<pid>/exe` names the
+release. A read-only `--validate-config` runs every check of a new run.
 
 The exact owned test container `agents-cloud-handoff-systemd-local` was stopped
 and removed after validation; filtered container inventory then returned no
