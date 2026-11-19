@@ -14,6 +14,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
+	"github.com/ccycv/agents-cloud/internal/userclient"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -78,7 +79,8 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 		Checkpoint machines.TransitionTerminalOperation `json:"checkpoint"`
 		Replayed   bool                                 `json:"replayed"`
 	}
-	if e = json.Unmarshal(request(path, input, 202, nil, actor), &admittedTerminal); e != nil {
+	admissionBody := request(path, input, 202, nil, actor)
+	if e = json.Unmarshal(admissionBody, &admittedTerminal); e != nil {
 		t.Fatal(e)
 	}
 	var replay struct {
@@ -100,7 +102,13 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 		request(route, struct{}{}, 400, cert, "")
 	}
 	authorizePath := "/v1/nodes/checkpoints/transition-terminal-prepare-authorize"
-	selected := map[string]string{"operation_id": q.OperationID, "command_sha256": q.SHA256()}
+	// The operator's delivery selection comes from the saved admission bytes
+	// alone (`vmctl checkpoint command-hash`); the node's authorize must accept it.
+	printed, e := userclient.CheckpointCommandHash("transition-terminal", admissionBody)
+	if e != nil || printed.OperationID != q.OperationID || printed.CheckpointID != admittedTerminal.Checkpoint.CheckpointID || printed.Phase != "transition-terminal" {
+		t.Fatal("printed terminal selection", printed, e)
+	}
+	selected := map[string]string{"operation_id": printed.OperationID, "command_sha256": printed.CommandSHA256}
 	request(authorizePath, selected, 401, nil, "")
 	request(authorizePath+"?force=1", selected, 400, cert, "")
 	request(authorizePath, map[string]string{"operation_id": q.OperationID, "command_sha256": strings.Repeat("f", 64)}, 409, cert, "")
