@@ -51,13 +51,20 @@ func TestPlanAcceptsUndelegatedHelper(t *testing.T) {
 	f := newFixture(t)
 	f.setHelperConfig(strings.Replace(installedHelperConfig, `  "smoke_profile_file": "/etc/agents-cloud-services/smoke-profile.json",`+"\n", "", 1), false)
 	f.setCgroup(helperPID, "/system.slice/"+HelperUnit)
-	_, m, err := f.plan(RevocationRevoked, "")
+	sha, m, err := f.plan(RevocationRevoked, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if m.HelperDelegated || m.Services[HelperUnit].Cgroup != "/system.slice/"+HelperUnit {
 		t.Fatalf("manifest helper binding %v %+v", m.HelperDelegated, m.Services[HelperUnit])
 	}
+	// Every apply guard (including the one after each service stop) enforces
+	// the manifest's undelegated identity, not the delegated one.
+	r, err := f.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.assertTornDown(r, DatabaseKeep)
 }
 
 func TestHelperCgroupLookalikesRefused(t *testing.T) {
@@ -124,6 +131,18 @@ func TestHelperCgroupLookalikesRefused(t *testing.T) {
 		"profile empty string": func(f *fixture) {
 			f.setHelperConfig(strings.Replace(installedHelperConfig, `"/etc/agents-cloud-services/smoke-profile.json"`, `""`, 1), true)
 		},
+		"profile null": func(f *fixture) {
+			f.setHelperConfig(strings.Replace(installedHelperConfig, `"/etc/agents-cloud-services/smoke-profile.json"`, `null`, 1), true)
+		},
+		// encoding/json matches struct fields case-insensitively, so the helper
+		// would still delegate; the tool reads the key exactly, expects the unit
+		// cgroup and refuses the delegated helper.
+		"profile key in other case": func(f *fixture) {
+			f.setHelperConfig(strings.Replace(installedHelperConfig, `"smoke_profile_file"`, `"Smoke_Profile_File"`, 1), true)
+		},
+		"profile duplicate key, last wrong": func(f *fixture) {
+			f.setHelperConfig(strings.Replace(installedHelperConfig, `"socket_gid"`, `"smoke_profile_file": "/tmp/p.json", "socket_gid"`, 1), true)
+		},
 		"profile not a string": func(f *fixture) {
 			f.setHelperConfig(strings.Replace(installedHelperConfig, `"/etc/agents-cloud-services/smoke-profile.json"`, `true`, 1), true)
 		},
@@ -171,6 +190,44 @@ func TestApplyRechecksDelegatedHelper(t *testing.T) {
 			}
 			if f.host.stops[NodeUnit]+f.host.stops[HelperUnit]+f.host.stops[CPUnit] != 0 {
 				t.Fatal("a service was stopped")
+			}
+			f.nothingMoved()
+		})
+	}
+	// A manifest whose identities agree with a flipped delegation flag, or whose
+	// helper.json hash is not its own inventory's, is refused before anything
+	// runs, even when the live helper matches that forged identity.
+	forge := func(t *testing.T, f *fixture, edit func(*Manifest)) string {
+		var m Manifest
+		if err := f.env.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
+			t.Fatal(err)
+		}
+		edit(&m)
+		os.Remove(f.env.path(StateDir + "/" + manifestName))
+		if err := f.env.writeNew(StateDir+"/"+manifestName, &m); err != nil {
+			t.Fatal(err)
+		}
+		r, _ := f.env.fileRecord(StateDir+"/"+manifestName, f.env.rootOnly())
+		return r.SHA256
+	}
+	for name, c := range map[string]struct {
+		edit func(*Manifest)
+		cg   string
+	}{
+		"undelegated identity on delegated config": {func(m *Manifest) {
+			m.HelperDelegated, m.Services = false, serviceIdentities(false)
+		}, "/system.slice/" + HelperUnit},
+		"helper config hash not inventoried": {func(m *Manifest) {
+			m.HelperConfigSHA256 = digest([]byte(`{"socket_path":"/run/agents-cloud-helper/helper.sock"}`))
+		}, labHelperCgroup},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t)
+			f.mustPlan(RevocationRevoked, "")
+			sha := forge(t, f, c.edit)
+			f.setCgroup(helperPID, c.cg)
+			if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "manifest helper configuration binding differs") {
+				t.Fatalf("apply accepted a manifest whose helper binding disagrees with its inventory: %v", err)
 			}
 			f.nothingMoved()
 		})

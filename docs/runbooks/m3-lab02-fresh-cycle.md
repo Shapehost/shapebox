@@ -391,8 +391,11 @@ How each leftover is handled:
 | `teardown-stage.sh WHAT=dirs` | **Not sent.** It refuses an existing stage. `WHAT=bindir` adds `teardown-r2/` instead |
 
 `WHAT=bindir` refuses unless the stage is exactly that: root `0700`, only those
-three entries (the decision record and `state/` are optional), and `state/`
-holding nothing but the empty lock. A stage with anything else (for example a
+three entries (each optional), `teardown-2043a18de000/` a root `0700` directory
+holding only `lab-m3-teardown` (root `0500`, one link; it is neither read nor
+run), the decision record a root `0600` single-link file, and `state/` holding
+nothing but the empty lock. Every name is compared whole, so a name with a space,
+newline or glob character is refused. A stage with anything else (for example a
 manifest) means a plan got further than the refusal; stop and report.
 
 1. Re-run [A.1–A.4](#a-pre-checks-before-each-lab-window) and [B.0](#b0-workload-and-node-preconditions-over-the-old-tunnel)
@@ -1175,7 +1178,11 @@ commit; no lab access):
   `internal/m3teardown` and `cmd/lab-m3-teardown` in `golang:1.27.3` as root
   pass; seven targeted mutations of the fix are each caught; the `2043a18d`
   tool fails its own plan/apply tests on the corrected fixture with the lab02
-  message. The fresh-cycle suite (48 tests) and the operator-helper suite (81
+  message. The independent review added an apply-time check that the manifest's
+  `helper_config_sha256` and `helper_delegated_cgroup` agree with its own
+  inventory of `helper.json` and the smoke profile, an undelegated plan **and
+  apply** test, three more look-alikes, and whole-name matching plus the old
+  binary directory's exact shape in `WHAT=bindir`; each is revert-sensitive. The fresh-cycle suite (48 tests) and the operator-helper suite (81
   tests, including `observe-service-cgroups.sh`) pass under `/usr/bin/python3`
   3.9 and `/bin/bash` 3.2. The r2 payloads refuse until the pins PR fills
   `TEARDOWN_SHA`.

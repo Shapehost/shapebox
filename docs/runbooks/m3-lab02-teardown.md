@@ -40,7 +40,7 @@ The tool refuses to plan or apply unless all of these match.
 | Tool directory | `/opt/agents-cloud-lab/m3-install-6754ca3c-20261118` (root `0700`). It holds exactly `m3_lab02_install.py` (`6754ca3c…`, `0400`), `m3-forward.pub` (root `0666`, the one key in `authorized_keys`) and, optionally, `test_m3_lab02_install.py` (`3b5c99ea…`) |
 | Tool-created trees | Each tree must be exactly its recorded shape. Every path, kind, owner and mode is fixed, and file hashes are bound to the receipts. Examples: `/etc/agents-cloud` root:987 `0750`; `private/` 987 `0700` with exactly `database-url`, `server.pem`, `server-key.pem`, `node-ca/{ca,ca-key}.pem`, `execution.key` and `bootstrap.token`; the fragment `2fd3c295…`; the CP unit `6178afe7…`; the binaries `186efc53…`, `47ea4c99…` and `5a629e1d…`; and Firecracker `9b15fcdc…` and jailer `86314fcb…`. `service-plan.json` (`c9f6710b…`) is the one product-written input |
 | Product installation | `network.json` and `service-install/complete.json` bind the installation. Every installed file is inside the product entries and unchanged since `service-apply`. The only unhashed secret input is `/etc/agents-cloud-services/ticket`. The network journal holds exactly this boot's `intent.json` and `complete.json` |
-| Services | CP `agents-cloud-control-plane.service` active and **enabled**, listening on 18443. Its exact process is `control-plane --config … --terminal-relay --desktop-relay --file-stream-relay` as 987:987. Node and helper are not enabled at boot. Each is either running its exact identity (`node-agent run …` as 61002, `node-agent helper …` as root:61002, both exe `5a629e1d…`), stopped, or waiting in `auto-restart` with no process (for example a revoked node agent). Cgroups: the CP and node main processes are in exactly `/system.slice/<unit>`. The helper main process is in exactly `/system.slice/agents-cloud-helper.service/supervisor` when the installed `helper.json` sets `smoke_profile_file` to `/etc/agents-cloud-services/smoke-profile.json` (the 18 November installation does), otherwise in exactly its unit cgroup; plan derives this from `helper.json`, requires those bytes and the smoke profile to be the ones the product install journal records, and binds the result into the manifest (`helper_delegated_cgroup`, `services`). No other process may be anywhere in these cgroups Network oneshot active/exited. No other link, drop-in or shadow fragment names these units |
+| Services | CP `agents-cloud-control-plane.service` active and **enabled**, listening on 18443. Its exact process is `control-plane --config … --terminal-relay --desktop-relay --file-stream-relay` as 987:987. Node and helper are not enabled at boot. Each is either running its exact identity (`node-agent run …` as 61002, `node-agent helper …` as root:61002, both exe `5a629e1d…`), stopped, or waiting in `auto-restart` with no process (for example a revoked node agent). Cgroups: the CP and node main processes are in exactly `/system.slice/<unit>`. The helper main process is in exactly `/system.slice/agents-cloud-helper.service/supervisor` when the installed `helper.json` sets `smoke_profile_file` to `/etc/agents-cloud-services/smoke-profile.json` (the 18 November installation does), otherwise in exactly its unit cgroup; plan derives this from `helper.json`, requires those bytes and the smoke profile to be the ones the product install journal records, and binds the result into the manifest (`helper_delegated_cgroup`, `services`). No other process may be anywhere in these cgroups. Network oneshot active/exited. No other link, drop-in or shadow fragment names these units |
 | Accounts | `ac-m3-forward` 999:988 (home `/var/lib/agents-cloud-m3-forward`), `agents-cloud-cp` 987:987 (`Agents Cloud control plane`, `/nonexistent`), `agents-cloud` 61002:61002 (`/nonexistent`). All use `/usr/sbin/nologin`, with no other name on the IDs, no supplementary memberships, no subordinate IDs and no mail spool |
 | Database | Database `ac_m3_fc288b41952c`, owned by role `ac_m3_1bb86ccdff71`. The role can log in, is not privileged, owns only this database and is a member of no role |
 
@@ -396,18 +396,22 @@ The package test binary also ran `TestRealPostgresAdapter` inside a
   plan/apply tests on that fixture with the lab02 message (`… main process 3003
   is not the exact service identity`). `TestPlanAcceptsLab02DelegatedHelper`
   plans and applies the lab02 shape; `TestPlanAcceptsUndelegatedHelper` keeps
-  the unit cgroup when the key is absent. `TestHelperCgroupLookalikesRefused`
-  refuses 28 variants without writing a manifest: `supervisor2`, `super`,
+  the unit cgroup when the key is absent, and applies with it. `TestHelperCgroupLookalikesRefused`
+  refuses 31 variants without writing a manifest: `supervisor2`, `super`,
   deeper nesting, `smoke`/`persistent`, a sibling unit's `supervisor`, the node
   unit, another slice, the unit cgroup while the profile is set, `supervisor`
   without the profile, a second process in `supervisor` (with or without the
   main PID there), a different exe, UID, GID, exe hash or argv, the CP or node in
-  a `supervisor` child, a wrong, empty or non-string profile path, helper bytes
+  a `supervisor` child, a wrong, empty, `null` or non-string profile path, the key
+  in another case (the helper's decoder would still match it) or duplicated with a
+  wrong last value, helper bytes
   the journal does not record, a profile key without the installed profile and
   the reverse, and an unprotected or missing `helper.json`.
   `TestApplyRechecksDelegatedHelper` refuses apply (nothing stopped or moved)
-  when the helper later sits elsewhere, or the manifest's delegation flag
-  disagrees with its identities. `TestHelperStopRequiresNoDelegatedResidue`
+  when the helper later sits elsewhere, when the manifest's delegation flag
+  disagrees with its identities, and when a manifest's helper binding disagrees
+  with its own inventory of `helper.json` and the smoke profile even though its
+  identities are consistent and the live helper matches them. `TestHelperStopRequiresNoDelegatedResidue`
   refuses a process left in `supervisor` after the helper stop.
   `TestHelperDelegationMatchesProduct` pins the product source lines that place
   the helper and the node/CP unit settings that keep them in their unit cgroup.

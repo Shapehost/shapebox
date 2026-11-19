@@ -113,7 +113,31 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if len(m.Unrelated) != 2 || m.Unrelated[PostgresUnit].MainPID <= 1 {
 		return nil, errors.New("manifest unrelated units differ")
 	}
+	if !helperBindingConsistent(&m) {
+		return nil, errors.New("manifest helper configuration binding differs")
+	}
 	return &m, nil
+}
+
+// helperBindingConsistent re-checks, at apply, what plan derived from one read
+// of the installed configuration: the recorded helper.json hash is the one the
+// manifest's own inventory holds, and the helper is delegated exactly when that
+// inventory holds the smoke profile. The entries themselves are re-inventoried
+// against the manifest before every mutating step (verifyEntries).
+func helperBindingConsistent(m *Manifest) bool {
+	var cfg, profile []Record
+	for _, en := range m.Entries {
+		for rel, rec := range en.Inventory {
+			switch filepath.Join(en.Source, rel) {
+			case HelperConfig:
+				cfg = append(cfg, rec)
+			case HelperSmokeProfile:
+				profile = append(profile, rec)
+			}
+		}
+	}
+	return len(cfg) == 1 && cfg[0].Kind == "file" && hexPin.MatchString(m.HelperConfigSHA256) && cfg[0].SHA256 == m.HelperConfigSHA256 &&
+		len(profile) <= 1 && (len(profile) == 1 && profile[0].Kind == "file") == m.HelperDelegated
 }
 
 type stepRecord struct {

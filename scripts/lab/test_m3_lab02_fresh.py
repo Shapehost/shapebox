@@ -507,6 +507,7 @@ class RelocatedTeardown(Relocated):
     def test_bindir_accepts_a_stage_without_decision_or_state(self):
         s = self.at(self.STAGE)
         (s / 'teardown-2043a18de000').mkdir(parents=True, mode=0o700)
+        self.write(s / 'teardown-2043a18de000' / 'lab-m3-teardown', 'old binary', 0o500)
         os.chmod(s, 0o700)
         result = self.send('teardown-stage.sh', {'WHAT': 'bindir'})
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -527,6 +528,38 @@ class RelocatedTeardown(Relocated):
             'state file': (lambda s: (shutil.rmtree(str(s / 'state')), self.write(s / 'state', 'x')),
                            'state is not a root 0700 directory'),
             'new dir exists': (lambda s: (s / 'teardown-r2').mkdir(), 'teardown-r2 already exists'),
+            # Names are compared whole: word-split `ls` output would read these as allowed names.
+            'name with a space': (lambda s: (s / 'state state').mkdir(), 'unexpected stage entry state state'),
+            'name with a newline': (lambda s: self.write(s / 'state\nlock', 'x'), 'unexpected stage entry state'),
+            'state entry with a space': (lambda s: self.write(s / 'state' / 'lock lock', ''),
+                                         'state holds lock lock: a plan wrote more than its lock'),
+            'state dot entry': (lambda s: self.write(s / 'state' / '.manifest.json.tmp', '{}'),
+                                'state holds .manifest.json.tmp'),
+            'stage dot entry': (lambda s: self.write(s / '.hidden', 'x'), 'unexpected stage entry .hidden'),
+            'glob entry': (lambda s: self.write(s / '*', 'x'), 'unexpected stage entry *'),
+            # The old binary directory holds only the refused binary as WHAT=binary left it.
+            'old dir extra file': (lambda s: self.write(s / 'teardown-2043a18de000' / 'lab-m3-teardown.new', 'x', 0o500),
+                                   'teardown-2043a18de000 holds lab-m3-teardown.new'),
+            'old dir empty': (lambda s: os.unlink(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown')),
+                              'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary mode': (lambda s: os.chmod(s / 'teardown-2043a18de000' / 'lab-m3-teardown', 0o755),
+                                'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary link': (lambda s: (os.unlink(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown')),
+                                           os.symlink('/bin/sh', str(s / 'teardown-2043a18de000' / 'lab-m3-teardown'))),
+                                'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old binary hard link': (lambda s: os.link(str(s / 'teardown-2043a18de000' / 'lab-m3-teardown'), str(s.parent / 'linked')),
+                                     'teardown-2043a18de000/lab-m3-teardown is not the root 0500 single-link binary'),
+            'old dir mode': (lambda s: os.chmod(s / 'teardown-2043a18de000', 0o755),
+                             'teardown-2043a18de000 is not a root 0700 directory'),
+            'old dir file': (lambda s: (shutil.rmtree(str(s / 'teardown-2043a18de000')), self.write(s / 'teardown-2043a18de000', 'x')),
+                             'teardown-2043a18de000 is not a root 0700 directory'),
+            'decision dir': (lambda s: (os.unlink(str(s / 'revocation-decision.json')), (s / 'revocation-decision.json').mkdir()),
+                             'revocation-decision.json is not a root 0600 single-link file'),
+            'decision link': (lambda s: (os.unlink(str(s / 'revocation-decision.json')),
+                                         os.symlink('/etc/hostname', str(s / 'revocation-decision.json'))),
+                              'revocation-decision.json is not a root 0600 single-link file'),
+            'decision mode': (lambda s: os.chmod(s / 'revocation-decision.json', 0o644),
+                              'revocation-decision.json is not a root 0600 single-link file'),
         }
         for name, (mutate, text) in cases.items():
             with self.subTest(name):
