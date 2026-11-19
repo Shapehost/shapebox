@@ -46,6 +46,9 @@ type Config struct {
 	Installer             installer.Config       `json:"installer"`
 	HelperPreflightFile   string                 `json:"helper_preflight_file"`
 	SmokeProfileFile      string                 `json:"smoke_profile_file,omitempty"`
+	// ResumeRetirementPolicy is written verbatim into helper.json. Absent
+	// (nil) keeps plan, helper.json and receipt bytes of earlier installs.
+	ResumeRetirementPolicy *hostruntime.CheckpointResumeRetirementPolicy `json:"resume_retirement_policy,omitempty"`
 }
 type Pin struct {
 	Path   string `json:"path"`
@@ -250,6 +253,9 @@ func ValidatePlan(p Plan) error {
 	if err := validateRuntimePlan(p); err != nil {
 		return err
 	}
+	if err := validateRetirementPolicy(p); err != nil {
+		return err
+	}
 	if p.Config.ResourcePolicy != nil {
 		if err := validateMemoryBudget(p, p.Snapshot.MemoryTotalBytes); err != nil {
 			return err
@@ -429,6 +435,9 @@ func actions(p Plan) []string {
 	}
 	if p.Config.ResourceEnvelope {
 		actions = append(actions, "Opt in to fresh helper resource-envelope observations; bind policy, host total, initialized fleet/reserve and fixed effective cgroup limits. No compressed-v2 readiness or automatic cap changes.")
+	}
+	if r := p.Config.ResumeRetirementPolicy; r != nil {
+		actions = append(actions, "Write version-2 checkpoint resume retirement policy into helper.json before the first helper start: historical_helper_sha256="+r.HistoricalHelperSHA256+", historical_helper_path="+r.HistoricalHelperPath+", empty historical provenance, contract="+r.Contract+"; read back into the completion receipt and re-verified on replay. Installation is not qualification or retirement admission.")
 	}
 	return actions
 }

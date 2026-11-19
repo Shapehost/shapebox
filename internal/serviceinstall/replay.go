@@ -110,6 +110,9 @@ func replay(ctx context.Context, p Plan, journal, state string) (Result, error) 
 			return result, e
 		}
 	}
+	if e = verifyRetirementReceipt(p, done, configRoot+"/helper.json"); e != nil {
+		return result, e
+	}
 	if e = verifyMountTarget(done.MountTarget); e != nil {
 		return result, e
 	}
@@ -118,6 +121,7 @@ func replay(ctx context.Context, p Plan, journal, state string) (Result, error) 
 	}
 	result, e = healthy(ctx, p, journal)
 	result.Replayed = true
+	result.ResumeRetirementPolicy = done.ResumeRetirementPolicy
 	return result, e
 }
 func healthy(ctx context.Context, p Plan, journal string) (Result, error) {
@@ -283,6 +287,12 @@ func validateFileRecord(p Plan, r record) error {
 		expectedHash = p.ServerCA.SHA256
 	case configRoot + "/node-ca.pem":
 		expectedHash = p.NodeCA.SHA256
+	case configRoot + "/helper.json":
+		// Bound only with a retirement policy, so replay of earlier installs
+		// keeps accepting the helper.json their installer generated.
+		if p.Config.ResumeRetirementPolicy != nil {
+			expectedHash = hash(helperConfigBytes(p))
+		}
 	}
 	if r.UID != 0 || r.Mode != mode {
 		return ErrRecoveryRequired
