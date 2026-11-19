@@ -93,6 +93,9 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			return inventoryFailure("network nested namespace")
 		}
 		if parts[0] == "fleet" && len(parts) >= 3 && !inventorySupportedFamily(parts[2]) {
+			if inventoryTransitionFamily(parts[2]) {
+				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
+			}
 			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
 		var before unix.Stat_t
@@ -244,6 +247,9 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		return empty, inventoryFailure("filesystem changed")
 	}
 	if e := snapshot.walk(ctx, rootfd, "", root.Identity.Device); e != nil {
+		return empty, e
+	}
+	if e := snapshot.refuseTransitionHistory(); e != nil {
 		return empty, e
 	}
 	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: profileHash(q.FleetProfile), Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}

@@ -12,6 +12,22 @@ type RecoveryInventoryRefusal struct {
 func (e *RecoveryInventoryRefusal) Error() string { return "retained inventory " + e.Reason }
 func (e *RecoveryInventoryRefusal) Unwrap() error { return ErrRecoveryRequired }
 
+// RecoveryRefusalTransitionHistory is the typed refusal for any checkpoint
+// execution-environment transition history in a retained root.
+//
+// Every transition record binds two node generations: the source manifest's
+// generation and a target generation that ResumeTransitionProof requires to
+// differ from it, and control-plane admission records the attempt as a machine
+// incarnation on that target generation. A reboot registration binds exactly
+// one old generation. The inventory requires every suspend of an owner to name
+// it, and validateRebootOwnership requires every incarnation of every graph
+// owner to be on it and forbids omitting a held owner. No transition family or
+// phase can therefore be bound exactly to a single-generation registration,
+// whatever its lifecycle phase: launched, terminal, disposed, ambiguous,
+// collected or cleaned. The root stays held and unregistered (fail closed)
+// until a reviewed multi-generation reboot contract exists.
+const RecoveryRefusalTransitionHistory = "transition_history_cross_generation"
+
 // RecoveryOwnerClaim must come from the original authenticated control-plane
 // records. Inspection checks consistency; it does not authenticate these inputs.
 type RecoveryOwnerClaim struct {
