@@ -44,6 +44,11 @@ type RecoveryInventoryRequest struct {
 	FleetLimits             FleetLimits
 	OldGeneration           HostGeneration
 	Owners                  []RecoveryOwnerClaim
+	// OldGenerations and UndeliveredTransitions are the version 3 request
+	// fields (design §4.6): the old-boot generation set and the control
+	// plane's undelivered-attempt claims. Versions 0-2 never carry them.
+	OldGenerations         []HostGeneration                `json:",omitempty"`
+	UndeliveredTransitions []RecoveryUndeliveredTransition `json:",omitempty"`
 }
 
 // InspectRecoveryInventory never creates a manager, journal, or directory. A

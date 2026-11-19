@@ -163,6 +163,20 @@ func (h *Handler) machineAdmissionRequest(w http.ResponseWriter, r *http.Request
 	return true
 }
 func machineError(w http.ResponseWriter, err error) {
+	// A typed reboot version refusal keeps its class's status and error code
+	// and adds the reason (multi-generation reboot contract §7 step 2). Every
+	// other error, and every v1/v2 reboot response, is unchanged.
+	var version *machines.RebootVersionRefusal
+	if errors.As(err, &version) {
+		switch {
+		case errors.Is(err, machines.ErrInvalid):
+			writeJSON(w, 400, map[string]string{"error": "invalid_request", "reason": version.Reason})
+			return
+		case errors.Is(err, machines.ErrConflict):
+			writeJSON(w, 409, map[string]string{"error": "conflict", "reason": version.Reason})
+			return
+		}
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})

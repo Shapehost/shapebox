@@ -75,6 +75,11 @@ func retireRegisteredRootWithJournalHook(ctx context.Context, p RebootRecoveryPo
 }
 
 func retireRegisteredRootWithPreparation(ctx context.Context, p RebootRecoveryPolicy, in RebootRetirementExecution, observe func(context.Context) (GenerationObservation, error), hook func(string, string), prepared *rebootPreparationHandoff) (RebootRetirementResult, error) {
+	// Step 2 gate (design §7): no version 3 retirement before any observation,
+	// lock or journal.
+	if e := RebootRetirementV3Refusal(in.Command, in.Graph); e != nil {
+		return RebootRetirementResult{}, e
+	}
 	authorize := func(current GenerationObservation, now time.Time) error {
 		return p.authorize(in.Command, in.Graph, in.Grant, current, now)
 	}

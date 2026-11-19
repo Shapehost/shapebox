@@ -28,7 +28,16 @@ func (h *runtimeHandler) serveRebootRetirement(w http.ResponseWriter, r *http.Re
 	var in hostruntime.RebootRetirementExecution
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF || !in.Command.ValidFor(in.Graph) {
+	if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF {
+		http.Error(w, "invalid recovery authority", 400)
+		return
+	}
+	// Step 2 gate (design §7): typed refusal of version 3 authority.
+	if hostruntime.RebootRetirementV3Refusal(in.Command, in.Graph) != nil {
+		http.Error(w, hostruntime.RebootRefusalV3Unsupported, 400)
+		return
+	}
+	if !in.Command.ValidFor(in.Graph) {
 		http.Error(w, "invalid recovery authority", 400)
 		return
 	}
@@ -44,6 +53,9 @@ func (h *runtimeHandler) serveRebootRetirement(w http.ResponseWriter, r *http.Re
 }
 func RuntimeRebootRetirement(ctx context.Context, socket string, in hostruntime.RebootRetirementExecution) (hostruntime.RebootRetirementResult, error) {
 	var result hostruntime.RebootRetirementResult
+	if e := hostruntime.RebootRetirementV3Refusal(in.Command, in.Graph); e != nil {
+		return result, e
+	}
 	if !in.Command.ValidFor(in.Graph) {
 		return result, hostruntime.ErrInvalid
 	}

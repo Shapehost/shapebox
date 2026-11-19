@@ -108,6 +108,9 @@ type RecoveryGraphNode struct {
 	Size             int64                `json:"size"`
 	ContentSHA256    string               `json:"content_sha256"`
 	Manifest         *checkpoint.Manifest `json:"manifest,omitempty"`
+	// Transition is the version 3 typed binding of a cross-generation
+	// transition record (design §4.6). Versions 1 and 2 never carry it.
+	Transition *RecoveryTransitionBinding `json:"transition,omitempty"`
 }
 
 func (n RecoveryGraphNode) key() string {
@@ -195,24 +198,38 @@ func rebootProfileValid(p Profile) bool {
 }
 
 type RecoveryGraph struct {
-	RuntimeContexts          []RecoveryRuntimeContext `json:"runtime_contexts,omitempty"`
-	GenerationWorkspaceRole  string                   `json:"generation_workspace_role,omitempty"`
-	QualifiedGeneration      *HostGeneration          `json:"qualified_generation,omitempty"`
-	FleetProfileSHA256       string                   `json:"fleet_profile_sha256,omitempty"`
-	QualificationDirectories []RecoveryRootComponent  `json:"qualification_directories,omitempty"`
-	NetworkDirectory         *RecoveryRootComponent   `json:"network_directory,omitempty"`
-	FleetDirectory           RecoveryRootComponent    `json:"fleet_directory"`
-	FleetProfile             Profile                  `json:"fleet_profile"`
-	FleetLimits              FleetLimits              `json:"fleet_limits"`
-	Owners                   []RecoveryOwnerProfile   `json:"owners"`
-	Version                  int                      `json:"version"`
-	RootDescriptorSHA256     string                   `json:"root_descriptor_sha256"`
-	OldProfileSHA256         string                   `json:"old_profile_sha256,omitempty"`
-	Nodes                    []RecoveryGraphNode      `json:"nodes"`
-	Edges                    []RecoveryGraphEdge      `json:"edges"`
+	RuntimeContexts         []RecoveryRuntimeContext `json:"runtime_contexts,omitempty"`
+	GenerationWorkspaceRole string                   `json:"generation_workspace_role,omitempty"`
+	QualifiedGeneration     *HostGeneration          `json:"qualified_generation,omitempty"`
+	// QualifiedGenerations replaces QualifiedGeneration in version 3: the
+	// complete old-boot lane generation set, canonical by digest.
+	QualifiedGenerations []HostGeneration `json:"qualified_generations,omitempty"`
+	// UndeliveredTransitions are the version 3 control-plane claims of
+	// admitted, never execution-authorized transition attempts.
+	UndeliveredTransitions   []RecoveryUndeliveredTransition `json:"undelivered_transitions,omitempty"`
+	FleetProfileSHA256       string                          `json:"fleet_profile_sha256,omitempty"`
+	QualificationDirectories []RecoveryRootComponent         `json:"qualification_directories,omitempty"`
+	NetworkDirectory         *RecoveryRootComponent          `json:"network_directory,omitempty"`
+	FleetDirectory           RecoveryRootComponent           `json:"fleet_directory"`
+	FleetProfile             Profile                         `json:"fleet_profile"`
+	FleetLimits              FleetLimits                     `json:"fleet_limits"`
+	Owners                   []RecoveryOwnerProfile          `json:"owners"`
+	Version                  int                             `json:"version"`
+	RootDescriptorSHA256     string                          `json:"root_descriptor_sha256"`
+	OldProfileSHA256         string                          `json:"old_profile_sha256,omitempty"`
+	Nodes                    []RecoveryGraphNode             `json:"nodes"`
+	Edges                    []RecoveryGraphEdge             `json:"edges"`
 }
 
+// Valid accepts versions 1 and 2 only.
 func (g RecoveryGraph) Valid() bool {
+	// Step 2 gate (design §7): a well-formed version 3 graph is refused.
+	return g.wellFormed() && g.Version != RebootRegistrationVersion3
+}
+
+// wellFormed is the complete structural rule of every graph version. It is
+// never acceptance on its own: Valid adds the version gate.
+func (g RecoveryGraph) wellFormed() bool {
 	if !g.FleetDirectory.valid() || g.FleetDirectory.Path != path.Join(g.FleetProfile.Workspace, "fleet") || !rebootProfileValid(g.FleetProfile) || !g.FleetLimits.Valid() || profileHash(g.FleetProfile) != g.baseProfileHash() || len(g.Owners) == 0 || len(g.Owners) > 1024 || !g.validGenerationRole() || !digestPattern.MatchString(g.RootDescriptorSHA256) || !digestPattern.MatchString(g.baseProfileHash()) || len(g.Nodes) == 0 || len(g.Nodes) > MaxRebootGraphNodes || len(g.Edges) > MaxRebootGraphEdges {
 		return false
 	}
@@ -245,11 +262,22 @@ func (g RecoveryGraph) Valid() bool {
 		lastOwner = owner.OwnerOperationID
 	}
 	routes := map[string]bool{}
+	routeOperations := map[string]bool{}
+	members := map[string]bool{}
+	for _, m := range g.QualifiedGenerations {
+		members[m.hash()] = true
+	}
 	paths := map[string]bool{}
 	objects := map[ObjectIdentity]bool{}
 	last := ""
 	for _, n := range g.Nodes {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
+			return false
+		}
+		// A transition binding must name two set members. Versions 1 and 2
+		// carry no set (validGenerationRole), so members is empty and no
+		// version 1 or 2 node can carry a binding.
+		if n.Transition != nil && !n.Transition.valid(members) {
 			return false
 		}
 		if strings.HasPrefix(n.Path, "persistent-network/") && (g.NetworkDirectory == nil || (n.Kind != "network" && n.Kind != "qualification-network")) {
@@ -277,6 +305,7 @@ func (g RecoveryGraph) Valid() bool {
 				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
 				return false
 			}
+			routeOperations[route.OperationID] = true
 			if route.OperationID == owner.OwnerOperationID {
 				if n.ContentSHA256 != owner.RouteSHA256 {
 					return false
@@ -291,6 +320,11 @@ func (g RecoveryGraph) Valid() bool {
 		if n.Manifest != nil && g.Version == 2 && (n.Manifest.Source.NodeGenerationSHA256 != g.QualifiedGeneration.hash() || n.Manifest.Compatibility.HostBootID != g.QualifiedGeneration.BootID) {
 			return false
 		}
+		// Version 3 record-scoped check (B9): the manifest names a set member;
+		// every member shares the boot (set validity rule 3).
+		if n.Manifest != nil && g.Version == RebootRegistrationVersion3 && (!members[n.Manifest.Source.NodeGenerationSHA256] || n.Manifest.Compatibility.HostBootID != g.QualifiedGenerations[0].BootID) {
+			return false
+		}
 		if n.Manifest != nil && (n.Manifest.Source.ProjectID != owner.ProjectID || n.Manifest.Source.MachineID != owner.MachineID || n.Manifest.Source.ProfileSHA256 != owner.ProfileSHA256 || n.Manifest.Source.NetworkMode != owner.NetworkMode || n.Manifest.Resources != derived.RuntimeShape()) {
 			return false
 		}
@@ -298,7 +332,7 @@ func (g RecoveryGraph) Valid() bool {
 		objects[n.Identity] = true
 		last = n.key()
 	}
-	if len(routes) != len(owners) {
+	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) {
 		return false
 	}
 	last = ""
@@ -333,17 +367,48 @@ type RecoveryRootRegistration struct {
 	GraphSHA256             string                 `json:"graph_sha256"`
 	IssuedAt                time.Time              `json:"issued_at"`
 	ExpiresAt               time.Time              `json:"expires_at"`
+	// OldGenerations is the version 3 old-boot generation set (design §4.1):
+	// canonical by digest, 2 to 4 members, containing OldGeneration (the
+	// anchor). OldGenerationsSHA256 replaces OldGenerationSHA256 in every
+	// version 3 scope comparison. Versions 1 and 2 never carry either.
+	OldGenerations       []HostGeneration `json:"old_generations,omitempty"`
+	OldGenerationsSHA256 string           `json:"old_generations_sha256,omitempty"`
 }
 
+// valid accepts versions 1 and 2 only.
 func (r RecoveryRootRegistration) valid() bool {
-	if !((r.Version == 1 && r.GenerationWorkspaceRole == "") || (r.Version == 2 && r.GenerationWorkspaceRole == RecoveryQualificationLane)) || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
+	// Step 2 gate (design §7): a well-formed version 3 registration is refused.
+	return r.wellFormed() && r.Version != RebootRegistrationVersion3
+}
+
+// versionShapeValid binds the version to its role and generation fields.
+// Versions 1 and 2 must not carry a set; version 3 must carry a valid one.
+func (r RecoveryRootRegistration) versionShapeValid() bool {
+	switch {
+	case r.Version == 1 && r.GenerationWorkspaceRole == "", r.Version == 2 && r.GenerationWorkspaceRole == RecoveryQualificationLane:
+		return r.OldGenerations == nil && r.OldGenerationsSHA256 == ""
+	case r.Version == RebootRegistrationVersion3 && r.GenerationWorkspaceRole == RecoveryQualificationLane:
+		return rebootGenerationSetRefusal(r.OldGeneration, r.OldGenerations) == "" && r.OldGenerationsSHA256 == RebootGenerationSetSHA256(r.OldGenerations)
+	}
+	return false
+}
+
+// wellFormed is the complete structural rule of every registration version.
+func (r RecoveryRootRegistration) wellFormed() bool {
+	if !r.versionShapeValid() || !operationPattern.MatchString(r.RegistrationID) || (len(r.NodeID) == 0 || len(r.NodeID) > 128 || !utf8.ValidString(r.NodeID) || strings.IndexFunc(r.NodeID, unicode.IsControl) >= 0) || !rebootGenerationValid(r.OldGeneration) || !rebootGenerationValid(r.CurrentGeneration) || r.OldGenerationSHA256 != r.OldGeneration.hash() || r.CurrentGenerationSHA256 != r.CurrentGeneration.hash() || r.OldGeneration.BootID == r.CurrentGeneration.BootID || r.OldGeneration.MachineIDHash != r.CurrentGeneration.MachineIDHash || r.OldGeneration.Architecture != r.CurrentGeneration.Architecture || !r.Root.Valid() || r.RootDescriptorSHA256 != r.Root.SHA256() || !digestPattern.MatchString(r.GraphSHA256) || !checkpointTime(r.IssuedAt) || !checkpointTime(r.ExpiresAt) || !r.ExpiresAt.After(r.IssuedAt) || r.ExpiresAt.Sub(r.IssuedAt) > 15*time.Minute {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
-	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && (r.Version == 2 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
+	return root.Identity.Device == r.OldGeneration.WorkspaceDevice && (r.Version != 1 || root.Identity.Inode == r.OldGeneration.WorkspaceInode) && r.Root.FilesystemType == r.OldGeneration.FilesystemType
 }
 func (r RecoveryRootRegistration) ValidFor(g RecoveryGraph) bool {
-	if !r.valid() || !g.Valid() || r.GraphSHA256 != g.SHA256() || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || !r.generationGraphMatches(g) || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
+	return r.valid() && g.Valid() && r.boundTo(g)
+}
+
+// boundTo is the registration-graph binding of every version, without the
+// version gates of valid and Valid. Callers must check both first.
+func (r RecoveryRootRegistration) boundTo(g RecoveryGraph) bool {
+	if r.GraphSHA256 != rebootHash("graph", g) || g.RootDescriptorSHA256 != r.RootDescriptorSHA256 || !r.generationGraphMatches(g) || g.FleetProfile.Workspace != r.Root.Components[len(r.Root.Components)-1].Path {
 		return false
 	}
 	root := r.Root.Components[len(r.Root.Components)-1]
@@ -420,6 +485,10 @@ type RebootRetirementCommand struct {
 	FenceSHA256                  string                       `json:"fence_sha256"`
 	IssuedAt                     time.Time                    `json:"issued_at"`
 	ProcessStateLossAcknowledged bool                         `json:"process_state_loss_acknowledged"`
+	// UndeliveredOperationIDs (version 3 only) lists, sorted, the selected
+	// owners' admitted but never execution-authorized transition operations
+	// that the fence closes unrun (design §4.5 step 5). They are never routes.
+	UndeliveredOperationIDs []string `json:"undelivered_operation_ids,omitempty"`
 }
 
 func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
@@ -472,14 +541,36 @@ func (c RebootRetirementCommand) ValidFor(g RecoveryGraph) bool {
 	if len(operations) != len(c.SelectedOperationIDs) {
 		return false
 	}
+	return c.undeliveredOperationsBound(g, selected)
+}
 
+// undeliveredOperationsBound: versions 1 and 2 carry none. Version 3 lists
+// exactly the graph's undelivered claims of the selected owners, sorted.
+func (c RebootRetirementCommand) undeliveredOperationsBound(g RecoveryGraph, selected map[string]bool) bool {
+	if c.Version != RebootRegistrationVersion3 {
+		return c.UndeliveredOperationIDs == nil
+	}
+	want := []string{}
+	for _, u := range g.UndeliveredTransitions {
+		if selected[u.OwnerOperationID] {
+			want = append(want, u.OperationID)
+		}
+	}
+	if len(want) != len(c.UndeliveredOperationIDs) {
+		return false
+	}
+	for i, id := range c.UndeliveredOperationIDs {
+		if id != want[i] {
+			return false
+		}
+	}
 	return true
 }
 
 // Supersedes proves the exact predecessor and unchanged retained scope. Only
 // current boot identity and registration lifetime may change across authority.
 func (c RebootRetirementCommand) Supersedes(prior RebootRetirementCommand, g RecoveryGraph) bool {
-	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID && (!c.IssuedAt.Before(prior.Registration.ExpiresAt) || c.Registration.CurrentGeneration.BootID != prior.Registration.CurrentGeneration.BootID)
+	return c.ValidFor(g) && prior.ValidFor(g) && c.Predecessor != nil && c.Predecessor.OperationID == prior.OperationID && c.Predecessor.CommandSHA256 == prior.SHA256For(g) && c.MachineID == prior.MachineID && c.ProjectID == prior.ProjectID && c.FenceEpoch > prior.FenceEpoch && c.Registration.NodeID == prior.Registration.NodeID && c.Registration.OldGenerationSHA256 == prior.Registration.OldGenerationSHA256 && c.Registration.OldGenerationsSHA256 == prior.Registration.OldGenerationsSHA256 && c.Registration.RootDescriptorSHA256 == prior.Registration.RootDescriptorSHA256 && c.Registration.RegistrationID != prior.Registration.RegistrationID && (!c.IssuedAt.Before(prior.Registration.ExpiresAt) || c.Registration.CurrentGeneration.BootID != prior.Registration.CurrentGeneration.BootID)
 }
 
 func (c RebootRetirementCommand) SHA256For(g RecoveryGraph) string {
@@ -536,7 +627,15 @@ func DecodeRecoveryGraph(reader io.Reader) (RecoveryGraph, error) {
 		return RecoveryGraph{}, err
 	}
 	canonical, err := json.Marshal(graph)
-	if err != nil || !bytes.Equal(raw, canonical) || !graph.Valid() {
+	if err != nil || !bytes.Equal(raw, canonical) || !graph.wellFormed() {
+		return RecoveryGraph{}, errors.New("invalid canonical reboot graph")
+	}
+	// A well-formed version 3 graph is typed-refused; a malformed one (for
+	// example a one-member set, version 2's only spelling) is invalid above.
+	if graph.Version == RebootRegistrationVersion3 {
+		return RecoveryGraph{}, rebootV3Refusal("graph")
+	}
+	if !graph.Valid() {
 		return RecoveryGraph{}, errors.New("invalid canonical reboot graph")
 	}
 	return graph, nil

@@ -34,6 +34,10 @@ func (c *Client) ExecuteRebootCollection(ctx context.Context, operation string, 
 	if e = c.postBounded(ctx, "/v1/nodes/recovery/collection/authorize", input, &authority, true, 65536, 2*hostruntime.MaxRebootContractBytes); e != nil {
 		return empty, e
 	}
+	// Step 2 gate (design §7): typed refusal of version 3 authority.
+	if e := hostruntime.RebootCollectionV3Refusal(authority.Command, authority.Graph); e != nil {
+		return empty, e
+	}
 	if !authority.Valid() || authority.Command.OperationID != operation || authority.Command.Registration.NodeID != node || authority.Grant.Payload.NodeGenerationSHA256 != current.SHA256 {
 		return empty, errors.New("invalid collection authority")
 	}
