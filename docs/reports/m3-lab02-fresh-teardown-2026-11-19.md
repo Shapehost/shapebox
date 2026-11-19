@@ -552,9 +552,10 @@ fix keeps the most specific, fail-closed evidence:
   it, the pre-install shape and the look-alikes. The `0c4f5f45` payload fails
   them.
 
-The new payload is pinned `<pinned at merge>` until its pins PR (fresh-cycle
-P-2c). Then B.2r reruns from step 1 in a new window, with new evidence and
-tunnel names.
+The new payload was pinned by its pins PR (fresh-cycle P-2c) at merge `19c343e8`
+of PR #463: `observe-service-cgroups.sh` `53d38607…`, test file `3f3b61d1…`.
+Then B.2r reruns from step 1 in a new window, with new evidence and tunnel
+names.
 
 **Fresh installation (D) and its future teardown:**
 
