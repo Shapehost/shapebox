@@ -15,14 +15,15 @@
 #   OWNER=<32 hex>       its manifest's source.disk_owner_operation_id (observe-ownership.sh)
 #   MODE=apply|verify    verify runs every check below and prints the plan; it writes nothing
 # Refuses (exit 2) before any change unless all of these hold:
-# - the installed smoke profile's workspace is exactly WS below, WS is itself the
-#   mount point of an rw XFS mounted with prjquota from a loop device whose backing
-#   file is exactly IMAGE (the G3 lab filesystem), and the owner directory is on it;
+# - the installed smoke profile's workspace is exactly WS below, a directory (not a
+#   mount point) on the filesystem mounted at its parent MNT (the installer
+#   data_dir): an rw XFS mounted with prjquota from a loop device whose backing file
+#   is exactly IMAGE (the G3 lab filesystem); the owner directory is on it too;
 # - <WS>/fleet/<OWNER> is a root 0700 directory that holds this checkpoint's
 #   ownership record and manifest, the manifest names OWNER, no other fleet
 #   directory holds the checkpoint, and the record is version 1, source_exited,
 #   with no resume (F.1);
-# - WS, the owner directory and its checkpoint-artifacts and persistent-checkpoints
+# - MNT, WS, the owner directory and its checkpoint-artifacts and persistent-checkpoints
 #   are project 0 without PROJINHERIT, and project PROJECT has no usage or limit;
 # - WS has at least (2 x need + 768) MiB available (the source checkpoint's and the
 #   attempt's fleet shares plus 768 MiB: necessary for fleet_capacity to pass);
@@ -39,7 +40,8 @@ case "${MODE-}" in apply|verify) ;; *) refuse 'MODE must be prepended as apply o
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-WS=/var/lib/agents-cloud/m5-desktop-runtime/workspace
+MNT=/var/lib/agents-cloud/m5-desktop-runtime
+WS=$MNT/workspace
 IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs
 PROFILE=/etc/agents-cloud-services/smoke-profile.json
 LAB=/opt/agents-cloud-lab
@@ -68,20 +70,21 @@ fi
 # --- the lab filesystem ---
 [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("workspace"))' "$PROFILE" 2>/dev/null)" = "$WS" ] \
   || refuse "the smoke profile workspace is not $WS"
-mnt=$(findmnt -n -r -o TARGET,FSTYPE,SOURCE,OPTIONS --mountpoint "$WS" 2>/dev/null)
-[ "$(printf '%s\n' "$mnt" | grep -c .)" = 1 ] || refuse "$WS is not a mount point"
+mnt=$(findmnt -n -r -o TARGET,FSTYPE,SOURCE,OPTIONS --mountpoint "$MNT" 2>/dev/null)
+[ "$(printf '%s\n' "$mnt" | grep -c .)" = 1 ] || refuse "$MNT is not a mount point"
 read -r m_target m_type m_source m_options <<<"$mnt"
-[ "$m_target" = "$WS" ] && [ "$m_type" = xfs ] || refuse "$WS is not an XFS mount ($m_type)"
-case ",$m_options," in *,rw,*) ;; *) refuse "$WS is not mounted rw" ;; esac
-case ",$m_options," in *,prjquota,*) ;; *) refuse "$WS is not mounted with prjquota (enforced project quota)" ;; esac
-[[ $m_source =~ ^/dev/loop[0-9]+$ ]] || refuse "$WS is not on a loop device ($m_source)"
+[ "$m_target" = "$MNT" ] && [ "$m_type" = xfs ] || refuse "$MNT is not an XFS mount ($m_type)"
+case ",$m_options," in *,rw,*) ;; *) refuse "$MNT is not mounted rw" ;; esac
+case ",$m_options," in *,prjquota,*) ;; *) refuse "$MNT is not mounted with prjquota (enforced project quota)" ;; esac
+[[ $m_source =~ ^/dev/loop[0-9]+$ ]] || refuse "$MNT is not on a loop device ($m_source)"
 [ "$(losetup -n -O BACK-FILE "$m_source" 2>/dev/null)" = "$IMAGE" ] || refuse "$m_source is not backed by $IMAGE"
 echo "mount=$m_target type=$m_type source=$m_source backing=$IMAGE"
 
 # --- the machine directory ---
 [ -d "$O" ] && [ ! -L "$O" ] && [ "$(stat -c '%u %a' "$O")" = '0 700' ] || refuse "$O is not a root 0700 directory"
-[ ! -L "$WS" ] && [ "$(stat -c '%u %a' "$WS")" = '0 700' ] || refuse "$WS is not a root 0700 directory"
-[ "$(findmnt -n -r -o TARGET -T "$O" 2>/dev/null)" = "$WS" ] || refuse "$O is not on the $WS mount"
+[ -d "$WS" ] && [ ! -L "$WS" ] && [ "$(stat -c '%u %a' "$WS")" = '0 700' ] || refuse "$WS is not a root 0700 directory"
+[ "$(findmnt -n -r -o TARGET -T "$WS" 2>/dev/null)" = "$MNT" ] || refuse "$WS is not on the $MNT mount (it must be a directory on it, not its own mount)"
+[ "$(findmnt -n -r -o TARGET -T "$O" 2>/dev/null)" = "$MNT" ] || refuse "$O is not on the $MNT mount"
 facts=$(python3 -I - "$WS" "$OWNER" "$CHECKPOINT" <<'PY' 2>&1
 import glob, json, os, sys
 ws, owner, checkpoint = sys.argv[1:4]
@@ -123,11 +126,11 @@ untagged() {
   flags=$(sed -n 's/^fsxattr\.xflags = \(0x[0-9a-f]*\) .*/\1/p' <<<"$x")
   [ -n "$flags" ] && [ $((flags & 0x200)) = 0 ] && grep -qx 'fsxattr.projid = 0' <<<"$x"
 }
-for d in "$WS" "$O" "$O/checkpoint-artifacts" "$O/persistent-checkpoints"; do
+for d in "$MNT" "$WS" "$O" "$O/checkpoint-artifacts" "$O/persistent-checkpoints"; do
   [ -d "$d" ] && [ ! -L "$d" ] || refuse "$d is not a directory"
   untagged "$d" || refuse "$d is not project 0 without PROJINHERIT"
 done
-report=$(xfs_quota -x -c 'report -p -b -i -N -n' "$WS" 2>&1) || refuse "xfs_quota report failed: $report"
+report=$(xfs_quota -x -c 'report -p -b -i -N -n' "$MNT" 2>&1) || refuse "xfs_quota report failed: $report"
 grep -q "^#$PROJECT " <<<"$report" && refuse "project $PROJECT already has usage or a limit"
 
 statfs() { stat -f -c '%T %s %S %a' "$1"; }
@@ -148,14 +151,16 @@ umask 077
 incomplete() { echo "step_failed: $*"; echo 'fault_quota_set_incomplete: run fault-quota-clear.sh MODE=apply now'; exit 1; }
 if [ ! -d "$STATE" ]; then mkdir -m 0700 "$STATE" || refuse "cannot create $STATE"; fi
 mkdir -m 0700 "$REC" || refuse "cannot create $REC"
-printf 'checkpoint=%s\nowner=%s\nowner_dir=%s\nowner_dev_ino=%s\nproject=%s\nneed_mib=%s\nlimit_mib=%s\n' \
-  "$CHECKPOINT" "$OWNER" "$O" "$(stat -c '%d:%i' "$O")" "$PROJECT" "$need" "$limit" > "$REC/record" || refuse 'cannot write the record'
+# The inode number and birth time bind the directory; the device number does not
+# (a loop device can be attached under another minor after a reboot).
+printf 'checkpoint=%s\nowner=%s\nowner_dir=%s\nowner_ino_birth=%s\nproject=%s\nneed_mib=%s\nlimit_mib=%s\n' \
+  "$CHECKPOINT" "$OWNER" "$O" "$(stat -c '%i:%W' "$O")" "$PROJECT" "$need" "$limit" > "$REC/record" || refuse 'cannot write the record'
 xattr "$O" > "$REC/owner.fsxattr" && [ "$(grep -c . "$REC/owner.fsxattr")" = 2 ] || refuse 'cannot record the owner fsxattr'
 xfs_io -r -c stat "$O" > "$REC/owner.stat" || refuse 'cannot record the owner stat'
 python3 -I -c 'import os,sys; print("\n".join(sorted(os.listdir(sys.argv[1]))))' "$O" > "$REC/owner.children" || refuse 'cannot record the owner children'
 : > "$REC/set.started" || refuse 'cannot write set.started'
 xfs_io -c "chproj $PROJECT" -c 'chattr +P' "$O" || incomplete 'owner project'
-xfs_quota -x -c "limit -p bhard=${limit}m $PROJECT" "$WS" || incomplete 'project limit'
+xfs_quota -x -c "limit -p bhard=${limit}m $PROJECT" "$MNT" || incomplete 'project limit'
 
 # --- the two predicates, as the helper computes them ---
 read -r o_type o_bsize o_frsize o_avail <<<"$(statfs "$O")"

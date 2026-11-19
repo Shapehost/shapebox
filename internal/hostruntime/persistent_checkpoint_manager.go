@@ -245,7 +245,13 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 
 // Resume consumes a checkpoint once. A durable claim without a complete receipt
 // is recovery-required, never permission to launch another VMM from old memory.
-func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (out ResumeResult, failure error) {
+func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
+	return m.resume(ctx, c, CurrentCheckpointCompatibility)
+}
+
+// resume takes the host compatibility observer so that root tests without a
+// KVM-capable x86 host can drive the real claim and backend admission path.
+func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out ResumeResult, failure error) {
 	stage := "manager_validation"
 	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	m.mu.Lock()
@@ -309,7 +315,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (out Re
 		return zero, ErrRecoveryRequired
 	}
 	stage = "manager_compatibility"
-	current, err := CurrentCheckpointCompatibility(ctx, m.p)
+	current, err := observe(ctx, m.p)
 	if err != nil {
 		return zero, err
 	}
@@ -360,7 +366,7 @@ func (m *PersistentManager) Resume(ctx context.Context, c ResumeCommand) (out Re
 	defer func() { stop(); cancel() }()
 	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: c.Identity.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(m.p), NetworkMode: c.Manifest.Source.NetworkMode, RuntimeProfile: cloneRuntimeProfile(&c.Manifest.Resources), RuntimeProfileSHA256: c.Manifest.Resources.SHA256(), State: "resuming", StartedAt: time.Now().UTC()}
 	stage = "backend_start"
-	session, err := startCheckpointPersistentSession(work, m.p, c.Identity.OperationID, c.SHA256(), c.Manifest, artifactRoot)
+	session, err := startCheckpointPersistentSession(work, m.p, c.Identity.OperationID, c.SHA256(), c.Manifest, artifactRoot, observe)
 	if session != nil {
 		m.session = session
 		m.active = status

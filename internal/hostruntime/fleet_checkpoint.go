@@ -3,6 +3,8 @@ package hostruntime
 import (
 	"context"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
 type fleetCheckpointActivity struct {
@@ -162,7 +164,10 @@ func warmResumeRoute(source fleetEntry, c ResumeCommand) fleetEntry {
 	return want
 }
 
-func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (out ResumeResult, failure error) {
+func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (ResumeResult, error) {
+	return f.resume(ctx, c, CurrentCheckpointCompatibility)
+}
+func (f *PersistentFleet) resume(ctx context.Context, c ResumeCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (out ResumeResult, failure error) {
 	stage := "fleet_validation"
 	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	var z ResumeResult
@@ -242,7 +247,7 @@ func (f *PersistentFleet) Resume(ctx context.Context, c ResumeCommand) (out Resu
 		return z, e
 	}
 	defer done()
-	return m.Resume(work, c)
+	return m.resume(work, c, observe)
 }
 func (f *PersistentFleet) LookupResume(ctx context.Context, c ResumeCommand) (ResumeResult, bool, error) {
 	if !c.Valid() {

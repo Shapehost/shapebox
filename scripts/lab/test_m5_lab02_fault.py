@@ -36,7 +36,8 @@ SET, CLEAR = 'fault-quota-set.sh', 'fault-quota-clear.sh'
 CP, OWNER = 'c' * 32, 'd' * 32
 VALID = {'CHECKPOINT': CP, 'OWNER': OWNER, 'MODE': 'apply'}
 BAD = ['', 'X', 'c' * 31, 'C' * 32, 'c' * 33, 'c' * 31 + ';', '../' + 'c' * 29, 'applyx', 'verify;id']
-WS = '/var/lib/agents-cloud/m5-desktop-runtime/workspace'
+MNT = '/var/lib/agents-cloud/m5-desktop-runtime'
+WS = MNT + '/workspace'
 IMAGE = '/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs'
 STATE = '/opt/agents-cloud-lab/m5-g4-fault'
 PROJECT = 46104
@@ -97,10 +98,10 @@ class Validation(unittest.TestCase):
         note = NOTE.read_text()
         for name in (SET, CLEAR):
             text = (M5 / name).read_text()
-            for line in ('WS=' + WS, 'IMAGE=' + IMAGE, 'STATE=' + STATE if name == CLEAR else 'STATE=$LAB/m5-g4-fault',
+            for line in ('MNT=' + MNT, 'WS=$MNT/workspace', 'IMAGE=' + IMAGE, 'STATE=' + STATE if name == CLEAR else 'STATE=$LAB/m5-g4-fault',
                          'PROJECT=%d' % PROJECT):
                 self.assertIn('\n' + line + '\n', text, (name, line))
-        for value in (WS, IMAGE, STATE, str(PROJECT), 'prjquota'):
+        for value in (MNT, WS, IMAGE, STATE, str(PROJECT), 'prjquota'):
             self.assertIn(value, note)
 
     def test_threshold_matches_the_cited_helper_code(self):
@@ -115,7 +116,7 @@ class Validation(unittest.TestCase):
         self.assertIn('checkpointDisk += shape.MemoryMiB + shape.DiskMiB + 64', member)
         resume = (ROOT / 'internal/hostruntime/fleet_checkpoint.go').read_text()
         self.assertIn('resources.DiskMiB += c.Manifest.Resources.MemoryMiB + c.Manifest.Resources.DiskMiB + 64', resume)
-        self.assertLess(resume.index('stage = "fleet_capacity"'), resume.index('return m.Resume(work, c)'))
+        self.assertLess(resume.index('stage = "fleet_capacity"'), resume.index('return m.resume(work, c, observe)'))
         manager = (ROOT / 'internal/hostruntime/persistent_checkpoint_manager.go').read_text()
         self.assertLess(manager.index('stage = "manager_claim"'), manager.index('stage = "backend_start"'))
         text = (M5 / SET).read_text()
@@ -163,7 +164,11 @@ for p in a[2:]:
         continue
     uid = 0 if st.st_uid == root_uid else st.st_uid
     out = a[1]
-    for k, v in (('%u', str(uid)), ('%a', '%o' % stat.S_IMODE(st.st_mode)), ('%d', str(st.st_dev)), ('%i', str(st.st_ino))):
+    s = json.load(open(os.environ['FAKE_XFS']))
+    # The device number follows the loop device's minor, as on Linux.
+    dev = 1792 + int(s['mount']['source'].replace('/dev/loop', '') or 0) if s['mount']['source'].startswith('/dev/loop') else 2051
+    for k, v in (('%u', str(uid)), ('%a', '%o' % stat.S_IMODE(st.st_mode)), ('%d', str(dev)), ('%i', str(st.st_ino)),
+                 ('%W', str(int(getattr(st, 'st_birthtime', 0))))):
         out = out.replace(k, v)
     print(out)
 sys.exit(rc)
@@ -181,7 +186,8 @@ if '--mountpoint' in a:
     sys.exit(1)
 if '-T' in a:
     p = os.path.realpath(a[a.index('-T') + 1])
-    print(m['target'] if p == m['target'] or p.startswith(m['target'] + '/') else '/')
+    hits = [t for t in [m['target']] + s.get('submounts', []) if p == t or p.startswith(t + '/')]
+    print(max(hits, key=len) if hits else '/')
     sys.exit(0)
 sys.exit(1)
 """
@@ -267,7 +273,7 @@ class Relocated(unittest.TestCase):
         (self.root / 'etc/hostname').write_text('agents-cloud-m0-02\n')
         (self.root / 'sys/class/dmi/id/product_uuid').write_text(LAB02_UUID.upper() + '\n')
         (self.root / 'proc/sys/kernel/random/boot_id').write_text('d7a1d856-0f6c-4926-9782-064907e41b68\n')
-        self.ws = self.at(WS)
+        self.mnt, self.ws = self.at(MNT), self.at(WS)
         (self.root / 'etc/agents-cloud-services/smoke-profile.json').write_text(json.dumps({'workspace': str(self.ws)}))
         self.owner = self.ws / 'fleet' / OWNER
         self.machine(self.owner, CP, OWNER)
@@ -278,7 +284,7 @@ class Relocated(unittest.TestCase):
             (self.bin / name).write_text(text)
             os.chmod(str(self.bin / name), 0o755)
         self.save({'fstype': 'xfs', 'blocks': 64 << 18, 'avail': 40 << 18, 'limits': {}, 'attrs': {},
-                   'mount': {'target': str(self.ws), 'source': '/dev/loop7', 'options': 'rw,relatime,attr2,inode64,prjquota'},
+                   'mount': {'target': str(self.mnt), 'source': '/dev/loop7', 'options': 'rw,relatime,attr2,inode64,prjquota'},
                    'backing': str(self.at(IMAGE))})
         self.log.write_text('')
 
@@ -369,7 +375,7 @@ class FakeSet(Relocated):
         _, ws_avail = self.statfs(self.ws)
         self.assertGreaterEqual(ws_avail * 4096, (2 * NEED + 768) << 20)
         self.assertEqual(self.mutations(), ['xfs_io -c chproj %d -c chattr +P %s' % (PROJECT, self.owner),
-                                            'xfs_quota -x -c limit -p bhard=%dm %d %s' % (NEED // 2, PROJECT, self.ws)])
+                                            'xfs_quota -x -c limit -p bhard=%dm %d %s' % (NEED // 2, PROJECT, self.mnt)])
         rec = self.rec()
         self.assertEqual(stat.S_IMODE(rec.stat().st_mode), 0o700)
         self.assertEqual(sorted(p.name for p in rec.iterdir()),
@@ -396,6 +402,10 @@ class FakeSet(Relocated):
         cases = [
             ('profile', lambda: self.at('/etc/agents-cloud-services/smoke-profile.json').write_text('{"workspace": "/var/lib/x"}'), 'smoke profile workspace'),
             ('not mounted', lambda: self.edit(mount=dict(self.load()['mount'], target='/elsewhere')), 'is not a mount point'),
+            ('workspace is the mount point', lambda: self.edit(mount=dict(self.load()['mount'], target=str(self.ws))), 'is not a mount point'),
+            ('workspace on its own mount', lambda: self.edit(submounts=[str(self.ws)]), 'it must be a directory on it, not its own mount'),
+            ('owner on another mount', lambda: self.edit(submounts=[str(self.owner)]), 'is not on the'),
+            ('mount root tagged', lambda: self.tag(self.mnt, PROJECT, 0x200), 'is not project 0 without PROJINHERIT'),
             ('ext4', lambda: self.edit(fstype='ext4'), 'is not an XFS mount'),
             ('ro', lambda: self.edit(mount=dict(self.load()['mount'], options='ro,prjquota')), 'is not mounted rw'),
             ('no enforcement', lambda: self.edit(mount=dict(self.load()['mount'], options='rw,pqnoenforce')), 'prjquota'),
@@ -512,6 +522,17 @@ class FakeClear(Relocated):
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertTrue((self.rec() / 'cleared').exists())
 
+    def test_reattached_loop_device_still_clears(self):
+        # After a reboot the same image may come back on another loop minor: the
+        # record binds the inode number and birth time, not the device number.
+        self.set_fault()
+        st = os.lstat(str(self.owner))
+        self.assertIn('owner_ino_birth=%d:%d\n' % (st.st_ino, int(getattr(st, 'st_birthtime', 0))), (self.rec() / 'record').read_text())
+        self.edit(mount=dict(self.load()['mount'], source='/dev/loop3'))
+        result = self.send(CLEAR)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.rstrip().endswith('fault_quota_cleared'))
+
     def test_removed_child_is_reported(self):
         self.set_fault()
         shutil.rmtree(str(self.owner / 'persistent-checkpoints'))
@@ -532,6 +553,11 @@ class FakeClear(Relocated):
         self.edit(backing='/var/lib/other.img')
         self.assert_refused(self.send(CLEAR), 'is not the loop mount')
         self.edit(backing=str(self.at(IMAGE)))
+        self.edit(mount=dict(self.load()['mount'], target=str(self.ws)))
+        self.assert_refused(self.send(CLEAR), 'is not a mount point')
+        self.edit(mount=dict(self.load()['mount'], target=str(self.mnt)), submounts=[str(self.ws)])
+        self.assert_refused(self.send(CLEAR), 'is not on the')
+        self.edit(submounts=[])
         shutil.move(str(self.owner), str(self.ws / 'moved'))
         shutil.copytree(str(self.ws / 'moved'), str(self.owner))
         os.chmod(str(self.owner), 0o700)
@@ -550,11 +576,13 @@ class RealXFS(Relocated):
         for name in ('stat', 'findmnt', 'losetup', 'xfs_io', 'xfs_quota'):
             (self.bin / name).unlink()
         image = self.at(IMAGE)
-        shutil.rmtree(str(self.ws))
-        self.ws.mkdir()
+        shutil.rmtree(str(self.mnt))
+        self.mnt.mkdir()
         subprocess.run(['truncate', '-s', '1500M', str(image)], check=True)
         subprocess.run(['mkfs.xfs', '-q', str(image)], check=True)
-        subprocess.run(['mount', '-o', 'loop,prjquota', str(image), str(self.ws)], check=True)
+        # As G3 installs it: the lab XFS at the installer data_dir, the workspace a directory on it.
+        subprocess.run(['mount', '-o', 'loop,prjquota', str(image), str(self.mnt)], check=True)
+        self.ws.mkdir(mode=0o700)
         os.chmod(str(self.ws), 0o700)
         self.machine(self.owner, CP, OWNER)
         for path in (self.owner / 'checkpoint-artifacts' / CP / 'manifest.json',):
@@ -564,7 +592,7 @@ class RealXFS(Relocated):
         self.need = self.MEM + self.DISK + 64
 
     def tearDown(self):
-        subprocess.run(['umount', str(self.ws)], check=True)
+        subprocess.run(['umount', str(self.mnt)], check=True)
         super().tearDown()
 
     def mutations(self):

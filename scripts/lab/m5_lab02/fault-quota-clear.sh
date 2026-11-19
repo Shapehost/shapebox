@@ -7,8 +7,9 @@
 #   CHECKPOINT=<32 hex>  OWNER=<32 hex>  the same values as fault-quota-set.sh
 #   MODE=apply|verify    verify prints the comparison below and writes nothing
 # Refuses (exit 2) unless fault-quota-set.sh's record for CHECKPOINT exists and
-# names OWNER, the lab filesystem is the one fault-quota-set.sh checked, and the
-# owner directory is the same inode it recorded. Apply refuses once the record is
+# names OWNER, the lab filesystem is the one fault-quota-set.sh checked (mounted at
+# MNT, the workspace's parent), and the owner directory is the same inode (number
+# and birth time) it recorded. Apply refuses once the record is
 # marked cleared. Apply removes the project limit and restores the owner
 # directory's recorded project ID and flags (each step is idempotent), then
 # requires, byte for byte or exactly:
@@ -30,7 +31,8 @@ case "${MODE-}" in apply|verify) ;; *) refuse 'MODE must be prepended as apply o
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
-WS=/var/lib/agents-cloud/m5-desktop-runtime/workspace
+MNT=/var/lib/agents-cloud/m5-desktop-runtime
+WS=$MNT/workspace
 IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs
 PROFILE=/etc/agents-cloud-services/smoke-profile.json
 STATE=/opt/agents-cloud-lab/m5-g4-fault
@@ -61,13 +63,14 @@ recorded_flags=$(sed -n 's/^fsxattr\.xflags = \(0x[0-9a-f]*\) .*/\1/p' "$REC/own
 # --- the lab filesystem and the same owner inode ---
 [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1])).get("workspace"))' "$PROFILE" 2>/dev/null)" = "$WS" ] \
   || refuse "the smoke profile workspace is not $WS"
-mnt=$(findmnt -n -r -o TARGET,FSTYPE,SOURCE,OPTIONS --mountpoint "$WS" 2>/dev/null)
-[ "$(printf '%s\n' "$mnt" | grep -c .)" = 1 ] || refuse "$WS is not a mount point"
+mnt=$(findmnt -n -r -o TARGET,FSTYPE,SOURCE,OPTIONS --mountpoint "$MNT" 2>/dev/null)
+[ "$(printf '%s\n' "$mnt" | grep -c .)" = 1 ] || refuse "$MNT is not a mount point"
 read -r m_target m_type m_source m_options <<<"$mnt"
-[ "$m_target" = "$WS" ] && [ "$m_type" = xfs ] || refuse "$WS is not an XFS mount ($m_type)"
-case ",$m_options," in *,prjquota,*) ;; *) refuse "$WS is not mounted with prjquota" ;; esac
-[[ $m_source =~ ^/dev/loop[0-9]+$ ]] && [ "$(losetup -n -O BACK-FILE "$m_source" 2>/dev/null)" = "$IMAGE" ] || refuse "$WS is not the loop mount of $IMAGE"
-[ -d "$O" ] && [ ! -L "$O" ] && [ "$(stat -c '%d:%i' "$O")" = "$(field owner_dev_ino)" ] || refuse "$O is not the recorded inode"
+[ "$m_target" = "$MNT" ] && [ "$m_type" = xfs ] || refuse "$MNT is not an XFS mount ($m_type)"
+case ",$m_options," in *,prjquota,*) ;; *) refuse "$MNT is not mounted with prjquota" ;; esac
+[[ $m_source =~ ^/dev/loop[0-9]+$ ]] && [ "$(losetup -n -O BACK-FILE "$m_source" 2>/dev/null)" = "$IMAGE" ] || refuse "$MNT is not the loop mount of $IMAGE"
+[ "$(findmnt -n -r -o TARGET -T "$WS" 2>/dev/null)" = "$MNT" ] && [ "$(findmnt -n -r -o TARGET -T "$O" 2>/dev/null)" = "$MNT" ] || refuse "$O is not on the $MNT mount"
+[ -d "$O" ] && [ ! -L "$O" ] && [ "$(stat -c '%i:%W' "$O")" = "$(field owner_ino_birth)" ] || refuse "$O is not the recorded inode"
 
 xattr() { xfs_io -r -c stat "$1" 2>/dev/null | grep -E '^fsxattr\.(xflags|projid) = '; }
 statfs() { stat -f -c '%T %s %S %a %b' "$1"; }
@@ -78,7 +81,7 @@ echo "statfs_before ws=$(statfs "$WS") owner=$(statfs "$O")"
 echo "owner_fsxattr_before $(xattr "$O" | tr '\n' ' ')"
 
 if [ "$MODE" = apply ]; then
-  xfs_quota -x -c "limit -p bsoft=0 bhard=0 $PROJECT" "$WS" || echo 'step_failed: limit removal'
+  xfs_quota -x -c "limit -p bsoft=0 bhard=0 $PROJECT" "$MNT" || echo 'step_failed: limit removal'
   if [ $((recorded_flags & 0x200)) = 0 ]; then p=-P; else p=+P; fi
   xfs_io -c "chattr $p" -c "chproj $recorded_projid" "$O" || echo 'step_failed: owner fsxattr restore'
 fi
@@ -95,7 +98,7 @@ else
   for c in $(comm -13 "$REC/owner.children" - <<<"$children"); do echo "owner_child_added=$c $(xattr "$O/$c" | tr '\n' ' ')"; done
   for c in $(comm -23 "$REC/owner.children" - <<<"$children"); do echo "owner_child_removed=$c"; done
 fi
-report=$(xfs_quota -x -c 'report -p -b -i -N -n' "$WS" 2>&1) || { echo "quota_report_failed: $report"; ok=0; }
+report=$(xfs_quota -x -c 'report -p -b -i -N -n' "$MNT" 2>&1) || { echo "quota_report_failed: $report"; ok=0; }
 row=$(grep "^#$PROJECT " <<<"$report")
 if [ -z "$row" ]; then echo "project_$PROJECT=absent"; else echo "project_$PROJECT=present $row"; ok=0; fi
 read -r _ _ _ _ ws_blocks <<<"$(statfs "$WS")"

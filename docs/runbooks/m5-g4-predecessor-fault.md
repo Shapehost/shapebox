@@ -1,6 +1,6 @@
 # M5 G4: the claimed, never-launched predecessor — design note
 
-Status: **option D chosen (19 November); fault pair committed; G4b open.** This is
+Status: **option D chosen (19 November); fault pair committed; G4b host side done (review of #483); G4b CP side open.** This is
 the design note for gap **G4** of the [M5 installed transition runbook](m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order).
 The original plan filled the lab-owned workspace filesystem so that the helper's
 free-space check would refuse the resume after the claim. **That cannot work on
@@ -60,12 +60,15 @@ real XFS. Without the environment variables the tests are skipped.
     `diskMiB+768` to `diskMiB-100` makes the test fail. It reports
     "Bavail 50331648 bytes: fleet_capacity passes and checkpointSpace refuses".
 - `TestG4OwnerProjectQuotaSeparatesTheTwoChecks` covers the alternative below.
+- `TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched` (G4b, host side)
+  drives the real `PersistentFleet.Resume` under that quota; see
+  [G4b](#g4b-host-side-done-cp-side-open).
 
 Run, in a disposable `golang:1.27.3` container from `git ls-files` (privileged,
 for loop devices; `xfsprogs` installed in the container):
 
 ```bash
-truncate -s 1200M plain.img pq.img; mkfs.xfs -q plain.img; mkfs.xfs -q pq.img
+truncate -s 1200M plain.img; truncate -s 4G pq.img; mkfs.xfs -q plain.img; mkfs.xfs -q pq.img
 mount -o loop plain.img /mnt/plain; mount -o loop,prjquota pq.img /mnt/pq
 go vet ./internal/hostruntime
 AGENTS_CLOUD_G4_XFS_ROOT=/mnt/plain AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT=/mnt/pq \
@@ -128,7 +131,7 @@ pattern before anything else; root, hostname and SMBIOS UUID checked next.
 
 | | `fault-quota-set.sh` | `fault-quota-clear.sh` |
 | --- | --- | --- |
-| Refuses unless | no record for `CHECKPOINT` and no other uncleared record; the smoke profile's workspace is `WS`; `WS` is the mount point of an `rw,prjquota` XFS on a loop device backed by `IMAGE`; `WS/fleet/OWNER` is root 0700 on that mount, alone holds the checkpoint's ownership record, its manifest names `OWNER` and gives the shape, and the record is version 1 `source_exited` revision 1 without resume; `WS`, the directory, `checkpoint-artifacts` and `persistent-checkpoints` are project 0 without `PROJINHERIT`; project 46104 has no row in the quota report; `WS` has at least `2 × need + 768` MiB available | the set record for `CHECKPOINT` exists and names `OWNER`, the directory and project 46104; the same mount checks; the directory is the recorded inode (`dev:ino`); with `MODE=apply`, the record is not already marked cleared |
+| Refuses unless | no record for `CHECKPOINT` and no other uncleared record; the smoke profile's workspace is `WS`; `MNT`, the parent of `WS`, is the mount point of an `rw,prjquota` XFS on a loop device backed by `IMAGE`, and `WS` is a root 0700 directory on it, not its own mount; `WS/fleet/OWNER` is root 0700 on that mount, alone holds the checkpoint's ownership record, its manifest names `OWNER` and gives the shape, and the record is version 1 `source_exited` revision 1 without resume; `MNT`, `WS`, the directory, `checkpoint-artifacts` and `persistent-checkpoints` are project 0 without `PROJINHERIT`; project 46104 has no row in the quota report; `WS` has at least `2 × need + 768` MiB available | the set record for `CHECKPOINT` exists and names `OWNER`, the directory and project 46104; the same mount checks; the directory is the recorded inode (inode number and birth time, not the device number, which can change when the image is attached to another loop device after a reboot); with `MODE=apply`, the record is not already marked cleared |
 | Apply | records the directory's `fsxattr.xflags`/`fsxattr.projid` lines, full `xfs_io stat`, inode and sorted direct children; then `xfs_io chproj 46104` + `chattr +P` on the directory and `xfs_quota limit -p bhard=<need/2>m 46104`; then checks `checkpointSpace`'s predicate fails on the directory and the fleet floor still holds on `WS`, and writes `set.done` | removes the limit (`bsoft=0 bhard=0`), restores the recorded flag and project ID (each idempotent), then requires: fsxattr lines byte-identical to the record, the same direct children, no row for 46104 in `report -p -b -i` (no block or inode left with the project anywhere), and `statfs` on the directory reporting the whole filesystem again; only then writes `cleared`. Otherwise prints each difference and exits 1; it can be resent until it succeeds |
 | Verify | every check above, prints the plan, writes nothing | prints the same comparison and `fault_quota_state=clear` or `set_or_partial`, writes nothing |
 
@@ -138,10 +141,30 @@ directory's `Bavail` (limit minus project usage, which is zero because nothing
 under it is tagged) is far below `need / Bsize + 1`. For the desktop shape that
 is a 4128 MiB limit against an 8256 MiB need.
 
-Fixed values: `WS=/var/lib/agents-cloud/m5-desktop-runtime/workspace`,
+Fixed values: `MNT=/var/lib/agents-cloud/m5-desktop-runtime` (the mount point),
+`WS=$MNT/workspace`,
 `IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`,
 `STATE=/opt/agents-cloud-lab/m5-g4-fault` (root 0700, one subdirectory per
 checkpoint), project `46104`.
+
+## Interruption and crash states
+
+Every state between the two payloads is on disk and is either undone by
+`fault-quota-clear.sh MODE=apply` or leaves the filesystem unchanged:
+
+| Interrupted at | Filesystem | Recovery |
+| --- | --- | --- |
+| set, before `set.started` (record files being written) | unchanged: the project ID, flag and limit are written only after `set.started` | if `record`, `owner.fsxattr` and `owner.children` exist, clear restores nothing and records `cleared`; otherwise clear refuses ("lacks …"), and the partial record directory is removed by a reviewed step (set refuses every later checkpoint while it is uncleared) |
+| set, after `set.started` (`chproj`, `chattr +P` or the limit partly done) | owner directory possibly tagged, limit possibly set | clear: each restore step is idempotent, and a missing limit has no report row |
+| helper restart or crash while the fault holds | unchanged by the payloads; a new direct child created by the helper would be tagged | clear reports it (`owner_child_added=…`, `project_46104=present`) and exits 1 until it is gone; stop and report |
+| lab02 reboot while the fault holds (the runbook forbids it; listed for completeness) | project ID, flag and limit persist in the image | clear binds the directory by inode number and birth time, so a re-attach on another loop minor still clears. If the image comes back mounted without `prjquota`, clear refuses; the limit is then inert (`statfs` ignores it) and r4 removes it with the filesystem |
+| clear, before `cleared` | partly restored | resend clear; it refuses only once `cleared` exists |
+
+Nothing outside `<workspace>/fleet/<OWNER>` and the quota record of project
+46104 is changed at any point. The helper's other paths on the same filesystem
+(the fleet directory, the qualification lane in `<workspace>/qualification`, the
+installer `data_dir` files at the mount root, other machines' directories) are
+project 0 without `PROJINHERIT`, so `statfs` and allocation there are unaffected.
 
 ## Filesystem contract for G3
 
@@ -154,10 +177,15 @@ journaled for r4 (G10):
   arithmetic;
 - `mkfs.xfs` with its defaults (reflink on: the helper's storage probe needs it);
 - a loop device on it, mounted **`rw,prjquota`** (enforced project quota; not
-  `pqnoenforce`, which `statfs` ignores) at exactly the workspace
-  `/var/lib/agents-cloud/m5-desktop-runtime/workspace`, root 0700, named as
-  `workspace` in the smoke profile;
-- no project ID, `PROJINHERIT` flag or quota limit of its own.
+  `pqnoenforce`, which `statfs` ignores) at exactly the installer `data_dir`
+  `MNT=/var/lib/agents-cloud/m5-desktop-runtime`;
+- the workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` a root 0700
+  directory on that filesystem, **not** a mount point of its own, named as
+  `workspace` in the smoke profile. The helper's `ValidateRuntimeWorkspace`
+  refuses a workspace that is the `data_dir` or on another mount than it, and
+  the `FICLONE` copies need one filesystem (G3, PR #489);
+- no project ID, `PROJINHERIT` flag or quota limit of its own, on the mount root
+  or the workspace.
 
 r4 removes the project's quota record with the filesystem (unmount, detach,
 remove).
@@ -182,16 +210,54 @@ remove).
   The 11 were: the `prjquota`, backing-file, fleet-floor, project-in-use and
   source_exited checks in set; a doubled limit; and in clear, the residue row,
   the project-ID restore, the child set, the cleared-rerun refusal and the inode
-  binding.
+  binding. The review of #483 added 6 more, all killed: the device-free inode
+  binding in set and in clear (a loop re-attach on another minor must still
+  clear), and the "workspace is a directory on the parent mount", "owner on that
+  mount" and "mount root untagged" checks in set and the mount checks in clear.
+  The RealXFS class mounts the image at the workspace's parent, as G3 does.
 
-## Still open (G4b)
+## G4b: host side done, CP side open
 
-A Linux root test that drives `PersistentFleet.Resume` under the quota to
-`resume_claimed` with the intent and no copy, prepared or launched record (it
-needs a synthetic suspended fleet checkpoint and `CurrentCheckpointCompatibility`
-without KVM); the CP state that follows; v2 retirement admission and delivery
-accepting it; and CP integration from that attempt through retirement, disposal
-and transition preparation, as the runbook's G4 row lists.
+**Done (review of #483).** `TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched`
+(Linux, root, `AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT` on a `prjquota` XFS of at least
+4 GiB). It lays out the installed fleet as G3 does: the workspace is a directory
+on the mount, and `fleet/<owner>` holds a suspended source checkpoint with
+sparse payloads and their real digests. It then runs the product
+`PersistentFleet.Resume` (`fleet_capacity`, alias, manager claim and intent,
+backend admission). Only the host compatibility observer is passed in, through
+the new unexported `PersistentFleet.resume`/`PersistentManager.resume` seam,
+because the test host has no KVM-capable x86 CPU identity. The public `Resume`
+entry points pass `CurrentCheckpointCompatibility` as before. The test shows:
+
+- **Control**, the same fixture without the quota: the resume passes
+  `checkpointSpace` and creates `persistent-disks/<operation>` (the copy has
+  begun). It then fails later, at `runtime_cgroup`, before any spawn.
+- **Under the quota**: the failure is at stage `backend_start` with
+  `ErrRecoveryRequired`, after the compatibility observer has been called twice.
+  The second call is the backend's, immediately before `checkpointSpace`.
+- **The state left**: ownership `resume_claimed` revision 2 with this resume and
+  no runtime; the resume intent equal to the command; `retirementAbsent` holds
+  (no prepared, launched, resumed, exit or abort record); no
+  `persistent-disks/<operation>`; the owner directory's children unchanged; the
+  fleet alias for the attempt in `<workspace>/fleet` (outside the owner
+  directory). The project has 1 inode (the owner directory) and 0 blocks.
+- **After clearing**: the owner directory's `xfs_io stat` is byte-identical and
+  the project has no row in the quota report.
+- **Retirement**: never-launched retirement (v1 policy, test audit) prepares and
+  completes on that attempt and fences it. This is the F.4 host path on the
+  exact state F.3 leaves.
+- Mutation: setting only the project ID, without `PROJINHERIT`, makes the
+  faulted resume reach the copy, and the test fails.
+
+**Still open (CP side).** The CP state after the node reports the
+`backend_start` failure: from the code, the machine stays desired `running`,
+observed `resuming` (or `resume_refused`) on the resume operation, with the
+checkpoint `resuming` and the reservation held, which is what retirement
+admission requires (`internal/machines/checkpoint_prelaunch.go:17-38`). An
+integration test should pin this. Also open: v2 retirement admission and
+delivery (current-helper authority) on this attempt, and CP integration from it
+through retirement, disposal and transition **preparation**
+(`checkpoint_transition_preparation.go:168-188`).
 
 ## Qualification renewal collision
 

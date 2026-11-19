@@ -3,13 +3,20 @@
 package hostruntime
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"golang.org/x/sys/unix"
 )
@@ -253,4 +260,259 @@ func TestG4OwnerProjectQuotaSeparatesTheTwoChecks(t *testing.T) {
 		t.Fatalf("owner inode flags/projid not restored:\n%s\n---\n%s", before, after)
 	}
 	t.Logf("owner quota %d MiB: fleet_capacity passed, checkpointSpace refused; records in existing subdirectories untagged; owner fsxattr restored", limit)
+}
+
+// g4FleetFixture lays out, on the given XFS directory, what the installed
+// helper holds after F.1: a PersistentFleet whose workspace is a directory on
+// the filesystem (G3: the mount is the installer data_dir, its parent), one
+// fleet machine directory <workspace>/fleet/<owner> with a suspended source
+// checkpoint (suspend intent and receipt, manifest, ownership source_exited
+// revision 1, sparse payloads with their real digests), and the resume command
+// F.3 delivers.
+func g4FleetFixture(t *testing.T, root string) (*PersistentFleet, ResumeCommand, string) {
+	t.Helper()
+	ws := filepath.Join(root, "workspace")
+	fleetDir := filepath.Join(ws, "fleet")
+	if e := os.MkdirAll(fleetDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	c, manifest, resume := checkpointCommandFixture()
+	if raw, err := os.ReadFile("/proc/sys/kernel/random/boot_id"); err == nil {
+		c.Compatibility.HostBootID = strings.TrimSpace(string(raw))
+		resume.CurrentCompatibility = c.Compatibility
+	}
+	hash := strings.Repeat("b", 64)
+	base := Profile{Workspace: ws, Kernel: Artifact{SHA256: hash}, RootFS: Artifact{SHA256: hash}, DataDisk: Artifact{SHA256: hash}, Firecracker: Artifact{SHA256: hash}, Jailer: Artifact{SHA256: hash}}
+	owner := c.Source.DiskOwnerOperationID
+	limits := FleetLimits{UIDBase: 100000, GIDBase: 100000, VCPUs: 4, MemoryMiB: 4096, DiskMiB: 1 << 20}
+	entry := fleetEntry{Version: 1, OperationID: owner, Owner: owner, CommandSHA256: c.Source.StartCommandSHA256, ProfileSHA256: profileHash(base), RuntimeProfile: cloneRuntimeProfile(&c.Resources), RuntimeProfileSHA256: c.Resources.SHA256(), RuntimeUID: limits.UIDBase, RuntimeGID: limits.GIDBase, NetworkMode: "isolated_no_nic"}
+	if e := writeExclusive(fleetDir, owner+".json", entry); e != nil {
+		t.Fatal(e)
+	}
+	// The member profile exactly as PersistentFleet.manager derives it (fleet.go).
+	p := base
+	p.RuntimeProfile = cloneRuntimeProfile(entry.RuntimeProfile)
+	p.RuntimeProfileSHA256 = entry.RuntimeProfileSHA256
+	p.Workspace = filepath.Join(fleetDir, owner)
+	p.UID, p.GID = entry.RuntimeUID, entry.RuntimeGID
+	p.PersistentNetworkMode = entry.NetworkMode
+	p.networkWorkspace = ws
+	journals := filepath.Join(p.Workspace, "persistent-checkpoints")
+	store := filepath.Join(p.Workspace, "checkpoint-artifacts")
+	for _, d := range []string{p.Workspace, journals, store, filepath.Join(store, c.CheckpointID)} {
+		if e := os.Mkdir(d, 0700); e != nil {
+			t.Fatal(e)
+		}
+	}
+	// Sparse payloads with their real digests: the store verifies all four
+	// before it reads the ownership record (manager_ownership).
+	for _, item := range []struct {
+		name string
+		a    *checkpoint.Artifact
+	}{{checkpoint.RootFileName, &manifest.Artifacts.Root}, {checkpoint.DataFileName, &manifest.Artifacts.Data}, {checkpoint.MemoryFileName, &manifest.Artifacts.Memory}, {checkpoint.StateFileName, &manifest.Artifacts.State}} {
+		path := filepath.Join(store, c.CheckpointID, item.name)
+		transitionSparseFile(t, path, item.a.Bytes, 0600)
+		raw, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		sum := sha256.Sum256(raw)
+		item.a.SHA256 = hex.EncodeToString(sum[:])
+	}
+	c.Source.ProfileSHA256 = profileHash(p)
+	manifest.Compatibility = c.Compatibility
+	manifest.Source = c.ManifestSource()
+	resume.Manifest = manifest
+	resume.ManifestSHA256 = manifest.SHA256()
+	resume.ProfileSHA256 = profileHash(p)
+	receipt := SuspendResult{Version: 1, Command: c, Manifest: manifest, SourceExit: checkpoint.ExitProof{Runtime: checkpointRuntimeFixture(c.Source.StartOperationID, c.Source.StartCommandSHA256, c.Compatibility.HostBootID), ReceiptSHA256: strings.Repeat("b", 64), ExitedAt: manifest.CreatedAt.Add(time.Second)}, CompletedAt: resume.IssuedAt}
+	if e := writeExclusive(journals, c.Source.SuspendOperationID+".suspend-intent.json", c); e != nil {
+		t.Fatal(e)
+	}
+	if e := writeExclusive(journals, c.Source.SuspendOperationID+".suspended.json", receipt); e != nil {
+		t.Fatal(e)
+	}
+	raw, e := json.Marshal(manifest.Canonical())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = os.WriteFile(filepath.Join(store, c.CheckpointID, "manifest.json"), raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+	raw, _ = json.Marshal(checkpoint.Ownership{Version: 1, CheckpointID: c.CheckpointID, ManifestSHA256: manifest.SHA256(), Revision: 1, Phase: "source_exited", SourceExit: &receipt.SourceExit})
+	if e = os.WriteFile(filepath.Join(store, c.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); e != nil {
+		t.Fatal(e)
+	}
+	m := &PersistentManager{ctx: context.Background(), p: p}
+	f := &PersistentFleet{ctx: context.Background(), p: base, dir: fleetDir, limits: limits, managers: map[string]*PersistentManager{owner: m}}
+	t.Cleanup(func() {
+		for _, file := range []*os.File{m.lock, f.runtimeLock} {
+			if file != nil {
+				file.Close()
+			}
+		}
+	})
+	return f, resume, p.Workspace
+}
+
+func g4Children(t *testing.T, dir string) []string {
+	t.Helper()
+	entries, e := os.ReadDir(dir)
+	if e != nil {
+		t.Fatal(e)
+	}
+	var names []string
+	for _, entry := range entries {
+		names = append(names, entry.Name())
+	}
+	return names
+}
+
+// G4b: the real PersistentFleet.Resume (fleet_capacity, alias, manager claim
+// and intent, backend admission) under the F.2 owner-directory quota, on a real
+// prjquota XFS laid out as G3 installs it. Only the host compatibility observer
+// is substituted (no KVM-capable x86 host is needed); every other stage is the
+// product code. The control, on an identical fixture without the quota, passes
+// checkpointSpace and stops at the store's payload check instead. After the
+// clear, never-launched retirement accepts the attempt the fault left.
+func TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched(t *testing.T) {
+	root := g4Root(t, "AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT")
+	for _, tool := range []string{"xfs_io", "xfs_quota"} {
+		if _, e := exec.LookPath(tool); e != nil {
+			t.Skip(tool + " is not on PATH")
+		}
+	}
+	run := func(f *PersistentFleet, c ResumeCommand) (error, int) {
+		calls := 0
+		_, e := f.resume(context.Background(), c, func(context.Context, Profile) (checkpoint.Compatibility, error) {
+			calls++
+			return c.CurrentCompatibility, nil
+		})
+		return e, calls
+	}
+	stageOf := func(e error) string {
+		var failure *CheckpointResumeFailure
+		if !errors.As(e, &failure) {
+			return ""
+		}
+		return failure.Stage
+	}
+
+	t.Run("control_without_quota_passes_checkpointSpace", func(t *testing.T) {
+		f, c, owner := g4FleetFixture(t, filepath.Join(root, "control"))
+		e, calls := run(f, c)
+		// Without KVM and real binaries the backend fails later, but only after
+		// checkpointSpace passed and the copy began: its directory exists.
+		if e == nil || calls != 2 {
+			t.Fatalf("control: stage %q, calls %d: %v", stageOf(e), calls, e)
+		}
+		if _, err := os.Lstat(filepath.Join(owner, "persistent-disks", c.Identity.OperationID)); err != nil {
+			t.Fatalf("control did not reach the copy (stage %q: %v): %v", stageOf(e), e, err)
+		}
+		t.Logf("control: past checkpointSpace into the copy, then stage %q: %v", stageOf(e), e)
+	})
+
+	f, c, owner := g4FleetFixture(t, filepath.Join(root, "fault"))
+	need := uint64(c.Manifest.Resources.MemoryMiB+c.Manifest.Resources.DiskMiB+64) << 20
+	children := g4Children(t, owner)
+	before := g4Run(t, "xfs_io", "-r", "-c", "stat", owner)
+	id := strconv.Itoa(g4ProjectID)
+	g4Run(t, "xfs_io", "-c", "chproj "+id, "-c", "chattr +P", owner)
+	g4Run(t, "xfs_quota", "-x", "-c", "limit -p bhard="+strconv.FormatUint((need>>20)/2, 10)+"m "+id, root)
+	clear := func() {
+		exec.Command("xfs_quota", "-x", "-c", "limit -p bsoft=0 bhard=0 "+id, root).Run()
+		exec.Command("xfs_io", "-c", "chattr -P", "-c", "chproj 0", owner).Run()
+	}
+	t.Cleanup(clear)
+
+	e, calls := run(f, c)
+	if stageOf(e) != "backend_start" || !errors.Is(e, ErrRecoveryRequired) || calls != 2 {
+		t.Fatalf("faulted resume: stage %q, calls %d: %v", stageOf(e), calls, e)
+	}
+	// Claimed, never launched: the ownership claim and the intent, nothing else.
+	store, e := checkpoint.Open(filepath.Join(owner, "checkpoint-artifacts"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	claimed, e := store.Ownership(context.Background(), c.Manifest.CheckpointID, c.ManifestSHA256)
+	store.Close()
+	if e != nil || claimed.Phase != "resume_claimed" || claimed.Revision != 2 || claimed.Resume == nil || *claimed.Resume != c.ResumeIdentity() || claimed.Runtime != nil {
+		t.Fatalf("ownership after the faulted resume: %+v %v", claimed, e)
+	}
+	journals := filepath.Join(owner, "persistent-checkpoints")
+	raw, e := readJournalMode(filepath.Join(journals, c.Identity.OperationID+".resume-intent.json"), true)
+	var intent ResumeCommand
+	if e != nil || decode(raw, &intent) != nil || intent.SHA256() != c.SHA256() {
+		t.Fatalf("resume intent: %v", e)
+	}
+	if e = retirementAbsent(owner, c.Identity.OperationID); e != nil {
+		t.Fatalf("prepared, launched or terminal evidence for the attempt: %v", e)
+	}
+	if _, e = os.Lstat(filepath.Join(owner, "persistent-disks", c.Identity.OperationID)); !os.IsNotExist(e) {
+		t.Fatalf("copy directory for the attempt: %v", e)
+	}
+	if got := g4Children(t, owner); strings.Join(got, ",") != strings.Join(children, ",") {
+		t.Fatalf("owner directory children changed under the quota: %v -> %v", children, got)
+	}
+	if _, e = os.Lstat(filepath.Join(f.dir, c.Identity.OperationID+".json")); e != nil {
+		t.Fatalf("fleet alias for the attempt: %v", e)
+	}
+	// Only the owner directory inode carries the project: one inode, no blocks
+	// written under the quota.
+	report := g4Run(t, "xfs_quota", "-x", "-c", "report -p -b -i -N -n", root)
+	for _, line := range strings.Split(report, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || fields[0] != "#"+id {
+			continue
+		}
+		// #id blocks bsoft bhard bwarn [grace] inodes isoft ihard iwarn [grace]
+		inodes := ""
+		for i, field := range fields {
+			if strings.HasPrefix(field, "[") && i+1 < len(fields) {
+				inodes = fields[i+1]
+				break
+			}
+		}
+		if fields[1] != "0" || inodes != "1" {
+			t.Fatalf("project %s usage under the fault (want 0 blocks, 1 inode): %q", id, line)
+		}
+	}
+
+	clear()
+	if after := g4Run(t, "xfs_io", "-r", "-c", "stat", owner); after != before {
+		t.Fatalf("owner fsxattr not restored:\n%s\n---\n%s", before, after)
+	}
+	if strings.Contains(g4Run(t, "xfs_quota", "-x", "-c", "report -p -b -i -N -n", root), "#"+id+" ") {
+		t.Fatal("project still in the quota report after the clear")
+	}
+
+	// F.4 on the host: never-launched retirement admits and completes on this attempt.
+	helperDir := filepath.Join(root, "helper")
+	if e = os.Mkdir(helperDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { os.RemoveAll(helperDir) })
+	helper := filepath.Join(helperDir, "historical-node-agent")
+	helperBytes := []byte("audited fixture helper")
+	if e = os.WriteFile(helper, helperBytes, 0700); e != nil {
+		t.Fatal(e)
+	}
+	sum := sha256.Sum256(helperBytes)
+	r, _ := retirementFixture(c, *claimed.SourceExit)
+	r.ExpectedOwnership = claimed
+	r.IssuedAt = time.Now().UTC()
+	r.HistoricalHelperSHA256 = hex.EncodeToString(sum[:])
+	if e = f.ConfigureCheckpointResumeRetirementPolicy(CheckpointResumeRetirementPolicy{Version: 1, Contract: "prepare-ownership-before-start-v1", HistoricalHelperPath: helper, HistoricalHelperSHA256: r.HistoricalHelperSHA256, HistoricalProvenanceSHA256: r.HistoricalProvenanceSHA256}); e != nil {
+		t.Fatal(e)
+	}
+	execution := prepareClaimedFixture(t, f, r)
+	result, e := f.RetireCheckpointResume(context.Background(), execution)
+	if e != nil || !result.ValidFor(r) {
+		t.Fatalf("retirement of the faulted attempt: %v", e)
+	}
+	if checkpointResumeFence(journals, c.Identity.OperationID) == nil {
+		t.Fatal("the faulted attempt is not fenced after retirement")
+	}
+	t.Logf("faulted resume stopped at backend_start after the claim (resume_claimed revision 2, intent, no copy/prepared/launched); control reached the copy; retirement retained %d MiB", result.RetainedDiskMiB)
 }
