@@ -25,7 +25,7 @@ class DeliveryTest(unittest.TestCase):
         self.exe = '/opt/agents-cloud-services/releases/' + 'a' * 64 + '/node-agent'
         self.c = dict(version=1, node_binary_sha256='a' * 64, node_unit_sha256=f.digest(self.raw), binary=self.exe, command='checkpoint-transition-accept', arguments={'preparation':'b'*32,'evidence_sha256':'c'*64})
         self.original = dict.fromkeys(f.PROPERTIES, '')
-        self.original.update(FragmentPath=str(self.unit), Type='simple', Restart='on-failure', MainPID='42', ActiveState='active', SubState='running', LoadCredential='node.json:/protected/node.json', BindPaths='/state:/var/lib/agents-cloud-node', ExecStart='{ path=' + self.exe + ' ; argv[]=' + self.exe + ' run --ensure-enrolled --config ' + f.CONFIG + ' ; ignore_errors=no ; start_time=old ; pid=42 ; }', ExecMainCode='0', ExecMainStatus='0', ExecMainStartTimestampMonotonic='100')
+        self.original.update(FragmentPath=str(self.unit), Type='simple', Restart='on-failure', MainPID='42', ActiveState='active', SubState='running', LoadCredential='node.json:/protected/node.json', BindPaths='/state:/var/lib/agents-cloud-node', ExecStart='{ path=' + self.exe + ' ; argv[]=' + self.exe + ' run --ensure-enrolled --config ' + f.CONFIG + ' ; ignore_errors=no ; start_time=old ; pid=42 ; }', ExecMainCode='0', ExecMainStatus='0', ExecMainStartTimestampMonotonic='100', NRestarts='0')
         self.state = copy.deepcopy(self.original)
         self.calls = []
         self.exit_status = '0'
@@ -33,7 +33,7 @@ class DeliveryTest(unittest.TestCase):
         self.gc_inactive = True
         self.extra_credentials = []
         self.helper_id = {'pid':'81', 'start':'200', 'binary':'helper'}
-        self.patches = [patch.object(f, 'UNIT', self.unit), patch.object(f, 'OVERRIDE', self.override), patch.object(f, 'unit_bytes', lambda:self.unit.read_bytes()), patch.object(f, 'binary', lambda *a:None), patch.object(f, 'show', self.show), patch.object(f, 'ctl', self.ctl), patch.object(f, 'identity', self.identity), patch.object(f, 'credentials', lambda: DeliveryTest.credentials(self)), patch.object(f, 'reset_start_limit', lambda: DeliveryTest.reset_start_limit(self))]
+        self.patches = [patch.object(f, 'UNIT', self.unit), patch.object(f, 'OVERRIDE', self.override), patch.object(f, 'unit_bytes', lambda:self.unit.read_bytes()), patch.object(f, 'binary', lambda *a:None), patch.object(f, 'show', self.show), patch.object(f, 'ctl', self.ctl), patch.object(f, 'identity', self.identity), patch.object(f, 'credentials', lambda: DeliveryTest.credentials(self)), patch.object(f, 'reset_start_limit', lambda: DeliveryTest.reset_start_limit(self)), patch.object(f, 'DAEMON_SETTLE', 0)]
         for p in self.patches:
             p.start(); self.addCleanup(p.stop)
 
@@ -173,6 +173,41 @@ class DeliveryTest(unittest.TestCase):
             return result
         with patch.object(f, 'ctl', change_on_remove), self.assertRaisesRegex(RuntimeError, 'Original effective credentials changed'):
             f.Delivery(work).run(self.c)
+
+    def test_automatically_restarted_daemon_is_refused_before_any_change(self):
+        # The start-limit reset must not hide a crash loop: a daemon that systemd
+        # restarted on its own (NRestarts > 0 since its last start) is refused.
+        self.state['NRestarts'] = '1'
+        with self.assertRaisesRegex(RuntimeError, 'restarted automatically since its last start'):
+            f.Delivery(self.work).run(self.c)
+        self.assertEqual(self.calls, [])
+        self.assertFalse((self.work / 'receipt.json').exists())
+        self.assertFalse(self.override.parent.exists())
+
+    def test_restored_daemon_that_restarts_on_its_own_is_not_restored(self):
+        original = self.ctl
+        def crash_after_start(*args):
+            result = original(*args)
+            if args == ('start', f.NODE):
+                self.state['NRestarts'] = '1'
+            return result
+        with patch.object(f, 'ctl', crash_after_start), self.assertRaisesRegex(RuntimeError, 'Restored daemon restarted automatically'):
+            f.Delivery(self.work).run(self.c)
+        receipt = json.loads((self.work / 'receipt.json').read_text())
+        self.assertEqual((receipt['stage'], receipt['daemon_restored']), ('daemon_start_intent', False))
+        self.assertEqual(receipt['cli_exit']['ExecMainStatus'], '0')
+        self.assertEqual(self.calls.count(('start', f.NODE)), 1, 'the wrapper never retries a start')
+
+    def test_restored_daemon_that_dies_within_the_settle_window_is_not_restored(self):
+        identities = iter([{'node': 'first'}, {'node': 'restarted'}])
+        def identity(unit, executable=None):
+            if unit == f.HELPER: return dict(self.helper_id)
+            if self.state['MainPID'] == '43': return next(identities)
+            return {'node': 'original'}
+        with patch.object(f, 'identity', identity), self.assertRaisesRegex(RuntimeError, 'did not stay running'):
+            f.Delivery(self.work).run(self.c)
+        receipt = json.loads((self.work / 'receipt.json').read_text())
+        self.assertEqual((receipt['stage'], receipt['daemon_restored']), ('daemon_start_intent', False))
 
     def test_failed_cli_exit_is_recorded_before_daemon_restart(self):
         self.exit_status = '17'

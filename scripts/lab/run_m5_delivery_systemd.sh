@@ -2,11 +2,12 @@
 # Mac/Linux-host runner for scripts/lab/test_m5_delivery_systemd.py: the real-systemd
 # qualification of the M5 delivery and handoff payloads (G7). Never touches a lab
 # host. Usage, from a clean checkout:
-#   scripts/lab/run_m5_delivery_systemd.sh <new evidence directory>
+#   [M5_SYSTEMD_IMAGE=debian:trixie|ubuntu:24.04] scripts/lab/run_m5_delivery_systemd.sh <new evidence directory>
+# debian:trixie (default) has systemd 257; ubuntu:24.04 has 255, lab02's major.
 # 1. builds the fake node-agent twice (revisions A and B) in golang:1.27.3 from the
 #    streamed `git ls-files` source (no bind mount) and checks the unit goldens
 #    against the installer (TestM5DeliveryUnitGoldensAreInstallerOutput);
-# 2. starts one owned, privileged debian:trixie container (systemd 257 as PID 1,
+# 2. starts one owned, privileged container of that image (systemd as PID 1,
 #    private cgroup namespace, tmpfs /run, hostname agents-cloud-m0-02, 2600 MiB),
 #    installs systemd and python3, then disconnects its network;
 # 3. streams the same source and the fakes into /opt and runs the test, plus the
@@ -16,6 +17,8 @@
 set -euo pipefail
 [ $# = 1 ] || { echo 'usage: run_m5_delivery_systemd.sh <new evidence directory>'; exit 2; }
 E=$1
+IMAGE=${M5_SYSTEMD_IMAGE:-debian:trixie}
+case "$IMAGE" in debian:trixie) MAJOR=257 ;; ubuntu:24.04) MAJOR=255 ;; *) echo 'M5_SYSTEMD_IMAGE must be debian:trixie or ubuntu:24.04'; exit 2 ;; esac
 case "$E" in /*) ;; *) echo 'evidence directory must be absolute'; exit 2 ;; esac
 [ ! -e "$E" ] || { echo "$E exists"; exit 2; }
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
@@ -24,7 +27,7 @@ mkdir -m 0700 "$E"
 NAME=agents-cloud-m5-delivery-systemd-$$
 case "$(uname -m)" in arm64|aarch64) ARCH=arm64 ;; *) ARCH=amd64 ;; esac
 source_tar() { git ls-files -z -co --exclude-standard | COPYFILE_DISABLE=1 tar --null -T - -cf -; }
-echo "source_head=$(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l | tr -d ' ')" | tee "$E/source.txt"
+echo "source_head=$(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l | tr -d ' ') image=$IMAGE" | tee "$E/source.txt"
 
 echo '== build fakes and check unit goldens'
 source_tar | docker run -i --rm --memory 2600m golang:1.27.3 bash -c '
@@ -46,8 +49,8 @@ cleanup() { docker rm -f "$NAME" > /dev/null 2>&1 || true; }
 trap cleanup EXIT
 echo "== start $NAME"
 docker run -d --name "$NAME" --privileged --cgroupns=private --tmpfs /run:rw,exec,nosuid,mode=0755 --tmpfs /run/lock:rw,exec,nosuid,mode=0755 \
-  --hostname agents-cloud-m0-02 --memory 2600m --pids-limit 1024 debian:trixie bash -c \
-  'apt-get update -qq > /var/log/apt-setup.log 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd python3 procps >> /var/log/apt-setup.log 2>&1 && exec /lib/systemd/systemd' > "$E/container.id"
+  --hostname agents-cloud-m0-02 --memory 2600m --pids-limit 1024 "$IMAGE" bash -c \
+  'apt-get update -qq > /var/log/apt-setup.log 2>&1 && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq systemd dbus python3 procps >> /var/log/apt-setup.log 2>&1 && exec /lib/systemd/systemd' > "$E/container.id"
 for _ in $(seq 1 180); do
   state=$(docker exec "$NAME" systemctl is-system-running 2>/dev/null || true)
   case "$state" in running|degraded) break ;; esac
@@ -63,7 +66,7 @@ docker exec "$NAME" bash -c 'mkdir -p /opt/recovery-test /opt/handoff-test && in
 
 rc=0
 echo '== M5 payloads against real systemd'
-docker exec -e AGENTS_M5_DELIVERY_SYSTEMD=isolated-local-systemd -w /opt/src/scripts/lab "$NAME" \
+docker exec -e AGENTS_M5_DELIVERY_SYSTEMD=isolated-local-systemd -e AGENTS_M5_SYSTEMD_MAJOR=$MAJOR -w /opt/src/scripts/lab "$NAME" \
   python3 -B -m unittest -v test_m5_delivery_systemd > "$E/m5-delivery-systemd.log" 2>&1 || rc=1
 tail -40 "$E/m5-delivery-systemd.log"
 echo '== older real-systemd wrapper tests (handoff, ordinary recovery) on the same systemd'

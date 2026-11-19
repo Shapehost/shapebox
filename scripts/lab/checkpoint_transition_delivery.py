@@ -32,10 +32,13 @@ PHASES = {'transition-observation', 'transition-collect', 'transition-cleanup',
 PROPERTIES = ('FragmentPath', 'DropInPaths', 'LoadCredential', 'BindPaths',
               'ExecStart', 'Type', 'Restart', 'MainPID', 'ActiveState', 'SubState',
               'InvocationID', 'ControlGroup', 'ExecMainCode', 'ExecMainStatus', 'Result',
-              'ExecMainStartTimestampMonotonic')
+              'ExecMainStartTimestampMonotonic', 'NRestarts')
 BINDINGS = ('FragmentPath', 'LoadCredential', 'BindPaths')
 EXIT = ('ExecMainCode', 'ExecMainStatus', 'Result', 'InvocationID', 'ExecMainStartTimestampMonotonic')
 EXEC_WAIT = 10
+# A restored daemon must still be the same running process this long after its
+# exec: a daemon that dies right after starting is a stop, not a restore.
+DAEMON_SETTLE = 2
 
 
 # --- Begin stdlib-only primitives copied from persistent_user_workflow.py. ---
@@ -152,7 +155,13 @@ def reset_start_limit():
     and 257), so a third delivery within 300 s, the I.2-I.5 chain, would have
     its daemon restore refused with start-limit-hit. `reset-failed` is the only
     reset. It is called only with no node process and after the previous exit
-    is durably recorded. A unit that is not loaded has no counter."""
+    is durably recorded. A unit that is not loaded has no counter.
+
+    The reset never hides a crash loop: an explicit start or reset-failed sets
+    NRestarts to 0 and each automatic restart increments it (systemd 255 and
+    257), so run() refuses a daemon that systemd restarted on its own since its
+    last start, before anything changes, and restore() checks the started
+    daemon is a fresh start. The wrapper itself never retries a start."""
     code, _, err = process(['/usr/bin/systemctl', 'reset-failed', NODE], None, 45)
     require(code == 0 or b'not loaded' in err, 'systemctl reset-failed failed; retained state requires inspection')
 
@@ -195,19 +204,26 @@ def identity(unit, executable=None):
         # the unit's binary (systemd >= 255), /proc/<pid>/exe is the executor.
         # Wait a bounded time for the exec of exactly this process.
         end = time.monotonic() + EXEC_WAIT
-        while os.readlink(p / 'exe') != executable:
+        while True:
+            try: exe = os.readlink(p / 'exe')
+            except FileNotFoundError: raise RuntimeError('Service main process exited') from None
+            if exe == executable: break
             require(time.monotonic() < end, 'Service executable differs')
             time.sleep(.05)
         require(show(unit)['MainPID'] == s['MainPID'], 'Service main process changed')
-    fields = (p / 'stat').read_text().rsplit(')', 1)[1].split()
-    exe = os.readlink(p / 'exe')
+    try:
+        fields = (p / 'stat').read_text().rsplit(')', 1)[1].split()
+        exe = os.readlink(p / 'exe')
+        binary_sha256 = digest((p / 'exe').read_bytes())
+    except (FileNotFoundError, ProcessLookupError):
+        raise RuntimeError('Service main process exited') from None
     if executable is not None:
         require(exe == executable, 'Service executable differs')
     fragment = Path(s['FragmentPath'])
     require(fragment.resolve() == fragment and fragment.is_absolute(), 'Unsafe service fragment')
     st = fragment.lstat()
     require(stat.S_ISREG(st.st_mode) and st.st_uid == 0 and not st.st_mode & 0o022 and st.st_size <= 65536 and s['DropInPaths'] == '', 'Unsupported helper/service definition')
-    return {k: s[k] for k in ('MainPID', 'InvocationID', 'ControlGroup')} | {'start_ticks': fields[19], 'executable': exe, 'binary_sha256': digest((p / 'exe').read_bytes()), 'unit_sha256': digest(fragment.read_bytes()), 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
+    return {k: s[k] for k in ('MainPID', 'InvocationID', 'ControlGroup')} | {'start_ticks': fields[19], 'executable': exe, 'binary_sha256': binary_sha256, 'unit_sha256': digest(fragment.read_bytes()), 'boot_id': Path('/proc/sys/kernel/random/boot_id').read_text().strip()}
 
 
 def arguments(c):
@@ -318,6 +334,9 @@ class Delivery:
         require(not self.path.exists() and not OVERRIDE.exists(), 'Existing delivery state requires explicit recovery')
         original = show(NODE)
         require(original['FragmentPath'] == str(UNIT) and original['DropInPaths'] == '' and original['Type'] == 'simple' and original['Restart'] == 'on-failure', 'Unsupported installed unit')
+        # A daemon that systemd restarted on its own since its last start may be
+        # crash-looping; the start-limit reset below must not hide that.
+        require(original['NRestarts'] == '0', 'Node daemon restarted automatically since its last start; inspect before any delivery')
         raw = unit_bytes()
         require(digest(raw) == c['node_unit_sha256'], 'Original unit digest differs')
         keys = {line.strip().split('=', 1)[0] for line in raw.decode().splitlines() if '=' in line and not line.lstrip().startswith(('#', ';'))}
@@ -397,9 +416,15 @@ class Delivery:
         self.stage('daemon_start_intent')
         reset_start_limit()
         ctl('start', NODE)
-        identity(NODE, self.receipt['binary'])
-        self.helper()
+        self.started_daemon()
         self.stage('restored', daemon_restored=True)
+
+    def started_daemon(self):
+        first = identity(NODE, self.receipt['binary'])
+        time.sleep(DAEMON_SETTLE)
+        require(identity(NODE, self.receipt['binary']) == first, 'Restored daemon did not stay running; inspect')
+        require(show(NODE)['NRestarts'] == '0', 'Restored daemon restarted automatically; inspect')
+        self.helper()
 
     def recover(self):
         self.receipt = read_json(self.path)
@@ -429,7 +454,7 @@ class Delivery:
             self.stage('daemon_start_intent')
             reset_start_limit()
             ctl('start', NODE)
-            identity(NODE, self.receipt['binary']); self.helper()
+            self.started_daemon()
             self.stage('restored', daemon_restored=True)
 
 

@@ -6,7 +6,8 @@ cgroup namespace, tmpfs /run, hostname agents-cloud-m0-02, no host mounts).
 Never run it on a lab or production host: it installs, stops and deletes the
 agents-cloud units, configs and release directories of the container.
 
-What is real: systemd (257 in debian:trixie) and its unit semantics, the
+What is real: systemd (257 in debian:trixie, or 255 in ubuntu:24.04 as on lab02,
+selected by AGENTS_M5_SYSTEMD_MAJOR) and its unit semantics, the
 credential and bind mounts, the cgroup freezer and kill, and the exact committed
 payloads (scripts/lab/m5_lab02/*.sh) and wrappers, run as `python3 -I`. The
 units are the installer's own output (scripts/lab/testdata/m5_delivery_units,
@@ -98,7 +99,8 @@ class M5DeliverySystemd(unittest.TestCase):
         assert Path('/.dockerenv').exists() and Path('/proc/1/comm').read_text().strip() == 'systemd'
         version = run('/usr/bin/systemctl', '--version').stdout.split('\n')[0]
         print('systemd_version=' + version, flush=True)
-        assert version.startswith('systemd 257'), version
+        major = os.environ.get('AGENTS_M5_SYSTEMD_MAJOR', '257')
+        assert major in ('255', '257') and version.startswith('systemd %s ' % major), version
         assert Path('/etc/hostname').read_text().strip() == 'agents-cloud-m0-02'
         assert not Path('/dev/kvm').exists(), 'refuse a real KVM device'
         assert not any((Path('/etc/systemd/system') / u).exists() for u in UNITS)
@@ -250,8 +252,9 @@ class M5DeliverySystemd(unittest.TestCase):
 
     def assert_delivered(self, r, f, out, helper_pid, exe):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertEqual((f['tool_exit'], f['command_exit'], f['command_result'], f['daemon_restored'], f['receipt_stage']),
-                         ('0', '0', 'success', 'true', 'restored'), r.stdout)
+        self.assertEqual((f['tool_exit'], f['command_exit'], f['command_result'], f['daemon_restored'], f['receipt_stage'],
+                          f['node_receipt'], f['delivery_pass']),
+                         ('0', '0', 'success', 'true', 'restored', 'typed', 'true'), r.stdout)
         self.assertTrue(out['credential_read'] and out['state_binding_read'] and out['delivery_completed'], out)
         self.assertEqual((out['uid'], out['gid']), (61002, 61002))
         self.assertGreater(int(f['delivery_wall_ms']), 0)
@@ -308,6 +311,53 @@ class M5DeliverySystemd(unittest.TestCase):
         probe = run('systemd-run', '--wait', '--collect', '-p', 'Type=oneshot', '-p', 'SuccessExitStatus=77',
                     '/bin/sh', '-c', 'exit 77', check=False)
         self.assertEqual(probe.returncode, 0, probe.stderr)
+
+    def test_zero_exit_without_the_typed_receipt_is_not_a_pass(self):
+        """A CLI that exits 0 but prints no typed receipt (or another request's) is exit 4, never a pass."""
+        self.stage_delivery()
+        helper_pid = self.assert_running(HELPER, self.src)
+        r, f, out = self.deliver('silent', COMMAND='checkpoint-transition-deliver', PHASE='transition-cleanup',
+                                 OPERATION='0e' + 'b' * 30, COMMAND_SHA=H64('c'), GATE='h6g')
+        self.assertEqual(r.returncode, 4, r.stdout)
+        self.assertEqual((f['tool_exit'], f['command_exit'], f['command_result'], f['daemon_restored'], f['node_receipt'],
+                          f['delivery_pass']), ('4', '0', 'success', 'true', 'absent', 'false'), r.stdout)
+        self.assertEqual(out, {})
+        self.assertEqual(self.assert_running(HELPER, self.src), helper_pid)
+        self.assert_running(NODE, self.src)
+
+    def test_daemon_crash_after_restore_is_a_typed_stop_not_hidden_by_the_reset(self):
+        """reset-failed clears only the start counter: a restored daemon that dies is a stop, and
+        the next delivery refuses the automatically restarted daemon before changing anything."""
+        ctl('enable', NODE)
+        self.stage_delivery()
+        helper_pid = self.assert_running(HELPER, self.src)
+        write('/var/lib/agents-cloud/service-agent/crash-once', '', 0o600, (61002, 61002))
+        r, f, out = self.deliver('crash', COMMAND='checkpoint-recovery-deliver', PHASE='resume-retirement',
+                                 OPERATION=H32('b'), COMMAND_SHA=H64('c'), GATE='h6b')
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual((f['command_exit'], f['daemon_restored'], f['receipt_stage'], f['node_receipt'], f['delivery_pass']),
+                         ('0', 'false', 'daemon_start_intent', 'typed', 'false'), r.stdout)
+        self.assertRegex(r.stdout, 'Service is not running|Service main process exited|did not stay running')
+        self.assertTrue(out['delivery_completed'])
+        # systemd restarts the daemon on its own (Restart=on-failure, RestartSec=10s).
+        wait(lambda: show(NODE, 'ActiveState', 'SubState', 'NRestarts') ==
+             {'ActiveState': 'active', 'SubState': 'running', 'NRestarts': '1'}, 'automatic restart', 30)
+        pid = self.assert_running(NODE, self.src)
+        again, f2, _ = self.deliver('after-crash', COMMAND='checkpoint-recovery-deliver', PHASE='resume-disposal',
+                                    OPERATION=H32('d'), COMMAND_SHA=H64('e'), GATE='h6c')
+        self.assertEqual(again.returncode, 1, again.stdout)
+        self.assertIn('restarted automatically since its last start', again.stdout)
+        self.assertEqual(f2['delivery_pass'], 'false')
+        self.assertFalse((self.stage / 'runs' / 'after-crash' / 'receipt.json').exists())
+        self.assertFalse(Path('/run/systemd/system/' + NODE + '.d').exists())
+        self.assertEqual(self.assert_running(NODE, self.src), pid, 'a refused delivery changes nothing')
+        self.assertEqual(self.assert_running(HELPER, self.src), helper_pid)
+        # After an inspected, explicit restart (NRestarts back to 0) deliveries proceed.
+        ctl('restart', NODE)
+        self.assertEqual(show(NODE, 'NRestarts')['NRestarts'], '0')
+        r, f, out = self.deliver('after-restart', COMMAND='checkpoint-recovery-deliver', PHASE='resume-disposal',
+                                 OPERATION=H32('d'), COMMAND_SHA=H64('e'), GATE='h6c')
+        self.assert_delivered(r, f, out, helper_pid, self.src)
 
     def test_transition_chain_three_deliveries_back_to_back(self):
         """I.2, I.3, I.5 and K.2 within one 300 s start-limit interval (StartLimitBurst=5).
@@ -380,7 +430,8 @@ class M5DeliverySystemd(unittest.TestCase):
                                       MODE='recover', GATE='recover'))
         f = fields(rec.stdout)
         self.assertEqual(rec.returncode, 0, rec.stdout + rec.stderr)
-        self.assertEqual((f['command_exit'], f['daemon_restored'], f['receipt_stage']), ('0', 'true', 'restored'))
+        self.assertEqual((f['command_exit'], f['daemon_restored'], f['receipt_stage'], f['node_receipt'], f['delivery_pass']),
+                         ('0', 'true', 'restored', 'typed', 'true'))
         self.assertEqual(self.assert_running(HELPER, self.src), helper_pid)
         self.assert_running(NODE, self.src)
         self.assertEqual(len(json.loads((self.stage / 'runs' / 'slow' / 'output.json').read_text().splitlines()[0])['flags']), 4)

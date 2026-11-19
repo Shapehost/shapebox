@@ -6,7 +6,8 @@
 // It models only what the wrappers depend on:
 //   - `run`: the long-running daemon. It holds the exclusive node state lock
 //     (flock on the state binding), as the real agent does, so a CLI started
-//     while the daemon still runs fails.
+//     while the daemon still runs fails. If the state binding holds a
+//     `crash-once` file, it removes it and exits 1 half a second later instead.
 //   - `helper`: the Type=notify root helper. It sends READY=1. When
 //     /run/m5-fake/kvm-hold exists it first starts a child that keeps a
 //     descriptor of /dev/kvm open (the synthetic device of the test), which is
@@ -15,7 +16,12 @@
 //   - every allowlisted CLI: reads its credential config and the state binding
 //     as UID/GID 61002, takes the state lock without waiting, prints one JSON
 //     line and exits. A selector that starts with "77" exits 77 (the revoked
-//     exit status, #472), "17" exits 17, and "55" first sleeps 6 s.
+//     exit status, #472), "17" exits 17, "55" first sleeps 6 s, and "0e"
+//     exits 0 without printing anything (a zero exit with no typed receipt).
+//     Besides its own fields, the line carries the real node-agent's typed
+//     receipt fields for the command (cmd/node-agent: phase, operation_id,
+//     command_sha256, checkpoint_id, preparation.id, evidence_sha256,
+//     policy_sha256, execution_authorized), which deliver.sh checks.
 //
 // Build: CGO_ENABLED=0 go build -trimpath -ldflags "-X main.revision=A" .
 package main
@@ -91,6 +97,13 @@ func daemon(args []string) {
 	}
 	if _, e := os.ReadFile(credentialConfig); e != nil {
 		os.Exit(68)
+	}
+	// A daemon start that fails once (the marker is consumed), as a crash would.
+	if os.Remove(stateDir+"/crash-once") == nil {
+		fmt.Fprintln(os.Stderr, "fake daemon: crash-once marker consumed, exiting 1")
+		// Past the exec check, inside the wrapper's settle window.
+		time.Sleep(500 * time.Millisecond)
+		os.Exit(1)
 	}
 	lock, e := stateLock()
 	if e != nil {
@@ -179,7 +192,32 @@ func cli(command string, args []string) {
 	if strings.HasPrefix(selector, "55") {
 		time.Sleep(6 * time.Second)
 	}
+	if strings.HasPrefix(selector, "0e") {
+		return
+	}
 	out["delivery_completed"] = !strings.HasPrefix(selector, "77") && !strings.HasPrefix(selector, "17")
+	switch command {
+	case "checkpoint-transition-evidence":
+		policy := sha256.Sum256([]byte("fake policy"))
+		out["evidence"] = map[string]any{"fake": true}
+		out["evidence_sha256"] = out["input_sha256"]
+		out["policy_sha256"] = hex.EncodeToString(policy[:])
+		out["execution_authorized"] = false
+	case "checkpoint-transition-accept":
+		out["preparation"] = map[string]any{"id": flags["--preparation"]}
+		out["execution_authorized"] = false
+	case "checkpoint-transition-resume":
+		out["checkpoint_id"] = flags["--checkpoint"]
+		out["command_sha256"] = flags["--command-sha256"]
+	case "ordinary-resume-recovery-deliver":
+		out["phase"] = "ordinary-resume-recovery"
+		out["operation_id"] = flags["--operation"]
+		out["command_sha256"] = flags["--command-sha256"]
+	default:
+		out["phase"] = flags["--phase"]
+		out["operation_id"] = flags["--operation"]
+		out["command_sha256"] = flags["--command-sha256"]
+	}
 	json.NewEncoder(os.Stdout).Encode(out)
 	switch {
 	case strings.HasPrefix(selector, "77"):

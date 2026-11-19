@@ -24,10 +24,57 @@
 # MODE=recover also: GATE=recover, and nothing else. It runs the wrapper's
 #   --recover on the retained runs/WORK once (never a second delivery).
 # Output: delivery_started_at, delivery_wall_ms, the receipt, the CLI output
-# (bounded), command_exit/command_result/daemon_restored, tool_exit. Exit codes:
-# 0 the command exited 0 and the daemon was restored; 2 refused before anything
-# changed; any other value: stop and inspect the retained run (never resend).
+# (bounded), command_exit/command_result/daemon_restored, node_receipt,
+# delivery_pass, tool_exit. Exit codes: 0 only for a pass (the command exited 0,
+# the daemon was restored, and the CLI printed the node's typed receipt for
+# exactly this request); 2 refused before anything changed; 4 the wrapper
+# finished (a recovery restored the daemon) but the delivery is not a pass; any
+# other value: stop and inspect the retained run (never resend).
 set -u
+# The node's typed receipt (the CLI's stdout) must answer exactly the request in
+# the delivery config; a zero exit alone is never a pass.
+NODE_RECEIPT_PY='
+import json, re, sys
+c = json.load(open(sys.argv[1]))
+command, a, work = c["command"], c["arguments"], sys.argv[2]
+H64 = re.compile("^[0-9a-f]{64}$")
+def node_receipt():
+    try:
+        raw = open(work + "/output.json", "rb").read()
+    except FileNotFoundError:
+        return "absent"
+    if not raw.strip():
+        return "absent"
+    try:
+        o = json.loads(raw)
+    except ValueError:
+        return "mismatch: not one JSON document"
+    if type(o) is not dict or o.get("version") != 1:
+        return "mismatch: not a version 1 object"
+    if command == "checkpoint-transition-evidence":
+        ok = (type(o.get("evidence")) is dict and type(o.get("evidence_sha256")) is str and H64.match(o["evidence_sha256"])
+              and type(o.get("policy_sha256")) is str and H64.match(o["policy_sha256"]) and o.get("execution_authorized") is False)
+    elif command == "checkpoint-transition-accept":
+        p = o.get("preparation")
+        ok = type(p) is dict and p.get("id") == a["preparation"] and o.get("execution_authorized") is False
+    elif command == "checkpoint-transition-resume":
+        ok = o.get("checkpoint_id") == a["checkpoint"] and o.get("command_sha256") == a["command_sha256"] and o.get("delivery_completed") is True
+    else:
+        phase = "ordinary-resume-recovery" if command == "ordinary-resume-recovery-deliver" else a["phase"]
+        ok = (o.get("phase") == phase and o.get("operation_id") == a["operation"] and o.get("command_sha256") == a["command_sha256"]
+              and o.get("delivery_completed") is True)
+    return "typed" if ok else "mismatch: fields differ from the request"
+n = node_receipt()
+try:
+    r = json.load(open(work + "/receipt.json"))
+except (OSError, ValueError):
+    r = {}
+e = r.get("cli_exit") or {}
+done = (r.get("stage") == "restored" and r.get("daemon_restored") is True and e.get("ExecMainCode") == "1"
+        and e.get("ExecMainStatus") == "0" and e.get("Result") == "success")
+print("node_receipt=" + n)
+print("delivery_pass=" + ("true" if done and n == "typed" else "false"))
+'
 refuse() { echo "refused: $*"; exit 2; }
 H32='^[0-9a-f]{32}$'; H64='^[0-9a-f]{64}$'
 absent() { for k in "$@"; do eval "[ -z \"\${$k+x}\" ]" || refuse "$k does not apply to ${CTX}"; done; }
@@ -153,6 +200,9 @@ for f in output.json error.txt; do
     head -c 65536 "$W/$f"; echo
   fi
 done
-systemctl show -p ActiveState -p SubState -p MainPID -p InvocationID -p DropInPaths agents-cloud-node.service agents-cloud-helper.service
+pass=$(python3 -I -B -c "$NODE_RECEIPT_PY" "$CFG" "$W" 2>/dev/null) || pass='delivery_pass=false'
+echo "$pass"
+case "$pass" in *delivery_pass=true*) ;; *) [ "$rc" = 0 ] && rc=4 ;; esac
+systemctl show -p ActiveState -p SubState -p MainPID -p InvocationID -p NRestarts -p DropInPaths agents-cloud-node.service agents-cloud-helper.service
 echo "tool_exit=$rc"
 exit $rc

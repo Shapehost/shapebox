@@ -11,7 +11,9 @@ from a sealed directory. Their real-systemd behaviour is in
 test_m5_delivery_systemd.py (run_m5_delivery_systemd.sh).
 """
 import ast
+import builtins
 import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -241,6 +243,87 @@ class IsolatedWrappers(unittest.TestCase):
             text = (LAB / name).read_text()
             self.assertIn("DIGEST = re.compile(r'^[0-9a-f]{64}$')", text, name)
 
+    @staticmethod
+    def bindings(tree):
+        """Every binding of a module-level name: defs, classes, imports, stores, globals."""
+        seen = {}
+        def add(name, node):
+            seen.setdefault(name, []).append(node)
+        for node in tree.body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                add(node.name, node)
+            elif isinstance(node, (ast.Import, ast.ImportFrom)):
+                for alias in node.names:
+                    add((alias.asname or alias.name).split('.')[0], node)
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Global):
+                for name in node.names:
+                    add(name, node)
+        scopes = [tree] + [n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda))]
+        nested = set()
+        for scope in scopes[1:]:
+            nested |= {id(n) for n in ast.walk(scope)} - {id(scope)}
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Name) and isinstance(node.ctx, (ast.Store, ast.Del)) and id(node) not in nested:
+                add(node.id, node)
+        return seen
+
+    def check_closure(self, path):
+        """The copied primitives are equal to their source and nothing in the wrapper rebinds
+        them or the module-level names they use (DIGEST and the stdlib modules)."""
+        source_tree = ast.parse((LAB / 'persistent_user_workflow.py').read_text())
+        tree = ast.parse(Path(path).read_text())
+        source, copied = self.functions(LAB / 'persistent_user_workflow.py'), self.functions(Path(path))
+        free = set()
+        for fn in self.COPIED:
+            self.assertEqual(copied[fn], source[fn], (path, fn))
+            node = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == fn)
+            local = {a.arg for a in node.args.args + node.args.kwonlyargs}
+            local |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            free |= {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Load)} - local
+        theirs, ours = self.bindings(source_tree), self.bindings(tree)
+        for name in sorted(free & set(dir(builtins))):
+            # A builtin the copies use (RuntimeError, len, ...) must not be shadowed.
+            self.assertNotIn(name, ours, (path, name, 'shadows a builtin'))
+            self.assertNotIn(name, theirs, (name, 'source shadows a builtin'))
+        free -= set(dir(builtins))
+        for name in sorted(free | set(self.COPIED)):
+            self.assertIn(name, ours, (path, name))
+            self.assertEqual(len(ours[name]), 1, (path, name, 'bound more than once'))
+            self.assertEqual(ast.dump(ours[name][0]) if not isinstance(ours[name][0], (ast.Import, ast.ImportFrom)) else
+                             sorted((a.name, a.asname) for a in ours[name][0].names if (a.asname or a.name).split('.')[0] == name),
+                             ast.dump(theirs[name][0]) if not isinstance(theirs[name][0], (ast.Import, ast.ImportFrom)) else
+                             sorted((a.name, a.asname) for a in theirs[name][0].names if (a.asname or a.name).split('.')[0] == name),
+                             (path, name))
+        digest = [n for n in tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'DIGEST' for t in n.targets)]
+        theirs_digest = [n for n in source_tree.body if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == 'DIGEST' for t in n.targets)]
+        self.assertEqual([ast.dump(n) for n in digest], [ast.dump(n) for n in theirs_digest], path)
+        return free
+
+    def test_copied_closure_is_bound_once_to_the_same_names(self):
+        for name in self.TOOLS:
+            free = self.check_closure(LAB / name)
+            # The test really binds names: the copies use these module-level names.
+            self.assertLessEqual({'DIGEST', 'Path', 'hashlib', 'json', 'os', 'secrets', 'selectors', 'signal', 'stat', 'subprocess', 'time'}, free)
+
+    def test_closure_check_catches_a_rebinding(self):
+        # Mutations a body-only comparison misses: each must fail the closure check.
+        mutations = ("\nrequire = lambda value, message: None\n",
+                     "\nDIGEST = re.compile(r'.*')\n",
+                     "\nimport os.path as stat\n",
+                     "\ndef protected(path, directory=False):\n    return Path(path)\n",
+                     "\nfor time in ():\n    pass\n",
+                     "\nRuntimeError = Warning\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            for name in self.TOOLS:
+                text = (LAB / name).read_text()
+                for m in mutations:
+                    mutated = Path(tmp) / name
+                    mutated.write_text(text.replace("\n\ndef digest(", m + "\n\ndef digest(", 1))
+                    self.assertNotEqual(mutated.read_text(), text)
+                    with self.assertRaises(AssertionError, msg=(name, m)):
+                        self.check_closure(mutated)
+
     def test_wrappers_run_under_isolated_mode_from_a_sealed_directory(self):
         with tempfile.TemporaryDirectory() as tmp:
             sealed = Path(tmp)
@@ -278,6 +361,82 @@ class IsolatedWrappers(unittest.TestCase):
             elif isinstance(node, ast.ImportFrom) and (LAB / (node.module + '.py')).exists():
                 local.add(node.module)
         self.assertEqual(local, {'checkpoint_transition_delivery', 'checkpoint_transition_handoff'})
+
+
+class NodeReceipt(unittest.TestCase):
+    """deliver.sh's pass check: a zero exit is a pass only with the node's typed receipt."""
+    OK_EXIT = {'ExecMainCode': '1', 'ExecMainStatus': '0', 'Result': 'success'}
+
+    def check(self, command, arguments, output, receipt=None):
+        text = (PAYLOADS / 'deliver.sh').read_text()
+        code = re.search(r"^NODE_RECEIPT_PY='(.*?)^'$", text, re.S | re.M).group(1)
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / 'delivery.json'
+            cfg.write_text(json.dumps({'version': 1, 'node_binary_sha256': 'a' * 64, 'node_unit_sha256': 'b' * 64,
+                                       'command': command, 'arguments': arguments}))
+            work = Path(tmp) / 'work'; work.mkdir()
+            if output is not None:
+                (work / 'output.json').write_bytes(output if isinstance(output, bytes) else (json.dumps(output) + '\n').encode())
+            receipt = receipt if receipt is not None else {'stage': 'restored', 'daemon_restored': True, 'cli_exit': self.OK_EXIT}
+            (work / 'receipt.json').write_text(json.dumps(receipt))
+            r = subprocess.run(['/usr/bin/python3', '-I', '-B', '-c', code, str(cfg), str(work)],
+                               capture_output=True, text=True, timeout=30)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        f = dict(l.split('=', 1) for l in r.stdout.splitlines())
+        return f['node_receipt'], f['delivery_pass']
+
+    def test_each_command_needs_its_own_typed_receipt(self):
+        op, cs, ck, prep = '1' * 32, '2' * 64, '3' * 32, '4' * 32
+        cases = [
+            ('checkpoint-recovery-deliver', {'phase': 'resume-retirement', 'operation': op, 'command_sha256': cs},
+             {'version': 1, 'phase': 'resume-retirement', 'operation_id': op, 'command_sha256': cs, 'delivery_completed': True},
+             [('phase', 'resume-disposal'), ('operation_id', '9' * 32), ('command_sha256', '9' * 64), ('delivery_completed', False), ('version', 2)]),
+            ('checkpoint-transition-deliver', {'phase': 'transition-collect', 'operation': op, 'command_sha256': cs},
+             {'version': 1, 'phase': 'transition-collect', 'operation_id': op, 'command_sha256': cs, 'delivery_completed': True},
+             [('phase', 'transition-cleanup'), ('delivery_completed', None)]),
+            ('ordinary-resume-recovery-deliver', {'operation': op, 'command_sha256': cs},
+             {'version': 1, 'phase': 'ordinary-resume-recovery', 'operation_id': op, 'command_sha256': cs, 'delivery_completed': True},
+             [('phase', 'ordinary-resume-recovery-repair'), ('operation_id', '9' * 32)]),
+            ('checkpoint-transition-resume', {'checkpoint': ck, 'command_sha256': cs},
+             {'version': 1, 'checkpoint_id': ck, 'command_sha256': cs, 'delivery_completed': True},
+             [('checkpoint_id', '9' * 32), ('command_sha256', '9' * 64), ('delivery_completed', 'true')]),
+            ('checkpoint-transition-accept', {'preparation': prep, 'evidence_sha256': cs},
+             {'version': 1, 'preparation': {'id': prep, 'accepted_at': '2026-11-20T00:00:00Z'}, 'execution_authorized': False},
+             [('preparation', {'id': '9' * 32}), ('execution_authorized', True), ('preparation', prep)]),
+            ('checkpoint-transition-evidence', {'input_file': '/x/selectors.json'},
+             {'version': 1, 'evidence': {'machine_id': 'm'}, 'evidence_sha256': cs, 'policy_sha256': '5' * 64, 'execution_authorized': False},
+             [('evidence_sha256', 'X' * 64), ('policy_sha256', None), ('evidence', None), ('execution_authorized', None)]),
+        ]
+        for command, arguments, typed, wrong in cases:
+            self.assertEqual(self.check(command, arguments, typed), ('typed', 'true'), command)
+            for key, value in wrong:
+                bad = dict(typed)
+                if value is None: del bad[key]
+                else: bad[key] = value
+                self.assertEqual(self.check(command, arguments, bad), ('mismatch: fields differ from the request', 'false') if key != 'version'
+                                 else ('mismatch: not a version 1 object', 'false'), (command, key, value))
+
+    def test_absent_unparsable_or_unrestored_is_never_a_pass(self):
+        args = {'phase': 'transition-cleanup', 'operation': '1' * 32, 'command_sha256': '2' * 64}
+        typed = {'version': 1, 'phase': 'transition-cleanup', 'operation_id': '1' * 32, 'command_sha256': '2' * 64, 'delivery_completed': True}
+        c = 'checkpoint-transition-deliver'
+        self.assertEqual(self.check(c, args, None), ('absent', 'false'))
+        self.assertEqual(self.check(c, args, b''), ('absent', 'false'))
+        self.assertEqual(self.check(c, args, (json.dumps(typed) + '\n' + json.dumps(typed) + '\n').encode()),
+                         ('mismatch: not one JSON document', 'false'))
+        self.assertEqual(self.check(c, args, [typed]), ('mismatch: not a version 1 object', 'false'))
+        for receipt in ({'stage': 'daemon_start_intent', 'daemon_restored': False, 'cli_exit': self.OK_EXIT},
+                        {'stage': 'restored', 'daemon_restored': True, 'cli_exit': dict(self.OK_EXIT, ExecMainStatus='77', Result='exit-code')},
+                        {'stage': 'restored', 'daemon_restored': True, 'cli_exit': dict(self.OK_EXIT, ExecMainCode='2')},
+                        {'stage': 'restored', 'daemon_restored': True, 'cli_exit': None}, {}):
+            self.assertEqual(self.check(c, args, typed, receipt), ('typed', 'false'), receipt)
+
+    def test_payload_maps_a_zero_wrapper_exit_without_a_pass_to_4(self):
+        text = (PAYLOADS / 'deliver.sh').read_text()
+        self.assertIn('pass=$(python3 -I -B -c "$NODE_RECEIPT_PY" "$CFG" "$W" 2>/dev/null) || pass=\'delivery_pass=false\'', text)
+        self.assertIn('case "$pass" in *delivery_pass=true*) ;; *) [ "$rc" = 0 ] && rc=4 ;; esac', text)
+        self.assertLess(text.index('rc=4 ;; esac'), text.index('echo "tool_exit=$rc"'))
+        self.assertNotIn("'", re.search(r"^NODE_RECEIPT_PY='(.*?)^'$", text, re.S | re.M).group(1))
 
 
 class RunbookPins(unittest.TestCase):
