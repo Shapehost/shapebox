@@ -13,6 +13,7 @@ past the host check on the fresh-cycle relocated root (test_m3_lab02_fresh.Reloc
 with fakes for debugfs, gpgv and the builder.
 """
 import ast
+import base64
 import hashlib
 import json
 import os
@@ -112,9 +113,23 @@ class Validation(unittest.TestCase):
 
 class Pins(unittest.TestCase):
     def test_builder_input_pins_equal_the_repository_files(self):
-        for name in ('minimal-admission.sh', 'minimal-build.sh'):
+        for name in ('minimal-admission.sh', 'minimal-build.sh', 'minimal-verify.sh'):
             for var, path in BUILDER_INPUTS.items():
                 self.assertEqual(pin(name, var), sha(LAB / path), (name, var))
+        self.assertEqual(pin('minimal-verify.sh', 'BUSYBOX_SHA'), pin('minimal-admission.sh', 'BUSYBOX_SHA'))
+
+    def test_verify_binds_the_builders_copies_of_its_inputs(self):
+        builder = (LAB / 'build-linux-rootfs.sh').read_text()
+        # The candidate keeps the builder as build-script.sh and its siblings and BusyBox under their names.
+        self.assertIn('cp -- "$(readlink -f "$0")" "$run/build-script.sh"', builder)
+        for name in ('normalize-linux-ext4.py', 'verified_package_cache.py'):
+            self.assertIn('cp -- "$source_dir/%s" "$run/%s"' % (name, name), builder)
+        self.assertIn('for source in verified_snapshot_cache.py linux_snapshot_pins.json; do', builder)
+        self.assertIn('cp /usr/bin/busybox busybox', builder)
+        self.assertIn("for p in ('packages.tsv','guest-agent','busybox','build-script.sh','normalize-linux-ext4.py',", builder)
+        for marker in ('"$run/package-seed"', '> "$run/package-cache-provenance.json"', '> snapshot-cache-provenance.json',
+                       '> "$run/package-seed-staging.json"'):
+            self.assertIn(marker, builder)
 
     def test_host_pins_equal_the_builders_own(self):
         builder = (LAB / 'build-linux-rootfs.sh').read_text()
@@ -324,12 +339,19 @@ class RelocatedMinimal(Relocated):
         os.chmod(str(c), 0o700)
         guest = Path(self.tmp.name) / 'guest'
         files = {'root.ext4': b'r' * 20, 'data.ext4': b'd' * 10, 'guest-agent': agent, 'network-tool-versions.txt': b'ip 6\n',
-                 'ubuntu-SHA256SUMS': b's', 'ubuntu-SHA256SUMS.gpg': b'g', 'build.log': b'log'}
+                 'ubuntu-SHA256SUMS': b's', 'ubuntu-SHA256SUMS.gpg': b'g', 'build.log': b'log', 'busybox': b'busybox'}
+        copies = dict(BUILDER_INPUTS, BUSYBOX_SHA='busybox')
+        copies['BUILDER_SHA'] = 'build-script.sh'
+        for name in copies.values():
+            files.setdefault(name, name.encode())
         if not sums_extra:
             del files['network-tool-versions.txt']
         for name, data in files.items():
             (c / name).write_bytes(data)
-        m = dict(g3_manifest(), inputs={'guest-agent': sha(c / 'guest-agent')}) if manifest is None else manifest
+        self.vpins = [(pin('minimal-verify.sh', var), sha(c / name)) for var, name in copies.items()]
+        inputs = {n: sha(c / n) for n in ('build-script.sh', 'normalize-linux-ext4.py', 'guest-agent', 'busybox', 'packages.tsv')
+                  if (c / n).exists()}
+        m = dict(g3_manifest(), inputs=inputs) if manifest is None else manifest
         (c / 'build-manifest.json').write_text(json.dumps(m, indent=2) + '\n')
         (c / 'SHA256SUMS').write_text(''.join('%s  %s\n' % (sha(c / n), n) for n in files if n != 'build.log'))
         (c / 'exit-code').write_text(exit_code + '\n')
@@ -354,7 +376,8 @@ class RelocatedMinimal(Relocated):
 
     def verify(self, guest, agent=b'agent', **env):
         sizes = ("'2147483648 1073741824'", "'20 10'")
-        return self.send5('minimal-verify.sh', {'CANDIDATE': CAND, 'AGENT_SHA': hashlib.sha256(agent).hexdigest()}, pins=[sizes],
+        return self.send5('minimal-verify.sh', {'CANDIDATE': CAND, 'AGENT_SHA': hashlib.sha256(agent).hexdigest()},
+                          pins=[sizes] + self.vpins,
                           FAKE_GUEST=str(guest), FAKE_RELOC=str(self.root), **env)
 
     def test_verify_passes_a_good_candidate_and_prints_the_pins(self):
@@ -418,6 +441,35 @@ class RelocatedMinimal(Relocated):
         self.setUp()
         _, guest = self.candidate()
         self.assertIn('check_FAILED no_builder_unit_or_mount\n', self.verify(guest, FAKE_UNITS='agents-cloud-linux-image-x').stdout)
+        # Built by other builder bytes: the copies or the manifest's inputs differ from the pins.
+        for name in ('build-script.sh', 'normalize-linux-ext4.py', 'verified_package_cache.py', 'verified_snapshot_cache.py',
+                     'linux_snapshot_pins.json', 'busybox'):
+            self.tearDown()
+            self.setUp()
+            c, guest = self.candidate()
+            self.vpins = [p for p in self.vpins if p[1] != sha(c / name)]
+            result = self.verify(guest)
+            self.assertIn('check_FAILED builder_inputs_pinned\n', result.stdout, name)
+            self.assertTrue(result.stdout.rstrip().endswith('CANDIDATE_FAILED'), name)
+        for key in ('build-script.sh', 'normalize-linux-ext4.py', 'guest-agent', 'busybox'):
+            self.tearDown()
+            self.setUp()
+            c, guest = self.candidate()
+            m = json.loads((c / 'build-manifest.json').read_text())
+            m['inputs'][key] = 'f' * 64
+            (c / 'build-manifest.json').write_text(json.dumps(m))
+            result = self.verify(guest)
+            self.assertIn('check_FAILED manifest_inputs_pinned\n', result.stdout, key)
+            self.assertNotIn('check_FAILED manifest\n', result.stdout, key)
+        # A cache build, even one whose manifest is identical (package cache only).
+        for name in ('package-seed', 'package-seed-staging.json', 'package-cache-provenance.json', 'snapshot-cache-provenance.json'):
+            self.tearDown()
+            self.setUp()
+            c, guest = self.candidate()
+            (c / name).mkdir() if name == 'package-seed' else (c / name).write_text('{}')
+            result = self.verify(guest)
+            self.assertIn('check_FAILED no_cache\n', result.stdout, name)
+            self.assertTrue(result.stdout.rstrip().endswith('CANDIDATE_FAILED'), name)
 
     def test_verify_reads_only(self):
         c, guest = self.candidate()
@@ -425,6 +477,45 @@ class RelocatedMinimal(Relocated):
         self.verify(guest)
         after = {p: (p.stat().st_mtime_ns, p.read_bytes() if p.is_file() else None) for p in sorted(c.rglob('*'))}
         self.assertEqual(before, after)
+
+
+class RunbookMemoryGate(unittest.TestCase):
+    """E.2a's guest memory gate, run exactly as the runbook prints it (/usr/bin/python3 -I -c)."""
+
+    RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
+    MEMINFO = 'MemTotal:         480000 kB\nMemFree:           20000 kB\nMemAvailable:     300000 kB\n'
+    VMSTAT = 'nr_free_pages 5000\noom_kill 0\n'
+
+    def gate(self, stdout=None, record=None, **result):
+        code = re.search(r"/usr/bin/python3 -I -c '(import base64.*?)' \"\$E/guest-memory\.json\"",
+                         self.RUNBOOK.read_text(), re.S).group(1)
+        x = dict(status='completed', exit_code=0, timed_out=False, canceled=False, truncated=False,
+                 stdout=base64.b64encode((stdout if stdout is not None else self.MEMINFO + self.VMSTAT).encode()).decode())
+        x.update(result)
+        r = dict(dict(status='completed', result=x), **(record or {}))
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, 'guest-memory.json')
+            with open(path, 'w') as f:
+                json.dump(r, f)
+            return subprocess.run(['/usr/bin/python3', '-I', '-c', code, path], capture_output=True, text=True, timeout=30)
+
+    def test_passes_the_chosen_shape_with_headroom(self):
+        done = self.gate()
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(done.stdout.strip(), "mem_total_kib 480000 mem_available_kib 300000 oom_kill ['0']")
+        edge = self.MEMINFO.replace('480000', '524288').replace('300000', '131072')
+        self.assertEqual(self.gate(stdout=edge + self.VMSTAT).returncode, 0)
+
+    def test_fails_each_deviation(self):
+        cases = [dict(stdout=self.MEMINFO.replace('480000', '524289') + self.VMSTAT),   # not the 512 MiB shape
+                 dict(stdout=self.MEMINFO.replace('300000', '131071') + self.VMSTAT),   # < 128 MiB available
+                 dict(stdout=self.MEMINFO + self.VMSTAT.replace('oom_kill 0', 'oom_kill 1')),
+                 dict(stdout=self.MEMINFO + 'nr_free_pages 5000\n'),                   # no oom_kill line
+                 dict(stdout=self.MEMINFO.replace('MemAvailable', 'MemAvail') + self.VMSTAT),
+                 dict(exit_code=1), dict(status='failed'), dict(timed_out=True), dict(canceled=True), dict(truncated=True),
+                 dict(record={'status': 'running'})]
+        for kwargs in cases:
+            self.assertEqual(self.gate(**kwargs).returncode, 1, kwargs)
 
 
 if __name__ == '__main__':

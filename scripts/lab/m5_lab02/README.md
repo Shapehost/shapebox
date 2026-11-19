@@ -61,11 +61,12 @@ the stage and build payloads change lab02 (each refuses a rerun).
 | `minimal-stage.sh` | `REL`, `DAY` | mutating, refuses a rerun | creates `/opt/agents-cloud-lab/linux-build-$REL-$DAY` (root `0700`) for the five builder inputs |
 | `minimal-admission.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating (build stage only), idempotent | copies release A's `bin/guest-agent` into the stage; checks the six files and their pins, the 19 November teardown receipt, no M3/M5 installation path or unit, no builder unit, the builder's tools, host pins, keyring, base directory, 12 GiB free and 4 GiB available memory; `ADMISSION_OK` |
 | `minimal-build.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating, refuses a rerun (`build.started`) | runs `build-linux-rootfs.sh "$S/guest-agent" --network-rebind` once; `builder_exit=` |
-| `minimal-verify.sh` | `CANDIDATE`, `AGENT_SHA` | read-only | candidate checks (sums, agent, sizes, exact manifest, rebind unit and profile, file stream, no preview, the guest commands G8 needs, base and snapshot signatures) and the pins for the G3 pin PR; `CANDIDATE_OK` |
+| `minimal-verify.sh` | `CANDIDATE`, `AGENT_SHA` | read-only | candidate checks (sums, agent, the builder's copies of its pinned inputs and BusyBox and the manifest's `inputs` equal to the pins, no cache staging or provenance, sizes, exact manifest, rebind unit and profile, file stream, no preview, the guest commands G8 needs, base and snapshot signatures) and the pins for the G3 pin PR; `CANDIDATE_OK` |
 
 Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_minimal.py`
 (no network, no root; runs the payloads on the fresh-cycle relocated root with
-fakes for `debugfs`, `gpgv` and the builder).
+fakes for `debugfs`, `gpgv` and the builder, and runs the runbook's E.2a guest
+memory gate as printed).
 
 ## Observation payload tests
 

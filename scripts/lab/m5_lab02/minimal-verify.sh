@@ -6,7 +6,10 @@
 # Exit 0 only if every `check_ok` line printed: builder exit 0; root 0700; no
 # builder unit or mount; every SHA256SUMS row, including network-tool-versions.txt;
 # the SHA256SUMS agent row and the agent embedded in root.ext4 equal AGENT_SHA;
-# root.ext4/data.ext4 are 2 GiB/1 GiB; the manifest (every key but `inputs`) is
+# the builder's copies of its five inputs and BusyBox equal the pins of
+# minimal-admission.sh/minimal-build.sh, and so do the manifest's `inputs` (the
+# candidate came from exactly the pinned builder); no package or snapshot cache was
+# used; root.ext4/data.ext4 are 2 GiB/1 GiB; the manifest (every key but `inputs`) is
 # exactly the unqualified --network-rebind build of the pinned snapshot; the
 # guest-agent unit runs with --firecracker-network-rebind and the network profile
 # file is exact; guest-file-stream is enabled and no preview unit exists; the
@@ -27,6 +30,14 @@ esac
 C=/var/lib/agents-cloud/linux-images/$CANDIDATE
 [ -d "$C" ] && [ ! -L "$C" ] || refuse "$C missing"
 R=$C/root.ext4
+# The pins of minimal-admission.sh and minimal-build.sh (the builder copies its inputs
+# into the candidate as build-script.sh and under their own names, plus /usr/bin/busybox).
+BUILDER_SHA=572104edc6c9ae25b337f4fa829d46c31a25e901f0f796b6ff98731402daf250
+NORMALIZER_SHA=a4ac25cbcf1b2fe79d8fad833b1a7214b1e86507608777556fb459bbd06b3bf1
+PACKAGE_CACHE_SHA=3c9e7ff93563e6f238923d6af7a9ea2a894334ebd88ab9a5b93aa02cf80eb91e
+SNAPSHOT_CACHE_SHA=a0d86ede0f08ff4d959601fa26cdf16db39415da187882d34797fb043aaca74a
+SNAPSHOT_PINS_SHA=88e93f6a32f112a8af99ca1d570f55a9d57296256bb712c1602541b087989a2e
+BUSYBOX_SHA=dbac288c29ba568459550a2da9e7ae0ded6b1fc728ee9fad3044c44e62d6ac14
 # build-manifest.json without `inputs`; equal to CANDIDATE_MANIFEST in scripts/lab/m5_lab02_install.py.
 MANIFEST='{"base_url": "https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz", "data_bytes": 1073741824, "network_rebind_profile": {"capability": "network-rebind-v1", "dns": "1.1.1.1", "initial_rebind_sequence": 0, "interface": "eth0", "ipv6_disabled": true, "version": 1}, "qualified": false, "reproducibility_verified": false, "root_bytes": 2147483648, "snapshot_url": "https://snapshot.ubuntu.com/ubuntu/20261111T000000Z", "source_date_epoch": 1794355200, "version": 1}'
 PROFILE='{"version":1,"interface":"eth0","capability":"network-rebind-v1","dns":"1.1.1.1","ipv6_disabled":true,"initial_rebind_sequence":0}'
@@ -41,6 +52,15 @@ CHECK=no_builder_unit_or_mount check sh -c "[ -z \"\$(systemctl list-units --all
 CHECK=sha256sums_all check sh -c "cd '$C' && sha256sum -c --quiet --strict SHA256SUMS"
 CHECK=sums_network_tools_row check sh -c "awk '\$2==\"network-tool-versions.txt\" || \$2==\"*network-tool-versions.txt\" {f=1} END {exit !f}' '$C/SHA256SUMS'"
 CHECK=sums_agent_row check test "$(awk '$2=="guest-agent" || $2=="*guest-agent" {print $1}' "$C/SHA256SUMS")" = "$AGENT_SHA"
+CHECK=builder_inputs_pinned check sh -c "printf '%s\n' '$BUILDER_SHA  $C/build-script.sh' '$NORMALIZER_SHA  $C/normalize-linux-ext4.py' \
+  '$PACKAGE_CACHE_SHA  $C/verified_package_cache.py' '$SNAPSHOT_CACHE_SHA  $C/verified_snapshot_cache.py' \
+  '$SNAPSHOT_PINS_SHA  $C/linux_snapshot_pins.json' '$BUSYBOX_SHA  $C/busybox' | sha256sum -c --strict --quiet -"
+CHECK=manifest_inputs_pinned check python3 -I -c 'import json,sys
+i=json.load(open(sys.argv[1])).get("inputs")
+want=dict(zip(("build-script.sh","normalize-linux-ext4.py","guest-agent","busybox"),sys.argv[2:]))
+sys.exit(0 if isinstance(i,dict) and all(i.get(k)==v for k,v in want.items()) else 1)' "$C/build-manifest.json" "$BUILDER_SHA" "$NORMALIZER_SHA" "$AGENT_SHA" "$BUSYBOX_SHA"
+# A cache build leaves its staging or provenance file in the candidate (build-linux-rootfs.sh).
+CHECK=no_cache check sh -c "for f in package-seed package-seed-staging.json package-cache-provenance.json snapshot-cache-provenance.json; do [ ! -e '$C'/\$f ] && [ ! -L '$C'/\$f ] || exit 1; done"
 CHECK=image_sizes check test "$(stat -c '%s' "$C/root.ext4") $(stat -c '%s' "$C/data.ext4")" = '2147483648 1073741824'
 CHECK=embedded_agent check test "$(debugfs -R 'cat /usr/local/bin/guest-agent' "$R" 2>/dev/null | sha256sum | cut -d' ' -f1)" = "$AGENT_SHA"
 CHECK=manifest check python3 -I -c 'import json,sys

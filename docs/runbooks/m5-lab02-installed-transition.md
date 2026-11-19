@@ -310,7 +310,12 @@ send "$E/minimal-verify" "$E/minimal-verify.sh"               # must end CANDIDA
 - `minimal-verify.sh` (read-only) checks: builder exit 0; root `0700`; no
   builder unit or mount; every `SHA256SUMS` row, including
   `network-tool-versions.txt`; the agent row and the agent embedded in
-  `root.ext4` equal `AGENT`; `root.ext4`/`data.ext4` are 2 GiB/1 GiB; the
+  `root.ext4` equal `AGENT`; the builder's copies of its five inputs
+  (`build-script.sh` and the four siblings) and of BusyBox equal the pins of
+  the admission and build payloads, and so do the manifest's `inputs` (so the
+  candidate came from exactly the pinned builder, not only a builder that writes
+  the same manifest); no package or snapshot cache staging or provenance file
+  (a package-cache-only build writes the same manifest); `root.ext4`/`data.ext4` are 2 GiB/1 GiB; the
   manifest (every key but `inputs`) equals the G3 tool's `CANDIDATE_MANIFEST`
   (unqualified, `--network-rebind` profile, pinned base and snapshot, no
   preview, no cache); the guest-agent unit's `ExecStart` carries
@@ -327,11 +332,18 @@ send "$E/minimal-verify" "$E/minimal-verify.sh"               # must end CANDIDA
 The candidate is **unqualified** until D.7. Its qualification on lab02 is:
 `minimal-verify.sh` (inputs and content), then D.7's automatic qualification
 (the helper boots exactly the template shape from the smoke profile, runs its
-guest probes and records `NetworkRebind`; the node becomes Ready only if it
-passes), then E.2/E.2a (G8 probe and guest memory headroom in the source
+guest probes and records `NetworkRebind` in its evidence; the node becomes
+Ready only if it passes), then E.2/E.2a (G8 probe and guest memory headroom in the source
 machine). The artifact policy (D.7) registers the candidate's `rootfs` and
 `data_disk` hashes, copied from the `minimal-verify.sh` output, never typed;
 policy B (H.4) differs only in `helper`.
+
+Qualification **records** `NetworkRebind` but does not require it
+(`runner_linux.go:322` sets it from the guest's `ready` capabilities; no
+check refuses a qualification without it). A candidate whose agent lacked the
+flag would still reach Ready and be refused only at E.4 (`ErrNoCapacity`,
+before any change). `minimal-verify.sh`'s `rebind_unit` and `rebind_profile`
+checks are therefore the guard, before anything is installed.
 
 ## Minimal profile (M5-H3) and the dedicated disk (M5-H11)
 
@@ -354,7 +366,7 @@ each field is set to its floor:
 | --- | --- | --- |
 | `disk_mib` | **3072** | Hard floor for this image: the helper refuses a machine whose `root.ext4` + `data.ext4` exceed `disk_mib` (`validateDiskArtifactBudget`, `internal/hostruntime/artifact_bounds.go:26-41`), and the reviewed builder makes them exactly 2 GiB + 1 GiB (`build-linux-rootfs.sh` `truncate -s`, asserted by `linux_product_fixture.py` and the G3 manifest check). Going lower means a builder revision (below). |
 | `snapshot_mib` | **512** | Only offline persistent snapshots use it (`persistent_linux.go:45`); the proof takes none. Its floor is the qualification reserve, which must equal `M` (`qualification_lane.go:333`) and must hold the qualification artifacts: 177 MiB of lane journal and provenance + root + data + kernel + jailer + Firecracker twice (`qualificationArtifactsFit`, `qualification_lane.go:114-127`). With `R = 3584` that leaves 335 MiB for kernel + jailer + 2 × Firecracker. The G3 tool measures it on lab02 from the real files (`preflight` prints `qualification_fit_mib`; `node-prepare` refuses before any change if it does not fit). 256 would leave 79 MiB and save 1 GiB of image. |
-| `memory_mib` | **512** | The product floor is 128 (`Shape.Valid`). The image's default is 1024 (`linux_product_fixture.py`). The guest is Ubuntu 24.04 userspace: systemd as PID 1, udev, journald (volatile, capped at 32 MiB by the builder), two static Go guest-agent processes (control on vsock 1024, and `--file-stream`), and during the proof the G8 unit (`MemoryMax` 32 MiB) and short exec shells; kernel 6.1 with Firecracker's config. No footprint measurement of this image exists in the repository, so 512 keeps about 2× headroom over a typical footprint of that set (an estimate, 150–250 MiB) for page cache and exec. Lower buys little: `disk_mib` dominates `c`, so 384 saves 2 GiB of image and 256 saves 3 GiB (≤ 5 %). Every capture also writes `memory_mib` bytes, so 512 halves each memory copy in the I timing budget. It is **measured before any irreversible step**: D.7's qualification boots exactly this shape (`runner_linux.go:270`) and must pass for Ready, and E.2a reads the running source guest's `MemAvailable` and `oom_kill`. |
+| `memory_mib` | **512** | The product floor is 128 (`Shape.Valid`). The image's default is 1024 (`linux_product_fixture.py`). The guest is Ubuntu 24.04 userspace: systemd as PID 1, udev, journald (volatile, capped at 32 MiB by the builder), two static Go guest-agent processes (control on vsock 1024, and `--file-stream`), and during the proof the G8 unit (`MemoryMax` 32 MiB) and short exec shells; kernel 6.1 with Firecracker's config. No guest footprint measurement of this image exists in the repository (review, 19 November): the 16 November minimal candidate was never booted (`candidate-YtRcg9uJ-verified.json`, `inner_microvm_boot_performed: false`), the M2 256 MiB runtime was a different, 256 MiB-disk image, and the only related figure is host-side: the restored VMM cgroup's `memory.current` of 23–89 MB shortly after resuming a 1024 MiB guest of the qualified Ubuntu base ([M0 baseline](../reports/m0-baseline-and-compatibility-2026-11-17.md#cpu-and-ram), pages touched since the restore, a lower bound, not the guest's use). So 512 keeps about 2× headroom over a typical footprint of that set (an estimate, 150–250 MiB) for page cache and exec. Lower buys little: `disk_mib` dominates `c`, so 384 saves 2 GiB of image and 256 saves 3 GiB (≤ 5 %). Every capture also writes `memory_mib` bytes, so 512 halves each memory copy in the I timing budget. It is **measured before any irreversible step**: D.7's qualification boots exactly this shape (`runner_linux.go:270`) and must pass for Ready, and E.2a reads the running source guest's `MemAvailable` and `oom_kill`. |
 | `overhead_mib` | 512 | Host-side VMM allowance in the memory budget; no effect on disk. The product fixture's value; not lowered. |
 | `vcpus`, `pids_max` | 1, 64 | The minimal image's product values; no effect on disk. The host check `fleet vCPUs + reserve vCPUs ≤ host CPUs` holds (1 + 1 ≤ 4). |
 
@@ -388,21 +400,22 @@ For the chosen shape: `M` = 3072 + 512 = 3584, `c` = 512 + 3072 + 64 = 3648,
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | Desktop 2 / 2048 + 512 / 6144 / 6144 (not used) | 8256 | 12288 | 61824 | 155136 | 160768 | 166 | 179 |
 | Minimal image default 1 / 1024 + 512 / 3072 / 3072 | 4160 | 6144 | 31104 | 79360 | 81920 | 88 | 100 |
-| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 77 | 90 |
-| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **71 (recommend 72)** | 83 |
-| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 68 | 80 |
+| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 78 | 90 |
+| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **72** | 84 |
+| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 69 | 81 |
 
 CP memory capacity is `memory_mib + overhead_mib` = 1024 MiB (2560 for the
 desktop); the qualification reserve is 1 vCPU / 1024 MiB / 3584 MiB.
 
 **Recommended `SIZE_GIB` = 72.** That holds the 64 GiB image, a 4 GiB floor and
-about 2 GiB of spare after ext4 metadata. It assumes the dedicated-disk change
+about 1.7 GiB of spare after ext4 metadata (71 would leave 0.75 GiB, below the
+table's 1 GiB spare). It assumes the dedicated-disk change
 to `data-fs` (M5-H11 tooling; this PR does not change `data-fs`) measures free
 space on the new mount, not on `/opt/agents-cloud-lab`'s root ext4, and uses a
 floor of at most 4 GiB there: nothing else writes to that disk and the fully
 allocated image cannot grow. If that change keeps G3's 16 GiB
 `HOST_FREE_FLOOR_MIB`, use `SIZE_GIB` = 84 instead; a disk of exactly 80 GiB
-fits neither (64 + 16 GiB plus metadata). If the coordinator wants the
+does not hold the image with the 16 GiB floor (64 + 16 GiB plus metadata). If the coordinator wants the
 1024 MiB fallback to need no new disk, use 78. Each GiB of `SIZE_GIB` is a
 fully allocated GiB on the parent, which had about 11.6 GiB above its 100 GiB
 reserve on 16 November before the 15.56 GiB Docker cleanup (PR #490); the
@@ -434,7 +447,7 @@ shape):
 | Node `desktop_relay: true` | — | unchanged; a node setting, harmless with no desktop guest |
 | G4 (#483) fault | — | confirmed shape-agnostic: `fault-quota-set.sh` reads `memory_mib` and `disk_mib` from the checkpoint's manifest (`need` = 3648 MiB, limit 1824 MiB, pre-claim floor 2 × 3648 + 768 = 8064 MiB, far below the lab XFS free space) |
 | G5 (#487) observation | — | no shape assumption; `observe-qualification.sh` will show reserve 1 / 1024 / 3584 and capacity 1 / 1024 / 25472, `observe-ownership.sh` manifest resources `memory_mib=512 … disk_mib=3072` |
-| G7 (#492) delivery and handoff | — | no shape or image assumption: `handoff-stage.sh` pins the installed `smoke-profile.json` from current bytes. It must keep doing so (never a desktop path or shape), and W3's measured `delivery_wall_ms` is on the minimal machine. The wrappers still import `desktop_fixture` through `persistent_user_workflow` (code only) |
+| G7 (#492) delivery and handoff | — | no shape or image assumption: `handoff-stage.sh` pins the installed `smoke-profile.json` from current bytes. It must keep doing so (never a desktop path or shape), and W3's measured `delivery_wall_ms` is on the minimal machine. Since #492's review both wrappers import only the standard library (their own closure), so no desktop module is involved |
 | G8 continuity probe | "present in the release guest images" | needs `bash`, coreutils, `systemd-run`, `systemctl`: `minimal-verify.sh` checks each in the candidate; the unit's `MemoryMax` 32 MiB fits |
 | G14 driver | launch allowance for the "full-disk target copy" of the desktop | memory copy 512 MiB, disks reflinked; the allowance is measured as before |
 | G15 | helper checks 4 vCPU / 5120 MiB against 2 / 2560 | 2 vCPU / 2048 MiB against 1 / 1024; a fix that doubles the fleet's compute still fits the host (2 + 1 ≤ 4 CPUs, 6 GiB runtime budget) |
@@ -502,7 +515,7 @@ M5 uses no browser stream. Keep the Mac awake (`caffeinate`) for each window.
 in the fresh cycle (`TOOLS`, `Q`, `U`, `PO`, `compose`, `send`). New:
 
 ```bash
-X5=$K/scripts/lab/m5_lab02          # [G5][G7] M5 payloads (G7: deliver.sh, delivery-stage.sh, handoff-*.sh)
+X5=$K/scripts/lab/m5_lab02          # [G5][G7][G16] M5 payloads (G7: deliver.sh, delivery-stage.sh, handoff-*.sh; G16: minimal-*.sh)
 DT=$(shasum -a 256 "$K/scripts/lab/checkpoint_transition_delivery.py" | cut -c1-64)   # = its pin row
 HT=$(shasum -a 256 "$K/scripts/lab/checkpoint_transition_handoff.py" | cut -c1-64)    # = its pin row
 DAY_D=<YYYYMMDD of F.0, the delivery staging; kept for W3-W5>
@@ -753,11 +766,13 @@ printf '%s' '{"argv":["/usr/bin/cat","/proc/meminfo","/proc/vmstat"],"env":[],"c
 r=json.load(open(sys.argv[1])); x=r["result"]; t=base64.b64decode(x["stdout"]).decode()
 v={k:int(n) for k,n in re.findall(r"^(MemTotal|MemAvailable):\s+(\d+) kB$",t,re.M)}; o=re.findall(r"^oom_kill (\d+)$",t,re.M)
 print("mem_total_kib",v.get("MemTotal"),"mem_available_kib",v.get("MemAvailable"),"oom_kill",o)
-ok=r["status"]=="completed" and x["exit_code"]==0 and not x["truncated"] and v.get("MemTotal",0)<=524288 and v.get("MemAvailable",0)>=131072 and o==["0"]
+ok=r["status"]==x["status"]=="completed" and x["exit_code"]==0 and x["timed_out"] is x["canceled"] is x["truncated"] is False and v.get("MemTotal",0)<=524288 and v.get("MemAvailable",0)>=131072 and o==["0"]
 sys.exit(0 if ok else 1)' "$E/guest-memory.json"; echo "memory_gate=$?"
 ```
 
-Pass: `exec_exit=0`, `memory_gate=0`: the exec completed, `MemTotal` at most
+Pass: `exec_exit=0`, `memory_gate=0`: the exec completed (record and result
+`completed`, exit 0, not timed out, canceled or truncated, as `m5_continuity.py`
+requires), `MemTotal` at most
 512 MiB (the guest really runs the chosen shape), `MemAvailable` at least
 128 MiB with the probe unit running, and the kernel's `oom_kill` counter 0. A
 failure stops before E.4 (nothing irreversible has happened): settle the
@@ -1136,6 +1151,12 @@ restore's guest clock synchronisation, not continuity: every checkpoint
 restore resets the guest clock to the host's
 (`internal/hostruntime/persistent_linux.go:379-388`). Any other result is the
 J.2 continuity failure of the stop list.
+
+J.2a. Guest memory after the transition (evidence, not a gate): repeat E.2a's
+two commands with `--request m5-$DAY-meminfo-2` into `$E/guest-memory-2.json`
+and record the printed line. The successor runs the source's memory image, so
+E.2a's headroom carries over; an `oom_kill` above 0 here is a finding for the
+report (and J.2 shows whether it hit the probe unit), not a settlement.
 
 J.3. Ordinary observation: within 2 minutes, `vmctl user machines` shows the
 machine `running` on the current operation, and `observe-holds.sh` shows the
