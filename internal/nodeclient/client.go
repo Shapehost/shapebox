@@ -124,7 +124,55 @@ type Client struct {
 	qualificationLookup       QualificationLookup
 	qualificationFence        QualificationFence
 	helperProbe               HelperProbe
-	mu                        sync.Mutex
+
+	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
+	// holding one listed below it. The worker locks above (publicationRestoreMu,
+	// checkpointMu, snapshotMu, publicationMu, fileMu, execMu, execJobMu) rank
+	// above lifecycleMu: a worker may enter lifecycle bookkeeping (for example
+	// prepareCheckpointResume) but lifecycle code never takes a worker lock.
+	//
+	//   lifecycleMu      serializes lifecycle commands (RuntimeCommand,
+	//                    StopRuntime, DeleteRuntime, ReceiveCommand, ...)
+	//                    and guards the durable command inbox and assignment
+	//                    journals (stop, deletion, runtime-report records). It
+	//                    may be held across helper and control-plane calls,
+	//                    up to a 140 s runtime start.
+	//   identityMu       serializes identity changes: enrollment, certificate
+	//                    rotation, certificate recovery. Held across their
+	//                    control-plane calls.
+	//   heartbeatMu      serializes heartbeats, so sequence numbers reach the
+	//                    control plane in order. Held across the whole
+	//                    heartbeat, including qualification.
+	//   qualificationMu  serializes qualification renewal and explicit
+	//                    recovery, so two renewals never overlap. Held across
+	//                    the smoke microVM (up to 150 s).
+	//   mu               guards state, lock, the hook fields, the cursors and
+	//                    qualificationEpoch. Held only for memory access and
+	//                    local writes (save's fsync, journal files); never
+	//                    across network, helper or VM work. Work done
+	//                    unlocked commits only if the state it started from is
+	//                    unchanged (commitQualification, installRotation,
+	//                    enroll); otherwise it returns errStateChanged.
+	//   leaf locks       relays.mu and the per-relay stream locks.
+	//
+	// Relays, the relay identity watcher and the short worker snapshots take
+	// only mu, so they never wait for lifecycle, identity, heartbeat or
+	// qualification work. Per-request relay identity checks take no lock
+	// (nodeIdentity).
+	//
+	// Hooks read under lifecycleMu are set under lifecycleMu and mu
+	// (setLifecycleHook); every hook may be read under mu. lock is cleared only
+	// by Close, which holds every lock above, so it may be read under any of
+	// them. cfg, rootPEM and nodeCA do not change once work starts (tests adjust
+	// cfg under mu before starting it).
+	lifecycleMu     sync.Mutex
+	identityMu      sync.Mutex
+	heartbeatMu     sync.Mutex
+	qualificationMu sync.Mutex
+	mu              sync.Mutex
+	// qualificationEpoch counts commits to state.Qualification (guarded by mu).
+	qualificationEpoch uint64
+
 	cfg                       Config
 	state                     state
 	rootPEM, nodeCA           []byte
@@ -342,7 +390,18 @@ func (c *Client) publishNodeIDLocked() {
 	id := c.state.NodeID
 	c.nodeIdentity.Store(&id)
 }
+// Close waits for in-flight lifecycle, identity, heartbeat and qualification
+// work, so the state-directory lock is never released under a running
+// operation.
 func (c *Client) Close() {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
+	c.heartbeatMu.Lock()
+	defer c.heartbeatMu.Unlock()
+	c.qualificationMu.Lock()
+	defer c.qualificationMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.lock != nil {
@@ -400,6 +459,29 @@ func (c *Client) save() error {
 	defer dir.Close()
 	return dir.Sync()
 }
+// errStateChanged means work done without mu found the state it started from
+// changed before it could commit; the result was discarded. It is retryable.
+var errStateChanged = errors.New("node state changed during unlocked work; result discarded")
+
+// nodeID reads the installed node identity under a short mu hold. Callers must
+// not hold mu.
+func (c *Client) nodeID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.state.NodeID
+}
+
+// setLifecycleHook installs a hook read by lifecycle code under lifecycleMu.
+func (c *Client) setLifecycleHook(set func()) {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	set()
+}
+
+// httpClient reads the installed identity; the caller holds mu. post takes the
+// snapshot itself and must be called without mu.
 func (c *Client) httpClient(withIdentity bool) (*http.Client, *http.Transport, error) {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(c.rootPEM) {
@@ -424,7 +506,11 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 	if err != nil || len(data) > requestLimit {
 		return errors.New("invalid request size")
 	}
+	// Snapshot the identity under mu, then release it for the network call.
+	// A caller still holding mu deadlocks here, by design.
+	c.mu.Lock()
 	client, tr, err := c.httpClient(identity)
+	c.mu.Unlock()
 	if err != nil {
 		return err
 	}
@@ -456,17 +542,26 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 	return nil
 }
 func (c *Client) Enroll(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.enrollLocked(ctx)
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
+	return c.enroll(ctx)
 }
-func (c *Client) enrollLocked(ctx context.Context) error {
+
+// enroll redeems the ticket without holding mu. The caller holds identityMu.
+// The issued identity is installed only if the node is still unenrolled with
+// the CSR that was redeemed.
+func (c *Client) enroll(ctx context.Context) error {
+	c.mu.Lock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return errors.New("client closed")
 	}
 	if len(c.state.CertificatePEM) > 0 || c.state.NodeID != "" {
+		c.mu.Unlock()
 		return errors.New("node identity already assigned; explicit recovery required")
 	}
+	csrPEM, keyPEM := c.state.CSRPEM, c.state.KeyPEM
+	c.mu.Unlock()
 	ticket, err := readNodeSecret(c.cfg.TicketFile)
 	if err != nil {
 		return err
@@ -478,7 +573,7 @@ func (c *Client) enrollLocked(ctx context.Context) error {
 		CAPEM          string    `json:"ca_pem"`
 		ExpiresAt      time.Time `json:"expires_at"`
 	}
-	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(c.state.CSRPEM)}, &result, false); err != nil {
+	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(csrPEM)}, &result, false); err != nil {
 		return err
 	}
 	expectedCA, _ := pem.Decode(c.nodeCA)
@@ -504,33 +599,51 @@ func (c *Client) enrollLocked(ctx context.Context) error {
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+result.NodeID || len(result.NodeID) != 32 || leaf.IsCA {
 		return errors.New("issued node identity mismatch")
 	}
-	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), c.state.KeyPEM); err != nil {
+	if _, err = tls.X509KeyPair([]byte(result.CertificatePEM), keyPEM); err != nil {
 		return errors.New("issued key mismatch")
 	}
 	if c.cfg.ExpectedNodeID != "" && result.NodeID != c.cfg.ExpectedNodeID {
 		return errors.New("issued node differs from expected identity")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil || len(c.state.CertificatePEM) > 0 || c.state.NodeID != "" || !bytes.Equal(c.state.CSRPEM, csrPEM) || !bytes.Equal(c.state.KeyPEM, keyPEM) {
+		return errStateChanged
 	}
 	c.state.NodeID = result.NodeID
 	c.publishNodeIDLocked()
 	c.state.CertificatePEM = []byte(result.CertificatePEM)
 	return c.save()
 }
+
+// Heartbeat holds heartbeatMu for the whole call, so sequence numbers reach the
+// control plane in order, and mu only to advance and persist the sequence. The
+// helper probe, generation validation, control-plane call and qualification
+// all run without mu.
 func (c *Client) Heartbeat(ctx context.Context) error {
+	c.heartbeatMu.Lock()
+	defer c.heartbeatMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return errors.New("client closed")
 	}
 	if len(c.state.CertificatePEM) == 0 {
+		c.mu.Unlock()
 		return errors.New("node is not enrolled")
 	}
 	if c.state.Sequence == math.MaxInt64 {
+		c.mu.Unlock()
 		return errors.New("heartbeat sequence exhausted")
 	}
 	c.state.Sequence++
 	if err := c.save(); err != nil {
+		c.mu.Unlock()
 		return err
 	}
+	sequence, node := c.state.Sequence, c.state.NodeID
+	probe, generationProbe, smoke := c.helperProbe, c.generationProbe, c.qualificationSmoke
+	c.mu.Unlock()
 	caps := map[string]any{"os": runtime.GOOS, "arch": runtime.GOARCH, "logical_cpus": runtime.NumCPU(), "reported_only": true}
 	if info, err := os.Stat("/dev/kvm"); err == nil {
 		caps["kvm_device_present"] = info.Mode()&os.ModeCharDevice != 0
@@ -538,15 +651,15 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		caps["kvm_device_present"] = false
 	}
 	if c.cfg.HelperSocket != "" {
-		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, c.helperProbe)
+		caps["helper_observation"] = observeHelper(ctx, c.cfg.HelperSocket, probe)
 	}
 	var generation string
 	var generationErr error
 	if c.cfg.AutoQualification {
-		if c.generationProbe == nil || c.qualificationSmoke == nil || caps["helper_observation"].(helperObservation).PreflightStatus != "PreflightPassed" {
+		if generationProbe == nil || smoke == nil || caps["helper_observation"].(helperObservation).PreflightStatus != "PreflightPassed" {
 			generationErr = errors.New("qualification helper unavailable")
 		} else {
-			g, e := c.generationProbe(ctx, c.cfg.HelperSocket)
+			g, e := generationProbe(ctx, c.cfg.HelperSocket)
 			if e != nil || !g.Valid() || !g.RestrictedNetwork || g.Generation.PreflightPolicySHA256 == "" {
 				generationErr = errors.New("complete qualification profile unavailable")
 			} else {
@@ -562,17 +675,17 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		State             string `json:"state"`
 		Sequence          int64  `json:"sequence"`
 	}
-	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": c.state.Sequence, "capabilities": caps}, &result, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, &result, true); err != nil {
 		return err
 	}
-	if result.ID != c.state.NodeID || result.Sequence != c.state.Sequence || (result.State != "Validating" && result.State != "Ready") {
+	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")
 	}
 	if c.cfg.AutoQualification {
 		if generationErr != nil {
 			return qualificationHeartbeatError(&RequestError{Retryable: true})
 		}
-		return qualificationHeartbeatError(c.qualifyLocked(ctx, generation, result.LinuxSmokeCurrent))
+		return qualificationHeartbeatError(c.qualify(ctx, generation, result.LinuxSmokeCurrent))
 	}
 	return nil
 }
@@ -581,14 +694,18 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 // identities must still match their pinned issuer/key and validity; failures do
 // not discard state or redeem a new ticket. Revocation is enforced by heartbeat.
 func (c *Client) EnsureEnrolled(ctx context.Context) error {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return errors.New("client closed")
 	}
 	if len(c.state.CertificatePEM) == 0 {
-		return c.enrollLocked(ctx)
+		c.mu.Unlock()
+		return c.enroll(ctx)
 	}
+	defer c.mu.Unlock()
 	if c.cfg.ExpectedNodeID != "" && c.state.NodeID != c.cfg.ExpectedNodeID {
 		return errors.New("installed node differs from expected identity")
 	}

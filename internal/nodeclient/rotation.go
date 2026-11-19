@@ -23,7 +23,13 @@ type RequestError struct {
 }
 
 func (e *RequestError) Error() string { return "control-plane request failed" }
-func Retryable(err error) bool        { var e *RequestError; return errors.As(err, &e) && e.Retryable }
+
+// Retryable reports a retryable control-plane failure, or a result discarded
+// because the state it started from changed (errStateChanged).
+func Retryable(err error) bool {
+	var e *RequestError
+	return (errors.As(err, &e) && e.Retryable) || errors.Is(err, errStateChanged)
+}
 
 type pendingRotation struct {
 	Key            string `json:"key"`
@@ -143,75 +149,108 @@ func (c *Client) Rotate(ctx context.Context) error {
 }
 
 // installRotation returns the installed certificate awaiting acknowledgement.
+// It holds identityMu throughout and mu only for local state: the issuance
+// request runs unlocked, and its result is installed only if the same pending
+// rotation is still staged and not yet installed.
 func (c *Client) installRotation(ctx context.Context) ([]byte, error) {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return nil, errors.New("client closed")
 	}
 	if len(c.state.CertificatePEM) == 0 {
+		c.mu.Unlock()
 		return nil, errors.New("node not enrolled")
 	}
 	if c.state.Pending == nil {
 		old, err := fingerprint(c.state.CertificatePEM)
 		if err != nil {
+			c.mu.Unlock()
 			return nil, err
 		}
 		key, csr, err := nodepki.GenerateKeyCSR()
 		if err != nil {
+			c.mu.Unlock()
 			return nil, err
 		}
 		var id [16]byte
 		if _, err = rand.Read(id[:]); err != nil {
+			c.mu.Unlock()
 			return nil, err
 		}
 		c.state.Pending = &pendingRotation{Key: hex.EncodeToString(id[:]), KeyPEM: key, CSRPEM: csr, OldFingerprint: old}
 	}
 	// Repeat the durable write on every retry, including a previous fsync failure.
 	if err := c.save(); err != nil {
+		c.mu.Unlock()
 		return nil, err
 	}
 	p := c.state.Pending
-	if !p.Installed {
-		var result issuedIdentity
-		if err := c.post(ctx, "/v1/nodes/rotate", map[string]string{"rotation_key": p.Key, "csr_pem": string(p.CSRPEM)}, &result, true); err != nil {
-			return nil, err
-		}
-		if err := c.validateIssued(result, p.KeyPEM); err != nil {
-			return nil, err
-		}
-		c.state.KeyPEM = p.KeyPEM
-		c.state.CSRPEM = p.CSRPEM
-		c.state.CertificatePEM = []byte(result.CertificatePEM)
-		p.Installed = true
-		if err := c.save(); err != nil {
-			return nil, err
-		}
+	if p.Installed {
+		defer c.mu.Unlock()
+		return append([]byte(nil), c.state.CertificatePEM...), nil
+	}
+	rotationKey, keyPEM, csrPEM := p.Key, p.KeyPEM, p.CSRPEM
+	c.mu.Unlock()
+	var result issuedIdentity
+	if err := c.post(ctx, "/v1/nodes/rotate", map[string]string{"rotation_key": rotationKey, "csr_pem": string(csrPEM)}, &result, true); err != nil {
+		return nil, err
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.lock == nil || c.state.Pending != p || p.Installed || p.Key != rotationKey {
+		return nil, errStateChanged
+	}
+	if err := c.validateIssued(result, keyPEM); err != nil {
+		return nil, err
+	}
+	c.state.KeyPEM = p.KeyPEM
+	c.state.CSRPEM = p.CSRPEM
+	c.state.CertificatePEM = []byte(result.CertificatePEM)
+	p.Installed = true
+	if err := c.save(); err != nil {
+		return nil, err
 	}
 	return append([]byte(nil), c.state.CertificatePEM...), nil
 }
 
+// acknowledgeRotation clears the installed rotation after the control plane
+// acknowledged it. The acknowledgement request runs without mu; the pending
+// record is cleared only if it is still the one acknowledged.
 func (c *Client) acknowledgeRotation(ctx context.Context) error {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return errors.New("client closed")
 	}
 	p := c.state.Pending
 	if p == nil {
+		c.mu.Unlock()
 		return nil
 	}
 	if !p.Installed {
+		c.mu.Unlock()
 		return errors.New("rotation not installed")
 	}
+	rotationKey := p.Key
+	c.mu.Unlock()
 	var result struct {
 		Acknowledged bool `json:"acknowledged"`
 	}
-	if err := c.post(ctx, "/v1/nodes/rotate/ack", map[string]string{"rotation_key": p.Key}, &result, true); err != nil {
+	if err := c.post(ctx, "/v1/nodes/rotate/ack", map[string]string{"rotation_key": rotationKey}, &result, true); err != nil {
 		return err
 	}
 	if !result.Acknowledged {
 		return errors.New("rotation not acknowledged")
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Pending != p {
+		return errStateChanged
 	}
 	c.state.Pending = nil
 	if err := c.save(); err != nil {

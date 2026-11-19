@@ -26,9 +26,7 @@ type checkpointRecoveryRequest struct {
 type CheckpointRecoveryObserver func(context.Context, string, hostruntime.CheckpointRecoveryProbe, executiongrant.Grant) (hostruntime.CheckpointRecoveryProbeResult, error)
 
 func (c *Client) SetCheckpointRecoveryObserver(observer CheckpointRecoveryObserver) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.checkpointRecoveryObserver = observer
+	c.setLifecycleHook(func() { c.checkpointRecoveryObserver = observer })
 }
 
 // Called after ordinary reconciliation. An explicit helper Inspect
@@ -46,8 +44,8 @@ func (c *Client) observeFailedCheckpoint(ctx context.Context, command machines.C
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	if c.runtimeInspect == nil || c.cfg.HelperSocket == "" {
 		return errors.New("checkpoint recovery inspection unavailable")
 	}

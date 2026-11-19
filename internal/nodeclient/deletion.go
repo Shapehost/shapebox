@@ -17,9 +17,7 @@ import (
 type RuntimeDelete func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.DeleteReceipt, error)
 
 func (c *Client) SetRuntimeDelete(f RuntimeDelete) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.runtimeDelete = f
+	c.setLifecycleHook(func() { c.runtimeDelete = f })
 }
 
 type deletionState struct {
@@ -179,8 +177,8 @@ func (c *Client) flushDeletion(ctx context.Context, s deletionState, command mac
 	return s, c.saveDeletion(s)
 }
 func (c *Client) DeleteRuntime(ctx context.Context, operation string) (machines.DeletionCompletion, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	var empty machines.DeletionCompletion
 	if c.lock == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(operation) {
 		return empty, errors.New("invalid deletion configuration")

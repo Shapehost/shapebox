@@ -129,41 +129,146 @@ func (c *Client) validateQualification() error {
 	}
 	return nil
 }
-func (c *Client) qualifyLocked(ctx context.Context, generation string, current bool) error {
-	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
-	defer cancel()
+// qualificationView is what unlocked qualification work reads: a shallow copy
+// of the installed progress taken under mu, the epoch it was taken at, and the
+// hooks and identity in force then. Committed progress is never mutated through
+// its pointer fields (they are replaced), so the copy is safe to read unlocked.
+type qualificationView struct {
+	progress         qualificationProgress
+	epoch            uint64
+	node, socket     string
+	smoke            QualificationSmoke
+	lookup           QualificationLookup
+	fence            QualificationFence
+	provenanceLookup QualificationProvenanceLookup
+	provenanceBind   QualificationProvenanceBind
+}
+
+func (c *Client) qualificationViewLocked(p *qualificationProgress) qualificationView {
+	return qualificationView{progress: *p, epoch: c.qualificationEpoch, node: c.state.NodeID, socket: c.cfg.HelperSocket, smoke: c.qualificationSmoke, lookup: c.qualificationLookup, fence: c.qualificationFence, provenanceLookup: c.qualificationProvenanceLookup, provenanceBind: c.qualificationProvenanceBind}
+}
+
+// commitQualification applies the result of unlocked work to p under mu, then
+// validates and saves, exactly as the former locked sequence did. It applies
+// nothing and returns errStateChanged if p is no longer the installed progress,
+// another commit happened since v was taken, or the node identity changed. On
+// success v is refreshed.
+func (c *Client) commitQualification(p *qualificationProgress, v *qualificationView, apply func()) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
+		return errStateChanged
+	}
+	apply()
+	c.qualificationEpoch++
+	*v = c.qualificationViewLocked(p)
 	if e := c.validateQualification(); e != nil {
 		return e
 	}
+	return c.save()
+}
+
+// qualify advances qualification for one accepted heartbeat. It holds
+// qualificationMu throughout, so renewals never overlap, and mu only for local
+// progress changes: the challenge request, the smoke microVM, the result
+// submission and provenance binding all run unlocked and commit through
+// commitQualification.
+func (c *Client) qualify(ctx context.Context, generation string, current bool) error {
+	c.qualificationMu.Lock()
+	defer c.qualificationMu.Unlock()
+	ctx, cancel := context.WithTimeout(ctx, 150*time.Second)
+	defer cancel()
+	c.mu.Lock()
+	p, bindOnly, err := c.prepareQualificationLocked(generation, current)
+	var v qualificationView
+	if err == nil {
+		v = c.qualificationViewLocked(p)
+	}
+	c.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if bindOnly {
+		return c.bindQualificationProvenance(ctx, p)
+	}
+	if v.progress.Challenge == nil {
+		var q qualificationChallenge
+		if e := c.post(ctx, "/v1/nodes/qualification/challenge", map[string]string{"key": v.progress.Key, "generation_sha256": generation}, &q, true); e != nil {
+			return e
+		}
+		if e := c.commitQualification(p, &v, func() { p.Challenge = &q }); e != nil {
+			return e
+		}
+	}
+	if !time.Now().Before(v.progress.Challenge.ExpiresAt) {
+		return errQualificationExpired
+	}
+	if v.progress.Receipt == nil {
+		// Started is durable before the microVM runs.
+		if e := c.commitQualification(p, &v, func() { p.Started = true }); e != nil {
+			return e
+		}
+		r, e := v.smoke(ctx, v.socket, v.progress.Challenge.ID)
+		if e != nil {
+			return &RequestError{Retryable: true}
+		}
+		// A clean failed receipt is retained and is never replaced by another attempt.
+		if e := c.commitQualification(p, &v, func() { p.Receipt = &r }); e != nil {
+			return e
+		}
+	}
+	if !v.progress.Receipt.ValidQualificationEvidence() {
+		return errors.New("qualification smoke failed; retained receipt requires recovery")
+	}
+	var a qualificationAccepted
+	if e := c.post(ctx, "/v1/nodes/qualification/result", v.progress.Receipt, &a, true); e != nil {
+		return e
+	}
+	if e := c.commitQualification(p, &v, func() { p.Accepted = &a }); e != nil {
+		return e
+	}
+	return c.bindQualificationProvenance(ctx, p)
+}
+
+// prepareQualificationLocked performs the local-only part of qualify under mu:
+// validation, archiving superseded progress and creating new progress. It
+// returns the progress to advance, and bindOnly when current accepted progress
+// needs only its provenance binding.
+func (c *Client) prepareQualificationLocked(generation string, current bool) (*qualificationProgress, bool, error) {
+	if e := c.validateQualification(); e != nil {
+		return nil, false, e
+	}
 	p := c.state.Qualification
 	if p != nil && p.RetirementKey != "" {
-		return errors.New("qualification recovery pending; explicit recovery required")
+		return nil, false, errors.New("qualification recovery pending; explicit recovery required")
 	}
 	if p != nil {
 		if p.Generation != generation {
 			if p.Started && p.Receipt == nil {
-				return errors.New("unresolved qualification on previous generation; recovery required")
+				return nil, false, errors.New("unresolved qualification on previous generation; recovery required")
 			}
 			if e := c.archiveQualification(p, "generation_changed"); e != nil {
-				return e
+				return nil, false, e
 			}
 			c.state.Qualification = nil
+			c.qualificationEpoch++
 			if e := c.save(); e != nil {
 				c.state.Qualification = p
-				return e
+				return nil, false, e
 			}
 			p = nil
 		} else if p.Accepted != nil {
 			if current && time.Now().Add(time.Minute).Before(p.Accepted.ValidUntil) {
-				return c.bindQualificationProvenanceLocked(ctx, p)
+				return p, true, nil
 			}
 			if e := c.archiveQualification(p, "accepted_renewal"); e != nil {
-				return e
+				return nil, false, e
 			}
 			c.state.Qualification = nil
+			c.qualificationEpoch++
 			if e := c.save(); e != nil {
 				c.state.Qualification = p
-				return e
+				return nil, false, e
 			}
 			p = nil
 		}
@@ -171,61 +276,14 @@ func (c *Client) qualifyLocked(ctx context.Context, generation string, current b
 	if p == nil {
 		var key [16]byte
 		if _, e := rand.Read(key[:]); e != nil {
-			return e
+			return nil, false, e
 		}
 		p = &qualificationProgress{Key: hex.EncodeToString(key[:]), Generation: generation}
 		c.state.Qualification = p
+		c.qualificationEpoch++
 		if e := c.save(); e != nil {
-			return e
+			return nil, false, e
 		}
 	}
-	if p.Challenge == nil {
-		var q qualificationChallenge
-		if e := c.post(ctx, "/v1/nodes/qualification/challenge", map[string]string{"key": p.Key, "generation_sha256": generation}, &q, true); e != nil {
-			return e
-		}
-		p.Challenge = &q
-		if e := c.validateQualification(); e != nil {
-			return e
-		}
-		if e := c.save(); e != nil {
-			return e
-		}
-	}
-	if !time.Now().Before(p.Challenge.ExpiresAt) {
-		return errQualificationExpired
-	}
-	if p.Receipt == nil {
-		p.Started = true
-		if e := c.save(); e != nil {
-			return e
-		}
-		r, e := c.qualificationSmoke(ctx, c.cfg.HelperSocket, p.Challenge.ID)
-		if e != nil {
-			return &RequestError{Retryable: true}
-		}
-		// A clean failed receipt is retained and is never replaced by another attempt.
-		p.Receipt = &r
-		if e := c.validateQualification(); e != nil {
-			return e
-		}
-		if e := c.save(); e != nil {
-			return e
-		}
-	}
-	if !p.Receipt.ValidQualificationEvidence() {
-		return errors.New("qualification smoke failed; retained receipt requires recovery")
-	}
-	var a qualificationAccepted
-	if e := c.post(ctx, "/v1/nodes/qualification/result", p.Receipt, &a, true); e != nil {
-		return e
-	}
-	p.Accepted = &a
-	if e := c.validateQualification(); e != nil {
-		return e
-	}
-	if e := c.save(); e != nil {
-		return e
-	}
-	return c.bindQualificationProvenanceLocked(ctx, p)
+	return p, false, nil
 }

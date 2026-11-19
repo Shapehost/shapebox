@@ -362,8 +362,11 @@ func (c *Client) ReconcilePublicationRestores(ctx context.Context) error {
 	c.mu.Lock()
 	enabled := c.lock != nil && c.cfg.PublicationReconciliation
 	node, socket, settings, runtime := c.state.NodeID, c.cfg.HelperSocket, c.publicationBackend, c.publicationRestoreRuntime
-	commands, receipts, err := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
 	c.mu.Unlock()
+	// The inbox is guarded by lifecycleMu (publicationRestoreMu ranks above it).
+	c.lifecycleMu.Lock()
+	commands, receipts, err := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	c.lifecycleMu.Unlock()
 	if !enabled {
 		return nil
 	}

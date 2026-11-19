@@ -17,25 +17,36 @@ func (c *Client) SetQualificationProvenanceHelpers(lookup QualificationProvenanc
 	c.qualificationProvenanceLookup = lookup
 	c.qualificationProvenanceBind = bind
 }
-func (c *Client) bindQualificationProvenanceLocked(ctx context.Context, p *qualificationProgress) error {
-	if c.qualificationProvenanceLookup == nil || c.qualificationProvenanceBind == nil {
+// bindQualificationProvenance binds accepted progress p to its helper
+// provenance. The helper lookup, the authorization request and the helper bind
+// run without mu; the result commits only if p is unchanged
+// (commitQualification). The caller holds qualificationMu.
+func (c *Client) bindQualificationProvenance(ctx context.Context, p *qualificationProgress) error {
+	c.mu.Lock()
+	if c.state.Qualification != p {
+		c.mu.Unlock()
+		return errStateChanged
+	}
+	v := c.qualificationViewLocked(p)
+	c.mu.Unlock()
+	if v.provenanceLookup == nil || v.provenanceBind == nil {
 		return nil
 	}
-	if p == nil || p.Accepted == nil || p.Receipt == nil {
+	q := v.progress
+	if q.Accepted == nil || q.Receipt == nil {
 		return errors.New("qualification provenance lacks acceptance")
 	}
-	if p.ProvenanceSHA256 != "" || p.ProvenanceUnavailable {
+	if q.ProvenanceSHA256 != "" || q.ProvenanceUnavailable {
 		return nil
 	}
-	capture, e := c.qualificationProvenanceLookup(ctx, c.cfg.HelperSocket, p.Challenge.ID)
+	capture, e := v.provenanceLookup(ctx, v.socket, q.Challenge.ID)
 	if e != nil {
 		return &RequestError{Retryable: true}
 	}
 	if capture == nil {
-		p.ProvenanceUnavailable = true
-		return c.save()
+		return c.commitQualification(p, &v, func() { p.ProvenanceUnavailable = true })
 	}
-	if !capture.Valid() || capture.ReceiptSHA256 != p.Accepted.ReceiptSHA256 || capture.Receipt.OperationID != p.Challenge.ID || capture.Receipt.GenerationSHA256 != p.Generation {
+	if !capture.Valid() || capture.ReceiptSHA256 != q.Accepted.ReceiptSHA256 || capture.Receipt.OperationID != q.Challenge.ID || capture.Receipt.GenerationSHA256 != q.Generation {
 		return errors.New("qualification provenance receipt changed")
 	}
 	var authorization machines.QualificationProvenanceAuthorization
@@ -43,12 +54,12 @@ func (c *Client) bindQualificationProvenanceLocked(ctx context.Context, p *quali
 		return e
 	}
 	a, g := authorization.Acceptance, authorization.Grant
-	if !a.ValidFor(*capture) || a.NodeID != c.state.NodeID || a.Epoch != p.Accepted.Epoch || !a.AcceptedAt.Equal(p.Accepted.AcceptedAt) || !a.ValidUntil.Equal(p.Accepted.ValidUntil) || g.Payload.Scope != executiongrant.QualificationProvenanceAcceptScope || g.Payload.CommandSHA256 != a.SHA256() || g.Payload.NodeID != a.NodeID || g.Payload.NodeGenerationSHA256 != a.GenerationSHA256 || g.Payload.OperationID != a.ChallengeID {
+	if !a.ValidFor(*capture) || a.NodeID != v.node || a.Epoch != q.Accepted.Epoch || !a.AcceptedAt.Equal(q.Accepted.AcceptedAt) || !a.ValidUntil.Equal(q.Accepted.ValidUntil) || g.Payload.Scope != executiongrant.QualificationProvenanceAcceptScope || g.Payload.CommandSHA256 != a.SHA256() || g.Payload.NodeID != a.NodeID || g.Payload.NodeGenerationSHA256 != a.GenerationSHA256 || g.Payload.OperationID != a.ChallengeID {
 		return errors.New("qualification provenance authority changed")
 	}
-	if e = c.qualificationProvenanceBind(ctx, c.cfg.HelperSocket, a, g); e != nil {
+	if e = v.provenanceBind(ctx, v.socket, a, g); e != nil {
 		return &RequestError{Retryable: true}
 	}
-	p.ProvenanceSHA256 = capture.SHA256()
-	return c.save()
+	sum := capture.SHA256()
+	return c.commitQualification(p, &v, func() { p.ProvenanceSHA256 = sum })
 }

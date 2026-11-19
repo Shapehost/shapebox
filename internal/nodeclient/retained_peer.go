@@ -21,7 +21,7 @@ func (c *Client) retainedPeerCommand(operation, hash string) (machines.Command, 
 	}
 	q, ok := commands[operation]
 	r, received := receipts[operation]
-	if !ok || !received || !validCommandReceipt(r, q) || q.SHA256() != hash || q.NodeID != c.state.NodeID {
+	if !ok || !received || !validCommandReceipt(r, q) || q.SHA256() != hash || q.NodeID != c.nodeID() {
 		return zero, errors.New("retained assignment binding differs")
 	}
 	return q, nil
@@ -31,8 +31,8 @@ func (c *Client) retainedPeerCommand(operation, hash string) (machines.Command, 
 // stop ID must already have been admitted by the CP. This never asks the helper
 // to stop, recover ownership, enroll, qualify or run ordinary reconciliation.
 func (c *Client) ReconcileRetainedStop(ctx context.Context, operation, hash, stopID string, lookup RetainedStoppedLookup) (machines.StopCompletion, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	var zero machines.StopCompletion
 	if !qualificationHex32.MatchString(stopID) || lookup == nil {
 		return zero, errors.New("selected admitted stop and retained lookup required")
@@ -82,8 +82,8 @@ func (c *Client) ReconcileRetainedStop(ctx context.Context, operation, hash, sto
 	return *s.Completion, nil
 }
 func (c *Client) DeliverRetainedDeletion(ctx context.Context, operation, hash, deleteID string) (machines.DeletionCompletion, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	var zero machines.DeletionCompletion
 	if !qualificationHex32.MatchString(deleteID) {
 		return zero, errors.New("exact deletion ID required")

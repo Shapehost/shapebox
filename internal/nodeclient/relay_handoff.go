@@ -196,7 +196,9 @@ func (c *Client) startRelay(ctx context.Context, wg *sync.WaitGroup, attempt fun
 
 // watchRelayIdentity replaces the old cancel-on-rotation monitor. A changed
 // node identity still cancels at once; a changed certificate for the same node
-// requests a successor and keeps this connection serving.
+// requests a successor and keeps this connection serving. Each check is a short
+// c.mu snapshot: no lifecycle, identity, heartbeat or qualification work holds
+// c.mu across slow calls, so a check is never delayed by one.
 func (c *Client) watchRelayIdentity(ctx context.Context, link relayLink, node string, cert []byte, cancel func()) (wait func()) {
 	done := make(chan struct{})
 	go func() {

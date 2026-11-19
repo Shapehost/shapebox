@@ -13,27 +13,26 @@ import (
 type RuntimeAuthorizedStop func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error)
 
 func (c *Client) SetRuntimeAuthorizedStop(stop RuntimeAuthorizedStop) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.runtimeAuthorizedStop = stop
+	c.setLifecycleHook(func() { c.runtimeAuthorizedStop = stop })
 }
 
 type RuntimeStart func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error)
 type RuntimeOperation func(context.Context, string, string) (hostruntime.PersistentStatus, error)
 
 func (c *Client) SetRuntimeHelpers(start RuntimeStart, inspect, stop RuntimeOperation) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.runtimeStart = start
-	c.runtimeInspect = inspect
-	c.runtimeStop = stop
+	c.setLifecycleHook(func() {
+		c.runtimeStart = start
+		c.runtimeInspect = inspect
+		c.runtimeStop = stop
+	})
 }
 
 // RuntimeCommand operates only on a durably received assignment. A delivery
 // receipt is never launch authority: every start fetches a fresh signed grant.
+// It holds lifecycleMu, not mu, across the helper and control-plane calls.
 func (c *Client) RuntimeCommand(ctx context.Context, operation, action string) (hostruntime.PersistentStatus, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	var empty hostruntime.PersistentStatus
 	if c.lock == nil || c.cfg.HelperSocket == "" || !qualificationHex32.MatchString(operation) {
 		return empty, errors.New("invalid runtime command configuration")

@@ -26,9 +26,9 @@ func (c *Client) incorporateCheckpointResume(ctx context.Context, command machin
 // resume. The dedicated authorization has already recorded the CP receipt. This
 // is assignment bookkeeping only and never publishes running evidence.
 func (c *Client) prepareCheckpointResume(ctx context.Context, command machines.Command) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.lock == nil || (command.Version != 5 && command.Version != 6 && command.Version != 7) || !command.Valid() || command.NodeID != c.state.NodeID {
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	if c.lock == nil || (command.Version != 5 && command.Version != 6 && command.Version != 7) || !command.Valid() || command.NodeID != c.nodeID() {
 		return errors.New("invalid checkpoint lifecycle reservation")
 	}
 	dir := filepath.Join(c.cfg.StateDirectory, "command-inbox")

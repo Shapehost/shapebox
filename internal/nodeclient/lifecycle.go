@@ -40,8 +40,10 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 		failures = append(failures, fmt.Errorf("receive assignment: %w", e))
 	}
 	receiveCancel()
-	c.mu.Lock()
+	c.lifecycleMu.Lock()
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
+	c.lifecycleMu.Unlock()
+	c.mu.Lock()
 	cursor := c.lifecycleCursor
 	c.mu.Unlock()
 	if e != nil {
@@ -60,14 +62,15 @@ func (c *Client) ReconcileLifecycle(ctx context.Context) error {
 	// reconcileAssignment still obtains fresh stop/delete authority.
 	priorityDone := map[string]bool{}
 	if len(ids) > lifecycleBatchLimit {
-		c.mu.Lock()
 		var hints struct {
 			OperationIDs []string `json:"operation_ids"`
 		}
-		hintCtx, hintCancel := context.WithTimeout(ordinary, 10*time.Second)
-		hintErr := c.post(hintCtx, "/v1/nodes/commands/lifecycle-priority", map[string]string{"after": c.lifecyclePriorityCursor}, &hints, true)
-		hintCancel()
+		c.mu.Lock()
+		after := c.lifecyclePriorityCursor
 		c.mu.Unlock()
+		hintCtx, hintCancel := context.WithTimeout(ordinary, 10*time.Second)
+		hintErr := c.post(hintCtx, "/v1/nodes/commands/lifecycle-priority", map[string]string{"after": after}, &hints, true)
+		hintCancel()
 		if hintErr == nil && len(hints.OperationIDs) > lifecycleBatchLimit {
 			hintErr = errors.New("lifecycle priority exceeds bound")
 		}
@@ -149,9 +152,7 @@ func (c *Client) reconcileAssignment(ctx context.Context, command machines.Comma
 func (c *Client) reconcileAssignmentMode(ctx context.Context, command machines.Command, cleanupOnly bool) error {
 	ctx = commandContext(ctx, command)
 	var desired machines.DesiredState
-	c.mu.Lock()
 	e := c.post(ctx, "/v1/nodes/commands/desired", map[string]string{"operation_id": command.OperationID, "command_sha256": command.SHA256()}, &desired, true)
-	c.mu.Unlock()
 	if e != nil {
 		return e
 	}
@@ -201,8 +202,8 @@ func (c *Client) reconcileLifecycleAssignment(ctx context.Context, command machi
 	return c.reconcileAssignment(ctx, command)
 }
 func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.Command) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
 	if e != nil {
 		return e
@@ -258,43 +259,43 @@ func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.
 // transaction. The root deletion receipt is never requested before the exact
 // required stop has a durable control-plane completion acknowledgement.
 func (c *Client) reconcileDesiredDeletion(ctx context.Context, command machines.Command, desired machines.DesiredState) error {
-	c.mu.Lock()
+	c.lifecycleMu.Lock()
 	commands, receipts, e := c.readCommandInbox(filepath.Join(c.cfg.StateDirectory, "command-inbox"))
 	if e != nil {
-		c.mu.Unlock()
+		c.lifecycleMu.Unlock()
 		return e
 	}
 	persisted, exists := commands[command.OperationID]
 	if receipt, received := receipts[command.OperationID]; c.lock == nil || !exists || !received || persisted.SHA256() != command.SHA256() || !validCommandReceipt(receipt, command) {
-		c.mu.Unlock()
+		c.lifecycleMu.Unlock()
 		return errors.New("durably received deletion assignment required")
 	}
 	deletions, e := c.readDeletions(commands)
 	if e != nil {
-		c.mu.Unlock()
+		c.lifecycleMu.Unlock()
 		return e
 	}
 	if previous, exists := deletions[command.OperationID]; exists {
 		if previous.DeleteOperationID != desired.DeleteOperationID {
-			c.mu.Unlock()
+			c.lifecycleMu.Unlock()
 			return errors.New("desired deletion operation changed")
 		}
-		c.mu.Unlock()
+		c.lifecycleMu.Unlock()
 		_, e = c.DeleteRuntime(ctx, command.OperationID)
 		return e
 	}
 	if desired.StopOperationID != "" {
 		if !qualificationHex32.MatchString(desired.StopOperationID) || c.runtimeAuthorizedStop == nil {
-			c.mu.Unlock()
+			c.lifecycleMu.Unlock()
 			return errors.New("required deletion stop unavailable")
 		}
 		_, e = c.stopRuntimeLockedFor(ctx, command, desired.StopOperationID)
 		if e != nil {
-			c.mu.Unlock()
+			c.lifecycleMu.Unlock()
 			return e
 		}
 	}
-	c.mu.Unlock()
+	c.lifecycleMu.Unlock()
 	_, e = c.DeleteRuntime(ctx, command.OperationID)
 	return e
 }
