@@ -259,6 +259,7 @@ one is missing. None has a default.
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
 | **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5). **Decided: `50`** (G3 writes it explicitly) | G3 | an integer |
+| **M5-H11** | Where the G3 lab image lives: lab02's filesystems cannot hold it ([why](#g3-lab02-fit)). Proposed: a dedicated, fully allocated 180 GiB virtio disk mounted at `/opt/agents-cloud-lab/m5-workspace-fs` (parent-side change, then a reviewed format/mount payload and a `data-fs` change) | before W1 | `dedicated-disk`, another layout, or `stop` |
 
 ## Why lab02 must not reboot
 
@@ -376,7 +377,8 @@ unchanged) and its payloads in `scripts/lab/m5_lab02_install/` replace the M3
 tool and `install-tool.sh`, `install-stage.sh`, `install-seal.sh`,
 `node-plan.sh` and `node-apply.sh` of the fresh cycle. The tool runs only on
 lab02 as `python3 -I` (Ubuntu 24.04's Python 3.12; it needs 3.11+ for
-`hashlib.file_digest`); the Mac only uploads it. Its release A and candidate
+`hashlib.file_digest` and refuses, exit 2, on an older interpreter before any
+check or change); the Mac only uploads it. Its release A and candidate
 constants are `<pinned at merge>` until the G3 pin PR fills them from B.2/B.3
 (as P-7 did); until then every subcommand except `preflight` refuses before
 any host change, and `preflight` lists the unfilled names in `pins_missing`.
@@ -402,7 +404,7 @@ PR, the forwarding key and SSH user `ac-m5-forward`):
 | Step | Payload | Notes |
 | --- | --- | --- |
 | D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []`, `data_mounts: []`, every `lab_tools` true, `lab_image_fits: true` (free space on `/opt/agents-cloud-lab`'s filesystem ≥ image + 16 GiB), PostgreSQL active, `ip_forward` `0` |
-| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless nothing exists at the image directory or the mount point and nothing is mounted there; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
+| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless nothing exists at the image directory or the mount point and nothing is mounted there, every ancestor of both is a root-owned directory that is not a link and not group- or other-writable (the installer's `data_dir` rule, checked before the image exists), the host filesystem has room, and the label fits XFS's 12 bytes; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1 -L ac-m5-ws`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
 | D.2 | `install-tool.sh STEP=route-account` | as fresh-cycle D.2 with user `ac-m5-forward` |
 | D.3 | `STEP=cp-prepare`, `STEP=cp-start` | database role/name `ac_m5_*` |
 | D.4 | `vmctl user …` | **admin and operator only**: no owner, viewer, foreign owner or foreign user/project; operator gets `operator` on the target project |
@@ -442,9 +444,65 @@ image copies and a 1024 MiB state margin: 155136 MiB usable, an image of
 `mkfs`. This also leaves the G4 fault's pre-claim floor (2 × 8256 + 768 =
 17280 MiB) with a wide margin at F.3. The image must fit
 `/opt/agents-cloud-lab`'s filesystem with 16 GiB to spare (W1 measures it
-read-only with `preflight`). If it does not fit, the lever is the K order
-(collecting the old capture before the successor suspend would lower the peak);
-that is a runbook change needing its own review.
+read-only with `preflight`, `lab_image_fits`). On real XFS (xfsprogs 6.6, as on
+lab02) a 160768 MiB image with these `mkfs` options mounts with 157580 MiB
+available, so the 3 % allowance holds (about 2 % is used).
+
+<a id="g3-lab02-fit"></a>**lab02 does not have room for this image (G3 review).**
+`/opt/agents-cloud-lab` is on lab02's root ext4 (`vda1`, 24,694,996,480 bytes,
+about 23 GiB; [initial guest](../reports/evidence/fresh-m0-lab-02/initial-guest.txt)),
+and the image plus its floor needs 177152 MiB (173 GiB). The only larger
+filesystem, the 96 GiB data XFS at `/var/lib/agents-cloud`, had 93,848,728 KiB
+(89.5 GiB) free on 19 November ([fresh release](../reports/m3-lab02-fresh-release-2026-11-19.md)).
+Smaller sizings do not rescue it: the helper's free-space check at the K.1
+suspend alone needs 66624 MiB free on the lab filesystem before anything on it
+is counted. So W1's `preflight` will report `lab_image_fits: false` and `data-fs`
+refuses before any change. Do not shrink the constants to make it fit.
+
+Proposed fallback, **M5-H11** (a parent-side change; its own review and
+approval, before W1):
+
+1. On the parent, a new raw file of 180 GiB next to lab02's `data.raw`, **fully
+   allocated** (`fallocate -l 180G`, never sparse, so the image's allocation is
+   real down to the parent disk), after a read-only check that the parent keeps
+   its admission reserve (the 16 November admission required 100 GiB of parent
+   reserve beyond the full sizes of lab02's disks).
+2. Attached live to lab02 as a virtio disk with serial `ac-m5-ws`,
+   `cache=none`, discard ignored; not added to the persistent domain XML
+   (lab02 must not reboot in M5 anyway).
+3. A reviewed payload formats it (`mkfs.ext4 -E nodiscard -m 0 -L ac-m5-img`)
+   and mounts it at `/opt/agents-cloud-lab/m5-workspace-fs` (root `0700`, not in
+   fstab), journalled.
+4. A tool change (its own review): `data-fs` accepts `LAB_IMAGE_DIR` only as that
+   existing, empty, root `0700` mount of `/dev/disk/by-id/virtio-ac-m5-ws`, and
+   measures free space on it instead of on `LAB_DIR`. The image path, the loop
+   device and #483's `IMAGE`/loop checks stay as they are.
+5. r4 removes the image, unmounts, and detaches the disk; the parent deletes the
+   raw file.
+
+Rejected: growing lab02's data disk (XFS cannot shrink, so the shared
+filesystem stays enlarged after M5, and the image would leave #483's path); a
+sparse image (it breaks G4's premise that the lab filesystem cannot overcommit
+shared storage). Making the lab XFS the new disk itself, without the loop, is
+simpler but changes `data-fs` and #483's loop/backing checks; choose it only
+together with #483.
+
+<a id="g3-k1-resume"></a>**K.1's ordinary resume is refused by the helper as
+the code stands (G3 review; [G15](#gap-list-prerequisite-prs-in-order)).** After I.5 the workspace holds the
+transition owner and authorization records until K.2/K.3, and
+`readCheckpointProjectionBound` returns `ErrRecoveryRequired` whenever either
+exists (`internal/hostruntime/checkpoint_projection.go:75-79`). Both
+`PersistentFleet.Resume` (stage `fleet_lookup`, through
+`PersistentManager.LookupResume`, `fleet_checkpoint.go:185`,
+`checkpoint_projection.go:896-904`) and `PersistentManager.Resume`
+(`persistent_checkpoint_manager.go:304`) read it. The successor **suspend** is
+supported (`transitionSuspendParent`, over the accounting projection). Even
+with that fixed, the transition owner keeps its compute until it is collected
+(`checkpoint_projection.go:814-821`), so the helper would check 4 vCPU /
+5120 MiB against the 2 / 2560 fleet. Neither changes the G3 disk figures: the
+CP peaks at 61824 at the K.1 suspend, and the CP refuses a node capacity above
+the helper's fleet limits (`internal/machines/resource_capacity.go:51`). The
+helper's own disk peak is then 53568 at that suspend.
 
 ### E. Source workload and checkpoint (window W3, part 1)
 
@@ -935,6 +993,7 @@ window that needs it.
 | **G12** | Frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
 | **G14** | Transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
+| **G15** | Found in the G3 review. The helper refuses K.1's ordinary resume after a transition: `readCheckpointProjectionBound` returns `ErrRecoveryRequired` while transition owner or authorization records exist (`internal/hostruntime/checkpoint_projection.go:75-79`), and both `PersistentFleet.Resume` (`fleet_lookup`) and `PersistentManager.Resume` read it; the transition owner also keeps its compute until collection (`:814-821`), so a 2 vCPU / 2560 MiB fleet refuses the resume even then. Either a transition-aware ordinary resume (Go, with a root test of suspend → resume of a successor on a fleet sized as G3), or a K order without the ordinary resume (K.2's collection does not appear to remove the owner record, so a resume after it would be refused too; confirm before choosing) ([details](#g3-k1-resume)). The CP-only `TestTransitionLaunchHTTPAndOrdinaryLifecycle` does not exercise the helper | K.1 | W5 |
 
 Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).

@@ -4,9 +4,9 @@
 Derived from the reviewed M3 tool scripts/lab/m3_lab02_install.py (TOOL_SHA
 f18bcf15...), which stays unchanged. Runs as root on the exact lab02 VM through
 the UUID-pinned QGA path under Python 3.11 or later (Ubuntu 24.04's python3.12;
-hashlib.file_digest). Each mutating subcommand refuses existing state instead of
-adopting it, never prints secret material, journals every host change before it
-happens (STATE/journal.jsonl) and writes a root-only receipt under STATE. It does
+hashlib.file_digest); main() refuses an older interpreter before anything else.
+Each mutating subcommand refuses existing state instead of adopting it, never
+prints secret material, journals every host change before it happens (STATE/journal.jsonl) and writes a root-only receipt under STATE. It does
 not run the product installer, issue tickets, create users or start workloads.
 
 Subcommands, in order:
@@ -102,7 +102,10 @@ KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
 LAB_DIR = Path('/opt/agents-cloud-lab')
 LAB_IMAGE_DIR = LAB_DIR / 'm5-workspace-fs'
 LAB_IMAGE = LAB_IMAGE_DIR / 'workspace.xfs'
-FS_LABEL = 'ac-m5-workspace'
+# mkfs.xfs refuses a label over 12 bytes (xfsprogs 6.6, lab02's Ubuntu 24.04), and it
+# would do so only after the image is allocated; data-fs checks the length first.
+FS_LABEL = 'ac-m5-ws'
+XFS_LABEL_MAX = 12
 DATA = SHARED / 'm5-desktop-runtime'
 RUNTIME = DATA
 WORKSPACE = DATA / 'workspace'
@@ -110,6 +113,8 @@ LAB_DESKTOP_IMAGES = DATA / 'desktop-images'
 # The G4 fault's project ID: the install sets no project or quota, and it must be unused.
 G4_PROJECT = 46104
 MOUNTINFO = Path('/proc/self/mountinfo')
+# Where the protected-ancestry walk stops (tests move it into their sandbox).
+TRUST_ROOT = Path('/')
 SYS_BLOCK = Path('/sys/block')
 FIRECRACKER_DIR = Path('/opt/agents-cloud-lab/release-v1.16.0-x86_64')
 FIRECRACKER_PINS = {
@@ -768,6 +773,21 @@ def mounts_at(path, text=None):
     return found
 
 
+def protected_ancestors(path):
+    """Every existing ancestor of path is a root-owned directory, not a link, not
+    group- or other-writable: the installer's rootPath/safePath rule for data_dir
+    (internal/serviceinstall/platform_linux.go, internal/installer/preflight.go),
+    checked before the image exists instead of failing at the plan."""
+    p = Path(path).parent
+    while True:
+        info = os.lstat(p)
+        require(stat.S_ISDIR(info.st_mode) and info.st_uid == ROOT_UID and not stat.S_IMODE(info.st_mode) & 0o022,
+                '%s is not a protected root directory' % p)
+        if p == TRUST_ROOT or p == p.parent:
+            return
+        p = p.parent
+
+
 def fully_allocated(path, size):
     info = os.stat(path)
     return stat.S_ISREG(info.st_mode) and info.st_size == size and info.st_blocks * 512 >= size
@@ -874,8 +894,11 @@ def data_fs(_args):
     require(not any(exists(p) for p in LAB_PATHS) and not mounts_at(DATA), 'lab filesystem paths or mount already exist')
     for name in LAB_TOOLS:
         require(shutil.which(name), 'missing tool: ' + name)
+    require(re.fullmatch(r'[a-z0-9-]{1,%d}' % XFS_LABEL_MAX, FS_LABEL), 'filesystem label must be 1 to %d bytes' % XFS_LABEL_MAX)
     info = os.lstat(LAB_DIR)
     require(stat.S_ISDIR(info.st_mode) and info.st_uid == ROOT_UID and not stat.S_IMODE(info.st_mode) & 0o022, 'lab directory is not a protected root directory')
+    protected_ancestors(LAB_IMAGE_DIR)
+    protected_ancestors(DATA)
     size = lab_image_mib() << 20
     host = os.statvfs(LAB_DIR)
     require(host.f_bavail * host.f_frsize >= size + (HOST_FREE_FLOOR_MIB << 20), 'host filesystem lacks the lab image plus its floor')
@@ -1178,9 +1201,14 @@ def preflight(_args):
 
 
 READ_ONLY = ('preflight', 'plan-review', 'apply-verify')
+MIN_PYTHON = (3, 11)
 
 
 def main(argv=None):
+    if sys.version_info < MIN_PYTHON:
+        # hashlib.file_digest: without it a step could fail after its first host change.
+        print(json.dumps({'refused': 'Python %d.%d or later required (lab02: python3 = 3.12)' % MIN_PYTHON}), file=sys.stderr)
+        return 2
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest='command', required=True)
     sub.add_parser('preflight').set_defaults(func=preflight)

@@ -29,6 +29,18 @@ ROOT = LAB.parents[1]
 PAYLOADS = LAB / 'm5_lab02_install'
 KEY = 'ssh-ed25519 ' + base64.b64encode(b'\x00\x00\x00\x0bssh-ed25519\x00\x00\x00\x20' + bytes(range(32))).decode()
 M3_TOOL_SHA = 'f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee'
+# main() refuses below Python 3.11. The module-wide patch lets the other main() tests
+# run under the Mac's 3.9 too; PythonGuardTests checks the real floor.
+REAL_MIN_PYTHON = tool.MIN_PYTHON
+_any_python = mock.patch.object(tool, 'MIN_PYTHON', (0,))
+
+
+def setUpModule():
+    _any_python.start()
+
+
+def tearDownModule():
+    _any_python.stop()
 
 
 def sha(data):
@@ -99,7 +111,7 @@ def sandbox(**extra):
                      KERNEL=shared / 'kernel', LAB_DIR=lab, LAB_IMAGE_DIR=lab / 'm5-workspace-fs',
                      LAB_IMAGE=lab / 'm5-workspace-fs' / 'workspace.xfs', DATA=data, RUNTIME=data, WORKSPACE=data / 'workspace',
                      LAB_DESKTOP_IMAGES=data / 'desktop-images', MOUNTINFO=root / 'mountinfo', SYS_BLOCK=root / 'sys-block',
-                     FIRECRACKER_DIR=root / 'firecracker', ROOT_UID=os.getuid())
+                     FIRECRACKER_DIR=root / 'firecracker', ROOT_UID=os.getuid(), TRUST_ROOT=root)
         (root / 'sshd_config.d').mkdir()
         (root / 'run-sshd').mkdir()
         shared.mkdir()
@@ -460,6 +472,11 @@ class PlanReviewTests(unittest.TestCase):
         self.assertIn('last proposed action', actions(lambda a: a.append(a.pop(0))))
         self.assertIn('last proposed action', actions(lambda a: a.reverse()))
         self.assertIn('envelope action', actions(lambda a: a.pop(-2)))
+        # Present once but not directly before the retirement action.
+        moved = actions(lambda a: a.insert(0, a.pop(-2)))
+        self.assertIn('envelope action', moved)
+        self.assertNotIn('action counts', moved)
+        self.assertNotIn('last proposed action', moved)
         self.assertIn('unexpected actions', actions(lambda a: a.insert(0, 'Install managed publication backend and ...')))
         self.assertIn('action counts', actions(lambda a: a.insert(0, tool.ENVELOPE_ACTION)))
         self.assertIn('last proposed action', actions(lambda a: a.__setitem__(-1, a[-1].replace('3' * 64, '2' * 64))))
@@ -630,7 +647,7 @@ class DataFsCreateTests(unittest.TestCase):
             self.assertEqual([c for c in host.calls if c[0] == 'xfs_io' and ('chproj' in ' '.join(c) or 'chattr' in ' '.join(c))], [])
             self.assertEqual(out['workspace'], str(tool.WORKSPACE))
             mkfs = host.ran('mkfs.xfs')[0]
-            self.assertEqual(mkfs[1:7], ['-q', '-K', '-m', 'reflink=1,crc=1', '-L', 'ac-m5-workspace'])
+            self.assertEqual(mkfs[1:7], ['-q', '-K', '-m', 'reflink=1,crc=1', '-L', 'ac-m5-ws'])
             self.assertEqual(host.ran('mount')[0], ['mount', '-t', 'xfs', '-o', 'prjquota', '/dev/loop7', str(tool.DATA)])
             self.assertEqual((tool.SYS_BLOCK / 'loop7' / 'queue' / 'discard_max_bytes').read_text().strip(), '0')
             for name in ('root.ext4', 'data.ext4'):
@@ -691,6 +708,113 @@ class DataFsCreateTests(unittest.TestCase):
                         tool.data_fs(mock.Mock())
                 self.assert_no_change(host, root)
 
+    def test_lab_filesystem_smaller_than_the_chain_need_stops_before_the_copies(self):
+        with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'data-fs'}):
+            _, pins, agent, sizes = candidate_fixture(root)
+            host = self.host([])
+            small = lambda path: mock.Mock(f_bavail=1 if Path(path) == tool.DATA else 1 << 30, f_frsize=4096)
+            with self.env(root, host, pins, agent, sizes), mock.patch('os.statvfs', side_effect=small), \
+                    mock.patch.object(tool, 'candidate_pins', return_value=(pins['root.ext4'], pins['data.ext4'], pins['build-manifest.json'])):
+                with self.assertRaisesRegex(tool.Refused, 'smaller than the chain needs'):
+                    tool.data_fs(mock.Mock())
+            self.assertFalse(tool.LAB_DESKTOP_IMAGES.exists())
+            self.assertFalse((tool.STATE / 'data-fs.json').exists())
+
+    def test_lab_image_copies_must_be_exact_root_0400_single_link_files(self):
+        def build():
+            pins = {'root.ext4': sha(b'r' * 8), 'data.ext4': sha(b'd' * 4)}
+            lab = tool.LAB_DESKTOP_IMAGES / FILLED['CANDIDATE_NAME']
+            lab.mkdir(parents=True, mode=0o700)
+            tool.LAB_DESKTOP_IMAGES.chmod(0o700)
+            for name, data in (('root.ext4', b'r' * 8), ('data.ext4', b'd' * 4)):
+                (lab / name).write_bytes(data)
+                (lab / name).chmod(0o400)
+            return lab, dict(FILLED['CANDIDATE_PINS'], **pins)
+        sizes = {'root.ext4': 8, 'data.ext4': 4}
+        cases = {
+            'ok': lambda lab: None,
+            'mode': lambda lab: (lab / 'root.ext4').chmod(0o444),
+            'link': lambda lab: os.link(lab / 'data.ext4', tool.DATA / 'extra-link'),
+            'extra': lambda lab: (lab / 'other').write_bytes(b''),
+            'size': lambda lab: ((lab / 'data.ext4').chmod(0o600), (lab / 'data.ext4').write_bytes(b'd' * 5), (lab / 'data.ext4').chmod(0o400)),
+            'directory': lambda lab: lab.chmod(0o755),
+        }
+        for name, change in cases.items():
+            with sandbox():
+                lab, pins = build()
+                change(lab)
+                # sha() instead of hashlib.file_digest keeps this test runnable under 3.9.
+                with filled(CANDIDATE_PINS=pins), mock.patch.object(tool, 'LAB_IMAGE_SIZES', sizes), \
+                        mock.patch.object(tool, 'digest', side_effect=lambda path: sha(Path(path).read_bytes())):
+                    if name == 'ok':
+                        self.assertEqual(tool.lab_candidate_pins(), (pins['root.ext4'], pins['data.ext4']))
+                        continue
+                    with self.assertRaises(tool.Refused, msg=name):
+                        tool.lab_candidate_pins()
+
+    def test_label_fits_xfs_and_a_long_label_refuses_before_any_change(self):
+        # xfsprogs 6.6 (and 6.13): "Invalid value ac-m5-workspace for -L option (maximum 12 characters)".
+        self.assertEqual(tool.XFS_LABEL_MAX, 12)
+        self.assertLessEqual(len(tool.FS_LABEL.encode()), 12)
+        for bad in ('ac-m5-workspace', '', 'ac m5'):
+            with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'data-fs'}), mock.patch.object(tool, 'FS_LABEL', bad):
+                _, pins, agent, sizes = candidate_fixture(root)
+                host = FakeHost()
+                with self.env(root, host, pins, agent, sizes):
+                    with self.assertRaisesRegex(tool.Refused, 'label must be 1 to 12 bytes', msg=bad):
+                        tool.data_fs(mock.Mock())
+                self.assert_no_change(host, root)
+
+    def test_unprotected_ancestors_of_the_mount_point_or_image_refuse_before_any_change(self):
+        # The installer refuses a data_dir below a group/other-writable, foreign or linked
+        # ancestor (rootPath, safePath); data-fs refuses before the image instead.
+        cases = {
+            'writable shared': lambda root: tool.SHARED.chmod(0o775),
+            'writable lab parent': lambda root: tool.LAB_DIR.parent.chmod(0o777),
+            # Only the image's ancestry (LAB_DIR itself is protected, DATA's ancestors too).
+            'writable image ancestor': 'opt',
+            'foreign shared': None,
+            'linked shared': 'link',
+        }
+        for name, prepare in cases.items():
+            with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'data-fs'}):
+                _, pins, agent, sizes = candidate_fixture(root)
+                patches = contextlib.ExitStack()
+                if prepare is None:
+                    patches.enter_context(mock.patch.object(tool, 'ROOT_UID', os.getuid() + 1))
+                    patches.enter_context(mock.patch.object(tool, 'candidate_pins'))
+                elif prepare == 'opt':
+                    opt = root / 'opt-parent'
+                    opt.mkdir(mode=0o777)
+                    opt.chmod(0o777)
+                    lab = opt / 'lab'
+                    lab.mkdir(mode=0o755)
+                    for name, value in (('LAB_DIR', lab), ('LAB_IMAGE_DIR', lab / 'm5-workspace-fs'), ('LAB_IMAGE', lab / 'm5-workspace-fs' / 'workspace.xfs'),
+                                        ('LAB_PATHS', (lab / 'm5-workspace-fs', tool.DATA))):
+                        patches.enter_context(mock.patch.object(tool, name, value))
+                elif prepare == 'link':
+                    real = root / 'real-shared'
+                    tool.SHARED.rename(real)
+                    tool.SHARED.symlink_to(real)
+                else:
+                    prepare(root)
+                host = FakeHost()
+                with patches, self.env(root, host, pins, agent, sizes):
+                    with self.assertRaisesRegex(tool.Refused, 'protected root directory', msg=name):
+                        tool.data_fs(mock.Mock())
+                tool.LAB_DIR.parent.chmod(0o700)
+                self.assert_no_change(host, root)
+
+    def test_protected_ancestors_walk_to_the_trust_root(self):
+        with sandbox() as root:
+            tool.protected_ancestors(tool.DATA)
+            tool.protected_ancestors(tool.LAB_IMAGE_DIR)
+            root.chmod(0o770)
+            with self.assertRaisesRegex(tool.Refused, 'protected root directory'):
+                tool.protected_ancestors(tool.DATA)
+            root.chmod(0o700)
+        self.assertEqual(tool.TRUST_ROOT, Path('/'))
+
     def test_forbidden_or_unpinned_candidate_name_refuses(self):
         with filled(CANDIDATE_NAME='candidate-tdhzf2wX'):
             self.assertIn('CANDIDATE_NAME', tool.missing_pins())
@@ -715,7 +839,7 @@ class NodePrepareTests(unittest.TestCase):
         (tool.STATE / 'cp-start.json').write_text('{}')
         (tool.STATE / 'data-fs.json').write_text('{"loop_device": "/dev/loop7"}')
 
-    def env(self, host, fs_error=None, lab_error=None):
+    def env(self, host, fs_error=None, lab_error=None, free_ok=True):
         stack = contextlib.ExitStack()
         stack.enter_context(filled())
         stack.enter_context(mock.patch.object(tool, 'run', host))
@@ -723,7 +847,7 @@ class NodePrepareTests(unittest.TestCase):
         stack.enter_context(mock.patch.object(tool, 'uid_used', return_value=False))
         stack.enter_context(mock.patch.object(tool, 'gid_used', return_value=False))
         stack.enter_context(mock.patch.object(tool, 'verify_data_fs', side_effect=fs_error, return_value={'loop_device': '/dev/loop7', 'mount_id': '212'}))
-        stack.enter_context(mock.patch.object(tool, 'data_free_ok', return_value=True))
+        stack.enter_context(mock.patch.object(tool, 'data_free_ok', return_value=free_ok))
         stack.enter_context(mock.patch.object(tool, 'lab_candidate_pins', side_effect=lab_error, return_value=('1' * 64, '2' * 64)))
         return stack
 
@@ -731,6 +855,7 @@ class NodePrepareTests(unittest.TestCase):
         cases = [
             (dict(fs_error=tool.Refused('DATA is not mounted rw with enforced project quota')), 'enforced project quota'),
             (dict(lab_error=tool.Refused('lab image differs: root.ext4')), 'lab image differs'),
+            (dict(free_ok=False), 'lacks the chain disk budget'),
         ]
         for kwargs, message in cases:
             with sandbox() as root:
@@ -835,7 +960,7 @@ class NodePrepareTests(unittest.TestCase):
 class ApplyVerifyTests(unittest.TestCase):
     PINS = dict(FILLED['RELEASE_PINS'], **{'bin/node-agent': sha(b'node-agent'), 'bin/vmctl': sha(b'vmctl')})
 
-    def setup_files(self, root, attempt='apply', vmctl=b'vmctl', **change):
+    def setup_files(self, root, attempt='apply', vmctl=b'vmctl', agent_bytes=b'node-agent', **change):
         with filled(RELEASE_PINS=self.PINS):
             policy = tool.retirement_policy()
         plan = good_plan()
@@ -859,13 +984,13 @@ class ApplyVerifyTests(unittest.TestCase):
             path.chmod(0o600)
         agent = Path(policy['historical_helper_path'])
         agent.parent.mkdir(parents=True)
-        agent.write_bytes(b'node-agent')
+        agent.write_bytes(agent_bytes)
         tool.CP_BIN.mkdir(parents=True)
         (tool.CP_BIN / 'vmctl').write_bytes(vmctl)
         return root / 'apply-result.json'
 
-    def verify(self, root, attempt='apply', vmctl=b'vmctl', **change):
-        result = self.setup_files(root, attempt, vmctl, **change)
+    def verify(self, root, attempt='apply', vmctl=b'vmctl', agent_bytes=b'node-agent', **change):
+        result = self.setup_files(root, attempt, vmctl, agent_bytes, **change)
         with filled(RELEASE_PINS=self.PINS), mock.patch.object(tool, 'verify_data_fs', return_value={'mount_id': '212'}), \
                 contextlib.redirect_stdout(io.StringIO()):
             return tool.apply_verify(mock.Mock(attempt=attempt, result_file=str(result)))
@@ -899,6 +1024,10 @@ class ApplyVerifyTests(unittest.TestCase):
         with sandbox() as root:
             with self.assertRaisesRegex(tool.Refused, 'installed vmctl is not release A'):
                 self.verify(root, vmctl=b'other-release-vmctl')
+        with sandbox() as root:
+            # The retirement policy's helper path must hold release A's node-agent.
+            with self.assertRaisesRegex(tool.Refused, 'installed node-agent'):
+                self.verify(root, agent_bytes=b'other-node-agent')
         with sandbox() as root:
             with self.assertRaisesRegex(tool.Refused, 'result.replayed'):
                 self.verify(root, attempt='replay', result=lambda v: v.update(replayed=False))
@@ -951,6 +1080,24 @@ class JournalTests(unittest.TestCase):
             self.assertEqual(tool.main(['data-fs']), 3)
         self.assertEqual(json.loads(err.getvalue())['failed'], 'OSError')
         self.assertIsNone(tool._journal['command'])
+
+    def test_python_older_than_3_11_refuses_before_anything(self):
+        # hashlib.file_digest is 3.11+; route-account would otherwise fail at its receipt,
+        # after the account, keys and sshd fragment exist.
+        self.assertEqual(REAL_MIN_PYTHON, (3, 11))
+        for argv in (['preflight'], ['data-fs'], ['route-account', '--public-key-file', '/x']):
+            host = FakeHost()
+            err = io.StringIO()
+            with mock.patch.object(tool, 'MIN_PYTHON', REAL_MIN_PYTHON), mock.patch.object(tool.sys, 'version_info', (3, 9, 6, 'final', 0)), \
+                    mock.patch.object(tool, 'check_host') as check, mock.patch.object(tool, 'run', host), contextlib.redirect_stderr(err):
+                self.assertEqual(tool.main(argv), 2, argv)
+            self.assertIn('Python 3.11 or later required', json.loads(err.getvalue())['refused'])
+            check.assert_not_called()
+            self.assertEqual(host.calls, [])
+        with mock.patch.object(tool, 'MIN_PYTHON', REAL_MIN_PYTHON), mock.patch.object(tool.sys, 'version_info', (3, 11, 0, 'final', 0)), \
+                mock.patch.object(tool, 'check_host', side_effect=tool.Refused('unexpected VM UUID')) as check, contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(tool.main(['preflight']), 2)
+        check.assert_called_once()
 
     def test_free_form_options_are_rejected(self):
         for argv in (['node-prepare', '--reserved-node-id', 'a' * 32, '--ticket-file', '/x', '--candidate', '/y'],
@@ -1043,6 +1190,14 @@ class PayloadTests(unittest.TestCase):
         self.assertIn('sha256sum -c --strict', apply)
         for name in ('install-tool.sh', 'node-plan.sh', 'node-apply.sh'):
             self.assertIn('echo "$TOOL_SHA  $T" | sha256sum -c --strict -', (PAYLOADS / name).read_text(), name)
+        # The reviewed vmctl and plan are checked in the same payload, before the installer runs.
+        check = 'printf \'%s\\n\' "$VMCTL_SHA  $V" "$PLAN_SHA  $P" | sha256sum -c --strict - || refuse'
+        self.assertEqual(apply.count(check), 1)
+        self.assertLess(apply.index(check), apply.index('"$V" node service-apply'))
+        plan = (PAYLOADS / 'node-plan.sh').read_text()
+        check = 'echo "$VMCTL_SHA  $V" | sha256sum -c --strict - || refuse'
+        self.assertEqual(plan.count(check), 1)
+        self.assertLess(plan.index(check), plan.index('"$V" node install --preflight'))
 
 
 if __name__ == '__main__':
