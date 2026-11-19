@@ -337,7 +337,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `observe-window.sh` (read-only; `SINCE`/`UNTIL` prepended) | `0204a62f256c00944c2d78bba2a23f17346cdbcf13bb8a55075522b3df3c3d1e` |
 | `m1-restart-cp.sh` (mutating; sent once, rerun 9 B) | `723440945c2006aa77a3649b8dcec1accd014e69c3431b6c6162ad2a398014cf` |
 | `m1-restart-node.sh` (mutating; sent once, rerun 9 B) | `d46d41bca01e448e7120f69ce81c34e7bf42a18ad7f316fd0b69454200c69b35` |
-| `observe-revoked.sh` (read-only; `SINCE` prepended; changed: reports the node agent's stop behaviour, #472) | `<pinned at merge>` |
+| `observe-revoked.sh` (read-only; `SINCE` and optional `DB` prepended; changed: reports the node agent's stop behaviour, #472) | `<pinned at merge>` |
 | `observe-terminal.sh` (read-only; `MACHINE`/`SINCE`/`UNTIL` and optional `DB` prepended; changed: `node_inventory` readiness, qualification times, coalesced-validation comment) | `<pinned at merge>` |
 | `operator/operator_config.py` (read-only validator; changed) | `d765d3adb884987c2ced6cfaf41434beb25837f80e2ab6fe210435268d743ba6` |
 | `operator/vm.sh` (allowlisted `vmctl user`; changed: M1 `create`) | `dfb02c50356934338e8db8338ea056cee7f25801aab381efd98fc3adc5e380a0` |
@@ -408,7 +408,14 @@ The lab-tooling maintenance after #471 and #472 changes three rows, marked
   (earlier releases, such as the 19 November node: exit 1 until the start limit
   leaves the unit `failed`), otherwise `unclassified`. It reads the exit lines
   from `requested_at` (`SINCE` − 35 s) and adds the marker and node-unit lines.
-  The heartbeat count, its window and its refusals are unchanged.
+  The heartbeat count, its window and its refusals are unchanged. Because the
+  older release's exit line follows any refused control-plane request, its
+  label also needs a node-agent binary without the #472 stop line, and the
+  control plane's `nodes.revoked_at` (one read-only `SELECT`; optional `DB`
+  prepended as for `observe-terminal.sh`) before every exit line and before
+  systemd's start-limit line. An operator stop or a crash loop for another
+  reason stays `unclassified`. The marker's free-text fields print only as
+  printable ASCII without spaces.
 - `observe-terminal.sh` reads the NODE row from the `node_inventory` view
   (`inventory_state`, with the raw `stored_state` next to it) and adds a
   QUALIFICATIONS section with the issue, acceptance, validity and retirement
@@ -575,7 +582,13 @@ reviewed step after B, never part of a rerun task by default.
       evidence: systemd may report `0` after a successful exit. An earlier
       release, such as the 19 November node, gives `exited_until_start_limit`:
       `node agent failed: control-plane request failed`, exit 1, restarts until
-      the start limit leaves the unit `failed`. Either one passes when the
+      systemd's `Start request repeated too quickly` leaves the unit `failed`
+      (systemd 257 shows `Result=exit-code`). Because that exit line follows
+      any refused control-plane request, the label also needs a node-agent
+      binary without the #472 stop line and `cp_revoked_at` (the control
+      plane's `nodes.revoked_at`) before every such line. When the host holds
+      more than one `ac_m3_` database, prepend `DB=` from the `cp-prepare`
+      receipt, as for `observe-terminal.sh`. Either label passes when the
       heartbeat evidence holds. `unclassified` is not itself a failure; record
       the printed counts and unit state for review.
   - The control plane refuses the revoked certificate for relays and heartbeats
@@ -585,8 +598,10 @@ reviewed step after B, never part of a rerun task by default.
     stop line, which it logs only after a verified `node_revoked` answer.
 
 Step C was performed once, in rerun 9 on 19 November, against node `fb235e48`
-(release `85718976`, before #472): `exited_until_start_limit`, unit `failed`
-with `NRestarts=5`
+(release `85718976`, before #472). The payload sent then (`55d85cab…`) had no
+`node_agent_behaviour=` line; the report records the shape the revised payload
+calls `exited_until_start_limit`: exit lines, `Start request repeated too
+quickly` at 12:48:42, unit `failed` with `NRestarts=5`
 ([report](../reports/m3-lab02-step3-rerun9-2026-11-19.md)). There is no
 un-revoke; a later step C needs a new installation.
 

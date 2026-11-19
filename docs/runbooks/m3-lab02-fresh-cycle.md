@@ -1085,10 +1085,11 @@ is sent once.
 [step C](m3-loopback-origin.md#persistent-m1-step-c-node-revocation-irreversible-performed-once-rerun-9):
 `node_revoke.py $C revoke --node NODE --confirm NODE --acknowledge-irreversible`,
 `node_revoke.py $C verify`, then `observe-revoked.sh` with `SINCE` =
-`requested_at` + 35 s, sent at least 2 minutes after the revoke. The payload
-reports how the agent stopped (`node_agent_behaviour=`): `stopped_on_revocation`
-for a release with #472, `exited_until_start_limit` for an earlier one (the
-19 November node). Never recreate the identity. After C the fresh installation has no usable node; M5 needs a
+`requested_at` + 35 s (and `DB` from the `cp-prepare` receipt if the host
+holds more than one `ac_m3_` database), sent at least 2 minutes after the
+revoke. The payload reports how the agent stopped (`node_agent_behaviour=`):
+`stopped_on_revocation` for a release with #472, `exited_until_start_limit` for
+an earlier one (the 19 November node). Never recreate the identity. After C the fresh installation has no usable node; M5 needs a
 reviewed teardown of this installation first.
 
 ## G. Evidence and reports

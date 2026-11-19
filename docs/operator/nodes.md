@@ -156,7 +156,11 @@ Do not use `ExecMainStatus=77` as that evidence.
 
 Releases before this change exit 1 on revocation (`node agent failed:
 control-plane request failed`). systemd then restarts the agent until the start
-limit leaves the unit `failed`.
+limit (`Start request repeated too quickly`) leaves the unit `failed`; systemd
+257 then shows `Result=exit-code`, not `start-limit-hit`. Every non-retryable
+control-plane refusal logs that same exit line, so on its own it is not
+evidence of revocation: compare its times with the control plane's
+`nodes.revoked_at`, as `scripts/lab/m3_lab02_qga/observe-revoked.sh` does.
 
 ### Re-using a revoked host
 
