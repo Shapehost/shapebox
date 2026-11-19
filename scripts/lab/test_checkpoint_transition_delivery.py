@@ -30,10 +30,24 @@ class DeliveryTest(unittest.TestCase):
         self.calls = []
         self.exit_status = '0'
         self.fail_stage = None
+        self.gc_inactive = True
+        self.extra_credentials = []
         self.helper_id = {'pid':'81', 'start':'200', 'binary':'helper'}
-        self.patches = [patch.object(f, 'UNIT', self.unit), patch.object(f, 'OVERRIDE', self.override), patch.object(f, 'unit_bytes', lambda:self.unit.read_bytes()), patch.object(f, 'binary', lambda *a:None), patch.object(f, 'show', self.show), patch.object(f, 'ctl', self.ctl), patch.object(f, 'identity', self.identity)]
+        self.patches = [patch.object(f, 'UNIT', self.unit), patch.object(f, 'OVERRIDE', self.override), patch.object(f, 'unit_bytes', lambda:self.unit.read_bytes()), patch.object(f, 'binary', lambda *a:None), patch.object(f, 'show', self.show), patch.object(f, 'ctl', self.ctl), patch.object(f, 'identity', self.identity), patch.object(f, 'credentials', lambda: DeliveryTest.credentials(self)), patch.object(f, 'reset_start_limit', lambda: DeliveryTest.reset_start_limit(self))]
         for p in self.patches:
             p.start(); self.addCleanup(p.stop)
+
+    def credentials(self):
+        # Typed LoadCredential (systemctl show prints "[unprintable]").
+        rows = [['node.json', '/etc/agents-cloud-services/node.json'], ['ticket', '/etc/agents-cloud-services/ticket']]
+        extra = getattr(self, 'extra_credentials', [])
+        if self.state['Type'] == 'oneshot' and self.c['command'] == 'checkpoint-transition-evidence':
+            rows.append(['transition-input.json', str(self.work / 'input.json')])
+        return sorted(rows + extra)
+
+    def reset_start_limit(self):
+        self.assertEqual(self.state['MainPID'], '0', 'counter reset only with no node process')
+        self.calls.append(('reset-failed', f.NODE))
 
     def show(self, unit):
         self.assertEqual(unit, f.NODE)
@@ -49,12 +63,18 @@ class DeliveryTest(unittest.TestCase):
         self.calls.append(args)
         self.assertNotIn(f.HELPER, args, 'Wrapper must never control helper')
         if args == ('stop', f.NODE):
+            if self.state['Type'] == 'oneshot':
+                # Only the recorded, completed oneshot is ever stopped by the wrapper.
+                receipt = json.loads((self.work / 'receipt.json').read_text())
+                self.assertEqual(receipt['stage'], 'terminal_stop_intent')
+                self.assertEqual((self.state['ActiveState'], self.state['SubState']), ('active', 'exited'))
             self.state.update(ActiveState='inactive', SubState='dead', MainPID='0')
+            if self.gc_inactive and self.state['Type'] == 'oneshot':
+                # systemd 257 garbage-collects the inactive unit: its exit is gone.
+                self.state.update(ExecMainCode='0', ExecMainStatus='0', Result='success', InvocationID='', ExecMainStartTimestampMonotonic='0')
         elif args == ('daemon-reload',):
             if self.override.exists():
                 self.state.update(Type='oneshot', Restart='no', DropInPaths=str(self.override))
-                if self.c['command'] == 'checkpoint-transition-evidence':
-                    self.state['LoadCredential'] = self.original['LoadCredential'] + ' transition-input.json:' + str(self.work / 'input.json')
             else:
                 self.state.update({k:self.original[k] for k in (*f.BINDINGS, 'DropInPaths', 'Type', 'Restart', 'ExecStart')})
         elif args == ('start', '--no-block', f.NODE):
@@ -63,7 +83,8 @@ class DeliveryTest(unittest.TestCase):
             self.assertEqual(self.state['Restart'], 'no')
             self.assertEqual(self.state['Type'], 'oneshot')
             (self.work / 'output.json').write_text('{"accepted":true}\n')
-            self.state.update(ActiveState='inactive' if self.exit_status == '0' else 'failed', MainPID='0', ExecMainCode='1', ExecMainStatus=self.exit_status, Result='success' if self.exit_status == '0' else 'exit-code', InvocationID='new-cli', ExecMainStartTimestampMonotonic='200')
+            # RemainAfterExit=yes: success stays active/exited, failure is failed.
+            self.state.update(ActiveState='active' if self.exit_status == '0' else 'failed', SubState='exited' if self.exit_status == '0' else 'failed', MainPID='0', ExecMainCode='1', ExecMainStatus=self.exit_status, Result='success' if self.exit_status == '0' else 'exit-code', InvocationID='new-cli', ExecMainStartTimestampMonotonic='200')
             if self.fail_stage == 'after_cli': raise RuntimeError('simulated wrapper crash')
         elif args == ('start', f.NODE):
             receipt = json.loads((self.work / 'receipt.json').read_text())
@@ -85,11 +106,73 @@ class DeliveryTest(unittest.TestCase):
         self.assertFalse(self.override.parent.exists())
         override = base64.b64decode(d.receipt['override']).decode().split('\n')
         self.assertIn('Restart=no', override)
+        self.assertIn('RemainAfterExit=yes', override)
+        # Every start the wrapper issues is preceded by the start-limit reset.
+        for i, call in enumerate(self.calls):
+            if call[0] == 'start':
+                self.assertEqual(self.calls[i - 1], ('reset-failed', f.NODE), self.calls)
+        self.assertEqual(self.calls.count(('reset-failed', f.NODE)), 2)
+        self.assertEqual(self.calls.count(('stop', f.NODE)), 2)
         # The drop-in empties the node unit's exit-77 lists (#472), so a oneshot
         # command that exits 77 is a failure, not Result=success.
         self.assertIn('SuccessExitStatus=', override)
         self.assertIn('RestartPreventExitStatus=', override)
         self.assertFalse([l for l in override if l.startswith(('SuccessExitStatus=', 'RestartPreventExitStatus=')) and '=' != l[-1]])
+
+    def test_success_without_remain_after_exit_is_never_inferred(self):
+        # The systemd 257 failure mode before the fix: the successful oneshot went
+        # inactive, was garbage-collected, and reported a zero start timestamp.
+        self.fail_stage = 'after_cli'
+        with self.assertRaises(RuntimeError): f.Delivery(self.work).run(self.c)
+        self.state.update(ActiveState='inactive', SubState='dead', ExecMainCode='0', ExecMainStatus='0', InvocationID='', ExecMainStartTimestampMonotonic='0')
+        count = len(self.calls)
+        with self.assertRaisesRegex(RuntimeError, 'exit unknown'): f.Delivery(self.work).recover()
+        self.assertEqual(len(self.calls), count)
+
+    def test_recovery_after_recorded_exit_stops_only_that_oneshot(self):
+        original = f.Delivery.capture_output
+        def crash(delivery):
+            original(delivery); raise RuntimeError('crash after recorded exit')
+        with patch.object(f.Delivery, 'capture_output', crash), self.assertRaisesRegex(RuntimeError, 'crash after'):
+            f.Delivery(self.work).run(self.c)
+        self.assertEqual((self.state['ActiveState'], self.state['SubState']), ('active', 'exited'))
+        self.state['InvocationID'] = 'another-start'
+        with self.assertRaisesRegex(RuntimeError, 'Completed CLI identity changed'): f.Delivery(self.work).recover()
+        self.state['InvocationID'] = 'new-cli'
+        d = f.Delivery(self.work); d.recover()
+        self.assertTrue(d.receipt['daemon_restored'])
+        self.assertEqual(d.receipt['cli_exit']['ExecMainStatus'], '0')
+        self.assertEqual(sum(x == ('start', '--no-block', f.NODE) for x in self.calls), 1)
+
+    def test_running_cli_is_never_stopped_by_recovery(self):
+        self.fail_stage = 'after_cli'
+        with self.assertRaises(RuntimeError): f.Delivery(self.work).run(self.c)
+        self.state.update(ActiveState='active', SubState='start', MainPID='77')
+        with self.assertRaisesRegex(RuntimeError, 'will not stop'): f.Delivery(self.work).recover()
+        self.assertNotIn(('stop', f.NODE), self.calls[1:])
+
+    def test_typed_credentials_bind_install_and_restore(self):
+        self.extra_credentials = [['foreign', '/tmp/foreign']]
+        original = self.ctl
+        def add_after_install(*args):
+            result = original(*args)
+            if args == ('daemon-reload',) and self.override.exists():
+                self.extra_credentials = [['foreign', '/tmp/other']]
+            return result
+        with patch.object(f, 'ctl', add_after_install), self.assertRaisesRegex(RuntimeError, 'effective credentials differ'):
+            f.Delivery(self.work).run(self.c)
+        self.assertNotIn(('start', '--no-block', f.NODE), self.calls)
+        self.assertTrue(self.override.exists(), 'refused install keeps the owned override for inspection')
+        self.override.unlink(); self.override.parent.rmdir()
+        work = self.root / 'restore'; work.mkdir(mode=0o700); self.work = work
+        self.extra_credentials = []; self.state = copy.deepcopy(self.original)
+        def change_on_remove(*args):
+            result = original(*args)
+            if args == ('daemon-reload',) and not self.override.exists():
+                self.extra_credentials = [['changed', '/tmp/changed']]
+            return result
+        with patch.object(f, 'ctl', change_on_remove), self.assertRaisesRegex(RuntimeError, 'Original effective credentials changed'):
+            f.Delivery(work).run(self.c)
 
     def test_failed_cli_exit_is_recorded_before_daemon_restart(self):
         self.exit_status = '17'

@@ -12,10 +12,12 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import selectors
+import signal
 import stat
+import subprocess
 import time
-
-from persistent_user_workflow import binary, process, protected, read_json, require, save
 
 NODE = 'agents-cloud-node.service'
 HELPER = 'agents-cloud-helper.service'
@@ -32,6 +34,103 @@ PROPERTIES = ('FragmentPath', 'DropInPaths', 'LoadCredential', 'BindPaths',
               'InvocationID', 'ControlGroup', 'ExecMainCode', 'ExecMainStatus', 'Result',
               'ExecMainStartTimestampMonotonic')
 BINDINGS = ('FragmentPath', 'LoadCredential', 'BindPaths')
+EXIT = ('ExecMainCode', 'ExecMainStatus', 'Result', 'InvocationID', 'ExecMainStartTimestampMonotonic')
+EXEC_WAIT = 10
+
+
+# --- Begin stdlib-only primitives copied from persistent_user_workflow.py. ---
+# This file imports no local module, so it runs under `python3 -I` from a sealed
+# directory (no script-directory or environment import path). A parity test
+# (test_m5_delivery_payloads.py) keeps these definitions equal to the source.
+DIGEST = re.compile(r'^[0-9a-f]{64}$')
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def protected(path, directory=False):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p, 'Path must be absolute without symlink components')
+    s = p.lstat()
+    require(s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600), 'Protected path ownership/mode differs')
+    require(stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'Protected path type differs')
+    return p
+
+
+def read_json(path):
+    p = protected(path)
+    require(p.stat().st_size <= 65536, 'JSON input exceeds bound')
+    return json.loads(p.read_text())
+
+
+def binary(path, expected):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p and DIGEST.fullmatch(expected), 'Invalid executable binding')
+    s = p.lstat()
+    require(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and s.st_mode & 0o111, 'Unsafe executable')
+    require(hashlib.sha256(p.read_bytes()).hexdigest() == expected, 'Executable digest differs')
+    return p
+
+
+def save(path, value):
+    data = (json.dumps(value, indent=2) + '\n').encode()
+    tmp = path.with_name('.' + path.name + '-' + secrets.token_hex(8))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+        d = os.open(path.parent, os.O_RDONLY)
+        try: os.fsync(d)
+        finally: os.close(d)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def process(argv, payload, timeout):
+    require(payload is None or len(payload) <= 32768, 'Command input exceeds bound')
+    child = subprocess.Popen(argv, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    buffers = {'out': bytearray(), 'err': bytearray()}
+    limits = {'out': 2 * 1024 * 1024, 'err': 8192}
+    end = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        for pipe, name in ((child.stdout, 'out'), (child.stderr, 'err')):
+            os.set_blocking(pipe.fileno(), False); selector.register(pipe, selectors.EVENT_READ, name)
+        pending = memoryview(payload or b'')
+        if child.stdin is not None:
+            if pending:
+                os.set_blocking(child.stdin.fileno(), False); selector.register(child.stdin, selectors.EVENT_WRITE, 'in')
+            else: child.stdin.close()
+        try:
+            while selector.get_map():
+                remaining = end - time.monotonic()
+                if remaining <= 0: raise subprocess.TimeoutExpired(argv[0], timeout)
+                for key, _ in selector.select(min(remaining, .1)):
+                    if key.data == 'in':
+                        try: pending = pending[os.write(key.fd, pending):]
+                        except BrokenPipeError: pending = memoryview(b'')
+                        if not pending: selector.unregister(key.fileobj); key.fileobj.close()
+                        continue
+                    chunk = os.read(key.fd, min(65536, limits[key.data] - len(buffers[key.data]) + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj); key.fileobj.close(); continue
+                    require(len(buffers[key.data]) + len(chunk) <= limits[key.data], 'Command output exceeds bound')
+                    buffers[key.data].extend(chunk)
+            child.wait(timeout=max(.001, end - time.monotonic()))
+            return child.returncode, bytes(buffers['out']), bytes(buffers['err'])
+        except BaseException:
+            # Only this newly created group. No unbounded file spools or drains.
+            try: os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            child.wait(timeout=5)
+            raise
+        finally:
+            for pipe in (child.stdin, child.stdout, child.stderr):
+                if pipe is not None: pipe.close()
+# --- End copied primitives. ---
 
 
 def digest(raw):
@@ -44,11 +143,40 @@ def ctl(*args):
     return out.decode()
 
 
+def reset_start_limit():
+    """Clear the node unit's start-rate counter right before a start we issue.
+
+    The installed unit allows 5 starts in 300 s and every delivery starts it
+    twice (the oneshot, then the daemon). While the unit stays loaded (enabled,
+    or referenced), the counter survives daemon-reload (verified on systemd 255
+    and 257), so a third delivery within 300 s, the I.2-I.5 chain, would have
+    its daemon restore refused with start-limit-hit. `reset-failed` is the only
+    reset. It is called only with no node process and after the previous exit
+    is durably recorded. A unit that is not loaded has no counter."""
+    code, _, err = process(['/usr/bin/systemctl', 'reset-failed', NODE], None, 45)
+    require(code == 0 or b'not loaded' in err, 'systemctl reset-failed failed; retained state requires inspection')
+
+
 def show(unit):
     raw = ctl('show', unit, '--property=' + ','.join(PROPERTIES))
     value = dict(line.split('=', 1) for line in raw.splitlines() if '=' in line)
     require(set(value) == set(PROPERTIES), 'Incomplete service properties')
     return value
+
+
+def credentials():
+    """The node unit's effective LoadCredential list, typed.
+
+    `systemctl show` prints LoadCredential as "[unprintable]" (systemd 255 and
+    257), so its text can neither show an added credential nor a changed one."""
+    code, raw, _ = process(['/usr/bin/busctl', '--json=short', 'get-property', 'org.freedesktop.systemd1',
+                            '/org/freedesktop/systemd1/unit/agents_2dcloud_2dnode_2eservice',
+                            'org.freedesktop.systemd1.Service', 'LoadCredential'], None, 30)
+    require(code == 0 and len(raw) <= 65536, 'Effective credentials unavailable')
+    value = json.loads(raw)
+    require(type(value) is dict and set(value) == {'type', 'data'} and value['type'] == 'a(ss)' and type(value['data']) is list and
+            all(type(row) is list and len(row) == 2 and all(type(v) is str for v in row) for row in value['data']), 'Invalid typed credentials')
+    return sorted(value['data'])
 
 
 def unit_bytes():
@@ -62,6 +190,15 @@ def identity(unit, executable=None):
     s = show(unit)
     require(s['ActiveState'] == 'active' and s['SubState'] == 'running' and int(s['MainPID']) > 0, 'Service is not running')
     p = Path('/proc') / s['MainPID']
+    if executable is not None:
+        # A Type=simple start returns after fork. Until systemd's executor execs
+        # the unit's binary (systemd >= 255), /proc/<pid>/exe is the executor.
+        # Wait a bounded time for the exec of exactly this process.
+        end = time.monotonic() + EXEC_WAIT
+        while os.readlink(p / 'exe') != executable:
+            require(time.monotonic() < end, 'Service executable differs')
+            time.sleep(.05)
+        require(show(unit)['MainPID'] == s['MainPID'], 'Service main process changed')
     fields = (p / 'stat').read_text().rsplit(')', 1)[1].split()
     exe = os.readlink(p / 'exe')
     if executable is not None:
@@ -105,6 +242,13 @@ def load_config(path):
     return c
 
 
+def exited(s):
+    """No main process: stopped, failed, or the completed oneshot (RemainAfterExit)."""
+    if s['MainPID'] != '0':
+        return False
+    return s['ActiveState'] in ('inactive', 'failed') or (s['ActiveState'] == 'active' and s['SubState'] == 'exited' and s['Type'] == 'oneshot')
+
+
 def quoted(value):
     # No specifiers, environment expansion, shell, or multiline unit injection.
     require(re.fullmatch(r'[A-Za-z0-9_./:-]+', value) is not None, 'Unsafe systemd argument')
@@ -114,8 +258,11 @@ def quoted(value):
 def override(c, work):
     argv = [c['binary'], c['command'], '--config', CONFIG, *arguments(c)]
     # Empty assignments reset the node unit's exit-77 lists (#472): a oneshot
-    # must never report a refused command as success.
-    lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=no',
+    # must never report a refused command as success. RemainAfterExit=yes keeps
+    # a successful command's exit observable: systemd 257 garbage-collects an
+    # inactive unit and then reports ExecMainCode/Status/StartTimestamp as 0.
+    # The wrapper stops the completed oneshot itself after recording its exit.
+    lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=yes',
              'SuccessExitStatus=', 'RestartPreventExitStatus=', 'ExecStart=', 'ExecStart=' + ' '.join(map(quoted, argv)),
              'TimeoutStartSec=750s', 'StandardOutput=file:' + quoted(str(work / 'output.json')),
              'StandardError=file:' + quoted(str(work / 'error.txt'))]
@@ -164,6 +311,8 @@ class Delivery:
         require(s['DropInPaths'] == '' and s['Type'] == 'simple' and s['Restart'] == self.receipt['original']['Restart'], 'Original service semantics changed')
         # ExecStart includes volatile timestamps/PIDs; the executable/argv portion is stable.
         require(s['ExecStart'].split(' ; ignore_errors=')[0] == self.receipt['original']['ExecStart'].split(' ; ignore_errors=')[0], 'Original command changed')
+        if 'credentials' in self.receipt:
+            require(credentials() == self.receipt['credentials'], 'Original effective credentials changed')
 
     def run(self, c):
         require(not self.path.exists() and not OVERRIDE.exists(), 'Existing delivery state requires explicit recovery')
@@ -175,6 +324,8 @@ class Delivery:
         require(not keys.intersection({'ExecStartPre', 'ExecStartPost', 'ExecStop', 'ExecStopPost', 'OnFailure', 'OnSuccess', 'RestartForceExitStatus'}), 'Unsupported service lifecycle hooks')
         require('path=' + c['binary'] + ' ;' in original['ExecStart'] and 'argv[]=' + c['binary'] + ' run --ensure-enrolled --config ' + CONFIG + ' ;' in original['ExecStart'], 'Unexpected daemon command')
         identity(NODE, c['binary'])
+        original_credentials = credentials()
+        require(['node.json', '/etc/agents-cloud-services/node.json'] in original_credentials, 'Installed node credential missing')
         helper = identity(HELPER)
         # Do not create in an untrusted or existing override directory.
         require(not OVERRIDE.parent.exists(), 'Existing node drop-in directory requires inspection')
@@ -184,7 +335,7 @@ class Delivery:
         write_new(self.work / 'error.txt', b'')
         if c['command'] == 'checkpoint-transition-evidence':
             write_new(self.work / 'input.json', protected(c['arguments']['input_file']).read_bytes())
-        self.receipt = dict(version=1, command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, helper=helper, override=base64.b64encode(raw_override).decode(), cli_exit=None, daemon_restored=False)
+        self.receipt = dict(version=1, command=c['command'], arguments=c['arguments'], binary=c['binary'], node_binary_sha256=c['node_binary_sha256'], node_unit_sha256=c['node_unit_sha256'], original=original, credentials=original_credentials, helper=helper, override=base64.b64encode(raw_override).decode(), cli_exit=None, daemon_restored=False)
         self.stage('node_stop_intent')
         ctl('stop', NODE)
         s = show(NODE)
@@ -195,22 +346,24 @@ class Delivery:
         write_new(OVERRIDE, raw_override)
         ctl('daemon-reload')
         s = show(NODE)
-        expected_credentials = original['LoadCredential']
+        expected_credentials = list(original_credentials)
         if c['command'] == 'checkpoint-transition-evidence':
-            expected_credentials += ' transition-input.json:' + str(self.work / 'input.json')
-        require(s['DropInPaths'] == str(OVERRIDE) and s['Type'] == 'oneshot' and s['Restart'] == 'no' and s['LoadCredential'] == expected_credentials and s['BindPaths'] == original['BindPaths'], 'Delivery effective properties differ')
+            expected_credentials.append(['transition-input.json', str(self.work / 'input.json')])
+        require(s['DropInPaths'] == str(OVERRIDE) and s['Type'] == 'oneshot' and s['Restart'] == 'no' and s['BindPaths'] == original['BindPaths'], 'Delivery effective properties differ')
+        require(credentials() == sorted(expected_credentials), 'Delivery effective credentials differ')
         self.helper(); self.source()
         self.stage('cli_start_intent', before_start=s['ExecMainStartTimestampMonotonic'])
+        reset_start_limit()
         ctl('start', '--no-block', NODE)
         end = time.monotonic() + 780
         while True:
             s = show(NODE)
-            if s['ActiveState'] in ('inactive', 'failed') and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']):
+            if exited(s) and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']):
                 require(s['MainPID'] == '0' and s['ExecMainCode'] != '0', 'CLI did not report an actual exit')
                 break
             require(time.monotonic() < end, 'CLI deadline exceeded; explicit recovery required')
             time.sleep(.25)
-        self.stage('cli_exited', cli_exit={k: s[k] for k in ('ExecMainCode', 'ExecMainStatus', 'Result', 'InvocationID', 'ExecMainStartTimestampMonotonic')})
+        self.stage('cli_exited', cli_exit={k: s[k] for k in EXIT})
         self.capture_output()
         self.restore()
         return self.receipt['cli_exit']['ExecMainCode'] == '1' and self.receipt['cli_exit']['ExecMainStatus'] == '0' and self.receipt['cli_exit']['Result'] == 'success'
@@ -226,13 +379,23 @@ class Delivery:
     def restore(self):
         self.source(); self.helper()
         self.owned_override()
-        require(show(NODE)['ActiveState'] in ('inactive', 'failed') and show(NODE)['MainPID'] == '0', 'CLI may still run; retained state requires inspection')
+        s = show(NODE)
+        require(exited(s), 'CLI may still run; retained state requires inspection')
+        if s['ActiveState'] == 'active':
+            # Only the completed oneshot whose exit was recorded is stopped.
+            prior = self.receipt.get('cli_exit')
+            require(prior is not None and all(s[k] == v for k, v in prior.items()), 'Completed CLI identity changed')
+            self.stage('terminal_stop_intent')
+            ctl('stop', NODE)
+            s = show(NODE)
+            require(s['ActiveState'] in ('inactive', 'failed') and s['MainPID'] == '0', 'Completed CLI did not stop')
         self.stage('override_remove_intent')
         OVERRIDE.unlink(); sync_dir(OVERRIDE.parent)
         OVERRIDE.parent.rmdir(); sync_dir(OVERRIDE.parent.parent)
         ctl('daemon-reload')
         self.original_properties(show(NODE))
         self.stage('daemon_start_intent')
+        reset_start_limit()
         ctl('start', NODE)
         identity(NODE, self.receipt['binary'])
         self.helper()
@@ -246,12 +409,14 @@ class Delivery:
         # Never retry or stop an uncertain CLI: it may have durably launched a VM.
         # Restore only after it has actually exited, or before it was ever started.
         s = show(NODE)
-        require(s['ActiveState'] in ('inactive', 'failed') and s['MainPID'] == '0', 'Pending node process requires inspection; recovery will not stop it')
+        require(exited(s), 'Pending node process requires inspection; recovery will not stop it')
         if OVERRIDE.exists():
             self.owned_override()
-            if self.receipt['stage'] in ('cli_start_intent', 'cli_exited'):
+            if self.receipt['stage'] == 'cli_start_intent':
                 require(s['ExecMainCode'] != '0' and int(s['ExecMainStartTimestampMonotonic']) > int(self.receipt['before_start']), 'CLI exit unknown; retain for inspection')
-                self.stage('cli_exited', cli_exit={k: s[k] for k in ('ExecMainCode', 'ExecMainStatus', 'Result', 'InvocationID', 'ExecMainStartTimestampMonotonic')})
+                self.stage('cli_exited', cli_exit={k: s[k] for k in EXIT})
+                self.capture_output()
+            elif self.receipt['stage'] == 'cli_exited' and self.receipt.get('output') is None:
                 self.capture_output()
             self.restore()
         else:
@@ -262,6 +427,7 @@ class Delivery:
             ctl('daemon-reload')
             self.original_properties(show(NODE))
             self.stage('daemon_start_intent')
+            reset_start_limit()
             ctl('start', NODE)
             identity(NODE, self.receipt['binary']); self.helper()
             self.stage('restored', daemon_restored=True)

@@ -13,6 +13,21 @@ class UnitPolicyTests(unittest.TestCase):
         for raw in (b'Restart=always\n',original+original,b'[Service]\nRestart=no\n'):
             with self.assertRaises(RuntimeError):suppressed(raw)
 
+class WriteModeTests(unittest.TestCase):
+    def test_umask_never_narrows_the_staged_mode(self):
+        import os
+        from checkpoint_transition_handoff import write_new
+        with tempfile.TemporaryDirectory() as root:
+            old = os.umask(0o077)
+            try:
+                for name, mode in (('node-agent', 0o555), ('unit', 0o644), ('config', 0o600)):
+                    path = Path(root) / name
+                    write_new(path, b'x', mode)
+                    self.assertEqual(path.stat().st_mode & 0o777, mode, name)
+            finally:
+                os.umask(old)
+
+
 class FrozenInventoryTests(unittest.TestCase):
     def fixture(self, root, kind='domain', pids=''):
         base=Path(root)

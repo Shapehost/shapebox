@@ -304,7 +304,13 @@ M5 uses no browser stream. Keep the Mac awake (`caffeinate`) for each window.
 in the fresh cycle (`TOOLS`, `Q`, `U`, `PO`, `compose`, `send`). New:
 
 ```bash
-X5=$K/scripts/lab/m5_lab02          # [G5][G7] M5 payloads (not committed yet)
+X5=$K/scripts/lab/m5_lab02          # [G5][G7] M5 payloads (G7: deliver.sh, delivery-stage.sh, handoff-*.sh)
+DT=$(shasum -a 256 "$K/scripts/lab/checkpoint_transition_delivery.py" | cut -c1-64)   # = its pin row
+HT=$(shasum -a 256 "$K/scripts/lab/checkpoint_transition_handoff.py" | cut -c1-64)    # = its pin row
+DAY_D=<YYYYMMDD of F.0, the delivery staging; kept for W3-W5>
+# deliver <evidence-name> KEY=VALUE...: compose and send one G7 delivery (stable CLI:
+# scripts/lab/m5_lab02/DELIVERY.md). The composed file is kept; never resend it.
+deliver() { local n=$1; shift; compose "$E/$n.sh" "$X5/deliver.sh" TOOL8=${DT:0:8} DAY=$DAY_D TOOL_SHA=$DT "$@"; send "$E/$n" "$E/$n.sh"; }
 E=$TOOLS/m5-lab02-<phase>-$DAY      # one new evidence directory per window
 C=(--origin https://127.0.0.1:18443 --ca-file "$P/server-ca.pem")
 A=(--state-dir "$P/state-admin")
@@ -423,6 +429,20 @@ after the suspend and none before it on this generation) stops E.
 
 ### F. Predecessor: one claimed, never-launched resume (window W3, part 2)
 
+F.0. Stage the delivery wrapper once, for W3 to W5 [G7]. It changes no service.
+The wrapper imports only the standard library, so it is its own closure and runs
+as `python3 -I -B` from the sealed directory:
+
+```bash
+compose "$E/dstage-dir.sh" "$X5/delivery-stage.sh" TOOL8=${DT:0:8} DAY=$DAY_D WHAT=dir; send "$E/dstage-dir" "$E/dstage-dir.sh"
+/usr/bin/python3 "$U" "$K/scripts/lab/checkpoint_transition_delivery.py" /opt/agents-cloud-lab/m5-delivery-${DT:0:8}-$DAY_D/checkpoint_transition_delivery.py
+compose "$E/dstage-seal.sh" "$X5/delivery-stage.sh" TOOL8=${DT:0:8} DAY=$DAY_D WHAT=seal TOOL_SHA=$DT; send "$E/dstage-seal" "$E/dstage-seal.sh"
+```
+
+Pass: `delivery_wrapper_imports_isolated`, `delivery_stage_sealed`,
+`node_main_exe_sha256` = `HELPER_A`, `node_dropins=[]`. `node_unit_sha256` is
+`NODE_UNIT_A`, the `NODE_UNIT_SHA` of every delivery before the handoff.
+
 F.1. `observe-ownership.sh` [G5] prints the protected
 `<workspace>/checkpoint-artifacts/<CHECKPOINT>.ownership.json` and the
 manifest. Pass: phase `source_exited`, revision 1, no resume.
@@ -486,18 +506,21 @@ ownership output and E.3's provenance digest:
 "$V" user checkpoint-resume-retire "${C[@]}" "${A[@]}" --request m5-$DAY-retire --project <TARGET> --machine <MACHINE> \
   --input-file "$P/retire.json" > "$E/retire-admit.json"
 "$V" checkpoint command-hash --kind resume-retirement --input-file "$E/retire-admit.json"     # [G6] prints RETIRE_OP and RETIRE_SHA
-compose "$E/deliver-retire.sh" "$X5/deliver.sh" NODE_SHA=<HELPER_A> COMMAND=checkpoint-recovery-deliver \
-  PHASE=resume-retirement OPERATION=<RETIRE_OP> COMMAND_SHA=<RETIRE_SHA> WORK=retire       # [G7]
-send "$E/deliver-retire" "$E/deliver-retire.sh"
+deliver deliver-retire MODE=deliver WORK=retire GATE=h6b NODE_SHA=<HELPER_A> NODE_UNIT_SHA=<NODE_UNIT_A> \
+  COMMAND=checkpoint-recovery-deliver PHASE=resume-retirement OPERATION=<RETIRE_OP> COMMAND_SHA=<RETIRE_SHA>   # [G7]
 ```
 
-`deliver.sh` writes the 0600 `delivery.json`
+`deliver.sh` checks the sealed wrapper's hash, refuses an existing `WORK`,
+writes the 0600 `runs/retire.delivery.json`
 ([schema](../checkpoint-transition-launch.md#node-state-lock-and-installed-service-delivery)),
 runs `checkpoint_transition_delivery.py --execute-installed-node-delivery` in
-a new work directory and prints the receipt. Pass: receipt `command_exit: 0`,
-the daemon restored with the same unit hash, helper PID unchanged, and
-`observe-ownership.sh` shows version 2, phase `resume_retryable`, one retired
-attempt.
+the new `runs/retire/` and prints the receipt and `delivery_wall_ms`. `GATE=h6b`
+is the M5-H6(b) go-ahead token; a token for another step is refused before
+anything is written. Pass: `tool_exit=0`, `command_exit=0`,
+`command_result=success`, `daemon_restored=true`, the helper `MainPID`
+unchanged, and `observe-ownership.sh` shows version 2, phase
+`resume_retryable`, one retired attempt. Record `delivery_wall_ms` (the
+[I timing budget](#timing-of-i2i5)).
 
 F.5. Disposal of the retired attempt's copy, under **M5-H6(c)** (helper A;
 recommended before the handoff, so that no predecessor disposal is needed after
@@ -509,7 +532,9 @@ and records the helper's typed disposal; it deletes no bytes:
 ```bash
 "$V" user checkpoint-resume-dispose "${C[@]}" "${A[@]}" --request m5-$DAY-dispose --project <TARGET> --machine <MACHINE> \
   --retirement-operation <RETIRE_OP> > "$E/dispose-admit.json"
-# command hash [G6], then deliver.sh with PHASE=resume-disposal, WORK=dispose
+"$V" checkpoint command-hash --kind resume-disposal --input-file "$E/dispose-admit.json"     # [G6] DISPOSE_OP, DISPOSE_SHA
+deliver deliver-dispose MODE=deliver WORK=dispose GATE=h6c NODE_SHA=<HELPER_A> NODE_UNIT_SHA=<NODE_UNIT_A> \
+  COMMAND=checkpoint-recovery-deliver PHASE=resume-disposal OPERATION=<DISPOSE_OP> COMMAND_SHA=<DISPOSE_SHA>
 ```
 
 Pass: receipt `command_exit: 0`; `observe-holds.sh` shows the attempt copy
@@ -526,24 +551,28 @@ released and the source checkpoint still held; `vmctl user checkpoint` shows
 H.1. Stage the handoff [G7] and read its pins:
 
 ```bash
-compose "$E/handoff-stage.sh" "$X5/handoff-stage.sh" REL_T=<REV_T8> DAY_T=<release B DAY> HELPER_A=<HELPER_A> HELPER_B=<HELPER_B>
-send "$E/handoff-stage" "$E/handoff-stage.sh"
+compose "$E/hstage-dir.sh" "$X5/handoff-stage.sh" TOOL8=${HT:0:8} DAY=$DAY WHAT=dir; send "$E/hstage-dir" "$E/hstage-dir.sh"
+/usr/bin/python3 "$U" "$K/scripts/lab/checkpoint_transition_handoff.py" /opt/agents-cloud-lab/m5-handoff-${HT:0:8}-$DAY/checkpoint_transition_handoff.py
+compose "$E/hstage-seal.sh" "$X5/handoff-stage.sh" TOOL8=${HT:0:8} DAY=$DAY WHAT=seal TOOL_SHA=$HT \
+  REL_T=<REV_T8> DAY_T=<release B DAY> HELPER_A=<HELPER_A> HELPER_B=<HELPER_B>
+send "$E/hstage-seal" "$E/hstage-seal.sh"
 ```
 
-The payload stages the reviewed tool and its import closure (the tool imports
-`persistent_user_workflow`, which imports `desktop_fixture`,
-`file_stream_browser_fixture`, `linux_product_fixture` and
-`browser_machine_fixture`) into a new root-owned 0700 directory, checks each
-file against the pin table, and writes the root-owned 0600 handoff config from
+The payload seals the reviewed tool (it imports only the standard library, so
+it is its own closure) in a new root-owned 0700 directory, checks it against
+the pin table, and writes the root-owned 0600 handoff config from
 current protected bytes: `units` and `target_units` (only the
 `/releases/<HELPER_A>/` path replaced, once, in each), `target_preflight` (only
 the node-agent artifact changed), and these eight `configs`: `helper.json`,
 `node.json`, `preflight.json`, `smoke-profile.json`, `runtime-trust.json`,
 `network.json`, `server-ca.pem`, `node-ca.pem`. **The ticket is never pinned**
 (its hash is never published). It prints every pin and refuses if the node or
-helper unit has a drop-in. The tool runs as `python3 -B -E -s`, not `-I`,
-because `-I` drops the script directory from `sys.path` and the closure would
-not import.
+helper unit has a drop-in. It then runs the tool's read-only
+`--validate-config` (every check a run makes before its first change). Pass:
+`handoff_tool_imports_isolated`, `"config_valid": true`, `validate_exit=0`,
+`handoff_stage_sealed`. Record `handoff_config_sha256` (`CONFIG_SHA` below) and
+`target_node_unit_sha256` (`NODE_UNIT_B`, the `NODE_UNIT_SHA` of every delivery
+after the handoff). The tool runs as `python3 -I -B`.
 
 H.2. Under **M5-H6(d)**, and only right after a qualification renewal on A
 was accepted (newest acceptance at most 2 minutes old, no challenge pending),
@@ -553,11 +582,14 @@ workload prevents handoff", `checkpoint_transition_handoff.py`, `no_kvm`), and
 the frozen state then needs the reviewed `--recover`:
 
 ```bash
-compose "$E/handoff-run.sh" "$X5/handoff-run.sh" WORK=handoff-$DAY; send "$E/handoff-run" "$E/handoff-run.sh"
+compose "$E/handoff-run.sh" "$X5/handoff-run.sh" TOOL8=${HT:0:8} DAY=$DAY TOOL_SHA=$HT CONFIG_SHA=<CONFIG_SHA> \
+  WORK=handoff MODE=run GATE=h6d
+send "$E/handoff-run" "$E/handoff-run.sh"
 ```
 
-Pass: the receipt's final stage, `runtime_acceptance: false`,
-`fresh_target_qualification_required: true`; helper and node active on
+Pass: `tool_exit=0`, `receipt_stage=completed`, `receipt_runtime_acceptance=false`,
+`receipt_fresh_target_qualification_required=true`, `node_unit_sha256` =
+`NODE_UNIT_B`, `helper_cgroup_inode_after` ≠ `helper_cgroup_inode_before`; helper and node active on
 `/opt/agents-cloud-services/releases/<HELPER_B>/node-agent`; release A's bytes,
 the other pinned configs and the installer journal unchanged; the helper
 cgroup's new inode recorded by `observe-runtime.sh`. The tool kills only a
@@ -566,9 +598,13 @@ suspended, that is the expected state. `agents-cloud-network.service` keeps
 running from release A's path (oneshot, `RemainAfterExit`); it is not
 restarted.
 
-On any failure: keep the work directory, do not rerun; recovery is
-`--recover` only after review, and is refused once node admission may have
-reopened ([handoff runbook](checkpoint-transition-handoff.md#interrupted-runs)).
+On any failure: keep the work directory, do not rerun (the payload refuses a
+second run). A refusal before admission reopened is rolled back by the tool
+itself (`receipt_stage=recovered`, `receipt_rollback_completed=true`, helper A
+thawed with the same PID). An interrupted run is recovered only after review,
+with the same composed values and `MODE=recover GATE=recover`, once; the tool
+refuses it once node admission may have reopened
+([handoff runbook](checkpoint-transition-handoff.md#interrupted-runs)).
 
 H.3. Target qualification. The restarted node reports a new generation and
 qualifies automatically. Pass, within 10 minutes: `vmctl user nodes` shows
@@ -658,9 +694,9 @@ checkpoint`'s `retry_ownership`, `policy` = I.1's, `source_challenge_id` =
 does at each step; they are not typed by hand:
 
 ```bash
-/usr/bin/python3 "$U" "$P/selectors.json" <stage>/selectors.json
-compose "$E/deliver-evidence.sh" "$X5/deliver.sh" NODE_SHA=<HELPER_B> COMMAND=checkpoint-transition-evidence INPUT=selectors.json WORK=evidence
-send "$E/deliver-evidence" "$E/deliver-evidence.sh"
+/usr/bin/python3 "$U" "$P/selectors.json" /opt/agents-cloud-lab/m5-delivery-${DT:0:8}-$DAY_D/inputs/selectors.json
+deliver deliver-evidence MODE=deliver WORK=evidence GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
+  COMMAND=checkpoint-transition-evidence INPUT=selectors.json
 ```
 
 Pass: `execution_authorized: false`, `evidence_sha256`, `policy_sha256` =
@@ -673,9 +709,8 @@ I.3. Preparation and node acceptance:
 ```bash
 "$V" user checkpoint-transition-prepare "${C[@]}" "${A[@]}" --request m5-$DAY-prepare --project <TARGET> --machine <MACHINE> \
   --input-file "$P/prepare.json" > "$E/prepare.json"; date -u +%FT%TZ          # {policy_id, artifact_policy_id: POLICY_B, evidence}
-compose "$E/deliver-accept.sh" "$X5/deliver.sh" NODE_SHA=<HELPER_B> COMMAND=checkpoint-transition-accept \
-  PREPARATION=<PREPARATION_ID> EVIDENCE_SHA=<evidence_sha256> WORK=accept
-send "$E/deliver-accept" "$E/deliver-accept.sh"
+deliver deliver-accept MODE=deliver WORK=accept GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
+  COMMAND=checkpoint-transition-accept PREPARATION=<PREPARATION_ID> EVIDENCE_SHA=<evidence_sha256>
 ```
 
 Pass: `execution_authorized: false`; the accept receipt `command_exit: 0`.
@@ -695,9 +730,8 @@ generation. From here, never reboot.
 I.5. Launch:
 
 ```bash
-compose "$E/deliver-launch.sh" "$X5/deliver.sh" NODE_SHA=<HELPER_B> COMMAND=checkpoint-transition-resume \
-  CHECKPOINT=<checkpoint_id> COMMAND_SHA=<TRANSITION_SHA> WORK=launch
-send "$E/deliver-launch" "$E/deliver-launch.sh"
+deliver deliver-launch MODE=deliver WORK=launch GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
+  COMMAND=checkpoint-transition-resume CHECKPOINT=<checkpoint_id> COMMAND_SHA=<TRANSITION_SHA>
 ```
 
 Pass: receipt `command_exit: 0` and `delivery_completed`, finished before
@@ -740,7 +774,9 @@ K.2. Collect the old capture, under **M5-H6(f)**:
 ```bash
 "$V" user checkpoint-transition-collect "${C[@]}" "${A[@]}" --request m5-$DAY-collect --project <TARGET> --checkpoint <CHECKPOINT> \
   --input-file "$P/empty.json" > "$E/collect-admit.json"                         # {}
-# command hash [G6]; deliver.sh COMMAND=checkpoint-transition-deliver PHASE=transition-collect WORK=collect
+# command hash [G6] -> COLLECT_OP, COLLECT_SHA; then
+deliver deliver-collect MODE=deliver WORK=collect GATE=h6f NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
+  COMMAND=checkpoint-transition-deliver PHASE=transition-collect OPERATION=<COLLECT_OP> COMMAND_SHA=<COLLECT_SHA>
 ```
 
 Pass: receipt `command_exit: 0`; only the old capture/copy allocation is
@@ -752,7 +788,9 @@ K.3. Stop the machine (ordinary `vmctl user stop`), then, under
 ```bash
 "$V" user checkpoint-transition-cleanup "${C[@]}" "${A[@]}" --request m5-$DAY-cleanup --project <TARGET> --machine <MACHINE> \
   --input-file "$P/empty.json" > "$E/cleanup-admit.json"
-# command hash [G6]; deliver.sh COMMAND=checkpoint-transition-deliver PHASE=transition-cleanup WORK=cleanup
+# command hash [G6] -> CLEANUP_OP, CLEANUP_SHA; then
+deliver deliver-cleanup MODE=deliver WORK=cleanup GATE=h6g NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
+  COMMAND=checkpoint-transition-deliver PHASE=transition-cleanup OPERATION=<CLEANUP_OP> COMMAND_SHA=<CLEANUP_SHA>
 ```
 
 Pass: receipt `command_exit: 0`; the machine `deleted`; `observe-holds.sh`
@@ -794,7 +832,7 @@ review. It runs on the **same boot** as I.4.
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
 | F.3 resume launched (fault missed) | running machine on A | ordinary stop and delete; new machine from E |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
-| F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `checkpoint_transition_delivery.py --recover` after inspection, never a second delivery of the same operation |
+| F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
@@ -802,7 +840,7 @@ review. It runs on the **same boot** as I.4.
 | driver stopped between I.4 and I.5 on a deadline, or I.5 refused because the target acceptance expired before launch | admitted transition, never delivered or refused before launch | `checkpoint-transition-terminal` `never_launched`, then the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)); no second transition in this run |
 | I.5 uncertain (no receipt, lost reply) | admitted transition, launch unknown | the node's lookup-only replay of the **same** checkpoint and command hash (a new wrapper run, reviewed); then, if not running, `checkpoint-transition-terminal`/`-ambiguous` and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
-| K.2/K.3 delivery uncertain | collection/cleanup intent | `--recover` after inspection; lookup-first replay of the same operation |
+| K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
 
 ## Gap list: prerequisite PRs, in order
@@ -857,7 +895,7 @@ The dependencies allow parallel dispatch:
 
 ## Pins of the committed M5 files
 
-None of the M5 payloads exist yet. G11 fills this table.
+G11 fills this table with the merged hashes. The G7 rows name single files: the two wrappers import only the standard library, so each file is its whole closure.
 
 | File | SHA-256 |
 | --- | --- |
@@ -866,8 +904,12 @@ None of the M5 payloads exist yet. G11 fills this table.
 | `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
-| `scripts/lab/checkpoint_transition_delivery.py` and closure | `<pinned at merge>` |
-| `scripts/lab/checkpoint_transition_handoff.py` and closure | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/delivery-stage.sh` (G7) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/deliver.sh` (G7) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/handoff-stage.sh` (G7) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/handoff-run.sh` (G7) | `<pinned at merge>` |
+| `scripts/lab/checkpoint_transition_delivery.py` (G7; standard library only, its own closure; `DT`) | `<pinned at merge>` |
+| `scripts/lab/checkpoint_transition_handoff.py` (G7; standard library only, its own closure; `HT`) | `<pinned at merge>` |
 | teardown r4 binary (G10) | `<pinned at merge>` |
 
 ## Validation of this revision
