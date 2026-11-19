@@ -55,6 +55,9 @@ func TestExpectedNodeEnrollmentBinding(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
+			if c.terminalRelayCurrent(issued)() {
+				t.Fatal("relay identity published before enrollment")
+			}
 			e = c.Enroll(context.Background())
 			if expected != "" && expected != issued {
 				if e == nil || c.state.NodeID != "" || len(c.state.CertificatePEM) != 0 {
@@ -73,6 +76,10 @@ func TestExpectedNodeEnrollmentBinding(t *testing.T) {
 			}
 			if e != nil {
 				t.Fatal(e)
+			}
+			// Enrollment publishes the identity the relay's lock-free check reads.
+			if !c.terminalRelayCurrent(issued)() || c.terminalRelayCurrent(strings.Repeat("b", 32))() {
+				t.Fatal("enrolled identity not published to the relay check")
 			}
 			if e = c.EnsureEnrolled(context.Background()); e != nil {
 				t.Fatal(e)

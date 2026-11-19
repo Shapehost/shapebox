@@ -130,6 +130,60 @@ func TestTerminalRelayWrongNodeAndChangedIdentityNeverDispatch(t *testing.T) {
 		})
 	}
 }
+
+// The per-request identity check must not wait for the client lock. Heartbeat
+// and lifecycle work (RuntimeCommand, ReconcileLifecycle, ReceiveCommand) hold
+// c.mu across helper and control-plane calls; a relay request held behind it past the
+// gateway's 8 s call bound closes the browser terminal as an uncertain
+// mutation with no reply (the M3 rerun-8 symptom).
+func TestTerminalRelayDispatchDoesNotWaitForLifecycleLock(t *testing.T) {
+	c := &Client{state: state{NodeID: "node-test"}}
+	c.mu.Lock()
+	c.publishNodeIDLocked()
+	c.mu.Unlock()
+	var calls atomic.Int32
+	helper := terminalRelayHelper{discovery: func(ctx context.Context, d guestpty.Discovery, r terminalrelay.Request) (guestpty.DiscoveryResult, error) {
+		calls.Add(1)
+		return relayResult(d), nil
+	}}
+	conn, ctx, done := relayPair(t, helper, c.terminalRelayCurrent("node-test"))
+	// A heartbeat or a long lifecycle step, such as a runtime start, holds the lock.
+	c.mu.Lock()
+	held := true
+	defer func() {
+		if held {
+			c.mu.Unlock()
+		}
+	}()
+	q := relayRequest(t, strings.Repeat("d", 32))
+	relaySend(t, ctx, conn, q)
+	readCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, raw, e := conn.Read(readCtx)
+	if e != nil {
+		t.Fatal("relay request waited for the lifecycle lock:", e)
+	}
+	var out terminalrelay.Response
+	if e = json.Unmarshal(raw, &out); e != nil || out.ValidateFor(q) != nil || out.Discovery == nil {
+		t.Fatal("invalid response", e)
+	}
+	// A published identity change still stops the next request undispatched.
+	c.state.NodeID = "another-node"
+	c.publishNodeIDLocked()
+	c.mu.Unlock()
+	held = false
+	next := relayRequest(t, strings.Repeat("e", 32))
+	next.Sequence = 2
+	relaySend(t, ctx, conn, next)
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("identity change not stopped")
+	}
+	if calls.Load() != 1 {
+		t.Fatal("changed identity dispatched", calls.Load())
+	}
+}
 func TestTerminalRelayTwoConcurrentBoundAndDisconnectCancellation(t *testing.T) {
 	entered := make(chan struct{}, 3)
 	release := make(chan struct{}, 1)

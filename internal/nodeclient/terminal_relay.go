@@ -124,6 +124,7 @@ func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error
 		return errors.New("terminal relay disabled")
 	}
 	node := c.state.NodeID
+	c.publishNodeIDLocked()
 	cert := append([]byte(nil), c.state.CertificatePEM...)
 	socket := c.cfg.HelperSocket
 	origin := c.cfg.ServerURL
@@ -171,11 +172,22 @@ func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error
 		},
 	}
 	// A rotated certificate for the same node keeps serving until drained.
-	return terminalRelaySessionDrain(ctx, conn, node, helper, func() bool {
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		return c.state.NodeID == node
-	}, func(idle func() bool, stop func()) func() { return c.watchRelayDrain(ctx, link, idle, stop) })
+	return terminalRelaySessionDrain(ctx, conn, node, helper, c.terminalRelayCurrent(node), func(idle func() bool, stop func()) func() { return c.watchRelayDrain(ctx, link, idle, stop) })
+}
+
+// terminalRelayCurrent is the per-request identity check. It never waits for
+// c.mu: the heartbeat holds c.mu across a full helper generation validation,
+// and lifecycle work across helper and control-plane calls (a RuntimeCommand
+// start for up to 140 s). A request held here past the gateway's 8 s call
+// bound is closed as an uncertain mutation with no reply.
+// The identity it reads is published under c.mu at every NodeID write, so it
+// sees the same changes the locked read did; watchRelayIdentity still cancels
+// the connection on a change.
+func (c *Client) terminalRelayCurrent(node string) func() bool {
+	return func() bool {
+		id := c.nodeIdentity.Load()
+		return id != nil && *id == node
+	}
 }
 
 // RunTerminalRelay is opt-in and independent of enrollment/heartbeat and durable
