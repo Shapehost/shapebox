@@ -12,6 +12,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/userclient"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -42,6 +43,7 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	}
 	f.handler.secure = true
 	f.handler.enrollment = enrollment.NewStore(f.db, nil)
+	var body []byte
 	request := func(path string, input any, want int, out any) {
 		t.Helper()
 		raw, _ := json.Marshal(input)
@@ -60,6 +62,7 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 		if w.Code != want {
 			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
 		}
+		body = w.Body.Bytes()
 		if out != nil && json.Unmarshal(w.Body.Bytes(), out) != nil {
 			t.Fatal("response decode")
 		}
@@ -77,7 +80,13 @@ func TestTransitionLaunchHTTPAndOrdinaryLifecycle(t *testing.T) {
 	}
 	c := admitted.Checkpoint.Command
 	q := *c.CheckpointTransition
-	selection := map[string]string{"checkpoint_id": admitted.Checkpoint.CheckpointID, "command_sha256": c.SHA256()}
+	// The operator selects the launch from the saved admission bytes alone
+	// (`vmctl checkpoint command-hash`); the node's selection must accept it.
+	printed, e := userclient.CheckpointCommandHash("transition-resume", body)
+	if e != nil || printed.CheckpointID != admitted.Checkpoint.CheckpointID || printed.OperationID != c.OperationID || printed.NodeID != evidence.NodeID || printed.NodeCommand != "checkpoint-transition-resume" {
+		t.Fatal("printed transition selection", printed, e)
+	}
+	selection := map[string]string{"checkpoint_id": printed.CheckpointID, "command_sha256": printed.CommandSHA256}
 	if _, e = s.AuthorizeStart(f.ctx, cert, c.OperationID, c.SHA256()); e == nil {
 		t.Fatal("generic start exposed")
 	}
