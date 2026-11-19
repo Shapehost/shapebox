@@ -62,7 +62,7 @@ func readSnapshots(dir string) (map[string]snapshotState, error) {
 		}
 		id := n[:32]
 		suffix := n[32:]
-		raw, e := readJournalMode(filepath.Join(dir, n), true)
+		raw, e := readJournalFile(filepath.Join(dir, n), true)
 		if e != nil {
 			return nil, e
 		}
@@ -102,6 +102,10 @@ func readSnapshots(dir string) (map[string]snapshotState, error) {
 			return nil, ErrRecoveryRequired
 		}
 		out[id] = s
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if e := syncDir(dir); e != nil {
+		return nil, e
 	}
 	for id, s := range out {
 		if !s.IntentSeen || s.Intent.Command.Version == 0 || s.Delete != nil && (!s.Ready || s.Delete.SnapshotManifestSHA256 != s.Intent.Manifest.SHA256() || s.Delete.ProjectID != s.Intent.Command.ProjectID) || s.Deleted && !s.DeleteIntent {

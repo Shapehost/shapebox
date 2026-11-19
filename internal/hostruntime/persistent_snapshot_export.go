@@ -139,7 +139,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		state := strings.TrimSuffix(n[33:], ".json")
 		if n[32:] == ".seal.json" {
 			var seal exportSeal
-			raw, err := readJournalMode(filepath.Join(dir, n), true)
+			raw, err := readJournalFile(filepath.Join(dir, n), true)
 			if err != nil || decode(raw, &seal) != nil || !digestPattern.MatchString(seal.CommandSHA256) || seal.Root.Inode == 0 || seal.Data.Inode == 0 {
 				return nil, ErrRecoveryRequired
 			}
@@ -149,7 +149,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		// A cancellation before Begin is one atomic terminal record. A preparing
 		// intermediate would allow a delayed Begin to reopen after a crash.
 		if n[32:] == ".canceled-before-begin.json" {
-			raw, err := readJournalMode(filepath.Join(dir, n), true)
+			raw, err := readJournalFile(filepath.Join(dir, n), true)
 			var terminal ExportStatus
 			if err != nil || decode(raw, &terminal) != nil || !terminal.ValidFor(terminal.Command) || terminal.Command.PublicationID != id || terminal.State != "released" || terminal.Decision == nil || terminal.Decision.Outcome != "canceled" {
 				return nil, ErrRecoveryRequired
@@ -163,7 +163,7 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 		if n[32] != '.' || n != id+"."+state+".json" || (state != "preparing" && state != "prepared" && state != "closing" && state != "released") {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(dir, n), true)
+		raw, e := readJournalFile(filepath.Join(dir, n), true)
 		var s ExportStatus
 		if e != nil || decode(raw, &s) != nil || !s.ValidFor(s.Command) || s.State != state || s.Command.PublicationID != id {
 			return nil, ErrRecoveryRequired
@@ -172,6 +172,10 @@ func readExports(workspace string) (map[string]ExportStatus, error) {
 			records[id] = map[string]ExportStatus{}
 		}
 		records[id][state] = s
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if e := syncDir(dir); e != nil {
+		return nil, e
 	}
 	if len(records) > 1024 {
 		return nil, ErrRecoveryRequired

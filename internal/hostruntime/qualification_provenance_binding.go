@@ -59,19 +59,28 @@ func (f *PersistentFleet) AcceptQualificationProvenance(ctx context.Context, c Q
 	if e != nil || len(raw) > 4096 {
 		return zero, ErrInvalid
 	}
-	fd, e := unix.Openat(dir, c.ChallengeID+".accepted.json", unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+	name := c.ChallengeID + ".accepted.json"
+	fd := -1
+	e = durableNamespace("create", "qualification:"+name, func() error {
+		var err error
+		fd, err = unix.Openat(dir, name, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
+		return err
+	})
 	if e != nil {
+		if fd >= 0 {
+			unix.Close(fd)
+		}
 		return zero, e
 	}
 	file := os.NewFile(uintptr(fd), "qualification acceptance")
 	defer file.Close()
-	if _, e = file.Write(raw); e != nil {
-		return zero, e
+	if _, e = durableWriter(file, "qualification:"+name).Write(raw); e != nil {
+		return zero, poisonQualificationRecord(file, dir, name, e)
 	}
-	if e = file.Sync(); e != nil {
-		return zero, e
+	if e = durableSyncFile(file, "qualification:"+name); e != nil {
+		return zero, poisonQualificationRecord(file, dir, name, e)
 	}
-	if e = unix.Fsync(dir); e != nil {
+	if e = durableSyncDir(dir, "qualification:"+name); e != nil {
 		return zero, e
 	}
 	if !root.matches(p.Root) {
@@ -131,5 +140,10 @@ func readQualificationAcceptance(root *qualificationWorkspacePin, p Qualificatio
 	if string(canonical) != string(raw) {
 		return r, false, ErrRecoveryRequired
 	}
-	return r, true, file.Sync()
+	// The acceptance replay returns this record as success and transition
+	// evidence gates a launch on it: its directory entry must be durable too.
+	if e = durableSyncFile(file, "read:"+p.Receipt.OperationID+".accepted.json"); e != nil {
+		return r, true, e
+	}
+	return r, true, durableSyncDir(dir, "read:"+p.Receipt.OperationID+".accepted.json")
 }

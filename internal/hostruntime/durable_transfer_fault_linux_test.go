@@ -418,6 +418,16 @@ func TestJournalReplayReportsSuccessOnlyAfterADirectoryBarrier(t *testing.T) {
 				return ordinaryReadAt(fd, "persistent-checkpoints", "a.ordinary-terminal.json", &out)
 			}
 		}},
+		{"ordinaryCleanupRead", func(t *testing.T) (string, func() error) {
+			root, fd := hjRootDir(t)
+			if err := ordinaryCleanupWrite(fd, "a.plan.json", record); err != nil {
+				t.Fatal(err)
+			}
+			return filepath.Join(root, OrdinaryResumeCleanupFamily), func() error {
+				var out map[string]string
+				return ordinaryCleanupRead(fd, "a.plan.json", &out)
+			}
+		}},
 		{"projection", func(t *testing.T) (string, func() error) {
 			root, _ := hjRootDir(t, "persistent-checkpoints")
 			dir := filepath.Join(root, "persistent-checkpoints")

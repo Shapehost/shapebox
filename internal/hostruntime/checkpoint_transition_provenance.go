@@ -131,7 +131,7 @@ func (f *PersistentFleet) resolveTransitionCaptureLocked(ctx context.Context, ro
 		if suffix != ".capture.json" {
 			continue
 		}
-		capture, err := readQualificationProvenance(root, id)
+		capture, err := readQualificationProvenanceData(root, id)
 		if err != nil {
 			return zero, empty, err
 		}
@@ -145,6 +145,10 @@ func (f *PersistentFleet) resolveTransitionCaptureLocked(ctx context.Context, ro
 	}
 	if match.Version == 0 {
 		return zero, empty, ErrNotFound
+	}
+	// One directory barrier for every capture read above (see scanJournal).
+	if err := qualificationCaptureBarrier(root); err != nil {
+		return zero, empty, err
 	}
 	actual, err := match.EnvironmentForCompatibility(env.Compatibility)
 	if err != nil || !reflect.DeepEqual(actual, env) || match.Root.ProfileSHA256 != profileHash(f.p) || match.Lane.ProfileSHA256 != profileHash(f.qualification.profile) {

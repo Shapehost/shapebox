@@ -121,7 +121,7 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		var raw []byte
 		var err error
 		if strings.HasSuffix(name, ".resume-recovery.json") {
-			raw, err = readCheckpointCleanupFile(filepath.Join(dir, name))
+			raw, err = readCheckpointCleanupData(filepath.Join(dir, name))
 		} else {
 			raw, err = readJournalFile(filepath.Join(dir, name), true)
 		}

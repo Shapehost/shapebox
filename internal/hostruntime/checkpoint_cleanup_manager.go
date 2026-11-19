@@ -15,6 +15,19 @@ import (
 const checkpointCleanupMetadataLimit = 512 << 10
 
 func readCheckpointCleanupFile(path string) ([]byte, error) {
+	raw, e := readCheckpointCleanupData(path)
+	if e != nil {
+		return nil, e
+	}
+	if e = syncDir(filepath.Dir(path)); e != nil {
+		return nil, e
+	}
+	return raw, nil
+}
+
+// readCheckpointCleanupData is readCheckpointCleanupFile without the directory
+// barrier, for a scan that fsyncs the directory once itself.
+func readCheckpointCleanupData(path string) ([]byte, error) {
 	fd, e := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
 	if e != nil {
 		return nil, e
@@ -35,9 +48,6 @@ func readCheckpointCleanupFile(path string) ([]byte, error) {
 	// directory fsync may have failed, so complete both barriers here before
 	// the record is trusted. A failed barrier is returned, never retried.
 	if e = durableSyncFile(f, "read:"+filepath.Base(path)); e != nil {
-		return nil, e
-	}
-	if e = syncDir(filepath.Dir(path)); e != nil {
 		return nil, e
 	}
 	return raw, nil

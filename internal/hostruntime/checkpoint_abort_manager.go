@@ -351,9 +351,11 @@ func checkpointResumeFence(dir, id string) error {
 	if len(entries) > 2048 {
 		return ErrRecoveryRequired
 	}
+	read := false
 	for _, entry := range entries {
 		if strings.HasSuffix(entry.Name(), ".ordinary-repair-intent.json") {
-			raw, e := readJournalMode(filepath.Join(dir, entry.Name()), true)
+			read = true
+			raw, e := readJournalFile(filepath.Join(dir, entry.Name()), true)
 			var intent OrdinaryResumeRecoveryRepairExecution
 			if e != nil || decode(raw, &intent) != nil || !intent.Valid() || entry.Name() != intent.Repair.RepairID+".ordinary-repair-intent.json" {
 				return ErrRecoveryRequired
@@ -361,6 +363,12 @@ func checkpointResumeFence(dir, id string) error {
 			if intent.Repair.Command.Resume.Identity.OperationID == id {
 				return ErrRecoveryRequired
 			}
+		}
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if read {
+		if e := syncDir(dir); e != nil {
+			return e
 		}
 	}
 

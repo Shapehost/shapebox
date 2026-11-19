@@ -160,12 +160,18 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		if len(name) != 37 || name[32:] != ".json" {
 			return nil, ErrRecoveryRequired
 		}
-		raw, e := readJournalMode(filepath.Join(f.dir, name), true)
+		raw, e := readJournalFile(filepath.Join(f.dir, name), true)
 		var v fleetEntry
 		if e != nil || decode(raw, &v) != nil || v.Version != 1 || (v.RestoreManifestSHA256 != "" && !digestPattern.MatchString(v.RestoreManifestSHA256)) || !validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
 			return nil, ErrRecoveryRequired
 		}
 		result[v.OperationID] = v
+	}
+	// One directory barrier for every record read above (see scanJournal).
+	if len(result) > 0 {
+		if e := syncDir(f.dir); e != nil {
+			return nil, e
+		}
 	}
 	for _, file := range files {
 		if file.IsDir() {

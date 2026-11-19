@@ -254,7 +254,7 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 		if strings.HasSuffix(name, ".fence.json") {
 			key = strings.TrimSuffix(name, ".fence.json")
 			var f FenceReceipt
-			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			b, e := readJournalFile(filepath.Join(dir, name), durable)
 			if e != nil || decode(b, &f) != nil || !f.Valid() || f.OperationID != key {
 				return nil, ErrRecoveryRequired
 			}
@@ -262,7 +262,7 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 		} else if strings.HasSuffix(name, ".intent.json") {
 			key = strings.TrimSuffix(name, ".intent.json")
 			var i intent
-			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			b, e := readJournalFile(filepath.Join(dir, name), durable)
 			if e != nil || decode(b, &i) != nil || i.OperationID != key || !operationPattern.MatchString(key) || !digestPattern.MatchString(i.ProfileSHA256) || i.StartedAt.IsZero() {
 				return nil, ErrRecoveryRequired
 			}
@@ -270,7 +270,7 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 		} else if strings.HasSuffix(name, ".receipt.json") {
 			key = strings.TrimSuffix(name, ".receipt.json")
 			var r Receipt
-			b, e := readJournalMode(filepath.Join(dir, name), durable)
+			b, e := readJournalFile(filepath.Join(dir, name), durable)
 			if e != nil || decode(b, &r) != nil || r.OperationID != key || !operationPattern.MatchString(key) || (r.Version != 1 && r.Version != 2) || r.Scope != "linux_smoke_only" || r.Ready || !r.Evidence.CleanupVerified || !digestPattern.MatchString(r.ProfileSHA256) || r.StartedAt.IsZero() || !r.CompletedAt.After(r.StartedAt) {
 				return nil, ErrRecoveryRequired
 			}
@@ -283,6 +283,15 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 			receipts[key] = r
 		} else {
 			return nil, ErrRecoveryRequired
+		}
+	}
+	// A durable scan fsyncs each record as it reads it and then the directory
+	// once, after every name it vouches for was read: the same guarantee as
+	// readJournalMode per record, without one directory fsync per record (on
+	// ext4 every directory fsync forces a full journal commit).
+	if durable && len(entries) > 0 {
+		if e := syncDir(dir); e != nil {
+			return nil, e
 		}
 	}
 	for key, i := range intents {
