@@ -2,7 +2,8 @@
 # Usage: prepend `MACHINE=<32 hex>`, `SINCE="YYYY-MM-DD HH:MM:SS"` and
 # `UNTIL="YYYY-MM-DD HH:MM:SS"` (UTC) lines before sending. The prepended lines are
 # part of the sent payload; the run report records the composed payload's hash.
-# The window must be 1..7200 s long and end before lab02's clock.
+# The window must be 1..7200 s long and end before lab02's clock. Output is
+# bounded: 400 database lines (then rows_truncated=<n>) and a tail per journal.
 #
 # Database rows are read in one READ ONLY transaction as the postgres OS user
 # (peer authentication; no password or connection URL is used or printed). It
@@ -26,17 +27,18 @@ case "${MACHINE:-}" in
   *[!0-9a-f]*|'') echo "refused: MACHINE must be prepended as 32 lowercase hex"; exit 2 ;;
 esac
 [ "${#MACHINE}" -eq 32 ] || { echo "refused: MACHINE must be prepended as 32 lowercase hex"; exit 2; }
-window=$(python3 -c "import calendar,sys,time
+window=$(python3 -c "import calendar,re,sys,time
 f='%Y-%m-%d %H:%M:%S'
+assert all(re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}',a) for a in sys.argv[1:3])
 s=calendar.timegm(time.strptime(sys.argv[1],f));u=calendar.timegm(time.strptime(sys.argv[2],f))
 assert 0<u-s<=7200 and u<=time.time(),(s,u)
 print(u-s)" "${SINCE:-}" "${UNTIL:-}" 2>/dev/null) || { echo "refused: SINCE and UNTIL must be prepended as UTC YYYY-MM-DD HH:MM:SS, 1..7200 s apart, in the past"; exit 2; }
 echo "machine=$MACHINE since=$SINCE UTC until=$UNTIL UTC window_s=$window"
 db=$(runuser -u postgres -- psql -XAtq -d postgres -c "SELECT datname FROM pg_database WHERE datname LIKE 'ac\_m3\_%'") || { echo "refused: database list unreadable"; exit 2; }
-[ "$(printf '%s\n' "$db" | grep -c .)" -eq 1 ] || { echo "refused: expected exactly one ac_m3_ database"; exit 2; }
+[ "$(printf '%s\n' "$db" | grep -c .)" -eq 1 ] && printf '%s\n' "$db" | grep -Eqx 'ac_m3_[0-9a-f]{12}' || { echo "refused: expected exactly one ac_m3_ database"; exit 2; }
 echo "database=$db"
 echo ===ROWS
-runuser -u postgres -- psql -XAq -F ' ' -v ON_ERROR_STOP=1 -v machine="$MACHINE" -v since="$SINCE" -v until="$UNTIL" -d "$db" <<'SQL' 2>&1 | cut -c1-400
+runuser -u postgres -- psql -XAq -F ' ' -v ON_ERROR_STOP=1 -v machine="$MACHINE" -v since="$SINCE" -v until="$UNTIL" -d "$db" <<'SQL' 2>&1 | cut -c1-400 | awk 'NR<=400{print} END{if(NR>400)print "rows_truncated="NR-400}'
 \pset footer off
 BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 SET LOCAL statement_timeout = '15s';

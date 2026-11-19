@@ -158,6 +158,55 @@ func TestTerminalRelayRotationMakesBeforeBreaking(t *testing.T) {
 	}
 }
 
+// The deployed relay (RunTerminalRelay -> terminalRelayOnce) answers a broker
+// call while the client lock is held, as by a heartbeat or a runtime start.
+// TestTerminalRelayDispatchDoesNotWaitForLifecycleLock covers the check alone;
+// this covers its wiring into the connection the node agent runs.
+func TestTerminalRelayConnectionServesWhileClientLockHeld(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	broker := terminalrelay.New(ctx)
+	defer broker.Close()
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/nodes/terminal-relay" || len(r.TLS.PeerCertificates) == 0 {
+			w.WriteHeader(404)
+			return
+		}
+		c, e := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{terminalrelay.Subprotocol}})
+		if e != nil {
+			return
+		}
+		broker.ServeNode(r.Context(), "node-test", c, func(context.Context) error { return nil })
+	}))
+	server.TLS = &tls.Config{ClientAuth: tls.RequireAnyClientCert, MinVersion: tls.VersionTLS13}
+	server.StartTLS()
+	defer server.Close()
+	root := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.TLS.Certificates[0].Certificate[0]})
+	cert, key := relayTestIdentity(t, 1)
+	c := &Client{cfg: Config{TerminalRelay: true, HelperSocket: "/tmp/unused-helper.sock", ServerURL: server.URL}, rootPEM: root, state: state{NodeID: "node-test", CertificatePEM: cert, KeyPEM: key}}
+	var calls atomic.Int32
+	c.runtimePTYDiscovery = func(ctx context.Context, _ string, d guestpty.Discovery, _ executiongrant.Grant) (guestpty.DiscoveryResult, error) {
+		calls.Add(1)
+		return relayResult(d), nil
+	}
+	c.runtimePTY = func(context.Context, string, guestpty.Request, executiongrant.Grant) (guestpty.Result, error) {
+		return guestpty.Result{}, errors.New("unused")
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); c.RunTerminalRelay(ctx, func() {}) }()
+	defer func() { cancel(); <-done }()
+	waitFor(t, 5*time.Second, "relay connection", func() bool { live, _ := broker.Live("node-test"); return live })
+
+	c.mu.Lock()
+	callCtx, stop := context.WithTimeout(ctx, 3*time.Second)
+	_, e := broker.Call(callCtx, "node-test", relayDiscoveryRequest(t))
+	stop()
+	c.mu.Unlock()
+	if e != nil || calls.Load() != 1 {
+		t.Fatal("relay request waited for the client lock", e, calls.Load())
+	}
+}
+
 // The supervisor keeps a stale connection serving while its successor cannot
 // connect, and reports only failures of the current connection.
 func TestRelaySupervisorRetriesSuccessorWithoutBreaking(t *testing.T) {

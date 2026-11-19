@@ -15,7 +15,8 @@ SHA-256; a payload must be committed here before it is sent.
   transaction as the `postgres` OS user; no secrets printed), plus the node,
   CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
   `MACHINE`, `SINCE` and `UNTIL` (UTC); it refuses (exit 2, nothing read) unless
-  `MACHINE` is 32 lowercase hex and the window is 1..7200 s and in the past.
+  `MACHINE` is 32 lowercase hex and the window (zero-padded UTC timestamps) is
+  1..7200 s and in the past. The database section is bounded to 400 lines.
   Written for the [rerun-8 terminal diagnosis](../../../docs/reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md).
 - `m1-restart-cp.sh` — **mutating**: restarts `agents-cloud-control-plane.service` only, then observes.
 - `m1-restart-node.sh` — **mutating**: restarts `agents-cloud-node.service`, and

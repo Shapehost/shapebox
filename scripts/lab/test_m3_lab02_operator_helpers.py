@@ -1206,13 +1206,14 @@ class ObserveRevoked(unittest.TestCase):
 
 
 # Fake runuser for observe-terminal.sh: the database list (FAKE_DBS) for the -c
-# call; the rows call saves its stdin SQL and argv and prints one section.
+# call; the rows call saves its stdin SQL and argv and prints one section, then
+# FAKE_ROWS more lines.
 FAKE_RUNUSER = """#!/bin/sh
 echo "$*" >> "$FAKE_LAB_LOG"
 case "$*" in
-  *pg_database*) printf '%s' "${FAKE_DBS-ac_m3_test
+  *pg_database*) printf '%s' "${FAKE_DBS-ac_m3_fc288b41952c
 }" ;;
-  *) cat > "$FAKE_LAB_LOG.sql"; echo ===MACHINE; echo machine generation ;;
+  *) cat > "$FAKE_LAB_LOG.sql"; echo ===MACHINE; echo machine generation; [ -z "${FAKE_ROWS-}" ] || seq 1 "$FAKE_ROWS" | sed 's/^/row /' ;;
 esac
 """
 
@@ -1246,7 +1247,13 @@ class ObserveTerminal(unittest.TestCase):
                  (self.MACHINE, None, good[2]), (self.MACHINE, good[1], None),
                  (self.MACHINE, good[2], good[1]), (self.MACHINE, good[1], good[1]),
                  (self.MACHINE, self.ago(9000), self.ago(60)), (self.MACHINE, self.ago(60), self.ago(-120)),
-                 (self.MACHINE, '2026-11-19T02:08:30Z', good[2])]
+                 (self.MACHINE, '2026-11-19T02:08:30Z', good[2]),
+                 # strptime alone accepts unpadded fields and runs of spaces, which
+                 # would break the PostgreSQL log filter's fixed-width comparison.
+                 (self.MACHINE, '2026-11-19 2:08:30', '2026-11-19 02:18:00'),
+                 (self.MACHINE, '2026-11-19  02:08:30', '2026-11-19 02:18:00'),
+                 (self.MACHINE, '2026-11-19 02:08:30', '2026-11-19 02:18:00 '),
+                 (self.MACHINE, '2026-11-19 02:08:30', '2026-11-19\t02:18:00')]
         for machine, since, until in cases:
             result = self.send(machine, since, until)
             self.assertEqual(result.returncode, 2, (machine, since, until, result.stdout))
@@ -1255,11 +1262,16 @@ class ObserveTerminal(unittest.TestCase):
             self.assertFalse(self.log.exists(), (machine, since, until))
 
     def test_refuses_unless_exactly_one_product_database(self):
-        for dbs in ('', 'ac_m3_one\nac_m3_two\n'):
+        for dbs in ('', 'ac_m3_fc288b41952c\nac_m3_1bb86ccdff71\n', 'ac_m3_one\n', 'ac_m3_FC288B41952C\n', 'ac_m3_fc288b41952c0\n'):
             result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_DBS=dbs)
             self.assertEqual(result.returncode, 2, result.stdout)
             self.assertIn('refused: expected exactly one ac_m3_ database', result.stdout)
             self.assertFalse(Path(str(self.log) + '.sql').exists())
+
+    def test_accepts_rerun8_window(self):
+        result = self.send(self.MACHINE, '2026-11-19 02:08:30', '2026-11-19 02:18:00')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('window_s=570', result.stdout)
 
     def test_reads_rows_in_one_read_only_transaction_and_the_utc_window(self):
         since, until = self.ago(600), self.ago(60)
@@ -1272,7 +1284,7 @@ class ObserveTerminal(unittest.TestCase):
         # closed to one line and the payload continues.
         self.assertRegex(result.stdout, r'helper_metrics=unreadable \w+\n')
         calls = self.log.read_text()
-        self.assertIn('-v machine=%s -v since=%s -v until=%s -d ac_m3_test' % (self.MACHINE, since, until), calls)
+        self.assertIn('-v machine=%s -v since=%s -v until=%s -d ac_m3_fc288b41952c' % (self.MACHINE, since, until), calls)
         self.assertIn('--since %s UTC --until %s UTC' % (since, until), calls)
         sql = Path(str(self.log) + '.sql').read_text()
         statements = [l for l in sql.splitlines() if l and not l.startswith('\\')]
@@ -1285,6 +1297,14 @@ class ObserveTerminal(unittest.TestCase):
         self.assertNotIn(self.MACHINE, sql)
         for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease'):
             self.assertNotIn(secret, sql)
+
+    def test_database_rows_are_bounded(self):
+        result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_ROWS='1000')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        rows = result.stdout.split('===ROWS\n', 1)[1].split('rows_rc=', 1)[0].splitlines()
+        self.assertEqual(len(rows), 401, rows[-3:])
+        self.assertEqual(rows[-1], 'rows_truncated=602')
+        self.assertIn('rows_rc=0', result.stdout)
 
 
 def runbook_pins():

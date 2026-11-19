@@ -304,6 +304,39 @@ path it most likely failed in, and its failure would again be silent.
   the boot-time contention the leading hypothesis depends on. Treat that as a
   diagnostic control, not as acceptance.
 
+## Review fixes
+
+The independent review (PR #444) found no safety defect in the node-agent
+change. Before merge it applied these fixes:
+
+- **R1: a test of the relay connection's wiring.**
+  `TestTerminalRelayDispatchDoesNotWaitForLifecycleLock` calls
+  `terminalRelayCurrent` directly. Restoring only the old locked closure in
+  `terminalRelayOnce` passed every test. The new
+  `TestTerminalRelayConnectionServesWhileClientLockHeld` (`relay_handoff_test.go`)
+  runs `RunTerminalRelay` against a TLS broker and completes a broker `Call` while
+  `c.mu` is held. It fails under either revert.
+- **R2: three fixes to `observe-terminal.sh`.**
+  - `SINCE` and `UNTIL` must be zero-padded `YYYY-MM-DD HH:MM:SS`, as well as
+    parse. `strptime` alone accepts unpadded fields and runs of whitespace, which
+    break the PostgreSQL-log filter's fixed-width comparison.
+  - The database section is bounded to 400 lines, then `rows_truncated=<n>`.
+  - The single database must match `ac_m3_[0-9a-f]{12}`.
+
+  Each fix has a helper test that fails on the unreviewed payload.
+
+The review recorded these follow-ups without changing them here:
+
+- **F1:** the per-request generation validation. Coalescing concurrent
+  validations, so that a request joins only a validation that started after it
+  arrived, keeps the property exactly. A cache keyed on inode, mtime and size does
+  not.
+- **F2:** the ≥ 60 s settle wait before the cold-restart terminal step. It needs
+  a change to the pinned driver `persistent_user_workflow.py`, or to the adapter,
+  and a new pin.
+- **F3:** relay reconnect and `watchRelayIdentity` still take `c.mu`, but not
+  per request.
+
 ## Changes in this PR
 
 - `docs/reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md` (this
