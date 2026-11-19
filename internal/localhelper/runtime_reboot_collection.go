@@ -30,7 +30,16 @@ func (h *runtimeHandler) serveRebootCollection(w http.ResponseWriter, r *http.Re
 	var in hostruntime.RebootCollectionExecution
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
-	if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF || !in.Valid() {
+	if d.Decode(&in) != nil || d.Decode(&struct{}{}) != io.EOF {
+		http.Error(w, "invalid collection authority", 400)
+		return
+	}
+	// Step 2 gate (design §7): typed refusal of version 3 authority.
+	if hostruntime.RebootCollectionV3Refusal(in.Command, in.Graph) != nil {
+		http.Error(w, hostruntime.RebootRefusalV3Unsupported, 400)
+		return
+	}
+	if !in.Valid() {
 		http.Error(w, "invalid collection authority", 400)
 		return
 	}
@@ -47,6 +56,9 @@ func (h *runtimeHandler) serveRebootCollection(w http.ResponseWriter, r *http.Re
 
 func RuntimeRebootCollection(ctx context.Context, socket string, in hostruntime.RebootCollectionExecution) (hostruntime.RebootCollectionResult, error) {
 	var result hostruntime.RebootCollectionResult
+	if e := hostruntime.RebootCollectionV3Refusal(in.Command, in.Graph); e != nil {
+		return result, e
+	}
 	if !in.Valid() {
 		return result, hostruntime.ErrInvalid
 	}

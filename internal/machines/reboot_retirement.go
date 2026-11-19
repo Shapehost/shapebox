@@ -29,11 +29,22 @@ type RebootFence struct {
 	Reservation          RebootReservationBinding `json:"reservation"`
 	SelectedOwnerIDs     []string                 `json:"selected_owner_ids"`
 	SelectedOperationIDs []string                 `json:"selected_operation_ids"`
+	// Fence v2 fields (design §5.2): the generation-set scope, the exact
+	// owner lineages and the undelivered bindings. Version 1 never carries them.
+	OldGenerationsSHA256   string                     `json:"old_generations_sha256,omitempty"`
+	Lineages               []RebootOwnerLineage       `json:"lineages,omitempty"`
+	UndeliveredTransitions []RebootUndeliveredBinding `json:"undelivered_transitions,omitempty"`
 }
 
+// rebootFenceHash is the v1 fence digest. A fence v2 has no digest ("", which
+// never equals a command's FenceSHA256), so no v2 fence binds a command.
 func rebootFenceHash(f RebootFence) string {
+	// Step 2 gate (design §7): fence v2 is refused.
+	if f.version2() {
+		return ""
+	}
 	raw, _ := json.Marshal(f)
-	sum := sha256.Sum256(append([]byte("agents-cloud-reboot-fence-v1\x00"), raw...))
+	sum := sha256.Sum256(append([]byte(rebootFenceDomainV1+"\x00"), raw...))
 	return hex.EncodeToString(sum[:])
 }
 func rebootUnfenced(ctx context.Context, tx *sql.Tx, machine string) error {
@@ -54,6 +65,10 @@ func rebootUnfenced(ctx context.Context, tx *sql.Tx, machine string) error {
 
 // RegisterRebootRoot is administrator observation, never execution authority.
 func (s *Store) RegisterRebootRoot(ctx context.Context, actor string, input RebootRegistration) error {
+	// Step 2 gate (design §7): typed refusal of version 3, before any row.
+	if e := rebootV3Refusal(input, ErrInvalid); e != nil {
+		return e
+	}
 	r, g := input.Registration, input.Graph
 	if !r.ValidFor(g) || !time.Now().UTC().Before(r.ExpiresAt) || r.IssuedAt.After(time.Now().UTC().Add(5*time.Second)) {
 		return ErrInvalid
@@ -105,7 +120,15 @@ func loadRebootRegistration(ctx context.Context, tx *sql.Tx, id string) (RebootR
 	if e != nil {
 		return in, closure, e
 	}
-	if json.Unmarshal(rr, &in.Registration) != nil || json.Unmarshal(gg, &in.Graph) != nil || json.Unmarshal(cc, &closure) != nil || !in.Registration.ValidFor(in.Graph) {
+	if json.Unmarshal(rr, &in.Registration) != nil || json.Unmarshal(gg, &in.Graph) != nil || json.Unmarshal(cc, &closure) != nil {
+		return RebootRegistration{}, closure, ErrConflict
+	}
+	// Step 2 gate (design §7): every path that loads a stored registration
+	// refuses version 3 (and closure v2) typed, before any command decode.
+	if e := rebootStoredV3Refusal(in, closure); e != nil {
+		return RebootRegistration{}, RebootOwnershipClosure{}, e
+	}
+	if !in.Registration.ValidFor(in.Graph) {
 		return RebootRegistration{}, closure, ErrConflict
 	}
 	return in, closure, nil

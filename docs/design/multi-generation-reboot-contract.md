@@ -936,6 +936,12 @@ named test fail. **Steps 3 to 7 require the human security review (§9) first.**
    > byte and hash test; the set-validity table; and `TestRebootV3RefusedEverywhere`. They
    > land in their own PR, refusing v3 at every entry point. No step 3 work starts before
    > that PR merges.
+   >
+   > **Implemented, pending review:** the v3 types, set validity, gates and tests are in
+   > the step 2 gates PR
+   > ([report](../reports/multi-generation-reboot-v3-gates-2026-11-19.md)). It adds no
+   > migration. Every gate is one removable line or call, and the report names the test
+   > that each gate's removal fails. Step 3 starts only after that PR merges.
 
    **Refusal causes that steps 3 to 5 must retire in a stated order.** #459 measured that
    a version 2 registration of a transition-crossing machine (its lineage fixture, on

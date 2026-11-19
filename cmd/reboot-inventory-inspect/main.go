@@ -97,10 +97,13 @@ func run(args []string, out io.Writer) int {
 	case result := <-done:
 		if result.err != nil {
 			var refusal *hostruntime.RecoveryInventoryRefusal
+			var version *hostruntime.RebootVersionRefusal
 			switch {
 			case errors.As(result.err, &refusal):
 				r.Reason = refusal.Reason
 				r.Path = refusal.Path
+			case errors.As(result.err, &version):
+				r.Reason = version.Reason
 			case errors.Is(result.err, hostruntime.ErrInvalid):
 				r.Reason = "invalid_binding"
 			case errors.Is(result.err, hostruntime.ErrBusy):
