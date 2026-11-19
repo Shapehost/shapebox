@@ -107,10 +107,10 @@ def sandbox(**extra):
         paths = dict(STATE=root / 'state', FWD_HOME=root / 'fwd', SSHD_FRAGMENT=root / 'sshd_config.d' / '40-fwd.conf',
                      RUN_SSHD=root / 'run-sshd', ETC=root / 'etc', CP_BIN=root / 'opt' / 'bin', CP_UNIT=root / 'unit.service',
                      CA_DIR=root / 'ca', INPUT=root / 'input', INPUT_BIN=root / 'input-bin', SERVICES_ETC=root / 'services-etc',
-                     SERVICES_OPT=root / 'services-opt', SHARED=shared, DESKTOP_IMAGES=shared / 'desktop-images',
+                     SERVICES_OPT=root / 'services-opt', SHARED=shared, LINUX_IMAGES=shared / 'linux-images',
                      KERNEL=shared / 'kernel', LAB_DIR=lab, LAB_IMAGE_DIR=lab / 'm5-workspace-fs',
                      LAB_IMAGE=lab / 'm5-workspace-fs' / 'workspace.xfs', DATA=data, RUNTIME=data, WORKSPACE=data / 'workspace',
-                     LAB_DESKTOP_IMAGES=data / 'desktop-images', MOUNTINFO=root / 'mountinfo', SYS_BLOCK=root / 'sys-block',
+                     LAB_LINUX_IMAGES=data / 'linux-images', MOUNTINFO=root / 'mountinfo', SYS_BLOCK=root / 'sys-block',
                      FIRECRACKER_DIR=root / 'firecracker', ROOT_UID=os.getuid(), TRUST_ROOT=root)
         (root / 'sshd_config.d').mkdir()
         (root / 'run-sshd').mkdir()
@@ -132,6 +132,10 @@ def sandbox(**extra):
             stack.enter_context(mock.patch('os.fchown'))
             stack.enter_context(mock.patch('os.chown'))
             yield root
+
+
+def profile_shape():
+    return json.loads((tool.INPUT / 'smoke-profile.json').read_text())['runtime_profile']
 
 
 def journal_lines():
@@ -193,7 +197,7 @@ class CapacityTests(unittest.TestCase):
     def independent_chain(self, capacity):
         """Re-derive each admission of the M5 chain from the cited Go formulas; return the
         first (actor, step) that refuses with the given disk limit, or None."""
-        m, d, s = 2048, 6144, 6144
+        m, d, s = 512, 3072, 512
         copy = m + d + 64                      # B in the CP, the per-copy unit in the helper
         machine = d + s                        # retained machine disk (both)
         cp = [('create', 0, machine),          # admission.go: disk+snapshot
@@ -216,25 +220,28 @@ class CapacityTests(unittest.TestCase):
 
     def test_chain_peak_is_derived_and_bound_into_every_capacity(self):
         steps, peak = tool.chain_requirements()
-        self.assertEqual(peak, 61824)
+        self.assertEqual(peak, 25472)
         self.assertEqual(peak, tool.CHAIN_DISK_MIB)
-        self.assertEqual(tool.CAPACITY, {'uid_base': 200000, 'gid_base': 200000, 'vcpus': 2, 'memory_mib': 2560, 'disk_mib': 61824})
-        self.assertEqual(tool.CP_NODE_CAPACITY, {'vcpus': 2, 'memory_mib': 2560, 'disk_mib': 61824, 'maintenance': False})
-        self.assertEqual(tool.CP_PROJECT_QUOTA, {'pool': 'lab', 'machines': 1, 'vcpus': 2, 'memory_mib': 2560, 'disk_mib': 61824})
+        self.assertEqual(tool.CAPACITY, {'uid_base': 200000, 'gid_base': 200000, 'vcpus': 1, 'memory_mib': 1024, 'disk_mib': 25472})
+        self.assertEqual(tool.CP_NODE_CAPACITY, {'vcpus': 1, 'memory_mib': 1024, 'disk_mib': 25472, 'maintenance': False})
+        self.assertEqual(tool.CP_PROJECT_QUOTA, {'pool': 'lab', 'machines': 1, 'vcpus': 1, 'memory_mib': 1024, 'disk_mib': 25472})
+        self.assertEqual(tool.QUALIFICATION_RESERVE, {'vcpus': 1, 'memory_mib': 1024, 'disk_mib': 3584})
         checked = {(a, s): c for a, s, c, _ in steps}
-        self.assertEqual(checked[('cp', 'E.4 suspend')], 37056)
-        self.assertEqual(checked[('cp', 'I.4 transition admission')], 37056)
-        self.assertEqual(checked[('cp', 'K.1 successor suspend')], 61824)
-        self.assertEqual(checked[('helper', 'F.3 resume claim')], 37056)
-        self.assertEqual(checked[('helper', 'I.5 transition launch')], 37056)
-        self.assertEqual(checked[('helper', 'K.1 successor suspend')], 53568)
-        self.assertEqual(checked[('helper', 'K.1 ordinary resume')], 61824)
+        self.assertEqual(checked[('cp', 'E.4 suspend')], 14528)
+        self.assertEqual(checked[('cp', 'I.4 transition admission')], 14528)
+        self.assertEqual(checked[('cp', 'K.1 successor suspend')], 25472)
+        self.assertEqual(checked[('helper', 'F.3 resume claim')], 14528)
+        self.assertEqual(checked[('helper', 'I.5 transition launch')], 14528)
+        self.assertEqual(checked[('helper', 'K.1 successor suspend')], 21824)
+        self.assertEqual(checked[('helper', 'K.1 ordinary resume')], 25472)
 
     def test_independent_derivation_passes_at_the_capacity_and_refuses_one_mib_below(self):
         self.assertIsNone(self.independent_chain(tool.CHAIN_DISK_MIB))
         self.assertEqual(self.independent_chain(tool.CHAIN_DISK_MIB - 1), ('cp', 'K.1 suspend'))
         # The 19 November M3 capacity refuses the very first checkpoint.
         self.assertEqual(self.independent_chain(12288), ('cp', 'E.4'))
+        # The image's default shape (1024/3072/3072) would need 31104: the chosen shape is smaller.
+        self.assertEqual(tool.chain_requirements(dict(tool.SHAPE, memory_mib=1024, snapshot_mib=3072))[1], 31104)
 
     def test_tool_model_agrees_with_independent_derivation_for_other_shapes(self):
         for shape in (dict(tool.SHAPE), dict(tool.SHAPE, memory_mib=1024, disk_mib=4096, snapshot_mib=2048)):
@@ -261,8 +268,9 @@ class CapacityTests(unittest.TestCase):
     def test_lab_filesystem_size_covers_the_helper_free_space_check_at_the_peak(self):
         need = tool.data_fs_need_mib()
         reserve = tool.QUALIFICATION_RESERVE['disk_mib']
-        self.assertEqual(need, (61824 + 12288 + 768) + (61824 + 12288 + 5120 + 1024))
-        self.assertEqual(tool.LAB_IMAGE_FILES_MIB, 5120)
+        self.assertEqual(need, (25472 + 3584 + 768) + (25472 + 3584 + 3072 + 1024))
+        self.assertEqual(need, 4 * 3584 + 12 * 3648 + 1792 + 3072)   # 4M + 12c + 1792 + I (sizing report)
+        self.assertEqual(tool.LAB_IMAGE_FILES_MIB, 3072)
         # With every reservation and a running qualification already written, the free
         # space left still satisfies fleetHostResourceCapacity at the peak.
         occupied = tool.CHAIN_DISK_MIB + reserve + tool.LAB_IMAGE_FILES_MIB + tool.STATE_MARGIN_MIB
@@ -270,21 +278,21 @@ class CapacityTests(unittest.TestCase):
         # checkpointSpace's doubled capture check is weaker than that at any suspend.
         self.assertLess(2 * tool.COPY_MIB, tool.CHAIN_DISK_MIB + reserve + 768)
         image = tool.lab_image_mib()
-        self.assertEqual(image, 160768)
+        self.assertEqual(image, 65536)
         self.assertEqual(image % 1024, 0)
         self.assertGreaterEqual(image * (100 - tool.XFS_OVERHEAD_PERCENT) / 100, need)
-        self.assertEqual(tool.data_free_need_mib(), need - 5120)
+        self.assertEqual(tool.data_free_need_mib(), need - 3072)
         self.assertLess(tool.lab_image_mib(need - 2048), image)
 
     def test_lab_filesystem_leaves_the_g4_pre_claim_floor_at_f3(self):
         # PR #483 refuses the fault unless the workspace has 2 x (memory + disk + 64) + 768 MiB
         # free; fleet_capacity itself needs every reservation plus the reserve plus 768 at F.3.
         need = tool.data_fs_need_mib()
-        held_after_e4 = 12288 + 2 * tool.COPY_MIB
+        held_after_e4 = 3584 + 2 * tool.COPY_MIB
         occupied = held_after_e4 + tool.QUALIFICATION_RESERVE['disk_mib'] + tool.LAB_IMAGE_FILES_MIB + tool.STATE_MARGIN_MIB
         free = need - occupied
         floor = 2 * tool.COPY_MIB + 768
-        self.assertEqual(floor, 17280)
+        self.assertEqual(floor, 8064)
         self.assertGreaterEqual(free, held_after_e4 + tool.COPY_MIB + tool.QUALIFICATION_RESERVE['disk_mib'] + 768)
         self.assertGreaterEqual(free, floor)
 
@@ -293,10 +301,72 @@ class CapacityTests(unittest.TestCase):
         self.assertGreaterEqual(host['runtime_budget_bytes'], (tool.CAPACITY['memory_mib'] + tool.QUALIFICATION_RESERVE['memory_mib']) << 20)
         self.assertLessEqual(sum(host.values()), 15 << 30)
 
-    def test_shape_matches_reviewed_desktop_template(self):
-        template = json.loads(go('examples/linux-onboarding/desktop-template.json'))
-        self.assertEqual(template['runtime_profile'], tool.SHAPE)
-        self.assertEqual(template['runtime_profile_sha256'], tool.SHAPE_SHA)
+    def test_shape_is_the_minimal_image_at_its_floor(self):
+        # Field order is the Go Shape's JSON order (internal/runtimeprofile/shape.go), so the
+        # digest is the product's runtime_profile_sha256; the desktop example uses the same form.
+        desktop = json.loads(go('examples/linux-onboarding/desktop-template.json'))
+        self.assertEqual(list(tool.SHAPE), list(desktop['runtime_profile']))
+        self.assertEqual(sha(json.dumps(desktop['runtime_profile'], separators=(',', ':')).encode()), desktop['runtime_profile_sha256'])
+        self.assertEqual(tool.SHAPE, {'version': 1, 'vcpus': 1, 'memory_mib': 512, 'overhead_mib': 512, 'disk_mib': 3072,
+                                      'snapshot_mib': 512, 'pids_max': 64})
+        self.assertEqual(tool.SHAPE_SHA, '0881026eb8e87a5595f6368f9b9a7d19bbda69e117e38999cdffbd4535ac44c1')
+        # Only memory_mib and snapshot_mib differ from the minimal image's product shape.
+        fixture = re.search(r'^SHAPE = dict\((.*)\)$', (LAB / 'linux_product_fixture.py').read_text(), re.M).group(1)
+        default = {k: int(v) for k, v in (x.split('=') for x in fixture.split(','))}
+        self.assertEqual({k for k in default if default[k] != tool.SHAPE[k]}, {'memory_mib', 'snapshot_mib'})
+        # disk_mib is exactly root+data: validateDiskArtifactBudget refuses less.
+        self.assertEqual(tool.SHAPE['disk_mib'], tool.LAB_IMAGE_FILES_MIB)
+        self.assertIn('if total > p.RuntimeShape().DiskMiB<<20 {', go('internal/hostruntime/artifact_bounds.go'))
+        # memory_mib is above the product floor (Shape.Valid) and below the image default.
+        self.assertIn('s.MemoryMiB >= 128', go('internal/runtimeprofile/shape.go'))
+        self.assertLess(tool.SHAPE['memory_mib'], default['memory_mib'])
+        self.assertEqual(tool.CP_TEMPLATE['runtime_profile'], tool.SHAPE)
+        self.assertEqual(tool.CP_TEMPLATE['runtime_profile_sha256'], tool.SHAPE_SHA)
+        self.assertEqual(set(tool.CP_TEMPLATE) | {'artifact_policy_id'}, set(desktop))
+        self.assertEqual(tool.CP_TEMPLATE['network_mode'], desktop['network_mode'])
+        for key in ('vcpus', 'memory_mib', 'overhead_mib', 'disk_mib', 'snapshot_mib'):
+            self.assertEqual(tool.CP_TEMPLATE[key], tool.SHAPE[key])
+
+    def test_image_sizes_and_manifest_are_the_minimal_builders(self):
+        builder = (LAB / 'build-linux-rootfs.sh').read_text()
+        self.assertIn('\nbase=%s\n' % tool.LINUX_IMAGES, builder)
+        self.assertEqual(str(tool.LINUX_IMAGES), '/var/lib/agents-cloud/linux-images')
+        self.assertIn('truncate -s %d root.ext4' % tool.LAB_IMAGE_SIZES['root.ext4'], builder)
+        self.assertIn('truncate -s %d data.ext4' % tool.LAB_IMAGE_SIZES['data.ext4'], builder)
+        m = tool.CANDIDATE_MANIFEST
+        self.assertIn("'root_bytes':%d,'data_bytes':%d" % (m['root_bytes'], m['data_bytes']), builder)
+        self.assertIn('snapshot=%s\n' % m['snapshot_url'].rsplit('/', 1)[1], builder)
+        self.assertIn('SOURCE_DATE_EPOCH=%d ' % m['source_date_epoch'], builder)
+        self.assertEqual(m['base_url'], 'https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release/ubuntu-base-24.04.5-base-amd64.tar.gz')
+        printed = re.search(r"printf '%s\\n' '(\{\"version\":1,\"interface\".*?\})' > \"\$root/etc/agents-cloud/network-rebind-profile.json", builder)
+        self.assertIsNotNone(printed)
+        self.assertEqual(json.loads(printed.group(1)), {k: v for k, v in m['network_rebind_profile'].items()})
+        self.assertIn("'network_rebind_profile':{'version':1,'capability':'network-rebind-v1','interface':'eth0','dns':'1.1.1.1',"
+                      "'ipv6_disabled':True,'initial_rebind_sequence':0}", builder)
+        # A restricted_ipv4_egress checkpoint needs that capability (desktop images lack it).
+        self.assertIn('!evidence.NetworkRebind', go('internal/machines/checkpoint_network.go'))
+        self.assertIn('ExecStart=/usr/local/bin/guest-agent --port=1024 --firecracker-shutdown\n', go('scripts/lab/build-desktop-rootfs.sh'))
+        self.assertNotIn('network-rebind', go('scripts/lab/build-desktop-rootfs.sh'))
+
+    def test_snapshot_floor_is_the_qualification_artifact_fit(self):
+        self.assertIn('total := int64((160 + qualificationProvenanceBudgetMiB) << 20)', go('internal/hostruntime/qualification_lane.go'))
+        self.assertIn('append(profileArtifacts(p), p.Firecracker)', go('internal/hostruntime/qualification_lane.go'))
+        self.assertIn('const qualificationProvenanceBudgetMiB = 17', go('internal/hostruntime/qualification_provenance_files.go'))
+        self.assertIn('reserve.DiskMiB == p.RuntimeShape().DiskBudgetMiB()', go('internal/hostruntime/qualification_lane.go'))
+        with sandbox() as root:
+            tool.FIRECRACKER_DIR.mkdir()
+            room = (3584 - (160 + 17) - 3072) << 20
+            sizes = {'firecracker-v1.16.0-x86_64': 7 << 20, 'jailer-v1.16.0-x86_64': 3 << 20}
+            for name, size in sizes.items():
+                with open(tool.FIRECRACKER_DIR / name, 'wb') as f:
+                    f.truncate(size)
+            kernel = room - 2 * sizes['firecracker-v1.16.0-x86_64'] - sizes['jailer-v1.16.0-x86_64']
+            with open(tool.KERNEL, 'wb') as f:
+                f.truncate(kernel)
+            self.assertEqual(tool.qualification_fit(), (3584, 3584, True))
+            with open(tool.KERNEL, 'wb') as f:
+                f.truncate(kernel + 1)
+            self.assertEqual(tool.qualification_fit(), (3585, 3584, False))
 
 
 # ---- configuration -------------------------------------------------------------
@@ -385,7 +455,9 @@ class ConfigTests(unittest.TestCase):
             self.assertTrue(profile[key].startswith(str(tool.DATA) + '/'))
         for key in ('rootfs', 'data_disk', 'firecracker', 'jailer'):
             self.assertTrue(profile[key]['path'].startswith(str(tool.DATA) + '/'), key)
-        self.assertEqual(profile['rootfs']['path'], '/var/lib/agents-cloud/m5-desktop-runtime/desktop-images/candidate-AbCd1234/root.ext4')
+        self.assertEqual(profile['rootfs']['path'], '/var/lib/agents-cloud/m5-desktop-runtime/linux-images/candidate-AbCd1234/root.ext4')
+        self.assertEqual(profile['runtime_profile'], tool.SHAPE)
+        self.assertEqual(profile['runtime_profile_sha256'], tool.SHAPE_SHA)
         # The G4 fault pair (PR #483) binds this exact workspace and image.
         self.assertEqual(profile['workspace'], '/var/lib/agents-cloud/m5-desktop-runtime/workspace')
         self.assertEqual(str(tool.LAB_IMAGE), '/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs')
@@ -601,14 +673,16 @@ class DataFsVerifyTests(unittest.TestCase):
                     tool.verify_data_fs()
 
 
-def candidate_fixture(root):
-    """A pinned source candidate under DESKTOP_IMAGES; returns the pins to patch."""
-    candidate = tool.DESKTOP_IMAGES / FILLED['CANDIDATE_NAME']
+def candidate_fixture(root, manifest=None):
+    """A pinned source candidate under LINUX_IMAGES; returns the pins to patch."""
+    candidate = tool.LINUX_IMAGES / FILLED['CANDIDATE_NAME']
     candidate.mkdir(parents=True, mode=0o700)
     files = {'root.ext4': b'root' * 1000, 'data.ext4': b'data' * 500, 'guest-agent': b'agent'}
     for name, data in files.items():
         (candidate / name).write_bytes(data)
-    manifest = json.dumps({'qualified': False, 'template': 'linux-desktop', 'root_bytes': 4 << 30, 'data_bytes': 1 << 30}).encode()
+    if manifest is None:
+        manifest = dict(tool.CANDIDATE_MANIFEST, inputs={'guest-agent': sha(b'agent')})
+    manifest = json.dumps(manifest).encode()
     (candidate / 'build-manifest.json').write_bytes(manifest)
     sums = ''.join('%s  %s\n' % (sha(data), name) for name, data in files.items()).encode()
     (candidate / 'SHA256SUMS').write_bytes(sums)
@@ -664,7 +738,7 @@ class DataFsCreateTests(unittest.TestCase):
             self.assertEqual(host.ran('mount')[0], ['mount', '-t', 'xfs', '-o', 'prjquota', '/dev/loop7', str(tool.DATA)])
             self.assertEqual((tool.SYS_BLOCK / 'loop7' / 'queue' / 'discard_max_bytes').read_text().strip(), '0')
             for name in ('root.ext4', 'data.ext4'):
-                copy = tool.LAB_DESKTOP_IMAGES / FILLED['CANDIDATE_NAME'] / name
+                copy = tool.LAB_LINUX_IMAGES / FILLED['CANDIDATE_NAME'] / name
                 self.assertEqual(sha(copy.read_bytes()), pins[name])
                 self.assertEqual(copy.stat().st_mode & 0o777, 0o400)
             self.assertFalse(out['persistent'])
@@ -730,15 +804,15 @@ class DataFsCreateTests(unittest.TestCase):
                     mock.patch.object(tool, 'candidate_pins', return_value=(pins['root.ext4'], pins['data.ext4'], pins['build-manifest.json'])):
                 with self.assertRaisesRegex(tool.Refused, 'smaller than the chain needs'):
                     tool.data_fs(mock.Mock())
-            self.assertFalse(tool.LAB_DESKTOP_IMAGES.exists())
+            self.assertFalse(tool.LAB_LINUX_IMAGES.exists())
             self.assertFalse((tool.STATE / 'data-fs.json').exists())
 
     def test_lab_image_copies_must_be_exact_root_0400_single_link_files(self):
         def build():
             pins = {'root.ext4': sha(b'r' * 8), 'data.ext4': sha(b'd' * 4)}
-            lab = tool.LAB_DESKTOP_IMAGES / FILLED['CANDIDATE_NAME']
+            lab = tool.LAB_LINUX_IMAGES / FILLED['CANDIDATE_NAME']
             lab.mkdir(parents=True, mode=0o700)
-            tool.LAB_DESKTOP_IMAGES.chmod(0o700)
+            tool.LAB_LINUX_IMAGES.chmod(0o700)
             for name, data in (('root.ext4', b'r' * 8), ('data.ext4', b'd' * 4)):
                 (lab / name).write_bytes(data)
                 (lab / name).chmod(0o400)
@@ -833,7 +907,35 @@ class DataFsCreateTests(unittest.TestCase):
             self.assertIn('CANDIDATE_NAME', tool.missing_pins())
         with sandbox() as root, filled():
             with self.assertRaisesRegex(tool.Refused, 'invalid candidate path'):
-                tool.candidate_pins(tool.DESKTOP_IMAGES / 'candidate-Other123')
+                tool.candidate_pins(tool.LINUX_IMAGES / 'candidate-Other123')
+        for name in ('candidate-tdhzf2wX', 'candidate-YtRcg9uJ', 'candidate-I8YA49M5'):
+            with filled(CANDIDATE_NAME=name):
+                self.assertIn('CANDIDATE_NAME', tool.missing_pins(), name)
+
+    def test_candidate_manifest_must_be_the_minimal_network_rebind_build(self):
+        good = dict(tool.CANDIDATE_MANIFEST, inputs={})
+        cases = {
+            'desktop': {'qualified': False, 'template': 'linux-desktop', 'root_bytes': 4 << 30, 'data_bytes': 1 << 30, 'inputs': {}},
+            'template key': dict(good, template='linux-desktop'),
+            'preview build': dict(good, preview_ports=[8080]),
+            'plain build': {k: v for k, v in good.items() if k != 'network_rebind_profile'},
+            'other rebind profile': dict(good, network_rebind_profile=dict(good['network_rebind_profile'], dns='8.8.8.8')),
+            'desktop sizes': dict(good, root_bytes=4 << 30),
+            'qualified': dict(good, qualified=True),
+            'cache build': dict(good, snapshot_acquisition={'mode': 'verified-local-file-repository'}),
+            'no inputs': {k: v for k, v in good.items() if k != 'inputs'},
+            'other snapshot': dict(good, snapshot_url='https://snapshot.ubuntu.com/ubuntu/20261112T000000Z'),
+        }
+        for name, manifest in cases.items():
+            with sandbox() as root:
+                candidate, pins, agent, _ = candidate_fixture(root, manifest)
+                with filled(CANDIDATE_PINS=pins, GUEST_AGENT_SHA=agent):
+                    with self.assertRaisesRegex(tool.Refused, 'minimal network-rebind manifest differs', msg=name):
+                        tool.candidate_pins()
+        with sandbox() as root:
+            candidate, pins, agent, _ = candidate_fixture(root)
+            with filled(CANDIDATE_PINS=pins, GUEST_AGENT_SHA=agent):
+                self.assertEqual(tool.candidate_pins(), (pins['root.ext4'], pins['data.ext4'], pins['build-manifest.json']))
 
 
 # ---- node-prepare ---------------------------------------------------------------
@@ -916,49 +1018,73 @@ class NodePrepareTests(unittest.TestCase):
             self.assertEqual(host.calls, [])
             self.assertTrue((root / 'upload-ticket').exists())
 
+    @contextlib.contextmanager
+    def installable(self, root):
+        """Every node-prepare input present and pinned; yields (host, agent)."""
+        release = root / 'release'
+        (release / 'bin').mkdir(parents=True)
+        (release / 'bin/node-agent').write_bytes(b'node-agent')
+        tool.FIRECRACKER_DIR.mkdir()
+        fc_pins = {}
+        for name in tool.FIRECRACKER_PINS:
+            (tool.FIRECRACKER_DIR / name).write_bytes(name.encode())
+            fc_pins[name] = sha(name.encode())
+        tool.KERNEL.write_bytes(b'kernel')
+        tool.ETC.mkdir()
+        (tool.ETC / 'server-ca.pem').write_text('server-ca')
+        (tool.ETC / 'node-ca.pem').write_text('node-ca')
+        tool.DATA.mkdir(mode=0o700)
+        (tool.DATA / 'linux-images').mkdir()
+        user = mock.Mock(pw_uid=tool.NODE_UID, pw_gid=tool.NODE_UID, pw_dir='/nonexistent', pw_shell='/usr/sbin/nologin')
+        host = FakeHost({('systemctl', 'show'): 'not-found\n'})
+        agent = sha(b'node-agent')
+        with contextlib.ExitStack() as stack:
+            stack.enter_context(self.env(host))
+            for patch in (mock.patch.object(tool, 'RELEASE_PINS', dict(FILLED['RELEASE_PINS'], **{'bin/node-agent': agent})),
+                          mock.patch.object(tool, 'account', side_effect=[None, user]), mock.patch.object(tool, 'check_release'),
+                          mock.patch.object(tool, 'release_dir', return_value=release), mock.patch.object(tool, 'FIRECRACKER_PINS', fc_pins),
+                          mock.patch.object(tool, 'KERNEL_SHA', sha(b'kernel')),
+                          mock.patch.object(tool, 'execution_public_key', return_value='public-key'),
+                          mock.patch('grp.getgrall', return_value=[]), contextlib.redirect_stdout(io.StringIO())):
+                stack.enter_context(patch)
+            yield host, agent
+
+    def test_reserve_too_small_for_the_qualification_artifacts_refuses_before_any_change(self):
+        with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'node-prepare'}):
+            self.ready()
+            with self.installable(root) as (host, _), mock.patch.object(tool, 'qualification_fit', return_value=(3585, 3584, False)):
+                with self.assertRaisesRegex(tool.Refused, r'qualification artifacts \(3585 MiB\) exceed the reserve disk \(3584 MiB\)'):
+                    tool.node_prepare(self.args(root))
+            self.assertEqual(host.ran('groupadd') + host.ran('useradd'), [])
+            self.assertTrue((root / 'upload-ticket').exists())
+            self.assertFalse(tool.INPUT.exists())
+
     def test_success_writes_envelope_policy_and_chain_capacity_and_receipt_records_them(self):
         with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'node-prepare'}):
             self.ready()
-            release = root / 'release'
-            (release / 'bin').mkdir(parents=True)
-            (release / 'bin/node-agent').write_bytes(b'node-agent')
-            tool.FIRECRACKER_DIR.mkdir()
-            fc_pins = {}
-            for name in tool.FIRECRACKER_PINS:
-                (tool.FIRECRACKER_DIR / name).write_bytes(name.encode())
-                fc_pins[name] = sha(name.encode())
-            tool.KERNEL.write_bytes(b'kernel')
-            tool.ETC.mkdir()
-            (tool.ETC / 'server-ca.pem').write_text('server-ca')
-            (tool.ETC / 'node-ca.pem').write_text('node-ca')
-            tool.DATA.mkdir(mode=0o700)
-            (tool.DATA / 'desktop-images').mkdir()
-            user = mock.Mock(pw_uid=tool.NODE_UID, pw_gid=tool.NODE_UID, pw_dir='/nonexistent', pw_shell='/usr/sbin/nologin')
-            host = FakeHost({('systemctl', 'show'): 'not-found\n'})
-            agent = sha(b'node-agent')
-            with self.env(host), mock.patch.object(tool, 'RELEASE_PINS', dict(FILLED['RELEASE_PINS'], **{'bin/node-agent': agent})), \
-                    mock.patch.object(tool, 'account', side_effect=[None, user]), mock.patch.object(tool, 'check_release'), \
-                    mock.patch.object(tool, 'release_dir', return_value=release), mock.patch.object(tool, 'FIRECRACKER_PINS', fc_pins), \
-                    mock.patch.object(tool, 'KERNEL_SHA', sha(b'kernel')), mock.patch.object(tool, 'execution_public_key', return_value='public-key'), \
-                    mock.patch('grp.getgrall', return_value=[]), contextlib.redirect_stdout(io.StringIO()):
+            with self.installable(root) as (host, agent):
                 out = tool.node_prepare(self.args(root))
                 expected_policy = tool.retirement_policy()
             services = json.loads((tool.INPUT / 'services.json').read_text())
             self.assertIs(services['resource_envelope'], True)
             self.assertEqual(services['resume_retirement_policy'], expected_policy)
             self.assertEqual(expected_policy['historical_helper_sha256'], agent)
-            self.assertEqual(services['runtime']['capacity']['disk_mib'], 61824)
+            self.assertEqual(services['runtime']['capacity']['disk_mib'], 25472)
+            self.assertEqual(services['runtime']['qualification_reserve'], {'vcpus': 1, 'memory_mib': 1024, 'disk_mib': 3584})
+            self.assertEqual(profile_shape(), tool.SHAPE)
             self.assertEqual(services['installer']['data_dir'], str(tool.DATA))
             profile = json.loads((tool.INPUT / 'smoke-profile.json').read_text())
             self.assertEqual(profile['workspace'], str(tool.WORKSPACE))
-            self.assertEqual(profile['rootfs'], {'path': str(tool.LAB_DESKTOP_IMAGES / FILLED['CANDIDATE_NAME'] / 'root.ext4'), 'sha256': '1' * 64})
+            self.assertEqual(profile['rootfs'], {'path': str(tool.LAB_LINUX_IMAGES / FILLED['CANDIDATE_NAME'] / 'root.ext4'), 'sha256': '1' * 64})
             self.assertTrue(tool.WORKSPACE.is_dir())
             receipt = json.loads((tool.STATE / 'node-prepare.json').read_text())
             self.assertEqual(receipt['resume_retirement_policy'], expected_policy)
             self.assertIs(receipt['resource_envelope'], True)
             self.assertEqual(receipt['cp_node_capacity'], tool.CP_NODE_CAPACITY)
             self.assertEqual(receipt['cp_project_quota'], tool.CP_PROJECT_QUOTA)
-            self.assertEqual(receipt['chain_peak_mib'], 61824)
+            self.assertEqual(receipt['chain_peak_mib'], 25472)
+            self.assertEqual(receipt['cp_template'], tool.CP_TEMPLATE)
+            self.assertEqual(receipt['qualification_fit_mib']['reserve'], 3584)
             self.assertEqual(receipt['relay_project_percent'], 50)
             self.assertEqual(receipt['inputs']['services.json'], sha((tool.INPUT / 'services.json').read_bytes()))
             self.assertEqual(out['receipt_sha256'], sha((tool.STATE / 'node-prepare.json').read_bytes()))
@@ -1044,7 +1170,7 @@ class ApplyVerifyTests(unittest.TestCase):
         with sandbox() as root:
             with self.assertRaisesRegex(tool.Refused, 'result.replayed'):
                 self.verify(root, attempt='replay', result=lambda v: v.update(replayed=False))
-        self.assertEqual(tool.CAPACITY['disk_mib'], 61824)
+        self.assertEqual(tool.CAPACITY['disk_mib'], 25472)
 
     def test_result_file_must_be_root_0600(self):
         with sandbox() as root:
@@ -1137,8 +1263,10 @@ class JournalTests(unittest.TestCase):
                 out = tool.preflight(mock.Mock())
             self.assertIn('CANDIDATE_NAME', out['pins_missing'])
             self.assertFalse(out['lab_image_fits'])
-            self.assertEqual(out['lab_image_bytes'], 160768 << 20)
-            self.assertEqual(out['chain_peak_mib'], 61824)
+            self.assertEqual(out['lab_image_bytes'], 65536 << 20)
+            self.assertEqual(out['chain_peak_mib'], 25472)
+            self.assertEqual(out['shape_sha256'], tool.SHAPE_SHA)
+            self.assertIsNone(out['qualification_fit_mib'])   # no kernel or Firecracker in the sandbox
             self.assertEqual(out['data_mounts'], [])
             self.assertFalse(tool.STATE.exists())
 

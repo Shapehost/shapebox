@@ -1,9 +1,10 @@
 # lab02 M5 payloads
 
 Used only by [the M5 installed transition runbook](../../../docs/runbooks/m5-lab02-installed-transition.md).
-This directory holds the read-only observation payloads of gap **G5**. The fault
-(G4) and delivery/handoff (G7) payloads are added by their own PRs and listed by
-them.
+This directory holds the read-only observation payloads of gap **G5** and the
+minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3)).
+The fault (G4) and delivery/handoff (G7) payloads are added by their own PRs and
+listed by them.
 
 Every payload is sent once through the UUID-pinned QGA runner, as in the fresh
 cycle (`compose <out.sh> <payload> KEY=VALUE…`, then `send <evidence-dir> <out.sh>`).
@@ -44,6 +45,28 @@ is accepted.
 | `observe-ownership.sh` | `CHECKPOINT=<32 hex>`, optional `OWNER=<32 hex>` | the store: `owner=<owner> source=prepended` or `source=discovered` (the one fleet owner, or the unowned root store, holding the checkpoint; otherwise only `owner=none` or `owner=ambiguous` and the candidates); `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
 | `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries, and the `persistent-ownership` journals of the root and of every fleet owner workspace, with `persistent_ownership_total` (prepared and launched counts) printed first | E.4, F.3, G, H.2, J.1, K.3 |
 | `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts, grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3 |
+
+## Minimal Linux candidate (gap G16, runbook B.3)
+
+M5-H3 chose the minimal Linux profile. These payloads build and verify, in W1,
+one minimal candidate from release A's guest agent with the unchanged
+`build-linux-rootfs.sh` in `--network-rebind` mode (the restricted-network
+checkpoint needs the guest's `network-rebind-v1` capability). They follow the
+fresh-cycle desktop builder payloads (C.3–C.5) and the rules above, except that
+the stage and build payloads change lab02 (each refuses a rerun).
+
+| File | Prepend | Kind | What it does |
+| --- | --- | --- | --- |
+| `minimal-stage.sh` | `REL`, `DAY` | mutating, refuses a rerun | creates `/opt/agents-cloud-lab/linux-build-$REL-$DAY` (root `0700`) for the five builder inputs |
+| `minimal-admission.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating (build stage only), idempotent | copies release A's `bin/guest-agent` into the stage; checks the six files and their pins, the 19 November teardown receipt, no M3/M5 installation path or unit, no builder unit, the builder's tools, host pins, keyring, base directory, 12 GiB free and 4 GiB available memory; `ADMISSION_OK` |
+| `minimal-build.sh` | `REL`, `DAY`, `AGENT_SHA` | mutating, refuses a rerun (`build.started`) | runs `build-linux-rootfs.sh "$S/guest-agent" --network-rebind` once; `builder_exit=` |
+| `minimal-verify.sh` | `CANDIDATE`, `AGENT_SHA` | read-only | candidate checks (sums, agent, sizes, exact manifest, rebind unit and profile, file stream, no preview, the guest commands G8 needs, base and snapshot signatures) and the pins for the G3 pin PR; `CANDIDATE_OK` |
+
+Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_minimal.py`
+(no network, no root; runs the payloads on the fresh-cycle relocated root with
+fakes for `debugfs`, `gpgv` and the builder).
+
+## Observation payload tests
 
 Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_observe.py`
 (no network, no root, no database). Under `/bin/bash` 3.2 they check every
