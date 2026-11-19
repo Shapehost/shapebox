@@ -1,0 +1,49 @@
+# lab02 M5 payloads
+
+Used only by [the M5 installed transition runbook](../../../docs/runbooks/m5-lab02-installed-transition.md).
+This directory holds the read-only observation payloads of gap **G5**. The fault
+(G4) and delivery/handoff (G7) payloads are added by their own PRs and listed by
+them.
+
+Every payload is sent once through the UUID-pinned QGA runner, as in the fresh
+cycle (`compose <out.sh> <payload> KEY=VALUE…`, then `send <evidence-dir> <out.sh>`).
+The operator **prepends** the `KEY=VALUE` lines named in the file's header; the
+composed payload is what is sent, and the report records its SHA-256 next to the
+file's pin. Each payload:
+
+1. validates every prepended value with a fixed pattern and refuses
+   (`refused: …`, exit 2) before anything else runs;
+2. checks root, the hostname `agents-cloud-m0-02` and the SMBIOS UUID
+   `cb9d447f-5fc1-4e42-9358-4db0d7925d83`;
+3. for a database read, selects the product database before printing anything:
+   `DB=` names it, otherwise the host must hold exactly one `ac_m3_`/`ac_m5_`
+   database (as `observe-terminal.sh` does for `ac_m3_`);
+4. reads only. SQL runs in one `REPEATABLE READ READ ONLY` transaction as the
+   `postgres` OS user (peer authentication) with `SET LOCAL` timeouts. Files are
+   opened without following a final symlink and with size bounds; no file is
+   written, no unit is changed (`systemctl show` only);
+5. prints no secret: no key, certificate, CSR, ticket, request or retirement key,
+   receipt or command body, acceptance grant or process environment. Values are
+   IDs, digests, phases, kinds, MiB figures, PIDs, inodes and times, each checked
+   against a fixed form (otherwise printed as `invalid`). Output is bounded.
+
+Paths: the root workspace is the installed smoke profile's `workspace`
+(`/etc/agents-cloud-services/smoke-profile.json`); the node state is
+`/var/lib/agents-cloud/service-agent` (bound to `/var/lib/agents-cloud-node` in the
+node unit), as for the M3 installation.
+
+| File | Prepend | What it prints | Runbook |
+| --- | --- | --- | --- |
+| `observe-qualification.sh` | optional `DB=`, optional `CHECKPOINT=<32 hex>` | helper retirement policy, resource policy, reserve and capacity; running helper and node executable SHA-256; node `identity.json` qualification progress (allowlisted fields only); every capture/acceptance in `<workspace>/qualification-provenance/` with root/lane helper, resource envelope, lane generation, typed provenance digest, `accepted_at`, `valid_until`, age and remaining seconds; `newest_acceptance`, `pending_at_node`; CP node row, newest 40 qualification rows and pending challenges. With `CHECKPOINT`, the E.4 source selection: `source_challenge_id`, `source_provenance_sha256` | D.8, E.3, E.4, F.2, H.2, H.3, I.2 |
+| `observe-ownership.sh` | `CHECKPOINT=<32 hex>` | `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
+| `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries and `persistent-ownership` journals | E.4, F.3, G, H.2, J.1, K.3 |
+| `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts, grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3 |
+
+Tests: `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m5_lab02_observe.py`
+(no network, no root, no database). Under `/bin/bash` 3.2 they check every
+refusal before the host check, then run each payload past the host check on a
+relocated temporary root (lab02's identity files, a fake `/proc`, cgroup tree,
+service configuration, node state and workspace) with fakes for `id`,
+`systemctl` and `runuser`, so every later refusal, the database selection, the
+SQL shape, the allowlisted output and the secret exclusions are exercised. Pins
+are in the runbook's [pin table](../../../docs/runbooks/m5-lab02-installed-transition.md#pins-of-the-committed-m5-files).
