@@ -83,6 +83,14 @@ Such nodes (including a single-project lab host) should set
 `"relay_project_percent": 100`. The M3 lab workflow uses one machine, one
 desktop at a time and sequential file transfers.
 
+Reviewer note: with a one-slot project share, a desktop or file stream of the
+same project opened while the node is still tearing down the previous one
+(between the close request and the stream's removal, normally milliseconds)
+is refused once; before, the second slot absorbed that overlap. The control
+plane's single-attachment rule and the lab workflow's attach retry already
+cover this, but a client that reattaches without retry could see one
+`unavailable`.
+
 ## Tests
 
 New (all native, any platform):
