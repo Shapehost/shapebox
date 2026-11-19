@@ -113,8 +113,10 @@ def quoted(value):
 
 def override(c, work):
     argv = [c['binary'], c['command'], '--config', CONFIG, *arguments(c)]
+    # Empty assignments reset the node unit's exit-77 lists (#472): a oneshot
+    # must never report a refused command as success.
     lines = ['[Service]', 'Type=oneshot', 'Restart=no', 'RemainAfterExit=no',
-             'ExecStart=', 'ExecStart=' + ' '.join(map(quoted, argv)),
+             'SuccessExitStatus=', 'RestartPreventExitStatus=', 'ExecStart=', 'ExecStart=' + ' '.join(map(quoted, argv)),
              'TimeoutStartSec=750s', 'StandardOutput=file:' + quoted(str(work / 'output.json')),
              'StandardError=file:' + quoted(str(work / 'error.txt'))]
     if c['command'] == 'checkpoint-transition-evidence':

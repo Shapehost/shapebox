@@ -137,7 +137,9 @@ opens the node state checks the marker too: `enroll`, `heartbeat`, `rotate`,
 `node agent failed: node revoked by control plane` and **exit status 1**. A
 oneshot unit derived from the node unit keeps `SuccessExitStatus=77`, so
 systemd would count a 77 as success. Exit status 1 keeps the refused operation
-a failure there.
+a failure there. The lab scripts that derive such units
+(`scripts/lab/test_lab_oneshot_units.py` lists them) also drop or empty
+`SuccessExitStatus=` and `RestartPreventExitStatus=`, as a second guard.
 
 Historical recovery commands (`checkpoint-*-deliver`, `ordinary-resume-*`,
 `retained-*`) do not check the marker. They are explicit operator commands, and

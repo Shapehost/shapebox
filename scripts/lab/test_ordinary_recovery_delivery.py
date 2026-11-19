@@ -188,6 +188,10 @@ class StoppedRecoveryTest(unittest.TestCase):
         override=base64.b64decode(f.receipt['override']).decode()
         self.assertIn('ordinary-resume-disposal-repair-deliver --config '+d.CONFIG,override)
         self.assertIn('--repair-operation '+'c'*32,override)
+        # The node unit's exit-77 lists (#472) are emptied for the oneshot.
+        lines=override.split('\n')
+        self.assertIn('SuccessExitStatus=',lines);self.assertIn('RestartPreventExitStatus=',lines)
+        self.assertLess(lines.index('Type=oneshot'),lines.index('SuccessExitStatus='))
         self.assertTrue(f.receipt['node_left_stopped'])
         self.assertEqual(self.state['LoadCredential'],self.original['LoadCredential'])
         self.assertNotIn(('start',d.NODE),self.calls)

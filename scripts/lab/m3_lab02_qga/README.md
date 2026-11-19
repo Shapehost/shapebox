@@ -12,8 +12,9 @@ SHA-256; a payload must be committed here before it is sent.
   `observe-window.sh` keep the fixed `--since` times of their runs.
 - `observe-terminal.sh` — read-only; one machine's terminal session, ticket,
   incarnation and runtime-observation rows from the CP database (one `READ ONLY`
-  transaction as the `postgres` OS user; no secrets printed), plus the node,
-  CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
+  transaction as the `postgres` OS user; no secrets printed), the node's
+  readiness from the `node_inventory` view and its qualification times, plus the
+  node, CP/helper, PostgreSQL and kernel journals for a window. The operator prepends
   `MACHINE`, `SINCE` and `UNTIL` (UTC); it refuses (exit 2, nothing read) unless
   `MACHINE` is 32 lowercase hex and the window (zero-padded UTC timestamps) is
   1..7200 s and in the past. The database section is bounded to 400 lines.
@@ -46,7 +47,11 @@ SHA-256; a payload must be committed here before it is sent.
   the operator prepends a `SINCE` assignment (UTC), as for `observe-window.sh`.
   It refuses (exit 2, no evidence lines) unless `SINCE` parses and lies
   90..86400 s before lab02's clock, and a failed journal read prints
-  `heartbeats_accepted_since=unreadable`, never `0`.
+  `heartbeats_accepted_since=unreadable`, never `0`. It reports how the agent
+  stopped as `node_agent_behaviour=`: `stopped_on_revocation` (releases with
+  #472: the stop line, `revoked.json`, unit `inactive`, `NRestarts=0`),
+  `exited_until_start_limit` (earlier releases: exit 1 until the unit is
+  `failed`) or `unclassified`; it refuses neither.
 
 Both restart payloads print `date -u +%FT%TZ` immediately before `systemctl
 restart`. That lab02-clock time is the `--restarted-at` that

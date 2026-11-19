@@ -291,3 +291,11 @@ runtime; its imports `checkpoint_transition_delivery.py`,
 `checkpoint_transition_handoff.py` and `persistent_user_workflow.py` remain
 identical to the reviewed a0432516 delivery bundle. PR314 publication work is not
 a dependency.
+
+Since the lab-tooling maintenance after #472, `ordinary_recovery_delivery.py` and
+`checkpoint_transition_delivery.py` differ from that bundle in one way: their
+oneshot drop-ins also set empty `SuccessExitStatus=` and
+`RestartPreventExitStatus=`, so a node unit from a release with #472 (which
+lists exit 77 in both) cannot turn a delivery command's exit 77 into
+`Result=success`. The evidence above is for the a0432516 bytes; a later delivery
+run uses the reviewed revision that includes this change.

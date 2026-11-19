@@ -7,6 +7,7 @@ contacted. Two gate tests wait out one 30 s gate interval each.
 
 Run: python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py
 """
+import calendar
 import hashlib
 import json
 import os
@@ -1157,32 +1158,66 @@ class NodeRevoke(Base):
 
 
 # Fakes for the lab02 commands observe-revoked.sh calls (it runs on Linux there).
+# journalctl prints FAKE_JOURNAL when set; systemctl answers the node-unit read
+# with FAKE_NODE_UNIT.
 FAKE_LAB = {
     'journalctl': '#!/bin/sh\n[ -n "$FAKE_JOURNAL_FAIL" ] && exit 1\necho "$*" >> "$FAKE_LAB_LOG"\n'
+                  'if [ -n "${FAKE_JOURNAL+x}" ]; then printf "%b" "$FAKE_JOURNAL"; exit 0; fi\n'
                   'echo "Heartbeat accepted"; echo "Control plane unavailable; retrying"\n',
-    'systemctl': '#!/bin/sh\necho Id=x\n',
+    'systemctl': '#!/bin/sh\ncase "$*" in\n'
+                 '"show agents-cloud-node.service --property=ActiveState,Result,NRestarts") '
+                 'printf "%b" "${FAKE_NODE_UNIT-ActiveState=active\\nResult=success\\nNRestarts=0\\n}" ;;\n'
+                 '*) echo Id=x ;;\nesac\n',
     'sha256sum': '#!/bin/sh\necho sum\n',
     'ss': '#!/bin/sh\nexit 0\n',
 }
 
 
 class ObserveRevoked(unittest.TestCase):
+    NODE = 'fb235e48' + '0' * 24
+    STATE = 'S=/var/lib/agents-cloud/service-agent\n'
+    # Journal and unit shapes of the two releases (#472 review; rerun-9 report).
+    STOPPED = dict(FAKE_JOURNAL='Relay connected\\nnode revoked by control plane; stopping\\n',
+                   FAKE_NODE_UNIT='ActiveState=inactive\\nResult=success\\nNRestarts=0\\n')
+    START_LIMIT = dict(FAKE_JOURNAL='reconciliation worker unavailable\\nnode agent failed: control-plane request failed\\n' * 5,
+                       FAKE_NODE_UNIT='ActiveState=failed\\nResult=start-limit-hit\\nNRestarts=5\\n')
+
     def setUp(self):
         self.root = Path(tempfile.mkdtemp(prefix='m3obs-'))
         self.addCleanup(shutil.rmtree, self.root, True)
         for name, text in FAKE_LAB.items():
             write(self.root / name, text, 0o755)
         self.log = self.root / 'calls'
+        self.state = self.root / 'service-agent'
+        self.state.mkdir()
+        write(self.state / 'identity.json', json.dumps({'node_id': self.NODE, 'sequence': 105}), 0o600)
+
+    def marker(self, node=None, mode=0o600, raw=None):
+        text = raw if raw is not None else json.dumps({
+            'version': 1, 'node_id': node or self.NODE, 'certificate_sha256': 'c' * 64,
+            'path': '/v1/nodes/heartbeat', 'observed_at': '2026-11-19T12:47:31Z'})
+        write(self.state / 'revoked.json', text, mode)
 
     def send(self, since=None, **env):
-        """Send the payload as the QGA runner does: prepended lines, then the file, as one bash script."""
-        payload = ('SINCE="%s"\n' % since if since is not None else '') + (QGA / 'observe-revoked.sh').read_text()
+        """Send the payload as the QGA runner does: prepended lines, then the file, as one bash script.
+
+        The state directory is the payload's one S= line, relocated to a temporary root."""
+        text = (QGA / 'observe-revoked.sh').read_text()
+        self.assertEqual(text.count(self.STATE), 1)
+        text = text.replace(self.STATE, 'S=%s\n' % self.state)
+        payload = ('SINCE="%s"\n' % since if since is not None else '') + text
         full = dict(os.environ, PATH='%s:/usr/bin:/bin' % self.root, FAKE_LAB_LOG=str(self.log), **env)
         return subprocess.run(['/bin/bash', '-c', payload], env=full, capture_output=True, text=True, timeout=30)
 
     @staticmethod
     def ago(seconds):
         return time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(time.time() - seconds))
+
+    def behaviour(self, result):
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        lines = [l for l in result.stdout.splitlines() if l.startswith('node_agent_behaviour=')]
+        self.assertEqual(len(lines), 1, result.stdout)
+        return lines[0].split('=', 1)[1]
 
     def test_refuses_without_a_usable_window(self):
         # Without SINCE (or with a window that is empty or in the future) journalctl would
@@ -1192,6 +1227,7 @@ class ObserveRevoked(unittest.TestCase):
             self.assertEqual(result.returncode, 2, (since, result.stdout))
             self.assertIn('refused: SINCE', result.stdout)
             self.assertNotIn('heartbeats_accepted_since', result.stdout)
+            self.assertNotIn('node_agent_behaviour', result.stdout)
             self.assertFalse(self.log.exists())
 
     def test_counts_heartbeats_in_utc_and_never_reports_zero_on_a_failed_read(self):
@@ -1199,10 +1235,78 @@ class ObserveRevoked(unittest.TestCase):
         result = self.send(since)
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('heartbeats_accepted_since=1\n', result.stdout)
+        self.assertIn('node_id %s\n' % self.NODE, result.stdout)
         self.assertIn('--since %s UTC' % since, self.log.read_text())
         result = self.send(since, FAKE_JOURNAL_FAIL='1')
         self.assertIn('heartbeats_accepted_since=unreadable', result.stdout)
         self.assertNotIn('heartbeats_accepted_since=0', result.stdout)
+        self.assertIn('since_revoke unreadable\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
+
+    def test_reports_the_472_stop(self):
+        # Releases with #472: one stop line, the marker naming this node, unit inactive, no restart.
+        self.marker()
+        since = self.ago(100)
+        result = self.send(since, **self.STOPPED)
+        self.assertEqual(self.behaviour(result), 'stopped_on_revocation')
+        self.assertIn('heartbeats_accepted_since=0\n', result.stdout)
+        self.assertIn('revoked_marker=present mode=0600 owner=%d:%d names_identity=yes node_id=%s '
+                      'observed_at=2026-11-19T12:47:31Z path=/v1/nodes/heartbeat\n' % (os.getuid(), os.getgid(), self.NODE),
+                      result.stdout)
+        self.assertIn('node_unit ActiveState=inactive Result=success NRestarts=0\n', result.stdout)
+        self.assertIn('since_revoke stop_lines=1 old_exit_lines=0 retry_lines=0\n', result.stdout)
+        self.assertNotIn('certificate_sha256', result.stdout)
+        # The exit lines are read from requested_at (SINCE - 35 s): the first refused
+        # heartbeat can come before SINCE.
+        start = time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(calendar.timegm(time.strptime(since, '%Y-%m-%d %H:%M:%S')) - 35))
+        self.assertIn('revoke_from=%s UTC' % start, result.stdout)
+        self.assertIn('-u agents-cloud-node.service --since %s UTC' % start, self.log.read_text())
+
+    def test_reports_the_pre_472_exit_until_the_start_limit(self):
+        # The 19 Nov lab02 node (release 85718976, rerun 9): exit 1, restarts, unit failed, no marker.
+        result = self.send(self.ago(100), **self.START_LIMIT)
+        self.assertEqual(self.behaviour(result), 'exited_until_start_limit')
+        self.assertIn('revoked_marker=absent\n', result.stdout)
+        self.assertIn('heartbeats_accepted_since=0\n', result.stdout)
+        self.assertIn('since_revoke stop_lines=0 old_exit_lines=5 retry_lines=0\n', result.stdout)
+        self.assertIn('node_unit ActiveState=failed Result=start-limit-hit NRestarts=5\n', result.stdout)
+
+    def test_anything_else_is_unclassified_but_still_reported(self):
+        inactive = 'ActiveState=inactive\\nResult=success\\nNRestarts=0\\n'
+        cases = [
+            ('no marker', None, self.STOPPED),
+            ('marker mode 0644', dict(mode=0o644), self.STOPPED),
+            ('marker names another node', dict(node='a' * 32), self.STOPPED),
+            ('malformed marker', dict(raw='{"node_id":'), self.STOPPED),
+            ('restarted after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT='ActiveState=inactive\\nResult=success\\nNRestarts=1\\n')),
+            ('unit failed after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT=self.START_LIMIT['FAKE_NODE_UNIT'])),
+            ('no stop line', {}, dict(self.STOPPED, FAKE_JOURNAL='Relay connected\\n')),
+            ('running again after the stop', {}, dict(self.STOPPED, FAKE_NODE_UNIT='ActiveState=active\\nResult=success\\nNRestarts=0\\n')),
+            ('failed for another reason', None, dict(self.START_LIMIT, FAKE_JOURNAL='node agent failed: open state: denied\\n')),
+            ('old exits with a marker', {}, self.START_LIMIT),
+            ('old exits, unit still restarting', None,
+             dict(self.START_LIMIT, FAKE_NODE_UNIT='ActiveState=activating\\nResult=exit-code\\nNRestarts=2\\n')),
+            ('old exits, unit inactive', None, dict(self.START_LIMIT, FAKE_NODE_UNIT=inactive)),
+            ('stop line and old exits', None, dict(self.START_LIMIT, FAKE_JOURNAL='node revoked by control plane; stopping\\n'
+                                                   'node agent failed: control-plane request failed\\n')),
+            ('still retrying', None, dict(FAKE_JOURNAL='Control plane unavailable; retrying with bounded backoff\\n',
+                                          FAKE_NODE_UNIT='ActiveState=active\\nResult=success\\nNRestarts=0\\n')),
+        ]
+        for name, marker, env in cases:
+            with self.subTest(name):
+                if (self.state / 'revoked.json').exists():
+                    os.unlink(self.state / 'revoked.json')
+                if marker is not None:
+                    self.marker(**marker)
+                self.assertEqual(self.behaviour(self.send(self.ago(100), **env)), 'unclassified')
+
+    def test_marker_that_is_not_a_regular_file_is_unreadable(self):
+        target = self.root / 'elsewhere.json'
+        write(target, json.dumps({'node_id': self.NODE}), 0o600)
+        os.symlink(str(target), str(self.state / 'revoked.json'))
+        result = self.send(self.ago(100), **self.STOPPED)
+        self.assertIn('revoked_marker=unreadable not_a_regular_file\n', result.stdout)
+        self.assertEqual(self.behaviour(result), 'unclassified')
 
 
 # Fake runuser for observe-terminal.sh: the database list (FAKE_DBS) for the -c
@@ -1319,8 +1423,35 @@ class ObserveTerminal(unittest.TestCase):
             self.assertNotRegex(line.upper(), r'\b(INSERT|UPDATE|DELETE|ALTER|DROP|CREATE|TRUNCATE|GRANT|COPY|CALL|DO)\b', line)
         # Machine identity reaches SQL only as a psql variable, never as spliced text.
         self.assertNotIn(self.MACHINE, sql)
-        for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease'):
+        for secret in ('token_hash', 'request_key', 'auth_session_id', 'user_id', 'writer_lease', 'receipt', 'retirement_key'):
             self.assertNotIn(secret, sql)
+
+    def test_node_row_reads_inventory_readiness_and_qualification_times(self):
+        # Rerun-8 observation: raw nodes.state reads Validating on a Ready node, so
+        # the NODE row reads the product's node_inventory view (O-4).
+        result = self.send(self.MACHINE, self.ago(600), self.ago(60))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        sql = Path(str(self.log) + '.sql').read_text()
+        lines = sql.splitlines()
+        node = lines[lines.index('\\echo ===NODE') + 1]
+        self.assertIn('v.state AS inventory_state', node)
+        self.assertIn('n.state AS stored_state', node)
+        self.assertIn('FROM node_inventory v JOIN nodes n ON n.id = v.id', node)
+        for column in ('v.linux_smoke_current', 'v.artifact_policy_approved', 'n.qualification_valid_until', 'n.revoked_at'):
+            self.assertIn(column, node)
+        quals = lines[lines.index('\\echo ===QUALIFICATIONS') + 1]
+        for column in ('q.issued_at', 'q.accepted_at', 'q.valid_until', 'q.retired_at', 'q.accepted_at - q.issued_at AS accept_after'):
+            self.assertIn(column, quals)
+        self.assertIn("FROM node_qualifications q JOIN nodes n ON n.id = q.node_id WHERE q.node_id = (SELECT node_id FROM machines WHERE id = :'machine')", quals)
+        self.assertIn("(:'since' || '+00')::timestamptz - interval '20 minutes' AND (:'until' || '+00')::timestamptz OR q.id = n.qualification_id", quals)
+        self.assertTrue(quals.endswith('ORDER BY q.issued_at LIMIT 60;'), quals)
+        self.assertLess(lines.index('\\echo ===QUALIFICATIONS'), lines.index('COMMIT;'))
+
+    def test_metrics_comment_describes_coalesced_validation(self):
+        # #471: concurrent helper requests share one validation run; artifact counts are runs.
+        text = (QGA / 'observe-terminal.sh').read_text()
+        self.assertNotIn('runs one full generation validation', text)
+        self.assertIn('artifact counts are validation runs', text)
 
     def test_database_rows_are_bounded(self):
         result = self.send(self.MACHINE, self.ago(600), self.ago(60), FAKE_ROWS='1000')

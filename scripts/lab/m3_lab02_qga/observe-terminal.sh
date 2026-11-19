@@ -25,6 +25,13 @@
 # - `machine_runtime_observations.received_at` and the node's "Heartbeat accepted"
 #   lines mark the node agent's 30 s lifecycle ticks, which hold the node client
 #   lock that the deployed terminal relay waits for before each request.
+# - NODE: `inventory_state` is the readiness the product computes (the
+#   `node_inventory` view: Ready, Validating or Revoked) at the time this payload
+#   runs, not during the window; `stored_state` is the raw `nodes.state`, which
+#   stays `Validating` on a Ready node. QUALIFICATIONS: the node's qualification
+#   rows issued from SINCE - 20 min to UNTIL, plus the current one, with their
+#   issue, acceptance, validity and retirement times (no request key, receipt or
+#   retirement key). A 15-min renewal shows as a new row inside the window.
 set -u
 date -u +%FT%TZ
 case "${MACHINE:-}" in
@@ -69,7 +76,9 @@ SELECT left(k.terminal_id,8) AS terminal, k.machine_generation AS gen, k.mode, k
 \echo ===OBSERVATIONS
 SELECT r.received_at, left(r.operation_id,8) AS op, r.report->'status'->>'state' AS state, r.report->>'observed_at' AS observed_at, r.applied_revision FROM machine_runtime_observations r WHERE r.machine_id = :'machine' AND r.received_at BETWEEN (:'since' || '+00')::timestamptz AND (:'until' || '+00')::timestamptz ORDER BY r.received_at;
 \echo ===NODE
-SELECT left(n.id,8) AS node, n.state, n.last_sequence, n.last_heartbeat_at, left(n.reported_generation,12) AS reported_generation, n.cert_not_after FROM nodes n WHERE n.id = (SELECT node_id FROM machines WHERE id = :'machine');
+SELECT left(v.id,8) AS node, v.state AS inventory_state, n.state AS stored_state, v.readiness_scope, v.linux_smoke_current, v.artifact_policy_approved, n.last_sequence, n.last_heartbeat_at, left(n.reported_generation,12) AS reported_generation, n.cert_not_after, n.revoked_at, n.qualification_epoch, left(n.qualification_id,8) AS qualification, n.qualification_valid_until FROM node_inventory v JOIN nodes n ON n.id = v.id WHERE v.id = (SELECT node_id FROM machines WHERE id = :'machine');
+\echo ===QUALIFICATIONS
+SELECT left(q.id,8) AS qualification, q.epoch, left(q.generation_sha256,12) AS generation, q.issued_at, q.accepted_at, q.accepted_at - q.issued_at AS accept_after, q.valid_until, q.retired_at, q.id = n.qualification_id AS current FROM node_qualifications q JOIN nodes n ON n.id = q.node_id WHERE q.node_id = (SELECT node_id FROM machines WHERE id = :'machine') AND (q.issued_at BETWEEN (:'since' || '+00')::timestamptz - interval '20 minutes' AND (:'until' || '+00')::timestamptz OR q.id = n.qualification_id) ORDER BY q.issued_at LIMIT 60;
 COMMIT;
 SQL
 echo "rows_rc=${PIPESTATUS[0]}"
@@ -87,9 +96,12 @@ done
 echo ===HELPER-GENERATION-METRICS
 # Process-lifetime aggregates (docs/generation-measurement.md): fixed labels and
 # counters only, no IDs, paths, digests or errors. Every helper PTY, exec and
-# file request runs one full generation validation (operation `other`). Read as
-# the node UID, which the helper's peer-credential check allows; a GET performs
-# no validation itself.
+# file request (operation `other`) waits for a full generation validation that
+# started at or after it arrived; since #471 (merge f5327853) concurrent requests
+# share one such run. Operation counts are requests (their seconds include the
+# wait for the shared run); artifact counts are validation runs, under the
+# operation of each run's first request. Read as the node UID, which the
+# helper's peer-credential check allows; a GET performs no validation itself.
 python3 -I - <<'PY' 2>&1 | cut -c1-600
 import json, os, subprocess
 inner = """import http.client, socket
