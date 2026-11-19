@@ -60,7 +60,7 @@ with open(pidfile, 'w') as f: f.write(str(p.pid))
 '''
 
 FAKE_SYSTEMCTL = r'''
-import os, sys
+import os, subprocess, sys
 root = sys.argv[1]; args = sys.argv[2:]
 log = os.path.join(root, 'log')
 with open(os.path.join(log, 'argv'), 'a') as f: f.write('systemctl ' + ' '.join(args) + '\n')
@@ -68,10 +68,19 @@ with open(os.path.join(log, 'env'), 'a') as f: f.write(''.join('%s=%s\n' % kv fo
 assert len(args) == 5 and args[0] == 'show' and args[1] == '-p' and args[3] == '--value', args
 pidfile = os.path.join(root, 'units', args[4][:-len('.service')] + '.pid')
 pid = int(open(pidfile).read()) if os.path.exists(pidfile) else 0
-alive = False
-if pid:
-    try: os.kill(pid, 0); alive = True
+
+def alive(pid):
+    # A killed unit whose orphan no init reaps (a container without one) is a
+    # zombie: kill(pid, 0) still succeeds, but systemd would report it dead.
+    try: os.kill(pid, 0)
+    except OSError: return False
+    try:
+        with open('/proc/%d/stat' % pid) as f: return f.read().rsplit(') ', 1)[1].split()[0] != 'Z'
     except OSError: pass
+    state = subprocess.run(['/bin/ps', '-o', 'stat=', '-p', str(pid)], stdout=subprocess.PIPE).stdout.decode().strip()
+    return state != '' and not state.startswith('Z')
+
+alive = bool(pid) and alive(pid)
 print({'LoadState': 'loaded' if pid else 'not-found', 'MainPID': str(pid if alive else 0),
        'ActiveState': 'active' if alive else ('failed' if pid else 'inactive')}[args[2]])
 '''
@@ -236,7 +245,9 @@ class HmacTests(unittest.TestCase):
         self.addCleanup(self.box.close)
 
     def test_bash_hmac_matches_python_for_edge_and_random_keys(self):
-        keys = ['00' * 32, 'ff' * 32, '36' * 32, '5c' * 32, '365c' * 16] + [os.urandom(32).hex() for _ in range(12)]
+        # Every byte value occurs in some key position (pads include '%' and '\\'), then random keys.
+        every_byte = [bytes(range(i * 32, i * 32 + 32)).hex() for i in range(8)]
+        keys = ['00' * 32, 'ff' * 32, '36' * 32, '5c' * 32, '365c' * 16] + every_byte + [os.urandom(32).hex() for _ in range(12)]
         messages = ['', 'm5-continuity-marker-v1', 'a\nb\n', 'm5-continuity-probe-v1\n%s\n4242\n17\n9\n%s\n' % (uuid.uuid4(), 'ab' * 32)]
         for i, key in enumerate(keys):
             message = messages[i % len(messages)]
@@ -342,7 +353,22 @@ class ScriptTests(unittest.TestCase):
         a, b = results
         self.assertEqual((a['pid'], a['start_ticks'], a['boot_id']), (b['pid'], b['start_ticks'], b['boot_id']))
         self.assertGreater(b['counter'], a['counter'])
+        self.assertEqual((a['previous'], b['previous']), ([], [a['challenge']]))
         self.assertNotIn(nonce.encode(), self.box.all_text())
+
+    def test_history_keeps_the_most_recent_answers_in_order(self):
+        nonce = os.urandom(32).hex()
+        with mock.patch.object(m5, 'HISTORY', 2):
+            self.assertEqual(self.launch(nonce)[0], 0)
+            answered = []
+            for _ in range(4):
+                challenge = os.urandom(32).hex()
+                code, out, err = self.box.guest_exec(m5.probe_argv(challenge, self.box.layout))
+                self.assertEqual((code, err), (0, ''), err)
+                o = m5.parse_probe(out, challenge)
+                self.assertEqual(o['previous'], answered[-2:])
+                self.assertEqual(o['hmac'], m5.mac(nonce, m5.probe_message(o)))
+                answered.append(challenge)
 
     def test_probe_refuses_a_replaced_process(self):
         self.assertEqual(self.launch(os.urandom(32).hex())[0], 0)
@@ -426,7 +452,19 @@ class EndToEndTests(unittest.TestCase):
         code, out, _ = self.box.cli('compare', '--nonce-file', self.box.nonce_file, str(before), str(after))
         self.assertEqual(code, 1)
         failed = set(json.loads(out)['failed'])
-        self.assertTrue({'same_pid', 'same_start_ticks', 'counter_increased'} <= failed, failed)
+        self.assertTrue({'same_pid', 'same_start_ticks', 'counter_increased', 'after_answered_before_challenge'} <= failed, failed)
+
+    def test_start_verification_must_be_the_first_answer(self):
+        original = m5.run_probe
+
+        def probed_twice(vm):
+            original(vm)  # someone else's challenge reaches the unit first
+            return original(vm)
+
+        with mock.patch.object(m5, 'run_probe', probed_twice):
+            code, out, err = self.box.cli('start', '--nonce-file', self.box.nonce_file)
+        self.assertEqual(code, 1, err)
+        self.assertEqual(json.loads(out)['failed'], ['verification_is_first_answer'])
 
     def test_start_refuses_existing_nonce_file_and_open_directory(self):
         Path(self.box.nonce_file).write_text('x')
@@ -452,9 +490,9 @@ class EndToEndTests(unittest.TestCase):
         self.assertTrue(os.path.exists(self.box.nonce_file))
 
 
-def model_probe(nonce, *, boot, pid, ticks, counter, t, challenge=None, before=1000.0, after=1001.0, marker=None):
+def model_probe(nonce, *, boot, pid, ticks, counter, t, challenge=None, before=1000.0, after=1001.0, marker=None, previous=()):
     o = dict(unit='active', boot_id=boot, pid=pid, start_ticks=ticks, counter=counter,
-             challenge=challenge or os.urandom(32).hex(), unix_time=t,
+             challenge=challenge or os.urandom(32).hex(), previous=list(previous), unix_time=t,
              marker_sha256=marker or m5.expected_marker_sha256(nonce))
     o['hmac'] = m5.mac(nonce, m5.probe_message(o))
     return dict(version=1, kind='m5-continuity-probe', project='p' * 32, machine='m' * 32, exec_id='e' * 32,
@@ -466,7 +504,8 @@ class CompareTests(unittest.TestCase):
         self.nonce = os.urandom(32).hex()
         boot = str(uuid.uuid4())
         self.a = model_probe(self.nonce, boot=boot, pid=4242, ticks=777, counter=10, t='1000.500000000')
-        self.b = model_probe(self.nonce, boot=boot, pid=4242, ticks=777, counter=95, t='1500.500000000', before=1500.0, after=1501.0)
+        self.b = model_probe(self.nonce, boot=boot, pid=4242, ticks=777, counter=95, t='1500.500000000', before=1500.0, after=1501.0,
+                             previous=[os.urandom(32).hex(), self.a['challenge']])
 
     def failed(self, a, b, nonce=None):
         return [n for n, ok in m5.compare_checks(nonce or self.nonce, a, b, m5.decimal.Decimal(5)) if not ok]
@@ -489,6 +528,8 @@ class CompareTests(unittest.TestCase):
             ('counter_increased', dict(counter=10)),
             ('counter_increased', dict(counter=9)),
             ('fresh_challenges', dict(challenge=self.a['challenge'])),
+            ('after_answered_before_challenge', dict(previous=[])),
+            ('after_answered_before_challenge', dict(previous=[os.urandom(32).hex()])),
             ('after_marker_intact', dict(marker_sha256='0' * 64)),
             ('guest_clock_not_regressed', dict(unix_time='999.000000000')),
             ('after_guest_clock_within_allowance', dict(unix_time='1507.000000000')),
@@ -502,7 +543,8 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.failed(self.a, self.resign(self.b, unix_time='1495.000000000')), [])
 
     def test_hmac_binds_every_reported_field_and_the_nonce(self):
-        for key, value in (('counter', 96), ('pid', 4243), ('start_ticks', 1), ('boot_id', str(uuid.uuid4())), ('challenge', 'c' * 64)):
+        for key, value in (('counter', 96), ('pid', 4243), ('start_ticks', 1), ('boot_id', str(uuid.uuid4())), ('challenge', 'c' * 64),
+                           ('previous', [self.a['challenge']]), ('previous', self.b['observation']['previous'] + ['d' * 64])):
             b = copy.deepcopy(self.b)
             b['observation'][key] = value
             b['challenge'] = b['observation']['challenge']
@@ -511,6 +553,19 @@ class CompareTests(unittest.TestCase):
         other = os.urandom(32).hex()
         self.assertIn('after_hmac_valid', self.failed(self.a, self.resign(self.b, nonce=other)))
         self.assertIn('before_hmac_valid', self.failed(self.a, self.b, nonce=other))
+
+    def test_restore_of_an_older_memory_image_fails_only_on_history(self):
+        """The counter cannot see a rollback; the answered-challenge history can.
+
+        A restore of a checkpoint captured before probe `a` brings back the same
+        boot ID, PID and start ticks, a counter that keeps counting from the
+        older value (here past a's 10 by the time of the next probe), a clock
+        the restore resynchronised, and the same marker. Only the history,
+        which lacks a's challenge, exposes it.
+        """
+        older = os.urandom(32).hex()  # answered before the old checkpoint was captured
+        rolled_back = self.resign(self.b, counter=12, previous=[older])
+        self.assertEqual(self.failed(self.a, rolled_back), ['after_answered_before_challenge'])
 
     def test_scope_order_and_unit_state(self):
         b = copy.deepcopy(self.b)
@@ -524,7 +579,8 @@ class CompareTests(unittest.TestCase):
     def test_shape_validation(self):
         with self.assertRaises(m5.Failure):
             m5.validate_probe_shape(dict(self.a, version=2))
-        for key, value in (('pid', '4242'), ('counter', True), ('unix_time', 1000.5), ('hmac', 'x')):
+        for key, value in (('pid', '4242'), ('counter', True), ('unix_time', 1000.5), ('hmac', 'x'), ('previous', 'ab' * 32),
+                           ('previous', ['AB' * 32]), ('previous', ['ab' * 32] * (m5.HISTORY + 1)), ('previous', [1])):
             p = copy.deepcopy(self.a)
             p['observation'][key] = value
             with self.subTest(key=key), self.assertRaises(m5.Failure):
@@ -566,7 +622,8 @@ class CliTests(unittest.TestCase):
             nonce_file.chmod(0o600)
             boot = str(uuid.uuid4())
             a = model_probe(nonce, boot=boot, pid=7, ticks=8, counter=1, t='1000.000000000')
-            b = model_probe(nonce, boot=boot, pid=7, ticks=8, counter=2, t='1500.000000000', before=1500.0, after=1501.0)
+            b = model_probe(nonce, boot=boot, pid=7, ticks=8, counter=2, t='1500.000000000', before=1500.0, after=1501.0,
+                            previous=[a['challenge']])
             Path(d, 'a.json').write_text(json.dumps(a))
             Path(d, 'b.json').write_text(json.dumps(b))
             run = subprocess.run([PY, '-I', str(HERE / 'm5_continuity.py'), 'compare', '--nonce-file', str(nonce_file), 'a.json', 'b.json'],

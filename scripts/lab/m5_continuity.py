@@ -8,9 +8,10 @@ Mac-side tool. Every guest action goes through the ordinary product API,
            guest unit that keeps the nonce and an incrementing counter in RAM
            only and writes a disk marker derived from the nonce, then verify
            it with one probe.
-  probe    ask the running unit for its counter and an HMAC, under the nonce,
-           of a fresh challenge; read guest boot ID, the unit's PID and start
-           ticks, the marker hash and the guest clock. Needs no secret.
+  probe    ask the running unit for its counter, the challenges it answered
+           before, and an HMAC, under the nonce, over those and a fresh
+           challenge; read guest boot ID, the unit's PID and start ticks, the
+           marker hash and the guest clock. Needs no secret.
   verify   check one probe against the nonce file.
   compare  decide continuity between two probes (runbook J.2, K.1).
 
@@ -22,19 +23,37 @@ stdin). On that one crossing it is in:
   - the vmctl stdin pipe on the Mac (never argv; vmctl keeps only a digest);
   - TLS to the control plane, which keeps the canonical exec command in
     `machine_execs.command_private` until `private_until` (issue + 5 min
-    command lifetime + 15 min result lifetime, then set to NULL; a database
-    dump or WAL copy taken in that window can still hold it);
+    command lifetime + 15 min result lifetime) and the periodic purge after
+    it sets the column to NULL; a database dump or WAL copy taken before that
+    can still hold it;
   - the node's exec inbox `<node state>/guest-execs/<exec_id>.json` (0600,
-    node user) until the command is delivered or expires, then rewritten
-    without it, and mTLS from the control plane to the node;
+    node user) until the node has reported the result (or `private_until`
+    has passed), then rewritten without it (the replaced file's blocks are
+    not scrubbed), and mTLS from the control plane to the node;
   - the host->guest vsock frame, the guest agent's memory, and the launcher's
-    `/proc/<pid>/environ` (guest root only) for the launcher's few seconds.
+    `/proc/<pid>/environ` (guest root only) for the launcher's few seconds:
+    `unset` does not clear the kernel's copy of the initial environment.
 In the guest the launcher unsets the variable before any child runs, passes
 the nonce to the unit through a 0600 FIFO in a 0700 directory on /run (kernel
 pipe buffer only; the FIFO is removed once read), and the unit keeps it in a
 bash variable. It never appears in argv, a unit property, the unit's
 environment or file contents. The exec results (stdout) never carry it;
 probes carry only HMACs under it. On the Mac it lives only in the nonce file.
+Because the unit holds it in guest RAM, every checkpoint memory image of the
+machine on the node (the source checkpoint, the transition target copy, the
+successor checkpoint) contains it until that checkpoint is collected; that
+is inherent to a RAM-continuity proof and is root-only node state.
+
+What a passing `compare` proves: the later answer was computed by a process
+holding the nonce (HMAC over a fresh Mac challenge, so neither a new process
+without the nonce nor a replayed answer passes), with the same boot ID, PID
+and start ticks, whose memory includes having answered the earlier probe's
+challenge (so a restore of an older memory image fails even when its counter
+has run past the earlier value). The guest clock checks do not measure
+continuity: every checkpoint restore resets the guest CLOCK_REALTIME to the
+host's (`internal/hostruntime/persistent_linux.go`, stage `clock_sync`), so
+they confirm that this happened (a restore without it leaves the guest clock
+behind by the suspended time and fails the bracket).
 
 Python 3.9+, standard library only, `python3 -I` compatible (no sibling
 imports). The guest side is bash (3.2 compatible) plus coreutils, systemd-run
@@ -157,7 +176,7 @@ printf '%s\n%s\n' @MARKER_LABEL@ "$(hmac @MARKER_LABEL@)" > "$m/marker.next"
 sync; mv "$m/marker.next" "$m/marker"; sync
 printf 'pid=%s\nstart_ticks=%s\nboot_id=%s\n' $$ "$t" "$boot" > "$d/ready.next"
 mv "$d/ready.next" "$d/ready"
-n=0
+n=0; h=; hn=0
 while :; do
   n=$((n+1))
   if [ -f "$d/challenge" ]; then
@@ -166,9 +185,11 @@ while :; do
     case $c in *[!0-9a-f]*) c=;; esac
     if [ ${#c} -eq 64 ]; then
       IFS= read -r b2 < @PROC@/sys/kernel/random/boot_id
-      r=$(hmac "@PROBE_LABEL@${nl}${b2}${nl}$$${nl}${t}${nl}${n}${nl}${c}${nl}")
-      printf '%s\n%s\n%s\n' "$c" "$n" "$r" > "$d/response.next"
+      r=$(hmac "@PROBE_LABEL@${nl}${b2}${nl}$$${nl}${t}${nl}${n}${nl}${c}${nl}${h}${nl}")
+      printf '%s\n%s\n%s\n%s\n' "$c" "$n" "$h" "$r" > "$d/response.next"
       mv -f "$d/response.next" "$d/response"
+      h=${h:+$h,}$c; hn=$((hn+1))
+      if [ $hn -gt @HISTORY@ ]; then h=${h#*,}; hn=@HISTORY@; fi
     fi
   fi
   sleep 1
@@ -198,7 +219,7 @@ mv -f "$d/challenge.next" "$d/challenge"
 i=0
 while :; do
   if [ -f "$d/response" ]; then
-    { IFS= read -r rc; IFS= read -r rn; IFS= read -r rh; } < "$d/response"
+    { IFS= read -r rc; IFS= read -r rn; IFS= read -r rp; IFS= read -r rh; } < "$d/response"
     [ "$rc" = "$c" ] && break
   fi
   i=$((i+1)); [ $i -le 100 ] || { echo 'no continuity response' >&2; exit 66; }
@@ -207,10 +228,16 @@ done
 [ "$(systemctl show -p MainPID --value "$u")" = "$p" ] || { echo 'unit main PID changed during probe' >&2; exit 65; }
 [ "$(ticks)" = "$t" ] || { echo 'continuity process changed during probe' >&2; exit 65; }
 ms=$(sha256sum < "$m/marker"); ms=${ms%% *}
-printf 'm5-continuity-probe-v1\nunit=%s\nboot_id=%s\npid=%s\nstart_ticks=%s\ncounter=%s\nchallenge=%s\nhmac=%s\nmarker_sha256=%s\nunix_time=%s\n' "$a" "$bn" "$p" "$t" "$rn" "$rc" "$rh" "$ms" "$(date +%s.%N)"
+printf 'm5-continuity-probe-v1\nunit=%s\nboot_id=%s\npid=%s\nstart_ticks=%s\ncounter=%s\nchallenge=%s\nprevious=%s\nhmac=%s\nmarker_sha256=%s\nunix_time=%s\n' "$a" "$bn" "$p" "$t" "$rn" "$rc" "$rp" "$rh" "$ms" "$(date +%s.%N)"
 '''
 
-PROBE_KEYS = ('unit', 'boot_id', 'pid', 'start_ticks', 'counter', 'challenge', 'hmac', 'marker_sha256', 'unix_time')
+PROBE_KEYS = ('unit', 'boot_id', 'pid', 'start_ticks', 'counter', 'challenge', 'previous', 'hmac', 'marker_sha256', 'unix_time')
+# The unit remembers the last HISTORY challenges it answered and binds them into
+# each answer. The counter alone cannot detect a restore of an older memory
+# image: it keeps counting from the older value and can pass the earlier probe's
+# value again before the next probe. A restored older image has not answered
+# the earlier probe's challenge, so it cannot report it.
+HISTORY = 32
 
 
 def render(template, layout=None):
@@ -222,7 +249,7 @@ def render(template, layout=None):
     out = template
     for name, value in (('PATH', layout['path']), ('RUN', layout['run']), ('STATE', layout['state']),
                         ('PROC', layout['proc']), ('UNIT', layout['unit']),
-                        ('MARKER_LABEL', MARKER_LABEL), ('PROBE_LABEL', PROBE_LABEL)):
+                        ('MARKER_LABEL', MARKER_LABEL), ('PROBE_LABEL', PROBE_LABEL), ('HISTORY', str(HISTORY))):
         out = out.replace('@' + name + '@', value)
     check('@' not in out and len(out.encode()) <= 4096, 'Guest script exceeds the exec argument bound')
     return out
@@ -244,7 +271,14 @@ def mac(nonce, message):
 
 
 def probe_message(o):
-    return '%s\n%s\n%d\n%d\n%d\n%s\n' % (PROBE_LABEL, o['boot_id'], o['pid'], o['start_ticks'], o['counter'], o['challenge'])
+    return '%s\n%s\n%d\n%d\n%d\n%s\n%s\n' % (PROBE_LABEL, o['boot_id'], o['pid'], o['start_ticks'], o['counter'], o['challenge'],
+                                             ','.join(o['previous']))
+
+
+def parse_previous(value):
+    items = value.split(',') if value else []
+    check(len(items) <= HISTORY and all(HEX64.match(c) is not None for c in items), 'Invalid answered-challenge history')
+    return items
 
 
 def expected_marker_sha256(nonce):
@@ -383,7 +417,8 @@ def parse_probe(text, challenge):
     check(GUEST_TIME.match(raw['unix_time']) is not None, 'Invalid guest clock')
     o = dict(unit=raw['unit'], boot_id=raw['boot_id'], pid=int_field(raw['pid'], 'pid'),
              start_ticks=int_field(raw['start_ticks'], 'start ticks'), counter=int_field(raw['counter'], 'counter'),
-             challenge=raw['challenge'], hmac=raw['hmac'], marker_sha256=raw['marker_sha256'], unix_time=raw['unix_time'])
+             challenge=raw['challenge'], previous=parse_previous(raw['previous']), hmac=raw['hmac'],
+             marker_sha256=raw['marker_sha256'], unix_time=raw['unix_time'])
     check(o['pid'] > 1, 'Invalid pid')
     return o
 
@@ -423,6 +458,8 @@ def validate_probe_shape(p):
           and GUEST_TIME.match(o['unix_time']) is not None, 'Invalid probe observation fields')
     for key in ('pid', 'start_ticks', 'counter'):
         check(type(o[key]) is int and o[key] > 0, 'Invalid probe ' + key)
+    check(isinstance(o['previous'], list) and all(isinstance(c, str) for c in o['previous'])
+          and parse_previous(','.join(o['previous'])) == o['previous'], 'Invalid answered-challenge history')
 
 
 def single_checks(nonce, p, allowance, label):
@@ -447,6 +484,7 @@ def compare_checks(nonce, before, after, allowance):
         ('same_pid', a['pid'] == b['pid']),
         ('same_start_ticks', a['start_ticks'] == b['start_ticks']),
         ('counter_increased', b['counter'] > a['counter']),
+        ('after_answered_before_challenge', before['challenge'] in b['previous']),
         ('marker_unchanged', a['marker_sha256'] == b['marker_sha256']),
         ('guest_clock_not_regressed', decimal.Decimal(b['unix_time']) >= decimal.Decimal(a['unix_time'])),
     ]
@@ -492,7 +530,8 @@ def cmd_start(args):
     probe = run_probe(vm)
     o = probe['observation']
     identity = all(o[k] == guest[k] for k in ('pid', 'start_ticks', 'boot_id'))
-    checks = single_checks(nonce, probe, allowance_value(args), 'verification') + [('verification_is_started_process', identity)]
+    checks = single_checks(nonce, probe, allowance_value(args), 'verification') + [
+        ('verification_is_started_process', identity), ('verification_is_first_answer', o['previous'] == [])]
     result = verdict(checks, project=vm.project, machine=vm.machine, unit=GUEST['unit'] + '.service',
                      marker_path=GUEST['state'] + '/marker', nonce_commitment=commitment(nonce), vmctl_sha256=vm.sha256,
                      launch=dict(guest, **launched), verification=probe)
