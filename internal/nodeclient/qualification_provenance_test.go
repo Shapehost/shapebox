@@ -110,13 +110,13 @@ func TestQualificationProvenanceBindingRetriesLostHelperAck(t *testing.T) {
 		}
 		return nil
 	})
-	if e = c.bindQualificationProvenanceLocked(context.Background(), p); !Retryable(e) || p.ProvenanceSHA256 != "" {
+	if e = c.bindQualificationProvenance(context.Background(), p); !Retryable(e) || p.ProvenanceSHA256 != "" {
 		t.Fatal("lost reply discarded retry", e)
 	}
-	if e = c.bindQualificationProvenanceLocked(context.Background(), p); e != nil || p.ProvenanceSHA256 != capture.SHA256() {
+	if e = c.bindQualificationProvenance(context.Background(), p); e != nil || p.ProvenanceSHA256 != capture.SHA256() {
 		t.Fatal("binding retry", e)
 	}
-	if e = c.bindQualificationProvenanceLocked(context.Background(), p); e != nil || posts != 2 || binds != 2 || lookups != 2 {
+	if e = c.bindQualificationProvenance(context.Background(), p); e != nil || posts != 2 || binds != 2 || lookups != 2 {
 		t.Fatal("completed binding repeated network", e, posts, binds, lookups)
 	}
 	raw, e := os.ReadFile(filepath.Join(c.cfg.StateDirectory, "identity.json"))
@@ -143,13 +143,13 @@ func TestQualificationProvenanceUnavailableAndInvalidProgress(t *testing.T) {
 		t.Fatal("missing capture bound")
 		return nil
 	})
-	if e := c.bindQualificationProvenanceLocked(context.Background(), p); !Retryable(e) || p.ProvenanceUnavailable {
+	if e := c.bindQualificationProvenance(context.Background(), p); !Retryable(e) || p.ProvenanceUnavailable {
 		t.Fatal("temporary failure became permanent", e)
 	}
-	if e := c.bindQualificationProvenanceLocked(context.Background(), p); e != nil || !p.ProvenanceUnavailable {
+	if e := c.bindQualificationProvenance(context.Background(), p); e != nil || !p.ProvenanceUnavailable {
 		t.Fatal("legacy absence", e)
 	}
-	if e := c.bindQualificationProvenanceLocked(context.Background(), p); e != nil || calls != 2 {
+	if e := c.bindQualificationProvenance(context.Background(), p); e != nil || calls != 2 {
 		t.Fatal("legacy absence repeatedly queried", e, calls)
 	}
 	if e := c.validateQualification(); e != nil {

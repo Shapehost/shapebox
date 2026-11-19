@@ -19,8 +19,8 @@ import (
 // ReceiveCommand durably records assignment receipt only. It never executes a
 // runtime, changes observed machine state, or treats receipt as execution authority.
 func (c *Client) ReceiveCommand(ctx context.Context) (*machines.CommandReceipt, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	if c.lock == nil {
 		return nil, errors.New("client closed")
 	}
@@ -52,7 +52,7 @@ func (c *Client) ReceiveCommand(ctx context.Context) (*machines.CommandReceipt, 
 			return nil, nil
 		}
 		command = *next.Command
-		if !command.Valid() || command.NodeID != c.state.NodeID {
+		if !command.Valid() || command.NodeID != c.nodeID() {
 			return nil, errors.New("invalid assigned command")
 		}
 		if old, ok := commands[command.OperationID]; ok {
@@ -167,7 +167,11 @@ func readCommandFile(path string) ([]byte, error) {
 	}
 	return data, nil
 }
+
+// readCommandInbox reads the durable inbox. The caller holds lifecycleMu and
+// not mu.
 func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[string]machines.CommandReceipt, error) {
+	node := c.nodeID()
 	commands := map[string]machines.Command{}
 	receipts := map[string]machines.CommandReceipt{}
 	if e := commandDirectorySafe(dir); os.IsNotExist(e) {
@@ -196,7 +200,7 @@ func (c *Client) readCommandInbox(dir string) (map[string]machines.Command, map[
 				return nil, nil, e
 			}
 			var command machines.Command
-			if decodeCommandFile(data, &command) != nil || !command.Valid() || command.OperationID != id || command.NodeID != c.state.NodeID {
+			if decodeCommandFile(data, &command) != nil || !command.Valid() || command.OperationID != id || command.NodeID != node {
 				return nil, nil, errors.New("invalid persisted command")
 			}
 			commands[id] = command

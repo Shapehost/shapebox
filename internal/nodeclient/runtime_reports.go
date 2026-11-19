@@ -24,9 +24,7 @@ type runtimeReportState struct {
 type RuntimeLookup func(context.Context, string, string) (*hostruntime.PersistentStatus, error)
 
 func (c *Client) SetRuntimeLookup(lookup RuntimeLookup) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.runtimeLookup = lookup
+	c.setLifecycleHook(func() { c.runtimeLookup = lookup })
 }
 func (c *Client) runtimeReportsDir() string {
 	return filepath.Join(c.cfg.StateDirectory, "runtime-reports")
@@ -194,8 +192,8 @@ func (c *Client) reportRuntime(ctx context.Context, status hostruntime.Persisten
 // ReconcileRuntimes drains saved reports before asking the helper for actual
 // current ownership. It never interprets a saved startup receipt as liveness.
 func (c *Client) ReconcileRuntimes(ctx context.Context) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	if c.lock == nil || c.cfg.HelperSocket == "" || c.runtimeLookup == nil {
 		return errors.New("runtime reconciliation unavailable")
 	}

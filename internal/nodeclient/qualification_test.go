@@ -218,10 +218,10 @@ func TestQualificationUnresolvedExpiryAndGenerationFailClosed(t *testing.T) {
 		t.Fatal("relaunched unresolved runtime")
 		return hostruntime.Receipt{}, nil
 	}
-	if e := c.qualifyLocked(context.Background(), g.SHA256, false); e == nil {
+	if e := c.qualify(context.Background(), g.SHA256, false); e == nil {
 		t.Fatal("expired unresolved work advanced")
 	}
-	if e := c.qualifyLocked(context.Background(), strings.Repeat("f", 64), false); e == nil {
+	if e := c.qualify(context.Background(), strings.Repeat("f", 64), false); e == nil {
 		t.Fatal("changed generation discarded unresolved work")
 	}
 	if c.state.Qualification.Challenge.ID != q.ID {

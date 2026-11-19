@@ -227,7 +227,12 @@ func (c *Client) archiveCompletedRecovery() error {
 	}
 	return syncQualificationDir(c.cfg.StateDirectory)
 }
+
+// PrepareCertificateRecovery is local only (key generation and durable
+// writes), so it holds mu throughout, inside identityMu.
 func (c *Client) PrepareCertificateRecovery(ctx context.Context) (CertificateRecoveryPreparation, error) {
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	var z CertificateRecoveryPreparation
@@ -274,17 +279,24 @@ func (c *Client) PrepareCertificateRecovery(ctx context.Context) (CertificateRec
 	}
 	return p.Preparation, nil
 }
+
+// RedeemCertificateRecovery holds identityMu throughout and mu only for local
+// state: the redemption request runs unlocked, and the replacement is
+// installed only if the same prepared recovery is still durable.
 func (c *Client) RedeemCertificateRecovery(ctx context.Context, token string) (CertificateRecoveryPreparation, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.identityMu.Lock()
+	defer c.identityMu.Unlock()
 	var z CertificateRecoveryPreparation
 	if e := ctx.Err(); e != nil {
 		return z, e
 	}
+	c.mu.Lock()
 	if c.lock == nil || len(token) < 16 || len(token) > 4096 {
+		c.mu.Unlock()
 		return z, errors.New("invalid certificate recovery request")
 	}
 	p, e := c.readCertificateRecovery()
+	c.mu.Unlock()
 	if e != nil {
 		return z, e
 	}
@@ -293,6 +305,16 @@ func (c *Client) RedeemCertificateRecovery(ctx context.Context, token string) (C
 	if e = c.post(ctx, "/v1/node-certificate-recoveries/redeem", map[string]string{"token": token, "csr_pem": string(p.CSRPEM)}, &result, false); e != nil {
 		return z, e
 	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	current, e := c.readCertificateRecovery()
+	if e != nil {
+		return z, e
+	}
+	if c.lock == nil || current.Preparation != p.Preparation || !bytes.Equal(current.CSRPEM, p.CSRPEM) || !bytes.Equal(current.KeyPEM, p.KeyPEM) {
+		return z, errStateChanged
+	}
+	p = current
 	if e = c.validateIssued(result, p.KeyPEM); e != nil {
 		return z, e
 	}

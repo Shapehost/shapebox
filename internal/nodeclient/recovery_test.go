@@ -162,7 +162,7 @@ func TestQualificationRecoveryLostReplyAndHistory(t *testing.T) {
 	if e = c.RecoverQualification(context.Background()); e == nil || c.state.Qualification == nil {
 		t.Fatal("missing runtime evidence cleared progress")
 	}
-	if e = c.qualifyLocked(context.Background(), g.SHA256, false); e == nil {
+	if e = c.qualify(context.Background(), g.SHA256, false); e == nil {
 		t.Fatal("automatic qualification bypassed recovery")
 	}
 }
@@ -206,7 +206,7 @@ func TestQualificationArchiveClearFailureRetainsInMemoryProgress(t *testing.T) {
 			if e := os.Mkdir(filepath.Join(c.cfg.StateDirectory, "identity.json"), 0700); e != nil {
 				t.Fatal(e)
 			}
-			if e := c.qualifyLocked(context.Background(), next, false); e == nil {
+			if e := c.qualify(context.Background(), next, false); e == nil {
 				t.Fatal("expected state publication failure")
 			}
 			if c.state.Qualification != p {

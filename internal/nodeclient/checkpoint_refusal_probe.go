@@ -13,12 +13,10 @@ import (
 type CheckpointRefusalObserver func(context.Context, string, hostruntime.CheckpointResumeRefusalProbe, executiongrant.Grant) (hostruntime.CheckpointResumeRefusalResult, error)
 
 func (c *Client) SetCheckpointRefusalObserver(observer CheckpointRefusalObserver) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.checkpointRefusalObserver = observer
+	c.setLifecycleHook(func() { c.checkpointRefusalObserver = observer })
 }
 
-// Caller holds c.mu and has already observed an actual failed helper Inspect.
+// Caller holds lifecycleMu and has already observed an actual failed helper Inspect.
 // A CP conflict for completed-resume recovery is not itself refusal evidence.
 func (c *Client) observePrelaunchRefusal(ctx context.Context, command machines.Command) error {
 	if c.checkpointRefusalObserver == nil {
@@ -63,8 +61,8 @@ func (c *Client) observeFailedCheckpointRefusal(ctx context.Context, command mac
 	}
 	call, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	if c.runtimeInspect == nil || c.cfg.HelperSocket == "" || c.checkpointRefusalObserver == nil {
 		return errors.New("checkpoint refusal inspection unavailable")
 	}

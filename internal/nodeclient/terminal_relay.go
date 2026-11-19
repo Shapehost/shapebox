@@ -48,15 +48,18 @@ func terminalRelaySession(parent context.Context, conn *websocket.Conn, node str
 }
 
 // terminalRelaySessionDrain also closes the session through drain once its
-// successor connected and no request is in flight.
-func terminalRelaySessionDrain(parent context.Context, conn *websocket.Conn, node string, helper terminalRelayHelper, current func() bool, drain func(idle func() bool, stop func()) func()) error {
+// successor connected and no request is in flight. drain receives the session
+// context: its watcher must end with the session, or a session that ended on
+// a gateway disconnect would wait in drained() for a successor that is only
+// dialed after a certificate change, and the relay would not reconnect.
+func terminalRelaySessionDrain(parent context.Context, conn *websocket.Conn, node string, helper terminalRelayHelper, current func() bool, drain func(ctx context.Context, idle func() bool, stop func()) func()) error {
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	var wg sync.WaitGroup
 	defer func() { cancel(); conn.CloseNow(); wg.Wait() }()
 	slots := make(chan struct{}, 2)
 	if drain != nil {
-		drained := drain(func() bool { return len(slots) == 0 }, cancel)
+		drained := drain(ctx, func() bool { return len(slots) == 0 }, cancel)
 		defer func() { cancel(); drained() }()
 	}
 	var sequence uint64
@@ -172,14 +175,17 @@ func (c *Client) terminalRelayOnce(parent context.Context, link relayLink) error
 		},
 	}
 	// A rotated certificate for the same node keeps serving until drained.
-	return terminalRelaySessionDrain(ctx, conn, node, helper, c.terminalRelayCurrent(node), func(idle func() bool, stop func()) func() { return c.watchRelayDrain(ctx, link, idle, stop) })
+	return terminalRelaySessionDrain(ctx, conn, node, helper, c.terminalRelayCurrent(node), func(session context.Context, idle func() bool, stop func()) func() {
+		return c.watchRelayDrain(session, link, idle, stop)
+	})
 }
 
-// terminalRelayCurrent is the per-request identity check. It never waits for
-// c.mu: the heartbeat holds c.mu across a full helper generation validation,
-// and lifecycle work across helper and control-plane calls (a RuntimeCommand
-// start for up to 140 s). A request held here past the gateway's 8 s call
-// bound is closed as an uncertain mutation with no reply.
+// terminalRelayCurrent is the per-request identity check. It takes no lock at
+// all. The deployed relay once waited here for c.mu while a heartbeat held it
+// across qualification renewal (40.6 s on lab02); a request held past the
+// gateway's 8 s call bound is closed as an uncertain mutation with no reply.
+// c.mu is now held only for local state (see the lock hierarchy on Client),
+// but the check stays lock-free so no future long hold can stall a request.
 // The identity it reads is published under c.mu at every NodeID write, so it
 // sees the same changes the locked read did; watchRelayIdentity still cancels
 // the connection on a change.

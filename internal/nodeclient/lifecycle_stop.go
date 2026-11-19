@@ -96,6 +96,8 @@ func (c *Client) readStop(command machines.Command) (stopState, bool, error) {
 	}
 	return s, true, syncQualificationDir(dir)
 }
+
+// stopRuntimeLocked and stopRuntimeLockedFor require lifecycleMu (not mu).
 func (c *Client) stopRuntimeLocked(ctx context.Context, command machines.Command) (hostruntime.PersistentStatus, error) {
 	return c.stopRuntimeLockedFor(ctx, command, "")
 }
@@ -160,8 +162,8 @@ func (c *Client) stopRuntimeLockedFor(ctx context.Context, command machines.Comm
 // StopRuntime performs the current control-plane stop operation using a fresh
 // signed capability, retaining proof before acknowledging its completion.
 func (c *Client) StopRuntime(ctx context.Context, operation string) (hostruntime.PersistentStatus, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
 	var empty hostruntime.PersistentStatus
 	if c.lock == nil || c.cfg.HelperSocket == "" || c.runtimeAuthorizedStop == nil || !qualificationHex32.MatchString(operation) {
 		return empty, errors.New("invalid authorized stop configuration")

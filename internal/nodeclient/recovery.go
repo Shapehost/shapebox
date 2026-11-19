@@ -43,138 +43,161 @@ func validQualificationFence(f hostruntime.FenceReceipt, id string) bool {
 
 // RecoverQualification retires only an exact, safely completed or never-started
 // attempt. It does not launch a guest or reuse historical evidence for readiness.
+// Like qualify, it holds qualificationMu throughout and mu only for local
+// progress changes; control-plane and helper calls run unlocked and commit
+// through commitQualification.
 func (c *Client) RecoverQualification(ctx context.Context) error {
+	c.qualificationMu.Lock()
+	defer c.qualificationMu.Unlock()
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	if c.lock == nil {
+		c.mu.Unlock()
 		return errors.New("client closed")
 	}
 	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
 	defer cancel()
 	if e := c.validateQualification(); e != nil {
+		c.mu.Unlock()
 		return e
 	}
 	p := c.state.Qualification
 	if p == nil {
+		c.mu.Unlock()
 		return nil
 	}
 	if p.RetirementKey == "" {
 		var b [16]byte
 		if _, e := rand.Read(b[:]); e != nil {
+			c.mu.Unlock()
 			return e
 		}
 		p.RetirementKey = hex.EncodeToString(b[:])
 	}
+	c.qualificationEpoch++
 	if e := c.save(); e != nil {
+		c.mu.Unlock()
 		return e
 	}
+	v := c.qualificationViewLocked(p)
+	c.mu.Unlock()
 	var status qualificationStatus
-	if e := c.post(ctx, "/v1/nodes/qualification/status", map[string]string{"key": p.Key}, &status, true); e != nil {
+	if e := c.post(ctx, "/v1/nodes/qualification/status", map[string]string{"key": v.progress.Key}, &status, true); e != nil {
 		return e
 	}
 	if !status.Found || status.Challenge == nil {
 		return errors.New("qualification challenge absence is unresolved; progress retained")
 	}
 	q := status.Challenge
-	if q.NodeID != c.state.NodeID || q.GenerationSHA256 != p.Generation {
+	if q.NodeID != v.node || q.GenerationSHA256 != v.progress.Generation {
 		return errors.New("qualification status identity mismatch")
 	}
-	if p.Challenge != nil && !sameQualificationChallenge(*p.Challenge, *q) {
+	if v.progress.Challenge != nil && !sameQualificationChallenge(*v.progress.Challenge, *q) {
 		return errors.New("qualification challenge changed")
 	}
-	p.Challenge = q
-	if e := c.validateQualification(); e != nil {
+	if e := c.commitQualification(p, &v, func() { p.Challenge = q }); e != nil {
 		return e
 	}
-	if e := c.save(); e != nil {
-		return e
-	}
-	if p.Fence != nil && status.Accepted != nil {
+	if v.progress.Fence != nil && status.Accepted != nil {
 		return errors.New("accepted qualification contradicts durable absence fence")
 	}
-	if p.Started && p.Receipt == nil && p.Fence == nil {
-		if c.qualificationLookup == nil {
+	if v.progress.Started && v.progress.Receipt == nil && v.progress.Fence == nil {
+		if v.lookup == nil {
 			return errors.New("qualification history lookup required")
 		}
-		receipt, found, e := c.qualificationLookup(ctx, c.cfg.HelperSocket, q.ID)
+		receipt, found, e := v.lookup(ctx, v.socket, q.ID)
 		if e != nil {
 			return e
 		}
+		var apply func()
 		if !found {
 			if status.Accepted != nil {
 				return errors.New("accepted qualification has no completed helper receipt; progress retained")
 			}
-			if c.qualificationFence == nil {
+			if v.fence == nil {
 				return errors.New("started qualification has no authoritative completed receipt; durable fence required")
 			}
-			fence, e := c.qualificationFence(ctx, c.cfg.HelperSocket, q.ID)
+			fence, e := v.fence(ctx, v.socket, q.ID)
 			if e != nil {
 				return e
 			}
 			if !validQualificationFence(fence, q.ID) {
 				return errors.New("invalid helper fence proof")
 			}
-			p.Fence = &fence
+			apply = func() { p.Fence = &fence }
 		} else {
-			p.Receipt = &receipt
+			apply = func() { p.Receipt = &receipt }
 		}
-		if e = c.validateQualification(); e != nil {
-			return e
-		}
-		if e = c.save(); e != nil {
+		if e = c.commitQualification(p, &v, apply); e != nil {
 			return e
 		}
 	}
 	if status.Accepted != nil {
-		if p.Accepted != nil && *p.Accepted != *status.Accepted {
+		if v.progress.Accepted != nil && *v.progress.Accepted != *status.Accepted {
 			return errors.New("qualification acceptance changed")
 		}
-		p.Accepted = status.Accepted
-		if e := c.validateQualification(); e != nil {
-			return e
-		}
-		if e := c.save(); e != nil {
+		accepted := status.Accepted
+		if e := c.commitQualification(p, &v, func() { p.Accepted = accepted }); e != nil {
 			return e
 		}
 	}
-	if e := c.save(); e != nil {
+	if e := c.commitQualification(p, &v, func() {}); e != nil {
 		return e
 	}
 	if status.RetiredAt != nil {
-		if status.RetirementKey != p.RetirementKey {
+		if status.RetirementKey != v.progress.RetirementKey {
 			return errors.New("qualification retired by a different recovery")
 		}
 	} else {
 		if status.RetirementKey != "" {
 			return errors.New("invalid retirement status")
 		}
-		request := map[string]any{"key": p.Key, "retirement_key": p.RetirementKey, "challenge_id": q.ID, "epoch": q.Epoch, "generation_sha256": p.Generation}
-		if e := c.post(ctx, "/v1/nodes/qualification/retire", request, &status, true); e != nil {
+		request := map[string]any{"key": v.progress.Key, "retirement_key": v.progress.RetirementKey, "challenge_id": q.ID, "epoch": q.Epoch, "generation_sha256": v.progress.Generation}
+		// Decode into fresh copies: decoding into status directly would write
+		// through the pointers it shares with committed progress (Challenge,
+		// Accepted), outside mu, and would make the checks below compare an
+		// object with itself.
+		retired := status
+		if status.Challenge != nil {
+			challenge := *status.Challenge
+			retired.Challenge = &challenge
+		}
+		if status.Accepted != nil {
+			accepted := *status.Accepted
+			retired.Accepted = &accepted
+		}
+		if e := c.post(ctx, "/v1/nodes/qualification/retire", request, &retired, true); e != nil {
 			return e
 		}
+		status = retired
 	}
-	if !status.Found || status.Challenge == nil || !sameQualificationChallenge(*status.Challenge, *q) || status.RetiredAt == nil || status.RetiredAt.IsZero() || status.RetirementKey != p.RetirementKey {
+	if !status.Found || status.Challenge == nil || !sameQualificationChallenge(*status.Challenge, *q) || status.RetiredAt == nil || status.RetiredAt.IsZero() || status.RetirementKey != v.progress.RetirementKey {
 		return errors.New("invalid retirement acknowledgement")
 	}
 	if status.Accepted != nil {
-		if p.Accepted != nil && *p.Accepted != *status.Accepted {
+		if v.progress.Accepted != nil && *v.progress.Accepted != *status.Accepted {
 			return errors.New("retirement changed acceptance")
 		}
-		p.Accepted = status.Accepted
-	} else if p.Accepted != nil {
+	} else if v.progress.Accepted != nil {
 		return errors.New("retirement lost acceptance")
 	}
-	p.Retirement = &status
-	if e := c.validateQualification(); e != nil {
+	if e := c.commitQualification(p, &v, func() {
+		if status.Accepted != nil {
+			p.Accepted = status.Accepted
+		}
+		p.Retirement = &status
+	}); e != nil {
 		return e
 	}
-	if e := c.save(); e != nil {
-		return e
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
+		return errStateChanged
 	}
 	if e := c.archiveQualification(p, "explicit_retirement"); e != nil {
 		return e
 	}
 	c.state.Qualification = nil
+	c.qualificationEpoch++
 	if e := c.save(); e != nil {
 		c.state.Qualification = p
 		return e
