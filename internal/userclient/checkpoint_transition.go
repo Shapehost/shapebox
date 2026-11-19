@@ -116,8 +116,10 @@ func (c *Client) SubmitCheckpointTransition(ctx context.Context, name, project, 
 		}
 		spec = in
 	case "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
+		// The field name is the HTTP contract's: the server decodes
+		// {key, terminal_operation_id} and rejects unknown fields.
 		var in struct {
-			TerminalID string `json:"terminal_id"`
+			TerminalID string `json:"terminal_operation_id"`
 		}
 		if decodeOperatorSpec(raw, &in) != nil || !recoveryNode.MatchString(in.TerminalID) {
 			return nil, errors.New("invalid transition retirement identity")

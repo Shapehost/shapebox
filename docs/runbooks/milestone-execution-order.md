@@ -273,6 +273,13 @@ schema does not make concurrent installations safe.
    ownership, RAM/guest continuity, ordinary observation and successor lifecycle,
    typed collection and debt release. Keep local contract, installed same-host,
    and independent-host recovery evidence distinct.
+   **Plan (19 November):** the [M5 installed transition runbook](m5-lab02-installed-transition.md)
+   orders this step as one procedure, with its human inputs (M5-H1–H10) and
+   the gap PRs (G1–G13) that must merge before its windows can run. PR #138's
+   head is this integration branch, so no source composition is missing; the
+   frozen `REV_S` review replaces it. Lab02 must not reboot between the
+   transition admission and the teardown (multi-generation reboot steps 3+
+   are not implemented).
 
 ## Remaining full-scope gates
 
