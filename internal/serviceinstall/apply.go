@@ -241,24 +241,9 @@ func Apply(ctx context.Context, p Plan) (Result, error) {
 	if e = syncDir(state); e != nil {
 		return result, e
 	}
-	done := completion{Version: 1, PlanDigest: p.Digest}
-	for _, f := range files {
-		if e = ctx.Err(); e != nil {
-			return result, e
-		}
-		if e = exclusive(f.path, f.data, f.mode); e != nil {
-			return result, e
-		}
-		r, e := recordPath(f.path, f.mode, f.ticket)
-		if e != nil {
-			return result, e
-		}
-		done.Files = append(done.Files, r)
-	}
-	if p.Config.ResumeRetirementPolicy != nil {
-		if done.ResumeRetirementPolicy, e = readBackRetirementPolicy(p, configRoot+"/helper.json"); e != nil {
-			return result, e
-		}
+	done, e := writeInstalledFiles(ctx, p, files)
+	if e != nil {
+		return result, e
 	}
 	done.State, e = recordPath(state, 0700, true)
 	if e != nil {
@@ -313,6 +298,34 @@ type inputFile struct {
 	data   []byte
 	mode   os.FileMode
 	ticket bool
+}
+
+// writeInstalledFiles writes every input exclusively and records it for the
+// receipt. With a retirement policy it then reads the policy back from the
+// installed helper.json, before any unit is verified or started.
+func writeInstalledFiles(ctx context.Context, p Plan, files []inputFile) (completion, error) {
+	done := completion{Version: 1, PlanDigest: p.Digest}
+	for _, f := range files {
+		if e := ctx.Err(); e != nil {
+			return done, e
+		}
+		if e := exclusive(f.path, f.data, f.mode); e != nil {
+			return done, e
+		}
+		r, e := recordPath(f.path, f.mode, f.ticket)
+		if e != nil {
+			return done, e
+		}
+		done.Files = append(done.Files, r)
+	}
+	if p.Config.ResumeRetirementPolicy != nil {
+		policy, e := readBackRetirementPolicy(p, configRoot+"/helper.json")
+		if e != nil {
+			return done, e
+		}
+		done.ResumeRetirementPolicy = policy
+	}
+	return done, nil
 }
 
 func readPinned(pin Pin, limit int64) ([]byte, error) {
