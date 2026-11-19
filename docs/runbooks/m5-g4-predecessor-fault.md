@@ -34,7 +34,8 @@ asks for at least 768 MiB more than the second. So at any fill level where
 `fleet_capacity` passes, `checkpointSpace` also passes. At any fill level where
 `checkpointSpace` would refuse, `fleet_capacity` has already refused, before the
 claim. On lab02 the gap is larger still: D contains the source checkpoint and
-the attempt (≥ 2 × 8256 MiB for the 2048/6144 desktop shape), plus R.
+the attempt (≥ 2 × 3648 MiB for the minimal 512/3072 shape chosen in M5-H3;
+2 × 8256 MiB for the 2048/6144 desktop shape), plus R.
 
 The runbook's F.2 ("leave `Bavail` below the resume's requirement and above a
 fixed floor") therefore gives `fleet_capacity` → `ErrBusy`. That means no claim,
@@ -138,8 +139,9 @@ pattern before anything else; root, hostname and SMBIOS UUID checked next.
 `need` is `memory_mib + disk_mib + 64` from the checkpoint's own manifest, the
 exact quantity `checkpointSpace` uses; the limit is `need / 2` MiB, so the
 directory's `Bavail` (limit minus project usage, which is zero because nothing
-under it is tagged) is far below `need / Bsize + 1`. For the desktop shape that
-is a 4128 MiB limit against an 8256 MiB need.
+under it is tagged) is far below `need / Bsize + 1`. For the minimal shape
+(M5-H3) that is a 1824 MiB limit against a 3648 MiB need (desktop: 4128 MiB
+against 8256 MiB).
 
 Fixed values: `MNT=/var/lib/agents-cloud/m5-desktop-runtime` (the mount point),
 `WS=$MNT/workspace`,
