@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"path/filepath"
 	"reflect"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -122,6 +125,105 @@ func ExpectedJournal() []JournalLine {
 	}...)
 }
 
+// journalCommands is the order in which the install tool's journalling
+// commands ran (preflight writes no journal line).
+var journalCommands = []string{"route-account", "cp-prepare", "cp-start", "node-prepare"}
+
+// commandWindow is the accepted time range of one command's journal lines:
+// the installation window, narrowed, when the installation recorded each
+// command's start (the guest clock printed just before the tool ran), to the
+// command's own start up to the next command's start (the last command: up to
+// the end of the window). ok is false for an unknown command.
+func commandWindow(command string) (from, to time.Time, ok bool) {
+	from, to = journalWindow()
+	if len(selected.CommandStarts) == 0 {
+		for _, c := range journalCommands {
+			if c == command {
+				return from, to, true
+			}
+		}
+		return from, to, false
+	}
+	at := func(clock string) (time.Time, bool) {
+		t, err := time.Parse("2006-01-02T15:04:05", selected.Day+"T"+clock)
+		return t, err == nil
+	}
+	for i, c := range journalCommands {
+		if c != command {
+			continue
+		}
+		start, ok1 := at(selected.CommandStarts[c])
+		end, ok2 := to, true
+		if i+1 < len(journalCommands) {
+			end, ok2 = at(selected.CommandStarts[journalCommands[i+1]])
+		}
+		if !ok1 || !ok2 || start.Before(from) || end.After(to) || end.Before(start) {
+			return to, from, false // an inconsistent record accepts nothing
+		}
+		return start, end, true
+	}
+	return to, from, false
+}
+
+// toolJournalLine is the exact byte form of one journal line as the install
+// tool writes it: Python's json.dumps(entry, sort_keys=True) without the
+// newline, so keys sorted, ", " and ": " separators, integers as integers and
+// ASCII only (a non-ASCII or control character never round-trips, which fails
+// closed). Requiring it leaves a journal no freedom beyond its timestamps: a
+// reordered, re-spaced or duplicated key, or an integer written as a float,
+// changes the bytes. Only string and integer values occur.
+func toolJournalLine(m map[string]any) ([]byte, error) {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	str := func(s string) ([]byte, error) {
+		for i := 0; i < len(s); i++ {
+			if c := s[i]; c < 0x20 || c > 0x7e || c == '"' || c == '\\' {
+				return nil, errors.New("journal string needs escaping")
+			}
+		}
+		return []byte(`"` + s + `"`), nil
+	}
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		kb, err := str(k)
+		if err != nil {
+			return nil, err
+		}
+		b.Write(kb)
+		b.WriteString(": ")
+		switch v := m[k].(type) {
+		case string:
+			vb, err := str(v)
+			if err != nil {
+				return nil, err
+			}
+			b.Write(vb)
+		case json.Number:
+			n, err := strconv.ParseInt(string(v), 10, 64)
+			if err != nil {
+				return nil, errors.New("journal number is not an integer")
+			}
+			b.WriteString(strconv.FormatInt(n, 10))
+		case float64:
+			if v != math.Trunc(v) || math.Abs(v) > 1<<53 {
+				return nil, errors.New("journal number is not an integer")
+			}
+			b.WriteString(strconv.FormatInt(int64(v), 10))
+		default:
+			return nil, fmt.Errorf("journal value of type %T", v)
+		}
+	}
+	b.WriteByte('}')
+	return b.Bytes(), nil
+}
+
 // journalWindow is the accepted time range of the install journal: the
 // installation day, or the recorded installation window within it.
 func journalWindow() (time.Time, time.Time) {
@@ -171,10 +273,16 @@ func checkJournal(raw []byte) (JournalBinding, error) {
 		if err := d.Decode(&got); err != nil {
 			return b, fmt.Errorf("install journal line %d: %w", i+1, err)
 		}
+		if canon, err := toolJournalLine(got); err != nil || !bytes.Equal(canon, line) {
+			return b, fmt.Errorf("install journal line %d is not in the install tool's byte form", i+1)
+		}
 		ts, _ := got["time"].(string)
 		at, err := time.Parse("2006-01-02T15:04:05Z", ts)
 		if err != nil || at.Before(prev) || at.Format("2006-01-02") != selected.Day || at.Before(from) || at.After(to) {
 			return b, fmt.Errorf("install journal line %d has an unexpected time", i+1)
+		}
+		if cfrom, cto, ok := commandWindow(want[i].Command); !ok || at.Before(cfrom) || at.After(cto) {
+			return b, fmt.Errorf("install journal line %d is outside its command's recorded run", i+1)
 		}
 		prev = at
 		if i == 0 {

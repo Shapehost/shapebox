@@ -63,6 +63,15 @@ func TestCurrentIsTheFreshInstallation(t *testing.T) {
 	if Install20261118.SSHActive || Install20261118.RelayProjectPercent != 0 || Install20261118.ToolKeyMode != 0o666 {
 		t.Fatal("18 November installation shape changed")
 	}
+	// The guest start times the install payloads printed (D evidence).
+	if !reflect.DeepEqual(in.CommandStarts, map[string]string{"route-account": "11:42:39", "cp-prepare": "11:43:20", "cp-start": "11:43:38", "node-prepare": "11:44:49"}) || len(Install20261118.CommandStarts) != 0 {
+		t.Fatal("recorded command starts differ")
+	}
+	for _, c := range journalCommands {
+		if from, to, ok := commandWindow(c); !ok || from.After(to) {
+			t.Fatalf("command %s has no window", c)
+		}
+	}
 	// The printed receipt hashes of the 19 November tool runs.
 	for name, prefix := range map[string]string{"route-account": "bd40d0f0", "cp-prepare": "05584b0a", "cp-start": "45a49905", "node-prepare": "57e7f3b2"} {
 		if !strings.HasPrefix(in.ReceiptPrefixes[name], prefix) || len(in.ReceiptPrefixes[name]) != 64 {

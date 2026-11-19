@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path"
@@ -403,6 +404,34 @@ func TestJournalCoveredByAllowlist(t *testing.T) {
 	}
 }
 
+// TestToolJournalLineIsPythonJSONDumps: the byte form checkJournal requires
+// is what the frozen install tool writes (json.dumps(entry, sort_keys=True),
+// one line per entry). The golden lines are Python 3 output for two entries of
+// the 19 November run.
+func TestToolJournalLineIsPythonJSONDumps(t *testing.T) {
+	tool := read(t, installTool())
+	if !strings.Contains(tool, "os.write(fd, (json.dumps(entry, sort_keys=True) + '\\n').encode())") {
+		t.Fatal("install tool no longer writes json.dumps(entry, sort_keys=True); review toolJournalLine")
+	}
+	golden := map[string]map[string]any{
+		`{"command": "node-prepare", "gid": 61002, "group": "agents-cloud", "kind": "account", "target": "agents-cloud", "time": "2026-11-19T11:44:49Z", "uid": 61002}`: {
+			"uid": json.Number("61002"), "group": "agents-cloud", "gid": json.Number("61002"), "time": "2026-11-19T11:44:49Z", "command": "node-prepare", "kind": "account", "target": "agents-cloud"},
+		`{"command": "cp-prepare", "creator": "vmctl node-ca-init", "kind": "directory", "target": "/etc/agents-cloud/private/node-ca", "time": "2026-11-19T11:43:20Z"}`: {
+			"creator": "vmctl node-ca-init", "time": "2026-11-19T11:43:20Z", "command": "cp-prepare", "kind": "directory", "target": "/etc/agents-cloud/private/node-ca"},
+	}
+	for want, m := range golden {
+		got, err := toolJournalLine(m)
+		if err != nil || string(got) != want {
+			t.Fatalf("toolJournalLine = %s, %v; want %s", got, err, want)
+		}
+	}
+	for _, bad := range []map[string]any{{"k": "caf\u00e9"}, {"k": "a\"b"}, {"k": "a\nb"}, {"k": true}, {"k": json.Number("1.5")}, {"k": 1.5}} {
+		if _, err := toolJournalLine(bad); err == nil {
+			t.Fatalf("toolJournalLine accepted %v", bad)
+		}
+	}
+}
+
 func TestCheckJournal(t *testing.T) {
 	// One time for every line: inside the installation window, or on its day.
 	at := func(clock string) string { return selected.Day + "T" + clock + "Z" }
@@ -417,7 +446,11 @@ func TestCheckJournal(t *testing.T) {
 	build := func(lines []JournalLine, mutate func(i int, m map[string]any)) []byte {
 		var b bytes.Buffer
 		for i, l := range lines {
-			m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": base}
+			when := base
+			if c, ok := selected.CommandStarts[l.Command]; ok {
+				when = at(c)
+			}
+			m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": when}
 			if l.Target == ticketSourceMarker {
 				m["target"] = ticket
 			}
@@ -427,7 +460,11 @@ func TestCheckJournal(t *testing.T) {
 			if mutate != nil {
 				mutate(i, m)
 			}
-			b.Write(canonical(m))
+			line, err := toolJournalLine(m)
+			if err != nil {
+				line = canonical(m)
+			}
+			b.Write(line)
 			b.WriteByte('\n')
 		}
 		return b.Bytes()
@@ -474,6 +511,46 @@ func TestCheckJournal(t *testing.T) {
 				m["target"] = LabRoot + "/m3-install-00000000-20261119/node.ticket"
 			}
 		}),
+	}
+	// Byte form: the same lines, written other than the tool writes them.
+	reform := func(edit func(line []byte) []byte) []byte {
+		var b bytes.Buffer
+		for i, line := range bytes.Split(bytes.TrimSuffix(raw, []byte("\n")), []byte("\n")) {
+			if i == 9 {
+				line = edit(line)
+			}
+			b.Write(line)
+			b.WriteByte('\n')
+		}
+		return b.Bytes()
+	}
+	cases["compact separators"] = reform(func(l []byte) []byte { return bytes.ReplaceAll(l, []byte(", "), []byte(",")) })
+	cases["trailing space"] = reform(func(l []byte) []byte { return append(l, ' ') })
+	cases["keys reordered"] = reform(func(l []byte) []byte {
+		// {"command": …, "kind": …} -> {"kind": …, "command": …}
+		parts := bytes.SplitN(bytes.TrimSuffix(bytes.TrimPrefix(l, []byte("{")), []byte("}")), []byte(", "), 2)
+		return []byte("{" + string(parts[1]) + ", " + string(parts[0]) + "}")
+	})
+	cases["duplicate key"] = reform(func(l []byte) []byte {
+		return append([]byte(`{"kind": "removed", `), l[1:]...)
+	})
+	cases["escaped character"] = reform(func(l []byte) []byte {
+		k := ExpectedJournal()[9].Kind
+		return bytes.Replace(l, []byte(`"kind": "`+k[:1]), []byte(`"kind": "\u00`+fmt.Sprintf("%x", k[0])), 1)
+	})
+	cases["integer as float"] = bytes.Replace(raw, []byte(`"uid": 61002}`), []byte(`"uid": 61002.0}`), 1)
+	if len(selected.CommandStarts) != 0 {
+		// Inside the installation window, outside its command's recorded run.
+		cases["cp-prepare line before cp-prepare started"] = build(ExpectedJournal(), func(i int, m map[string]any) {
+			if m["command"] == "cp-prepare" && m["kind"] == "account" {
+				m["time"] = at(selected.CommandStarts["route-account"])
+			}
+		})
+		cases["route-account line after cp-prepare started"] = build(ExpectedJournal(), func(i int, m map[string]any) {
+			if m["command"] == "route-account" && m["kind"] == "file" && strings.HasSuffix(m["target"].(string), "route-account.json") {
+				m["time"] = at("11:43:21")
+			}
+		})
 	}
 	if outside != "" {
 		cases["outside the installation window"] = build(ExpectedJournal(), func(i int, m map[string]any) {

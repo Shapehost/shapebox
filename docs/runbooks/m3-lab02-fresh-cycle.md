@@ -1176,7 +1176,7 @@ tested (every package test runs once per installation).
 | --- | --- | --- |
 | Install tool | `/opt/agents-cloud-lab/m3-install-f18bcf15-20261119`: `m3_lab02_install.py` `f18bcf15…` root `0400`, `m3-forward.pub` `b3695e28…` root `0400` (sealed by `install-seal.sh`), optionally the tests `13386d66…`; the uploaded `node.ticket` must be gone | `6754ca3c…`, key `0666`, tests `3b5c99ea…` |
 | Frozen test inputs | `internal/m3teardown/testdata/install-20261119/` (tool, tests, installation runbook at `e38e5bd0`, the release's unit and sysusers file at `85718976`) | `testdata/install-20261118/`, kept |
-| Install journal | the exact 57 lines, route-account in its **ssh-active** form (no `/run/sshd` line; `reload ssh.service` after the fragment), every time between 2026-11-19 11:41:00 and 11:48:00 UTC. Its hash was not recorded during D, so plan prints the full hash for review | `/run/sshd` form, prefix `9453a695` |
+| Install journal | the exact 57 lines, route-account in its **ssh-active** form (no `/run/sshd` line; `reload ssh.service` after the fragment), every time between 2026-11-19 11:41:00 and 11:48:00 UTC, and each command's lines between its own recorded start and the next command's (the guest times the D payloads printed before running the tool: route-account 11:42:39, cp-prepare 11:43:20, cp-start 11:43:38, node-prepare 11:44:49; the last up to 11:48:00). Every line must be byte for byte what the tool writes (`json.dumps(entry, sort_keys=True)`), so the timestamps are its only freedom. Its hash was not recorded during D, so plan prints the full hash for review; apply requires it to be the manifest's own inventory of the file, which is re-taken before every step | `/run/sshd` form, prefix `9453a695` |
 | Receipts | full SHA-256: route-account `bd40d0f0…`, cp-prepare `05584b0a…`, cp-start `45a49905…`, node-prepare `57e7f3b2…`; route-account `run_sshd_created: false`, `ssh_service_was: active`, `reloaded: true`; node-prepare `relay_project_percent: 50` | prefixes |
 | Control-plane account | **read from the cp-prepare receipt** (987/987 on 19 November): a system ID (100–999), never 61003, never the forwarding IDs; it must equal the NSS account, the running CP's IDs and the owners under `/etc/agents-cloud/private`, and is bound into the manifest (`control_plane_account`) | fixed 987 |
 | Relay share | `relay_project_percent` 50 in the receipt and in `/etc/agents-cloud-input/node.json` (that one key is read; nothing is printed) | absent |
@@ -1289,8 +1289,8 @@ pins merge of this section.
    - `installation: m3-20261119` and the allowlist lines for
      `m3-install-f18bcf15-20261119`, anchors `…-m3-20261119` and state
      `/opt/agents-cloud-lab/m3-teardown-20261119/state`;
-   - `install_journal`: 57 lines, `first_time`/`last_time` inside
-     11:41:00–11:48:00 on 2026-11-19, `ticket_source`
+   - `install_journal`: 57 lines, `first_time` at or after 11:42:39 and
+     `last_time` at or before 11:48:00 on 2026-11-19, `ticket_source`
      `/opt/agents-cloud-lab/m3-install-f18bcf15-20261119/node.ticket`; record its
      `sha256` (first recorded here);
    - `install_receipts_sha256` equal to the four full values above;

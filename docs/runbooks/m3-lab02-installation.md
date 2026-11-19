@@ -179,7 +179,9 @@ journal:
    remove `/var/lib/agents-cloud-m3` and the tool directory
    `/opt/agents-cloud-lab/m3-install-<TOOL8>-<DAY>` (`TOOL8` = the first 8 hex
    of the pinned tool below; the 18 November one was `m3-install-6754ca3c-20261118`), which holds the tool and
-   the `0666` uploaded public key. Verify that every path, account, unit,
+   the uploaded public key. On 18 November the key stayed `0666` as uploaded;
+   from 19 November `install-seal.sh` seals the tool and the key root `0400`
+   before the first tool run (fresh-install report, step 0b). Verify that every path, account, unit,
    listener (18443) and the database are absent. Take a bounded parent
    comparison. Leave `/run/sshd` to `ssh.service`.
 

@@ -415,6 +415,27 @@ func TestInputsAndInstallationBoundAtApply(t *testing.T) {
 		"manifest relay share": func(f *fixture, sha string) string {
 			return rewrite(f, func(m *Manifest) { m.RelayProjectPercent = f50(selected.RelayProjectPercent) })
 		},
+		// A forged journal hash moved consistently into the manifest's own
+		// inventory passes loadManifest; the live inventory refuses it.
+		"manifest journal hash and its inventory forged together": func(f *fixture, sha string) string {
+			return rewrite(f, func(m *Manifest) {
+				fake := JournalPrefix + strings.Repeat("0", 64-len(JournalPrefix))
+				m.Journal.SHA256 = fake
+				for i := range m.Entries {
+					if m.Entries[i].Source == InstallState {
+						r := m.Entries[i].Inventory["journal.jsonl"]
+						r.SHA256 = fake
+						m.Entries[i].Inventory["journal.jsonl"] = r
+					}
+				}
+			})
+		},
+		"install journal rewritten after plan": func(f *fixture, sha string) string {
+			raw, _ := os.ReadFile(f.env.path(InstallJournal))
+			os.Chmod(f.env.path(InstallJournal), 0o600)
+			os.WriteFile(f.env.path(InstallJournal), append(raw[:len(raw)-1:len(raw)-1], ' ', '\n'), 0o600)
+			return sha
+		},
 		"manifest drops the candidate listing": func(f *fixture, sha string) string {
 			return rewrite(f, func(m *Manifest) { delete(m.Listings, f.in.Inputs[1]) })
 		},
@@ -487,6 +508,39 @@ func TestLoadManifestRefusesForgedBindings(t *testing.T) {
 			m.Accounts[1] = expectedAccount(m.CPAccount)
 		},
 		"relay share": func(m *Manifest) { m.RelayProjectPercent = f50(selected.RelayProjectPercent) },
+		// The journal hash plan printed (and the receipt reports) must be the
+		// inventoried file's; for 19 November nothing else records it.
+		"journal hash not the inventoried file's": func(m *Manifest) {
+			m.Journal.SHA256 = JournalPrefix + strings.Repeat("0", 64-len(JournalPrefix))
+		},
+		"journal line count": func(m *Manifest) { m.Journal.Lines = 56 },
+		"receipt hash not the inventoried file's": func(m *Manifest) {
+			// A prefix pin leaves room for another hash; a full pin refuses
+			// any other value itself.
+			p := ReceiptPrefixes["cp-prepare"]
+			if len(p) == 64 {
+				p = p[:8]
+			}
+			m.ReceiptSHA256["cp-prepare"] = p + strings.Repeat("0", 64-len(p))
+		},
+		"receipt missing": func(m *Manifest) { delete(m.ReceiptSHA256, "node-prepare") },
+		"receipt not the installation's pin": func(m *Manifest) {
+			for i := range m.Entries {
+				if m.Entries[i].Source == InstallState {
+					r := m.Entries[i].Inventory["cp-start.json"]
+					r.SHA256 = strings.Repeat("e", 64)
+					m.Entries[i].Inventory["cp-start.json"] = r
+				}
+			}
+			m.ReceiptSHA256["cp-start"] = strings.Repeat("e", 64)
+		},
+		"ticket source": func(m *Manifest) {
+			if selected.TicketSource == "" {
+				m.Journal.Lines = 0
+				return
+			}
+			m.Journal.TicketSource = "/root/ticket"
+		},
 	}
 	for name, edit := range cases {
 		t.Run(name, func(t *testing.T) {

@@ -433,15 +433,35 @@ func (f *fixture) writeJSON(p string, v any, mode os.FileMode) string {
 	return f.file(p, string(b)+"\n", mode)
 }
 
-// journalTime is the time of journal line i: inside the installation's
-// recorded window, or on its day.
-func (f *fixture) journalTime(i int) string {
+// journalTime is the time of journal line i (of command): inside the
+// installation's recorded window and its command's recorded run, or on its day.
+func (f *fixture) journalTime(i int, command string) string {
+	return lineTime(f.in, i, command)
+}
+
+// lineTime is a valid time for journal line i of command: three seconds per
+// line from the window's start, or the command's recorded start when the
+// installation recorded one.
+func lineTime(in *Installation, i int, command string) string {
 	start := "06:23:00"
-	if f.in.JournalFrom != "" {
+	if in.JournalFrom != "" {
 		start = "11:42:39"
 	}
-	at, _ := time.Parse("2006-01-02T15:04:05", f.in.Day+"T"+start)
+	if c, ok := in.CommandStarts[command]; ok {
+		return in.Day + "T" + c + "Z"
+	}
+	at, _ := time.Parse("2006-01-02T15:04:05", in.Day+"T"+start)
 	return at.Add(time.Duration(i*3) * time.Second).Format("2006-01-02T15:04:05Z")
+}
+
+// toolLine is a journal line in the install tool's byte form.
+func toolLine(t testing.TB, m map[string]any) []byte {
+	t.Helper()
+	b, err := toolJournalLine(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
 }
 
 // writeJournal writes the install journal with the given lines and binds the
@@ -449,15 +469,14 @@ func (f *fixture) journalTime(i int) string {
 func (f *fixture) writeJournal(lines []JournalLine) {
 	var b strings.Builder
 	for i, l := range lines {
-		m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": f.journalTime(i)}
+		m := map[string]any{"command": l.Command, "kind": l.Kind, "target": l.Target, "time": f.journalTime(i, l.Command)}
 		if l.Target == ticketSourceMarker {
 			m["target"] = f.ticket
 		}
 		for k, v := range l.Extra {
 			m[k] = v
 		}
-		raw, _ := json.Marshal(m)
-		b.Write(raw)
+		b.Write(toolLine(f.t, m))
 		b.WriteByte('\n')
 	}
 	os.Chmod(f.env.path(InstallJournal), 0o600)

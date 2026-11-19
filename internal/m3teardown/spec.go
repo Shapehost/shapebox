@@ -134,6 +134,11 @@ type Installation struct {
 	Day         string
 	JournalFrom string
 	JournalTo   string
+	// CommandStarts, when set, is each journalling command's start
+	// ("HH:MM:SS" UTC on Day): the guest clock the install payload printed
+	// just before it ran the tool. A command's lines must lie between its own
+	// start and the next command's start (the last: JournalTo).
+	CommandStarts map[string]string
 	// BootID is the boot on which the installation ran service-apply. The
 	// forwarding journal is per boot, so any other boot is refused.
 	BootID         string
@@ -259,6 +264,17 @@ var Install20261119 = &Installation{
 	SSHActive:           true,
 	RelayProjectPercent: 50,
 	Inputs:              []string{LabRoot + "/release-m3-85718976-20261119", DesktopImages + "/candidate-tdhzf2wX"},
+	// The guest times each install payload printed just before it ran the
+	// tool (the private D evidence, <install dir>/<command>/output.txt line
+	// 2; cp-start and node-prepare also in the install report, steps 5 and
+	// 10). The route tests (11:42:58–11:43:01) fall between route-account
+	// and cp-prepare, as they should.
+	CommandStarts: map[string]string{
+		"route-account": "11:42:39",
+		"cp-prepare":    "11:43:20",
+		"cp-start":      "11:43:38",
+		"node-prepare":  "11:44:49",
+	},
 }
 
 // Current is the installation the command tears down.
@@ -503,6 +519,14 @@ func PrintAllowlist(w io.Writer) {
 	}
 	if in.JournalFrom != "" {
 		journal += fmt.Sprintf(", lines %sT%sZ..%sT%sZ", in.Day, in.JournalFrom, in.Day, in.JournalTo)
+		if len(in.CommandStarts) != 0 {
+			starts := make([]string, 0, len(journalCommands))
+			for _, c := range journalCommands {
+				starts = append(starts, c+" "+in.CommandStarts[c])
+			}
+			journal += " (each command from its recorded start: " + strings.Join(starts, ", ") + ")"
+		}
+		journal += ", each line in the install tool's exact byte form"
 	} else {
 		journal += ", lines on " + in.Day
 	}

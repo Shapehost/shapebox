@@ -119,7 +119,49 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if !helperBindingConsistent(&m) {
 		return nil, errors.New("manifest helper configuration binding differs")
 	}
+	if !installRecordConsistent(&m) {
+		return nil, errors.New("manifest install journal or receipt binding differs")
+	}
 	return &m, nil
+}
+
+// installRecordConsistent re-checks, at apply, what plan derived from the
+// install journal and receipts: the journal hash plan printed for review (the
+// only record of it for an installation that never recorded one) and the
+// receipt hashes are exactly the ones the manifest's own inventory of the
+// install state holds, the receipts carry the installation's pins, and the
+// journal binding has the expected length and ticket source. The inventory
+// itself is re-taken against the manifest before every mutating step
+// (verifyEntries), so the receipt's install_journal_sha256 is the file's.
+func installRecordConsistent(m *Manifest) bool {
+	var inv Inventory
+	n := 0
+	for _, en := range m.Entries {
+		if en.Source == InstallState {
+			inv, n = en.Inventory, n+1
+		}
+	}
+	if n != 1 || inv == nil {
+		return false
+	}
+	j, ok := inv["journal.jsonl"]
+	if !ok || j.Kind != "file" || !hexPin.MatchString(m.Journal.SHA256) || j.SHA256 != m.Journal.SHA256 || !strings.HasPrefix(m.Journal.SHA256, JournalPrefix) || m.Journal.Lines != len(ExpectedJournal()) {
+		return false
+	}
+	if selected.TicketSource != "" && m.Journal.TicketSource != selected.TicketSource {
+		return false
+	}
+	if len(m.ReceiptSHA256) != len(ReceiptPrefixes) {
+		return false
+	}
+	for name, prefix := range ReceiptPrefixes {
+		got := m.ReceiptSHA256[name]
+		r, ok := inv[name+".json"]
+		if !ok || r.Kind != "file" || !hexPin.MatchString(got) || !strings.HasPrefix(got, prefix) || r.SHA256 != got {
+			return false
+		}
+	}
+	return true
 }
 
 // helperBindingConsistent re-checks, at apply, what plan derived from one read
