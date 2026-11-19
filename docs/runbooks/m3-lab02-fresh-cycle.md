@@ -1,0 +1,981 @@
+# Lab02 M3 fresh cycle: teardown, new release, fresh install, step-3 rerun, M1 B and C
+
+Status: **reviewed source only; not run.** This runbook turns the next lab02
+sequence into one ordered, checkable procedure for a lab-operator delegate. It
+covers:
+
+- **A.** pre-checks;
+- **B.** the [step-4 teardown](m3-lab02-teardown.md) of the persistent M3
+  installation from 18 November (release `f0544afa`, node `a29b9f46…`);
+- **C.** a new signed lab release, its guest agent and a new desktop candidate;
+- **D.** a fresh installation from that release with the
+  [installation tool](m3-lab02-installation.md);
+- **E.** the M3 step-3 rerun on the fresh installation;
+- **F.** persistent M1 follow-on B (live machine across restarts) and step C
+  (node revocation);
+- **G.** evidence and reports.
+
+It decides nothing that belongs to a human. Every such decision is an explicit
+input (**H1–H7**, below). Where a value only exists after a build (artifact
+hashes, IDs), the step says exactly which command prints it and where it goes.
+
+Do not edit `docs/implementation-tracker.md`. Do not touch lab01, the witness
+endpoint or the parent beyond the SSH jump and the read-only `parent-observe.py`.
+Never reboot lab02 in this sequence.
+
+## What the new release must contain
+
+The release source commit `REV` is one reviewed commit of
+`codex/network-retention-integration` that contains all of these merges. Check
+with `git merge-base --is-ancestor <merge> $REV` for each one:
+
+| PR | Merge | Why it matters here |
+| --- | --- | --- |
+| #407 relay rotation continuity | `bf5a3752` | make-before-break relays; typed `503 node_relay_reconnecting` and idempotent client retries |
+| #410 guest network limits | `19d82574` | default per-guest limits on `restricted_ipv4_egress`; the desktop shape (`35861c6a…`) is unchanged and gets the defaults |
+| #434 guest exec jobs | `8e1c13cc` | migration 0066, CP/node/helper job routes, guest protocol v2; needs the rebuilt guest agent in the image |
+| #440 typed close reasons | `74fb93ca` | every desktop, terminal and file-stream close carries a code and reason (rerun 8 failed with an untyped close) |
+| #442 relay fair shares | `d8d94835` | node `relay_project_percent` (default 50); typed `4429 capacity` |
+| #444 lock-free relay identity | `0ef22cd9` | terminal relay no longer waits for `c.mu` per request (rerun-8 cause) |
+| node-agent lock fix (F4: `Heartbeat` holds `c.mu` across `qualifyLocked`) | **`<NODE_LOCK_FIX_MERGE>` (PR `<NODE_LOCK_FIX_PR>`, not yet open)** | removes the remaining ≤150 s client-lock stall during qualification renewal ([observation](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) |
+
+Placeholder rule: until `<NODE_LOCK_FIX_MERGE>` is a reviewed merge commit,
+**phase C cannot start**. Do not build a release without it, and do not
+substitute another commit.
+
+The operator runs `scripts/lab` files from a clean checkout `K`:
+
+- phases A–C: any integration commit at or after the P-2 pins merge (the
+  payloads below are then pinned);
+- phases D–F: `OPS`, a commit at or after the pins merge that follows the
+  install-tool pin PR (P-7). `OPS` must also satisfy
+  `git diff --quiet $REV $OPS -- internal/httpapi`: `memory_probe.py` serves the
+  dashboard from the checkout, so the probe must see the same dashboard that
+  the release's control plane serves.
+
+## Human inputs (decide before the phase that needs them)
+
+The delegate records each answer verbatim in the phase's report and stops if
+one is missing.
+
+| ID | Decision | Needed by | Form of the answer |
+| --- | --- | --- | --- |
+| **H1** | Teardown revocation path: `revoked` (revoke node `a29b9f46…` now, with the raw `vmctl user node-revoke` of the teardown runbook) or `not-reached` (tear down without revocation; M1 revocation stays open for the old node and is proved on the fresh node in F/C) | B | `revoked` or `not-reached`. For `not-reached`, also the decision record's `reason`, `decided_by` and `reference` strings (written to `revocation-decision.json` exactly as in [the teardown runbook](m3-lab02-teardown.md#preconditions-before-staging-the-tool)) |
+| **H2** | Old database `ac_m3_fc288b41952c`: `keep` (default; evidence stays queryable, a stale login role stays on the shared PostgreSQL) or `drop` (after the verified dump) | B | `keep` or `drop`. Consequence of `keep`: two `ac_m3_*` databases exist after D, and the pinned read-only `observe-terminal.sh` refuses (it requires exactly one) until a reviewed revision selects the database named in the new `cp-prepare` receipt (see O-4) |
+| **H3** | Purge of the archived secrets in the four teardown anchors (server CA key, execution key, node issuer and identity, database URL, ticket copies) | after B; does not block C–F | `retain` (default) or `purge`. **There is no committed purge tool.** `purge` therefore needs its own reviewed PR and run; the delegate does nothing for `purge` in this sequence |
+| **H4** | The release source commit `REV` and its version `v0.0.0-lab+m3.<REV8>` | C | a full 40-hex commit that passes the merge checks above |
+| **H5** | Node `relay_project_percent` for the fresh install | P-7 (install-tool pin PR) | **Recommended: `50`, written explicitly.** See [D.0](#d0-node-configuration-relay_project_percent) |
+| **H6** | Approval of each pin PR (P-2, P-7) and of each lab window (B, C, D, E) | each phase | review approval on the PR; window approval in the task brief |
+| **H7** | Go-ahead for step C (irreversible node revocation of the **fresh** node) | F step C | explicit "revoke `<new node ID>`" in writing, after B's `b.result` is `pass` |
+
+## Gates that still apply after #407 (answer to "no rotation gate needed?")
+
+**Not confirmed. Keep the post-rotation start slot.** #407 fixes the rerun-3
+failure mode: a `prepare` or ticket request in flight during a certificate
+rotation no longer hangs for the CP's 15 s deadline; it completes on the
+draining connection or gets a typed `503 node_relay_reconnecting` that the
+dashboard, vmctl and the user client retry. But by design
+([report](../reports/relay-rotation-continuity-2026-11-18.md#idempotent-retries-in-clients)),
+desktop and file streams that are **already open** stay on the old connection
+and close when the old certificate is retired: after the stream ends, or at the
+2-minute drain bound. A rotation during the adapter's desktop sequence (control,
+41 s renewal, reconnect, viewer, revocation) would still close the operator's
+stream and fail the run. Node certificates still live 1 h and rotate about every
+45 min. `run.sh` also enforces the slot unconditionally (`operator_config.py
+--helper start`); there is no switch to disable it.
+
+| Gate | After the fresh install | Enforced by |
+| --- | --- | --- |
+| Post-rotation start slot (60..900 s after a rotation, end ≥ 600 s before the next) | **still required** (open streams end ≤ 2 min after a rotation) | `run.sh` (reviewed values `900 + 900 + 600`) |
+| Colima memory headroom (3 × 60 s, ≥ 2048 MiB, PSI `full avg10` 0, `some avg60` < 1.00) | required | `gate-watch.sh` → `gate.passed`, checked by `run.sh` |
+| Mac power state (AC, lid open or clamshell with external display, full wake, no sleep in the last 30 min) | required (rerun-8 finding 3) | [A.1](#a1-mac-power-state) (manual) |
+| Mac `127.0.0.1:18443` free before the tunnel | required (rerun-7 cause) | [A.2](#a2-port-18443) (manual) |
+| Sessions younger than their 10 h absolute lifetime | required | re-login (E.3) |
+| Qualification-renewal stall (F4) | not a gate once `<NODE_LOCK_FIX_MERGE>` is deployed; until then it is the residual rerun-8 risk | P-1 |
+
+The typed close codes from #440 are now visible to the adapter's failure record
+and screenshot through the dashboard status text. They change no gate. Classify
+a failure by the code and reason ([table](../operator/stream-close-reasons.md)):
+`4409 attachment_busy`, `4429 capacity`, `4503 node_unavailable`,
+`4422 session_unavailable` (a terminal `uncertain` outcome) or `4412
+generation_mismatch`.
+
+## What is built where
+
+| Artifact | Built where | How | Pinned by |
+| --- | --- | --- | --- |
+| Signed lab release `v0.0.0-lab+m3.<REV8>` (archive, manifest, signature, companion `vmctl`; inside: `control-plane`, `control-plane-recovery`, `guest-agent`, `node-agent`, `vmctl`, unit, sysusers, SBOMs) | **Mac**, from a clean detached worktree at `REV` | `release-build` with the darwin Go 1.27.3 toolchain, twice, byte-identical (C.1) | archive and manifest SHA-256 from the build, re-verified on lab02 by `release-verify.sh` |
+| Disposable release signing key (Ed25519 PKCS8) | Mac, inside a disposable `golang:1.27.3` container (OpenSSL 3.5) | `openssl genpkey` (C.1). **Lab-only test key; not a production release** | public key SHA-256 |
+| Guest agent for the image | none separately: the release's own `bin/guest-agent` (static, `CGO_ENABLED=0`) | taken from the verified extraction on lab02 (C.4) | the signed manifest's `bin/guest-agent` value |
+| Mac `vmctl-darwin` (runner, helpers) | Mac, same worktree and toolchain | `go build -trimpath` twice, byte-identical (C.1) | `VMCTL_SHA256` in `operator.conf` and the runner config |
+| Desktop candidate (`root.ext4`, `data.ext4`, manifest) | **lab02 only**: the builder refuses any other host, needs root, 12 GiB free, 4 GiB RAM and the pinned Ubuntu snapshot | `build-desktop-rootfs.sh` (`ddb49fc2…`, unchanged since `1801d2a0`) via `desktop-build.sh` (C.4) | values printed by `candidate-verify.sh` |
+| Minimal Linux rootfs (`build-linux-rootfs.sh`) | not built in this sequence | M3 uses only the `linux-desktop` template. Rebuild it with the new agent before any workflow that uses the minimal image (deferred) | — |
+| Android rootfs | not needed | raw exec and jobs are refused for Android | — |
+| Kernel `vmlinux-6.1.155`, Firecracker/jailer v1.16.0 | unchanged on lab02 | — | install-tool pins `e20e46d0…`, `9b15fcdc…`, `86314fcb…` |
+| Step-4 teardown binary `lab-m3-teardown` | Mac, disposable `golang:1.27.3` container, `git archive 2043a18d…` | B.1 | `421c981e…` (three independent builds) |
+| Artifact policy, node capacity, project quota, template | CP API over the tunnel | `vmctl user …-register/-set` (D.7) | the returned IDs |
+
+## Blocking prerequisites
+
+| ID | Prerequisite | Who |
+| --- | --- | --- |
+| P-1 | Node-agent lock fix PR `<NODE_LOCK_FIX_PR>` reviewed and merged as `<NODE_LOCK_FIX_MERGE>` | another delegate, then review |
+| P-2 | This runbook's PR merged, and a pins PR that replaces each `<pinned at merge>` in [the pin table](#pins-of-the-committed-fresh-cycle-files) with the merged file's SHA-256 | review, then delegate |
+| P-3 | H1 and H2 answered | human |
+| P-4 | Release built (C.1) from `REV` (H4) | delegate |
+| P-5 | Teardown applied and independently observed (B) | delegate |
+| P-6 | Candidate built and verified on lab02 (C.2–C.5) | delegate |
+| P-7 | **Install-tool pin PR**: `scripts/lab/m3_lab02_install.py`, its tests and the installation runbook bound to the outputs of P-4 and P-6 and to H5 ([exact change list](#p-7-the-install-tool-pin-pr)), reviewed and merged; then a pins PR that records the tool's SHA-256 | delegate drafts, independent review |
+| P-8 | Fresh installation Ready (D) | delegate |
+
+Phase E needs P-8. Phase F needs a passing E. The release can be built (C.1) as
+soon as P-1 and H4 exist, in parallel with B, because it touches only the Mac.
+
+## Conventions for every phase
+
+Run every command block in `/bin/bash`, not zsh (zsh does not word-split flag
+arrays and reads `$X:path` as a history modifier). Run every lab02 and parent
+command outside any network sandbox (a sandboxed `ssh` reports "No route to
+host"). Use absolute paths everywhere.
+
+```bash
+TOOLS=$HOME/.local/share/agents-cloud-tools
+Q=$TOOLS/fresh-m0-02-33oqxraz/qga.py      # UUID-pinned QGA runner, sha256 47478b0b…
+U=$TOOLS/fresh-m0-02-33oqxraz/upload.py   # QGA file upload, sha256 e0832e63… (targets under /opt/agents-cloud-lab/ only)
+PO=$TOOLS/parent-observe.py               # parent collector, sha256 9c2fc155…
+K=<absolute path of the phase's clean checkout (see above)>   # git status --porcelain --ignored is empty
+X=$K/scripts/lab/m3_lab02_fresh
+DAY=<YYYYMMDD, UTC day the phase starts>
+# compose <out.sh> <payload> KEY=VALUE...: prepend the assignments, print the composed hash.
+compose() { local out=$1 p=$2; shift 2; ( umask 077; { printf '%s\n' "$@"; cat "$p"; } > "$out" ); shasum -a 256 "$out"; }
+# send <evidence-dir> <composed.sh>: one QGA call; the evidence dir must not exist yet.
+send() { /usr/bin/python3 "$Q" "$1" < "$2"; echo "qga_exit=$?"; }
+```
+
+Before the first use in a phase, check `shasum -a 256` of `qga.py`, `upload.py`
+and `parent-observe.py` against the values above, and of every file under
+`$X` and `$K/scripts/lab/m3_lab02_qga` against [the pin
+tables](#pins-of-the-committed-fresh-cycle-files). A mismatch stops the phase.
+
+**Stop conditions that apply everywhere.** Stop, keep every file, and report,
+when any of these happens:
+
+- a payload exits non-zero, or prints `refused:`, `check_FAILED`,
+  `UNEXPECTED_ACCEPT` or `*_FAILED`;
+- lab02's boot ID is not `d7a1d856-0f6c-4926-9782-064907e41b68`, or
+  `/var/run/reboot-required` exists;
+- the parent comparison is not equal;
+- a pin, hash or ID differs from the value recorded earlier in the same phase;
+- a product command's outcome is uncertain (timeout, transport error).
+
+Never retry a mutating payload, never delete a path to make a step pass and
+never send a payload that is not committed and pinned.
+
+## A. Pre-checks (before each lab window)
+
+### A.1 Mac power state
+
+```bash
+pmset -g batt | head -1                    # must read: Now drawing from 'AC Power'
+ioreg -r -k AppleClamshellState -d 1 | grep -E '"AppleClamshell(State|CausesSleep)"'
+#   pass: AppleClamshellState = No (lid open), or
+#         AppleClamshellState = Yes AND AppleClamshellCausesSleep = No (external display)
+pmset -g systemstate                       # capabilities must include Graphics (full wake; rerun 8 read "CPU Network")
+pmset -g log | grep -E '^[0-9-]+ [0-9:]+ [+-][0-9]+ (Sleep|DarkWake|Wake) ' | tail -5
+#   pass: the newest Sleep or DarkWake line is more than 30 minutes old
+```
+
+If all pass, keep the Mac awake for the window and record the PID:
+`caffeinate -dimsu & echo "caffeinate_pid=$!"`. Kill it at the end of the
+window. If any check fails, do not start the window. Lid and display are a
+human action.
+
+### A.2 Port 18443
+
+```bash
+lsof -nP -iTCP:18443 -sTCP:LISTEN; echo "lsof_exit=$?"   # pass: no output, lsof_exit=1
+```
+
+If another process listens, do not stop it. Wait or report.
+
+### A.3 Docker
+
+Phases C.1, E and the tests use Docker. Before each Docker run, the
+coordinator's lab gate status file named in the task brief must begin with
+`open`. Cap each container at `--memory 2600m`. For phase E the reviewed
+`gate-watch.sh` is the memory gate.
+
+### A.4 lab02 and parent baseline (read-only)
+
+```bash
+E=$TOOLS/m3-lab02-teardown-$DAY; mkdir -m 0700 "$E"
+/usr/bin/python3 "$PO" "$E/parent-before.json"
+compose "$E/observe-0.sh" "$K/scripts/lab/m3_lab02_qga/observe-state.sh"
+send "$E/observe-0" "$E/observe-0.sh"
+```
+
+Expect boot `d7a1d856…`, no `reboot-required`, CP/helper/node active,
+`no_vmm`, 0 established SSH sessions and `identity.json` naming
+`a29b9f4691c8a799a6e3359ac8bf3351`. Compare the node ID inside
+`identity.json`, not its hash: the agent rewrites it on every heartbeat.
+
+## B. Step-4 teardown of the 18 November installation
+
+Authoritative procedure: [m3-lab02-teardown.md](m3-lab02-teardown.md). This
+section adds the exact inputs. Needs P-2 and P-3.
+
+### B.0 Workload and node preconditions (over the old tunnel)
+
+The old sessions have expired. Reopen the old tunnel and log in as the
+administrator only:
+
+```bash
+I0=$TOOLS/m3-lab02-install-20261118
+lsof -nP -iTCP:18443 -sTCP:LISTEN || true          # must be empty first
+"$X/tunnel-supervisor.sh" "$I0" teardown-$DAY &     # committed supervisor; $I0 has the 0700/0600 layout it requires
+V0=$TOOLS/m3-release-f0544afa-20261117/tools/vmctl-darwin   # 891e5325…
+C0=(--origin https://127.0.0.1:18443 --ca-file "$I0/private/server-ca.pem" --state-dir "$I0/private/state-admin")
+"$V0" user login "${C0[@]}" --email m3-admin@lab02.agents-cloud.test --password-stdin < "$I0/private/admin.password"
+"$V0" user nodes "${C0[@]}" > "$E/nodes-before.json"
+"$V0" user node-maintenance-plan "${C0[@]}" --node a29b9f4691c8a799a6e3359ac8bf3351 > "$E/plan-before.json"
+"$V0" user machines --origin https://127.0.0.1:18443 --ca-file "$I0/private/server-ca.pem" \
+  --state-dir "$I0/private/state-admin" --project ab2792698d2f9fd4445f7d2de51f8351 > "$E/machines-before.json"
+```
+
+Pass: every machine `deleted`; the plan shows `machines: []`,
+`runtime_drained: true`, `retained_disks: 0`. If H1 = `revoked`, now run
+exactly once, then confirm `Revoked` in `user nodes`:
+
+```bash
+"$V0" user node-revoke "${C0[@]}" --node a29b9f4691c8a799a6e3359ac8bf3351 --confirm a29b9f4691c8a799a6e3359ac8bf3351
+"$V0" user nodes "${C0[@]}" > "$E/nodes-revoked.json"
+```
+
+Then close the tunnel: kill the supervisor PID recorded in
+`$I0/tunnel-teardown-$DAY.jsonl` (`supervisor_pid`), wait 20 s, check that
+`lsof` shows no 18443 listener, and send the pinned `observe-tunnel-closed.sh`:
+
+```bash
+compose "$E/tunnel-closed.sh" "$K/scripts/lab/m3_lab02_qga/observe-tunnel-closed.sh"; send "$E/tunnel-closed" "$E/tunnel-closed.sh"
+```
+
+Expect 0 established SSH sessions, `no_forward_procs` and no `/run/user/999`.
+The teardown plan refuses otherwise.
+
+### B.1 Build the teardown binary (Mac, Docker)
+
+```bash
+git -C "$K" archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm --memory 2600m golang:1.27.3 sh -c \
+  'mkdir /src && cd /src && tar -xf - && CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
+   go build -trimpath -buildvcs=false -o /tmp/lab-m3-teardown ./cmd/lab-m3-teardown && cat /tmp/lab-m3-teardown' > "$E/lab-m3-teardown"
+shasum -a 256 "$E/lab-m3-teardown"   # must be 421c981e146bc20f44899630dcd2ee2e45afcb9c69dc29dc30175ad8309e40d4
+```
+
+A different hash stops the phase. Do not build from another revision.
+
+### B.2 Stage, plan, review, apply
+
+```bash
+compose "$E/stage-dirs.sh" "$X/teardown-stage.sh" WHAT=dirs;   send "$E/stage-dirs" "$E/stage-dirs.sh"
+/usr/bin/python3 "$U" "$E/lab-m3-teardown" /opt/agents-cloud-lab/m3-teardown-20261118/teardown-2043a18de000/lab-m3-teardown
+compose "$E/stage-binary.sh" "$X/teardown-stage.sh" WHAT=binary; send "$E/stage-binary" "$E/stage-binary.sh"
+```
+
+Only for H1 = `not-reached`: write the decision record locally (`umask 077`),
+with exactly the keys and the strings from H1:
+
+```bash
+( umask 077; /usr/bin/python3 -c 'import json,sys
+print(json.dumps({"version":1,"node_id":"a29b9f4691c8a799a6e3359ac8bf3351","decision":"teardown_without_revocation",
+ "reason":sys.argv[1],"decided_by":sys.argv[2],"reference":sys.argv[3]}))' "<H1 reason>" "<H1 decided_by>" "<H1 reference>" > "$E/revocation-decision.json" )
+/usr/bin/python3 "$U" "$E/revocation-decision.json" /opt/agents-cloud-lab/m3-teardown-20261118/revocation-decision.json
+compose "$E/stage-decision.sh" "$X/teardown-stage.sh" WHAT=decision; send "$E/stage-decision" "$E/stage-decision.sh"
+```
+
+Plan (read-only; it writes the private manifest under `state/`):
+
+```bash
+compose "$E/plan.sh" "$X/teardown-run.sh" ACTION=plan REVOCATION=<H1> DATABASE=<H2>
+send "$E/plan" "$E/plan.sh"
+```
+
+Review the plan output against [the teardown runbook's
+checklist](m3-lab02-teardown.md#procedure-for-the-reviewed-lab-run) (step 4):
+the allowlist, `install_journal.sha256` prefix `9453a695` with 57 lines, the
+four receipt prefixes, `control_plane` with exactly node `a29b9f46…`,
+`machines_not_deleted: 0` and every hold `0`,
+`install_secret_inputs_unhashed` exactly `["/etc/agents-cloud-services/ticket"]`,
+and `database`/`revocation` equal to H2/H1. An empty
+`orphaned_ownership_after_account_removal` is expected. Record the printed
+manifest SHA-256. Any difference stops the phase. A refused plan can be repeated
+only after the cause is resolved and reviewed.
+
+**Between plan and apply, send nothing else to lab02.** A new path under
+`/opt/agents-cloud-lab` or `/var/lib/agents-cloud` would make apply refuse.
+
+```bash
+compose "$E/apply.sh" "$X/teardown-run.sh" ACTION=apply MANIFEST_SHA=<reviewed manifest sha256>
+send "$E/apply" "$E/apply.sh"
+```
+
+An interrupted or refused apply: follow [Interruption](m3-lab02-teardown.md#interruption)
+exactly (re-send the same composed `apply.sh` only for an interruption, never
+after a refusal without review).
+
+### B.3 Independent observation and parent comparison
+
+```bash
+compose "$E/observe-teardown.sh" "$X/teardown-observe.sh" DB=<H2>; send "$E/observe-teardown" "$E/observe-teardown.sh"
+/usr/bin/python3 "$PO" "$E/parent-after.json"
+git -C "$K" archive 2043a18de000cd2f617fad6e3c7cbe4b1c98c4d7 | docker run -i --rm --memory 2600m -v "$E:/e:ro" golang:1.27.3 sh -c \
+  'mkdir /src && cd /src && tar -xf - && go run ./cmd/lab-m3-teardown parent-compare --before /e/parent-before.json --after /e/parent-after.json'
+```
+
+Pass: `absent_failures=0`; the four units `not-found`/`inactive`; no 18443
+listener; four anchors root `0700`; no account or group for the three names or
+IDs 999/987/61002; `ip_forward=0`, empty nft ruleset, 0 iptables rules, no `ac*`
+namespace; `sshd_t_ok`; the database listing matches H2; the dump hash equals
+the one in `state/complete.json`; object store and PostgreSQL main PIDs equal
+the plan's; `/run/sshd` present and `/run/user/999` absent; `no_vmm`; and the
+parent comparison is equal. The observation, not the tool's receipt, is the
+absence evidence.
+
+Then, on the Mac, move the 18 November task key, `known_hosts` and
+`task-guest-ssh.conf` out of `$I0/private` into a new `0700`
+`$TOOLS/m3-lab02-install-20261118-retired/` (operator policy: archive, do not
+delete; they refer to a CP that no longer runs). H3 stays a separate decision.
+
+Lab02 now holds, left in place on purpose: PostgreSQL, the object store, the
+old release (`release-m3-f0544afa-20261117`), the old candidate
+(`candidate-bXdzgpYY`), the d03d and M3 anchors, `/run/sshd` and the three
+pre-existing GID-61002 `/run` entries.
+
+## C. New release, guest agent and desktop candidate
+
+Needs P-1, P-2 and H4. C.1 runs on the Mac; C.2–C.5 need P-5 (after the
+teardown is observed, so the builder cannot run beside the old installation
+and the teardown guard never sees new paths).
+
+### C.1 Build the signed lab release and Mac vmctl (Mac)
+
+```bash
+REV=<H4, 40 hex>; REV8=${REV:0:8}; VER=v0.0.0-lab+m3.$REV8
+GO=$HOME/go/pkg/mod/golang.org/toolchain@v0.0.1-go1.27.3.darwin-arm64/bin/go
+"$GO" version                                  # go version go1.27.3 darwin/arm64
+R=$TOOLS/m3-release-$REV8-$DAY; mkdir -m 0700 "$R" "$R/keys" "$R/tools"
+SRC=$R/src; git -C "$K" worktree add --detach "$SRC" "$REV"
+for m in bf5a3752 19d82574 8e1c13cc 74fb93ca d8d94835 0ef22cd9 <NODE_LOCK_FIX_MERGE>; do
+  git -C "$SRC" merge-base --is-ancestor "$m" HEAD || echo "MISSING $m"; done      # must print nothing
+git -C "$SRC" status --porcelain --ignored                                          # must print nothing
+( cd "$SRC" && CGO_ENABLED=0 "$GO" build -trimpath -o "$R/tools/release-build" ./cmd/release-build \
+  && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin" ./cmd/vmctl \
+  && CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 "$GO" build -trimpath -o "$R/tools/vmctl-darwin-2" ./cmd/vmctl )
+cmp "$R/tools/vmctl-darwin" "$R/tools/vmctl-darwin-2" && rm "$R/tools/vmctl-darwin-2"
+"$GO" version -m "$R/tools/vmctl-darwin" | grep -E 'vcs.revision|vcs.modified'   # = REV, false
+# Disposable test signing key (lab only), generated in a network-less container:
+( umask 077; docker run --rm --network none --memory 256m golang:1.27.3 openssl genpkey -algorithm ed25519 > "$R/keys/release-signing-test.key" )
+docker run --rm -i --network none --memory 256m golang:1.27.3 openssl pkey -pubout < "$R/keys/release-signing-test.key" > "$R/release-signing-test.pub.pem"
+for b in a b; do
+  /usr/bin/time -p "$R/tools/release-build" --repository "$SRC" --output "$R/build-$b" --version "$VER" \
+    --signing-key-file "$R/keys/release-signing-test.key" --go "$GO" > "$R/build-$b.result.json" 2> "$R/build-$b.stderr"
+done
+( cd "$R" && diff -r build-a build-b && shasum -a 256 build-a/* release-signing-test.pub.pem )
+git -C "$SRC" status --porcelain --ignored                                          # still nothing
+```
+
+Pass: no `MISSING`, clean before and after, the two builds identical. Record
+the archive, manifest, signature, companion and public-key hashes, and read the
+manifest's file values (they are the pins for P-7 and for C.4):
+
+```bash
+/usr/bin/python3 -c 'import json,sys;m=json.load(open(sys.argv[1]))
+print("source_commit", m.get("source_commit"))
+for f in m["files"]: print(f["sha256"], f["path"])' "$R/build-a/agents-cloud-$VER-linux-amd64.manifest.json"
+```
+
+If the manifest's layout differs from this reader, stop and report the raw
+manifest keys; do not guess. Expected: `share/systemd/agents-cloud-control-plane.service`
+`6178afe7…` and `share/sysusers.d/agents-cloud-control-plane.conf` `648519ac…`
+(`packaging/` is unchanged since `f0544afa`). A different unit or sysusers hash
+stops C (the install tool and the teardown assumptions would need review).
+
+The signing key never leaves `$R/keys`. Keep it until the release is extracted
+on lab02, then delete it (`rm -P`) and record that in the report. This is a
+**disposable test key**: the result is a lab release, not a production one
+(D-03/D-04 stay open).
+
+### C.2 Deliver and verify the release on lab02
+
+```bash
+E=$TOOLS/m3-lab02-fresh-$DAY; mkdir -m 0700 "$E"
+/usr/bin/python3 "$PO" "$E/parent-before.json"
+compose "$E/release-stage.sh" "$X/release-stage.sh" REL=$REV8 DAY=$DAY; send "$E/release-stage" "$E/release-stage.sh"
+T=/opt/agents-cloud-lab/release-m3-$REV8-$DAY; B=agents-cloud-$VER-linux-amd64
+for f in tar.gz manifest.json manifest.sig vmctl; do /usr/bin/python3 "$U" "$R/build-a/$B.$f" "$T/dist/$B.$f"; done
+/usr/bin/python3 "$U" "$R/release-signing-test.pub.pem" "$T/trust/release-signing-test.pub.pem"
+/usr/bin/python3 "$U" "$K/scripts/release/verify-bootstrap.py" "$T/tools/verify-bootstrap.py"
+compose "$E/release-verify.sh" "$X/release-verify.sh" REL=$REV8 DAY=$DAY ARCHIVE_SHA=<..> MANIFEST_SHA=<..> \
+  SIG_SHA=<..> COMPANION_SHA=<..> KEY_SHA=<..>
+send "$E/release-verify" "$E/release-verify.sh"
+```
+
+Pass: every `sha256sum -c` line `OK`, `openssl_package_files_unmodified`, the
+bootstrap receipt `verified: true` and `executed: false`, `refused_as_expected`,
+the verify receipt naming `REV` and the archive hash, and the extracted
+`bin/*` hashes equal the manifest values. The payload refuses a second time
+(extracted exists); do not resend.
+
+### C.3 Stage the desktop builder
+
+```bash
+S=/opt/agents-cloud-lab/desktop-build-$REV8-$DAY
+compose "$E/desktop-stage.sh" "$X/desktop-stage.sh" REL=$REV8 DAY=$DAY; send "$E/desktop-stage" "$E/desktop-stage.sh"
+/usr/bin/python3 "$U" "$SRC/scripts/lab/build-desktop-rootfs.sh" "$S/build-desktop-rootfs.sh"
+/usr/bin/python3 "$U" "$SRC/scripts/lab/normalize-linux-ext4.py" "$S/normalize-linux-ext4.py"
+```
+
+### C.4 Admission and the single build
+
+`AGENT=<manifest value of bin/guest-agent>`.
+
+```bash
+compose "$E/desktop-admission.sh" "$X/desktop-admission.sh" REL=$REV8 DAY=$DAY AGENT_SHA=$AGENT
+send "$E/desktop-admission" "$E/desktop-admission.sh"          # must end ADMISSION_OK
+compose "$E/desktop-build.sh" "$X/desktop-build.sh" REL=$REV8 DAY=$DAY AGENT_SHA=$AGENT
+send "$E/desktop-build" "$E/desktop-build.sh"                  # one send; about 7–10 min
+```
+
+Read `Build directory: /var/lib/agents-cloud/desktop-images/candidate-XXXXXXXX`
+from the output; that basename is `CAND`. `builder_exit=0` is required. On any
+other exit, keep the candidate directory and `build.log`, and stop. A rebuild
+is a new reviewed decision.
+
+### C.5 Verify the candidate (read-only)
+
+```bash
+compose "$E/candidate-verify.sh" "$X/candidate-verify.sh" CANDIDATE=$CAND AGENT_SHA=$AGENT
+send "$E/candidate-verify" "$E/candidate-verify.sh"            # must end CANDIDATE_OK
+/usr/bin/python3 "$PO" "$E/parent-after.json"                  # compare with parent-before.json: equal
+```
+
+The output's `== pins` block gives `root.ext4`, `data.ext4`,
+`build-manifest.json` and `SHA256SUMS` for P-7. The candidate is
+**unqualified** until D.7. Then remove the release worktree from the Mac
+checkout (`git -C "$K" worktree remove "$SRC"`); keep `$R/tools` and the builds.
+
+### P-7: the install-tool pin PR
+
+One PR against integration, drafted by the delegate from C.1 and C.5 outputs,
+reviewed independently. It changes only these items:
+
+`scripts/lab/m3_lab02_install.py`:
+
+| Constant | New value | Source |
+| --- | --- | --- |
+| module docstring "signed release v0.0.0-lab+m3.f0544afa, candidate candidate-bXdzgpYY" | the new version and candidate | C.1, C.4 |
+| `CANDIDATE` | `DESKTOP_IMAGES / '<CAND>'` | C.4 |
+| `GUEST_AGENT_SHA` | the manifest's `bin/guest-agent` | C.1 |
+| `RELEASE_VERSION` | `'v0.0.0-lab+m3.<REV8>'` | H4 |
+| `RELEASE_ARCHIVE_SHA` | the archive SHA-256 | C.1 |
+| `RELEASE_DIR` | `Path('/opt/agents-cloud-lab/release-m3-<REV8>-<DAY>/extracted')` | C.2 |
+| `RELEASE_PINS` | the manifest's `bin/control-plane`, `bin/vmctl`, `bin/node-agent`; unit `6178afe7…` and sysusers `648519ac…` unchanged | C.1 |
+| `CANDIDATE_PINS` | `root.ext4`, `data.ext4`, `build-manifest.json`, `SHA256SUMS` | C.5 |
+| new `RELAY_PROJECT_PERCENT = 50` and `'relay_project_percent': RELAY_PROJECT_PERCENT` in `node_config()` | H5 | [D.0](#d0-node-configuration-relay_project_percent) |
+| the comment above `RELEASE_VERSION` | archive and manifest prefixes of the new release | C.1 |
+
+Nothing else changes: Firecracker, jailer, kernel, `SHAPE`, `CAPACITY`,
+`QUALIFICATION_RESERVE`, `MEMORY_POLICY`, `TLS_DAYS`, `ENABLE_SERVICE = False`,
+the paths and the journal call sites stay as they are.
+
+`scripts/lab/test_m3_lab02_install.py`: `test_pins_are_the_step2_inputs`
+asserts the new prefixes (rename it to `test_pins_are_the_fresh_cycle_inputs`),
+and a new test asserts `node_config(...)['relay_project_percent'] == 50`.
+`test_node_config_fields_exist_in_go_client` already proves the key exists in
+`internal/nodeclient/client.go`. Run
+`python3.12 -m unittest test_m3_lab02_install` from `scripts/lab`, and
+`/usr/bin/python3 -B -m unittest test_m3_lab02_install` (3.9), both passing.
+
+`docs/runbooks/m3-lab02-installation.md`: the Pinned inputs table, the tool
+directory name (`m3-install-<TOOL8>-<DAY>`) in the teardown checklist, the
+Coordinator decisions (add H5), and the Tool pins table set to
+`<pinned at merge>`; the follow-up pins PR fills it. The step-4 teardown's
+tests no longer read these files (they use frozen copies under
+`internal/m3teardown/testdata/install-20261118/`), so this PR does not touch
+`internal/m3teardown`. A later teardown of the fresh installation needs its own
+reviewed teardown revision bound to the new journal and receipts (out of scope
+here).
+
+`TOOL_SHA` is the merged tool's SHA-256 from that pins PR; `TOOL8` is its
+first 8 hex digits.
+
+## D. Fresh installation
+
+Authoritative procedure: [m3-lab02-installation.md](m3-lab02-installation.md)
+at `OPS`. Needs P-7. Use one new private operator directory:
+
+```bash
+REV8=<first 8 hex of REV>; DAYC=<DAY of phase C>; R=$TOOLS/m3-release-$REV8-$DAYC
+TOOL_SHA=<the merged install tool's SHA-256 from the P-7 pins PR>; TOOL8=${TOOL_SHA:0:8}
+shasum -a 256 "$K/scripts/lab/m3_lab02_install.py"   # must equal TOOL_SHA
+I=$TOOLS/m3-lab02-install-$DAY; P=$I/private; mkdir -m 0700 "$I" "$P"
+V=$R/tools/vmctl-darwin                       # the C.1 Mac vmctl; record its sha256 as VMCTL_MAC
+VMCTL_LAB=<manifest value of bin/vmctl>
+S=/opt/agents-cloud-lab/m3-install-$TOOL8-$DAY
+E=$I                                          # QGA evidence lives here; secret-bearing evidence under $P only
+```
+
+### D.0 Node configuration: `relay_project_percent`
+
+**Recommendation for H5: `50`, written explicitly in `node.json`.**
+
+- 50 is the product default that the #442 review analysed against exactly this
+  adapter's sequences (one machine, one desktop at a time, sequential file
+  transfers). With the review's close-ordering fix, the node answers a close
+  only after the stream's slot is released, and the adapter waits 4 s and
+  retries once before every reattach. The M3 acceptance should run on the
+  default that closes SEC-54, not on a widened lab-only bound.
+- Writing it explicitly (equal to absent) puts the reviewed value in the
+  `node-prepare` receipt's input hashes, so the report cannot be misread.
+- `100` (the pre-#442 bounds) would hide a share regression and leave SEC-54
+  open on this node. Choosing it is the coordinator's decision, with a new tool
+  pin.
+- **Stop condition**: a stream closed with `4429 capacity` during E is a share
+  finding. Record it and stop. Do not switch to 100 inside the run.
+
+The control-plane configuration needs no new key. `exec_job_max_runtime_seconds`,
+`request_limits` and `trusted_proxies` keep their defaults. No service-install
+key is added either: `reboot_recovery` is optional and stays absent, and the
+upgrade preflight does not apply to a fresh install.
+
+### D.1 Pre-install observation
+
+A, then the tool's read-only `preflight`:
+
+```bash
+/usr/bin/python3 "$PO" "$E/parent-before.json"
+compose "$E/stage-dir.sh" "$X/install-stage.sh" TOOL8=$TOOL8 DAY=$DAY WHAT=dir; send "$E/stage-dir" "$E/stage-dir.sh"
+/usr/bin/python3 "$U" "$K/scripts/lab/m3_lab02_install.py" "$S/m3_lab02_install.py"
+```
+
+On the Mac, create the task key and SSH configuration:
+
+```bash
+( umask 077; ssh-keygen -q -t ed25519 -N '' -C m3-forward -f "$P/m3-forward-key" )
+/usr/bin/python3 "$U" "$P/m3-forward-key.pub" "$S/m3-forward.pub"
+compose "$E/seal.sh" "$X/install-seal.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA; send "$E/seal" "$E/seal.sh"
+compose "$E/preflight.sh" "$X/install-tool.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA STEP=preflight
+send "$E/preflight" "$E/preflight.sh"
+```
+
+Pass: `tool_exit=0`, `port_free: true`, `paths_present: []`,
+`accounts_present: []`, `uid_gid_61002_used: false`, `state_present: false`,
+`desktop_disk_budget_ok: true`, PostgreSQL `active`, `ip_forward` `0`, and
+`run_gid_61002` equal to the three known `/run` entries.
+
+### D.2 Route account and tunnel
+
+```bash
+compose "$E/route-account.sh" "$X/install-tool.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA STEP=route-account
+send "$E/route-account" "$E/route-account.sh"
+```
+
+Compare the receipt's `host_ed25519_public_key` fingerprint
+(`ssh-keygen -lf`) with `SHA256:YQ9qCagjb5uzCx5PDgekpGD+9oTsTR9D2jPYLJDSqF4`.
+Write `"$P/m3-guest-known-hosts"` with that one receipt key for
+`192.168.122.45` (the guest address from the
+[17 November discovery](../reports/m3-guest-ssh-discovery-2026-11-17.md), used
+by every rerun since). Never trust on first use: if `ssh` later fails host-key
+verification or cannot connect, stop; do not change the address or the key. Write `"$P/task-guest-ssh.conf"` (`0600`):
+
+```
+Host m3-lab02-forward
+ HostName 192.168.122.45
+ User ac-m3-forward
+ IdentityFile <P>/m3-forward-key
+ IdentitiesOnly yes
+ UserKnownHostsFile <P>/m3-guest-known-hosts
+ GlobalKnownHostsFile /dev/null
+ StrictHostKeyChecking yes
+ ProxyCommand ssh -o BatchMode=yes -o StrictHostKeyChecking=yes -W %h:%p root@192.168.50.141
+ ExitOnForwardFailure yes
+ ServerAliveInterval 15
+ ServerAliveCountMax 3
+ BatchMode yes
+```
+
+Run the route tests from [the installation runbook](m3-lab02-installation.md#sequence)
+(step 2) before the CP exists. `-W` opens the same direct-tcpip channel as
+`-L`, so `PermitOpen` governs it, and no background job is needed:
+
+```bash
+F=(ssh -F "$P/task-guest-ssh.conf")
+"${F[@]}" -W 127.0.0.1:18443 m3-lab02-forward < /dev/null; echo "allowed_exit=$?"   # "connect failed: Connection refused" (open permitted, no CP yet)
+"${F[@]}" -W 127.0.0.1:5432  m3-lab02-forward < /dev/null; echo "db_exit=$?"        # "administratively prohibited"
+"${F[@]}" -W localhost:18443 m3-lab02-forward < /dev/null; echo "name_exit=$?"      # "administratively prohibited"
+"${F[@]}" -N -T -o ExitOnForwardFailure=yes -R 127.0.0.1:18446:127.0.0.1:22 m3-lab02-forward; echo "remote_exit=$?"  # "remote port forwarding failed"
+"${F[@]}" -tt m3-lab02-forward; echo "pty_exit=$?"                                  # "PTY allocation request failed"
+"${F[@]}" m3-lab02-forward echo SHOULD_NOT_PRINT; echo "cmd_exit=$?"                # SHOULD_NOT_PRINT never appears
+sftp -F "$P/task-guest-ssh.conf" -b /dev/null m3-lab02-forward; echo "sftp_exit=$?" # fails
+```
+
+If the `-R` command has not exited within 15 s, the remote forward was
+accepted: interrupt it and stop. Pass: each line shows the noted result. Any
+other result stops D. Then start the owned tunnel:
+
+```bash
+lsof -nP -iTCP:18443 -sTCP:LISTEN; echo "lsof_exit=$?"       # 1
+"$X/tunnel-supervisor.sh" "$I" install &
+sleep 5; lsof -nP -iTCP:18443 -sTCP:LISTEN                    # only the tunnel's ssh, on 127.0.0.1
+```
+
+### D.3 Control plane
+
+```bash
+compose "$E/cp-prepare.sh" "$X/install-tool.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA STEP=cp-prepare; send "$E/cp-prepare" "$E/cp-prepare.sh"
+compose "$E/cp-start.sh" "$X/install-tool.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA STEP=cp-start;     send "$E/cp-start" "$E/cp-start.sh"
+compose "$E/fetch-ca.sh" "$X/fetch.sh" WHAT=server-ca; send "$E/fetch-ca" "$E/fetch-ca.sh"
+( umask 077; cp "$E/fetch-ca/output.txt" "$P/server-ca.pem" ); shasum -a 256 "$P/server-ca.pem"   # equals cp-prepare's server_ca_sha256
+compose "$P/fetch-token.sh" "$X/fetch.sh" WHAT=bootstrap-token; send "$P/fetch-token" "$P/fetch-token.sh" > /dev/null
+( umask 077; tr -d '\n' < "$P/fetch-token/output.txt" > "$P/bootstrap.token" ); rm -r "$P/fetch-token"
+PY312=$(uv python find 3.12)    # uv CPython 3.12 (TLS 1.3); the Xcode 3.9 build cannot reach the CP
+"$PY312" -I -c 'import ssl,sys,urllib.request;c=ssl.create_default_context(cafile=sys.argv[1]);print(urllib.request.urlopen("https://127.0.0.1:18443/healthz",context=c,timeout=10).status)' "$P/server-ca.pem"   # 200
+```
+
+The token expires 15 minutes after `cp-start`. Redeem it once:
+
+```bash
+for r in admin owner operator viewer foreign-owner foreign; do
+  ( umask 077; /usr/bin/python3 -c 'import secrets;print(secrets.token_urlsafe(24))' > "$P/$r.password" ); done
+"$PY312" -I "$X/bootstrap_redeem.py" "$P/bootstrap.token" "$P/admin.password" "$P/server-ca.pem" \
+  m3-admin@lab02.agents-cloud.test m3-target > "$E/bootstrap-redeem.json"; echo "redeem_exit=$?"
+```
+
+Pass: status 200, the administrator's user ID, `terminal_relay_enabled`,
+`desktop_relay_enabled` and `file_stream_relay_enabled` true. If the token
+expired before redemption, use only `vmctl bootstrap --renew-expired` with the
+same token file as the CP account; that needs its own reviewed payload, so stop
+and report instead.
+
+### D.4 Users, projects and sessions
+
+```bash
+C=(--origin https://127.0.0.1:18443 --ca-file "$P/server-ca.pem")
+for r in admin owner operator viewer foreign-owner foreign; do mkdir -m 0700 "$P/state-$r"; done
+"$V" user login "${C[@]}" --state-dir "$P/state-admin" --email m3-admin@lab02.agents-cloud.test --password-stdin < "$P/admin.password"
+"$V" user projects "${C[@]}" --state-dir "$P/state-admin" > "$E/projects-admin.json"     # TARGET = the m3-target ID
+spec() { ( umask 077; /usr/bin/python3 -c 'import json,sys;print(json.dumps({"email":sys.argv[1],"password":open(sys.argv[2]).read().strip()}))' "$1" "$2" > "$3" ); }
+for r in owner operator viewer foreign-owner foreign; do
+  spec "m3-$r@lab02.agents-cloud.test" "$P/$r.password" "$P/user-$r.json"
+  "$V" user user-create "${C[@]}" --state-dir "$P/state-admin" --request "m3-$DAY-user-$r" --spec-stdin < "$P/user-$r.json" > "$E/user-create-$r.json"
+  rm "$P/user-$r.json"
+done
+```
+
+Read each user ID from its receipt. User creation is one-shot: on an uncertain
+outcome, read `admin-users` and try that user's login; never create a
+replacement. Then:
+
+```bash
+( umask 077; printf '{"name":"m3-foreign","owner_id":"%s"}\n' <FOREIGN_OWNER_ID> > "$P/project-foreign.json" )
+"$V" user project-create "${C[@]}" --state-dir "$P/state-admin" --request m3-$DAY-project-foreign --spec-stdin < "$P/project-foreign.json" > "$E/project-create-foreign.json"
+role() { ( umask 077; printf '{"role":"%s"}\n' "$1" > "$P/role-$1.json" ); }
+for x in owner operator viewer; do role $x; done
+"$V" user member-set "${C[@]}" --state-dir "$P/state-admin" --request m3-$DAY-target-owner    --project <TARGET> --user <OWNER_ID>    --spec-stdin < "$P/role-owner.json"
+"$V" user member-set "${C[@]}" --state-dir "$P/state-admin" --request m3-$DAY-target-operator --project <TARGET> --user <OPERATOR_ID> --spec-stdin < "$P/role-operator.json"
+"$V" user member-set "${C[@]}" --state-dir "$P/state-admin" --request m3-$DAY-target-viewer   --project <TARGET> --user <VIEWER_ID>   --spec-stdin < "$P/role-viewer.json"
+"$V" user member-set "${C[@]}" --state-dir "$P/state-admin" --request m3-$DAY-foreign-operator --project <FOREIGN> --user <FOREIGN_ID> --spec-stdin < "$P/role-operator.json"
+for r in owner operator viewer foreign-owner foreign; do
+  "$V" user login "${C[@]}" --state-dir "$P/state-$r" --email "m3-$r@lab02.agents-cloud.test" --password-stdin < "$P/$r.password"
+  "$V" user session  "${C[@]}" --state-dir "$P/state-$r" > "$E/session-$r.json"
+  "$V" user projects "${C[@]}" --state-dir "$P/state-$r" > "$E/projects-$r.json"
+done
+```
+
+Pass: every `session` has `platform_admin: false` and its own ID; operator and
+viewer show exactly `operator`/`viewer` on TARGET; foreign has no TARGET
+membership. Sessions expire 10 h after login; record the login time.
+
+### D.5 Enrollment ticket and node inputs (complete D.5–D.7 within the 10-minute ticket TTL)
+
+```bash
+compose "$E/stage-ticket.sh" "$X/install-stage.sh" TOOL8=$TOOL8 DAY=$DAY WHAT=ticket; send "$E/stage-ticket" "$E/stage-ticket.sh"
+"$V" user enrollment-ticket "${C[@]}" --state-dir "$P/state-admin" --pool lab --request m3-$DAY-enroll \
+  --ttl-seconds 600 --output "$P/node.ticket" > "$E/enrollment-ticket.json"; date -u +%FT%TZ   # NODE = reserved_node_id
+/usr/bin/python3 "$U" "$P/node.ticket" "$S/node.ticket"
+compose "$E/node-prepare.sh" "$X/install-tool.sh" TOOL8=$TOOL8 DAY=$DAY TOOL_SHA=$TOOL_SHA STEP=node-prepare NODE=<NODE>
+send "$E/node-prepare" "$E/node-prepare.sh"
+```
+
+Pass: `tool_exit=0`, receipt `reserved_node_id` = NODE, `guest_agent_sha256` =
+the release's agent, `enable_service: false`, `ticket_source_removed` = the
+uploaded path. If more than 8 minutes have passed since issuance, stop before
+D.6 and report (an expired ticket cannot be replaced without a new review,
+because `node-prepare` refuses its own paths).
+
+### D.6 Plan, review, apply
+
+```bash
+compose "$E/plan.sh" "$X/node-plan.sh" VMCTL_SHA=$VMCTL_LAB; send "$E/plan" "$E/plan.sh"
+```
+
+Review: `PreflightPassed`, `reboot_required: false`, `plan_exit=0`,
+`enable_service: false`, agent `sha256` = the release's `bin/node-agent`,
+`automatic_qualification: true`, `forwarding: true`, `resource_policy` = the
+tool's memory policy (MemoryMax 256 MiB, zero swap), `reboot_recovery: null`,
+and no unexpected proposed action. `PLAN_SHA` is the printed `sha256sum`.
+
+```bash
+compose "$E/apply.sh" "$X/node-apply.sh" VMCTL_SHA=$VMCTL_LAB PLAN_SHA=$PLAN_SHA ATTEMPT=apply; send "$E/apply" "$E/apply.sh"
+```
+
+Pass: `apply_exit=0`, `SplitServicesRunning`, `replayed: false`, helper and
+node `active` and `disabled`, network `active`/`exited`.
+
+### D.7 Enrollment, registration and Ready
+
+```bash
+"$V" user nodes "${C[@]}" --state-dir "$P/state-admin" > "$E/nodes-1.json"     # NODE present, Validating, heartbeat current
+```
+
+Write the four specifications (`0600`) from `examples/linux-onboarding/` with
+these values, then register:
+
+| File | Values |
+| --- | --- |
+| `artifact-policy.json` | pool `lab`; `helper` = `bin/node-agent`; `firecracker` `9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61`; `jailer` `86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33`; `kernel` `e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2`; `rootfs`/`data_disk` from C.5 |
+| `node-capacity.json` | 2 vCPU, 2560 MiB, 12288 MiB, `maintenance: false` (unchanged example) |
+| `project-quota.json` | pool `lab`, 1 machine, 2 vCPU, 2560 MiB, 12288 MiB (unchanged example) |
+| `desktop-template.json` | the example with `artifact_policy_id` = the returned policy ID; shape and `runtime_profile_sha256` `35861c6a…` unchanged |
+
+```bash
+A=(--state-dir "$P/state-admin")
+"$V" user artifact-policy-register "${C[@]}" "${A[@]}" --request m3-$DAY-policy   --spec-stdin < "$P/artifact-policy.json" > "$E/artifact-policy-register.json"
+"$V" user artifact-policies        "${C[@]}" "${A[@]}" > "$E/artifact-policies.json"
+"$V" user node-capacity-set        "${C[@]}" "${A[@]}" --node <NODE> --request m3-$DAY-capacity --spec-stdin < "$P/node-capacity.json" > "$E/node-capacity-set.json"
+"$V" user project-quota-set        "${C[@]}" "${A[@]}" --project <TARGET> --request m3-$DAY-quota --spec-stdin < "$P/project-quota.json" > "$E/project-quota-set.json"
+"$V" user template-register        "${C[@]}" "${A[@]}" --request m3-$DAY-template --spec-stdin < "$P/desktop-template.json" > "$E/template-register.json"
+"$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-ready.json"
+"$V" user templates "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> > "$E/templates-operator.json"
+"$V" user templates "${C[@]}" --state-dir "$P/state-viewer"   --project <TARGET> > "$E/templates-viewer.json"
+"$V" user templates "${C[@]}" --state-dir "$P/state-foreign"  --project <TARGET> > "$E/templates-foreign.json" 2>&1; echo "foreign_exit=$?"
+```
+
+Pass: the node becomes **Ready** (re-read `nodes` up to 5 minutes) with
+`artifact_policy_approved` and `linux_smoke_current` true and
+`readiness_scope: linux_microvm`; operator `can_manage: true`, viewer `false`;
+foreign `API request rejected: unauthorized`. Qualification failure stops D.
+
+### D.8 Completed-plan replay (persistent M1) and state
+
+```bash
+compose "$E/replay.sh" "$X/node-apply.sh" VMCTL_SHA=$VMCTL_LAB PLAN_SHA=$PLAN_SHA ATTEMPT=replay; send "$E/replay" "$E/replay.sh"
+compose "$E/observe-ready.sh" "$K/scripts/lab/m3_lab02_qga/observe-state.sh"; send "$E/observe-ready" "$E/observe-ready.sh"
+/usr/bin/python3 "$PO" "$E/parent-after.json"
+```
+
+Pass: `replay_exit=0`, `replayed: true`, the same MainPIDs as after apply; the
+node ID in `identity.json` = NODE; `no_vmm`; parent equal. Keep the tunnel open
+for E or close it (kill the supervisor) and reopen it with a new name.
+
+## E. Step-3 rerun on the fresh installation (rerun 9)
+
+Authoritative procedure: [How to run rerun N](m3-loopback-origin.md#how-to-run-rerun-n-with-the-operator-helpers)
+with the pinned helpers, the runner pin `cdfef15d…` and the executor pins
+(adapter `e6c1c60d…`, `stage.py` `10c4c857…`). Nothing in those files changes
+for the fresh install; only the config values do. Needs P-8 and A.
+
+1. In `$K`, check the helper and executor pins, then run the suites under the
+   run's interpreters (watch the Mac power log if a suite stalls; a stall is
+   host sleep, not a flake):
+   `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_operator_helpers.py`
+   (69 tests), `-p test_persistent_user_workflow.py` (25),
+   `-p test_m3_lab02_fresh.py` (this sequence's payloads), and from the
+   repository root `node --test scripts/lab/persistent_workflow_browser_test.mjs
+   scripts/lab/persistent_workflow_browser_signals_test.mjs`.
+2. `L=$TOOLS/m3-step3-rerun9-$DAY` (new, `0700`). Stage:
+   `python3 $K/scripts/lab/m3_browser_executor/stage.py --output $L/executor`,
+   then `python3 $L/executor/validate.py` (7/7) and
+   `python3 $K/scripts/lab/m3_browser_executor/memory_probe.py --output $L/memory-probe-1.json`
+   (exit 0). The probe serves the dashboard from `$K`; P-7's `git diff --quiet
+   $REV $OPS -- internal/httpapi` is what makes it the deployed dashboard.
+3. Re-login any session older than about 9 hours (D.4 commands, `state-<role>`).
+4. Write `$L/executor/config.json` from `config.template.json` (CA copy
+   `$L/ca/server-ca.pem` `0600`, the three profile directories, `work_dir`
+   `$L/run-1`), and `$L/workflow.json` (`0600`): `version 2`,
+   `browser_protocol stdio-v1`, origin `https://127.0.0.1:18443`, `ca_file`,
+   `vmctl` = `$V` with `vmctl_sha256` = `VMCTL_MAC`, `browser_executor` =
+   `$L/executor/executor.py` with the staged digest, profiles
+   operator/viewer/foreign = `$P/state-<role>` with the D.4 user IDs,
+   `project_id` TARGET, `foreign_project_id` FOREIGN, `template_id` from D.7,
+   `package hello`, `package_version 2.10-3build1`, `deadline_seconds 3600`.
+5. `operator.conf` from the example: `INSTALL_DIR=$P`, `VMCTL=$V`,
+   `VMCTL_SHA256=VMCTL_MAC`, `RUNNER_CHECKOUT=$K`, `RUNNER_SHA256=cdfef15d6016f452ea0e27113b826d61448db5e45f247625142b9bdcb41e37c3`,
+   `RUNNER_CONFIG=$L/workflow.json`, `STAGE_DIR=$L/executor`, `LOG_DIR=$L`,
+   `WORK_DIR=$L/run-1`; the gate and slot values exactly as the example
+   (`headroom`, 2048, 3, 60, 1.00, the observed long-lived containers,
+   `900`/`900`/`600`); `M1_ROLE=operator`, `M1_PROJECT=TARGET`,
+   `M1_TEMPLATE=<template ID>`, `M1_NODE=NODE`, `M1_REQUEST=m3-rerun9-m1`.
+   Validate: `/usr/bin/python3 -I $H/operator_config.py --helper run $C`.
+6. A.1 and A.2 again; tunnel up (a new supervisor name); `vm.sh` session,
+   `nodes`, `node-maintenance-plan`; start `rotation-watch.sh`; at the next
+   rotation start `gate-watch.sh`; then `run.sh` once (steps 5–7 of the
+   procedure). Never a second `run.sh` on the same config.
+7. Settle (procedure step 8). Send `observe-settled.sh` and
+   `observe-tunnel-closed.sh` at the end, and `observe-window.sh` for the run
+   window.
+
+Stop conditions specific to E: any adapter failure (record the stage, the
+dashboard status text and the typed close code and reason); `4429 capacity`
+(D.0); a global OOM in the sampler; the Mac sleeping (check `pmset -g log`
+after the run). A failed run ends E: settle, report, and do not run F.
+
+## F. Persistent M1 follow-on B and step C
+
+Only after `run.sh` exited 0 with `result.json` complete, cleaned and
+accepted, and with the same `operator.conf`.
+
+**B** is exactly [follow-on B](m3-loopback-origin.md#persistent-m1-follow-on-b-one-live-machine-across-restarts):
+`m1_live.py precheck`, `create`, `running`, `m1-restart-cp.sh` then
+`rediscovered cp --restarted-at T_CP`, `m1-restart-node.sh` (it must print
+`helper_restart=skipped_live_vmm`) then `rediscovered node --restarted-at
+T_NODE`, `delete`, `settled`, then `observe-settled.sh`. Each restart payload
+is sent once.
+
+**C** needs H7 and `b.result` = `pass`. It is exactly
+[step C](m3-loopback-origin.md#persistent-m1-step-c-node-revocation-irreversible-defined-not-yet-performed):
+`node_revoke.py $C revoke --node NODE --confirm NODE --acknowledge-irreversible`,
+`node_revoke.py $C verify`, then `observe-revoked.sh` with `SINCE` =
+`requested_at` + 35 s, sent at least 2 minutes after the revoke. Never recreate
+the identity. After C the fresh installation has no usable node; M5 needs a
+reviewed teardown of this installation first.
+
+## G. Evidence and reports
+
+Private evidence (never in Git; it holds keys, passwords, tokens and session
+files):
+
+| Directory (`$TOOLS/…`, `0700`) | Holds |
+| --- | --- |
+| `m3-lab02-teardown-<DAY>/` | composed payloads, QGA outputs, plan/apply output, manifest SHA, decision record copy, parent before/after, the teardown binary |
+| `m3-release-<REV8>-<DAY>/` | worktree, two builds, results, public key, `tools/`; the signing key until deleted |
+| `m3-lab02-fresh-<DAY>/` | delivery, admission, build, candidate-verify outputs, parent before/after |
+| `m3-lab02-install-<DAY>/` | `private/` (key, SSH config, passwords, sessions, token, ticket), install QGA outputs, receipts copies, tunnel logs |
+| `m3-step3-rerun9-<DAY>/` | `LOG_DIR`: executor stage, configs, gate/rotation/sampler logs, `run-1`, `run.pins`, `m1/` |
+
+Reports (one PR each, against integration; record the composed payload hash
+next to each file pin, and every outcome separately):
+
+1. `docs/reports/m3-lab02-teardown-<DAY>.md` — H1/H2 verbatim; preconditions
+   (B.0); binary hash; plan review checklist with each value; manifest SHA;
+   apply result; the B.3 observation table; parent comparison; Mac cleanup;
+   state left on lab02; H3 status.
+2. `docs/reports/m3-lab02-fresh-build-<DAY>.md` — `REV`, the merge-check
+   output, toolchain, both build hashes and equality, manifest file values,
+   key lifecycle (created, deleted), delivery and verification receipts,
+   admission checks, builder exit and duration, candidate checks and pins,
+   parent comparison.
+3. `docs/reports/m3-lab02-fresh-install-<DAY>.md` — the per-step table of the
+   [18 November report](../reports/m3-lab02-install-2026-11-18.md) (steps 0–15)
+   plus the H5 value, plan review fields, the replay, IDs of users, projects,
+   node, policy and template, and the parent comparison.
+4. `docs/reports/m3-lab02-step3-rerun9-<DAY>.md` — the rerun-8 report's
+   sections: source and pins, Mac power state, preparation, port and
+   re-login, lab state, gate and slot decision (`run.pins`), the run, any
+   diagnosis with typed close codes, settlement proof, closing state, B and C
+   (each step's outcome, restart times, revocation evidence), findings.
+
+Each report states what it does **not** establish (for example: one run, one
+host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
+
+## Non-blocking follow-ups found while preparing this runbook
+
+| ID | Item | Effect if not done |
+| --- | --- | --- |
+| O-1 | Adapter revision: record the close `reason` next to `closeCode`, treat only `4409` as busy, assert the documented codes for viewer input, revocation and lifecycle closes; make `memory_probe_fake.mjs` send the product's close frames ([#440 note](../reports/gateway-close-reasons-2026-11-18.md#m3-browser-adapter-note-only-nothing-changed-in-scriptslab)) | failures stay diagnosable from the status text and screenshot; no new pin needed now |
+| O-2 | A reviewed `vm.sh` allowlist entry (or helper) for one `exec-job-start`/`exec-job-wait` smoke on the workflow machine, to give #434 its first lab evidence; optionally switch the runner's detached `systemd-run` install to exec jobs (new runner pin) | the fresh image carries the v2 agent, but no lab job runs in this sequence |
+| O-3 | Rebuild the minimal Linux rootfs (and `--network-rebind`/`--preview` variants) with the new agent | only matters for non-M3 workflows |
+| O-4 | `observe-terminal.sh` revision that takes the database name (from the new `cp-prepare` receipt) instead of requiring exactly one `ac_m3_*` database; also read `node_inventory` and `node_qualifications` ([observation report](../reports/m3-rerun8-terminal-observation-2026-11-19.md#effect-on-the-plan)) | with H2 = `keep` the pinned payload refuses on the fresh install |
+| O-5 | Commit a `slot-chain.sh` equivalent (wait for `rotation.last`, then `gate-watch.sh`, then `run.sh` once) | the operator runs E.6 by hand, as the procedure already describes |
+| O-6 | A reviewed teardown revision for the fresh installation (new journal, receipts, anchors) | needed before M5 reuses the fixed service identity |
+
+## Gap list: human-only vs delegate
+
+**Needs a human:**
+
+- H1–H7 above (revocation path, database, anchor purge, release commit,
+  `relay_project_percent`, PR and window approvals, the irreversible step C).
+- Release trust: the release is signed with a disposable test key generated
+  for this cycle. Production signing-key custody, rotation and public-key
+  distribution (D-03/D-04) and the source-publication location for the MPL
+  noVNC file stay owner decisions; nothing here makes a production release.
+- Physical Mac state: lid open or an external display, AC power, no sleep.
+- Purging the archived secrets (H3 = `purge`) needs a new reviewed tool and run.
+- Any lab02 reboot, a failed or uncertain teardown step, an expired enrollment
+  ticket, a qualification failure or any stop condition: the next action is a
+  review decision.
+- Independent review of this PR, of the P-7 pin PR and of the node-agent lock
+  fix (P-1).
+
+**A delegate can do, once its inputs exist:**
+
+- all builds (teardown binary, release, Mac vmctl), deliveries and payload
+  sends in B–F;
+- drafting the P-2 pins PR and the P-7 install-tool pin PR (values come from
+  C.1/C.5, H5);
+- running the tests, writing the four reports, and settling machines with the
+  confirmed `vm.sh` delete.
+
+## Pins of the committed fresh-cycle files
+
+Payloads and helpers added for this sequence (`scripts/lab/m3_lab02_fresh/`)
+and the test file. Each `<pinned at merge>` is filled by the pins PR (P-2) from
+the merged files.
+
+| File | SHA-256 |
+| --- | --- |
+| `teardown-stage.sh` | `<pinned at merge>` |
+| `teardown-run.sh` | `<pinned at merge>` |
+| `teardown-observe.sh` (read-only) | `<pinned at merge>` |
+| `release-stage.sh` | `<pinned at merge>` |
+| `release-verify.sh` | `<pinned at merge>` |
+| `desktop-stage.sh` | `<pinned at merge>` |
+| `desktop-admission.sh` | `<pinned at merge>` |
+| `desktop-build.sh` | `<pinned at merge>` |
+| `candidate-verify.sh` (read-only) | `<pinned at merge>` |
+| `install-stage.sh` | `<pinned at merge>` |
+| `install-seal.sh` | `<pinned at merge>` |
+| `install-tool.sh` | `<pinned at merge>` |
+| `fetch.sh` (read-only; secret output for `bootstrap-token`) | `<pinned at merge>` |
+| `node-plan.sh` | `<pinned at merge>` |
+| `node-apply.sh` | `<pinned at merge>` |
+| `tunnel-supervisor.sh` (Mac) | `<pinned at merge>` |
+| `bootstrap_redeem.py` (Mac) | `<pinned at merge>` |
+| `scripts/lab/test_m3_lab02_fresh.py` | `<pinned at merge>` |
+
+Unchanged pins used here: the QGA payloads and operator helpers in
+[m3-loopback-origin](m3-loopback-origin.md#lab02-qga-payload-and-operator-helper-pins),
+the [runner pin](m3-loopback-origin.md#runner-pin-detached-package-install),
+the [executor pins](m3-loopback-origin.md#executor-pins-for-the-step-3-rerun),
+the teardown binary `421c981e…` and the builder `ddb49fc2…`/`a4ac25cb…`.
+
+## Validation of this revision
+
+- `/usr/bin/python3 -B -m unittest discover -s scripts/lab -p test_m3_lab02_fresh.py`
+  under Python 3.9.6 and `/bin/bash` 3.2.57: 20 tests OK; also OK under uv
+  Python 3.12. The tests prove that each lab02 payload refuses every missing or
+  malformed prepended value before anything runs, that well-formed values reach
+  only the root/host check, that the fixed pins equal the repository's
+  `verify-bootstrap.py`, builder, normalizer and the builder's host pins and the
+  teardown runbook's binary pin, that the teardown payloads never name a path
+  or account the teardown's process guard refuses, and that the Mac helpers
+  refuse unsafe inputs without starting `ssh` or sending a request. Two
+  deliberate mutations (a removed value check, a removed argument binding) each
+  failed the suite.
+- `go test -count=1 ./internal/m3teardown/ ./cmd/lab-m3-teardown/` and `go vet`
+  in `golang:1.27.3` (`M3_TEARDOWN_CONTAINER=1`): OK, `gofmt` clean. With the
+  live install tool, installation runbook and packaged unit each edited, the
+  pin, fragment, allowlist and journal tests still pass; editing any frozen copy
+  fails `TestProductionPins`.
+- Not established: none of these payloads has run on lab02; the real
+  `debugfs`, `systemd-run`, `release extract` and teardown behaviour is
+  established only by the lab run and its independent observations.
