@@ -191,14 +191,27 @@ directory and exposed through an additional service credential. No credential
 contents are copied into the receipt. Use a new absolute work directory:
 
 ```text
-python3 scripts/lab/checkpoint_transition_delivery.py --config /PROTECTED/delivery.json --work-dir /PROTECTED/new-delivery --execute-installed-node-delivery
+python3 -I -B scripts/lab/checkpoint_transition_delivery.py --config /PROTECTED/delivery.json --work-dir /PROTECTED/new-delivery --execute-installed-node-delivery
 ```
 
 The wrapper requires the exact installed content-addressed binary, original
 unit hash, running service identity and no existing node drop-ins. It backs up
 the raw unit, records durable intent, stops only the node daemon, and installs
 one owned runtime drop-in. `Type=oneshot` and `Restart=no` prohibit automatic
-command retries. The actual command exit is recorded before restoring the daemon;
+command retries. `RemainAfterExit=yes` keeps the completed command's exit
+readable: on systemd 257 an inactive oneshot is garbage-collected and reports
+`ExecMainCode`/`ExecMainStatus`/`ExecMainStartTimestampMonotonic` as 0. The
+wrapper stops only that recorded, completed oneshot before it restores the daemon.
+It compares `LoadCredential` in its typed D-Bus form, because `systemctl show`
+prints it as `[unprintable]`. It runs `systemctl reset-failed` before each node
+start it issues, because the unit allows 5 starts in 300 s and a loaded (for
+example enabled) unit keeps that counter across `daemon-reload`. So that the
+reset cannot hide a crash loop, it refuses, before any change, a daemon with
+`NRestarts` ≠ 0 (systemd restarted it on its own since its last explicit start;
+an explicit start or `reset-failed` sets it to 0 on systemd 255 and 257). It
+also waits a bounded time for the restarted daemon's exec, and requires the same
+process still running 2 s later with `NRestarts=0`. The actual command exit is
+recorded before restoring the daemon;
 a failed CLI remains failed even when daemon restoration succeeds. The source
 unit is never rewritten. Unknown changes, helper identity changes and uncertain
 command execution retain the receipt and override for inspection.
@@ -215,8 +228,19 @@ interrupted delivery/recovery without redelivery, stale exit rejection, running
 and foreign partial-state refusal, source/drop-in pin refusal, helper identity
 change, credential preservation, interrupted install/removal recovery, lifecycle-hook
 refusal and selector injection refusal. These are source
-protocol tests, **not actual systemd or installed KVM acceptance**. Actual
-same-unit execution must be qualified on the isolated lab before relying on it.
+protocol tests. The wrapper imports only the standard library and runs under
+`python3 -I`.
+
+**Real systemd (M5 G7).** `scripts/lab/run_m5_delivery_systemd.sh` runs the
+wrapper through the lab02 payloads (`scripts/lab/m5_lab02/deliver.sh`) against
+systemd 257 (`debian:trixie`) and 255 (`ubuntu:24.04`, lab02's major) in a
+disposable privileged container. It uses the installer's own
+node, helper and network units and a fake node-agent. These runs found the
+garbage-collection, `[unprintable]`, exec-race and start-limit defects above,
+and they are fixed. This is still **not installed KVM acceptance**: a real
+node-agent CLI and lab02 itself are first exercised in the M5 lab window (F.4).
+`deliver.sh` reports a pass only when the CLI's stdout is the node's typed
+receipt for exactly the request.
 
 ### Remaining installed proof gates and branch dependencies
 

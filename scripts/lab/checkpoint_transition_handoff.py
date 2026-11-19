@@ -10,15 +10,111 @@ import re
 import json
 import os
 from pathlib import Path
-import shutil
+import secrets
+import selectors
+import signal
 import stat
+import subprocess
 import sys
 import time
 
-from persistent_user_workflow import binary, process, protected, read_json, require, save
-
 UNITS = ('agents-cloud-node.service', 'agents-cloud-helper.service')
 LIMIT = 256 << 10
+
+
+# --- Begin stdlib-only primitives copied from persistent_user_workflow.py. ---
+# This file imports no local module, so it runs under `python3 -I` from a sealed
+# directory (no script-directory or environment import path). A parity test
+# (test_m5_delivery_payloads.py) keeps these definitions equal to the source.
+DIGEST = re.compile(r'^[0-9a-f]{64}$')
+
+
+def require(value, message):
+    if not value:
+        raise RuntimeError(message)
+
+
+def protected(path, directory=False):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p, 'Path must be absolute without symlink components')
+    s = p.lstat()
+    require(s.st_uid == os.geteuid() and stat.S_IMODE(s.st_mode) == (0o700 if directory else 0o600), 'Protected path ownership/mode differs')
+    require(stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode) and s.st_nlink == 1, 'Protected path type differs')
+    return p
+
+
+def read_json(path):
+    p = protected(path)
+    require(p.stat().st_size <= 65536, 'JSON input exceeds bound')
+    return json.loads(p.read_text())
+
+
+def binary(path, expected):
+    p = Path(path)
+    require(p.is_absolute() and p.resolve() == p and DIGEST.fullmatch(expected), 'Invalid executable binding')
+    s = p.lstat()
+    require(stat.S_ISREG(s.st_mode) and s.st_uid in (0, os.geteuid()) and not s.st_mode & 0o022 and s.st_mode & 0o111, 'Unsafe executable')
+    require(hashlib.sha256(p.read_bytes()).hexdigest() == expected, 'Executable digest differs')
+    return p
+
+
+def save(path, value):
+    data = (json.dumps(value, indent=2) + '\n').encode()
+    tmp = path.with_name('.' + path.name + '-' + secrets.token_hex(8))
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data); f.flush(); os.fsync(f.fileno())
+        os.replace(tmp, path)
+        d = os.open(path.parent, os.O_RDONLY)
+        try: os.fsync(d)
+        finally: os.close(d)
+    finally:
+        tmp.unlink(missing_ok=True)
+
+
+def process(argv, payload, timeout):
+    require(payload is None or len(payload) <= 32768, 'Command input exceeds bound')
+    child = subprocess.Popen(argv, stdin=subprocess.PIPE if payload is not None else subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+    buffers = {'out': bytearray(), 'err': bytearray()}
+    limits = {'out': 2 * 1024 * 1024, 'err': 8192}
+    end = time.monotonic() + timeout
+    with selectors.DefaultSelector() as selector:
+        for pipe, name in ((child.stdout, 'out'), (child.stderr, 'err')):
+            os.set_blocking(pipe.fileno(), False); selector.register(pipe, selectors.EVENT_READ, name)
+        pending = memoryview(payload or b'')
+        if child.stdin is not None:
+            if pending:
+                os.set_blocking(child.stdin.fileno(), False); selector.register(child.stdin, selectors.EVENT_WRITE, 'in')
+            else: child.stdin.close()
+        try:
+            while selector.get_map():
+                remaining = end - time.monotonic()
+                if remaining <= 0: raise subprocess.TimeoutExpired(argv[0], timeout)
+                for key, _ in selector.select(min(remaining, .1)):
+                    if key.data == 'in':
+                        try: pending = pending[os.write(key.fd, pending):]
+                        except BrokenPipeError: pending = memoryview(b'')
+                        if not pending: selector.unregister(key.fileobj); key.fileobj.close()
+                        continue
+                    chunk = os.read(key.fd, min(65536, limits[key.data] - len(buffers[key.data]) + 1))
+                    if not chunk:
+                        selector.unregister(key.fileobj); key.fileobj.close(); continue
+                    require(len(buffers[key.data]) + len(chunk) <= limits[key.data], 'Command output exceeds bound')
+                    buffers[key.data].extend(chunk)
+            child.wait(timeout=max(.001, end - time.monotonic()))
+            return child.returncode, bytes(buffers['out']), bytes(buffers['err'])
+        except BaseException:
+            # Only this newly created group. No unbounded file spools or drains.
+            try: os.killpg(child.pid, signal.SIGKILL)
+            except ProcessLookupError: pass
+            child.wait(timeout=5)
+            raise
+        finally:
+            for pipe in (child.stdin, child.stdout, child.stderr):
+                if pipe is not None: pipe.close()
+# --- End copied primitives. ---
 
 
 def digest(path):
@@ -103,6 +199,10 @@ def sync_dir(path):
 def write_new(path, raw, mode=0o600):
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, mode)
     with os.fdopen(fd, 'wb') as f:
+        # The caller's umask must not narrow the mode: under umask 0077 the
+        # staged target node-agent became 0500, which the node unit's UID 61002
+        # cannot execute (203/EXEC after admission reopened), and units 0600.
+        os.fchmod(f.fileno(), mode)
         f.write(raw); f.flush(); os.fsync(f.fileno())
     sync_dir(path.parent)
 
@@ -170,6 +270,20 @@ class Handoff:
         fields = raw[raw.rfind(')')+2:].split()
         return dict(pid=int(pid), start_ticks=int(fields[19]), invocation=row['InvocationID'],
                     start_monotonic=row['ExecMainStartTimestampMonotonic'], binary_sha256=digest('/proc/'+pid+'/exe'))
+
+    def executed(self, row, path):
+        """A Type=simple start returns after fork; wait (bounded) for this PID's exec.
+
+        Until systemd's executor (systemd >= 255) execs the unit's binary,
+        /proc/<pid>/exe names the executor, not the release."""
+        pid=row['MainPID'];require(pid.isdigit() and int(pid)>1,'Live service identity required')
+        def done():
+            try:return os.readlink('/proc/'+pid+'/exe')==path
+            except FileNotFoundError:raise RuntimeError('Service main process exited')
+        end=min(self.end,time.monotonic()+10)
+        while not done():
+            require(time.monotonic()<end,'Service executable differs')
+            time.sleep(.05)
 
     def check_unit(self, name, row, restart=None):
         require(row['FragmentPath'] == '/etc/systemd/system/'+name and not row['DropInPaths'], 'Foreign unit or drop-in')
@@ -439,7 +553,9 @@ class Handoff:
             self.command('/usr/bin/systemctl','start',UNITS[1]);self.helper_running(c['target_binary']['sha256'])
             self.record('target_admission_reopen_intent',admission_reopened=True)
             self.command('/usr/bin/systemctl','start',UNITS[0])
-            node=self.service(UNITS[0]);require(node['ActiveState']=='active' and self.identity(node)['binary_sha256']==c['target_binary']['sha256'],'Target node differs')
+            node=self.service(UNITS[0]);require(node['ActiveState']=='active','Target node differs')
+            self.executed(node,str(release))
+            require(self.identity(node)['binary_sha256']==c['target_binary']['sha256'],'Target node differs')
             self.validate_retained();self.record('completed',completed=True,fresh_target_qualification_required=True,runtime_acceptance=False)
             return self.r
         except Exception:
@@ -454,10 +570,19 @@ class Handoff:
 
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config');parser.add_argument('--work-dir',required=True)
+    parser.add_argument('--config');parser.add_argument('--work-dir')
     parser.add_argument('--execute-isolated-lab-handoff',action='store_true');parser.add_argument('--recover',action='store_true')
+    parser.add_argument('--validate-config',action='store_true',help='read-only: run every check of a new handoff on --config and print its pins')
     args=parser.parse_args()
+    if args.validate_config:
+        # Read-only: the same load_config a run performs, so a staged config is
+        # refused before the irreversible go-ahead rather than after it.
+        require(sys.platform=='linux' and os.geteuid()==0 and args.config and not (args.work_dir or args.recover or args.execute_isolated_lab_handoff),'Validation takes only --config, as Linux root')
+        c=load_config(args.config)
+        print(json.dumps({'config_valid':True,'boot_id':c['boot_id'],'installed_binary':c['installed_binary'],'target_binary':c['target_binary'],'units':c['units'],'target_units':c['target_units'],'target_preflight':c['target_preflight'],'configs':c['configs'],'installer_journal':c['installer_journal'],'deadline_seconds':c['deadline_seconds']},sort_keys=True))
+        return
     require(sys.platform=='linux' and os.geteuid()==0 and args.execute_isolated_lab_handoff,'Explicit Linux-root isolated handoff required')
+    require(bool(args.work_dir),'--work-dir required')
     require(bool(args.config)!=args.recover,'Use --config for new handoff or --recover for retained state')
     # Shared host lock serializes only this wrapper. Existing node drop-ins/jobs
     # are separately refused; no claim is made about arbitrary root operators.
