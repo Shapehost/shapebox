@@ -123,7 +123,22 @@ Runs (`golang:1.27.3`, source streamed into the container):
   'TestBrowserPoolsBoundRelayDataShares|Relay|StreamLimits|Pool'
   ./internal/httpapi`: pass.
 
-PENDING-RUNS
+- After all docs edits, a second container run with a disposable tmpfs
+  `postgres:16.15` (1.2 GiB tmpfs, `max_wal_size=96MB`):
+  - `go test -race -p 1 -count=1` of `internal/nodeclient` (whole package,
+    424 s), `internal/previewgateway`, `internal/streamlimit`,
+    `internal/previewrelay`, `internal/desktoprelay`,
+    `internal/filestreamrelay`: pass.
+  - `go test -race -p 1 -count=1 ./internal/httpapi` (native): pass.
+  - `go test -race -p 1 -count=1 -tags integration -run
+    'TestAuthorizationMatrix|Preview|Desktop|FileStream|Terminal|Principal|PerUserAndProject|Relay|Limits|Idle'
+    ./internal/httpapi`: pass (124 s). This includes the authorization
+    matrix (`TestAuthorizationMatrixEveryBrowserAndNodeRoute`, unaffected),
+    the desktop/preview/file-stream HTTP and relay-boundary suites,
+    `TestOperationSSEPerUserAndProjectShares`, the request-limit suites and
+    the relay-rotation suites.
+- Not run: the full `internal/httpapi` integration package and other
+  packages' integration suites (not touched by this change).
 
 ## Docs
 
