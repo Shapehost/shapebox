@@ -1,0 +1,467 @@
+{
+  "fleet_profile": {
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 256,
+      "overhead_mib": 512,
+      "disk_mib": 256,
+      "snapshot_mib": 512,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+    "version": 1,
+    "workspace": "/retained/runtime",
+    "uid": 61001,
+    "gid": 61001,
+    "firecracker": {
+      "path": "/images/2222222222222222222222222222222222222222222222222222222222222222",
+      "sha256": "2222222222222222222222222222222222222222222222222222222222222222"
+    },
+    "jailer": {
+      "path": "/images/3333333333333333333333333333333333333333333333333333333333333333",
+      "sha256": "3333333333333333333333333333333333333333333333333333333333333333"
+    },
+    "kernel": {
+      "path": "/images/4444444444444444444444444444444444444444444444444444444444444444",
+      "sha256": "4444444444444444444444444444444444444444444444444444444444444444"
+    },
+    "rootfs": {
+      "path": "/images/5555555555555555555555555555555555555555555555555555555555555555",
+      "sha256": "5555555555555555555555555555555555555555555555555555555555555555"
+    },
+    "data_disk": {
+      "path": "/images/6666666666666666666666666666666666666666666666666666666666666666",
+      "sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+    }
+  },
+  "fleet_profile_sha256": "489917e079473cd05ae4809f315b32e05a583a8e45b4914f8a92d76a945d9391",
+  "lane_profile_sha256": "33c2603b37fa11fad10659ca0f55a1df6dbbde8f2e94291c573aa413adaa1e7f",
+  "lane_directory": {
+    "path": "/retained/runtime/qualification",
+    "identity": {
+      "device": 1,
+      "inode": 20
+    },
+    "uid": 0,
+    "gid": 0,
+    "mode": 448
+  },
+  "source_helper_sha256": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+  "target_helper_sha256": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+  "allow_cgroup_recreation": true,
+  "source_root": {
+    "resource_envelope": {
+      "version": 1,
+      "policy": {
+        "version": 1,
+        "node": {
+          "memory_max_bytes": 67108864,
+          "swap_max_bytes": 0,
+          "transfer_slots": 1
+        },
+        "host": {
+          "system_reserve_bytes": 1073741824,
+          "helper_reserve_bytes": 268435456,
+          "node_reserve_bytes": 134217728,
+          "runtime_budget_bytes": 3221225472
+        }
+      },
+      "host_total_bytes": 8589934592,
+      "fleet": {
+        "uid_base": 65536,
+        "gid_base": 65536,
+        "vcpus": 2,
+        "memory_mib": 1536,
+        "disk_mib": 8192
+      },
+      "qualification_reserve": {
+        "vcpus": 1,
+        "memory_mib": 768,
+        "disk_mib": 768
+      },
+      "node_executable_sha256": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+      "cgroups": [
+        {
+          "path": "/",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-node.service",
+          "memory_max": "67108864",
+          "memory_swap_max": "0"
+        }
+      ]
+    },
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 256,
+      "overhead_mib": 512,
+      "disk_mib": 256,
+      "snapshot_mib": 512,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+    "cgroup_device": 1,
+    "cgroup_inode": 3,
+    "artifacts": {
+      "architecture": "amd64",
+      "helper": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+      "firecracker": "2222222222222222222222222222222222222222222222222222222222222222",
+      "jailer": "3333333333333333333333333333333333333333333333333333333333333333",
+      "kernel": "4444444444444444444444444444444444444444444444444444444444444444",
+      "rootfs": "5555555555555555555555555555555555555555555555555555555555555555",
+      "data_disk": "6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    "preflight_policy_sha256": "8382b1d54b24fe5a1f174c2fd600e3dfab8254fa77d60e015c3ed07df707cf4d",
+    "version": 1,
+    "boot_id": "01234567-89ab-cdef-0123-456789abcdee",
+    "machine_id_hash": "ead62e972d13b1622a876a315d728654e52d77117adccf9b6b6767794c67d567",
+    "architecture": "amd64",
+    "kernel": "6.8.0-149-generic",
+    "cpu_identity_sha256": "0ce8f99b2606b744bb7ee7aa1410934643c5d9be6ecdc8f44ff542d9a882b6b8",
+    "helper_sha256": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+    "profile_sha256": "489917e079473cd05ae4809f315b32e05a583a8e45b4914f8a92d76a945d9391",
+    "workspace_device": 1,
+    "workspace_inode": 2,
+    "filesystem_type": 3
+  },
+  "source_lane": {
+    "resource_envelope": {
+      "version": 1,
+      "policy": {
+        "version": 1,
+        "node": {
+          "memory_max_bytes": 67108864,
+          "swap_max_bytes": 0,
+          "transfer_slots": 1
+        },
+        "host": {
+          "system_reserve_bytes": 1073741824,
+          "helper_reserve_bytes": 268435456,
+          "node_reserve_bytes": 134217728,
+          "runtime_budget_bytes": 3221225472
+        }
+      },
+      "host_total_bytes": 8589934592,
+      "fleet": {
+        "uid_base": 65536,
+        "gid_base": 65536,
+        "vcpus": 2,
+        "memory_mib": 1536,
+        "disk_mib": 8192
+      },
+      "qualification_reserve": {
+        "vcpus": 1,
+        "memory_mib": 768,
+        "disk_mib": 768
+      },
+      "node_executable_sha256": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+      "cgroups": [
+        {
+          "path": "/",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-node.service",
+          "memory_max": "67108864",
+          "memory_swap_max": "0"
+        }
+      ]
+    },
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 256,
+      "overhead_mib": 512,
+      "disk_mib": 256,
+      "snapshot_mib": 512,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+    "cgroup_device": 1,
+    "cgroup_inode": 3,
+    "artifacts": {
+      "architecture": "amd64",
+      "helper": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+      "firecracker": "2222222222222222222222222222222222222222222222222222222222222222",
+      "jailer": "3333333333333333333333333333333333333333333333333333333333333333",
+      "kernel": "4444444444444444444444444444444444444444444444444444444444444444",
+      "rootfs": "5555555555555555555555555555555555555555555555555555555555555555",
+      "data_disk": "6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    "preflight_policy_sha256": "8382b1d54b24fe5a1f174c2fd600e3dfab8254fa77d60e015c3ed07df707cf4d",
+    "version": 1,
+    "boot_id": "01234567-89ab-cdef-0123-456789abcdee",
+    "machine_id_hash": "ead62e972d13b1622a876a315d728654e52d77117adccf9b6b6767794c67d567",
+    "architecture": "amd64",
+    "kernel": "6.8.0-149-generic",
+    "cpu_identity_sha256": "0ce8f99b2606b744bb7ee7aa1410934643c5d9be6ecdc8f44ff542d9a882b6b8",
+    "helper_sha256": "9e3319d450a16b12e4cd4bc452f50b839e0a6495983b06991a976a480d9389b6",
+    "profile_sha256": "33c2603b37fa11fad10659ca0f55a1df6dbbde8f2e94291c573aa413adaa1e7f",
+    "workspace_device": 1,
+    "workspace_inode": 20,
+    "filesystem_type": 3
+  },
+  "target_root": {
+    "resource_envelope": {
+      "version": 1,
+      "policy": {
+        "version": 1,
+        "node": {
+          "memory_max_bytes": 67108864,
+          "swap_max_bytes": 0,
+          "transfer_slots": 1
+        },
+        "host": {
+          "system_reserve_bytes": 1073741824,
+          "helper_reserve_bytes": 268435456,
+          "node_reserve_bytes": 134217728,
+          "runtime_budget_bytes": 3221225472
+        }
+      },
+      "host_total_bytes": 8589934592,
+      "fleet": {
+        "uid_base": 65536,
+        "gid_base": 65536,
+        "vcpus": 2,
+        "memory_mib": 1536,
+        "disk_mib": 8192
+      },
+      "qualification_reserve": {
+        "vcpus": 1,
+        "memory_mib": 768,
+        "disk_mib": 768
+      },
+      "node_executable_sha256": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+      "cgroups": [
+        {
+          "path": "/",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-node.service",
+          "memory_max": "67108864",
+          "memory_swap_max": "0"
+        }
+      ]
+    },
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 256,
+      "overhead_mib": 512,
+      "disk_mib": 256,
+      "snapshot_mib": 512,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+    "cgroup_device": 1,
+    "cgroup_inode": 9,
+    "artifacts": {
+      "architecture": "amd64",
+      "helper": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+      "firecracker": "2222222222222222222222222222222222222222222222222222222222222222",
+      "jailer": "3333333333333333333333333333333333333333333333333333333333333333",
+      "kernel": "4444444444444444444444444444444444444444444444444444444444444444",
+      "rootfs": "5555555555555555555555555555555555555555555555555555555555555555",
+      "data_disk": "6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    "preflight_policy_sha256": "8382b1d54b24fe5a1f174c2fd600e3dfab8254fa77d60e015c3ed07df707cf4d",
+    "version": 1,
+    "boot_id": "01234567-89ab-cdef-0123-456789abcdee",
+    "machine_id_hash": "ead62e972d13b1622a876a315d728654e52d77117adccf9b6b6767794c67d567",
+    "architecture": "amd64",
+    "kernel": "6.8.0-149-generic",
+    "cpu_identity_sha256": "0ce8f99b2606b744bb7ee7aa1410934643c5d9be6ecdc8f44ff542d9a882b6b8",
+    "helper_sha256": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+    "profile_sha256": "489917e079473cd05ae4809f315b32e05a583a8e45b4914f8a92d76a945d9391",
+    "workspace_device": 1,
+    "workspace_inode": 2,
+    "filesystem_type": 3
+  },
+  "target_lane": {
+    "resource_envelope": {
+      "version": 1,
+      "policy": {
+        "version": 1,
+        "node": {
+          "memory_max_bytes": 67108864,
+          "swap_max_bytes": 0,
+          "transfer_slots": 1
+        },
+        "host": {
+          "system_reserve_bytes": 1073741824,
+          "helper_reserve_bytes": 268435456,
+          "node_reserve_bytes": 134217728,
+          "runtime_budget_bytes": 3221225472
+        }
+      },
+      "host_total_bytes": 8589934592,
+      "fleet": {
+        "uid_base": 65536,
+        "gid_base": 65536,
+        "vcpus": 2,
+        "memory_mib": 1536,
+        "disk_mib": 8192
+      },
+      "qualification_reserve": {
+        "vcpus": 1,
+        "memory_mib": 768,
+        "disk_mib": 768
+      },
+      "node_executable_sha256": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+      "cgroups": [
+        {
+          "path": "/",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/persistent",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/smoke",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-helper.service/supervisor",
+          "memory_max": "max",
+          "memory_swap_max": "max"
+        },
+        {
+          "path": "/system.slice/agents-cloud-node.service",
+          "memory_max": "67108864",
+          "memory_swap_max": "0"
+        }
+      ]
+    },
+    "runtime_profile": {
+      "version": 1,
+      "vcpus": 1,
+      "memory_mib": 256,
+      "overhead_mib": 512,
+      "disk_mib": 256,
+      "snapshot_mib": 512,
+      "pids_max": 64
+    },
+    "runtime_profile_sha256": "1b2bd813696af4bf922f3183c70c8132310859c8bfdff8a4cb2849c3ea5a0a2b",
+    "cgroup_device": 1,
+    "cgroup_inode": 9,
+    "artifacts": {
+      "architecture": "amd64",
+      "helper": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+      "firecracker": "2222222222222222222222222222222222222222222222222222222222222222",
+      "jailer": "3333333333333333333333333333333333333333333333333333333333333333",
+      "kernel": "4444444444444444444444444444444444444444444444444444444444444444",
+      "rootfs": "5555555555555555555555555555555555555555555555555555555555555555",
+      "data_disk": "6666666666666666666666666666666666666666666666666666666666666666"
+    },
+    "preflight_policy_sha256": "8382b1d54b24fe5a1f174c2fd600e3dfab8254fa77d60e015c3ed07df707cf4d",
+    "version": 1,
+    "boot_id": "01234567-89ab-cdef-0123-456789abcdee",
+    "machine_id_hash": "ead62e972d13b1622a876a315d728654e52d77117adccf9b6b6767794c67d567",
+    "architecture": "amd64",
+    "kernel": "6.8.0-149-generic",
+    "cpu_identity_sha256": "0ce8f99b2606b744bb7ee7aa1410934643c5d9be6ecdc8f44ff542d9a882b6b8",
+    "helper_sha256": "5925e8a3be77c7ba1fc845af33117f3d2a682619f8296eb9995915aa233d1b39",
+    "profile_sha256": "33c2603b37fa11fad10659ca0f55a1df6dbbde8f2e94291c573aa413adaa1e7f",
+    "workspace_device": 1,
+    "workspace_inode": 20,
+    "filesystem_type": 3
+  },
+  "source_generation_sha256": "8001cf7a0e54e0fe135c591510fc94a56041eaeed2d324b687ff64129ae72e71",
+  "target_generation_sha256": "f500c909ca4fee779d81f2813ab9e488f463a5b344e05ca9fb61a6656eb6cae4"
+}

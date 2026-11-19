@@ -39,7 +39,14 @@ func (f retiredResumeInventory) id() string { return f.retired.Command.Resume.Id
 // disposal executor.
 func newRetiredResumeInventory(t *testing.T, empty, dispose bool) retiredResumeInventory {
 	t.Helper()
-	q, _, claimed, payload, add := inventoryCheckpointFixture(t, nil, false)
+	return newRetiredResumeInventoryConfigured(t, nil, empty, dispose)
+}
+
+// newRetiredResumeInventoryConfigured is newRetiredResumeInventory with the
+// inventory request configured before the checkpoint is published.
+func newRetiredResumeInventoryConfigured(t *testing.T, configure func(*RecoveryInventoryRequest), empty, dispose bool) retiredResumeInventory {
+	t.Helper()
+	q, _, claimed, payload, add := inventoryCheckpointFixture(t, configure, false)
 	resume := claimed.Command
 	owner := q.Owners[0].OwnerOperationID
 	root := q.FleetProfile.Workspace
