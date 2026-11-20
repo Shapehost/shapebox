@@ -132,6 +132,10 @@ var hjDeathKinds = []hjDeathKind{
 		in := rebootCrashFixture(t)
 		return hjDeathCase{in, "AGENTS_CLOUD_REBOOT_CRASH_INPUT", "TestRebootRetirementCrashChild", t.TempDir(), hjRebootFrom(in)}
 	}},
+	{"reboot-collection-v2", func(t *testing.T) hjDeathCase {
+		f := rebootCleanedCollectionV2Fixture(t)
+		return hjDeathCase{f, "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
+	}},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

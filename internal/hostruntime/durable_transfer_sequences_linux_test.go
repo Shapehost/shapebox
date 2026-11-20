@@ -521,4 +521,5 @@ var hjSequences = []hjSequence{
 	{"reboot-retirement", hjRebootRetirement},
 	{"transition-collect", hjTransitionCollect},
 	{"transition-cleanup", hjTransitionCleanup},
+	{"reboot-collection-v2", hjRebootCollectionV2},
 }

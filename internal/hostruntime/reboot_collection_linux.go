@@ -740,10 +740,10 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if e = rebootCollectionRuntimeAbsent(ctx, procRoot, intent.Resources, uids); e != nil {
 			return empty, e
 		}
-		if e = unix.Mkdirat(rootfd, qname, 0700); e != nil {
+		if e = durableNamespace("mkdir", "reboot-collection:quarantine", func() error { return unix.Mkdirat(rootfd, qname, 0700) }); e != nil {
 			return empty, e
 		}
-		if e = unix.Fsync(rootfd); e != nil {
+		if e = durableSyncDir(rootfd, "reboot-collection:root"); e != nil {
 			return empty, e
 		}
 		reached("quarantine_created")
@@ -803,7 +803,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 				if time.Now().UTC().After(in.Grant.Payload.ExpiresAt) {
 					return empty, ErrRecoveryRequired
 				}
-				if e = unix.Renameat2(fleetfd, top.name, qfd, top.quarantine, unix.RENAME_NOREPLACE); e != nil {
+				if e = durableNamespace("rename", "reboot-collection:"+top.quarantine, func() error { return unix.Renameat2(fleetfd, top.name, qfd, top.quarantine, unix.RENAME_NOREPLACE) }); e != nil {
 					return empty, e
 				}
 				reached("renamed:" + top.quarantine)
@@ -820,8 +820,8 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 				return empty, &RecoveryInventoryRefusal{Reason: "collection_unexplained_state", Path: top.original}
 			}
 		}
-		for _, fd := range []int{fleetfd, qfd, rootfd} {
-			if e = unix.Fsync(fd); e != nil {
+		for i, fd := range []int{fleetfd, qfd, rootfd} {
+			if e = durableSyncDir(fd, "reboot-collection:"+[]string{"fleet", "quarantine", "root"}[i]); e != nil {
 				return empty, e
 			}
 		}
@@ -853,13 +853,18 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 		if e = deleteRebootCollectionQuarantine(ctx, in, qfd, tops, planned, reached); e != nil {
 			return empty, e
 		}
-		if e = unix.Unlinkat(rootfd, qname, unix.AT_REMOVEDIR); e != nil {
+		if e = durableNamespace("rmdir", "reboot-collection:quarantine", func() error { return unix.Unlinkat(rootfd, qname, unix.AT_REMOVEDIR) }); e != nil {
 			return empty, e
 		}
-		if e = unix.Fsync(rootfd); e != nil {
+		if e = durableSyncDir(rootfd, "reboot-collection:root"); e != nil {
 			return empty, e
 		}
 		reached("quarantine_removed")
+	} else if e = durableSyncDir(rootfd, "reboot-collection:root-replay"); e != nil {
+		// A replay after the marker found the quarantine already removed:
+		// the earlier rmdir may have outlived its process, or its root
+		// fsync failed, so the removal is made durable before the receipt.
+		return empty, e
 	}
 	if _, present, e := exists(rootfd, qname); e != nil || present {
 		return empty, ErrRecoveryRequired
@@ -987,7 +992,7 @@ func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionEx
 				}
 				e = remove(child, relative)
 				if e == nil {
-					e = unix.Fsync(child)
+					e = durableSyncDir(child, "reboot-collection-dir:"+relative)
 				}
 				unix.Close(child)
 				if e != nil {
@@ -996,15 +1001,15 @@ func deleteRebootCollectionQuarantine(ctx context.Context, in RebootCollectionEx
 				if unix.Fstatat(fd, name, &st, unix.AT_SYMLINK_NOFOLLOW) != nil || !collectionStatMatches(want, st) {
 					return &RecoveryInventoryRefusal{Reason: "collection_delete_mismatch", Path: original}
 				}
-				if e = unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); e != nil {
+				if e = durableNamespace("rmdir", "reboot-collection:"+relative, func() error { return unix.Unlinkat(fd, name, unix.AT_REMOVEDIR) }); e != nil {
 					return e
 				}
-			} else if e = unix.Unlinkat(fd, name, 0); e != nil {
+			} else if e = durableNamespace("unlink", "reboot-collection:"+relative, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
 				return e
 			}
 			reached("deleted:" + original)
 		}
-		return unix.Fsync(fd)
+		return durableSyncDir(fd, "reboot-collection-dir:"+prefix)
 	}
 	return remove(qfd, "")
 }
