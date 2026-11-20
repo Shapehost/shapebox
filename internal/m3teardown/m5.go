@@ -19,7 +19,8 @@ package m3teardown
 //     accepted only as the handoff wrote it (0555);
 //   - the transition lifecycle: a transition-aware workspace drain, database
 //     checks over the checkpoint_transition_* and resume retirement/disposal
-//     rows, and a helper whose shutdown reports the G15 close error;
+//     rows, and a helper that must close cleanly after the transition (the
+//     settled shutdown of #498; any exit but status 0 is refused);
 //   - the G4 fault record (cleared, project 46104 absent), the delivery and
 //     handoff work directories (archived), and the revoked node (#472: exit
 //     77 leaves the unit inactive, revoked.json in the node state).
