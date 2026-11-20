@@ -27,7 +27,9 @@ func (m *PersistentManager) stopCheckpointLocked() (handled bool, resultErr erro
 		return false, nil
 	}
 	if m.session == nil {
-		graph, err := readCheckpointProjection(context.Background(), m.p)
+		// A settled transition successor closes as the live helper's suspended
+		// successor does; any other transition record still reports recovery.
+		graph, err := readCheckpointSuccessorProjection(context.Background(), m.p)
 		if err != nil || graph.active {
 			return true, errors.Join(ErrRecoveryRequired, err)
 		}

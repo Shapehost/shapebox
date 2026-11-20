@@ -72,6 +72,7 @@ func readCheckpointProjection(ctx context.Context, p Profile) (checkpointProject
 }
 
 // Legacy mutation/recovery consumers remain closed until they explicitly support v3.
+// Ordinary consumers of a settled successor use readCheckpointSuccessorProjection.
 func readCheckpointProjectionBound(ctx context.Context, workspace, profile string, shape runtimeprofile.Shape) (checkpointProjection, error) {
 	g, err := readCheckpointAccountingProjectionBound(ctx, workspace, profile, shape)
 	if err == nil && (len(g.transitionOwners) != 0 || len(g.transitionAuthorizations) != 0 || len(g.transitionPredecessorDisposed) != 0) {
@@ -400,10 +401,10 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 			g.transitionOwners[id] = transition
 			owner = transition.PriorOwnership
 			// Store hashes do not prove privileged exit/disposal completion.
-			// Preserve compute and a complete target copy even after collection
-			// until the host terminal protocol verifies those receipts.
-			// Typed activity is resolved only after the separate protected
-			// terminal collection reader at the end of this projection.
+			// Preserve a complete target copy until the host terminal protocol
+			// verifies those receipts. Typed activity (compute) is resolved only
+			// at the end of this projection: by the protected collection reader,
+			// a terminal copy disposal, or the exact successor suspend edge.
 			disposed, complete := g.transitionDisposed[transition.Resume.OperationID]
 			neverGone := complete && transition.UnlaunchedRetirement != nil && disposed.Command.Retirement.StoreRetirement() == *transition.UnlaunchedRetirement
 			ambiguous, complete := g.transitionAmbiguousDisposed[transition.Resume.OperationID]
@@ -816,7 +817,11 @@ func readCheckpointAccountingProjectionBound(ctx context.Context, workspace, pro
 		terminalCopyGone := done && owner.UnlaunchedRetirement != nil && disposed.Command.Retirement.StoreRetirement() == *owner.UnlaunchedRetirement
 		ambiguous, done := g.transitionAmbiguousDisposed[owner.Resume.OperationID]
 		terminalCopyGone = terminalCopyGone || (done && owner.AmbiguousRetirement != nil && ambiguous.Command.Retirement.StoreRetirement() == *owner.AmbiguousRetirement)
-		if !collected[owner.CheckpointID] && !terminalCopyGone {
+		// A runtime that exited into its exact successor capture holds no
+		// compute, as an ordinary owner's exact resume exit does not (and as the
+		// control plane releases compute when that successor suspend completes).
+		// Its old capture and target copy stay in diskMiB until collection.
+		if !collected[owner.CheckpointID] && !terminalCopyGone && !transitionSuccessorSettled(g, owner) {
 			g.active = true
 		}
 	}
@@ -851,7 +856,7 @@ func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
 	if m.session != nil {
 		return nil
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	g, e := readCheckpointSuccessorProjection(ctx, m.p)
 	if e != nil {
 		return e
 	}
@@ -860,6 +865,11 @@ func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
 	}
 	var latest *SuspendResult
 	for id, r := range g.suspended {
+		if _, consumed := g.transitionOwners[id]; consumed {
+			// A settled transition consumed this capture; its successor is the
+			// suspended checkpoint, never this one.
+			continue
+		}
 		if g.owners[id].Resume == nil {
 			if latest != nil {
 				return ErrRecoveryRequired
@@ -900,7 +910,7 @@ func (m *PersistentManager) LookupResume(ctx context.Context, c ResumeCommand) (
 	if !c.Valid() {
 		return z, false, ErrInvalid
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	g, e := readCheckpointSuccessorProjection(ctx, m.p)
 	if e != nil {
 		return z, false, e
 	}

@@ -472,7 +472,7 @@ shape):
 | G7 (#492) delivery and handoff | — | no shape or image assumption: `handoff-stage.sh` pins the installed `smoke-profile.json` from current bytes. It must keep doing so (never a desktop path or shape), and W3's measured `delivery_wall_ms` is on the minimal machine. Since #492's review both wrappers import only the standard library (their own closure), so no desktop module is involved |
 | G8 continuity probe | "present in the release guest images" | needs `bash`, coreutils, `systemd-run`, `systemctl`: `minimal-verify.sh` checks each in the candidate; the unit's `MemoryMax` 32 MiB fits |
 | G14 driver | launch allowance for the "full-disk target copy" of the desktop | memory copy 512 MiB, disks reflinked; the allowance is measured as before |
-| G15 | helper checks 4 vCPU / 5120 MiB against 2 / 2560 | 2 vCPU / 2048 MiB against 1 / 1024; a fix that doubles the fleet's compute still fits the host (2 + 1 ≤ 4 CPUs, 6 GiB runtime budget) |
+| G15 | helper checks 4 vCPU / 5120 MiB against 2 / 2560 | fixed in PR #498 without doubling the fleet: the helper checks 1 vCPU / 1024 MiB / 25472 MiB at the K.1 resume, exactly the fleet |
 
 ## Human inputs
 
@@ -873,22 +873,43 @@ for the chosen shape). It was not chosen, because it would lose the fixed-size,
 lab-owned filesystem that #483's quota fault and r4's teardown-by-unmount rely
 on.
 
-<a id="g3-k1-resume"></a>**K.1's ordinary resume is refused by the helper as
-the code stands (G3 review; [G15](#gap-list-prerequisite-prs-in-order)).** After I.5 the workspace holds the
-transition owner and authorization records until K.2/K.3, and
-`readCheckpointProjectionBound` returns `ErrRecoveryRequired` whenever either
-exists (`internal/hostruntime/checkpoint_projection.go:75-79`). Both
-`PersistentFleet.Resume` (stage `fleet_lookup`, through
-`PersistentManager.LookupResume`, `fleet_checkpoint.go:185`,
-`checkpoint_projection.go:896-904`) and `PersistentManager.Resume`
-(`persistent_checkpoint_manager.go:304`) read it. The successor **suspend** is
-supported (`transitionSuspendParent`, over the accounting projection). Even
-with that fixed, the transition owner keeps its compute until it is collected
-(`checkpoint_projection.go:814-821`), so the helper would check 2 vCPU /
-2048 MiB against the 1 / 1024 fleet. Neither changes the G3 disk figures: the
-CP peaks at 25472 at the K.1 suspend, and the CP refuses a node capacity above
-the helper's fleet limits (`internal/machines/resource_capacity.go:51`). The
-helper's own disk peak is then 21824 at that suspend.
+<a id="g3-k1-resume"></a>**K.1 to K.3 on the helper ([G15](#gap-list-prerequisite-prs-in-order),
+fixed in PR #498; [report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md)).**
+The G3 review found that the helper refused K.1's ordinary resume after a
+transition. It was a product gap, not a K-order problem: the design and the
+CP-only composed test already run successor suspend → ordinary resume → K.2
+collection → ordinary stop → K.3 cleanup, but the helper's ordinary consumers
+kept the legacy fence (`readCheckpointProjectionBound` refuses while any
+transition record exists, and the owner record outlives K.2, so collecting first
+did not help either). Three helper defects are fixed:
+
+- The ordinary resume, its lookup, opening a manager over the suspended
+  successor, the ordinary stop of that resume and inspection of its stopped
+  receipt now read `readCheckpointSuccessorProjection`. It accepts transition
+  records only when every one belongs to a **settled successor edge**: the
+  transition runtime's exact exit recorded in its owner, its `resume-exited`
+  proof, and one complete successor suspend receipt with that exit (the K.1
+  suspend). A running, stopped, terminal, ambiguous or never-launched
+  transition keeps the fence closed. Every other legacy consumer keeps
+  `readCheckpointProjection` unchanged. The capture the transition consumed is
+  never resumable.
+- Compute: a settled transition holds no helper compute, as an ordinary
+  owner's exact resume exit does not, and as the CP already releases it when
+  the successor suspend completes (`CompleteSuspend`). Its old capture and
+  target copy stay charged until K.2.
+- K.3: the final cleanup re-retired the capture K.2 had already collected and
+  failed on the removed payload. A retired owner is now not retired again: the
+  helper replays only the store's collection intent or receipt naming that
+  exact owner. The same rule lets a K.2 or K.3 retried after a crash during
+  its own store collection complete (independent review).
+
+Helper accounting on the G3 fleet of the minimal profile (1 vCPU / 1024 MiB /
+25472 MiB), as `TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet` and
+`TestTransitionSuccessorLifecycleThroughCleanup` measure it: after the K.1
+suspend 0 vCPU and 21824 MiB; the ordinary resume checks 1 vCPU / 1024 MiB /
+25472 MiB (exactly the fleet; 25471 refuses); after K.2 1 vCPU and 14528 MiB;
+after the ordinary stop 0 vCPU and 14528 MiB; after K.3 nothing. The G3 disk
+figures are unchanged (the CP still peaks at 25472 at the K.1 suspend).
 
 ### E. Source workload and checkpoint (window W3, part 1)
 
@@ -1475,13 +1496,27 @@ source checkpoint still held.
 
 ### K. Successor lifecycle, collection, cleanup (window W5, part 3)
 
+The K order is unchanged; it is the order the design and the CP composed test
+use. It needs the [G15](#g3-k1-resume) helper fix (no new command). Do not
+collect before K.1's resume: the helper accepts that order too, but this proof
+needs the ordinary resume of a successor while the old capture is still held.
+
 K.1. Successor suspend, then ordinary resume, as the operator (`vmctl user
 suspend` / `resume`, new request names), then `m5_continuity.py probe` into
 `continuity-2.json` and `compare` of `continuity-1.json` with it. Pass as J.2. The successor checkpoint
 binds the target generation; the transition payload is dropped on the
 ordinary resume ([launch doc](../checkpoint-transition-launch.md#delivery-and-durable-recovery)).
+Also pass: after the suspend, `observe-holds.sh` shows `compute_holds` 0 and
+node `held_vcpus` 0 with the successor checkpoint held; after the resume, the
+machine `running` on the resume operation, `compute_holds` 1 and `held_vcpus`
+1 (one machine, not the transition's plus the resume's), and the old capture
+and target copy still held. A helper
+refusal of the resume (`ErrRecoveryRequired` or `ErrBusy` at `fleet_*` or
+`manager_*`) is a stop: record the diagnostic stage, do not retry, settle
+through the stop table.
 
-K.2. Collect the old capture, under **M5-H6(f)**:
+K.2. Collect the old capture, under **M5-H6(f)**, while the successor runs:
+
 
 ```bash
 "$V" user checkpoint-transition-collect "${C[@]}" "${A[@]}" --request m5-$DAY-collect --project <TARGET> --checkpoint <CHECKPOINT> \
@@ -1492,10 +1527,14 @@ deliver deliver-collect MODE=deliver WORK=collect GATE=h6f NODE_SHA=<HELPER_B> N
 ```
 
 Pass: receipt `command_exit: 0`; only the old capture/copy allocation is
-released; the successor and current disk allocations stay.
+released; the successor and current disk allocations stay; the machine stays
+`running` on the K.1 resume operation.
 
-K.3. Stop the machine (ordinary `vmctl user stop`), then, under
-**M5-H6(g)**, final cleanup:
+K.3. Stop the machine (ordinary `vmctl user stop` of the K.1 resume; the
+helper records its exit and stopped receipt), then, under **M5-H6(g)**, final
+cleanup. The cleanup pins every checkpoint, including the capture K.2
+collected; the helper replays that collection's store receipt instead of
+retiring the capture again:
 
 ```bash
 "$V" user checkpoint-transition-cleanup "${C[@]}" "${A[@]}" --request m5-$DAY-cleanup --project <TARGET> --machine <MACHINE> \
@@ -1707,11 +1746,11 @@ window that needs it.
 | **G14** | **Built (G14 PR), pins `<pinned at merge>`:** `scripts/lab/m5_transition_chain.py` (`check`, `run`, `status`; [the G14 driver](#the-g14-driver)), its fakes and dry-run builder in `scripts/lab/testdata/m5_chain_fakes/`, and `test_m5_transition_chain.py` (Python 3.9, `-I`; fake-clock boundary tests of every deadline rule, every refusal and uncertain outcome per step, stale/pending/invalid target, the W5 go/no-go, rerun rules, and the composed values checked by the real `deliver.sh` and `observe-qualification.sh`). It does not execute any settlement; it stops and names the row. Found while building it and confirmed in its review: the `never_launched` settlement of an admission whose I.5 never reached the node does not exist (**G18**). Review (same PR): a Mac sleep or clock step can no longer loosen a deadline (pessimistic wall/monotonic time, `clock_anomaly` stop before I.4), `valid_until` is bounded by the CP's 15 minutes, the QGA runner and upload tool run as `python3 -I`, an unreadable earlier run is refused, a stopped gate records its numbers, and tests bind the payload pins to the pin table once G11 fills it and the 9- and 15-minute clocks to the Go source. Original scope: transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 | **G16** | **Done in the M5-H3 PR.** Minimal candidate build and qualification payloads `scripts/lab/m5_lab02/minimal-{stage,admission,build,verify}.sh` ([B.3](#b3-guest-image-the-minimal-linux-candidate)) with `test_m5_lab02_minimal.py`; pins `<pinned at merge>` until their pins PR. The guest memory gate E.2a | B (W1) | W1 |
 | **G17** | **Resolved (M5-H11, 20 November): no new host disk.** The image moves to lab02's existing data XFS, at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. PR #496 changes G3's image path and free-space check (measured on `/var/lib/agents-cloud`, 16 GiB floor kept), #483's fault-pair image precondition and `minimal-admission.sh`. The dedicated-disk tooling (parent attach, format/mount payload, 72 GiB) is not used | — | — |
-| **G15** | Found in the G3 review. The helper refuses K.1's ordinary resume after a transition: `readCheckpointProjectionBound` returns `ErrRecoveryRequired` while transition owner or authorization records exist (`internal/hostruntime/checkpoint_projection.go:75-79`), and both `PersistentFleet.Resume` (`fleet_lookup`) and `PersistentManager.Resume` read it; the transition owner also keeps its compute until collection (`:814-821`), so a 1 vCPU / 1024 MiB fleet (minimal profile) refuses the resume even then. Either a transition-aware ordinary resume (Go, with a root test of suspend → resume of a successor on a fleet sized as G3), or a K order without the ordinary resume (K.2's collection does not appear to remove the owner record, so a resume after it would be refused too; confirm before choosing) ([details](#g3-k1-resume)). The CP-only `TestTransitionLaunchHTTPAndOrdinaryLifecycle` does not exercise the helper | K.1 | W5 |
+| **G15** | **Done in PR #498** ([report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md), [details](#g3-k1-resume)). Found in the G3 review: the helper refused K.1's ordinary resume after a transition (`readCheckpointProjectionBound` refuses while transition records exist; `PersistentFleet.Resume` at `fleet_lookup`, `PersistentManager.Resume` at `manager_projection`), kept the transition's compute until collection (so the 1 vCPU / 1024 MiB minimal-profile fleet refused at `fleet_capacity`), and, as the fix's tests then showed, K.3's cleanup re-retired the capture K.2 had collected and failed on its removed payload. A product gap, not a K-order issue: K order and commands are unchanged. Fix: `readCheckpointSuccessorProjection` for ordinary resume/lookup/open/stop/inspect, accepted only when every transition record is a settled successor edge; a settled transition releases compute (as the CP does at successor suspend); a retired owner is never retired again (the store collection is replayed), which also covers K.2/K.3 retried after a crash mid-collection. Linux-root tests run K.1 → K.3 on a fleet sized as G3; the CP test pins one compute hold at the successor resume on a one-machine node | K.1 | W5 |
 | **G18** | **Built (G18 PR): CP cancellation, option (a).** `CancelCheckpointTransition` (`internal/machines/checkpoint_transition_cancel.go`), HTTP `POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-cancel`, `vmctl user checkpoint-transition-cancel`, migration 0068. Settles an admitted transition whose launch never obtained a grant: zero grant rows (of the attempt and of its lifecycle operations), zero command receipts and no lifecycle row, checked as separate statements after the node row lock (design §4.5 step 1), with the explicit `acknowledge_closed_unrun` flag (Q11 (b)); restores the pre-admission machine, reservation and checkpoint exactly (recorded by I.4 in `checkpoint_transition_attempts.admitted_from`), releases the copy debt, closes the operation `canceled`. 0068 re-proves absence in a trigger and refuses later grants, receipts, lifecycle rows, launch preparations and results; the canceled incarnation stays as history and frees its generation. Node launch endpoints answer the canceled command with `transition_canceled`; the node CLI then discards only a delivery record without authority. Option (b) was not chosen: host absence is node-asserted (design Q2), while the CP proof uses only CP rows. Reboot fence and single-generation reboot refusals are unchanged (the canceled incarnation keeps the target generation in the machine's history). Tests: PostgreSQL real-call-site acceptance with exact restore, refusals (grant, expired grant, receipt, lifecycle, fence, unrecorded/changed admission, acknowledgement), the two-connection race against `authorizeTransitionResume` in both orders, re-admission after cancel; node CLI journal tests; revert-sensitive mutations ([report](../reports/m5-g18-never-delivered-admission-2026-11-20.md)). Original finding: after I.4 the only exit was `checkpoint-transition-terminal`, whose `never_launched` form the node cannot complete for an undelivered launch (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`), and repair/no-delivery need an issued, expired grant that only the node's own I.5 creates | the settlement of every stop after I.4 except a delivered launch | W5 |
 | **G19** | **Done in #499 (merged `5ea8c72c`), pins in the [pins table](#pins-of-the-committed-m5-files).** Read-only lab parent capacity observer: `scripts/lab/m5_parent_capacity.sh` (Mac, bash 3.2) sends `scripts/lab/m5_parent_capacity/observe.py` once over `parent-observe.py`'s strict SSH path; it prints `df` of the pool filesystems, each lab01/lab02 image's virtual and allocated size and remaining growth, the domains' state and disk errors, lab02's disk `error_policy`, and `margin = free − remaining growth` against a threshold (default 30 GiB) as `parent_capacity_ok=true|false` ([A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3)). `parent-observe.py` is unchanged. Tests `test_m5_parent_capacity.py` (fake `ssh`/`virsh`/`qemu-img`/`df`, real sparse files). From the #496 review: lab02's `data.raw` is sparse on the parent, so "fully allocated" inside lab02 reserves nothing there | parent space is the one capacity no lab02 check sees | W2 |
 
-Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G12 (freeze
+Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G15 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
 G18 (the settlement of an admitted, never-launched transition: the CP
 cancellation, migration 0068) must be merged, and its CP release installed,
@@ -1728,6 +1767,7 @@ The dependencies allow parallel dispatch:
 | 1 | **G2** installer `resume_retirement_policy` (Go); **G6** `vmctl checkpoint command-hash` (Go); **G5** observation payloads; **G8** continuity probe; **G4** fault design note + root tests (no installer change yet) | none; no file overlap between them |
 | 2 | **G7** delivery/handoff payloads + real-systemd qualification against the units G2's installer emits; **G3** M5 install tool (needs G2 and G4's filesystem contract) | G2 (both), G4 (G3) |
 | 3 | **G14** transition chain driver | G5, G6, G7 |
+| 3b | **G15** transition-aware ordinary successor resume, compute release and collected-capture cleanup (helper Go) | none (done; in `REV_S` through G12) |
 | 4 | **G12** frozen review of `REV_S`; then **G9** `REV_T` and audit document | all Go and script PRs above |
 | 4b | **M5-H3 PR** (G3 re-size, **G16** minimal payloads) and **#496** (M5-H11 image on the data XFS, resolves G17); then a pins PR for G16 | G3 (merged) |
 | 5 | W1 (B, with the minimal candidate) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |

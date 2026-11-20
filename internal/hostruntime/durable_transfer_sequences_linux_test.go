@@ -519,4 +519,6 @@ var hjSequences = []hjSequence{
 		return hjOrdinaryCleanupFrom(f, c)
 	}},
 	{"reboot-retirement", hjRebootRetirement},
+	{"transition-collect", hjTransitionCollect},
+	{"transition-cleanup", hjTransitionCleanup},
 }

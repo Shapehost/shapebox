@@ -25,8 +25,13 @@ func transitionExecutionOnDiskFixture(t *testing.T, disposedPredecessor ...bool)
 
 func transitionExecutionOnDiskDecoratedFixture(t *testing.T, decorate func(Profile, *CheckpointTransitionEvidence, time.Time, string), disposedPredecessor ...bool) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
 	t.Helper()
+	return transitionExecutionOnDiskFixtureWith(t, checkpointFixtureOptions{}, decorate, disposedPredecessor...)
+}
+
+func transitionExecutionOnDiskFixtureWith(t *testing.T, opts checkpointFixtureOptions, decorate func(Profile, *CheckpointTransitionEvidence, time.Time, string), disposedPredecessor ...bool) (*PersistentManager, TransitionResumeResult, checkpoint.TransitionOwnership) {
+	t.Helper()
 	_, prepared := ownershipFixture(t)
-	p, s, old, _ := checkpointProjectionFixture(t, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
+	p, s, old, _ := checkpointProjectionFixtureWith(t, opts, filepath.Join(t.TempDir(), "owner"), "fleet-runtime-identity")
 	policy, evidence := transitionFixture()
 	if len(disposedPredecessor) > 1 && disposedPredecessor[1] {
 		bytes := []byte("audited transition terminal test executor")
@@ -154,6 +159,9 @@ func transitionExecutionOnDiskDecoratedFixture(t *testing.T, decorate func(Profi
 	status := observationFixture()
 	status.RuntimeProfile = &c.Manifest.Resources
 	status.RuntimeProfileSHA256 = c.Manifest.Resources.SHA256()
+	if opts.shape != nil {
+		status.Evidence.CgroupLimits = runtimeCgroupLimits(*opts.shape)
+	}
 	status.OperationID = c.Identity.OperationID
 	status.CommandSHA256 = c.SHA256()
 	status.ProfileSHA256 = c.ProfileSHA256

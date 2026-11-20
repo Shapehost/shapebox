@@ -307,11 +307,16 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 	// Canceled attempts retain their generation and checkpoint. This slice
 	// deliberately permits no replacement warm attempt after a durable fence.
 	stage = "manager_projection"
-	graph, err := readCheckpointProjection(ctx, m.p)
+	graph, err := readCheckpointSuccessorProjection(ctx, m.p)
 	if err != nil {
 		return zero, err
 	}
 	if len(graph.aborts) != 0 {
+		return zero, ErrRecoveryRequired
+	}
+	// A transition-consumed capture is never resumed again; only its settled
+	// successor is an ordinary checkpoint.
+	if _, consumed := graph.transitionOwners[c.Manifest.Source.SuspendOperationID]; consumed {
 		return zero, ErrRecoveryRequired
 	}
 	stage = "manager_compatibility"

@@ -150,8 +150,17 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 				ref := result.StoreDisposal()
 				current = &ref
 			}
-			retired, err := store.RetireTransition(ctx, pin.CheckpointID, pin.ManifestSHA256, owner.Resume, refs, current)
-			if err != nil {
+			// A retired owner was retired by K.2's collection or by this
+			// cleanup before a crash, either of which may also have unlinked
+			// its payload; a retirement replay would refuse that payload. It
+			// must be exactly what that retirement wrote, and the store then
+			// replays only a collection intent or receipt naming it.
+			retired := owner
+			if owner.Phase == "transition_retired" {
+				if !sameDisposalReferences(owner.PriorDisposals, refs) || (owner.TransitionDisposal == nil) != (current == nil) || current != nil && *owner.TransitionDisposal != *current {
+					return z, ErrRecoveryRequired
+				}
+			} else if retired, err = store.RetireTransition(ctx, pin.CheckpointID, pin.ManifestSHA256, owner.Resume, refs, current); err != nil {
 				return z, err
 			}
 			if _, err = store.CollectTransition(ctx, pin.CheckpointID, pin.ManifestSHA256, retired.SHA256()); err != nil {

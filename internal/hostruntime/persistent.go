@@ -232,7 +232,7 @@ func (m *PersistentManager) Inspect(ctx context.Context, id string) (PersistentS
 		}
 		return m.inspectLocked(ctx)
 	}
-	if graph, err := readCheckpointProjection(ctx, m.p); err != nil {
+	if graph, err := readCheckpointSuccessorProjection(ctx, m.p); err != nil {
 		return PersistentStatus{}, err
 	} else if graph.present {
 		if stopped, ok := graph.stopped[id]; ok {

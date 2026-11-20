@@ -79,7 +79,21 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 	defer unix.Close(root)
 	dir, e := unix.Openat2(root, relative, &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
 	if e == unix.ENOENT && replay {
-		return nil
+		if !removeDir {
+			// The backing's runtime tree is removed only by removePersistentOwned,
+			// whose replay fsyncs persistent-disks.
+			return nil
+		}
+		// An earlier attempt removed the directory, but its parent barrier may
+		// have failed or never run; a replay that reports success makes the
+		// removal durable first.
+		parentPath, _ := filepath.Split(relative)
+		parent, e := unix.Openat2(root, filepath.Clean(parentPath), &unix.OpenHow{Flags: unix.O_RDONLY | unix.O_DIRECTORY | unix.O_CLOEXEC, Resolve: unix.RESOLVE_BENEATH | unix.RESOLVE_NO_SYMLINKS | unix.RESOLVE_NO_XDEV})
+		if e != nil {
+			return e
+		}
+		defer unix.Close(parent)
+		return durableSyncDir(parent, "payload-dir-replay:"+filepath.Base(relative))
 	}
 	if e != nil {
 		return e
@@ -143,6 +157,7 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 			return e
 		}
 	}
+	gone := false
 	for _, file := range plan.Files {
 		if e = ctx.Err(); e != nil {
 			return e
@@ -150,6 +165,7 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 		var st unix.Stat_t
 		e = unix.Fstatat(dir, file.Name, &st, unix.AT_SYMLINK_NOFOLLOW)
 		if e == unix.ENOENT {
+			gone = true
 			continue
 		}
 		if e != nil || uint64(st.Dev) != file.Object.Device || st.Ino != file.Object.Inode || st.Nlink != 1 || st.Mode&unix.S_IFMT != unix.S_IFREG || st.Size != file.Artifact.Bytes {
@@ -159,6 +175,13 @@ func checkpointRemoveArtifactFiles(ctx context.Context, p Profile, relative stri
 			return e
 		}
 		if e = durableSyncDir(dir, "payload-dir:"+file.Name); e != nil {
+			return e
+		}
+	}
+	// A file an earlier attempt unlinked may still lack its directory barrier
+	// (the attempt failed at or before it). One barrier covers every such name.
+	if gone {
+		if e = durableSyncDir(dir, "payload-dir-replay"); e != nil {
 			return e
 		}
 	}

@@ -138,9 +138,16 @@ func (m *PersistentManager) CollectTransitionCheckpoint(ctx context.Context, c T
 		return z, err
 	}
 	defer store.Close()
-	owner, err := store.RetireTransition(ctx, c.Resume.Command.Manifest.CheckpointID, c.Resume.Command.ManifestSHA256, c.Resume.Command.ResumeIdentity(), c.PriorDisposals, nil)
-	if err != nil {
-		return z, err
+	// A retired owner was retired by this collector before a crash, which
+	// may also have unlinked part or all of its payload; a retirement replay
+	// would refuse that payload. transitionCollectMatches bound the projected
+	// owner to this command's exact retired form, and the store replays only
+	// a collection intent or receipt naming that owner.
+	owner := g.transitionOwners[c.Resume.Command.Manifest.Source.SuspendOperationID]
+	if owner.Phase != "transition_retired" {
+		if owner, err = store.RetireTransition(ctx, c.Resume.Command.Manifest.CheckpointID, c.Resume.Command.ManifestSHA256, c.Resume.Command.ResumeIdentity(), c.PriorDisposals, nil); err != nil {
+			return z, err
+		}
 	}
 	collection, err := store.CollectTransition(ctx, c.Resume.Command.Manifest.CheckpointID, c.Resume.Command.ManifestSHA256, owner.SHA256())
 	if err != nil {

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"os"
 	"path/filepath"
 	"strings"
@@ -14,6 +15,18 @@ import (
 )
 
 func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
+	t.Helper()
+	return checkpointProjectionFixtureWith(t, checkpointFixtureOptions{}, requested...)
+}
+
+// checkpointFixtureOptions change the fixture before any hash binds it. The
+// zero value is the legacy fixture.
+type checkpointFixtureOptions struct {
+	shape            *runtimeprofile.Shape // nil keeps runtimeprofile.Legacy()
+	profileArtifacts bool                  // the profile pins the source artifact hashes, as an installed helper's does
+}
+
+func checkpointProjectionFixtureWith(t *testing.T, opts checkpointFixtureOptions, requested ...string) (Profile, SuspendResult, ResumeCommand, func(checkpoint.Ownership)) {
 	t.Helper()
 	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
 	if parent == "" {
@@ -39,6 +52,12 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 	binaryHash := sha256.Sum256([]byte("cold launch immutable binary fixture"))
 	c.Source.FirecrackerSHA256 = hex.EncodeToString(binaryHash[:])
 	c.Source.JailerSHA256 = c.Source.FirecrackerSHA256
+	if opts.shape != nil {
+		c.Resources = *opts.shape
+		c.Source.RuntimeProfileSHA256 = opts.shape.SHA256()
+		manifest.Resources = *opts.shape
+		manifest.Artifacts.Memory.Bytes = opts.shape.MemoryMiB << 20
+	}
 
 	// Filesystem ownership/recovery fixtures bind the actual host incarnation
 	// when available, allowing Linux root replay to use the real death verifier.
@@ -57,6 +76,13 @@ func checkpointProjectionFixture(t *testing.T, requested ...string) (Profile, Su
 		p.UID = 61001
 		p.GID = 61001
 		p.PersistentNetworkMode = "isolated_no_nic"
+	}
+	if opts.profileArtifacts {
+		p.Kernel = Artifact{SHA256: c.Source.KernelSHA256}
+		p.RootFS = Artifact{SHA256: c.Source.RootFSSHA256}
+		p.DataDisk = Artifact{SHA256: c.Source.DataDiskSHA256}
+		p.Firecracker = Artifact{SHA256: c.Source.FirecrackerSHA256}
+		p.Jailer = Artifact{SHA256: c.Source.JailerSHA256}
 	}
 	c.Source.ProfileSHA256 = profileHash(p)
 	manifest.Source = c.ManifestSource()

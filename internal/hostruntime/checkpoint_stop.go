@@ -42,7 +42,7 @@ func (m *PersistentManager) stopCheckpointAuthorizedLocked(ctx context.Context, 
 	if e := ctx.Err(); e != nil {
 		return zero, e
 	}
-	g, e := readCheckpointProjection(ctx, m.p)
+	g, e := readCheckpointSuccessorProjection(ctx, m.p)
 	if e != nil {
 		return zero, e
 	}
