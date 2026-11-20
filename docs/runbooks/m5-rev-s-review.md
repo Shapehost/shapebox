@@ -357,7 +357,7 @@ The two drafts below are alternatives; the choice is M5-H1.
 > The frozen M5 candidate is
 > `REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c` (merge of #505). Its
 > independent review (G12) is `docs/runbooks/m5-rev-s-review.md` (PR
-> REVIEWPR):
+> 510):
 > - composition: all 35 required merges are ancestors;
 > - build, vet and gofmt are clean;
 > - full Go, PostgreSQL-integration, root hostruntime, Python and Node
@@ -382,7 +382,7 @@ The two drafts below are alternatives; the choice is M5-H1.
 >
 > The frozen M5 candidate
 > `REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c` was reviewed
-> independently in PR REVIEWPR (`docs/runbooks/m5-rev-s-review.md`): all
+> independently in PR 510 (`docs/runbooks/m5-rev-s-review.md`): all
 > required merges present, full test matrix, verdict APPROVE WITH
 > CONDITIONS. Superseded by that review and by the M5 lab02 installed proof
 > (`docs/runbooks/m5-lab02-installed-transition.md`). The branch itself
