@@ -12,8 +12,10 @@
 #   every mutating API): pool-list, pool-dumpxml, dumpxml, domstate --reason,
 #   domblkerror. Domains are named by UUID (lab01 and lab02, pinned below) and
 #   their XML name and UUID must match;
-# - `qemu-img info -U --output=json` (force-share: opens the image read-only and
-#   takes no lock, so it works while the domains run);
+# - `qemu-img info -U -f <driver type> --output=json` (force-share: opens the
+#   image read-only and takes no lock, so it works while the domains run; the
+#   format comes from the domain's <driver type>, raw or qcow2, so qemu-img never
+#   probes guest-written bytes for a format);
 # - `df -B1 --output=...` and os.stat (metadata only).
 # It writes nothing on the parent, starts no service and changes no domain.
 #
@@ -31,9 +33,12 @@
 # - raw: remaining growth = max(0, virtual - allocated), where virtual = st_size;
 # - qcow2 with no backing file and no internal snapshot: remaining growth =
 #   max(0, virtual + metadata allowance - allocated), with the allowance
-#   2 * roundup(clusters * 8, cluster) + 8 * cluster, an upper bound on L2 tables,
-#   refcount blocks (up to 64-bit refcounts), the L1 and refcount tables and the
-#   header; a backing chain or internal snapshot is not modelled (refused);
+#   roundup(clusters * l2_entry, cluster) + roundup(clusters * 8, cluster) +
+#   8 * cluster (l2_entry 8, or 16 with extended L2), an upper bound on L2
+#   tables, refcount blocks (up to 64-bit refcounts), the L1 and refcount tables
+#   and the header; a backing chain, internal snapshot, external data file,
+#   persistent bitmap or corrupt image is not modelled (refused);
+# - a <transient/> disk (its writes go to an overlay elsewhere) is refused;
 # - a cdrom or <readonly/> disk grows by 0;
 # - per filesystem: margin = df avail - sum of the remaining growth of the
 #   writable images on it; `margin_bytes` is the smallest such margin over every
@@ -84,7 +89,12 @@ DRIVER_VALUES = {
 }
 # What QEMU does on a failed write or read for each libvirt policy. With no
 # attribute libvirt passes nothing, and QEMU's block backend defaults apply:
-# writes `enospc` (pause the VM on ENOSPC, report any other error), reads `report`.
+# writes `enospc` (pause the VM on ENOSPC, report any other error), reads `report`
+# (QEMU 10.2.1 block/block-backend.c:368-369, applied through
+# hw/block/block.c:245). libvirt passes an unset rerror_policy as the
+# error_policy value unless error_policy is `enospc` (libvirt 12.0.0
+# src/qemu/qemu_command.c:1533-1541), so the effective read policy is
+# rerror_policy, else error_policy when it is stop, report or ignore, else unset.
 WRITE_ACTION = {'unset': 'pause_on_enospc', 'enospc': 'pause_on_enospc', 'stop': 'pause_on_any_error',
                 'report': 'guest_io_error', 'ignore': 'ignored'}
 READ_ACTION = {'unset': 'guest_io_error', 'report': 'guest_io_error', 'stop': 'pause_on_any_error',
@@ -111,11 +121,14 @@ def clean(value, pattern):
     return 'invalid'
 
 
+ENV = dict(os.environ, LC_ALL='C', LANG='C')  # untranslated virsh output
+
+
 def run(argv):
     """Run one read-only command; return its stdout or None (and record why)."""
     try:
         r = subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE, timeout=TIMEOUT_S)
+                           stderr=subprocess.PIPE, timeout=TIMEOUT_S, env=ENV)
     except subprocess.TimeoutExpired:
         problem('timeout_' + os.path.basename(argv[0]))
         return None
@@ -340,8 +353,9 @@ def observe_disk(role, disk, devs):
     out('driver role=%s target=%s %s' % (role, target, ' '.join('%s=%s' % (a, driver[a]) for a in DRIVER_ATTRS)))
     if role == 'lab02' and device == 'disk':
         ep, rp = driver['error_policy'], driver['rerror_policy']
+        rp_effective = ep if rp == 'unset' and ep in ('stop', 'report', 'ignore', 'invalid') else rp
         out('lab02_disk_error_policy target=%s error_policy=%s write_error_action=%s rerror_policy=%s read_error_action=%s' % (
-            target, ep, WRITE_ACTION.get(ep, 'invalid'), rp, READ_ACTION.get(rp, 'invalid')))
+            target, ep, WRITE_ACTION.get(ep, 'invalid'), rp, READ_ACTION.get(rp_effective, 'invalid')))
     if device not in ('disk', 'cdrom'):
         problem(role + '_unmodeled_device')
         out(head + ' unmodeled')
@@ -352,6 +366,10 @@ def observe_disk(role, disk, devs):
     if dtype != 'file':
         problem(role + '_unmodeled_disk_type')
         out(head + ' unmodeled')
+        return []
+    if disk.find('transient') is not None and not readonly:
+        problem(role + '_transient_disk')
+        out(head + ' unmodeled_transient')
         return []
     path = clean(raw_path or '', PATH_RE)
     if path == 'invalid':
@@ -368,7 +386,16 @@ def observe_disk(role, disk, devs):
     devs.setdefault(st.st_dev, path)
     allocated = st.st_blocks * 512
     apparent = st.st_size
-    info_text = run(['qemu-img', 'info', '-U', '--output=json', path])
+    # The format is the domain's, never probed from the (guest-written) contents.
+    if driver['type'] not in ('raw', 'qcow2'):
+        if readonly:
+            out(head + ' format=%s readonly=yes allocated_bytes=%d apparent_bytes=%d remaining_growth_bytes=0 '
+                'model=readonly qemu_img=skipped dev=%s path=%s' % (driver['type'], allocated, apparent, devname(st.st_dev), path))
+            return []
+        problem(role + '_unmodeled_format')
+        out(head + ' format=%s model=unmodeled_format path=%s' % (driver['type'], path))
+        return []
+    info_text = run(['qemu-img', 'info', '-U', '-f', driver['type'], '--output=json', path])
     info = None
     if info_text is not None:
         try:
@@ -384,12 +411,12 @@ def observe_disk(role, disk, devs):
     cluster = info.get('cluster-size')
     snapshots = info.get('snapshots') or []
     backing = info.get('backing-filename') or info.get('full-backing-filename')
-    if not isinstance(virtual, int) or virtual < 0 or not isinstance(snapshots, list):
+    if type(virtual) is not int or virtual < 0 or not isinstance(snapshots, list):
         problem(role + '_qemu_img_invalid')
         virtual = -1
     growth = 0
     model = 'readonly' if readonly else fmt
-    if driver['type'] not in (fmt, 'unset'):
+    if driver['type'] != fmt:
         problem(role + '_format_mismatch')
     if virtual < 0:
         model = 'invalid'
@@ -400,18 +427,40 @@ def observe_disk(role, disk, devs):
             problem(role + '_raw_size_mismatch')
         growth = max(0, virtual - allocated)
     elif fmt == 'qcow2':
+        spec = info.get('format-specific')
+        data = spec.get('data') if isinstance(spec, dict) and spec.get('type') == 'qcow2' else None
+        if not isinstance(data, dict):
+            data = {}
+            problem(role + '_qcow2_info_invalid')
+            model = 'invalid'
+        refcount_bits = data.get('refcount-bits')
+        extended_l2 = data.get('extended-l2', False)
+        if (type(refcount_bits) is not int or refcount_bits < 1 or refcount_bits > 64
+                or refcount_bits & (refcount_bits - 1) or extended_l2 not in (True, False)):
+            problem(role + '_qcow2_info_invalid')
+            model = 'invalid'
+        if data.get('data-file') is not None:
+            problem(role + '_qcow2_external_data_file')
+            model = 'unmodeled_data_file'
+        if data.get('bitmaps'):
+            problem(role + '_qcow2_bitmaps')
+            model = 'unmodeled_bitmaps'
+        if data.get('corrupt') is True:
+            problem(role + '_qcow2_corrupt')
+            model = 'invalid'
         if backing:
             problem(role + '_backing_chain')
             model = 'unmodeled_backing_chain'
         if snapshots:
             problem(role + '_internal_snapshots')
             model = 'unmodeled_snapshots'
-        if not isinstance(cluster, int) or cluster < 512 or cluster & (cluster - 1):
+        if type(cluster) is not int or cluster < 512 or cluster & (cluster - 1):
             problem(role + '_qcow2_cluster_invalid')
             model = 'invalid'
         else:
             clusters = -(-virtual // cluster)
-            allowance = 2 * roundup(clusters * 8, cluster) + 8 * cluster
+            l2_entry = 16 if extended_l2 is True else 8
+            allowance = roundup(clusters * l2_entry, cluster) + roundup(clusters * 8, cluster) + 8 * cluster
             growth = max(0, virtual + allowance - allocated)
     else:
         problem(role + '_unmodeled_format')

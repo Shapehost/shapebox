@@ -49,6 +49,8 @@ FAKE_VIRSH = r'''
 import json, os, sys
 cfg = json.load(open(os.environ['FAKE_PARENT']))
 open(cfg['log'], 'a').write(json.dumps(['virsh'] + sys.argv[1:]) + '\n')
+if os.environ.get('LC_ALL') != 'C':
+    sys.exit(94)
 a = sys.argv[1:]
 if a[:3] != ['-r', '-c', 'qemu:///system'] or len(a) < 4:
     sys.exit(97)
@@ -74,9 +76,12 @@ import json, os, sys
 cfg = json.load(open(os.environ['FAKE_PARENT']))
 open(cfg['log'], 'a').write(json.dumps(['qemu-img'] + sys.argv[1:]) + '\n')
 a = sys.argv[1:]
-if a[:3] != ['info', '-U', '--output=json'] or len(a) != 4 or a[3] not in cfg['qemu']:
+if os.environ.get('LC_ALL') != 'C':
+    sys.exit(94)
+if (a[:3] != ['info', '-U', '-f'] or a[3] not in ('raw', 'qcow2') or a[4] != '--output=json' or len(a) != 6
+        or a[5] not in cfg['qemu']):
     sys.exit(98)
-v = cfg['qemu'][a[3]]
+v = cfg['qemu'][a[5]]
 if isinstance(v, str):
     sys.stdout.write(v)
 else:
@@ -88,9 +93,11 @@ import json, os, sys
 cfg = json.load(open(os.environ['FAKE_PARENT']))
 open(cfg['log'], 'a').write(json.dumps(['df'] + sys.argv[1:]) + '\n')
 a = sys.argv[1:]
+if os.environ.get('LC_ALL') != 'C':
+    sys.exit(94)
 if a[:2] != ['-B1', '--output=source,fstype,size,used,avail,target'] or len(a) != 3:
     sys.exit(98)
-d = cfg['df']
+d = cfg.get('df_by_path', {}).get(a[2], cfg['df'])
 if d.get('rc'):
     sys.exit(d['rc'])
 print('Filesystem              Type     1B-blocks         Used        Avail Mounted on')
@@ -120,6 +127,10 @@ if mode == 'canned':
 payload = sys.stdin.buffer.read()
 open(cfg['received'], 'wb').write(payload)
 os.environ['PATH'] = cfg['fakes'] + ':/usr/bin:/bin'
+# As if the Mac's ssh_config sent its locale (SendEnv LANG LC_*): the payload must
+# run its tools under LC_ALL=C itself.
+os.environ.pop('LC_ALL', None)
+os.environ['LANG'] = 'de_DE.UTF-8'
 r, w = os.pipe()
 pid = os.fork()
 if pid == 0:
@@ -219,7 +230,8 @@ class Parent:
         if info['format'] == 'qcow2' and isinstance(info.get('cluster-size'), int) and info['cluster-size'] > 0:
             c = info['cluster-size']
             clusters = -(-v // c)
-            return max(0, v + 2 * (-(-(clusters * 8) // c) * c) + 8 * c - alloc)
+            l2 = 16 if info.get('format-specific', {}).get('data', {}).get('extended-l2') is True else 8
+            return max(0, v + (-(-(clusters * l2) // c) * c) + (-(-(clusters * 8) // c) * c) + 8 * c - alloc)
         return max(0, v - alloc)
 
     def total_growth(self):
@@ -340,7 +352,8 @@ class Pass(unittest.TestCase):
         self.assertEqual((p.tmp / 'received.py').read_bytes(), PAYLOAD.read_bytes())
         self.assertEqual(stat.S_IMODE(os.stat(str(p.evidence)).st_mode), 0o700)
         names = sorted(os.listdir(str(p.evidence)))
-        self.assertEqual(names, ['parent-capacity.txt', 'request.txt', 'result.txt', 'ssh-stderr.txt'])
+        self.assertEqual(names, ['observe.py', 'parent-capacity.txt', 'request.txt', 'result.txt', 'ssh-stderr.txt'])
+        self.assertEqual((p.evidence / 'observe.py').read_bytes(), PAYLOAD.read_bytes())
         for n in names:
             self.assertEqual(stat.S_IMODE(os.stat(str(p.evidence / n)).st_mode), 0o600, n)
         self.assertEqual((p.evidence / 'result.txt').read_text(), r.stdout)
@@ -364,7 +377,9 @@ class Pass(unittest.TestCase):
                 self.assertIn(c[4], VIRSH_COMMANDS)
                 seen.add(c[4])
             elif c[0] == 'qemu-img':
-                self.assertEqual(c[1:4], ['info', '-U', '--output=json'])
+                # never a probe: the format is the domain's <driver type>
+                want = 'qcow2' if c[-1] in (str(p.images['lab01_vda']), str(p.images['lab02_vda'])) else 'raw'
+                self.assertEqual(c[1:], ['info', '-U', '-f', want, '--output=json', c[-1]])
             elif c[0] == 'df':
                 self.assertEqual(c[1:3], ['-B1', '--output=source,fstype,size,used,avail,target'])
             else:
@@ -406,6 +421,19 @@ class Pass(unittest.TestCase):
         self.assertNotIn(':=', src)
         self.assertNotIn('capture_output', src)
         self.assertNotIn('text=True', src)
+
+    def test_wrapper_sends_the_rehashed_copy(self):
+        # The bytes sent are the evidence copy whose hash was rechecked, never the
+        # source file again (which could change between the check and the send; a
+        # race a test cannot time, so the form is checked here).
+        src = WRAPPER.read_text()
+        self.assertEqual(src.count('<"$SENT" >"$E/parent-capacity.txt"'), 1)
+        self.assertNotIn('<"$PAYLOAD"', src)
+        copy = src.index('/bin/cp "$PAYLOAD" "$SENT"')
+        rehash = src.index('GOT=$(/usr/bin/shasum -a 256 "$SENT"')
+        check = src.index('[ "$GOT" = "$WANT" ]', rehash)
+        self.assertLess(copy, rehash)
+        self.assertLess(check, src.index('exec ssh'))
 
     def test_wrapper_parses_under_bash_32(self):
         r = subprocess.run([BASH, '-n', str(WRAPPER)], capture_output=True, text=True)
@@ -497,11 +525,66 @@ class Problems(unittest.TestCase):
 
     def test_unmodeled_format(self):
         p = Parent(self)
-        p.qemu[str(p.images['lab02_vdb'])]['format'] = 'vmdk'
-        p.lab02_driver = ''
         p.lab02_extra_disks = [disk_xml('vdc', p.images['lab01_sda'], 'vmdk')]
-        p.qemu[str(p.images['lab01_sda'])] = dict(p.qemu[str(p.images['lab01_sda'])], format='vmdk')
-        self.fails(p, 'lab02_unmodeled_format')
+        r = self.fails(p, 'lab02_unmodeled_format')
+        self.assertIn('target=vdc device=disk type=file format=vmdk model=unmodeled_format', r.stdout)
+        self.assertNotIn(['qemu-img', 'info', '-U', '-f', 'vmdk'], [c[:5] for c in p.calls()])
+        self.assertEqual([c for c in p.calls() if c[0] == 'qemu-img' and c[-1] == str(p.images['lab01_sda'])
+                          and c[4] != 'raw'], [])
+
+    def test_unset_driver_type_is_not_probed(self):
+        p = Parent(self)
+        p.lab02_extra_disks = [disk_xml('vdc', p.images['lab01_sda']).replace(" type='raw'", '')]
+        r = self.fails(p, 'lab02_unmodeled_format')
+        self.assertIn('target=vdc device=disk type=file format=unset model=unmodeled_format', r.stdout)
+        self.assertEqual(sum(1 for c in p.calls() if c[0] == 'qemu-img'), 6)
+
+    def test_readonly_other_format_skips_qemu_img(self):
+        p = Parent(self)
+        p.lab02_extra_disks = [disk_xml('sdb', p.images['lab01_sda'], 'iso', device='cdrom', readonly=True)]
+        r = p.run()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        sdb = [d for d in kv(r.stdout, 'disk ') if 'role=lab02 target=sdb' in d][0]
+        self.assertEqual(field(sdb, 'qemu_img'), 'skipped')
+        self.assertEqual(field(sdb, 'remaining_growth_bytes'), '0')
+        self.assertEqual(sum(1 for c in p.calls() if c[0] == 'qemu-img'), 6)
+
+    def test_transient_disk(self):
+        p = Parent(self)
+        p.lab02_extra_disks = [disk_xml('vdc', p.images['lab01_sda']).replace('<backingStore/>', '<transient/>')]
+        r = self.fails(p, 'lab02_transient_disk')
+        self.assertIn('target=vdc device=disk type=file unmodeled_transient', r.stdout)
+
+    def test_qcow2_extended_l2_allowance(self):
+        p = Parent(self)
+        p.qemu[str(p.images['lab02_vda'])]['format-specific']['data']['extended-l2'] = True
+        r = p.run()
+        self.assertEqual(r.returncode, 0, r.stdout)
+        vda = [d for d in kv(r.stdout, 'disk ') if 'role=lab02 target=vda' in d][0]
+        clusters = (24 * GIB) // 65536
+        alloc = os.stat(str(p.images['lab02_vda'])).st_blocks * 512
+        want = 24 * GIB + clusters * 16 + clusters * 8 + 8 * 65536 - alloc
+        self.assertEqual(int(field(vda, 'remaining_growth_bytes')), want)
+        self.assertEqual(p.growth('lab02_vda'), want)
+
+    def test_qcow2_unmodeled_features(self):
+        cases = ((('data-file', 'data.bin'), 'lab02_qcow2_external_data_file'),
+                 (('bitmaps', [{'name': 'b', 'granularity': 65536, 'flags': ['auto']}]), 'lab02_qcow2_bitmaps'),
+                 (('corrupt', True), 'lab02_qcow2_corrupt'),
+                 (('refcount-bits', 128), 'lab02_qcow2_info_invalid'),
+                 (('refcount-bits', 3), 'lab02_qcow2_info_invalid'),
+                 (('refcount-bits', True), 'lab02_qcow2_info_invalid'),
+                 (('extended-l2', 'yes'), 'lab02_qcow2_info_invalid'))
+        for (key, value), token in cases:
+            p = Parent(self)
+            p.qemu[str(p.images['lab02_vda'])]['format-specific']['data'][key] = value
+            self.fails(p, token)
+        p = Parent(self)
+        del p.qemu[str(p.images['lab02_vda'])]['format-specific']
+        self.fails(p, 'lab02_qcow2_info_invalid')
+        p = Parent(self)
+        p.qemu[str(p.images['lab02_vda'])]['format-specific']['type'] = 'raw'
+        self.fails(p, 'lab02_qcow2_info_invalid')
 
     def test_raw_size_mismatch(self):
         p = Parent(self)
@@ -616,6 +699,42 @@ class Problems(unittest.TestCase):
         p.cfg_extra['pools'] = {'-bad name': '<pool/>'}
         self.fails(p, 'invalid_pool_name')
 
+    def test_smallest_filesystem_margin_decides(self):
+        # A pool on a second filesystem (another st_dev than the temporary
+        # directory; on the Mac the APFS Preboot volume) with little free space
+        # and no image: its margin is the smallest and fails the threshold.
+        p = Parent(self)
+        p.write()
+        cfg = json.loads((p.tmp / 'parent.json').read_text())
+        pools = dict(cfg['pools'])
+        other = '/System/Volumes/Preboot'
+        if not os.path.isdir(other) or os.stat(other).st_dev == os.stat(str(p.tmp)).st_dev:
+            self.skipTest('no second filesystem with a normal st_dev')
+        pools['scratch'] = "<pool type='dir'><target><path>%s</path></target></pool>" % other
+        p.cfg_extra['pools'] = pools
+        p.cfg_extra['df_by_path'] = {other: {'source': '/dev/disk3s2', 'fstype': 'apfs', 'size': 20 * GIB,
+                                             'used': 10 * GIB, 'avail': 10 * GIB, 'target': other}}
+        r = self.fails(p, 'margin_below_threshold')
+        self.assertEqual(len(kv(r.stdout, 'fs_margin ')), 2, r.stdout)
+        self.assertIn('margin_bytes=%d margin_gib=10.0\n' % (10 * GIB), r.stdout)
+
+    def test_dotdot_component_is_invalid(self):
+        p = Parent(self)
+        target = p.p2 / 'sub'
+        target.mkdir()
+        p.lab02_extra_disks = [disk_xml('vdc', '%s/sub/../data.raw' % p.p2)]
+        r = self.fails(p, 'lab02_invalid_disk_path')
+        self.assertIn('target=vdc device=disk type=file path=invalid', r.stdout)
+
+    def test_overlong_line_is_cut_and_fails(self):
+        # A read-only disk grows by 0 whatever its size, so an absurd virtual size
+        # from qemu-img reaches the printed line: it is cut and fails the check.
+        p = Parent(self)
+        p.qemu[str(p.images['lab02_sda'])]['virtual-size'] = 10 ** 400
+        r = self.fails(p, 'line_truncated')
+        for line in r.stdout.splitlines():
+            self.assertLessEqual(len(line), 600)
+
     def test_df_unreadable_and_mount_mismatch(self):
         p = Parent(self)
         p.write()
@@ -627,11 +746,16 @@ class Problems(unittest.TestCase):
         self.fails(p, 'df_mount_mismatch')
 
     def test_error_policies(self):
-        cases = {"error_policy='stop'": ('stop', 'pause_on_any_error', 'unset', 'guest_io_error'),
+        # An unset rerror_policy takes error_policy's value unless that is enospc
+        # (libvirt 12.0.0 src/qemu/qemu_command.c:1533-1541).
+        cases = {"error_policy='stop'": ('stop', 'pause_on_any_error', 'unset', 'pause_on_any_error'),
+                 "error_policy='report'": ('report', 'guest_io_error', 'unset', 'guest_io_error'),
+                 "error_policy='ignore'": ('ignore', 'ignored', 'unset', 'ignored'),
+                 "error_policy='stop' rerror_policy='report'": ('stop', 'pause_on_any_error', 'report', 'guest_io_error'),
                  "error_policy='report' rerror_policy='stop'": ('report', 'guest_io_error', 'stop', 'pause_on_any_error'),
                  "error_policy='ignore' rerror_policy='ignore'": ('ignore', 'ignored', 'ignore', 'ignored'),
                  "error_policy='enospc'": ('enospc', 'pause_on_enospc', 'unset', 'guest_io_error'),
-                 "error_policy='%s'" % SECRET: ('invalid', 'invalid', 'unset', 'guest_io_error'),
+                 "error_policy='%s'" % SECRET: ('invalid', 'invalid', 'unset', 'invalid'),
                  "error_policy='weird' rerror_policy='enospc'": ('invalid', 'invalid', 'invalid', 'invalid'),
                  "discard='%s' detect_zeroes='unmap'" % SECRET: ('unset', 'pause_on_enospc', 'unset', 'guest_io_error')}
         for attrs, (ep, wa, rp, ra) in cases.items():
@@ -768,6 +892,15 @@ class Wrapper(unittest.TestCase):
         self.assertLess(len(r.stdout), 2000)
         r = self.canned('y\n' * 401 + self.good_lines())
         self.assertIn('mac_check=fail:output_oversize', r.stdout)
+
+    def test_output_files_are_capped(self):
+        r = self.canned('z' * (3 << 20) + '\n' + self.good_lines())
+        self.assertEqual(r.returncode, 1, r.stdout)
+        self.assertEqual(r.stdout.splitlines()[-1], 'parent_capacity_ok=false')
+        self.assertIn('mac_check=fail:ssh_exit_', r.stdout)
+        self.assertLess(len(r.stdout), 2000)
+        ev = Path([x for x in r.stdout.splitlines() if x.startswith('evidence=')][0].split('=', 1)[1])
+        self.assertLessEqual(os.stat(str(ev / 'parent-capacity.txt')).st_size, 1 << 20)
 
     def test_control_bytes_are_masked(self):
         r = self.canned('note=\x1b[31mred\x07\n' + self.good_lines())

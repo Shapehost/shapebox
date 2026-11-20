@@ -579,7 +579,7 @@ separate observer [G19].
 
 It sends the pinned `observe.py` once over the same strict SSH path as
 `parent-observe.py` and runs only read-only commands on the parent
-(`virsh -r`, `qemu-img info -U`, `df`, `stat`;
+(`virsh -r`, `qemu-img info -U -f <driver type>`, `df`, `stat`;
 [README](../../scripts/lab/m5_parent_capacity/README.md)). It prints `df` of the
 filesystems holding the libvirt pools, each lab01/lab02 disk image's virtual size,
 allocated size and remaining possible growth, the domains' state and disk errors,
@@ -619,7 +619,11 @@ for that reason.
 QEMU applies the disk's `error_policy` (writes) and `rerror_policy` (reads) when
 a request to the image file fails on the parent. A full parent filesystem makes
 **writes** that need a new block fail with `ENOSPC`; reads allocate nothing, so
-`rerror_policy` does not matter for capacity and is only recorded.
+`rerror_policy` does not matter for capacity and is only recorded (an unset
+`rerror_policy` takes `error_policy`'s value unless that is `enospc`: libvirt
+12.0.0 `src/qemu/qemu_command.c:1533-1541`). The unset default below is QEMU's
+block backend's (`werror=enospc`, `rerror=report`: QEMU 10.2.1, the Ubuntu 26.04
+version, `block/block-backend.c:368-369`, applied through `hw/block/block.c:245`).
 
 | lab02 `vdb` `error_policy` (printed) | `write_error_action` | What happens when the parent is full | For M5 |
 | --- | --- | --- | --- |
@@ -1759,6 +1763,23 @@ file is its whole closure.
   "image filesystem unobserved" guard) was removed as dead code. The G5, G7,
   G14, minimal, fault and disk-survey suites pass on the Mac, and the G3 suite
   passes on Python 3.12.
+- G19 independent review (20 November), no lab access. Fixes, each with tests:
+  `qemu-img info` is given the domain's `<driver type>` (`-f raw|qcow2`) instead
+  of probing the guest-written contents for a format; a writable disk with another
+  or no driver type is refused without opening it. `read_error_action` follows
+  libvirt's inheritance of an unset `rerror_policy` from `error_policy`. qcow2
+  extended L2 (16-byte entries) is modelled, and an external data file, a
+  persistent bitmap, a corrupt image or a `<transient/>` disk is refused. Tools
+  run under `LC_ALL=C`. The wrapper sends the evidence copy of the payload whose
+  hash it rechecked, and caps SSH's stdout and stderr files at 1 MiB each.
+  `test_m5_parent_capacity.py` (58 tests) passes under `/usr/bin/python3` 3.9.6
+  and `/bin/bash` 3.2.57. 45 mutations of the payload and the wrapper were run
+  (the PR's mutation categories plus one per fix). 4 survived the review's suite:
+  line truncation, the smallest margin over two filesystems, a `..` path
+  component, and sending the source instead of the rechecked copy. The last
+  needs a race to observe, so its test checks the wrapper's form. Tests were
+  added for all 4, and all 45 now fail the suite. The G5, G7, G14, minimal, fault and
+  disk-survey suites pass on the Mac, and the G3 suite passes on Python 3.12.
 
 ## Minimal profile revision (19 November)
 

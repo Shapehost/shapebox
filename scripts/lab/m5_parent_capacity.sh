@@ -14,9 +14,12 @@
 # Before sending it refuses (exit 2, nothing sent) unless: the evidence directory
 # is absolute, does not exist and its parent does; the payload's SHA-256 equals the
 # second argument (its pin row); the threshold is an integer GiB in 1..9999 with no
-# leading zero (default 30). The evidence directory (0700) receives the raw payload
-# output (parent-capacity.txt), SSH's stderr (ssh-stderr.txt), the request
-# (request.txt) and this script's own output (result.txt), each 0600.
+# leading zero (default 30). The evidence directory (0700) receives the copy of
+# the payload that is sent (observe.py, re-hashed after the copy, so the bytes
+# sent are the bytes checked), the raw payload output (parent-capacity.txt), SSH's
+# stderr (ssh-stderr.txt), the request (request.txt) and this script's own output
+# (result.txt), each 0600. SSH's stdout and stderr files are each capped at
+# 1 MiB (ulimit -f); a larger output stops SSH and fails the check.
 #
 # After the call it checks the output on the Mac: at most 65536 bytes and 400
 # lines; exactly one threshold_bytes= equal to the request, one margin_bytes= and
@@ -79,6 +82,10 @@ GOT=$(/usr/bin/shasum -a 256 "$PAYLOAD" | /usr/bin/cut -c1-64)
 
 umask 077
 /bin/mkdir "$E" || refuse evidence_dir_create_failed
+SENT=$E/observe.py
+/bin/cp "$PAYLOAD" "$SENT" || refuse payload_copy_failed
+GOT=$(/usr/bin/shasum -a 256 "$SENT" | /usr/bin/cut -c1-64)
+[ "$GOT" = "$WANT" ] || refuse "payload_sha256_mismatch got=$GOT"
 REMOTE="python3 -I -B - $TB"
 {
 	printf 'parent=%s\n' "$PARENT"
@@ -88,10 +95,13 @@ REMOTE="python3 -I -B - $TB"
 	printf 'started_at=%s\n' "$(/bin/date -u +%Y-%m-%dT%H:%M:%SZ)"
 } >"$E/request.txt"
 
-ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
-	-o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
-	-o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes \
-	"$PARENT" "$REMOTE" <"$PAYLOAD" >"$E/parent-capacity.txt" 2>"$E/ssh-stderr.txt" &
+(
+	ulimit -f 1024 || exit 125
+	exec ssh -T -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=10 \
+		-o ServerAliveInterval=10 -o ServerAliveCountMax=3 \
+		-o ForwardAgent=no -o ForwardX11=no -o ClearAllForwardings=yes \
+		"$PARENT" "$REMOTE"
+) <"$SENT" >"$E/parent-capacity.txt" 2>"$E/ssh-stderr.txt" &
 SSH_PID=$!
 (
 	trap 'kill -TERM "$SLEEP_PID" 2>/dev/null; exit 0' TERM
@@ -106,7 +116,7 @@ wait "$SSH_PID"
 SSH_RC=$?
 kill -TERM "$WATCH_PID" 2>/dev/null
 wait "$WATCH_PID" 2>/dev/null
-/bin/chmod 600 "$E"/*.txt
+/bin/chmod 600 "$E"/*.txt "$SENT"
 
 O=$E/parent-capacity.txt
 check=pass
