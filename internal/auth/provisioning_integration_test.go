@@ -196,6 +196,10 @@ func TestProvisioningRevocationWhileWaitingCannotReplay(t *testing.T) {
 	if _, e = tx.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE token_hash=$1`, hash); e != nil {
 		t.Fatal(e)
 	}
+	var holderPID int
+	if e = tx.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); e != nil {
+		t.Fatal(e)
+	}
 	ready := make(chan struct{})
 	done := make(chan error, 1)
 	go func() {
@@ -205,10 +209,12 @@ func TestProvisioningRevocationWhileWaitingCannotReplay(t *testing.T) {
 	}()
 	<-ready
 	// Wait until the request's PostgreSQL backend is actually blocked on our lock,
-	// rather than relying on a sleep that can miss the authorization race.
+	// rather than relying on a sleep that can miss the authorization race. Only
+	// this fixture's backends, blocked by tx: another test process's request
+	// waiting on its own session row must not count.
 	for {
 		var waiting bool
-		e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query LIKE 'SELECT id FROM auth_sessions WHERE token_hash=%')`).Scan(&waiting)
+		e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name=current_setting('application_name') AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE 'SELECT id FROM auth_sessions WHERE token_hash=%')`, holderPID).Scan(&waiting)
 		if e != nil {
 			t.Fatal(e)
 		}

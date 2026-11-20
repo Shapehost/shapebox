@@ -32,6 +32,10 @@ func TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots(t *testing.T) {
 	if _, e = tx.ExecContext(f.ctx, `LOCK TABLE auth_sessions IN ACCESS EXCLUSIVE MODE`); e != nil {
 		t.Fatal(e)
 	}
+	var holderPID int
+	if e = tx.QueryRowContext(f.ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); e != nil {
+		t.Fatal(e)
+	}
 	const forged = 40
 	statuses := make(chan int, forged)
 	var wg sync.WaitGroup
@@ -58,11 +62,14 @@ func TestOperationSSEUnauthenticatedRequestsNeverHoldStreamSlots(t *testing.T) {
 			statuses <- response.StatusCode
 		}()
 	}
-	// Wait until the forged requests are blocked inside authentication.
+	// Wait until the forged requests are blocked inside authentication: this
+	// fixture's backends (httpDatabase tags them with application_name) waiting
+	// on the table lock. Lock waiters of another test process sharing the
+	// database must not make up the count.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
-		if e = f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database()`).Scan(&waiting); e != nil {
+		if e = f.db.QueryRowContext(f.ctx, `SELECT count(*) FROM pg_stat_activity WHERE wait_event_type='Lock' AND datname=current_database() AND application_name=current_setting('application_name') AND $1=ANY(pg_blocking_pids(pid))`, holderPID).Scan(&waiting); e != nil {
 			t.Fatal(e)
 		}
 		if waiting >= forged/2 {

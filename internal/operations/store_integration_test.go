@@ -38,7 +38,14 @@ func database(t *testing.T) (*sql.DB, context.Context) {
 	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
+	// The pool gets its own copy of the configuration (stdlib.OpenDB copies it
+	// shallowly, so it would otherwise share RuntimeParams with the admin pool),
+	// tagged with application_name=schema: lock-wait observers must see only
+	// this fixture's backends, not those of another test process sharing the
+	// database.
+	config = config.Copy()
 	config.RuntimeParams["search_path"] = schema
+	config.RuntimeParams["application_name"] = schema
 	db := stdlib.OpenDB(*config)
 	db.SetMaxOpenConns(16)
 	t.Cleanup(func() {
@@ -212,15 +219,21 @@ func TestAckRejectsLeaseExpiredWhileWaitingOnRowLock(t *testing.T) {
 	if err = holder.QueryRowContext(ctx, "SELECT id FROM outbox_events WHERE id=$1 FOR UPDATE", event.ID).Scan(&locked); err != nil {
 		t.Fatal(err)
 	}
+	var holderPID int
+	if err = holder.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
 	finished := make(chan error, 1)
 	go func() { finished <- store.Ack(ctx, event.ID, event.Owner, event.Token) }()
-	// Observe the real server wait, rather than assuming goroutine scheduling.
+	// Observe the real server wait, rather than assuming goroutine scheduling:
+	// a backend of this fixture blocked by the holder. Another test process's
+	// outbox statement waiting on its own lock must not count.
 	deadline := time.Now().Add(time.Second)
 	for {
 		var waiting bool
 		if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity
-   WHERE datname=current_database() AND pid<>pg_backend_pid()
-   AND wait_event_type='Lock' AND query LIKE '%outbox_events%' AND query NOT LIKE '%pg_stat_activity%')`).Scan(&waiting); err != nil {
+   WHERE datname=current_database() AND application_name=current_setting('application_name') AND pid<>pg_backend_pid()
+   AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%outbox_events%' AND query NOT LIKE '%pg_stat_activity%')`, holderPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
