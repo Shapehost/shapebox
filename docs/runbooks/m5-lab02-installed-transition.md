@@ -1804,7 +1804,8 @@ The dependencies allow parallel dispatch:
   `checkpoint-transition-api.md` and `checkpoint-transition-admission.md`
   still say no admission or launch route exists; source registers both
   (`internal/httpapi/server.go:342`, `checkpoints.go:126-147`). Read
-  `checkpoint-transition-launch.md` as current.
+  `checkpoint-transition-launch.md` as current. **Resolved 20 November:** each
+  of the three headers now carries a dated status note pointing to it.
 - Transition user routes have no CP configuration gate; generic start still
   refuses v7 commands, and launch happens only through the explicit
   `node-agent checkpoint-transition-resume`.

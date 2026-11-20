@@ -1,5 +1,18 @@
 # Checkpoint transition authority and admission
 
+> **Status (updated 2026-11-20): the slice statement below is historical.** The
+> source now registers the transition admission route
+> (`POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-resume`,
+> `internal/httpapi/checkpoint_transition_recovery_request.go`), the node-side
+> `/v1/nodes/checkpoints/transition-*` authorization routes
+> (`internal/httpapi/checkpoints.go`) and the explicit
+> `node-agent checkpoint-transition-resume` launch command, plus the recovery,
+> disposal, cleanup and cancellation routes. Read
+> [checkpoint-transition-launch.md](checkpoint-transition-launch.md) as the
+> current description. None of this is installed transition evidence; that is
+> M5 execution-order step 5
+> ([runbook](runbooks/m5-lab02-installed-transition.md)).
+
 Current slice: migration 0050 and store methods record policy approval, protected
 evidence approval and node acknowledgement. There are no HTTP routes, node queue,
 execution grants, new assignments, machine-state changes or resource releases.
