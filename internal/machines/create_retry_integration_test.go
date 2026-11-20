@@ -50,10 +50,13 @@ func TestCreateCrashBeforeCommitLeavesNothingAndRetries(t *testing.T) {
 		_, _, e := f.s.Create(f.ctx, "operator", "project", key, f.template.ID)
 		done <- e
 	}()
+	// The stalled insert is this fixture's backend (admissionFixture tags them
+	// with application_name): another test process's stalled insert must not
+	// be picked, and so terminated, instead.
 	var pid int
 	deadline := time.Now().Add(10 * time.Second)
 	for {
-		e := f.db.QueryRowContext(f.ctx, `SELECT pid FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'INSERT INTO outbox_events%' AND pid<>pg_backend_pid()`).Scan(&pid)
+		e := f.db.QueryRowContext(f.ctx, `SELECT pid FROM pg_stat_activity WHERE wait_event='PgSleep' AND query LIKE 'INSERT INTO outbox_events%' AND application_name=current_setting('application_name') AND pid<>pg_backend_pid()`).Scan(&pid)
 		if e == nil {
 			break
 		}

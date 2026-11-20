@@ -39,7 +39,14 @@ func fixture(t *testing.T) (*Store, *sql.DB, context.Context) {
 	if _, err = adminDB.ExecContext(ctx, "CREATE SCHEMA "+schema); err != nil {
 		t.Fatal(err)
 	}
+	// The pool gets its own copy of the configuration (stdlib.OpenDB copies it
+	// shallowly, so it would otherwise share RuntimeParams with the admin pool),
+	// tagged with application_name=schema: lock-wait observers must see only
+	// this fixture's backends, not those of another test process sharing the
+	// database.
+	cfg = cfg.Copy()
 	cfg.RuntimeParams["search_path"] = schema
+	cfg.RuntimeParams["application_name"] = schema
 	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(8)
 	t.Cleanup(func() {
@@ -192,13 +199,19 @@ func TestRedeemExpiresAfterLockWait(t *testing.T) {
 	if err = holder.QueryRowContext(ctx, "SELECT id FROM enrollment_tickets WHERE id=$1 FOR UPDATE", ticket.ID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
+	var holderPID int
+	if err = holder.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
 	request := csr(t)
 	done := make(chan error, 1)
 	go func() { _, e := s.Redeem(ctx, ticket.Token, request); done <- e }()
 	deadline := time.Now().Add(time.Second)
 	for {
 		var waiting bool
-		if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE '%enrollment_tickets%' AND query NOT LIKE '%pg_stat_activity%')`).Scan(&waiting); err != nil {
+		// Only this fixture's backends, blocked by the holder: another test
+		// process's redemption waiting on its own ticket must not count.
+		if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name=current_setting('application_name') AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%enrollment_tickets%' AND query NOT LIKE '%pg_stat_activity%')`, holderPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {

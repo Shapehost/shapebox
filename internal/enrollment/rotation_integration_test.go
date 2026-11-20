@@ -154,12 +154,18 @@ func TestOverlapExpiresDuringNodeLockWait(t *testing.T) {
 	if err = holder.QueryRowContext(ctx, "SELECT id FROM nodes WHERE id=$1 FOR UPDATE", original.NodeID).Scan(&id); err != nil {
 		t.Fatal(err)
 	}
+	var holderPID int
+	if err = holder.QueryRowContext(ctx, "SELECT pg_backend_pid()").Scan(&holderPID); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan error, 1)
 	go func() { _, e := s.Heartbeat(ctx, old, 1, []byte(`{}`)); done <- e }()
 	deadline := time.Now().Add(time.Second)
 	for {
 		var waiting bool
-		if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND query LIKE '%nodes%' AND query NOT LIKE '%pg_stat_activity%')`).Scan(&waiting); err != nil {
+		// Only this fixture's backends, blocked by the holder: another test
+		// process's heartbeat waiting on its own node row must not count.
+		if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name=current_setting('application_name') AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%nodes%' AND query NOT LIKE '%pg_stat_activity%')`, holderPID).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting {
