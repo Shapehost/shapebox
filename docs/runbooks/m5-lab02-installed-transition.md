@@ -463,8 +463,8 @@ one is missing. None has a default.
 | **M5-H2** | Helper pair and policy: approve `REV_T` (G9) and the helper-pair audit document; the transition policy's `policy_id` (32 hex), `not_before`, `expires_at` (recommended: the W5 window plus 2 h, never more than 24 h), `allow_cgroup_recreation: true` (required: the handoff recreates the helper cgroup) and `audit_evidence_sha256` (the audit document's SHA-256) | B (pair), I.1 (policy) | the values, written by the approver; the delegate never chooses a policy ID or window |
 | **M5-H3** | Guest image and the capacity numbers that G3 computes. **Decided 19 November: `minimal`** ([B.3](#b3-guest-image-the-minimal-linux-candidate)); numbers as merged in G3 for the shape 1 / 512 + 512 / 3072 / 512: fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB ([derivation](#sizing-derivation)) | B.3, G3 | decided |
 | **M5-H4** | Approval (**amended 19 November**: option D of the [G4 design note](m5-g4-predecessor-fault.md), chosen by the user) of the injected predecessor fault: a temporary XFS project quota on exactly the machine's fleet directory `<workspace>/fleet/<OWNER>` on the G3 lab filesystem. `fault-quota-set.sh` sets that one directory's project ID to 46104 with `PROJINHERIT` and a project hard limit of half the resume's `memory_mib + disk_mib + 64`, right before F.3; `fault-quota-clear.sh` removes the limit and restores the directory's recorded project ID and flags byte for byte right after F.3. Nothing else on the filesystem, and no file or record of the product, is changed | F.2, F.3 | `approve` in writing |
-| **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
-| **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
+| **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window (W5's also names the G14 driver's `launch_allowance_s`, [rules](#the-g14-driver)) |
+| **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check, and a stop after I.4 but before I.5 reaches the node has no settlement yet ([G18](#gap-list-prerequisite-prs-in-order)); (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
 | **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
@@ -1082,16 +1082,91 @@ So:
    (for example, run the deliveries from one lab02-side payload).
 3. The driver checks the clock before each step and stops at a step boundary,
    without retry, if I.4 would be sent more than 7 minutes after I.3's prepare,
-   or if I.5 would start with less than the measured launch allowance plus
-   2 minutes left before `valid_until`. A stop before I.4 leaves no admission,
-   only an expired preparation (stop table). A stop between I.4 and I.5 leaves
-   an admitted transition that was never delivered; it is settled through the
-   typed `checkpoint-transition-terminal` `never_launched` and disposal phases
-   (G4's and G14's tests must show that path works after the target acceptance
-   has expired).
+   or if I.5 would start with less than one delivery plus the launch allowance
+   plus 2 minutes left before `valid_until`. A stop before I.4 leaves no
+   admission, only an expired preparation (stop table). It sends I.4 only if,
+   after the admission's and the command hash's own bounds, I.5 would still
+   start in time, so after a successful I.4 the I.5 check fails only if I.4 or
+   the command hash overran its bound or on a clock anomaly (a Mac that slept,
+   a clock step). A stop between I.4 and I.5 leaves an admitted transition that
+   was never delivered, and **that state has no typed settlement** (gap
+   [G18](#gap-list-prerequisite-prs-in-order), blocking W5; stop table row
+   `admitted_not_launched`).
 
 By hand, with IDs copied between `vmctl` outputs and payload variables, the
 chain does not reliably fit, so it is not run by hand.
+
+#### The G14 driver
+
+`scripts/lab/m5_transition_chain.py` runs on the Mac as `/usr/bin/python3 -I`
+(standard library only). Its exact rules, all checked against the Mac clock,
+which S1 binds to lab02's (±5 s) and I.3 to the CP's:
+
+| Before | Rule (else a typed stop at that boundary, nothing sent late) |
+| --- | --- |
+| `run` | the chain config, tool and payload pins and every recorded input below are valid; `3 × max(W3 delivery_wall_ms) + launch_allowance_s ≤ 600 s` (`w5_timing_no_go`, exit 2); the I.1 policy is valid for the next 15 minutes; `--gate h6e`; the vmctl profile has not used this run's request names; no earlier run under the work root sent an admission (then only its settlement may follow), and a run that stopped after sending anything needs `--after-review "<the review decision>"` |
+| S1 (selection) | `observe-qualification.sh STATE=…m5…`: lab02 boot ID unchanged; both guest clock lines within the Mac's send bracket ± 5 s; `newest_acceptance` is the node's current accepted challenge, `ready=true`, lane helper, running helper and node daemon all `HELPER_B`, not `SOURCE_CHALLENGE`; `pending_at_node=none` and no CP pending row; `valid_until` − `accepted_at` in (0, 901] s (the CP writes exactly 15 minutes, `internal/enrollment/qualification.go:165`) |
+| I.2 | the acceptance is at most 120 s old; `valid_until` − now ≥ every later step's bound (upload 60 s, vmctl 45 s each, command hash 15 s, each delivery at the current delivery cost) + one delivery + `launch_allowance_s` + 120 s |
+| I.3 prepare, accept | the same projection from that step; the acceptance must finish by prepare + 420 s and one vmctl bound before the preparation's `expires_at`; the CP's preparation time (`expires_at` − 9 min) within the prepare call's bracket ± 5 s |
+| I.4 | now ≤ prepare + 420 s; ≥ 45 s before `expires_at`; `valid_until` − now ≥ 45 + 15 + one delivery + `launch_allowance_s` + 120 s. The state file records `admission_sent` **before** the call |
+| I.5 | `valid_until` − now ≥ one delivery + `launch_allowance_s` + 120 s; after it, the delivery finished (Mac and guest clock) before `valid_until` |
+| every step | "now" is the run's start plus the **larger** of the wall and the monotonic time elapsed since (macOS stops the monotonic clock in sleep), so neither a sleep nor a wall-clock step makes a deadline look further away. Before I.2, I.3 and I.4 a wall/monotonic difference over 5 s stops the chain (`clock_anomaly`); before I.5 it is only recorded, because a stop there has no settlement (G18). A stopped gate leaves `steps/NN-gate-<step>.json` with its numbers |
+
+The delivery cost is the larger of (W3's measured `delivery_wall_ms` + S1's
+QGA round trip) and every chain delivery's Mac-side wall time so far.
+`launch_allowance_s` (60–600) is a W5 window input (M5-H5), at least the E.4
+suspend's wall time, which writes the same memory and disk sizes the launch
+copies.
+
+Every step is attempted once. A deliver.sh refusal (`refused:`, exit 2) is a
+clean stop; its exit 4 (the wrapper finished, the daemon is back, no pass) is
+a failed step; any other result, a QGA transport error or a timeout is
+**uncertain**. Before I.4 a failed step leaves no admission; an uncertain
+I.2/I.3 needs the wrapper's `--recover`. Any I.4 result other than a fresh,
+unreplayed admission is `admission_uncertain`; any I.5 result other than a
+pass or a deliver.sh refusal is `launch_uncertain`. The driver prints the stop,
+the settlement row and the IDs it needs; `status` prints them again later
+(also after the acceptance expired). Driver exit codes: 0 the chain passed;
+2 stopped or refused before anything that changes product or node state was
+sent; 3 stopped with a known state; 4 stopped with an uncertain outcome.
+
+Evidence, per run (`$E/chain/r<N>/`, 0700, files 0600): `state.json`
+(atomic, written before every mutating send), `steps/NN-<step>.json` (times,
+argv, exits, output hashes, IDs and every deadline check with its numbers),
+`files/` (the selectors, the prepare and admit inputs, the vmctl outputs, the
+composed payloads), `qga/` (the runner's evidence directories),
+`summary.json` and `evidence-index.json`. Request names and `WORK` names carry
+the run (`m5-<DAY>-r<N>-prepare`, `-transition`; `evidence-r<N>`,
+`accept-r<N>`, `launch-r<N>`, input `selectors-r<N>.json`), so a reviewed new
+run never replays an earlier admission key or reuses a work directory.
+
+The chain config `$P/chain.json` (0600, strict keys), written before W5 from
+recorded values only:
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `vmctl`, `vmctl_sha256` | `$V` and its B.2 hash |
+| `qga`, `qga_sha256`, `upload`, `upload_sha256` | `$Q`, `$U` and their full hashes (`47478b0b…`, `e0832e63…`; the driver refuses others outside a dry run) |
+| `origin`, `ca_file`, `admin_state_dir` | as `C` and `A` above (the state directory is only passed to vmctl) |
+| `project`, `machine`, `checkpoint`, `boot_id` | `<TARGET>`, `<MACHINE>`, `CHECKPOINT` (E.4), lab02's boot |
+| `db` (optional) | the M5 database, as for G5 |
+| `helper_b`, `artifact_policy_id` | `HELPER_B` (B.2), `POLICY_B` (H.4) |
+| `delivery_tool_sha256`, `delivery_day` | `DT`, `DAY_D` (F.0) |
+| `policy_input`, `policy_response` | `$P/policy.json` and `$E/policy.json` of I.1 |
+| `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line) |
+| `handoff_stage_output`, `handoff_run_output` | H.1's seal and H.2's run `output.txt` (`NODE_UNIT_B`, a completed handoff) |
+| `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt` (measured, passing) |
+| `launch_allowance_s` | the W5 approval's value |
+
+Dry run, on the Mac, before W5 (no lab access; fakes only; the fake QGA runner
+runs each composed payload, the real `deliver.sh` and
+`observe-qualification.sh`, up to their root check):
+
+```bash
+/usr/bin/python3 -I "$K/scripts/lab/testdata/m5_chain_fakes/make_dry_run.py" "$TOOLS/m5-chain-dry-run-$DAY"   # prints the three driver commands
+/usr/bin/python3 -B -m unittest discover -s "$K/scripts/lab" -p test_m5_transition_chain.py
+```
 
 I.1. Approve the transition policy (M5-H2), as the administrator:
 
@@ -1107,56 +1182,67 @@ I.1. Approve the transition policy (M5-H2), as the administrator:
 "$V" user checkpoint-transition-policy-approve "${C[@]}" "${A[@]}" --request m5-$DAY-policy --input-file "$P/policy.json" > "$E/policy.json"
 ```
 
-I.2. Evidence. Selectors (`version: 1`, `node_id`, `manifest` from E.4,
-`prior_ownership` = the F.5 `resume_retryable` ownership from `vmctl user
-checkpoint`'s `retry_ownership`, `policy` = I.1's, `source_challenge_id` =
-`SOURCE_CHALLENGE`, `target_challenge_id` = `TARGET_CHALLENGE` chosen as in
-[timing](#timing-of-i2i5) step 1). The steps below show what the G14 driver
-does at each step; they are not typed by hand:
+I.2–I.5. The chain, under **M5-H6(e)** (`--gate h6e`, given once, before
+I.2, for the whole chain). First the read-only check, any time before the
+window and again at its start (it sends nothing), then the run, once, and
+`status` after any stop:
 
 ```bash
-/usr/bin/python3 "$U" "$P/selectors.json" /opt/agents-cloud-lab/m5-delivery-${DT:0:8}-$DAY_D/inputs/selectors.json
-deliver deliver-evidence MODE=deliver WORK=evidence GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-evidence INPUT=selectors.json
+/usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" check --config "$P/chain.json"        # w5 go/no-go; check_exit=0
+caffeinate -i /usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" run --config "$P/chain.json" \
+  --work-root "$E/chain" --gate h6e > "$E/chain-run.txt"; echo "chain_exit=$?"
+/usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" status --work-root "$E/chain"
 ```
 
-Pass: `execution_authorized: false`, `evidence_sha256`, `policy_sha256` =
-the policy's typed hash. The helper itself verifies the protected captures,
-signed acceptances, capture order and fresh target observations; a refusal
-here is a stop.
+Pass: `chain_exit=0`, `phase=completed`, and every `steps/*.json` check `ok`.
+On any other exit, stop and follow the printed `settlement_row` (the
+[stop table](#settlement-and-stop-table)); never rerun the chain after an
+admission was sent, and never start a new run after a stop that sent anything
+without a review decision, recorded with `--after-review`. Record
+`TARGET_CHALLENGE`, `PREPARATION_ID`, `evidence_sha256`, the transition
+operation and `TRANSITION_SHA` from `summary.json`.
 
-I.3. Preparation and node acceptance:
+What the driver does at each step (the commands are the ones G5, G6 and G7
+define; none is typed by hand):
 
-```bash
-"$V" user checkpoint-transition-prepare "${C[@]}" "${A[@]}" --request m5-$DAY-prepare --project <TARGET> --machine <MACHINE> \
-  --input-file "$P/prepare.json" > "$E/prepare.json"; date -u +%FT%TZ          # {policy_id, artifact_policy_id: POLICY_B, evidence}
-deliver deliver-accept MODE=deliver WORK=accept GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-accept PREPARATION=<PREPARATION_ID> EVIDENCE_SHA=<evidence_sha256>
-```
-
-Pass: `execution_authorized: false`; the accept receipt `command_exit: 0`.
-
-I.4. Admission (covered by **M5-H6(e)**), no later than 7 minutes after I.3's
-prepare timestamp:
-
-```bash
-"$V" user checkpoint-transition-resume "${C[@]}" "${A[@]}" --request m5-$DAY-transition --project <TARGET> --machine <MACHINE> \
-  --input-file "$P/admit.json" > "$E/admit.json"                                  # {"preparation_id": "..."}
-"$V" checkpoint command-hash --kind transition-resume --input-file "$E/admit.json"   # [G6] TRANSITION_SHA
-```
-
-Pass: one `checkpoint.checkpoint_id` and a v7 command on the target
-generation. From here, never reboot.
-
-I.5. Launch:
-
-```bash
-deliver deliver-launch MODE=deliver WORK=launch GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-resume CHECKPOINT=<checkpoint_id> COMMAND_SHA=<TRANSITION_SHA>
-```
-
-Pass: receipt `command_exit: 0` and `delivery_completed`, finished before
-`TARGET_CHALLENGE`'s `valid_until`.
+- **S0.** `vmctl user checkpoint --checkpoint CHECKPOINT` (read-only): the F.5
+  `resume_retryable` `retry_ownership` (version 2, one or more retired
+  attempts, no resume) and the E.4 manifest (`suspend_receipt.manifest`); its
+  `source.node_id` is the node.
+- **S1.** `observe-qualification.sh` (read-only, [rules](#the-g14-driver)):
+  `TARGET_CHALLENGE` is `newest_acceptance`; its `valid_until` bounds the
+  chain.
+- **I.2. Evidence.** Selectors (`version: 1`, `node_id`, `manifest`,
+  `prior_ownership` from S0, `policy` = I.1's input, `source_challenge_id` =
+  `SOURCE_CHALLENGE` from E.4, `target_challenge_id` = `TARGET_CHALLENGE`),
+  uploaded with `$U` to the delivery stage's `inputs/selectors-r<N>.json`, then
+  `deliver.sh COMMAND=checkpoint-transition-evidence INPUT=selectors-r<N>.json
+  GATE=h6e NODE_SHA=HELPER_B NODE_UNIT_SHA=NODE_UNIT_B`. Pass: `tool_exit=0`
+  (`node_receipt=typed`), `input_sha256` = the uploaded file's,
+  `output.json` matching its printed hash, `execution_authorized: false`,
+  `policy_sha256` (and the evidence's) = I.1's typed hash, the evidence's
+  checkpoint and node, its source provenance = E.4's `SOURCE_PROVENANCE`, its
+  target provenance = S1's. The helper itself verifies the protected captures,
+  signed acceptances, capture order and fresh target observations; a refusal
+  here is a stop.
+- **I.3. Preparation and node acceptance.** `vmctl user
+  checkpoint-transition-prepare --request m5-<DAY>-r<N>-prepare` with
+  `{policy_id, artifact_policy_id: POLICY_B, evidence}`. Pass: not replayed,
+  `execution_authorized: false`, the same project, machine, policy, artifact
+  policy and evidence, a preparation ID. Then `deliver.sh
+  COMMAND=checkpoint-transition-accept PREPARATION=<id>
+  EVIDENCE_SHA=<evidence_sha256>`. Pass: `tool_exit=0`, `preparation.id`, and
+  `execution_authorized: false`.
+- **I.4. Admission** (covered by **M5-H6(e)**), no later than 7 minutes after
+  the prepare call: `vmctl user checkpoint-transition-resume --request
+  m5-<DAY>-r<N>-transition` with `{"preparation_id": "<id>"}`, then G6 `vmctl
+  checkpoint command-hash --kind transition-resume` on the saved response.
+  Pass: not replayed; `node_command` `checkpoint-transition-resume`, the
+  checkpoint and node, a 64-hex `TRANSITION_SHA`. From here, never reboot.
+- **I.5. Launch.** `deliver.sh COMMAND=checkpoint-transition-resume
+  CHECKPOINT=<CHECKPOINT> COMMAND_SHA=<TRANSITION_SHA>`. Pass: `tool_exit=0`,
+  `checkpoint_id`, `command_sha256`, `delivery_completed: true`, finished
+  before `TARGET_CHALLENGE`'s `valid_until`.
 
 ### J. Continuity and ordinary observation (window W5, part 2)
 
@@ -1307,9 +1393,13 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
-| I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline | no admission, nothing launched | a new preparation is allowed after review (new request names), with new evidence on the then-newest target challenge |
-| driver stopped between I.4 and I.5 on a deadline, or I.5 refused because the target acceptance expired before launch | admitted transition, never delivered or refused before launch | `checkpoint-transition-terminal` `never_launched`, then the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)); no second transition in this run |
-| I.5 uncertain (no receipt, lost reply) | admitted transition, launch unknown | the node's lookup-only replay of the **same** checkpoint and command hash (a new wrapper run, reviewed); then, if not running, `checkpoint-transition-terminal`/`-ambiguous` and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
+| G14 driver stopped before I.2 (`settlement=none`: stale or pending target, clock, boot, checkpoint, W5 no-go) | nothing that changes state was sent | none; a new run once the precondition holds (for a stale target, after the next renewal) |
+| I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline (`before_admission`) | no admission, nothing launched | a new preparation is allowed after review (a new driver run with `--after-review`: new request names), with new evidence on the then-newest target challenge |
+| I.2/I.3 delivery uncertain (`delivery_uncertain_before_admission`) | no admission; wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` once after inspection, never a second delivery of the same work; then as the row above |
+| I.4 uncertain (`admission_uncertain`: vmctl timeout, non-zero exit, unparsable reply) | an admission may exist | never admit again; after review, `vmctl user checkpoint` (read-only) shows whether it exists: `resume_retryable` means none (then as the `before_admission` row), `transitioning` means it exists (a replay of the same request name returns the same admission, never a second one); then as the next row |
+| driver stopped between I.4 and I.5 (a deadline after an overrun of the I.4 or command-hash bound, or a clock anomaly), the command hash failed after a fresh admission, or I.5 refused before the node CLI ran (`admitted_not_launched`) | admitted transition (checkpoint `transitioning`), never delivered: no node journal, no helper record, no launch grant | **Blocked (G18): no typed settlement exists.** Do **not** request `checkpoint-transition-terminal` `never_launched`: the CP accepts it (it refuses only while a launch grant is live, `internal/machines/checkpoint_transition_terminal.go:199-205`) and moves the checkpoint to `transition_terminal`, but the helper refuses to prepare a resume it never saw: no fleet entry (`transitionTerminalManagerForRepair`, `internal/hostruntime/checkpoint_transition_never.go:31-38`) and no `transition-resume-intent` record (`checkpoint_transition_never_linux.go:177`; written only after the launch claim, `checkpoint_transition_launch_linux.go:310`). Repair and no-delivery need an issued, expired launch grant (`transitionRecordedLaunchAuthority`, `internal/machines/checkpoint_transition_ambiguous.go:173-186`), which only the node's own I.5 creates (`authorizeTransitionResume`, `internal/machines/checkpoint_transition_delivery.go:170-186`, after the helper's launch preparation). No CP path leaves `transitioning` otherwise. Stop, keep everything, do not reboot lab02, escalate to the coordinator; no second transition. (Not a settlement, for G18 to decide: while `valid_until` has not passed, one reviewed I.5 delivery of the same checkpoint and command hash is a fresh launch, `internal/nodeclient/checkpoint_transition_resume.go:57-114`; after it, the helper refuses before any grant, `checkpoint_transition_launch_linux.go:154-159`) |
+| I.5 uncertain (`launch_uncertain`: no receipt, lost reply, a failed launch delivery) | admitted transition, launch unknown | never resend by itself. After review, one new wrapper run of the **same** checkpoint and command hash: it is lookup-only if the node journaled the launch (`flushTransitionResume`, lookup when the intent is saved), but a **fresh launch** if I.5 never reached the node CLI, and the helper refuses that once `valid_until` has passed: then it is the `admitted_not_launched` row (G18). With a launch record and no running result: `checkpoint-transition-terminal`/`-ambiguous` (repair or no-delivery with the node's retained expired grant) and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
+| I.5 passed but finished after `valid_until` (`launched_check_failed`) | running transition runtime | no acceptance; settle through J–K as a continuity failure |
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
@@ -1334,13 +1424,16 @@ window that needs it.
 | **G11** | M5 pins PR: commits the B.2 `manifest-cmp.py` as `scripts/lab/m5_manifest_compare.py` with a test against two real `release-build` outputs, and fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
 | **G12** | Frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
-| **G14** | Transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
+| **G14** | **Built (G14 PR), pins `<pinned at merge>`:** `scripts/lab/m5_transition_chain.py` (`check`, `run`, `status`; [the G14 driver](#the-g14-driver)), its fakes and dry-run builder in `scripts/lab/testdata/m5_chain_fakes/`, and `test_m5_transition_chain.py` (Python 3.9, `-I`; fake-clock boundary tests of every deadline rule, every refusal and uncertain outcome per step, stale/pending/invalid target, the W5 go/no-go, rerun rules, and the composed values checked by the real `deliver.sh` and `observe-qualification.sh`). It does not execute any settlement; it stops and names the row. Found while building it and confirmed in its review: the `never_launched` settlement of an admission whose I.5 never reached the node does not exist (**G18**). Review (same PR): a Mac sleep or clock step can no longer loosen a deadline (pessimistic wall/monotonic time, `clock_anomaly` stop before I.4), `valid_until` is bounded by the CP's 15 minutes, the QGA runner and upload tool run as `python3 -I`, an unreadable earlier run is refused, a stopped gate records its numbers, and tests bind the payload pins to the pin table once G11 fills it and the 9- and 15-minute clocks to the Go source. Original scope: transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 | **G16** | **Done in the M5-H3 PR.** Minimal candidate build and qualification payloads `scripts/lab/m5_lab02/minimal-{stage,admission,build,verify}.sh` ([B.3](#b3-guest-image-the-minimal-linux-candidate)) with `test_m5_lab02_minimal.py`; pins `<pinned at merge>` until their pins PR. The guest memory gate E.2a | B (W1) | W1 |
 | **G17** | M5-H11 dedicated disk (separate delegate, `c00c1f66`): the parent-side fully allocated disk (`SIZE_GIB`, [recommended 72](#sizing-derivation)), its format/mount payload, and the `data-fs` change that accepts `LAB_IMAGE_DIR` only as that mount and measures free space there (floor ≤ 4 GiB for 72; 84 with the 16 GiB floor); r4 must detach it | W2 (D.1a) | W2 |
 | **G15** | Found in the G3 review. The helper refuses K.1's ordinary resume after a transition: `readCheckpointProjectionBound` returns `ErrRecoveryRequired` while transition owner or authorization records exist (`internal/hostruntime/checkpoint_projection.go:75-79`), and both `PersistentFleet.Resume` (`fleet_lookup`) and `PersistentManager.Resume` read it; the transition owner also keeps its compute until collection (`:814-821`), so a 1 vCPU / 1024 MiB fleet (minimal profile) refuses the resume even then. Either a transition-aware ordinary resume (Go, with a root test of suspend → resume of a successor on a fleet sized as G3), or a K order without the ordinary resume (K.2's collection does not appear to remove the owner record, so a resume after it would be refused too; confirm before choosing) ([details](#g3-k1-resume)). The CP-only `TestTransitionLaunchHTTPAndOrdinaryLifecycle` does not exercise the helper | K.1 | W5 |
+| **G18** | **Blocking, found in G14.** Settlement of an admitted transition whose launch (I.5) was never issued: the stop table's `admitted_not_launched` row. After I.4 the checkpoint is `transitioning`, and the only exit is `checkpoint-transition-terminal`. Its standard `never_launched` form is accepted by the CP but cannot complete on the node, which has no fleet entry and no transition-resume record for a launch it never received (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`). Repair and no-delivery need an issued, expired launch grant, and only the node's own I.5 creates one. So today a stop between I.4 and I.5, a command-hash failure after a fresh I.4, an I.5 refusal before the node CLI ran, or an uncertain I.5 that never reached the node leaves lab02 with a two-generation root that has no typed recovery and must not reboot. Needs one of: (a) a CP cancel of an admission with no issued grant (`transitioning` → back to `resume_retryable`, or to a typed terminal that the node can complete from absence), with PostgreSQL tests, plus a host-side Go test that the node's preparation for an undelivered admission is refused before anything changes and that the cancel then settles it (disposal included) after the target acceptance expired; or (b) a host `never_launched` path proven from absence (no fleet entry, no journal, no claim), with the same tests. Until then the driver keeps I.4 conditional on I.5 fitting (G14), the stop table forbids the `never_launched` request, and the decision whether to allow one reviewed late I.5 while `valid_until` allows is G18's | the settlement of every stop after I.4 except a delivered launch | W5 |
 
 Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
+G18 (the settlement of an admitted, never-launched transition) must be merged
+before W5.
 The M5-H3 PR (G3 re-size, G16) and G17 come before B: G16's payloads are sent
 in W1 after their pins PR, and G17's disk is attached before D.1a.
 
@@ -1391,7 +1484,9 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
-| `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
+| `scripts/lab/testdata/m5_chain_fakes/*` (G14 dry-run fakes; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install/*.sh` (G3) | `<pinned at merge>` |
@@ -1436,6 +1531,18 @@ file is its whole closure.
   `checkpoint_resume.go:42`, `cmd/guest-agent/main.go:26`,
   `build-desktop-rootfs.sh:295`, #483's `fault-quota-set.sh` (need from the
   manifest), #492's `handoff-stage.sh` (smoke profile pinned from current bytes).
+- G14 review (20 November), no lab access: the G18 analysis checked in source
+  (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`,
+  `checkpoint_transition_launch_linux.go:154-159,310`,
+  `internal/machines/checkpoint_transition_{terminal.go:199-205,ambiguous.go:173-186,delivery.go:170-186}`,
+  `internal/nodeclient/checkpoint_transition_resume.go:57-114,166-194`; the node
+  agent launches only on the explicit CLI delivery) and pinned on the host by
+  `TestTransitionNeverRefusesAnAdmissionThatWasNeverDelivered` (golang:1.27.3,
+  `--network none`; it kills both refusal mutations). `test_m5_transition_chain.py`
+  (54 tests) passes under `/usr/bin/python3` 3.9.6 with `/bin/bash` 3.2 and under
+  Python 3.12 in a `--network none` container; 51 driver mutations (the PR's 30
+  categories and the review's additions) all fail it. The G5, G7 and minimal
+  suites pass on the Mac.
 
 ## Minimal profile revision (19 November)
 
