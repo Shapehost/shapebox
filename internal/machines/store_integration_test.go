@@ -42,6 +42,12 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 		t.Fatal(e)
 	}
 	cfg.RuntimeParams["search_path"] = schema
+	// Tags this fixture's backends. Advisory locks are database-wide, so a
+	// test process sharing the database (another package, a mutation job)
+	// can queue behind this fixture's transactions; the lock-wait observers
+	// of the grant race tests (waitBlocked) must see only this fixture's
+	// backends.
+	cfg.RuntimeParams["application_name"] = schema
 	db := stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(12)
 	t.Cleanup(func() {
