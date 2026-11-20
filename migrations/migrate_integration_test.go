@@ -71,6 +71,13 @@ func requireUpgradeRebootReceiptsAbsent(t *testing.T, ctx context.Context, db *s
 	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_reservations WHERE reboot_storage_release_receipt IS NOT NULL)+(SELECT count(*) FROM machine_reboot_collections)`).Scan(&receipts); err != nil || receipts != 0 {
 		t.Fatal("upgrade manufactured reboot storage releases", receipts, err)
 	}
+	// Version 68 adds machine_incarnations.transition_canceled_at and
+	// checkpoint_transition_attempts.admitted_from the same way: the upgrade
+	// must never mark an incarnation canceled, record a pre-admission state or
+	// write a cancellation.
+	if err := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_incarnations WHERE transition_canceled_at IS NOT NULL)+(SELECT count(*) FROM checkpoint_transition_attempts WHERE admitted_from IS NOT NULL)+(SELECT count(*) FROM checkpoint_transition_cancellations)`).Scan(&receipts); err != nil || receipts != 0 {
+		t.Fatal("upgrade manufactured transition cancellation records", receipts, err)
+	}
 }
 
 func TestConcurrentApplyAndReplay(t *testing.T) {

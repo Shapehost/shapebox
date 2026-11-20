@@ -33,7 +33,7 @@ case "${MODE-}" in apply|verify) ;; *) refuse 'MODE must be prepended as apply o
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 MNT=/var/lib/agents-cloud/m5-desktop-runtime
 WS=$MNT/workspace
-IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs
+IMAGE=/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs
 PROFILE=/etc/agents-cloud-services/smoke-profile.json
 STATE=/opt/agents-cloud-lab/m5-g4-fault
 PROJECT=46104

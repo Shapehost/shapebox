@@ -1,0 +1,7 @@
+#!/usr/bin/python3 -I
+"""Fake vmctl for the M5 chain driver's dry run (see fake_lab.py)."""
+import runpy
+import sys
+from pathlib import Path
+
+sys.exit(runpy.run_path(str(Path(sys.argv[0]).resolve().parent / 'fake_lab.py'))['main']('vmctl'))

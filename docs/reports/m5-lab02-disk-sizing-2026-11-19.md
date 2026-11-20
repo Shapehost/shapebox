@@ -21,6 +21,13 @@ merged in #489) needs a 160,768 MiB (157 GiB) fully allocated XFS image plus
 
 ## Summary
 
+> **Outcome (20 November).** M5-H3 = minimal (#494: 1 / 512 + 512 / 3072 / 512,
+> image 65,536 MiB). M5-H11 = **no new host disk**: the image lives on lab02's
+> existing data XFS at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`,
+> with G3's 16 GiB floor kept (81,920 MiB needed, 89,058 MiB free per the #495
+> survey). The dedicated parent-disk layout discussed below is **not used**
+> ([runbook](../runbooks/m5-lab02-installed-transition.md#g3-lab02-fit), PR #496).
+
 - **lab02 is not full. The requirement is large.** lab02 has two disks:
   - the root ext4 `vda1`: 24,694,996,480 bytes (23,551 MiB), which holds `/opt`
     ([initial guest](evidence/fresh-m0-lab-02/initial-guest.txt));

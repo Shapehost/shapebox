@@ -145,7 +145,8 @@ against 8256 MiB).
 
 Fixed values: `MNT=/var/lib/agents-cloud/m5-desktop-runtime` (the mount point),
 `WS=$MNT/workspace`,
-`IMAGE=/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`,
+`IMAGE=/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` (on lab02's data XFS since
+the 20 November M5-H11 decision; it was `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`),
 `STATE=/opt/agents-cloud-lab/m5-g4-fault` (root 0700, one subdirectory per
 checkpoint), project `46104`.
 
@@ -174,9 +175,11 @@ The M5 install tool (G3) must create, before the node's first qualification and
 journaled for r4 (G10):
 
 - a fully allocated image (`fallocate`, never sparse, so the lab filesystem
-  cannot overcommit lab02's shared filesystem) at exactly
-  `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, sized by G3's
-  arithmetic;
+  cannot overcommit lab02's shared filesystem; that holds inside lab02, while
+  the parent's sparse `data.raw` allocates as lab02 writes, see the
+  [M5 runbook](m5-lab02-installed-transition.md#g3-lab02-fit)) at exactly
+  `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, on lab02's existing
+  data XFS (M5-H11, 20 November: no new host disk), sized by G3's arithmetic;
 - `mkfs.xfs` with its defaults (reflink on: the helper's storage probe needs it);
 - a loop device on it, mounted **`rw,prjquota`** (enforced project quota; not
   `pqnoenforce`, which `statfs` ignores) at exactly the installer `data_dir`

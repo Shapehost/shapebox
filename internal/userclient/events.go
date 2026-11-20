@@ -149,9 +149,9 @@ func (c *Client) consumeEvents(ctx context.Context, project, operation string, c
 			result.Error = "event_request_failed"
 		}
 		if response.StatusCode == 409 {
-			return false, fmt.Errorf("operation event history rejected; cursor was not reset: %w", &APIError{response.StatusCode, result.Error})
+			return false, fmt.Errorf("operation event history rejected; cursor was not reset: %w", &APIError{Status: response.StatusCode, Code: result.Error})
 		}
-		return false, &APIError{response.StatusCode, result.Error}
+		return false, &APIError{Status: response.StatusCode, Code: result.Error}
 	}
 	if strings.TrimSpace(strings.Split(response.Header.Get("Content-Type"), ";")[0]) != "text/event-stream" {
 		return false, errors.New("invalid operation event content type")

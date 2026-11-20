@@ -14,14 +14,17 @@ does not start a lab window while any **[Gn]** that the window uses is open.
 proof runs on the **minimal Linux profile** (1 vCPU, 512 MiB, disk 3072,
 snapshot 512) with a fresh `--network-rebind` minimal candidate built from
 release A's guest agent ([B.3](#b3-guest-image-the-minimal-linux-candidate)),
-and the lab XFS image (64 GiB) lives on a **dedicated host disk**. Every size
+and the lab XFS image (64 GiB) lives on **lab02's existing data XFS**
+(M5-H11 as re-decided on 20 November: no new host disk). Every size
 below is recomputed in
-[Minimal profile](#minimal-profile-m5-h3-and-the-dedicated-disk-m5-h11); the
+[Minimal profile](#minimal-profile-m5-h3-and-the-image-location-m5-h11); the
 desktop path is documented as not used.
 
 Do not edit `docs/implementation-tracker.md`. Do not touch lab01, the witness
-endpoint, the lab object store or the parent beyond the SSH jump and the
-read-only `parent-observe.py`. **Never reboot lab02 between the transition
+endpoint, the lab object store or the parent beyond the SSH jump, the
+read-only `parent-observe.py` and the read-only
+[parent capacity observer](#ap-parent-capacity-pre-check-before-w2-and-before-w3)
+(before W2 and W3). **Never reboot lab02 between the transition
 admission (I.4) and the end of the teardown (M).** [Why](#why-lab02-must-not-reboot).
 
 ## What this proves, and what it does not
@@ -236,7 +239,7 @@ nothing is installed from it until [H](#h-same-boot-handoff-a--b-window-w4).
 **M5-H3 decided (19 November): the minimal Linux profile.** W1 builds one fresh
 minimal candidate with release A's `guest-agent` and verifies it read-only; D
 installs it; D.7's automatic qualification is its first boot. The sizes and the
-shape are in [Minimal profile](#minimal-profile-m5-h3-and-the-dedicated-disk-m5-h11).
+shape are in [Minimal profile](#minimal-profile-m5-h3-and-the-image-location-m5-h11).
 
 Why a fresh candidate, and why this build mode:
 
@@ -345,16 +348,26 @@ flag would still reach Ready and be refused only at E.4 (`ErrNoCapacity`,
 before any change). `minimal-verify.sh`'s `rebind_unit` and `rebind_profile`
 checks are therefore the guard, before anything is installed.
 
-## Minimal profile (M5-H3) and the dedicated disk (M5-H11)
+## Minimal profile (M5-H3) and the image location (M5-H11)
 
 Decided by the user on 19 November, from the
 [disk sizing report](../reports/m5-lab02-disk-sizing-2026-11-19.md) (PR #491):
 
 - **M5-H3 = minimal Linux profile** for the transition proof, not the desktop.
-- **M5-H11 = a new host disk of about 80 GiB attached to lab02**, mounted at
-  `/opt/agents-cloud-lab/m5-workspace-fs`; the lab XFS image stays at
-  `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on it. A separate
-  delegate builds that tooling (`c00c1f66`, input `SIZE_GIB`).
+- **M5-H11 = no new host disk (user, 20 November)**, replacing the 19 November
+  "new host disk of about 80 GiB". The fully allocated lab XFS image lives on
+  lab02's existing data XFS (`vdb`, mounted at `/var/lib/agents-cloud`), at
+  `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. That is a lab-named
+  directory beside the installer `data_dir`, outside every product directory.
+  The read-only survey ([#495](../reports/m5-lab02-disk-survey-2026-11-19.md))
+  measured 89,058 MiB free there. Everything else stays as G3 and #483 have it:
+  the image is fully allocated, the loop device has discard off, the XFS is
+  mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime` (the
+  installer `data_dir`), and the workspace is a directory on it.
+  [Fit](#g3-lab02-fit).
+  - The dedicated-disk path is **not used**. Its tooling (the first revision of
+    PR #496, `cf50a0c3`: a parent attach payload and a lab02 format/mount
+    payload) was dropped before review.
 
 ### The shape: the smallest the proof runs on
 
@@ -386,9 +399,8 @@ two image copies on the lab XFS):
   running qualification already written, plus the image copies and a 1024 MiB
   state margin);
 - image = need ÷ 0.97 (3 % XFS overhead), rounded up to a whole GiB;
-- `SIZE_GIB`: the formatted dedicated disk must report `f_bavail` ≥ image +
-  floor. The table assumes `mkfs.ext4 -m 0` defaults (inode tables 1/64 of the
-  disk, about 0.2 % other metadata, journal ≤ 1 GiB) and keeps 1 GiB spare.
+- data XFS free needed before `data-fs`: image + G3's 16 GiB floor
+  (`HOST_FREE_FLOOR_MIB`, measured by `statvfs` on `/var/lib/agents-cloud`).
 
 For the chosen shape: `M` = 3072 + 512 = 3584, `c` = 512 + 3072 + 64 = 3648,
 `I` = 2048 + 1024 = 3072. CP capacity = 3584 + 6 × 3648 = **25472 MiB**. Need =
@@ -396,30 +408,40 @@ For the chosen shape: `M` = 3072 + 512 = 3584, `c` = 512 + 3072 + 64 = 3648,
 (25472 + 3584 + 768) + (25472 + 3584 + 3072 + 1024)). Image = ⌈62976 / 0.97⌉ =
 64925 → **65536 MiB (64 GiB)**.
 
-| Shape (vCPU / memory + overhead / disk / snapshot) | `c` | `M` = `R` | CP capacity, fleet, quota (MiB) | Usable need (MiB) | Image (MiB) | `SIZE_GIB`, 4 GiB floor | `SIZE_GIB`, 16 GiB floor |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop 2 / 2048 + 512 / 6144 / 6144 (not used) | 8256 | 12288 | 61824 | 155136 | 160768 | 166 | 179 |
-| Minimal image default 1 / 1024 + 512 / 3072 / 3072 | 4160 | 6144 | 31104 | 79360 | 81920 | 88 | 100 |
-| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 78 | 90 |
-| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **72** | 84 |
-| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 69 | 81 |
+| Shape (vCPU / memory + overhead / disk / snapshot) | `c` | `M` = `R` | CP capacity, fleet, quota (MiB) | Usable need (MiB) | Image (MiB) | Data XFS free needed (image + 16 GiB, MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Desktop 2 / 2048 + 512 / 6144 / 6144 (not used) | 8256 | 12288 | 61824 | 155136 | 160768 | 177152 |
+| Minimal image default 1 / 1024 + 512 / 3072 / 3072 | 4160 | 6144 | 31104 | 79360 | 81920 | 98304 (does not fit 89,058) |
+| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 88064 (fits by 994 MiB only: no) |
+| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **81920** (fits; 7,138 MiB spare) |
+| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 78848 |
 
 CP memory capacity is `memory_mib + overhead_mib` = 1024 MiB (2560 for the
 desktop); the qualification reserve is 1 vCPU / 1024 MiB / 3584 MiB.
 
-**Recommended `SIZE_GIB` = 72.** That holds the 64 GiB image, a 4 GiB floor and
-about 1.7 GiB of spare after ext4 metadata (71 would leave 0.75 GiB, below the
-table's 1 GiB spare). It assumes the dedicated-disk change
-to `data-fs` (M5-H11 tooling; this PR does not change `data-fs`) measures free
-space on the new mount, not on `/opt/agents-cloud-lab`'s root ext4, and uses a
-floor of at most 4 GiB there: nothing else writes to that disk and the fully
-allocated image cannot grow. If that change keeps G3's 16 GiB
-`HOST_FREE_FLOOR_MIB`, use `SIZE_GIB` = 84 instead; a disk of exactly 80 GiB
-does not hold the image with the 16 GiB floor (64 + 16 GiB plus metadata). If the coordinator wants the
-1024 MiB fallback to need no new disk, use 78. Each GiB of `SIZE_GIB` is a
-fully allocated GiB on the parent, which had about 11.6 GiB above its 100 GiB
-reserve on 16 November before the 15.56 GiB Docker cleanup (PR #490); the
-M5-H11 delegate checks the parent first.
+**Fits the existing data XFS.** The chosen shape needs 65,536 + 16,384 =
+81,920 MiB free on lab02's data XFS before `data-fs`. The survey measured
+89,058 MiB, so there are **7,138 MiB (about 7 GiB) to spare**.
+
+Other things live on the same filesystem: the desktop and minimal candidates in
+`desktop-images/` and `linux-images/`, the kernel, the M3 and d03d recovery
+anchors, and the build caches. W1's fresh minimal candidate is written there
+too, before D. The builder writes sparse images: the 16 November candidate
+`YtRcg9uJ` is 479.5 MiB allocated in all, of which its `root.ext4` and
+`data.ext4` are 243.5 MiB of 3 GiB apparent (survey #495). An online build
+(B.3) also keeps its package archives in the candidate, and the four failed
+online attempts of 16 November left 1,311 MiB of root trees. Expect W1 to take
+about 0.5–1.5 GiB; the builder and `minimal-admission.sh` refuse below 12 GiB
+free, which never binds here. That leaves about 5.5–6.5 GiB above the floor.
+
+D.1's `preflight` re-measures (`data_xfs_free_bytes`, `lab_image_fits`) after
+W1, and D.1a's `data-fs` measures again with the same rule immediately before
+it creates anything. If the margin is gone, D stops there before any change. Freeing space on the data XFS
+(the survey's [candidates](../reports/m5-lab02-disk-survey-2026-11-19.md)) is a
+separate, reviewed decision. Never shrink the floor or the image to make it fit.
+
+The 1024 MiB-memory fallback (88,064 MiB) would leave under 1 GiB, so falling
+back to it needs a new M5-H11 decision.
 
 Levers not taken (each keeps every claim of the proof; numbers for the chosen
 shape):
@@ -463,13 +485,13 @@ one is missing. None has a default.
 | **M5-H2** | Helper pair and policy: approve `REV_T` (G9) and the helper-pair audit document; the transition policy's `policy_id` (32 hex), `not_before`, `expires_at` (recommended: the W5 window plus 2 h, never more than 24 h), `allow_cgroup_recreation: true` (required: the handoff recreates the helper cgroup) and `audit_evidence_sha256` (the audit document's SHA-256) | B (pair), I.1 (policy) | the values, written by the approver; the delegate never chooses a policy ID or window |
 | **M5-H3** | Guest image and the capacity numbers that G3 computes. **Decided 19 November: `minimal`** ([B.3](#b3-guest-image-the-minimal-linux-candidate)); numbers as merged in G3 for the shape 1 / 512 + 512 / 3072 / 512: fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB ([derivation](#sizing-derivation)) | B.3, G3 | decided |
 | **M5-H4** | Approval (**amended 19 November**: option D of the [G4 design note](m5-g4-predecessor-fault.md), chosen by the user) of the injected predecessor fault: a temporary XFS project quota on exactly the machine's fleet directory `<workspace>/fleet/<OWNER>` on the G3 lab filesystem. `fault-quota-set.sh` sets that one directory's project ID to 46104 with `PROJINHERIT` and a project hard limit of half the resume's `memory_mib + disk_mib + 64`, right before F.3; `fault-quota-clear.sh` removes the limit and restores the directory's recorded project ID and flags byte for byte right after F.3. Nothing else on the filesystem, and no file or record of the product, is changed | F.2, F.3 | `approve` in writing |
-| **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window |
-| **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
+| **M5-H5** | Approval of each gap PR (G2–G11, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window (W5's also names the G14 driver's `launch_allowance_s`, [rules](#the-g14-driver)) |
+| **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check, and a stop after I.4 but before I.5 obtained a launch grant is settled only by `checkpoint-transition-cancel` ([G18](#gap-list-prerequisite-prs-in-order)), which needs its own `go` under this item ([G18](#gap-list-prerequisite-prs-in-order)); (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
 | **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
 | **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5). **Decided: `50`** (G3 writes it explicitly) | G3 | an integer |
-| **M5-H11** | Where the G3 lab image lives: lab02's filesystems cannot hold it ([why](#g3-lab02-fit)). **Decided 19 November: a new host disk of about 80 GiB attached to lab02**, mounted at `/opt/agents-cloud-lab/m5-workspace-fs`, image path unchanged; tooling by a separate delegate (`c00c1f66`). Recommended `SIZE_GIB` **72** ([why](#sizing-derivation)) | before W1 (D.1a) | decided; `SIZE_GIB` confirmed by the coordinator with that tooling's review |
+| **M5-H11** | Where the G3 lab image lives. **Decided 20 November: no new host disk**. The fully allocated image is `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's existing data XFS (89,058 MiB free; the image plus the 16 GiB floor need 81,920; [fit](#g3-lab02-fit)). This replaces the 19 November "new host disk of about 80 GiB" (not used) | before W2 (D.1a) | decided |
 
 ## Why lab02 must not reboot
 
@@ -526,12 +548,95 @@ E=$TOOLS/m5-lab02-<phase>-$DAY      # one new evidence directory per window
 C=(--origin https://127.0.0.1:18443 --ca-file "$P/server-ca.pem")
 A=(--state-dir "$P/state-admin")
 V=$RA/tools/vmctl-darwin            # built from REV_S in B.2
+PCAP=$K/scripts/lab/m5_parent_capacity.sh                                              # [G19] Mac wrapper, = its pin row
+PCAP_SHA=$(shasum -a 256 "$K/scripts/lab/m5_parent_capacity/observe.py" | cut -c1-64)  # = its pin row
 ```
 
 ### A. Pre-checks (every window)
 
 Fresh-cycle A.1–A.4, then `observe-state.sh` and `parent-observe.py` into the
 window's evidence directory. Pass as in the fresh cycle; boot unchanged.
+Before W2 and before W3, also [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3).
+
+### A.P Parent capacity pre-check (before W2 and before W3)
+
+**Why.** lab02's data disk `vdb` is `agents-cloud-m0-02/data.raw`, a **sparse**
+96 GiB raw file on the parent's root filesystem (39.6 GiB allocated on
+19 November). G3's image is fully allocated **inside lab02 only**; the parent
+allocates its blocks only as the guest writes them
+([residual risk](#g3-lab02-fit)). If the parent's filesystem fills, lab02 cannot
+write. So the parent's free space is checked before the two windows that start
+writing the image and the proof's state: W2 (D, the installation and the image)
+and W3 (E–G, the source workload, checkpoint and fault). `parent-observe.py`
+reports no space and stays the unchanged comparison baseline; this is a
+separate observer [G19].
+
+**Run** (`/bin/bash`, outside any sandbox, after A and before D.1 or E.1):
+
+```bash
+/bin/bash "$PCAP" "$E/parent-capacity" "$PCAP_SHA" 30; echo "pcap_exit=$?"
+```
+
+It sends the pinned `observe.py` once over the same strict SSH path as
+`parent-observe.py` and runs only read-only commands on the parent
+(`virsh -r`, `qemu-img info -U -f <driver type>`, `df`, `stat`;
+[README](../../scripts/lab/m5_parent_capacity/README.md)). It prints `df` of the
+filesystems holding the libvirt pools, each lab01/lab02 disk image's virtual size,
+allocated size and remaining possible growth, the domains' state and disk errors,
+lab02's disk `error_policy` (the `<driver>` attributes only; nothing else of the
+domain XML leaves the parent), and `margin_bytes = avail − remaining growth` of
+every writable lab01 and lab02 image on that filesystem.
+
+**Pass:** `pcap_exit=0`, `mac_check=pass`, last line `parent_capacity_ok=true`,
+and lab02's `vdb` line reads `write_error_action=pause_on_enospc` or
+`pause_on_any_error` ([below](#what-lab02s-error_policy-means-if-the-parent-fills)).
+Record `margin_bytes`, the `fs` line and lab02's `lab02_disk_error_policy` lines
+in the window's report.
+
+**Stop** on anything else: `parent_capacity_ok=false` (margin below the
+threshold, any `problems=` token, `mac_check=fail:…`, an SSH failure or timeout),
+or a lab02 `write_error_action` of `guest_io_error`, `ignored` or `invalid`.
+Nothing has been sent to lab02 in the window yet, so nothing needs settling:
+do not start D or E, keep the evidence and escalate to the coordinator. Freeing
+parent space and changing the domain XML are parent changes outside this runbook;
+the options and owners are in the
+[parent survey](../reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md#recommendation-where-180-gib-could-come-from).
+Never lower the threshold inside a window; another value is set only in the
+window approval (M5-H5).
+
+**The threshold (30 GiB).** The margin already subtracts every block lab01 and
+lab02 could still write (all of lab02's `vdb`, where the G3 image lives, and its
+`vda`; lab01's disks; qcow2 metadata). So `margin ≥ 30 GiB` means: even if both
+guests filled every disk, 30 GiB of the parent filesystem would be left for its
+other tenants (other projects' Docker volumes and `/opt` checkouts, the journal),
+which can grow during the window without this check seeing it. On 19 November
+the figures were about 201.5 GiB free and 107 GiB of growth, a margin of about
+94 GiB. The check is a snapshot at the window start; it is repeated before W3
+for that reason.
+
+#### What lab02's `error_policy` means if the parent fills
+
+QEMU applies the disk's `error_policy` (writes) and `rerror_policy` (reads) when
+a request to the image file fails on the parent. A full parent filesystem makes
+**writes** that need a new block fail with `ENOSPC`; reads allocate nothing, so
+`rerror_policy` does not matter for capacity and is only recorded (an unset
+`rerror_policy` takes `error_policy`'s value unless that is `enospc`: libvirt
+12.0.0 `src/qemu/qemu_command.c:1533-1541`). The unset default below is QEMU's
+block backend's (`werror=enospc`, `rerror=report`: QEMU 10.2.1, the Ubuntu 26.04
+version, `block/block-backend.c:368-369`, applied through `hw/block/block.c:245`).
+
+| lab02 `vdb` `error_policy` (printed) | `write_error_action` | What happens when the parent is full | For M5 |
+| --- | --- | --- | --- |
+| absent (`unset`): libvirt passes nothing and QEMU's block default `werror=enospc` applies | `pause_on_enospc` | the whole VM is **paused** (`virsh domstate --reason`: `paused (I/O error)`; `domblkerror`: `no space`). The guest sees no error; the failed request is retried when the domain is resumed. Any other write error still reaches the guest as an I/O error | allowed. lab02 freezes with its CP, node and helper, while the Mac's clocks and the Mac-side deadlines keep running; the guest clock jumps on resume. A pause is a **stop**: I.2–I.5 deadlines and acceptance freshness are lost, and the next pre-check fails with `lab02_paused_on_io_error`. Resuming lab02 (`virsh resume`) and freeing space are parent changes outside this runbook: escalate. It is not a reboot, so lab02's boot is unchanged |
+| `enospc` | `pause_on_enospc` | as above | allowed, as above |
+| `stop` | `pause_on_any_error` | paused on any write error, `ENOSPC` included | allowed, as above |
+| `report` | `guest_io_error` | the write fails **inside lab02** with `EIO`: the data XFS (and the nested lab XFS and object store on it) gets I/O errors and may shut down; the product's journals, checkpoint files and database can be damaged mid-proof | **stop before W2/W3**; changing the policy is a parent change for the coordinator |
+| `ignore` | `ignored` | the write is dropped and the guest is told it succeeded: silent data loss | **stop**, as for `report` |
+
+Until the first A.P run, lab02's policy is not in evidence (the domain XML is not
+in the repository); the earlier "with none set, QEMU pauses" was an assumption
+that A.P now records. The same applies to `vda` (`os.qcow2`, also thin), which
+A.P prints too; a pause from either disk freezes lab02 alike.
 
 ### B. Releases and candidate (window W1)
 
@@ -549,6 +654,9 @@ to lab02.
 
 ### D. Fresh installation (window W2)
 
+Before D.1: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) passed
+in this window [G19].
+
 Follow [fresh-cycle D](m3-lab02-fresh-cycle.md#d-fresh-installation) step by
 step with the **M5 install tool** (G3) instead of `m3_lab02_install.py`, and
 release A. What differs from the M3 install:
@@ -557,7 +665,7 @@ release A. What differs from the M3 install:
 | --- | --- | --- |
 | `resource_envelope` in the service-install config | absent: `helper.json` has no `resource_policy`, so qualification records no resource envelope and the transition contract and the handoff both refuse | `true`, with the same `resource_policy`, `runtime` and `qualification_reserve` |
 | `helper.json` `resume_retirement_policy` | absent; the installer cannot write it | version 2, `historical_helper_sha256 = HELPER_A`, `historical_provenance_sha256 = ""`, `historical_helper_path = /opt/agents-cloud-services/releases/<HELPER_A>/node-agent`, `contract = current-qualified-helper-before-start-v1` ([contract](../checkpoint-transition-launch.md#current-helper-retirement-prerequisite)); written by the installer (G2), present **before the first qualification** |
-| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`, a directory on that mount, not its own mount: the helper's `ValidateRuntimeWorkspace` refuses a workspace that is the `data_dir` or on another mount, and `FICLONE` copies need one filesystem; [G4 contract](m5-g4-predecessor-fault.md#filesystem-contract-for-g3)). The directory name predates M5-H3 and is kept because #487 and #483 bind it. The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
+| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` (on lab02's data XFS, M5-H11) on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`, a directory on that mount, not its own mount: the helper's `ValidateRuntimeWorkspace` refuses a workspace that is the `data_dir` or on another mount, and `FICLONE` copies need one filesystem; [G4 contract](m5-g4-predecessor-fault.md#filesystem-contract-for-g3)). The directory name predates M5-H3 and is kept because #487 and #483 bind it. The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
 | Fleet capacity and qualification reserve | 2 vCPU / 2560 MiB / 12288 MiB, reserve equal | fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / **25472 MiB** (the chain peak at K.1, [sizing](#sizing)); reserve 1 / 1024 / 3584 (one minimal machine) |
 | Users and projects | admin, owner, operator, viewer, foreign owner, foreign | admin (platform administrator, owner of the target project) and operator only; the transition API needs administrator plus project write (`checkpoint-transition-admission.md`) |
 | Template and artifact policy | `linux-desktop` template; one policy (helper = release A `bin/node-agent`) | template `m5-linux-minimal` (`restricted_ipv4_egress`, shape digest `0881026e…`) from the `node-prepare` receipt's `cp_template`; policy **A** with the minimal candidate's `rootfs`/`data_disk` from `minimal-verify.sh`, plus a second policy **B** registered in H.4 (helper = `HELPER_B`; every other artifact equal) |
@@ -619,8 +727,8 @@ PR, the forwarding key and SSH user `ac-m5-forward`):
 
 | Step | Payload | Notes |
 | --- | --- | --- |
-| D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []` (except the dedicated disk's mount once the M5-H11 tooling accepts it), `data_mounts: []`, every `lab_tools` true, `lab_image_fits: true` (free space where the image goes ≥ the 65536 MiB image + its floor; see [lab02 fit](#g3-lab02-fit)), `shape_sha256` `0881026e…`, `qualification_fit_mib.fits: true`, PostgreSQL active, `ip_forward` `0` |
-| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless nothing exists at the image directory or the mount point and nothing is mounted there, every ancestor of both is a root-owned directory that is not a link and not group- or other-writable (the installer's `data_dir` rule, checked before the image exists), the host filesystem has room, and the label fits XFS's 12 bytes; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1 -L ac-m5-ws`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
+| D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []`, `data_mounts: []`, every `lab_tools` true, `image_filesystem` the one `rw` XFS mount of `/dev/vdb` at `/var/lib/agents-cloud`, with its `device` and no `refused` key, `lab_image_path` `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, `lab_image_fits: true` (`data_xfs_free_bytes` ≥ the 65536 MiB image + the 16 GiB floor = 81,920 MiB; see [lab02 fit](#g3-lab02-fit)), `shape_sha256` `0881026e…`, `qualification_fit_mib.fits: true`, PostgreSQL active, `ip_forward` `0` |
+| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless `/var/lib/agents-cloud` is exactly one `rw` XFS mount of `/dev/vdb` (lab02's data XFS; the image never lands on the root filesystem), the path resolves to that mount's device (not hidden by another mount), and is a root directory that is not group- or other-writable, nothing exists at the image directory `/var/lib/agents-cloud/lab-m5-workspace-fs` or the mount point and nothing is mounted there, every ancestor of both is a root-owned directory that is not a link and not group- or other-writable (the installer's `data_dir` rule, checked before the image exists), the data XFS has room for the image plus 16 GiB, and the label fits XFS's 12 bytes; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: the image directory (root `0700`, checked to be on the data XFS), `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1 -L ac-m5-ws`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
 | D.2 | `install-tool.sh STEP=route-account` | as fresh-cycle D.2 with user `ac-m5-forward` |
 | D.3 | `STEP=cp-prepare`, `STEP=cp-start` | database role/name `ac_m5_*` |
 | D.4 | `vmctl user …` | **admin and operator only**: no owner, viewer, foreign owner or foreign user/project; operator gets `operator` on the target project |
@@ -665,30 +773,105 @@ image copies and a 1024 MiB state margin: 62976 MiB usable, an image of
 real XFS (xfsprogs 6.6) a 160768 MiB image with these `mkfs` options used about
 2 % for metadata, so the 3 % allowance holds; it was not re-measured at 64 GiB.
 
-<a id="g3-lab02-fit"></a>**Where the image lives (M5-H11, decided).**
+<a id="g3-lab02-fit"></a>**Where the image lives (M5-H11, decided 20 November).**
 `/opt/agents-cloud-lab` is on lab02's root ext4 (`vda1`, 24,694,996,480 bytes,
 about 23 GiB; [initial guest](../reports/evidence/fresh-m0-lab-02/initial-guest.txt)),
-which cannot hold even the minimal 64 GiB image. The user chose a dedicated
-host disk of about 80 GiB mounted at `/opt/agents-cloud-lab/m5-workspace-fs`;
-the image path and #483's `IMAGE`/loop checks stay. The M5-H11 tooling
-(separate delegate, `c00c1f66`) adds the disk (fully allocated on the parent,
-never sparse), formats and mounts it, and changes `data-fs` so that it accepts
-`LAB_IMAGE_DIR` only as that existing, empty, root `0700` mount and measures
-free space there. **This PR does not change `data-fs`'s mount or free-space
-logic**; until that change merges, `preflight` reports `lab_image_fits: false`
-and `data-fs` refuses before any change, as before. That tooling's
-`SIZE_GIB`: [recommended 72](#sizing-derivation) (64 GiB image + 4 GiB floor +
-ext4 metadata), or 84 if the 16 GiB floor is kept on the new mount. Do not
-shrink the G3 constants to make it fit.
-The itemized sizing, the reduction levers and the read-only lab02 disk survey
-are in the [disk sizing report](../reports/m5-lab02-disk-sizing-2026-11-19.md);
-M5-H11 is decided on it.
+which cannot hold the 64 GiB image. The user decided on 20 November: **no new
+host disk**. The image goes on lab02's existing data XFS.
+
+| Item | Value |
+| --- | --- |
+| Data XFS | `vdb`, 96 GiB, mounted `rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,prjquota` at `/var/lib/agents-cloud` ([survey](../reports/m5-lab02-disk-survey-2026-11-19.md), PR #495) |
+| Free there (19 November, 20:06Z) | 93,384,454,144 B = **89,058 MiB** |
+| Image | `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, 65,536 MiB, fully allocated (`posix_fallocate`) |
+| Floor left beside it | G3's `HOST_FREE_FLOOR_MIB`, **16 GiB**, unchanged. The data XFS also holds the candidates, the kernel and the recovery anchors |
+| Needed before `data-fs` | 81,920 MiB: **fits, with 7,138 MiB to spare** ([sizing](#sizing-derivation)) |
+| Image directory | `lab-m5-workspace-fs`, a lab name beside `DATA` (`m5-desktop-runtime`). It is not inside any product directory (`service-*`, `linux-images`, `desktop-images`, `artifacts`, `m3-desktop-runtime`, `.recovery-*`) and not inside `DATA`, which is the mount point. Root `0700`, created and journalled by `data-fs`; its parents `/var/lib/agents-cloud`, `/var/lib`, `/var` and `/` are root directories that are not group- or other-writable |
+
+The rest is unchanged:
+- the image is fully allocated and `mkfs.xfs -K` runs on it;
+- the loop device has `discard_max_bytes=0`;
+- the inner XFS is mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`
+  (the installer `data_dir`), with the workspace a directory on it.
+
+#483's fault pair checks that the loop's backing file is exactly the new path.
+`minimal-admission.sh` refuses when the image already exists there.
+
+**Residual risk (parent).** "Fully allocated" holds **inside lab02 only**.
+`posix_fallocate` on the data XFS creates unwritten extents: it reserves the
+image's blocks in that filesystem, so no other lab02 writer can take them and
+the lab filesystem cannot overcommit lab02's data XFS (G4's premise). It writes
+no data blocks to `vdb`. On the parent, lab02's `data.raw` is a **sparse** 96 GiB
+file (39.6 GiB allocated on 19 November), so the parent allocates the image's
+blocks only when the guest first writes them: `mkfs.xfs -K` (metadata only),
+then what the proof writes inside the lab XFS. The exceptions are regions of
+`data.raw` already written earlier and freed inside lab02 since; the data XFS
+may place the image there, and those are already allocated on the parent.
+Measured in the review (privileged `ubuntu:24.04`, xfsprogs 6.6, an outer XFS
+on a loop over a sparse 8 GiB file standing in for `data.raw`): a 4 GiB
+`posix_fallocate` in the outer XFS left the sparse file at 64 MiB allocated,
+`mkfs.xfs -K` on the image left it at 64 MiB, and 256 MiB written inside the
+inner XFS raised it to 322 MiB.
+
+The parent had 201.5 GiB free against at most about 107 GiB of growth left in
+all the thin VM disks, lab02's `vdb` included
+([survey](../reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md#disk-images-virtual-vs-actual)).
+That 107 GiB already counts every block lab02 could ever write to `vdb`, the
+image included, so the image adds no parent commitment beyond it. The only
+exposure is something else on the parent taking more than about 94 GiB during
+M5. lab02's domain XML is not in the repository, so its disk `error_policy` is
+not confirmed until [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3)
+prints it; with none set, QEMU's default for writes is `enospc`, which
+pauses lab02 instead of failing a write inside the guest. A pause during
+I.2–I.5 would still miss the chain's clocks, so it is a stop either way
+([what each policy means](#what-lab02s-error_policy-means-if-the-parent-fills)).
+
+**Zeros instead of `posix_fallocate`: not recommended.** Writing the image
+with zeros from lab02 (`dd if=/dev/zero … conv=fsync`) would allocate the
+64 GiB on the parent at D.1a. It would cost 64 GiB of writes through virtio to
+the parent's disk (about 1–4 minutes at 0.3–1 GB/s; 2 GiB took 4.3 s in the
+review's container, which is not lab02's storage) and 64 GiB of parent space
+held from D on instead of growing with use. It does not change the total
+parent commitment above, which already includes those blocks. Its protection
+also depends on QEMU settings not in evidence (`detect_zeroes=unmap` with
+`discard=unmap` turns zero writes back into holes). And it would change G3's
+journal, receipt and checks (`posix_fallocate`, `fully_allocated`) and #483's
+premise. The read-only parent capacity check below is the cheaper control.
+
+`parent-observe.py` reports no free space, and it stays the unchanged
+baseline. The separate read-only parent capacity observer [G19] is now a
+gate: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) runs before
+W2 and again before W3 and stops the window when `parent_capacity_ok` is not
+`true` (default threshold 30 GiB of margin after all remaining thin growth).
+
+**Nested mount.** The lab XFS is mounted inside the tree of the filesystem that
+holds its backing file. lab02 already runs this pattern: the lab object store's
+`object-store.ext4` lives on the same data XFS and is loop-mounted at
+`/var/lib/agents-cloud/local-object-store` (survey #495). The consequences:
+- The data XFS cannot be unmounted while the lab XFS is mounted **or** while
+  its loop device is attached (both `EBUSY`; reproduced in the review). Nothing
+  in M5 unmounts the data XFS.
+- Removing the image while the loop is attached frees nothing: the blocks stay
+  allocated until `losetup -d` (reproduced: free space returned only at the
+  detach). The [r4 order](#r4-and-the-lab-filesystem) follows from this.
+- Shutdown, which M5 does not plan: systemd stops the inner mount before the
+  outer one (it orders mount units by path), and `systemd-shutdown` detaches
+  the remaining loop devices before it retries the data XFS, as for the object
+  store. Nothing re-attaches the image at boot (no fstab entry or unit), so
+  after a reboot the image is present with no loop device or mount.
+- No other ordering hazard was found: the loop driver masks `__GFP_IO` and
+  `__GFP_FS` on the backing file's page cache, so its writeback does not
+  recurse into filesystem reclaim. The object store has run the same stack
+  (file on the data XFS, loop, filesystem mounted below it) since 16 November.
 
 Rejected, as before: growing lab02's data disk (XFS cannot shrink); a sparse
 image (it breaks G4's premise that the lab filesystem cannot overcommit shared
-storage). The report's other option, the workspace directly on lab02's existing
-data XFS without an image, fits the minimal profile too (it needs 59904 MiB free there for
-the chosen shape) but was not chosen.
+storage); and now a new host disk (M5-H11, 20 November: not needed). The
+report's other option, the workspace directly on lab02's existing data XFS
+without an image, fits the minimal profile too (it needs 59904 MiB free there
+for the chosen shape). It was not chosen, because it would lose the fixed-size,
+lab-owned filesystem that #483's quota fault and r4's teardown-by-unmount rely
+on.
 
 <a id="g3-k1-resume"></a>**K.1 to K.3 on the helper ([G15](#gap-list-prerequisite-prs-in-order),
 fixed in PR #498; [report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md)).**
@@ -729,6 +912,9 @@ after the ordinary stop 0 vCPU and 14528 MiB; after K.3 nothing. The G3 disk
 figures are unchanged (the CP still peaks at 25472 at the K.1 suspend).
 
 ### E. Source workload and checkpoint (window W3, part 1)
+
+Before E.1: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) passed
+in this window [G19].
 
 E.1. Create one machine from the template as the operator (`vmctl user create`,
 as in the [workflow](linux-user-workflow.md)), wait for `running`.
@@ -1103,16 +1289,93 @@ So:
    (for example, run the deliveries from one lab02-side payload).
 3. The driver checks the clock before each step and stops at a step boundary,
    without retry, if I.4 would be sent more than 7 minutes after I.3's prepare,
-   or if I.5 would start with less than the measured launch allowance plus
-   2 minutes left before `valid_until`. A stop before I.4 leaves no admission,
-   only an expired preparation (stop table). A stop between I.4 and I.5 leaves
-   an admitted transition that was never delivered; it is settled through the
-   typed `checkpoint-transition-terminal` `never_launched` and disposal phases
-   (G4's and G14's tests must show that path works after the target acceptance
-   has expired).
+   or if I.5 would start with less than one delivery plus the launch allowance
+   plus 2 minutes left before `valid_until`. A stop before I.4 leaves no
+   admission, only an expired preparation (stop table). It sends I.4 only if,
+   after the admission's and the command hash's own bounds, I.5 would still
+   start in time, so after a successful I.4 the I.5 check fails only if I.4 or
+   the command hash overran its bound or on a clock anomaly (a Mac that slept,
+   a clock step). A stop between I.4 and I.5 leaves an admitted transition that
+   was never delivered. Its only settlement is the control-plane cancellation
+   `vmctl user checkpoint-transition-cancel` (gap
+   [G18](#gap-list-prerequisite-prs-in-order); stop table row
+   `admitted_not_launched`), and a new chain then starts again at I.2 after
+   review.
 
 By hand, with IDs copied between `vmctl` outputs and payload variables, the
 chain does not reliably fit, so it is not run by hand.
+
+#### The G14 driver
+
+`scripts/lab/m5_transition_chain.py` runs on the Mac as `/usr/bin/python3 -I`
+(standard library only). Its exact rules, all checked against the Mac clock,
+which S1 binds to lab02's (±5 s) and I.3 to the CP's:
+
+| Before | Rule (else a typed stop at that boundary, nothing sent late) |
+| --- | --- |
+| `run` | the chain config, tool and payload pins and every recorded input below are valid; `3 × max(W3 delivery_wall_ms) + launch_allowance_s ≤ 600 s` (`w5_timing_no_go`, exit 2); the I.1 policy is valid for the next 15 minutes; `--gate h6e`; the vmctl profile has not used this run's request names; no earlier run under the work root sent an admission (then only its settlement may follow), and a run that stopped after sending anything needs `--after-review "<the review decision>"` |
+| S1 (selection) | `observe-qualification.sh STATE=…m5…`: lab02 boot ID unchanged; both guest clock lines within the Mac's send bracket ± 5 s; `newest_acceptance` is the node's current accepted challenge, `ready=true`, lane helper, running helper and node daemon all `HELPER_B`, not `SOURCE_CHALLENGE`; `pending_at_node=none` and no CP pending row; `valid_until` − `accepted_at` in (0, 901] s (the CP writes exactly 15 minutes, `internal/enrollment/qualification.go:165`) |
+| I.2 | the acceptance is at most 120 s old; `valid_until` − now ≥ every later step's bound (upload 60 s, vmctl 45 s each, command hash 15 s, each delivery at the current delivery cost) + one delivery + `launch_allowance_s` + 120 s |
+| I.3 prepare, accept | the same projection from that step; the acceptance must finish by prepare + 420 s and one vmctl bound before the preparation's `expires_at`; the CP's preparation time (`expires_at` − 9 min) within the prepare call's bracket ± 5 s |
+| I.4 | now ≤ prepare + 420 s; ≥ 45 s before `expires_at`; `valid_until` − now ≥ 45 + 15 + one delivery + `launch_allowance_s` + 120 s. The state file records `admission_sent` **before** the call |
+| I.5 | `valid_until` − now ≥ one delivery + `launch_allowance_s` + 120 s; after it, the delivery finished (Mac and guest clock) before `valid_until` |
+| every step | "now" is the run's start plus the **larger** of the wall and the monotonic time elapsed since (macOS stops the monotonic clock in sleep), so neither a sleep nor a wall-clock step makes a deadline look further away. Before I.2, I.3 and I.4 a wall/monotonic difference over 5 s stops the chain (`clock_anomaly`); before I.5 it is only recorded, because a stop there costs the admission: it is settled only by `checkpoint-transition-cancel` and a fresh chain (G18). A stopped gate leaves `steps/NN-gate-<step>.json` with its numbers |
+
+The delivery cost is the larger of (W3's measured `delivery_wall_ms` + S1's
+QGA round trip) and every chain delivery's Mac-side wall time so far.
+`launch_allowance_s` (60–600) is a W5 window input (M5-H5), at least the E.4
+suspend's wall time, which writes the same memory and disk sizes the launch
+copies.
+
+Every step is attempted once. A deliver.sh refusal (`refused:`, exit 2) is a
+clean stop; its exit 4 (the wrapper finished, the daemon is back, no pass) is
+a failed step; any other result, a QGA transport error or a timeout is
+**uncertain**. Before I.4 a failed step leaves no admission; an uncertain
+I.2/I.3 needs the wrapper's `--recover`. Any I.4 result other than a fresh,
+unreplayed admission is `admission_uncertain`; any I.5 result other than a
+pass or a deliver.sh refusal is `launch_uncertain`. The driver prints the stop,
+the settlement row and the IDs it needs; `status` prints them again later
+(also after the acceptance expired). Driver exit codes: 0 the chain passed;
+2 stopped or refused before anything that changes product or node state was
+sent; 3 stopped with a known state; 4 stopped with an uncertain outcome.
+
+Evidence, per run (`$E/chain/r<N>/`, 0700, files 0600): `state.json`
+(atomic, written before every mutating send), `steps/NN-<step>.json` (times,
+argv, exits, output hashes, IDs and every deadline check with its numbers),
+`files/` (the selectors, the prepare and admit inputs, the vmctl outputs, the
+composed payloads), `qga/` (the runner's evidence directories),
+`summary.json` and `evidence-index.json`. Request names and `WORK` names carry
+the run (`m5-<DAY>-r<N>-prepare`, `-transition`; `evidence-r<N>`,
+`accept-r<N>`, `launch-r<N>`, input `selectors-r<N>.json`), so a reviewed new
+run never replays an earlier admission key or reuses a work directory.
+
+The chain config `$P/chain.json` (0600, strict keys), written before W5 from
+recorded values only:
+
+| Key | Value |
+| --- | --- |
+| `version` | `1` |
+| `vmctl`, `vmctl_sha256` | `$V` and its B.2 hash |
+| `qga`, `qga_sha256`, `upload`, `upload_sha256` | `$Q`, `$U` and their full hashes (`47478b0b…`, `e0832e63…`; the driver refuses others outside a dry run) |
+| `origin`, `ca_file`, `admin_state_dir` | as `C` and `A` above (the state directory is only passed to vmctl) |
+| `project`, `machine`, `checkpoint`, `boot_id` | `<TARGET>`, `<MACHINE>`, `CHECKPOINT` (E.4), lab02's boot |
+| `db` (optional) | the M5 database, as for G5 |
+| `helper_b`, `artifact_policy_id` | `HELPER_B` (B.2), `POLICY_B` (H.4) |
+| `delivery_tool_sha256`, `delivery_day` | `DT`, `DAY_D` (F.0) |
+| `policy_input`, `policy_response` | `$P/policy.json` and `$E/policy.json` of I.1 |
+| `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line) |
+| `handoff_stage_output`, `handoff_run_output` | H.1's seal and H.2's run `output.txt` (`NODE_UNIT_B`, a completed handoff) |
+| `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt` (measured, passing) |
+| `launch_allowance_s` | the W5 approval's value |
+
+Dry run, on the Mac, before W5 (no lab access; fakes only; the fake QGA runner
+runs each composed payload, the real `deliver.sh` and
+`observe-qualification.sh`, up to their root check):
+
+```bash
+/usr/bin/python3 -I "$K/scripts/lab/testdata/m5_chain_fakes/make_dry_run.py" "$TOOLS/m5-chain-dry-run-$DAY"   # prints the three driver commands
+/usr/bin/python3 -B -m unittest discover -s "$K/scripts/lab" -p test_m5_transition_chain.py
+```
 
 I.1. Approve the transition policy (M5-H2), as the administrator:
 
@@ -1128,56 +1391,67 @@ I.1. Approve the transition policy (M5-H2), as the administrator:
 "$V" user checkpoint-transition-policy-approve "${C[@]}" "${A[@]}" --request m5-$DAY-policy --input-file "$P/policy.json" > "$E/policy.json"
 ```
 
-I.2. Evidence. Selectors (`version: 1`, `node_id`, `manifest` from E.4,
-`prior_ownership` = the F.5 `resume_retryable` ownership from `vmctl user
-checkpoint`'s `retry_ownership`, `policy` = I.1's, `source_challenge_id` =
-`SOURCE_CHALLENGE`, `target_challenge_id` = `TARGET_CHALLENGE` chosen as in
-[timing](#timing-of-i2i5) step 1). The steps below show what the G14 driver
-does at each step; they are not typed by hand:
+I.2–I.5. The chain, under **M5-H6(e)** (`--gate h6e`, given once, before
+I.2, for the whole chain). First the read-only check, any time before the
+window and again at its start (it sends nothing), then the run, once, and
+`status` after any stop:
 
 ```bash
-/usr/bin/python3 "$U" "$P/selectors.json" /opt/agents-cloud-lab/m5-delivery-${DT:0:8}-$DAY_D/inputs/selectors.json
-deliver deliver-evidence MODE=deliver WORK=evidence GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-evidence INPUT=selectors.json
+/usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" check --config "$P/chain.json"        # w5 go/no-go; check_exit=0
+caffeinate -i /usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" run --config "$P/chain.json" \
+  --work-root "$E/chain" --gate h6e > "$E/chain-run.txt"; echo "chain_exit=$?"
+/usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" status --work-root "$E/chain"
 ```
 
-Pass: `execution_authorized: false`, `evidence_sha256`, `policy_sha256` =
-the policy's typed hash. The helper itself verifies the protected captures,
-signed acceptances, capture order and fresh target observations; a refusal
-here is a stop.
+Pass: `chain_exit=0`, `phase=completed`, and every `steps/*.json` check `ok`.
+On any other exit, stop and follow the printed `settlement_row` (the
+[stop table](#settlement-and-stop-table)); never rerun the chain after an
+admission was sent, and never start a new run after a stop that sent anything
+without a review decision, recorded with `--after-review`. Record
+`TARGET_CHALLENGE`, `PREPARATION_ID`, `evidence_sha256`, the transition
+operation and `TRANSITION_SHA` from `summary.json`.
 
-I.3. Preparation and node acceptance:
+What the driver does at each step (the commands are the ones G5, G6 and G7
+define; none is typed by hand):
 
-```bash
-"$V" user checkpoint-transition-prepare "${C[@]}" "${A[@]}" --request m5-$DAY-prepare --project <TARGET> --machine <MACHINE> \
-  --input-file "$P/prepare.json" > "$E/prepare.json"; date -u +%FT%TZ          # {policy_id, artifact_policy_id: POLICY_B, evidence}
-deliver deliver-accept MODE=deliver WORK=accept GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-accept PREPARATION=<PREPARATION_ID> EVIDENCE_SHA=<evidence_sha256>
-```
-
-Pass: `execution_authorized: false`; the accept receipt `command_exit: 0`.
-
-I.4. Admission (covered by **M5-H6(e)**), no later than 7 minutes after I.3's
-prepare timestamp:
-
-```bash
-"$V" user checkpoint-transition-resume "${C[@]}" "${A[@]}" --request m5-$DAY-transition --project <TARGET> --machine <MACHINE> \
-  --input-file "$P/admit.json" > "$E/admit.json"                                  # {"preparation_id": "..."}
-"$V" checkpoint command-hash --kind transition-resume --input-file "$E/admit.json"   # [G6] TRANSITION_SHA
-```
-
-Pass: one `checkpoint.checkpoint_id` and a v7 command on the target
-generation. From here, never reboot.
-
-I.5. Launch:
-
-```bash
-deliver deliver-launch MODE=deliver WORK=launch GATE=h6e NODE_SHA=<HELPER_B> NODE_UNIT_SHA=<NODE_UNIT_B> \
-  COMMAND=checkpoint-transition-resume CHECKPOINT=<checkpoint_id> COMMAND_SHA=<TRANSITION_SHA>
-```
-
-Pass: receipt `command_exit: 0` and `delivery_completed`, finished before
-`TARGET_CHALLENGE`'s `valid_until`.
+- **S0.** `vmctl user checkpoint --checkpoint CHECKPOINT` (read-only): the F.5
+  `resume_retryable` `retry_ownership` (version 2, one or more retired
+  attempts, no resume) and the E.4 manifest (`suspend_receipt.manifest`); its
+  `source.node_id` is the node.
+- **S1.** `observe-qualification.sh` (read-only, [rules](#the-g14-driver)):
+  `TARGET_CHALLENGE` is `newest_acceptance`; its `valid_until` bounds the
+  chain.
+- **I.2. Evidence.** Selectors (`version: 1`, `node_id`, `manifest`,
+  `prior_ownership` from S0, `policy` = I.1's input, `source_challenge_id` =
+  `SOURCE_CHALLENGE` from E.4, `target_challenge_id` = `TARGET_CHALLENGE`),
+  uploaded with `$U` to the delivery stage's `inputs/selectors-r<N>.json`, then
+  `deliver.sh COMMAND=checkpoint-transition-evidence INPUT=selectors-r<N>.json
+  GATE=h6e NODE_SHA=HELPER_B NODE_UNIT_SHA=NODE_UNIT_B`. Pass: `tool_exit=0`
+  (`node_receipt=typed`), `input_sha256` = the uploaded file's,
+  `output.json` matching its printed hash, `execution_authorized: false`,
+  `policy_sha256` (and the evidence's) = I.1's typed hash, the evidence's
+  checkpoint and node, its source provenance = E.4's `SOURCE_PROVENANCE`, its
+  target provenance = S1's. The helper itself verifies the protected captures,
+  signed acceptances, capture order and fresh target observations; a refusal
+  here is a stop.
+- **I.3. Preparation and node acceptance.** `vmctl user
+  checkpoint-transition-prepare --request m5-<DAY>-r<N>-prepare` with
+  `{policy_id, artifact_policy_id: POLICY_B, evidence}`. Pass: not replayed,
+  `execution_authorized: false`, the same project, machine, policy, artifact
+  policy and evidence, a preparation ID. Then `deliver.sh
+  COMMAND=checkpoint-transition-accept PREPARATION=<id>
+  EVIDENCE_SHA=<evidence_sha256>`. Pass: `tool_exit=0`, `preparation.id`, and
+  `execution_authorized: false`.
+- **I.4. Admission** (covered by **M5-H6(e)**), no later than 7 minutes after
+  the prepare call: `vmctl user checkpoint-transition-resume --request
+  m5-<DAY>-r<N>-transition` with `{"preparation_id": "<id>"}`, then G6 `vmctl
+  checkpoint command-hash --kind transition-resume` on the saved response.
+  Pass: not replayed; `node_command` `checkpoint-transition-resume`, the
+  checkpoint and node, a 64-hex `TRANSITION_SHA`. From here, never reboot.
+- **I.5. Launch.** `deliver.sh COMMAND=checkpoint-transition-resume
+  CHECKPOINT=<CHECKPOINT> COMMAND_SHA=<TRANSITION_SHA>`. Pass: `tool_exit=0`,
+  `checkpoint_id`, `command_sha256`, `delivery_completed: true`, finished
+  before `TARGET_CHALLENGE`'s `valid_until`.
 
 ### J. Continuity and ordinary observation (window W5, part 2)
 
@@ -1316,9 +1590,25 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
   `cleared` (no project 46104 usage or limit; project IDs and quota records live
   inside the filesystem and go with it); archive as above; `umount` the mount
   point (refuse if busy; never lazy); `losetup -d` the device named in the
-  `data-fs` receipt only after checking its `backing_file` is the image; remove
-  the image, its directory and the then empty mount point; remove the tool's
-  other paths (CP, inputs, accounts, route account) as r3 does.
+  `data-fs` receipt only after checking its `backing_file` is the image; verify
+  the device is gone and no other loop device is backed by the image
+  (`losetup -j`); only then remove the image, its directory and the then empty
+  mount point, and verify the data XFS's free space rose by the image size
+  (an unlink while a loop holds the file frees nothing); remove the tool's
+  other paths (CP, inputs, accounts, route account) as r3 does. r4 never
+  unmounts the data XFS itself.
+- **Data XFS listing (M5-H11).** The image directory
+  `/var/lib/agents-cloud/lab-m5-workspace-fs` and the mount point
+  `m5-desktop-runtime` are direct children of `/var/lib/agents-cloud`, which
+  r3's `preservedListings` (`internal/m3teardown/spec.go`) holds unchanged
+  except for allowlisted removals. r4 must list both as installation paths it
+  removes (root `0700`, recorded in the tool's journal), and treat any other
+  new child of `/var/lib/agents-cloud` as unrelated and preserved.
+- **After a reboot (escalation only).** The image exists with no loop device
+  and no mount, and the installer state that lived on the lab XFS is not
+  visible. r4 must refuse to remove the image in that state unless its plan
+  attaches it read-only first and archives what it must, or a separate reviewed
+  decision accepts losing it.
 - **Nothing persistent.** The tool writes no fstab entry or mount unit, and the
   services are not enabled at boot. A reboot loses the loop device and the
   mount. `service-apply`, and so replay, refuses unless the observed data
@@ -1338,6 +1628,8 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 
 | Where it stops | State left | Typed settlement (each needs its own review decision) |
 | --- | --- | --- |
+| A.P parent capacity not `true`, or lab02's write policy `guest_io_error`/`ignored`/`invalid` (before W2 or W3) | nothing sent to lab02 in the window | none in this runbook: the coordinator decides on parent space or the domain's policy; then a new window with a new A.P |
+| lab02 paused on an I/O error during a window (parent full) | lab02 frozen; whatever step was running is uncertain | stop; do not resume lab02 from this runbook. Escalate: freeing parent space and `virsh resume` are coordinator/user decisions. After a resume, every step that was in flight is uncertain (its row below) and every deadline is treated as missed |
 | D (install) | as the install tool's journal | the install tool's recovery or r4 |
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
 | F.3 resume launched (fault missed) | running machine on A | ordinary stop and delete; new machine from E |
@@ -1346,9 +1638,13 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
-| I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline | no admission, nothing launched | a new preparation is allowed after review (new request names), with new evidence on the then-newest target challenge |
-| driver stopped between I.4 and I.5 on a deadline, or I.5 refused because the target acceptance expired before launch | admitted transition, never delivered or refused before launch | `checkpoint-transition-terminal` `never_launched`, then the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)); no second transition in this run |
-| I.5 uncertain (no receipt, lost reply) | admitted transition, launch unknown | the node's lookup-only replay of the **same** checkpoint and command hash (a new wrapper run, reviewed); then, if not running, `checkpoint-transition-terminal`/`-ambiguous` and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
+| G14 driver stopped before I.2 (`settlement=none`: stale or pending target, clock, boot, checkpoint, W5 no-go) | nothing that changes state was sent | none; a new run once the precondition holds (for a stale target, after the next renewal) |
+| I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline (`before_admission`) | no admission, nothing launched | a new preparation is allowed after review (a new driver run with `--after-review`: new request names), with new evidence on the then-newest target challenge |
+| I.2/I.3 delivery uncertain (`delivery_uncertain_before_admission`) | no admission; wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` once after inspection, never a second delivery of the same work; then as the row above |
+| I.4 uncertain (`admission_uncertain`: vmctl timeout, non-zero exit, unparsable reply) | an admission may exist | never admit again; after review, `vmctl user checkpoint` (read-only) shows whether it exists: `resume_retryable` means none (then as the `before_admission` row), `transitioning` means it exists (a replay of the same request name returns the same admission, never a second one; its `command_sha256` comes from that replay through `vmctl checkpoint command-hash`); then as the next row |
+| driver stopped between I.4 and I.5 (a deadline after an overrun of the I.4 or command-hash bound, or a clock anomaly), the command hash failed after a fresh admission, or I.5 refused before the node CLI ran (`admitted_not_launched`) | admitted transition (checkpoint `transitioning`), never delivered: no node journal, no helper record, no launch grant | **Settlement (G18): `vmctl user checkpoint-transition-cancel`**, once, after review and its own M5-H6(e) `go`: `--project`, `--machine`, a new `--request` name and an `--input-file` holding exactly `{"checkpoint_id": "<CHECKPOINT>", "command_sha256": "<admitted command hash>", "acknowledge_closed_unrun": true}` (the acknowledgement is required: an admitted transition closed without ever running is an explicit, typed decision, design Q11 (b)). The CP proves from its own rows, under the node row lock that every launch grant also takes first, that the attempt has **no** launch grant row (of the attempt or of any lifecycle operation), **no** command receipt and no lifecycle row; it then restores the exact pre-admission machine, reservation and checkpoint (`resume_retryable`, recorded at I.4), releases the target-copy debt, closes the admission's operation as `canceled` and records the cancellation (migration 0068 re-proves this and refuses every later grant). The node has nothing to settle: the helper writes nothing durable before a launch grant. Expect `{"cancellation":{"outcome":"canceled_never_authorized",...},"replayed":false}`; a replay of the same request returns the same record. Refusals are typed (`reason` in the error): `transition_launch_authorized` (a grant row exists: launch delivery is uncertain, so this is the `launch_uncertain` row, never a cancel), `transition_command_received`, `transition_lifecycle_started`, `transition_not_admitted`, `transition_selection_changed` (wrong hash), `transition_admission_changed`, `transition_admission_unrecorded` (admitted by a CP older than 0068), `transition_reboot_fenced`, `transition_cancel_acknowledgement_required`; on any refusal stop and escalate. Do **not** request `checkpoint-transition-terminal` `never_launched`: the CP would accept it, but the helper cannot complete it for a resume it never saw (no fleet entry, `checkpoint_transition_never.go:31-38`; no `transition-resume-intent` record, `checkpoint_transition_never_linux.go:177`). After the cancel the node launch endpoints answer the canceled command with `transition_canceled`, and a node CLI delivery of it fails and discards its own unauthorized delivery record. Decision on a late I.5: none in M5; the cancel is the only settlement, and any new transition is a new chain from I.2 after review and a new M5-H6(e) `go`. Do not reboot lab02 (its root still holds two generations); no second transition in this run |
+| I.5 uncertain (`launch_uncertain`: no receipt, lost reply, a failed launch delivery) | admitted transition, launch unknown | never resend by itself. After review, one new wrapper run of the **same** checkpoint and command hash: it is lookup-only if the node journaled the launch (`flushTransitionResume`, lookup when the intent is saved), but a **fresh launch** if I.5 never reached the node CLI, and the helper refuses that once `valid_until` has passed: then, if the attempt never obtained a launch grant, it is the `admitted_not_launched` row (`checkpoint-transition-cancel`, G18); the CP refuses the cancel with `transition_launch_authorized` when a grant row exists. With a launch record and no running result: `checkpoint-transition-terminal`/`-ambiguous` (repair or no-delivery with the node's retained expired grant) and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions |
+| I.5 passed but finished after `valid_until` (`launched_check_failed`) | running transition runtime | no acceptance; settle through J–K as a continuity failure |
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
@@ -1362,7 +1658,7 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
+| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
 | **G4** | **Fault pair done in PR #483** (option D, amended M5-H4): [design note](m5-g4-predecessor-fault.md); `fault-quota-set.sh`/`fault-quota-clear.sh` with `MODE=apply|verify`; fake-tool tests (bash 3.2, Python 3.9) and the same payloads run unchanged on a real loop XFS with `prjquota`; Go real-XFS tests that a workspace filler is refused before the claim and that the owner-directory quota separates the two checks and restores exactly. **G4b host side done in the review of #483:** a Linux root real-XFS test drives the product `PersistentFleet.Resume` under the quota to `resume_claimed` with the intent and no copy/prepared/launched record (control without the quota reaches the copy), the fault clears byte for byte, and never-launched retirement (v1) completes on that attempt. **Still open (G4b CP side):** an integration test of the CP state that follows (from the code: machine desired `running`, observed `resuming`, checkpoint `resuming`, reservation held, until F.4); v2 retirement admission and delivery accepting it; CP integration from that attempt through retirement, disposal and transition **preparation** (`checkpoint_transition_preparation.go:168-188`). Today `prelaunch_refusal_fixture.py` produces only a **pre**-claim refusal, which retirement cannot use | F | G4b before W3 |
 | **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
@@ -1373,15 +1669,22 @@ window that needs it.
 | **G11** | M5 pins PR: commits the B.2 `manifest-cmp.py` as `scripts/lab/m5_manifest_compare.py` with a test against two real `release-build` outputs, and fills every `<pinned at merge>` below with merged hashes | all windows | W1 |
 | **G12** | Frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
-| **G14** | Transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
+| **G14** | **Built (G14 PR), pins `<pinned at merge>`:** `scripts/lab/m5_transition_chain.py` (`check`, `run`, `status`; [the G14 driver](#the-g14-driver)), its fakes and dry-run builder in `scripts/lab/testdata/m5_chain_fakes/`, and `test_m5_transition_chain.py` (Python 3.9, `-I`; fake-clock boundary tests of every deadline rule, every refusal and uncertain outcome per step, stale/pending/invalid target, the W5 go/no-go, rerun rules, and the composed values checked by the real `deliver.sh` and `observe-qualification.sh`). It does not execute any settlement; it stops and names the row. Found while building it and confirmed in its review: the `never_launched` settlement of an admission whose I.5 never reached the node does not exist (**G18**). Review (same PR): a Mac sleep or clock step can no longer loosen a deadline (pessimistic wall/monotonic time, `clock_anomaly` stop before I.4), `valid_until` is bounded by the CP's 15 minutes, the QGA runner and upload tool run as `python3 -I`, an unreadable earlier run is refused, a stopped gate records its numbers, and tests bind the payload pins to the pin table once G11 fills it and the 9- and 15-minute clocks to the Go source. Original scope: transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 | **G16** | **Done in the M5-H3 PR.** Minimal candidate build and qualification payloads `scripts/lab/m5_lab02/minimal-{stage,admission,build,verify}.sh` ([B.3](#b3-guest-image-the-minimal-linux-candidate)) with `test_m5_lab02_minimal.py`; pins `<pinned at merge>` until their pins PR. The guest memory gate E.2a | B (W1) | W1 |
-| **G17** | M5-H11 dedicated disk (separate delegate, `c00c1f66`): the parent-side fully allocated disk (`SIZE_GIB`, [recommended 72](#sizing-derivation)), its format/mount payload, and the `data-fs` change that accepts `LAB_IMAGE_DIR` only as that mount and measures free space there (floor ≤ 4 GiB for 72; 84 with the 16 GiB floor); r4 must detach it | W2 (D.1a) | W2 |
+| **G17** | **Resolved (M5-H11, 20 November): no new host disk.** The image moves to lab02's existing data XFS, at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. PR #496 changes G3's image path and free-space check (measured on `/var/lib/agents-cloud`, 16 GiB floor kept), #483's fault-pair image precondition and `minimal-admission.sh`. The dedicated-disk tooling (parent attach, format/mount payload, 72 GiB) is not used | — | — |
 | **G15** | **Done in PR #498** ([report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md), [details](#g3-k1-resume)). Found in the G3 review: the helper refused K.1's ordinary resume after a transition (`readCheckpointProjectionBound` refuses while transition records exist; `PersistentFleet.Resume` at `fleet_lookup`, `PersistentManager.Resume` at `manager_projection`), kept the transition's compute until collection (so the 1 vCPU / 1024 MiB minimal-profile fleet refused at `fleet_capacity`), and, as the fix's tests then showed, K.3's cleanup re-retired the capture K.2 had collected and failed on its removed payload. A product gap, not a K-order issue: K order and commands are unchanged. Fix: `readCheckpointSuccessorProjection` for ordinary resume/lookup/open/stop/inspect, accepted only when every transition record is a settled successor edge; a settled transition releases compute (as the CP does at successor suspend); a retired owner is never retired again (the store collection is replayed), which also covers K.2/K.3 retried after a crash mid-collection. Linux-root tests run K.1 → K.3 on a fleet sized as G3; the CP test pins one compute hold at the successor resume on a one-machine node | K.1 | W5 |
+| **G18** | **Built (G18 PR): CP cancellation, option (a).** `CancelCheckpointTransition` (`internal/machines/checkpoint_transition_cancel.go`), HTTP `POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-cancel`, `vmctl user checkpoint-transition-cancel`, migration 0068. Settles an admitted transition whose launch never obtained a grant: zero grant rows (of the attempt and of its lifecycle operations), zero command receipts and no lifecycle row, checked as separate statements after the node row lock (design §4.5 step 1), with the explicit `acknowledge_closed_unrun` flag (Q11 (b)); restores the pre-admission machine, reservation and checkpoint exactly (recorded by I.4 in `checkpoint_transition_attempts.admitted_from`), releases the copy debt, closes the operation `canceled`. 0068 re-proves absence in a trigger and refuses later grants, receipts, lifecycle rows, launch preparations and results; the canceled incarnation stays as history and frees its generation. Node launch endpoints answer the canceled command with `transition_canceled`; the node CLI then discards only a delivery record without authority. Option (b) was not chosen: host absence is node-asserted (design Q2), while the CP proof uses only CP rows. Reboot fence and single-generation reboot refusals are unchanged (the canceled incarnation keeps the target generation in the machine's history). Tests: PostgreSQL real-call-site acceptance with exact restore, refusals (grant, expired grant, receipt, lifecycle, fence, unrecorded/changed admission, acknowledgement), the two-connection race against `authorizeTransitionResume` in both orders, re-admission after cancel; node CLI journal tests; revert-sensitive mutations ([report](../reports/m5-g18-never-delivered-admission-2026-11-20.md)). Original finding: after I.4 the only exit was `checkpoint-transition-terminal`, whose `never_launched` form the node cannot complete for an undelivered launch (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`), and repair/no-delivery need an issued, expired grant that only the node's own I.5 creates | the settlement of every stop after I.4 except a delivered launch | W5 |
+| **G19** | **Done in #499 (merged `5ea8c72c`), pins in the [pins table](#pins-of-the-committed-m5-files).** Read-only lab parent capacity observer: `scripts/lab/m5_parent_capacity.sh` (Mac, bash 3.2) sends `scripts/lab/m5_parent_capacity/observe.py` once over `parent-observe.py`'s strict SSH path; it prints `df` of the pool filesystems, each lab01/lab02 image's virtual and allocated size and remaining growth, the domains' state and disk errors, lab02's disk `error_policy`, and `margin = free − remaining growth` against a threshold (default 30 GiB) as `parent_capacity_ok=true|false` ([A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3)). `parent-observe.py` is unchanged. Tests `test_m5_parent_capacity.py` (fake `ssh`/`virsh`/`qemu-img`/`df`, real sparse files). From the #496 review: lab02's `data.raw` is sparse on the parent, so "fully allocated" inside lab02 reserves nothing there | parent space is the one capacity no lab02 check sees | W2 |
 
 Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G15 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
-The M5-H3 PR (G3 re-size, G16) and G17 come before B: G16's payloads are sent
-in W1 after their pins PR, and G17's disk is attached before D.1a.
+G18 (the settlement of an admitted, never-launched transition: the CP
+cancellation, migration 0068) must be merged, and its CP release installed,
+before W5. G19 (the parent capacity observer) and its pins PR must be merged
+before W2.
+The M5-H3 PR (G3 re-size, G16) comes before B: G16's payloads are sent in W1
+after their pins PR. G17 is resolved by #496 (image on the existing data XFS),
+which must merge before the G3 pin PR.
 
 The dependencies allow parallel dispatch:
 
@@ -1392,8 +1695,8 @@ The dependencies allow parallel dispatch:
 | 3 | **G14** transition chain driver | G5, G6, G7 |
 | 3b | **G15** transition-aware ordinary successor resume, compute release and collected-capture cleanup (helper Go) | none (done; in `REV_S` through G12) |
 | 4 | **G12** frozen review of `REV_S`; then **G9** `REV_T` and audit document | all Go and script PRs above |
-| 4b | **M5-H3 PR** (G3 re-size, **G16** minimal payloads) and **G17** M5-H11 disk tooling, in parallel; then a pins PR for G16 | G3 (merged) |
-| 5 | W1 (B, with the minimal candidate) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → G17 disk attached → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |
+| 4b | **M5-H3 PR** (G3 re-size, **G16** minimal payloads) and **#496** (M5-H11 image on the data XFS, resolves G17); then a pins PR for G16 | G3 (merged) |
+| 5 | W1 (B, with the minimal candidate) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |
 
 ### Non-blocking follow-ups found while preparing this runbook
 
@@ -1431,7 +1734,9 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `<pinned at merge>` |
 | `scripts/lab/m5_continuity.py` (G8) | `<pinned at merge>` |
-| `scripts/lab/m5_transition_chain.py` (G14) | `<pinned at merge>` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
+| `scripts/lab/testdata/m5_chain_fakes/*` (G14 dry-run fakes; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install.py` (G3) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02_install/*.sh` (G3) | `<pinned at merge>` |
@@ -1448,6 +1753,10 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/handoff-run.sh` (G7) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_delivery.py` (G7; standard library only, its own closure; `DT`) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_handoff.py` (G7; standard library only, its own closure; `HT`) | `<pinned at merge>` |
+| `scripts/lab/m5_parent_capacity.sh` (G19, Mac wrapper, read-only) | `c0540447ecde28982ec5e138d7e6de66b0dbecc298a29256614f5f387de7caa3` |
+| `scripts/lab/m5_parent_capacity/observe.py` (G19, parent payload, read-only; `PCAP_SHA`) | `6c466c9efc5f46534a87950eb4da0fa0440ea86031433c2ee752068c05993aa8` |
+| `scripts/lab/m5_parent_capacity/README.md` (G19) | `accff1ede2cd79e54e683a8e9da621745bb56c476af61fb67c5abd30037af1c5` |
+| `scripts/lab/test_m5_parent_capacity.py` (G19 tests) | `1076e99bacc0d2673875c0f7d34c873c9fd47c4744d34a74f9aeb8314e4de2f1` |
 | teardown r4 binary (G10) | `<pinned at merge>` |
 
 ## Validation of this revision
@@ -1476,6 +1785,44 @@ file is its whole closure.
   `checkpoint_resume.go:42`, `cmd/guest-agent/main.go:26`,
   `build-desktop-rootfs.sh:295`, #483's `fault-quota-set.sh` (need from the
   manifest), #492's `handoff-stage.sh` (smoke profile pinned from current bytes).
+- G14 review (20 November), no lab access: the G18 analysis checked in source
+  (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`,
+  `checkpoint_transition_launch_linux.go:154-159,310`,
+  `internal/machines/checkpoint_transition_{terminal.go:199-205,ambiguous.go:173-186,delivery.go:170-186}`,
+  `internal/nodeclient/checkpoint_transition_resume.go:57-114,166-194`; the node
+  agent launches only on the explicit CLI delivery) and pinned on the host by
+  `TestTransitionNeverRefusesAnAdmissionThatWasNeverDelivered` (golang:1.27.3,
+  `--network none`; it kills both refusal mutations). `test_m5_transition_chain.py`
+  (54 tests) passes under `/usr/bin/python3` 3.9.6 with `/bin/bash` 3.2 and under
+  Python 3.12 in a `--network none` container; 51 driver mutations (the PR's 30
+  categories and the review's additions) all fail it. The G5, G7 and minimal
+  suites pass on the Mac.
+
+- G19 parent capacity observer (20 November), no lab access; nothing was sent
+  to the parent or lab02: `test_m5_parent_capacity.py` (48 tests) passes under
+  `/usr/bin/python3` 3.9.6 with `/bin/bash` 3.2.57. 23 mutations of the payload
+  and the wrapper: 22 failed the suite at first; the cdrom-without-`<readonly/>`
+  survivor is now killed by a new test, and the other (an unreachable
+  "image filesystem unobserved" guard) was removed as dead code. The G5, G7,
+  G14, minimal, fault and disk-survey suites pass on the Mac, and the G3 suite
+  passes on Python 3.12.
+- G19 independent review (20 November), no lab access. Fixes, each with tests:
+  `qemu-img info` is given the domain's `<driver type>` (`-f raw|qcow2`) instead
+  of probing the guest-written contents for a format; a writable disk with another
+  or no driver type is refused without opening it. `read_error_action` follows
+  libvirt's inheritance of an unset `rerror_policy` from `error_policy`. qcow2
+  extended L2 (16-byte entries) is modelled, and an external data file, a
+  persistent bitmap, a corrupt image or a `<transient/>` disk is refused. Tools
+  run under `LC_ALL=C`. The wrapper sends the evidence copy of the payload whose
+  hash it rechecked, and caps SSH's stdout and stderr files at 1 MiB each.
+  `test_m5_parent_capacity.py` (58 tests) passes under `/usr/bin/python3` 3.9.6
+  and `/bin/bash` 3.2.57. 45 mutations of the payload and the wrapper were run
+  (the PR's mutation categories plus one per fix). 4 survived the review's suite:
+  line truncation, the smallest margin over two filesystems, a `..` path
+  component, and sending the source instead of the rechecked copy. The last
+  needs a race to observe, so its test checks the wrapper's form. Tests were
+  added for all 4, and all 45 now fail the suite. The G5, G7, G14, minimal, fault and
+  disk-survey suites pass on the Mac, and the G3 suite passes on Python 3.12.
 
 ## Minimal profile revision (19 November)
 
@@ -1579,6 +1926,110 @@ teardown-receipt checks, embedded agent, the 4 new verify checks with BusyBox,
 4 E.2a gate bounds): 40 killed; the survivor (admission's 12 GiB free floor
 lowered) is now killed by a test that binds both admission floors to the
 builder's.
+
+## M5-H11 revision (20 November): the image on the existing data XFS
+
+The user re-decided M5-H11 on 20 November: **no new host disk**. The read-only
+survey (#495) measured 89,058 MiB free on lab02's data XFS, and the minimal
+image (#494) is 65,536 MiB. Changed in PR #496, without lab access:
+
+1. **G3** (`m5_lab02_install.py`):
+   - `LAB_IMAGE` is `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`.
+   - `data-fs` refuses before any change unless `/var/lib/agents-cloud` is
+     exactly one `rw` XFS mount (`shared_fs()`) and a protected root
+     directory, and the data XFS has room for the image plus 16 GiB
+     (`statvfs` there, no longer on `/opt/agents-cloud-lab`'s root ext4).
+   - It creates and journals the image directory and checks that the
+     directory is on that filesystem.
+   - `preflight` reports `image_filesystem`, `data_xfs_free_bytes`,
+     `lab_image_path` and `lab_image_fits`.
+   - The 16 GiB floor is kept.
+2. **#483's fault pair** (`fault-quota-set.sh`, `fault-quota-clear.sh`): `IMAGE`
+   is the new path, so the loop backing-file precondition follows the image.
+   The [note](m5-g4-predecessor-fault.md) records the move.
+   `minimal-admission.sh` refuses an existing image at the new path.
+3. **Runbook**: M5-H11, [where the image lives](#g3-lab02-fit) (with the
+   parent-side residual risk of lab02's sparse `data.raw`), D.1 and D.1a, the
+   sizing table (data-XFS free needed instead of `SIZE_GIB`), and G17 resolved.
+4. **Not used**: the dedicated-disk tooling of PR #496's first revision
+   (`cf50a0c3`: a parent payload creating a fully allocated 72 GiB raw volume
+   attached live+config as `vdc`, and a lab02 payload formatting and mounting it
+   at `/opt/agents-cloud-lab/m5-workspace-fs`). It was dropped before review.
+   Its measured XFS overhead (`mkfs.xfs` 6.6: 2.0 % at 68–104 GiB; 96 GiB
+   reproduces lab02's real data XFS exactly) supports the 3 % image allowance.
+
+Validation:
+- `test_m5_lab02_install` passes (62 tests, Python 3.11). The new tests cover
+  each data-XFS mount deviation, free space measured on the data XFS and not
+  on `/opt`, and `preflight` against the surveyed 89,058 MiB.
+- `test_m5_lab02_fault` passes under Python 3.9 / bash 3.2 (20 tests, 2 skipped).
+  Its 2 real-XFS tests pass in a privileged `ubuntu:24.04` container with
+  `AGENTS_CLOUD_G4_REAL_XFS=1`, against the new image path.
+- `test_m5_lab02_minimal` passes.
+
+### Independent review of PR #496 (20 November, head `5899211d`)
+
+No lab access. Findings and what changed:
+
+1. **Placing the image on the product data XFS is safe for the product.**
+   `lab-m5-workspace-fs` is a root `0700` sibling of the installer `data_dir`.
+   - The installer validates only `data_dir`'s ancestors (root, not group- or
+     other-writable). A sibling does not change them.
+   - The reboot inventory, the node state and the G5 observers read `data_dir`
+     (the lab XFS), not `/var/lib/agents-cloud`.
+   - `m3purge` checks for unexpected files only inside its `.recovery-*`
+     anchors.
+   - r3 and d03d hold `/var/lib/agents-cloud`'s direct children unchanged
+     (`preservedListings`). Both have already run, and neither runs against
+     this installation. The r4 note now says that r4 removes both lab children
+     explicitly.
+   - `observe-state.sh`'s `data_free_kib` drops by the image size at D.1a, as
+     expected; no gate compares it across D.
+2. **Hardening (code).** `shared_fs()` now also requires the mount's source to
+   be `/dev/vdb` (as `prepare_local_object_store.py` does) and requires
+   `/var/lib/agents-cloud` to resolve to that mount's device. Before, a mount
+   over an ancestor could hide the listed mount: `statvfs` and the image would
+   then use another filesystem while the mountinfo check still passed. The
+   receipt and `preflight` record the `device`. New tests cover a different
+   source, a hidden mount, the image directory off the data XFS (only the
+   journalled empty directory is left), the image directory's root `0700`, and
+   the unpatched `LAB_PATHS`.
+3. **Nested mount** ([fit](#g3-lab02-fit), [r4](#r4-and-the-lab-filesystem)).
+   Reproduced on real XFS: the data XFS is `EBUSY` while the lab XFS is mounted
+   or its loop is attached. Removing the image before `losetup -d` frees
+   nothing. The r4 order now verifies the detach (`losetup -j`) and the
+   returned free space, never unmounts the data XFS, and covers the
+   after-reboot state. The object store has used the same stack on this
+   filesystem since 16 November.
+4. **Margin.** The W1 candidate figure is corrected from "about 250 MiB" (the
+   two images) to the whole 16 November candidate (479.5 MiB), with about
+   0.5–1.5 GiB expected for an online build, leaving about 5.5–6.5 GiB above
+   the floor. D.1 re-measures after W1, and `data-fs` measures again before
+   any change.
+5. **Parent statement.** Made precise: "fully allocated" holds inside lab02
+   only. Measured: guest `posix_fallocate` and `mkfs -K` allocate nothing in a
+   sparse backing file, while inner writes do. The image adds nothing to the
+   107 GiB of thin growth already counted. `werror=enospc` is QEMU's default
+   only if the domain sets no `error_policy`, which is not in evidence.
+   Writing zeros instead is **not recommended** (64 GiB of I/O and parent
+   space up front, no change to the total commitment, depends on QEMU zero
+   handling, changes G3 and #483). The parent capacity check is now
+   recommended before W2 and again before W3.
+
+Mutations: 22 run.
+- The PR's 13, reconstructed: 12 killed. The survivor (`protected_ancestors(LAB_IMAGE_DIR)`
+  removed) is equivalent, because `protected_ancestors(DATA)` walks the same
+  parents and a test pins both parents to `/var/lib/agents-cloud`.
+- 9 of the review's own: 7 killed at first. The 2 survivors (image directory
+  mode, `LAB_PATHS` without the image directory) are killed by the new tests.
+
+Validation:
+- G3 suite: 63 tests, OK on Python 3.11 and 3.12, run non-root.
+- Fault suite: OK on macOS Python 3.9 / bash 3.2. Its real-XFS tests pass in
+  a privileged `ubuntu:24.04` (xfsprogs 6.6).
+- The minimal, disk-survey, observe, delivery-payload and continuity suites
+  pass.
+- `bash -n` passes on every `m5_lab02` payload.
 
 ## Review corrections (19 November)
 

@@ -20,6 +20,9 @@ import (
 type RequestError struct {
 	Status    int
 	Retryable bool
+	// Reason is a typed control-plane refusal reason that node logic acts on;
+	// only reasons a caller recognizes are kept (checkpointPost).
+	Reason string
 }
 
 func (e *RequestError) Error() string { return "control-plane request failed" }

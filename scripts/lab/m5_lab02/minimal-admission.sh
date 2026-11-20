@@ -50,7 +50,7 @@ for p in /etc/agents-cloud /opt/agents-cloud /etc/agents-cloud-input /opt/agents
   /var/lib/agents-cloud/service-network /var/lib/agents-cloud/m3-desktop-runtime /var/lib/agents-cloud/m5-desktop-runtime \
   /var/lib/agents-cloud-m3 /var/lib/agents-cloud-m3-ca /var/lib/agents-cloud-m3-forward /var/lib/agents-cloud-m5-install \
   /var/lib/agents-cloud-m5-ca /var/lib/agents-cloud-m5-forward /etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf \
-  /etc/ssh/sshd_config.d/40-agents-cloud-m5-forward.conf /opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs; do
+  /etc/ssh/sshd_config.d/40-agents-cloud-m5-forward.conf /var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs; do
   { [ -e "$p" ] || [ -L "$p" ]; } && refuse "installation path present: $p"
 done
 for u in agents-cloud-control-plane.service agents-cloud-node.service agents-cloud-helper.service agents-cloud-network.service; do

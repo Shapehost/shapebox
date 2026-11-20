@@ -38,7 +38,7 @@ VALID = {'CHECKPOINT': CP, 'OWNER': OWNER, 'MODE': 'apply'}
 BAD = ['', 'X', 'c' * 31, 'C' * 32, 'c' * 33, 'c' * 31 + ';', '../' + 'c' * 29, 'applyx', 'verify;id']
 MNT = '/var/lib/agents-cloud/m5-desktop-runtime'
 WS = MNT + '/workspace'
-IMAGE = '/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs'
+IMAGE = '/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs'
 STATE = '/opt/agents-cloud-lab/m5-g4-fault'
 PROJECT = 46104
 MEM, DISK = 2048, 6144
@@ -268,7 +268,8 @@ class Relocated(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(os.path.realpath(self.tmp.name))
         self.root, self.bin, self.log, self.xfs = base / 'root', base / 'bin', base / 'calls', base / 'xfs.json'
-        for d in ('etc/agents-cloud-services', 'sys/class/dmi/id', 'proc/sys/kernel/random', 'opt/agents-cloud-lab/m5-workspace-fs'):
+        for d in ('etc/agents-cloud-services', 'sys/class/dmi/id', 'proc/sys/kernel/random', 'var/lib/agents-cloud/lab-m5-workspace-fs',
+                  'opt/agents-cloud-lab'):
             (self.root / d).mkdir(parents=True)
         (self.root / 'etc/hostname').write_text('agents-cloud-m0-02\n')
         (self.root / 'sys/class/dmi/id/product_uuid').write_text(LAB02_UUID.upper() + '\n')
