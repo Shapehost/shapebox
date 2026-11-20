@@ -778,7 +778,8 @@ class Runbook(unittest.TestCase):
         rows = D['SETTLEMENT']
         row = rows['admitted_not_launched'][1]
         for text in ('launch_preparation_expires_at', 'canceled_at + 9 min', 'discard delivery of the canceled hash',
-                     'tool_exit=4', 'command_exit=1', 'admitted transition was canceled by the control plane',
+                     'tool_exit=1', 'receipt_stage=restored', 'daemon_restored=true', 'command_exit=1',
+                     'admitted transition was canceled by the control plane',
                      'it is not authority', 'No new chain in this M5 run', 'r4 refuses a database with a cancellation'):
             self.assertIn(text, row)
         self.assertIn('wait and discard delivery', rows['launch_uncertain'][1])
@@ -800,9 +801,20 @@ class Runbook(unittest.TestCase):
         self.assertNotIn('any new transition is a new chain from I.2', rb)
         stop = rb[rb.index('## Settlement and stop table'):rb.index('## Gap list')]
         cancel = [l for l in stop.splitlines() if '(`admitted_not_launched`)' in l][0]
-        for text in ('launch_preparation_expires_at', 'discard delivery', 'tool_exit=4', 'not authority',
+        for text in ('launch_preparation_expires_at', 'discard delivery', 'tool_exit=1', 'not authority',
                      'no new chain in this M5 run', 'outside r4'):
             self.assertIn(text, cancel)
+        # The discard's pass is a failed CLI: the wrapper raises after restoring the daemon (exit 1), and
+        # deliver.sh turns only a wrapper exit 0 without a typed receipt into 4 (#516 review).
+        self.assertNotIn('tool_exit=4', row)
+        self.assertNotIn('tool_exit=4', cancel)
+        steps = rb[rb.index('#### After a G18 cancellation'):rb.index('### J. Continuity')]
+        self.assertIn('**Pass:** `tool_exit=1`', steps)
+        wrapper = (ROOT / 'scripts/lab/checkpoint_transition_delivery.py').read_text()
+        self.assertIn("require(delivery.run(load_config(args.config)), 'CLI failed; actual exit retained separately from daemon restoration')", wrapper)
+        self.assertIn("raise RuntimeError(message)", wrapper)
+        self.assertIn('CLI failed; actual exit retained separately from daemon restoration', steps)
+        self.assertIn('*) [ "$rc" = 0 ] && rc=4 ;; esac', (ROOT / 'scripts/lab/m5_lab02/deliver.sh').read_text())
         self.assertEqual(len([l for l in stop.splitlines() if '`discard_failed`' in l]), 1)
         m0 = rb[rb.index('### M.0 r4 as built (G10)'):rb.index('#### M.1 Build the r4 binary')]
         self.assertIn('transition_cancellations', m0)

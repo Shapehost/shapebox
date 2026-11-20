@@ -163,9 +163,10 @@ SETTLEMENT = {
            'attempt\'s launch preparation has expired (observe-holds.sh launch_preparation_expires_at, at most '
            'canceled_at + 9 min; until then the helper may hold the owner busy) before any delivery to lab02; then '
            'one discard delivery of the canceled hash (deliver.sh COMMAND=checkpoint-transition-resume, same '
-           'checkpoint and command_sha256, GATE=h6e, new WORK discard-r<N>): pass is tool_exit=4, daemon_restored=true, '
-           'command_exit=1 and error.txt naming "admitted transition was canceled by the control plane"; anything else '
-           'is a stop (escalate). A replay of the admission request still returns the canceled command: it is not '
+           'checkpoint and command_sha256, GATE=h6e, new WORK discard-r<N>): pass is tool_exit=1 (the CLI exits 1 by '
+           'design and the wrapper then exits 1 after restoring the daemon), receipt_stage=restored, '
+           'daemon_restored=true, command_exit=1 and error.txt exactly the node\'s "admitted transition was canceled by '
+           'the control plane ..." line; anything else is a stop (escalate). A replay of the admission request still returns the canceled command: it is not '
            'authority. No new chain in this M5 run (the driver refuses one under any work root); r4 refuses a '
            'database with a cancellation (escalation, no M5-H6(h)). Do not reboot lab02.'),
     'launch_uncertain': (

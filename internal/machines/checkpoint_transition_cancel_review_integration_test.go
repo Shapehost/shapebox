@@ -20,12 +20,16 @@ import (
 //  2. The canceled attempt keeps completed_at NULL for ever (0068 refuses a
 //     result), so teardown r4's predicate for transition_attempts_incomplete
 //     (internal/m3teardown/m5_host.go, copied verbatim below) counts it as an
-//     open attempt after the machine is otherwise settled.
+//     open attempt after the machine is otherwise settled. Since PR #516 r4
+//     also counts the cancellation itself (transition_cancellations,
+//     incarnations_transition_canceled) and refuses it first as an
+//     escalation (R3 taken as "outside r4"); the raw predicate is unchanged.
 //
 // This is a characterization of the current, fail-closed behaviour, not a
 // requirement: docs/runbooks/m5-rev-s-review.md (O3, R3) lists the optional
-// product follow-ups (the replay reports the cancellation; r4 counts
-// cancellations). Taking either one is expected to change this test.
+// product follow-ups. The replay reporting the cancellation (O3) is still
+// open and is expected to change this test; a cancellation-aware
+// transition_attempts_incomplete in r4 would change the pin below.
 func TestTransitionCancelLeavesReplayAndIncompleteAttempt(t *testing.T) {
 	f := newCancelFixture(t)
 	c := f.r.Command
