@@ -112,6 +112,11 @@ func TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission(t *testin
 	if e != nil || next == nil || next.ID != cp.ID || next.State != "resuming" || next.ResumeCommand.SHA256() != current.SHA256() {
 		t.Fatal("F.3 redelivery", e)
 	}
+	// ...and the CP keeps signing it after the probe (runbook F.3: each retry
+	// stops at the helper's claim step, so the grant changes nothing).
+	if _, e = s.AuthorizeResume(ctx, cert, cp.ID, current.SHA256()); e != nil {
+		t.Fatal("F.3 redelivered resume no longer signed", e)
+	}
 	// Abort needs a pre-claim refusal observation, which a claimed attempt
 	// never has: retirement is the only exit.
 	if _, _, e = s.AbortCheckpointResume(ctx, "operator", execProject, current.MachineID, "g4-abort"); !errors.Is(e, ErrConflict) {

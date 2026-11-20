@@ -266,7 +266,7 @@ entry points pass `CurrentCheckpointCompatibility` as before. The test shows:
   observed `resuming` (not `resume_refused`, which only a pre-claim refusal
   reaches), checkpoint `resuming` with the command, a probe and no observation,
   the resume unsettled, compute and the three-copy disk hold held, and the
-  resume redelivered until F.4. Abort is refused (it needs an observation).
+  resume redelivered and re-signed until F.4. Abort is refused (it needs an observation).
   Retirement admission is refused for each perturbed field. F.4: the CP issues
   the same version 1 command under a v1 or v2 helper policy, binding the helper
   and provenance digests verbatim; it is delivered as `resume_retiring` with the
