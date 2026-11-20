@@ -1,0 +1,588 @@
+//go:build linux
+
+package m3teardown
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func (mf *m5Fixture) mustPlan() string {
+	mf.t.Helper()
+	sha, _, err := mf.planM5()
+	if err != nil {
+		mf.t.Fatal(err)
+	}
+	return sha
+}
+
+// TestM5TeardownEndToEnd: plan and apply on the fixture installation leave
+// nothing of it but the anchors and the database dump; the lab filesystem's
+// contents are archived byte for byte before the unmount, the loop device
+// is detached, the image and both lab directories are removed and the space
+// returns; r3's steps still run.
+func TestM5TeardownEndToEnd(t *testing.T) {
+	mf := newM5Fixture(t)
+	nodeState, _ := os.ReadFile(mf.env.path(NodeState + "/identity.json"))
+	sha := mf.mustPlan()
+	r, err := mf.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.M5 == nil || !r.M5.Unmounted || !r.M5.LoopDetached || !r.M5.ImageRemoved || r.M5.HelperClose != "clean" || !r.M5.RevokedMarker {
+		t.Fatalf("receipt %+v", r.M5)
+	}
+	if r.M5.DataFreeAfter-r.M5.DataFreeBefore != uint64(mf.spec.ImageBytes) || r.M5.LabArchive.Files == 0 {
+		t.Fatalf("free %d -> %d, archive %+v", r.M5.DataFreeBefore, r.M5.DataFreeAfter, r.M5.LabArchive)
+	}
+	if r.Database != DatabaseDrop || r.DatabasePresent || len(r.AccountsRemoved) != 3 {
+		t.Fatalf("r3 part %+v", r)
+	}
+	for _, p := range []string{mf.spec.Image, mf.spec.ImageDir, labMount(), InstallState, ConfigRoot, ReleaseRoot, mf.spec.HandoffStage, mf.spec.DeliveryStage, mf.spec.FaultState, ToolDir} {
+		if ok, _ := exists(mf.env.path(p)); ok {
+			t.Fatalf("%s remains", p)
+		}
+	}
+	got, err := os.ReadFile(mf.env.path(labArchiveTarget() + "/service-agent/identity.json"))
+	if err != nil || !bytes.Equal(got, nodeState) {
+		t.Fatal("node state not archived from the lab filesystem", err)
+	}
+	for _, rel := range []string{"service-install/complete.json", "service-network/" + BootID + "/rolled-back.json", "service-agent/revoked.json", FirecrackerName} {
+		if ok, _ := exists(mf.env.path(labArchiveTarget() + "/" + rel)); !ok {
+			t.Fatalf("archive lacks %s", rel)
+		}
+	}
+	for k := range labSkipped() {
+		if ok, _ := exists(mf.env.path(labArchiveTarget() + "/" + k)); ok {
+			t.Fatalf("pinned image %s was copied", k)
+		}
+	}
+	st, err := os.Lstat(mf.env.path(labArchiveTarget() + "/service-agent"))
+	if err != nil || !st.IsDir() {
+		t.Fatal(err)
+	}
+	if id, _ := identity(st); id.uid != NodeUID {
+		t.Fatal("archived node state lost its owner")
+	}
+	for _, p := range []string{mf.spec.HandoffStage, mf.spec.DeliveryStage, mf.spec.FaultState} {
+		_ = p
+	}
+	if ok, _ := exists(mf.env.path(Anchors[1] + "/handoff-stage/runs/" + mf.spec.HandoffWork + "/handoff.json")); !ok {
+		t.Fatal("handoff work directory not archived")
+	}
+	if mf.host.lab.unmounts != 1 || mf.host.lab.detaches != 1 {
+		t.Fatalf("unmounts %d detaches %d", mf.host.lab.unmounts, mf.host.lab.detaches)
+	}
+	// Replay re-verifies and returns the same receipt; plan refuses.
+	again, err := mf.apply(sha)
+	if err != nil || !bytes.Equal(canonical(again.M5), canonical(r.M5)) {
+		t.Fatal("re-run of a completed apply differs", err)
+	}
+	if _, _, err = mf.planM5(); err == nil || !strings.Contains(err.Error(), "one-run") {
+		t.Fatalf("second plan: %v", err)
+	}
+}
+
+// TestM5PlanRefusesLookAlikes: every state that differs from the bound
+// installation refuses at plan, before anything changes.
+func TestM5PlanRefusesLookAlikes(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(mf *m5Fixture)
+		want string
+	}{
+		{"synthetic values", func(mf *m5Fixture) { mf.spec.Synthetic = true }, "synthetic"},
+		{"after a reboot", func(mf *m5Fixture) { mf.host.lab.mounted, mf.host.lab.attached = false, false }, "rebooted"},
+		{"lab filesystem not mounted", func(mf *m5Fixture) { mf.host.lab.mounted = false }, "exactly the lab filesystem"},
+		{"nested mount", func(mf *m5Fixture) { mf.host.lab.nested = []string{labMount() + "/workspace/x"} }, "exactly the lab filesystem"},
+		{"another mount id", func(mf *m5Fixture) { mf.host.lab.mountID = "999" }, "data-fs XFS"},
+		{"loop backed by another file", func(mf *m5Fixture) { mf.host.lab.backing = DataRoot + "/other.img" }, "loop device"},
+		{"second loop on the image", func(mf *m5Fixture) { mf.host.lab.extraLoops = []string{"/dev/loop7"} }, "loop device"},
+		{"discard re-enabled", func(mf *m5Fixture) { mf.host.lab.discard = "4294966784" }, "loop device"},
+		{"G4 project still present", func(mf *m5Fixture) { mf.host.lab.projectRows = []string{"#46104 0 0 1824 00 [--------]"} }, "project 46104"},
+		{"persistent mount record", func(mf *m5Fixture) { mf.host.lab.persistent = []string{"/etc/fstab: /dev/loop1 x"} }, "persistent"},
+		{"image wrong size", func(mf *m5Fixture) { os.Truncate(mf.env.path(mf.spec.Image), 1<<20) }, "recorded size"},
+		{"extra file beside the image", func(mf *m5Fixture) { mf.file(mf.spec.ImageDir+"/other", "x", 0o600) }, "other paths"},
+		{"unexpected path on the lab filesystem", func(mf *m5Fixture) { mf.file(labMount()+"/stray", "x", 0o600) }, "unexpected path on the lab filesystem"},
+		{"candidate copy changed", func(mf *m5Fixture) {
+			p := labMount() + "/" + labCandidateRel() + "/data.ext4"
+			os.Chmod(mf.env.path(p), 0o600)
+			mf.file(p, "changed", 0o400)
+		}, "lab filesystem path differs"},
+		{"data-fs receipt on another boot", func(mf *m5Fixture) {
+			mf.receipts["data-fs"]["boot_id"] = "00000000-0000-0000-0000-000000000000"
+			mf.writeReceipt("data-fs")
+		}, "data-fs receipt differs"},
+		{"data-fs receipt with an unknown key", func(mf *m5Fixture) {
+			mf.receipts["data-fs"]["extra"] = true
+			mf.writeReceipt("data-fs")
+		}, "unknown field"},
+		{"node-prepare receipt without the policy", func(mf *m5Fixture) {
+			delete(mf.receipts["node-prepare"], "resume_retirement_policy")
+			mf.writeReceipt("node-prepare")
+		}, "node-prepare receipt differs"},
+		{"complete.json without resume_retirement_policy", func(mf *m5Fixture) {
+			mf.rewriteCompletion(func(v map[string]any) { delete(v, "resume_retirement_policy") })
+		}, "resume_retirement_policy"},
+		{"complete.json policy for another helper", func(mf *m5Fixture) {
+			mf.rewriteCompletion(func(v map[string]any) {
+				v["resume_retirement_policy"].(map[string]any)["historical_helper_sha256"] = strings.Repeat("9", 64)
+			})
+		}, "resume_retirement_policy"},
+		{"complete.json with an unknown key", func(mf *m5Fixture) {
+			mf.rewriteCompletion(func(v map[string]any) { v["upgraded"] = true })
+		}, "unknown field"},
+		{"helper.json without the policy", func(mf *m5Fixture) {
+			mf.rewriteHelper(func(v map[string]any) { delete(v, "resume_retirement_policy") })
+		}, "helper configuration"},
+		{"helper.json with an unknown key", func(mf *m5Fixture) {
+			mf.rewriteHelper(func(v map[string]any) { v["reboot_recovery"] = map[string]any{} })
+		}, "unknown field"},
+		{"node unit still the installer's bytes", func(mf *m5Fixture) { mf.file(UnitDir+"/"+NodeUnit, "[Unit]\nnode\n", 0o644) }, "drifted"},
+		{"node unit third bytes", func(mf *m5Fixture) { mf.file(UnitDir+"/"+NodeUnit, "[Unit]\nnode C\n", 0o644) }, "drifted"},
+		{"preflight not the target", func(mf *m5Fixture) { mf.file(ConfigRoot+"/preflight.json", `{}`, 0o600) }, "drifted"},
+		{"handoff not completed", func(mf *m5Fixture) {
+			mf.rewriteReceipt(func(r map[string]any) { r["completed"], r["stage"] = false, "failed_retained" })
+		}, "completed A -> B"},
+		{"handoff completed flag unset", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["completed"] = false }) }, "completed A -> B"},
+		{"handoff source helper not killed", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["helper_killed"] = false }) }, "completed A -> B"},
+		{"handoff rolled back", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["rollback_completed"] = true }) }, "completed A -> B"},
+		{"handoff backup not the installer's bytes", func(mf *m5Fixture) {
+			mf.rewriteReceipt(func(r map[string]any) {
+				r["backups"].(map[string]any)[UnitDir+"/"+NodeUnit].(map[string]any)["sha256"] = strings.Repeat("7", 64)
+			})
+		}, "not the installer's bytes"},
+		{"handoff replaced a fourth file", func(mf *m5Fixture) {
+			mf.rewriteReceipt(func(r map[string]any) {
+				r["changes"].(map[string]any)[HelperConfig] = map[string]string{"path": "x", "sha256": strings.Repeat("1", 64)}
+			})
+		}, "two units and preflight"},
+		{"handoff receipt with an unknown key", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["reinstalled"] = true }) }, "unknown field"},
+		{"handoff on another boot", func(mf *m5Fixture) {
+			mf.rewriteReceipt(func(r map[string]any) { r["config"].(map[string]any)["boot_id"] = "x" })
+		}, "handoff configuration differs"},
+		{"handoff pinned the M3 installer journal", func(mf *m5Fixture) {
+			mf.rewriteReceipt(func(r map[string]any) {
+				r["config"].(map[string]any)["installer_journal"] = map[string]string{"path": DataRoot + "/service-install/complete.json", "sha256": strings.Repeat("2", 64)}
+			})
+		}, "handoff configuration differs"},
+		{"release B at the installer's 0755", func(mf *m5Fixture) { os.Chmod(mf.env.path(filepath.Dir(helperBExe())), 0o755) }, "tool-created path identity differs"},
+		{"a third release", func(mf *m5Fixture) {
+			mf.dir(ReleaseRoot+"/releases/"+strings.Repeat("3", 64), 0o755)
+		}, "unexpected path"},
+		{"transition lifecycle incomplete", func(mf *m5Fixture) { mf.host.lab.transition.LifecycleOpen = 1 }, "transition lifecycle"},
+		{"execution grant unexpired", func(mf *m5Fixture) { mf.host.lab.transition.GrantsUnexpired = 1 }, "transition lifecycle"},
+		{"no transition recorded", func(mf *m5Fixture) {
+			mf.host.lab.transition.TransitionAttempts, mf.host.lab.transition.LifecycleCleanup = 0, 0
+		}, "transition lifecycle"},
+		{"revoked node failed (pre-#472 form)", func(mf *m5Fixture) { mf.revokedNodeDown("failed", "failed") }, "unexpected agents-cloud-node.service state"},
+		{"revoked node restarted", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 77, NRestarts: 2}
+		}, "exit 77"},
+		{"node stopped by SIGTERM, not revoked", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 2, ExecMainStatus: 15}
+		}, "exit 77"},
+		{"node exited 0, not revoked", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 0}
+		}, "exit 77"},
+		{"revoked marker missing", func(mf *m5Fixture) { os.Remove(mf.env.path(NodeState + "/revoked.json")) }, "revoked.json"},
+		{"revoked marker of another node", func(mf *m5Fixture) {
+			mf.file(NodeState+"/revoked.json", `{"version":1,"node_id":"`+strings.Repeat("0", 32)+`","certificate_sha256":"`+strings.Repeat("d", 64)+`","path":"x","observed_at":"2026-11-20T12:00:00Z"}`, 0o600)
+			mf.chown(NodeState+"/revoked.json", NodeUID, NodeGID)
+		}, "does not name this node"},
+		{"G4 fault not cleared", func(mf *m5Fixture) {
+			os.Remove(mf.env.path(mf.spec.FaultState + "/" + mf.spec.FaultCheckpoint + "/cleared"))
+		}, "not cleared"},
+		{"G4 record for another owner", func(mf *m5Fixture) {
+			mf.file(mf.spec.FaultState+"/"+mf.spec.FaultCheckpoint+"/record", "checkpoint="+mf.spec.FaultCheckpoint+"\nowner=x\nproject=46104\n", 0o644)
+		}, "another checkpoint"},
+		{"delivery stage extra file", func(mf *m5Fixture) { mf.file(mf.spec.DeliveryStage+"/stray.sh", "x", 0o600) }, "unexpected stage path"},
+		{"handoff stage file not root", func(mf *m5Fixture) {
+			mf.chown(mf.spec.HandoffStage+"/runs/"+mf.spec.HandoffWork+".run.stdout", 1000, 1000)
+		}, "foreign owner"},
+		{"node drop-in left by a delivery", func(mf *m5Fixture) {
+			mf.dir("/run/systemd/system/"+NodeUnit+".d", 0o755)
+			mf.file("/run/systemd/system/"+NodeUnit+".d/95-m5-delivery.conf", "[Service]\n", 0o644)
+		}, "shadow unit path"},
+		{"journal names another loop device", func(mf *m5Fixture) {
+			lines := ExpectedJournal()
+			for i := range lines {
+				if lines[i].Kind == "loop-device" {
+					lines[i].Target = "/dev/loop9"
+				}
+			}
+			mf.writeJournal(lines)
+		}, "install journal line"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mf := newM5Fixture(t)
+			c.edit(mf)
+			_, _, err := mf.planM5()
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("plan: %v (want %q)", err, c.want)
+			}
+			if ok, _ := exists(mf.env.path(StateDir + "/" + manifestName)); ok {
+				t.Fatal("a refused plan wrote a manifest")
+			}
+		})
+	}
+}
+
+func (mf *m5Fixture) rewriteCompletion(edit func(map[string]any)) {
+	raw, _ := os.ReadFile(mf.env.path(NetworkConfig))
+	h, _ := os.ReadFile(mf.env.path(HelperConfig))
+	mf.writeCompletion(strings.Repeat("c", 64), digest(raw), digest(h), edit)
+}
+
+func (mf *m5Fixture) rewriteHelper(edit func(map[string]any)) {
+	v := map[string]any{}
+	json.Unmarshal([]byte(m5HelperJSON(mf.spec)), &v)
+	edit(v)
+	b, _ := json.Marshal(v)
+	mf.file(HelperConfig, string(b), 0o600)
+	mf.rewriteCompletion(nil)
+}
+
+func (mf *m5Fixture) rewriteReceipt(edit func(map[string]any)) {
+	raw, _ := os.ReadFile(mf.env.path(ServiceJournal + "/complete.json"))
+	mf.rewriteHandoff(digest(raw), edit)
+}
+
+// TestM5PlanRefusesAnEmptyDatabaseDecision: r4 has no database default
+// (M5-H8); r2/r3 keep theirs.
+func TestM5PlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
+	mf := newM5Fixture(t)
+	_, _, err := mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked})
+	if err == nil || !strings.Contains(err.Error(), "M5-H8") {
+		t.Fatalf("plan without a database decision: %v", err)
+	}
+}
+
+// TestM5HelperCloseErrorAfterTransition: the helper's shutdown reports the
+// G15 close error after a transition (exit status 1); r4 accepts exactly that
+// form when the database records a transition, and refuses a killed helper
+// and the close error without a transition.
+func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
+	t.Run("accepted", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
+		r, err := mf.apply(mf.mustPlan())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.M5.HelperClose != "close_error_after_transition" || mf.host.resets[HelperUnit] == 0 {
+			t.Fatalf("helper close %q resets %d", r.M5.HelperClose, mf.host.resets[HelperUnit])
+		}
+	})
+	for name, d := range map[string]UnitDetail{
+		"SIGTERM death systemd counts as success": {Result: "success", ExecMainCode: 2, ExecMainStatus: 15},
+		"killed by a signal":                      {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
+		"stop timeout":                            {Result: "timeout", ExecMainCode: 2, ExecMainStatus: 9},
+		"other exit status":                       {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 3},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mf := newM5Fixture(t)
+			mf.host.lab.helperClose = d
+			_, err := mf.apply(mf.mustPlan())
+			if err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+				t.Fatalf("apply: %v", err)
+			}
+			if ok, _ := exists(mf.env.path(StateDir + "/" + stepsDirName + "/" + stepHelperStop + ".done.json")); ok {
+				t.Fatal("refused helper stop recorded done")
+			}
+		})
+	}
+	t.Run("killed, then reset-failed by an operator", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.helperClose = UnitDetail{Result: "signal", ExecMainCode: 2, ExecMainStatus: 9}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+			t.Fatalf("apply: %v", err)
+		}
+		if err := mf.host.Systemctl(context.Background(), "reset-failed", HelperUnit); err != nil {
+			t.Fatal(err)
+		}
+		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || d.ExecMainStatus != 9 {
+			t.Fatalf("fake reset-failed %+v", d)
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+			t.Fatalf("a reset signal death accepted: %v", err)
+		}
+	})
+	t.Run("crash after the reset keeps the close error", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
+		hit := false
+		mf.env.Fault = func(p string) error {
+			if p == stepHelperStop+":after-gone" && !hit {
+				hit = true
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !hit {
+			t.Fatalf("crash not reached: %v", err)
+		}
+		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || mf.host.resets[HelperUnit] == 0 {
+			t.Fatalf("helper not reset before the crash %+v", d)
+		}
+		mf.env.Fault = nil
+		r, err := mf.apply(sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.M5.HelperClose != "close_error_after_transition" {
+			t.Fatalf("helper close %q", r.M5.HelperClose)
+		}
+	})
+	t.Run("close error without a transition", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		zero := mf.spec.Transition
+		zero.TransitionAttempts, zero.LifecycleCleanup, zero.LifecycleCollection, zero.Preparations = 0, 0, 0, 0
+		mf.spec.Transition, mf.host.lab.transition = zero, zero
+		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
+		if _, err := mf.apply(mf.mustPlan()); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+			t.Fatalf("apply: %v", err)
+		}
+	})
+}
+
+// TestM5ApplyResumesAfterCrash: an interruption at every point of the lab
+// filesystem steps resumes to the same receipt, never repeating an
+// irreversible action (one unmount, one detach).
+func TestM5ApplyResumesAfterCrash(t *testing.T) {
+	ref := func() *Receipt {
+		mf := newM5Fixture(t)
+		r, err := mf.apply(mf.mustPlan())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return r
+	}()
+	for _, point := range []string{
+		"lab-archive:after-file:service-agent/identity.json", "lab-archive:before-rename", "lab-unmount:before",
+		"lab-unmount:after", "lab-detach:after", "lab-image:after-unlink",
+		"lab-dirs:after-remove:IMAGE_DIR", "lab-dirs:after-remove:MOUNT_POINT",
+		"anchor:before-rename:" + DataRoot + "/.recovery-m5-20261120",
+	} {
+		t.Run(point, func(t *testing.T) {
+			mf := newM5Fixture(t)
+			sha := mf.mustPlan()
+			point := strings.NewReplacer("IMAGE_DIR", mf.spec.ImageDir, "MOUNT_POINT", labMount()).Replace(point)
+			hit := false
+			mf.env.Fault = func(p string) error {
+				if p == point && !hit {
+					hit = true
+					return errors.New("injected crash")
+				}
+				return nil
+			}
+			if _, err := mf.apply(sha); err == nil || !hit {
+				t.Fatalf("crash at %s not reached: %v", point, err)
+			}
+			mf.env.Fault = nil
+			r, err := mf.apply(sha)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if mf.host.lab.unmounts != 1 || mf.host.lab.detaches != 1 {
+				t.Fatalf("unmounts %d detaches %d", mf.host.lab.unmounts, mf.host.lab.detaches)
+			}
+			a, b := *r.M5, *ref.M5
+			if a.LabArchive.Files != b.LabArchive.Files || a.LabArchive.Bytes != b.LabArchive.Bytes || !a.ImageRemoved || a.DataFreeAfter-a.DataFreeBefore != uint64(mf.spec.ImageBytes) {
+				t.Fatalf("resumed receipt %+v differs from %+v", a, b)
+			}
+		})
+	}
+}
+
+// TestM5LabStepsRefuse: apply-time refusals of the lab filesystem steps.
+func TestM5LabStepsRefuse(t *testing.T) {
+	t.Run("busy unmount stops and resumes", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.busy = true
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "busy") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(labArchiveTarget())); !ok {
+			t.Fatal("the archive must precede the unmount")
+		}
+		mf.host.lab.busy = false
+		if _, err := mf.apply(sha); err != nil {
+			t.Fatal(err)
+		}
+	})
+	t.Run("space not returned", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.holder = true
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "space back") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.ImageDir)); !ok {
+			t.Fatal("lab directories removed before the space returned")
+		}
+	})
+	t.Run("loop re-attached to another file before the detach", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-unmount:before" {
+				mf.host.lab.backing = DataRoot + "/other.img"
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil {
+			t.Fatal("detach of a loop device backed by another file")
+		}
+		if mf.host.lab.detaches != 0 {
+			t.Fatal("detached a foreign loop device")
+		}
+	})
+	t.Run("lab filesystem changed after settling", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "anchor:before-rename:"+DataRoot+"/.recovery-m5-20261120" {
+				mf.file(labMount()+"/workspace/late.json", "{}", 0o600)
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "changed since the services settled") {
+			t.Fatalf("apply: %v", err)
+		}
+		if mf.host.lab.unmounts != 0 {
+			t.Fatal("unmounted a lab filesystem that changed")
+		}
+	})
+	t.Run("G4 project reappears after plan", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.projectRows = []string{"#46104 0 0 1824 00 [--------]"}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "project 46104") {
+			t.Fatalf("apply: %v", err)
+		}
+		if len(mf.host.stops) != 0 {
+			t.Fatal("a service was stopped before the guard refused")
+		}
+	})
+	t.Run("lab filesystem mounted again after the unmount", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-detach:after" {
+				mf.host.lab.mounted = true
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "mounted again") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.Image)); !ok {
+			t.Fatal("image removed while the lab filesystem was mounted again")
+		}
+	})
+	t.Run("persistent mount record appears after the unmount", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-unmount:before" {
+				mf.host.lab.persistent = []string{"/etc/fstab: " + mf.spec.Image + " /mnt xfs loop 0 0"}
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "persistent") {
+			t.Fatalf("apply: %v", err)
+		}
+		if mf.host.lab.detaches != 0 {
+			t.Fatal("detached with a persistent mount record naming the image")
+		}
+	})
+	t.Run("loop device re-attached after the detach", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-detach:after" {
+				mf.host.lab.attached = true
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "loop device") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.Image)); !ok {
+			t.Fatal("image removed while a loop device holds it")
+		}
+	})
+	t.Run("image directory changed before its removal", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-image:after-unlink" {
+				os.Chmod(mf.env.path(mf.spec.ImageDir), 0o755)
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "empty root 0700") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.ImageDir)); !ok {
+			t.Fatal("removed a changed lab directory")
+		}
+	})
+	t.Run("transition rows change after plan", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.transition.GrantsUnexpired = 1
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "transition lifecycle state changed") {
+			t.Fatalf("apply: %v", err)
+		}
+	})
+	t.Run("manifest of r3 refused", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		var m Manifest
+		mf.env.readPrivate(StateDir+"/"+manifestName, &m)
+		m.M5 = nil
+		os.Remove(mf.env.path(StateDir + "/" + manifestName))
+		mf.env.writeNew(StateDir+"/"+manifestName, &m)
+		r, _ := mf.env.fileRecord(StateDir+"/"+manifestName, mf.env.rootOnly())
+		_ = sha
+		if _, err := mf.apply(r.SHA256); err == nil || !strings.Contains(err.Error(), "revision differs") {
+			t.Fatalf("apply: %v", err)
+		}
+	})
+}
+
+// TestM5JournalIsTheG3Sequence: the expected journal is the G3 tool's,
+// checked against the frozen tool source line by line (every journal call in
+// the order the commands run).
+func TestM5JournalIsTheG3Sequence(t *testing.T) {
+	useM5(t)
+	lines := ExpectedJournal()
+	if len(lines) != 70 {
+		t.Fatalf("%d lines", len(lines))
+	}
+	counts := map[string]int{}
+	for _, l := range lines {
+		counts[l.Command]++
+	}
+	want := map[string]int{"data-fs": 15, "route-account": 7, "cp-prepare": 27, "cp-start": 4, "node-prepare": 17}
+	for k, v := range want {
+		if counts[k] != v {
+			t.Fatalf("%s: %d lines, want %d", k, counts[k], v)
+		}
+	}
+	if lines[0].Target != InstallState || lines[5].Kind != "loop-device" || lines[5].Target != "/dev/loop1" || lines[8].Kind != "mount" {
+		t.Fatalf("data-fs order %+v", lines[:9])
+	}
+}

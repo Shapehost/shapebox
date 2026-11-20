@@ -241,7 +241,14 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 }
 
 func transitionCleanupCompleted(p Profile, g checkpointProjection) (TransitionCleanupResult, bool, error) {
+	return transitionCleanupCompletedAt(p.Workspace, profileHash(p), g)
+}
+
+// transitionCleanupCompletedAt is transitionCleanupCompleted for a workspace
+// and profile digest (the read-only drain verifier has no Profile).
+func transitionCleanupCompletedAt(workspace, profile string, g checkpointProjection) (TransitionCleanupResult, bool, error) {
 	var z TransitionCleanupResult
+	p := Profile{Workspace: workspace}
 	dir := filepath.Join(p.Workspace, "checkpoint-transition-deletions")
 	info, e := os.Lstat(dir)
 	if os.IsNotExist(e) {
@@ -271,7 +278,7 @@ func transitionCleanupCompleted(p Profile, g checkpointProjection) (TransitionCl
 	if e != nil {
 		return z, false, e
 	}
-	if decode(raw, &z) != nil || !z.ValidFor(z.Command) || !transitionCleanupMatches(z.Command, profileHash(p), g) {
+	if decode(raw, &z) != nil || !z.ValidFor(z.Command) || !transitionCleanupMatches(z.Command, profile, g) {
 		return z, false, ErrRecoveryRequired
 	}
 	raw, e = readCheckpointCleanupFile(filepath.Join(dir, "intent.json"))

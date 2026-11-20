@@ -2,7 +2,8 @@ package m3teardown
 
 import "regexp"
 
-var dbIdent = regexp.MustCompile(`^ac_m3_[0-9a-f]{12}$`)
+// dbIdent is the selected installation's database identifier form (Use).
+var dbIdent *regexp.Regexp
 
 // catalogSQL runs on the maintenance database as postgres. Names are the
 // selected installation's, checked against dbIdent before use.

@@ -100,7 +100,18 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			return nil, e
 		}
 		var value hostruntime.CheckpointDrainHistory
-		if _, statErr := os.Lstat(filepath.Join(owner, "ordinary-resume-cleanups")); statErr == nil {
+		_, transitionErr := os.Lstat(filepath.Join(owner, "checkpoint-transition-deletions"))
+		_, ordinaryErr := os.Lstat(filepath.Join(owner, "ordinary-resume-cleanups"))
+		if transitionErr == nil {
+			// A lineage that ended in a typed transition cleanup (G10). It
+			// cannot also have an ordinary resume cleanup.
+			if !os.IsNotExist(ordinaryErr) {
+				return nil, fmt.Errorf("%w: %w", errCheckpointHistoryUnresolved, ErrRecoveryRequired)
+			}
+			value, e = hostruntime.VerifyTransitionCleanedCheckpointHistory(ctx, owner)
+		} else if !os.IsNotExist(transitionErr) {
+			return nil, transitionErr
+		} else if _, statErr := os.Lstat(filepath.Join(owner, "ordinary-resume-cleanups")); statErr == nil {
 			value, e = hostruntime.VerifyOrdinaryCleanedCheckpointHistory(ctx, owner)
 		} else if os.IsNotExist(statErr) {
 			value, e = hostruntime.VerifyCollectedCheckpointHistory(ctx, owner)
@@ -176,7 +187,12 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 					return e
 				}
 				return filepath.SkipDir
-			case "ordinary-resume-cleanups", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections":
+			case "ordinary-resume-cleanups", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "checkpoint-deletions", "checkpoint-cleanup-files", "checkpoint-network", "checkpoint-collections",
+				// Transition records: terminal evidence only through a
+				// verified transition cleanup (VerifyTransitionCleanedCheckpointHistory).
+				"checkpoint-transition-deletions", "checkpoint-transition-collections", "checkpoint-transition-retirements", "checkpoint-transition-disposals",
+				"checkpoint-transition-predecessor-disposals", "checkpoint-transition-ambiguous-retirements", "checkpoint-transition-ambiguous-disposals",
+				"checkpoint-transition-quarantine", "checkpoint-transition-ambiguous-quarantine":
 				history, e := checkpointHistory(filepath.Dir(path))
 				if e != nil {
 					return e

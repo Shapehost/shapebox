@@ -1,0 +1,163 @@
+"""Tests of the r4 teardown payloads (scripts/lab/m5_lab02/teardown-*.sh, gap G10).
+
+Run from scripts/lab with /usr/bin/python3 (3.9+) and /bin/bash (3.2+):
+    python3 -m unittest test_m5_lab02_teardown
+The relocated-root harness is the fresh-cycle one (test_m3_lab02_fresh.Relocated).
+"""
+import os
+import re
+import subprocess
+import unittest
+from pathlib import Path
+
+from test_m3_lab02_fresh import BASH, H64, LAB02_BOOT, PIN_PLACEHOLDER, ROOT, Relocated, sha
+
+M5 = ROOT / 'scripts' / 'lab' / 'm5_lab02'
+PAYLOADS = ('teardown-stage.sh', 'teardown-run.sh', 'teardown-observe.sh')
+STAGE = '/opt/agents-cloud-lab/m5-teardown-20261120'
+SPEC = (ROOT / 'internal' / 'm3teardown' / 'm5.go').read_text()
+# What the tool's process guard treats as the installation's (ownedText for M5):
+# a payload whose own command line names one would be refused by the guard.
+GUARDED = ('/var/lib/agents-cloud/m5-desktop-runtime', 'lab-m5-workspace-fs', 'ac-m5-forward', '/dev/loop',
+           'm5-handoff-', 'm5-delivery-', 'm5-g4-fault', '/etc/agents-cloud', '/opt/agents-cloud/', '/opt/agents-cloud-input',
+           '/opt/agents-cloud-services', '/var/lib/agents-cloud-m5', 'm5-install-')
+
+
+def pin(name):
+    found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (M5 / name).read_text(), re.M)
+    assert len(found) == 1, (name, found)
+    return found[0]
+
+
+class Static(unittest.TestCase):
+    def test_payloads_parse_under_bash(self):
+        for name in PAYLOADS:
+            r = subprocess.run([BASH, '-n', str(M5 / name)], capture_output=True, text=True)
+            self.assertEqual(r.returncode, 0, name + r.stderr)
+
+    def test_pins_are_one_value_and_placeholder_until_the_pins_pr(self):
+        self.assertEqual(pin('teardown-stage.sh'), pin('teardown-run.sh'))
+        self.assertTrue(pin('teardown-run.sh') == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', pin('teardown-run.sh')))
+
+    def test_stage_and_boot_equal_the_bound_installation(self):
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261120"', SPEC)
+        self.assertIn('BootID:         "%s"' % LAB02_BOOT, SPEC)
+        for name in ('teardown-stage.sh', 'teardown-run.sh'):
+            self.assertIn('S=' + STAGE if name == 'teardown-stage.sh' else 'T=' + STAGE + '/teardown-r4/lab-m5-teardown', (M5 / name).read_text())
+        self.assertIn('BOOT=' + LAB02_BOOT, (M5 / 'teardown-run.sh').read_text())
+
+    def test_mutating_payloads_never_name_guarded_paths(self):
+        for name in ('teardown-stage.sh', 'teardown-run.sh'):
+            text = (M5 / name).read_text()
+            for g in GUARDED:
+                self.assertNotIn(g, text, '%s names %s' % (name, g))
+
+    def test_observation_covers_the_lab_filesystem_and_the_absence_list(self):
+        text = (M5 / 'teardown-observe.sh').read_text()
+        for want in ('IMG=/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs', 'MNT=/var/lib/agents-cloud/m5-desktop-runtime',
+                     'losetup -j', '/sys/block/loop*/loop/backing_file', '/etc/fstab', 'data_free_bytes=', '/var/lib/agents-cloud-m5-install',
+                     '/var/lib/agents-cloud-m5-ca', '/var/lib/agents-cloud-m5-forward', '/opt/agents-cloud-lab/m5-g4-fault',
+                     '/opt/agents-cloud-lab/m5-delivery-*', '/opt/agents-cloud-lab/m5-handoff-*', '/opt/agents-cloud-lab/m5-install-*',
+                     '.recovery-m5-20261120/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
+                     '/run/systemd/system', 'agents-cloud-local-object-store.service'):
+            self.assertIn(want, text)
+        # The data XFS (one rw xfs mount of /dev/vdb) and a readable dump count
+        # as failures, not only as printed lines.
+        for want in ("= '/dev/vdb xfs' ]", 'echo "DATA_XFS [$data] rw=$data_rw"; n=$((n+1))',
+                     'if listing=$(pg_restore --list "$D" 2>&1); then', 'echo "DUMP_UNREADABLE $D"; n=$((n+1))'):
+            self.assertIn(want, text)
+        # Read-only: no mutating command.
+        for verb in ('umount ', 'losetup -d', 'rm ', 'rmdir', 'mv ', 'systemctl stop', 'userdel', 'DROP '):
+            self.assertNotIn(verb, text)
+
+
+class RelocatedTeardownR4(Relocated):
+    PIN = pin('teardown-run.sh')
+
+    def run_payload(self, name, values, pins=(), **env):
+        return self.send('scripts/lab/m5_lab02/' + name, values, pins, **env)
+
+    def fake_tool(self, mode=0o500):
+        s = self.at(STAGE)
+        (s / 'teardown-r4').mkdir(parents=True, mode=0o700, exist_ok=True)
+        os.chmod(s, 0o700)
+        tool = s / 'teardown-r4' / 'lab-m5-teardown'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, mode)
+        return tool, sha(tool)
+
+    def test_values_refuse_before_anything(self):
+        for values, text in (({}, 'ACTION must be prepended'),
+                             ({'ACTION': 'plan', 'DATABASE': 'keep'}, 'REVOCATION must be prepended'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked'}, 'DATABASE must be prepended'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'maybe', 'DATABASE': 'keep'}, 'REVOCATION must be prepended'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'MANIFEST_SHA': H64}, 'MANIFEST_SHA applies only'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': 'x'}, 'MANIFEST_SHA must be prepended'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest')):
+            self.assert_refused(self.run_payload('teardown-run.sh', values), text)
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def test_unfilled_pin_refuses_before_the_binary(self):
+        if self.PIN != PIN_PLACEHOLDER:
+            self.skipTest('pinned')
+        self.fake_tool(0o644)
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}), 'pin is not filled in')
+        self.assert_refused(self.run_payload('teardown-run.sh', {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'}), 'pin is not filled in')
+        self.assertEqual(self.mode(self.at(STAGE + '/teardown-r4/lab-m5-teardown')), 0o644)
+
+    def test_stage_dirs_once_and_binary_checks(self):
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.mode(self.at(STAGE)), 0o700)
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'}), 'already exists')
+        tool, digest = self.fake_tool(0o644)
+        self.write(tool.parent / 'extra', 'x')
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)]), 'teardown-r4 holds extra')
+        os.unlink(str(tool.parent / 'extra'))
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, 'f' * 64)])
+        self.assertNotEqual(r.returncode, 0)
+        self.assertNotIn('teardown_r4_stage_binary_done', r.stdout)
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.mode(tool), 0o500)
+
+    def test_stage_decision_record(self):
+        self.fake_tool()
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'decision'}), 'revocation-decision.json is not')
+        d = self.write(self.at(STAGE + '/revocation-decision.json'), '{}', 0o644)
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'decision'})
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.mode(d), 0o600)
+
+    def test_run_checks_boot_pin_and_mode_before_exec(self):
+        tool, digest = self.fake_tool()
+        plan = {'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep'}
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, 'f' * 64)]), 'differs from its pin')
+        os.chmod(tool, 0o700)
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not root 0500 single-link')
+        os.chmod(tool, 0o500)
+        (self.root / 'proc/sys/kernel/random/boot_id').write_text('0' * 8 + LAB02_BOOT[8:] + '\n')
+        self.assert_refused(self.run_payload('teardown-run.sh', plan, pins=[(self.PIN, digest)]), 'not on the installation boot')
+        self.assertFalse(Path(str(self.log) + '.argv').exists())
+
+    def test_run_execs_the_pinned_tool(self):
+        tool, digest = self.fake_tool()
+        for values, argv in (
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop']),
+                ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
+            r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            self.assertIn('tool_ran', r.stdout)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+
+    def test_observe_requires_its_values(self):
+        for values, text in (({}, 'DB must be prepended'), ({'DB': 'keep'}, 'CP_ID must be prepended'),
+                             ({'DB': 'keep', 'CP_ID': '987'}, 'FREE_BEFORE must be prepended'),
+                             ({'DB': 'keep', 'CP_ID': '987', 'FREE_BEFORE': 'x'}, 'FREE_BEFORE must be prepended')):
+            self.assert_refused(self.run_payload('teardown-observe.sh', values), text)
+
+
+if __name__ == '__main__':
+    unittest.main()

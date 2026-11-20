@@ -1,0 +1,117 @@
+package m3teardown
+
+import (
+	"context"
+	"errors"
+)
+
+// TransitionState is one read-only REPEATABLE READ snapshot of the
+// checkpoint transition, resume retirement and resume disposal rows. r4
+// requires it to equal the installation's recorded lifecycle exactly: every
+// row complete, every grant and preparation expired, every checkpoint retired.
+type TransitionState struct {
+	Checkpoints             int `json:"checkpoints"`
+	CheckpointsNotRetired   int `json:"checkpoints_not_retired"`
+	ResumeAttempts          int `json:"resume_attempts"`
+	ResumeRetirements       int `json:"resume_retirements"`
+	ResumeRetirementsOpen   int `json:"resume_retirements_incomplete"`
+	ResumeDisposals         int `json:"resume_disposals"`
+	ResumeDisposalsOpen     int `json:"resume_disposals_incomplete"`
+	OrdinaryResumeDisposals int `json:"ordinary_resume_disposals"`
+	TransitionAttempts      int `json:"transition_attempts"`
+	TransitionAttemptsOpen  int `json:"transition_attempts_incomplete"`
+	LifecycleCollection     int `json:"lifecycle_collection"`
+	LifecycleCleanup        int `json:"lifecycle_cleanup"`
+	LifecycleOther          int `json:"lifecycle_other"`
+	LifecycleOpen           int `json:"lifecycle_incomplete"`
+	OwnerObservationsOpen   int `json:"owner_observations_incomplete"`
+	GrantsUnexpired         int `json:"execution_grants_unexpired"`
+	Preparations            int `json:"preparations"`
+	PreparationsUnexpired   int `json:"preparations_unexpired"`
+}
+
+// transitionQuery reads TransitionState. It issues no write.
+const transitionQuery = `SELECT json_build_object(
+ 'checkpoints', (SELECT count(*) FROM machine_checkpoints),
+ 'checkpoints_not_retired', (SELECT count(*) FROM machine_checkpoints WHERE state<>'retired'),
+ 'resume_attempts', (SELECT count(*) FROM checkpoint_resume_attempts),
+ 'resume_retirements', (SELECT count(*) FROM checkpoint_resume_retirements),
+ 'resume_retirements_incomplete', (SELECT count(*) FROM checkpoint_resume_retirements WHERE completed_at IS NULL),
+ 'resume_disposals', (SELECT count(*) FROM checkpoint_resume_disposals),
+ 'resume_disposals_incomplete', (SELECT count(*) FROM checkpoint_resume_disposals WHERE completed_at IS NULL),
+ 'ordinary_resume_disposals', (SELECT count(*) FROM checkpoint_ordinary_resume_disposals),
+ 'transition_attempts', (SELECT count(*) FROM checkpoint_transition_attempts),
+ 'transition_attempts_incomplete', (SELECT count(*) FROM checkpoint_transition_attempts WHERE completed_at IS NULL),
+ 'lifecycle_collection', (SELECT count(*) FROM checkpoint_transition_lifecycle WHERE kind='collection'),
+ 'lifecycle_cleanup', (SELECT count(*) FROM checkpoint_transition_lifecycle WHERE kind='cleanup'),
+ 'lifecycle_other', (SELECT count(*) FROM checkpoint_transition_lifecycle WHERE kind NOT IN ('collection','cleanup')),
+ 'lifecycle_incomplete', (SELECT count(*) FROM checkpoint_transition_lifecycle WHERE completed_at IS NULL),
+ 'owner_observations_incomplete', (SELECT count(*) FROM checkpoint_transition_owner_observations WHERE completed_at IS NULL),
+ 'execution_grants_unexpired', (SELECT count(*) FROM checkpoint_transition_execution_grants WHERE expires_at>clock_timestamp()),
+ 'preparations', (SELECT count(*) FROM checkpoint_transition_preparations),
+ 'preparations_unexpired', (SELECT count(*) FROM checkpoint_transition_preparations WHERE expires_at>clock_timestamp())
+)`
+
+const transitionSQL = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + transitionQuery + ";\nCOMMIT;\n"
+
+// LabMount is one /proc/self/mountinfo entry at the lab mount point.
+type LabMount struct {
+	MountID      string   `json:"mount_id"`
+	Device       string   `json:"device"`
+	Source       string   `json:"source"`
+	FSType       string   `json:"fstype"`
+	Options      []string `json:"options"`
+	SuperOptions []string `json:"super_options"`
+}
+
+// LabFSState is one observation of the lab filesystem stack.
+type LabFSState struct {
+	// Mounts at the lab mount point, and every mount strictly below it.
+	Mounts []LabMount `json:"mounts"`
+	Nested []string   `json:"nested"`
+	// LoopBacking is the recorded loop device's sysfs backing_file ("" when
+	// the device has none: detached or never attached).
+	LoopBacking string `json:"loop_backing"`
+	LoopDiscard string `json:"loop_discard_max_bytes"`
+	// LoopsForImage is `losetup -j <image>`: every loop device backed by it.
+	LoopsForImage []string `json:"loops_for_image"`
+	// DataFree is statfs(DataRoot) f_bavail*f_frsize; DataMount the data
+	// XFS mount (one rw xfs mount of the shared source at DataRoot).
+	DataFree   uint64   `json:"data_free_bytes"`
+	DataMount  LabMount `json:"data_mount"`
+	DataMounts int      `json:"data_mounts"`
+	// ProjectRows are the quota report rows naming G4Project (only read
+	// while the lab filesystem is mounted).
+	ProjectRows []string `json:"project_rows"`
+	// Persistent are fstab lines or mount units naming the image or the
+	// lab mount point (G3 writes none).
+	Persistent []string `json:"persistent"`
+}
+
+// UnitDetail is the exit record of a unit (systemctl show).
+type UnitDetail struct {
+	Result         string `json:"result"`
+	NRestarts      int    `json:"n_restarts"`
+	ExecMainCode   int    `json:"exec_main_code"`
+	ExecMainStatus int    `json:"exec_main_status"`
+}
+
+// M5Host is what r4 observes or does beyond Host. Every action is bound to
+// the selected installation's fixed lab mount point and loop device.
+type M5Host interface {
+	LabFS(context.Context) (LabFSState, error)
+	// UnmountLab runs umount (never lazy, never forced) of the lab mount.
+	UnmountLab(context.Context) error
+	// DetachLoop runs losetup -d of the recorded loop device.
+	DetachLoop(context.Context) error
+	UnitDetail(ctx context.Context, unit string) (UnitDetail, error)
+	TransitionState(context.Context) (TransitionState, error)
+}
+
+func (e *Env) m5Host() (M5Host, error) {
+	h, ok := e.Host.(M5Host)
+	if !ok {
+		return nil, errors.New("host adapter has no M5 lab filesystem support")
+	}
+	return h, nil
+}

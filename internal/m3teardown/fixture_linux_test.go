@@ -50,6 +50,7 @@ type fakeHost struct {
 	sshReloads int
 	resets     map[string]int
 	drops      []string
+	lab        *fakeLab // M5 only
 }
 
 func forwardingBefore() json.RawMessage {
@@ -94,7 +95,7 @@ func newFakeHost(e *Env, cp AccountSpec) *fakeHost {
 	helper := h.procs[helperPID]
 	helper.Cgroup = "/system.slice/agents-cloud-helper.service/supervisor"
 	h.procs[helperPID] = helper
-	h.exeSHA = map[int]string{cpPID: ControlPlaneSHA256, nodePID: NodeAgentSHA256, helperPID: NodeAgentSHA256}
+	h.exeSHA = map[int]string{cpPID: ControlPlaneSHA256, nodePID: runningAgentSHA256(), helperPID: runningAgentSHA256()}
 	h.accounts = map[string]AccountState{}
 	for _, a := range Accounts(cp) {
 		h.accounts[a.Name] = expectedAccount(a)
@@ -129,6 +130,10 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 			u.ActiveState, u.SubState = "inactive", "dead"
 		}
 		u.MainPID = 0
+		if h.lab != nil && unit == HelperUnit && h.lab.helperClose != (UnitDetail{}) {
+			u.ActiveState, u.SubState = "failed", "failed"
+			h.lab.details[HelperUnit] = h.lab.helperClose
+		}
 		h.units[unit] = u
 		delete(h.procs, pid)
 		h.running = remove(h.running, unit)
@@ -145,6 +150,14 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		u := h.units[unit]
 		if u.ActiveState == "failed" {
 			u.ActiveState, u.SubState = "inactive", "dead"
+			// Like systemd, reset-failed sets Result back to success and
+			// keeps the main process's exit code and status.
+			if h.lab != nil {
+				if d, ok := h.lab.details[unit]; ok {
+					d.Result = "success"
+					h.lab.details[unit] = d
+				}
+			}
 		}
 		h.units[unit] = u
 	case "reload":
@@ -556,7 +569,7 @@ func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 	}
 	f.file(UnitDir+"/"+ObjectStoreUnit, "[Unit]\nstore\n", 0o644)
 
-	f.file(ToolDir+"/m3_lab02_install.py", "tool", 0o400)
+	f.file(ToolDir+"/"+in.layout().ToolName, "tool", 0o400)
 	os.Chmod(e.path(ToolDir), 0o700)
 	f.host = newFakeHost(e, cp)
 	e.Host = f.host
@@ -566,10 +579,10 @@ func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 	}
 
 	// Route account.
-	f.file(ToolDir+"/m3-forward.pub", pub, os.FileMode(in.ToolKeyMode))
+	f.file(ToolDir+"/"+in.layout().KeyName, pub, os.FileMode(in.ToolKeyMode))
 	f.dir(ForwardHome, 0o755)
 	f.dir(ForwardHome+"/.ssh", 0o755)
-	authLine := fmt.Sprintf("restrict,port-forwarding,permitopen=\"127.0.0.1:%d\",command=\"/usr/bin/false\" ssh-ed25519 %s m3-forward\n", CPPort, f.pubB64)
+	authLine := fmt.Sprintf("restrict,port-forwarding,permitopen=\"127.0.0.1:%d\",command=\"/usr/bin/false\" ssh-ed25519 %s %s\n", CPPort, f.pubB64, in.layout().KeyComment)
 	authSHA := f.file(ForwardHome+"/.ssh/authorized_keys", authLine, 0o644)
 	setPin(t, &AuthorizedKeyPrefix, pinOf(base.AuthorizedKeyPrefix, authSHA))
 	if f.file(SSHDFragment, FragmentText, 0o644) != FragmentSHA256 {
@@ -634,7 +647,7 @@ func newFixtureCP(t *testing.T, cpID uint32) *fixture {
 	f.chown(RuntimeRoot+"/workspace/qualification/receipt.json", SmokeUID, SmokeUID)
 
 	// Product service installation.
-	release := nodeAgentExe()
+	release := ReleaseRoot + "/releases/" + NodeAgentSHA256 + "/node-agent" // the installed release (A)
 	f.dir(ReleaseRoot+"/releases/"+NodeAgentSHA256, 0o755)
 	f.dir(ReleaseRoot+"/releases", 0o755)
 	f.dir(ReleaseRoot, 0o755)

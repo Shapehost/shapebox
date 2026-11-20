@@ -36,11 +36,12 @@ func toolShapes(rc *Receipts) map[string]map[string]rule {
 	const root = 0
 	in := rc.Node.Inputs
 	cpUID, cpGID := rc.CP.Account.UID, rc.CP.Account.GID
+	lay := selected.layout()
 	key := file(root, root, selected.ToolKeyMode)
 	if selected.ToolKeySHA256 != "" {
 		key = pinned(key, selected.ToolKeySHA256)
 	}
-	return map[string]map[string]rule{
+	shapes := map[string]map[string]rule{
 		SSHDFragment: {".": pinned(file(root, root, 0o644), FragmentSHA256)},
 		ForwardHome: {
 			".":                    dir(root, root, 0o755),
@@ -100,10 +101,10 @@ func toolShapes(rc *Receipts) map[string]map[string]rule {
 			JailerName:      pinned(file(root, root, 0o555), JailerSHA256),
 		},
 		ToolDir: {
-			".":                        dir(root, root, 0o700),
-			"m3_lab02_install.py":      pinned(file(root, root, 0o400), ToolSHA256),
-			"m3-forward.pub":           key,
-			"test_m3_lab02_install.py": func() rule { r := pinned(file(root, root, 0o400), ToolTestSHA256); r.Optional = true; return r }(),
+			".":              dir(root, root, 0o700),
+			lay.ToolName:     pinned(file(root, root, 0o400), ToolSHA256),
+			lay.KeyName:      key,
+			lay.ToolTestName: func() rule { r := pinned(file(root, root, 0o400), ToolTestSHA256); r.Optional = true; return r }(),
 		},
 		InstallState: {
 			".":                  dir(root, root, 0o700),
@@ -114,6 +115,16 @@ func toolShapes(rc *Receipts) map[string]map[string]rule {
 			"node-prepare.json":  file(root, root, 0o400),
 		},
 	}
+	if m5() != nil {
+		// G3: data-fs writes the first receipt; node-apply.sh keeps both
+		// service-apply results in the tool directory; the runtime root is
+		// the lab filesystem, bound by m5CheckLabFS instead.
+		shapes[InstallState]["data-fs.json"] = file(root, root, 0o400)
+		shapes[ToolDir]["apply-result-apply.json"] = file(root, root, 0o600)
+		shapes[ToolDir]["apply-result-replay.json"] = file(root, root, 0o600)
+		delete(shapes, RuntimeRoot)
+	}
+	return shapes
 }
 
 // workspacePolicy: the helper-owned runtime workspace may hold root, the
@@ -176,7 +187,7 @@ func (e *Env) checkShape(source string, inv Inventory, rules map[string]rule) er
 // bytes per the installation: toolShapes) to be the single
 // ed25519 key that authorized_keys restricts.
 func (e *Env) checkUploadedKey() error {
-	pub, err := e.readSmall(ToolDir + "/m3-forward.pub")
+	pub, err := e.readSmall(ToolDir + "/" + selected.layout().KeyName)
 	if err != nil {
 		return err
 	}
@@ -188,7 +199,7 @@ func (e *Env) checkUploadedKey() error {
 	if err != nil || len(raw) != 51 {
 		return errors.New("uploaded public key is malformed")
 	}
-	line := fmt.Sprintf("restrict,port-forwarding,permitopen=\"127.0.0.1:%d\",command=\"/usr/bin/false\" ssh-ed25519 %s m3-forward\n", CPPort, f[1])
+	line := fmt.Sprintf("restrict,port-forwarding,permitopen=\"127.0.0.1:%d\",command=\"/usr/bin/false\" ssh-ed25519 %s %s\n", CPPort, f[1], selected.layout().KeyComment)
 	got, err := e.readSmall(ForwardHome + "/.ssh/authorized_keys")
 	if err != nil {
 		return err

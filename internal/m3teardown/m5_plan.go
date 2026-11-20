@@ -1,0 +1,662 @@
+package m3teardown
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+)
+
+// M5Manifest is what plan binds for an M5 installation beyond r3.
+type M5Manifest struct {
+	DataFS      m5DataFSReceipt `json:"data_fs_receipt"`
+	LabMount    LabMount        `json:"lab_mount"`
+	DataMount   LabMount        `json:"data_mount"`
+	LabRoot     Record          `json:"lab_mount_root"`
+	LabFS       Inventory       `json:"lab_fs"`
+	Image       Record          `json:"image"`
+	ImageDir    Record          `json:"image_dir"`
+	DataFree    uint64          `json:"data_free_bytes_at_plan"`
+	Transition  TransitionState `json:"transition"`
+	Handoff     []HandoffChange `json:"handoff_changes"`
+	NodeDetail  UnitDetail      `json:"node_unit_detail"`
+	RevokedSeen bool            `json:"revoked_marker"`
+	FaultRecord string          `json:"g4_fault_record"`
+}
+
+// HandoffChange is one installed file the handoff replaced: the installer's
+// recorded bytes and the handoff's target bytes.
+type HandoffChange struct {
+	Path      string `json:"path"`
+	Installed string `json:"installed_sha256"`
+	Target    string `json:"target_sha256"`
+}
+
+// m5LabRules binds the lab filesystem tree: the mount root and the paths
+// the G3 tool created are exact; the product subtrees (node state,
+// installer and forwarding journals) and the runtime workspace are checked
+// by owner and kind and, where the product fixes them, by name.
+func (e *Env) m5CheckLabFS(inv Inventory) error {
+	s := m5()
+	cand := labCandidateRel()
+	exact := map[string]rule{
+		".":                         dir(0, 0, 0o700),
+		"linux-images":              dir(0, 0, 0o700),
+		cand:                        dir(0, 0, 0o700),
+		cand + "/root.ext4":         pinned(file(0, 0, 0o400), s.RootSHA256),
+		cand + "/data.ext4":         pinned(file(0, 0, 0o400), s.DataSHA256),
+		FirecrackerName:             pinned(file(0, 0, 0o555), FirecrackerSHA256),
+		JailerName:                  pinned(file(0, 0, 0o555), JailerSHA256),
+		"service-install":           dir(0, 0, 0o700),
+		"service-network":           dir(0, 0, 0o700),
+		"service-network/" + BootID: dir(0, 0, 0o700),
+		"service-agent":             dir(NodeUID, NodeGID, 0o700),
+		workspaceRel:                upTo(dir(0, 0, 0o750)),
+	}
+	productFiles := map[string]bool{"service-install/intent.json": true, "service-install/complete.json": true,
+		"service-network/" + BootID + "/intent.json": true, "service-network/" + BootID + "/complete.json": true,
+		"service-network/" + BootID + "/rollback.json": true, "service-network/" + BootID + "/rolled-back.json": true}
+	keys := make([]string, 0, len(inv))
+	for k := range inv {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var total int64
+	for _, rel := range keys {
+		r := inv[rel]
+		if want, ok := exact[rel]; ok {
+			uid, gid := e.mapID(want.UID, e.RootUID), e.mapID(want.GID, e.RootGID)
+			if rel == workspaceRel && r.GID == NodeGID {
+				gid = NodeGID
+			}
+			modeOK := r.Mode == want.Mode || (want.Max && r.Mode&^want.Mode == 0)
+			if r.Kind != want.Kind || r.UID != uid || r.GID != gid || !modeOK || (want.SHA256 != "" && r.SHA256 != want.SHA256) {
+				return fmt.Errorf("lab filesystem path differs: %s (%s %d:%d %o)", rel, r.Kind, r.UID, r.GID, r.Mode)
+			}
+			continue
+		}
+		switch {
+		case productFiles[rel]:
+			if r.Kind != "file" || r.UID != e.RootUID || r.Mode != 0o600 {
+				return fmt.Errorf("lab filesystem journal record differs: %s", rel)
+			}
+		case strings.HasPrefix(rel, "service-agent/"):
+			if (r.Kind != "file" && r.Kind != "dir") || !(r.UID == NodeUID || r.UID == e.RootUID) || r.Mode&0o077 != 0 {
+				return fmt.Errorf("unexpected node state path: %s", rel)
+			}
+		case strings.HasPrefix(rel, workspaceRel+"/"):
+			if (r.Kind != "file" && r.Kind != "dir") || !e.workspacePolicy().allowed(r) {
+				return fmt.Errorf("unexpected runtime workspace owner or kind: %s", rel)
+			}
+		default:
+			return fmt.Errorf("unexpected path on the lab filesystem: %s", rel)
+		}
+		if r.Kind == "file" {
+			total += r.Size
+		}
+	}
+	for rel := range exact {
+		if _, ok := inv[rel]; !ok {
+			return fmt.Errorf("lab filesystem path missing: %s", rel)
+		}
+	}
+	if total > labArchiveMaxBytes {
+		return fmt.Errorf("lab filesystem holds %d bytes outside the pinned images; the archive bound is %d", total, labArchiveMaxBytes)
+	}
+	return nil
+}
+
+// labPolicy owns every lab filesystem path: root, the node account, the
+// smoke UID and the runtime range.
+func (e *Env) labPolicy() ownerPolicy { return e.workspacePolicy() }
+
+// m5CheckLabStack checks the mounted lab filesystem against the data-fs
+// receipt (plan, and every guard before the unmount).
+func (e *Env) m5CheckLabStack(st LabFSState, d *m5DataFSReceipt) error {
+	s := m5()
+	if len(st.Mounts) == 0 && st.LoopBacking == "" && len(st.LoopsForImage) == 0 {
+		return errors.New("the lab filesystem is neither mounted nor attached: lab02 has rebooted since data-fs; r4 refuses (escalation, runbook M: the installer state on the lab filesystem would be lost)")
+	}
+	if len(st.Mounts) != 1 || len(st.Nested) != 0 {
+		return fmt.Errorf("lab mount point must carry exactly the lab filesystem (%d mounts, nested %v)", len(st.Mounts), st.Nested)
+	}
+	m := st.Mounts[0]
+	has := func(list []string, v string) bool {
+		for _, x := range list {
+			if x == v {
+				return true
+			}
+		}
+		return false
+	}
+	if m.FSType != "xfs" || m.Source != s.LoopDevice || !has(m.Options, "rw") || !has(m.SuperOptions, "prjquota") || (d != nil && m.MountID != d.MountID) {
+		return errors.New("the lab mount is not the data-fs XFS on its loop device")
+	}
+	if st.LoopBacking != s.Image || st.LoopDiscard != "0" || !reflect.DeepEqual(st.LoopsForImage, []string{s.LoopDevice}) {
+		return errors.New("the loop device is not exactly the data-fs device backed by the image with discard off")
+	}
+	if st.DataMounts != 1 || st.DataMount.FSType != "xfs" || st.DataMount.Source != s.SharedSource || !has(st.DataMount.Options, "rw") {
+		return errors.New("the data XFS is not one rw mount of the shared source")
+	}
+	if len(st.ProjectRows) != 0 {
+		return fmt.Errorf("project %d still has a quota row on the lab filesystem: clear the G4 fault first", G4Project)
+	}
+	if len(st.Persistent) != 0 {
+		return fmt.Errorf("a persistent mount record names the lab filesystem: %v", st.Persistent)
+	}
+	return nil
+}
+
+// m5ImageRecords are the image and its directory, stat only (the image is
+// never read).
+func (e *Env) m5ImageRecords() (Record, Record, error) {
+	s := m5()
+	d, err := e.inventoryRoot(s.ImageDir)
+	if err != nil {
+		return Record{}, Record{}, err
+	}
+	if d.Kind != "dir" || d.UID != e.RootUID || d.Mode != 0o700 {
+		return Record{}, Record{}, errors.New("image directory is not root 0700")
+	}
+	names, err := readNames(e.path(s.ImageDir))
+	if err != nil {
+		return Record{}, Record{}, err
+	}
+	if !reflect.DeepEqual(names, []string{filepath.Base(s.Image)}) {
+		return Record{}, Record{}, errors.New("image directory holds other paths")
+	}
+	img, _, err := e.stat(s.Image)
+	if err != nil {
+		return Record{}, Record{}, err
+	}
+	if img.Kind != "file" || img.UID != e.RootUID || img.Mode != 0o600 || img.Size != s.ImageBytes {
+		return Record{}, Record{}, errors.New("lab image is not the root 0600 image of the recorded size")
+	}
+	root, err := e.inventoryRoot(DataRoot)
+	if err != nil {
+		return Record{}, Record{}, err
+	}
+	if d.Device != root.Device || img.Device != root.Device {
+		return Record{}, Record{}, errors.New("the image is not on the data XFS")
+	}
+	return img, d, nil
+}
+
+// handoffReceipt is the completed handoff record (runs/<WORK>/handoff.json),
+// every key the tool writes declared.
+type handoffReceipt struct {
+	Version                          int                      `json:"version"`
+	Scope                            string                   `json:"scope"`
+	Config                           json.RawMessage          `json:"config"`
+	Changes                          map[string]handoffPin    `json:"changes"`
+	Backups                          map[string]handoffBackup `json:"backups"`
+	Completed                        bool                     `json:"completed"`
+	RollbackCompleted                bool                     `json:"rollback_completed"`
+	ProductionUpgrade                bool                     `json:"production_upgrade"`
+	InstallerJournalRewritten        bool                     `json:"installer_journal_rewritten"`
+	AdmissionReopened                bool                     `json:"admission_reopened"`
+	Freeze                           json.RawMessage          `json:"freeze"`
+	HelperKilled                     bool                     `json:"helper_killed"`
+	Stage                            string                   `json:"stage"`
+	OriginalNode                     json.RawMessage          `json:"original_node"`
+	OriginalHelper                   json.RawMessage          `json:"original_helper"`
+	HelperIdentity                   json.RawMessage          `json:"helper_identity"`
+	NoKVMProcessCount                json.RawMessage          `json:"no_kvm_process_count"`
+	TargetRelease                    string                   `json:"target_release"`
+	FreshTargetQualificationRequired bool                     `json:"fresh_target_qualification_required"`
+	RuntimeAcceptance                bool                     `json:"runtime_acceptance"`
+}
+
+type handoffPin struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+}
+
+type handoffBackup struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"`
+	Mode   uint32 `json:"mode"`
+}
+
+type handoffConfig struct {
+	Version          int                   `json:"version"`
+	Scope            string                `json:"scope"`
+	BootID           string                `json:"boot_id"`
+	InstalledBinary  handoffPin            `json:"installed_binary"`
+	TargetBinary     handoffPin            `json:"target_binary"`
+	Units            map[string]handoffPin `json:"units"`
+	TargetUnits      map[string]handoffPin `json:"target_units"`
+	TargetPreflight  handoffPin            `json:"target_preflight"`
+	Configs          []handoffPin          `json:"configs"`
+	InstallerJournal handoffPin            `json:"installer_journal"`
+	Deadline         int                   `json:"deadline_seconds"`
+}
+
+const handoffScope = "isolated_m5_same_boot_binary_handoff"
+
+func handoffReceiptPath() string {
+	return m5().HandoffStage + "/runs/" + m5().HandoffWork + "/handoff.json"
+}
+
+// m5Handoff reads the completed handoff receipt and returns the three
+// replaced destinations with the installer's and the target's bytes.
+func (e *Env) m5Handoff(completeSHA string) ([]HandoffChange, error) {
+	s := m5()
+	r, err := e.fileRecord(handoffReceiptPath(), e.rootOnly())
+	if err != nil {
+		return nil, fmt.Errorf("handoff receipt: %w", err)
+	}
+	if r.SHA256 != s.HandoffReceiptSHA256 || r.Mode != 0o600 {
+		return nil, errors.New("handoff receipt differs from the recorded H.2 receipt")
+	}
+	raw, err := e.readSmallBounded(handoffReceiptPath(), r)
+	if err != nil {
+		return nil, err
+	}
+	var h handoffReceipt
+	if err = strictDecode(raw, &h); err != nil {
+		return nil, fmt.Errorf("handoff receipt: %w", err)
+	}
+	var c handoffConfig
+	if err = strictDecode(h.Config, &c); err != nil {
+		return nil, fmt.Errorf("handoff configuration: %w", err)
+	}
+	if h.Version != 1 || h.Scope != handoffScope || h.Stage != "completed" || !h.Completed || h.RollbackCompleted || !h.AdmissionReopened || h.ProductionUpgrade || h.InstallerJournalRewritten ||
+		!h.HelperKilled || string(h.Freeze) != "null" || !h.FreshTargetQualificationRequired || h.RuntimeAcceptance || h.TargetRelease != helperBExe() {
+		return nil, errors.New("handoff receipt is not a completed A -> B handoff")
+	}
+	if c.Version != 1 || c.Scope != handoffScope || c.BootID != BootID || c.InstalledBinary != (handoffPin{helperAExe(), s.HelperA}) ||
+		c.TargetBinary != (handoffPin{m5ReleaseB() + "/extracted/bin/node-agent", s.HelperB}) || c.InstallerJournal != (handoffPin{ServiceJournal + "/complete.json", completeSHA}) {
+		return nil, errors.New("handoff configuration differs from the installation (boot, binaries or installer journal)")
+	}
+	targets := map[string]string{UnitDir + "/" + NodeUnit: s.TargetNodeUnitSHA256, UnitDir + "/" + HelperUnit: s.TargetHelperUnitSHA256, ConfigRoot + "/preflight.json": s.TargetPreflightSHA256}
+	stagedTargets := map[string]string{UnitDir + "/" + NodeUnit: s.HandoffStage + "/target/" + NodeUnit, UnitDir + "/" + HelperUnit: s.HandoffStage + "/target/" + HelperUnit, ConfigRoot + "/preflight.json": s.HandoffStage + "/target/preflight.json"}
+	if len(h.Changes) != 3 || len(h.Backups) != 3 {
+		return nil, errors.New("handoff replaced other files than the two units and preflight.json")
+	}
+	var out []HandoffChange
+	for dest, sha := range targets {
+		ch, ok1 := h.Changes[dest]
+		bk, ok2 := h.Backups[dest]
+		if !ok1 || !ok2 || ch != (handoffPin{stagedTargets[dest], sha}) || !hexPin.MatchString(bk.SHA256) || filepath.Dir(bk.Path) != filepath.Dir(handoffReceiptPath()) {
+			return nil, fmt.Errorf("handoff record for %s differs", dest)
+		}
+		out = append(out, HandoffChange{dest, bk.SHA256, sha})
+	}
+	if c.TargetPreflight != (handoffPin{stagedTargets[ConfigRoot+"/preflight.json"], s.TargetPreflightSHA256}) ||
+		c.TargetUnits[NodeUnit] != (handoffPin{stagedTargets[UnitDir+"/"+NodeUnit], s.TargetNodeUnitSHA256}) ||
+		c.TargetUnits[HelperUnit] != (handoffPin{stagedTargets[UnitDir+"/"+HelperUnit], s.TargetHelperUnitSHA256}) || len(c.TargetUnits) != 2 {
+		return nil, errors.New("handoff configuration targets differ from the recorded target bytes")
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	return out, nil
+}
+
+// m5InstallBinding is r3's installBinding for an installation the handoff
+// changed: the strict completion receipt with G2's retirement policy, the
+// helper configuration with the same policy, every installed file equal to
+// the installer's bytes except the three the handoff replaced, which must be
+// exactly its target bytes over exactly the installer's, and the release
+// root holding release A as installed and release B as the handoff wrote it.
+func (e *Env) m5InstallBinding(m *Manifest) error {
+	var net struct {
+		Version    int    `json:"version"`
+		DataDir    string `json:"data_dir"`
+		PlanDigest string `json:"plan_sha256"`
+	}
+	r, err := e.readJSON(NetworkConfig, e.rootOnly(), 0o600, &net)
+	if err != nil {
+		return err
+	}
+	if net.Version != 1 || net.DataDir != labMount() || !hexPin.MatchString(net.PlanDigest) {
+		return errors.New("network configuration is not bound to this installation")
+	}
+	m.NetworkConfigSHA256 = r.SHA256
+	cr, err := e.fileRecord(ServiceJournal+"/complete.json", e.rootOnly())
+	if err != nil {
+		return err
+	}
+	raw, err := e.readSmallBounded(ServiceJournal+"/complete.json", cr)
+	if err != nil {
+		return err
+	}
+	var done m5Completion
+	if err = strictDecode(raw, &done); err != nil {
+		return fmt.Errorf("installer completion receipt: %w", err)
+	}
+	if done.Version != 1 || done.PlanDigest != net.PlanDigest || done.State.Path != NodeState || done.MountTarget.Path != MountTarget || len(done.Files) == 0 {
+		return errors.New("install journal is not bound to this installation")
+	}
+	if done.Policy == nil || *done.Policy != expectedRetirementPolicy() {
+		return errors.New("installer completion receipt does not carry the installation's v2 resume_retirement_policy")
+	}
+	m.InstallPlanSHA256 = done.PlanDigest
+	changes, err := e.m5Handoff(cr.SHA256)
+	if err != nil {
+		return err
+	}
+	m.M5.Handoff = changes
+	replaced := map[string]HandoffChange{}
+	for _, c := range changes {
+		replaced[c.Path] = c
+	}
+	current := map[string]Record{}
+	for _, en := range m.Entries {
+		for rel, rec := range en.Inventory {
+			current[filepath.Join(en.Source, rel)] = rec
+		}
+	}
+	seen := map[string]bool{}
+	for _, f := range done.Files {
+		if seen[f.Path] {
+			return fmt.Errorf("installed file listed twice: %s", f.Path)
+		}
+		seen[f.Path] = true
+		inScope := false
+		for _, en := range m.Entries {
+			if !en.Link && en.Origin == OriginProduct && under(f.Path, en.Source) {
+				inScope = true
+			}
+		}
+		if !inScope {
+			return fmt.Errorf("installed file outside the product allowlist: %s", f.Path)
+		}
+		if strings.HasPrefix(f.Path, ReleaseRoot+"/") && (f.Path != helperAExe() || f.SHA256 != m5().HelperA) {
+			return fmt.Errorf("unexpected installed release file %s", f.Path)
+		}
+		cur, ok := current[f.Path]
+		if unhashedSecretInputs[f.Path] {
+			if f.SHA256 != "" || !ok || cur.Kind != "file" {
+				return fmt.Errorf("secret input differs from the installer contract: %s", f.Path)
+			}
+			m.InstallSecretInputs = append(m.InstallSecretInputs, f.Path)
+			continue
+		}
+		if !hexPin.MatchString(f.SHA256) || !ok || cur.Kind != "file" {
+			return fmt.Errorf("installed file has no recorded sha256 or is missing: %s", f.Path)
+		}
+		want := f.SHA256
+		if c, isReplaced := replaced[f.Path]; isReplaced {
+			if c.Installed != f.SHA256 {
+				return fmt.Errorf("handoff backup of %s is not the installer's bytes", f.Path)
+			}
+			want = c.Target
+		}
+		if cur.SHA256 != want {
+			return fmt.Errorf("installed file drifted since service-apply and the handoff: %s", f.Path)
+		}
+	}
+	for p := range replaced {
+		if !seen[p] {
+			return fmt.Errorf("the handoff replaced a file the installer did not install: %s", p)
+		}
+	}
+	for _, u := range []string{NodeUnit, HelperUnit, NetworkUnit} {
+		if !seen[UnitDir+"/"+u] {
+			return fmt.Errorf("install journal does not record %s", u)
+		}
+	}
+	helperBound := false
+	for _, f := range done.Files {
+		if f.Path == HelperConfig && f.SHA256 == m.HelperConfigSHA256 {
+			helperBound = true
+		}
+	}
+	if !helperBound || !m.HelperDelegated || !seen[HelperSmokeProfile] {
+		return errors.New("helper configuration is not the one the install journal records")
+	}
+	hb, err := e.readSmall(HelperConfig)
+	if err != nil {
+		return err
+	}
+	if err = checkM5HelperConfig(hb); err != nil {
+		return err
+	}
+	// The release root: release A as the installer made it (0755), release
+	// B as the handoff made it (directory and binary 0555), nothing else.
+	var release Inventory
+	for _, en := range m.Entries {
+		if en.Source == ReleaseRoot {
+			release = en.Inventory
+		}
+	}
+	a, b := "releases/"+m5().HelperA, "releases/"+m5().HelperB
+	want := map[string]rule{".": dir(0, 0, 0o755), "releases": dir(0, 0, 0o755), a: dir(0, 0, 0o755), a + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperA),
+		b: dir(0, 0, 0o555), b + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperB)}
+	if err = e.checkShape(ReleaseRoot, release, want); err != nil {
+		return err
+	}
+	sort.Strings(m.InstallSecretInputs)
+	if !reflect.DeepEqual(m.InstallSecretInputs, []string{ConfigRoot + "/ticket"}) {
+		return errors.New("install journal secret inputs differ")
+	}
+	return nil
+}
+
+// m5RevokedMarker checks #472's revoked.json in the node state: the marker
+// of this node, private to the node account.
+func (e *Env) m5RevokedMarker() error {
+	p := NodeState + "/revoked.json"
+	r, err := e.fileRecord(p, ownerPolicy{uids: map[uint32]bool{NodeUID: true}, gids: map[uint32]bool{NodeGID: true}})
+	if err != nil {
+		return fmt.Errorf("revoked node has no revoked.json marker (#472): %w", err)
+	}
+	if r.Mode != 0o600 || r.Size > 4096 {
+		return errors.New("revoked.json is not the node's private marker")
+	}
+	raw, err := e.readSmallBounded(p, r)
+	if err != nil {
+		return err
+	}
+	var mk struct {
+		Version           int    `json:"version"`
+		NodeID            string `json:"node_id"`
+		CertificateSHA256 string `json:"certificate_sha256"`
+		Path              string `json:"path"`
+		ObservedAt        string `json:"observed_at"`
+	}
+	if err = strictDecode(raw, &mk); err != nil || mk.Version != 1 || mk.NodeID != ReservedNodeID || !hexPin.MatchString(mk.CertificateSHA256) || mk.ObservedAt == "" {
+		return errors.New("revoked.json does not name this node")
+	}
+	return nil
+}
+
+// m5Stages binds the delivery, handoff and G4 fault work directories: root
+// only, their sealed tools pinned, the handoff's staged targets and receipt
+// exact, and the fault record cleared.
+func (e *Env) m5CheckStage(source string, inv Inventory) error {
+	s := m5()
+	for rel, r := range inv {
+		if r.UID != e.RootUID || r.Mode&0o022 != 0 {
+			return fmt.Errorf("stage path is not root-protected: %s/%s", source, rel)
+		}
+	}
+	need := func(rel string, kind string, mode uint32, sha string) error {
+		r, ok := inv[rel]
+		if !ok || r.Kind != kind || (mode != 0 && r.Mode != mode) || (sha != "" && r.SHA256 != sha) {
+			return fmt.Errorf("stage path differs: %s/%s", source, rel)
+		}
+		return nil
+	}
+	only := func(allowed func(string) bool) error {
+		for rel := range inv {
+			if rel != "." && !allowed(rel) {
+				return fmt.Errorf("unexpected stage path: %s/%s", source, rel)
+			}
+		}
+		return nil
+	}
+	switch source {
+	case s.DeliveryStage:
+		for _, c := range []struct {
+			rel, kind string
+			mode      uint32
+			sha       string
+		}{{".", "dir", 0o700, ""}, {"checkpoint_transition_delivery.py", "file", 0o400, s.DeliveryToolSHA256}, {"inputs", "dir", 0o700, ""}, {"runs", "dir", 0o700, ""}} {
+			if err := need(c.rel, c.kind, c.mode, c.sha); err != nil {
+				return err
+			}
+		}
+		return only(func(rel string) bool {
+			return rel == "checkpoint_transition_delivery.py" || under(rel, "inputs") || under(rel, "runs")
+		})
+	case s.HandoffStage:
+		w := "runs/" + s.HandoffWork
+		for _, c := range []struct {
+			rel, kind string
+			mode      uint32
+			sha       string
+		}{{".", "dir", 0o700, ""}, {"checkpoint_transition_handoff.py", "file", 0o400, s.HandoffToolSHA256}, {"handoff.json", "file", 0o600, s.HandoffConfigSHA256},
+			{"target", "dir", 0o700, ""}, {"target/" + NodeUnit, "file", 0, s.TargetNodeUnitSHA256}, {"target/" + HelperUnit, "file", 0, s.TargetHelperUnitSHA256},
+			{"target/preflight.json", "file", 0o600, s.TargetPreflightSHA256}, {"runs", "dir", 0o700, ""}, {w, "dir", 0o700, ""}, {w + "/handoff.json", "file", 0o600, s.HandoffReceiptSHA256}} {
+			if err := need(c.rel, c.kind, c.mode, c.sha); err != nil {
+				return err
+			}
+		}
+		return only(func(rel string) bool {
+			switch rel {
+			case "checkpoint_transition_handoff.py", "handoff.json", "target", "target/" + NodeUnit, "target/" + HelperUnit, "target/preflight.json", "runs", w, w + "/handoff.json",
+				w + "/source-0", w + "/source-1", w + "/source-2", "runs/" + s.HandoffWork + ".run.stdout", "runs/" + s.HandoffWork + ".run.stderr":
+				return true
+			}
+			return false
+		})
+	case s.FaultState:
+		rec := s.FaultCheckpoint
+		if err := need(".", "dir", 0o700, ""); err != nil {
+			return err
+		}
+		if err := need(rec, "dir", 0o700, ""); err != nil {
+			return err
+		}
+		for _, f := range []string{"record", "owner.fsxattr", "owner.stat", "owner.children", "cleared"} {
+			if err := need(rec+"/"+f, "file", 0, ""); err != nil {
+				return fmt.Errorf("G4 fault record is not cleared or incomplete: %w", err)
+			}
+		}
+		if err := only(func(rel string) bool { return rel == rec || filepath.Dir(rel) == rec }); err != nil {
+			return err
+		}
+		raw, err := e.readSmall(source + "/" + rec + "/record")
+		if err != nil {
+			return err
+		}
+		lines := map[string]bool{}
+		for _, l := range strings.Split(string(raw), "\n") {
+			lines[l] = true
+		}
+		if !lines["checkpoint="+rec] || !lines["owner="+s.FaultOwner] || !lines[fmt.Sprintf("project=%d", G4Project)] {
+			return errors.New("G4 fault record names another checkpoint, owner or project")
+		}
+		return nil
+	}
+	return fmt.Errorf("unknown stage %s", source)
+}
+
+// m5Plan runs every r4 plan check that r3 does not have.
+func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error {
+	h, err := e.m5Host()
+	if err != nil {
+		return err
+	}
+	m.M5.DataFS = *d
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return err
+	}
+	if err = e.m5CheckLabStack(st, d); err != nil {
+		return err
+	}
+	m.M5.LabMount, m.M5.DataMount, m.M5.DataFree = st.Mounts[0], st.DataMount, st.DataFree
+	if m.M5.Image, m.M5.ImageDir, err = e.m5ImageRecords(); err != nil {
+		return err
+	}
+	if m.M5.LabRoot, err = e.inventoryRoot(labMount()); err != nil {
+		return err
+	}
+	// The mount itself is proven by mountinfo (m5CheckLabStack); the root of
+	// the fresh filesystem is root 0700 (data-fs chmod).
+	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.UID != e.RootUID || m.M5.LabRoot.Mode != 0o700 {
+		return errors.New("the lab filesystem root is not root 0700")
+	}
+	if m.M5.LabFS, err = e.inventory(labMount(), e.labPolicy(), false); err != nil {
+		return err
+	}
+	if err = e.m5CheckLabFS(m.M5.LabFS); err != nil {
+		return err
+	}
+	// The forwarding journal on the lab filesystem: the prepared same-boot
+	// journal and nothing else.
+	for k := range m.M5.LabFS {
+		if strings.HasPrefix(k, "service-network/") && k != "service-network/"+BootID && k != "service-network/"+BootID+"/intent.json" && k != "service-network/"+BootID+"/complete.json" {
+			return fmt.Errorf("unexpected network journal path: %s", k)
+		}
+	}
+	if m.M5.Transition, err = h.TransitionState(ctx); err != nil {
+		return err
+	}
+	if m.M5.Transition != m5().Transition {
+		b, _ := json.Marshal(m.M5.Transition)
+		return fmt.Errorf("refusing: the transition lifecycle in the database differs from the installation's recorded run: %s", b)
+	}
+	if m.M5.NodeDetail, err = h.UnitDetail(ctx, NodeUnit); err != nil {
+		return err
+	}
+	if m.Revocation == RevocationRevoked {
+		// #472: a revoked agent exits 77 (code 1 = exited, status 77), which
+		// the unit counts as success (SuccessExitStatus) and never restarts.
+		// Result=success alone also fits a node stopped by SIGTERM.
+		d := m.M5.NodeDetail
+		if u := m.Units[NodeUnit]; !cleanlyStopped(u) || d.Result != "success" || d.ExecMainCode != 1 || d.ExecMainStatus != 77 || d.NRestarts != 0 {
+			return errors.New("revoked node unit is not inactive after a clean exit 77 (Result=success, NRestarts=0)")
+		}
+		if err = e.m5RevokedMarker(); err != nil {
+			return err
+		}
+		m.M5.RevokedSeen = true
+	}
+	for _, en := range m.Entries {
+		for _, stage := range m5LabStages() {
+			if en.Source == stage {
+				if err = e.m5CheckStage(stage, en.Inventory); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
+	return nil
+}
+
+// m5Units restricts the r3 plan forms for the M5 node: #472's agent leaves
+// a revoked unit inactive/dead, never failed or restarting.
+func m5NodeUnitAccepted(u UnitState, revoked bool) bool {
+	return running(u) || (revoked && cleanlyStopped(u))
+}
+
+// m5ManifestConsistent re-checks at apply what plan bound for M5.
+func m5ManifestConsistent(m *Manifest) bool {
+	s, x := m5(), m.M5
+	if x.DataFS.LoopDevice != s.LoopDevice || x.DataFS.Image != s.Image || x.DataFS.ImageBytes != s.ImageBytes || x.DataFS.BootID != BootID || x.DataFS.MountID == "" {
+		return false
+	}
+	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
+		return false
+	}
+	if x.Transition != s.Transition || len(x.Handoff) != 3 || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
+		return false
+	}
+	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint {
+		return false
+	}
+	for _, c := range x.Handoff {
+		if !hexPin.MatchString(c.Installed) || !hexPin.MatchString(c.Target) {
+			return false
+		}
+	}
+	return true
+}

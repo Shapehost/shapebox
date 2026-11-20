@@ -19,6 +19,7 @@ package m3teardown
 import (
 	"fmt"
 	"io"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -57,33 +58,25 @@ const (
 	PostgresUnit    = "postgresql@16-main.service"
 	CPPort          = 18443
 
-	// Paths created by scripts/lab/m3_lab02_install.py in every installation
-	// (the tool directory is per installation: Installation.ToolDir).
-	InstallState    = "/var/lib/agents-cloud-m3"
-	InstallJournal  = InstallState + "/journal.jsonl"
+	// Paths created by the install tool in every installation (the tool
+	// directory is per installation: Installation.ToolDir; the paths that
+	// differ between the M3 and the M5 tool are in Layout).
 	CPEtc           = "/etc/agents-cloud"
 	CPPriv          = CPEtc + "/private"
 	CPConfig        = CPEtc + "/control-plane.json"
 	CPOpt           = "/opt/agents-cloud"
 	ControlPlaneExe = CPOpt + "/bin/control-plane"
 	VMCTL           = CPOpt + "/bin/vmctl"
-	CADir           = "/var/lib/agents-cloud-m3-ca"
-	ForwardHome     = "/var/lib/agents-cloud-m3-forward"
-	SSHDFragment    = "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf"
 	RunSSHD         = "/run/sshd"
 	InputEtc        = "/etc/agents-cloud-input"
 	InputOpt        = "/opt/agents-cloud-input"
 	DataRoot        = "/var/lib/agents-cloud"
-	RuntimeRoot     = DataRoot + "/m3-desktop-runtime"
 	LabRoot         = "/opt/agents-cloud-lab"
 	DesktopImages   = DataRoot + "/desktop-images"
 
 	// Paths created by the product installer (vmctl node service-apply).
 	ConfigRoot       = "/etc/agents-cloud-services"
 	ReleaseRoot      = "/opt/agents-cloud-services"
-	NodeState        = DataRoot + "/service-agent"
-	ServiceJournal   = DataRoot + "/service-install"
-	NetworkJournal   = DataRoot + "/service-network"
 	MountTarget      = "/var/lib/agents-cloud-node"
 	NetworkConfig    = ConfigRoot + "/network.json"
 	HelperConfig     = ConfigRoot + "/helper.json"
@@ -97,9 +90,6 @@ const (
 	// lab object store, so systemd-sysusers allocates a free system ID. Its
 	// IDs are read from the installation's cp-prepare receipt at plan time,
 	// checked (validCPAccount) and bound into the manifest.
-	ForwardUser  = "ac-m3-forward"
-	ForwardUID   = 999
-	ForwardGID   = 988
 	CPUser       = "agents-cloud-cp"
 	CPGecos      = "Agents Cloud control plane"
 	NodeUser     = "agents-cloud"
@@ -186,6 +176,66 @@ type Installation struct {
 	// used. They stay; plan requires them and every guard keeps their direct
 	// children unchanged.
 	Inputs []string
+	// Layout is the install tool's path set; nil is the M3 tool's (r2, r3).
+	Layout *Layout
+	// M5, when set, is the M5 installed-transition installation (revision
+	// r4): the lab filesystem, the same-boot helper handoff and the
+	// transition lifecycle. nil for the M3 installations.
+	M5 *M5Spec
+}
+
+// Layout is every path, name and account that differs between the M3 tool
+// (scripts/lab/m3_lab02_install.py) and the M5 tool
+// (scripts/lab/m5_lab02_install.py).
+type Layout struct {
+	// Label names the tool in the sshd fragment and the scope ("M3", "M5").
+	Label          string
+	InstallState   string
+	CADir          string
+	ForwardHome    string
+	SSHDFragment   string
+	ForwardUser    string
+	ForwardUID     uint32
+	ForwardGID     uint32
+	RuntimeRoot    string
+	NodeState      string
+	ServiceJournal string
+	NetworkJournal string
+	ToolName       string
+	ToolTestName   string
+	KeyName        string
+	KeyComment     string
+	// DBPrefix is the tool's random database/role prefix ("ac_m3_").
+	DBPrefix string
+}
+
+// m3Layout is the M3 tool's layout, shared by the 18 and 19 November
+// installations (the r2 and r3 constants).
+var m3Layout = &Layout{
+	Label:          "M3",
+	InstallState:   "/var/lib/agents-cloud-m3",
+	CADir:          "/var/lib/agents-cloud-m3-ca",
+	ForwardHome:    "/var/lib/agents-cloud-m3-forward",
+	SSHDFragment:   "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf",
+	ForwardUser:    "ac-m3-forward",
+	ForwardUID:     999,
+	ForwardGID:     988,
+	RuntimeRoot:    DataRoot + "/m3-desktop-runtime",
+	NodeState:      DataRoot + "/service-agent",
+	ServiceJournal: DataRoot + "/service-install",
+	NetworkJournal: DataRoot + "/service-network",
+	ToolName:       "m3_lab02_install.py",
+	ToolTestName:   "test_m3_lab02_install.py",
+	KeyName:        "m3-forward.pub",
+	KeyComment:     "m3-forward",
+	DBPrefix:       "ac_m3_",
+}
+
+func (in *Installation) layout() *Layout {
+	if in.Layout != nil {
+		return in.Layout
+	}
+	return m3Layout
 }
 
 // Install20261118 is the 18 November installation (release f0544afa,
@@ -309,6 +359,22 @@ var (
 	AuthorizedKeyPrefix string
 	ReceiptPrefixes     map[string]string
 
+	// The selected installation's layout (Layout). The forwarding account
+	// was 999/988 in both M3 installations and is bound exactly.
+	InstallState   string
+	InstallJournal string
+	CADir          string
+	ForwardHome    string
+	SSHDFragment   string
+	ForwardUser    string
+	ForwardUID     uint32
+	ForwardGID     uint32
+	RuntimeRoot    string
+	NodeState      string
+	ServiceJournal string
+	NetworkJournal string
+	FragmentText   string
+
 	// Anchors are the per-filesystem root-owned 0700 archive locations (the
 	// e604 and d03d pattern) with this installation's own suffix.
 	Anchors []string
@@ -348,6 +414,15 @@ func Use(in *Installation) {
 	for k, v := range in.ReceiptPrefixes {
 		ReceiptPrefixes[k] = v
 	}
+	l := in.layout()
+	InstallState, InstallJournal = l.InstallState, l.InstallState+"/journal.jsonl"
+	CADir, ForwardHome, SSHDFragment = l.CADir, l.ForwardHome, l.SSHDFragment
+	ForwardUser, ForwardUID, ForwardGID = l.ForwardUser, l.ForwardUID, l.ForwardGID
+	RuntimeRoot, NodeState, ServiceJournal, NetworkJournal = l.RuntimeRoot, l.NodeState, l.ServiceJournal, l.NetworkJournal
+	FragmentText = fragmentText(l.Label, l.ForwardUser)
+	ownedCgroups = []string{"/system.slice/" + CPUnit, "/system.slice/" + HelperUnit, "/system.slice/" + NodeUnit, "/system.slice/" + NetworkUnit, "/agents-cloud-m0", "/agents-cloud-helper-smoke", "/agents-cloud-helper-persistent", fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)}
+	dbIdent = regexp.MustCompile(`^` + regexp.QuoteMeta(l.DBPrefix) + `[0-9a-f]{12}$`)
+	scope = "archive the persistent " + l.Label + " lab02 installation; dump its database; keep the object store, PostgreSQL, release and candidate inputs"
 	Anchors = []string{
 		"/etc/.agents-cloud-recovery-" + in.Name,
 		"/opt/.agents-cloud-recovery-" + in.Name,
@@ -363,22 +438,26 @@ func Use(in *Installation) {
 // Selected is the bound installation.
 func Selected() *Installation { return selected }
 
-// FragmentText is the exact sshd fragment that route-account writes.
-const FragmentText = "# agents-cloud M3 lab02 forwarding account: local forward to the CP origin only.\n" +
-	"Match User ac-m3-forward\n" +
-	"    AuthenticationMethods publickey\n" +
-	"    PasswordAuthentication no\n" +
-	"    KbdInteractiveAuthentication no\n" +
-	"    AllowTcpForwarding local\n" +
-	"    PermitOpen 127.0.0.1:18443\n" +
-	"    PermitListen none\n" +
-	"    AllowStreamLocalForwarding no\n" +
-	"    AllowAgentForwarding no\n" +
-	"    X11Forwarding no\n" +
-	"    PermitTunnel no\n" +
-	"    PermitTTY no\n" +
-	"    PermitUserRC no\n" +
-	"    ForceCommand /usr/bin/false\n"
+// fragmentText is the exact sshd fragment that route-account writes for the
+// given tool label ("M3" or "M5") and forwarding account; FragmentText is the
+// selected installation's.
+func fragmentText(label, user string) string {
+	return "# agents-cloud " + label + " lab02 forwarding account: local forward to the CP origin only.\n" +
+		"Match User " + user + "\n" +
+		"    AuthenticationMethods publickey\n" +
+		"    PasswordAuthentication no\n" +
+		"    KbdInteractiveAuthentication no\n" +
+		"    AllowTcpForwarding local\n" +
+		"    PermitOpen 127.0.0.1:18443\n" +
+		"    PermitListen none\n" +
+		"    AllowStreamLocalForwarding no\n" +
+		"    AllowAgentForwarding no\n" +
+		"    X11Forwarding no\n" +
+		"    PermitTunnel no\n" +
+		"    PermitTTY no\n" +
+		"    PermitUserRC no\n" +
+		"    ForceCommand /usr/bin/false\n"
+}
 
 type mutation string
 
@@ -400,6 +479,8 @@ type Origin string
 const (
 	OriginTool    Origin = "m3_install_tool"
 	OriginProduct Origin = "product_service_install"
+	// OriginLab is an M5 lab work directory (delivery, handoff, G4 fault).
+	OriginLab Origin = "m5_lab_stage"
 )
 
 // EntrySpec is one fixed archive move. Nothing outside this list is moved.
@@ -415,6 +496,9 @@ type EntrySpec struct {
 // Allowlist is the exact archive order: route first, then units and
 // configuration, binaries, CA and state, and the install journal last.
 func Allowlist() []EntrySpec {
+	if m5() != nil {
+		return m5Allowlist()
+	}
 	etc, opt, varlib, data := Anchors[0], Anchors[1], Anchors[2], Anchors[3]
 	return []EntrySpec{
 		{Source: SSHDFragment, Target: etc + "/sshd-fragment.conf", Origin: OriginTool, Mutation: sshdFragment},
@@ -507,6 +591,11 @@ var installUnits = []string{NodeUnit, HelperUnit, NetworkUnit, CPUnit}
 // arriving, plus the installation's release and candidate directories. /etc
 // is excluded because account removal rewrites the passwd files.
 func preservedListings() []string {
+	if m5() != nil {
+		// The lab filesystem's two directories under DataRoot are removed
+		// (volatileNames); the four inputs stay.
+		return append([]string{"/opt", LabRoot, "/var/lib", DataRoot, UnitDir, WantsDir, "/etc/ssh/sshd_config.d", DataRoot + "/linux-images"}, selected.Inputs...)
+	}
 	return append([]string{"/opt", LabRoot, "/var/lib", DataRoot, UnitDir, WantsDir, "/etc/ssh/sshd_config.d"}, selected.Inputs...)
 }
 
@@ -520,8 +609,8 @@ func PrintAllowlist(w io.Writer) {
 	if in.JournalFrom != "" {
 		journal += fmt.Sprintf(", lines %sT%sZ..%sT%sZ", in.Day, in.JournalFrom, in.Day, in.JournalTo)
 		if len(in.CommandStarts) != 0 {
-			starts := make([]string, 0, len(journalCommands))
-			for _, c := range journalCommands {
+			starts := make([]string, 0, len(journalCommandsFor()))
+			for _, c := range journalCommandsFor() {
 				starts = append(starts, c+" "+in.CommandStarts[c])
 			}
 			journal += " (each command from its recorded start: " + strings.Join(starts, ", ") + ")"
@@ -531,8 +620,16 @@ func PrintAllowlist(w io.Writer) {
 		journal += ", lines on " + in.Day
 	}
 	fmt.Fprintf(w, "installation: %s\n", in.Name)
-	fmt.Fprintf(w, "scope: one-run teardown of the persistent M3 installation on %s uuid %s boot %s\n", Hostname, VMUUID, BootID)
-	fmt.Fprintf(w, "binding: install journal %s (57 lines, %s), install tool %s sha256 %s, node %s pool %s\n", InstallJournal, journal, ToolDir, ToolSHA256, ReservedNodeID, NodePool)
+	fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
+	if m5() != nil {
+		if m5().Synthetic {
+			fmt.Fprintln(w, "SYNTHETIC: the installation values are the G3 tool's expected shape, not a run; plan refuses until a pin PR replaces them")
+		}
+		for _, l := range m5Describe() {
+			fmt.Fprintln(w, l)
+		}
+	}
+	fmt.Fprintf(w, "binding: install journal %s (%d lines, %s), install tool %s sha256 %s, node %s pool %s\n", InstallJournal, len(ExpectedJournal()), journal, ToolDir, ToolSHA256, ReservedNodeID, NodePool)
 	fmt.Fprintf(w, "binding: route-account %s; node-prepare relay_project_percent %s\n", routeShape(in), relayShape(in))
 	fmt.Fprintf(w, "precondition: database %s (role %s) read-only snapshot: no undeleted machine, zero unreleased machine/checkpoint/snapshot/publication/transfer holds, no open checkpoint, exactly node %s\n", DatabaseName, DatabaseRole, ReservedNodeID)
 	fmt.Fprintf(w, "precondition: node revoked (--revocation revoked: observed Revoked in that snapshot; no revocation step), or --revocation not-reached with a reviewed decision record under %s\n", Stage)
@@ -546,6 +643,13 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "step 07-database-dump: pg_dump --format=custom %s -> %s/%s (root 0400, pg_restore --list verified)\n", DatabaseName, StateDir, dumpName)
 	fmt.Fprintf(w, "step 08-database: keep (default) | drop: DROP DATABASE %q; DROP ROLE %q only after 07 and only when the reviewed plan says drop\n", DatabaseName, DatabaseRole)
 	fmt.Fprintf(w, "step 09-anchors: %s\n", strings.Join(Anchors, " "))
+	if m5() != nil {
+		fmt.Fprintf(w, "step %s: copy the settled lab filesystem %s into %s (owners and modes kept, every file hashed; the two pinned candidate images verified in place, not copied)\n", stepLabArchive, labMount(), labArchiveTarget())
+		fmt.Fprintf(w, "step %s: umount %s (never lazy or forced); the mount point must be the empty root 0700 directory on the data XFS\n", stepLabUnmount, labMount())
+		fmt.Fprintf(w, "step %s: losetup -d %s only if its backing_file is %s; then no loop device backed by the image (losetup -j)\n", stepLabDetach, m5().LoopDevice, m5().Image)
+		fmt.Fprintf(w, "step %s: unlink %s (the planned inode); the data XFS free space must rise by %d bytes (less %d); the data XFS is never unmounted\n", stepLabImage, m5().Image, m5().ImageBytes, freedSlackBytes)
+		fmt.Fprintf(w, "step %s: rmdir %s %s\n", stepLabDirs, m5().ImageDir, labMount())
+	}
 	for i, e := range Allowlist() {
 		flags := []string{string(e.Origin), string(e.Mutation)}
 		if e.Link {
