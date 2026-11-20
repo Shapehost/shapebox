@@ -177,6 +177,19 @@ func machineError(w http.ResponseWriter, err error) {
 			return
 		}
 	}
+	// A typed transition refusal (G18 cancellation, or a canceled command at
+	// the node launch endpoints) adds its reason to the unchanged class.
+	var transition *machines.TransitionRefusal
+	if errors.As(err, &transition) {
+		switch {
+		case errors.Is(err, machines.ErrInvalid):
+			writeJSON(w, 400, map[string]string{"error": "invalid_request", "reason": transition.Reason})
+			return
+		case errors.Is(err, machines.ErrConflict):
+			writeJSON(w, 409, map[string]string{"error": "conflict", "reason": transition.Reason})
+			return
+		}
+	}
 	switch {
 	case errors.Is(err, machines.ErrExecJobActive):
 		writeJSON(w, 409, map[string]any{"error": "exec_job_active", "retryable": true})

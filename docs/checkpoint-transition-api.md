@@ -26,6 +26,15 @@ from protected evidence before approving them; the CLI does not authenticate a
 hash-shaped assertion. Source checkpoint/history, target qualification and policy
 freshness are checked by the existing store transaction.
 
+`vmctl user checkpoint-transition-cancel --request NAME --project PROJECT
+--machine MACHINE --input-file PATH` closes an admitted transition that never
+obtained a launch grant (gap G18). The input is exactly
+`{"checkpoint_id","command_sha256","acknowledge_closed_unrun":true}`; the
+acknowledgement is required. It needs platform administrator and project write
+authority. A typed refusal prints its reason, for example
+`API request rejected: conflict (reason: transition_launch_authorized)`. See
+[execution](checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched).
+
 All commands accept existing `--origin`, `--ca-file` and `--state-dir` options.
 Input files must be clean absolute paths, owned regular single-link files without
 symlinks or group/other write permission, at most 64 KiB. Unknown fields, mixed
@@ -41,6 +50,7 @@ it does not return cached authority.
 | POST `/v1/checkpoint-transition-policies` | Approve `{key,pool,policy}`; return policy identity/hash |
 | POST `/v1/checkpoint-transition-policies/{id}/revoke` | Empty object; return revoked identity |
 | POST `/v1/projects/{project}/machines/{machine}/checkpoint-transition-prepare` | Approve `{key,policy_id,artifact_policy_id,evidence}`; return preparation and replay flag |
+| POST `/v1/projects/{project}/machines/{machine}/checkpoint-transition-cancel` | Cancel `{key,checkpoint_id,command_sha256,acknowledge_closed_unrun}`; return `{cancellation,replayed}` (200) or a typed `reason` |
 | POST `/v1/nodes/checkpoints/transition-preparation-accept` | Acknowledge `{preparation_id,evidence_sha256}` through existing node mTLS |
 
 Browser/session operations preserve the normal Origin, JSON, session, CSRF and

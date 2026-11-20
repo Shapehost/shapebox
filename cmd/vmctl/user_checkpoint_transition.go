@@ -14,7 +14,7 @@ import (
 
 func transitionUserCommand(s string) bool {
 	switch s {
-	case "checkpoint-transition-policy-approve", "checkpoint-transition-policy-revoke", "checkpoint-transition-prepare", "checkpoint-transition-resume", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-ambiguous", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal", "checkpoint-transition-cleanup", "checkpoint-transition-collect", "checkpoint-transition-ownership-observation":
+	case "checkpoint-transition-policy-approve", "checkpoint-transition-policy-revoke", "checkpoint-transition-prepare", "checkpoint-transition-resume", "checkpoint-transition-cancel", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-ambiguous", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal", "checkpoint-transition-cleanup", "checkpoint-transition-collect", "checkpoint-transition-ownership-observation":
 		return true
 	}
 	return false

@@ -31,6 +31,10 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   [API](../checkpoint-transition-api.md), `vmctl user checkpoint-transition-*`).
   The [handoff runbook](../runbooks/checkpoint-transition-handoff.md) is a lab
   tool. It records `runtime_acceptance: false` and is not an installer upgrade.
+  An admitted transition whose launch never obtained a grant is closed with
+  `vmctl user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
+  [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
+  never with a `never_launched` terminal request.
 
 ## Suspended RAM checkpoints restrict host changes
 
