@@ -98,6 +98,7 @@ SERVICES_OPT = Path('/opt/agents-cloud-services')
 # lab02's shared data filesystem (/dev/vdb XFS): the minimal candidate build, the kernel
 # and, since M5-H11, the lab image.
 SHARED = Path('/var/lib/agents-cloud')
+SHARED_SOURCE = '/dev/vdb'   # the 16 November admission's data disk (survey #495; prepare_local_object_store.py binds it too)
 LINUX_IMAGES = SHARED / 'linux-images'          # build-linux-rootfs.sh base directory
 KERNEL = SHARED / 'artifacts' / 'vmlinux-6.1.155'
 KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
@@ -827,7 +828,7 @@ def mounts_at(path, text=None):
         fields, tail = left.split(), right.split()
         require(sep and len(fields) >= 6 and len(tail) >= 3, 'malformed mountinfo')
         if unescape_mount(fields[4]) == str(path):
-            found.append({'mount_id': fields[0], 'mount_options': fields[5].split(','), 'fstype': tail[0],
+            found.append({'mount_id': fields[0], 'device': fields[2], 'mount_options': fields[5].split(','), 'fstype': tail[0],
                           'source': unescape_mount(tail[1]), 'super_options': tail[2].split(',')})
     return found
 
@@ -849,13 +850,23 @@ def protected_ancestors(path):
 
 def shared_fs():
     """lab02's data XFS, where the lab image lives (M5-H11): exactly one rw XFS mount
-    at SHARED. Refuses anything else before any change, so the image never lands on
-    the root filesystem."""
+    of SHARED_SOURCE at SHARED, and SHARED resolves to that mount's device (a mount
+    over an ancestor would hide it, and statvfs would then measure another
+    filesystem). Refuses anything else before any change, so the image never lands
+    on the root filesystem."""
     mounts = mounts_at(SHARED)
     require(len(mounts) == 1, '%s must carry exactly one mount (lab02\'s data XFS)' % SHARED)
     mount = mounts[0]
-    require(mount['fstype'] == 'xfs' and 'rw' in mount['mount_options'], '%s is not lab02\'s data XFS mounted rw' % SHARED)
-    return {'mount_point': str(SHARED), 'mount_id': mount['mount_id'], 'source': mount['source'], 'fstype': mount['fstype']}
+    require(mount['fstype'] == 'xfs' and 'rw' in mount['mount_options'] and mount['source'] == SHARED_SOURCE,
+            '%s is not lab02\'s data XFS (%s) mounted rw' % (SHARED, SHARED_SOURCE))
+    try:
+        info = os.stat(SHARED)
+    except OSError:
+        info = None
+    require(info is not None and '%d:%d' % (os.major(info.st_dev), os.minor(info.st_dev)) == mount['device'],
+            '%s does not resolve to its data XFS mount' % SHARED)
+    return {'mount_point': str(SHARED), 'mount_id': mount['mount_id'], 'device': mount['device'],
+            'source': mount['source'], 'fstype': mount['fstype']}
 
 
 def fully_allocated(path, size):

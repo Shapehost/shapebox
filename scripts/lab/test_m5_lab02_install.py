@@ -16,6 +16,7 @@ import io
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import unittest
@@ -96,10 +97,14 @@ class FakeHost:
         return [c for c in self.calls if c[0] == name]
 
 
-def shared_line(shared, fstype='xfs', options='rw,relatime', mount_id='30'):
-    """lab02's data XFS (/dev/vdb) at SHARED, as on 16 November."""
-    return '%s 22 252:16 / %s %s shared:5 - %s /dev/vdb rw,attr2,inode64,logbufs=8,logbsize=32k,prjquota\n' % (
-        mount_id, shared, options, fstype)
+def shared_line(shared, fstype='xfs', options='rw,relatime', mount_id='30', source='/dev/vdb', device=None):
+    """lab02's data XFS (/dev/vdb) at SHARED, as on 16 November. The device field is
+    the sandbox directory's own st_dev (vdb's major:minor on lab02), which shared_fs binds."""
+    if device is None:
+        dev = os.stat(shared).st_dev
+        device = '%d:%d' % (os.major(dev), os.minor(dev))
+    return '%s 22 %s / %s %s shared:5 - %s %s rw,attr2,inode64,logbufs=8,logbsize=32k,prjquota\n' % (
+        mount_id, device, shared, options, fstype, source)
 
 
 @contextlib.contextmanager
@@ -470,6 +475,9 @@ class ConfigTests(unittest.TestCase):
         self.assertEqual(str(tool.LAB_IMAGE), '/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs')
         self.assertEqual(tool.LAB_IMAGE_DIR.parent, tool.SHARED)
         self.assertEqual(tool.DATA.parent, tool.SHARED)
+        self.assertEqual(tool.SHARED_SOURCE, '/dev/vdb')
+        # data-fs and preflight refuse/report both lab paths (the sandbox rebinds this tuple).
+        self.assertEqual(tool.LAB_PATHS, (tool.LAB_IMAGE_DIR, tool.DATA))
         # #483's fault pair checks the loop backing file against exactly this path, and the
         # G16 admission refuses an existing image there.
         for name in ('fault-quota-set.sh', 'fault-quota-clear.sh'):
@@ -759,7 +767,12 @@ class DataFsCreateTests(unittest.TestCase):
             self.assertEqual(out['loop_device'], '/dev/loop7')
             self.assertEqual(out['boot_id'], 'boot-1')
             self.assertEqual((tool.STATE / 'data-fs.json').stat().st_mode & 0o777, 0o400)
-            self.assertEqual(out['image_filesystem'], {'mount_point': str(tool.SHARED), 'mount_id': '30', 'source': '/dev/vdb', 'fstype': 'xfs'})
+            info = os.lstat(tool.LAB_IMAGE_DIR)       # on the shared data XFS: root 0700, the image only
+            self.assertEqual((stat.S_IMODE(info.st_mode), info.st_uid), (0o700, tool.ROOT_UID))
+            self.assertEqual(os.listdir(tool.LAB_IMAGE_DIR), ['workspace.xfs'])
+            dev = tool.SHARED.stat().st_dev
+            self.assertEqual(out['image_filesystem'], {'mount_point': str(tool.SHARED), 'mount_id': '30', 'device': '%d:%d' % (os.major(dev), os.minor(dev)),
+                                                       'source': '/dev/vdb', 'fstype': 'xfs'})
             self.assertEqual(out['data_xfs_free_bytes_before'], (1 << 30) * 4096)
 
     def assert_no_change(self, host, root):
@@ -903,8 +916,13 @@ class DataFsCreateTests(unittest.TestCase):
         cases = {
             'no mount at SHARED': ('', 'must carry exactly one mount'),
             'mounted twice': (None, 'must carry exactly one mount'),
-            'ext4': ('ext4', "is not lab02's data XFS mounted rw"),
-            'read-only': ('ro', "is not lab02's data XFS mounted rw"),
+            'ext4': ('ext4', "is not lab02's data XFS"),
+            'read-only': ('ro', "is not lab02's data XFS"),
+            # Another XFS (not the 16 November data disk).
+            'other source': ('vdc', r"is not lab02's data XFS \(/dev/vdb\) mounted rw"),
+            # The listed mount is hidden (a mount over an ancestor): SHARED resolves to
+            # another device, so statvfs would measure the wrong filesystem.
+            'hidden mount': ('hidden', 'does not resolve to its data XFS mount'),
         }
         for name, (change, message) in cases.items():
             with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'data-fs'}):
@@ -912,7 +930,9 @@ class DataFsCreateTests(unittest.TestCase):
                 base = '22 1 8:1 / / rw,relatime shared:1 - ext4 /dev/vda1 rw\n'
                 line = {'': '', None: shared_line(tool.SHARED) + shared_line(tool.SHARED, mount_id='31'),
                         'ext4': shared_line(tool.SHARED, fstype='ext4'),
-                        'ro': shared_line(tool.SHARED, options='ro,relatime')}[change]
+                        'ro': shared_line(tool.SHARED, options='ro,relatime'),
+                        'vdc': shared_line(tool.SHARED, source='/dev/vdc'),
+                        'hidden': shared_line(tool.SHARED, device='252:99')}[change]
                 tool.MOUNTINFO.write_text(base + line)
                 host = FakeHost()
                 with self.env(root, host, pins, agent, sizes):
@@ -932,6 +952,28 @@ class DataFsCreateTests(unittest.TestCase):
                         tool.data_fs(mock.Mock())
                 self.assertEqual(str(caught.exception) == 'reached candidate_pins', passes, (amount, str(caught.exception)))
                 self.assert_no_change(host, root)
+
+    def test_image_directory_off_the_data_xfs_refuses_before_the_image(self):
+        # The created image directory must be on SHARED's device (no mount appeared
+        # there between the checks and mkdir); otherwise only the journalled directory
+        # exists and nothing is allocated.
+        with sandbox() as root, mock.patch.object(tool, '_journal', {'command': 'data-fs'}):
+            _, pins, agent, sizes = candidate_fixture(root)
+            host = FakeHost()
+            real_stat = os.stat
+
+            def stat_(path, *a, **k):
+                info = real_stat(path, *a, **k)
+                if Path(path) == tool.LAB_IMAGE_DIR:
+                    return mock.Mock(st_dev=info.st_dev + 1, st_mode=info.st_mode, st_uid=info.st_uid)
+                return info
+            with self.env(root, host, pins, agent, sizes), mock.patch('os.stat', side_effect=stat_):
+                with self.assertRaisesRegex(tool.Refused, 'the image directory is not on the data XFS'):
+                    tool.data_fs(mock.Mock())
+            self.assertEqual(host.calls, [])
+            self.assertEqual([(l['kind'], Path(l['target']).name) for l in journal_lines()][-1], ('directory', 'lab-m5-workspace-fs'))
+            self.assertEqual(os.listdir(tool.LAB_IMAGE_DIR), [])
+            self.assertFalse(tool.DATA.exists())
 
     def test_preflight_measures_the_data_xfs(self):
         def run(mountinfo, free_blocks):
@@ -967,6 +1009,18 @@ class DataFsCreateTests(unittest.TestCase):
         self.assertFalse(out['lab_image_fits'])
         self.assertIsNone(out['data_xfs_free_bytes'])
         self.assertIn('must carry exactly one mount', out['image_filesystem']['refused'])
+        # Listed but unreachable (a mount over /var/lib hides it and has no such
+        # directory): reported as a refusal, not a crash.
+        real_stat = os.stat
+
+        def hidden(path, *a, **k):
+            if Path(path) == tool.SHARED:
+                raise FileNotFoundError(path)
+            return real_stat(path, *a, **k)
+        with mock.patch('os.stat', side_effect=hidden):
+            out = run(None, 1 << 40)
+        self.assertFalse(out['lab_image_fits'])
+        self.assertIn('does not resolve to its data XFS mount', out['image_filesystem']['refused'])
 
     def test_protected_ancestors_walk_to_the_trust_root(self):
         with sandbox() as root:
