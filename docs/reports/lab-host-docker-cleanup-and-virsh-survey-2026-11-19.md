@@ -316,6 +316,11 @@ Known lab02 disk facts:
 
 ## Recommendation: where ~180 GiB could come from
 
+> **Outcome (20 November): not needed.** M5-H11 was re-decided to use no new
+> host disk: the minimal-profile image (64 GiB) lives on lab02's existing data
+> XFS ([runbook](../runbooks/m5-lab02-installed-transition.md#g3-lab02-fit)). Nothing below was
+> carried out.
+
 No further deletions were made. These are options only.
 
 **What M5-H11 needs on the parent.** lab02's 16 November admission recorded

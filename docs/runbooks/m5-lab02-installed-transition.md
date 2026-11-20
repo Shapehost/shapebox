@@ -14,9 +14,10 @@ does not start a lab window while any **[Gn]** that the window uses is open.
 proof runs on the **minimal Linux profile** (1 vCPU, 512 MiB, disk 3072,
 snapshot 512) with a fresh `--network-rebind` minimal candidate built from
 release A's guest agent ([B.3](#b3-guest-image-the-minimal-linux-candidate)),
-and the lab XFS image (64 GiB) lives on a **dedicated host disk**. Every size
+and the lab XFS image (64 GiB) lives on **lab02's existing data XFS**
+(M5-H11 as re-decided on 20 November: no new host disk). Every size
 below is recomputed in
-[Minimal profile](#minimal-profile-m5-h3-and-the-dedicated-disk-m5-h11); the
+[Minimal profile](#minimal-profile-m5-h3-and-the-image-location-m5-h11); the
 desktop path is documented as not used.
 
 Do not edit `docs/implementation-tracker.md`. Do not touch lab01, the witness
@@ -236,7 +237,7 @@ nothing is installed from it until [H](#h-same-boot-handoff-a--b-window-w4).
 **M5-H3 decided (19 November): the minimal Linux profile.** W1 builds one fresh
 minimal candidate with release A's `guest-agent` and verifies it read-only; D
 installs it; D.7's automatic qualification is its first boot. The sizes and the
-shape are in [Minimal profile](#minimal-profile-m5-h3-and-the-dedicated-disk-m5-h11).
+shape are in [Minimal profile](#minimal-profile-m5-h3-and-the-image-location-m5-h11).
 
 Why a fresh candidate, and why this build mode:
 
@@ -345,16 +346,26 @@ flag would still reach Ready and be refused only at E.4 (`ErrNoCapacity`,
 before any change). `minimal-verify.sh`'s `rebind_unit` and `rebind_profile`
 checks are therefore the guard, before anything is installed.
 
-## Minimal profile (M5-H3) and the dedicated disk (M5-H11)
+## Minimal profile (M5-H3) and the image location (M5-H11)
 
 Decided by the user on 19 November, from the
 [disk sizing report](../reports/m5-lab02-disk-sizing-2026-11-19.md) (PR #491):
 
 - **M5-H3 = minimal Linux profile** for the transition proof, not the desktop.
-- **M5-H11 = a new host disk of about 80 GiB attached to lab02**, mounted at
-  `/opt/agents-cloud-lab/m5-workspace-fs`; the lab XFS image stays at
-  `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on it. A separate
-  delegate builds that tooling (`c00c1f66`, input `SIZE_GIB`).
+- **M5-H11 = no new host disk (user, 20 November)**, replacing the 19 November
+  "new host disk of about 80 GiB". The fully allocated lab XFS image lives on
+  lab02's existing data XFS (`vdb`, mounted at `/var/lib/agents-cloud`), at
+  `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. That is a lab-named
+  directory beside the installer `data_dir`, outside every product directory.
+  The read-only survey ([#495](../reports/m5-lab02-disk-survey-2026-11-19.md))
+  measured 89,058 MiB free there. Everything else stays as G3 and #483 have it:
+  the image is fully allocated, the loop device has discard off, the XFS is
+  mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime` (the
+  installer `data_dir`), and the workspace is a directory on it.
+  [Fit](#g3-lab02-fit).
+  - The dedicated-disk path is **not used**. Its tooling (the first revision of
+    PR #496, `cf50a0c3`: a parent attach payload and a lab02 format/mount
+    payload) was dropped before review.
 
 ### The shape: the smallest the proof runs on
 
@@ -386,9 +397,8 @@ two image copies on the lab XFS):
   running qualification already written, plus the image copies and a 1024 MiB
   state margin);
 - image = need ÷ 0.97 (3 % XFS overhead), rounded up to a whole GiB;
-- `SIZE_GIB`: the formatted dedicated disk must report `f_bavail` ≥ image +
-  floor. The table assumes `mkfs.ext4 -m 0` defaults (inode tables 1/64 of the
-  disk, about 0.2 % other metadata, journal ≤ 1 GiB) and keeps 1 GiB spare.
+- data XFS free needed before `data-fs`: image + G3's 16 GiB floor
+  (`HOST_FREE_FLOOR_MIB`, measured by `statvfs` on `/var/lib/agents-cloud`).
 
 For the chosen shape: `M` = 3072 + 512 = 3584, `c` = 512 + 3072 + 64 = 3648,
 `I` = 2048 + 1024 = 3072. CP capacity = 3584 + 6 × 3648 = **25472 MiB**. Need =
@@ -396,30 +406,40 @@ For the chosen shape: `M` = 3072 + 512 = 3584, `c` = 512 + 3072 + 64 = 3648,
 (25472 + 3584 + 768) + (25472 + 3584 + 3072 + 1024)). Image = ⌈62976 / 0.97⌉ =
 64925 → **65536 MiB (64 GiB)**.
 
-| Shape (vCPU / memory + overhead / disk / snapshot) | `c` | `M` = `R` | CP capacity, fleet, quota (MiB) | Usable need (MiB) | Image (MiB) | `SIZE_GIB`, 4 GiB floor | `SIZE_GIB`, 16 GiB floor |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| Desktop 2 / 2048 + 512 / 6144 / 6144 (not used) | 8256 | 12288 | 61824 | 155136 | 160768 | 166 | 179 |
-| Minimal image default 1 / 1024 + 512 / 3072 / 3072 | 4160 | 6144 | 31104 | 79360 | 81920 | 88 | 100 |
-| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 78 | 90 |
-| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **72** | 84 |
-| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 69 | 81 |
+| Shape (vCPU / memory + overhead / disk / snapshot) | `c` | `M` = `R` | CP capacity, fleet, quota (MiB) | Usable need (MiB) | Image (MiB) | Data XFS free needed (image + 16 GiB, MiB) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Desktop 2 / 2048 + 512 / 6144 / 6144 (not used) | 8256 | 12288 | 61824 | 155136 | 160768 | 177152 |
+| Minimal image default 1 / 1024 + 512 / 3072 / 3072 | 4160 | 6144 | 31104 | 79360 | 81920 | 98304 (does not fit 89,058) |
+| Minimal 1 / 1024 + 512 / 3072 / 512 (fallback if 512 MiB fails) | 4160 | 3584 | 28544 | 69120 | 71680 | 88064 (fits by 994 MiB only: no) |
+| **Chosen: minimal 1 / 512 + 512 / 3072 / 512** | **3648** | **3584** | **25472** | **62976** | **65536** | **81920** (fits; 7,138 MiB spare) |
+| Minimal 1 / 256 + 512 / 3072 / 512 (not chosen) | 3392 | 3584 | 23936 | 59904 | 62464 | 78848 |
 
 CP memory capacity is `memory_mib + overhead_mib` = 1024 MiB (2560 for the
 desktop); the qualification reserve is 1 vCPU / 1024 MiB / 3584 MiB.
 
-**Recommended `SIZE_GIB` = 72.** That holds the 64 GiB image, a 4 GiB floor and
-about 1.7 GiB of spare after ext4 metadata (71 would leave 0.75 GiB, below the
-table's 1 GiB spare). It assumes the dedicated-disk change
-to `data-fs` (M5-H11 tooling; this PR does not change `data-fs`) measures free
-space on the new mount, not on `/opt/agents-cloud-lab`'s root ext4, and uses a
-floor of at most 4 GiB there: nothing else writes to that disk and the fully
-allocated image cannot grow. If that change keeps G3's 16 GiB
-`HOST_FREE_FLOOR_MIB`, use `SIZE_GIB` = 84 instead; a disk of exactly 80 GiB
-does not hold the image with the 16 GiB floor (64 + 16 GiB plus metadata). If the coordinator wants the
-1024 MiB fallback to need no new disk, use 78. Each GiB of `SIZE_GIB` is a
-fully allocated GiB on the parent, which had about 11.6 GiB above its 100 GiB
-reserve on 16 November before the 15.56 GiB Docker cleanup (PR #490); the
-M5-H11 delegate checks the parent first.
+**Fits the existing data XFS.** The chosen shape needs 65,536 + 16,384 =
+81,920 MiB free on lab02's data XFS before `data-fs`. The survey measured
+89,058 MiB, so there are **7,138 MiB (about 7 GiB) to spare**.
+
+Other things live on the same filesystem: the desktop and minimal candidates in
+`desktop-images/` and `linux-images/`, the kernel, the M3 and d03d recovery
+anchors, and the build caches. W1's fresh minimal candidate is written there
+too, before D. The builder writes sparse images: the 16 November candidate
+`YtRcg9uJ` is 479.5 MiB allocated in all, of which its `root.ext4` and
+`data.ext4` are 243.5 MiB of 3 GiB apparent (survey #495). An online build
+(B.3) also keeps its package archives in the candidate, and the four failed
+online attempts of 16 November left 1,311 MiB of root trees. Expect W1 to take
+about 0.5–1.5 GiB; the builder and `minimal-admission.sh` refuse below 12 GiB
+free, which never binds here. That leaves about 5.5–6.5 GiB above the floor.
+
+D.1's `preflight` re-measures (`data_xfs_free_bytes`, `lab_image_fits`) after
+W1, and D.1a's `data-fs` measures again with the same rule immediately before
+it creates anything. If the margin is gone, D stops there before any change. Freeing space on the data XFS
+(the survey's [candidates](../reports/m5-lab02-disk-survey-2026-11-19.md)) is a
+separate, reviewed decision. Never shrink the floor or the image to make it fit.
+
+The 1024 MiB-memory fallback (88,064 MiB) would leave under 1 GiB, so falling
+back to it needs a new M5-H11 decision.
 
 Levers not taken (each keeps every claim of the proof; numbers for the chosen
 shape):
@@ -469,7 +489,7 @@ one is missing. None has a default.
 | **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
 | **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
 | **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5). **Decided: `50`** (G3 writes it explicitly) | G3 | an integer |
-| **M5-H11** | Where the G3 lab image lives: lab02's filesystems cannot hold it ([why](#g3-lab02-fit)). **Decided 19 November: a new host disk of about 80 GiB attached to lab02**, mounted at `/opt/agents-cloud-lab/m5-workspace-fs`, image path unchanged; tooling by a separate delegate (`c00c1f66`). Recommended `SIZE_GIB` **72** ([why](#sizing-derivation)) | before W1 (D.1a) | decided; `SIZE_GIB` confirmed by the coordinator with that tooling's review |
+| **M5-H11** | Where the G3 lab image lives. **Decided 20 November: no new host disk**. The fully allocated image is `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's existing data XFS (89,058 MiB free; the image plus the 16 GiB floor need 81,920; [fit](#g3-lab02-fit)). This replaces the 19 November "new host disk of about 80 GiB" (not used) | before W2 (D.1a) | decided |
 
 ## Why lab02 must not reboot
 
@@ -557,7 +577,7 @@ release A. What differs from the M3 install:
 | --- | --- | --- |
 | `resource_envelope` in the service-install config | absent: `helper.json` has no `resource_policy`, so qualification records no resource envelope and the transition contract and the handoff both refuse | `true`, with the same `resource_policy`, `runtime` and `qualification_reserve` |
 | `helper.json` `resume_retirement_policy` | absent; the installer cannot write it | version 2, `historical_helper_sha256 = HELPER_A`, `historical_provenance_sha256 = ""`, `historical_helper_path = /opt/agents-cloud-services/releases/<HELPER_A>/node-agent`, `contract = current-qualified-helper-before-start-v1` ([contract](../checkpoint-transition-launch.md#current-helper-retirement-prerequisite)); written by the installer (G2), present **before the first qualification** |
-| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs` on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`, a directory on that mount, not its own mount: the helper's `ValidateRuntimeWorkspace` refuses a workspace that is the `data_dir` or on another mount, and `FICLONE` copies need one filesystem; [G4 contract](m5-g4-predecessor-fault.md#filesystem-contract-for-g3)). The directory name predates M5-H3 and is kept because #487 and #483 bind it. The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
+| Installer `data_dir` and runtime workspace | `data_dir` `/var/lib/agents-cloud`; workspace `/var/lib/agents-cloud/m3-desktop-runtime/workspace`, both on lab02's shared filesystem | a lab-owned XFS of a fixed size, from the fully allocated image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` (on lab02's data XFS, M5-H11) on a loop device, mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`, which is also the installer `data_dir`; workspace `/var/lib/agents-cloud/m5-desktop-runtime/workspace` (the G4 fault pair's `WS`, a directory on that mount, not its own mount: the helper's `ValidateRuntimeWorkspace` refuses a workspace that is the `data_dir` or on another mount, and `FICLONE` copies need one filesystem; [G4 contract](m5-g4-predecessor-fault.md#filesystem-contract-for-g3)). The directory name predates M5-H3 and is kept because #487 and #483 bind it. The minimal candidate's `root.ext4`/`data.ext4` are copied onto it, to `<data_dir>/linux-images/<CAND>` ([why](#g3-the-m5-install-tool)) |
 | Fleet capacity and qualification reserve | 2 vCPU / 2560 MiB / 12288 MiB, reserve equal | fleet, CP node capacity and project quota 1 vCPU / 1024 MiB / **25472 MiB** (the chain peak at K.1, [sizing](#sizing)); reserve 1 / 1024 / 3584 (one minimal machine) |
 | Users and projects | admin, owner, operator, viewer, foreign owner, foreign | admin (platform administrator, owner of the target project) and operator only; the transition API needs administrator plus project write (`checkpoint-transition-admission.md`) |
 | Template and artifact policy | `linux-desktop` template; one policy (helper = release A `bin/node-agent`) | template `m5-linux-minimal` (`restricted_ipv4_egress`, shape digest `0881026e…`) from the `node-prepare` receipt's `cp_template`; policy **A** with the minimal candidate's `rootfs`/`data_disk` from `minimal-verify.sh`, plus a second policy **B** registered in H.4 (helper = `HELPER_B`; every other artifact equal) |
@@ -619,8 +639,8 @@ PR, the forwarding key and SSH user `ac-m5-forward`):
 
 | Step | Payload | Notes |
 | --- | --- | --- |
-| D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []` (except the dedicated disk's mount once the M5-H11 tooling accepts it), `data_mounts: []`, every `lab_tools` true, `lab_image_fits: true` (free space where the image goes ≥ the 65536 MiB image + its floor; see [lab02 fit](#g3-lab02-fit)), `shape_sha256` `0881026e…`, `qualification_fit_mib.fits: true`, PostgreSQL active, `ip_forward` `0` |
-| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless nothing exists at the image directory or the mount point and nothing is mounted there, every ancestor of both is a root-owned directory that is not a link and not group- or other-writable (the installer's `data_dir` rule, checked before the image exists), the host filesystem has room, and the label fits XFS's 12 bytes; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1 -L ac-m5-ws`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
+| D.1 | `install-stage.sh WHAT=dir`, upload the tool and `m5-forward.pub`, `install-seal.sh`, `install-tool.sh STEP=preflight` | pass: `pins_missing: []`, `paths_present: []`, `data_mounts: []`, every `lab_tools` true, `image_filesystem` the one `rw` XFS mount of `/dev/vdb` at `/var/lib/agents-cloud`, with its `device` and no `refused` key, `lab_image_path` `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, `lab_image_fits: true` (`data_xfs_free_bytes` ≥ the 65536 MiB image + the 16 GiB floor = 81,920 MiB; see [lab02 fit](#g3-lab02-fit)), `shape_sha256` `0881026e…`, `qualification_fit_mib.fits: true`, PostgreSQL active, `ip_forward` `0` |
+| D.1a | `install-tool.sh STEP=data-fs` | new. Refuses unless `/var/lib/agents-cloud` is exactly one `rw` XFS mount of `/dev/vdb` (lab02's data XFS; the image never lands on the root filesystem), the path resolves to that mount's device (not hidden by another mount), and is a root directory that is not group- or other-writable, nothing exists at the image directory `/var/lib/agents-cloud/lab-m5-workspace-fs` or the mount point and nothing is mounted there, every ancestor of both is a root-owned directory that is not a link and not group- or other-writable (the installer's `data_dir` rule, checked before the image exists), the data XFS has room for the image plus 16 GiB, and the label fits XFS's 12 bytes; verifies the whole source candidate (release A's guest agent) first. Then, each journalled before it happens: the image directory (root `0700`, checked to be on the data XFS), `posix_fallocate` of the image (verified fully allocated), `mkfs.xfs -K -m reflink=1,crc=1 -L ac-m5-ws`, `losetup --find --show`, `discard_max_bytes=0` on the loop device (a trim must not punch holes into the image), `mount -t xfs -o prjquota`, root `0700`, then the image copies. Verifies: one `rw` XFS mount whose super options include `prjquota`, quota accounting and enforcement on, `reflink=1`, the loop backing file, the root at project 0 and **no project 46104** (the install sets no project ID or quota; G4 owns that ID), and free space ≥ the [chain need](#sizing). The receipt records loop device, mount ID and boot ID; later steps refuse on another boot |
 | D.2 | `install-tool.sh STEP=route-account` | as fresh-cycle D.2 with user `ac-m5-forward` |
 | D.3 | `STEP=cp-prepare`, `STEP=cp-start` | database role/name `ac_m5_*` |
 | D.4 | `vmctl user …` | **admin and operator only**: no owner, viewer, foreign owner or foreign user/project; operator gets `operator` on the target project |
@@ -665,30 +685,103 @@ image copies and a 1024 MiB state margin: 62976 MiB usable, an image of
 real XFS (xfsprogs 6.6) a 160768 MiB image with these `mkfs` options used about
 2 % for metadata, so the 3 % allowance holds; it was not re-measured at 64 GiB.
 
-<a id="g3-lab02-fit"></a>**Where the image lives (M5-H11, decided).**
+<a id="g3-lab02-fit"></a>**Where the image lives (M5-H11, decided 20 November).**
 `/opt/agents-cloud-lab` is on lab02's root ext4 (`vda1`, 24,694,996,480 bytes,
 about 23 GiB; [initial guest](../reports/evidence/fresh-m0-lab-02/initial-guest.txt)),
-which cannot hold even the minimal 64 GiB image. The user chose a dedicated
-host disk of about 80 GiB mounted at `/opt/agents-cloud-lab/m5-workspace-fs`;
-the image path and #483's `IMAGE`/loop checks stay. The M5-H11 tooling
-(separate delegate, `c00c1f66`) adds the disk (fully allocated on the parent,
-never sparse), formats and mounts it, and changes `data-fs` so that it accepts
-`LAB_IMAGE_DIR` only as that existing, empty, root `0700` mount and measures
-free space there. **This PR does not change `data-fs`'s mount or free-space
-logic**; until that change merges, `preflight` reports `lab_image_fits: false`
-and `data-fs` refuses before any change, as before. That tooling's
-`SIZE_GIB`: [recommended 72](#sizing-derivation) (64 GiB image + 4 GiB floor +
-ext4 metadata), or 84 if the 16 GiB floor is kept on the new mount. Do not
-shrink the G3 constants to make it fit.
-The itemized sizing, the reduction levers and the read-only lab02 disk survey
-are in the [disk sizing report](../reports/m5-lab02-disk-sizing-2026-11-19.md);
-M5-H11 is decided on it.
+which cannot hold the 64 GiB image. The user decided on 20 November: **no new
+host disk**. The image goes on lab02's existing data XFS.
+
+| Item | Value |
+| --- | --- |
+| Data XFS | `vdb`, 96 GiB, mounted `rw,relatime,attr2,inode64,logbufs=8,logbsize=32k,prjquota` at `/var/lib/agents-cloud` ([survey](../reports/m5-lab02-disk-survey-2026-11-19.md), PR #495) |
+| Free there (19 November, 20:06Z) | 93,384,454,144 B = **89,058 MiB** |
+| Image | `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, 65,536 MiB, fully allocated (`posix_fallocate`) |
+| Floor left beside it | G3's `HOST_FREE_FLOOR_MIB`, **16 GiB**, unchanged. The data XFS also holds the candidates, the kernel and the recovery anchors |
+| Needed before `data-fs` | 81,920 MiB: **fits, with 7,138 MiB to spare** ([sizing](#sizing-derivation)) |
+| Image directory | `lab-m5-workspace-fs`, a lab name beside `DATA` (`m5-desktop-runtime`). It is not inside any product directory (`service-*`, `linux-images`, `desktop-images`, `artifacts`, `m3-desktop-runtime`, `.recovery-*`) and not inside `DATA`, which is the mount point. Root `0700`, created and journalled by `data-fs`; its parents `/var/lib/agents-cloud`, `/var/lib`, `/var` and `/` are root directories that are not group- or other-writable |
+
+The rest is unchanged:
+- the image is fully allocated and `mkfs.xfs -K` runs on it;
+- the loop device has `discard_max_bytes=0`;
+- the inner XFS is mounted `rw,prjquota` at `/var/lib/agents-cloud/m5-desktop-runtime`
+  (the installer `data_dir`), with the workspace a directory on it.
+
+#483's fault pair checks that the loop's backing file is exactly the new path.
+`minimal-admission.sh` refuses when the image already exists there.
+
+**Residual risk (parent).** "Fully allocated" holds **inside lab02 only**.
+`posix_fallocate` on the data XFS creates unwritten extents: it reserves the
+image's blocks in that filesystem, so no other lab02 writer can take them and
+the lab filesystem cannot overcommit lab02's data XFS (G4's premise). It writes
+no data blocks to `vdb`. On the parent, lab02's `data.raw` is a **sparse** 96 GiB
+file (39.6 GiB allocated on 19 November), so the parent allocates the image's
+blocks only when the guest first writes them: `mkfs.xfs -K` (metadata only),
+then what the proof writes inside the lab XFS. The exceptions are regions of
+`data.raw` already written earlier and freed inside lab02 since; the data XFS
+may place the image there, and those are already allocated on the parent.
+Measured in the review (privileged `ubuntu:24.04`, xfsprogs 6.6, an outer XFS
+on a loop over a sparse 8 GiB file standing in for `data.raw`): a 4 GiB
+`posix_fallocate` in the outer XFS left the sparse file at 64 MiB allocated,
+`mkfs.xfs -K` on the image left it at 64 MiB, and 256 MiB written inside the
+inner XFS raised it to 322 MiB.
+
+The parent had 201.5 GiB free against at most about 107 GiB of growth left in
+all the thin VM disks, lab02's `vdb` included
+([survey](../reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md#disk-images-virtual-vs-actual)).
+That 107 GiB already counts every block lab02 could ever write to `vdb`, the
+image included, so the image adds no parent commitment beyond it. The only
+exposure is something else on the parent taking more than about 94 GiB during
+M5. lab02's domain XML is not in the repository, so its disk `error_policy` is
+not confirmed; with none set, QEMU's default for writes is `enospc`, which
+pauses lab02 instead of failing a write inside the guest. A pause during
+I.2–I.5 would still miss the chain's clocks, so it is a stop either way.
+
+**Zeros instead of `posix_fallocate`: not recommended.** Writing the image
+with zeros from lab02 (`dd if=/dev/zero … conv=fsync`) would allocate the
+64 GiB on the parent at D.1a. It would cost 64 GiB of writes through virtio to
+the parent's disk (about 1–4 minutes at 0.3–1 GB/s; 2 GiB took 4.3 s in the
+review's container, which is not lab02's storage) and 64 GiB of parent space
+held from D on instead of growing with use. It does not change the total
+parent commitment above, which already includes those blocks. Its protection
+also depends on QEMU settings not in evidence (`detect_zeroes=unmap` with
+`discard=unmap` turns zero writes back into holes). And it would change G3's
+journal, receipt and checks (`posix_fallocate`, `fully_allocated`) and #483's
+premise. The read-only parent capacity check below is the cheaper control.
+
+No pinned observer reports the parent's free space: `parent-observe.py`
+reports none, and this runbook allows nothing else on the parent. So a
+read-only parent capacity observation (parent free space and `data.raw`'s
+allocated size) before W2 and again before W3 is a follow-up for the
+coordinator, not a gate here.
+
+**Nested mount.** The lab XFS is mounted inside the tree of the filesystem that
+holds its backing file. lab02 already runs this pattern: the lab object store's
+`object-store.ext4` lives on the same data XFS and is loop-mounted at
+`/var/lib/agents-cloud/local-object-store` (survey #495). The consequences:
+- The data XFS cannot be unmounted while the lab XFS is mounted **or** while
+  its loop device is attached (both `EBUSY`; reproduced in the review). Nothing
+  in M5 unmounts the data XFS.
+- Removing the image while the loop is attached frees nothing: the blocks stay
+  allocated until `losetup -d` (reproduced: free space returned only at the
+  detach). The [r4 order](#r4-and-the-lab-filesystem) follows from this.
+- Shutdown, which M5 does not plan: systemd stops the inner mount before the
+  outer one (it orders mount units by path), and `systemd-shutdown` detaches
+  the remaining loop devices before it retries the data XFS, as for the object
+  store. Nothing re-attaches the image at boot (no fstab entry or unit), so
+  after a reboot the image is present with no loop device or mount.
+- No other ordering hazard was found: the loop driver masks `__GFP_IO` and
+  `__GFP_FS` on the backing file's page cache, so its writeback does not
+  recurse into filesystem reclaim. The object store has run the same stack
+  (file on the data XFS, loop, filesystem mounted below it) since 16 November.
 
 Rejected, as before: growing lab02's data disk (XFS cannot shrink); a sparse
 image (it breaks G4's premise that the lab filesystem cannot overcommit shared
-storage). The report's other option, the workspace directly on lab02's existing
-data XFS without an image, fits the minimal profile too (it needs 59904 MiB free there for
-the chosen shape) but was not chosen.
+storage); and now a new host disk (M5-H11, 20 November: not needed). The
+report's other option, the workspace directly on lab02's existing data XFS
+without an image, fits the minimal profile too (it needs 59904 MiB free there
+for the chosen shape). It was not chosen, because it would lose the fixed-size,
+lab-owned filesystem that #483's quota fault and r4's teardown-by-unmount rely
+on.
 
 <a id="g3-k1-resume"></a>**K.1's ordinary resume is refused by the helper as
 the code stands (G3 review; [G15](#gap-list-prerequisite-prs-in-order)).** After I.5 the workspace holds the
@@ -1363,9 +1456,25 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
   `cleared` (no project 46104 usage or limit; project IDs and quota records live
   inside the filesystem and go with it); archive as above; `umount` the mount
   point (refuse if busy; never lazy); `losetup -d` the device named in the
-  `data-fs` receipt only after checking its `backing_file` is the image; remove
-  the image, its directory and the then empty mount point; remove the tool's
-  other paths (CP, inputs, accounts, route account) as r3 does.
+  `data-fs` receipt only after checking its `backing_file` is the image; verify
+  the device is gone and no other loop device is backed by the image
+  (`losetup -j`); only then remove the image, its directory and the then empty
+  mount point, and verify the data XFS's free space rose by the image size
+  (an unlink while a loop holds the file frees nothing); remove the tool's
+  other paths (CP, inputs, accounts, route account) as r3 does. r4 never
+  unmounts the data XFS itself.
+- **Data XFS listing (M5-H11).** The image directory
+  `/var/lib/agents-cloud/lab-m5-workspace-fs` and the mount point
+  `m5-desktop-runtime` are direct children of `/var/lib/agents-cloud`, which
+  r3's `preservedListings` (`internal/m3teardown/spec.go`) holds unchanged
+  except for allowlisted removals. r4 must list both as installation paths it
+  removes (root `0700`, recorded in the tool's journal), and treat any other
+  new child of `/var/lib/agents-cloud` as unrelated and preserved.
+- **After a reboot (escalation only).** The image exists with no loop device
+  and no mount, and the installer state that lived on the lab XFS is not
+  visible. r4 must refuse to remove the image in that state unless its plan
+  attaches it read-only first and archives what it must, or a separate reviewed
+  decision accepts losing it.
 - **Nothing persistent.** The tool writes no fstab entry or mount unit, and the
   services are not enabled at boot. A reboot loses the loop device and the
   mount. `service-apply`, and so replay, refuses unless the observed data
@@ -1413,7 +1522,7 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs`, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
+| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
 | **G4** | **Fault pair done in PR #483** (option D, amended M5-H4): [design note](m5-g4-predecessor-fault.md); `fault-quota-set.sh`/`fault-quota-clear.sh` with `MODE=apply|verify`; fake-tool tests (bash 3.2, Python 3.9) and the same payloads run unchanged on a real loop XFS with `prjquota`; Go real-XFS tests that a workspace filler is refused before the claim and that the owner-directory quota separates the two checks and restores exactly. **G4b host side done in the review of #483:** a Linux root real-XFS test drives the product `PersistentFleet.Resume` under the quota to `resume_claimed` with the intent and no copy/prepared/launched record (control without the quota reaches the copy), the fault clears byte for byte, and never-launched retirement (v1) completes on that attempt. **Still open (G4b CP side):** an integration test of the CP state that follows (from the code: machine desired `running`, observed `resuming`, checkpoint `resuming`, reservation held, until F.4); v2 retirement admission and delivery accepting it; CP integration from that attempt through retirement, disposal and transition **preparation** (`checkpoint_transition_preparation.go:168-188`). Today `prelaunch_refusal_fixture.py` produces only a **pre**-claim refusal, which retirement cannot use | F | G4b before W3 |
 | **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
@@ -1426,7 +1535,7 @@ window that needs it.
 | G13 (optional) | Build `scripts/lab/qualification-provenance-observer` in the release container and pin it, for an independent read-only check of the captures beside the helper's own verification | — | W2 |
 | **G14** | **Built (G14 PR), pins `<pinned at merge>`:** `scripts/lab/m5_transition_chain.py` (`check`, `run`, `status`; [the G14 driver](#the-g14-driver)), its fakes and dry-run builder in `scripts/lab/testdata/m5_chain_fakes/`, and `test_m5_transition_chain.py` (Python 3.9, `-I`; fake-clock boundary tests of every deadline rule, every refusal and uncertain outcome per step, stale/pending/invalid target, the W5 go/no-go, rerun rules, and the composed values checked by the real `deliver.sh` and `observe-qualification.sh`). It does not execute any settlement; it stops and names the row. Found while building it and confirmed in its review: the `never_launched` settlement of an admission whose I.5 never reached the node does not exist (**G18**). Review (same PR): a Mac sleep or clock step can no longer loosen a deadline (pessimistic wall/monotonic time, `clock_anomaly` stop before I.4), `valid_until` is bounded by the CP's 15 minutes, the QGA runner and upload tool run as `python3 -I`, an unreadable earlier run is refused, a stopped gate records its numbers, and tests bind the payload pins to the pin table once G11 fills it and the 9- and 15-minute clocks to the Go source. Original scope: transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 | **G16** | **Done in the M5-H3 PR.** Minimal candidate build and qualification payloads `scripts/lab/m5_lab02/minimal-{stage,admission,build,verify}.sh` ([B.3](#b3-guest-image-the-minimal-linux-candidate)) with `test_m5_lab02_minimal.py`; pins `<pinned at merge>` until their pins PR. The guest memory gate E.2a | B (W1) | W1 |
-| **G17** | M5-H11 dedicated disk (separate delegate, `c00c1f66`): the parent-side fully allocated disk (`SIZE_GIB`, [recommended 72](#sizing-derivation)), its format/mount payload, and the `data-fs` change that accepts `LAB_IMAGE_DIR` only as that mount and measures free space there (floor ≤ 4 GiB for 72; 84 with the 16 GiB floor); r4 must detach it | W2 (D.1a) | W2 |
+| **G17** | **Resolved (M5-H11, 20 November): no new host disk.** The image moves to lab02's existing data XFS, at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. PR #496 changes G3's image path and free-space check (measured on `/var/lib/agents-cloud`, 16 GiB floor kept), #483's fault-pair image precondition and `minimal-admission.sh`. The dedicated-disk tooling (parent attach, format/mount payload, 72 GiB) is not used | — | — |
 | **G15** | Found in the G3 review. The helper refuses K.1's ordinary resume after a transition: `readCheckpointProjectionBound` returns `ErrRecoveryRequired` while transition owner or authorization records exist (`internal/hostruntime/checkpoint_projection.go:75-79`), and both `PersistentFleet.Resume` (`fleet_lookup`) and `PersistentManager.Resume` read it; the transition owner also keeps its compute until collection (`:814-821`), so a 1 vCPU / 1024 MiB fleet (minimal profile) refuses the resume even then. Either a transition-aware ordinary resume (Go, with a root test of suspend → resume of a successor on a fleet sized as G3), or a K order without the ordinary resume (K.2's collection does not appear to remove the owner record, so a resume after it would be refused too; confirm before choosing) ([details](#g3-k1-resume)). The CP-only `TestTransitionLaunchHTTPAndOrdinaryLifecycle` does not exercise the helper | K.1 | W5 |
 | **G18** | **Blocking, found in G14.** Settlement of an admitted transition whose launch (I.5) was never issued: the stop table's `admitted_not_launched` row. After I.4 the checkpoint is `transitioning`, and the only exit is `checkpoint-transition-terminal`. Its standard `never_launched` form is accepted by the CP but cannot complete on the node, which has no fleet entry and no transition-resume record for a launch it never received (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`). Repair and no-delivery need an issued, expired launch grant, and only the node's own I.5 creates one. So today a stop between I.4 and I.5, a command-hash failure after a fresh I.4, an I.5 refusal before the node CLI ran, or an uncertain I.5 that never reached the node leaves lab02 with a two-generation root that has no typed recovery and must not reboot. Needs one of: (a) a CP cancel of an admission with no issued grant (`transitioning` → back to `resume_retryable`, or to a typed terminal that the node can complete from absence), with PostgreSQL tests, plus a host-side Go test that the node's preparation for an undelivered admission is refused before anything changes and that the cancel then settles it (disposal included) after the target acceptance expired; or (b) a host `never_launched` path proven from absence (no fleet entry, no journal, no claim), with the same tests. Until then the driver keeps I.4 conditional on I.5 fitting (G14), the stop table forbids the `never_launched` request, and the decision whether to allow one reviewed late I.5 while `valid_until` allows is G18's | the settlement of every stop after I.4 except a delivered launch | W5 |
 
@@ -1434,8 +1543,9 @@ Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G1
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
 G18 (the settlement of an admitted, never-launched transition) must be merged
 before W5.
-The M5-H3 PR (G3 re-size, G16) and G17 come before B: G16's payloads are sent
-in W1 after their pins PR, and G17's disk is attached before D.1a.
+The M5-H3 PR (G3 re-size, G16) comes before B: G16's payloads are sent in W1
+after their pins PR. G17 is resolved by #496 (image on the existing data XFS),
+which must merge before the G3 pin PR.
 
 The dependencies allow parallel dispatch:
 
@@ -1445,8 +1555,8 @@ The dependencies allow parallel dispatch:
 | 2 | **G7** delivery/handoff payloads + real-systemd qualification against the units G2's installer emits; **G3** M5 install tool (needs G2 and G4's filesystem contract) | G2 (both), G4 (G3) |
 | 3 | **G14** transition chain driver | G5, G6, G7 |
 | 4 | **G12** frozen review of `REV_S`; then **G9** `REV_T` and audit document | all Go and script PRs above |
-| 4b | **M5-H3 PR** (G3 re-size, **G16** minimal payloads) and **G17** M5-H11 disk tooling, in parallel; then a pins PR for G16 | G3 (merged) |
-| 5 | W1 (B, with the minimal candidate) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → G17 disk attached → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |
+| 4b | **M5-H3 PR** (G3 re-size, **G16** minimal payloads) and **#496** (M5-H11 image on the data XFS, resolves G17); then a pins PR for G16 | G3 (merged) |
+| 5 | W1 (B, with the minimal candidate) → G3 pin PR → **G11** pins (with `m5_manifest_compare.py`) → W2 (D) → **G10** r4 drafted from D's journal | W1 outputs; D |
 
 ### Non-blocking follow-ups found while preparing this runbook
 
@@ -1646,6 +1756,110 @@ teardown-receipt checks, embedded agent, the 4 new verify checks with BusyBox,
 4 E.2a gate bounds): 40 killed; the survivor (admission's 12 GiB free floor
 lowered) is now killed by a test that binds both admission floors to the
 builder's.
+
+## M5-H11 revision (20 November): the image on the existing data XFS
+
+The user re-decided M5-H11 on 20 November: **no new host disk**. The read-only
+survey (#495) measured 89,058 MiB free on lab02's data XFS, and the minimal
+image (#494) is 65,536 MiB. Changed in PR #496, without lab access:
+
+1. **G3** (`m5_lab02_install.py`):
+   - `LAB_IMAGE` is `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`.
+   - `data-fs` refuses before any change unless `/var/lib/agents-cloud` is
+     exactly one `rw` XFS mount (`shared_fs()`) and a protected root
+     directory, and the data XFS has room for the image plus 16 GiB
+     (`statvfs` there, no longer on `/opt/agents-cloud-lab`'s root ext4).
+   - It creates and journals the image directory and checks that the
+     directory is on that filesystem.
+   - `preflight` reports `image_filesystem`, `data_xfs_free_bytes`,
+     `lab_image_path` and `lab_image_fits`.
+   - The 16 GiB floor is kept.
+2. **#483's fault pair** (`fault-quota-set.sh`, `fault-quota-clear.sh`): `IMAGE`
+   is the new path, so the loop backing-file precondition follows the image.
+   The [note](m5-g4-predecessor-fault.md) records the move.
+   `minimal-admission.sh` refuses an existing image at the new path.
+3. **Runbook**: M5-H11, [where the image lives](#g3-lab02-fit) (with the
+   parent-side residual risk of lab02's sparse `data.raw`), D.1 and D.1a, the
+   sizing table (data-XFS free needed instead of `SIZE_GIB`), and G17 resolved.
+4. **Not used**: the dedicated-disk tooling of PR #496's first revision
+   (`cf50a0c3`: a parent payload creating a fully allocated 72 GiB raw volume
+   attached live+config as `vdc`, and a lab02 payload formatting and mounting it
+   at `/opt/agents-cloud-lab/m5-workspace-fs`). It was dropped before review.
+   Its measured XFS overhead (`mkfs.xfs` 6.6: 2.0 % at 68–104 GiB; 96 GiB
+   reproduces lab02's real data XFS exactly) supports the 3 % image allowance.
+
+Validation:
+- `test_m5_lab02_install` passes (62 tests, Python 3.11). The new tests cover
+  each data-XFS mount deviation, free space measured on the data XFS and not
+  on `/opt`, and `preflight` against the surveyed 89,058 MiB.
+- `test_m5_lab02_fault` passes under Python 3.9 / bash 3.2 (20 tests, 2 skipped).
+  Its 2 real-XFS tests pass in a privileged `ubuntu:24.04` container with
+  `AGENTS_CLOUD_G4_REAL_XFS=1`, against the new image path.
+- `test_m5_lab02_minimal` passes.
+
+### Independent review of PR #496 (20 November, head `5899211d`)
+
+No lab access. Findings and what changed:
+
+1. **Placing the image on the product data XFS is safe for the product.**
+   `lab-m5-workspace-fs` is a root `0700` sibling of the installer `data_dir`.
+   - The installer validates only `data_dir`'s ancestors (root, not group- or
+     other-writable). A sibling does not change them.
+   - The reboot inventory, the node state and the G5 observers read `data_dir`
+     (the lab XFS), not `/var/lib/agents-cloud`.
+   - `m3purge` checks for unexpected files only inside its `.recovery-*`
+     anchors.
+   - r3 and d03d hold `/var/lib/agents-cloud`'s direct children unchanged
+     (`preservedListings`). Both have already run, and neither runs against
+     this installation. The r4 note now says that r4 removes both lab children
+     explicitly.
+   - `observe-state.sh`'s `data_free_kib` drops by the image size at D.1a, as
+     expected; no gate compares it across D.
+2. **Hardening (code).** `shared_fs()` now also requires the mount's source to
+   be `/dev/vdb` (as `prepare_local_object_store.py` does) and requires
+   `/var/lib/agents-cloud` to resolve to that mount's device. Before, a mount
+   over an ancestor could hide the listed mount: `statvfs` and the image would
+   then use another filesystem while the mountinfo check still passed. The
+   receipt and `preflight` record the `device`. New tests cover a different
+   source, a hidden mount, the image directory off the data XFS (only the
+   journalled empty directory is left), the image directory's root `0700`, and
+   the unpatched `LAB_PATHS`.
+3. **Nested mount** ([fit](#g3-lab02-fit), [r4](#r4-and-the-lab-filesystem)).
+   Reproduced on real XFS: the data XFS is `EBUSY` while the lab XFS is mounted
+   or its loop is attached. Removing the image before `losetup -d` frees
+   nothing. The r4 order now verifies the detach (`losetup -j`) and the
+   returned free space, never unmounts the data XFS, and covers the
+   after-reboot state. The object store has used the same stack on this
+   filesystem since 16 November.
+4. **Margin.** The W1 candidate figure is corrected from "about 250 MiB" (the
+   two images) to the whole 16 November candidate (479.5 MiB), with about
+   0.5–1.5 GiB expected for an online build, leaving about 5.5–6.5 GiB above
+   the floor. D.1 re-measures after W1, and `data-fs` measures again before
+   any change.
+5. **Parent statement.** Made precise: "fully allocated" holds inside lab02
+   only. Measured: guest `posix_fallocate` and `mkfs -K` allocate nothing in a
+   sparse backing file, while inner writes do. The image adds nothing to the
+   107 GiB of thin growth already counted. `werror=enospc` is QEMU's default
+   only if the domain sets no `error_policy`, which is not in evidence.
+   Writing zeros instead is **not recommended** (64 GiB of I/O and parent
+   space up front, no change to the total commitment, depends on QEMU zero
+   handling, changes G3 and #483). The parent capacity check is now
+   recommended before W2 and again before W3.
+
+Mutations: 22 run.
+- The PR's 13, reconstructed: 12 killed. The survivor (`protected_ancestors(LAB_IMAGE_DIR)`
+  removed) is equivalent, because `protected_ancestors(DATA)` walks the same
+  parents and a test pins both parents to `/var/lib/agents-cloud`.
+- 9 of the review's own: 7 killed at first. The 2 survivors (image directory
+  mode, `LAB_PATHS` without the image directory) are killed by the new tests.
+
+Validation:
+- G3 suite: 63 tests, OK on Python 3.11 and 3.12, run non-root.
+- Fault suite: OK on macOS Python 3.9 / bash 3.2. Its real-XFS tests pass in
+  a privileged `ubuntu:24.04` (xfsprogs 6.6).
+- The minimal, disk-survey, observe, delivery-payload and continuity suites
+  pass.
+- `bash -n` passes on every `m5_lab02` payload.
 
 ## Review corrections (19 November)
 
