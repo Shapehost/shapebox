@@ -57,6 +57,13 @@ never sent late):
 Delivery cost = max(the W3 measured delivery_wall_ms + the S1 QGA round trip,
 every chain delivery's Mac-side wall time so far).
 
+Mac clock anomalies: every time above is the larger of the wall and the
+monotonic time elapsed since the run started, so neither a sleep (macOS stops
+the monotonic clock) nor a wall-clock step makes a deadline look further away.
+Before I.2, I.3 and I.4, a wall/monotonic difference of more than
+CLOCK_TOLERANCE_S stops the chain (`clock_anomaly`); before I.5 it is recorded
+only, because a stop there leaves an admission without settlement (G18).
+
 Exit codes: 0 the chain completed and every check passed; 2 refused, or
 stopped, before anything that changes product or node state was sent;
 3 stopped at a step boundary with a known state (the settlement row says what
@@ -136,18 +143,22 @@ SETTLEMENT = {
            'WORK=<same> once; never a second delivery of the same work. A new run needs --after-review.'),
     'admission_uncertain': (
         4, 'Stop table "I.4 uncertain": an admission may exist. Never admit again. After review, read '
-           '`vmctl user checkpoint`; a replay of the same request name returns the same admission and never '
-           'creates a second one. Then settle as "admitted, never delivered".'),
+           '`vmctl user checkpoint` (read-only): state resume_retryable means no admission; state transitioning '
+           'means it exists, and then it is the row "admitted, never delivered" (G18: no settlement exists).'),
     'admitted_not_launched': (
-        3, 'Stop table "driver stopped between I.4 and I.5 ... or I.5 refused before launch": admitted transition, '
-           'never delivered. No second transition in this run. Settlement through '
-           'checkpoint-transition-terminal never_launched and the disposal phases needs its own review '
-           '(see the runbook note on this row: an admission whose launch was never delivered has no '
-           'issuance, so its typed settlement path is not yet shown).'),
+        3, 'Stop table "driver stopped between I.4 and I.5, or I.5 refused before the node CLI ran": admitted '
+           'transition, never delivered. BLOCKED, gap G18: no typed settlement exists. Do NOT request '
+           'checkpoint-transition-terminal never_launched: the CP would accept it and move the checkpoint to '
+           'transition_terminal, but the node refuses to prepare it (no fleet entry and no transition-resume '
+           'record for an undelivered launch), and repair/no-delivery need an issued, expired launch grant that '
+           'only a delivered I.5 creates. Do not reboot lab02. Stop and escalate to the coordinator; no second '
+           'transition in this run.'),
     'launch_uncertain': (
-        4, 'Stop table "I.5 uncertain": admitted transition, launch unknown. The node\'s lookup-only replay of the '
-           'same checkpoint and command hash (a new reviewed wrapper run); then, if not running, '
-           'checkpoint-transition-terminal/-ambiguous and the disposal phases.'),
+        4, 'Stop table "I.5 uncertain": admitted transition, launch unknown. Never resend by itself. After review, '
+           'one new wrapper run of the same checkpoint and command hash: it is lookup-only if the node journaled the '
+           'launch, but a fresh launch if I.5 never reached the node CLI (then the helper refuses once valid_until '
+           'has passed, and the row "admitted, never delivered" applies: G18, no settlement exists). With a launch '
+           'record and no running result: checkpoint-transition-terminal/-ambiguous and the disposal phases.'),
     'launched_check_failed': (
         3, 'Stop table "J.2/K.1 continuity failed" analogue: the launch delivery passed but a driver check failed '
            '(for example it finished after valid_until). No acceptance; record it and settle through J-K under '
@@ -269,6 +280,15 @@ def output_json(text):
 
 
 class Clock(object):
+    """The Mac's wall clock, and a monotonic clock that a wall-clock step cannot move.
+
+    On macOS time.monotonic() (mach_absolute_time) also stops while the Mac sleeps, so
+    the two clocks' elapsed times differ after a sleep (wall ahead) and after a clock
+    step (either way). A dry run's fake clock is the --clock-file; the fakes record a
+    simulated sleep or step (`jumps`) in <clock-file>.jump, the seconds by which the
+    wall clock moved without the monotonic one.
+    """
+
     def __init__(self, path=None):
         self.path = path
 
@@ -276,6 +296,15 @@ class Clock(object):
         if self.path is None:
             return time.time()
         return float(Path(self.path).read_text().strip())
+
+    def mono(self):
+        if self.path is None:
+            return time.monotonic()
+        try:
+            jump = float(Path(self.path + '.jump').read_text().strip())
+        except FileNotFoundError:
+            jump = 0.0
+        return self.now() - jump
 
 
 def load_config(path, dry_run):
@@ -443,6 +472,9 @@ class Driver(object):
         reviewed = []
         for d, s in self.runs(root):
             st = s.get('settlement')
+            if s.get('phase') == 'unreadable':
+                raise Refused('run %s has no readable state.json; whether it sent an admission is unknown, inspect it '
+                              'before anything else' % d.name)
             if s.get('phase') == 'completed':
                 raise Refused('run %s completed a transition; one transition per run, settle through J-K' % d.name)
             if s.get('admission_sent') or st in SETTLEMENT and st not in RERUN_FREE | RERUN_AFTER_REVIEW:
@@ -514,9 +546,43 @@ class Driver(object):
                  'launch': []}[step]
         return sum(later) + c + self.cfg['launch_allowance_s'] + LAUNCH_MARGIN_S
 
+    def now(self):
+        """The Mac time used for every deadline: from the run's start, the larger of the
+        wall and the monotonic elapsed time. A sleep (wall ahead) or a clock step
+        forward counts by the wall clock, a step back by the monotonic one, so a clock
+        anomaly never makes a deadline look further away than it is."""
+        anchor = getattr(self, 'anchor', None)
+        wall = self.clock.now()
+        if anchor is None:
+            return wall
+        return anchor[0] + max(wall - anchor[0], self.clock.mono() - anchor[1])
+
+    def drift(self):
+        """Wall minus monotonic elapsed time since the run started (sleep or clock step)."""
+        anchor = getattr(self, 'anchor', None)
+        if anchor is None:
+            return 0.0
+        return (self.clock.now() - anchor[0]) - (self.clock.mono() - anchor[1])
+
     def gate_time(self, step, settlement, checks):
-        """The per-step deadline checks; any failure stops before the step."""
-        now = self.clock.now()
+        """The per-step deadline checks; any failure stops before the step, recorded with its numbers."""
+        try:
+            return self.gate_checks(step, settlement, checks)
+        except Stop as s:
+            if getattr(self, 'dir', None) is not None:
+                self.record('gate-' + step, {'outcome': s.code, 'reason': s.reason, 'settlement': s.settlement,
+                                             'at': iso(self.now()), 'checks': checks})
+            raise
+
+    def gate_checks(self, step, settlement, checks):
+        drift = self.drift()
+        if not self.check(checks, 'clock_drift_s<=%d' % CLOCK_TOLERANCE_S, drift, CLOCK_TOLERANCE_S,
+                          abs(drift) <= CLOCK_TOLERANCE_S) and step != 'launch':
+            # Before the admission a stop is cheap. At I.5 a stop leaves an admitted transition
+            # with no shown settlement (G18), so the launch goes on if the pessimistic time allows.
+            raise Stop('clock_anomaly', settlement, 'the Mac wall clock moved %.1f s against its monotonic clock since the '
+                       'run started (sleep or clock step); stopped before %s' % (drift, step))
+        now = self.now()
         left = self.valid_until - now
         ok = self.check(checks, 'valid_until_left_s>=need_s', left, float(self.need(step)), left >= self.need(step))
         if step == 'evidence':
@@ -543,13 +609,13 @@ class Driver(object):
 
     def vmctl(self, argv, out_name, bound):
         argv = [self.cfg['vmctl']] + argv
-        t0, w0 = self.clock.now(), time.time()
+        t0, w0 = self.now(), time.time()
         try:
             p = subprocess.run(argv, stdin=subprocess.DEVNULL, capture_output=True, timeout=self.timeout(bound))
             rc, out, err = p.returncode, p.stdout, p.stderr
         except subprocess.TimeoutExpired as e:
             rc, out, err = None, e.stdout or b'', e.stderr or b''
-        t1 = self.clock.now()
+        t1 = self.now()
         self.keep(out_name, out)
         self.keep(out_name + '.stderr', err[-4096:])
         return {'argv': argv, 'exit': rc, 'started_at': iso(t0), 'finished_at': iso(t1), 'wall_s': round(t1 - t0, 3),
@@ -575,15 +641,15 @@ class Driver(object):
     def send(self, name, composed, bound):
         """One QGA call (send <evidence-dir> <composed.sh>); the evidence dir is new."""
         ev = self.dir / 'qga' / name
-        t0, w0 = self.clock.now(), time.time()
+        t0, w0 = self.now(), time.time()
         with open(str(composed), 'rb') as stdin, open_new(self.dir / 'files' / (name + '.qga.stdout')) as so, \
                 open_new(self.dir / 'files' / (name + '.qga.stderr')) as se:
             try:
-                rc = subprocess.run([self.python, self.cfg['qga'], str(ev)], stdin=stdin, stdout=so, stderr=se,
+                rc = subprocess.run([self.python, '-I', self.cfg['qga'], str(ev)], stdin=stdin, stdout=so, stderr=se,
                                     timeout=self.timeout(bound)).returncode
             except subprocess.TimeoutExpired:
                 rc = None
-        t1 = self.clock.now()
+        t1 = self.now()
         try:
             text = (ev / 'output.txt').read_text()
         except (OSError, UnicodeDecodeError):
@@ -597,7 +663,7 @@ class Driver(object):
 
     def mark_sending(self, step):
         self.state['in_flight'] = step
-        self.state['sent'].append({'step': step, 'at': iso(self.clock.now())})
+        self.state['sent'].append({'step': step, 'at': iso(self.now())})
         if step == 'admit':
             self.state['admission_sent'] = True
         self.save()
@@ -683,8 +749,13 @@ class Driver(object):
             if not (self.check(rec['checks'], 'pending_at_node', d.get('pending_at_node'), 'none', d.get('pending_at_node') == 'none')
                     and self.check(rec['checks'], 'cp_pending_rows', len(pending) - 1, 0, len(pending) == 1)):
                 raise Stop('target_qualification_pending', 'none', 'a qualification challenge is pending; wait for the renewal to finish')
-            self.check(rec['checks'], 'valid_until-accepted_at', self.valid_until - self.accepted_at, QUALIFICATION_LIFETIME_S,
-                       self.valid_until - self.accepted_at <= QUALIFICATION_LIFETIME_S + 1)
+            # The acceptance lives 15 minutes (internal/enrollment/qualification.go); a later valid_until
+            # would make every deadline below look further away than the node's own check.
+            if not self.check(rec['checks'], 'valid_until-accepted_at<=%d' % QUALIFICATION_LIFETIME_S,
+                              self.valid_until - self.accepted_at, QUALIFICATION_LIFETIME_S,
+                              0 < self.valid_until - self.accepted_at <= QUALIFICATION_LIFETIME_S + 1):
+                raise Stop('target_qualification_invalid', 'none', 'valid_until is not within %d s of accepted_at'
+                           % QUALIFICATION_LIFETIME_S)
         except ValueError as e:
             self.record('select-target', dict(rec, outcome='refused', reason=str(e)))
             raise Stop('observe_failed', 'none', 'observe-qualification output: %s' % e)
@@ -744,15 +815,15 @@ class Driver(object):
         input_name = 'selectors-%s.json' % self.name
         target = STAGE % (c['delivery_tool_sha256'][:8], c['delivery_day']) + '/inputs/' + input_name
         self.mark_sending('upload')
-        t0 = self.clock.now()
+        t0 = self.now()
         try:
-            p = subprocess.run([self.python, c['upload'], str(local), target], stdin=subprocess.DEVNULL, capture_output=True,
+            p = subprocess.run([self.python, '-I', c['upload'], str(local), target], stdin=subprocess.DEVNULL, capture_output=True,
                                timeout=self.timeout(UPLOAD_TIMEOUT_S))
             urc, uout = p.returncode, p.stdout
         except subprocess.TimeoutExpired:
             urc, uout = None, b''
         self.record('upload-selectors', {'target': target, 'sha256': sha256_bytes(raw), 'exit': urc, 'started_at': iso(t0),
-                                         'finished_at': iso(self.clock.now()), 'stdout': uout[-200:].decode(errors='replace'),
+                                         'finished_at': iso(self.now()), 'stdout': uout[-200:].decode(errors='replace'),
                                          'checks': checks})
         if urc != 0:
             raise Stop('upload_failed', 'before_admission', 'selectors upload exit %s' % urc)
@@ -798,7 +869,7 @@ class Driver(object):
                                                           'evidence': self.evidence_obj}, sort_keys=True) + '\n')
         request = 'm5-%s-%s-prepare' % (self.day, self.name)
         self.mark_sending('prepare')
-        self.prepare_sent = self.clock.now()
+        self.prepare_sent = self.now()
         rec, out, t0, t1 = self.vmctl(self.cp_args('user', 'checkpoint-transition-prepare') +
                                       ['--request', request, '--project', c['project'], '--machine', c['machine'], '--input-file', str(inp)],
                                       'prepare.json', VMCTL_TIMEOUT_S)
@@ -946,6 +1017,7 @@ class Driver(object):
     def run(self):
         self.preflight()
         self.open_run()
+        self.anchor = (self.clock.now(), self.clock.mono())
         self.observe_wall, self.delivery_walls = 0.0, []
         self.record('preflight', {'w5_go_no_go': self.go, 'node_unit_b': self.rec['node_unit_b'],
                                   'source_challenge_id': self.rec['source_challenge_id'], 'policy_id': self.rec['policy_id'],
@@ -970,7 +1042,7 @@ class Driver(object):
         return self.finish(None)
 
     def finish(self, stop):
-        now = self.clock.now()
+        now = self.now()
         if stop is None:
             self.state.update(phase='completed', settlement=None, exit=0, finished_at=iso(now))
         else:

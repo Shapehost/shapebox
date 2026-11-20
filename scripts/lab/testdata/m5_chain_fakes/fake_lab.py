@@ -15,6 +15,7 @@ dry run. Behaviours per step (`behave`): pass (default), refused, exit4
 (runner exit 1, no output), hang (sleep `hang_s` real seconds), mismatch (typed
 receipt with a wrong field), truncated (output.json differs from its hash), trailing
 (a line after the verdict);
+`jumps` moves the wall clock by that step's seconds without the monotonic one;
 for vmctl steps: pass, exit1, hang, replayed, garbage, kill_driver (SIGKILL the driver).
 """
 import hashlib
@@ -42,6 +43,13 @@ def advance(step):
     d = SC.get('durations', {}).get(step, 0)
     if c and d:
         Path(c).write_text(repr(now() + d))
+    # A Mac sleep (positive) or wall-clock step (either sign) during the step: the wall clock
+    # moves, the driver's monotonic clock does not (<clock_file>.jump holds the running total).
+    j = SC.get('jumps', {}).get(step, 0)
+    if c and j:
+        jf = Path(c + '.jump')
+        Path(c).write_text(repr(now() + j))
+        jf.write_text(repr((float(jf.read_text()) if jf.exists() else 0.0) + j))
 
 
 def iso(t, ms=True):

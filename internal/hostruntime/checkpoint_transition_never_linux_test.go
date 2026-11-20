@@ -5,6 +5,8 @@ package hostruntime
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"golang.org/x/sys/unix"
 	"os"
@@ -169,4 +171,67 @@ func TestTransitionNeverCanceledAfterPlanDoesNotRename(t *testing.T) {
 	if _, err := f.executeTransitionNeverTerminal(context.Background(), repair, nil); err != nil {
 		t.Fatal("repair", err)
 	}
+}
+
+// G18 (M5 runbook): an admission whose launch never reached the node leaves
+// neither a fleet entry nor a transition-resume record. The standard
+// never-launched preparation must refuse it before anything changes, so the
+// control plane's never_launched terminal for such an admission can never
+// complete on this host; its settlement is an open gap, not this path.
+func TestTransitionNeverRefusesAnAdmissionThatWasNeverDelivered(t *testing.T) {
+	for _, keepFleetEntry := range []bool{false, true} {
+		f, c := transitionNeverFixture(t)
+		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+		id := c.Resume.Identity.OperationID
+		if !keepFleetEntry {
+			if err := os.Remove(filepath.Join(f.dir, id+".json")); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for _, name := range []string{id + ".transition-resume-intent.json", id + ".transition-execution.json"} {
+			if err := os.Remove(filepath.Join(m.p.Workspace, "persistent-checkpoints", name)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		}
+		before := transitionNeverWorkspaceListing(t, m.p.Workspace)
+		now := time.Now().UTC()
+		q := TransitionTerminalPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+		audit := func(context.Context, TransitionResumeCommand) (transitionNeverExecutorEvidence, error) {
+			p := filepath.Join(m.p.Workspace, "terminal-test-executor")
+			var st unix.Stat_t
+			if err := unix.Stat(p, &st); err != nil {
+				return transitionNeverExecutorEvidence{}, err
+			}
+			return transitionNeverExecutorEvidence{Path: p, Object: ObjectIdentity{Device: uint64(st.Dev), Inode: st.Ino}}, nil
+		}
+		_, err := f.prepareTransitionNeverTerminal(context.Background(), q, audit, func(context.Context, Profile) (checkpoint.Compatibility, error) {
+			return c.Resume.CurrentCompatibility, nil
+		})
+		want := ErrProfileConflict
+		if keepFleetEntry {
+			want = ErrRecoveryRequired
+		}
+		if !errors.Is(err, want) {
+			t.Fatalf("fleet entry %v: undelivered admission prepared as never launched: %v", keepFleetEntry, err)
+		}
+		if after := transitionNeverWorkspaceListing(t, m.p.Workspace); after != before {
+			t.Fatalf("fleet entry %v: refusal changed the workspace:\n%s\n---\n%s", keepFleetEntry, before, after)
+		}
+	}
+}
+
+func transitionNeverWorkspaceListing(t *testing.T, root string) string {
+	t.Helper()
+	var b strings.Builder
+	err := filepath.Walk(root, func(path string, info os.FileInfo, err error) error {
+		if err != nil {
+			return err
+		}
+		b.WriteString(fmt.Sprintf("%s %v %d %d\n", strings.TrimPrefix(path, root), info.Mode(), info.Size(), info.ModTime().UnixNano()))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
 }

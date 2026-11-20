@@ -51,7 +51,7 @@ class Base(unittest.TestCase):
         self.b = build(self.tmp / ('dr%d' % self.n), scenario=scenario, config=config, **kw)
         return self.b
 
-    def drive(self, *args, gate='h6e', review=None, extra=()):
+    def drive(self, *args, gate='h6e', review=None, extra=(), env=None):
         b = self.b
         cmd = [PY, '-I', str(DRIVER)] + list(args)
         if args[0] in ('run', 'check'):
@@ -64,7 +64,7 @@ class Base(unittest.TestCase):
             cmd += ['--work-root', str(b['work'])]
         cmd += list(extra)
         p = subprocess.run(cmd, capture_output=True, text=True, timeout=120, cwd=str(self.cwd),
-                           env={'PATH': '/usr/bin:/bin', 'HOME': str(self.tmp), 'LC_ALL': 'C'})
+                           env=dict({'PATH': '/usr/bin:/bin', 'HOME': str(self.tmp), 'LC_ALL': 'C'}, **(env or {})))
         self.assertEqual(p.stderr, '', p.stderr)
         out = {}
         for line in p.stdout.splitlines():
@@ -188,7 +188,8 @@ class W5GoNoGo(Base):
         self.assertFalse(self.b['work'].exists())
 
     def test_only_measured_passing_w3_deliveries_count(self):
-        for body in ('delivery_wall_ms=2000\ndelivery_pass=false\ntool_exit=4\n', 'delivery_pass=true\ntool_exit=0\n',
+        for body in ('delivery_wall_ms=2000\ndelivery_pass=false\ntool_exit=4\n', 'delivery_wall_ms=2000\ndelivery_pass=false\ntool_exit=0\n',
+                     'delivery_pass=true\ntool_exit=0\n',
                      'delivery_wall_ms=abc\ndelivery_pass=true\ntool_exit=0\n'):
             self.env()
             Path(json.loads(self.b['config'].read_text())['w3_delivery_outputs'][1]).write_text(body)
@@ -220,8 +221,17 @@ class TargetSelection(Base):
 
     def test_target_must_be_helper_b_and_the_node_current_acceptance(self):
         for observe in ({'lane_helper': MAKE['HELPER_A']}, {'node_exe': MAKE['HELPER_A']}, {'node_accepted': IDS['older_challenge']},
-                        {'ready': 'false'}, {'newest': IDS['source_challenge']}, {'no_newest': True}):
+                        {'ready': 'false'}, {'newest': IDS['source_challenge']}, {'no_newest': True},
+                        {'newest': IDS['source_challenge'], 'node_accepted': IDS['source_challenge']}):
             self.env(scenario={'observe': observe})
+            self.assert_stop(self.drive('run'), 'target_qualification_invalid', 'none', 2, ['checkpoint', 'observe'])
+
+    def test_valid_until_is_at_most_fifteen_minutes_after_acceptance(self):
+        # The CP sets valid_until = accepted_at + 15 min; a later one would loosen every deadline.
+        self.env(scenario={'observe': {'validity_s': 901}})
+        self.assertEqual(self.drive('run')[0], 0)
+        for validity in (902, 3000, 0):
+            self.env(scenario={'observe': {'validity_s': validity}})
             self.assert_stop(self.drive('run'), 'target_qualification_invalid', 'none', 2, ['checkpoint', 'observe'])
 
     def test_clock_skew_and_boot_change_stop_before_sending(self):
@@ -251,17 +261,19 @@ class Deadlines(Base):
         self.assert_stop(self.drive('run'), 'deadline_prepare', 'before_admission', 3, ['checkpoint', 'observe', 'upload', 'evidence'])
 
     def test_prepare_overrun_stops_before_acceptance_at_seven_minutes(self):
-        # The acceptance must finish (one delivery cost, 9 s) by prepare + 420 s.
-        self.env(scenario={'durations': {'prepare': 411}, 'observe': {'validity_s': 3000}})
+        # The acceptance must finish (one delivery cost, 9 s) by prepare + 420 s (the real 15-minute validity).
+        self.env(scenario={'durations': {'prepare': 411}})
         self.assertEqual(self.drive('run')[0], 0)
-        self.env(scenario={'durations': {'prepare': 412}, 'observe': {'validity_s': 3000}})
+        self.env(scenario={'durations': {'prepare': 412}})
         self.assert_stop(self.drive('run'), 'deadline_accept', 'before_admission', 3,
                          ['checkpoint', 'observe', 'upload', 'evidence', 'prepare'])
 
     def test_acceptance_overrun_stops_before_admission_at_seven_minutes(self):
-        self.env(scenario={'durations': {'accept': 419}, 'observe': {'validity_s': 3000}})
+        # The acceptance passes its own gate (prepare + 9 s cost <= 420 s) but takes 15 s: I.4 at prepare + 420 s
+        # is still sent, one second later it is not (the real 15-minute validity leaves room for I.5 either way).
+        self.env(scenario={'durations': {'prepare': 405, 'accept': 15}})
         self.assertEqual(self.drive('run')[0], 0)
-        self.env(scenario={'durations': {'accept': 420}, 'observe': {'validity_s': 3000}})
+        self.env(scenario={'durations': {'prepare': 406, 'accept': 15}})
         self.assert_stop(self.drive('run'), 'deadline_admit', 'before_admission', 3,
                          ['checkpoint', 'observe', 'upload', 'evidence', 'prepare', 'accept'])
         self.assertFalse(self.state()['admission_sent'])
@@ -281,6 +293,10 @@ class Deadlines(Base):
         s = self.state()
         self.assertTrue(s['admission_sent'])
         self.assertEqual((s['ids']['transition_operation_id'], s['ids']['transition_command_sha256']), (IDS['operation'], IDS['command_sha']))
+        gate = json.loads((self.b['work'] / 'r1' / 'steps' / '10-gate-launch.json').read_text())
+        self.assertEqual((gate['outcome'], gate['settlement']), ('deadline_launch', 'admitted_not_launched'))
+        self.assertEqual([(c['check'], c['ok']) for c in gate['checks']],
+                         [('clock_drift_s<=5', True), ('valid_until_left_s>=need_s', False)])
         # After the target acceptance expired: status still names the settlement and its IDs; no chain step runs.
         self.set_clock(T0 + 3600)
         rc, out, text = self.drive('status')
@@ -306,6 +322,37 @@ class Deadlines(Base):
         self.assertEqual(self.drive('run')[0], 0)
 
 
+class ClockAnomalies(Base):
+    """A Mac sleep or wall-clock step: the fakes move the wall clock without the monotonic one."""
+
+    def test_a_sleep_before_the_admission_stops_before_it(self):
+        self.env(scenario={'jumps': {'accept': 30}})
+        self.assert_stop(self.drive('run'), 'clock_anomaly', 'before_admission', 3,
+                         ['checkpoint', 'observe', 'upload', 'evidence', 'prepare', 'accept'])
+        self.assertFalse(self.state()['admission_sent'])
+        self.env(scenario={'jumps': {'evidence': -30}})                # a step back during I.2
+        self.assert_stop(self.drive('run'), 'clock_anomaly', 'before_admission', 3, ['checkpoint', 'observe', 'upload', 'evidence'])
+        self.env(scenario={'jumps': {'observe': -30}})                 # during S1 it is the lab02 bracket that fails
+        self.assert_stop(self.drive('run'), 'clock_skew', 'none', 2, ['checkpoint', 'observe'])
+
+    def test_a_clock_step_back_never_extends_a_deadline(self):
+        # I.4 takes 600 s, but the wall clock is stepped back by 600 s meanwhile: by the wall clock alone the
+        # launch would start at once; the monotonic time shows the launch no longer fits.
+        self.env(scenario={'durations': {'admit': 600}, 'jumps': {'admit': -600}})
+        self.assert_stop(self.drive('run'), 'deadline_launch', 'admitted_not_launched', 3, FULL[:-1])
+        self.assertTrue(self.state()['admission_sent'])
+
+    def test_a_sleep_between_admission_and_launch_with_time_left_still_launches(self):
+        # A stop at I.5 has no settlement (G18): a recorded anomaly alone does not stop the launch.
+        self.env(scenario={'jumps': {'hash': 30}})
+        rc, out, text = self.drive('run')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.ops(), FULL)
+        checks = json.loads((self.b['work'] / 'r1' / 'steps' / '10-i5-launch.json').read_text())['checks']
+        drift = [c for c in checks if c['check'].startswith('clock_drift_s')]
+        self.assertEqual((drift[0]['value'], drift[0]['ok']), (30.0, False))
+
+
 class GateTimeBoundaries(unittest.TestCase):
     """In-process boundaries of every deadline rule (fast; the same method the CLI runs)."""
 
@@ -317,6 +364,10 @@ class GateTimeBoundaries(unittest.TestCase):
         d.observe_wall, d.delivery_walls = 2.0, kw.pop('walls', [])
         d.accepted_at, d.valid_until = kw.pop('accepted_at', 1000.0), kw.pop('valid_until', 1900.0)
         d.prepare_sent, d.preparation_expires = kw.pop('prepare_sent', 0.0), kw.pop('preparation_expires', 1e9)
+        if 'mono' in kw:      # wall `now`, monotonic `mono`, both anchored at 0
+            mono = kw.pop('mono')
+            d.clock.mono = lambda: mono
+            d.anchor = (0.0, 0.0)
         return d
 
     def gate(self, d, step):
@@ -354,6 +405,19 @@ class GateTimeBoundaries(unittest.TestCase):
         self.assertEqual(self.gate(self.driver(420.001, **far), 'admit')[0], 'deadline_admit')
         self.assertEqual(self.gate(self.driver(415.0, **far), 'accept')[0], 'ok')        # + 5 s delivery cost
         self.assertEqual(self.gate(self.driver(415.001, **far), 'accept')[0], 'deadline_accept')
+
+    def test_clock_drift_boundary_and_pessimistic_time(self):
+        far = dict(valid_until=1e6, prepare_sent=0.0)
+        self.assertEqual(self.gate(self.driver(100.0, mono=95.0, **far), 'admit')[0], 'ok')              # 5 s
+        self.assertEqual(self.gate(self.driver(100.0, mono=94.999, **far), 'admit')[0], 'clock_anomaly')
+        self.assertEqual(self.gate(self.driver(100.0, mono=105.001, **far), 'prepare')[0], 'clock_anomaly')
+        self.assertEqual(self.gate(self.driver(100.0, mono=50.0, **far), 'launch')[0], 'ok')             # recorded only
+        # The larger elapsed time decides: a wall clock 300 s behind its monotonic one cannot open the launch.
+        need = self.driver(0).need('launch')
+        self.assertEqual(self.gate(self.driver(1900.0 - need, mono=1900.0 - need), 'launch')[0], 'ok')
+        self.assertEqual(self.gate(self.driver(1900.0 - need - 300, mono=1900.0 - need + 0.001), 'launch')[0], 'deadline_launch')
+        self.assertEqual(self.driver(10.0, mono=40.0).now(), 40.0)
+        self.assertEqual(self.driver(40.0, mono=10.0).now(), 40.0)
 
     def test_preparation_expiry_room(self):
         far = dict(valid_until=1e6, prepare_sent=100.0, preparation_expires=200.0)
@@ -410,6 +474,8 @@ class Refusals(Base):
         self.assert_stop(self.drive('run'), 'upload_failed', 'before_admission', 3, self.PRE)
         self.env(scenario={'behave': {'prepare': 'exit1'}})
         self.assert_stop(self.drive('run'), 'cp_refused', 'before_admission', 3, self.PRE + ['evidence', 'prepare'])
+        self.env(scenario={'behave': {'prepare': 'replayed'}})       # an earlier preparation under this name
+        self.assert_stop(self.drive('run'), 'cp_check_failed', 'before_admission', 3, self.PRE + ['evidence', 'prepare'])
         self.env(scenario={'cp_offset_s': 30})
         self.assert_stop(self.drive('run'), 'clock_skew', 'before_admission', 3, self.PRE + ['evidence', 'prepare'])
         for mode in ('exit1', 'garbage'):
@@ -477,6 +543,19 @@ class Reruns(Base):
         rc, out, _ = self.drive('run')
         self.assertEqual((rc, out['run'].split()[0]), (0, 'r2'))
 
+    def test_an_unreadable_earlier_run_is_refused(self):
+        self.env()
+        run = self.b['work'] / 'r1'
+        run.mkdir(parents=True, mode=0o700)
+        os.chmod(str(self.b['work']), 0o700)
+        (run / 'state.json').write_text('{"run": "r1", "admission_')     # cut mid-write by hand or a disk error
+        for review in (None, 'reviewed'):
+            rc, _, text = self.drive('run', review=review)
+            self.assertEqual(rc, 2, text)
+            self.assertIn('refused: run r1 has no readable state.json; whether it sent an admission is unknown', text)
+        self.assertIn('run=r1 phase=unreadable', self.drive('status')[2])
+        self.assertEqual(self.ops(), [])
+
     def test_completed_or_crashed_runs(self):
         self.env()
         self.assertEqual(self.drive('run')[0], 0)
@@ -510,6 +589,18 @@ class Safety(Base):
             self.assertIn('refused: --gate must be the M5-H6(e) go-ahead token h6e', text)
         self.assertEqual(self.ops(), [])
         self.assertFalse(self.b['work'].exists())
+
+    def test_qga_and_upload_tools_run_isolated(self):
+        # The driver starts the QGA runner and the upload tool as `python3 -I`: a PYTHONPATH module that
+        # shadows the standard library never reaches them.
+        self.env()
+        planted = self.tmp / 'pythonpath'
+        planted.mkdir()
+        for name in ('json', 'runpy', 'pathlib', 'subprocess'):
+            (planted / (name + '.py')).write_text('raise SystemExit("planted %s imported")\n' % name)
+        rc, out, text = self.drive('run', env={'PYTHONPATH': str(planted)})
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.ops(), FULL)
 
     def test_dry_run_and_real_mode_are_kept_apart(self):
         self.env(config={'origin': 'https://127.0.0.1:18443'})
@@ -545,6 +636,23 @@ class Safety(Base):
                 d.tool_pins()
         finally:
             g['REAL_QGA_PREFIX'] = old
+        # A payload changed without the driver: refused at the preflight, and again when it is composed.
+        lab = self.tmp / 'lab'
+        (lab / 'm5_lab02').mkdir(parents=True)
+        for name in ('deliver.sh', 'observe-qualification.sh'):
+            shutil.copyfile(str(LAB / 'm5_lab02' / name), str(lab / 'm5_lab02' / name))
+        d.lab = lab
+        d.tool_pins()
+        d.state = {'admission_sent': False, 'sent': []}
+        for name in ('deliver.sh', 'observe-qualification.sh'):
+            original = (LAB / 'm5_lab02' / name).read_bytes()
+            (lab / 'm5_lab02' / name).write_bytes(original + b'# changed\n')
+            with self.assertRaisesRegex(D['Refused'], 'scripts/lab/m5_lab02/%s differs from its pin' % name):
+                d.tool_pins()
+            with self.assertRaises(D['Stop']) as stop:
+                d.compose('x', name, [])
+            self.assertEqual((stop.exception.code, stop.exception.settlement), ('payload_pin', 'none'))
+            (lab / 'm5_lab02' / name).write_bytes(original)
         self.assertEqual(hashlib.sha256((LAB / 'm5_lab02' / 'deliver.sh').read_bytes()).hexdigest(), D['DELIVER_SHA256'])
         self.assertEqual(hashlib.sha256((LAB / 'm5_lab02' / 'observe-qualification.sh').read_bytes()).hexdigest(),
                          D['OBSERVE_QUALIFICATION_SHA256'])
@@ -604,6 +712,39 @@ class Runbook(unittest.TestCase):
         table = rb[rb.index('## Pins of the committed M5 files'):]
         for name in ('scripts/lab/m5_transition_chain.py', 'scripts/lab/test_m5_transition_chain.py', 'scripts/lab/testdata/m5_chain_fakes/'):
             self.assertIn('`%s' % name, table)
+
+    def test_payload_pins_equal_the_pin_table_once_filled(self):
+        # The driver pins deliver.sh and observe-qualification.sh itself. When the pins PR (G11) fills the
+        # table, a drifted constant (or a payload changed without the driver) fails here.
+        rb = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
+        table = rb[rb.index('## Pins of the committed M5 files'):]
+        table = table[:table.index('\n## ', 1)]
+        for name, pin in (('deliver.sh', D['DELIVER_SHA256']), ('observe-qualification.sh', D['OBSERVE_QUALIFICATION_SHA256'])):
+            rows = [l for l in table.splitlines() if l.startswith('| `scripts/lab/m5_lab02/%s`' % name)]
+            self.assertEqual(len(rows), 1, name)
+            cell = rows[0].rstrip(' |').rsplit('|', 1)[1].strip().strip('`')
+            self.assertTrue(cell == '<pinned at merge>' or cell == pin, (name, cell))
+
+    def test_clocks_are_the_control_plane_source(self):
+        prep = (ROOT / 'internal/machines/checkpoint_transition_preparation.go').read_text()
+        self.assertIn('ExpiresAt: now.UTC().Add(9 * time.Minute)}', prep)
+        self.assertEqual(D['PREPARATION_LIFETIME_S'], 9 * 60)
+        qual = (ROOT / 'internal/enrollment/qualification.go').read_text()
+        self.assertIn("accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'", qual)
+        self.assertEqual(D['QUALIFICATION_LIFETIME_S'], 15 * 60)
+
+    def test_settlement_rows_never_send_an_undelivered_admission_to_never_launched(self):
+        # G18: an admission whose launch never reached the node has no typed settlement.
+        rows = D['SETTLEMENT']
+        for key in ('admitted_not_launched', 'admission_uncertain', 'launch_uncertain'):
+            self.assertIn('G18', rows[key][1], key)
+        self.assertIn('Do NOT request checkpoint-transition-terminal never_launched', rows['admitted_not_launched'][1])
+        rb = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
+        self.assertIn('| **G18** |', rb)
+        stop = rb[rb.index('## Settlement and stop table'):]
+        row = [l for l in stop.splitlines() if '(`admitted_not_launched`)' in l]
+        self.assertEqual(len(row), 1)
+        self.assertIn('**Blocked (G18)', row[0])
 
     def test_timing_constants_are_the_runbook_clocks(self):
         self.assertEqual((D['ACCEPTANCE_MAX_AGE_S'], D['PREPARE_TO_ADMIT_MAX_S'], D['PREPARATION_LIFETIME_S'], D['LAUNCH_MARGIN_S'],
