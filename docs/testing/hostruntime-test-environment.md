@@ -21,23 +21,23 @@ docker run --rm -it --privileged \
 
 | Precondition | Why | Symptom without it |
 | --- | --- | --- |
-| `TMPDIR` on a **tmpfs `/root`**, mounted **with `exec`**, e.g. `--tmpfs /root:rw,exec,size=900m` and `TMPDIR=/root/tmp` | See [the TMPDIR rules](#tmpdir-protected-ancestry-and-o_tmpfile). tmpfs supports `O_TMPFILE`, and `/root` (mode 0700, root-owned) gives every ancestor the protected shape. Some fixtures run programs from the test directory. | `checkpoint store requires exact protected artifacts`, `smoke recovery required`, `O_TMPFILE` errors, or `fork/exec … permission denied` with `noexec` |
+| A **tmpfs `/root`** mounted **with `exec`** (`--tmpfs /root:rw,exec,size=900m`), and `TMPDIR=/root/tmp` | Fixtures are created in two places. `t.TempDir()` uses `TMPDIR`. The checkpoint projection, backend, cleanup, disposal and qualification-provenance fixtures use `os.MkdirTemp($HOME, …)`, and root's `HOME` is `/root`. `AGENTS_CHECKPOINT_TEST_PARENT` overrides that for every fixture except qualification provenance. Both places must follow [the fixture directory rules](#fixture-directories-protected-ancestry-and-o_tmpfile). tmpfs supports `O_TMPFILE`, and `/root` (mode 0700, root-owned) gives every ancestor the protected shape. Some fixtures run programs from these directories. | `checkpoint store requires exact protected artifacts`, `smoke recovery required`, `O_TMPFILE` errors, or `fork/exec … permission denied` with `noexec` |
 | **`GOTMPDIR` unset** | With the pinned Go 1.27.3, `t.TempDir()` creates its directory under `GOTMPDIR` when it is set (`os.MkdirTemp(os.Getenv("GOTMPDIR"), …)`), not under `TMPDIR`. A `GOTMPDIR` on the container's overlayfs puts every fixture there. | Same as an overlayfs `TMPDIR`, even though `TMPDIR` is correct |
 | **`GOCACHE` on disk** (a volume, not tmpfs) | The build cache for this package and its dependencies is large. On tmpfs it competes with the 900m `/root` and with the compiler for the VM's memory. | Compiler OOM kills, or tmpfs `no space left on device` |
 | **`/etc/machine-id`** present: 32 lowercase hex digits | Host generation fixtures read it the same way `ObserveHostGeneration` does on a node. Container images usually have none. | `open /etc/machine-id: no such file or directory` in `TestObserveHostGenerationStable`, `TestDelegatedCgroupIncarnationChangesGeneration` and `TestCandidateGenerationCaptureIncludesConfiguredShape` |
 
-For focused work, build the test binary once (`go test -c -o /src/ht.test ./internal/hostruntime`) and run it from `internal/hostruntime` with the same environment. A run of the whole package takes tens of minutes, because the power-loss and I/O fault matrices dominate it.
+For focused work, build the test binary once (`go test -c -o /src/ht.test ./internal/hostruntime`) and run it from `internal/hostruntime` with the same environment. The power-loss and I/O fault matrices dominate a whole-package run. On the Mac's Colima VM (arm64, 6 CPUs, 4 GiB), `TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary` alone runs for more than 30 minutes, so a default `-timeout` of 10m, or even 50m, is not enough. Use `-test.timeout=120m`, or `-test.skip 'TestHostruntimeTransfer(IOErrorInjection|PowerLoss)AtEveryDurableBoundary'` when you are not working on the transfer journal.
 
-### TMPDIR: protected ancestry and O_TMPFILE
+### Fixture directories: protected ancestry and O_TMPFILE
 
-Two independent rules make an ordinary container `/tmp` unusable:
+`TestMain` checks every directory fixtures are created under: `GOTMPDIR` (when set), `TMPDIR`, `AGENTS_CHECKPOINT_TEST_PARENT` (when set) and `HOME`. Two independent rules make an ordinary container `/tmp`, or a home directory on the container's overlayfs, unusable:
 
 1. **Protected ancestry.** `checkpoint.Open` opens every component of a store root with `O_NOFOLLOW`. It refuses a component that is not owned by root or the test user, or that has a group or other write bit. The protected profile namespace (`trusted`) applies the same rule and also requires uid 0. A default `/tmp` has mode `01777`, so every store under `t.TempDir()` is refused.
 2. **`O_TMPFILE`.** The host journals publish records through an anonymous `O_TMPFILE` inode and `linkat`. overlayfs refuses `O_TMPFILE` with `EOPNOTSUPP`; this was observed on Colima's 6.8 kernel. tmpfs, ext4 and XFS support it.
 
 #### The misleading `ErrRecoveryRequired`
 
-A store refused under rule 1 returns `checkpoint.ErrRecoveryRequired`, whose text is **"checkpoint store requires exact protected artifacts"**. Fixtures that go through the helper's journals report the same refusal as `hostruntime.ErrRecoveryRequired` ("smoke recovery required"). On a node, both mean that the on-disk evidence is not exact and that an operator must recover. In a test they only mean that the test directory sits under a group- or world-writable or foreign-owned ancestor. Nothing in the message names the directory, so the failure reads like a product regression in the checkpoint store, the transition projection or qualification provenance.
+A store refused under rule 1 returns `checkpoint.ErrRecoveryRequired`, whose text is **"checkpoint store requires exact protected artifacts"**. Many helper-level fixtures surface the same refusal as `hostruntime.ErrRecoveryRequired` ("smoke recovery required"). A root run of the base package with the default container `/tmp` failed 112 top-level tests: 180 failure lines read "checkpoint store requires exact protected artifacts", 94 read "smoke recovery required" and 49 read "operation not supported". On a node, both mean that the on-disk evidence is not exact and that an operator must recover. In a test they only mean that the test directory sits under a group- or world-writable or foreign-owned ancestor. Nothing in the message names the directory, so the failure reads like a product regression in the checkpoint store, the transition projection or qualification provenance.
 
 The two rules have different causes. A default `/tmp` (overlayfs, `01777`) breaks both of them. A `0700` directory on overlayfs passes rule 1 but still fails rule 2. A `01777` tmpfs `/tmp`, such as `--tmpfs /tmp`, passes rule 2 but still fails rule 1. That last case is why moving `/tmp` to tmpfs alone does not help.
 
@@ -51,12 +51,12 @@ hostruntime tests: the test environment does not meet 2 precondition(s); see doc
 
 ## Non-root run
 
-A non-root run covers everything except the root-only fixtures. It needs the same `machine-id`, `O_TMPFILE` and `exec` properties. Protected ancestry also applies, but a directory owned by the test user is accepted. For example, as root before switching user:
+A non-root run covers everything except the root-only fixtures. It needs the same `machine-id`, `O_TMPFILE` and `exec` properties, for both `TMPDIR` and `HOME`. Protected ancestry also applies, but a directory owned by the test user is accepted. `nobody`'s home is `/nonexistent`, so set `HOME` too. For example, as root on a `--tmpfs /tmp:exec` container, before switching user:
 
 ```sh
 mkdir -p /tmp/w/tmp && chown nobody /tmp/w /tmp/w/tmp
 chmod 755 /tmp /tmp/w && chmod 700 /tmp/w/tmp
-su nobody -s /bin/sh -c 'TMPDIR=/tmp/w/tmp ./ht.test'
+su nobody -s /bin/sh -c 'TMPDIR=/tmp/w/tmp HOME=/tmp/w ./ht.test'
 ```
 
 Root-only fixtures call `requireRoot` (or `requirePoolTransactionLock` or `requireRootOwnedNamespace`) and skip with the reason:
@@ -69,7 +69,7 @@ Root-only fixtures call `requireRoot` (or `requirePoolTransactionLock` or `requi
 
 These still fail in an otherwise correct environment. They are not regressions:
 
-- **Reflink fixtures:** the cold-storage fixtures need a file system with `FICLONE` (XFS with reflink, or btrfs) at the workspace. tmpfs has no reflink.
-- **amd64-only fixtures:** the qualified-base and qualification fixtures pin `amd64` artifacts and CPU identity. On arm64 hosts (Colima on Apple silicon) they fail. Run them on the amd64 lab host.
+- **Reflink fixtures:** the cold-storage fixtures clone disks with `FICLONE`, which needs XFS with reflink or btrfs at the workspace. On tmpfs they fail with `operation not supported`. This covers the `TestCheckpointCold{Clones,Disposal,LaunchRecovery}*` and `TestColdContained*` tests, 19 tests in the Colima root run, including `…RootArtifactsWithServiceGroup`, whose subprocess fails the same way.
+- **amd64-only fixtures:** host generation observation accepts only the qualified `amd64` generation. On arm64 hosts (Colima on Apple silicon), `TestDelegatedCgroupIncarnationChangesGeneration`, `TestObserveHostGenerationStable` and `TestCandidateGenerationCaptureIncludesConfiguredShape` fail with `only qualified amd64 generation supported`. Run them on the amd64 lab host.
 
 `TestOwnerLockGuardRejectsUnfencedPrimitives` and `TestOwnerLocksApplyRebootRecoveryFence` currently fail on the integration base, because of the `internal/m3purge` lock sites. That is a source-guard failure, not an environment one.

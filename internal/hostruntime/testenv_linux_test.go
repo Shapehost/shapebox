@@ -40,16 +40,43 @@ func hostruntimeTestEnvironmentProblems() []string {
 	if p := machineIDProblem("/etc/machine-id"); p != "" {
 		problems = append(problems, p)
 	}
-	// t.TempDir creates fixtures under GOTMPDIR when it is set (testing's
-	// TempDir uses os.MkdirTemp(os.Getenv("GOTMPDIR"), ...)), and under
-	// os.TempDir (TMPDIR) otherwise. Some fixtures use os.TempDir directly.
-	if v := os.Getenv("GOTMPDIR"); v != "" {
-		problems = append(problems, tempDirProblems("GOTMPDIR", v, os.Geteuid())...)
-		if v == os.TempDir() {
-			return problems
+	for _, d := range fixtureParents() {
+		problems = append(problems, fixtureDirProblems(d.source, d.dir, os.Geteuid())...)
+	}
+	return problems
+}
+
+type fixtureParent struct{ source, dir string }
+
+// fixtureParents lists, once each, the directories fixtures are created under:
+//   - t.TempDir uses GOTMPDIR when it is set (testing's TempDir calls
+//     os.MkdirTemp(os.Getenv("GOTMPDIR"), ...)) and os.TempDir (TMPDIR)
+//     otherwise; some fixtures use os.TempDir directly;
+//   - the checkpoint projection, backend, cleanup and disposal fixtures use
+//     AGENTS_CHECKPOINT_TEST_PARENT, or the home directory when it is unset;
+//   - the qualification provenance fixture always uses the home directory.
+func fixtureParents() []fixtureParent {
+	var out []fixtureParent
+	seen := map[string]bool{}
+	add := func(source, dir string) {
+		if !seen[dir] {
+			seen[dir] = true
+			out = append(out, fixtureParent{source, dir})
 		}
 	}
-	return append(problems, tempDirProblems("TMPDIR", os.TempDir(), os.Geteuid())...)
+	if v := os.Getenv("GOTMPDIR"); v != "" {
+		add("GOTMPDIR", v)
+	}
+	add("TMPDIR", os.TempDir())
+	if v := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); v != "" {
+		add("AGENTS_CHECKPOINT_TEST_PARENT", v)
+	}
+	if home, e := os.UserHomeDir(); e != nil {
+		out = append(out, fixtureParent{"HOME", ""})
+	} else {
+		add("HOME", home)
+	}
+	return out
 }
 
 func machineIDProblem(path string) string {
@@ -64,10 +91,13 @@ func machineIDProblem(path string) string {
 	return ""
 }
 
-// tempDirProblems checks a directory fixtures are created under; source names
-// the variable that selected it.
-func tempDirProblems(source, dir string, euid int) []string {
+// fixtureDirProblems checks a directory fixtures are created under; source
+// names the variable that selected it.
+func fixtureDirProblems(source, dir string, euid int) []string {
 	where := fmt.Sprintf("%s=%s", source, dir)
+	if dir == "" {
+		return []string{source + " is not set; fixtures are created under it"}
+	}
 	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
 		return []string{where + ": must be an absolute clean path"}
 	}
@@ -103,8 +133,10 @@ func tempDirProblems(source, dir string, euid int) []string {
 		problems = append(problems, fmt.Sprintf("%s: the %s filesystem is mounted noexec, so fixtures that run helper programs from the test directory fail with \"permission denied\"; mount it with exec", where, fs))
 	}
 	fd, e := unix.Open(dir, unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0o600)
-	if e != nil {
-		problems = append(problems, fmt.Sprintf("%s: the %s filesystem does not support O_TMPFILE (%v). The host journals publish records through an O_TMPFILE inode and linkat, so their fixtures cannot run here; put TMPDIR on tmpfs, ext4 or XFS and leave GOTMPDIR unset (t.TempDir uses GOTMPDIR when it is set)", where, fs, e))
+	if e == unix.EACCES || e == unix.EPERM {
+		problems = append(problems, fmt.Sprintf("%s: not writable by the test user (uid %d): %v", where, euid, e))
+	} else if e != nil {
+		problems = append(problems, fmt.Sprintf("%s: the %s filesystem does not support O_TMPFILE (%v). The host journals publish records through an O_TMPFILE inode and linkat, so their fixtures cannot run here; use a directory on tmpfs, ext4 or XFS (t.TempDir uses GOTMPDIR instead of TMPDIR when it is set)", where, fs, e))
 	} else {
 		unix.Close(fd)
 	}
@@ -175,18 +207,24 @@ func TestHostruntimeTestEnvironmentNamesProblems(t *testing.T) {
 	if e := os.Mkdir(inner, 0o700); e != nil {
 		t.Fatal(e)
 	}
-	problems := strings.Join(tempDirProblems("TMPDIR", inner, os.Geteuid()), "\n")
+	problems := strings.Join(fixtureDirProblems("TMPDIR", inner, os.Geteuid()), "\n")
 	if !strings.Contains(problems, writable+" has mode 01777") || !strings.Contains(problems, "checkpoint store requires exact protected artifacts") {
 		t.Fatalf("writable ancestor not named: %q", problems)
 	}
-	if p := strings.Join(tempDirProblems("TMPDIR", dir, os.Geteuid()), "\n"); p != "" {
+	if p := strings.Join(fixtureDirProblems("TMPDIR", dir, os.Geteuid()), "\n"); p != "" {
 		t.Fatalf("the accepted test directory is reported: %q", p)
+	}
+	if p := strings.Join(fixtureDirProblems("HOME", filepath.Join(dir, "nonexistent"), os.Geteuid()), "\n"); !strings.HasPrefix(p, "HOME="+filepath.Join(dir, "nonexistent")+": no such file") {
+		t.Fatalf("missing home not named: %q", p)
+	}
+	if p := strings.Join(fixtureDirProblems("HOME", "", os.Geteuid()), "\n"); !strings.Contains(p, "HOME is not set") {
+		t.Fatalf("unset home not named: %q", p)
 	}
 	link := filepath.Join(dir, "link")
 	if e := os.Symlink(dir, link); e != nil {
 		t.Fatal(e)
 	}
-	if p := strings.Join(tempDirProblems("TMPDIR", filepath.Join(link, "shared"), os.Geteuid()), "\n"); !strings.Contains(p, link+" is a symlink") {
+	if p := strings.Join(fixtureDirProblems("TMPDIR", filepath.Join(link, "shared"), os.Geteuid()), "\n"); !strings.Contains(p, link+" is a symlink") {
 		t.Fatalf("symlinked ancestor not named: %q", p)
 	}
 }
