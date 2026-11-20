@@ -297,9 +297,7 @@ func TestM5HelperCloseAfterTransition(t *testing.T) {
 			mf := newM5Fixture(t)
 			mf.host.lab.helperClose = d
 			_, err := mf.apply(mf.mustPlan())
-			if err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-				t.Fatalf("apply: %v", err)
-			}
+			refusedHelperClose(t, err, d)
 			if ok, _ := exists(mf.env.path(StateDir + "/" + stepsDirName + "/" + stepHelperStop + ".done.json")); ok {
 				t.Fatal("refused helper stop recorded done")
 			}
@@ -316,18 +314,16 @@ func TestM5HelperCloseAfterTransition(t *testing.T) {
 			mf := newM5Fixture(t)
 			sha := mf.mustPlan()
 			mf.host.lab.helperClose = d
-			if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-				t.Fatalf("apply: %v", err)
-			}
+			_, err := mf.apply(sha)
+			refusedHelperClose(t, err, d)
 			if err := mf.host.Systemctl(context.Background(), "reset-failed", HelperUnit); err != nil {
 				t.Fatal(err)
 			}
 			if got := mf.host.lab.details[HelperUnit]; got.Result != "success" || got.ExecMainStatus != d.ExecMainStatus {
 				t.Fatalf("fake reset-failed %+v", got)
 			}
-			if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-				t.Fatalf("a reset unaccepted exit accepted: %v", err)
-			}
+			_, err = mf.apply(sha)
+			refusedHelperClose(t, err, d)
 		})
 	}
 	t.Run("crash after the close record keeps the clean form", func(t *testing.T) {
@@ -385,10 +381,22 @@ func TestM5HelperCloseAfterTransition(t *testing.T) {
 		zero.TransitionAttempts, zero.LifecycleCleanup, zero.LifecycleCollection, zero.Preparations = 0, 0, 0, 0
 		mf.spec.Transition, mf.host.lab.transition = zero, zero
 		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
-		if _, err := mf.apply(mf.mustPlan()); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-			t.Fatalf("apply: %v", err)
-		}
+		_, err := mf.apply(mf.mustPlan())
+		refusedHelperClose(t, err, mf.host.lab.helperClose)
 	})
+}
+
+// refusedHelperClose: a refused helper close names the escalation, and names
+// the helper's close error exactly when the helper exited with status 1 (also
+// after reset-failed, which keeps the status).
+func refusedHelperClose(t *testing.T, err error, d UnitDetail) {
+	t.Helper()
+	if err == nil || !strings.Contains(err.Error(), "unaccepted form") || !strings.Contains(err.Error(), "stop and escalate") {
+		t.Fatalf("apply: %v", err)
+	}
+	if closeErr := d.ExecMainCode == 1 && d.ExecMainStatus == 1; strings.Contains(err.Error(), "close error, exit status 1") != closeErr {
+		t.Fatalf("close error named %v for %+v: %v", !closeErr, d, err)
+	}
 }
 
 // TestM5ApplyResumesAfterCrash: an interruption at every point of the lab

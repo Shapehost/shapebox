@@ -683,7 +683,11 @@ func (e *Env) helperClose(ctx context.Context, sha string) (string, error) {
 // (stopCheckpointLocked reads the successor projection): the K.3-cleaned
 // lineage r4 tears down closes with status 0. An unsettled transition or a
 // claimed resume still makes the helper exit with status 1 (recovery
-// required), and that is refused like any other unexpected exit.
+// required), and that is refused like any other unexpected exit. So is a
+// lineage settled through a failure path (a terminal, ambiguous or
+// never-launched transition family): hostruntime's transitionHistorySettled
+// keeps that shutdown at status 1. r4 does not tear such a state down; the
+// refusal names the escalation (the runbook's stop table).
 func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 	h, err := e.m5Host()
 	if err != nil {
@@ -701,7 +705,12 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 		return "clean", nil
 	}
 	b, _ := json.Marshal(d)
-	return "", fmt.Errorf("helper ended its stop in an unaccepted form %s/%s %s", u.ActiveState, u.SubState, b)
+	hint := ""
+	if d.ExecMainCode == 1 && d.ExecMainStatus == 1 {
+		// Also after an operator's reset-failed (Result=success, status kept).
+		hint = " (the helper's close error, exit status 1: recovery required, an unsettled transition, a claimed resume or a failure-path transition family)"
+	}
+	return "", fmt.Errorf("helper ended its stop in an unaccepted form %s/%s %s%s; r4 tears down only a helper that closed cleanly: stop and escalate (a separate reviewed decision), do not reset-failed and rerun", u.ActiveState, u.SubState, b, hint)
 }
 
 // m5Finish verifies the lab stack is gone and builds the receipt section.
