@@ -435,6 +435,19 @@ class Pass(unittest.TestCase):
         self.assertLess(copy, rehash)
         self.assertLess(check, src.index('exec ssh'))
 
+    def test_runbook_pin_rows_match_file_bytes(self):
+        root = LAB.parent.parent
+        runbook = (root / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
+        section = runbook[runbook.index('## Pins of the committed M5 files'):]
+        section = section[:section.index('\n## ', 5)]
+        rows = dict(re.findall(r'^\| `(scripts/lab/m5_parent_capacity[^`]*|scripts/lab/test_m5_parent_capacity\.py)`'
+                               r'[^|]*\| `([^`]+)` \|$', section, re.M))
+        self.assertEqual(set(rows), {'scripts/lab/m5_parent_capacity.sh', 'scripts/lab/m5_parent_capacity/observe.py',
+                                     'scripts/lab/m5_parent_capacity/README.md', 'scripts/lab/test_m5_parent_capacity.py'})
+        for path, value in rows.items():
+            if value != '<pinned at merge>':
+                self.assertEqual(value, sha(root / path), path)
+
     def test_wrapper_parses_under_bash_32(self):
         r = subprocess.run([BASH, '-n', str(WRAPPER)], capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stderr)
