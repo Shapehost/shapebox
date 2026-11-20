@@ -3,12 +3,15 @@ package m3teardown
 import (
 	"context"
 	"errors"
+	"fmt"
 )
 
 // TransitionState is one read-only REPEATABLE READ snapshot of the
 // checkpoint transition, resume retirement and resume disposal rows. r4
 // requires it to equal the installation's recorded lifecycle exactly: every
-// row complete, every grant and preparation expired, every checkpoint retired.
+// row complete, every grant and preparation expired, every checkpoint retired
+// (transitionSettled, whatever the pin says), and no G18 cancellation
+// (migration 0068) at all (transitionCanceled: escalation, see M.0).
 type TransitionState struct {
 	Checkpoints             int `json:"checkpoints"`
 	CheckpointsNotRetired   int `json:"checkpoints_not_retired"`
@@ -28,6 +31,11 @@ type TransitionState struct {
 	GrantsUnexpired         int `json:"execution_grants_unexpired"`
 	Preparations            int `json:"preparations"`
 	PreparationsUnexpired   int `json:"preparations_unexpired"`
+	// G18 (migration 0068): checkpoint_transition_cancellations rows and
+	// machine incarnations marked transition_canceled_at. r4 tears down no
+	// installation that holds either (escalation).
+	TransitionCancellations int `json:"transition_cancellations"`
+	IncarnationsCanceled    int `json:"incarnations_transition_canceled"`
 }
 
 // transitionQuery reads TransitionState. It issues no write.
@@ -49,8 +57,42 @@ const transitionQuery = `SELECT json_build_object(
  'owner_observations_incomplete', (SELECT count(*) FROM checkpoint_transition_owner_observations WHERE completed_at IS NULL),
  'execution_grants_unexpired', (SELECT count(*) FROM checkpoint_transition_execution_grants WHERE expires_at>clock_timestamp()),
  'preparations', (SELECT count(*) FROM checkpoint_transition_preparations),
- 'preparations_unexpired', (SELECT count(*) FROM checkpoint_transition_preparations WHERE expires_at>clock_timestamp())
+ 'preparations_unexpired', (SELECT count(*) FROM checkpoint_transition_preparations WHERE expires_at>clock_timestamp()),
+ 'transition_cancellations', (SELECT count(*) FROM checkpoint_transition_cancellations),
+ 'incarnations_transition_canceled', (SELECT count(*) FROM machine_incarnations WHERE transition_canceled_at IS NOT NULL)
 )`
+
+// transitionCanceled refuses a database that records a G18 cancellation. A
+// canceled attempt keeps completed_at NULL for ever (0068 refuses a result),
+// and the runbook runs no second chain after an admission, so a cancellation
+// leaves a lineage r4 does not bind: teardown after it is its own reviewed
+// decision (docs/runbooks/m5-rev-s-review.md R3).
+func transitionCanceled(t TransitionState) error {
+	if t.TransitionCancellations != 0 || t.IncarnationsCanceled != 0 {
+		return fmt.Errorf("refusing: the database records a G18 transition cancellation (%d cancellation(s), %d canceled incarnation(s)); teardown after checkpoint-transition-cancel is outside r4: stop and escalate (runbook M.0, stop table row admitted_not_launched), do not give M5-H6(h)", t.TransitionCancellations, t.IncarnationsCanceled)
+	}
+	return nil
+}
+
+// transitionSettled is M.0's "every row complete", checked on the snapshot
+// itself so that no pin can admit an open row: an incomplete transition
+// attempt, lifecycle row, owner observation, resume retirement or disposal,
+// an unexpired grant or preparation, or a checkpoint that is not retired.
+func transitionSettled(t TransitionState) error {
+	open := []struct {
+		name string
+		n    int
+	}{{"transition_attempts_incomplete", t.TransitionAttemptsOpen}, {"lifecycle_incomplete", t.LifecycleOpen},
+		{"owner_observations_incomplete", t.OwnerObservationsOpen}, {"resume_retirements_incomplete", t.ResumeRetirementsOpen},
+		{"resume_disposals_incomplete", t.ResumeDisposalsOpen}, {"execution_grants_unexpired", t.GrantsUnexpired},
+		{"preparations_unexpired", t.PreparationsUnexpired}, {"checkpoints_not_retired", t.CheckpointsNotRetired}}
+	for _, o := range open {
+		if o.n != 0 {
+			return fmt.Errorf("refusing: the transition lifecycle is not settled: %s=%d", o.name, o.n)
+		}
+	}
+	return nil
+}
 
 const transitionSQL = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;\n" + transitionQuery + ";\nCOMMIT;\n"
 

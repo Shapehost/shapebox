@@ -401,9 +401,29 @@ class SQLShape(Relocated):
         _, sql = self.check('observe-holds.sh', REQUIRED['observe-holds.sh'], 'machine', MACHINE)
         for section in ('MACHINE', 'MACHINE-RESERVATION', 'CHECKPOINTS', 'CHECKPOINT-RESERVATIONS', 'COLD-SOURCES', 'ATTEMPTS',
                         'COPY-RELEASES', 'RETIREMENTS', 'RETIREMENT-EXECUTIONS', 'DISPOSALS', 'DISPOSAL-EXECUTIONS',
-                        'TRANSITION-PREPARATIONS', 'TRANSITION-POLICIES', 'TRANSITION-ATTEMPTS', 'TRANSITION-GRANTS',
-                        'TRANSITION-LIFECYCLE', 'TRANSITION-OWNER-OBSERVATIONS', 'OPEN-HOLDS', 'NODE-HOLDS'):
+                        'TRANSITION-PREPARATIONS', 'TRANSITION-POLICIES', 'TRANSITION-ATTEMPTS', 'TRANSITION-CANCELLATIONS',
+                        'TRANSITION-GRANTS', 'TRANSITION-LIFECYCLE', 'TRANSITION-OWNER-OBSERVATIONS', 'OPEN-HOLDS', 'NODE-HOLDS'):
             self.assertIn('\\echo ===%s\n' % section, sql)
+        # G18 (migration 0068): the cancellation, the canceled incarnation and the launch preparation's
+        # expiry (the O1 wait of the admitted_not_launched row) are shown; the record only as named fields.
+        m0068 = (ROOT / 'migrations/0068_checkpoint_transition_cancellation.sql').read_text()
+        for name in ('CREATE TABLE checkpoint_transition_cancellations (', 'ADD COLUMN transition_canceled_at timestamptz',
+                     'ADD COLUMN admitted_from jsonb'):
+            self.assertIn(name, m0068)
+        attempts = [l for l in sql.splitlines() if l.startswith('SELECT t.operation_id AS transition_op')][0]
+        for column in ("t.preparation_request->>'expires_at' AS launch_preparation_expires_at",
+                       '(t.preparation_request IS NOT NULL) AS launch_preparation_issued',
+                       'EXISTS (SELECT 1 FROM checkpoint_transition_cancellations x WHERE x.resume_operation_id = t.operation_id) AS canceled'):
+            self.assertIn(column, attempts)
+        cancels = [l for l in sql.splitlines() if l.startswith('SELECT x.operation_id AS cancel_op')][0]
+        for column in ("x.record->>'outcome' AS outcome", "x.record->>'preparation_issued' AS preparation_issued",
+                       "x.record->>'canceled_at' AS canceled_at", 'i.transition_canceled_at FROM machine_incarnations i',
+                       "WHERE a.machine_id = :'machine'"):
+            self.assertIn(column, cancels)
+        self.assertNotIn('x.record AS', cancels)
+        self.assertNotIn('t.preparation_request AS', attempts)
+        # The CP's launch-preparation lifetime the O1 wait is bound by (9 minutes).
+        self.assertIn('ExpiresAt: now.Add(9 * time.Minute)}', (ROOT / 'internal/machines/checkpoint_transition_delivery.go').read_text())
         # The attempt-copy hold is the product's admission accounting, verbatim in substance.
         store = (ROOT / 'internal/machines/store.go').read_text()
         for predicate in ('NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL)',

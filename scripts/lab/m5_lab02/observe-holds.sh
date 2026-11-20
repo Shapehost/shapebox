@@ -1,7 +1,7 @@
 # lab02 QGA payload (read-only): one machine's capacity holds and checkpoint,
 # resume-retirement, disposal and transition rows for the M5 installed transition
-# (docs/runbooks/m5-lab02-installed-transition.md, E.4, F.5, G, I.4, J.3, K.2, K.3
-# and the report's hold table). Prepend:
+# (docs/runbooks/m5-lab02-installed-transition.md, E.4, F.5, G, I.4, J.3, K.2, K.3,
+# the admitted_not_launched settlement and the report's hold table). Prepend:
 #   MACHINE=<32 hex>   the machine ID from E.1
 # Optional:
 #   DB=ac_m3_<12 hex> | ac_m5_<12 hex>   the product database (the cp-prepare
@@ -19,9 +19,13 @@
 # receipts, commands, requests, results, executions, evidence, grants and request
 # keys appear only as presence booleans or as named scalar fields (the retry
 # ownership's version, revision, phase and attempt count; the transition policy's
-# helper hashes, contract, audit digest and window; TRANSITION-POLICIES lists the
+# helper hashes, contract, audit digest and window; a transition attempt's launch
+# preparation expiry and whether its admission was recorded; a G18 cancellation's
+# outcome, preparation_issued, canceled_at, restored state, released copy MiB and
+# its incarnation's transition_canceled_at, in TRANSITION-CANCELLATIONS and the
+# attempts' canceled column, migration 0068); TRANSITION-POLICIES lists the
 # policies the machine's preparations name and every policy created in the last
-# two days, so I.1 can be checked before a preparation exists). The machine ID
+# two days, so I.1 can be checked before a preparation exists. The machine ID
 # reaches SQL only as a psql variable.
 # Output is bounded (400 lines of 400 characters). It writes nothing.
 set -u
@@ -78,7 +82,9 @@ SELECT p.id AS preparation, p.checkpoint_id AS checkpoint, p.node_id AS node, p.
 \echo ===TRANSITION-POLICIES
 SELECT o.id AS policy, o.pool, o.policy_sha256, o.created_at, o.policy->>'source_helper_sha256' AS source_helper, o.policy->>'target_helper_sha256' AS target_helper, o.policy->>'not_before' AS not_before, o.policy->>'expires_at' AS expires_at, o.policy->>'allow_cgroup_recreation' AS cgroup_recreation, o.policy->>'contract' AS contract, o.policy->>'audit_evidence_sha256' AS audit_evidence, (SELECT r.revoked_at FROM checkpoint_transition_policy_revocations r WHERE r.policy_id = o.id) AS revoked_at FROM checkpoint_transition_policies o WHERE o.id IN (SELECT p.policy_id FROM checkpoint_transition_preparations p WHERE p.machine_id = :'machine') OR o.created_at > now() - interval '2 days' ORDER BY o.created_at LIMIT 20;
 \echo ===TRANSITION-ATTEMPTS
-SELECT t.operation_id AS transition_op, t.preparation_id AS preparation, t.policy_id AS policy, t.transition_id, t.completed_at, (t.result IS NOT NULL) AS completed FROM checkpoint_transition_attempts t JOIN checkpoint_transition_preparations p ON p.id = t.preparation_id WHERE p.machine_id = :'machine' ORDER BY t.operation_id LIMIT 20;
+SELECT t.operation_id AS transition_op, t.preparation_id AS preparation, t.policy_id AS policy, t.transition_id, t.completed_at, (t.result IS NOT NULL) AS completed, (t.preparation_request IS NOT NULL) AS launch_preparation_issued, t.preparation_request->>'expires_at' AS launch_preparation_expires_at, (t.admitted_from IS NOT NULL) AS admission_recorded, EXISTS (SELECT 1 FROM checkpoint_transition_cancellations x WHERE x.resume_operation_id = t.operation_id) AS canceled FROM checkpoint_transition_attempts t JOIN checkpoint_transition_preparations p ON p.id = t.preparation_id WHERE p.machine_id = :'machine' ORDER BY t.operation_id LIMIT 20;
+\echo ===TRANSITION-CANCELLATIONS
+SELECT x.operation_id AS cancel_op, x.resume_operation_id AS transition_op, x.checkpoint_id AS checkpoint, x.command_sha256, x.acknowledgement, x.created_at, x.record->>'outcome' AS outcome, x.record->>'preparation_issued' AS preparation_issued, x.record->>'canceled_at' AS canceled_at, x.record->>'restored_state' AS restored_state, x.record->>'released_copy_disk_mib' AS released_copy_disk_mib, (SELECT i.transition_canceled_at FROM machine_incarnations i WHERE i.operation_id = x.resume_operation_id) AS incarnation_canceled_at FROM checkpoint_transition_cancellations x JOIN checkpoint_resume_attempts a ON a.operation_id = x.resume_operation_id WHERE a.machine_id = :'machine' ORDER BY x.created_at LIMIT 20;
 \echo ===TRANSITION-GRANTS
 SELECT x.operation_id AS transition_op, x.execution_sha256, x.authorized_at, x.expires_at FROM checkpoint_transition_execution_grants x WHERE x.operation_id IN (SELECT a.operation_id FROM checkpoint_resume_attempts a WHERE a.machine_id = :'machine') ORDER BY x.authorized_at LIMIT 20;
 \echo ===TRANSITION-LIFECYCLE
