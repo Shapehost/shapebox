@@ -131,7 +131,10 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		}
 		u.MainPID = 0
 		if h.lab != nil && unit == HelperUnit && h.lab.helperClose != (UnitDetail{}) {
-			u.ActiveState, u.SubState = "failed", "failed"
+			// Like systemd, only an unsuccessful Result leaves the unit failed.
+			if h.lab.helperClose.Result != "success" {
+				u.ActiveState, u.SubState = "failed", "failed"
+			}
 			h.lab.details[HelperUnit] = h.lab.helperClose
 		}
 		h.units[unit] = u

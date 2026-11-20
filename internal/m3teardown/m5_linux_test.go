@@ -265,27 +265,33 @@ func TestM5PlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	}
 }
 
-// TestM5HelperCloseErrorAfterTransition: the helper's shutdown reports the
-// G15 close error after a transition (exit status 1); r4 accepts exactly that
-// form when the database records a transition, and refuses a killed helper
-// and the close error without a transition.
-func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
-	t.Run("accepted", func(t *testing.T) {
+// TestM5HelperCloseAfterTransition: since #498 the helper's shutdown after a
+// settled transition is clean (exit status 0), so r4 accepts only that form.
+// The close error a helper reports over an unsettled transition or a claimed
+// resume (exit status 1, recovery required) is refused like a killed helper,
+// with or without a transition in the database, before and after an
+// operator's reset-failed; a close record of the old exit-1 form is refused.
+func TestM5HelperCloseAfterTransition(t *testing.T) {
+	t.Run("clean exit after a transition", func(t *testing.T) {
 		mf := newM5Fixture(t)
-		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
+		if mf.spec.Transition.TransitionAttempts == 0 || mf.host.lab.transition.TransitionAttempts == 0 {
+			t.Fatal("fixture records no transition")
+		}
+		mf.host.lab.helperClose = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 0}
 		r, err := mf.apply(mf.mustPlan())
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r.M5.HelperClose != "close_error_after_transition" || mf.host.resets[HelperUnit] == 0 {
-			t.Fatalf("helper close %q resets %d", r.M5.HelperClose, mf.host.resets[HelperUnit])
+		if r.M5.HelperClose != "clean" {
+			t.Fatalf("helper close %q", r.M5.HelperClose)
 		}
 	})
 	for name, d := range map[string]UnitDetail{
-		"SIGTERM death systemd counts as success": {Result: "success", ExecMainCode: 2, ExecMainStatus: 15},
-		"killed by a signal":                      {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
-		"stop timeout":                            {Result: "timeout", ExecMainCode: 2, ExecMainStatus: 9},
-		"other exit status":                       {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 3},
+		"close error after a transition (exit status 1)": {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1},
+		"SIGTERM death systemd counts as success":        {Result: "success", ExecMainCode: 2, ExecMainStatus: 15},
+		"killed by a signal":                             {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
+		"stop timeout":                                   {Result: "timeout", ExecMainCode: 2, ExecMainStatus: 9},
+		"other exit status":                              {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mf := newM5Fixture(t)
@@ -297,29 +303,36 @@ func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
 			if ok, _ := exists(mf.env.path(StateDir + "/" + stepsDirName + "/" + stepHelperStop + ".done.json")); ok {
 				t.Fatal("refused helper stop recorded done")
 			}
+			if ok, _ := exists(mf.env.path(mf.env.stepFile(stepHelperStop, "close"))); ok {
+				t.Fatal("refused helper stop recorded a close form")
+			}
 		})
 	}
-	t.Run("killed, then reset-failed by an operator", func(t *testing.T) {
+	for name, d := range map[string]UnitDetail{
+		"killed, then reset-failed by an operator":      {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
+		"close error, then reset-failed by an operator": {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			mf := newM5Fixture(t)
+			sha := mf.mustPlan()
+			mf.host.lab.helperClose = d
+			if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+				t.Fatalf("apply: %v", err)
+			}
+			if err := mf.host.Systemctl(context.Background(), "reset-failed", HelperUnit); err != nil {
+				t.Fatal(err)
+			}
+			if got := mf.host.lab.details[HelperUnit]; got.Result != "success" || got.ExecMainStatus != d.ExecMainStatus {
+				t.Fatalf("fake reset-failed %+v", got)
+			}
+			if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+				t.Fatalf("a reset unaccepted exit accepted: %v", err)
+			}
+		})
+	}
+	t.Run("crash after the close record keeps the clean form", func(t *testing.T) {
 		mf := newM5Fixture(t)
 		sha := mf.mustPlan()
-		mf.host.lab.helperClose = UnitDetail{Result: "signal", ExecMainCode: 2, ExecMainStatus: 9}
-		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-			t.Fatalf("apply: %v", err)
-		}
-		if err := mf.host.Systemctl(context.Background(), "reset-failed", HelperUnit); err != nil {
-			t.Fatal(err)
-		}
-		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || d.ExecMainStatus != 9 {
-			t.Fatalf("fake reset-failed %+v", d)
-		}
-		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
-			t.Fatalf("a reset signal death accepted: %v", err)
-		}
-	})
-	t.Run("crash after the reset keeps the close error", func(t *testing.T) {
-		mf := newM5Fixture(t)
-		sha := mf.mustPlan()
-		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
 		hit := false
 		mf.env.Fault = func(p string) error {
 			if p == stepHelperStop+":after-gone" && !hit {
@@ -331,16 +344,39 @@ func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
 		if _, err := mf.apply(sha); err == nil || !hit {
 			t.Fatalf("crash not reached: %v", err)
 		}
-		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || mf.host.resets[HelperUnit] == 0 {
-			t.Fatalf("helper not reset before the crash %+v", d)
-		}
 		mf.env.Fault = nil
 		r, err := mf.apply(sha)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if r.M5.HelperClose != "close_error_after_transition" {
+		if r.M5.HelperClose != "clean" {
 			t.Fatalf("helper close %q", r.M5.HelperClose)
+		}
+	})
+	t.Run("a close record of the old exit-1 form is refused", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		hit := false
+		mf.env.Fault = func(p string) error {
+			if p == stepHelperStop+":after-gone" && !hit {
+				hit = true
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !hit {
+			t.Fatalf("crash not reached: %v", err)
+		}
+		mf.env.Fault = nil
+		raw, err := json.Marshal(stepRecord{sha, stepHelperStop, json.RawMessage(`"close_error_after_transition"`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(mf.env.path(mf.env.stepFile(stepHelperStop, "close")), raw, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = mf.apply(sha); err == nil || !strings.Contains(err.Error(), "helper close record is malformed") {
+			t.Fatalf("old exit-1 close record accepted: %v", err)
 		}
 	})
 	t.Run("close error without a transition", func(t *testing.T) {

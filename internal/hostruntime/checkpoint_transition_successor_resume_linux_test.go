@@ -362,6 +362,25 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	if active, r := c.usage(t); active != 0 || r != (fleetResources{}) {
 		t.Fatal("cleaned machine still accounted", active, r)
 	}
+	// Teardown r4 (G10) stops the helper after K.3 and refuses any exit but
+	// status 0: the service shutdown over the cleaned lineage, live and after
+	// a restart, must close without a recovery error.
+	if m.session != nil {
+		t.Fatal("session left after K.3")
+	}
+	m.mu.Lock()
+	err = m.stopLocked()
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal("helper shutdown after K.3 cleanup", err)
+	}
+	c.reopened(t)
+	m.mu.Lock()
+	err = m.stopLocked()
+	m.mu.Unlock()
+	if err != nil {
+		t.Fatal("restarted helper shutdown after K.3 cleanup", err)
+	}
 }
 
 // Settlement is exactly the successor suspend edge. Every other transition
