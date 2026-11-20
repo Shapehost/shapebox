@@ -276,7 +276,7 @@ class RelocatedMinimal(Relocated):
             self.at(path).mkdir(parents=True)
             self.assert_refused(self.send5('minimal-admission.sh', self.values), 'installation path present: %s%s\n' % (self.root, path))
             self.at(path).rmdir()
-        image = self.write(self.at('/opt/agents-cloud-lab/m5-workspace-fs/workspace.xfs'), '')
+        image = self.write(self.at('/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs'), '')
         self.assert_refused(self.send5('minimal-admission.sh', self.values), 'installation path present')
         image.unlink()
         self.assert_refused(self.send5('minimal-admission.sh', self.values, FAKE_LOADSTATE='loaded'), 'unit loaded')

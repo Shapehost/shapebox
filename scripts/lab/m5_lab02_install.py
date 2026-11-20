@@ -11,7 +11,8 @@ not run the product installer, issue tickets, create users or start workloads.
 
 Subcommands, in order:
   preflight      read-only observation of every path, account, port and size used here
-  data-fs        the lab-owned XFS: a fully allocated image file, mkfs.xfs (reflink),
+  data-fs        the lab-owned XFS: a fully allocated image file on lab02's data XFS
+                 (SHARED/lab-m5-workspace-fs, M5-H11), mkfs.xfs (reflink),
                  a loop device with discard disabled, mounted rw,prjquota at DATA
                  (no project or quota of its own), then the pinned candidate's
                  root.ext4/data.ext4 copied onto it
@@ -94,19 +95,25 @@ INPUT = Path('/etc/agents-cloud-input')
 INPUT_BIN = Path('/opt/agents-cloud-input')
 SERVICES_ETC = Path('/etc/agents-cloud-services')
 SERVICES_OPT = Path('/opt/agents-cloud-services')
-# lab02's shared data filesystem: the minimal candidate build and the kernel.
+# lab02's shared data filesystem (/dev/vdb XFS): the minimal candidate build, the kernel
+# and, since M5-H11, the lab image.
 SHARED = Path('/var/lib/agents-cloud')
 LINUX_IMAGES = SHARED / 'linux-images'          # build-linux-rootfs.sh base directory
 KERNEL = SHARED / 'artifacts' / 'vmlinux-6.1.155'
 KERNEL_SHA = 'e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2'
 # The lab-owned filesystem, shared with the G4 fault pair (PR #483,
-# scripts/lab/m5_lab02/fault-quota-*.sh): a fully allocated image under the lab
-# directory, mounted rw,prjquota at DATA, which is also the installer data_dir.
-# The workspace is DATA/workspace, exactly #483's WS. It cannot itself be the mount
-# point: ValidateRuntimeWorkspace refuses a workspace equal to the data directory
-# or on another mount than it.
+# scripts/lab/m5_lab02/fault-quota-*.sh): a fully allocated image, mounted
+# rw,prjquota at DATA, which is also the installer data_dir. The workspace is
+# DATA/workspace, exactly #483's WS. It cannot itself be the mount point:
+# ValidateRuntimeWorkspace refuses a workspace equal to the data directory or on
+# another mount than it.
+# M5-H11 (decided 2026-11-20, no new host disk): the image lives on lab02's existing
+# data XFS (SHARED, /dev/vdb), in a lab-named directory beside DATA and outside every
+# product directory (service-*, linux-images, artifacts, desktop-images, m3-*, the
+# .recovery-* anchors). data-fs creates and journals that directory; the root ext4
+# under /opt/agents-cloud-lab cannot hold the 64 GiB image.
 LAB_DIR = Path('/opt/agents-cloud-lab')
-LAB_IMAGE_DIR = LAB_DIR / 'm5-workspace-fs'
+LAB_IMAGE_DIR = SHARED / 'lab-m5-workspace-fs'
 LAB_IMAGE = LAB_IMAGE_DIR / 'workspace.xfs'
 # mkfs.xfs refuses a label over 12 bytes (xfsprogs 6.6, lab02's Ubuntu 24.04), and it
 # would do so only after the image is allocated; data-fs checks the length first.
@@ -221,7 +228,10 @@ LAB_IMAGE_SIZES = {'root.ext4': 2 << 30, 'data.ext4': 1 << 30}  # the minimal ma
 LAB_IMAGE_FILES_MIB = sum(LAB_IMAGE_SIZES.values()) >> 20      # both copies on the lab filesystem
 STATE_MARGIN_MIB = 1024                                     # journals, state, provenance
 XFS_OVERHEAD_PERCENT = 3
-HOST_FREE_FLOOR_MIB = 16384                                 # left free on LAB_DIR's filesystem after the image
+# Left free on lab02's data XFS (SHARED) after the image: that filesystem also holds
+# the source candidates, the kernel and the M3 recovery anchors, and later writes there
+# (a candidate build, logs of other lab work) must not fill it.
+HOST_FREE_FLOOR_MIB = 16384
 LAB_TOOLS = ('mkfs.xfs', 'losetup', 'mount', 'xfs_quota', 'xfs_info', 'xfs_io')
 TLS_DAYS = 90
 SHA = re.compile(r'^[0-9a-f]{64}$')
@@ -837,6 +847,17 @@ def protected_ancestors(path):
         p = p.parent
 
 
+def shared_fs():
+    """lab02's data XFS, where the lab image lives (M5-H11): exactly one rw XFS mount
+    at SHARED. Refuses anything else before any change, so the image never lands on
+    the root filesystem."""
+    mounts = mounts_at(SHARED)
+    require(len(mounts) == 1, '%s must carry exactly one mount (lab02\'s data XFS)' % SHARED)
+    mount = mounts[0]
+    require(mount['fstype'] == 'xfs' and 'rw' in mount['mount_options'], '%s is not lab02\'s data XFS mounted rw' % SHARED)
+    return {'mount_point': str(SHARED), 'mount_id': mount['mount_id'], 'source': mount['source'], 'fstype': mount['fstype']}
+
+
 def fully_allocated(path, size):
     info = os.stat(path)
     return stat.S_ISREG(info.st_mode) and info.st_size == size and info.st_blocks * 512 >= size
@@ -945,16 +966,16 @@ def data_fs(_args):
     for name in LAB_TOOLS:
         require(shutil.which(name), 'missing tool: ' + name)
     require(re.fullmatch(r'[a-z0-9-]{1,%d}' % XFS_LABEL_MAX, FS_LABEL), 'filesystem label must be 1 to %d bytes' % XFS_LABEL_MAX)
-    info = os.lstat(LAB_DIR)
-    require(stat.S_ISDIR(info.st_mode) and info.st_uid == ROOT_UID and not stat.S_IMODE(info.st_mode) & 0o022, 'lab directory is not a protected root directory')
-    protected_ancestors(LAB_IMAGE_DIR)
+    shared = shared_fs()
+    protected_ancestors(LAB_IMAGE_DIR)   # starts at SHARED, the data XFS root
     protected_ancestors(DATA)
     size = lab_image_mib() << 20
-    host = os.statvfs(LAB_DIR)
-    require(host.f_bavail * host.f_frsize >= size + (HOST_FREE_FLOOR_MIB << 20), 'host filesystem lacks the lab image plus its floor')
+    host = os.statvfs(SHARED)
+    require(host.f_bavail * host.f_frsize >= size + (HOST_FREE_FLOOR_MIB << 20), 'the data XFS lacks the lab image plus its floor')
     root_sha, data_sha, manifest_sha = candidate_pins()
     start_boot = boot_id()
     mkdir(LAB_IMAGE_DIR, 0o700)
+    require(os.stat(LAB_IMAGE_DIR).st_dev == os.stat(SHARED).st_dev, 'the image directory is not on the data XFS')
     allocate_image(LAB_IMAGE, size)
     journal('mkfs', LAB_IMAGE, label=FS_LABEL, options='-K -m reflink=1,crc=1')
     run('mkfs.xfs', '-q', '-K', '-m', 'reflink=1,crc=1', '-L', FS_LABEL, LAB_IMAGE, timeout=600)
@@ -988,7 +1009,7 @@ def data_fs(_args):
                                    source_candidate=str(source), candidate_manifest_sha256=manifest_sha,
                                    lab_images={str(lab_candidate_dir() / 'root.ext4'): root_sha, str(lab_candidate_dir() / 'data.ext4'): data_sha},
                                    need_mib=data_fs_need_mib(), free_bytes_after_images=after.f_bavail * after.f_frsize,
-                                   host_free_bytes_before=host.f_bavail * host.f_frsize))
+                                   image_filesystem=shared, data_xfs_free_bytes_before=host.f_bavail * host.f_frsize))
 
 
 # ---- node inputs ---------------------------------------------------------
@@ -1239,8 +1260,13 @@ def preflight_fit():
 
 def preflight(_args):
     check_host()
-    shared = os.statvfs(LAB_DIR)
     image = lab_image_mib() << 20
+    try:
+        image_fs = shared_fs()
+        stats = os.statvfs(SHARED)
+        free = stats.f_bavail * stats.f_frsize
+    except Refused as error:
+        image_fs, free = {'refused': str(error)}, None
     out = {'boot_id': boot_id(), 'port_free': port_free(PORT), 'pins_missing': missing_pins(),
            'paths_present': sorted(str(p) for p in CP_PATHS + NODE_PATHS + ROUTE_PATHS + LAB_PATHS + (STATE,) if exists(p)),
            'data_mounts': mounts_at(DATA),
@@ -1250,9 +1276,9 @@ def preflight(_args):
            'ssh': run('systemctl', 'is-active', 'ssh.socket', 'ssh.service', check=False).stdout.split(),
            'postgresql': run('systemctl', 'is-active', 'postgresql@16-main.service', check=False).stdout.strip(),
            'lab_tools': {name: bool(shutil.which(name)) for name in LAB_TOOLS},
-           'host_free_bytes': shared.f_bavail * shared.f_frsize, 'lab_image_bytes': image,
+           'image_filesystem': image_fs, 'data_xfs_free_bytes': free, 'lab_image_path': str(LAB_IMAGE), 'lab_image_bytes': image,
            'host_free_floor_bytes': HOST_FREE_FLOOR_MIB << 20,
-           'lab_image_fits': shared.f_bavail * shared.f_frsize >= image + (HOST_FREE_FLOOR_MIB << 20),
+           'lab_image_fits': free is not None and free >= image + (HOST_FREE_FLOOR_MIB << 20),
            'chain_peak_mib': chain_requirements()[1], 'data_fs_need_mib': data_fs_need_mib(),
            'shape_sha256': SHAPE_SHA, 'qualification_fit_mib': preflight_fit(),
            'state_present': exists(STATE),

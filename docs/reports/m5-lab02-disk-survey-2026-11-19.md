@@ -281,6 +281,14 @@ with this measurement in place of 91,649.
 
 ### The ~80 GiB new host disk
 
+> **Outcome (20 November): this host-disk path is not used.** The user
+> re-decided M5-H11: no new host disk. The fully allocated G3 image moves to this
+> data XFS, at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. The
+> chosen minimal shape (#494) has a 65,536 MiB image, and with G3's 16 GiB floor
+> it needs 81,920 MiB of the 89,058 MiB measured here, about 7 GiB to spare
+> ([runbook](../runbooks/m5-lab02-installed-transition.md#g3-lab02-fit), PR #496).
+> The analysis below is kept as it was.
+
 Under the M5-H11 layout, the new disk is formatted ext4 and must hold the G3
 image **plus** G3's 16 GiB free floor beside it.
 
