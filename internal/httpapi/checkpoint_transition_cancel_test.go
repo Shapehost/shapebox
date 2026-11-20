@@ -35,3 +35,33 @@ func TestTransitionCancelRefusalReasonInBody(t *testing.T) {
 		})
 	}
 }
+
+// TestTransitionCancelHTTPRequiresAcknowledgement (G18, design Q11 (b)): the
+// acknowledgement is enforced by the server, not only by the CLI. The real
+// route passes the body's flag through unchanged, and the store refuses a
+// missing or false flag before any database access.
+func TestTransitionCancelHTTPRequiresAcknowledgement(t *testing.T) {
+	h := &Handler{machines: &machines.Store{}}
+	path := "/v1/projects/project/machines/" + strings.Repeat("a", 32) + "/checkpoint-transition-cancel"
+	for _, body := range []string{
+		`{"key":"cancel","checkpoint_id":"` + strings.Repeat("b", 32) + `","command_sha256":"` + strings.Repeat("c", 64) + `"}`,
+		`{"key":"cancel","checkpoint_id":"` + strings.Repeat("b", 32) + `","command_sha256":"` + strings.Repeat("c", 64) + `","acknowledge_closed_unrun":false}`,
+	} {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		if !h.checkpointTransitionRecoveryRequest(w, r, "admin") {
+			t.Fatal("cancel route not recognized")
+		}
+		if w.Code != 400 || w.Body.String() != `{"error":"invalid_request","reason":"transition_cancel_acknowledgement_required"}`+"\n" {
+			t.Fatalf("missing acknowledgement: %d %s", w.Code, w.Body.String())
+		}
+	}
+	// A non-boolean flag is not an acknowledgement either.
+	r := httptest.NewRequest("POST", path, strings.NewReader(`{"key":"cancel","checkpoint_id":"`+strings.Repeat("b", 32)+`","command_sha256":"`+strings.Repeat("c", 64)+`","acknowledge_closed_unrun":"true"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	if !h.checkpointTransitionRecoveryRequest(w, r, "admin") || w.Code != 400 {
+		t.Fatalf("string acknowledgement: %d %s", w.Code, w.Body.String())
+	}
+}

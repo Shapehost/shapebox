@@ -243,6 +243,37 @@ func TestTransitionCancelRestoresPreAdmissionState(t *testing.T) {
 			t.Fatalf("%s after cancellation: %v", name, e)
 		}
 	}
+	// The relaxed generation uniqueness holds only because an incarnation is
+	// marked canceled solely by its own recorded cancellation, once, with
+	// nothing else changed, and never inserted canceled: otherwise a live
+	// incarnation could give up its generation to a second live one.
+	for name, steps := range map[string][]string{
+		"live incarnation without a cancellation": {`UPDATE machine_incarnations SET transition_canceled_at=clock_timestamp() WHERE operation_id='` + c.PreviousOperationID + `'`},
+		"inserted canceled": {
+			`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('7',32),'` + execProject + `','x','inserted-canceled',decode(repeat('a',64),'hex'),'{}')`,
+			`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256,transition_canceled_at) VALUES(repeat('7',32),'` + machine + `','` + c.NodeID + `',repeat('7',32),999,1,'` + c.NodeGeneration + `',clock_timestamp())`,
+		},
+		"marked with another column changed": {
+			`ALTER TABLE machine_incarnations DISABLE TRIGGER machine_incarnation_transition_canceled`,
+			`UPDATE machine_incarnations SET transition_canceled_at=NULL WHERE operation_id='` + op + `'`,
+			`ALTER TABLE machine_incarnations ENABLE TRIGGER machine_incarnation_transition_canceled`,
+			`UPDATE machine_incarnations SET transition_canceled_at=clock_timestamp(),generation=generation+5 WHERE operation_id='` + op + `'`,
+		},
+	} {
+		tx, e := f.db.BeginTx(f.ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, q := range steps {
+			if _, e = tx.ExecContext(f.ctx, q); e != nil {
+				break
+			}
+		}
+		tx.Rollback()
+		if e == nil || !strings.Contains(e.Error(), "incarnation cancellation requires its recorded transition cancellation") && !strings.Contains(e.Error(), "incarnation inserted canceled") {
+			t.Fatalf("incarnation guard, %s: %v", name, e)
+		}
+	}
 	// The checkpoint is resume_retryable again: a fresh preparation and
 	// admission succeed with the canceled attempt's generation.
 	prep, _, err := f.s.PrepareCheckpointTransition(f.ctx, "admin", execProject, machine, "prep-2", f.policy, f.art, f.ev)
@@ -407,6 +438,26 @@ func TestTransitionCancelRefusals(t *testing.T) {
 		_, _, err := f.cancel("cancel", f.request())
 		wantTransitionReason(t, "fenced", err, TransitionCancelRebootFenced)
 		unchanged(t, f)
+		// The cancellation table's own fence trigger refuses the row even when
+		// the proof trigger is set aside (0068 classifies the table as
+		// carrying its own fence, not the generic one).
+		tx, err := f.db.BeginTx(f.ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer tx.Rollback()
+		for _, q := range []string{
+			`ALTER TABLE checkpoint_transition_cancellations DISABLE TRIGGER checkpoint_transition_cancellation_proof`,
+			`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES(repeat('8',32),'` + execProject + `','x','fenced-cancel',decode(repeat('a',64),'hex'),'{}')`,
+			`INSERT INTO checkpoint_transition_cancellations(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,acknowledgement,record) VALUES(repeat('8',32),'` + c.OperationID + `','` + f.r.CheckpointID + `','admin',repeat('a',64),'closed_unrun','{}')`,
+		} {
+			if _, err = tx.ExecContext(f.ctx, q); err != nil {
+				break
+			}
+		}
+		if err == nil || !strings.Contains(err.Error(), "machine reboot recovery fenced") {
+			t.Fatal("fenced cancellation row", err)
+		}
 	})
 	t.Run("database-proof", func(t *testing.T) {
 		// The insert trigger refuses a cancellation row that skips the restore

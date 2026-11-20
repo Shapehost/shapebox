@@ -133,6 +133,28 @@ func TestTransitionResumeCanceledDiscardsUnauthorizedJournal(t *testing.T) {
 				if err == nil || errors.Is(err, ErrTransitionCanceled) || len(records()) != 1 {
 					t.Fatal("untyped conflict discarded the journal", err)
 				}
+				// The discard is scoped to the exact canceled checkpoint and
+				// command: another checkpoint's or another command's record
+				// without authority (for example one whose authorization reply
+				// was lost while its grant row exists) is never touched.
+				for _, s := range records() {
+					other := s
+					other.CheckpointID = strings.Repeat("f", 32)
+					if e := client.discardCanceledTransitionJournal(other); e != nil {
+						t.Fatal(e)
+					}
+					other = s
+					other.SHA256 = strings.Repeat("f", 64)
+					if e := client.discardCanceledTransitionJournal(other); e != nil {
+						t.Fatal(e)
+					}
+					if len(records()) != 1 {
+						t.Fatal("discard reached another checkpoint's or command's record")
+					}
+					if e := client.discardCanceledTransitionJournal(s); e != nil || len(records()) != 0 {
+						t.Fatal("exact record without authority not discarded", e)
+					}
+				}
 				return
 			case "with_authority":
 				if err == nil || errors.Is(err, ErrTransitionCanceled) {

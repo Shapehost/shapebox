@@ -294,7 +294,12 @@ before 0068), `transition_reboot_fenced`, and
 fails with `ErrTransitionCanceled` and discards its own delivery record for that
 command only if it holds no authority, intent or result. A helper launch
 preparation session, if one was prepared, expires on its own (at most 9 minutes)
-and can never be executed.
+and can never be executed. The discard is scoped to that exact checkpoint
+and command; every other record is kept. A node record left for the canceled
+command (an I.5 that reached the node CLI but never obtained a grant) also
+blocks delivery of any later admission of the same checkpoint (`transition
+selection changed`) until one node CLI delivery of the canceled checkpoint and
+command hash has received `transition_canceled` and discarded it.
 
 **Unchanged.** Reboot retirement still refuses the machine: the canceled
 incarnation keeps the target generation in its history. A delivered or
