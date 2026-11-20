@@ -25,14 +25,76 @@ func transitionTestHash(v any) string {
 	h := sha256.Sum256(b)
 	return hex.EncodeToString(h[:])
 }
+
+// transitionSource is the source half of transitionPreparationFixture: a
+// qualified source generation, a suspended checkpoint and its admitted original
+// resume attempt, before any retirement. Tests that need the CP state between
+// resume admission and retirement (G4b) start here and call target after it.
+type transitionSource struct {
+	s          *Store
+	db         *sql.DB
+	ctx        context.Context
+	cert       *x509.Certificate
+	resume     Command
+	generation hostruntime.HostGeneration
+	sourceSHA  string
+	compat     checkpoint.Compatibility
+	manifest   checkpoint.Manifest
+}
+
 func transitionPreparationFixture(t *testing.T, previousLegacyDisposal ...bool) (*Store, *sql.DB, context.Context, *x509.Certificate, Command, hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
+	t.Helper()
+	f := newTransitionSource(t, len(previousLegacyDisposal) > 2 && previousLegacyDisposal[2])
+	s, db, ctx, cert, c := f.s, f.db, f.ctx, f.cert, f.resume
+	cp := disposalRetireAttempt(t, s, db, ctx, cert, c, "retire")
+	if len(previousLegacyDisposal) > 0 && previousLegacyDisposal[0] {
+		old, _, err := s.DisposeCheckpointResume(ctx, "admin", execProject, c.MachineID, "old-disposal", cp.ResumeRetirementReceipt.Command.OperationID)
+		if err != nil {
+			t.Fatal("old disposal", err)
+		}
+		q, _, err := s.PrepareCheckpointResumeDisposal(ctx, cert, old.OperationID, old.Command.SHA256())
+		if err != nil {
+			t.Fatal("old disposal prepare", err)
+		}
+		// The live variant keeps the server-issued window, which outlasts the
+		// rest of the fixture. The expiring variant shortens it so the fixture
+		// can wait it out; a refusal that arrives only after that short window
+		// closed has no side effects and is retried with a longer window.
+		expire := len(previousLegacyDisposal) < 2 || previousLegacyDisposal[1]
+		for window := 150 * time.Millisecond; ; window *= 4 {
+			if expire {
+				q.ExpiresAt = shortExpiry(window)
+				raw, _ := json.Marshal(q)
+				if _, err = db.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, old.OperationID, string(raw)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			p := hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: old.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+			if _, err = s.AuthorizeCheckpointResumeDisposal(ctx, cert, hostruntime.CheckpointResumeDisposalExecution{Command: old.Command, Preparation: p}); err == nil {
+				break
+			}
+			if !expire || !errors.Is(err, ErrConflict) || time.Now().Before(q.ExpiresAt) || window*4 > 10*time.Second {
+				t.Fatal("old disposal grant", err)
+			}
+			t.Logf("%v window closed before authorization; retrying with a longer window", window)
+		}
+		if expire {
+			time.Sleep(time.Until(q.ExpiresAt) + time.Millisecond)
+		}
+	}
+
+	p, ev, targetPolicy := f.target(t, cp)
+	return s, db, ctx, cert, c, p, ev, targetPolicy
+}
+
+func newTransitionSource(t *testing.T, largeFleet bool) transitionSource {
 	t.Helper()
 	s, db, ctx, artifact := admissionFixture(t)
 	h := strings.Repeat("e", 64)
 	shape := runtimeprofile.Legacy()
 	envelope := hostruntime.ResourceEnvelope{Version: 1, Policy: resourcepolicy.Policy{Version: 1, Node: resourcepolicy.NodeProcess{MemoryMaxBytes: 64 << 20, TransferSlots: 1}, Host: resourcepolicy.HostAllocation{SystemReserveBytes: 1 << 30, HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20, RuntimeBudgetBytes: 3 << 30}}, HostTotalBytes: 8 << 30, Fleet: hostruntime.FleetLimits{UIDBase: 65536, GIDBase: 65536, VCPUs: 2, MemoryMiB: 1536, DiskMiB: 3072}, QualificationReserve: &hostruntime.QualificationReserve{VCPUs: 1, MemoryMiB: 768, DiskMiB: 768}, NodeExecutableSHA256: strings.Repeat("1", 64)}
 	// Collection fixtures reserve simultaneous historical and successor captures.
-	if len(previousLegacyDisposal) > 2 && previousLegacyDisposal[2] {
+	if largeFleet {
 		envelope.Fleet.DiskMiB = 8192
 	}
 	for _, path := range []string{"/", "/system.slice", "/system.slice/agents-cloud-helper.service", "/system.slice/agents-cloud-helper.service/persistent", "/system.slice/agents-cloud-helper.service/smoke", "/system.slice/agents-cloud-helper.service/supervisor", "/system.slice/agents-cloud-node.service"} {
@@ -110,43 +172,17 @@ func transitionPreparationFixture(t *testing.T, previousLegacyDisposal ...bool) 
 		t.Fatal("admit original resume attempt", e)
 	}
 	c = *cp.ResumeCommand
-	cp = disposalRetireAttempt(t, s, db, ctx, cert, c, "retire")
-	if len(previousLegacyDisposal) > 0 && previousLegacyDisposal[0] {
-		old, _, err := s.DisposeCheckpointResume(ctx, "admin", execProject, c.MachineID, "old-disposal", cp.ResumeRetirementReceipt.Command.OperationID)
-		if err != nil {
-			t.Fatal("old disposal", err)
-		}
-		q, _, err := s.PrepareCheckpointResumeDisposal(ctx, cert, old.OperationID, old.Command.SHA256())
-		if err != nil {
-			t.Fatal("old disposal prepare", err)
-		}
-		// The live variant keeps the server-issued window, which outlasts the
-		// rest of the fixture. The expiring variant shortens it so the fixture
-		// can wait it out; a refusal that arrives only after that short window
-		// closed has no side effects and is retried with a longer window.
-		expire := len(previousLegacyDisposal) < 2 || previousLegacyDisposal[1]
-		for window := 150 * time.Millisecond; ; window *= 4 {
-			if expire {
-				q.ExpiresAt = shortExpiry(window)
-				raw, _ := json.Marshal(q)
-				if _, err = db.ExecContext(ctx, `UPDATE checkpoint_resume_disposals SET preparation_request=$2 WHERE operation_id=$1`, old.OperationID, string(raw)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			p := hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: old.Command.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), InventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
-			if _, err = s.AuthorizeCheckpointResumeDisposal(ctx, cert, hostruntime.CheckpointResumeDisposalExecution{Command: old.Command, Preparation: p}); err == nil {
-				break
-			}
-			if !expire || !errors.Is(err, ErrConflict) || time.Now().Before(q.ExpiresAt) || window*4 > 10*time.Second {
-				t.Fatal("old disposal grant", err)
-			}
-			t.Logf("%v window closed before authorization; retrying with a longer window", window)
-		}
-		if expire {
-			time.Sleep(time.Until(q.ExpiresAt) + time.Millisecond)
-		}
-	}
+	return transitionSource{s: s, db: db, ctx: ctx, cert: cert, resume: c, generation: g, sourceSHA: sourceSHA, compat: compat, manifest: manifest}
+}
 
+// target records the approved target generation (the handoff's outcome) for
+// the retired checkpoint cp and returns the policy, the evidence and the
+// target artifact policy ID.
+func (f transitionSource) target(t *testing.T, cp CheckpointOperation) (hostruntime.CheckpointTransitionPolicy, hostruntime.CheckpointTransitionEvidence, string) {
+	t.Helper()
+	db, ctx, c, g, compat, manifest, sourceSHA := f.db, f.ctx, f.resume, f.generation, f.compat, f.manifest, f.sourceSHA
+	h := strings.Repeat("e", 64)
+	var e error
 	root := g
 	root.WorkspaceInode = 4
 	root.ProfileSHA256 = strings.Repeat("f", 64)
@@ -178,7 +214,7 @@ func transitionPreparationFixture(t *testing.T, previousLegacyDisposal ...bool) 
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1,qualification_id=repeat('b',32),qualification_epoch=2,qualification_valid_until=clock_timestamp()+interval '15 minutes' WHERE id='node-a'`, ev.TargetNodeGenerationSHA256); e != nil {
 		t.Fatal("activate target qualification", e)
 	}
-	return s, db, ctx, cert, c, p, ev, targetPolicy
+	return p, ev, targetPolicy
 }
 func TestCheckpointTransitionPreparationAuthorityAndNoAdmission(t *testing.T) {
 	s, db, ctx, cert, c, p, ev, artifact := transitionPreparationFixture(t)

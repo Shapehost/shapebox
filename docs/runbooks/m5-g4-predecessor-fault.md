@@ -1,6 +1,6 @@
 # M5 G4: the claimed, never-launched predecessor — design note
 
-Status: **option D chosen (19 November); fault pair committed; G4b host side done (review of #483); G4b CP side open.** This is
+Status: **option D chosen (19 November); fault pair committed; G4b host side done (review of #483); G4b CP side done (G4b CP PR).** This is
 the design note for gap **G4** of the [M5 installed transition runbook](m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order).
 The original plan filled the lab-owned workspace filesystem so that the helper's
 free-space check would refuse the resume after the claim. **That cannot work on
@@ -63,7 +63,7 @@ real XFS. Without the environment variables the tests are skipped.
 - `TestG4OwnerProjectQuotaSeparatesTheTwoChecks` covers the alternative below.
 - `TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched` (G4b, host side)
   drives the real `PersistentFleet.Resume` under that quota; see
-  [G4b](#g4b-host-side-done-cp-side-open).
+  [G4b](#g4b-host-side-and-cp-side-done).
 
 Run, in a disposable `golang:1.27.3` container from `git ls-files` (privileged,
 for loop devices; `xfsprogs` installed in the container):
@@ -221,7 +221,7 @@ remove).
   mount" and "mount root untagged" checks in set and the mount checks in clear.
   The RealXFS class mounts the image at the workspace's parent, as G3 does.
 
-## G4b: host side done, CP side open
+## G4b: host side and CP side done
 
 **Done (review of #483).** `TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched`
 (Linux, root, `AGENTS_CLOUD_G4_XFS_PQUOTA_ROOT` on a `prjquota` XFS of at least
@@ -254,15 +254,32 @@ entry points pass `CurrentCheckpointCompatibility` as before. The test shows:
 - Mutation: setting only the project ID, without `PROJINHERIT`, makes the
   faulted resume reach the copy, and the test fails.
 
-**Still open (CP side).** The CP state after the node reports the
-`backend_start` failure: from the code, the machine stays desired `running`,
-observed `resuming` (or `resume_refused`) on the resume operation, with the
-checkpoint `resuming` and the reservation held, which is what retirement
-admission requires (`internal/machines/checkpoint_prelaunch.go:17-38`). An
-integration test should pin this. Also open: v2 retirement admission and
-delivery (current-helper authority) on this attempt, and CP integration from it
-through retirement, disposal and transition **preparation**
-(`checkpoint_transition_preparation.go:168-188`).
+**CP side done (G4b CP PR).** `internal/machines/g4_predecessor_cp_integration_test.go`
+(PostgreSQL integration, `-tags integration`):
+
+- `TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission`. After
+  the helper's `backend_start` failure the node's failure path
+  (`nodeclient/checkpoint_refusal_probe.go`) gets a refusal probe from the CP;
+  the helper cannot answer it for the claimed record
+  (`checkpoint_abort_manager.go:48`), and a refusal at revision 2 is refused by
+  the CP (`ErrInvalid`). So the F.3 state is exactly: desired `running`,
+  observed `resuming` (not `resume_refused`, which only a pre-claim refusal
+  reaches), checkpoint `resuming` with the command, a probe and no observation,
+  the resume unsettled, compute and the three-copy disk hold held, and the
+  resume redelivered until F.4. Abort is refused (it needs an observation).
+  Retirement admission is refused for each perturbed field. F.4: the CP issues
+  the same version 1 command under a v1 or v2 helper policy, binding the helper
+  and provenance digests verbatim; it is delivered as `resume_retiring` with the
+  same hash, fences the attempt, and its receipt settles the machine to
+  `suspended`/`suspended` with ownership version 2 revision 3 and one retired
+  attempt. F.5: the disposal (`checkpoint_initial`) releases one copy budget.
+  Then transition preparation, acceptance and admission succeed on the same
+  checkpoint, and the admitted command succeeds that retirement.
+- `TestG4PredecessorLiveDisposalBlocksTransitionPreparation` and
+  `TestG4AdmittedUnexecutedDisposalDoesNotBlockPreparation`: preparation is
+  refused while a disposal execution's window is live, not while a disposal is
+  merely admitted; after the target generation the helper-A disposal cannot be
+  prepared any more, so F.5 completes before H.
 
 ## Qualification renewal collision
 
