@@ -399,6 +399,11 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 		if err != nil {
 			return err
 		}
+		if removed, _, err := e.readStep(stepLabDirs, "done", sha); err != nil || removed {
+			// The mount point itself is gone (09e); m5Guard and the later
+			// steps keep checking that nothing is mounted there.
+			return err
+		}
 		return check()
 	}
 	if err = e.requireDone(sha, stepLabArchive); err != nil {

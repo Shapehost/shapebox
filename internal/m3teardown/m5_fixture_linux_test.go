@@ -1,0 +1,387 @@
+//go:build linux
+
+package m3teardown
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"testing"
+	"time"
+)
+
+// fakeLab is the fake host's lab filesystem stack: mount, loop device, data
+// XFS free space, quota rows, persistent records, unit details and the
+// transition rows.
+type fakeLab struct {
+	mounted     bool
+	attached    bool
+	extraLoops  []string
+	discard     string
+	backing     string
+	mountID     string
+	nested      []string
+	projectRows []string
+	persistent  []string
+	busy        bool
+	holder      bool // a holder keeps the image's blocks after the unlink
+	freeBase    uint64
+	details     map[string]UnitDetail
+	helperClose UnitDetail
+	transition  TransitionState
+	unmounts    int
+	detaches    int
+}
+
+func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
+	l := h.lab
+	s := LabFSState{Nested: l.nested, ProjectRows: l.projectRows, Persistent: l.persistent, LoopDiscard: l.discard,
+		DataMounts: 1, DataMount: LabMount{MountID: "30", Device: "253:16", Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
+	if l.mounted {
+		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: m5().LoopDevice, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
+	}
+	if l.attached {
+		s.LoopBacking = l.backing
+		if l.backing == m5().Image {
+			s.LoopsForImage = []string{m5().LoopDevice}
+		}
+	}
+	s.LoopsForImage = append(s.LoopsForImage, l.extraLoops...)
+	sort.Strings(s.LoopsForImage)
+	s.DataFree = l.freeBase
+	if ok, _ := exists(h.env.path(m5().Image)); !ok && !l.holder {
+		s.DataFree += uint64(m5().ImageBytes)
+	}
+	return s, nil
+}
+
+// fakeUnmounted is where the fake moves the lab filesystem's tree when it
+// "unmounts" it, so the mount point shows its empty underlying directory.
+const fakeUnmounted = "/fake-unmounted-lab-fs"
+
+func (h *fakeHost) UnmountLab(context.Context) error {
+	l := h.lab
+	if l.busy {
+		return errors.New("umount: target is busy")
+	}
+	if !l.mounted {
+		return errors.New("umount: not mounted")
+	}
+	l.unmounts++
+	if err := os.Rename(h.env.path(labMount()), h.env.path(fakeUnmounted)); err != nil {
+		return err
+	}
+	if err := os.Mkdir(h.env.path(labMount()), 0o700); err != nil {
+		return err
+	}
+	l.mounted = false
+	return nil
+}
+
+func (h *fakeHost) DetachLoop(context.Context) error {
+	if !h.lab.attached {
+		return errors.New("losetup: no such device")
+	}
+	h.lab.detaches++
+	h.lab.attached = false
+	return nil
+}
+
+func (h *fakeHost) UnitDetail(_ context.Context, unit string) (UnitDetail, error) {
+	if d, ok := h.lab.details[unit]; ok {
+		return d, nil
+	}
+	return UnitDetail{Result: "success"}, nil
+}
+
+func (h *fakeHost) TransitionState(context.Context) (TransitionState, error) {
+	if !h.catalog.DatabaseExists {
+		return TransitionState{}, errors.New("database missing")
+	}
+	return h.lab.transition, nil
+}
+
+// m5Fixture is the r3 fixture extended to the M5 installation as the G3
+// tool, the handoff and the transition lifecycle leave it.
+type m5Fixture struct {
+	*fixture
+	spec *M5Spec
+	// the handoff's installer and target bytes of the three replaced files
+	installed, target map[string]string
+}
+
+func useM5(t *testing.T) *M5Spec {
+	t.Helper()
+	in := *InstallM520261120
+	spec := *in.M5
+	spec.Synthetic = false
+	in.M5 = &spec
+	in.ReceiptPrefixes = map[string]string{}
+	for k, v := range InstallM520261120.ReceiptPrefixes {
+		in.ReceiptPrefixes[k] = v
+	}
+	useInstall(t, &in)
+	return &spec
+}
+
+func newM5Fixture(t *testing.T) *m5Fixture {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		t.Skip("root required for ownership fixtures; run in the bounded Linux container")
+	}
+	useM5(t)
+	f := newFixtureCP(t, labCPID)
+	s := selected.M5 // the fixture's copy (newFixtureCP copied the Installation, sharing this spec)
+	mf := &m5Fixture{fixture: f, spec: s, installed: map[string]string{}, target: map[string]string{}}
+	// Release A is what the fixture installed (node-agent-binary); B is the
+	// handoff target.
+	s.HelperA = NodeAgentSHA256
+	s.HelperB = digest([]byte("node-agent-binary-B"))
+	f.host.exeSHA[nodePID], f.host.exeSHA[helperPID] = s.HelperB, s.HelperB
+	ids := serviceIdentities(f.cp, true)
+	for pid, unit := range map[int]string{nodePID: NodeUnit, helperPID: HelperUnit} {
+		p := f.host.procs[pid]
+		p.Exe, p.Cmdline = ids[unit].Exe, ids[unit].Cmdline
+		f.host.procs[pid] = p
+	}
+	f.host.lab = &fakeLab{mounted: true, attached: true, discard: "0", backing: s.Image, mountID: "412", freeBase: 20 << 30,
+		details: map[string]UnitDetail{NodeUnit: {Result: "success"}, HelperUnit: {Result: "success"}}, transition: s.Transition}
+
+	// Inputs: release A and B, the candidate, Firecracker.
+	f.dir(m5ReleaseB()+"/extracted/bin", 0o755)
+	f.file(m5ReleaseB()+"/extracted/bin/node-agent", "node-agent-binary-B", 0o755)
+	f.dir(DataRoot+"/linux-images", 0o755)
+	f.dir(m5Candidate(), 0o700)
+	f.file(m5Candidate()+"/root.ext4", "root image", 0o644)
+	f.dir(m5Firecracker(), 0o755)
+	f.file(m5Firecracker()+"/"+FirecrackerName, "firecracker", 0o755)
+
+	// The lab filesystem: the image copies (the rest is the r3 fixture's
+	// runtime root and the product state, which the M5 layout puts here).
+	cand := labMount() + "/" + labCandidateRel()
+	f.dir(labMount()+"/linux-images", 0o700)
+	f.dir(cand, 0o700)
+	s.RootSHA256 = f.file(cand+"/root.ext4", "m5 root image", 0o400)
+	s.DataSHA256 = f.file(cand+"/data.ext4", "m5 data image", 0o400)
+	f.chown(NodeState, NodeUID, NodeGID)
+	f.dir(ServiceJournal, 0o700)
+	// The image on the data XFS, sparse here (never read).
+	f.dir(s.ImageDir, 0o700)
+	img, err := os.OpenFile(f.env.path(s.Image), os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = img.Truncate(s.ImageBytes); err != nil {
+		t.Fatal(err)
+	}
+	img.Close()
+	os.Chmod(f.env.path(s.Image), 0o600)
+
+	// Network configuration: the installer data_dir is the lab mount.
+	planSHA := strings.Repeat("c", 64)
+	netSHA := f.file(NetworkConfig, `{"version":1,"data_dir":"`+labMount()+`","plan_sha256":"`+planSHA+`"}`, 0o600)
+	helperSHA := f.file(HelperConfig, m5HelperJSON(s), 0o600)
+	// The handoff: units and preflight replaced by the target bytes.
+	f.file(ConfigRoot+"/preflight.json", `{"artifacts":[{"kind":"node-agent","sha256":"A"}]}`, 0o600)
+	for _, p := range []string{UnitDir + "/" + NodeUnit, UnitDir + "/" + HelperUnit, ConfigRoot + "/preflight.json"} {
+		raw, _ := os.ReadFile(f.env.path(p))
+		mf.installed[p] = digest(raw)
+	}
+	mf.target[UnitDir+"/"+NodeUnit] = f.file(UnitDir+"/"+NodeUnit, "[Unit]\nnode B\n", 0o644)
+	mf.target[UnitDir+"/"+HelperUnit] = f.file(UnitDir+"/"+HelperUnit, "[Unit]\nhelper B\n", 0o644)
+	mf.target[ConfigRoot+"/preflight.json"] = f.file(ConfigRoot+"/preflight.json", `{"artifacts":[{"kind":"node-agent","sha256":"B"}]}`, 0o600)
+	s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256 = mf.target[UnitDir+"/"+NodeUnit], mf.target[UnitDir+"/"+HelperUnit], mf.target[ConfigRoot+"/preflight.json"]
+	// Release B, as the handoff wrote it.
+	f.dir(filepath.Dir(helperBExe()), 0o755)
+	f.file(helperBExe(), "node-agent-binary-B", 0o555)
+	os.Chmod(f.env.path(filepath.Dir(helperBExe())), 0o555)
+
+	// complete.json: the installer's bytes, with the G2 policy.
+	mf.writeCompletion(planSHA, netSHA, helperSHA, nil)
+	mf.writeStages()
+	mf.writeM5Receipts()
+	f.writeJournal(ExpectedJournal())
+
+	// Revoked by #472: the node unit is inactive after exit 77, with the
+	// marker in the node state.
+	f.revokedNodeDown("inactive", "dead")
+	f.file(NodeState+"/revoked.json", `{"version":1,"node_id":"`+ReservedNodeID+`","certificate_sha256":"`+strings.Repeat("d", 64)+`","path":"`+NodeState+`/identity.json","observed_at":"2026-11-20T12:00:00Z"}`, 0o600)
+	f.chown(NodeState+"/revoked.json", NodeUID, NodeGID)
+	return mf
+}
+
+func m5HelperJSON(s *M5Spec) string {
+	b, _ := json.Marshal(map[string]any{
+		"socket_path": HelperRuntimeDir + "/helper.sock", "allowed_uid": NodeUID, "socket_gid": NodeGID, "preflight_config_file": ConfigRoot + "/preflight.json",
+		"smoke_profile_file": HelperSmokeProfile, "runtime_trust_file": ConfigRoot + "/runtime-trust.json",
+		"runtime_capacity": map[string]int{"vcpus": 1}, "qualification_reserve": map[string]int{"vcpus": 1}, "resource_policy": map[string]int{"version": 1},
+		"resume_retirement_policy": RetirementPolicy{2, s.HelperA, "", ReleaseRoot + "/releases/" + s.HelperA + "/node-agent", retirementContract},
+	})
+	return string(b)
+}
+
+// writeCompletion writes complete.json with every installed file at its
+// installer bytes; edit, when set, changes the decoded value first.
+func (mf *m5Fixture) writeCompletion(planSHA, netSHA, helperSHA string, edit func(map[string]any)) {
+	f := mf.fixture
+	type rec struct {
+		Path   string `json:"path"`
+		SHA256 string `json:"sha256,omitempty"`
+		Mode   uint32 `json:"mode"`
+	}
+	sha := func(p string) string {
+		raw, err := os.ReadFile(f.env.path(p))
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		return digest(raw)
+	}
+	files := []rec{}
+	for _, p := range []string{ReleaseRoot + "/releases/" + mf.spec.HelperA + "/node-agent", NetworkConfig, ConfigRoot + "/node.json", HelperConfig, ConfigRoot + "/ticket", HelperSmokeProfile,
+		ConfigRoot + "/server-ca.pem", ConfigRoot + "/node-ca.pem", ConfigRoot + "/preflight.json", UnitDir + "/" + NodeUnit, UnitDir + "/" + HelperUnit, UnitDir + "/" + NetworkUnit} {
+		r := rec{Path: p, Mode: 0o600}
+		switch {
+		case p == ConfigRoot+"/ticket":
+		case mf.installed[p] != "":
+			r.SHA256 = mf.installed[p]
+		default:
+			r.SHA256 = sha(p)
+		}
+		files = append(files, r)
+	}
+	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
+	v := map[string]any{"version": 1, "plan_sha256": planSHA, "files": files, "state": rec{Path: NodeState, Mode: 0o700}, "mount_target": rec{Path: MountTarget, Mode: 0o700},
+		"resume_retirement_policy": RetirementPolicy{2, mf.spec.HelperA, "", ReleaseRoot + "/releases/" + mf.spec.HelperA + "/node-agent", retirementContract}}
+	if edit != nil {
+		b, _ := json.Marshal(v)
+		v = map[string]any{}
+		json.Unmarshal(b, &v)
+		edit(v)
+	}
+	os.Remove(f.env.path(ServiceJournal + "/complete.json"))
+	f.writeJSON(ServiceJournal+"/complete.json", v, 0o600)
+	raw, _ := os.ReadFile(f.env.path(ServiceJournal + "/complete.json"))
+	mf.rewriteHandoff(digest(raw), nil)
+}
+
+// rewriteHandoff writes the handoff config and receipt binding the given
+// complete.json hash; edit changes the receipt map first.
+func (mf *m5Fixture) rewriteHandoff(completeSHA string, edit func(map[string]any)) {
+	f, s := mf.fixture, mf.spec
+	if ok, _ := exists(f.env.path(s.HandoffStage)); !ok {
+		return
+	}
+	pin := func(p, sha string) map[string]string { return map[string]string{"path": p, "sha256": sha} }
+	staged := map[string]string{UnitDir + "/" + NodeUnit: s.HandoffStage + "/target/" + NodeUnit, UnitDir + "/" + HelperUnit: s.HandoffStage + "/target/" + HelperUnit, ConfigRoot + "/preflight.json": s.HandoffStage + "/target/preflight.json"}
+	cfg := map[string]any{"version": 1, "scope": handoffScope, "boot_id": BootID,
+		"installed_binary": pin(ReleaseRoot+"/releases/"+s.HelperA+"/node-agent", s.HelperA), "target_binary": pin(m5ReleaseB()+"/extracted/bin/node-agent", s.HelperB),
+		"units":            map[string]any{NodeUnit: pin(UnitDir+"/"+NodeUnit, mf.installed[UnitDir+"/"+NodeUnit]), HelperUnit: pin(UnitDir+"/"+HelperUnit, mf.installed[UnitDir+"/"+HelperUnit])},
+		"target_units":     map[string]any{NodeUnit: pin(staged[UnitDir+"/"+NodeUnit], mf.target[UnitDir+"/"+NodeUnit]), HelperUnit: pin(staged[UnitDir+"/"+HelperUnit], mf.target[UnitDir+"/"+HelperUnit])},
+		"target_preflight": pin(staged[ConfigRoot+"/preflight.json"], mf.target[ConfigRoot+"/preflight.json"]),
+		"configs":          []any{pin(HelperConfig, "x")}, "installer_journal": pin(ServiceJournal+"/complete.json", completeSHA), "deadline_seconds": 180}
+	work := s.HandoffStage + "/runs/" + s.HandoffWork
+	changes, backups := map[string]any{}, map[string]any{}
+	i := 0
+	for _, dest := range []string{UnitDir + "/" + NodeUnit, UnitDir + "/" + HelperUnit, ConfigRoot + "/preflight.json"} {
+		changes[dest] = pin(staged[dest], mf.target[dest])
+		backups[dest] = map[string]any{"path": work + "/source-" + string(rune('0'+i)), "sha256": mf.installed[dest], "mode": 0o644}
+		i++
+	}
+	r := map[string]any{"version": 1, "scope": handoffScope, "config": cfg, "changes": changes, "backups": backups, "completed": true, "rollback_completed": false,
+		"production_upgrade": false, "installer_journal_rewritten": false, "admission_reopened": true, "freeze": nil, "helper_killed": true, "stage": "completed",
+		"original_node": map[string]any{"pid": 1}, "original_helper": map[string]any{"pid": 2}, "helper_identity": map[string]any{"pid": 2}, "no_kvm_process_count": 0,
+		"target_release": helperBExe(), "fresh_target_qualification_required": true, "runtime_acceptance": false}
+	if edit != nil {
+		edit(r)
+	}
+	os.Remove(f.env.path(s.HandoffStage + "/handoff.json"))
+	s.HandoffConfigSHA256 = f.writeJSON(s.HandoffStage+"/handoff.json", cfg, 0o600)
+	os.Remove(f.env.path(work + "/handoff.json"))
+	s.HandoffReceiptSHA256 = f.writeJSON(work+"/handoff.json", r, 0o600)
+}
+
+func (mf *m5Fixture) writeStages() {
+	f, s := mf.fixture, mf.spec
+	// Delivery stage (F.0) with one retained run.
+	f.dir(s.DeliveryStage, 0o700)
+	s.DeliveryToolSHA256 = f.file(s.DeliveryStage+"/checkpoint_transition_delivery.py", "delivery wrapper", 0o400)
+	f.dir(s.DeliveryStage+"/inputs", 0o700)
+	f.dir(s.DeliveryStage+"/runs/f4", 0o700)
+	f.dir(s.DeliveryStage+"/runs", 0o700)
+	f.file(s.DeliveryStage+"/runs/f4/receipt.json", `{"version":1,"daemon_restored":true}`, 0o600)
+	f.file(s.DeliveryStage+"/runs/f4.delivery.json", `{"command":"x"}`, 0o600)
+	// Handoff stage (H.1/H.2).
+	f.dir(s.HandoffStage, 0o700)
+	s.HandoffToolSHA256 = f.file(s.HandoffStage+"/checkpoint_transition_handoff.py", "handoff tool", 0o400)
+	f.dir(s.HandoffStage+"/target", 0o700)
+	f.file(s.HandoffStage+"/target/"+NodeUnit, "[Unit]\nnode B\n", 0o644)
+	f.file(s.HandoffStage+"/target/"+HelperUnit, "[Unit]\nhelper B\n", 0o644)
+	f.file(s.HandoffStage+"/target/preflight.json", `{"artifacts":[{"kind":"node-agent","sha256":"B"}]}`, 0o600)
+	work := s.HandoffStage + "/runs/" + s.HandoffWork
+	f.dir(work, 0o700)
+	f.dir(s.HandoffStage+"/runs", 0o700)
+	for i := 0; i < 3; i++ {
+		f.file(work+"/source-"+string(rune('0'+i)), "backup", 0o600)
+	}
+	f.file(s.HandoffStage+"/runs/"+s.HandoffWork+".run.stdout", "", 0o600)
+	f.file(s.HandoffStage+"/runs/"+s.HandoffWork+".run.stderr", "", 0o600)
+	// G4 fault record, cleared.
+	rec := s.FaultState + "/" + s.FaultCheckpoint
+	f.dir(rec, 0o700)
+	f.dir(s.FaultState, 0o700)
+	f.file(rec+"/record", "checkpoint="+s.FaultCheckpoint+"\nowner="+s.FaultOwner+"\nowner_dir=/x\nowner_ino_birth=1:2\nproject=46104\nneed_mib=3648\nlimit_mib=1824\n", 0o644)
+	for _, n := range []string{"owner.fsxattr", "owner.stat", "owner.children", "cleared"} {
+		f.file(rec+"/"+n, "", 0o644)
+	}
+	raw, _ := os.ReadFile(f.env.path(ServiceJournal + "/complete.json"))
+	mf.rewriteHandoff(digest(raw), nil)
+	// The install tool's two service-apply results (node-apply.sh).
+	f.file(ToolDir+"/apply-result-apply.json", `{"replayed":false}`, 0o600)
+	f.file(ToolDir+"/apply-result-replay.json", `{"replayed":true}`, 0o600)
+}
+
+func (mf *m5Fixture) dataFSReceipt() map[string]any {
+	s := mf.spec
+	cand := labMount() + "/" + labCandidateRel()
+	return map[string]any{"loop_device": s.LoopDevice, "mount_id": "412", "super_options": []string{"rw", "attr2", "inode64", "prjquota"}, "image": s.Image, "image_bytes": s.ImageBytes,
+		"boot_id": BootID, "label": s.FSLabel, "mkfs": "-K -m reflink=1,crc=1", "persistent": false, "fstab_entry": false, "discard_max_bytes": 0,
+		"data_dir": labMount(), "workspace": labMount() + "/workspace", "project_quota": "accounting and enforcement on; no project ID or limit set (G4 project 46104 unused)",
+		"source_candidate": m5Candidate(), "candidate_manifest_sha256": strings.Repeat("e", 64), "lab_images": map[string]string{cand + "/root.ext4": s.RootSHA256, cand + "/data.ext4": s.DataSHA256},
+		"need_mib": 62976, "free_bytes_after_images": 60 << 30, "image_filesystem": map[string]string{"mount_point": DataRoot, "mount_id": "30", "device": "253:16", "source": s.SharedSource, "fstype": "xfs"},
+		"data_xfs_free_bytes_before": 89 << 30, "journal": InstallJournal}
+}
+
+// writeM5Receipts adds data-fs and the M5 node-prepare keys to the r3
+// fixture's receipts, then rewrites them all.
+func (mf *m5Fixture) writeM5Receipts() {
+	f := mf.fixture
+	f.receipts["data-fs"] = mf.dataFSReceipt()
+	f.writeReceipt("data-fs")
+	raw, _ := os.ReadFile(f.env.path(InstallState + "/data-fs.json"))
+	n := f.receipts["node-prepare"]
+	for k, v := range map[string]any{"candidate": mf.spec.CandidateName, "lab_images": labMount() + "/" + labCandidateRel(), "root_sha256": mf.spec.RootSHA256, "data_sha256": mf.spec.DataSHA256,
+		"guest_agent_sha256": strings.Repeat("a", 64), "shape_sha256": m5ShapeSHA256, "resource_envelope": true,
+		"resume_retirement_policy": RetirementPolicy{2, mf.spec.HelperA, "", ReleaseRoot + "/releases/" + mf.spec.HelperA + "/node-agent", retirementContract},
+		"capacity":                 map[string]int{"vcpus": 1}, "qualification_reserve": map[string]int{"vcpus": 1}, "cp_node_capacity": map[string]int{"vcpus": 1}, "cp_project_quota": map[string]int{"machines": 1},
+		"cp_template": map[string]string{"name": "m5-linux-minimal"}, "qualification_fit_mib": map[string]int{"counted": 1, "reserve": 3584}, "chain": []any{}, "chain_peak_mib": m5ChainPeakMiB,
+		"data_dir": labMount(), "workspace": labMount() + "/workspace", "data_fs": map[string]string{"loop_device": mf.spec.LoopDevice}, "data_fs_receipt_sha256": digest(raw),
+		"ticket_copied": true, "ticket_digest_recorded": false, "next": "vmctl node service-plan", "journal": InstallJournal} {
+		n[k] = v
+	}
+	f.writeReceipt("node-prepare")
+}
+
+// plan is plan with the r4 options; apply runs apply on the reviewed sha.
+func (mf *m5Fixture) planM5() (string, *Manifest, error) {
+	return mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop})
+}
+
+func (mf *m5Fixture) apply(sha string) (*Receipt, error) {
+	return mf.env.Apply(context.Background(), sha)
+}
+
+func init() { freedWait = 50 * time.Millisecond }

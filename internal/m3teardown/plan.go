@@ -331,6 +331,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
 	}
+	if m5() != nil && m5().Synthetic {
+		return "", nil, errors.New("refusing: the M5 installation values are synthetic (the G3 tool's expected shape); a pin PR from the W2-W5 evidence must replace them before r4 can plan")
+	}
 	if o.BootID != BootID {
 		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)
 	}
@@ -358,9 +361,6 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}
 	if err = e.checkIdentity(ctx); err != nil {
 		return "", nil, err
-	}
-	if m5() != nil && m5().Synthetic {
-		return "", nil, errors.New("refusing: the M5 installation values are synthetic (the G3 tool's expected shape); a pin PR from the W2-W5 evidence must replace them before r4 can plan")
 	}
 	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}

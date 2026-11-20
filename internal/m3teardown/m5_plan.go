@@ -578,8 +578,10 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.LabRoot, err = e.inventoryRoot(labMount()); err != nil {
 		return err
 	}
-	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.Device == m.M5.ImageDir.Device {
-		return errors.New("the lab mount point is not a separate filesystem")
+	// The mount itself is proven by mountinfo (m5CheckLabStack); the root of
+	// the fresh filesystem is root 0700 (data-fs chmod).
+	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.UID != e.RootUID || m.M5.LabRoot.Mode != 0o700 {
+		return errors.New("the lab filesystem root is not root 0700")
 	}
 	if m.M5.LabFS, err = e.inventory(labMount(), e.labPolicy(), false); err != nil {
 		return err
