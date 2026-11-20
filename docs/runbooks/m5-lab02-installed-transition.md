@@ -21,8 +21,10 @@ below is recomputed in
 desktop path is documented as not used.
 
 Do not edit `docs/implementation-tracker.md`. Do not touch lab01, the witness
-endpoint, the lab object store or the parent beyond the SSH jump and the
-read-only `parent-observe.py`. **Never reboot lab02 between the transition
+endpoint, the lab object store or the parent beyond the SSH jump, the
+read-only `parent-observe.py` and the read-only
+[parent capacity observer](#ap-parent-capacity-pre-check-before-w2-and-before-w3)
+(before W2 and W3). **Never reboot lab02 between the transition
 admission (I.4) and the end of the teardown (M).** [Why](#why-lab02-must-not-reboot).
 
 ## What this proves, and what it does not
@@ -546,12 +548,91 @@ E=$TOOLS/m5-lab02-<phase>-$DAY      # one new evidence directory per window
 C=(--origin https://127.0.0.1:18443 --ca-file "$P/server-ca.pem")
 A=(--state-dir "$P/state-admin")
 V=$RA/tools/vmctl-darwin            # built from REV_S in B.2
+PCAP=$K/scripts/lab/m5_parent_capacity.sh                                              # [G19] Mac wrapper, = its pin row
+PCAP_SHA=$(shasum -a 256 "$K/scripts/lab/m5_parent_capacity/observe.py" | cut -c1-64)  # = its pin row
 ```
 
 ### A. Pre-checks (every window)
 
 Fresh-cycle A.1–A.4, then `observe-state.sh` and `parent-observe.py` into the
 window's evidence directory. Pass as in the fresh cycle; boot unchanged.
+Before W2 and before W3, also [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3).
+
+### A.P Parent capacity pre-check (before W2 and before W3)
+
+**Why.** lab02's data disk `vdb` is `agents-cloud-m0-02/data.raw`, a **sparse**
+96 GiB raw file on the parent's root filesystem (39.6 GiB allocated on
+19 November). G3's image is fully allocated **inside lab02 only**; the parent
+allocates its blocks only as the guest writes them
+([residual risk](#g3-lab02-fit)). If the parent's filesystem fills, lab02 cannot
+write. So the parent's free space is checked before the two windows that start
+writing the image and the proof's state: W2 (D, the installation and the image)
+and W3 (E–G, the source workload, checkpoint and fault). `parent-observe.py`
+reports no space and stays the unchanged comparison baseline; this is a
+separate observer [G19].
+
+**Run** (`/bin/bash`, outside any sandbox, after A and before D.1 or E.1):
+
+```bash
+/bin/bash "$PCAP" "$E/parent-capacity" "$PCAP_SHA" 30; echo "pcap_exit=$?"
+```
+
+It sends the pinned `observe.py` once over the same strict SSH path as
+`parent-observe.py` and runs only read-only commands on the parent
+(`virsh -r`, `qemu-img info -U`, `df`, `stat`;
+[README](../../scripts/lab/m5_parent_capacity/README.md)). It prints `df` of the
+filesystems holding the libvirt pools, each lab01/lab02 disk image's virtual size,
+allocated size and remaining possible growth, the domains' state and disk errors,
+lab02's disk `error_policy` (the `<driver>` attributes only; nothing else of the
+domain XML leaves the parent), and `margin_bytes = avail − remaining growth` of
+every writable lab01 and lab02 image on that filesystem.
+
+**Pass:** `pcap_exit=0`, `mac_check=pass`, last line `parent_capacity_ok=true`,
+and lab02's `vdb` line reads `write_error_action=pause_on_enospc` or
+`pause_on_any_error` ([below](#what-lab02s-error_policy-means-if-the-parent-fills)).
+Record `margin_bytes`, the `fs` line and lab02's `lab02_disk_error_policy` lines
+in the window's report.
+
+**Stop** on anything else: `parent_capacity_ok=false` (margin below the
+threshold, any `problems=` token, `mac_check=fail:…`, an SSH failure or timeout),
+or a lab02 `write_error_action` of `guest_io_error`, `ignored` or `invalid`.
+Nothing has been sent to lab02 in the window yet, so nothing needs settling:
+do not start D or E, keep the evidence and escalate to the coordinator. Freeing
+parent space and changing the domain XML are parent changes outside this runbook;
+the options and owners are in the
+[parent survey](../reports/lab-host-docker-cleanup-and-virsh-survey-2026-11-19.md#recommendation-where-180-gib-could-come-from).
+Never lower the threshold inside a window; another value is set only in the
+window approval (M5-H5).
+
+**The threshold (30 GiB).** The margin already subtracts every block lab01 and
+lab02 could still write (all of lab02's `vdb`, where the G3 image lives, and its
+`vda`; lab01's disks; qcow2 metadata). So `margin ≥ 30 GiB` means: even if both
+guests filled every disk, 30 GiB of the parent filesystem would be left for its
+other tenants (other projects' Docker volumes and `/opt` checkouts, the journal),
+which can grow during the window without this check seeing it. On 19 November
+the figures were about 201.5 GiB free and 107 GiB of growth, a margin of about
+94 GiB. The check is a snapshot at the window start; it is repeated before W3
+for that reason.
+
+#### What lab02's `error_policy` means if the parent fills
+
+QEMU applies the disk's `error_policy` (writes) and `rerror_policy` (reads) when
+a request to the image file fails on the parent. A full parent filesystem makes
+**writes** that need a new block fail with `ENOSPC`; reads allocate nothing, so
+`rerror_policy` does not matter for capacity and is only recorded.
+
+| lab02 `vdb` `error_policy` (printed) | `write_error_action` | What happens when the parent is full | For M5 |
+| --- | --- | --- | --- |
+| absent (`unset`): libvirt passes nothing and QEMU's block default `werror=enospc` applies | `pause_on_enospc` | the whole VM is **paused** (`virsh domstate --reason`: `paused (I/O error)`; `domblkerror`: `no space`). The guest sees no error; the failed request is retried when the domain is resumed. Any other write error still reaches the guest as an I/O error | allowed. lab02 freezes with its CP, node and helper, while the Mac's clocks and the Mac-side deadlines keep running; the guest clock jumps on resume. A pause is a **stop**: I.2–I.5 deadlines and acceptance freshness are lost, and the next pre-check fails with `lab02_paused_on_io_error`. Resuming lab02 (`virsh resume`) and freeing space are parent changes outside this runbook: escalate. It is not a reboot, so lab02's boot is unchanged |
+| `enospc` | `pause_on_enospc` | as above | allowed, as above |
+| `stop` | `pause_on_any_error` | paused on any write error, `ENOSPC` included | allowed, as above |
+| `report` | `guest_io_error` | the write fails **inside lab02** with `EIO`: the data XFS (and the nested lab XFS and object store on it) gets I/O errors and may shut down; the product's journals, checkpoint files and database can be damaged mid-proof | **stop before W2/W3**; changing the policy is a parent change for the coordinator |
+| `ignore` | `ignored` | the write is dropped and the guest is told it succeeded: silent data loss | **stop**, as for `report` |
+
+Until the first A.P run, lab02's policy is not in evidence (the domain XML is not
+in the repository); the earlier "with none set, QEMU pauses" was an assumption
+that A.P now records. The same applies to `vda` (`os.qcow2`, also thin), which
+A.P prints too; a pause from either disk freezes lab02 alike.
 
 ### B. Releases and candidate (window W1)
 
@@ -568,6 +649,9 @@ document records them; its SHA-256 is `audit_evidence_sha256`. Nothing is sent
 to lab02.
 
 ### D. Fresh installation (window W2)
+
+Before D.1: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) passed
+in this window [G19].
 
 Follow [fresh-cycle D](m3-lab02-fresh-cycle.md#d-fresh-installation) step by
 step with the **M5 install tool** (G3) instead of `m3_lab02_install.py`, and
@@ -732,9 +816,11 @@ That 107 GiB already counts every block lab02 could ever write to `vdb`, the
 image included, so the image adds no parent commitment beyond it. The only
 exposure is something else on the parent taking more than about 94 GiB during
 M5. lab02's domain XML is not in the repository, so its disk `error_policy` is
-not confirmed; with none set, QEMU's default for writes is `enospc`, which
+not confirmed until [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3)
+prints it; with none set, QEMU's default for writes is `enospc`, which
 pauses lab02 instead of failing a write inside the guest. A pause during
-I.2–I.5 would still miss the chain's clocks, so it is a stop either way.
+I.2–I.5 would still miss the chain's clocks, so it is a stop either way
+([what each policy means](#what-lab02s-error_policy-means-if-the-parent-fills)).
 
 **Zeros instead of `posix_fallocate`: not recommended.** Writing the image
 with zeros from lab02 (`dd if=/dev/zero … conv=fsync`) would allocate the
@@ -748,11 +834,11 @@ also depends on QEMU settings not in evidence (`detect_zeroes=unmap` with
 journal, receipt and checks (`posix_fallocate`, `fully_allocated`) and #483's
 premise. The read-only parent capacity check below is the cheaper control.
 
-No pinned observer reports the parent's free space: `parent-observe.py`
-reports none, and this runbook allows nothing else on the parent. So a
-read-only parent capacity observation (parent free space and `data.raw`'s
-allocated size) before W2 and again before W3 is a follow-up for the
-coordinator, not a gate here.
+`parent-observe.py` reports no free space, and it stays the unchanged
+baseline. The separate read-only parent capacity observer [G19] is now a
+gate: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) runs before
+W2 and again before W3 and stops the window when `parent_capacity_ok` is not
+`true` (default threshold 30 GiB of margin after all remaining thin growth).
 
 **Nested mount.** The lab XFS is mounted inside the tree of the filesystem that
 holds its backing file. lab02 already runs this pattern: the lab object store's
@@ -801,6 +887,9 @@ the helper's fleet limits (`internal/machines/resource_capacity.go:51`). The
 helper's own disk peak is then 21824 at that suspend.
 
 ### E. Source workload and checkpoint (window W3, part 1)
+
+Before E.1: [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3) passed
+in this window [G19].
 
 E.1. Create one machine from the template as the operator (`vmctl user create`,
 as in the [workflow](linux-user-workflow.md)), wait for `running`.
@@ -1494,6 +1583,8 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 
 | Where it stops | State left | Typed settlement (each needs its own review decision) |
 | --- | --- | --- |
+| A.P parent capacity not `true`, or lab02's write policy `guest_io_error`/`ignored`/`invalid` (before W2 or W3) | nothing sent to lab02 in the window | none in this runbook: the coordinator decides on parent space or the domain's policy; then a new window with a new A.P |
+| lab02 paused on an I/O error during a window (parent full) | lab02 frozen; whatever step was running is uncertain | stop; do not resume lab02 from this runbook. Escalate: freeing parent space and `virsh resume` are coordinator/user decisions. After a resume, every step that was in flight is uncertain (its row below) and every deadline is treated as missed |
 | D (install) | as the install tool's journal | the install tool's recovery or r4 |
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
 | F.3 resume launched (fault missed) | running machine on A | ordinary stop and delete; new machine from E |
@@ -1538,11 +1629,13 @@ window that needs it.
 | **G17** | **Resolved (M5-H11, 20 November): no new host disk.** The image moves to lab02's existing data XFS, at `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`. PR #496 changes G3's image path and free-space check (measured on `/var/lib/agents-cloud`, 16 GiB floor kept), #483's fault-pair image precondition and `minimal-admission.sh`. The dedicated-disk tooling (parent attach, format/mount payload, 72 GiB) is not used | — | — |
 | **G15** | Found in the G3 review. The helper refuses K.1's ordinary resume after a transition: `readCheckpointProjectionBound` returns `ErrRecoveryRequired` while transition owner or authorization records exist (`internal/hostruntime/checkpoint_projection.go:75-79`), and both `PersistentFleet.Resume` (`fleet_lookup`) and `PersistentManager.Resume` read it; the transition owner also keeps its compute until collection (`:814-821`), so a 1 vCPU / 1024 MiB fleet (minimal profile) refuses the resume even then. Either a transition-aware ordinary resume (Go, with a root test of suspend → resume of a successor on a fleet sized as G3), or a K order without the ordinary resume (K.2's collection does not appear to remove the owner record, so a resume after it would be refused too; confirm before choosing) ([details](#g3-k1-resume)). The CP-only `TestTransitionLaunchHTTPAndOrdinaryLifecycle` does not exercise the helper | K.1 | W5 |
 | **G18** | **Blocking, found in G14.** Settlement of an admitted transition whose launch (I.5) was never issued: the stop table's `admitted_not_launched` row. After I.4 the checkpoint is `transitioning`, and the only exit is `checkpoint-transition-terminal`. Its standard `never_launched` form is accepted by the CP but cannot complete on the node, which has no fleet entry and no transition-resume record for a launch it never received (`checkpoint_transition_never.go:31-38`, `checkpoint_transition_never_linux.go:177`). Repair and no-delivery need an issued, expired launch grant, and only the node's own I.5 creates one. So today a stop between I.4 and I.5, a command-hash failure after a fresh I.4, an I.5 refusal before the node CLI ran, or an uncertain I.5 that never reached the node leaves lab02 with a two-generation root that has no typed recovery and must not reboot. Needs one of: (a) a CP cancel of an admission with no issued grant (`transitioning` → back to `resume_retryable`, or to a typed terminal that the node can complete from absence), with PostgreSQL tests, plus a host-side Go test that the node's preparation for an undelivered admission is refused before anything changes and that the cancel then settles it (disposal included) after the target acceptance expired; or (b) a host `never_launched` path proven from absence (no fleet entry, no journal, no claim), with the same tests. Until then the driver keeps I.4 conditional on I.5 fitting (G14), the stop table forbids the `never_launched` request, and the decision whether to allow one reviewed late I.5 while `valid_until` allows is G18's | the settlement of every stop after I.4 except a delivered launch | W5 |
+| **G19** | **Done in this PR (G19), pins `<pinned at merge>`.** Read-only lab parent capacity observer: `scripts/lab/m5_parent_capacity.sh` (Mac, bash 3.2) sends `scripts/lab/m5_parent_capacity/observe.py` once over `parent-observe.py`'s strict SSH path; it prints `df` of the pool filesystems, each lab01/lab02 image's virtual and allocated size and remaining growth, the domains' state and disk errors, lab02's disk `error_policy`, and `margin = free − remaining growth` against a threshold (default 30 GiB) as `parent_capacity_ok=true|false` ([A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3)). `parent-observe.py` is unchanged. Tests `test_m5_parent_capacity.py` (fake `ssh`/`virsh`/`qemu-img`/`df`, real sparse files). From the #496 review: lab02's `data.raw` is sparse on the parent, so "fully allocated" inside lab02 reserves nothing there | parent space is the one capacity no lab02 check sees | W2 |
 
 Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
 G18 (the settlement of an admitted, never-launched transition) must be merged
-before W5.
+before W5. G19 (the parent capacity observer) and its pins PR must be merged
+before W2.
 The M5-H3 PR (G3 re-size, G16) comes before B: G16's payloads are sent in W1
 after their pins PR. G17 is resolved by #496 (image on the existing data XFS),
 which must merge before the G3 pin PR.
@@ -1613,6 +1706,10 @@ file is its whole closure.
 | `scripts/lab/m5_lab02/handoff-run.sh` (G7) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_delivery.py` (G7; standard library only, its own closure; `DT`) | `<pinned at merge>` |
 | `scripts/lab/checkpoint_transition_handoff.py` (G7; standard library only, its own closure; `HT`) | `<pinned at merge>` |
+| `scripts/lab/m5_parent_capacity.sh` (G19, Mac wrapper, read-only) | `<pinned at merge>` |
+| `scripts/lab/m5_parent_capacity/observe.py` (G19, parent payload, read-only; `PCAP_SHA`) | `<pinned at merge>` |
+| `scripts/lab/m5_parent_capacity/README.md` (G19) | `<pinned at merge>` |
+| `scripts/lab/test_m5_parent_capacity.py` (G19 tests) | `<pinned at merge>` |
 | teardown r4 binary (G10) | `<pinned at merge>` |
 
 ## Validation of this revision
@@ -1653,6 +1750,15 @@ file is its whole closure.
   Python 3.12 in a `--network none` container; 51 driver mutations (the PR's 30
   categories and the review's additions) all fail it. The G5, G7 and minimal
   suites pass on the Mac.
+
+- G19 parent capacity observer (20 November), no lab access; nothing was sent
+  to the parent or lab02: `test_m5_parent_capacity.py` (48 tests) passes under
+  `/usr/bin/python3` 3.9.6 with `/bin/bash` 3.2.57. 23 mutations of the payload
+  and the wrapper: 22 failed the suite at first; the cdrom-without-`<readonly/>`
+  survivor is now killed by a new test, and the other (an unreachable
+  "image filesystem unobserved" guard) was removed as dead code. The G5, G7,
+  G14, minimal, fault and disk-survey suites pass on the Mac, and the G3 suite
+  passes on Python 3.12.
 
 ## Minimal profile revision (19 November)
 
