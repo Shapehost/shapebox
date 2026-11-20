@@ -60,10 +60,16 @@ func TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge(t *testing.T) {
 // artifact sizes, so the store verifies it (it is never restored).
 func writeTransitionSuccessor(t *testing.T, m *PersistentManager, r TransitionResumeResult) (SuspendResult, checkpoint.TransitionOwnership) {
 	t.Helper()
-	now := time.Now().UTC().Add(-time.Minute)
-	next := SuspendCommand{Version: 1, CheckpointID: strings.Repeat("2", 32), Source: r.Command.Manifest.Source, Compatibility: r.Command.CurrentCompatibility, Resources: r.Command.Manifest.Resources, IssuedAt: now}
+	return writeTransitionSuccessorAs(t, m, r, strings.Repeat("2", 32), strings.Repeat("3", 32), time.Now().UTC().Add(-time.Minute))
+}
+
+// writeTransitionSuccessorAs suspends the transition runtime r into the
+// successor capture checkpointID (suspend operation suspendID) at now.
+func writeTransitionSuccessorAs(t *testing.T, m *PersistentManager, r TransitionResumeResult, checkpointID, suspendID string, now time.Time) (SuspendResult, checkpoint.TransitionOwnership) {
+	t.Helper()
+	next := SuspendCommand{Version: 1, CheckpointID: checkpointID, Source: r.Command.Manifest.Source, Compatibility: r.Command.CurrentCompatibility, Resources: r.Command.Manifest.Resources, IssuedAt: now}
 	next.Source.SuspendCommandSHA256 = ""
-	next.Source.SuspendOperationID = strings.Repeat("3", 32)
+	next.Source.SuspendOperationID = suspendID
 	next.Source.StartOperationID = r.Command.Identity.OperationID
 	next.Source.StartCommandSHA256 = r.Command.SHA256()
 	next.Source.Generation = r.Command.Identity.MachineGeneration
