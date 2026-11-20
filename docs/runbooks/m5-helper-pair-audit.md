@@ -224,7 +224,7 @@ Neither `REV_S` nor `REV_T` is signed here; signing is B.2's
 with the same arguments and environment that `release-build` passes to `go build`:
 
 - arguments: `internal/releasebuild/build.go:231`;
-- environment: `goEnvironment`, `build.go:139`.
+- environment: `goEnvironment`, `build.go:130-140` (it drops every `GO*`/`CGO*` variable and `SOURCE_DATE_EPOCH`, then appends the fixed set at line 139).
 
 Build setup:
 
@@ -392,6 +392,22 @@ printf "{\"Replace\":{\"%s\":\"\"}}" $W/t/cmd/node-agent/build_marker.go > $W/ov
 cmp $W/out/ov-node-agent $W/out/s/node-agent
 ```
 
+### 4.8 Independent reproduction (G9 review)
+
+The G9 review rebuilt both revisions separately on the lab host (`golang:1.27.3`, `go1.27.3 linux/amd64`, guarded `labci` runner, no `--privileged`, no lab02 access):
+
+- **Sources.** The `REV_T` tree, and the `REV_S` tree derived from it by removing the two G9 files. The file-content digest (`find . -type f | sort | xargs sha256sum | sha256sum`) of each tree equals the digest of the commit's `git archive` on the Mac: `6905ec11…d041` (`REV_S`) and `1cb6c154…f230` (`REV_T`).
+- **Environment.** Unlike §4's `env $REL`, which keeps the image's `GOPATH` and `GOTOOLCHAIN`, each `go build` ran under `env -i`, which passes no `GO*`/`CGO*` variable other than the fixed set that `goEnvironment` appends. Two additions: `GOMODCACHE=/go/pkg/mod`, so modules come from the shared module cache (they are verified by `go.sum`, and `-trimpath` removes their path), and an empty build cache per tree (`XDG_CACHE_HOME` pointing at a new directory; each finished with 2,688 entries).
+- **Result.** All five hashes and sizes in §4.1 reproduced exactly, including `node-agent` `d9784ab0…8a8b` (`REV_S`) and `b2aab4a4…f4b9` (`REV_T`). The `cmp -l` count, the symbol differences (§4.2), the section sizes (§4.4), the identical `go version -m`, the marker count in `.rodata` and the overlay equivalence (§4.5) also reproduced.
+- **Code, with stricter normalization than §4.3.** Function names on `CALL` and jump targets were kept, and only data operands, hex values and `+N(SB)` offsets were normalized. Apart from the new `main.init.0`, every function has the same number of instructions in both binaries. The normalized code differs only in 20 hunks in two assembly files (`expand_amd64.s`, `chacha20poly1305_amd64.s`). There, the same instruction's absolute data operand is printed as a symbol in one binary and as a raw address in the other, depending on where the layout puts that address. The multiset of direct `CALL` targets differs only by the two calls in `main.init.0` (`runtime.gopanic` and `runtime.morestack_noctxt.abi0`, +1 each).
+- **Test.** `TestHelperBuildMarkerIsLinked` passed:
+  - with a cold build cache: 20 s wall, 10 s in the test, 16 CPUs;
+  - with a warm cache: about 1.6 s;
+  - with `GOFLAGS=-race`, `-cover` and `-trimpath`, and with `GOAMD64=v3`;
+  - with no `go` on `PATH`.
+
+  It failed on each §4.6 mutation, and also on three more: a blank-identifier read (`var _ = helperBuildMarker`), an empty marker (the test binary panics in `init`), and an extra symbol. It does not see a change *inside* `main.init.0` that keeps the same symbols, such as an added assignment to another package variable. That limit is acceptable, because such a change is part of the two-file diff the approver reads (§2), and it shows in the disassembly (§4.3).
+
 ## 5. What the M5-H2 approver checks
 
 1. `REV_T^ = REV_S`, and the diff is the two files in [§2](#2-git-diff-rev_s-rev_t).
@@ -426,4 +442,4 @@ W1 fills in each item below from its own run outputs. Nothing here is a value ye
    - each supply-chain file is `normalized_equal`.
 4. **`HELPER_A` and `HELPER_B`**: the printed `helper_a` and `helper_b`. They are expected to equal `d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b` and `b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9` from §4.1, which used the same flags, environment and Go toolchain. A different value means the C.1 builder differs from this build, and the difference must be explained here before M5-H2.
 5. **C.2 verification** of both releases on lab02: the extracted directories and the verification results.
-6. **`audit_evidence_sha256`**: `sha256sum docs/runbooks/m5-helper-pair-audit.md` taken over this document once items 1–5 are filled in and committed. A document cannot contain its own hash, so the value is recorded outside this file: in the M5-H2 approval, in the transition policy, and in the runbook's G9 row. The approver names the commit of this file that the hash covers.
+6. **`audit_evidence_sha256`**: the SHA-256 of this document once items 1–5 are filled in and committed, taken from the commit rather than a working copy: `git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`. A document cannot contain its own hash, so the value is recorded outside this file: in the M5-H2 approval, in the transition policy, and in the runbook's G9 row. The approver names the commit of this file that the hash covers.
