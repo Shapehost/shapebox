@@ -12,7 +12,8 @@
 #   `python3 -I`, refuses a node or helper drop-in, writes target/ (the two units
 #   with only the /releases/<HELPER_A>/ path replaced, once each; preflight.json
 #   with only the node-agent artifact changed), writes handoff.json (units,
-#   target_units, target_preflight, the eight configs, installer journal, both
+#   target_units, target_preflight, the eight configs, the G3 installer journal
+#   (DATA/service-install/complete.json on the lab filesystem), both
 #   binaries, boot ID; the ticket is never pinned), runs the tool's read-only
 #   --validate-config on it, and prints every pin, handoff_config_sha256 (the
 #   CONFIG_SHA of handoff-run.sh) and target_node_unit_sha256 (the NODE_UNIT_SHA
@@ -88,6 +89,9 @@ python3 -I -B -c '
 import hashlib, json, os, stat, sys
 S, A, B, SRC, TGT = sys.argv[1:6]
 E = "/etc/agents-cloud-services/"
+# The G3 installer journal: the installer data_dir is the lab filesystem mounted at
+# m5_lab02_install.py DATA (the M3 journal directory does not exist on M5).
+J = "/var/lib/agents-cloud/m5-desktop-runtime/service-install/complete.json"
 UNITS = ("agents-cloud-node.service", "agents-cloud-helper.service")
 RELEASE = "/opt/agents-cloud-services/releases/%s/node-agent" % B
 def sha(raw): return hashlib.sha256(raw).hexdigest()
@@ -120,12 +124,13 @@ target_preflight = create(S + "/target/preflight.json", changed, 0o600)
 names = ("helper.json", "node.json", "preflight.json", "smoke-profile.json", "runtime-trust.json", "network.json", "server-ca.pem", "node-ca.pem")
 for n in names:
     if not os.path.isfile(E + n): fail("missing installed config " + n)
+if not os.path.isfile(J) or os.path.islink(J): fail("missing G3 installer journal " + J)
 config = {"version": 1, "scope": "isolated_m5_same_boot_binary_handoff",
           "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip(),
           "installed_binary": {"path": SRC, "sha256": A}, "target_binary": {"path": TGT, "sha256": B},
           "units": units, "target_units": targets, "target_preflight": target_preflight,
           "configs": [pin(E + n) for n in names],
-          "installer_journal": pin("/var/lib/agents-cloud/service-install/complete.json"),
+          "installer_journal": pin(J),
           "deadline_seconds": 180}
 create(S + "/handoff.json", (json.dumps(config, indent=2, sort_keys=True) + "\n").encode(), 0o600)
 print("target_node_unit_sha256=" + targets[UNITS[0]]["sha256"])

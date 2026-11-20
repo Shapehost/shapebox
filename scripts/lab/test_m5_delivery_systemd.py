@@ -182,7 +182,10 @@ class M5DeliverySystemd(unittest.TestCase):
         data = Path('/var/lib/agents-cloud'); data.mkdir(mode=0o755)
         state = data / 'service-agent'; state.mkdir(mode=0o700); os.chown(state, 61002, 61002)
         write(state / 'marker', 'installed-state', 0o644, (61002, 61002))
-        journal = data / 'service-install'; journal.mkdir(mode=0o700)
+        # The G3 installer journal lives on the lab filesystem at m5_lab02_install.py DATA.
+        runtime = data / 'm5-desktop-runtime'; runtime.mkdir(mode=0o755)
+        journal = runtime / 'service-install'; journal.mkdir(mode=0o700)
+        self.journal = journal / 'complete.json'
         write(journal / 'complete.json', json.dumps({'status': 'Complete'}))
         Path('/var/lib/agents-cloud-node').mkdir(mode=0o700)
         for u in UNITS:
@@ -457,6 +460,7 @@ class M5DeliverySystemd(unittest.TestCase):
         self.assertEqual(f['handoff_config_sha256'], sha(self.hstage / 'handoff.json'))
         self.assertNotIn(str(CONFIGS / 'ticket'), json.dumps(config))
         self.assertEqual(len(config['configs']), 8)
+        self.assertEqual(config['installer_journal'], {'path': str(self.journal), 'sha256': sha(self.journal)})
         expected_unit = Path('/etc/systemd/system/' + NODE).read_text().replace(str(self.src), str(RELEASES / self.b / 'node-agent'))
         self.assertEqual(f['target_node_unit_sha256'], hashlib.sha256(expected_unit.encode()).hexdigest())
         return f

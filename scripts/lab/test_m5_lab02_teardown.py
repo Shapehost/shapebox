@@ -61,6 +61,11 @@ class Static(unittest.TestCase):
                      '.recovery-m5-20261120/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
                      '/run/systemd/system', 'agents-cloud-local-object-store.service'):
             self.assertIn(want, text)
+        # The data XFS (one rw xfs mount of /dev/vdb) and a readable dump count
+        # as failures, not only as printed lines.
+        for want in ("= '/dev/vdb xfs' ]", 'echo "DATA_XFS [$data] rw=$data_rw"; n=$((n+1))',
+                     'if listing=$(pg_restore --list "$D" 2>&1); then', 'echo "DUMP_UNREADABLE $D"; n=$((n+1))'):
+            self.assertIn(want, text)
         # Read-only: no mutating command.
         for verb in ('umount ', 'losetup -d', 'rm ', 'rmdir', 'mv ', 'systemctl stop', 'userdel', 'DROP '):
             self.assertNotIn(verb, text)

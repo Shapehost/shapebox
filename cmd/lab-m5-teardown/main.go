@@ -94,6 +94,10 @@ func run(args []string, out io.Writer) error {
 		if err := only([]string{"boot-id", "revocation", "database"}); err != nil {
 			return err
 		}
+		// M5-H8: an explicit decision; `--database=` is not one.
+		if *database != m3teardown.DatabaseKeep && *database != m3teardown.DatabaseDrop {
+			return errors.New("--database must be keep or drop (M5-H8 has no default)")
+		}
 	case "apply":
 		if err := only([]string{"manifest-sha256"}); err != nil {
 			return err

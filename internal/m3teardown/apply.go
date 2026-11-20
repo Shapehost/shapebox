@@ -587,13 +587,16 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 	}
 	done := map[string]string{"unit": unit, "state": "inactive"}
 	if m5() != nil && unit == HelperUnit {
-		form, err := e.helperCloseForm(ctx, m)
+		form, err := e.helperClose(ctx, m, sha)
 		if err != nil {
 			return err
 		}
 		done["helper_close"] = form
 	}
 	if err = e.verifyServiceGone(ctx, unit); err != nil {
+		return err
+	}
+	if err = e.fault(step + ":after-gone"); err != nil {
 		return err
 	}
 	st, err := e.stoppedUnits(sha)

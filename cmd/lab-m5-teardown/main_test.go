@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 
@@ -76,7 +77,23 @@ func TestPlanRefusesSyntheticValues(t *testing.T) {
 		t.Skip("pinned installation")
 	}
 	err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database", "keep"}, &bytes.Buffer{})
-	if err == nil || !(strings.Contains(err.Error(), "synthetic") || strings.Contains(err.Error(), "root required")) {
+	want := "synthetic"
+	if os.Geteuid() != 0 {
+		want = "root required" // the synthetic refusal itself is proven as root
+	}
+	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("plan of synthetic values: %v", err)
+	}
+}
+
+// TestPlanRefusesAnEmptyDatabaseDecision: `--database=` counts as given for
+// the flag check, but it is not a decision (M5-H8 has no default).
+func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
+	m3teardown.Use(m3teardown.CurrentM5)
+	for _, v := range []string{"", "Keep", "default"} {
+		err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database=" + v}, &bytes.Buffer{})
+		if err == nil || !strings.Contains(err.Error(), "M5-H8") {
+			t.Fatalf("--database=%q: %v", v, err)
+		}
 	}
 }

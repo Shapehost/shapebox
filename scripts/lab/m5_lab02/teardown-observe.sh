@@ -6,7 +6,8 @@
 #                  control_plane_account
 #   FREE_BEFORE=<bytes>  data_free_bytes_at_plan from the plan output's m5 section
 # Each line is labelled; the expected values are in the runbook. The last line is
-# `absent_failures=<n>` for the paths, mounts and loop devices that must be gone.
+# `absent_failures=<n>` for the paths, mounts and loop devices that must be gone,
+# plus a data XFS that is not the one rw xfs mount of /dev/vdb and an unreadable dump.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${DB-}" in keep|drop) ;; *) refuse 'DB must be prepended as keep or drop' ;; esac
@@ -38,6 +39,13 @@ echo "losetup_j=[$(losetup -j "$IMG" 2>/dev/null)]"
 grep -n -F -e "$IMG" -e "$MNT" /etc/fstab && n=$((n+1)) || echo 'fstab_clean'
 echo '== data XFS (expect one rw xfs mount of /dev/vdb, free space back)'
 grep ' /var/lib/agents-cloud ' /proc/self/mountinfo | awk '{print $5, $9, $10, $6}'
+data=$(findmnt -n -o SOURCE,FSTYPE --mountpoint /var/lib/agents-cloud 2>/dev/null)
+data_rw=$(findmnt -n -O rw -o TARGET --mountpoint /var/lib/agents-cloud 2>/dev/null | wc -l | tr -d ' ')
+if [ "$(echo "$data" | awk '{print $1, $2}')" = '/dev/vdb xfs' ] && [ "$(echo "$data" | wc -l | tr -d ' ')" = 1 ] && [ "$data_rw" = 1 ]; then
+  echo 'data_xfs_mounted=1'
+else
+  echo "DATA_XFS [$data] rw=$data_rw"; n=$((n+1))
+fi
 free=$(( $(stat -f -c '%a' /var/lib/agents-cloud) * $(stat -f -c '%S' /var/lib/agents-cloud) ))
 echo "data_free_bytes=$free plan_free_bytes=$FREE_BEFORE delta=$((free - FREE_BEFORE))"
 echo '== paths (expect absent)'
@@ -72,7 +80,11 @@ runuser -u postgres -- psql -XAtc "select datname from pg_database where datname
 runuser -u postgres -- psql -XAtc "select rolname from pg_roles where rolname like 'ac_m5_%'"
 D=/opt/agents-cloud-lab/m5-teardown-20261120/state/database.dump
 sha256sum "$D"
-echo "dump_table_data=$(pg_restore --list "$D" | grep -c 'TABLE DATA public')"
+if listing=$(pg_restore --list "$D" 2>&1); then
+  echo "dump_table_data=$(printf '%s\n' "$listing" | grep -c 'TABLE DATA public')"
+else
+  echo "DUMP_UNREADABLE $D"; n=$((n+1))
+fi
 echo '== unrelated services (MainPID unchanged from the plan)'
 systemctl show -p Id,MainPID agents-cloud-local-object-store.service postgresql@16-main.service | grep -v '^$'
 echo '== VMM and /dev/kvm (expect none)'

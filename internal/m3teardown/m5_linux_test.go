@@ -4,6 +4,7 @@ package m3teardown
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"os"
@@ -181,7 +182,15 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 			mf.host.lab.transition.TransitionAttempts, mf.host.lab.transition.LifecycleCleanup = 0, 0
 		}, "transition lifecycle"},
 		{"revoked node failed (pre-#472 form)", func(mf *m5Fixture) { mf.revokedNodeDown("failed", "failed") }, "unexpected agents-cloud-node.service state"},
-		{"revoked node restarted", func(mf *m5Fixture) { mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", NRestarts: 2} }, "exit 77"},
+		{"revoked node restarted", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 77, NRestarts: 2}
+		}, "exit 77"},
+		{"node stopped by SIGTERM, not revoked", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 2, ExecMainStatus: 15}
+		}, "exit 77"},
+		{"node exited 0, not revoked", func(mf *m5Fixture) {
+			mf.host.lab.details[NodeUnit] = UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 0}
+		}, "exit 77"},
 		{"revoked marker missing", func(mf *m5Fixture) { os.Remove(mf.env.path(NodeState + "/revoked.json")) }, "revoked.json"},
 		{"revoked marker of another node", func(mf *m5Fixture) {
 			mf.file(NodeState+"/revoked.json", `{"version":1,"node_id":"`+strings.Repeat("0", 32)+`","certificate_sha256":"`+strings.Repeat("d", 64)+`","path":"x","observed_at":"2026-11-20T12:00:00Z"}`, 0o600)
@@ -246,6 +255,16 @@ func (mf *m5Fixture) rewriteReceipt(edit func(map[string]any)) {
 	mf.rewriteHandoff(digest(raw), edit)
 }
 
+// TestM5PlanRefusesAnEmptyDatabaseDecision: r4 has no database default
+// (M5-H8); r2/r3 keep theirs.
+func TestM5PlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
+	mf := newM5Fixture(t)
+	_, _, err := mf.env.Plan(context.Background(), PlanOptions{BootID: BootID, Revocation: RevocationRevoked})
+	if err == nil || !strings.Contains(err.Error(), "M5-H8") {
+		t.Fatalf("plan without a database decision: %v", err)
+	}
+}
+
 // TestM5HelperCloseErrorAfterTransition: the helper's shutdown reports the
 // G15 close error after a transition (exit status 1); r4 accepts exactly that
 // form when the database records a transition, and refuses a killed helper
@@ -263,9 +282,10 @@ func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
 		}
 	})
 	for name, d := range map[string]UnitDetail{
-		"killed by a signal": {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
-		"stop timeout":       {Result: "timeout", ExecMainCode: 2, ExecMainStatus: 9},
-		"other exit status":  {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 3},
+		"SIGTERM death systemd counts as success": {Result: "success", ExecMainCode: 2, ExecMainStatus: 15},
+		"killed by a signal":                      {Result: "signal", ExecMainCode: 2, ExecMainStatus: 9},
+		"stop timeout":                            {Result: "timeout", ExecMainCode: 2, ExecMainStatus: 9},
+		"other exit status":                       {Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 3},
 	} {
 		t.Run(name, func(t *testing.T) {
 			mf := newM5Fixture(t)
@@ -279,6 +299,50 @@ func TestM5HelperCloseErrorAfterTransition(t *testing.T) {
 			}
 		})
 	}
+	t.Run("killed, then reset-failed by an operator", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.helperClose = UnitDetail{Result: "signal", ExecMainCode: 2, ExecMainStatus: 9}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+			t.Fatalf("apply: %v", err)
+		}
+		if err := mf.host.Systemctl(context.Background(), "reset-failed", HelperUnit); err != nil {
+			t.Fatal(err)
+		}
+		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || d.ExecMainStatus != 9 {
+			t.Fatalf("fake reset-failed %+v", d)
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "unaccepted form") {
+			t.Fatalf("a reset signal death accepted: %v", err)
+		}
+	})
+	t.Run("crash after the reset keeps the close error", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.helperClose = UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}
+		hit := false
+		mf.env.Fault = func(p string) error {
+			if p == stepHelperStop+":after-gone" && !hit {
+				hit = true
+				return errors.New("injected crash")
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !hit {
+			t.Fatalf("crash not reached: %v", err)
+		}
+		if d := mf.host.lab.details[HelperUnit]; d.Result != "success" || mf.host.resets[HelperUnit] == 0 {
+			t.Fatalf("helper not reset before the crash %+v", d)
+		}
+		mf.env.Fault = nil
+		r, err := mf.apply(sha)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r.M5.HelperClose != "close_error_after_transition" {
+			t.Fatalf("helper close %q", r.M5.HelperClose)
+		}
+	})
 	t.Run("close error without a transition", func(t *testing.T) {
 		mf := newM5Fixture(t)
 		zero := mf.spec.Transition
@@ -305,11 +369,14 @@ func TestM5ApplyResumesAfterCrash(t *testing.T) {
 	}()
 	for _, point := range []string{
 		"lab-archive:after-file:service-agent/identity.json", "lab-archive:before-rename", "lab-unmount:before",
-		"lab-detach:after", "lab-image:after-unlink", "anchor:before-rename:" + DataRoot + "/.recovery-m5-20261120",
+		"lab-unmount:after", "lab-detach:after", "lab-image:after-unlink",
+		"lab-dirs:after-remove:IMAGE_DIR", "lab-dirs:after-remove:MOUNT_POINT",
+		"anchor:before-rename:" + DataRoot + "/.recovery-m5-20261120",
 	} {
 		t.Run(point, func(t *testing.T) {
 			mf := newM5Fixture(t)
 			sha := mf.mustPlan()
+			point := strings.NewReplacer("IMAGE_DIR", mf.spec.ImageDir, "MOUNT_POINT", labMount()).Replace(point)
 			hit := false
 			mf.env.Fault = func(p string) error {
 				if p == point && !hit {

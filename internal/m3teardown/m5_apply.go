@@ -374,13 +374,19 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 	if err != nil {
 		return err
 	}
-	check := func() error {
+	unmounted := func() error {
 		st, err := h.LabFS(ctx)
 		if err != nil {
 			return err
 		}
 		if len(st.Mounts) != 0 || len(st.Nested) != 0 {
 			return errors.New("lab filesystem still mounted")
+		}
+		return nil
+	}
+	check := func() error {
+		if err := unmounted(); err != nil {
+			return err
 		}
 		r, err := e.inventoryRoot(labMount())
 		if err != nil {
@@ -399,10 +405,14 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 		if err != nil {
 			return err
 		}
-		if removed, _, err := e.readStep(stepLabDirs, "done", sha); err != nil || removed {
-			// The mount point itself is gone (09e); m5Guard and the later
-			// steps keep checking that nothing is mounted there.
-			return err
+		// Once 09e has begun (its intent is written before the first rmdir),
+		// the mount point may already be gone: only require that nothing is
+		// mounted there; 09e itself re-checks each directory it still finds.
+		if removing, _, err := e.readStep(stepLabDirs, "intent", sha); err != nil || removing {
+			if err != nil {
+				return err
+			}
+			return unmounted()
 		}
 		return check()
 	}
@@ -429,6 +439,9 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 		if err = h.UnmountLab(ctx); err != nil {
 			return fmt.Errorf("lab filesystem unmount refused (busy?): %w", err)
 		}
+	}
+	if err = e.fault("lab-unmount:after"); err != nil {
+		return err
 	}
 	if err = check(); err != nil {
 		return err
@@ -633,6 +646,9 @@ func (e *Env) stepLabDirs(ctx context.Context, m *Manifest, sha string, fwd forw
 		if err = os.Remove(e.path(d)); err != nil {
 			return nil, err
 		}
+		if err = e.fault("lab-dirs:after-remove:" + d); err != nil {
+			return nil, err
+		}
 	}
 	if err := syncDir(e.path(DataRoot)); err != nil {
 		return nil, err
@@ -640,12 +656,36 @@ func (e *Env) stepLabDirs(ctx context.Context, m *Manifest, sha string, fwd forw
 	return dirs, e.writeStep(stepLabDirs, "done", sha, dirs, false)
 }
 
+// helperClose records how the helper ended after its stop, once: the record
+// is written before verifyServiceGone's reset-failed, which sets Result back
+// to success and so erases the distinction (a rerun reads the record).
+func (e *Env) helperClose(ctx context.Context, m *Manifest, sha string) (string, error) {
+	if ok, detail, err := e.readStep(stepHelperStop, "close", sha); err != nil || ok {
+		var form string
+		if err == nil && (json.Unmarshal(detail, &form) != nil || (form != "clean" && form != "close_error_after_transition")) {
+			err = errors.New("helper close record is malformed")
+		}
+		return form, err
+	}
+	form, err := e.helperCloseForm(ctx, m)
+	if err != nil {
+		return "", err
+	}
+	return form, e.writeStep(stepHelperStop, "close", sha, form, false)
+}
+
 // helperCloseForm checks how the helper ended after its stop. A clean exit
-// is always accepted; the close error that the helper reports after any
-// transition (stopCheckpointLocked still reads the legacy projection,
-// #498 follow-up) is accepted only when the database records a transition
-// and only as that exact form: exit status 1, never a signal, timeout or
-// core dump, which could leave a child unfenced.
+// is an exit with status 0 (or a unit that never ran: code and status 0);
+// Result=success alone is not enough, because reset-failed sets it on any
+// failed unit and systemd also counts a SIGTERM death as success.
+//
+// TODO(G15 shutdown follow-up, not #498): the close error that the helper
+// reports after any transition (stopCheckpointLocked still reads the legacy
+// projection) is accepted only when the database records a transition and only
+// as that exact form: exit status 1, never a signal, timeout or core dump,
+// which could leave a child unfenced. #498 does not fix the shutdown; once the
+// stopCheckpointLocked fix lands, delete this case (and its acceptance tests
+// in TestM5HelperCloseErrorAfterTransition, turning "accepted" into a refusal).
 func (e *Env) helperCloseForm(ctx context.Context, m *Manifest) (string, error) {
 	h, err := e.m5Host()
 	if err != nil {
@@ -660,7 +700,7 @@ func (e *Env) helperCloseForm(ctx context.Context, m *Manifest) (string, error) 
 		return "", err
 	}
 	switch {
-	case u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success":
+	case u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0):
 		return "clean", nil
 	case u.ActiveState == "failed" && u.MainPID == 0 && d.Result == "exit-code" && d.ExecMainCode == 1 && d.ExecMainStatus == 1 && m.M5.Transition.TransitionAttempts > 0:
 		return "close_error_after_transition", nil

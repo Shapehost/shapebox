@@ -1,0 +1,762 @@
+{
+  "r2-20261118": {
+    "allowlist": "installation: m3-20261118\nscope: one-run teardown of the persistent M3 installation on agents-cloud-m0-02 uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 boot d7a1d856-0f6c-4926-9782-064907e41b68\nbinding: install journal /var/lib/agents-cloud-m3/journal.jsonl (57 lines, sha256 9453a695…, lines on 2026-11-18), install tool /opt/agents-cloud-lab/m3-install-6754ca3c-20261118 sha256 6754ca3cc0ed28b6c84eaf74c20def98e391bc01fa99bf77a64e3a9ec8ed00a4, node a29b9f4691c8a799a6e3359ac8bf3351 pool lab\nbinding: route-account ssh.service was inactive (journal directory /run/sshd; no reload); node-prepare relay_project_percent absent\nprecondition: database ac_m3_fc288b41952c (role ac_m3_1bb86ccdff71) read-only snapshot: no undeleted machine, zero unreleased machine/checkpoint/snapshot/publication/transfer holds, no open checkpoint, exactly node a29b9f4691c8a799a6e3359ac8bf3351\nprecondition: node revoked (--revocation revoked: observed Revoked in that snapshot; no revocation step), or --revocation not-reached with a reviewed decision record under /opt/agents-cloud-lab/m3-teardown-20261118\nprecondition: agents-cloud-node.service active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; agents-cloud-helper.service active and running, or inactive/dead\nstep 01-node-stop: systemctl stop agents-cloud-node.service (exe /opt/agents-cloud-services/releases/5a629e1deb65bfcf576a72bfaa056386b4821c01e73a22edbdb2b085572a6318/node-agent); reset-failed if it is failed with no process\nstep 02-helper-stop: systemctl stop agents-cloud-helper.service\nstep 03-forwarding-rollback: /opt/agents-cloud/bin/vmctl node network-recover --config /etc/agents-cloud-services/network.json (vmctl sha256 47ea4c99bc67740045583b36212be0552556f185c6e28a94b84c54ae11571b79; boot d7a1d856-0f6c-4926-9782-064907e41b68 only)\nstep 04-network-unit-stop: systemctl stop agents-cloud-network.service (no ExecStop)\nstep 05-cp-stop: systemctl stop agents-cloud-control-plane.service (exe /opt/agents-cloud/bin/control-plane sha256 186efc53ebe7c140005cffb303e5535d1c6071d0532331b69809304d8e58feb6); 127.0.0.1:18443 must stop listening\nstep 06-paths-settled: read-only database snapshot must still equal the plan; every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\nstep 07-database-dump: pg_dump --format=custom ac_m3_fc288b41952c -\u003e /opt/agents-cloud-lab/m3-teardown-20261118/state/database.dump (root 0400, pg_restore --list verified)\nstep 08-database: keep (default) | drop: DROP DATABASE \"ac_m3_fc288b41952c\"; DROP ROLE \"ac_m3_1bb86ccdff71\" only after 07 and only when the reviewed plan says drop\nstep 09-anchors: /etc/.agents-cloud-recovery-m3-20261118 /opt/.agents-cloud-recovery-m3-20261118 /var/lib/.agents-cloud-recovery-m3-20261118 /var/lib/agents-cloud/.recovery-m3-20261118\nstep 10-archive-00: /etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf -\u003e /etc/.agents-cloud-recovery-m3-20261118/sshd-fragment.conf [m3_install_tool,sshd_fragment_removed]\nstep 10-archive-01: /var/lib/agents-cloud-m3-forward -\u003e /var/lib/.agents-cloud-recovery-m3-20261118/forward-home [m3_install_tool,exact]\nstep 10-archive-02: /etc/systemd/system/multi-user.target.wants/agents-cloud-control-plane.service -\u003e /etc/.agents-cloud-recovery-m3-20261118/agents-cloud-control-plane.service.enable-link [m3_install_tool,exact,enablement-link]\nstep 10-archive-03: /etc/systemd/system/agents-cloud-control-plane.service -\u003e /etc/.agents-cloud-recovery-m3-20261118/agents-cloud-control-plane.service [m3_install_tool,exact]\nstep 10-archive-04: /etc/systemd/system/agents-cloud-node.service -\u003e /etc/.agents-cloud-recovery-m3-20261118/agents-cloud-node.service [product_service_install,exact]\nstep 10-archive-05: /etc/systemd/system/agents-cloud-helper.service -\u003e /etc/.agents-cloud-recovery-m3-20261118/agents-cloud-helper.service [product_service_install,exact]\nstep 10-archive-06: /etc/systemd/system/agents-cloud-network.service -\u003e /etc/.agents-cloud-recovery-m3-20261118/agents-cloud-network.service [product_service_install,exact]\nstep 10-archive-07: /etc/agents-cloud-services -\u003e /etc/.agents-cloud-recovery-m3-20261118/services-configuration [product_service_install,exact]\nstep 10-archive-08: /etc/agents-cloud-input -\u003e /etc/.agents-cloud-recovery-m3-20261118/input-configuration [m3_install_tool,exact]\nstep 10-archive-09: /etc/agents-cloud -\u003e /etc/.agents-cloud-recovery-m3-20261118/control-plane-configuration [m3_install_tool,exact]\nstep 10-archive-10: /opt/agents-cloud-services -\u003e /opt/.agents-cloud-recovery-m3-20261118/services-release [product_service_install,exact]\nstep 10-archive-11: /opt/agents-cloud-input -\u003e /opt/.agents-cloud-recovery-m3-20261118/input-binaries [m3_install_tool,exact]\nstep 10-archive-12: /opt/agents-cloud -\u003e /opt/.agents-cloud-recovery-m3-20261118/control-plane-binaries [m3_install_tool,exact]\nstep 10-archive-13: /opt/agents-cloud-lab/m3-install-6754ca3c-20261118 -\u003e /opt/.agents-cloud-recovery-m3-20261118/install-tool [m3_install_tool,exact]\nstep 10-archive-14: /var/lib/agents-cloud-m3-ca -\u003e /var/lib/.agents-cloud-recovery-m3-20261118/server-ca [m3_install_tool,exact]\nstep 10-archive-15: /var/lib/agents-cloud-node -\u003e /var/lib/.agents-cloud-recovery-m3-20261118/node-mount-target [product_service_install,exact,optional]\nstep 10-archive-16: /var/lib/agents-cloud/service-agent -\u003e /var/lib/agents-cloud/.recovery-m3-20261118/service-agent [product_service_install,settled_after_stop]\nstep 10-archive-17: /var/lib/agents-cloud/service-install -\u003e /var/lib/agents-cloud/.recovery-m3-20261118/service-install [product_service_install,exact]\nstep 10-archive-18: /var/lib/agents-cloud/service-network -\u003e /var/lib/agents-cloud/.recovery-m3-20261118/service-network [product_service_install,forwarding_rolled_back]\nstep 10-archive-19: /var/lib/agents-cloud/m3-desktop-runtime -\u003e /var/lib/agents-cloud/.recovery-m3-20261118/m3-desktop-runtime [m3_install_tool,settled_after_stop]\nstep 10-archive-20: /var/lib/agents-cloud-m3 -\u003e /var/lib/.agents-cloud-recovery-m3-20261118/install-journal [m3_install_tool,exact]\n  10-archive-00: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload ssh.service only if active\nstep 11-units-unloaded: systemctl daemon-reload; agents-cloud-node.service agents-cloud-helper.service agents-cloud-network.service agents-cloud-control-plane.service must be not-found\nstep 12-account-ac-m3-forward: userdel ac-m3-forward; groupdel ac-m3-forward if it remains (uid 999 gid 988 home /var/lib/agents-cloud-m3-forward shell /usr/sbin/nologin; no files removed)\nstep 12-account-agents-cloud-cp: userdel agents-cloud-cp; groupdel agents-cloud-cp if it remains (uid and gid from the cp-prepare receipt (system IDs, bound in the manifest) home /nonexistent shell /usr/sbin/nologin; no files removed)\nstep 12-account-agents-cloud: userdel agents-cloud; groupdel agents-cloud if it remains (uid 61002 gid 61002 home /nonexistent shell /usr/sbin/nologin; no files removed)\nleft in place: /run/sshd (tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)); PostgreSQL itself; agents-cloud-local-object-store.service; the release and candidate inputs /opt/agents-cloud-lab/release-m3-f0544afa-20261117 /var/lib/agents-cloud/desktop-images/candidate-bXdzgpYY; the kernel inputs\nstate: /opt/agents-cloud-lab/m3-teardown-20261118/state\n",
+    "anchors": [
+      "/etc/.agents-cloud-recovery-m3-20261118",
+      "/opt/.agents-cloud-recovery-m3-20261118",
+      "/var/lib/.agents-cloud-recovery-m3-20261118",
+      "/var/lib/agents-cloud/.recovery-m3-20261118"
+    ],
+    "archive_id": "m3-20261118",
+    "authorized_key_prefix": "297bfb6a",
+    "boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+    "ca_dir": "/var/lib/agents-cloud-m3-ca",
+    "database_name": "ac_m3_fc288b41952c",
+    "database_role": "ac_m3_1bb86ccdff71",
+    "db_ident": "^ac_m3_[0-9a-f]{12}$",
+    "decision_file": "/opt/agents-cloud-lab/m3-teardown-20261118/revocation-decision.json",
+    "expected_journal": [
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3"
+      },
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/run/sshd"
+      },
+      {
+        "command": "route-account",
+        "kind": "account",
+        "target": "ac-m3-forward",
+        "extra": {
+          "group": "ac-m3-forward"
+        }
+      },
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-forward"
+      },
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-forward/.ssh"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-forward/.ssh/authorized_keys"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/route-account.json"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "account",
+        "target": "agents-cloud-cp",
+        "extra": {
+          "group": "agents-cloud-cp"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud/bin"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud/bin/control-plane"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud/bin/vmctl"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud/private"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "postgres-role",
+        "target": "ac_m3_1bb86ccdff71"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "postgres-database",
+        "target": "ac_m3_fc288b41952c"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/database-url"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-ca"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/ca-key.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/ca.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server-key.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.csr",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.ext"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/server.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/server-key.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "removed",
+        "target": "/var/lib/agents-cloud-m3-ca/server-key.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/server-ca.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud/private/node-ca",
+        "extra": {
+          "creator": "vmctl node-ca-init"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/execution.key",
+        "extra": {
+          "creator": "vmctl execution-key-init"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/node-ca.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/control-plane.json"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/systemd/system/agents-cloud-control-plane.service"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/cp-prepare.json"
+      },
+      {
+        "command": "cp-start",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/bootstrap.token",
+        "extra": {
+          "creator": "vmctl bootstrap",
+          "note": "also applies migrations to the fresh database"
+        }
+      },
+      {
+        "command": "cp-start",
+        "kind": "enable",
+        "target": "agents-cloud-control-plane.service",
+        "extra": {
+          "link": "/etc/systemd/system/multi-user.target.wants/agents-cloud-control-plane.service"
+        }
+      },
+      {
+        "command": "cp-start",
+        "kind": "start",
+        "target": "agents-cloud-control-plane.service"
+      },
+      {
+        "command": "cp-start",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/cp-start.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "account",
+        "target": "agents-cloud",
+        "extra": {
+          "gid": 61002,
+          "group": "agents-cloud",
+          "uid": 61002
+        }
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud-input"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud-input/node-agent"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/workspace"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/firecracker-v1.16.0-x86_64"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/jailer-v1.16.0-x86_64"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud-input"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/server-ca.pem"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/node-ca.pem"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/ticket"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "removed",
+        "target": "\u003cuploaded-ticket\u003e"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/node.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/preflight.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/runtime-trust.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/smoke-profile.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/services.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/node-prepare.json"
+      }
+    ],
+    "forward_gid": 988,
+    "forward_home": "/var/lib/agents-cloud-m3-forward",
+    "forward_uid": 999,
+    "forward_user": "ac-m3-forward",
+    "fragment_text": "# agents-cloud M3 lab02 forwarding account: local forward to the CP origin only.\nMatch User ac-m3-forward\n    AuthenticationMethods publickey\n    PasswordAuthentication no\n    KbdInteractiveAuthentication no\n    AllowTcpForwarding local\n    PermitOpen 127.0.0.1:18443\n    PermitListen none\n    AllowStreamLocalForwarding no\n    AllowAgentForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    PermitTTY no\n    PermitUserRC no\n    ForceCommand /usr/bin/false\n",
+    "install_journal": "/var/lib/agents-cloud-m3/journal.jsonl",
+    "install_state": "/var/lib/agents-cloud-m3",
+    "journal_prefix": "9453a695",
+    "left_in_place": {
+      "/run/sshd": "tmpfs privilege-separation directory adopted by ssh.service (RuntimeDirectory)"
+    },
+    "network_journal": "/var/lib/agents-cloud/service-network",
+    "node_state": "/var/lib/agents-cloud/service-agent",
+    "owned_cgroups": [
+      "/system.slice/agents-cloud-control-plane.service",
+      "/system.slice/agents-cloud-helper.service",
+      "/system.slice/agents-cloud-node.service",
+      "/system.slice/agents-cloud-network.service",
+      "/agents-cloud-m0",
+      "/agents-cloud-helper-smoke",
+      "/agents-cloud-helper-persistent",
+      "/user.slice/user-999.slice"
+    ],
+    "receipt_prefixes": {
+      "cp-prepare": "25c39b6e",
+      "cp-start": "2e6064c6",
+      "node-prepare": "38d86803",
+      "route-account": "12048bc9"
+    },
+    "reserved_node_id": "a29b9f4691c8a799a6e3359ac8bf3351",
+    "runtime_root": "/var/lib/agents-cloud/m3-desktop-runtime",
+    "scope": "archive the persistent M3 lab02 installation; dump its database; keep the object store, PostgreSQL, release and candidate inputs",
+    "service_journal": "/var/lib/agents-cloud/service-install",
+    "service_plan_prefix": "c9f6710b",
+    "sshd_fragment": "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf",
+    "stage": "/opt/agents-cloud-lab/m3-teardown-20261118",
+    "state_dir": "/opt/agents-cloud-lab/m3-teardown-20261118/state",
+    "tool_dir": "/opt/agents-cloud-lab/m3-install-6754ca3c-20261118"
+  },
+  "r3-20261119": {
+    "allowlist": "installation: m3-20261119\nscope: one-run teardown of the persistent M3 installation on agents-cloud-m0-02 uuid cb9d447f-5fc1-4e42-9358-4db0d7925d83 boot d7a1d856-0f6c-4926-9782-064907e41b68\nbinding: install journal /var/lib/agents-cloud-m3/journal.jsonl (57 lines, sha256 not recorded: exact sequence, lines 2026-11-19T11:41:00Z..2026-11-19T11:48:00Z (each command from its recorded start: route-account 11:42:39, cp-prepare 11:43:20, cp-start 11:43:38, node-prepare 11:44:49), each line in the install tool's exact byte form), install tool /opt/agents-cloud-lab/m3-install-f18bcf15-20261119 sha256 f18bcf15d4b5e99285828905e0e8aeb5ee35e16f96de31422f8275d7bf0188ee, node fb235e48527d8c1a2f7c2796216921b7 pool lab\nbinding: route-account ssh.service was active and reloaded (journal reload ssh.service; no /run/sshd created); node-prepare relay_project_percent 50 (receipt and /etc/agents-cloud-input/node.json)\nprecondition: database ac_m3_dcaab8a3b8ff (role ac_m3_0efe0a077c80) read-only snapshot: no undeleted machine, zero unreleased machine/checkpoint/snapshot/publication/transfer holds, no open checkpoint, exactly node fb235e48527d8c1a2f7c2796216921b7\nprecondition: node revoked (--revocation revoked: observed Revoked in that snapshot; no revocation step), or --revocation not-reached with a reviewed decision record under /opt/agents-cloud-lab/m3-teardown-20261119\nprecondition: agents-cloud-node.service active and running its exact identity, or (revoked only) stopped with no process: inactive/dead, failed/failed or activating/auto-restart; agents-cloud-helper.service active and running, or inactive/dead\nstep 01-node-stop: systemctl stop agents-cloud-node.service (exe /opt/agents-cloud-services/releases/5081e3da6d4b1f6d14555acb74a80a182b10405bd5b9699baf7b1afb76fb449f/node-agent); reset-failed if it is failed with no process\nstep 02-helper-stop: systemctl stop agents-cloud-helper.service\nstep 03-forwarding-rollback: /opt/agents-cloud/bin/vmctl node network-recover --config /etc/agents-cloud-services/network.json (vmctl sha256 788aacdb4f466d6da3b91c462408963c08098cc9a4f1c4568ff063a8a39e7b00; boot d7a1d856-0f6c-4926-9782-064907e41b68 only)\nstep 04-network-unit-stop: systemctl stop agents-cloud-network.service (no ExecStop)\nstep 05-cp-stop: systemctl stop agents-cloud-control-plane.service (exe /opt/agents-cloud/bin/control-plane sha256 9b0be3d47e4c2891fbaf84a509a862a68c0c3eab0dd3d4975ca41d084cbb464c); 127.0.0.1:18443 must stop listening\nstep 06-paths-settled: read-only database snapshot must still equal the plan; every allowlisted tree re-inventoried; node state and runtime workspace recorded as settled, all others must equal the plan\nstep 07-database-dump: pg_dump --format=custom ac_m3_dcaab8a3b8ff -\u003e /opt/agents-cloud-lab/m3-teardown-20261119/state/database.dump (root 0400, pg_restore --list verified)\nstep 08-database: keep (default) | drop: DROP DATABASE \"ac_m3_dcaab8a3b8ff\"; DROP ROLE \"ac_m3_0efe0a077c80\" only after 07 and only when the reviewed plan says drop\nstep 09-anchors: /etc/.agents-cloud-recovery-m3-20261119 /opt/.agents-cloud-recovery-m3-20261119 /var/lib/.agents-cloud-recovery-m3-20261119 /var/lib/agents-cloud/.recovery-m3-20261119\nstep 10-archive-00: /etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf -\u003e /etc/.agents-cloud-recovery-m3-20261119/sshd-fragment.conf [m3_install_tool,sshd_fragment_removed]\nstep 10-archive-01: /var/lib/agents-cloud-m3-forward -\u003e /var/lib/.agents-cloud-recovery-m3-20261119/forward-home [m3_install_tool,exact]\nstep 10-archive-02: /etc/systemd/system/multi-user.target.wants/agents-cloud-control-plane.service -\u003e /etc/.agents-cloud-recovery-m3-20261119/agents-cloud-control-plane.service.enable-link [m3_install_tool,exact,enablement-link]\nstep 10-archive-03: /etc/systemd/system/agents-cloud-control-plane.service -\u003e /etc/.agents-cloud-recovery-m3-20261119/agents-cloud-control-plane.service [m3_install_tool,exact]\nstep 10-archive-04: /etc/systemd/system/agents-cloud-node.service -\u003e /etc/.agents-cloud-recovery-m3-20261119/agents-cloud-node.service [product_service_install,exact]\nstep 10-archive-05: /etc/systemd/system/agents-cloud-helper.service -\u003e /etc/.agents-cloud-recovery-m3-20261119/agents-cloud-helper.service [product_service_install,exact]\nstep 10-archive-06: /etc/systemd/system/agents-cloud-network.service -\u003e /etc/.agents-cloud-recovery-m3-20261119/agents-cloud-network.service [product_service_install,exact]\nstep 10-archive-07: /etc/agents-cloud-services -\u003e /etc/.agents-cloud-recovery-m3-20261119/services-configuration [product_service_install,exact]\nstep 10-archive-08: /etc/agents-cloud-input -\u003e /etc/.agents-cloud-recovery-m3-20261119/input-configuration [m3_install_tool,exact]\nstep 10-archive-09: /etc/agents-cloud -\u003e /etc/.agents-cloud-recovery-m3-20261119/control-plane-configuration [m3_install_tool,exact]\nstep 10-archive-10: /opt/agents-cloud-services -\u003e /opt/.agents-cloud-recovery-m3-20261119/services-release [product_service_install,exact]\nstep 10-archive-11: /opt/agents-cloud-input -\u003e /opt/.agents-cloud-recovery-m3-20261119/input-binaries [m3_install_tool,exact]\nstep 10-archive-12: /opt/agents-cloud -\u003e /opt/.agents-cloud-recovery-m3-20261119/control-plane-binaries [m3_install_tool,exact]\nstep 10-archive-13: /opt/agents-cloud-lab/m3-install-f18bcf15-20261119 -\u003e /opt/.agents-cloud-recovery-m3-20261119/install-tool [m3_install_tool,exact]\nstep 10-archive-14: /var/lib/agents-cloud-m3-ca -\u003e /var/lib/.agents-cloud-recovery-m3-20261119/server-ca [m3_install_tool,exact]\nstep 10-archive-15: /var/lib/agents-cloud-node -\u003e /var/lib/.agents-cloud-recovery-m3-20261119/node-mount-target [product_service_install,exact,optional]\nstep 10-archive-16: /var/lib/agents-cloud/service-agent -\u003e /var/lib/agents-cloud/.recovery-m3-20261119/service-agent [product_service_install,settled_after_stop]\nstep 10-archive-17: /var/lib/agents-cloud/service-install -\u003e /var/lib/agents-cloud/.recovery-m3-20261119/service-install [product_service_install,exact]\nstep 10-archive-18: /var/lib/agents-cloud/service-network -\u003e /var/lib/agents-cloud/.recovery-m3-20261119/service-network [product_service_install,forwarding_rolled_back]\nstep 10-archive-19: /var/lib/agents-cloud/m3-desktop-runtime -\u003e /var/lib/agents-cloud/.recovery-m3-20261119/m3-desktop-runtime [m3_install_tool,settled_after_stop]\nstep 10-archive-20: /var/lib/agents-cloud-m3 -\u003e /var/lib/.agents-cloud-recovery-m3-20261119/install-journal [m3_install_tool,exact]\n  10-archive-00: then sshd -t; sshd -T unchanged for every other account from 127.0.0.1 and 192.168.122.1; reload ssh.service only if active\nstep 11-units-unloaded: systemctl daemon-reload; agents-cloud-node.service agents-cloud-helper.service agents-cloud-network.service agents-cloud-control-plane.service must be not-found\nstep 12-account-ac-m3-forward: userdel ac-m3-forward; groupdel ac-m3-forward if it remains (uid 999 gid 988 home /var/lib/agents-cloud-m3-forward shell /usr/sbin/nologin; no files removed)\nstep 12-account-agents-cloud-cp: userdel agents-cloud-cp; groupdel agents-cloud-cp if it remains (uid and gid from the cp-prepare receipt (system IDs, bound in the manifest) home /nonexistent shell /usr/sbin/nologin; no files removed)\nstep 12-account-agents-cloud: userdel agents-cloud; groupdel agents-cloud if it remains (uid 61002 gid 61002 home /nonexistent shell /usr/sbin/nologin; no files removed)\nleft in place: PostgreSQL itself; agents-cloud-local-object-store.service; the release and candidate inputs /opt/agents-cloud-lab/release-m3-85718976-20261119 /var/lib/agents-cloud/desktop-images/candidate-tdhzf2wX; the kernel inputs\nstate: /opt/agents-cloud-lab/m3-teardown-20261119/state\n",
+    "anchors": [
+      "/etc/.agents-cloud-recovery-m3-20261119",
+      "/opt/.agents-cloud-recovery-m3-20261119",
+      "/var/lib/.agents-cloud-recovery-m3-20261119",
+      "/var/lib/agents-cloud/.recovery-m3-20261119"
+    ],
+    "archive_id": "m3-20261119",
+    "authorized_key_prefix": "9834482b7b01af1e2089951d68002791db2d8f5c9aa7bc18bde339423074895d",
+    "boot_id": "d7a1d856-0f6c-4926-9782-064907e41b68",
+    "ca_dir": "/var/lib/agents-cloud-m3-ca",
+    "database_name": "ac_m3_dcaab8a3b8ff",
+    "database_role": "ac_m3_0efe0a077c80",
+    "db_ident": "^ac_m3_[0-9a-f]{12}$",
+    "decision_file": "/opt/agents-cloud-lab/m3-teardown-20261119/revocation-decision.json",
+    "expected_journal": [
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3"
+      },
+      {
+        "command": "route-account",
+        "kind": "account",
+        "target": "ac-m3-forward",
+        "extra": {
+          "group": "ac-m3-forward"
+        }
+      },
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-forward"
+      },
+      {
+        "command": "route-account",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-forward/.ssh"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-forward/.ssh/authorized_keys"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf"
+      },
+      {
+        "command": "route-account",
+        "kind": "reload",
+        "target": "ssh.service"
+      },
+      {
+        "command": "route-account",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/route-account.json"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "account",
+        "target": "agents-cloud-cp",
+        "extra": {
+          "group": "agents-cloud-cp"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud/bin"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud/bin/control-plane"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud/bin/vmctl"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud/private"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "postgres-role",
+        "target": "ac_m3_0efe0a077c80"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "postgres-database",
+        "target": "ac_m3_dcaab8a3b8ff"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/database-url"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud-m3-ca"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/ca-key.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/ca.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server-key.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.csr",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.pem",
+        "extra": {
+          "creator": "openssl"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3-ca/server.ext"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/server.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/server-key.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "removed",
+        "target": "/var/lib/agents-cloud-m3-ca/server-key.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/server-ca.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud/private/node-ca",
+        "extra": {
+          "creator": "vmctl node-ca-init"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/execution.key",
+        "extra": {
+          "creator": "vmctl execution-key-init"
+        }
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/node-ca.pem"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud/control-plane.json"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/etc/systemd/system/agents-cloud-control-plane.service"
+      },
+      {
+        "command": "cp-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/cp-prepare.json"
+      },
+      {
+        "command": "cp-start",
+        "kind": "file",
+        "target": "/etc/agents-cloud/private/bootstrap.token",
+        "extra": {
+          "creator": "vmctl bootstrap",
+          "note": "also applies migrations to the fresh database"
+        }
+      },
+      {
+        "command": "cp-start",
+        "kind": "enable",
+        "target": "agents-cloud-control-plane.service",
+        "extra": {
+          "link": "/etc/systemd/system/multi-user.target.wants/agents-cloud-control-plane.service"
+        }
+      },
+      {
+        "command": "cp-start",
+        "kind": "start",
+        "target": "agents-cloud-control-plane.service"
+      },
+      {
+        "command": "cp-start",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/cp-start.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "account",
+        "target": "agents-cloud",
+        "extra": {
+          "gid": 61002,
+          "group": "agents-cloud",
+          "uid": 61002
+        }
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/opt/agents-cloud-input"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/opt/agents-cloud-input/node-agent"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/workspace"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/firecracker-v1.16.0-x86_64"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud/m3-desktop-runtime/jailer-v1.16.0-x86_64"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "directory",
+        "target": "/etc/agents-cloud-input"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/server-ca.pem"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/node-ca.pem"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/ticket"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "removed",
+        "target": "\u003cuploaded-ticket\u003e"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/node.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/preflight.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/runtime-trust.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/smoke-profile.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/etc/agents-cloud-input/services.json"
+      },
+      {
+        "command": "node-prepare",
+        "kind": "file",
+        "target": "/var/lib/agents-cloud-m3/node-prepare.json"
+      }
+    ],
+    "forward_gid": 988,
+    "forward_home": "/var/lib/agents-cloud-m3-forward",
+    "forward_uid": 999,
+    "forward_user": "ac-m3-forward",
+    "fragment_text": "# agents-cloud M3 lab02 forwarding account: local forward to the CP origin only.\nMatch User ac-m3-forward\n    AuthenticationMethods publickey\n    PasswordAuthentication no\n    KbdInteractiveAuthentication no\n    AllowTcpForwarding local\n    PermitOpen 127.0.0.1:18443\n    PermitListen none\n    AllowStreamLocalForwarding no\n    AllowAgentForwarding no\n    X11Forwarding no\n    PermitTunnel no\n    PermitTTY no\n    PermitUserRC no\n    ForceCommand /usr/bin/false\n",
+    "install_journal": "/var/lib/agents-cloud-m3/journal.jsonl",
+    "install_state": "/var/lib/agents-cloud-m3",
+    "journal_prefix": "",
+    "left_in_place": {},
+    "network_journal": "/var/lib/agents-cloud/service-network",
+    "node_state": "/var/lib/agents-cloud/service-agent",
+    "owned_cgroups": [
+      "/system.slice/agents-cloud-control-plane.service",
+      "/system.slice/agents-cloud-helper.service",
+      "/system.slice/agents-cloud-node.service",
+      "/system.slice/agents-cloud-network.service",
+      "/agents-cloud-m0",
+      "/agents-cloud-helper-smoke",
+      "/agents-cloud-helper-persistent",
+      "/user.slice/user-999.slice"
+    ],
+    "receipt_prefixes": {
+      "cp-prepare": "05584b0adb0c9bd5d6fe0daf6b4cb8dd0d9faf53b21f31edd4a4d2b638016c1d",
+      "cp-start": "45a499052a5089b394b17a1d186885cc562fe8e041050aabd5796fc025626dd4",
+      "node-prepare": "57e7f3b2ca1d1591752b8a29d1e6d5f61019f4129dd712a2ae726e0146c3dea6",
+      "route-account": "bd40d0f0c286f41d4975bf9950bfe2375af4ebf4c3179f5a8a220c3f1db524bb"
+    },
+    "reserved_node_id": "fb235e48527d8c1a2f7c2796216921b7",
+    "runtime_root": "/var/lib/agents-cloud/m3-desktop-runtime",
+    "scope": "archive the persistent M3 lab02 installation; dump its database; keep the object store, PostgreSQL, release and candidate inputs",
+    "service_journal": "/var/lib/agents-cloud/service-install",
+    "service_plan_prefix": "784982662603192a655e8d887ccf2568f3897ee082cc6fd8c1b24ea7eb767779",
+    "sshd_fragment": "/etc/ssh/sshd_config.d/40-agents-cloud-m3-forward.conf",
+    "stage": "/opt/agents-cloud-lab/m3-teardown-20261119",
+    "state_dir": "/opt/agents-cloud-lab/m3-teardown-20261119/state",
+    "tool_dir": "/opt/agents-cloud-lab/m3-install-f18bcf15-20261119"
+  }
+}

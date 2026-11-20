@@ -607,9 +607,11 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 		return err
 	}
 	if m.Revocation == RevocationRevoked {
-		// #472: a revoked agent exits 77, which the unit counts as success
-		// and never restarts.
-		if u := m.Units[NodeUnit]; !cleanlyStopped(u) || m.M5.NodeDetail.Result != "success" || m.M5.NodeDetail.NRestarts != 0 {
+		// #472: a revoked agent exits 77 (code 1 = exited, status 77), which
+		// the unit counts as success (SuccessExitStatus) and never restarts.
+		// Result=success alone also fits a node stopped by SIGTERM.
+		d := m.M5.NodeDetail
+		if u := m.Units[NodeUnit]; !cleanlyStopped(u) || d.Result != "success" || d.ExecMainCode != 1 || d.ExecMainStatus != 77 || d.NRestarts != 0 {
 			return errors.New("revoked node unit is not inactive after a clean exit 77 (Result=success, NRestarts=0)")
 		}
 		if err = e.m5RevokedMarker(); err != nil {

@@ -449,5 +449,50 @@ class RunbookPins(unittest.TestCase):
             self.assertIn('`scripts/lab/%s`' % name, table)
 
 
+def g3_constant(name):
+    """A path constant of the G3 tool (m5_lab02_install.py), evaluated from its AST
+    (Path('...') and `/` joins only) without importing the tool."""
+    tree = ast.parse((LAB / 'm5_lab02_install.py').read_text())
+    values = {}
+    def value(node):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'Path' and len(node.args) == 1:
+            return value(node.args[0])
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.Name):
+            return values[node.id]
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+            return value(node.left).rstrip('/') + '/' + value(node.right)
+        raise ValueError(ast.dump(node))
+    for node in tree.body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+            try:
+                values[node.targets[0].id] = value(node.value)
+            except (ValueError, KeyError):
+                pass
+    return values[name]
+
+
+class InstallerJournalPath(unittest.TestCase):
+    """H.1 pins the installer journal the G3 install wrote: on M5 the installer
+    data_dir is the lab filesystem at DATA, so the journal is
+    DATA/service-install/complete.json, not M3's /var/lib/agents-cloud/service-install."""
+
+    def test_handoff_stage_pins_the_g3_installer_journal(self):
+        data = g3_constant('DATA')
+        self.assertEqual(data, '/var/lib/agents-cloud/m5-desktop-runtime')
+        journal = data + '/service-install/complete.json'
+        source = (PAYLOADS / 'handoff-stage.sh').read_text()
+        self.assertIn('J = "%s"\n' % journal, source)
+        self.assertEqual(source.count('"installer_journal": pin(J)'), 1)
+        self.assertNotIn('/var/lib/agents-cloud/service-install', source)
+        self.assertIn('if not os.path.isfile(J) or os.path.islink(J): fail(', source)
+
+    def test_r4_teardown_requires_the_same_journal(self):
+        spec = (ROOT / 'internal/m3teardown/m5.go').read_text()
+        self.assertIn('ServiceJournal: DataRoot + "/m5-desktop-runtime/service-install"', spec)
+        self.assertEqual(g3_constant('SHARED'), '/var/lib/agents-cloud')
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -149,7 +149,7 @@ func newM5Fixture(t *testing.T) *m5Fixture {
 		f.host.procs[pid] = p
 	}
 	f.host.lab = &fakeLab{mounted: true, attached: true, discard: "0", backing: s.Image, mountID: "412", freeBase: 20 << 30,
-		details: map[string]UnitDetail{NodeUnit: {Result: "success"}, HelperUnit: {Result: "success"}}, transition: s.Transition}
+		details: map[string]UnitDetail{NodeUnit: {Result: "success", ExecMainCode: 1, ExecMainStatus: 77}, HelperUnit: {Result: "success", ExecMainCode: 1}}, transition: s.Transition}
 
 	// Inputs: release A and B, the candidate, Firecracker.
 	f.dir(m5ReleaseB()+"/extracted/bin", 0o755)

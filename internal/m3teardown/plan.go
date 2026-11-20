@@ -338,6 +338,10 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)
 	}
 	if o.Database == "" {
+		if m5() != nil {
+			// M5-H8: r4 has no default; the decision is explicit.
+			return "", nil, errors.New("database must be keep or drop (M5-H8 has no default)")
+		}
 		o.Database = DatabaseKeep
 	}
 	if o.Database != DatabaseKeep && o.Database != DatabaseDrop {
