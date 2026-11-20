@@ -1,0 +1,709 @@
+package m3teardown
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"reflect"
+	"sort"
+	"strings"
+	"time"
+)
+
+const (
+	stepLabArchive = "09a-lab-fs-archive"
+	stepLabUnmount = "09b-lab-fs-unmount"
+	stepLabDetach  = "09c-loop-detach"
+	stepLabImage   = "09d-image-remove"
+	stepLabDirs    = "09e-lab-dirs-remove"
+)
+
+// freedWait bounds how long the image removal waits for the data XFS to
+// report the freed blocks (XFS may inactivate a large unlinked inode in the
+// background); tests shorten it.
+var freedWait = 120 * time.Second
+
+// LabArchive is the record of the lab filesystem copy.
+type LabArchive struct {
+	Target          string            `json:"target"`
+	Files           int               `json:"files"`
+	Dirs            int               `json:"dirs"`
+	Bytes           int64             `json:"bytes"`
+	InventorySHA256 string            `json:"inventory_sha256"`
+	VerifiedInPlace map[string]string `json:"verified_not_copied"`
+}
+
+// M5Receipt is the r4 part of the teardown receipt.
+type M5Receipt struct {
+	LabArchive      LabArchive      `json:"lab_fs_archive"`
+	Unmounted       bool            `json:"lab_fs_unmounted"`
+	LoopDetached    bool            `json:"loop_detached"`
+	ImageRemoved    bool            `json:"image_removed"`
+	DataFreeBefore  uint64          `json:"data_free_bytes_before_unlink"`
+	DataFreeAfter   uint64          `json:"data_free_bytes_after_unlink"`
+	LabDirsRemoved  []string        `json:"lab_dirs_removed"`
+	HelperClose     string          `json:"helper_close"`
+	Transition      TransitionState `json:"transition"`
+	Handoff         []HandoffChange `json:"handoff_changes"`
+	RevokedMarker   bool            `json:"revoked_marker"`
+	SecretPurge     string          `json:"secret_purge"`
+	DataXFSMounted  bool            `json:"data_xfs_still_mounted"`
+	PersistentMount bool            `json:"persistent_mount_records"`
+}
+
+// labNormal is an inventory record without its inode identity, so a copy
+// can be compared with its source.
+type labNormal struct {
+	Kind   string `json:"kind"`
+	UID    uint32 `json:"uid"`
+	GID    uint32 `json:"gid"`
+	Mode   uint32 `json:"mode"`
+	Size   int64  `json:"size,omitempty"`
+	SHA256 string `json:"sha256,omitempty"`
+}
+
+// labSkipped are the two pinned candidate images: verified in place by
+// hash, never copied into the archive.
+func labSkipped() map[string]string {
+	c := labCandidateRel()
+	return map[string]string{c + "/root.ext4": m5().RootSHA256, c + "/data.ext4": m5().DataSHA256}
+}
+
+func normalizeLab(inv Inventory) map[string]labNormal {
+	skip := labSkipped()
+	out := map[string]labNormal{}
+	for k, r := range inv {
+		if _, ok := skip[k]; ok {
+			continue
+		}
+		out[k] = labNormal{r.Kind, r.UID, r.GID, r.Mode, r.Size, r.SHA256}
+	}
+	return out
+}
+
+func labInventoryDigest(inv Inventory) string { return digest(canonical(normalizeLab(inv))) }
+
+// planNetworkJournal is the plan inventory of the forwarding journal: an
+// entry for M3, the lab filesystem subtree for M5.
+func planNetworkJournal(m *Manifest) Inventory {
+	if m.M5 != nil {
+		out := Inventory{}
+		rel := strings.TrimPrefix(NetworkJournal, labMount()+"/")
+		for k, r := range m.M5.LabFS {
+			if k == rel {
+				out["."] = r
+			} else if strings.HasPrefix(k, rel+"/") {
+				out[strings.TrimPrefix(k, rel+"/")] = r
+			}
+		}
+		return out
+	}
+	for _, en := range m.Entries {
+		if en.Source == NetworkJournal {
+			return en.Inventory
+		}
+	}
+	return nil
+}
+
+// m5Guard checks the lab stack in the state this run has brought it to.
+func (e *Env) m5Guard(ctx context.Context, m *Manifest, sha string) error {
+	h, err := e.m5Host()
+	if err != nil {
+		return err
+	}
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return err
+	}
+	if len(st.Persistent) != 0 || len(st.Nested) != 0 {
+		return errors.New("a persistent or nested mount names the lab filesystem")
+	}
+	unmountIntent, _, err := e.readStep(stepLabUnmount, "intent", sha)
+	if err != nil {
+		return err
+	}
+	unmounted, _, err := e.readStep(stepLabUnmount, "done", sha)
+	if err != nil {
+		return err
+	}
+	detached, _, err := e.readStep(stepLabDetach, "done", sha)
+	if err != nil {
+		return err
+	}
+	switch {
+	case !unmountIntent:
+		return e.m5CheckLabStack(st, &m.M5.DataFS)
+	case !unmounted:
+		if len(st.Mounts) > 1 || (len(st.Mounts) == 1 && st.Mounts[0].MountID != m.M5.DataFS.MountID) {
+			return errors.New("lab mount point changed during the unmount")
+		}
+	default:
+		if len(st.Mounts) != 0 {
+			return errors.New("lab filesystem mounted again after the unmount")
+		}
+	}
+	if detached && (st.LoopBacking != "" || len(st.LoopsForImage) != 0) {
+		return errors.New("a loop device holds the image again after the detach")
+	}
+	return nil
+}
+
+func (e *Env) requireDone(sha string, steps ...string) error {
+	for _, s := range steps {
+		if ok, _, err := e.readStep(s, "done", sha); err != nil || !ok {
+			if err == nil {
+				err = fmt.Errorf("step %s has not completed", s)
+			}
+			return err
+		}
+	}
+	return nil
+}
+
+// stepLabArchive copies the settled lab filesystem into the data anchor
+// (through an owned partial directory, verified, then renamed).
+func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd forwardingResult, settled map[string]Inventory) (LabArchive, error) {
+	var rec LabArchive
+	target, partial := labArchiveTarget(), labArchivePartial()
+	inv := settled[labMount()]
+	verify := func() (LabArchive, error) {
+		got, err := e.inventory(target, e.labPolicy(), false)
+		if err != nil {
+			return LabArchive{}, err
+		}
+		if !reflect.DeepEqual(normalizeLab(got), normalizeLab(inv)) {
+			return LabArchive{}, errors.New("lab filesystem archive differs from the settled lab filesystem")
+		}
+		out := LabArchive{Target: target, InventorySHA256: labInventoryDigest(got), VerifiedInPlace: labSkipped()}
+		for k, r := range normalizeLab(got) {
+			switch {
+			case k == ".":
+			case r.Kind == "dir":
+				out.Dirs++
+			default:
+				out.Files++
+				out.Bytes += r.Size
+			}
+		}
+		return out, nil
+	}
+	if ok, detail, err := e.readStep(stepLabArchive, "done", sha); err != nil || ok {
+		if err != nil {
+			return rec, err
+		}
+		if err = json.Unmarshal(detail, &rec); err != nil {
+			return rec, err
+		}
+		got, err := verify()
+		if err != nil || !reflect.DeepEqual(got, rec) {
+			return rec, errors.New("lab filesystem archive differs from its completion record")
+		}
+		return rec, nil
+	}
+	if inv == nil {
+		return rec, errors.New("no settled lab filesystem inventory")
+	}
+	if err := e.requireDone(sha, stepDatabase, stepAnchors); err != nil {
+		return rec, err
+	}
+	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return rec, err
+	}
+	if err := e.requireStoppedUnits(ctx); err != nil {
+		return rec, err
+	}
+	live, err := e.inventory(labMount(), e.labPolicy(), false)
+	if err != nil {
+		return rec, err
+	}
+	if !reflect.DeepEqual(live, inv) {
+		return rec, errors.New("lab filesystem changed since the services settled")
+	}
+	for k, want := range labSkipped() {
+		if inv[k].SHA256 != want {
+			return rec, fmt.Errorf("pinned lab image differs: %s", k)
+		}
+	}
+	binding := map[string]string{"source": labMount(), "target": target, "inventory_sha256": labInventoryDigest(inv)}
+	if err = e.writeStep(stepLabArchive, "intent", sha, binding, true); err != nil {
+		return rec, err
+	}
+	if ok, err := exists(e.path(target)); err != nil {
+		return rec, err
+	} else if !ok {
+		if ok, err := exists(e.path(partial)); err != nil {
+			return rec, err
+		} else if ok {
+			// Our own interrupted copy (the intent precedes its creation).
+			r, err := e.inventoryRoot(partial)
+			if err != nil || r.Kind != "dir" || r.UID != e.RootUID {
+				return rec, errors.New("foreign partial lab filesystem archive")
+			}
+			if err = os.RemoveAll(e.path(partial)); err != nil {
+				return rec, err
+			}
+		}
+		if err = e.copyLab(inv, partial); err != nil {
+			return rec, err
+		}
+		if err = e.fault("lab-archive:before-rename"); err != nil {
+			return rec, err
+		}
+		if err = e.Rename(e.path(partial), e.path(target)); err != nil {
+			return rec, err
+		}
+		if err = syncDir(e.path(labDataAnchor())); err != nil {
+			return rec, err
+		}
+	}
+	if rec, err = verify(); err != nil {
+		return rec, err
+	}
+	return rec, e.writeStep(stepLabArchive, "done", sha, rec, false)
+}
+
+// copyLab copies every settled path except the pinned images, with the
+// recorded owner and mode, each file fsynced and hashed on the way.
+func (e *Env) copyLab(inv Inventory, dst string) error {
+	skip := labSkipped()
+	keys := make([]string, 0, len(inv))
+	for k := range inv {
+		if _, ok := skip[k]; !ok {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var total int64
+	if err := os.Mkdir(e.path(dst), 0o700); err != nil {
+		return err
+	}
+	for _, k := range keys {
+		r := inv[k]
+		if k == "." {
+			continue
+		}
+		src, out := filepath.Join(labMount(), k), filepath.Join(dst, k)
+		switch r.Kind {
+		case "dir":
+			if err := os.Mkdir(e.path(out), 0o700); err != nil {
+				return err
+			}
+		case "file":
+			total += r.Size
+			if total > labArchiveMaxBytes {
+				return errors.New("lab filesystem archive exceeds bound")
+			}
+			if err := e.copyLabFile(src, out, r); err != nil {
+				return err
+			}
+			if err := e.fault("lab-archive:after-file:" + k); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("refusing %s on the lab filesystem: %s", r.Kind, k)
+		}
+	}
+	// Directory identities last, deepest first, so a restrictive mode never
+	// blocks the copy of its children.
+	for i := len(keys) - 1; i >= 0; i-- {
+		if r := inv[keys[i]]; r.Kind == "dir" && keys[i] != "." {
+			if err := e.setIdentity(filepath.Join(dst, keys[i]), r); err != nil {
+				return err
+			}
+		}
+	}
+	if err := e.setIdentity(dst, inv["."]); err != nil {
+		return err
+	}
+	return syncDir(e.path(labDataAnchor()))
+}
+
+func (e *Env) setIdentity(logical string, r Record) error {
+	p := e.path(logical)
+	if err := os.Lchown(p, int(r.UID), int(r.GID)); err != nil {
+		return err
+	}
+	if err := os.Chmod(p, os.FileMode(r.Mode)); err != nil {
+		return err
+	}
+	return syncDir(p)
+}
+
+func (e *Env) copyLabFile(src, dst string, r Record) error {
+	in, err := openNoFollow(e.path(src))
+	if err != nil {
+		return err
+	}
+	defer in.Close()
+	out, err := os.OpenFile(e.path(dst), os.O_WRONLY|os.O_CREATE|os.O_EXCL|noFollowFlag, 0o600)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	n, err := io.Copy(io.MultiWriter(out, h), io.LimitReader(in, r.Size+1))
+	if err == nil && (n != r.Size || hex.EncodeToString(h.Sum(nil)) != r.SHA256) {
+		err = fmt.Errorf("lab file changed while copying: %s", src)
+	}
+	if err == nil {
+		err = out.Chown(int(r.UID), int(r.GID))
+	}
+	if err == nil {
+		err = out.Chmod(os.FileMode(r.Mode))
+	}
+	if err == nil {
+		err = out.Sync()
+	}
+	if cerr := out.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// stepLabUnmount unmounts the lab filesystem (never lazily) once its
+// contents are archived; the mount point must then be the empty root 0700
+// directory data-fs created on the data XFS.
+func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) error {
+	h, err := e.m5Host()
+	if err != nil {
+		return err
+	}
+	check := func() error {
+		st, err := h.LabFS(ctx)
+		if err != nil {
+			return err
+		}
+		if len(st.Mounts) != 0 || len(st.Nested) != 0 {
+			return errors.New("lab filesystem still mounted")
+		}
+		r, err := e.inventoryRoot(labMount())
+		if err != nil {
+			return err
+		}
+		names, err := readNames(e.path(labMount()))
+		if err != nil {
+			return err
+		}
+		if r.Kind != "dir" || r.UID != e.RootUID || r.Mode != 0o700 || r.Device != m.M5.ImageDir.Device || len(names) != 0 {
+			return errors.New("the lab mount point is not the empty root 0700 directory on the data XFS")
+		}
+		return nil
+	}
+	if ok, _, err := e.readStep(stepLabUnmount, "done", sha); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return check()
+	}
+	if err = e.requireDone(sha, stepLabArchive); err != nil {
+		return err
+	}
+	if err = e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return err
+	}
+	if err = e.requireStoppedUnits(ctx); err != nil {
+		return err
+	}
+	if err = e.writeStep(stepLabUnmount, "intent", sha, map[string]string{"mount_point": labMount(), "mount_id": m.M5.DataFS.MountID}, true); err != nil {
+		return err
+	}
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return err
+	}
+	if len(st.Mounts) == 1 {
+		if err = e.fault("lab-unmount:before"); err != nil {
+			return err
+		}
+		if err = h.UnmountLab(ctx); err != nil {
+			return fmt.Errorf("lab filesystem unmount refused (busy?): %w", err)
+		}
+	}
+	if err = check(); err != nil {
+		return err
+	}
+	return e.writeStep(stepLabUnmount, "done", sha, map[string]bool{"unmounted": true}, false)
+}
+
+// stepLabDetach detaches exactly the recorded loop device after checking
+// that its backing file is the image, then requires that no loop device is
+// backed by the image (losetup -j).
+func (e *Env) stepLabDetach(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) error {
+	h, err := e.m5Host()
+	if err != nil {
+		return err
+	}
+	gone := func() error {
+		st, err := h.LabFS(ctx)
+		if err != nil {
+			return err
+		}
+		if st.LoopBacking != "" || len(st.LoopsForImage) != 0 {
+			return fmt.Errorf("a loop device still holds the image: %v", st.LoopsForImage)
+		}
+		return nil
+	}
+	if ok, _, err := e.readStep(stepLabDetach, "done", sha); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return gone()
+	}
+	if err = e.requireDone(sha, stepLabUnmount); err != nil {
+		return err
+	}
+	if err = e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return err
+	}
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return err
+	}
+	attached := st.LoopBacking != ""
+	if attached && (st.LoopBacking != m5().Image || !reflect.DeepEqual(st.LoopsForImage, []string{m5().LoopDevice})) {
+		return errors.New("the recorded loop device is not backed by the lab image alone; refusing to detach")
+	}
+	if !attached && len(st.LoopsForImage) != 0 {
+		return fmt.Errorf("another loop device holds the image: %v", st.LoopsForImage)
+	}
+	if err = e.writeStep(stepLabDetach, "intent", sha, map[string]string{"device": m5().LoopDevice, "backing_file": m5().Image}, true); err != nil {
+		return err
+	}
+	if attached {
+		if err = h.DetachLoop(ctx); err != nil {
+			return err
+		}
+		if err = e.fault("lab-detach:after"); err != nil {
+			return err
+		}
+	}
+	if err = gone(); err != nil {
+		return err
+	}
+	return e.writeStep(stepLabDetach, "done", sha, map[string]bool{"detached": true}, false)
+}
+
+type imageRemoval struct {
+	FreeBefore uint64 `json:"data_free_bytes_before"`
+	FreeAfter  uint64 `json:"data_free_bytes_after,omitempty"`
+}
+
+// stepLabImage removes the image (the planned inode, no loop device holding
+// it) and requires the data XFS's free space to rise by its size.
+func (e *Env) stepLabImage(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) (imageRemoval, error) {
+	var rec imageRemoval
+	h, err := e.m5Host()
+	if err != nil {
+		return rec, err
+	}
+	if ok, detail, err := e.readStep(stepLabImage, "done", sha); err != nil || ok {
+		if err == nil {
+			err = json.Unmarshal(detail, &rec)
+		}
+		if err == nil {
+			if ok, _ := exists(e.path(m5().Image)); ok {
+				err = errors.New("lab image reappeared")
+			}
+		}
+		return rec, err
+	}
+	if err = e.requireDone(sha, stepLabDetach); err != nil {
+		return rec, err
+	}
+	if err = e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return rec, err
+	}
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return rec, err
+	}
+	if st.LoopBacking != "" || len(st.LoopsForImage) != 0 {
+		return rec, errors.New("a loop device holds the image; removing it would free nothing")
+	}
+	intent, detail, err := e.readStep(stepLabImage, "intent", sha)
+	if err != nil {
+		return rec, err
+	}
+	present, err := exists(e.path(m5().Image))
+	if err != nil {
+		return rec, err
+	}
+	if intent {
+		if err = json.Unmarshal(detail, &rec); err != nil {
+			return rec, err
+		}
+	} else {
+		if !present {
+			return rec, errors.New("lab image missing before its removal")
+		}
+		rec.FreeBefore = st.DataFree
+		if err = e.writeStep(stepLabImage, "intent", sha, rec, true); err != nil {
+			return rec, err
+		}
+	}
+	if present {
+		img, _, err := e.stat(m5().Image)
+		if err != nil {
+			return rec, err
+		}
+		if img != m.M5.Image {
+			return rec, errors.New("lab image is not the planned inode")
+		}
+		if err = os.Remove(e.path(m5().Image)); err != nil {
+			return rec, err
+		}
+		if err = syncDir(e.path(m5().ImageDir)); err != nil {
+			return rec, err
+		}
+		if err = e.fault("lab-image:after-unlink"); err != nil {
+			return rec, err
+		}
+	}
+	want := rec.FreeBefore + uint64(m5().ImageBytes) - freedSlackBytes
+	deadline := time.Now().Add(freedWait)
+	for {
+		if st, err = h.LabFS(ctx); err != nil {
+			return rec, err
+		}
+		if st.DataFree >= want {
+			break
+		}
+		if time.Now().After(deadline) {
+			return rec, fmt.Errorf("the data XFS did not get the image's space back (free %d, need %d): a holder may remain", st.DataFree, want)
+		}
+		time.Sleep(time.Second)
+	}
+	rec.FreeAfter = st.DataFree
+	return rec, e.writeStep(stepLabImage, "done", sha, rec, false)
+}
+
+// stepLabDirs removes the two lab directories data-fs created on the data
+// XFS: the image directory and the mount point, both empty.
+func (e *Env) stepLabDirs(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) ([]string, error) {
+	dirs := []string{m5().ImageDir, labMount()}
+	if ok, _, err := e.readStep(stepLabDirs, "done", sha); err != nil || ok {
+		if err == nil {
+			for _, d := range dirs {
+				if ok, _ := exists(e.path(d)); ok {
+					return nil, fmt.Errorf("lab directory reappeared: %s", d)
+				}
+			}
+		}
+		return dirs, err
+	}
+	if err := e.requireDone(sha, stepLabImage); err != nil {
+		return nil, err
+	}
+	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return nil, err
+	}
+	if err := e.writeStep(stepLabDirs, "intent", sha, dirs, true); err != nil {
+		return nil, err
+	}
+	for _, d := range dirs {
+		ok, err := exists(e.path(d))
+		if err != nil {
+			return nil, err
+		}
+		if !ok {
+			continue
+		}
+		r, err := e.inventoryRoot(d)
+		if err != nil {
+			return nil, err
+		}
+		names, err := readNames(e.path(d))
+		if err != nil {
+			return nil, err
+		}
+		if r.Kind != "dir" || r.UID != e.RootUID || r.Mode != 0o700 || r.Device != m.M5.ImageDir.Device || len(names) != 0 {
+			return nil, fmt.Errorf("lab directory is not the empty root 0700 directory: %s", d)
+		}
+		if err = os.Remove(e.path(d)); err != nil {
+			return nil, err
+		}
+	}
+	if err := syncDir(e.path(DataRoot)); err != nil {
+		return nil, err
+	}
+	return dirs, e.writeStep(stepLabDirs, "done", sha, dirs, false)
+}
+
+// helperCloseForm checks how the helper ended after its stop. A clean exit
+// is always accepted; the close error that the helper reports after any
+// transition (stopCheckpointLocked still reads the legacy projection,
+// #498 follow-up) is accepted only when the database records a transition
+// and only as that exact form: exit status 1, never a signal, timeout or
+// core dump, which could leave a child unfenced.
+func (e *Env) helperCloseForm(ctx context.Context, m *Manifest) (string, error) {
+	h, err := e.m5Host()
+	if err != nil {
+		return "", err
+	}
+	u, err := e.Host.Unit(ctx, HelperUnit)
+	if err != nil {
+		return "", err
+	}
+	d, err := h.UnitDetail(ctx, HelperUnit)
+	if err != nil {
+		return "", err
+	}
+	switch {
+	case u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success":
+		return "clean", nil
+	case u.ActiveState == "failed" && u.MainPID == 0 && d.Result == "exit-code" && d.ExecMainCode == 1 && d.ExecMainStatus == 1 && m.M5.Transition.TransitionAttempts > 0:
+		return "close_error_after_transition", nil
+	}
+	b, _ := json.Marshal(d)
+	return "", fmt.Errorf("helper ended its stop in an unaccepted form %s/%s %s", u.ActiveState, u.SubState, b)
+}
+
+// m5Finish verifies the lab stack is gone and builds the receipt section.
+func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt, error) {
+	h, err := e.m5Host()
+	if err != nil {
+		return nil, err
+	}
+	st, err := h.LabFS(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if len(st.Mounts) != 0 || len(st.Nested) != 0 || st.LoopBacking != "" || len(st.LoopsForImage) != 0 || len(st.Persistent) != 0 {
+		return nil, errors.New("lab filesystem, loop device or a persistent mount record remains")
+	}
+	if st.DataMounts != 1 || st.DataMount.Source != m5().SharedSource {
+		return nil, errors.New("the data XFS is no longer mounted as planned")
+	}
+	for _, p := range []string{m5().Image, m5().ImageDir, labMount()} {
+		if ok, err := exists(e.path(p)); err != nil || ok {
+			return nil, fmt.Errorf("lab path remains: %s", p)
+		}
+	}
+	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen,
+		SecretPurge: "not decided (M5-H9): archived secrets stay in the anchors until a separate reviewed purge", DataXFSMounted: true}
+	var detail json.RawMessage
+	var ok bool
+	if ok, detail, err = e.readStep(stepLabArchive, "done", sha); err != nil || !ok || json.Unmarshal(detail, &r.LabArchive) != nil {
+		return nil, errors.New("lab archive record missing")
+	}
+	var img imageRemoval
+	if ok, detail, err = e.readStep(stepLabImage, "done", sha); err != nil || !ok || json.Unmarshal(detail, &img) != nil {
+		return nil, errors.New("image removal record missing")
+	}
+	r.DataFreeBefore, r.DataFreeAfter = img.FreeBefore, img.FreeAfter
+	if ok, detail, err = e.readStep(stepLabDirs, "done", sha); err != nil || !ok || json.Unmarshal(detail, &r.LabDirsRemoved) != nil {
+		return nil, errors.New("lab directory removal record missing")
+	}
+	var stop map[string]string
+	if ok, detail, err = e.readStep(stepHelperStop, "done", sha); err != nil || !ok || json.Unmarshal(detail, &stop) != nil {
+		return nil, errors.New("helper stop record missing")
+	}
+	r.HelperClose = stop["helper_close"]
+	return r, nil
+}

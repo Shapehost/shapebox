@@ -101,7 +101,21 @@ type ServiceIdentity struct {
 	Cgroup    string   `json:"cgroup"`
 }
 
-func nodeAgentExe() string { return ReleaseRoot + "/releases/" + NodeAgentSHA256 + "/node-agent" }
+func nodeAgentExe() string {
+	if m5() != nil {
+		// After the handoff the services run release B.
+		return helperBExe()
+	}
+	return ReleaseRoot + "/releases/" + NodeAgentSHA256 + "/node-agent"
+}
+
+// runningAgentSHA256 is the node-agent the node and helper services run.
+func runningAgentSHA256() string {
+	if m5() != nil {
+		return m5().HelperB
+	}
+	return NodeAgentSHA256
+}
 
 // HelperSupervisorCgroup is the one delegated child cgroup the helper moves
 // its own main process into before it serves, when its installed
@@ -138,8 +152,8 @@ func serviceIdentities(cp AccountSpec, helperDelegated bool) map[string]ServiceI
 	}
 	return map[string]ServiceIdentity{
 		CPUnit:     {CPUnit, ControlPlaneExe, ControlPlaneSHA256, []string{ControlPlaneExe, "--config", CPConfig, "--terminal-relay", "--desktop-relay", "--file-stream-relay"}, cp.UID, cp.GID, "/system.slice/" + CPUnit},
-		NodeUnit:   {NodeUnit, agent, NodeAgentSHA256, []string{agent, "run", "--ensure-enrolled", "--config", NodeCredentials + "/node.json"}, NodeUID, NodeGID, "/system.slice/" + NodeUnit},
-		HelperUnit: {HelperUnit, agent, NodeAgentSHA256, []string{agent, "helper", "--config", HelperConfig}, 0, NodeGID, helperCgroup},
+		NodeUnit:   {NodeUnit, agent, runningAgentSHA256(), []string{agent, "run", "--ensure-enrolled", "--config", NodeCredentials + "/node.json"}, NodeUID, NodeGID, "/system.slice/" + NodeUnit},
+		HelperUnit: {HelperUnit, agent, runningAgentSHA256(), []string{agent, "helper", "--config", HelperConfig}, 0, NodeGID, helperCgroup},
 	}
 }
 
@@ -200,9 +214,12 @@ type Manifest struct {
 	InstallPlanSHA256   string                       `json:"install_plan_sha256"`
 	InstallSecretInputs []string                     `json:"install_secret_inputs_unhashed"`
 	OrphanedOwnership   []string                     `json:"orphaned_ownership_after_account_removal"`
+	// M5 is the r4 binding (absent for r2/r3 manifests).
+	M5 *M5Manifest `json:"m5,omitempty"`
 }
 
-const scope = "archive the persistent M3 lab02 installation; dump its database; keep the object store, PostgreSQL, release and candidate inputs"
+// scope is the manifest and receipt scope of the selected installation (Use).
+var scope string
 
 var hexPin = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
@@ -306,6 +323,9 @@ func revokedNodeDown(u UnitState) bool {
 func installUnitAccepted(unit string, u UnitState, revoked bool) bool {
 	switch unit {
 	case NodeUnit:
+		if m5() != nil {
+			return m5NodeUnitAccepted(u, revoked)
+		}
 		return running(u) || (revoked && revokedNodeDown(u))
 	case HelperUnit:
 		return running(u) || cleanlyStopped(u)
@@ -354,10 +374,18 @@ func sameIdentity(p Process, id ServiceIdentity) bool {
 	return true
 }
 
-var ownedCgroups = []string{"/system.slice/" + CPUnit, "/system.slice/" + HelperUnit, "/system.slice/" + NodeUnit, "/system.slice/" + NetworkUnit, "/agents-cloud-m0", "/agents-cloud-helper-smoke", "/agents-cloud-helper-persistent", fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)}
+// ownedCgroups is set by Use (it names the forwarding account's slice).
+var ownedCgroups []string
 
 func ownedText() []string {
-	return []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, "/var/lib/agents-cloud-m3", NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser}
+	if m5() != nil {
+		return append([]string{m5().Image, m5().ImageDir, m5().LoopDevice, m5().DeliveryStage, m5().HandoffStage, m5().FaultState}, m3OwnedText()...)
+	}
+	return m3OwnedText()
+}
+
+func m3OwnedText() []string {
+	return []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, InstallState, NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser, CADir, ForwardHome}
 }
 
 // ownedReason classifies a process as belonging to the installation. cp is
@@ -384,7 +412,11 @@ func ownedReason(p Process, ancestor bool, cp AccountSpec) string {
 	if p.Exe != "" && (strings.HasPrefix(base, "firecracker") || strings.HasPrefix(base, "jailer")) {
 		return "vmm executable"
 	}
-	for _, root := range []string{ReleaseRoot, CPOpt, InputOpt, RuntimeRoot, ToolDir} {
+	roots := []string{ReleaseRoot, CPOpt, InputOpt, RuntimeRoot, ToolDir}
+	if m5() != nil {
+		roots = append(roots, m5LabStages()...)
+	}
+	for _, root := range roots {
 		if strings.HasPrefix(p.Exe, root+"/") {
 			return "installation executable"
 		}
@@ -640,6 +672,10 @@ func volatileNames(dir string) map[string]bool {
 			out[filepath.Base(a)] = true
 			out[filepath.Base(a)+anchorCreating] = true
 		}
+	}
+	if m5() != nil && dir == DataRoot {
+		out[filepath.Base(m5().ImageDir)] = true
+		out[filepath.Base(labMount())] = true
 	}
 	return out
 }

@@ -122,6 +122,12 @@ func (e *Env) loadManifest(sha string) (*Manifest, error) {
 	if !installRecordConsistent(&m) {
 		return nil, errors.New("manifest install journal or receipt binding differs")
 	}
+	if (m.M5 != nil) != (m5() != nil) {
+		return nil, errors.New("manifest revision differs from the installation")
+	}
+	if m.M5 != nil && !m5ManifestConsistent(&m) {
+		return nil, errors.New("manifest M5 binding differs")
+	}
 	return &m, nil
 }
 
@@ -328,6 +334,8 @@ type Receipt struct {
 	RunningServicesAdded []string            `json:"unrelated_running_services_added"`
 	RuntimeAcceptance    bool                `json:"runtime_acceptance"`
 	IndependentCheck     string              `json:"independent_observation"`
+	// M5 is the r4 part (absent for r2/r3 receipts).
+	M5 *M5Receipt `json:"m5,omitempty"`
 }
 
 // Apply runs every journaled step. It is safe to re-run after interruption:
@@ -391,6 +399,26 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 	if err = e.stepDatabase(ctx, m, sha, fwd.Snapshot); err != nil {
 		return nil, fmt.Errorf("%s: %w", stepDatabase, err)
 	}
+	if m5() != nil {
+		if err = e.stepAnchorsCreate(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepAnchors, err)
+		}
+		if _, err = e.stepLabArchive(ctx, m, sha, fwd, settled); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabArchive, err)
+		}
+		if err = e.stepLabUnmount(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabUnmount, err)
+		}
+		if err = e.stepLabDetach(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabDetach, err)
+		}
+		if _, err = e.stepLabImage(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabImage, err)
+		}
+		if _, err = e.stepLabDirs(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabDirs, err)
+		}
+	}
 	archived, reloaded, err := e.stepArchive(ctx, m, sha, fwd, settled)
 	if err != nil {
 		return nil, fmt.Errorf("archive: %w", err)
@@ -415,7 +443,13 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 	if err != nil {
 		return err
 	}
-	return e.guard(ctx, m, st, stopping, fwd)
+	if err = e.guard(ctx, m, st, stopping, fwd); err != nil {
+		return err
+	}
+	if m5() != nil {
+		return e.m5Guard(ctx, m, sha)
+	}
+	return nil
 }
 
 // stepRecheck re-reads the typed control-plane state before anything stops:
@@ -449,6 +483,19 @@ func (e *Env) recheckControlPlane(ctx context.Context, m *Manifest) (ControlPlan
 	}
 	if !reflect.DeepEqual(probe.ControlPlane, m.ControlPlane) || !reflect.DeepEqual(probe.Catalog.RoleDatabases, m.Catalog.RoleDatabases) {
 		return ControlPlaneState{}, errors.New("control-plane state changed since plan")
+	}
+	if m.M5 != nil {
+		h, err := e.m5Host()
+		if err != nil {
+			return ControlPlaneState{}, err
+		}
+		t, err := h.TransitionState(ctx)
+		if err != nil {
+			return ControlPlaneState{}, err
+		}
+		if t != m.M5.Transition {
+			return ControlPlaneState{}, errors.New("transition lifecycle state changed since plan")
+		}
 	}
 	return probe.ControlPlane, nil
 }
@@ -538,6 +585,14 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 			return err
 		}
 	}
+	done := map[string]string{"unit": unit, "state": "inactive"}
+	if m5() != nil && unit == HelperUnit {
+		form, err := e.helperCloseForm(ctx, m)
+		if err != nil {
+			return err
+		}
+		done["helper_close"] = form
+	}
 	if err = e.verifyServiceGone(ctx, unit); err != nil {
 		return err
 	}
@@ -553,7 +608,7 @@ func (e *Env) stepStopService(ctx context.Context, m *Manifest, sha, unit string
 	if err = e.processGuard(allowed); err != nil {
 		return err
 	}
-	return e.writeStep(step, "done", sha, map[string]string{"unit": unit, "state": "inactive"}, false)
+	return e.writeStep(step, "done", sha, done, false)
 }
 
 // pinnedUnit requires a unit file to be byte-identical to the plan.
@@ -658,12 +713,7 @@ func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forw
 	if err = e.checkNetworkAbsence(ctx); err != nil {
 		return res, err
 	}
-	var plan Inventory
-	for _, en := range m.Entries {
-		if en.Source == NetworkJournal {
-			plan = en.Inventory
-		}
-	}
+	plan := planNetworkJournal(m)
 	if res.Journal, err = e.inventory(NetworkJournal, e.rootOnly(), false); err != nil {
 		return res, err
 	}
@@ -997,6 +1047,29 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 			return nil, fmt.Errorf("installation path changed since plan: %s", en.Source)
 		}
 	}
+	if m.M5 != nil {
+		// The lab filesystem is written by the services until they stop:
+		// settled like the node state, shape-checked, its installer journal
+		// equal to the plan.
+		got, err := e.inventory(labMount(), e.labPolicy(), false)
+		if err != nil {
+			return nil, err
+		}
+		if err = e.m5CheckLabFS(got); err != nil {
+			return nil, err
+		}
+		for k, r := range m.M5.LabFS {
+			if under(k, "service-install") && got[k] != r {
+				return nil, fmt.Errorf("installer journal on the lab filesystem changed since plan: %s", k)
+			}
+		}
+		for k := range got {
+			if _, ok := m.M5.LabFS[k]; under(k, "service-install") && !ok {
+				return nil, fmt.Errorf("installer journal on the lab filesystem changed since plan: %s", k)
+			}
+		}
+		settled[labMount()] = got
+	}
 	return settled, nil
 }
 
@@ -1166,37 +1239,8 @@ func (e *Env) stepArchive(ctx context.Context, m *Manifest, sha string, fwd forw
 			return nil, false, err
 		}
 	}
-	if ok, _, err := e.readStep(stepAnchors, "done", sha); err != nil {
+	if err := e.anchorsCreate(m, sha); err != nil {
 		return nil, false, err
-	} else if !ok {
-		needed := map[string]bool{}
-		for _, en := range m.Entries {
-			if en.Present {
-				needed[filepath.Dir(en.Target)] = true
-			}
-		}
-		var list []string
-		for _, a := range Anchors {
-			if needed[a] {
-				list = append(list, a)
-			}
-		}
-		if err = e.writeStep(stepAnchors, "intent", sha, list, true); err != nil {
-			return nil, false, err
-		}
-		for _, dry := range []bool{true, false} {
-			for _, a := range list {
-				if err = e.noSymlinkAncestors(a); err != nil {
-					return nil, false, err
-				}
-				if err = e.ensureAnchor(a, sha, dry); err != nil {
-					return nil, false, err
-				}
-			}
-		}
-		if err = e.writeStep(stepAnchors, "done", sha, list, false); err != nil {
-			return nil, false, err
-		}
 	}
 	for i, en := range m.Entries {
 		step := archiveStep(i)
@@ -1578,8 +1622,14 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 			anchors = append(anchors, a)
 		}
 	}
+	var m5r *M5Receipt
+	if m.M5 != nil {
+		if m5r, err = e.m5Finish(ctx, m, sha); err != nil {
+			return nil, err
+		}
+	}
 	revoked := m.Revocation == RevocationRevoked
-	r := &Receipt{
+	r := &Receipt{M5: m5r,
 		Version: ReceiptVersion, Scope: scope, Installation: ArchiveID, VMUUID: VMUUID, BootID: BootID, ManifestSHA256: sha, InstallJournalSHA256: m.Journal.SHA256,
 		Revocation: m.Revocation, NodeRevoked: revoked, CPAccount: m.CPAccount, Decision: m.Decision, ControlPlane: m.ControlPlane, StoppedUnits: installUnits,
 		ForwardingSnapshot: fwd.Snapshot, DatabaseDump: dump, Database: m.Database, DatabasePresent: keep, SSHDReloaded: reloaded,
@@ -1607,4 +1657,62 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 		return nil, err
 	}
 	return r, nil
+}
+
+// anchorsCreate creates every archive anchor this run needs, once (09-anchors).
+func (e *Env) anchorsCreate(m *Manifest, sha string) error {
+	if ok, _, err := e.readStep(stepAnchors, "done", sha); err != nil {
+		return err
+	} else if !ok {
+		needed := map[string]bool{}
+		for _, en := range m.Entries {
+			if en.Present {
+				needed[filepath.Dir(en.Target)] = true
+			}
+		}
+		if m.M5 != nil {
+			needed[labDataAnchor()] = true
+		}
+		var list []string
+		for _, a := range Anchors {
+			if needed[a] {
+				list = append(list, a)
+			}
+		}
+		if err = e.writeStep(stepAnchors, "intent", sha, list, true); err != nil {
+			return err
+		}
+		for _, dry := range []bool{true, false} {
+			for _, a := range list {
+				if err = e.noSymlinkAncestors(a); err != nil {
+					return err
+				}
+				if err = e.ensureAnchor(a, sha, dry); err != nil {
+					return err
+				}
+			}
+		}
+		if err = e.writeStep(stepAnchors, "done", sha, list, false); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// stepAnchorsCreate runs 09-anchors before the M5 lab filesystem steps,
+// which copy into the data anchor; stepArchive then finds it done.
+func (e *Env) stepAnchorsCreate(ctx context.Context, m *Manifest, sha string, fwd forwardingResult) error {
+	if ok, _, err := e.readStep(stepAnchors, "done", sha); err != nil || ok {
+		return err
+	}
+	if err := e.requireDone(sha, stepDatabase); err != nil {
+		return err
+	}
+	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
+		return err
+	}
+	if err := e.requireStoppedUnits(ctx); err != nil {
+		return err
+	}
+	return e.anchorsCreate(m, sha)
 }

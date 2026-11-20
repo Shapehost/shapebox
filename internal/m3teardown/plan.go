@@ -50,6 +50,9 @@ func (e *Env) readJSON(logical string, policy ownerPolicy, maxMode uint32, out a
 }
 
 func (e *Env) installBinding(m *Manifest) error {
+	if m5() != nil {
+		return e.m5InstallBinding(m)
+	}
 	var net struct {
 		Version    int    `json:"version"`
 		DataDir    string `json:"data_dir"`
@@ -283,6 +286,19 @@ func (e *Env) installRecord(m *Manifest) (*Receipts, error) {
 	if err = checkReceipts(rc, m.Journal.TicketSource); err != nil {
 		return nil, err
 	}
+	if m5() != nil {
+		dataFS, err := e.readSmall(InstallState + "/data-fs.json")
+		if err != nil {
+			return nil, err
+		}
+		node, err := e.readSmall(InstallState + "/node-prepare.json")
+		if err != nil {
+			return nil, err
+		}
+		if rc.DataFS, err = m5CheckReceipts(dataFS, node, m.ReceiptSHA256["data-fs"]); err != nil {
+			return nil, err
+		}
+	}
 	return rc, nil
 }
 
@@ -343,6 +359,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if err = e.checkIdentity(ctx); err != nil {
 		return "", nil, err
 	}
+	if m5() != nil && m5().Synthetic {
+		return "", nil, errors.New("refusing: the M5 installation values are synthetic (the G3 tool's expected shape); a pin PR from the W2-W5 evidence must replace them before r4 can plan")
+	}
 	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
 
@@ -352,6 +371,9 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	rc, err := e.installRecord(m)
 	if err != nil {
 		return "", nil, err
+	}
+	if m5() != nil {
+		m.M5 = &M5Manifest{}
 	}
 	cp := cpAccount(rc.CP.Account.UID, rc.CP.Account.GID)
 	e.cp, m.CPAccount, m.RelayProjectPercent = &cp, cp, selected.RelayProjectPercent
@@ -474,6 +496,8 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 				}
 			} else if s.Origin == OriginTool {
 				return "", nil, fmt.Errorf("tool entry without a shape: %s", s.Source)
+			} else if s.Origin == OriginLab && m5() == nil {
+				return "", nil, fmt.Errorf("lab stage entry outside r4: %s", s.Source)
 			}
 			if err = e.checkPlacement(s); err != nil {
 				return "", nil, err
@@ -509,6 +533,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	}
 	if err = e.installBinding(m); err != nil {
 		return "", nil, err
+	}
+	if m5() != nil {
+		if err = e.m5Plan(ctx, m, rc.DataFS); err != nil {
+			return "", nil, err
+		}
 	}
 	if err = e.checkUploadedKey(); err != nil {
 		return "", nil, err

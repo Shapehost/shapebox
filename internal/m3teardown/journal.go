@@ -36,6 +36,14 @@ const ticketSourceMarker = "<uploaded-ticket>"
 // ssh.service active (19 November) it creates no directory and journals the
 // reload after writing the fragment.
 func ExpectedJournal() []JournalLine {
+	if m5() != nil {
+		return m5ExpectedJournal()
+	}
+	return m3ExpectedJournal()
+}
+
+// m3ExpectedJournal is the M3 tool's sequence (r2, r3).
+func m3ExpectedJournal() []JournalLine {
 	l := func(cmd, kind, target string, extra ...any) JournalLine {
 		j := JournalLine{Command: cmd, Kind: kind, Target: target}
 		if len(extra) > 0 {
@@ -137,7 +145,7 @@ var journalCommands = []string{"route-account", "cp-prepare", "cp-start", "node-
 func commandWindow(command string) (from, to time.Time, ok bool) {
 	from, to = journalWindow()
 	if len(selected.CommandStarts) == 0 {
-		for _, c := range journalCommands {
+		for _, c := range journalCommandsFor() {
 			if c == command {
 				return from, to, true
 			}
@@ -148,14 +156,15 @@ func commandWindow(command string) (from, to time.Time, ok bool) {
 		t, err := time.Parse("2006-01-02T15:04:05", selected.Day+"T"+clock)
 		return t, err == nil
 	}
-	for i, c := range journalCommands {
+	commands := journalCommandsFor()
+	for i, c := range commands {
 		if c != command {
 			continue
 		}
 		start, ok1 := at(selected.CommandStarts[c])
 		end, ok2 := to, true
-		if i+1 < len(journalCommands) {
-			end, ok2 = at(selected.CommandStarts[journalCommands[i+1]])
+		if i+1 < len(commands) {
+			end, ok2 = at(selected.CommandStarts[commands[i+1]])
 		}
 		if !ok1 || !ok2 || start.Before(from) || end.After(to) || end.Before(start) {
 			return to, from, false // an inconsistent record accepts nothing
@@ -328,7 +337,12 @@ func checkJournal(raw []byte) (JournalBinding, error) {
 // Receipts holds the fields of the four install receipts that bind live
 // files. Unknown fields are ignored; their full hashes are recorded.
 type Receipts struct {
-	Route struct {
+	// dataFSLoose is the M5 data-fs receipt as read with the others; it is
+	// decoded strictly by m5CheckReceipts.
+	dataFSLoose map[string]any
+	// DataFS is the strictly decoded M5 data-fs receipt (nil for M3).
+	DataFS *m5DataFSReceipt
+	Route  struct {
 		Account struct {
 			Name  string `json:"name"`
 			UID   uint32 `json:"uid"`
@@ -383,6 +397,8 @@ type Receipts struct {
 
 func (r *Receipts) target(name string) any {
 	switch name {
+	case "data-fs":
+		return &r.dataFSLoose
 	case "route-account":
 		return &r.Route
 	case "cp-prepare":
