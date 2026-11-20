@@ -31,7 +31,10 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 	if e != nil {
 		t.Fatal("invalid database configuration")
 	}
-	adminDB := stdlib.OpenDB(*cfg)
+	// The admin pool gets its own copy: RuntimeParams is a map, and the
+	// fixture pool's search_path and application_name below must not reach
+	// the admin pool's later connections.
+	adminDB := stdlib.OpenDB(*cfg.Copy())
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	var random [12]byte
 	if _, e = rand.Read(random[:]); e != nil {

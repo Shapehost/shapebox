@@ -16,6 +16,7 @@ import (
 
 func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
 	t.Helper()
+	requireRootOwnedNamespace(t)
 	p, s, resume, put := checkpointProjectionFixture(t)
 	owner := checkpoint.Ownership{Version: 1, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256(), Revision: 2, Phase: "retired", SourceExit: &s.SourceExit}
 	resumedStatus := observationFixture()
@@ -155,6 +156,7 @@ func TestCollectedCheckpointDrainRequiresExactCompleteAbsentGraph(t *testing.T) 
 }
 
 func TestCheckpointDrainMetadataMaximumExpectedInventory(t *testing.T) {
+	requireRootOwnedNamespace(t)
 	p, _, _, _ := checkpointProjectionFixture(t)
 	dir, err := checkpointDirectory(p.Workspace, "maximum-metadata")
 	if err != nil {
