@@ -1671,8 +1671,15 @@ def teardown_owned_cgroups():
     spec = (REPO / 'internal/m3teardown/spec.go').read_text()
     consts = dict(re.findall(r'^\s+(\w+)\s+=\s+"([^"]*)"$', spec, re.M))
     consts.update(re.findall(r'^\s+(\w+)\s+=\s+(\d+)$', spec, re.M))
-    src = (REPO / 'internal/m3teardown/teardown.go').read_text()
-    body = re.search(r'^var ownedCgroups = \[\]string\{(.+)\}$', src, re.M).group(1)
+    # Since r4 (#501) Use() assigns ownedCgroups in spec.go from the selected
+    # layout; this payload observes the M3 installation, so ForwardUID is the
+    # M3 layout's.
+    m3 = re.search(r'^var m3Layout = &Layout\{\n(.*?)^\}$', spec, re.M | re.S).group(1)
+    consts['ForwardUID'] = re.search(r'^\s+ForwardUID:\s+(\d+),$', m3, re.M).group(1)
+    assert not re.search(r'^var ownedCgroups = ', (REPO / 'internal/m3teardown/teardown.go').read_text(), re.M)
+    bodies = re.findall(r'^\townedCgroups = \[\]string\{(.+)\}$', spec, re.M)
+    assert len(bodies) == 1, bodies
+    body = bodies[0]
     out = []
     for item in re.split(r',\s*(?![^(]*\))', body):
         item = item.strip()
