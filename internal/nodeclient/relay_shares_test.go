@@ -177,7 +177,10 @@ type relayHarness struct {
 	// slowClose delays closing the node's end of every helper connection,
 	// which the node does while it tears a stream down.
 	slowClose atomic.Int64
-	refusal   string // Response.Refusal of the last call
+	// ackHold, when set (under mu), parks the data handler after it wrote
+	// the ready ack, as a descheduled handler goroutine would be.
+	ackHold chan struct{}
+	refusal string // Response.Refusal of the last call
 }
 
 // slowConn delays Close by the harness's slowClose.
@@ -223,12 +226,21 @@ func startRelayTyped(t *testing.T, kind relayKind, refusals bool) *relayHarness 
 			ack = map[string]any{"ready": true, "nonce": hello["nonce"], "attachment_id": hello["attachment_id"], "request_sha256": hello["request_sha256"]}
 		}
 		b, _ := json.Marshal(ack)
+		// Recorded before the ack: the node answers the open as soon as it
+		// reads the ack, and the test may look the connection up next.
+		h.mu.Lock()
+		h.data[hello["attachment_id"]] = c
+		hold := h.ackHold
+		h.mu.Unlock()
 		if c.Write(r.Context(), websocket.MessageText, b) != nil {
 			return
 		}
-		h.mu.Lock()
-		h.data[hello["attachment_id"]] = c
-		h.mu.Unlock()
+		if hold != nil {
+			select {
+			case <-hold:
+			case <-r.Context().Done():
+			}
+		}
 		for {
 			if _, _, e := c.Read(r.Context()); e != nil {
 				return
@@ -401,12 +413,23 @@ func TestNodeRelayStreamsReleasedOnEveryExitPath(t *testing.T) {
 			h.closeStream(hexID(3))
 			h.settle(0)
 
+			// The data handler stays parked after its ack until the lookup:
+			// the connection must already be recorded when the open answers.
+			hold := make(chan struct{})
+			var released sync.Once
+			release := func() { released.Do(func() { close(hold) }) }
+			t.Cleanup(release)
+			h.mu.Lock()
+			h.ackHold = hold
+			h.mu.Unlock()
 			if !h.open(a, hexID(4)) {
 				t.Fatal("open")
 			}
 			h.mu.Lock()
 			data := h.data[hexID(4)]
+			h.ackHold = nil
 			h.mu.Unlock()
+			release()
 			if data == nil {
 				t.Fatal("no data connection")
 			}
