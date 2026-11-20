@@ -72,7 +72,7 @@ func TestRebootFenceSerializesWithCheckpointGrantPrologue(t *testing.T) {
 				for {
 					var waiter int
 					var query string
-					e := f.db.QueryRowContext(ctx, `SELECT pid,query FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND ($2=0 OR pid=$2) ORDER BY pid LIMIT 1`, blocker, pid).Scan(&waiter, &query)
+					e := f.db.QueryRowContext(ctx, `SELECT pid,query FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND ($2=0 OR pid=$2) AND application_name=current_setting('application_name') ORDER BY pid LIMIT 1`, blocker, pid).Scan(&waiter, &query)
 					if e == nil {
 						return waiter, query
 					}

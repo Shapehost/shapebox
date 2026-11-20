@@ -116,10 +116,12 @@ func TestTransitionDisposalReleasesOnlyVerifiedTargetCopy(t *testing.T) {
 	// Force every caller past its initial lifecycle read and onto the held quota
 	// lock before allowing any completion to commit. This deterministically
 	// exercises stale pre-lock snapshots rather than relying on scheduler timing.
+	// Only this fixture's backends count: another test process on the same
+	// database could otherwise make up the count before these callers park.
 	deadline := time.Now().Add(5 * time.Second)
 	for {
 		var waiting int
-		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND wait_event_type='Lock' AND query='SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE'`).Scan(&waiting); err != nil {
+		if err = db.QueryRowContext(ctx, `SELECT count(*) FROM pg_stat_activity WHERE datname=current_database() AND application_name=current_setting('application_name') AND wait_event_type='Lock' AND query='SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE'`).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting >= callers {

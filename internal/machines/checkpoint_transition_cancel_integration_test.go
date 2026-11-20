@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -112,6 +113,32 @@ func (f cancelFixture) execution(t *testing.T) hostruntime.TransitionResumeExecu
 	ev := c.CheckpointTransition.Evidence
 	p := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
 	return hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: p}
+}
+
+// foreignSession is a backend of another test process sharing the database:
+// the plain DSN (no fixture schema or application_name), opened before the
+// fixture so that its pid is below every fixture backend.
+func foreignSession(t *testing.T) (*sql.Conn, int) {
+	t.Helper()
+	dsn := os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("disposable PostgreSQL required")
+	}
+	db, e := sql.Open("pgx", dsn)
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { db.Close() })
+	c, e := db.Conn(context.Background())
+	if e != nil {
+		t.Fatal(e)
+	}
+	t.Cleanup(func() { c.Close() })
+	var pid int
+	if e = c.QueryRowContext(context.Background(), `SELECT pg_backend_pid()`).Scan(&pid); e != nil {
+		t.Fatal(e)
+	}
+	return c, pid
 }
 
 func wantTransitionReason(t *testing.T, what string, err error, reason string) {
@@ -495,6 +522,11 @@ func TestTransitionCancelRefusals(t *testing.T) {
 // A grant count folded into the node-locking statement reads the pre-grant
 // snapshot and fails the grant-first case (0068's trigger would then refuse
 // untyped instead).
+//
+// The lock-wait observer sees only this fixture's backends. In cancel first,
+// a foreign session (another test process on the same database) queues on
+// the cancellation's advisory lock, which is database-wide, with a lower pid
+// than every fixture backend; it must not be taken for the grant.
 func TestTransitionCancelSerializesWithGrantIssuance(t *testing.T) {
 	for _, cancelFirst := range []bool{true, false} {
 		name := "grant-first"
@@ -502,6 +534,11 @@ func TestTransitionCancelSerializesWithGrantIssuance(t *testing.T) {
 			name = "cancel-first"
 		}
 		t.Run(name, func(t *testing.T) {
+			var foreign *sql.Conn
+			var foreignPID int
+			if cancelFirst {
+				foreign, foreignPID = foreignSession(t)
+			}
 			f := newCancelFixture(t)
 			ctx, machine := f.ctx, f.r.Command.MachineID
 			execution := f.execution(t)
@@ -526,7 +563,7 @@ func TestTransitionCancelSerializesWithGrantIssuance(t *testing.T) {
 				for {
 					var waiter int
 					var query string
-					e := f.db.QueryRowContext(ctx, `SELECT pid,query FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND ($2=0 OR pid=$2) ORDER BY pid LIMIT 1`, blocker, pid).Scan(&waiter, &query)
+					e := f.db.QueryRowContext(ctx, `SELECT pid,query FROM pg_stat_activity WHERE wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND ($2=0 OR pid=$2) AND application_name=current_setting('application_name') ORDER BY pid LIMIT 1`, blocker, pid).Scan(&waiter, &query)
 					if e == nil {
 						return waiter, query
 					}
@@ -567,6 +604,31 @@ func TestTransitionCancelSerializesWithGrantIssuance(t *testing.T) {
 			if !strings.Contains(query, "FROM machines WHERE id=$1 FOR UPDATE") {
 				t.Fatal("first contender parked before its machine lock:", query)
 			}
+			foreignDone := make(chan error, 1)
+			if cancelFirst {
+				// The same project and key as runCancel: another process's
+				// cancellation queues on this one's advisory lock.
+				go func() {
+					tx, e := foreign.BeginTx(context.Background(), nil)
+					if e == nil {
+						_, e = tx.ExecContext(context.Background(), `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-cancel:"+execProject+":cancel")
+						tx.Rollback()
+					}
+					foreignDone <- e
+				}()
+				deadline := time.Now().Add(15 * time.Second)
+				for parked := false; !parked; {
+					if e = f.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE pid=$1 AND wait_event_type='Lock' AND $2=ANY(pg_blocking_pids(pid)))`, foreignPID, firstPID).Scan(&parked); e != nil {
+						t.Fatal(e)
+					}
+					if !parked {
+						if time.Now().After(deadline) {
+							t.Fatal("foreign session never queued on the cancellation's advisory lock")
+						}
+						time.Sleep(5 * time.Millisecond)
+					}
+				}
+			}
 			go second()
 			_, query = waitBlocked(firstPID, 0)
 			if !strings.Contains(query, "FROM nodes WHERE id=$1 FOR UPDATE") {
@@ -582,6 +644,16 @@ func TestTransitionCancelSerializesWithGrantIssuance(t *testing.T) {
 				case canceled = <-cancel:
 				case <-time.After(30 * time.Second):
 					t.Fatal("contenders did not finish")
+				}
+			}
+			if cancelFirst {
+				select {
+				case e = <-foreignDone:
+					if e != nil {
+						t.Fatal("foreign session", e)
+					}
+				case <-time.After(30 * time.Second):
+					t.Fatal("foreign session did not finish")
 				}
 			}
 			grants := f.count(t, `SELECT count(*) FROM checkpoint_transition_execution_grants WHERE operation_id=$1`, f.r.Command.OperationID)
