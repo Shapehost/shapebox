@@ -108,6 +108,7 @@ type dfRecorder struct {
 	path   string
 	rootID dfID
 	byIno  map[uint64]dfID
+	seed   map[uint64]dfID // materialised inodes not yet pinned
 	pins   []int
 	cache  map[uint64]dfCached
 	dDirs  map[dfID]map[string]dfID
@@ -136,12 +137,21 @@ func newDFRecorder(t testing.TB, model *dfModel, path string) *dfRecorder {
 }
 
 // newDFRecorderFrom continues a durable model on a tree materialised from it.
+// Every materialised inode is pinned by the initial walk, exactly like an
+// inode first seen by a live walk: the step may unlink a materialised file,
+// and a filesystem that recycles inode numbers (ext4, XFS, overlayfs on
+// either) may hand that number to the next file the step creates, which would
+// otherwise be mistaken for the unlinked node and inherit its durable data.
 func newDFRecorderFrom(t testing.TB, model *dfModel, path string, inodes map[dfID]uint64, dDirs map[dfID]map[string]dfID, dData map[dfID]dfBlob) *dfRecorder {
-	r := &dfRecorder{t: t, model: model, path: path, byIno: map[uint64]dfID{}, cache: map[uint64]dfCached{}}
+	r := &dfRecorder{t: t, model: model, path: path, byIno: map[uint64]dfID{}, seed: map[uint64]dfID{}, cache: map[uint64]dfCached{}}
 	for id, ino := range inodes {
-		r.byIno[ino] = id
+		r.seed[ino] = id
 	}
 	r.walk()
+	if len(r.seed) != 0 {
+		r.close()
+		t.Fatalf("%d materialised inodes were not reached and pinned by the initial walk", len(r.seed))
+	}
 	r.dDirs, r.dData = copyDirs(dDirs), copyData(dData)
 	return r
 }
@@ -179,15 +189,27 @@ func (r *dfRecorder) idFor(path string, st *unix.Stat_t) dfID {
 	if id, ok := r.byIno[st.Ino]; ok {
 		return id
 	}
-	id := r.model.next
-	r.model.next++
-	r.byIno[st.Ino] = id
-	r.model.dir[id] = st.Mode&unix.S_IFMT == unix.S_IFDIR
-	r.model.mode[id] = st.Mode & 07777
-	// Pin the inode so its number is never reused while the trace is live.
-	if fd, e := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0); e == nil {
-		r.pins = append(r.pins, fd)
+	id, seeded := r.seed[st.Ino]
+	if seeded {
+		delete(r.seed, st.Ino)
+	} else {
+		id = r.model.next
+		r.model.next++
+		r.model.dir[id] = st.Mode&unix.S_IFMT == unix.S_IFDIR
+		r.model.mode[id] = st.Mode & 07777
 	}
+	r.byIno[st.Ino] = id
+	// Pin the inode so its number is never reused while the trace is live.
+	fd, e := unix.Open(path, unix.O_PATH|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		r.t.Fatalf("pin %s: %v", path, e)
+	}
+	var pinned unix.Stat_t
+	if e = unix.Fstat(fd, &pinned); e != nil || pinned.Ino != st.Ino || pinned.Dev != st.Dev {
+		unix.Close(fd)
+		r.t.Fatalf("pin %s: inode changed while pinning: %v", path, e)
+	}
+	r.pins = append(r.pins, fd)
 	return id
 }
 
