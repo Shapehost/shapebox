@@ -3,9 +3,13 @@ package localhelper
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log"
+	"runtime/debug"
 	"sync"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 )
 
 var errGenerationValidationPanicked = errors.New("generation validation did not return")
@@ -47,6 +51,8 @@ type generationCoalescer struct {
 	next    *generationRun // pending; starts when running ends
 	// registered is a test hook. It runs outside mu after a caller registers.
 	registered func(*generationRun)
+	// logf reports a validation that did not return; nil means log.Printf.
+	logf func(format string, args ...any)
 }
 
 type generationRun struct {
@@ -117,11 +123,17 @@ func (c *generationCoalescer) leave(run *generationRun) bool {
 // the validation does not return normally: a panic or runtime.Goexit ends the
 // run as an error, never as an empty success, and never leaves running set.
 // The validation runs on its own goroutine, where net/http's per-request
-// recovery would no longer apply.
+// recovery, and its log line with the stack, would no longer apply, so the
+// run logs that itself, once, before any caller is released.
 func (c *generationCoalescer) execute(run *generationRun) {
 	result, err := hostruntime.GenerationObservation{}, errGenerationValidationPanicked
+	returned := false
 	defer func() {
-		_ = recover() // a panic keeps the default error
+		if p := recover(); p != nil { // a panic keeps the default error
+			c.logAbnormalEnd(run, fmt.Sprintf("panicked: %v", p), debug.Stack())
+		} else if !returned {
+			c.logAbnormalEnd(run, "ended by runtime.Goexit", debug.Stack())
+		}
 		run.cancel()
 		c.mu.Lock()
 		defer c.mu.Unlock()
@@ -135,4 +147,16 @@ func (c *generationCoalescer) execute(run *generationRun) {
 		}
 	}()
 	result, err = c.observe(run.ctx)
+	returned = true
+}
+
+// logAbnormalEnd logs one run that did not return normally. The run's context
+// carries its first registrant's values, so the line names that request's
+// operation when it has one.
+func (c *generationCoalescer) logAbnormalEnd(run *generationRun, what string, stack []byte) {
+	logf := c.logf
+	if logf == nil {
+		logf = log.Printf
+	}
+	logf("generation validation %s%s; every caller of this run receives %q\n%s", what, telemetry.LogSuffix(run.ctx), errGenerationValidationPanicked.Error(), stack)
 }
