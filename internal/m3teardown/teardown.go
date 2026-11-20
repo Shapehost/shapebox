@@ -379,13 +379,13 @@ var ownedCgroups []string
 
 func ownedText() []string {
 	if m5() != nil {
-		return append([]string{m5().Image, m5().ImageDir, m5().LoopDevice, m5().DeliveryStage, m5().HandoffStage, m5().FaultState}, m3OwnedText()...)
+		return append([]string{m5().Image, m5().ImageDir, m5().LoopDevice, m5().DeliveryStage, m5().HandoffStage, m5().FaultState, InstallState, CADir, ForwardHome}, m3OwnedText()...)
 	}
 	return m3OwnedText()
 }
 
 func m3OwnedText() []string {
-	return []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, InstallState, NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser, CADir, ForwardHome}
+	return []string{CPOpt + "/", CPEtc + "/", ConfigRoot, InputEtc, InputOpt, ReleaseRoot, "/var/lib/agents-cloud-m3", NodeState, ServiceJournal, NetworkJournal, RuntimeRoot, MountTarget, ToolDir, ForwardUser}
 }
 
 // ownedReason classifies a process as belonging to the installation. cp is
