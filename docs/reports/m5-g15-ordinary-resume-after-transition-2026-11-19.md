@@ -136,6 +136,8 @@ Consumers switched to it:
   when it picks the suspended checkpoint
 - the ordinary branch of `stopCheckpointAuthorizedLocked`
 - `Inspect` with no session
+- the close report of a helper shutdown with no session (`stopCheckpointLocked`;
+  added in the independent review, see below)
 
 `PersistentManager.Resume` also refuses a resume of the transition-consumed
 capture before any claim.
@@ -147,19 +149,24 @@ Every other `readCheckpointProjection` consumer keeps the legacy fence:
 - cold recovery and disposal
 - resume retirement and disposal
 - ordinary cleanup pins
-- service shutdown
 - retained peer
 - cgroup-contained startup
 
 `checkpoint_projection.go`: a settled owner no longer sets `g.active`.
 
-`checkpoint_transition_cleanup_manager.go`: for a typed pin that the protected
-`checkpoint-transition-collections/<id>.completed.json` record shows as
-collected, the cleanup does not re-retire it. It requires:
+`checkpoint_transition_cleanup_manager.go` (as revised in the independent
+review): a typed pin whose projected owner is already `transition_retired` is
+not retired again. A retirement replay re-verifies the store payload, which
+K.2's collection (or this cleanup before a crash) has unlinked. Instead:
 
-- the store's transition collection receipt to be valid;
-- the owner to be `transition_retired`;
-- the receipt's ownership to equal the projected owner.
+- the owner's prior disposals and transition disposal must be exactly the ones
+  this cleanup would retire it with;
+- the store's `CollectTransition` is called with that owner's hash, and it
+  replays only a collection intent or receipt that names that owner.
+
+`CollectTransitionCheckpoint` (K.2) does the same for its own retry. The
+author's first version checked only the protected K.2 collection record and so
+missed the crash cases; see the review section.
 
 Every other step is unchanged: capture/backing/runtime removal (replays of
 the collector's inode plans) and the final receipt checks.
@@ -201,7 +208,8 @@ The K section and the G15 row are updated:
   defects, the fix, and the helper accounting on the G3 fleet.
 - K.1 adds pass criteria from `observe-holds.sh`:
   - after the suspend: `compute_holds` 0, `held_vcpus` 0;
-  - after the resume: `compute_holds` 1, `held_vcpus` 2.
+  - after the resume: `compute_holds` 1, `held_vcpus` 1 (one machine of the
+    minimal shape).
 
   A helper refusal is a stop.
 - K.2 runs with the successor running.
@@ -412,7 +420,8 @@ G15 tests were rerun):
   The real KVM resume of a successor is K.1 itself on lab02 (W5).
 - The host memory and filesystem check for the K.1 resume (`fleet_linux.go`)
   is recorded, not measured. G3's `data-fs` sizing covers it.
-- Not changed and not tested (observed while reading):
+- Not changed and not tested (observed while reading; **both fixed in the
+  independent review below**):
   - `stopCheckpointLocked` with no session (service shutdown) still reads the
     legacy projection. After any transition, helper shutdown with no live
     child therefore reports `ErrRecoveryRequired` as its close error. This is

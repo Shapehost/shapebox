@@ -97,7 +97,8 @@ func transitionHistorySettled(g checkpointProjection) bool {
 // readCheckpointSuccessorProjection is the projection for the ordinary
 // consumers that act on a transition's successor lineage: ordinary resume and
 // its lookup, opening a manager over the suspended successor, ordinary stop of
-// that resume, and inspection of its stopped receipt. It equals
+// that resume, inspection of its stopped receipt, and the close report of a
+// helper shutdown with no session. It equals
 // readCheckpointProjection unless every transition record is a settled
 // successor edge. Every other legacy consumer keeps readCheckpointProjection.
 func readCheckpointSuccessorProjection(ctx context.Context, p Profile) (checkpointProjection, error) {

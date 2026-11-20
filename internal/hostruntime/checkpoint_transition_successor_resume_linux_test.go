@@ -489,11 +489,43 @@ func TestTransitionSuccessorSettlementIsExact(t *testing.T) {
 			disposed[strings.Repeat("f7", 16)] = r
 			g.transitionPredecessorDisposed = disposed
 		},
+		// Review additions: the successor count, its intent, and a second
+		// transition that is not settled.
+		"two-successors": func(g *checkpointProjection) {
+			suspends, suspended := map[string]SuspendCommand{}, map[string]SuspendResult{}
+			for id, s := range g.suspends {
+				suspends[id] = s
+			}
+			for id, s := range g.suspended {
+				suspended[id] = s
+			}
+			second := c.successor
+			second.Command.Source.SuspendOperationID = strings.Repeat("f8", 16)
+			suspends[second.Command.Source.SuspendOperationID] = second.Command
+			suspended[second.Command.Source.SuspendOperationID] = second
+			g.suspends, g.suspended = suspends, suspended
+		},
+		"successor-intent-absent": func(g *checkpointProjection) {
+			suspends := map[string]SuspendCommand{}
+			for id, s := range g.suspends {
+				if id != c.successor.Command.Source.SuspendOperationID {
+					suspends[id] = s
+				}
+			}
+			g.suspends = suspends
+		},
+		"second-transition-running": func(g *checkpointProjection) {
+			other := g.transitionOwners[source]
+			other.Phase = "transition_running"
+			other.ResumeExit = nil
+			other.Resume.OperationID = strings.Repeat("f9", 16)
+			g.transitionOwners = map[string]checkpoint.TransitionOwnership{source: g.transitionOwners[source], strings.Repeat("fa", 16): other}
+		},
 	}
 	// These leave the owner's own successor edge intact; only the history
 	// around it is unbound. Every other case breaks the edge itself, which
 	// also keeps the owner's compute held.
-	historyOnly := map[string]bool{"unclaimed-authorization": true, "unowned-transition-resume": true, "predecessor-disposal-unbound": true, "terminated-result": true}
+	historyOnly := map[string]bool{"unclaimed-authorization": true, "unowned-transition-resume": true, "predecessor-disposal-unbound": true, "terminated-result": true, "second-transition-running": true}
 	if !transitionSuccessorSettled(base, base.transitionOwners[source]) {
 		t.Fatal("settled owner refused")
 	}

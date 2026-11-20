@@ -715,8 +715,10 @@ did not help either). Three helper defects are fixed:
   the successor suspend completes (`CompleteSuspend`). Its old capture and
   target copy stay charged until K.2.
 - K.3: the final cleanup re-retired the capture K.2 had already collected and
-  failed on the removed payload. It now verifies that capture's protected
-  collection record and store receipt instead.
+  failed on the removed payload. A retired owner is now not retired again: the
+  helper replays only the store's collection intent or receipt naming that
+  exact owner. The same rule lets a K.2 or K.3 retried after a crash during
+  its own store collection complete (independent review).
 
 Helper accounting on the G3 fleet of the minimal profile (1 vCPU / 1024 MiB /
 25472 MiB), as `TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet` and
@@ -1257,7 +1259,8 @@ released; the successor and current disk allocations stay; the machine stays
 K.3. Stop the machine (ordinary `vmctl user stop` of the K.1 resume; the
 helper records its exit and stopped receipt), then, under **M5-H6(g)**, final
 cleanup. The cleanup pins every checkpoint, including the capture K.2
-collected; the helper verifies that collection instead of repeating it:
+collected; the helper replays that collection's store receipt instead of
+retiring the capture again:
 
 ```bash
 "$V" user checkpoint-transition-cleanup "${C[@]}" "${A[@]}" --request m5-$DAY-cleanup --project <TARGET> --machine <MACHINE> \
@@ -1373,7 +1376,7 @@ window that needs it.
 | **G14** | Transition chain driver (`scripts/lab/m5_transition_chain.py`, Mac): runs I.2–I.5 as one stepwise program. It selects `TARGET_CHALLENGE` (G5 output), builds the selectors, prepare and admit inputs from the previous outputs (never from typed values), calls `vmctl` and G6, composes and sends the G7 deliveries, and enforces the [timing](#timing-of-i2i5) deadlines before every step. Exactly one attempt per step; a stop leaves a state file naming the last completed step and the settlement row. Fake-clock tests for every deadline boundary; fake `vmctl`/`send` tests for every refusal; a test that a stop between I.4 and I.5 settles through `never_launched` after the acceptance expired | by hand the chain does not reliably fit the 9- and 15-minute clocks | W5 (built before G12) |
 | **G16** | **Done in the M5-H3 PR.** Minimal candidate build and qualification payloads `scripts/lab/m5_lab02/minimal-{stage,admission,build,verify}.sh` ([B.3](#b3-guest-image-the-minimal-linux-candidate)) with `test_m5_lab02_minimal.py`; pins `<pinned at merge>` until their pins PR. The guest memory gate E.2a | B (W1) | W1 |
 | **G17** | M5-H11 dedicated disk (separate delegate, `c00c1f66`): the parent-side fully allocated disk (`SIZE_GIB`, [recommended 72](#sizing-derivation)), its format/mount payload, and the `data-fs` change that accepts `LAB_IMAGE_DIR` only as that mount and measures free space there (floor ≤ 4 GiB for 72; 84 with the 16 GiB floor); r4 must detach it | W2 (D.1a) | W2 |
-| **G15** | **Done in PR #498** ([report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md), [details](#g3-k1-resume)). Found in the G3 review: the helper refused K.1's ordinary resume after a transition (`readCheckpointProjectionBound` refuses while transition records exist; `PersistentFleet.Resume` at `fleet_lookup`, `PersistentManager.Resume` at `manager_projection`), kept the transition's compute until collection (so the 1 vCPU / 1024 MiB minimal-profile fleet refused at `fleet_capacity`), and, as the fix's tests then showed, K.3's cleanup re-retired the capture K.2 had collected and failed on its removed payload. A product gap, not a K-order issue: K order and commands are unchanged. Fix: `readCheckpointSuccessorProjection` for ordinary resume/lookup/open/stop/inspect, accepted only when every transition record is a settled successor edge; a settled transition releases compute (as the CP does at successor suspend); the cleanup verifies an already-collected capture. Linux-root tests run K.1 → K.3 on a fleet sized as G3; the CP test pins one compute hold at the successor resume on a one-machine node | K.1 | W5 |
+| **G15** | **Done in PR #498** ([report](../reports/m5-g15-ordinary-resume-after-transition-2026-11-19.md), [details](#g3-k1-resume)). Found in the G3 review: the helper refused K.1's ordinary resume after a transition (`readCheckpointProjectionBound` refuses while transition records exist; `PersistentFleet.Resume` at `fleet_lookup`, `PersistentManager.Resume` at `manager_projection`), kept the transition's compute until collection (so the 1 vCPU / 1024 MiB minimal-profile fleet refused at `fleet_capacity`), and, as the fix's tests then showed, K.3's cleanup re-retired the capture K.2 had collected and failed on its removed payload. A product gap, not a K-order issue: K order and commands are unchanged. Fix: `readCheckpointSuccessorProjection` for ordinary resume/lookup/open/stop/inspect, accepted only when every transition record is a settled successor edge; a settled transition releases compute (as the CP does at successor suspend); a retired owner is never retired again (the store collection is replayed), which also covers K.2/K.3 retried after a crash mid-collection. Linux-root tests run K.1 → K.3 on a fleet sized as G3; the CP test pins one compute hold at the successor resume on a one-machine node | K.1 | W5 |
 
 Order: G1 (here) → G2 → G6 → G5 → G7 → G8 → G4 → G3 → G15 → G14 → G12 (freeze
 `REV_S`) → G9 → B (W1) → G3 pin PR → G11 → D (W2) → G10 drafted → … → M (W6).
