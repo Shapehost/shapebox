@@ -46,9 +46,11 @@ func TestTransitionAmbiguousCrashChild(t *testing.T) {
 	}
 	if in.Disposal == nil {
 		e := prepareTransitionAmbiguousFixture(t, f, in.Command, in.PublicKey)
+		armJournalDeath(t)
 		_, err = f.executeTransitionAmbiguous(context.Background(), e, hook)
 	} else {
 		e := prepareTransitionAmbiguousDisposalFixture(t, f, *in.Disposal, in.PublicKey)
+		armJournalDeath(t)
 		_, err = f.disposeTransitionAmbiguousCopy(context.Background(), e, hook)
 	}
 	t.Fatalf("crash boundary not reached: %v", err)

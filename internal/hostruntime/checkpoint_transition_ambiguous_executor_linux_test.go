@@ -66,6 +66,16 @@ func transitionAmbiguousFixture(t *testing.T) (*PersistentFleet, TransitionAmbig
 }
 func prepareTransitionAmbiguousFixture(t *testing.T, f *PersistentFleet, c TransitionAmbiguousCommand, public string) TransitionAmbiguousExecution {
 	t.Helper()
+	e, err := prepareTransitionAmbiguousWith(f, c, public)
+	if err != nil {
+		t.Fatal("ambiguous prepare", err)
+	}
+	return e
+}
+
+// prepareTransitionAmbiguousWith is the fixture preparation for callers that
+// must observe a refusal (the HJ fault matrices replay through it).
+func prepareTransitionAmbiguousWith(f *PersistentFleet, c TransitionAmbiguousCommand, public string) (TransitionAmbiguousExecution, error) {
 	now := time.Now().UTC()
 	q := TransitionAmbiguousPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	audit := func(context.Context, TransitionResumeCommand) (transitionNeverExecutorEvidence, error) {
@@ -89,9 +99,9 @@ func prepareTransitionAmbiguousFixture(t *testing.T, f *PersistentFleet, c Trans
 	}
 	prep, err := f.prepareTransitionAmbiguous(context.Background(), q, audit, public, observe)
 	if err != nil {
-		t.Fatal("ambiguous prepare", err)
+		return TransitionAmbiguousExecution{}, err
 	}
-	return TransitionAmbiguousExecution{Command: c, Preparation: prep}
+	return TransitionAmbiguousExecution{Command: c, Preparation: prep}, nil
 }
 func TestTransitionAmbiguousQuarantineRepairsWithoutExit(t *testing.T) {
 	for _, boundary := range []string{"none", "plan_published", "quarantine_renamed", "receipt_published", "ownership_committed"} {
