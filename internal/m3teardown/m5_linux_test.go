@@ -149,6 +149,8 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 		{"handoff not completed", func(mf *m5Fixture) {
 			mf.rewriteReceipt(func(r map[string]any) { r["completed"], r["stage"] = false, "failed_retained" })
 		}, "completed A -> B"},
+		{"handoff completed flag unset", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["completed"] = false }) }, "completed A -> B"},
+		{"handoff source helper not killed", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["helper_killed"] = false }) }, "completed A -> B"},
 		{"handoff rolled back", func(mf *m5Fixture) { mf.rewriteReceipt(func(r map[string]any) { r["rollback_completed"] = true }) }, "completed A -> B"},
 		{"handoff backup not the installer's bytes", func(mf *m5Fixture) {
 			mf.rewriteReceipt(func(r map[string]any) {
@@ -393,6 +395,81 @@ func TestM5LabStepsRefuse(t *testing.T) {
 		}
 		if mf.host.lab.unmounts != 0 {
 			t.Fatal("unmounted a lab filesystem that changed")
+		}
+	})
+	t.Run("G4 project reappears after plan", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.projectRows = []string{"#46104 0 0 1824 00 [--------]"}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "project 46104") {
+			t.Fatalf("apply: %v", err)
+		}
+		if len(mf.host.stops) != 0 {
+			t.Fatal("a service was stopped before the guard refused")
+		}
+	})
+	t.Run("lab filesystem mounted again after the unmount", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-detach:after" {
+				mf.host.lab.mounted = true
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "mounted again") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.Image)); !ok {
+			t.Fatal("image removed while the lab filesystem was mounted again")
+		}
+	})
+	t.Run("persistent mount record appears after the unmount", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-unmount:before" {
+				mf.host.lab.persistent = []string{"/etc/fstab: " + mf.spec.Image + " /mnt xfs loop 0 0"}
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "persistent") {
+			t.Fatalf("apply: %v", err)
+		}
+		if mf.host.lab.detaches != 0 {
+			t.Fatal("detached with a persistent mount record naming the image")
+		}
+	})
+	t.Run("loop device re-attached after the detach", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-detach:after" {
+				mf.host.lab.attached = true
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "loop device") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.Image)); !ok {
+			t.Fatal("image removed while a loop device holds it")
+		}
+	})
+	t.Run("image directory changed before its removal", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.env.Fault = func(p string) error {
+			if p == "lab-image:after-unlink" {
+				os.Chmod(mf.env.path(mf.spec.ImageDir), 0o755)
+			}
+			return nil
+		}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "empty root 0700") {
+			t.Fatalf("apply: %v", err)
+		}
+		if ok, _ := exists(mf.env.path(mf.spec.ImageDir)); !ok {
+			t.Fatal("removed a changed lab directory")
 		}
 	})
 	t.Run("transition rows change after plan", func(t *testing.T) {
