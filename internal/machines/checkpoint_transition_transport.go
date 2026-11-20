@@ -116,6 +116,13 @@ func (s *Store) CompleteCheckpointTransitionTerminal(ctx context.Context, leaf *
 	return s.completeTransitionTerminal(ctx, leaf, input)
 }
 
+// CancelCheckpointTransition is the G18 settlement of an admitted transition
+// that never obtained launch authority (checkpoint_transition_cancel.go).
+func (s *Store) CancelCheckpointTransition(ctx context.Context, actor, project, machine, key string, in TransitionCancelRequest) (_ TransitionCancelOperation, _ bool, err error) {
+	defer unknownIsUnauthorized(&err)
+	return s.cancelCheckpointTransition(ctx, actor, project, machine, key, in)
+}
+
 func (s *Store) AdmitCheckpointTransition(ctx context.Context, actor, project, machine, key, preparation string) (result TransitionOperation, replay bool, admissionErr error) {
 	defer unknownIsUnauthorized(&admissionErr)
 	tx, err := s.db.BeginTx(ctx, nil)

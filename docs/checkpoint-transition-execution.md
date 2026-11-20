@@ -229,6 +229,78 @@ FOWNER capabilities for owned filesystem fixtures. Earlier setup attempts using
 the image entrypoint/default user, no CHOWN, and world-writable `/tmp` refused or
 skipped and are not credited as passed runtime tests.
 
+## Cancelling an admission that was never launched
+
+Gap G18 ([M5 runbook](runbooks/m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order)).
+An admitted transition whose launch never obtained a grant cannot use the
+terminal protocol: the CP would accept `never_launched`, but the helper cannot
+complete it for a resume it never saw (no fleet entry, no
+`transition-resume-intent` record), and repair or no-delivery need an issued,
+expired grant. Such an admission is closed by the control plane alone:
+
+`vmctl user checkpoint-transition-cancel --project P --machine M --request NAME
+--input-file PATH`, with the input
+`{"checkpoint_id": "...", "command_sha256": "...", "acknowledge_closed_unrun": true}`
+(HTTP `POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-cancel`,
+body `{key, checkpoint_id, command_sha256, acknowledge_closed_unrun}`). It needs a
+platform administrator with project write authority. The acknowledgement is
+required: closing an admitted transition unrun is an explicit, typed decision
+(multi-generation design Q11 (b)). The command hash names exactly the admitted
+command being closed.
+
+**Proof.** `cancelCheckpointTransition`
+(`internal/machines/checkpoint_transition_cancel.go`) takes the node row first
+(`nodes … FOR UPDATE`, the lock every grant path takes through `checkpointNode`
+before it signs; design §4.5 step 1), then the machine, checkpoint and attempt
+rows. Each check is its own statement after that lock: zero
+`checkpoint_transition_execution_grants` rows of the attempt or of any of its
+lifecycle operations (an expired grant also refuses: delivery is then
+uncertain, and the no-delivery path applies), zero `machine_command_receipts`,
+no lifecycle or owner-observation row, no result. A launch preparation request
+may exist; it confers no durable host state. The admission must be exactly what
+admission wrote (machine `running`/`resuming` on the attempt, reservation held,
+operation `pending`). Because every grant is signed only with its row in the
+same transaction, zero rows after the node lock means no execution authority was
+ever handed out, and the helper writes nothing durable before it holds one.
+
+**Effect.** Admission now records the exact machine, reservation and checkpoint
+values it replaces (`checkpoint_transition_attempts.admitted_from`, immutable).
+The cancellation restores them byte for byte (revision counters advance), so the
+checkpoint is `resume_retryable` with its previous resume history; releases the
+attempt's target-copy debt with a `checkpoint_resume_copy_releases` row; marks
+the attempt's incarnation `transition_canceled_at` (kept as history; it no
+longer holds its generation, which the checkpoint's ownership assigns to the
+next transition); closes the attempt's operation `canceled` and the cancel
+operation `succeeded` with the record as observed state and outbox events; and
+inserts the immutable `checkpoint_transition_cancellations` row. Replays return
+the stored record; a changed body under the same key conflicts.
+
+**Database.** Migration 0068 re-proves the absence of authority in an insert
+trigger on the cancellation (attempt row locked, each check a fresh statement),
+and refuses, for a canceled attempt, every later grant row, command receipt,
+lifecycle or observation row, launch preparation request and result. The new
+table has its own reboot fence trigger.
+
+**Refusals** are typed (`reason` in the 4xx body): `transition_launch_authorized`,
+`transition_command_received`, `transition_lifecycle_started`,
+`transition_not_admitted`, `transition_selection_changed`,
+`transition_admission_changed`, `transition_admission_unrecorded` (admitted
+before 0068), `transition_reboot_fenced`, and
+`transition_cancel_acknowledgement_required` (400).
+
+**Node.** The launch endpoints (`transition-resume-select`, `-prepare-authorize`,
+`-authorization-lookup`, `-authorize`) answer the canceled command with
+`409 {"error":"conflict","reason":"transition_canceled"}`. The node CLI then
+fails with `ErrTransitionCanceled` and discards its own delivery record for that
+command only if it holds no authority, intent or result. A helper launch
+preparation session, if one was prepared, expires on its own (at most 9 minutes)
+and can never be executed.
+
+**Unchanged.** Reboot retirement still refuses the machine: the canceled
+incarnation keeps the target generation in its history. A delivered or
+uncertain launch is still settled only by the terminal, repair and no-delivery
+protocols above.
+
 ## Explicit transition recovery transport
 
 The recovery transport now composes the existing control-plane ledger, installed

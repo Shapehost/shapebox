@@ -42,9 +42,17 @@ type Client struct {
 type APIError struct {
 	Status int
 	Code   string
+	// Reason is the typed refusal reason some conflicts carry (for example a
+	// checkpoint transition cancellation refusal); empty otherwise.
+	Reason string
 }
 
-func (e *APIError) Error() string { return "API request rejected: " + e.Code }
+func (e *APIError) Error() string {
+	if e.Reason != "" {
+		return "API request rejected: " + e.Code + " (reason: " + e.Reason + ")"
+	}
+	return "API request rejected: " + e.Code
+}
 
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var codePattern = regexp.MustCompile(`^[a-z_]{1,64}$`)
@@ -168,6 +176,7 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		var result struct {
 			Error           string `json:"error"`
+			Reason          string `json:"reason"`
 			AdmissionStatus string `json:"admission_status"`
 			Retryable       bool   `json:"retryable"`
 		}
@@ -178,7 +187,10 @@ func (c *Client) request(ctx context.Context, path, method string, body []byte, 
 		if !codePattern.MatchString(result.Error) {
 			result.Error = "request_failed"
 		}
-		return nil, nil, &APIError{response.StatusCode, result.Error}
+		if !codePattern.MatchString(result.Reason) {
+			result.Reason = ""
+		}
+		return nil, nil, &APIError{Status: response.StatusCode, Code: result.Error, Reason: result.Reason}
 	}
 	if response.StatusCode == 204 {
 		data = []byte(`{}`)
@@ -443,7 +455,7 @@ func (c *Client) mutateWith(ctx context.Context, name, project, action, target s
 			CanManage bool `json:"can_manage"`
 		}
 		if json.Unmarshal(catalog, &access) != nil || !access.CanManage {
-			return nil, &APIError{403, "unauthorized"}
+			return nil, &APIError{Status: 403, Code: "unauthorized"}
 		}
 		return p.Response, nil
 	}

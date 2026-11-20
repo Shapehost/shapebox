@@ -89,6 +89,10 @@ func (s *Store) prepareTransitionResume(ctx context.Context, leaf *x509.Certific
 	if e != nil {
 		return q, g, e
 	}
+	// A canceled admission (G18) is never prepared again.
+	if e = transitionCanceledRefusal(ctx, tx, cp.ID, hash); e != nil {
+		return q, g, e
+	}
 	r, e := transitionLaunchFresh(ctx, tx, cp)
 	if e != nil {
 		return q, g, e
@@ -140,6 +144,10 @@ func (s *Store) authorizeTransitionResume(ctx context.Context, leaf *x509.Certif
 	defer tx.Rollback()
 	cp, e := checkpointNode(ctx, tx, leaf, input.Request.Command.Manifest.CheckpointID)
 	if e != nil {
+		return g, e
+	}
+	// A canceled admission (G18) is never authorized; 0068 also refuses the row.
+	if e = transitionCanceledRefusal(ctx, tx, cp.ID, input.Request.Command.SHA256()); e != nil {
 		return g, e
 	}
 	r, e := transitionLaunchFresh(ctx, tx, cp)

@@ -51,6 +51,35 @@ func (s checkpointState) validTransitionResume() bool {
 	return rest == (checkpointState{})
 }
 
+// ErrTransitionCanceled reports that the control plane canceled this exact
+// admitted transition before any launch authority was issued (G18). No grant
+// exists, so the node holds nothing to recover; its local delivery journal for
+// the command, if any, was discarded.
+var ErrTransitionCanceled = errors.New("admitted transition was canceled by the control plane before any launch authority; nothing was launched and the local delivery journal is discarded")
+
+// transitionCanceledResponse is the typed CP refusal for a canceled command.
+func transitionCanceledResponse(err error) bool {
+	var r *RequestError
+	return errors.As(err, &r) && r.Status == 409 && r.Reason == machines.TransitionCanceled
+}
+
+// discardCanceledTransitionJournal removes the exact delivery record of a
+// canceled command. Only a record that holds no execution authority, no launch
+// intent and no result is eligible: the CP cancels only with zero grant rows,
+// and every grant is signed with its row (a lost reply leaves the row, which
+// refuses the cancellation), so such a record can never hold authority that
+// recovery needs. Callers hold checkpointMu.
+func (c *Client) discardCanceledTransitionJournal(s checkpointState) error {
+	records, err := c.readCheckpointInventoryMode(false, false)
+	if err != nil {
+		return err
+	}
+	return c.compactCheckpointRecords(records, func(r checkpointState) bool {
+		v := r.TransitionResume
+		return r.Phase == "transition-resume" && r.CheckpointID == s.CheckpointID && r.SHA256 == s.SHA256 && v != nil && v.Authority == nil && v.Result == nil && !r.Intent && !r.Completed
+	})
+}
+
 // DeliverTransitionResume operates only on an exact admitted checkpoint/hash.
 // It neither enrolls nor runs generic reconciliation. Authorization uncertainty
 // preserves the same execution; launch uncertainty permits lookup only.
@@ -90,6 +119,9 @@ func (c *Client) DeliverTransitionResume(ctx context.Context, checkpointID, hash
 		Checkpoint machines.TransitionOperation `json:"checkpoint"`
 	}
 	if err = c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-resume-select", map[string]string{"checkpoint_id": checkpointID, "command_sha256": hash}, &selected); err != nil {
+		if transitionCanceledResponse(err) {
+			return ErrTransitionCanceled
+		}
 		return err
 	}
 	command := selected.Checkpoint.Command
@@ -130,6 +162,16 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 		return errors.New("transition helper unavailable")
 	}
 	save := func() error { return c.saveCheckpoint(s) }
+	// A typed cancellation answer discards only a record without authority.
+	canceled := func(err error) error {
+		if !transitionCanceledResponse(err) || v.Authority != nil || v.Result != nil || s.Intent {
+			return err
+		}
+		if e := c.discardCanceledTransitionJournal(s); e != nil {
+			return errors.Join(err, e)
+		}
+		return ErrTransitionCanceled
+	}
 	if v.Result == nil && s.Intent {
 		result, found, err := runtime.TransitionResumeLookup(ctx, socket, q)
 		if err != nil {
@@ -156,7 +198,7 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 				Grant   executiongrant.Grant                           `json:"grant"`
 			}
 			if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-resume-prepare-authorize", map[string]string{"checkpoint_id": s.CheckpointID, "command_sha256": s.SHA256}, &response); err != nil {
-				return err
+				return canceled(err)
 			}
 			request, g := response.Request, response.Grant.Payload
 			now := time.Now().UTC()
@@ -184,7 +226,7 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 				Found bool                 `json:"found"`
 			}
 			if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-resume-authorization-lookup", v.Execution, &existing); err != nil {
-				return err
+				return canceled(err)
 			}
 			grant := existing.Grant
 			if !existing.Found {
@@ -192,7 +234,7 @@ func (c *Client) flushTransitionResume(ctx context.Context, s checkpointState) e
 					Grant executiongrant.Grant `json:"grant"`
 				}
 				if err := c.checkpointPost(ctx, "/v1/nodes/checkpoints/transition-resume-authorize", v.Execution, &response); err != nil {
-					return err
+					return canceled(err)
 				}
 				grant = response.Grant
 			}

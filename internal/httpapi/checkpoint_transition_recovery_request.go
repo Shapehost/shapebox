@@ -3,6 +3,7 @@ package httpapi
 import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"net/http"
 	"strings"
 )
@@ -19,7 +20,7 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 	}
 	action := parts[3]
 	switch action {
-	case "checkpoint-transition-resume", "checkpoint-transition-cleanup", "checkpoint-transition-ambiguous", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
+	case "checkpoint-transition-resume", "checkpoint-transition-cancel", "checkpoint-transition-cleanup", "checkpoint-transition-ambiguous", "checkpoint-transition-terminal", "checkpoint-transition-repair", "checkpoint-transition-no-delivery", "checkpoint-transition-disposal", "checkpoint-transition-ambiguous-disposal", "checkpoint-transition-predecessor-disposal":
 	default:
 		return false
 	}
@@ -53,6 +54,24 @@ func (h *Handler) checkpointTransitionRecoveryRequest(w http.ResponseWriter, r *
 		}
 		v, replay, e := h.machines.AdmitCheckpointTransition(r.Context(), actor, parts[0], parts[2], in.Key, in.PreparationID)
 		respond(v, replay, e)
+	case "checkpoint-transition-cancel":
+		// G18: closes an admitted transition that never obtained launch
+		// authority. The acknowledgement is required and typed (Q11 (b)).
+		var in struct {
+			Key                    string `json:"key"`
+			CheckpointID           string `json:"checkpoint_id"`
+			CommandSHA256          string `json:"command_sha256"`
+			AcknowledgeClosedUnrun bool   `json:"acknowledge_closed_unrun"`
+		}
+		if !decodeTransition(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.CancelCheckpointTransition(r.Context(), actor, parts[0], parts[2], in.Key, machines.TransitionCancelRequest{CheckpointID: in.CheckpointID, CommandSHA256: in.CommandSHA256, AcknowledgeClosedUnrun: in.AcknowledgeClosedUnrun})
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"cancellation": v, "replayed": replay})
+		}
 	case "checkpoint-transition-cleanup":
 		var in struct {
 			Key string `json:"key"`

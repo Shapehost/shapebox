@@ -86,6 +86,21 @@ func (c *Client) SubmitCheckpointTransition(ctx context.Context, name, project, 
 			return nil, errors.New("invalid transition preparation identity")
 		}
 		spec = in
+	case "checkpoint-transition-cancel":
+		// G18: the exact admitted command and the explicit acknowledgement
+		// that it is closed without ever running.
+		var in struct {
+			CheckpointID           string `json:"checkpoint_id"`
+			CommandSHA256          string `json:"command_sha256"`
+			AcknowledgeClosedUnrun bool   `json:"acknowledge_closed_unrun"`
+		}
+		if decodeOperatorSpec(raw, &in) != nil || !recoveryNode.MatchString(in.CheckpointID) || !recoveryHash.MatchString(in.CommandSHA256) {
+			return nil, errors.New("invalid transition cancellation request")
+		}
+		if !in.AcknowledgeClosedUnrun {
+			return nil, errors.New("transition cancellation requires acknowledge_closed_unrun: true")
+		}
+		spec = in
 	case "checkpoint-transition-terminal":
 		var in struct {
 			Kind           string                                  `json:"kind"`
