@@ -349,7 +349,7 @@ listed in [the helper README](../../scripts/lab/m3_lab02_qga/README.md).
 | `operator/node_revoke.py` (step C, irreversible; run once, rerun 9 C, node `fb235e48`) | `37e9833738dbcc009a4fb0f0c7f3e961fb5dc82b56eafaec17b620e05a56849c` |
 | `operator/operator.conf.example` (template, not executed; changed) | `97b8a174faf6572fdd8ed39eb997635d728104ad424be69cb90d2419dfdecc11` |
 | `observe-service-cgroups.sh` (read-only; nothing prepended; changed: owned set = the r2 tool's `ownedCgroups`, object store reported separately) | `53d38607395aeda0eba3a4a3b95de58e568edf3444355e45eff9cdfa477c1db0` |
-| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests) | `9e269a5e597f3e4e35a3467f97c04d5176959b694d9d1cf1dee781434c59ec27` |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (changed: `observe-revoked.sh` behaviour and `observe-terminal.sh` readiness/qualification tests; G12 R1, #508: the cgroup parity test reads `ownedCgroups` from `spec.go` `Use()`) | `2ffa1beb2ed28f66f03920942bee88f047d7e575e37d5c61f5365cf9b13560cd` |
 
 The terminal cold-restart diagnosis
 ([report](../reports/m3-rerun8-terminal-cold-restart-diagnosis-2026-11-19.md))
