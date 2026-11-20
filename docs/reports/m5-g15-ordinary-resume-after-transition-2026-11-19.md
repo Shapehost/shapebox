@@ -431,3 +431,188 @@ G15 tests were rerun):
     same `RetireTransition` on a removed payload. That case has no host
     collection record, so this PR's branch does not cover it. It is not
     verified here.
+
+## Independent review (20 November 2026)
+
+Reviewed at head `29e6aa35`, then merged forward over #496, #497, #499/#502
+and #500 (G18). No lab access.
+
+### Verdict on the relaxed fence
+
+No way was found for a non-settled, partial or crash-state record set to
+satisfy `readCheckpointSuccessorProjection`, and none for compute to be
+admitted while the transition runtime or its target copy is in use.
+
+- **Every field binds.** The owner's runtime, its exit, the `resume-exited`
+  proof and the successor's `SourceExit` are written by one Suspend after
+  `CheckpointExit`. That is the same exact owned-process exit proof
+  (`Stop()`, then `processExited && stopped`) that releases an ordinary
+  owner's compute. The successor must carry this transition's operation ID
+  as its start and pass `transitionSuccessorJournalMatches`.
+  - Every crash point of the successor suspend is unsettled: intent only;
+    capture published; `RecordTransitionExit`; `resume-exited` written. All
+    of these have no receipt, so the count is 0.
+  - A successor of a different transition, or a stale exit, fails the exit
+    equality.
+  - Two successors are impossible on disk (`sourceSeen`). An in-memory case
+    now pins the count anyway.
+  - A second transition that is not settled keeps the history unsettled
+    (new case).
+- **Survivors are equivalent in reachable states.** These author mutations
+  survive: S7, S17, S18, S19, the nil exit check, the missing exit proof and
+  the missing successor intent. The accounting projection already refuses
+  every such state before the predicate runs: the suspended-without-intent
+  check, `transitionSuccessorJournalMatches` on every transition-started
+  suspend, and `validateTransitionProjection`.
+- **CP parity holds.** The helper writes the successor receipt, and so
+  releases compute, before it returns the suspend result. The CP's
+  `CompleteSuspend` release comes after that. The window is therefore
+  "helper free, CP still held", which is conservative. The CP never admits
+  a resume while the helper still counts the transition.
+  - The ordinary resume restores from the successor capture. The
+    transition's target copy and old capture stay charged until K.2.
+  - A graceful-exit ownership probe of the settled transition is refused in
+    both cases. While the successor runs, the probe's open-ordinary-resume
+    check refuses it. Once the successor has stopped, `g.active` is false.
+- **The reboot fences are unchanged.** The reboot inventory has its own
+  reader and still refuses every transition family (#445, AST guard green).
+  The CP single-generation refusals (#464) are untouched.
+- **`g.active` consumers.** The only accounting-projection consumers of
+  `g.active` are fleet usage (the intended release), the transition probe
+  (above), and the consumers moved to the successor reader. Every other
+  consumer reads the legacy fence, which still refuses any transition record.
+
+### Defects found and fixed
+
+1. **K.2 and K.3 retried after a crash during their own store collection
+   were refused.**
+   - The cause was the store's `RetireTransition`. Its replay re-verifies
+     the payload (`verifyLocked`), which `CollectTransition` had partly or
+     wholly unlinked, so it returned `ENOENT`.
+   - K.2 (`CollectTransitionCheckpoint`) had this defect before this PR.
+   - For K.3, the author's collected-record branch covered only the
+     "K.2 finished" case.
+   - Fix: both collectors no longer retire an owner the projection already
+     shows as `transition_retired`.
+     - K.2: `transitionCollectMatches` binds that owner to the command's
+       exact retired form.
+     - K.3: the owner's prior disposals and transition disposal must equal
+       the ones it would retire with.
+     - The store's `CollectTransition(owner hash)` then replays only an
+       intent or receipt naming that owner.
+   - This replaces the author's branch.
+   - Tests:
+     - `TestTransitionCollectionRetryAfterStoreCollection`
+     - `TestTransitionCleanupRetryAfterOwnStoreCollection`
+     - the new HJ sequences below
+   - Both tests fail on `29e6aa35` with `no such file or directory`.
+2. **A collection replay could report success before the capture
+   directory's removal was durable** (`checkpointRemoveArtifactFiles`; it is
+   shared with ordinary collect and cleanup, and the defect predates this
+   PR).
+   - An I/O error at the capture `rmdir`, or at the directory fsync after
+     it, left a retry that found the directory gone and returned with no
+   parent barrier. A power loss could then resurrect an empty capture
+   directory after K.2/K.3 reported success. Collection and cleanup would
+   then fail closed; it is a liveness gap, not a safety gap, because the data
+   unlinks were already durable.
+   - Fix: a replay barriers the parent when the directory is gone, and the
+     directory when a file is gone.
+   - Found by the new `transition-collect`/`transition-cleanup` I/O-error
+     rows: 4 failing injections each before the fix, 0 after. Mutation F1
+     (no parent barrier) is killed there.
+   - F2 (no file barrier) survives. On every transition path, the later
+     `rmdir` plus parent barrier, or `removePersistentOwned`, covers it. It
+     is kept as a cheap general barrier.
+3. **Shutdown with no session after any transition reported
+   `ErrRecoveryRequired`** (the author's follow-up, which matters to G10 r4).
+   - `stopCheckpointLocked` now reads the successor projection.
+   - A settled successor closes cleanly, exactly as the live helper's
+     suspended successor already did.
+   - An unsettled transition, or a claimed successor resume, still reports
+     recovery.
+   - Test: `TestTransitionSettledShutdownWithoutSession`. It has three
+     cases, which kill R3 (legacy reader) and R4 (ignore `active`).
+
+### New matrix rows
+
+`hjSequences` gains two rows on the G3 shape:
+
+- `transition-collect`: K.2 on the settled chain.
+- `transition-cleanup`: K.3 with its own collection, without K.2.
+
+The runtime trees under `persistent-disks` are excluded from the model.
+`removePersistentOwned` unlinks them and fsyncs `persistent-disks` with raw
+`unix` calls outside the `durableHook` seam, so the model cannot see that
+real barrier. Routing it through the seam is a follow-up.
+
+### Mutations
+
+Each mutation was applied alone and the G15, review, collect and cleanup
+tests were rerun.
+
+**Killed (40):**
+
+- M1–M9 (fence, reader and consumers).
+- M10, now "re-retire a retired owner" in cleanup, and R1, the same in
+  collect.
+- REV-collect and REV-cleanup, the author's two collectors restored.
+- R3 and R4 (shutdown).
+- S1–S6, S8–S16, and S12b (`>= 1`).
+- X3 (count successors of any start), X5 (owner identity), X6 (an unsettled
+  owner skipped) and X7 (the terminated family).
+- F1 (I/O matrix).
+
+**Equivalent in reachable states (12):**
+
+- S7, S7b, S17, S18, S19 and the nil exit check, as argued above.
+- X1 (exit proof absent) and X2 (successor intent absent).
+- X4: `owned` ignores the settled flag, which every owner already passed.
+- X8: the history-wide predicate instead of the per-owner one, which is the
+  same with one transition.
+- X9: an existing line in the suspend loop; the owner is unsettled anyway.
+- R2: the cleanup's retired-owner disposal check, which
+  `transitionCleanupMatches` already binds.
+- F2: see defect 2.
+
+### Results (golang:1.27.3, privileged, root; arm64 Colima)
+
+- **`internal/hostruntime`**, without the three matrices: head and base
+  fail the identical 24 environmental tests (reflink cold families, the
+  arm64 qualified-generation tests, the m3purge owner-lock baseline). Head
+  adds 7 passing tests.
+  - The 25th failure in the author's list, the binary-version exec test,
+    passes here with `/root` mounted `exec`.
+- **Targeted suite on the merged tree:** 32 top-level tests pass. They cover
+  G15, review, collect, cleanup, never-launched, reboot transition refusals
+  and the scan-barrier guards. `gofmt` is clean, and `go build ./...` and
+  `go vet ./internal/... ./cmd/...` pass.
+- **Process death:** every kind passes. `ordinary-cleanup` failed in fixture
+  setup beside parallel containers (the author's note), and passes run
+  alone (116 deaths).
+- **Power loss:** all 12 sequences have 0 violations; the two new rows have
+  72 and 97 states.
+- **I/O errors** at stride 10: all 12 sequences have 0 failing injections.
+  The new rows have 18 and 23 injections.
+- **The new rows at full stride (stride 1)**, on the merged tree:
+  - `transition-collect`: 175 injections, 16938 states.
+  - `transition-cleanup`: 228 injections, 33627 states.
+  - Both have 0 failing injections.
+  - 28 and 35 retries failed closed with `ErrRecoveryRequired`, which the
+    harness allows: a poisoned record, or a read barrier that failed during
+    the retry itself.
+- **PostgreSQL 16.15** (tmpfs, `max_wal_size=96MB`), on the merged tree:
+  - `TestTransitionLaunchHTTPAndOrdinaryLifecycle`
+  - `TestTransitionRecoveryHTTPAuthorityAndReplay`
+  - the four `internal/machines` transition tests and G18's three cancel
+    tests
+
+  All pass. `go vet -tags integration` is clean.
+
+### Remaining follow-ups
+
+- Route `removePersistentOwned` (`persistent_delete_linux.go`) through the
+  `durableHook` seam, so the model can check the `persistent-disks` removal.
+- A two-transition chain (a second transition from the successor) has no
+  on-disk fixture. The predicate and the open skip handle it by
+  construction, but X8 cannot be killed without one.
