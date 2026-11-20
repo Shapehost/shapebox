@@ -99,6 +99,32 @@ The full stride-1 hostruntime run on C would have exceeded its 150-minute timeou
 - **Pass 2:** ran the other 455 tests with `-skip` set to the completed names and the I/O matrix: 433 pass, 4 fail, 18 skip.
 - **I/O matrix:** run on its own for the 4 sequences that had not finished.
 
+**Addendum (independent check before merge, 20 November).** The
+`internal/checkpoint` crash matrices were run on L for the first time.
+`TestCheckpointPowerLossAtEveryDurableBoundary` and
+`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` fail deterministically
+there at `REV_S`. The power-loss failure is terminal-collect: 71 states, 2
+violations. The I/O failures are ordinary/collect, transition-collect and
+terminal-collect. All report "collection did not converge: checkpoint store
+requires exact protected artifacts".
+
+Both matrices pass at `REV_S` on C, privileged (every sequence 0 violations)
+and unprivileged (95 states, 0 violations). On L, these were ruled out:
+- privilege: the same Docker default capability set is on both hosts;
+- CPU count: pinning to 1, 2 or 16 CPUs gives the same result;
+- filesystem: TMPDIR on tmpfs or on overlayfs gives the same result.
+
+The uninjected durable-operation trace (19 boundaries) is identical on both
+hosts. What remains is L's kernel (7.0) against C's (6.8), or amd64 against
+arm64. That is **unresolved**: amd64 emulation on C crashes the Go runtime.
+`internal/checkpoint` is unchanged by PR #508, so the result does not bear on
+that PR. It is an open question for the amd64 release target, recorded here
+and not part of this review's findings.
+
+PR #508 also re-pins `scripts/lab/test_m3_lab02_operator_helpers.py` in
+`docs/runbooks/m3-loopback-origin.md`, because the R1 fix changed that file.
+Without the re-pin, `UnchangedPayloads.test_runbook_pins_match_files` fails.
+
 hostruntime failure classes (C, root):
 
 | Class | Tests | Cause | Evidence |
