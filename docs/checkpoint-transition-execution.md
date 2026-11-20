@@ -1,5 +1,18 @@
 # Historical-to-current checkpoint execution integration
 
+> **Status (updated 2026-11-20): the slice statement below is historical.** The
+> source now registers the transition admission route
+> (`POST /v1/projects/{project}/machines/{machine}/checkpoint-transition-resume`,
+> `internal/httpapi/checkpoint_transition_recovery_request.go`), the node-side
+> `/v1/nodes/checkpoints/transition-*` authorization routes
+> (`internal/httpapi/checkpoints.go`) and the explicit
+> `node-agent checkpoint-transition-resume` launch command, plus the recovery,
+> disposal, cleanup and cancellation routes. Read
+> [checkpoint-transition-launch.md](checkpoint-transition-launch.md) as the
+> current description. None of this is installed transition evidence; that is
+> M5 execution-order step 5
+> ([runbook](runbooks/m5-lab02-installed-transition.md)).
+
 This is an in-progress source integration. No transition admission API, helper
 launch endpoint, or node dispatch is enabled by this branch. The isolated retained
 legacy checkpoint is not qualified by these source tests.

@@ -1141,7 +1141,9 @@ host, a lab test key) and updates nothing in `docs/implementation-tracker.md`.
 
 ## Fresh-cycle 2 teardown: the 19 November installation (O-6, revision r3)
 
-Status: **reviewed source only; not run.** This section tears down the
+Status: **ran once on 2026-11-19 from 16:42 to 16:46 UTC: pass**
+([teardown report](../reports/m3-lab02-fresh-cycle2-teardown-2026-11-19.md),
+PR #479). Do not run it again. This section tears down the
 installation that phase D made on 19 November
 ([install report](../reports/m3-lab02-fresh-install-2026-11-19.md)), so that
 lab02 is clean for the next milestone step (M5, the installed transition
@@ -1374,8 +1376,14 @@ entries. The next installation (M5) is a fresh install with its own
 
 ## Purge archived secrets (H3′): the 19 November installation
 
-Status: **reviewed source only; not run.** H3′ = `purge` was given on
-2026-11-19 and recorded as purge-pending in the
+Status: **ran once on 2026-11-19: pass**
+([purge report](../reports/m3-lab02-secret-purge-2026-11-19.md), PR #488).
+Part L ran on lab02 from 18:33 to 18:39 UTC: plan `9e3229d7…`, receipt
+`1357283de24dad8d87753d3f7792bbef6c3e592f4a3e1daddc0e7a459bcb9a71`,
+`secret_matches=0`. Part M ran on the Mac from 18:42:22 to 18:42:52 UTC: plan
+`cdee3f5e…`, receipt
+`9eabc21d731408dc259d59b295df8e46e6ebce213dc6382b45dbaf83624e1f59`. Do not
+run it again. H3′ = `purge` was given on 2026-11-19 and recorded as purge-pending in the
 [fresh-cycle 2 teardown report](../reports/m3-lab02-fresh-cycle2-teardown-2026-11-19.md#archived-secrets-for-the-purge-step).
 This section removes the secret files that teardown r3 archived for that
 installation, on lab02 (part L, the purge tool) and then on the Mac (part M, a
