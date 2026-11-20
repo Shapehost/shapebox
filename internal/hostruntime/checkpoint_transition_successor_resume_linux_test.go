@@ -14,12 +14,22 @@ import (
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
 
-// m5G3Shape is the M5 install tool's SHAPE (scripts/lab/m5_lab02_install.py),
-// whose helper fleet is exactly one machine of compute (2 vCPU, 2560 MiB) and
-// CHAIN_DISK_MIB = 61824 of disk.
-var m5G3Shape = runtimeprofile.Shape{Version: 1, VCPUs: 2, MemoryMiB: 2048, OverheadMiB: 512, DiskMiB: 6144, SnapshotMiB: 6144, PidsMax: 256}
+// m5G3Shape is the M5 install tool's SHAPE, the minimal Linux profile
+// (scripts/lab/m5_lab02_install.py), whose helper fleet is exactly one machine
+// of compute (1 vCPU, 1024 MiB) and CHAIN_DISK_MIB = 25472 of disk, with a
+// one-machine qualification reserve.
+var m5G3Shape = runtimeprofile.Shape{Version: 1, VCPUs: 1, MemoryMiB: 512, OverheadMiB: 512, DiskMiB: 3072, SnapshotMiB: 512, PidsMax: 64}
 
-const m5G3ChainDiskMiB = 61824
+const m5G3ChainDiskMiB = 25472
+
+// m5G3SuspendDiskMiB is the helper's disk after the K.1 successor suspend.
+const m5G3SuspendDiskMiB = 21824
+
+// observeSuccessorCompatibility stands in for the host's KVM/Firecracker
+// compatibility observation (the seam #483 added); every other stage is real.
+func observeSuccessorCompatibility(c ResumeCommand) func(context.Context, Profile) (checkpoint.Compatibility, error) {
+	return func(context.Context, Profile) (checkpoint.Compatibility, error) { return c.CurrentCompatibility, nil }
+}
 
 // transitionSuccessorChain is the M5 runbook state after K.1's successor
 // suspend: the F.3 predecessor retired and disposed (F.4/F.5), the transition
@@ -79,7 +89,7 @@ func transitionSuccessorChainFixture(t *testing.T, diskLimit int64) transitionSu
 		t.Fatal(err)
 	}
 	host := &[]int64{}
-	qualification := &qualificationLane{profile: lane, reserve: QualificationReserve{VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryBudgetMiB(), DiskMiB: 12288}, residue: func(context.Context, Profile) error { return nil }, capacity: func(_ string, memory, disk int64) error {
+	qualification := &qualificationLane{profile: lane, reserve: QualificationReserve{VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryBudgetMiB(), DiskMiB: shape.DiskBudgetMiB()}, residue: func(context.Context, Profile) error { return nil }, capacity: func(_ string, memory, disk int64) error {
 		*host = append(*host, memory, disk)
 		return nil
 	}}
@@ -127,9 +137,10 @@ func resumeStage(err error) string {
 
 // The helper side of K.1: the successor suspend leaves no compute held and the
 // ordinary resume of the successor passes every fleet and manager gate on a
-// fleet sized as G3. Firecracker and the jailer are absent here, so the first
-// refusal is the manager's compatibility read, after projection and before
-// the claim.
+// fleet sized as G3. With only the host compatibility observation substituted,
+// it claims the successor and writes its intent; the first refusal is the
+// backend's own free-space check on this non-XFS test filesystem
+// (backend_start), after the durable claim, as an F.3-style fault would be.
 func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("protected checkpoint fixtures require Linux root")
@@ -149,14 +160,14 @@ func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 			if _, err = readCheckpointProjection(context.Background(), c.m.p); !errors.Is(err, ErrRecoveryRequired) {
 				t.Fatal("legacy consumers lost the transition fence", err)
 			}
-			if active, r := c.usage(t); active != 0 || r.VCPUs != 0 || r.MemoryMiB != 0 || r.DiskMiB != c.machine+5*c.copyMiB || r.DiskMiB != 53568 {
+			if active, r := c.usage(t); active != 0 || r.VCPUs != 0 || r.MemoryMiB != 0 || r.DiskMiB != c.machine+5*c.copyMiB || r.DiskMiB != m5G3SuspendDiskMiB {
 				t.Fatal("K.1 suspend accounting", active, r)
 			}
-			_, err = c.fleet.Resume(context.Background(), c.resume)
-			if stage := resumeStage(err); stage != "manager_compatibility" {
+			_, err = c.fleet.resume(context.Background(), c.resume, observeSuccessorCompatibility(c.resume))
+			if stage := resumeStage(err); stage != "backend_start" {
 				t.Fatalf("successor resume stopped at %s: %v", stage, err)
 			}
-			// Admission reserved the route; nothing claimed the successor.
+			// Admission reserved the route; the real claim and intent exist.
 			if _, err = os.Stat(filepath.Join(c.fleet.dir, c.resume.Identity.OperationID+".json")); err != nil {
 				t.Fatal("resume route", err)
 			}
@@ -166,15 +177,18 @@ func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 			}
 			defer store.Close()
 			o, err := store.Ownership(context.Background(), c.successor.Manifest.CheckpointID, c.successor.Manifest.SHA256())
-			if err != nil || o.Phase != "source_exited" || o.Resume != nil {
-				t.Fatal("successor claimed before compatibility", o.Phase, err)
+			if err != nil || o.Phase != "resume_claimed" || o.Resume == nil || *o.Resume != c.resume.ResumeIdentity() {
+				t.Fatal("successor claim", o.Phase, err)
+			}
+			if _, err = os.Stat(filepath.Join(c.m.p.Workspace, "persistent-checkpoints", c.resume.Identity.OperationID+".resume-intent.json")); err != nil {
+				t.Fatal("resume intent", err)
 			}
 			if active, r := c.usage(t); active != 1 || r.VCPUs != m5G3Shape.VCPUs || r.MemoryMiB != m5G3Shape.MemoryBudgetMiB() || r.DiskMiB != m5G3ChainDiskMiB {
-				t.Fatal("pending resume route accounting", active, r)
+				t.Fatal("claimed resume accounting", active, r)
 			}
 			// The host check saw one machine plus the qualification reserve.
 			units := func(mib int64) int64 { return (mib + 767) / 768 }
-			if want := []int64{units(2 * m5G3Shape.MemoryBudgetMiB()), units(m5G3ChainDiskMiB + 12288)}; len(*c.host) != 2 || (*c.host)[0] != want[0] || (*c.host)[1] != want[1] {
+			if want := []int64{units(2 * m5G3Shape.MemoryBudgetMiB()), units(m5G3ChainDiskMiB + m5G3Shape.DiskBudgetMiB())}; len(*c.host) != 2 || (*c.host)[0] != want[0] || (*c.host)[1] != want[1] {
 				t.Fatal("host capacity check", *c.host, want)
 			}
 		})
@@ -199,15 +213,15 @@ func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 		if active, r := c.usage(t); active != 0 || r.DiskMiB != c.machine+2*c.copyMiB {
 			t.Fatal("collected accounting", active, r)
 		}
-		_, err = c.fleet.Resume(context.Background(), c.resume)
-		if stage := resumeStage(err); stage != "manager_compatibility" {
+		_, err = c.fleet.resume(context.Background(), c.resume, observeSuccessorCompatibility(c.resume))
+		if stage := resumeStage(err); stage != "backend_start" {
 			t.Fatalf("resume after collection stopped at %s: %v", stage, err)
 		}
 	})
 	t.Run("disk-below-chain", func(t *testing.T) {
 		c := transitionSuccessorChainFixture(t, m5G3ChainDiskMiB-1)
 		c.suspendedLive()
-		_, err := c.fleet.Resume(context.Background(), c.resume)
+		_, err := c.fleet.resume(context.Background(), c.resume, observeSuccessorCompatibility(c.resume))
 		if stage := resumeStage(err); stage != "fleet_capacity" || !errors.Is(err, ErrBusy) || len(*c.host) != 0 {
 			t.Fatalf("one MiB below the G3 chain accepted: %s %v %v", stage, err, *c.host)
 		}
@@ -218,7 +232,7 @@ func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 }
 
 // K.1 to K.3 on the helper, in the runbook order: successor ordinary resume
-// (the launch itself replayed through the store exactly as Resume records it),
+// (real admission, claim and intent; the VMM launch replayed as the backend and Resume record it),
 // lookup replay, K.2 collection of the old capture while the successor runs,
 // K.3 ordinary stop, inspection and final transition cleanup.
 func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
@@ -228,8 +242,8 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	ctx := context.Background()
 	c := transitionSuccessorChainFixture(t, m5G3ChainDiskMiB)
 	c.suspendedLive()
-	if _, err := c.fleet.Resume(ctx, c.resume); resumeStage(err) != "manager_compatibility" {
-		t.Fatal("successor resume admission", err)
+	if _, err := c.fleet.resume(ctx, c.resume, observeSuccessorCompatibility(c.resume)); resumeStage(err) != "backend_start" {
+		t.Fatal("successor resume admission and claim", err)
 	}
 	m, rc := c.m, c.resume
 	id, pin := rc.Manifest.CheckpointID, rc.ManifestSHA256
@@ -239,16 +253,8 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer store.Close()
-	// Resume after manager_compatibility, without the VMM.
-	if err = checkpointResumeFence(dir, rc.Identity.OperationID); err != nil {
-		t.Fatal(err)
-	}
-	if _, fresh, err := store.ClaimResume(ctx, id, pin, rc.ResumeIdentity(), rc.CurrentCompatibility); err != nil || !fresh {
-		t.Fatal("successor claim", fresh, err)
-	}
-	if err = writeExclusive(dir, rc.Identity.OperationID+".resume-intent.json", rc); err != nil {
-		t.Fatal(err)
-	}
+	// Resume claimed and wrote its intent; the VMM launch it would have made
+	// is replayed below exactly as the backend and Resume record it.
 	shape := m5G3Shape
 	status := observationFixture()
 	status.RuntimeProfile = &shape

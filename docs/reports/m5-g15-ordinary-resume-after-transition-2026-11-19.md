@@ -1,6 +1,10 @@
 # M5 G15: ordinary resume of a transition successor (19 November 2026)
 
-Base: `codex/network-retention-integration` at `343c0bc5` (PR #489 merged).
+Base: `codex/network-retention-integration` at `343c0bc5` (PR #489 merged),
+merged forward to `5be8fa8e`. That brought in #494 (the minimal Linux profile:
+G3's shape is now 1 vCPU, 512/512 MiB, 3072/512 MiB, chain 25472 MiB) and #483
+(G4, which added a host-compatibility observer seam to `Resume`). The tests
+use both.
 Finding: G15 from the PR #489 review, runbook
 [`m5-lab02-installed-transition.md`](../runbooks/m5-lab02-installed-transition.md)
 step K.1. No lab access; nothing was sent to lab02.
@@ -92,7 +96,9 @@ explicitly support v3". The fence keys on the records simply existing:
   same evidence: `RecordTransitionExit`, the `resume-exited` proof, and the
   successor receipt whose source exit is that proof.
   `PersistentFleet.Resume` adds the resume's compute to a usage in which the
-  owner was already active. That checked 4 vCPU / 5120 MiB against 2 / 2560.
+  owner was already active. On the desktop shape that checked 4 vCPU /
+  5120 MiB against 2 / 2560. On the minimal profile it checks 2 vCPU /
+  2048 MiB against the 1 / 1024 fleet.
 - Fix: a transition whose runtime exited into its exact successor is
   **settled** and holds no compute. Its old capture (2 copies) and target copy
   (1 copy) stay charged until K.2, exactly as before.
@@ -212,7 +218,7 @@ designed order.
 ### Linux root
 
 New file `internal/hostruntime/checkpoint_transition_successor_resume_linux_test.go`.
-The fixture is the on-disk transition fixture on the G3 shape (2/2048/512/6144/6144):
+The fixture is the on-disk transition fixture on the G3 (minimal-profile) shape, 1/512/512/3072/512:
 
 - the F.3 predecessor retired and disposed;
 - I.5 launched;
@@ -220,32 +226,34 @@ The fixture is the on-disk transition fixture on the G3 shape (2/2048/512/6144/6
   `writeTransitionSuccessor`, which now also writes the backend capture and a
   store-verifiable payload;
 - the helper fleet routes for the owner, the F.3 resume and the transition;
-- fleet limits 2 vCPU / 2560 MiB / 61824 MiB;
-- the G3 qualification reserve, with the host memory/statfs check recorded
+- fleet limits 1 vCPU / 1024 MiB / 25472 MiB;
+- the G3 qualification reserve (1 / 1024 / 3584), with the host memory/statfs check recorded
   rather than measured.
 
 `TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet`:
 
 - `live` and `reopened` (helper restart, no lock or session):
-  - after the K.1 suspend: 0 vCPU, 53568 MiB, settled, and the legacy
+  - after the K.1 suspend: 0 vCPU, 21824 MiB, settled, and the legacy
     `readCheckpointProjection` still refuses;
-  - `PersistentFleet.Resume` passes every fleet and manager gate and stops
-    first at `manager_compatibility` (no Firecracker or jailer binaries
-    here), before any claim;
-  - the pending route reserves exactly 2 / 2560 / 61824;
+  - the fleet resume, with only the host compatibility observation
+    substituted (#483's seam), passes every fleet and manager gate;
+  - it really claims the successor (`resume_claimed`, intent written) and
+    stops at `backend_start`, where `checkpointSpace` refuses on the non-XFS
+    test filesystem;
+  - the claimed resume holds exactly 1 / 1024 / 25472;
   - the host check sees one machine plus the reserve.
-- `collected-first`: K.2 then the resume is accepted, at 28800 MiB.
-- `disk-below-chain`: at 61823 MiB the resume is refused at `fleet_capacity`
+- `collected-first`: K.2 then the resume is accepted (reaching `backend_start`), at 10880 MiB.
+- `disk-below-chain`: at 25471 MiB the resume is refused at `fleet_capacity`
   and no route is written.
 
 `TestTransitionSuccessorLifecycleThroughCleanup`:
 
-1. K.1 admission as above. The rest of `Resume` is replayed through the same
-   store and journal calls (fence, `ClaimResume`, intent, the backend's
-   prepared/launched/backing tree, `RecordResumeRunning`, receipt).
-2. Fleet lookup and `Resume` replay return the receipt; usage is 2 vCPU and
-   61824 MiB.
-3. K.2 collection with the successor running; 37056 MiB.
+1. K.1 admission, claim and intent by the real `resume` as above. The VMM
+   launch is replayed as the backend and `Resume` record it: the
+   prepared/launched/backing tree, `RecordResumeRunning`, the receipt.
+2. Fleet lookup and `Resume` replay return the receipt; usage is 1 vCPU and
+   25472 MiB.
+3. K.2 collection with the successor running; 14528 MiB.
 4. K.3 `StopAuthorized` of the ordinary resume, its replay, and `Inspect` of
    the stopped receipt; 0 vCPU.
 5. `CleanupTransitionCheckpoint` with every pin, and its replay; no usage
@@ -385,15 +393,22 @@ G15 tests were rerun):
     check.
 
   These clauses are kept as explicit bindings.
+- After the merge forward (minimal shape; the resume driven through the
+  #483 observer seam to `backend_start`), M1–M9 were rerun and are all killed
+  again. The package rerun (without the two matrices) has 2682 PASS and the
+  same 25 base failures. The matrices and the other mutations above ran on
+  the pre-merge tree. That tree had the desktop shape, and the resume stopped
+  at `manager_compatibility` before the claim.
 - Removing a clause outright left four mutations that did not compile (an
   unused variable). They were rerun as `false &&` variants; the results above
   are those variants.
 
 ## Not proven here
 
-- No real Firecracker restore. The resume stops at `manager_compatibility`
-  because there is no Firecracker or jailer to version; the claim, launch and
-  running records are replayed through the same store calls `Resume` makes.
+- No real Firecracker restore. The host compatibility observation is
+  substituted, and the real resume stops at `backend_start` after its claim
+  and intent. The launch and running records are replayed through the same
+  calls the backend and `Resume` make.
   The real KVM resume of a successor is K.1 itself on lab02 (W5).
 - The host memory and filesystem check for the K.1 resume (`fleet_linux.go`)
   is recorded, not measured. G3's `data-fs` sizing covers it.
