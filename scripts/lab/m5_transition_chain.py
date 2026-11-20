@@ -62,7 +62,8 @@ monotonic time elapsed since the run started, so neither a sleep (macOS stops
 the monotonic clock) nor a wall-clock step makes a deadline look further away.
 Before I.2, I.3 and I.4, a wall/monotonic difference of more than
 CLOCK_TOLERANCE_S stops the chain (`clock_anomaly`); before I.5 it is recorded
-only, because a stop there leaves an admission without settlement (G18).
+only, because a stop there costs the admission: its settlement is a
+checkpoint-transition-cancel (G18) and a fresh chain from I.2 after review.
 
 Exit codes: 0 the chain completed and every check passed; 2 refused, or
 stopped, before anything that changes product or node state was sent;
@@ -144,20 +145,22 @@ SETTLEMENT = {
     'admission_uncertain': (
         4, 'Stop table "I.4 uncertain": an admission may exist. Never admit again. After review, read '
            '`vmctl user checkpoint` (read-only): state resume_retryable means no admission; state transitioning '
-           'means it exists, and then it is the row "admitted, never delivered" (G18: no settlement exists).'),
+           'means it exists, and then it is the row "admitted, never delivered" (G18: checkpoint-transition-cancel).'),
     'admitted_not_launched': (
         3, 'Stop table "driver stopped between I.4 and I.5, or I.5 refused before the node CLI ran": admitted '
-           'transition, never delivered. BLOCKED, gap G18: no typed settlement exists. Do NOT request '
-           'checkpoint-transition-terminal never_launched: the CP would accept it and move the checkpoint to '
-           'transition_terminal, but the node refuses to prepare it (no fleet entry and no transition-resume '
-           'record for an undelivered launch), and repair/no-delivery need an issued, expired launch grant that '
-           'only a delivered I.5 creates. Do not reboot lab02. Stop and escalate to the coordinator; no second '
-           'transition in this run.'),
+           'transition, never delivered. Settlement (G18), after review under M5-H6: one '
+           '`vmctl user checkpoint-transition-cancel` with the run\'s checkpoint_id, the admitted command_sha256 and '
+           '"acknowledge_closed_unrun": true. The CP accepts it only while the attempt has no launch grant row and no '
+           'command receipt; it restores the pre-admission checkpoint (resume_retryable), machine and holds and '
+           'releases the target-copy debt. Refused with transition_launch_authorized: a grant exists, use the row '
+           '"I.5 uncertain". Do NOT request checkpoint-transition-terminal never_launched (the node cannot complete '
+           'it for an undelivered launch). Do not reboot lab02; no second transition in this run.'),
     'launch_uncertain': (
         4, 'Stop table "I.5 uncertain": admitted transition, launch unknown. Never resend by itself. After review, '
            'one new wrapper run of the same checkpoint and command hash: it is lookup-only if the node journaled the '
            'launch, but a fresh launch if I.5 never reached the node CLI (then the helper refuses once valid_until '
-           'has passed, and the row "admitted, never delivered" applies: G18, no settlement exists). With a launch '
+           'has passed: if no launch grant was ever issued, checkpoint-transition-cancel settles it, G18; it is refused '
+           'with transition_launch_authorized otherwise). With a launch '
            'record and no running result: checkpoint-transition-terminal/-ambiguous and the disposal phases.'),
     'launched_check_failed': (
         3, 'Stop table "J.2/K.1 continuity failed" analogue: the launch delivery passed but a driver check failed '
@@ -579,7 +582,8 @@ class Driver(object):
         if not self.check(checks, 'clock_drift_s<=%d' % CLOCK_TOLERANCE_S, drift, CLOCK_TOLERANCE_S,
                           abs(drift) <= CLOCK_TOLERANCE_S) and step != 'launch':
             # Before the admission a stop is cheap. At I.5 a stop leaves an admitted transition
-            # with no shown settlement (G18), so the launch goes on if the pessimistic time allows.
+            # that only a cancellation and a fresh chain settle (G18), so the launch goes on if the pessimistic
+            # time allows.
             raise Stop('clock_anomaly', settlement, 'the Mac wall clock moved %.1f s against its monotonic clock since the '
                        'run started (sleep or clock step); stopped before %s' % (drift, step))
         now = self.now()

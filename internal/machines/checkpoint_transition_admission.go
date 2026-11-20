@@ -162,6 +162,13 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if e = qualifiedNetwork(ctx, tx, node, c.Template.NetworkMode); e != nil {
 		return empty, false, e
 	}
+	// The exact values this admission replaces, for a later cancellation of an
+	// admission that never obtained launch authority (G18). Read under the
+	// machine and checkpoint locks, before the first write.
+	var admittedFrom []byte
+	if e = tx.QueryRowContext(ctx, transitionAdmittedFromQuery, machine, r.ID).Scan(&admittedFrom); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,'machine.checkpoint-transition',$3,$4,$5)`, operation, project, key, hash[:], string(raw)); e != nil {
 		return empty, false, e
 	}
@@ -181,7 +188,7 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,additional_disk_mib) VALUES($1,$2,$3,$4,$5,$6,$7,$8)`, operation, r.ID, project, machine, node, actor, string(command), additionalDisk); e != nil {
 		return empty, false, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id) VALUES($1,$2,$3,$4)`, operation, prep.ID, prep.PolicyID, transitionID); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id,admitted_from) VALUES($1,$2,$3,$4,$5)`, operation, prep.ID, prep.PolicyID, transitionID, string(admittedFrom)); e != nil {
 		return empty, false, e
 	}
 	if e = observationEvent(ctx, tx, operation, "operation.requested", 0, command); e != nil {

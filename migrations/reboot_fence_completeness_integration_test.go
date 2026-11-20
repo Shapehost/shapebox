@@ -52,6 +52,9 @@ var rebootFenceExemptTables = map[string]string{
 	"request_limit_secret": "shared request-rate digest key; no machine lineage",
 	// Long-running guest exec jobs (0066) are keyed by machine_id directly.
 	"machine_exec_jobs": "long-running guest exec jobs of one machine; own reboot fence trigger",
+	// Transition cancellations (0068) resolve the canceled attempt's machine
+	// like the generic history fence.
+	"checkpoint_transition_cancellations": "cancellation of an admitted, never-authorized transition attempt; own reboot fence trigger",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
@@ -156,7 +159,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

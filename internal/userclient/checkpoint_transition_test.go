@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"net/http"
 	"net/http/httptest"
@@ -182,5 +183,64 @@ func TestTransitionDisposalAdmissionsSendServerFieldNames(t *testing.T) {
 	// The old client field is an unknown input field now, refused before any request.
 	if _, e := c.SubmitCheckpointTransition(context.Background(), "old-field", "project", machine, actions[0], []byte(`{"terminal_id":"`+terminal+`"}`)); e == nil || len(got) != len(actions) {
 		t.Fatal("old field name accepted")
+	}
+}
+
+// TestTransitionCancelRequestAndReason (G18): the cancellation sends exactly
+// the server's fields, requires the acknowledgement locally, and a typed
+// refusal reason reaches the operator in the error text.
+func TestTransitionCancelRequestAndReason(t *testing.T) {
+	var paths []string
+	var bodies []map[string]any
+	refuse := false
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		var body map[string]any
+		json.NewDecoder(r.Body).Decode(&body)
+		paths = append(paths, r.URL.Path)
+		bodies = append(bodies, body)
+		if refuse {
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"conflict","reason":"transition_launch_authorized"}`))
+			return
+		}
+		w.Write([]byte(`{"cancellation":{},"replayed":false}`))
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	machine, checkpoint, hash := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 64)
+	good := `{"checkpoint_id":"` + checkpoint + `","command_sha256":"` + hash + `","acknowledge_closed_unrun":true}`
+	if _, e := c.SubmitCheckpointTransition(context.Background(), "cancel", "project", machine, "checkpoint-transition-cancel", []byte(good)); e != nil {
+		t.Fatal(e)
+	}
+	if len(paths) != 1 || paths[0] != "/v1/projects/project/machines/"+machine+"/checkpoint-transition-cancel" || bodies[0]["acknowledge_closed_unrun"] != true || bodies[0]["command_sha256"] != hash || bodies[0]["checkpoint_id"] != checkpoint || bodies[0]["key"] == nil || len(bodies[0]) != 4 {
+		t.Fatal("cancellation request", paths, bodies)
+	}
+	for _, bad := range []string{
+		`{"checkpoint_id":"` + checkpoint + `","command_sha256":"` + hash + `"}`,
+		`{"checkpoint_id":"` + checkpoint + `","command_sha256":"` + hash + `","acknowledge_closed_unrun":false}`,
+		`{"checkpoint_id":"bad","command_sha256":"` + hash + `","acknowledge_closed_unrun":true}`,
+		`{"checkpoint_id":"` + checkpoint + `","command_sha256":"bad","acknowledge_closed_unrun":true}`,
+		`{"checkpoint_id":"` + checkpoint + `","command_sha256":"` + hash + `","acknowledge_closed_unrun":true,"force":true}`,
+	} {
+		if _, e := c.SubmitCheckpointTransition(context.Background(), "bad", "project", machine, "checkpoint-transition-cancel", []byte(bad)); e == nil {
+			t.Fatal("invalid cancellation accepted", bad)
+		}
+	}
+	if len(paths) != 1 {
+		t.Fatal("invalid cancellation reached the server")
+	}
+	refuse = true
+	_, e := c.SubmitCheckpointTransition(context.Background(), "refused", "project", machine, "checkpoint-transition-cancel", []byte(good))
+	var api *APIError
+	if !errors.As(e, &api) || api.Status != 409 || api.Code != "conflict" || api.Reason != "transition_launch_authorized" || e.Error() != "API request rejected: conflict (reason: transition_launch_authorized)" {
+		t.Fatal("typed reason lost", e)
 	}
 }

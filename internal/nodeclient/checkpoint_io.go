@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"io"
 	"net/http"
 	"os"
@@ -105,7 +106,19 @@ func (c *Client) checkpointPost(ctx context.Context, path string, input, output 
 		return errors.New("checkpoint response exceeds bound")
 	}
 	if response.StatusCode != 200 {
-		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+		failure := &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+		if response.StatusCode == 409 {
+			var refusal struct {
+				Error  string `json:"error"`
+				Reason string `json:"reason"`
+			}
+			// Only the typed canceled-transition answer is kept: it is the one
+			// reason node logic acts on (flushTransitionResume).
+			if json.Unmarshal(body, &refusal) == nil && refusal.Error == "conflict" && refusal.Reason == machines.TransitionCanceled {
+				failure.Reason = refusal.Reason
+			}
+		}
+		return failure
 	}
 	if decodeCommandFile(body, output) != nil {
 		return errors.New("invalid checkpoint response")

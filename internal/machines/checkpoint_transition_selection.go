@@ -28,6 +28,9 @@ func (s *Store) SelectCheckpointTransition(ctx context.Context, leaf *x509.Certi
 		return zero, err
 	}
 	if cp.ResumeCommand == nil || cp.ResumeCommand.Version != 7 || cp.ResumeCommand.SHA256() != hash {
+		if err = transitionCanceledRefusal(ctx, tx, cp.ID, hash); err != nil {
+			return zero, err
+		}
 		return zero, ErrConflict
 	}
 	op, err := readTransitionOperation(ctx, tx, cp.ResumeCommand.OperationID)
@@ -58,6 +61,9 @@ func (s *Store) LookupCheckpointTransitionAuthorization(ctx context.Context, lea
 		return g, false, err
 	}
 	if cp.ResumeCommand == nil || cp.ResumeCommand.SHA256() != input.Request.Command.SHA256() {
+		if err = transitionCanceledRefusal(ctx, tx, cp.ID, input.Request.Command.SHA256()); err != nil {
+			return g, false, err
+		}
 		return g, false, ErrConflict
 	}
 	var raw []byte

@@ -734,17 +734,34 @@ class Runbook(unittest.TestCase):
         self.assertEqual(D['QUALIFICATION_LIFETIME_S'], 15 * 60)
 
     def test_settlement_rows_never_send_an_undelivered_admission_to_never_launched(self):
-        # G18: an admission whose launch never reached the node has no typed settlement.
+        # G18: an admission whose launch never obtained a grant settles only through the CP cancellation.
         rows = D['SETTLEMENT']
         for key in ('admitted_not_launched', 'admission_uncertain', 'launch_uncertain'):
             self.assertIn('G18', rows[key][1], key)
-        self.assertIn('Do NOT request checkpoint-transition-terminal never_launched', rows['admitted_not_launched'][1])
+            self.assertIn('checkpoint-transition-cancel', rows[key][1], key)
+            self.assertNotIn('no settlement exists', rows[key][1], key)
+        row = rows['admitted_not_launched'][1]
+        self.assertIn('Do NOT request checkpoint-transition-terminal never_launched', row)
+        for text in ('"acknowledge_closed_unrun": true', 'command_sha256', 'transition_launch_authorized', 'Do not reboot lab02'):
+            self.assertIn(text, row)
+        self.assertIn('transition_launch_authorized', rows['launch_uncertain'][1])
         rb = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
         self.assertIn('| **G18** |', rb)
         stop = rb[rb.index('## Settlement and stop table'):]
         row = [l for l in stop.splitlines() if '(`admitted_not_launched`)' in l]
         self.assertEqual(len(row), 1)
-        self.assertIn('**Blocked (G18)', row[0])
+        self.assertNotIn('Blocked (G18)', row[0])
+        self.assertIn('checkpoint-transition-cancel', row[0])
+        self.assertIn('acknowledge_closed_unrun', row[0])
+
+    def test_cancel_reasons_match_the_go_source(self):
+        # The settlement texts name typed CP refusal reasons; they must exist in the CP.
+        go = (ROOT / 'internal/machines/checkpoint_transition_cancel.go').read_text()
+        self.assertIn('TransitionCancelLaunchAuthorized        = "transition_launch_authorized"', go)
+        self.assertIn('const TransitionCancelAcknowledgement = "closed_unrun"', go)
+        self.assertIn('`json:"acknowledge_closed_unrun"`', go)
+        route = (ROOT / 'internal/httpapi/checkpoint_transition_recovery_request.go').read_text()
+        self.assertIn('case "checkpoint-transition-cancel":', route)
 
     def test_timing_constants_are_the_runbook_clocks(self):
         self.assertEqual((D['ACCEPTANCE_MAX_AGE_S'], D['PREPARE_TO_ADMIT_MAX_S'], D['PREPARATION_LIFETIME_S'], D['LAUNCH_MARGIN_S'],

@@ -138,6 +138,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-transition-resume"), Class: authzProject, Body: `{"key":"authz-matrix","preparation_id":"` + hex32a + `"}`},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-cleanup"), Class: authzProject, AdminMember: true, Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared ownership and authority digest must validate", Body: authzKey},
+	{Method: "POST", Path: authzMachine("checkpoint-transition-cancel"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","checkpoint_id":"` + hex32a + `","command_sha256":"` + strings.Repeat("a", 64) + `","acknowledge_closed_unrun":true}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-terminal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","kind":"dead_exit"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-repair"), Class: authzProject, AdminMember: true, Body: authzKey, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-no-delivery"), Class: authzProject, AdminMember: true, Body: authzKey, ProbeMayRefuse: authzNoCheckpointRecord},
