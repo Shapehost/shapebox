@@ -37,6 +37,9 @@ Subcommands:
           resumed mid-chain; the only way on after a stop is the typed
           settlement (each with its own review decision), or, when no
           admission was sent, a new run after review (--after-review).
+          Once an admission was sent (under this work root, or under any
+          other: the vmctl profile keeps its transition request), no new
+          chain runs in this M5 run, also after a G18 cancellation settled it.
 
 Deadlines (checked against the clock before every step; a check that fails
 stops the chain at that step boundary, cleanly and typed, and the next step is
@@ -63,7 +66,7 @@ the monotonic clock) nor a wall-clock step makes a deadline look further away.
 Before I.2, I.3 and I.4, a wall/monotonic difference of more than
 CLOCK_TOLERANCE_S stops the chain (`clock_anomaly`); before I.5 it is recorded
 only, because a stop there costs the admission: its settlement is a
-checkpoint-transition-cancel (G18) and a fresh chain from I.2 after review.
+checkpoint-transition-cancel (G18), and no new chain follows in this M5 run.
 
 Exit codes: 0 the chain completed and every check passed; 2 refused, or
 stopped, before anything that changes product or node state was sent;
@@ -144,8 +147,10 @@ SETTLEMENT = {
            'WORK=<same> once; never a second delivery of the same work. A new run needs --after-review.'),
     'admission_uncertain': (
         4, 'Stop table "I.4 uncertain": an admission may exist. Never admit again. After review, read '
-           '`vmctl user checkpoint` (read-only): state resume_retryable means no admission; state transitioning '
-           'means it exists, and then it is the row "admitted, never delivered" (G18: checkpoint-transition-cancel).'),
+           '`vmctl user checkpoint` (read-only): state resume_retryable means no live admission; state transitioning '
+           'means it exists, and then it is the row "admitted, never delivered" (G18: checkpoint-transition-cancel). '
+           'A replay of the admission request is not authority: after a cancellation it still returns the canceled '
+           'command (replayed=true). No new chain in this run either way.'),
     'admitted_not_launched': (
         3, 'Stop table "driver stopped between I.4 and I.5, or I.5 refused before the node CLI ran": admitted '
            'transition, never delivered. Settlement (G18), after review under M5-H6: one '
@@ -154,20 +159,31 @@ SETTLEMENT = {
            'command receipt; it restores the pre-admission checkpoint (resume_retryable), machine and holds and '
            'releases the target-copy debt. Refused with transition_launch_authorized: a grant exists, use the row '
            '"I.5 uncertain". Do NOT request checkpoint-transition-terminal never_launched (the node cannot complete '
-           'it for an undelivered launch). Do not reboot lab02; no second transition in this run.'),
+           'it for an undelivered launch). Then, if the record says preparation_issued: true, wait until the '
+           'attempt\'s launch preparation has expired (observe-holds.sh launch_preparation_expires_at, at most '
+           'canceled_at + 9 min; until then the helper may hold the owner busy) before any delivery to lab02; then '
+           'one discard delivery of the canceled hash (deliver.sh COMMAND=checkpoint-transition-resume, same '
+           'checkpoint and command_sha256, GATE=h6e, new WORK discard-r<N>): pass is tool_exit=1 (the CLI exits 1 by '
+           'design and the wrapper then exits 1 after restoring the daemon), receipt_stage=restored, '
+           'daemon_restored=true, command_exit=1 and error.txt exactly the node\'s "admitted transition was canceled by '
+           'the control plane ..." line; anything else is a stop (escalate). A replay of the admission request still returns the canceled command: it is not '
+           'authority. No new chain in this M5 run (the driver refuses one under any work root); r4 refuses a '
+           'database with a cancellation (escalation, no M5-H6(h)). Do not reboot lab02.'),
     'launch_uncertain': (
         4, 'Stop table "I.5 uncertain": admitted transition, launch unknown. Never resend by itself. After review, '
            'one new wrapper run of the same checkpoint and command hash: it is lookup-only if the node journaled the '
            'launch, but a fresh launch if I.5 never reached the node CLI (then the helper refuses once valid_until '
-           'has passed: if no launch grant was ever issued, checkpoint-transition-cancel settles it, G18; it is refused '
-           'with transition_launch_authorized otherwise). With a launch '
+           'has passed: if no launch grant was ever issued, checkpoint-transition-cancel settles it, G18, then the row '
+           '"admitted, never delivered" from its wait and discard delivery on (I.5 reached the node CLI, so a node '
+           'record is likely); it is refused with transition_launch_authorized otherwise). With a launch '
            'record and no running result: checkpoint-transition-terminal/-ambiguous and the disposal phases.'),
     'launched_check_failed': (
         3, 'Stop table "J.2/K.1 continuity failed" analogue: the launch delivery passed but a driver check failed '
            '(for example it finished after valid_until). No acceptance; record it and settle through J-K under '
            'M5-H6.'),
 }
-# A new run may follow only these; the others need settlement, never another chain.
+# A new run may follow only these; the others need settlement, never another chain (also after a G18
+# cancellation: runbook stop table, admitted_not_launched).
 RERUN_FREE = {'none'}
 RERUN_AFTER_REVIEW = {'before_admission', 'delivery_uncertain_before_admission'}
 
@@ -507,6 +523,13 @@ class Driver(object):
             if os.path.lexists(os.path.join(self.cfg['admin_state_dir'], 'request-operator-m5-%s-%s-%s.json' % (self.day, self.name, kind))):
                 raise Refused('request name m5-%s-%s-%s was already used by this vmctl profile; use the work root of the earlier runs'
                               % (self.day, self.name, kind))
+        # An admission sent under any work root (another day, another directory) ends the chains of this
+        # M5 run: its only way on is its settlement (G18 cancel included), never another chain.
+        sent = sorted(n for n in os.listdir(self.cfg['admin_state_dir'])
+                      if re.fullmatch(r'request-operator-m5-20[0-9]{6}-r[0-9]{1,4}-transition\.json', n))
+        if sent:
+            raise Refused('this vmctl profile already sent an M5 transition admission (%s); only its typed settlement '
+                          'may follow, never another chain, under any work root' % sent[0][len('request-operator-'):-len('.json')])
         self.dir = root / self.name
         self.dir.mkdir(mode=0o700)
         for sub in ('steps', 'files', 'qga'):
@@ -581,9 +604,9 @@ class Driver(object):
         drift = self.drift()
         if not self.check(checks, 'clock_drift_s<=%d' % CLOCK_TOLERANCE_S, drift, CLOCK_TOLERANCE_S,
                           abs(drift) <= CLOCK_TOLERANCE_S) and step != 'launch':
-            # Before the admission a stop is cheap. At I.5 a stop leaves an admitted transition
-            # that only a cancellation and a fresh chain settle (G18), so the launch goes on if the pessimistic
-            # time allows.
+            # Before the admission a stop is cheap. At I.5 a stop leaves an admitted transition that only
+            # a cancellation settles (G18), and no chain follows it in this run, so the launch goes on if
+            # the pessimistic time allows.
             raise Stop('clock_anomaly', settlement, 'the Mac wall clock moved %.1f s against its monotonic clock since the '
                        'run started (sleep or clock step); stopped before %s' % (drift, step))
         now = self.now()

@@ -534,6 +534,24 @@ class Reruns(Base):
         self.assertEqual(self.ops(), [])
         self.assertFalse((self.b['work'] / 'r1').exists())
 
+    def test_an_admission_under_another_work_root_ends_the_chains(self):
+        # R4 (G12 review): after any admission, also one settled by a G18 cancel, no new chain runs in this
+        # M5 run; a new work root or day does not get around it, because the vmctl profile keeps the request.
+        self.env()
+        state = Path(json.loads(self.b['config'].read_text())['admin_state_dir'])
+        (state / 'request-operator-m5-20261119-r1-prepare.json').write_text('{}')    # a preparation alone does not
+        (state / 'request-operator-m5-20261119-r3-transition.json').write_text('{}')
+        for review in (None, 'reviewed: canceled, retry'):
+            rc, _, text = self.drive('run', review=review)
+            self.assertEqual(rc, 2, text)
+            self.assertIn('refused: this vmctl profile already sent an M5 transition admission (m5-20261119-r3-transition); '
+                          'only its typed settlement may follow, never another chain, under any work root', text)
+        self.assertEqual(self.ops(), [])
+        self.assertFalse((self.b['work'] / 'r1').exists())
+        os.unlink(str(state / 'request-operator-m5-20261119-r3-transition.json'))
+        rc, out, text = self.drive('run')
+        self.assertEqual((rc, out['run'].split()[0]), (0, 'r1'), text)
+
     def test_a_stop_with_nothing_sent_allows_a_new_run(self):
         self.env(scenario={'observe': {'pending_node': True}})
         self.assertEqual(self.drive('run')[0], 2)
@@ -753,6 +771,56 @@ class Runbook(unittest.TestCase):
         self.assertNotIn('Blocked (G18)', row[0])
         self.assertIn('checkpoint-transition-cancel', row[0])
         self.assertIn('acknowledge_closed_unrun', row[0])
+
+    def test_cancel_path_is_one_rule_in_driver_runbook_and_r4(self):
+        # G12 conditions R2, R3, R4, O1, O3: the driver's settlement texts, the runbook (timing note, driver
+        # table, stop table, M.0) and r4 say the same thing about what follows a G18 cancellation.
+        rows = D['SETTLEMENT']
+        row = rows['admitted_not_launched'][1]
+        for text in ('launch_preparation_expires_at', 'canceled_at + 9 min', 'discard delivery of the canceled hash',
+                     'tool_exit=1', 'receipt_stage=restored', 'daemon_restored=true', 'command_exit=1',
+                     'admitted transition was canceled by the control plane',
+                     'it is not authority', 'No new chain in this M5 run', 'r4 refuses a database with a cancellation'):
+            self.assertIn(text, row)
+        self.assertIn('wait and discard delivery', rows['launch_uncertain'][1])
+        self.assertIn('not authority', rows['admission_uncertain'][1])
+        self.assertNotIn('admitted_not_launched', D['RERUN_FREE'] | D['RERUN_AFTER_REVIEW'])
+        doc = (ROOT / 'scripts/lab/m5_transition_chain.py').read_text()
+        self.assertNotIn('fresh chain', doc)
+        self.assertIn('no new chain follows in this M5 run', doc)
+        # The node CLI's message for a canceled command (the discard delivery's pass) and the CP's 9 minutes.
+        node = (ROOT / 'internal/nodeclient/checkpoint_transition_resume.go').read_text()
+        self.assertIn('errors.New("admitted transition was canceled by the control plane before any launch authority; '
+                      'nothing was launched and the local delivery journal is discarded")', node)
+        self.assertIn('ExpiresAt: now.Add(9 * time.Minute)}', (ROOT / 'internal/machines/checkpoint_transition_delivery.go').read_text())
+        r4 = (ROOT / 'internal/m3teardown/m5_host.go').read_text()
+        self.assertIn('teardown after checkpoint-transition-cancel is outside r4: stop and escalate', r4)
+        rb = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
+        self.assertNotIn('a new chain then starts again', rb)
+        self.assertNotIn('and a fresh chain (G18)', rb)
+        self.assertNotIn('any new transition is a new chain from I.2', rb)
+        stop = rb[rb.index('## Settlement and stop table'):rb.index('## Gap list')]
+        cancel = [l for l in stop.splitlines() if '(`admitted_not_launched`)' in l][0]
+        for text in ('launch_preparation_expires_at', 'discard delivery', 'tool_exit=1', 'not authority',
+                     'no new chain in this M5 run', 'outside r4'):
+            self.assertIn(text, cancel)
+        # The discard's pass is a failed CLI: the wrapper raises after restoring the daemon (exit 1), and
+        # deliver.sh turns only a wrapper exit 0 without a typed receipt into 4 (#516 review).
+        self.assertNotIn('tool_exit=4', row)
+        self.assertNotIn('tool_exit=4', cancel)
+        steps = rb[rb.index('#### After a G18 cancellation'):rb.index('### J. Continuity')]
+        self.assertIn('**Pass:** `tool_exit=1`', steps)
+        wrapper = (ROOT / 'scripts/lab/checkpoint_transition_delivery.py').read_text()
+        self.assertIn("require(delivery.run(load_config(args.config)), 'CLI failed; actual exit retained separately from daemon restoration')", wrapper)
+        self.assertIn("raise RuntimeError(message)", wrapper)
+        self.assertIn('CLI failed; actual exit retained separately from daemon restoration', steps)
+        self.assertIn('*) [ "$rc" = 0 ] && rc=4 ;; esac', (ROOT / 'scripts/lab/m5_lab02/deliver.sh').read_text())
+        self.assertEqual(len([l for l in stop.splitlines() if '`discard_failed`' in l]), 1)
+        m0 = rb[rb.index('### M.0 r4 as built (G10)'):rb.index('#### M.1 Build the r4 binary')]
+        self.assertIn('transition_cancellations', m0)
+        self.assertIn('outside r4', m0)
+        timing = rb[rb.index('#### Timing of I.2'):rb.index('#### The G14 driver')]
+        self.assertIn('no new chain', timing)
 
     def test_cancel_reasons_match_the_go_source(self):
         # The settlement texts name typed CP refusal reasons; they must exist in the CP.

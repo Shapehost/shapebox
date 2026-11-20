@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -79,6 +80,51 @@ func TestStateQueriesAgainstMigratedSchema(t *testing.T) {
 	query(db, controlPlaneQuery, &cp)
 	if len(cp.Nodes) != 1 || cp.Nodes[0] != (NodeRow{ReservedNodeID, NodePool, "Revoked", true}) {
 		t.Fatalf("node row %+v", cp.Nodes)
+	}
+	// r4's transition snapshot: strict decode on the migrated schema, then
+	// the 0068 counts over seeded rows. The rows are written with triggers
+	// (and so foreign keys) disabled: only the counting predicates are under
+	// test here; the cancellation protocol itself is internal/machines'.
+	var ts TransitionState
+	query(db, transitionQuery, &ts)
+	if ts != (TransitionState{}) {
+		t.Fatalf("empty-schema transition state %+v", ts)
+	}
+	seed, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = seed.ExecContext(ctx, `SET LOCAL session_replication_role = replica`); err != nil {
+		seed.Rollback()
+		t.Skip("seeding the 0068 rows needs a superuser test role: ", err)
+	}
+	h := func(c string, n int) string { return strings.Repeat(c, n) }
+	for _, q := range []string{
+		`INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id,result,completed_at) VALUES('done','prep-done','pol','` + h("a", 32) + `','{}',clock_timestamp())`,
+		`INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id) VALUES('canceled','prep-canceled','pol','` + h("b", 32) + `')`,
+		`INSERT INTO checkpoint_transition_attempts(operation_id,preparation_id,policy_id,transition_id) VALUES('open','prep-open','pol','` + h("c", 32) + `')`,
+		`INSERT INTO checkpoint_transition_cancellations(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,acknowledgement,record) VALUES('cancel','canceled','cp','u','` + h("d", 64) + `','closed_unrun','{}')`,
+		`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('canceled','m','n','asg-1',2,1,'g')`,
+		`UPDATE machine_incarnations SET transition_canceled_at=clock_timestamp() WHERE operation_id='canceled'`,
+		`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('live','m','n','asg-2',2,1,'g')`,
+		`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) VALUES('source','m','n','asg-3',1,1,'g')`,
+	} {
+		if _, err = seed.ExecContext(ctx, q); err != nil {
+			seed.Rollback()
+			t.Fatal(q, err)
+		}
+	}
+	if err = seed.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	ts = TransitionState{}
+	query(db, transitionQuery, &ts)
+	want := TransitionState{TransitionAttempts: 3, TransitionAttemptsOpen: 2, TransitionCancellations: 1, IncarnationsCanceled: 1}
+	if ts != want {
+		t.Fatalf("seeded transition state %+v, want %+v", ts, want)
+	}
+	if transitionCanceled(ts) == nil || transitionSettled(ts) == nil {
+		t.Fatal("a seeded cancellation and open attempt were accepted")
 	}
 	var cat DatabaseCatalog
 	query(admin, catalogSQL()[:len(catalogSQL())-2], &cat)

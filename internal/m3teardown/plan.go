@@ -366,6 +366,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if err = e.checkIdentity(ctx); err != nil {
 		return "", nil, err
 	}
+	if m5() != nil {
+		if err = e.m5RefuseCancellation(ctx); err != nil {
+			return "", nil, err
+		}
+	}
 	m := &Manifest{Version: ManifestVersion, Scope: scope, Installation: ArchiveID, Hostname: Hostname, VMUUID: VMUUID, BootID: BootID, Revocation: o.Revocation, Database: o.Database,
 		Units: map[string]UnitState{}, Unrelated: map[string]UnitState{}, Preserved: map[string]Inventory{}, Listings: map[string]map[string]Record{}, ReceiptSHA256: map[string]string{}}
 
