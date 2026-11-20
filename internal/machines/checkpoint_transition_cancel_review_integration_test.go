@@ -3,6 +3,8 @@
 package machines
 
 import (
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -19,6 +21,11 @@ import (
 //     result), so teardown r4's predicate for transition_attempts_incomplete
 //     (internal/m3teardown/m5_host.go, copied verbatim below) counts it as an
 //     open attempt after the machine is otherwise settled.
+//
+// This is a characterization of the current, fail-closed behaviour, not a
+// requirement: docs/runbooks/m5-rev-s-review.md (O3, R3) lists the optional
+// product follow-ups (the replay reports the cancellation; r4 counts
+// cancellations). Taking either one is expected to change this test.
 func TestTransitionCancelLeavesReplayAndIncompleteAttempt(t *testing.T) {
 	f := newCancelFixture(t)
 	c := f.r.Command
@@ -37,6 +44,11 @@ func TestTransitionCancelLeavesReplayAndIncompleteAttempt(t *testing.T) {
 	wantTransitionReason(t, "select of the replayed command", err, TransitionCanceled)
 
 	// r4 (m5_host.go transitionQuery): 'transition_attempts_incomplete'.
+	// Bound to the source so the copy below cannot drift from r4.
+	r4, err := os.ReadFile("../m3teardown/m5_host.go")
+	if err != nil || !strings.Contains(string(r4), `'transition_attempts_incomplete', (SELECT count(*) FROM checkpoint_transition_attempts WHERE completed_at IS NULL)`) {
+		t.Fatal("r4 transition_attempts_incomplete predicate changed; update this pin", err)
+	}
 	if n := f.count(t, `SELECT count(*) FROM checkpoint_transition_attempts WHERE completed_at IS NULL`); n != 1 {
 		t.Fatal("r4 incomplete-attempt count after a cancellation", n)
 	}

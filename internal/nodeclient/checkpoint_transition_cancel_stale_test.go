@@ -23,6 +23,11 @@ import (
 // any other command for the same checkpoint (for example a re-admission's) is
 // refused locally with "transition selection changed", before the CP is
 // contacted. It fails closed; nothing launches.
+//
+// This is a characterization of the current behaviour (documented in
+// docs/checkpoint-transition-execution.md and docs/runbooks/m5-rev-s-review.md
+// R2), not a requirement: the optional product follow-up, reconciliation
+// discarding records the CP reports as canceled, is expected to change it.
 func TestTransitionResumeStaleCanceledRecordBlocksOtherCommand(t *testing.T) {
 	command, _ := transitionNodeCommand(t)
 	q := *command.CheckpointTransition
