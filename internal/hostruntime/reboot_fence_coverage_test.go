@@ -37,6 +37,8 @@ var nonOwnerLockSites = map[string]string{
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
 	"internal/d03teardown/platform_unix.go:lockFile":        "d03 teardown tool state file",
 	"internal/m3teardown/platform_unix.go:lockFile":         "M3 teardown tool state file",
+	"internal/m3purge/plan_linux.go:Env.lock":               "M3 archived-secret purge tool run lock (its own state directory), not a workspace",
+	"internal/m3purge/plan_linux.go:Env.checkHost":          "M3 purge: non-blocking shared probe of the teardown tool lock, released at once; writes nothing",
 	"internal/devcompose/init.go:openVolume":                "development compose volume initialization",
 	"internal/guestfilestream/engine_linux.go:Engine.enter": "guest file stream journal inside the VM",
 	"internal/guestfilestreamidentity/lease_linux.go:serve": "file stream identity lease lock file",
