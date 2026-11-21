@@ -209,6 +209,21 @@ class DerivedFixtures(unittest.TestCase):
         result = self.refused()
         self.assertIn('helper_a %s\nhelper_b %s\n' % (HELPER_A, HELPER_A), result.stdout)
 
+    def test_equal_helper_hashes_are_refused_even_when_the_entry_differs(self):
+        # B's node-agent has A's hash and size but another mode, and B's supply-chain files name A's
+        # hash and size: the differing set is exact and every file normalizes, so only the distinct
+        # helper check (na[0] != nb[0]) refuses.
+        b = self.entry(self.mb, 'bin/node-agent')
+        a = self.entry(self.ma, 'bin/node-agent')
+        for path in SUPPLY:
+            self.tb[path] = (self.tb[path].replace(b['sha256'].encode(), a['sha256'].encode())
+                             .replace(b'Shipped binary, %d bytes' % b['size'], b'Shipped binary, %d bytes' % a['size']))
+        b['sha256'], b['size'], b['mode'] = a['sha256'], a['size'], a['mode'] | 0o20
+        result = self.refused()
+        self.assertEqual(result.stdout.splitlines()[0], 'differs %s' % DIFFERS)
+        self.assertEqual(result.stdout.count(' normalized_equal\n'), len(SUPPLY), result.stdout)
+        self.assertIn('helper_a %s\nhelper_b %s\n' % (HELPER_A, HELPER_A), result.stdout)
+
     def test_missing_input_is_refused(self):
         del self.tb['sbom/node-agent.spdx.json']
         self.refused('KeyError')
