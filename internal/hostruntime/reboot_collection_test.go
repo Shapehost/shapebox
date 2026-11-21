@@ -283,3 +283,22 @@ func TestRebootCleanedCollectionCommandBindsCleanup(t *testing.T) {
 		t.Fatal("retirement-backed collection accepted a cleanup binding")
 	}
 }
+
+// rebootGoldenCleanedCollection mirrors TestRebootCleanedCollectionCommandBindsCleanup.
+func rebootGoldenCleanedCollection(t *testing.T) (RecoveryGraph, RebootCollectionCommand) {
+	t.Helper()
+	g, _, _, v1, _ := rebootCollectionContract(t)
+	owner := g.Owners[0].OwnerOperationID
+	cleanup := strings.Repeat("1f", 16)
+	record := strings.Repeat("ab", 32)
+	g.Nodes = append(append([]RecoveryGraphNode(nil), g.Nodes...), RecoveryGraphNode{Kind: "result", OwnerOperationID: owner, Path: RebootCleanedOwnerRecordPath(owner, cleanup), Identity: ObjectIdentity{1, 777}, Mode: 0600, Links: 1, Size: 10, ContentSHA256: record})
+	sort.Slice(g.Nodes, func(i, j int) bool { return g.Nodes[i].key() < g.Nodes[j].key() })
+	fresh := v1.Registration
+	fresh.GraphSHA256 = g.SHA256()
+	binding := RebootCleanedOwnerBinding{OwnerOperationID: owner, CleanupOperationID: cleanup, ResultSHA256: strings.Repeat("cd", 32), RecordSHA256: record}
+	c := RebootCollectionCommand{Version: 2, OperationID: v1.OperationID, ProjectID: v1.ProjectID, MachineID: v1.MachineID, SelectedOwnerIDs: v1.SelectedOwnerIDs, SelectedOperationIDs: v1.SelectedOperationIDs, OwnerSubgraphSHA256: RebootCollectionOwnerSubgraphSHA256(g, v1.ProjectID, v1.MachineID), Registration: fresh, RegistrationSHA256: fresh.SHA256(), Reservations: RebootCollectionReservations{Checkpoints: []RebootCollectionCheckpointHold{}, ResumeCopies: []RebootCollectionCopyHold{}}, IssuedAt: v1.IssuedAt, StorageLossAcknowledged: true, CleanedOwner: &binding}
+	if !c.ValidFor(g) {
+		t.Fatal("v2 cleaned golden fixture invalid")
+	}
+	return g, c
+}
