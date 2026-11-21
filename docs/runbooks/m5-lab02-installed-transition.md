@@ -596,6 +596,79 @@ PCAP_SHA=$(shasum -a 256 "$K/scripts/lab/m5_parent_capacity/observe.py" | cut -c
 Fresh-cycle A.1–A.4, then `observe-state.sh` and `parent-observe.py` into the
 window's evidence directory. Pass as in the fresh cycle; boot unchanged.
 Before W2 and before W3, also [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3).
+Every window also follows [A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window).
+
+### A.G Lab-host drain and the parent comparison (every window)
+
+**Why.** The parent comparison (`parent-observe.py` at A.4 and at the window's
+close, then `lab-m3-teardown parent-compare`) is strict. Any change in
+`containers`, `firewall`, `services` or lab01's `vm_uuid` stops the window. The
+parent also runs Docker for two kinds of work outside this runbook:
+- lab-host test runs (`labci-run.sh`);
+- other projects.
+
+W1 hit this stop on 21 November
+([report](../reports/m5-lab02-w1-resume-2026-11-21.md#parent-comparison-not-equal)).
+A lab-host review run that started before the gate closed ended inside the
+window, and another project started a container.
+
+**Drain (coordinator, before briefing the operator).** `labci-run.sh` checks the
+gate only when it starts, so a run that started earlier keeps going. When it
+ends, it removes its containers (`<run>-pg` and `<run>-go`) and its bridge
+network `labci-<run>`. Removing a bridge network also removes Docker's iptables
+rules for that bridge, so the firewall hash changes as well.
+
+1. Write a gate line that does not begin with `open`, for example
+   `draining: W<n> (<UTC>)`. From then on the runner refuses new runs.
+2. Wait until every lab-host run that started before that line has printed its
+   `labci: exit` line, or its owner has stopped it. Do not stop another
+   delegate's run yourself. Never touch other projects' containers.
+3. Brief the operator with the drained runs' names, or "none in flight". The
+   operator then closes the gate for its window as in the fresh cycle.
+
+**Operator check at A.4.** `parent-before.json` must list no container named by
+a lab-host run: none of the brief's drained runs, and no `<run>-pg`/`<run>-go`
+of a run still in flight. If one is there, the drain is incomplete. Stop before
+the first lab02 send and report. Nothing is settled, because nothing was sent.
+
+**Reading a non-equal comparison.** It stays a stop. Taking nothing new from
+the parent, the report records from the two JSON files:
+- the containers added and removed;
+- whether `services` and `vm_uuid` are equal;
+- both firewall hashes;
+- lab02's opening and closing `observe-state.sh`.
+
+The reviewer may attribute the difference to other tenants only when all of
+these hold:
+1. only `containers` and/or `firewall` differ;
+2. `services` and lab01's `vm_uuid` are equal;
+3. every container added or removed is outside the agents-cloud lab (another
+   project, or a lab-host test run), and none is the operator's own;
+4. the window ran no parent command beyond the read-only observers and the
+   SSH jump of the QGA runner and the tunnel;
+5. lab02's closing observation equals the opening one, except the timestamp,
+   free space and memory.
+
+A firewall attribution is always inferred: the observer hashes the normalized
+rules and keeps no rule list. Accepting the attribution is the coordinator's and
+the user's decision. Record it before the next window starts. A difference at a
+window's close that came after its last lab02 step leaves nothing to settle;
+one found before a later step stops that window there.
+
+**Not done: excluding Docker from the comparison.** Making the comparison ignore
+non-agents-cloud containers and Docker-managed firewall rules would need two
+changes:
+- a new `parent-observe.py` (now the untracked `$TOOLS` file pinned `9c2fc155…`)
+  that hashes Docker-managed rules separately from all others. Docker-managed
+  rules are those in the `DOCKER*` chains and those naming `docker0` or a
+  `br-<id>` bridge;
+- a matching `parent-compare` in `cmd/lab-m3-teardown`, which runs from `fefb1350`.
+
+Both are pinned and shared with the M3 fresh cycle and the teardowns. So this
+needs its own reviewed PR with new pins, not a runbook edit. The split must be
+made rule by rule, not chain by chain: libvirt's NAT and forward rules for
+lab01 and lab02 share the built-in `FORWARD` and `POSTROUTING` chains with
+Docker's rules.
 
 ### A.P Parent capacity pre-check (before W2 and before W3)
 
@@ -1882,6 +1955,8 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | Where it stops | State left | Typed settlement (each needs its own review decision) |
 | --- | --- | --- |
 | A.P parent capacity not `true`, or lab02's write policy `guest_io_error`/`ignored`/`invalid` (before W2 or W3) | nothing sent to lab02 in the window | none in this runbook: the coordinator decides on parent space or the domain's policy; then a new window with a new A.P |
+| A.4 shows a lab-host test run's container ([A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window): drain incomplete) | nothing sent to lab02 in the window | none: the coordinator finishes the drain; then a new A.4 |
+| Parent comparison not equal (at a window's close, or before a later step) | as the window left it; if found after the window's last lab02 step, nothing is in flight | none in this runbook: record it as [A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window) says; the coordinator and the user accept or reject the attribution before the next window |
 | lab02 paused on an I/O error during a window (parent full) | lab02 frozen; whatever step was running is uncertain | stop; do not resume lab02 from this runbook. Escalate: freeing parent space and `virsh resume` are coordinator/user decisions. After a resume, every step that was in flight is uncertain (its row below) and every deadline is treated as missed |
 | D (install) | as the install tool's journal | the install tool's recovery or r4 |
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
@@ -1919,7 +1994,7 @@ window that needs it.
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
 | **G7** | **Done in PR (G7), pins `<pinned at merge>`.** Payloads `scripts/lab/m5_lab02/delivery-stage.sh` (F.0), `deliver.sh` (F.4, F.5, I.2, I.3, I.5, K.2, K.3 and the settlement phases), `handoff-stage.sh` (H.1) and `handoff-run.sh` (H.2, `MODE=recover` for the reviewed `--recover`). Their stable CLI, which G14 calls, is in `scripts/lab/m5_lab02/DELIVERY.md`. Each mutating payload checks the sealed tool (and the handoff config) hash right before it runs it, refuses a rerun, requires the step's M5-H6 token in `GATE` (`h6b`, `h6c`, `h6d`, `h6e`, `h6f`, `h6g`; `settle` for the settlement phases; `recover`), prints no secret, and parses under bash 3.2. Both wrappers now import only the standard library (six helpers copied from `persistent_user_workflow.py`, kept equal by a parity test), so each file is its own closure and runs as `python3 -I -B`. **First real-systemd qualification** (`scripts/lab/run_m5_delivery_systemd.sh`, systemd 257, a disposable privileged container, the installer's own units through `TestM5DeliveryUnitGoldensAreInstallerOutput`, a fake node-agent A/B). It found and fixed five defects that fake-systemd tests could not show: (1) a successful oneshot with `RemainAfterExit=no` is garbage-collected and its exit reads as 0, so every successful delivery waited 780 s and was retained as uncertain. The override now uses `RemainAfterExit=yes`, and the wrapper stops only the recorded, completed oneshot. (2) `LoadCredential` prints as `[unprintable]`, so the evidence delivery (I.2) always refused. It is now compared in typed D-Bus form. (3) A `Type=simple` start returns before exec, so the executable check after restoring the daemon (and after the handoff's target start) raced `systemd-executor`. Both now wait a bounded time. (4) The handoff wrote the target node-agent through the caller's umask: under `umask 077` it was `0500`, so UID 61002 failed with 203/EXEC **after admission reopened**. The mode is now set explicitly. (5) With the node unit loaded (for example enabled), `StartLimitBurst=5`/300 s survives `daemon-reload` on systemd 255 and 257 alike (probed on both), and every delivery starts the unit twice, so the I chain's third daemon restore would hit `start-limit-hit`. The wrapper now runs `reset-failed` before each start it issues. Delivery wall time in the container was 0.55–0.78 s with a fake CLI; W3 still measures it on lab02 (`delivery_wall_ms`). **Review** (same PR): the reset must not hide a crash loop, so the wrapper refuses a node daemon with `NRestarts` ≠ 0 before any change (an explicit start or `reset-failed` sets it to 0 and each automatic restart increments it; probed on 255.4 and 257.13), and a restored daemon must still be the same process 2 s after exec; a pass (`tool_exit=0`) now also requires the node's typed receipt for exactly the request (`node_receipt=typed`, `delivery_pass=true`; otherwise exit 4); the parity test binds every module-level name the copied helpers use; and the real-systemd suite also runs on systemd 255 (`M5_SYSTEMD_IMAGE=ubuntu:24.04`; 9/9, 6/6 and 9/9 on 255.4 and 257.13). With the 2 s settle check, container delivery wall time is 2.7–3.0 s | F.4 | W3 |
 | **G8** | **Built (G8 PR):** `scripts/lab/m5_continuity.py` with `test_m5_continuity.py`; `verify` added for a single probe; the review added the answered-challenge history (the later probe must have answered the earlier probe's challenge, which the counter cannot show after a restore of an older memory image); continuity semantics kept equal to `managed_checkpoint_fixture.validate_continuity` by a parity test instead of a shared module, so the tool stays one `python3 -I` file with no sibling import. Original scope: `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
-| **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read, without side effect, by an `init` in the marker file, which package initialization runs before `main`; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged. **Status:** REV_T = `da88244332e20f834b4cbbe00158454df8918a09` (parent `REV_S`), PR [#511](https://github.com/ccycv/agents-cloud/pull/511) (review only, do not merge before W1); unsigned lab-host build: only `node-agent` differs, by the marker alone; audit doc [m5-helper-pair-audit.md](m5-helper-pair-audit.md) part 1 written, pending B.2 | B | W1 |
+| **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read, without side effect, by an `init` in the marker file, which package initialization runs before `main`; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged. **Status:** REV_T = `da88244332e20f834b4cbbe00158454df8918a09` (parent `REV_S`), PR [#511](https://github.com/ccycv/agents-cloud/pull/511) (review only, do not merge before W1); unsigned lab-host build: only `node-agent` differs, by the marker alone; audit doc [m5-helper-pair-audit.md](m5-helper-pair-audit.md) part 1 written; part 2 (Pending B.2) filled by W1 ([W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md)): signed `HELPER_A` `d9784ab0…8a8b`, `HELPER_B` `b2aab4a4…f4b9`, `manifest_cmp=0`, C.2 passed for both releases. **`audit_evidence_sha256` = `ee2eec9e8a88be2edc4a0fedc41e8ad0c711a7749255a7f4a17e4be9b583ac12`**, the SHA-256 of the audit document at commit `0851bf73e3246c8a9ff11e2cbbc5a3adc48b4c86` (`git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`; recompute if review changes the file). M5-H2 is open | B | W1 |
 | **G10** | **Built (G10 PR, values synthetic until the r4 pin PR after W5; [M.0](#m0-r4-as-built-g10)).** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11a** | **Done in #523 (merged `170dcd47`), pins in the [pins table](#pins-of-the-committed-m5-files)**; `test_m5_g11a_pins.py` checks them. Split from G11 after W1 stopped before its first lab02 step ([W1 report](../reports/m5-lab02-w1-2026-11-21.md)). (1) `scripts/lab/m5_lab02/release-verify.sh`: the fresh-cycle C.2 payload with the version as a composed input `VER` (`v0.0.0-lab+m5.$REL`, or `+m3.`), since the fresh-cycle payload hardcodes `+m3.` and refuses the M5 releases; same stage `release-m3-<REV8>-<DAY>`; the fresh-cycle payload and its pin are unchanged. (2) `scripts/lab/m5_manifest_compare.py`: the B.2 compare, byte-equal to the listing W1 ran (`ae2a82ed…`). Tests `test_m5_lab02_release_verify.py` (bash 3.2 parse, value refusals, the body is the M3 body plus the version input, relocated-root fakes, and the real W1 builds through the payload and the Mac `vmctl`) and `test_m5_manifest_compare.py` (W1's output reproduced on the real W1 builds; extra differing file, changed guest agent, non-normalizable SBOM difference refused). Its own pins PR (as #502/#514) filled the four G11a rows | W1 cannot pass B.2 without both | W1 (rerun) |
 | **G11b** | M5 pins PR after W1: fills every remaining `<pinned at merge>` below with merged hashes (the old G11 scope, less the compare script, which G11a commits) | all windows | W2 |
