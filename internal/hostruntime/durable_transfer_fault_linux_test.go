@@ -553,7 +553,7 @@ func TestJournalFailedDataFsyncIsNeverAcceptedOnReplay(t *testing.T) {
 // interrupted right after the rename) must fsync both parents before the
 // receipt, the ownership commit or any payload unlink depends on the rename.
 func TestQuarantineReplayFsyncsBothParents(t *testing.T) {
-	for _, name := range []string{"resume-retirement", "transition-never", "ordinary-disposal"} {
+	for _, name := range []string{"resume-retirement", "transition-never", "ordinary-disposal", "transition-ambiguous"} {
 		t.Run(name, func(t *testing.T) {
 			var seq hjSequence
 			for _, s := range hjSequences {

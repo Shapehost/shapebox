@@ -132,6 +132,15 @@ var hjDeathKinds = []hjDeathKind{
 		in := rebootCrashFixture(t)
 		return hjDeathCase{in, "AGENTS_CLOUD_REBOOT_CRASH_INPUT", "TestRebootRetirementCrashChild", t.TempDir(), hjRebootFrom(in)}
 	}},
+	{"transition-collect", hjTransitionCollectDeath(false)},
+	{"transition-cleanup", hjTransitionCollectDeath(true)},
+	{"transition-ambiguous", func(t *testing.T) hjDeathCase {
+		f, c, public := transitionAmbiguousFixture(t)
+		m := f.managers[c.Execution.Request.Command.Manifest.Source.DiskOwnerOperationID]
+		hjReleaseLock(t, m)
+		in := transitionAmbiguousCrashInput{Directory: f.dir, Profile: m.p, Command: c, PublicKey: public}
+		return hjDeathCase{in, "AGENTS_TRANSITION_AMBIGUOUS_CRASH", "TestTransitionAmbiguousCrashChild", t.TempDir(), hjTransitionAmbiguousFrom(f, c, public)}
+	}},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.
