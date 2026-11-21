@@ -24,7 +24,7 @@ IDS = {
     'checkpoint': '1' * 31 + 'a', 'node': '2' * 31 + 'b', 'source_challenge': '3' * 31 + 'c', 'target_challenge': '4' * 31 + 'd',
     'older_challenge': '5' * 31 + 'e', 'preparation': '6' * 31 + 'f', 'operation': '7' * 31 + 'a', 'policy': '8' * 31 + 'b',
     'source_generation': 'a1' * 32, 'target_generation': 'b2' * 32, 'command_sha': 'c3' * 32, 'evidence_sha': 'd4' * 32,
-    'policy_sha': 'e5' * 32,
+    'policy_sha': 'e5' * 32, 'owner': '9' * 31 + 'c',
 }
 HELPER_A, HELPER_B, NODE_UNIT_B = 'a' * 63 + '1', 'b' * 63 + '2', 'c' * 63 + '3'
 DT = '0123abcd' + 'e' * 56
@@ -85,8 +85,13 @@ def build(root, fake_clock=True, scenario=None, config=None, w3_wall_ms=(2850, 2
         'policy_response': write(rec / 'policy-response.json', json.dumps({'policy_id': IDS['policy'], 'policy_sha256': IDS['policy_sha'],
                                                                            'execution_authorized': False})),
         'source_selection_output': write(rec / 'observe-qualification-e4.txt',
-                                         'manifest checkpoint_matches=yes\nsource_candidates=1\nsource_challenge_id=%s source_provenance_sha256=%s '
-                                         'completed_at=x accepted_at=y lane_helper=%s\n' % (IDS['source_challenge'], 'f1' * 32, HELPER_A)),
+                                         'checkpoint_store checkpoint=%s owner=%s layout=fleet source=discovered\n'
+                                         'manifest checkpoint_matches=yes sha256=%s created_at=x source_node_generation=%s\n'
+                                         'manifest_owner disk_owner_operation_id=%s store_owner_matches=yes\n'
+                                         'source_candidates=1\nsource_challenge_id=%s source_provenance_sha256=%s '
+                                         'completed_at=x accepted_at=y lane_helper=%s\n'
+                                         % (IDS['checkpoint'], IDS['owner'], '0f' * 32, '0e' * 32, IDS['owner'], IDS['source_challenge'],
+                                            'f1' * 32, HELPER_A)),
         'handoff_stage_output': write(rec / 'hstage-seal.txt', 'config_valid=true\nvalidate_exit=0\ntarget_node_unit_sha256=%s\n'
                                       'handoff_config_sha256=%s\nhandoff_stage_sealed\n' % (NODE_UNIT_B, '7c' * 32)),
         'handoff_run_output': write(rec / 'handoff-run.txt', 'receipt_stage=completed\nnode_unit_sha256=%s\ntool_exit=0\n' % NODE_UNIT_B),

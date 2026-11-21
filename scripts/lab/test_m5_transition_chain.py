@@ -680,10 +680,28 @@ class Safety(Base):
                  ('handoff_run_output', 'receipt_stage=completed\nnode_unit_sha256=%s\ntool_exit=0\n' % ('9' * 64), 'H.2 output'),
                  ('handoff_stage_output', 'validate_exit=1\ntarget_node_unit_sha256=%s\n' % MAKE['NODE_UNIT_B'], 'H.1 output'),
                  ('source_selection_output', 'source_challenge_id=none\n', 'E.4 output'),
+                 ('source_selection_output', 'E4_REFUSED', 'fail-closed observation'),
+                 ('source_selection_output', 'E4_OTHER_CHECKPOINT', 'not a selection for this checkpoint'),
+                 ('source_selection_output', 'E4_ROOT_STORE', 'not a selection for this checkpoint'),
+                 ('source_selection_output', 'E4_ROOT_LAYOUT', 'not a selection for this checkpoint'),
+                 ('source_selection_output', 'E4_OWNER_MISMATCH', "manifest is not this checkpoint's"),
+                 ('source_selection_output', 'E4_MANIFEST_MISMATCH', "manifest is not this checkpoint's"),
+                 ('source_selection_output', 'E4_NO_STORE_LINE', 'not a selection for this checkpoint'),
                  ('policy_response', json.dumps({'policy_id': '0' * 32, 'policy_sha256': 'e5' * 32, 'execution_authorized': False}), 'I.1 response')]
         for key, body, want in cases:
             self.env()
-            Path(json.loads(self.b['config'].read_text())[key]).write_text(body)
+            path = Path(json.loads(self.b['config'].read_text())[key])
+            if body.startswith('E4_'):
+                good = path.read_text()
+                body = {'E4_REFUSED': good + 'observation=refused node_id=unreadable\n',
+                        'E4_OTHER_CHECKPOINT': good.replace('checkpoint=%s ' % IDS['checkpoint'], 'checkpoint=%s ' % ('0' * 32)),
+                        'E4_ROOT_STORE': good.replace('owner=%s layout=fleet' % IDS['owner'], 'owner=none layout=root'),
+                        'E4_ROOT_LAYOUT': good.replace(' layout=fleet ', ' layout=root '),
+                        'E4_OWNER_MISMATCH': good.replace('store_owner_matches=yes', 'store_owner_matches=no'),
+                        'E4_MANIFEST_MISMATCH': good.replace('manifest checkpoint_matches=yes', 'manifest checkpoint_matches=no'),
+                        'E4_NO_STORE_LINE': ''.join(l for l in good.splitlines(True) if not l.startswith('checkpoint_store '))}[body]
+                self.assertNotEqual(body, good)
+            path.write_text(body)
             rc, _, text = self.drive('check')
             self.assertEqual(rc, 2, text)
             self.assertIn(want, text)
