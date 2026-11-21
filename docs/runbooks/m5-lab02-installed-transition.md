@@ -2581,7 +2581,7 @@ that merge. No lab access was used.
   | #487 `09428a5a` (head `e19f7a27`) | `observe-qualification.sh`, `observe-ownership.sh`, `observe-runtime.sh` |
   | #516 `6e963051` (head `1f700ba9`) | `observe-holds.sh`, `test_m5_lab02_observe.py`, `m5_transition_chain.py` |
   | #523 `170dcd47` (head `fd4ff855`) | `m5_lab02/README.md`, `test_m5_transition_chain.py` |
-  | #496 `dc9a8800` (head `fb1cab2c`; the four files equal review head `a2f037e8`) | `fault-quota-set.sh`, `fault-quota-clear.sh` |
+  | #496 `dc9a8800` (head `fb1cab2c`, a merge of #497; both files equal review head `a2f037e8`) | `fault-quota-set.sh`, `fault-quota-clear.sh` |
   | #485 `6d8bfac9` (head `536fd27e`) | `m5_continuity.py` |
   | #497 `bc421e94` (head `a22afacd`) | the five `m5_chain_fakes` files |
   | #527 `f908f4c5` (head `79dd53e5`) | `m5_lab02_install.py`, `test_m5_lab02_install.py` |
@@ -2595,3 +2595,47 @@ that merge. No lab access was used.
   G10 rows. It also mutates every hex position of every pin, replaces each pin
   with the placeholder, drops each row, changes each named merge, and flips
   three bytes of each file. Ten mutations of the check itself, each killed.
+
+### Independent review of PR #528 (21 November, head `1009c43c`)
+
+No lab access. Approved with one wording fix (the #496 row above said "the four
+files" for a row of two; the other two files #496 changed that are pinned are
+G16's `minimal-admission.sh` and `test_m5_lab02_minimal.py`, also equal at
+`a2f037e8`).
+
+- **Hashes.** All 44 single-file rows of the table (29 G11b, 15 earlier)
+  recomputed at the PR head, at `f908f4c5` and in the worktree: equal. For each
+  of the 29 G11b files, `git log --first-parent f908f4c5` names the merge in
+  the table above, and the file at that merge and at the PR's final head
+  (`gh pr view N --json headRefOid,mergeCommit`) has the pinned SHA-256. No
+  pinned file was renamed (`git log --follow --diff-filter=R`). The two heads
+  past a review commit add nothing to the pinned bytes: #496's `fb1cab2c` is a
+  merge of #497 and leaves both fault payloads as at `a2f037e8`; #501's commits
+  after `aa0d00b8` do not touch `handoff-stage.sh`.
+- **No missing rows.** Every payload or tool that D–K compose, upload or run
+  has a row here (G5, G7, G3, G4, G8, G14, G11a, G16, G19) or is a fresh-cycle
+  file used as fresh-cycle D/A/K.4 says: `fetch.sh`, `tunnel-supervisor.sh`,
+  `bootstrap_redeem.py` (fresh-cycle pins table) and `observe-state.sh`,
+  `observe-tunnel-closed.sh` (`m3-loopback-origin.md` pins), all equal to the
+  current bytes; `qga.py`, `upload.py` and `parent-observe.py` are the untracked
+  `$TOOLS` files A checks. Unpinned committed M5 files (`DELIVERY.md`,
+  `test_m5_{continuity,delivery_payloads,delivery_systemd,lab02_fault,g11a_pins,g11b_pins,g16_pins}.py`)
+  are neither sent nor run in W2–W5. Only the five G10 rows remain.
+- **Embedded hashes.** `m5_transition_chain.py` `DELIVER_SHA256` and
+  `OBSERVE_QUALIFICATION_SHA256` equal the `deliver.sh` and
+  `observe-qualification.sh` rows. The G16 payloads' builder-input hashes equal
+  `build-linux-rootfs.sh` and its four siblings; `release-verify.sh`
+  `VERIFY_SHA` equals `scripts/release/verify-bootstrap.py`. The install tool's
+  embedded hashes are release and candidate values (the table below), not files.
+- **Test.** Independent mutations, each failing the test: one hex digit
+  (`deliver.sh`), placeholder (`install-tool.sh`), wrong merge in the G5 and G7
+  gap rows, byte flips (`install-seal.sh`, `handoff-run.sh`), an extra
+  placeholder (G16 `minimal-stage.sh`), a G10 row filled early, a sixth G10
+  placeholder row, and an unlisted `m5_lab02_install/*.sh`. Four mutations of
+  `check` itself (no placeholder count, no merge check, no byte compare, no
+  G11b merge) each fail the suite. The merge attribution in the test is a
+  constant, so git history is checked by review, not by the test.
+- **Suites.** The other 15 `test_m5_*.py` under `/usr/bin/python3` 3.9.6 `-I`
+  with `scripts/lab` on the path: 346 tests pass (9 systemd and 2 fault tests
+  skipped). `test_m5_lab02_install.py` needs 3.11 (`hashlib.file_digest`; 11
+  errors under 3.9); under Python 3.11.15 `-I` it passes (68 tests).
