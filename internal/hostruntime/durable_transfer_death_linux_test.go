@@ -145,6 +145,10 @@ var hjDeathKinds = []hjDeathKind{
 		f := rebootCleanedCollectionV2Fixture(t)
 		return hjDeathCase{f, "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
 	}},
+	{"chain2-collect-1", hjTwoLinkDeath("collect-1")},
+	{"chain2-collect-2", hjTwoLinkDeath("collect-2")},
+	{"chain2-cleanup", hjTwoLinkDeath("cleanup")},
+	{"chain2-cleanup-direct", hjTwoLinkDeath("cleanup-direct")},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

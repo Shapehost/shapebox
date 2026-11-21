@@ -558,4 +558,8 @@ var hjSequences = []hjSequence{
 	{"transition-cleanup", hjTransitionCleanup},
 	{"transition-ambiguous", hjTransitionAmbiguous},
 	{"reboot-collection-v2", hjRebootCollectionV2},
+	{"chain2-collect-1", hjTwoLink("collect-1")},
+	{"chain2-collect-2", hjTwoLink("collect-2")},
+	{"chain2-cleanup", hjTwoLink("cleanup")},
+	{"chain2-cleanup-direct", hjTwoLink("cleanup-direct")},
 }
