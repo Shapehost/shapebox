@@ -33,22 +33,22 @@ PLACEHOLDER = '<pinned at merge>'
 
 # path -> (gap row, the merge that last changed the file; its PR's final, reviewed head).
 G11B_FILES = {
-    'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '09428a5a'),      # #487
-    'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),
+    'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '8945e4ac'),      # #533 (W3 E.4 stop fixes)
+    'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
     'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '09428a5a'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', '170dcd47'),                     # #523
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '6e963051'),
+    'scripts/lab/m5_lab02/README.md': ('G5', '8945e4ac'),
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '8945e4ac'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
-    'scripts/lab/m5_transition_chain.py': ('G14', '6e963051'),
-    'scripts/lab/test_m5_transition_chain.py': ('G14', '170dcd47'),
+    'scripts/lab/m5_transition_chain.py': ('G14', '8945e4ac'),
+    'scripts/lab/test_m5_transition_chain.py': ('G14', '8945e4ac'),
     'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', 'bc421e94'),   # #497
     'scripts/lab/testdata/m5_chain_fakes/fake_qga.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
-    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', 'bc421e94'),
+    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '8945e4ac'),
     'scripts/lab/m5_lab02_install.py': ('G3', G11B_MERGE),                    # the G3 pin PR
     'scripts/lab/test_m5_lab02_install.py': ('G3', G11B_MERGE),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
@@ -71,13 +71,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
             '`scripts/lab/m5_lab02/teardown-run.sh`', '`scripts/lab/m5_lab02/teardown-observe.sh`',
             '`scripts/lab/test_m5_lab02_teardown.py`')
 
-# Rows changed by the W3 E.4 stop fixes (observe-qualification.sh fleet store, fail closed).
-# Their pins PR fills them from that merge, updates G11B_FILES' merges and empties this set.
-AWAITING_PINS = frozenset({
-    'scripts/lab/m5_lab02/observe-qualification.sh', 'scripts/lab/m5_lab02/README.md',
-    'scripts/lab/test_m5_lab02_observe.py', 'scripts/lab/m5_transition_chain.py',
-    'scripts/lab/test_m5_transition_chain.py', 'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py',
-})
+# Rows of a merged fix whose pins PR has not merged yet: placeholders allowed. The W3 E.4
+# stop fixes' six rows (#533) were filled at its merge 8945e4ac, so the set is empty; a
+# future fix adds its rows here and its pins PR empties it again.
+AWAITING_PINS = frozenset()
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 
@@ -228,6 +225,16 @@ class G11bPins(unittest.TestCase):
             filled = self.text[:start] + self.text[start:end].replace(PLACEHOLDER, '0' * 64) + self.text[end:]
             with self.assertRaisesRegex(AssertionError, 'remove it from AWAITING_PINS', msg=path):
                 check(filled, ROOT)
+
+    def test_driver_embedded_pins_equal_the_payload_rows(self):
+        # The G14 driver hashes these payloads at preflight against its own constants:
+        # with no placeholder left they must be exactly the table's rows.
+        driver = (ROOT / 'scripts/lab/m5_transition_chain.py').read_text()
+        rows = pin_rows(self.text)
+        for const, path in (('OBSERVE_QUALIFICATION_SHA256', 'scripts/lab/m5_lab02/observe-qualification.sh'),
+                            ('DELIVER_SHA256', 'scripts/lab/m5_lab02/deliver.sh')):
+            found = re.findall(r"^%s = '([0-9a-f]{64})'$" % const, driver, re.M)
+            self.assertEqual(found, [rows[path]], const)
 
     def test_a_changed_file_byte_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
