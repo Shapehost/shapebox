@@ -2,7 +2,7 @@
 
 `internal/hostruntime` tests exercise the helper's protected storage, journals and network transactions against real Linux file-system semantics. They run anywhere Go runs, but only in an environment that provides the properties below. Otherwise whole fixture families fail with errors that look like product defects.
 
-On Linux, the package's `TestMain` (`internal/hostruntime/testenv_linux_test.go`) checks these preconditions before any test runs. If one is missing, it prints each one by name and exits with status 2. Fixtures that need root skip, with the reason, when the run is not root.
+On Linux, the package's `TestMain` (`internal/hostruntime/testenv_linux_test.go`) checks these preconditions before any test runs. If one is missing, it prints each one by name and exits with status 2. A run that selects tests with `-run` (or lists them with `-list`) gets the same report as a warning and continues, because the selected tests may need none of them: the source guards, such as `go test -run '^TestOwnerLock' ./internal/hostruntime`, run anywhere. Status 2 never stands for a test failure; failing tests exit 1 as usual. Fixtures that need root skip, with the reason, when the run is not root.
 
 ## Root run (full coverage)
 
@@ -21,7 +21,7 @@ docker run --rm -it --privileged \
 
 | Precondition | Why | Symptom without it |
 | --- | --- | --- |
-| A **tmpfs `/root`** mounted **with `exec`** (`--tmpfs /root:rw,exec,size=900m`), and `TMPDIR=/root/tmp` | Fixtures are created in two places. `t.TempDir()` uses `TMPDIR`. The checkpoint projection, backend, cleanup, disposal and qualification-provenance fixtures use `os.MkdirTemp($HOME, …)`, and root's `HOME` is `/root`. `AGENTS_CHECKPOINT_TEST_PARENT` overrides that for every fixture except qualification provenance. Both places must follow [the fixture directory rules](#fixture-directories-protected-ancestry-and-o_tmpfile). tmpfs supports `O_TMPFILE`, and `/root` (mode 0700, root-owned) gives every ancestor the protected shape. Some fixtures run programs from these directories. | `checkpoint store requires exact protected artifacts`, `smoke recovery required`, `O_TMPFILE` errors, or `fork/exec … permission denied` with `noexec` |
+| A **tmpfs `/root`** mounted **with `exec`** (`--tmpfs /root:rw,exec,size=900m`), and `TMPDIR=/root/tmp` | Fixtures are created in two places. `t.TempDir()` uses `TMPDIR`. The checkpoint projection, backend, cleanup, disposal and qualification-provenance fixtures use `os.MkdirTemp($HOME, …)`, and root's `HOME` is `/root`. `AGENTS_CHECKPOINT_TEST_PARENT` overrides that for every fixture except qualification provenance. Both places must follow [the fixture directory rules](#fixture-directories-protected-ancestry-and-o_tmpfile); only the `t.TempDir()` place needs `O_TMPFILE`. tmpfs supports `O_TMPFILE`, and `/root` (mode 0700, root-owned) gives every ancestor the protected shape. Some fixtures run programs from these directories. | `checkpoint store requires exact protected artifacts`, `smoke recovery required`, `O_TMPFILE` errors, or `fork/exec … permission denied` with `noexec` |
 | **`GOTMPDIR` unset** | With the pinned Go 1.27.3, `t.TempDir()` creates its directory under `GOTMPDIR` when it is set (`os.MkdirTemp(os.Getenv("GOTMPDIR"), …)`), not under `TMPDIR`. A `GOTMPDIR` on the container's overlayfs puts every fixture there. | Same as an overlayfs `TMPDIR`, even though `TMPDIR` is correct |
 | **`GOCACHE` on disk** (a volume, not tmpfs) | The build cache for this package and its dependencies is large. On tmpfs it competes with the 900m `/root` and with the compiler for the VM's memory. | Compiler OOM kills, or tmpfs `no space left on device` |
 | **`/etc/machine-id`** present: 32 lowercase hex digits | Host generation fixtures read it the same way `ObserveHostGeneration` does on a node. Container images usually have none. | `open /etc/machine-id: no such file or directory` in `TestObserveHostGenerationStable`, `TestDelegatedCgroupIncarnationChangesGeneration` and `TestCandidateGenerationCaptureIncludesConfiguredShape` |
@@ -30,10 +30,10 @@ For focused work, build the test binary once (`go test -c -o /src/ht.test ./inte
 
 ### Fixture directories: protected ancestry and O_TMPFILE
 
-`TestMain` checks every directory fixtures are created under: `GOTMPDIR` (when set), `TMPDIR`, `AGENTS_CHECKPOINT_TEST_PARENT` (when set) and `HOME`. Two independent rules make an ordinary container `/tmp`, or a home directory on the container's overlayfs, unusable:
+`TestMain` checks every directory fixtures are created under: `GOTMPDIR` (when set), `TMPDIR`, `AGENTS_CHECKPOINT_TEST_PARENT` (when set) and `HOME`. Each must be writable, mounted with `exec`, and have protected ancestry (rule 1). Only the `t.TempDir()` parents, `GOTMPDIR` and `TMPDIR`, also need `O_TMPFILE` (rule 2). Two independent rules make an ordinary container `/tmp` unusable:
 
 1. **Protected ancestry.** `checkpoint.Open` opens every component of a store root with `O_NOFOLLOW`. It refuses a component that is not owned by root or the test user, or that has a group or other write bit. The protected profile namespace (`trusted`) applies the same rule and also requires uid 0. A default `/tmp` has mode `01777`, so every store under `t.TempDir()` is refused.
-2. **`O_TMPFILE`.** The host journals publish records through an anonymous `O_TMPFILE` inode and `linkat`. overlayfs refuses `O_TMPFILE` with `EOPNOTSUPP`; this was observed on Colima's 6.8 kernel. tmpfs, ext4 and XFS support it.
+2. **`O_TMPFILE`.** The host journals (`writeRebootJournalWithHook`) and the publication import allocation publish files through an anonymous `O_TMPFILE` inode and `linkat(AT_EMPTY_PATH)`. overlayfs refuses `O_TMPFILE` with `EOPNOTSUPP`; this was observed on Colima's 6.8 kernel. tmpfs, ext4 and XFS support it. The fixtures that reach these paths are created under `t.TempDir()`; for example, `TestRebootJournalPublicationIsExclusiveAndCanonical` fails with `operation not supported` when `TMPDIR` is a `0700` directory on overlayfs. The `HOME` and `AGENTS_CHECKPOINT_TEST_PARENT` fixtures do not use `O_TMPFILE`. A root run of every test that reaches them, with `HOME` on overlayfs (mode `0700`, `exec`), gave the same results as on tmpfs: only the reflink failures below. So `TestMain` does not require `O_TMPFILE` there. With `HOME` on a `noexec` mount, 23 of those tests fail: `fork/exec … permission denied`, or `root-owned protected namespace required`; all 23 pass on the same overlayfs with `exec`. That is why `exec` is checked everywhere.
 
 #### The misleading `ErrRecoveryRequired`
 
@@ -51,7 +51,7 @@ hostruntime tests: the test environment does not meet 2 precondition(s); see doc
 
 ## Non-root run
 
-A non-root run covers everything except the root-only fixtures. It needs the same `machine-id`, `O_TMPFILE` and `exec` properties, for both `TMPDIR` and `HOME`. Protected ancestry also applies, but a directory owned by the test user is accepted. `nobody`'s home is `/nonexistent`, so set `HOME` too. For example, as root on a `--tmpfs /tmp:exec` container, before switching user:
+A non-root run covers everything except the root-only fixtures. It needs the same `machine-id` and `exec` properties for both `TMPDIR` and `HOME`, and `O_TMPFILE` for `TMPDIR`. Protected ancestry also applies, but a directory owned by the test user is accepted. `nobody`'s home is `/nonexistent`, so set `HOME` too. For example, as root on a `--tmpfs /tmp:exec` container, before switching user:
 
 ```sh
 mkdir -p /tmp/w/tmp && chown nobody /tmp/w /tmp/w/tmp
@@ -72,4 +72,4 @@ These still fail in an otherwise correct environment. They are not regressions:
 - **Reflink fixtures:** the cold-storage fixtures clone disks with `FICLONE`, which needs XFS with reflink or btrfs at the workspace. On tmpfs they fail with `operation not supported`. This covers the `TestCheckpointCold{Clones,Disposal,LaunchRecovery}*` and `TestColdContained*` tests, 19 tests in the Colima root run, including `…RootArtifactsWithServiceGroup`, whose subprocess fails the same way.
 - **amd64-only fixtures:** host generation observation accepts only the qualified `amd64` generation. On arm64 hosts (Colima on Apple silicon), `TestDelegatedCgroupIncarnationChangesGeneration`, `TestObserveHostGenerationStable` and `TestCandidateGenerationCaptureIncludesConfiguredShape` fail with `only qualified amd64 generation supported`. Run them on the amd64 lab host.
 
-`TestOwnerLockGuardRejectsUnfencedPrimitives` and `TestOwnerLocksApplyRebootRecoveryFence` currently fail on the integration base, because of the `internal/m3purge` lock sites. That is a source-guard failure, not an environment one.
+`TestOwnerLockGuardRejectsUnfencedPrimitives` and `TestOwnerLocksApplyRebootRecoveryFence` failed on integration bases between #481 and #508, because the `internal/m3purge` lock sites were not classified. #508 (G12 finding R1b) classified them, and both pass on the integration tip. A failure of either is a real source-guard failure, not an environment one.

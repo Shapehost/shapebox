@@ -342,8 +342,16 @@ func TestPersistentNetworkUncertainClaimBlocksReuse(t *testing.T) {
 	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	n := poolFixture(t, k, workspace, strings.Repeat("b", 32))
-	if e := n.Setup(context.Background(), 61001); e == nil {
+	// The refusal must come from the unfinished claim itself: preflight's
+	// owned-allocation binding rejects an entry that is neither active nor
+	// staged. Any earlier error (request, transaction lock) would make this
+	// pass vacuously.
+	e = n.Setup(context.Background(), 61001)
+	if e == nil {
 		t.Fatal("unfinished claim adopted")
+	}
+	if !errors.Is(e, ErrRecoveryRequired) || !strings.Contains(e.Error(), "preflight owned-allocation-binding") {
+		t.Fatalf("unfinished claim refused for another reason: %v", e)
 	}
 }
 func TestPoolFingerprintBindsPolicyNotCounters(t *testing.T) {

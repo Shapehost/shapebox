@@ -3,6 +3,7 @@
 package hostruntime
 
 import (
+	"flag"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -21,15 +22,41 @@ const hostruntimeTestEnvironmentDoc = "docs/testing/hostruntime-test-environment
 // ancestor makes every checkpoint store fixture fail with
 // checkpoint.ErrRecoveryRequired ("checkpoint store requires exact protected
 // artifacts"), which reads like a product defect.
+//
+// It exits 2 only for a run of the whole package. A run that selects tests
+// with -run or lists them with -list gets the same report as a warning and
+// continues: the selected tests may need none of these preconditions (the
+// source guards such as TestOwnerLock* need none), and any that do still fail
+// on their own. Test failures always keep m.Run's status.
 func TestMain(m *testing.M) {
+	flag.Parse()
 	if problems := hostruntimeTestEnvironmentProblems(); len(problems) > 0 {
-		fmt.Fprintf(os.Stderr, "hostruntime tests: the test environment does not meet %d precondition(s); see %s\n", len(problems), hostruntimeTestEnvironmentDoc)
+		selected := selectsTests()
+		prefix := "hostruntime tests"
+		if selected {
+			prefix = "hostruntime tests: warning"
+		}
+		fmt.Fprintf(os.Stderr, "%s: the test environment does not meet %d precondition(s); see %s\n", prefix, len(problems), hostruntimeTestEnvironmentDoc)
 		for _, p := range problems {
 			fmt.Fprintf(os.Stderr, "  - %s\n", p)
 		}
-		os.Exit(2)
+		if !selected {
+			os.Exit(2)
+		}
+		fmt.Fprintln(os.Stderr, "  continuing because -test.run or -test.list selects tests; a selected test that needs a missing precondition fails on its own")
 	}
 	os.Exit(m.Run())
+}
+
+// selectsTests reports whether the run names its tests (-test.run) or only
+// lists them (-test.list), rather than running the whole package.
+func selectsTests() bool {
+	for _, name := range []string{"test.run", "test.list"} {
+		if f := flag.Lookup(name); f != nil && f.Value.String() != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // hostruntimeTestEnvironmentProblems names every unmet precondition that
@@ -41,12 +68,21 @@ func hostruntimeTestEnvironmentProblems() []string {
 		problems = append(problems, p)
 	}
 	for _, d := range fixtureParents() {
-		problems = append(problems, fixtureDirProblems(d.source, d.dir, os.Geteuid())...)
+		problems = append(problems, fixtureDirProblems(d.source, d.dir, os.Geteuid(), d.tmpfile)...)
 	}
 	return problems
 }
 
-type fixtureParent struct{ source, dir string }
+// fixtureParent is a directory fixtures are created under. tmpfile marks the
+// t.TempDir parents (GOTMPDIR, TMPDIR): the journal fixtures that need
+// O_TMPFILE live there. The HOME and AGENTS_CHECKPOINT_TEST_PARENT fixtures
+// do not use O_TMPFILE; a root run of every one of them with HOME on overlayfs
+// gave the same results as on tmpfs, so requiring it there would refuse a
+// working environment.
+type fixtureParent struct {
+	source, dir string
+	tmpfile     bool
+}
 
 // fixtureParents lists, once each, the directories fixtures are created under:
 //   - t.TempDir uses GOTMPDIR when it is set (testing's TempDir calls
@@ -58,23 +94,23 @@ type fixtureParent struct{ source, dir string }
 func fixtureParents() []fixtureParent {
 	var out []fixtureParent
 	seen := map[string]bool{}
-	add := func(source, dir string) {
+	add := func(source, dir string, tmpfile bool) {
 		if !seen[dir] {
 			seen[dir] = true
-			out = append(out, fixtureParent{source, dir})
+			out = append(out, fixtureParent{source, dir, tmpfile})
 		}
 	}
 	if v := os.Getenv("GOTMPDIR"); v != "" {
-		add("GOTMPDIR", v)
+		add("GOTMPDIR", v, true)
 	}
-	add("TMPDIR", os.TempDir())
+	add("TMPDIR", os.TempDir(), true)
 	if v := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT"); v != "" {
-		add("AGENTS_CHECKPOINT_TEST_PARENT", v)
+		add("AGENTS_CHECKPOINT_TEST_PARENT", v, false)
 	}
 	if home, e := os.UserHomeDir(); e != nil {
-		out = append(out, fixtureParent{"HOME", ""})
+		out = append(out, fixtureParent{"HOME", "", false})
 	} else {
-		add("HOME", home)
+		add("HOME", home, false)
 	}
 	return out
 }
@@ -92,8 +128,9 @@ func machineIDProblem(path string) string {
 }
 
 // fixtureDirProblems checks a directory fixtures are created under; source
-// names the variable that selected it.
-func fixtureDirProblems(source, dir string, euid int) []string {
+// names the variable that selected it. O_TMPFILE support is required only when
+// tmpfile is set; without it the directory must still be writable.
+func fixtureDirProblems(source, dir string, euid int, tmpfile bool) []string {
 	where := fmt.Sprintf("%s=%s", source, dir)
 	if dir == "" {
 		return []string{source + " is not set; fixtures are created under it"}
@@ -135,8 +172,14 @@ func fixtureDirProblems(source, dir string, euid int) []string {
 	fd, e := unix.Open(dir, unix.O_TMPFILE|unix.O_RDWR|unix.O_CLOEXEC, 0o600)
 	if e == unix.EACCES || e == unix.EPERM {
 		problems = append(problems, fmt.Sprintf("%s: not writable by the test user (uid %d): %v", where, euid, e))
-	} else if e != nil {
+	} else if e != nil && tmpfile {
 		problems = append(problems, fmt.Sprintf("%s: the %s filesystem does not support O_TMPFILE (%v). The host journals publish records through an O_TMPFILE inode and linkat, so their fixtures cannot run here; use a directory on tmpfs, ext4 or XFS (t.TempDir uses GOTMPDIR instead of TMPDIR when it is set)", where, fs, e))
+	} else if e != nil {
+		// O_TMPFILE is unsupported here but not needed: check writability
+		// directly.
+		if e = unix.Faccessat(unix.AT_FDCWD, dir, unix.W_OK|unix.X_OK, unix.AT_EACCESS); e != nil {
+			problems = append(problems, fmt.Sprintf("%s: not writable by the test user (uid %d): %v", where, euid, e))
+		}
 	} else {
 		unix.Close(fd)
 	}
@@ -207,24 +250,56 @@ func TestHostruntimeTestEnvironmentNamesProblems(t *testing.T) {
 	if e := os.Mkdir(inner, 0o700); e != nil {
 		t.Fatal(e)
 	}
-	problems := strings.Join(fixtureDirProblems("TMPDIR", inner, os.Geteuid()), "\n")
+	problems := strings.Join(fixtureDirProblems("TMPDIR", inner, os.Geteuid(), true), "\n")
 	if !strings.Contains(problems, writable+" has mode 01777") || !strings.Contains(problems, "checkpoint store requires exact protected artifacts") {
 		t.Fatalf("writable ancestor not named: %q", problems)
 	}
-	if p := strings.Join(fixtureDirProblems("TMPDIR", dir, os.Geteuid()), "\n"); p != "" {
+	if p := strings.Join(fixtureDirProblems("TMPDIR", dir, os.Geteuid(), true), "\n"); p != "" {
 		t.Fatalf("the accepted test directory is reported: %q", p)
 	}
-	if p := strings.Join(fixtureDirProblems("HOME", filepath.Join(dir, "nonexistent"), os.Geteuid()), "\n"); !strings.HasPrefix(p, "HOME="+filepath.Join(dir, "nonexistent")+": no such file") {
+	if p := strings.Join(fixtureDirProblems("HOME", filepath.Join(dir, "nonexistent"), os.Geteuid(), false), "\n"); !strings.HasPrefix(p, "HOME="+filepath.Join(dir, "nonexistent")+": no such file") {
 		t.Fatalf("missing home not named: %q", p)
 	}
-	if p := strings.Join(fixtureDirProblems("HOME", "", os.Geteuid()), "\n"); !strings.Contains(p, "HOME is not set") {
+	if p := strings.Join(fixtureDirProblems("HOME", "", os.Geteuid(), false), "\n"); !strings.Contains(p, "HOME is not set") {
 		t.Fatalf("unset home not named: %q", p)
 	}
 	link := filepath.Join(dir, "link")
 	if e := os.Symlink(dir, link); e != nil {
 		t.Fatal(e)
 	}
-	if p := strings.Join(fixtureDirProblems("TMPDIR", filepath.Join(link, "shared"), os.Geteuid()), "\n"); !strings.Contains(p, link+" is a symlink") {
+	if p := strings.Join(fixtureDirProblems("TMPDIR", filepath.Join(link, "shared"), os.Geteuid(), true), "\n"); !strings.Contains(p, link+" is a symlink") {
 		t.Fatalf("symlinked ancestor not named: %q", p)
+	}
+}
+
+// TestHostruntimeTestEnvironmentSelectedRunsWarn pins which runs TestMain
+// refuses: only a whole-package run, never one that names (-run) or lists
+// (-list) its tests.
+func TestHostruntimeTestEnvironmentSelectedRunsWarn(t *testing.T) {
+	saved := map[string]string{}
+	for _, name := range []string{"test.run", "test.list"} {
+		saved[name] = flag.Lookup(name).Value.String()
+	}
+	t.Cleanup(func() {
+		for name, v := range saved {
+			flag.Set(name, v)
+		}
+	})
+	set := func(run, list string) {
+		if flag.Set("test.run", run) != nil || flag.Set("test.list", list) != nil {
+			t.Fatal("cannot set test flags")
+		}
+	}
+	set("", "")
+	if selectsTests() {
+		t.Fatal("a whole-package run is treated as selected")
+	}
+	set("^TestOwnerLock", "")
+	if !selectsTests() {
+		t.Fatal("-run is not treated as selected")
+	}
+	set("", ".*")
+	if !selectsTests() {
+		t.Fatal("-list is not treated as selected")
 	}
 }
