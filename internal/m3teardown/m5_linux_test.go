@@ -255,6 +255,17 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub", 0o700)
 			mf.file(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub/x", "", 0o644)
 		}, "unexpected stage path"},
+		{"settled G4 record holds an empty subdirectory", func(mf *m5Fixture) {
+			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub", 0o700)
+		}, "unexpected stage path"},
+		{"proof G4 record holds an empty subdirectory", func(mf *m5Fixture) {
+			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultCheckpoint+"/sub", 0o700)
+		}, "unexpected stage path"},
+		{"settled G4 record holds a symlink", func(mf *m5Fixture) {
+			if err := os.Symlink("record", mf.env.path(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/link")); err != nil {
+				panic(err)
+			}
+		}, "refusing symlink"},
 		{"settled record names the proof's checkpoint", func(mf *m5Fixture) {
 			mf.spec.FaultSettled = []FaultRecord{{Checkpoint: mf.spec.FaultCheckpoint, Owner: mf.spec.FaultOwner}}
 		}, "invalid G4 fault record binding"},

@@ -588,7 +588,10 @@ func (e *Env) m5CheckStage(source string, inv Inventory) error {
 				return fmt.Errorf("G4 fault record %s names another checkpoint, owner or project", rec)
 			}
 		}
-		return only(func(rel string) bool { return dirs[rel] || dirs[filepath.Dir(rel)] })
+		// A record directory holds only fault-quota-set.sh's and
+		// fault-quota-clear.sh's regular files: no subdirectory, symlink or
+		// deeper path.
+		return only(func(rel string) bool { return dirs[rel] || (dirs[filepath.Dir(rel)] && inv[rel].Kind == "file") })
 	}
 	return fmt.Errorf("unknown stage %s", source)
 }

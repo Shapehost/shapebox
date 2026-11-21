@@ -1441,6 +1441,17 @@ gate was misread: stop.
   `checkpoint_resume_diagnostic.go`), and the fleet releases the owner's
   activity before that return (`fleet_checkpoint.go:249-250`). So the event
   proves that the claiming call has ended, refused, before any copy.
+  The event names the stage, not the check: `startCheckpointPersistentSession`
+  also returns `ErrRecoveryRequired` for a compatibility re-observation
+  mismatch, a store verification failure or an artifact hash mismatch, all
+  before any copy (`checkpoint_backend_linux.go:376-378`, `:388-391`,
+  `:423-426`), and for a copy hash mismatch after `persistent-disks/<RESUME_OP>`
+  exists (`:485-488`). Every one of them ends the claiming call with the claim
+  not fresh, so the clear is equally safe; the copy case is what G's
+  `persistent-disks` check catches. That the refusal was the space check is an
+  inference: the fault is the only cause the runbook induces, and
+  `manager_compatibility` and `manager_ownership` passed seconds earlier in
+  the same call.
 - *Not authoritative.* The node's `helper_call … outcome=failure` line is the
   node's view of the RPC and corroborates only. The CP cannot tell an in-flight
   call from a refused one: the machine is observed `resuming` in both. A
@@ -1480,7 +1491,10 @@ Pass, all of:
   order): no VMM, no jailer, `kvm_holders=0`, `runtime_uid_processes=0`, and
   `persistent_ownership_total` with `prepared=0 launched=0` (it covers every
   fleet owner's `persistent-ownership`). Run `observe-runtime.sh` once more
-  after the clear (`"$E/runtime-f3"`) with the same pass;
+  after the clear (`"$E/runtime-f3"`) with the same pass. Neither output may
+  end with `output_truncated=` (320-line bound): a truncated output lacks the
+  lines this pass needs, so the pass is then not shown (the clear decision
+  rests on the event and `ownership-f3`, which a truncation does not hide);
 - the CP still holds the attempt: the machine has desired state `running` and
   observed state `resuming` on the resume operation as its current operation,
   the checkpoint row is `resuming` with that resume command, no resume receipt,
@@ -2106,7 +2120,7 @@ and `plan` refuses before it creates anything. The **r4 pin PR** after W5
 replaces every value marked `SYNTHETIC` from the evidence (D receipts and
 journal hash, the CP account and forwarding IDs, release A/B and candidate
 pins, the loop device and mount ID, the delivery/handoff stages, `WORK`,
-`CONFIG_SHA` and the H.2 receipt hash, the three target hashes, the G4 record,
+`CONFIG_SHA` and the H.2 receipt hash, the three target hashes, the proof's G4 record (W3b's settled record, `FaultSettled`, already holds observed values),
 the transition row counts of the run), the frozen tool copies, sets
 `Synthetic` false, then M.1 builds the binary from that merge.
 
@@ -2115,9 +2129,9 @@ after the database step and before any rename):
 
 | Step | What | Refuses (selection; each has a test) |
 | --- | --- | --- |
-| plan | binds the `data-fs` receipt (strict, same boot, loop device, mount ID, image size), the strict `node-prepare` receipt and `complete.json` (G2 `resume_retirement_policy` declared and equal to v2/`HELPER_A`/release path), the strict `helper.json`, the handoff receipt (completed, admission reopened, not rolled back, source helper killed, exactly the two units and `preflight.json`, backups = the installer's bytes, targets = the staged bytes, config bound to the boot, both binaries and the M5 `complete.json`), the release root (A `0755` as installed, B `0555` as the handoff wrote it, nothing else), the lab filesystem tree (tool paths exact, candidate copies pinned, product journals and node state by owner and mode, workspace by the workspace owners, ≤ 1 GiB to archive), the image (root `0600`, the recorded size, alone in its root `0700` directory on the data XFS), the database transition snapshot (equal to the run's counts and, whatever the pin says, every row complete, grants and preparations expired, every checkpoint retired; no G18 cancellation: `transition_cancellations` and `incarnations_transition_canceled` (migration 0068) are 0, bound in the plan's and the receipt's `m5.transition` and rechecked before the first change), the revoked node (#472: unit `inactive/dead`, `Result=success` with exit status 77 (`ExecMainCode=1`, `ExecMainStatus=77`: a SIGTERM stop or exit 0 is not a revocation), `NRestarts=0`, `revoked.json` naming the node) and the stages (delivery wrapper, handoff tool/config/targets/receipt pinned; G4 record `cleared` and naming the checkpoint, owner and project 46104) | a G18 cancellation (a `checkpoint_transition_cancellations` row or a canceled incarnation: **escalation**, refused first, before r3's checks, also when a pin names it; see below), a reboot since `data-fs` (no mount, no loop: **escalation**), any other mount at or below the mount point, another loop device or backing file, discard on, a quota row for project 46104, an fstab line or mount unit naming the image, any unknown receipt key, any drift beyond the handoff's targets, a drop-in (the delivery override included) |
+| plan | binds the `data-fs` receipt (strict, same boot, loop device, mount ID, image size), the strict `node-prepare` receipt and `complete.json` (G2 `resume_retirement_policy` declared and equal to v2/`HELPER_A`/release path), the strict `helper.json`, the handoff receipt (completed, admission reopened, not rolled back, source helper killed, exactly the two units and `preflight.json`, backups = the installer's bytes, targets = the staged bytes, config bound to the boot, both binaries and the M5 `complete.json`), the release root (A `0755` as installed, B `0555` as the handoff wrote it, nothing else), the lab filesystem tree (tool paths exact, candidate copies pinned, product journals and node state by owner and mode, workspace by the workspace owners, ≤ 1 GiB to archive), the image (root `0600`, the recorded size, alone in its root `0700` directory on the data XFS), the database transition snapshot (equal to the run's counts and, whatever the pin says, every row complete, grants and preparations expired, every checkpoint retired; no G18 cancellation: `transition_cancellations` and `incarnations_transition_canceled` (migration 0068) are 0, bound in the plan's and the receipt's `m5.transition` and rechecked before the first change), the revoked node (#472: unit `inactive/dead`, `Result=success` with exit status 77 (`ExecMainCode=1`, `ExecMainStatus=77`: a SIGTERM stop or exit 0 is not a revocation), `NRestarts=0`, `revoked.json` naming the node) and the stages (delivery wrapper, handoff tool/config/targets/receipt pinned; G4 records `cleared` and each naming its checkpoint, owner and project 46104: the proof's and W3b's settled one, nothing else, only regular files inside a record ([r4 and the W3b records](#r4-and-the-w3b-records))) | a G18 cancellation (a `checkpoint_transition_cancellations` row or a canceled incarnation: **escalation**, refused first, before r3's checks, also when a pin names it; see below), a reboot since `data-fs` (no mount, no loop: **escalation**), any other mount at or below the mount point, another loop device or backing file, discard on, a quota row for project 46104, an fstab line or mount unit naming the image, any unknown receipt key, any drift beyond the handoff's targets, a drop-in (the delivery override included) |
 | 02 helper stop | as r3, then the helper's exit form, recorded (`02-helper-stop.close`) before `reset-failed` resets `Result` | accepted: only a clean exit (`Result=success`, exited with status 0). Since #498 (`ac5c66aa`) the helper's shutdown over the settled, K.3-cleaned transition exits 0 (`stopCheckpointLocked` reads the successor projection); refused: the close error (`Result=exit-code`, status 1: an unsettled transition or a claimed resume, recovery required), with or without a transition, also after an operator's `reset-failed`; signal (also a SIGTERM death systemd counts as success, and a signal death an operator reset with `reset-failed`), timeout, core dump, any other status; a close record of any other form. **A refusal here is a stop and an escalation, not a retry** (the node and helper are already stopped; do not `reset-failed` and rerun, do not restart the helper from this runbook): r4 tears down only the lineage settled through the successor edge (K.1–K.3 passed). A run settled through a failure path (the I.5 `checkpoint-transition-terminal`/`-ambiguous` families and their disposals) keeps the helper's shutdown at status 1 (`transitionHistorySettled`, `internal/hostruntime/checkpoint_transition_successor_projection.go`), so its teardown is its own reviewed decision, and M5-H6(h) must not give the apply go-ahead for it |
-| 03 forwarding rollback | as r3; the drain is now transition-aware (`hostruntime.VerifyTransitionCleanedCheckpointHistory`, dispatched by `serviceinstall` when `checkpoint-transition-deletions` exists): the completed cleanup is the whole protected lineage, the store holds only the pins' collection metadata, every collection intent is complete, every quarantine family is empty, only the collectors' plans remain and every source runtime has its start record | uncleaned transition records, a stray payload, quarantined tree or plan; **release A's vmctl must contain this change** (the rollback is `vmctl node network-recover`), so G10 must merge before `REV_S` freezes (G12) |
+| 03 forwarding rollback | as r3; the drain is now transition-aware (`hostruntime.VerifyTransitionCleanedCheckpointHistory`, dispatched by `serviceinstall` when `checkpoint-transition-deletions` exists): the completed cleanup is the whole protected lineage, the store holds only the pins' collection metadata, every collection intent is complete, every quarantine family is empty, only the collectors' plans remain and every source runtime has its start record. Each fleet owner is judged by its own history: W3b's owner, which ended in an ordinary checkpoint cleanup after stop and checkpoint-delete, by `VerifyCollectedCheckpointHistory`, beside the rerun's transition-cleaned owner (tested: `TestDrainFleetWithOrdinaryAndTransitionCleanedOwners` → `TestTwoOwnerDrainFixture`) | uncleaned transition records, a stray payload, quarantined tree or plan; **release A's vmctl must contain this change** (the rollback is `vmctl node network-recover`), so G10 must merge before `REV_S` freezes (G12) |
 | 09 anchors | as r3, plus the data anchor `/var/lib/agents-cloud/.recovery-m5-20261120` | |
 | 09a lab archive | copies the settled lab filesystem (owners, modes, hashes) to `<data anchor>/lab-fs` through an owned `lab-fs.partial`, verified, then renamed; the two candidate images are verified in place, not copied | a lab filesystem that changed since 06 |
 | 09b unmount | `umount` of the mount point, never lazy or forced | busy (stop; resume after review) |
@@ -3428,9 +3442,25 @@ S.5. **What r4 sees afterwards** (checked against its queries):
   ends in an ordinary checkpoint cleanup (`checkpoint-deletions/{intent,completed}.json`),
   which the drain verifies with `VerifyCollectedCheckpointHistory`
   (`internal/serviceinstall/forwarding_runtime_linux.go:84-125`), not the
-  transition verifier. r4's tests do not cover a second owner on that path; if
-  the drain refuses it, r4 stops at step 03 before any change (an escalation,
-  not a silent pass).
+  transition verifier; each owner is judged by its own history. Tested in the
+  #537 review: `TestDrainFleetWithOrdinaryAndTransitionCleanedOwners`
+  (`internal/hostruntime`, root) builds that owner (suspend, resume, resume
+  exit, checkpoint cleanup) with its two fleet routes beside a
+  transition-cleaned owner and runs the installed drain
+  (`TestTwoOwnerDrainFixture`, `internal/serviceinstall`) over the whole
+  workspace: accepted, and a foreign capture in either owner, an ordinary
+  cleanup beside the transition cleanup, a changed or re-owned route and a
+  third unresolved owner are each refused. The `checkpoint-network/` records
+  are verified too (`verifyCheckpointNetworkHistory` admits only a networked
+  resume's exact request/ack/active records). If the real drain still refuses,
+  r4 stops at step 03 before any change (an escalation, not a silent pass).
+- The CP side of S.2–S.4 is pinned by `TestResumedCheckpointStopAndDeleteSettlesForR4`
+  (`internal/machines`, integration): the plain delete is refused while the
+  checkpoint is held; checkpoint-delete pins exactly the consumed checkpoint
+  with the resume as start operation and the original disk owner; after the
+  cleanup receipt the machine is `deleted`/`deleted`, every hold is released,
+  and r3's and r4's snapshot queries (read from their source) show one
+  checkpoint and one resume attempt and nothing else.
 
 #### r4 and the W3b records
 
@@ -3446,8 +3476,9 @@ Options:
   (`bd04633b…`, owner `8f361c2e…`, observed values). Plan requires, for the
   proof's record and for each settled one, the same five files including
   `cleared` and a `record` naming that checkpoint, its owner and project 46104;
-  it refuses any third directory, any deeper path, a duplicate or a settled
-  record naming the proof's checkpoint; the manifest binds the settled paths
+  it refuses any third directory, any subdirectory, symlink or deeper path
+  inside a record, a duplicate or a settled record naming the proof's
+  checkpoint; the manifest binds the settled paths
   (`g4_settled_fault_records`) and apply re-checks them. The whole directory is
   still archived as `g4-fault`. `fault-quota-set.sh` already allows a new record
   when every other one is `cleared`, which W3b's is.
@@ -3455,8 +3486,10 @@ Options:
 Tests (`internal/m3teardown`, root, `golang:1.27.3` container, not privileged):
 the fixture adds the settled record as the clear leaves it (`set.started`,
 `set.done` too); new refusals for a settled record not cleared, missing, of
-another owner or project, a third record, a nested path and a settled record
-naming the proof's checkpoint; the end-to-end apply archives both; a manifest
+another owner or project, a third record, a nested path, an empty
+subdirectory in either record (review: it was accepted, for the proof's
+record too, before), a symlink and a settled record naming the proof's
+checkpoint; the end-to-end apply archives both; a manifest
 without the settled path is refused at apply. Mutations, all killed: no
 `only` check, proof record only, no owner line, no `cleared`, duplicates
 allowed, no manifest binding, nested paths allowed, no project line (8/8).

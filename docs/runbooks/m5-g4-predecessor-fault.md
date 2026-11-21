@@ -195,6 +195,9 @@ runbook, [F.3 clear gate](m5-lab02-installed-transition.md#f3-clear-gate)):
    Stage `backend_start` with class `recovery_required` is the refusal inside
    `startCheckpointPersistentSession`, whose `checkpointSpace` runs before the
    store verification and the copy (`checkpoint_backend_linux.go:380`).
+   The stage, not the check: an integrity or compatibility refusal inside the
+   same function also ends at `backend_start`/`recovery_required` before any
+   copy, and is equally safe to clear after (runbook, *The refusal*).
    `observe-runtime.sh` with `OPERATION` prints these events (`===RESUME-EVENTS`).
 2. **The claim, never launched**: `observe-ownership.sh` shows revision 2
    `resume_claimed` with this resume, no runtime and no exit, the resume
