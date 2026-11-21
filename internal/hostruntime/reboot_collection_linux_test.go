@@ -554,6 +554,7 @@ func TestRebootCollectionCrashChild(t *testing.T) {
 		t.Fatal(e)
 	}
 	stage := os.Getenv("AGENTS_CLOUD_REBOOT_COLLECTION_STAGE")
+	armJournalDeath(t)
 	if _, e = f.run(func(s string) {
 		if s == stage {
 			os.Exit(77)

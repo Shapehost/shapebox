@@ -141,6 +141,10 @@ var hjDeathKinds = []hjDeathKind{
 		in := transitionAmbiguousCrashInput{Directory: f.dir, Profile: m.p, Command: c, PublicKey: public}
 		return hjDeathCase{in, "AGENTS_TRANSITION_AMBIGUOUS_CRASH", "TestTransitionAmbiguousCrashChild", t.TempDir(), hjTransitionAmbiguousFrom(f, c, public)}
 	}},
+	{"reboot-collection-v2", func(t *testing.T) hjDeathCase {
+		f := rebootCleanedCollectionV2Fixture(t)
+		return hjDeathCase{f, "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
+	}},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

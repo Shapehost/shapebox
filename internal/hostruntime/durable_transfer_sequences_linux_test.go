@@ -557,4 +557,5 @@ var hjSequences = []hjSequence{
 	{"transition-collect", hjTransitionCollect},
 	{"transition-cleanup", hjTransitionCleanup},
 	{"transition-ambiguous", hjTransitionAmbiguous},
+	{"reboot-collection-v2", hjRebootCollectionV2},
 }
