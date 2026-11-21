@@ -8,6 +8,19 @@
 #        the newest capture whose lane generation equals the manifest's
 #        source.node_generation_sha256, completed no later than its created_at,
 #        and accepted no later than created_at + 5 s.
+#   OWNER=<32 hex>   only with CHECKPOINT: the fleet owner, the manifest's
+#        source.disk_owner_operation_id and the name of its <workspace>/fleet/<OWNER>
+#        directory. The installed helper runs the persistent fleet
+#        (internal/localhelper/server.go), whose manager for a machine works in
+#        <workspace>/fleet/<owner> (internal/hostruntime/fleet.go
+#        PersistentFleet.manager), so the checkpoint's manifest is
+#        <workspace>/fleet/<owner>/checkpoint-artifacts/<CHECKPOINT>/manifest.json.
+#        Without OWNER the payload uses the one store that holds this checkpoint
+#        (its ownership record or manifest directory, as observe-ownership.sh
+#        decides) among every <workspace>/fleet/<owner>/checkpoint-artifacts and
+#        the unowned <workspace>/checkpoint-artifacts, and refuses the selection
+#        when none or more than one does. A fleet store's manifest must name that
+#        owner as its source.disk_owner_operation_id.
 #   STATE=<node state directory>   exactly one of
 #          /var/lib/agents-cloud/service-agent  (default: installer data_dir
 #             /var/lib/agents-cloud, the M3 installation)
@@ -36,6 +49,14 @@
 #   as the postgres OS user (peer authentication; no password or URL).
 # Every printed value is checked against a fixed pattern and printed as `invalid`
 # otherwise. Output is bounded. It writes nothing.
+#
+# Exit: 2 refused before anything was read (one `refused:` line); 3 observed but
+# fail-closed: the node identity was unreadable (wrong or default STATE, or no
+# 32-hex node_id: `pending_at_node=unreadable`, never `none`), or a CHECKPOINT
+# selection could not be made from one complete, bound store (no `source_` line
+# then, and `source_selection=refused <reason>`). The last line is then
+# `observation=refused <reasons>`. 0 otherwise, including `source_challenge_id=none`
+# (no capture qualifies: a stop of E, not a refusal).
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 if [ -n "${DB+set}" ]; then
@@ -43,6 +64,10 @@ if [ -n "${DB+set}" ]; then
 fi
 if [ -n "${CHECKPOINT+set}" ]; then
   [[ $CHECKPOINT =~ ^[0-9a-f]{32}$ ]] || refuse 'CHECKPOINT must be prepended as 32 lowercase hex'
+fi
+if [ -n "${OWNER+set}" ]; then
+  [[ $OWNER =~ ^[0-9a-f]{32}$ ]] || refuse 'OWNER must be prepended as 32 lowercase hex'
+  [ -n "${CHECKPOINT+set}" ] || refuse 'OWNER must be prepended only with CHECKPOINT'
 fi
 [ -n "${STATE+set}" ] || STATE=/var/lib/agents-cloud/service-agent
 case $STATE in
@@ -67,10 +92,11 @@ echo "database=$db"
 echo "state=$S"
 C=/etc/agents-cloud-services
 echo ===FILES
-python3 -I - "$S/identity.json" "$C/helper.json" "$C/smoke-profile.json" "${CHECKPOINT:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=260{print} END{if(NR>260)print "files_truncated="NR-260}'
+python3 -I - "$S/identity.json" "$C/helper.json" "$C/smoke-profile.json" "${CHECKPOINT:--}" "${OWNER:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=260{print} END{if(NR>260)print "files_truncated="NR-260}'
 import calendar, hashlib, json, os, re, stat, subprocess, sys, time
-identity_path, helper_path, profile_path, checkpoint = sys.argv[1:5]
+identity_path, helper_path, profile_path, checkpoint, owner_id = sys.argv[1:6]
 NOW = time.time()
+REFUSED = []  # fail-closed reasons: exit 3
 P = {
     'id': re.compile(r'[0-9a-f]{32}'), 'hex': re.compile(r'[0-9a-f]{64}'),
     'time': re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\.[0-9]{1,9})?(Z|[+-][0-9]{2}:[0-9]{2})'),
@@ -232,16 +258,23 @@ if ident is not None:
                   v(a.get('epoch'), 'int'), v(a.get('scope'), 'word'), v(a.get('ready'), 'bool'), v(a.get('accepted_at'), 'time'), v(a.get('valid_until'), 'time')))
         if isinstance(c, dict) and not isinstance(a, dict):
             pending_node = v(c.get('id'), 'id')
-print('pending_at_node=%s' % (pending_node or 'none'))
+if ident is None or not (isinstance(ident.get('node_id'), str) and P['id'].fullmatch(ident['node_id'])):
+    # Without the node's own identity there is no observation of its challenge: never `none`.
+    print('pending_at_node=unreadable')
+    REFUSED.append('identity_unreadable')
+else:
+    print('pending_at_node=%s' % (pending_node or 'none'))
 
 # --- protected captures and acceptances
 records = {}
+provenance_complete = False
 if ws is not None:
     d = os.path.join(ws, 'qualification-provenance')
     try:
         st = os.lstat(d)
         print('provenance_dir uid=%d mode=%o kind=%s' % (st.st_uid, stat.S_IMODE(st.st_mode), 'dir' if stat.S_ISDIR(st.st_mode) else 'not_a_directory'))
         names = sorted(os.listdir(d)) if stat.S_ISDIR(st.st_mode) else []
+        provenance_complete = stat.S_ISDIR(st.st_mode) and len(names) <= 1024
     except OSError as e:
         print('provenance_dir=unreadable %s' % type(e).__name__)
         names = []
@@ -325,22 +358,100 @@ else:
     print('newest_acceptance=none')
 
 # --- source capture selection for one checkpoint (E.4)
+def real_dir(path):
+    try:
+        return stat.S_ISDIR(os.lstat(path).st_mode)
+    except OSError:
+        return False
+
+
+def holds(base):
+    """Whether <base>/checkpoint-artifacts has this checkpoint's record or manifest directory (observe-ownership.sh)."""
+    for name in (checkpoint + '.ownership.json', checkpoint):
+        try:
+            os.lstat(os.path.join(base, 'checkpoint-artifacts', name))
+            return True
+        except OSError:
+            pass
+    return False
+
+
+def select_source():
+    """The checkpoint's store, its manifest, then the selection; a reason string when refused."""
+    if owner_id != '-':
+        owner, how = owner_id, 'prepended'
+    else:
+        candidates = ['root'] if holds(ws) else []
+        try:
+            owners = sorted(os.listdir(os.path.join(ws, 'fleet')))
+        except FileNotFoundError:
+            owners = []
+        except OSError as e:
+            print('fleet=unreadable %s' % type(e).__name__)
+            return 'fleet_unreadable'
+        if len(owners) > 2048:
+            return 'fleet_too_many_entries'
+        for o in owners:
+            if P['id'].fullmatch(o) and real_dir(os.path.join(ws, 'fleet', o)) and holds(os.path.join(ws, 'fleet', o)):
+                candidates.append(o)
+        if len(candidates) != 1:
+            kind = 'none' if not candidates else 'ambiguous'
+            print('checkpoint_store=%s checkpoint=%s candidates=%s' % (kind, checkpoint, ','.join(candidates[:16]) or 'none'))
+            return 'checkpoint_store_' + kind
+        owner, how = ('-' if candidates[0] == 'root' else candidates[0]), 'discovered'
+    if owner == '-':
+        print('checkpoint_store checkpoint=%s owner=none layout=root source=%s' % (checkpoint, how))
+        parts = ['checkpoint-artifacts', checkpoint]
+    else:
+        print('checkpoint_store checkpoint=%s owner=%s layout=fleet source=%s' % (checkpoint, owner, how))
+        parts = ['fleet', owner, 'checkpoint-artifacts', checkpoint]
+    for i in range(len(parts)):
+        if not real_dir(os.path.join(ws, *parts[:i + 1])):
+            print('manifest=unreadable not_a_directory %s' % '/'.join(parts[:i + 1]))
+            return 'manifest_unreadable'
+    _, mraw, manifest = load('manifest', os.path.join(ws, *parts + ['manifest.json']))
+    if manifest is None:
+        return 'manifest_unreadable'
+    gen, created = v(g(manifest, 'source', 'node_generation_sha256'), 'hex'), epoch(manifest.get('created_at'))
+    print('manifest checkpoint_matches=%s sha256=%s created_at=%s source_node_generation=%s' % (yn(manifest.get('checkpoint_id') == checkpoint),
+          hashlib.sha256(mraw).hexdigest(), v(manifest.get('created_at'), 'time'), gen))
+    disk_owner = g(manifest, 'source', 'disk_owner_operation_id')
+    print('manifest_owner disk_owner_operation_id=%s store_owner_matches=%s'
+          % (v(disk_owner, 'id'), 'root_store' if owner == '-' else yn(disk_owner == owner)))
+    if manifest.get('checkpoint_id') != checkpoint:
+        return 'manifest_checkpoint_mismatch'
+    if owner != '-' and disk_owner != owner:
+        return 'manifest_owner_mismatch'
+    if created is None or gen == 'invalid' or gen == 'none':
+        return 'manifest_source_invalid'
+    if not provenance_complete:
+        return 'provenance_incomplete'
+    if any('capture_error' in r or 'accepted_error' in r for r in rows):
+        return 'provenance_unreadable_record'
+    found = [r for r in accepted if r['generation'] == gen and r['lane_hash'] == gen and r['completed'] is not None
+             and r['completed'] <= created and r['accepted'] <= created + 5]
+    print('source_candidates=%d' % len(found))
+    if found:
+        s = max(found, key=lambda r: (r['completed'], r['id']))
+        print('source_challenge_id=%s source_provenance_sha256=%s completed_at=%s accepted_at=%s lane_helper=%s'
+              % (s['id'], s['provenance'], s['completed_at'], s['accepted_at'], s['lane_helper']))
+    else:
+        print('source_challenge_id=none')
+    return None
+
+
 if checkpoint != '-' and ws is not None:
-    _, mraw, manifest = load('manifest', os.path.join(ws, 'checkpoint-artifacts', checkpoint, 'manifest.json'))
-    if manifest is not None:
-        gen, created = v(g(manifest, 'source', 'node_generation_sha256'), 'hex'), epoch(manifest.get('created_at'))
-        print('manifest checkpoint_matches=%s sha256=%s created_at=%s source_node_generation=%s' % (yn(manifest.get('checkpoint_id') == checkpoint),
-              hashlib.sha256(mraw).hexdigest(), v(manifest.get('created_at'), 'time'), gen))
-        found = [r for r in accepted if created is not None and r['generation'] == gen and r['lane_hash'] == gen and r['completed'] is not None
-                 and r['completed'] <= created and r['accepted'] <= created + 5]
-        print('source_candidates=%d' % len(found))
-        if found:
-            s = max(found, key=lambda r: (r['completed'], r['id']))
-            print('source_challenge_id=%s source_provenance_sha256=%s completed_at=%s accepted_at=%s lane_helper=%s'
-                  % (s['id'], s['provenance'], s['completed_at'], s['accepted_at'], s['lane_helper']))
-        else:
-            print('source_challenge_id=none')
+    why = select_source()
+    if why:
+        print('source_selection=refused %s' % why)
+        REFUSED.append('source_' + why)
+elif checkpoint != '-':
+    REFUSED.append('source_workspace_invalid')
+if REFUSED:
+    print('files_refused=%s' % ','.join(REFUSED))
+    sys.exit(3)
 PY
+files_rc=${PIPESTATUS[0]}
 node=$(python3 -I -c 'import json,os,re,stat,sys
 n=None
 try:
@@ -382,3 +493,10 @@ SQL
 echo "rows_rc=${PIPESTATUS[0]}"
 fi
 date -u +%FT%TZ
+if [ "$files_rc" != 0 ] || [ -z "$node" ]; then
+  why=
+  [ "$files_rc" = 0 ] || why="files_exit=$files_rc"
+  [ -n "$node" ] || why="${why:+$why }node_id=unreadable"
+  echo "observation=refused $why"
+  exit 3
+fi

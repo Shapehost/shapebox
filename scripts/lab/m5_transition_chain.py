@@ -101,7 +101,7 @@ import time
 
 # Pinned G5/G7 payloads this driver composes (merged files; a test binds them).
 DELIVER_SHA256 = '7e20b2888c4ab8c1ef855cf30963939dad1f874cef15e2d01ff708e17c3c242b'
-OBSERVE_QUALIFICATION_SHA256 = 'bd8da50b8d1fb1304827e6ab6eec007869e2ab2fbad33ff16d45e3682b09f887'
+OBSERVE_QUALIFICATION_SHA256 = 'f3be11b79390d514109ca68936d6544e92194b2216058b29b26efd2becf19b89'
 # Prefixes of the UUID-pinned lab02 QGA runner and upload tool (fresh-cycle conventions).
 REAL_QGA_PREFIX = '47478b0b'
 REAL_UPLOAD_PREFIX = 'e0832e63'
@@ -379,11 +379,24 @@ def read_text(path, what):
 def recorded_inputs(c):
     """Pre-chain values, each from an earlier phase's recorded output."""
     out = {}
-    # E.4: source selection (observe-qualification.sh CHECKPOINT=<CHECKPOINT>).
-    lines = [l for l in read_text(c['source_selection_output'], 'E.4 source selection').splitlines()
-             if l.startswith('source_challenge_id=')]
+    # E.4: source selection (observe-qualification.sh CHECKPOINT=<CHECKPOINT>), from this
+    # checkpoint's fleet owner store and its own manifest, never a fail-closed output.
+    e4 = read_text(c['source_selection_output'], 'E.4 source selection').splitlines()
+    lines = [l for l in e4 if l.startswith('source_challenge_id=')]
     if len(lines) != 1:
         raise Refused('E.4 output must hold exactly one source_challenge_id line')
+    if any(l.startswith('observation=refused') or l.startswith('source_selection=refused') for l in e4):
+        raise Refused('E.4 output is a fail-closed observation (observation=refused)')
+    stores = [tokens(l) for l in e4 if l.startswith('checkpoint_store ')]
+    if len(stores) != 1 or stores[0].get('checkpoint') != c['checkpoint'] or stores[0].get('layout') != 'fleet' \
+            or not H32.fullmatch(stores[0].get('owner', '')):
+        raise Refused('E.4 output is not a selection for this checkpoint from its fleet owner store')
+    manifests = [l for l in e4 if l.startswith('manifest checkpoint_matches=')]
+    owners = [l for l in e4 if l.startswith('manifest_owner ')]
+    if len(manifests) != 1 or not manifests[0].startswith('manifest checkpoint_matches=yes ') \
+            or owners != ['manifest_owner disk_owner_operation_id=%s store_owner_matches=yes' % stores[0]['owner']]:
+        raise Refused("E.4 output's manifest is not this checkpoint's, owned by its store's owner")
+    out['source_owner'] = stores[0]['owner']
     t = tokens(lines[0])
     if not H32.fullmatch(t.get('source_challenge_id', '')) or not H64.fullmatch(t.get('source_provenance_sha256', '')):
         raise Refused('E.4 output has no selected source capture')

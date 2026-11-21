@@ -39,7 +39,7 @@ REQUIRED = {'observe-ownership.sh': {'CHECKPOINT': CP}, 'observe-holds.sh': {'MA
 STATE_M3 = '/var/lib/agents-cloud/service-agent'
 STATE_M5 = '/var/lib/agents-cloud/m5-desktop-runtime/service-agent'
 OWNER = 'ab' * 16
-OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
+OPTIONAL = {'observe-qualification.sh': {'DB': DBNAME, 'CHECKPOINT': CP, 'OWNER': OWNER, 'STATE': STATE_M5}, 'observe-holds.sh': {'DB': DBNAME},
             'observe-runtime.sh': {'OPERATION': CP}, 'observe-ownership.sh': {'OWNER': OWNER}}
 BAD_ID = ['', 'X', CP[:31], CP + '0', CP.upper(), 'c0' * 15 + 'g0', CP + ' x', CP + '\nx', "c0c0'; id", '../' + CP[3:]]
 BAD_DB = ['', 'ac_m3_', 'ac_m4_0123456789ab', 'ac_m3_0123456789AB', 'ac_m3_0123456789a', 'ac_m3_0123456789abc', 'postgres',
@@ -473,8 +473,11 @@ class SQLShape(Relocated):
             if Path(str(self.log) + '.sql').exists():
                 os.unlink(str(self.log) + '.sql')
             result = self.send('observe-qualification.sh', {})
-            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
             self.assertIn('cp_rows=skipped (node_id unreadable)', result.stdout)
+            self.assertIn('pending_at_node=unreadable\n', result.stdout)
+            self.assertNotIn('pending_at_node=none', result.stdout)
+            self.assertTrue(result.stdout.endswith('observation=refused files_exit=3 node_id=unreadable\n'), result.stdout)
             self.assertFalse(Path(str(self.log) + '.sql').exists(), node)
 
     def test_database_rows_are_bounded(self):
@@ -488,7 +491,9 @@ class SQLShape(Relocated):
         self.assertEqual(rows[-1], 'rows_truncated=882')
 
 
-class Qualification(Relocated):
+class QualificationFixture(Relocated):
+    """Node state, helper processes and the root workspace's qualification-provenance."""
+
     def setUp(self):
         super().setUp()
         self.now = time.time()
@@ -545,6 +550,21 @@ class Qualification(Relocated):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('Traceback', result.stdout)
         self.assertNotIn(SECRET, result.stdout)
+        self.assertNotIn('refused', result.stdout)
+        return result.stdout
+
+    def run_refused(self, values=None, why=None):
+        """Exit 3: observed, fail-closed; no selection and no `pending_at_node=none` it cannot back."""
+        result = self.send('observe-qualification.sh', values or {})
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertRegex(result.stdout, r'\nobservation=refused [a-z_=0-9 ]+\n$')
+        if why is not None:
+            self.assertIn('source_selection=refused %s\n' % why, result.stdout)
+            self.assertIn('files_refused=source_%s\n' % why, result.stdout)
+            self.assertTrue(result.stdout.endswith('observation=refused files_exit=3\n'), result.stdout)
+            self.assertNotRegex(result.stdout, r'(?m)^source_(candidates|challenge_id)=')
         return result.stdout
 
     def line(self, out, prefix):
@@ -552,6 +572,8 @@ class Qualification(Relocated):
         self.assertEqual(len(found), 1, (prefix, out))
         return found[0]
 
+
+class Qualification(QualificationFixture):
     def test_configuration_identity_and_executables_without_secrets(self):
         out = self.run_ok()
         self.assertIn('resume_retirement_policy version=2 historical_helper_sha256=%s historical_provenance_sha256=empty '
@@ -621,7 +643,8 @@ class Qualification(Relocated):
             else:
                 self.write(ident, json.dumps({'node_id': NODE, 'pad': 'x' * (1 << 20)}))
             self.forget_sql()
-            out = self.run_ok()
+            out = self.run_refused()
+            self.assertIn('pending_at_node=unreadable\n', out, kind)
             self.assertIn(expected, out, kind)
             self.assertIn('cp_rows=skipped (node_id unreadable)', out, kind)
             self.assertFalse(Path(str(self.log) + '.sql').exists(), kind)
@@ -684,10 +707,12 @@ class Qualification(Relocated):
     def test_workspace_must_be_a_clean_absolute_path(self):
         for ws in ('relative/ws', str(self.ws) + '/../x', str(self.ws) + '/', '/', str(self.ws) + ' x', 17, None):
             self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': ws}))
-            out = self.run_ok({'CHECKPOINT': CP})
+            out = self.run_refused({'CHECKPOINT': CP})
             self.assertIn('workspace=invalid', out)
+            self.assertIn('files_refused=source_workspace_invalid\n', out)
             self.assertNotIn('provenance_dir', out)
             self.assertNotIn('manifest', out)
+            self.assertNotIn('source_challenge_id', out)
 
     def test_source_selection_for_a_checkpoint(self):
         created = self.now - 600
@@ -714,6 +739,152 @@ class Qualification(Relocated):
         self.capture('a' * 32, self.now - 100, self.now - 95)
         out = self.run_ok()
         self.assertNotRegex(out, r'(?m)^(source_|manifest )')
+
+
+
+class FleetSourceSelection(QualificationFixture):
+    """E.4 on the installed helper's layout (the W3 stop): the checkpoint lives in its fleet owner's store.
+
+    PersistentFleet.manager (internal/hostruntime/fleet.go) gives the machine's manager the
+    workspace <ws>/fleet/<owner>, where <owner> is the routing record's owner, the create
+    operation and the manifest's source.disk_owner_operation_id; the manager's checkpoint
+    store is <its workspace>/checkpoint-artifacts and the store keeps <CK>/manifest.json
+    and <CK>.ownership.json there (internal/checkpoint/store.go). The fleet keeps one
+    <operation>.json routing record per operation in <ws>/fleet. Qualification provenance
+    stays in the root workspace. IDs are W3's (docs/reports/m5-lab02-w3-2026-11-21.md).
+    """
+    OWNER = '8f361c2ee9ed1fe61c872cf6a80e5748'    # create operation = disk owner = fleet owner
+    CK = 'bd04633b65bb4f867418af627356ca3b'
+    MACHINE = 'af63683a885a11cfe24e99bbc239c1b1'
+    SUSPEND = '0b5a411dff0811f9f4a98ee4d85f87d2'
+    OTHER = 'cd' * 16
+
+    def setUp(self):
+        super().setUp()
+        self.fleet = self.ws / 'fleet'
+        self.fleet.mkdir(mode=0o700)
+        self.write(self.fleet / (self.OWNER + '.json'), go_json({
+            'runtime_uid': 200000, 'runtime_gid': 200000, 'version': 1, 'owner': self.OWNER, 'operation_id': self.OWNER,
+            'command_sha256': '1' * 64, 'network_mode': 'restricted_ipv4_egress', 'profile_sha256': '2' * 64}))
+        (self.fleet / self.OTHER).mkdir(mode=0o700)   # another owner's workspace, without this checkpoint
+        self.created = self.now - 600
+        _, self.gen = self.capture('a' * 32, self.created - 1770, self.created - 1765)
+        self.src, _ = self.capture('b' * 32, self.created - 351, self.created - 350)
+        self.store = self.fleet / self.OWNER / 'checkpoint-artifacts'
+
+    def fleet_manifest(self, owner=None, store=None, disk_owner=None, checkpoint=None):
+        store = store or self.store
+        doc = {'kind': 'full', 'version': 1, 'checkpoint_id': checkpoint or self.CK, 'source': {
+            'disk_owner_operation_id': disk_owner or owner or self.OWNER, 'artifact_policy_id': 'p', 'network_mode': 'restricted_ipv4_egress',
+            'project_id': '88f39e60f7d97d299acd73f423fd029e', 'machine_id': self.MACHINE, 'generation': 2,
+            'assignment_id': '7872556a304faff9d45491206aefe34f', 'assignment_epoch': 1, 'node_id': NODE,
+            'node_generation_sha256': self.gen, 'start_operation_id': owner or self.OWNER, 'start_command_sha256': '1' * 64,
+            'suspend_operation_id': self.SUSPEND, 'suspend_command_sha256': '3' * 64},
+            'created_at': iso(self.created)}
+        for d in (store, store / self.CK):
+            d.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.write(store / self.CK / 'manifest.json', go_json(doc))
+        self.write(store / (self.CK + '.ownership.json'), go_json({'version': 1, 'checkpoint_id': self.CK, 'note': 'OWN-' + SECRET}) + b'\n')
+        for name in ('root.ext4', 'data.ext4', 'memory.bin', 'state.bin'):
+            self.write(store / self.CK / name, 'ART-' + SECRET)
+        return hashlib.sha256(go_json(doc)).hexdigest()
+
+    def test_the_w3_layout_selects_from_the_fleet_owner_store(self):
+        digest = self.fleet_manifest()
+        self.capture('c' * 32, self.created + 60, self.created + 61)   # the renewal after the suspend
+        out = self.run_ok({'CHECKPOINT': self.CK})
+        self.assertIn('checkpoint_store checkpoint=%s owner=%s layout=fleet source=discovered\n' % (self.CK, self.OWNER), out)
+        self.assertIn('manifest checkpoint_matches=yes sha256=%s ' % digest, out)
+        self.assertIn('manifest_owner disk_owner_operation_id=%s store_owner_matches=yes\n' % self.OWNER, out)
+        self.assertIn('source_candidates=2\n', out)
+        self.assertEqual(self.line(out, 'source_challenge_id='),
+                         'source_challenge_id=%s source_provenance_sha256=%s completed_at=%s accepted_at=%s lane_helper=%s'
+                         % ('b' * 32, self.src, iso(self.created - 351), iso(self.created - 350), HELPER_A))
+        self.assertNotIn('manifest=unreadable', out)
+        self.assertNotIn(self.OTHER, out)
+        # The same output with OWNER prepended, apart from how the store was found.
+        out2 = self.run_ok({'CHECKPOINT': self.CK, 'OWNER': self.OWNER})
+        self.assertIn('checkpoint_store checkpoint=%s owner=%s layout=fleet source=prepended\n' % (self.CK, self.OWNER), out2)
+        self.assertEqual(self.line(out2, 'source_challenge_id='), self.line(out, 'source_challenge_id='))
+        # The pinned bd8da50b payload read only the root store: here it found nothing (W3's E.4).
+        self.assertFalse((self.ws / 'checkpoint-artifacts').exists())
+
+    def test_a_renewal_after_the_suspend_never_becomes_the_source(self):
+        # W3 resume rule: re-observing later selects the newest capture completed before created_at,
+        # however many renewals completed since.
+        self.fleet_manifest()
+        first = self.line(self.run_ok({'CHECKPOINT': self.CK}), 'source_challenge_id=')
+        for i in range(6):
+            self.capture('%032x' % (0xe0 + i), self.created + 1 + 870 * i, self.created + 2 + 870 * i)
+        out = self.run_ok({'CHECKPOINT': self.CK})
+        self.assertEqual(self.line(out, 'source_challenge_id='), first)
+        self.assertIn('newest_acceptance challenge=%032x ' % (0xe0 + 5), out)
+
+    def test_discovery_refuses_none_or_several_stores(self):
+        self.run_refused({'CHECKPOINT': self.CK}, 'checkpoint_store_none')
+        self.assertIn('checkpoint_store=none checkpoint=%s candidates=none\n' % self.CK, self.run_refused({'CHECKPOINT': self.CK}))
+        self.fleet_manifest()
+        self.fleet_manifest(store=self.fleet / self.OTHER / 'checkpoint-artifacts', disk_owner=self.OWNER)
+        out = self.run_refused({'CHECKPOINT': self.CK}, 'checkpoint_store_ambiguous')
+        self.assertIn('checkpoint_store=ambiguous checkpoint=%s candidates=%s,%s\n' % (self.CK, self.OWNER, self.OTHER), out)
+        self.assertNotIn('manifest', out)
+        shutil.rmtree(str(self.fleet / self.OTHER / 'checkpoint-artifacts'))
+        # A root store holding the same checkpoint is a second candidate too.
+        (self.ws / 'checkpoint-artifacts' / self.CK).mkdir(parents=True)
+        out = self.run_refused({'CHECKPOINT': self.CK}, 'checkpoint_store_ambiguous')
+        self.assertIn('candidates=root,%s\n' % self.OWNER, out)
+        shutil.rmtree(str(self.ws / 'checkpoint-artifacts'))
+        # A symlinked owner directory is never a candidate, and a prepended one is not followed.
+        os.rename(str(self.fleet / self.OWNER), str(self.root / 'moved'))
+        os.symlink(str(self.root / 'moved'), str(self.fleet / self.OWNER))
+        self.run_refused({'CHECKPOINT': self.CK}, 'checkpoint_store_none')
+        out = self.run_refused({'CHECKPOINT': self.CK, 'OWNER': self.OWNER}, 'manifest_unreadable')
+        self.assertIn('manifest=unreadable not_a_directory fleet/%s\n' % self.OWNER, out)
+
+    def test_a_prepended_owner_must_hold_the_checkpoint_and_be_its_disk_owner(self):
+        self.fleet_manifest()
+        out = self.run_refused({'CHECKPOINT': self.CK, 'OWNER': self.OTHER}, 'manifest_unreadable')
+        self.assertIn('checkpoint_store checkpoint=%s owner=%s layout=fleet source=prepended\n' % (self.CK, self.OTHER), out)
+        self.assertIn('manifest=unreadable not_a_directory fleet/%s/checkpoint-artifacts\n' % self.OTHER, out)
+        # A store whose manifest names another disk owner is not this owner's checkpoint.
+        self.fleet_manifest(disk_owner=self.OTHER)
+        out = self.run_refused({'CHECKPOINT': self.CK}, 'manifest_owner_mismatch')
+        self.assertIn('manifest_owner disk_owner_operation_id=%s store_owner_matches=no\n' % self.OTHER, out)
+        self.fleet_manifest(checkpoint='9' * 32)
+        out = self.run_refused({'CHECKPOINT': self.CK}, 'manifest_checkpoint_mismatch')
+        self.assertIn('manifest checkpoint_matches=no ', out)
+
+    def test_an_incomplete_provenance_listing_refuses_the_selection(self):
+        self.fleet_manifest()
+        os.mkfifo(str(self.prov / ('d' * 32 + '.capture.json')))
+        self.run_refused({'CHECKPOINT': self.CK}, 'provenance_unreadable_record')
+        os.unlink(str(self.prov / ('d' * 32 + '.capture.json')))
+        for i in range(1021):   # 1025 names: the payload reads only the first 1024 by name
+            self.write(self.prov / ('%032x.junk' % i), 'x')
+        self.run_refused({'CHECKPOINT': self.CK}, 'provenance_incomplete')
+
+    def test_default_state_on_the_m5_installation_fails_closed(self):
+        # The #529 hazard: the M5 node has no M3 state, so the default STATE reads no identity.
+        self.fleet_manifest()
+        os.unlink(str(self.at(STATE_M3 + '/identity.json')))
+        self.write(self.at(STATE_M5 + '/identity.json'), json.dumps({'node_id': NODE, 'key_pem': SECRET, 'qualification': {
+            'challenge': self.challenge('1' * 32, 1, -900), 'accepted': self.accepted('1' * 32, 1, -890)}}))
+        out = self.run_refused({'CHECKPOINT': self.CK})
+        self.assertIn('identity=unreadable FileNotFoundError\n', out)
+        self.assertIn('pending_at_node=unreadable\n', out)
+        self.assertNotIn('pending_at_node=none', out)
+        self.assertIn('files_refused=identity_unreadable\n', out)
+        self.assertTrue(out.endswith('observation=refused files_exit=3 node_id=unreadable\n'), out)
+        # The selection itself is still printed: only the identity part failed.
+        self.assertIn('source_challenge_id=%s ' % ('b' * 32), out)
+        out = self.run_ok({'CHECKPOINT': self.CK, 'STATE': STATE_M5})
+        self.assertIn('pending_at_node=none\n', out)
+        self.assertIn('source_challenge_id=%s ' % ('b' * 32), out)
+
+    def test_owner_needs_checkpoint(self):
+        result = self.send('observe-qualification.sh', {'OWNER': self.OWNER})
+        self.assert_refused(result, 'OWNER must be prepended only with CHECKPOINT')
+        self.assertEqual(self.calls(), '')
 
 
 def ownership_v1(phase='source_exited', revision=1, resume=None):

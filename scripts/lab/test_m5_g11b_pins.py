@@ -10,7 +10,8 @@ Mac, against their pins (the runbook's D.1 `TOOL_SHA`, `DT`, `HT` and every
 - each group's gap row names G11b's merge and every merge that last changed
   its files (the reviewed bytes), as the G11a, G16 and G19 gap rows do;
 - the only placeholders left in the table are the five G10 rows, which the r4
-  pin PR fills after W5 (runbook M.1).
+  pin PR fills after W5 (runbook M.1), and the AWAITING_PINS rows of a merged
+  fix whose pins PR has not merged yet (no window starts until it has).
 
 The test is its own file so that pinning does not change any pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -70,6 +71,14 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
             '`scripts/lab/m5_lab02/teardown-run.sh`', '`scripts/lab/m5_lab02/teardown-observe.sh`',
             '`scripts/lab/test_m5_lab02_teardown.py`')
 
+# Rows changed by the W3 E.4 stop fixes (observe-qualification.sh fleet store, fail closed).
+# Their pins PR fills them from that merge, updates G11B_FILES' merges and empties this set.
+AWAITING_PINS = frozenset({
+    'scripts/lab/m5_lab02/observe-qualification.sh', 'scripts/lab/m5_lab02/README.md',
+    'scripts/lab/test_m5_lab02_observe.py', 'scripts/lab/m5_transition_chain.py',
+    'scripts/lab/test_m5_transition_chain.py', 'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py',
+})
+
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 
 
@@ -104,12 +113,18 @@ def check(text, root):
         raise AssertionError('G11b pin rows missing: %s' % missing)
     for path in sorted(G11B_FILES):
         value = rows[path]
+        if path in AWAITING_PINS:
+            if value != PLACEHOLDER:
+                raise AssertionError('%s: filled; remove it from AWAITING_PINS in the pins PR' % path)
+            continue
         if not re.fullmatch(r'[0-9a-f]{64}', value):
             raise AssertionError('%s: pin is not a full SHA-256: %r' % (path, value))
         actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
         if value != actual:
             raise AssertionError('%s: pin %s != file %s' % (path, value, actual))
     for path, (gap, merge) in sorted(G11B_FILES.items()):
+        if path in AWAITING_PINS:
+            continue
         row = gap_row(text, gap)
         if 'at `%s` (G11b)' % G11B_MERGE not in row:
             raise AssertionError('%s gap row does not name the G11b merge %s' % (gap, G11B_MERGE))
@@ -118,8 +133,9 @@ def check(text, root):
     if 'pins at `%s`' % G11B_MERGE not in gap_row(text, 'G11b'):
         raise AssertionError('G11b gap row does not name merge %s' % G11B_MERGE)
     left = [line for line in pin_section(text).splitlines() if PLACEHOLDER in line and line.startswith('| ')]
-    others = [line for line in left if not any(line.startswith('| %s (G10' % name) for name in G10_ROWS)]
-    if others or len(left) != len(G10_ROWS):
+    others = [line for line in left if not any(line.startswith('| %s (G10' % name) for name in G10_ROWS)
+              and not any(line.startswith('| `%s` ' % path) for path in AWAITING_PINS)]
+    if others or len(left) != len(G10_ROWS) + len(AWAITING_PINS):
         raise AssertionError('placeholders other than the five G10 rows: %s' % (others or left))
 
 
@@ -150,7 +166,7 @@ class G11bPins(unittest.TestCase):
 
     def test_one_hex_digit_changed_in_any_pin_fails(self):
         rows = pin_rows(self.text)
-        for path in G11B_FILES:
+        for path in sorted(set(G11B_FILES) - AWAITING_PINS):
             value = rows[path]
             start, end = self.row_span(path)
             row = self.text[start:end]
@@ -165,7 +181,7 @@ class G11bPins(unittest.TestCase):
 
     def test_placeholder_or_missing_row_fails(self):
         rows = pin_rows(self.text)
-        for path in G11B_FILES:
+        for path in sorted(set(G11B_FILES) - AWAITING_PINS):
             start, end = self.row_span(path)
             row = self.text[start:end]
             text = self.text[:start] + row.replace('`%s`' % rows[path], '`%s`' % PLACEHOLDER) + self.text[end:]
@@ -188,12 +204,12 @@ class G11bPins(unittest.TestCase):
             check(filled.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
 
     def test_wrong_merge_fails(self):
-        for gap in sorted({gap for gap, _ in G11B_FILES.values()}):
+        for gap in sorted({gap for p, (gap, _) in G11B_FILES.items() if p not in AWAITING_PINS}):
             row = gap_row(self.text, gap)
             wrong = row.replace('at `%s` (G11b)' % G11B_MERGE, 'at `deadbeef` (G11b)')
             with self.assertRaisesRegex(AssertionError, '%s gap row does not name the G11b merge' % gap):
                 check(self.text.replace(row, wrong), ROOT)
-            for merge in sorted({m for g, m in G11B_FILES.values() if g == gap and m != G11B_MERGE}):
+            for merge in sorted({m for p, (g, m) in G11B_FILES.items() if g == gap and m != G11B_MERGE and p not in AWAITING_PINS}):
                 wrong = row.replace('(merged `%s`' % merge, '(merged `0123abcd`')
                 with self.assertRaisesRegex(AssertionError, 'does not name merge %s' % merge, msg=(gap, merge)):
                     check(self.text.replace(row, wrong), ROOT)
@@ -203,6 +219,16 @@ class G11bPins(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'G11b gap row does not name merge'):
             check(self.text.replace(row, row.replace('pins at `%s`' % G11B_MERGE, 'pins at `7dd263e9`')), ROOT)
 
+    def test_awaiting_rows_are_exactly_the_placeholders(self):
+        # A filled AWAITING_PINS row (the pins PR forgot this set) and an unlisted placeholder both fail.
+        rows = pin_rows(self.text)
+        for path in sorted(AWAITING_PINS):
+            self.assertEqual(rows[path], PLACEHOLDER, path)
+            start, end = self.row_span(path)
+            filled = self.text[:start] + self.text[start:end].replace(PLACEHOLDER, '0' * 64) + self.text[end:]
+            with self.assertRaisesRegex(AssertionError, 'remove it from AWAITING_PINS', msg=path):
+                check(filled, ROOT)
+
     def test_a_changed_file_byte_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -210,7 +236,7 @@ class G11bPins(unittest.TestCase):
                 (root / path).parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(str(ROOT / path), str(root / path))
             check(self.text, root)
-            for path in sorted(G11B_FILES):
+            for path in sorted(set(G11B_FILES) - AWAITING_PINS):
                 target = root / path
                 original = target.read_bytes()
                 for offset in (0, len(original) // 2, len(original) - 1):

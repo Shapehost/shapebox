@@ -605,6 +605,11 @@ output's `state=` line is `/var/lib/agents-cloud/m5-desktop-runtime/service-agen
 its `database=` line is the `cp-prepare` database, and its `node_id=` line is
 NODE. Any other output is a stop before the step that needs it (read-only;
 nothing to settle). (W2 review, PR #529.)
+Since the [W3 E.4 stop fixes](#w3-e4-stop-fixes-21-november) the payload also
+fails closed: with no readable identity it prints `pending_at_node=unreadable`
+(never `none`), and a call that cannot observe what it was asked for ends with
+an `observation=refused …` line and exit 3. Every hand-run call also passes
+only with QGA `exitcode` 0 and no `observation=refused` line.
 
 ### A. Pre-checks (every window)
 
@@ -1228,19 +1233,42 @@ E.4. Suspend (the checkpoint):
 
 ```bash
 "$V" user suspend "${C[@]}" --state-dir "$P/state-operator" --request m5-$DAY-suspend-1 --project <TARGET> --machine <MACHINE> > "$E/suspend-1.json"
-"$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --machine <MACHINE> > "$E/checkpoint-1.json"
+"$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --checkpoint <CHECKPOINT> > "$E/checkpoint-1.json"   # CHECKPOINT from suspend-1.json
 ```
 
 Pass: the operation succeeds; `observe-runtime.sh` [G5] shows no VMM for the
 machine; `observe-holds.sh` [G5] shows the checkpoint reservation held.
-`CHECKPOINT` is the checkpoint ID. Then run `observe-qualification.sh` again
-with the checkpoint prepended, which makes the payload print the selection as
-one `source_challenge_id=` line (the G14 driver reads exactly that line from
-this `output.txt`):
+`CHECKPOINT` is the checkpoint ID: the suspend's checkpoint, which
+`vmctl user checkpoint` needs as `--checkpoint` (without it vmctl refuses
+`checkpoint ID required`, `internal/userclient/client.go:309-311`). `OWNER` is
+`checkpoint-1.json`'s `suspend_receipt.manifest.source.disk_owner_operation_id`:
+the create operation, and the fleet owner whose workspace
+`<workspace>/fleet/<OWNER>` holds the checkpoint store
+(`internal/hostruntime/fleet.go`, `PersistentFleet.manager`). Then run
+`observe-qualification.sh` again with the checkpoint prepended, which makes the
+payload print the selection as one `source_challenge_id=` line (the G14 driver
+reads exactly that line from this `output.txt`):
 
 ```bash
 compose "$E/qual-e4.sh" "$X5/observe-qualification.sh" "${OQ[@]}" CHECKPOINT=<CHECKPOINT>; send "$E/qual-e4" "$E/qual-e4.sh"
 ```
+
+The payload finds the manifest in the one store that holds the checkpoint:
+`<workspace>/fleet/<owner>/checkpoint-artifacts/<CHECKPOINT>/manifest.json` on
+the installed fleet (or the unowned `<workspace>/checkpoint-artifacts`; no M5
+step uses it). Pass, in addition to the `OQ` lines [above](#phases) and exit 0:
+- `checkpoint_store checkpoint=<CHECKPOINT> owner=<OWNER> layout=fleet source=discovered`,
+  with `OWNER` as above;
+- `manifest checkpoint_matches=yes …` and
+  `manifest_owner disk_owner_operation_id=<OWNER> store_owner_matches=yes`;
+- exactly one `source_challenge_id=` line.
+
+`checkpoint_store=none` or `=ambiguous`, any `source_selection=refused` line
+(no store, an unreadable or mismatched manifest, an incomplete provenance
+listing) or exit 3 is a stop before F (read-only; nothing to settle). Do not
+prepend `OWNER=` to get past a refusal: it skips the uniqueness check.
+W3 stopped here on 21 November (checkpoint `bd04633b…`); it resumes as in
+[W3 resume from E.4](#w3-resume-from-e4-same-checkpoint-bd04633b).
 
 Select the source capture: the newest capture whose lane generation hash
 equals the manifest's `source.node_generation_sha256`, whose capture completed
@@ -1431,7 +1459,11 @@ deliver deliver-dispose MODE=deliver WORK=dispose GATE=h6c NODE_SHA=<HELPER_A> N
 
 Pass: receipt `command_exit: 0`; `observe-holds.sh` shows the attempt copy
 released and the source checkpoint still held; `vmctl user checkpoint` shows
-`resume_retryable` and the machine `suspended`/`suspended`.
+`resume_retryable` and the machine `suspended`/`suspended`:
+
+```bash
+"$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --checkpoint <CHECKPOINT> > "$E/checkpoint-f5.json"
+```
 
 ### G. Close W3
 
@@ -1630,7 +1662,7 @@ recorded values only:
 | `helper_b`, `artifact_policy_id` | `HELPER_B` (B.2), `POLICY_B` (H.4) |
 | `delivery_tool_sha256`, `delivery_day` | `DT`, `DAY_D` (F.0) |
 | `policy_input`, `policy_response` | `$P/policy.json` and `$E/policy.json` of I.1 |
-| `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line) |
+| `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line; the driver also requires one `checkpoint_store checkpoint=<checkpoint> … layout=fleet` line, `manifest checkpoint_matches=yes` and the owner-matching `manifest_owner` line, and refuses a fail-closed output). After the W3 stop: the resumed window's `qual-e4r/output.txt` ([W3 resume](#w3-resume-from-e4-same-checkpoint-bd04633b)) |
 | `handoff_stage_output`, `handoff_run_output` | H.1's seal and H.2's run `output.txt` (`NODE_UNIT_B`, a completed handoff) |
 | `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt` (measured, passing) |
 | `launch_allowance_s` | the W5 approval's value |
@@ -1682,7 +1714,7 @@ operation and `TRANSITION_SHA` from `summary.json`.
 What the driver does at each step (the commands are the ones G5, G6 and G7
 define; none is typed by hand):
 
-- **S0.** `vmctl user checkpoint --checkpoint CHECKPOINT` (read-only): the F.5
+- **S0.** `vmctl user checkpoint --project TARGET --checkpoint CHECKPOINT` (read-only): the F.5
   `resume_retryable` `retry_ownership` (version 2, one or more retired
   attempts, no resume) and the E.4 manifest (`suspend_receipt.manifest`); its
   `source.node_id` is the node.
@@ -1790,7 +1822,7 @@ the stop table and r4 say the same.
    canceled command as an ordinary admission: `replayed=true`, no error
    (`TestTransitionCancelLeavesReplayAndIncompleteAttempt`, PR #508). Never
    derive a command hash or a delivery from it. The state is in
-   `vmctl user checkpoint` (`resume_retryable` after a cancel) and in the
+   `vmctl user checkpoint --checkpoint <CHECKPOINT>` (`resume_retryable` after a cancel) and in the
    cancellation record (`observe-holds.sh` `TRANSITION-CANCELLATIONS`).
 5. **No new chain in this M5 run (R4).** This is the driver's rule:
    `previous_runs_allow` refuses any run after a run that sent an admission.
@@ -2151,7 +2183,7 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | G14 driver stopped before I.2 (`settlement=none`: stale or pending target, clock, boot, checkpoint, W5 no-go) | nothing that changes state was sent | none; a new run once the precondition holds (for a stale target, after the next renewal) |
 | I.2–I.3 refused, preparation expired, or the driver stopped before I.4 on a deadline (`before_admission`) | no admission, nothing launched | a new preparation is allowed after review (a new driver run with `--after-review`: new request names), with new evidence on the then-newest target challenge |
 | I.2/I.3 delivery uncertain (`delivery_uncertain_before_admission`) | no admission; wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` once after inspection, never a second delivery of the same work; then as the row above |
-| I.4 uncertain (`admission_uncertain`: vmctl timeout, non-zero exit, unparsable reply) | an admission may exist | never admit again; after review, `vmctl user checkpoint` (read-only) shows whether it exists: `resume_retryable` means no live admission (none was made, or one was canceled: the cancellation record in `observe-holds.sh` says which; a replay of the request still returns a canceled command and is not authority, O3) (then as the `before_admission` row, but no new chain after a canceled one), `transitioning` means it exists (a replay of the same request name returns the same admission, never a second one; its `command_sha256` comes from that replay through `vmctl checkpoint command-hash`); then as the next row |
+| I.4 uncertain (`admission_uncertain`: vmctl timeout, non-zero exit, unparsable reply) | an admission may exist | never admit again; after review, `vmctl user checkpoint --checkpoint <CHECKPOINT>` (read-only) shows whether it exists: `resume_retryable` means no live admission (none was made, or one was canceled: the cancellation record in `observe-holds.sh` says which; a replay of the request still returns a canceled command and is not authority, O3) (then as the `before_admission` row, but no new chain after a canceled one), `transitioning` means it exists (a replay of the same request name returns the same admission, never a second one; its `command_sha256` comes from that replay through `vmctl checkpoint command-hash`); then as the next row |
 | driver stopped between I.4 and I.5 (a deadline after an overrun of the I.4 or command-hash bound, or a clock anomaly), the command hash failed after a fresh admission, or I.5 refused before the node CLI ran (`admitted_not_launched`) | admitted transition (checkpoint `transitioning`), no launch grant. If I.5 reached the node CLI (the `launch_uncertain` path), a node delivery record without authority may exist. If the CP issued the launch preparation (`preparation_issued`), the helper may hold an in-memory launch preparation session until its `expires_at`. Nothing durable on the helper | **Settlement (G18): `vmctl user checkpoint-transition-cancel`**, once, after review and its own M5-H6(e) `go`: `--project`, `--machine`, a new `--request` name and an `--input-file` holding exactly `{"checkpoint_id": "<CHECKPOINT>", "command_sha256": "<admitted command hash>", "acknowledge_closed_unrun": true}` (the acknowledgement is required: an admitted transition closed without ever running is an explicit, typed decision, design Q11 (b)). The CP proves from its own rows, under the node row lock that every launch grant also takes first, that the attempt has **no** launch grant row (of the attempt or of any lifecycle operation), **no** command receipt and no lifecycle row; it then restores the exact pre-admission machine, reservation and checkpoint (`resume_retryable`, recorded at I.4), releases the target-copy debt, closes the admission's operation as `canceled` and records the cancellation (migration 0068 re-proves this and refuses every later grant). The helper writes nothing durable before a launch grant; the node may keep a delivery record (step 3 below). Expect `{"cancellation":{"outcome":"canceled_never_authorized",...},"replayed":false}`; a replay of the same request returns the same record. Refusals are typed (`reason` in the error): `transition_launch_authorized` (a grant row exists: launch delivery is uncertain, so this is the `launch_uncertain` row, never a cancel), `transition_command_received`, `transition_lifecycle_started`, `transition_not_admitted`, `transition_selection_changed` (wrong hash), `transition_admission_changed`, `transition_admission_unrecorded` (admitted by a CP older than 0068), `transition_reboot_fenced`, `transition_cancel_acknowledgement_required`; on any refusal stop and escalate. Do **not** request `checkpoint-transition-terminal` `never_launched`: the CP would accept it, but the helper cannot complete it for a resume it never saw (no fleet entry, `checkpoint_transition_never.go:31-38`; no `transition-resume-intent` record, `checkpoint_transition_never_linux.go:177`). After the cancel the node launch endpoints answer the canceled command with `transition_canceled`. Then, in order ([after a G18 cancellation](#after-a-g18-cancellation)): (1) when `preparation_issued` is true, wait until `observe-holds.sh` shows lab02's clock past the attempt's `launch_preparation_expires_at` (at most `canceled_at` + 9 min) before anything else on lab02's node or helper (O1); (2) one discard delivery of the canceled hash, pass `tool_exit=1` with `receipt_stage=restored`, `daemon_restored=true`, `command_exit=1` and exactly the `ErrTransitionCanceled` line in `error.txt` (R2; anything else: the next row); (3) a replay of the admission request is not authority (O3); (4) no new chain in this M5 run (R4: the driver refuses one under any work root; M5's transition is not proven); (5) teardown is outside r4, which refuses a database with a cancellation at plan (R3: escalation, no M5-H6(h)). Decision on a late I.5: none in M5. Do not reboot lab02 |
 | discard delivery after a cancel did not pass (`discard_failed`: any result but the pass of step 2 above) | canceled admission. A node delivery record of the canceled command may remain: it refuses any other command for that checkpoint on the node, and counts toward its 16-record bound. Wrapper receipt kept | never resend it. A `refused:` (deliver.sh exit 2) changed nothing: one new run of the same delivery after review. An uncertain result (QGA error, timeout, no `receipt_stage=restored` with `daemon_restored=true`): `deliver.sh MODE=recover GATE=recover WORK=discard-r<N>` once, after inspection. A finished run (`receipt_stage=restored`, `daemon_restored=true`) with any other `error.txt` or exit is not recoverable by `MODE=recover` (it refuses a restored receipt): escalate with the receipt. `transition selection changed` in `error.txt` means the node holds a record of another command for the checkpoint: escalate. In every case no transition follows (no new chain), and r4 refuses the database (escalation) |
 | I.5 uncertain (`launch_uncertain`: no receipt, lost reply, a failed launch delivery) | admitted transition, launch unknown | never resend by itself. After review, one new wrapper run of the **same** checkpoint and command hash: it is lookup-only if the node journaled the launch (`flushTransitionResume`, lookup when the intent is saved), but a **fresh launch** if I.5 never reached the node CLI, and the helper refuses that once `valid_until` has passed: then, if the attempt never obtained a launch grant, it is the `admitted_not_launched` row (`checkpoint-transition-cancel`, G18, with its wait and discard delivery: a node record is likely on this path); the CP refuses the cancel with `transition_launch_authorized` when a grant row exists. With a launch record and no running result: `checkpoint-transition-terminal`/`-ambiguous` (repair or no-delivery with the node's retained expired grant) and the disposal phases ([execution doc](../checkpoint-transition-execution.md#explicit-transition-recovery-transport)). G1 fixed the vmctl disposal admissions. r4 does not tear down a lineage settled this way: the helper's shutdown still reports recovery (exit status 1), which r4 refuses at step 02 (M.0); the teardown after it is its own review decision |
@@ -2234,7 +2266,10 @@ The dependencies allow parallel dispatch:
   identity is unreadable, and refuse a missing `STATE` once the CP database is
   `ac_m5_*`. It changes the G5 pin, the G14 driver's
   `OBSERVE_QUALIFICATION_SHA256` and the G11b pins test, so it needs its own
-  reviewed PR. Do not merge it inside W3–W5.
+  reviewed PR. Do not merge it inside W3–W5. **Done in the
+  [W3 E.4 stop fixes](#w3-e4-stop-fixes-21-november)** (`pending_at_node=unreadable`
+  and exit 3), between windows, after W3 stopped at E.4 before any F step. The
+  missing-`STATE` refusal was not added: the fail-closed identity covers it.
 - **(W2 review, PR #529)** `observe-state.sh` and `observe-tunnel-closed.sh`
   are M3 files with M3 paths and an M3 user. The runbook names which of their
   lines are evidence on M5 ([A](#a-pre-checks-every-window), K.4). M5 variants
@@ -2257,24 +2292,24 @@ whole closure.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `bd8da50b8d1fb1304827e6ab6eec007869e2ab2fbad33ff16d45e3682b09f887` |
+| `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-ownership.sh` (G5, read-only) | `29d11792c929d8a045f450fdc3b3152ebc7d9a1c68df48c5a157f26563083f48` |
 | `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `bbe4fff503be97faf4b492785662041305a6dad3307d47eb7820670b63904c72` |
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `e38e15e17d2bde87e15e7a27558c0de0a232dd38a59cf6f5a8c0d709b38b0851` |
-| `scripts/lab/m5_lab02/README.md` (G5) | `6008588bac4dbe4f507d294d2a5aeff7c2a48b20e708c3e9ed0004f26528ee55` |
-| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `6cba327e402a709013a54fc6abf1fca050879f296975e2c1282e18b524b2eef5` |
+| `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `7668e5611a87a2640b159ff891f4320bac460cc04b7d036972ded0b75f3f707c` |
 | `scripts/lab/m5_continuity.py` (G8) | `5ca304c1fd8fe20f07df03360da331f645f0438b72e60fb61cc751deb088ba62` |
-| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `2f061399d37e02dd6aec8f9f33f87604d5ee0ac0fd3fcae634fcc9e23a10cbbd` |
-| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `d68b7e683eb57047a65542ab79fdf20cebea99b62c4bf2adb9bc91a48dd7a5b1` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `fb7692cede5bd1437d5c3dd4da3317cdac63ee0c539bb21caafdf32ccd2f4b0b` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_qga.py` (G14 dry-run fake; never sent anywhere) | `bb9f20c1cc3d741af51d0bbcf0b978b1f78bac182ce64b5468c0f07a3f28b48b` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_upload.py` (G14 dry-run fake; never sent anywhere) | `4b2ae6fe543dfd2305d6690c990c5e88467d67cc22dd27c56e65ca55e7c05a50` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_vmctl` (G14 dry-run fake; never sent anywhere) | `b4ae63f0dd5576fdb33613cb597b665f1650db49177baaee5cc717b0d3799038` |
-| `scripts/lab/testdata/m5_chain_fakes/make_dry_run.py` (G14 dry-run fake; never sent anywhere) | `bade684b6f33ab9b156e0e5614095987dd32c4b17115a169a87f58c31ba8509a` |
+| `scripts/lab/testdata/m5_chain_fakes/make_dry_run.py` (G14 dry-run fake; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11a; B.2 compare, read-only) | `ae2a82ed9deda17d38ba6435fb033620a7b20a662c12d0eabebe6d03cc9fb65a` |
 | `scripts/lab/test_m5_manifest_compare.py` (G11a tests) | `25c539c6362c3fb8493f8d2c177c48eba1fe6c48da0d0e2911cc737aed113757` |
 | `scripts/lab/m5_lab02/release-verify.sh` (G11a; B.2 release verify on lab02) | `b85adbe6156211c7528eafbb84ec500e853a307e7e7fd2ee0225a0ef74f5bc16` |
@@ -2855,3 +2890,185 @@ places. No payload, pin or tool changed.
 - **M.0.** The install journal is bound by line sequence, window,
   `CommandStarts` and receipts, with `JournalPrefix` empty and no new payload.
   `ToolTestSHA256` stays pinned, and its rule is already `Optional`.
+
+## W3 E.4 stop fixes (21 November)
+
+**Why W3 stopped.** W3 ([report](../reports/m5-lab02-w3-2026-11-21.md), PR #531)
+stopped at E.4, by coordinator decision, after the suspend and before F.0.
+Nothing irreversible happened. The pinned `observe-qualification.sh`
+(`bd8da50b…`, G5, #487), sent with `CHECKPOINT=bd04633b65bb4f867418af627356ca3b`,
+printed `manifest=unreadable FileNotFoundError` and no `source_challenge_id=`
+line, so neither E.4 nor the G14 driver had a selection.
+- The payload read `<workspace>/checkpoint-artifacts/<CK>/manifest.json`, the
+  unowned root store.
+- The installed helper runs the persistent fleet. The machine's manager works
+  in `<workspace>/fleet/<owner>` (`internal/hostruntime/fleet.go`,
+  `PersistentFleet.manager`), and its checkpoint store is
+  `<workspace>/fleet/<owner>/checkpoint-artifacts`, with `<CK>/manifest.json`
+  and `<CK>.ownership.json` (`internal/checkpoint/store.go`). The owner is the
+  machine's create operation: the routing record
+  `<workspace>/fleet/<owner>.json` names itself as owner, and the manifest
+  names it as `source.disk_owner_operation_id`. On W3 it is
+  `8f361c2ee9ed1fe61c872cf6a80e5748` (machine `af63683a885a11cfe24e99bbc239c1b1`).
+  Qualification provenance stays in the root workspace.
+- #487's review had moved `observe-ownership.sh` and `observe-runtime.sh` to
+  the fleet store, but not this payload's E.4 branch. Its tests covered only
+  the root store.
+
+**What changed.**
+- **`observe-qualification.sh`.**
+  - With `CHECKPOINT`, it now finds the one store that holds the checkpoint
+    (its ownership record or manifest directory, the same rule as
+    `observe-ownership.sh`), among every `<workspace>/fleet/<owner>` and the
+    root store. It prints
+    `checkpoint_store checkpoint=<CK> owner=<owner> layout=fleet|root source=discovered|prepended`.
+  - It refuses the selection (`source_selection=refused <reason>`, no `source_`
+    line, exit 3) when:
+    - no store or more than one store holds it;
+    - a path component is not a real directory (a symlinked owner is never
+      followed);
+    - the manifest is unreadable;
+    - the manifest names another checkpoint, or (fleet store) another
+      `disk_owner_operation_id`, on a new
+      `manifest_owner disk_owner_operation_id=… store_owner_matches=yes|no|root_store`
+      line;
+    - the manifest's source generation or `created_at` is invalid;
+    - the provenance listing is incomplete (more than 1,024 names, or no
+      directory) or holds an unreadable record. A missed newest capture would
+      select an older one.
+  - Optional `OWNER=<32 hex>`, only with `CHECKPOINT`, names the store and skips
+    discovery. No step of this runbook uses it.
+  - **Fail closed (W2 review follow-up).** With an unreadable identity
+    (wrong or default `STATE`, or no 32-hex `node_id`) it prints
+    `pending_at_node=unreadable`, never `none`, and exits 3.
+  - Exit 3 always ends with `observation=refused <reasons>`. Exit 0 includes
+    `source_challenge_id=none`, which stops E as before.
+  - Every other line is byte-identical to `bd8da50b…`.
+- **G14 driver.** `OBSERVE_QUALIFICATION_SHA256` is the new payload's hash. The
+  driver refuses an E.4 output that:
+  - is fail-closed;
+  - has no single `checkpoint_store` line for the config's checkpoint with
+    `layout=fleet`;
+  - or has no `manifest checkpoint_matches=yes` and owner-matching
+    `manifest_owner` line.
+  So W3's `qual-e4` output, and a root-store or other-checkpoint output, are
+  refused at `check`.
+- **Tests.** `test_m5_lab02_observe.py` adds `FleetSourceSelection`. It builds
+  the product's fleet tree from W3's IDs: the routing record, the owner store
+  with the manifest (fields of `checkpoint.Source`), the ownership record and
+  artifacts, and another owner without the checkpoint. It covers:
+  - discovery and `OWNER=`;
+  - none, ambiguous, root plus fleet, and a symlinked owner;
+  - a disk-owner or checkpoint mismatch;
+  - incomplete provenance;
+  - renewals after the suspend;
+  - the default `STATE` on an M5-only node (fail closed).
+  `test_m5_transition_chain.py` adds the six E.4 refusals.
+- **Runbook.**
+  - E.4's and F.5's `vmctl user checkpoint` calls now pass
+    `--checkpoint <CHECKPOINT>`. Without it vmctl refuses
+    `checkpoint ID required`. W3's operator added the flag by hand.
+  - The prose mentions in I (S0, the cancel paths, the stop table) name it too.
+  - E.4 has new pass lines, and [Phases](#phases) the exit-0 rule.
+- **Pins.** The rows of the six changed files are `<pinned at merge>` until the
+  pins PR, which also updates the G5 and G14 gap rows and `test_m5_g11b_pins.py`.
+  `test_m5_g11b_pins.py` accepts exactly these six placeholders until then.
+  **No window may start until the pins PR has merged.**
+
+### W3 resume from E.4 (same checkpoint `bd04633b…`)
+
+The resumed window continues W3 on the **same** machine
+`af63683a885a11cfe24e99bbc239c1b1` and checkpoint
+`bd04633b65bb4f867418af627356ca3b`, suspended on helper A (stop-table row
+"E (before F.3)").
+- E.1–E.3 and E.4's suspend are **not** repeated. The machine is suspended,
+  and the continuity nonce in `$P/nonce` stays the one from W3 and is never
+  reused.
+- Every send below is new, under a **new** evidence directory
+  `E=$TOOLS/m5-lab02-w3b-<DAY>`. W3's directory is kept unchanged.
+
+**Before the window.**
+1. This PR is reviewed and merged, and its pins PR has merged (G5 rows, G14
+   rows and the driver's embedded pin, `test_m5_g11b_pins.py` with no
+   placeholder outside G10).
+2. W3's closing parent comparison (`containers`, `firewall`: two `askio-v2-*`
+   containers) is accepted under A.G by the coordinator and the user.
+3. The user's approval for the resumed window (M5-H5).
+
+**A, repeated in full.**
+- A.G drain and A.1–A.4 with the M5 pass, and A.4's `observe-qualification.sh
+  "${OQ[@]}"` (exit 0, `node_id=` = NODE, `pending_at_node=none`).
+- **A.P again**: the resumed window writes the fault and the proof state.
+- lab02 must still be on boot `d7a1d856-0f6c-4926-9782-064907e41b68`. The lab
+  mount and loop device are not persistent, so any other boot is a stop: report
+  it, never repair.
+- A.4 also records the node journal's `helper probe rejected` lines for
+  assignment `8f361c2e…` (W3 report, G). They are not an A pass condition in
+  this revision, and the review of this PR decides whether they are expected
+  for a checkpointed assignment.
+- Open a **new tunnel named `w3b`**. `w3` is used, and a name is never reused.
+- Sessions expire at 22:48Z on 21 November. After that, log in again from
+  `$P/{admin,operator}.password`.
+
+**E.4, observation part only, re-run with the fixed payload.**
+1. Read the checkpoint (read-only):
+
+   ```bash
+   "$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --checkpoint bd04633b65bb4f867418af627356ca3b > "$E/checkpoint-1r.json"
+   ```
+
+   Pass:
+   - state `suspended`;
+   - `suspend_receipt.manifest.source.disk_owner_operation_id` =
+     `8f361c2ee9ed1fe61c872cf6a80e5748` (= `OWNER`);
+   - `machine_id` = `af63683a…`.
+2. Run `observe-runtime.sh` and `observe-holds.sh` as in E.4. Pass: no VMM,
+   checkpoint reservation held.
+3. Run the selection into the new name `qual-e4r`:
+
+   ```bash
+   compose "$E/qual-e4r.sh" "$X5/observe-qualification.sh" "${OQ[@]}" CHECKPOINT=bd04633b65bb4f867418af627356ca3b; send "$E/qual-e4r" "$E/qual-e4r.sh"
+   ```
+
+   Pass: E.4's pass lines, with
+   `checkpoint_store checkpoint=bd04633b65bb4f867418af627356ca3b owner=8f361c2ee9ed1fe61c872cf6a80e5748 layout=fleet source=discovered`.
+
+**This re-observation is required.** W3's hand-derived candidate
+(`716d64b6ec081d30ac085adb95770faf`, provenance `ef321179…`) is an observation
+only. It used the CP's checkpoint time because the payload could not read the
+manifest. It is not a pinned result and is never typed into anything.
+`SOURCE_CHALLENGE` and `SOURCE_PROVENANCE` are the `source_challenge_id=` line
+of `qual-e4r/output.txt`, and the G14 config's `source_selection_output` is
+that file, never W3's `qual-e4`.
+
+**Renewals since the suspend.** The node renews about every 14.5 minutes, so
+several captures completed after the suspend. The rule picks the newest
+capture that matches all of these:
+- its lane generation equals the manifest's `source.node_generation_sha256`;
+- it completed no later than the manifest's own `created_at`;
+- it was accepted no later than `created_at` + 5 s.
+
+The choice does not depend on when the payload runs. A renewal after the
+suspend completed after `created_at` and is never the source
+(`FleetSourceSelection.test_a_renewal_after_the_suspend_never_becomes_the_source`).
+The expected selection is `716d64b6…`/`ef321179…`, unless the manifest's
+`created_at` says otherwise. Stop E (read-only; the checkpoint stays as row
+"E (before F.3)") if any of these hold:
+- the payload selects another capture than the hand candidate: report both,
+  pick neither;
+- it prints `source_challenge_id=none`;
+- it prints `source_selection=refused provenance_incomplete`. The listing holds
+  1,024 names, about 5 days of renewals from the W2 install, so a late resume
+  can hit it.
+
+**F and G as written**, with `OWNER=8f361c2ee9ed1fe61c872cf6a80e5748` (F.1
+must discover the same owner) and suspend operation
+`0b5a411dff0811f9f4a98ee4d85f87d2`.
+- F.2 sets the fault right after a renewal on A. Ask **M5-H6(a)** at once,
+  because the fault is already set.
+- Send F.3's resume only after the answer **Go**. If the answer is anything
+  but Go (stop, a condition, a question back, or no answer), send
+  `fault-quota-clear.sh` `MODE=apply` and then `MODE=verify` **at once**,
+  without the resume, as for a non-zero exit after `set.started`. The window
+  then stops at row "E (before F.3)".
+- M5-H6(b) and (c) are asked at F.4 and F.5, as in the W3 brief.
