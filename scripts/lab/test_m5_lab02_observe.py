@@ -165,7 +165,8 @@ class Validation(unittest.TestCase):
                     self.assertIsNone(re.search(pattern, code), '%s:%d %s: %s' % (name, n, pattern, line))
             subprocess_calls = re.findall(r'subprocess\.run\(\[([^\]]*)\]', (M5 / name).read_text())
             for call in subprocess_calls:
-                self.assertTrue(call.startswith("'systemctl', 'show', "), (name, call))
+                self.assertTrue(call.startswith("'systemctl', 'show', ") or call.startswith("'journalctl', '-u', unit, '-b', '-n', "), (name, call))
+                self.assertIsNone(re.search(r'--(rotate|vacuum|flush|sync|relinquish|setup-keys|update-catalog)|--follow|-f\b', call), (name, call))
 
     def test_runbook_pin_rows(self):
         text = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
@@ -211,7 +212,21 @@ case "$*" in
 esac
 """
 
+FAKE_JOURNALCTL = r"""#!/usr/bin/python3
+import os, sys
+a = sys.argv[1:]
+with open(os.environ['FAKE_LOG'], 'a') as f:
+    f.write('journalctl ' + ' '.join(a) + '\n')
+unit = a[a.index('-u') + 1]
+path = os.path.join(os.environ.get('FAKE_JOURNAL_DIR', '/nonexistent'), unit)
+if os.environ.get('FAKE_JOURNAL_FAIL'):
+    sys.exit(1)
+if os.path.exists(path):
+    sys.stdout.write(open(path).read())
+"""
+
 FAKES = {
+    'journalctl': FAKE_JOURNALCTL,
     'id': '#!/bin/sh\n[ "$1" = -u ] && { echo "${FAKE_UID-0}"; exit 0; }\nexec /usr/bin/id "$@"\n',
     'systemctl': FAKE_SYSTEMCTL,
     'runuser': FAKE_RUNUSER,
@@ -1290,6 +1305,96 @@ class Runtime(Relocated):
         out = self.run_ok({'OPERATION': 'c' * 32})
         self.assertIn('persistent_ownership_total directories=2 unreadable=0 entries=7 selected=3 prepared=1 launched=1\n', out)
         self.assertNotIn('name=%s.launched.json' % ('a' * 32), out)
+
+    # ---- F.3 clear gate: the OPERATION-only ===RESUME-EVENTS section
+    OP = 'e1' * 16
+    CK = 'bd04633b65bb4f867418af627356ca3b'
+    CMD = 'c5' * 32
+
+    def journals(self, helper=(), node=()):
+        d = self.root.parent / 'journal'
+        self.write(d / 'agents-cloud-helper.service', ''.join(l + '\n' for l in helper))
+        self.write(d / 'agents-cloud-node.service', ''.join(l + '\n' for l in node))
+        return {'FAKE_JOURNAL_DIR': str(d)}
+
+    def helper_event(self, at, stage, klass, op=None, ck=None, extra=''):
+        ev = '{"version":1,"event":"checkpoint_resume_failure","checkpoint_id":"%s","operation_id":"%s","command_sha256":"%s","stage":"%s","class":"%s"%s}' % (
+            ck or self.CK, op or self.OP, self.CMD, stage, klass, extra)
+        return '2026-11-21T%s.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/21 %s %s' % (at, at, ev)
+
+    def node_call(self, at, outcome, op=None, call='checkpoint_resume'):
+        return ('2026-11-21T%s.000002+00:00 agents-cloud-m0-02 node-agent[4200]: 2026/11/21 %s INFO helper_call operation_id=%s machine_id=%s '
+                'node_id=%s generation=2 call=%s outcome=%s duration_ms=1200' % (at, at, op or self.OP, MACHINE, NODE, call, outcome))
+
+    def run_events(self, env, values=None):
+        result = self.send('observe-runtime.sh', values if values is not None else {'OPERATION': self.OP}, **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        return result.stdout
+
+    def test_resume_events_only_with_operation(self):
+        env = self.journals([self.helper_event('16:24:47', 'backend_start', 'recovery_required')])
+        out = self.run_events(env, {})
+        self.assertNotIn('===RESUME-EVENTS', out)
+        self.assertNotIn('journalctl', self.calls())
+        out = self.run_events(env, {'OPERATION': 'b' * 32})
+        self.assertIn('===RESUME-EVENTS', out)
+        self.assertIn('resume_events helper=0 helper_backend_start=0 helper_manager_claim=0 helper_other=0 helper_unprintable=0 node=0 '
+                      'node_failure=0 node_success=0 node_other=0\n', out)
+
+    def test_claim_refusal_and_redelivery_events(self):
+        helper = [
+            '2026-11-21T16:24:40.000000+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/21 16:24:40 unrelated ' + SECRET,
+            self.helper_event('16:24:41', 'fleet_source', 'busy'),
+            self.helper_event('16:24:47', 'backend_start', 'recovery_required'),
+            self.helper_event('16:24:50', 'manager_claim', 'recovery_required'),
+            self.helper_event('16:24:51', 'backend_start', 'recovery_required', op='f' * 32),
+            self.helper_event('16:24:52', 'Backend', 'x', extra=',"note":"%s"' % SECRET),
+            self.helper_event('16:24:53', 'manager_claim', 'recovery_required', ck=SECRET[:32]),
+            '2026-11-21T16:24:54.000000+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/21 16:24:54 {"event":"checkpoint_resume_failure","operation_id":"%s" truncated' % self.OP,
+        ]
+        node = [self.node_call('16:24:47', 'failure'), self.node_call('16:24:52', 'failure'), self.node_call('16:24:53', 'success', op='f' * 32),
+                self.node_call('16:24:54', 'failure', call='runtime_inspect'),
+                # W3b's line, byte for byte apart from the timestamp prefix.
+                '2026-11-21T16:25:07.476000+00:00 agents-cloud-m0-02 node-agent[119014]: 2026/11/21 16:25:07 INFO helper_call '
+                'operation_id=%s machine_id=af63683a885a11cfe24e99bbc239c1b1 node_id=d4d897aca240313ebe2c3c7a0cba4947 generation=2 '
+                'call=checkpoint_resume outcome=success duration_ms=28237' % self.OP]
+        out = self.run_events(self.journals(helper, node))
+        self.assertIn('journal unit=agents-cloud-helper.service rc=0 lines=8 parsed=8 oldest=2026-11-21T16:24:40.000000+00:00\n', out)
+        self.assertIn('resume_event source=helper at=2026-11-21T16:24:41.000001+00:00 checkpoint=%s operation=%s command_sha256=%s stage=fleet_source class=busy\n'
+                      % (self.CK, self.OP, self.CMD), out)
+        self.assertIn('resume_event source=helper at=2026-11-21T16:24:47.000001+00:00 checkpoint=%s operation=%s command_sha256=%s stage=backend_start class=recovery_required\n'
+                      % (self.CK, self.OP, self.CMD), out)
+        self.assertIn('stage=manager_claim class=recovery_required\n', out)
+        self.assertNotIn('f' * 32, out.split('===RESUME-EVENTS')[1].split('===HELPER-CGROUPS')[0].replace('resume_event', ''))
+        self.assertEqual(out.count('resume_event source=helper'), 5, out)
+        self.assertEqual(out.count(' unprintable\n'), 2, out)
+        self.assertIn('resume_event source=node at=2026-11-21T16:24:47.000002+00:00 operation=%s call=checkpoint_resume outcome=failure duration_ms=1200\n' % self.OP, out)
+        self.assertIn('outcome=success duration_ms=28237\n', out)
+        self.assertIn('resume_events_complete=yes\n', out)
+        self.assertIn('resume_events helper=5 helper_backend_start=1 helper_manager_claim=1 helper_other=1 helper_unprintable=2 node=3 '
+                      'node_failure=2 node_success=1 node_other=0\n', out)
+        # Read before the cgroup, process and journal scans; the bounded call shape.
+        self.assertLess(out.index('===UNIT-PROCESSES'), out.index('===RESUME-EVENTS'))
+        self.assertLess(out.index('resume_events helper='), out.index('===HELPER-CGROUPS'))
+        self.assertLess(out.index('resume_events helper='), out.index('===PROCESSES'))
+        self.assertLess(out.index('resume_events helper='), out.index('persistent_ownership_total'))
+        calls = [l for l in self.calls().splitlines() if l.startswith('journalctl')]
+        self.assertEqual(calls, ['journalctl -u %s -b -n 20000 -o short-iso-precise --no-pager -q' % u
+                                 for u in ('agents-cloud-helper.service', 'agents-cloud-node.service')])
+
+    def test_unreadable_journal_is_incomplete(self):
+        out = self.run_events(dict(self.journals([self.helper_event('16:24:47', 'backend_start', 'recovery_required')]), FAKE_JOURNAL_FAIL='1'))
+        self.assertIn('journal unit=agents-cloud-helper.service rc=1 lines=0 parsed=0 oldest=none\n', out)
+        self.assertIn('resume_events_complete=no\n', out)
+        self.assertIn('resume_events helper=0 helper_backend_start=0', out)
+
+    def test_resume_events_are_bounded(self):
+        helper = [self.helper_event('16:%02d:%02d' % (25 + i // 60, i % 60), 'manager_claim', 'recovery_required') for i in range(50)]
+        out = self.run_events(self.journals(helper))
+        self.assertEqual(out.count('resume_event source=helper'), 32)
+        self.assertIn('resume_events helper=50 helper_backend_start=0 helper_manager_claim=50', out)
 
     def test_bad_workspace_or_config(self):
         self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': '/tmp/../etc'}))

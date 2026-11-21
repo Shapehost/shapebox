@@ -2,7 +2,8 @@
 # transition (docs/runbooks/m5-lab02-installed-transition.md, E.4, F.3, G, H.2,
 # J.1 and K.3). Nothing is required. Optional prepended value:
 #   OPERATION=<32 hex>   list only the runtime journals whose name starts with this
-#        operation ID (default: every journal, bounded)
+#        operation ID (default: every journal, bounded), and print this
+#        operation's resume events (below)
 #
 # It prints:
 # - the helper, node and network units: state, MainPID, NRestarts, start time and
@@ -24,7 +25,15 @@
 #   machine's journals there, internal/hostruntime/fleet.go PersistentFleet.manager;
 #   at most 64 owners): names, owner, mode and size, never contents; then
 #   persistent_ownership_total with the prepared and launched counts over all of
-#   them (selected by OPERATION when it is given).
+#   them (selected by OPERATION when it is given);
+# - with OPERATION only (F.3's clear gate, runbook "F.3 clear gate"), before the
+#   cgroup, process and journal scans: ===RESUME-EVENTS, this boot's
+#   checkpoint_resume_failure events of the helper unit for that operation
+#   (internal/localhelper/checkpoint_resume_diagnostic.go: logged by the helper's
+#   resume handler after manager.Resume returned, so the call has ended) and the
+#   node unit's helper_call lines for it (cmd/node-agent/telemetry.go), from the
+#   newest 20000 journal lines of each unit; only fixed-form fields are printed
+#   (IDs, digests, stage, class, call, outcome, duration), then the counts.
 # Output is bounded. It writes nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -153,6 +162,72 @@ def arguments(raw):
     return ' '.join(out)[:400]
 
 
+JOURNAL_LINES = 20000
+JTIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}(Z|[+-][0-9]{2}:?[0-9]{2})')
+HEX32, HEX64, WORD = re.compile(r'[0-9a-f]{32}'), re.compile(r'[0-9a-f]{64}'), re.compile(r'[a-z][a-z0-9_]{0,39}')
+NODE_CALL = re.compile(r'INFO helper_call operation_id=([0-9a-f]{32}) (?:[a-z_]{1,32}=[^ ]{0,80} ){0,8}call=([a-z_]{1,40}) outcome=([a-z]{1,16}) duration_ms=([0-9]{1,12})$')
+
+
+def journal(unit):
+    """This boot's newest JOURNAL_LINES lines of one unit: (timestamp, message) pairs, or None."""
+    try:
+        r = subprocess.run(['journalctl', '-u', unit, '-b', '-n', str(JOURNAL_LINES), '-o', 'short-iso-precise', '--no-pager', '-q'],
+                           capture_output=True, timeout=60)
+    except Exception as e:
+        print('journal unit=%s unreadable %s' % (unit, type(e).__name__))
+        return None
+    lines = r.stdout.decode('utf-8', 'replace').splitlines()[-JOURNAL_LINES:]
+    out = []
+    for line in lines:
+        at, _, rest = line.partition(' ')
+        _, sep, message = rest.partition(']: ')
+        if JTIME.fullmatch(at) and sep:
+            out.append((at, message))
+    print('journal unit=%s rc=%d lines=%d parsed=%d oldest=%s' % (unit, r.returncode, len(lines), len(out), out[0][0] if out else 'none'))
+    return out if r.returncode == 0 else None
+
+
+def resume_events(op):
+    """F.3's clear gate: the helper's resume failure events and the node's helper calls for op."""
+    print('===RESUME-EVENTS')
+    counts = {'helper': 0, 'helper_backend_start': 0, 'helper_manager_claim': 0, 'helper_other': 0, 'helper_unprintable': 0,
+              'node': 0, 'node_failure': 0, 'node_success': 0, 'node_other': 0}
+    helper = journal('agents-cloud-helper.service')
+    for at, message in helper or []:
+        if '"checkpoint_resume_failure"' not in message or op not in message or '{' not in message:
+            continue
+        try:
+            ev = json.loads(message[message.index('{'):])
+        except ValueError:
+            ev = None
+        if not isinstance(ev, dict) or ev.get('event') != 'checkpoint_resume_failure' or ev.get('operation_id') != op:
+            continue
+        counts['helper'] += 1
+        fields = (ev.get('checkpoint_id'), ev.get('command_sha256'), ev.get('stage'), ev.get('class'))
+        if not (ev.get('version') == 1 and isinstance(fields[0], str) and HEX32.fullmatch(fields[0]) and isinstance(fields[1], str) and HEX64.fullmatch(fields[1])
+                and all(isinstance(f, str) and WORD.fullmatch(f) for f in fields[2:])):
+            counts['helper_unprintable'] += 1
+            if counts['helper'] <= 32:
+                print('resume_event source=helper at=%s operation=%s unprintable' % (at, op))
+            continue
+        stage = fields[2]
+        counts['helper_backend_start' if stage == 'backend_start' else 'helper_manager_claim' if stage == 'manager_claim' else 'helper_other'] += 1
+        if counts['helper'] <= 32:
+            print('resume_event source=helper at=%s checkpoint=%s operation=%s command_sha256=%s stage=%s class=%s' % ((at, fields[0], op) + fields[1:]))
+    node = journal('agents-cloud-node.service')
+    for at, message in node or []:
+        m = NODE_CALL.search(message)
+        if not m or m.group(1) != op or m.group(2) != 'checkpoint_resume':
+            continue
+        counts['node'] += 1
+        outcome = m.group(3)
+        counts['node_' + outcome if outcome in ('failure', 'success') else 'node_other'] += 1
+        if counts['node'] <= 32:
+            print('resume_event source=node at=%s operation=%s call=%s outcome=%s duration_ms=%s' % (at, op, m.group(2), outcome, m.group(4)))
+    print('resume_events_complete=%s' % ('yes' if helper is not None and node is not None else 'no'))
+    print('resume_events ' + ' '.join('%s=%d' % kv for kv in counts.items()))
+
+
 print('===UNIT-PROCESSES')
 for unit in ('agents-cloud-helper.service', 'agents-cloud-node.service', 'agents-cloud-network.service'):
     name = unit.split('.')[0].replace('agents-cloud-', '')
@@ -168,6 +243,9 @@ for unit in ('agents-cloud-helper.service', 'agents-cloud-node.service', 'agents
         print(line)
     except Exception as e:
         print('%s unreadable %s' % (name, type(e).__name__))
+
+if operation != '-':
+    resume_events(operation)
 
 print('===HELPER-CGROUPS')
 root = CG + DELEGATED

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -26,6 +27,34 @@ type M5Manifest struct {
 	NodeDetail  UnitDetail      `json:"node_unit_detail"`
 	RevokedSeen bool            `json:"revoked_marker"`
 	FaultRecord string          `json:"g4_fault_record"`
+	// FaultSettled are the settled earlier records' paths (FaultSettled).
+	FaultSettled []string `json:"g4_settled_fault_records"`
+}
+
+// faultID is a checkpoint or fleet owner ID as fault-quota-set.sh validates it.
+var faultID = regexp.MustCompile(`^[0-9a-f]{32}$`)
+
+// faultRecords is the proof's record followed by the settled earlier ones.
+// Each names a distinct 32-hex checkpoint and owner; a settled record is never
+// the proof's checkpoint.
+func faultRecords(s *M5Spec) ([]FaultRecord, error) {
+	out := append([]FaultRecord{{Checkpoint: s.FaultCheckpoint, Owner: s.FaultOwner}}, s.FaultSettled...)
+	seen := map[string]bool{}
+	for _, r := range out {
+		if !faultID.MatchString(r.Checkpoint) || !faultID.MatchString(r.Owner) || seen[r.Checkpoint] {
+			return nil, fmt.Errorf("invalid G4 fault record binding %s/%s", r.Checkpoint, r.Owner)
+		}
+		seen[r.Checkpoint] = true
+	}
+	return out, nil
+}
+
+func faultSettledPaths(s *M5Spec) []string {
+	out := make([]string, 0, len(s.FaultSettled))
+	for _, r := range s.FaultSettled {
+		out = append(out, s.FaultState+"/"+r.Checkpoint)
+	}
+	return out
 }
 
 // HandoffChange is one installed file the handoff replaced: the installer's
@@ -526,33 +555,40 @@ func (e *Env) m5CheckStage(source string, inv Inventory) error {
 			return false
 		})
 	case s.FaultState:
-		rec := s.FaultCheckpoint
-		if err := need(".", "dir", 0o700, ""); err != nil {
-			return err
-		}
-		if err := need(rec, "dir", 0o700, ""); err != nil {
-			return err
-		}
-		for _, f := range []string{"record", "owner.fsxattr", "owner.stat", "owner.children", "cleared"} {
-			if err := need(rec+"/"+f, "file", 0, ""); err != nil {
-				return fmt.Errorf("G4 fault record is not cleared or incomplete: %w", err)
-			}
-		}
-		if err := only(func(rel string) bool { return rel == rec || filepath.Dir(rel) == rec }); err != nil {
-			return err
-		}
-		raw, err := e.readSmall(source + "/" + rec + "/record")
+		// The proof's record and every settled earlier record, each cleared;
+		// nothing else in the directory.
+		records, err := faultRecords(s)
 		if err != nil {
 			return err
 		}
-		lines := map[string]bool{}
-		for _, l := range strings.Split(string(raw), "\n") {
-			lines[l] = true
+		if err := need(".", "dir", 0o700, ""); err != nil {
+			return err
 		}
-		if !lines["checkpoint="+rec] || !lines["owner="+s.FaultOwner] || !lines[fmt.Sprintf("project=%d", G4Project)] {
-			return errors.New("G4 fault record names another checkpoint, owner or project")
+		dirs := map[string]bool{}
+		for _, fr := range records {
+			rec := fr.Checkpoint
+			dirs[rec] = true
+			if err := need(rec, "dir", 0o700, ""); err != nil {
+				return err
+			}
+			for _, f := range []string{"record", "owner.fsxattr", "owner.stat", "owner.children", "cleared"} {
+				if err := need(rec+"/"+f, "file", 0, ""); err != nil {
+					return fmt.Errorf("G4 fault record is not cleared or incomplete: %w", err)
+				}
+			}
+			raw, err := e.readSmall(source + "/" + rec + "/record")
+			if err != nil {
+				return err
+			}
+			lines := map[string]bool{}
+			for _, l := range strings.Split(string(raw), "\n") {
+				lines[l] = true
+			}
+			if !lines["checkpoint="+rec] || !lines["owner="+fr.Owner] || !lines[fmt.Sprintf("project=%d", G4Project)] {
+				return fmt.Errorf("G4 fault record %s names another checkpoint, owner or project", rec)
+			}
 		}
-		return nil
+		return only(func(rel string) bool { return dirs[rel] || dirs[filepath.Dir(rel)] })
 	}
 	return fmt.Errorf("unknown stage %s", source)
 }
@@ -650,6 +686,7 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 		}
 	}
 	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
+	m.M5.FaultSettled = faultSettledPaths(m5())
 	return nil
 }
 
@@ -671,7 +708,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || transitionSettled(x.Transition) != nil || len(x.Handoff) != 3 || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
 		return false
 	}
-	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint {
+	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
 		return false
 	}
 	for _, c := range x.Handoff {
