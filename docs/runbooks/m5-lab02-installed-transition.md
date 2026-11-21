@@ -815,9 +815,19 @@ tool and `install-tool.sh`, `install-stage.sh`, `install-seal.sh`,
 lab02 as `python3 -I` (Ubuntu 24.04's Python 3.12; it needs 3.11+ for
 `hashlib.file_digest` and refuses, exit 2, on an older interpreter before any
 check or change); the Mac only uploads it. Its release A and candidate
-constants are `<pinned at merge>` until the G3 pin PR fills them from B.2/B.3
-(as P-7 did); until then every subcommand except `preflight` refuses before
-any host change, and `preflight` lists the unfilled names in `pins_missing`.
+constants were filled by the [G3 pin PR](#g3-pin-pr-21-november) from W1's
+B.2/B.3 outputs (as P-7 did): release A `v0.0.0-lab+m5.188b31a0` in
+`/opt/agents-cloud-lab/release-m3-188b31a0-20261121` (archive `8880aa69…`,
+signed manifest `117e9b5e…`, companion `68c46778…`, `key_id` `8712ed27…`,
+`bin/node-agent` = `HELPER_A` `d9784ab0…`, `bin/guest-agent` `656c6a33…`) and
+`candidate-aXSTmFd4` (`root.ext4` `5b763472…`, `data.ext4` `93016547…`,
+`build-manifest.json` `c3dcc2e7…`, `SHA256SUMS` `bf2197b4…`). Besides the
+extracted files, `cp-prepare` and `node-prepare` check that the C.2 stage's
+`dist/` manifest and companion and its `trust/` key are release A's, and that
+the signed manifest's own entries are the extracted pins. While any constant is
+unfilled or malformed, every subcommand except `preflight` refuses before any
+host change, and `preflight` lists the unfilled names in `pins_missing`
+(D.1 expects `[]`).
 
 Why the lab XFS is the installer `data_dir`, not a mount inside it. The
 installed helper validates every generation observation with
@@ -834,8 +844,9 @@ profile points at those copies. The installer then puts `service-agent`,
 the lab filesystem too.
 
 Sequence (variables as in fresh-cycle D, with `X5I=$K/scripts/lab/m5_lab02_install`,
-`S=/opt/agents-cloud-lab/m5-install-$TOOL8-$DAY`, `TOOL_SHA` from the G3 pin
-PR, the forwarding key and SSH user `ac-m5-forward`):
+`S=/opt/agents-cloud-lab/m5-install-$TOOL8-$DAY`, `TOOL_SHA` the tool's row in
+the [pins table](#pins-of-the-committed-m5-files) (filled by G11b from the
+bytes the G3 pin PR merged), the forwarding key and SSH user `ac-m5-forward`):
 
 | Step | Payload | Notes |
 | --- | --- | --- |
@@ -1988,7 +1999,7 @@ window that needs it.
 | --- | --- | --- | --- |
 | **G1** | **Done in this PR.** `vmctl user checkpoint-transition-{disposal,ambiguous-disposal,predecessor-disposal}` sent `terminal_id`; the server decodes `terminal_operation_id` and rejects unknown fields (`internal/httpapi/checkpoint_transition_recovery_request.go:107-111`), so all three admissions failed with 400. The client now uses the server's field name; a strict-decoder test covers all three actions and refuses the old field | these are the settlement paths for a failed launch (I.5) and for a predecessor disposal after the handoff | W5 |
 | **G2** | Service installer: a `resume_retirement_policy` key in the service-install config, written into `helper.json`, bound into plan, receipt and replay; refused unless `historical_helper_sha256` is the installed agent and `historical_helper_path` its content-addressed release path, and unless `resource_envelope` is on. Go, with plan/apply/replay/drift tests. Today `generatedHelperConfig` (`internal/serviceinstall/apply.go:455-475`) cannot emit it, and editing `helper.json` by hand would break the installer journal, the handoff pins and the teardown drift check | v2 retirement must be configured before the first qualification | W2 |
-| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. Then its pin PR from B's outputs (as P-7) | install | W2 |
+| **G3** | **Tool in its own PR** (pins `<pinned at merge>`): [G3: the M5 install tool](#g3-the-m5-install-tool). `scripts/lab/m5_lab02_install.py` and `scripts/lab/m5_lab02_install/*.sh`: `resource_envelope: true`, the G2 policy (plan's last action, result, `complete.json` and `helper.json` checked), the lab XFS created and verified as G4 option D needs it (image `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's data XFS since M5-H11 of 20 November, loop, `rw,prjquota`, no project of its own), which is also the installer `data_dir`; chain capacity with tests that reproduce the CP's and the helper's arithmetic for E.4 → F → I.4 → K.1, admin and operator only, M5-H10 = 50. **Merged (#489) for the desktop; re-sized for the minimal profile in the M5-H3 PR**: shape 1 / 512 + 512 / 3072 / 512, capacity 25472 MiB, reserve 1 / 1024 / 3584, image 65536 MiB, minimal network-rebind candidate under `linux-images`, `cp_template`, `qualification_fit()`. **Constants filled from W1 in the [G3 pin PR](#g3-pin-pr-21-november)** (release A `188b31a0`, `candidate-aXSTmFd4`, as P-7); its file rows in the pins table are G11b's | install | W2 |
 | **G4** | **Fault pair done in PR #483** (option D, amended M5-H4): [design note](m5-g4-predecessor-fault.md); `fault-quota-set.sh`/`fault-quota-clear.sh` with `MODE=apply|verify`; fake-tool tests (bash 3.2, Python 3.9) and the same payloads run unchanged on a real loop XFS with `prjquota`; Go real-XFS tests that a workspace filler is refused before the claim and that the owner-directory quota separates the two checks and restores exactly. **G4b host side done in the review of #483:** a Linux root real-XFS test drives the product `PersistentFleet.Resume` under the quota to `resume_claimed` with the intent and no copy/prepared/launched record (control without the quota reaches the copy), the fault clears byte for byte, and never-launched retirement (v1) completes on that attempt. **G4b CP side done** (G4b CP PR, pins `<pinned at merge>`; PostgreSQL integration tests in `internal/machines/g4_predecessor_cp_integration_test.go`): `TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission` drives the CP from resume admission and grant through the node's failure path (refusal probe issued, a revision-2 "refusal" refused `ErrInvalid`, abort refused) and pins the F.3 rows: desired `running`, observed `resuming` (never `resume_refused`, see F.3), checkpoint `resuming` with the command, probe and no observation, resume operation unsettled, compute and the 3 × (memory + disk + 64) checkpoint hold held, the resume redelivered and re-signed after the probe; retirement admission refused for each perturbed F.3 field; then F.4 admission (version 1 command binding `HELPER_A` and the provenance digest verbatim: the v1/v2 policy distinction is the helper's, the CP issues the same command), delivery through `/v1/nodes/checkpoints/next` (`resume_retiring`, same command hash), the fence (no resume grant, no probe), prepare/authorize/receipt (ownership version 2 revision 3 `resume_retryable`, one retired attempt; machine `suspended`/`suspended`; compute released, disk held; resume `canceled`, retirement `succeeded`); F.5 disposal `checkpoint_initial` admitted, delivered and receipted (checkpoint hold 3 → 2 × budget); then the target generation, transition preparation, node acceptance and **admission** on the same checkpoint (version 7 command succeeding that retirement: prior ownership, `previous_retirement_sha256`, copy debt). `TestG4PredecessorLiveDisposalBlocksTransitionPreparation` and `TestG4AdmittedUnexecutedDisposalDoesNotBlockPreparation` pin F.5's order against preparation. The CP-side fixture `transitionSource` (split from `transitionPreparationFixture`) stops at resume admission. No product finding; the F.3 and F.5 texts were corrected from the code | F | G4b done; W3 |
 | **G5** | Read-only M5 observation payloads (`scripts/lab/m5_lab02/`): `observe-qualification.sh` (node `identity.json` qualification challenge, `provenance_sha256`, history; workspace capture/acceptance files with each acceptance's epoch, `accepted_at` and `valid_until`; any pending challenge; no secrets), `observe-ownership.sh` (the checkpoint's protected ownership and manifest), `observe-runtime.sh` (jailer/Firecracker PIDs, UIDs, cgroups and inodes, `/dev/kvm` holders, helper cgroup inode, prepared/launched journals), `observe-holds.sh` (one `READ ONLY` transaction over machines, reservations, checkpoint, resume-retirement/disposal and `checkpoint_transition_*` rows). With the fresh-cycle relocated-root test harness. **Committed** ([README](../../scripts/lab/m5_lab02/README.md)); prepend `STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent` to `observe-qualification.sh` on the M5 installation (the G3 `data_dir`; the default is the M3 `/var/lib/agents-cloud/service-agent`, nothing else is accepted), `CHECKPOINT=` (and optionally `OWNER=`, the fleet owner) to `observe-ownership.sh` (and `CHECKPOINT=` to `observe-qualification.sh` for E.4's source selection, which it prints as `source_challenge_id` and `source_provenance_sha256`), `MACHINE=` to `observe-holds.sh`, and `DB=` (both database payloads) when the host keeps more than one product database | `expected_ownership` (F.4) and the provenance digest exist only in root-protected files; no CP API lists challenge IDs (`internal/enrollment/store.go:52-61`) | W2 |
 | **G6** | `vmctl checkpoint command-hash --kind K --input-file F`: prints the operation ID and the typed command SHA-256 of an admission response (resume retirement, resume disposal, transition resume, collect, cleanup, and the recovery phases), computed with the same typed `SHA256()` the node checks. Admission responses carry only the command (`internal/machines/checkpoint_transition_admission.go:16-20`), and every node-agent delivery requires `--command-sha256`. Go, with golden hashes shared with the node tests | F.4 | W3 |
@@ -2493,3 +2504,44 @@ Seven r4 mutations, each killed:
 `observe-holds.sh`'s 20 statements run on a freshly migrated schema.
 `test_m5_lab02_observe.py` and `test_m5_transition_chain.py` pass under
 `/usr/bin/python3` 3.9 `-I`. Pins stay `<pinned at merge>`.
+
+## G3 pin PR (21 November)
+
+W1 is done ([W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md),
+PR #526). This PR fills the G3 tool's release A and candidate constants from
+it. No lab access was used.
+
+| Constant | Value | Source |
+| --- | --- | --- |
+| `RELEASE_VERSION` | `v0.0.0-lab+m5.188b31a0` | B.2 (`REV_S` `188b31a0…`) |
+| `RELEASE_DIR_NAME` | `release-m3-188b31a0-20261121` | C.2 stage (`DAY` = the C.1 build day) |
+| `RELEASE_ARCHIVE_SHA` | `8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398` | signed manifest `archive`; W1 report |
+| `RELEASE_MANIFEST_SHA` (new) | `117e9b5ea535f3c03516d5bfd6beb8fe1f6faad3b453a4c7c26727ca9488b8f0` | audit item 2 verbatim (+ newline); W1 report |
+| `RELEASE_COMPANION_SHA` (new) | `68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4` | W1 report; equals `bin/vmctl` |
+| `RELEASE_KEY_ID` (new) | `8712ed272aaefef4118fe81b4006dfcb08576aa3e5c6730b85d4477d9bccd1e5` | manifest `key_id` = sha256(SPKI DER) of the W1 key |
+| `RELEASE_PINS` | control-plane `bc7b83b4…`, vmctl `68c46778…`, node-agent `d9784ab0…` (`HELPER_A`), unit `6178afe7…`, sysusers `648519ac…` | signed manifest entries; C.2 `sha256sum` |
+| `GUEST_AGENT_SHA` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | manifest; candidate `SHA256SUMS` row |
+| `CANDIDATE_NAME` | `candidate-aXSTmFd4` | B.3 |
+| `CANDIDATE_PINS` | root `5b763472…`, data `93016547…`, manifest `c3dcc2e7…`, `SHA256SUMS` `bf2197b4…` | `minimal-verify.sh` `== pins for the G3 pin PR` |
+
+Every value was also re-read from W1's Mac evidence (read only): the release A
+build directory (`shasum` of the four files, the manifest parsed, the key ID
+recomputed from `release-signing-test.pub.pem`), and the saved `output.txt` of
+`release-verify-188b31a0` and `minimal-verify`.
+
+The new `check_release_identity()` (called by `check_release()`, so by
+`cp-prepare` and `node-prepare`) binds the C.2 stage beside `extracted/`: the
+`dist/` manifest and companion by hash, the `trust/` key by its key ID, and the
+signed manifest's `version`, `key_id`, archive hash and its entries for every
+release pin and the guest agent. No receipt key changed, so r4's strict
+receipt decoders are unaffected; the frozen synthetic copy under
+`internal/m3teardown/testdata/install-m5-synthetic` is unchanged.
+
+Tests (`test_m5_lab02_install.py`, 68, six new): the pins equal W1's values, the
+audited manifest (the audit file at `audit_evidence_sha256`) and the two W1
+reports' tables; the tool's real pins refuse a release and a candidate with
+other bytes (release file, candidate manifest, image pin, guest agent); the
+stage identity refuses a wrong manifest, companion, key, archive, guest agent,
+version, a manifest entry, a duplicate entry and a two-key PEM; unfilled pins
+still refuse every mutating command before any host change. 21 mutations of
+the new checks and constants, each killed.
