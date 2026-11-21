@@ -589,7 +589,22 @@ A=(--state-dir "$P/state-admin")
 V=$RA/tools/vmctl-darwin            # built from REV_S in B.2
 PCAP=$K/scripts/lab/m5_parent_capacity.sh                                              # [G19] Mac wrapper, = its pin row
 PCAP_SHA=$(shasum -a 256 "$K/scripts/lab/m5_parent_capacity/observe.py" | cut -c1-64)  # = its pin row
+# From W3 on (after D): the M5 node state and database, prepended to EVERY hand-run
+# observe-qualification.sh (E.3, E.4, F.2, H.2, H.3, I); the G14 driver prepends STATE itself.
+I=$TOOLS/m5-lab02-install-<DAY of W2>; P=$I/private   # W2's directories: P holds the CA, sessions, passwords, keys, SSH config
+OQ=(STATE=/var/lib/agents-cloud/m5-desktop-runtime/service-agent DB=<cp-prepare database.name>)
 ```
+
+**`observe-qualification.sh` always gets `"${OQ[@]}"` after D.** Its `STATE`
+default is the M3 node state `/var/lib/agents-cloud/service-agent`, which the
+M5 installation does not have. With the default, `identity.json` is unreadable,
+so the payload prints no `node_id` and no `node_qualification` lines, and it
+still prints **`pending_at_node=none`**. That is fail-open for the E.3, F.2 and
+I.2 "no challenge pending" checks. Every hand-run call passes only when its
+output's `state=` line is `/var/lib/agents-cloud/m5-desktop-runtime/service-agent`,
+its `database=` line is the `cp-prepare` database, and its `node_id=` line is
+NODE. Any other output is a stop before the step that needs it (read-only;
+nothing to settle). (W2 review, PR #529.)
 
 ### A. Pre-checks (every window)
 
@@ -597,6 +612,46 @@ Fresh-cycle A.1–A.4, then `observe-state.sh` and `parent-observe.py` into the
 window's evidence directory. Pass as in the fresh cycle; boot unchanged.
 Before W2 and before W3, also [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3).
 Every window also follows [A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window).
+
+**`observe-state.sh` on the M5 installation (W3 and later).** The payload is
+the pinned M3 file and reads M3 paths: `/var/lib/agents-cloud/service-agent/identity.json`,
+`/var/lib/agents-cloud/service-install/complete.json` and
+`/var/lib/agents-cloud/m3-desktop-runtime/workspace/fleet`. On this
+installation it prints `FileNotFoundError` for the first two (in `stderr.txt`)
+and a fleet count of `0`. **Those three lines are not evidence.** Fresh-cycle
+A.4's "`identity.json` naming NODE" does not apply. The A pass from W3 on is:
+- boot `d7a1d856…` (W2's) and no `reboot-required`;
+- CP `active/enabled`, helper and node `active/disabled`, network `active/exited`;
+- one `127.0.0.1:18443` listener;
+- 0 established SSH sessions (the tunnel is not open yet);
+- `no_vmm`.
+
+Then take the node ID from
+`observe-qualification.sh "${OQ[@]}"` (`node_id=` = NODE). From W3 on, that call is part
+of A. `ip_forward` reads `1`, which is the plan's owned forwarding. No pass
+condition in E–M reads the three M3-path lines. The A.G closing comparison of
+the opening and closing observations still applies, because both print the same
+errors. (W2 review, PR #529.)
+
+**Tunnel for W3–W5.** The CP is reached only through the owned tunnel, and W2
+closed it. Each window opens a new one after A.2 (`lsof_exit=1`), with a name
+it has not used before (`w3`, `w4`, `w5`):
+
+```bash
+"$K/scripts/lab/m3_lab02_fresh/tunnel-supervisor.sh" "$I" w3 &
+sleep 5; lsof -nP -iTCP:18443 -sTCP:LISTEN     # only the tunnel's ssh, on 127.0.0.1
+```
+
+It uses W2's `$I/private/task-guest-ssh.conf`. The pinned supervisor refuses a
+configuration without the exact line `Host m3-lab02-forward` and always
+connects to that alias. The M5 file therefore keeps that `Host` alias and sets
+`User ac-m5-forward` and `IdentityFile $P/m5-forward-key`. The alias is a local
+name on the Mac only; the guest account is `ac-m5-forward`. That is correct, and
+nothing on lab02 sees the alias. Close the tunnel at the window's end by
+killing the supervisor's PID (`tunnel-<name>.jsonl`'s `supervisor_pid`). The
+log then has a `supervisor-exit` line and no `ssh-exit` line, because the
+supervisor's EXIT trap kills ssh. Check that `lsof_exit=1` afterwards. The log
+is written to W2's `$I`, not the window's `E`; copy it into `E` for the report.
 
 ### A.G Lab-host drain and the parent comparison (every window)
 
@@ -625,6 +680,28 @@ rules for that bridge, so the firewall hash changes as well.
    delegate's run yourself. Never touch other projects' containers.
 3. Brief the operator with the drained runs' names, or "none in flight". The
    operator then closes the gate for its window as in the fresh cycle.
+
+**When the brief's drain cannot be checked (operator).** This applies when the
+gate file has no `draining:` line, or when the brief's drain statement names a
+time or state that does not match the window. The operator does not wait for
+the coordinator, and it does not treat the brief as a drain. In this order:
+1. Write its own `closed W<n> (<UTC>)` line first. The runner refuses every
+   run that starts after that.
+2. Take one extra read-only observation, `parent-observe.py` into
+   `"$E/parent-drain-check.json"`.
+3. Pass: it lists no `<run>-pg`/`<run>-go` container. A run in flight shows up
+   here, because a lab-host run keeps its containers until it ends.
+4. If one is listed, do not touch it and send nothing to lab02. Either wait,
+   with the gate still closed, until it is gone in a further observation, or
+   stop and report.
+5. Record it in the report as "operator drain, no coordinator `draining:` line".
+
+Closing the gate *before* the observation matters. If the observation comes
+first, a run that starts between the observation and the gate line is seen only
+by A.4 (if its containers already exist) or by the closing comparison. A.4's
+check below still applies unchanged. W2 (PR #529) observed 5 s before it closed
+the gate; its A.4 and closing comparison were equal, so nothing was missed
+there.
 
 **Operator check at A.4.** `parent-before.json` must list no container named by
 a lab-host run: none of the brief's drained runs, and no `<run>-pg`/`<run>-go`
@@ -805,6 +882,31 @@ Pass: the current qualification's `challenge.id`, `provenance_sha256`
 `qualification-provenance/`; root and lane helpers both `HELPER_A`; resource
 envelope present. A node that is Ready without a provenance capture stops D.
 Leave the installation running.
+
+Take NODE's identity at D.8 from this output's `node_id=` line. Fresh-cycle
+D.8's `observe-state.sh` reads only the M3 `identity.json` path (see
+[A](#a-pre-checks-every-window)).
+
+**The CP node row reads `inventory_state Ready` and `stored_state Validating`.**
+That is the expected steady state, not a lag. The `nodes.state` column admits
+only `Validating` and `Revoked` (`migrations/0004_node_enrollment.sql:4`), and
+accepting a qualification writes only `qualification_id` and
+`qualification_valid_until` (`internal/enrollment/qualification.go`). `Ready` is
+computed on every read by the `node_inventory` view
+(`migrations/0008_qualification_retirement.sql`). The view requires stored
+`Validating`, not revoked, a current certificate, a heartbeat within 2 minutes,
+an unexpired current qualification on the reported generation with the
+storage evidence, and an approved artifact policy. Every admission in E–K
+gates on the view's state, never on `nodes.state`:
+- create (`internal/machines/admission.go`), its delivery
+  (`internal/machines/delivery.go`), suspend (`guest_exec.go`) and resume
+  (`checkpoint_resume.go`) need `Ready` and `linux_microvm`;
+- retirement and disposal lock the node row and check the generation.
+
+So `stored_state Validating` never refuses a step. An inventory state other
+than `Ready` does refuse one: a missed heartbeat, an expired or retired
+qualification, a generation change or a revoked policy. The pass conditions
+name the inventory state. (W2 review, PR #529.)
 
 #### G3: the M5 install tool
 
@@ -1113,7 +1215,14 @@ installation.
 E.3. Confirm with `observe-qualification.sh` that the node has a current
 accepted qualification on helper A with a provenance capture, and that no
 qualification is in progress (a renewal racing the suspend makes the
-selection below ambiguous; wait for it to finish).
+selection below ambiguous; wait for it to finish):
+
+```bash
+compose "$E/qual-e3.sh" "$X5/observe-qualification.sh" "${OQ[@]}"; send "$E/qual-e3" "$E/qual-e3.sh"
+```
+
+Pass: the `state=`, `database=` and `node_id=` lines as
+[above](#phases); `pending_at_node=none` and an empty CP `===PENDING` section.
 
 E.4. Suspend (the checkpoint):
 
@@ -1125,7 +1234,15 @@ E.4. Suspend (the checkpoint):
 Pass: the operation succeeds; `observe-runtime.sh` [G5] shows no VMM for the
 machine; `observe-holds.sh` [G5] shows the checkpoint reservation held.
 `CHECKPOINT` is the checkpoint ID. Then run `observe-qualification.sh` again
-and select the source capture: the newest capture whose lane generation hash
+with the checkpoint prepended, which makes the payload print the selection as
+one `source_challenge_id=` line (the G14 driver reads exactly that line from
+this `output.txt`):
+
+```bash
+compose "$E/qual-e4.sh" "$X5/observe-qualification.sh" "${OQ[@]}" CHECKPOINT=<CHECKPOINT>; send "$E/qual-e4" "$E/qual-e4.sh"
+```
+
+Select the source capture: the newest capture whose lane generation hash
 equals the manifest's `source.node_generation_sha256`, whose capture completed
 no later than the manifest's `created_at`, and whose acceptance is no later
 than `created_at` + 5 s. These are the helper's own retirement checks
@@ -1160,8 +1277,10 @@ checkpoint, or `OWNER=<32 hex>` can be prepended. Pass: one owner, phase
 `source_exited`, revision 1, no resume.
 
 F.2. Under the amended **M5-H4**, and only right after a qualification renewal
-on A was accepted (`observe-qualification.sh`: newest acceptance at most
-2 minutes old, no challenge pending), set the fault [G4]. The node renews about
+on A was accepted (`observe-qualification.sh "${OQ[@]}"` into
+`"$E/qual-f2"`, with the `state=`/`database=`/`node_id=` lines as
+[above](#phases): newest acceptance at most 2 minutes old, no challenge
+pending), set the fault [G4]. The node renews about
 every 14 minutes (`internal/nodeclient/qualification.go:265`). The quota is on
 the machine directory only and the qualification lane works in
 `<workspace>/qualification`, so a renewal does not see it; F.2 still starts right
@@ -1799,6 +1918,18 @@ checkpoint artifacts for it.
 K.4. Close W5: `observe-state.sh`, `parent-observe.py` (equal),
 `observe-tunnel-closed.sh` after the tunnel is closed.
 
+`observe-tunnel-closed.sh` is the pinned M3 file. Its `pgrep -u ac-m3-forward`
+and `loginctl show-user ac-m3-forward` lines name an account this installation
+does not have. They print `no_forward_procs` and an error whatever the
+tunnel's state, so **they are not evidence**. `/run/user/999` is now
+`ac-m5-forward`'s UID (999/988). The pass is:
+- the established-SSH count `0`;
+- `/run/user/999` absent;
+- `lsof_exit=1` on the Mac.
+
+An M5 version of the payload (user `ac-m5-forward`) would need its own reviewed
+PR and pin. It is not needed for that pass. (W2 review, PR #529.)
+
 ### L. Evidence and report
 
 One report `docs/reports/m5-lab02-installed-transition-<DATE>.md`, with the
@@ -1868,6 +1999,45 @@ No pin can turn a cancellation into a teardown r4 accepts. M5-H6(h) is not
 given for it: the teardown is its own reviewed decision. The raw
 `transition_attempts_incomplete` count and every other open-row count also
 refuse when they are not zero, whatever the installation's pinned counts say.
+
+**Binding the install journal (decided in the W2 review, PR #529).** No pinned
+payload printed W2's tool journal (`/var/lib/agents-cloud-m5-install/journal.jsonl`,
+root-only), and the tool does not print its hash. The r4 pin PR binds it the
+way `Install20261119` bound 19 November's: `JournalPrefix` empty, with no new
+payload. The journal is still bound three ways, all of which r4 already does:
+- **Line sequence.** `checkJournal` (`internal/m3teardown/journal.go`) requires
+  the raw bytes to be exactly `ExpectedJournal()`, line by line. That sequence
+  is `m5ExpectedJournal` (`internal/m3teardown/m5_journal.go`): the G3 tool's
+  intent order over the pinned installation values (paths, accounts, loop
+  device, image). The full receipt hashes (`ReceiptPrefixes`) are bound
+  separately.
+- **Time.** Every line must lie in `Day` and `JournalFrom`–`JournalTo`.
+  Through `CommandStarts`, each command's lines must lie between its own start
+  and the next command's start. 19 November had no `CommandStarts`, so this is
+  stronger than its binding.
+- **Plan review.** The manifest records the full hash, the line count and the
+  first and last times, and M5-H6(h) is given against that `manifest_sha256`.
+
+So the pin PR sets:
+- `Day` `2026-11-21`, with `JournalFrom`/`JournalTo` a window around
+  10:46:07–10:49:11Z, for example `10:46:00`–`10:50:00`;
+- the five W2 `CommandStarts` and the five full receipt hashes;
+- `JournalPrefix` `""`.
+
+The M.3 plan review must record the printed journal hash, line count and first
+and last times, and check them against W2's `CommandStarts`.
+
+A new read-only payload that prints the hash before W6 was considered and not
+chosen. It would need its own PR, pin and lab send, and it would read the same
+bytes the read-only `plan` reads at M.3. Nothing writes the journal after W2:
+only the install tool's commands do, and W3–W5 run none. So an earlier hash
+adds no binding that the line sequence, window and receipts do not already
+give. `ToolTestSHA256`: W2 uploaded only the tool and the key, so the test file
+is absent from `ToolDir`. r4's rule for it is already `Optional`
+(`internal/m3teardown/shape.go`: an absent file passes, and a present file must
+equal the pin). The pin PR keeps `ToolTestSHA256` at the G3 test's pin
+`dc544891…` (the frozen copy in `testdata/install-m5-synthetic` must match it)
+and changes no rule.
 
 Crash and resume: every lab step has an intent and a completion record; a
 rerun of `apply` resumes from the recorded state and never repeats the
@@ -2056,6 +2226,19 @@ The dependencies allow parallel dispatch:
   stays Ready across a short run, but a long one (the wrapper waits up to
   780 s) can cost the qualification freshness that preparation and
   acceptance check.
+- **(W2 review, PR #529)** `observe-qualification.sh` defaults `STATE` to the
+  M3 node state, and when `identity.json` is unreadable it still prints
+  `pending_at_node=none`. The runbook now requires `"${OQ[@]}"` and checks the
+  `state=`/`node_id=` lines ([Phases](#phases)), so W3 does not depend on a
+  payload change. A payload fix would print `pending_at_node=unknown` when the
+  identity is unreadable, and refuse a missing `STATE` once the CP database is
+  `ac_m5_*`. It changes the G5 pin, the G14 driver's
+  `OBSERVE_QUALIFICATION_SHA256` and the G11b pins test, so it needs its own
+  reviewed PR. Do not merge it inside W3–W5.
+- **(W2 review, PR #529)** `observe-state.sh` and `observe-tunnel-closed.sh`
+  are M3 files with M3 paths and an M3 user. The runbook names which of their
+  lines are evidence on M5 ([A](#a-pre-checks-every-window), K.4). M5 variants
+  would need their own reviewed PR and pins. They are not needed.
 
 ## Pins of the committed M5 files
 
@@ -2639,3 +2822,36 @@ G16's `minimal-admission.sh` and `test_m5_lab02_minimal.py`, also equal at
   with `scripts/lab` on the path: 346 tests pass (9 systemd and 2 fault tests
   skipped). `test_m5_lab02_install.py` needs 3.11 (`hashlib.file_digest`; 11
   errors under 3.9); under Python 3.11.15 `-I` it passes (68 tests).
+
+## W2 review corrections (21 November, PR #529)
+
+The independent review of the W2 report
+([report](../reports/m5-lab02-w2-2026-11-21.md)) checked every value against
+the Mac evidence (no lab access). It changed this runbook in the following
+places. No payload, pin or tool changed.
+
+- **A.G.** Added the operator's drain for a window whose gate file has no
+  `draining:` line, or whose brief cannot be matched to it: close the gate
+  first, then one read-only `parent-observe.py`. W2's check met the
+  intent: eight other-project containers, no `<run>-pg`/`<run>-go`, and an
+  equal A.4 and closing comparison. It ran 5 s *before* the gate closed, and the
+  new text fixes that order.
+- **A, from W3 on.** The `observe-state.sh` pass on the M5 installation, and
+  the node ID from `observe-qualification.sh`. Its M3-path lines are not
+  evidence, and no E–M pass condition reads them.
+- **`OQ` and `STATE`.** Every hand-run `observe-qualification.sh` after D gets
+  `STATE` and `DB`, and its `state=`/`database=`/`node_id=` lines are checked.
+  E.3, E.4 (`CHECKPOINT`) and F.2 now show the call. Without this, the payload
+  falls back to the M3 state and prints `pending_at_node=none` with no identity.
+- **Tunnel for W3–W5.** A new owned tunnel per window, from W2's `$I`. The
+  pinned supervisor's `Host m3-lab02-forward` alias is required and correct: it
+  is a Mac-local name with `User ac-m5-forward`.
+- **D.8.** NODE comes from `observe-qualification.sh`. The CP's
+  `stored_state Validating` with `inventory_state Ready` is by design
+  (`nodes.state` admits only `Validating`/`Revoked`; `Ready` is the
+  `node_inventory` view's). No E–K admission reads `nodes.state`.
+- **K.4.** Which `observe-tunnel-closed.sh` lines are evidence for the M5
+  forwarding user.
+- **M.0.** The install journal is bound by line sequence, window,
+  `CommandStarts` and receipts, with `JournalPrefix` empty and no new payload.
+  `ToolTestSHA256` stays pinned, and its rule is already `Optional`.
