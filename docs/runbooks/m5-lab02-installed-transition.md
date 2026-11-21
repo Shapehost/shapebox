@@ -596,6 +596,79 @@ PCAP_SHA=$(shasum -a 256 "$K/scripts/lab/m5_parent_capacity/observe.py" | cut -c
 Fresh-cycle A.1–A.4, then `observe-state.sh` and `parent-observe.py` into the
 window's evidence directory. Pass as in the fresh cycle; boot unchanged.
 Before W2 and before W3, also [A.P](#ap-parent-capacity-pre-check-before-w2-and-before-w3).
+Every window also follows [A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window).
+
+### A.G Lab-host drain and the parent comparison (every window)
+
+**Why.** The parent comparison (`parent-observe.py` at A.4 and at the window's
+close, then `lab-m3-teardown parent-compare`) is strict. Any change in
+`containers`, `firewall`, `services` or lab01's `vm_uuid` stops the window. The
+parent also runs Docker for two kinds of work outside this runbook:
+- lab-host test runs (`labci-run.sh`);
+- other projects.
+
+W1 hit this stop on 21 November
+([report](../reports/m5-lab02-w1-resume-2026-11-21.md#parent-comparison-not-equal)).
+A lab-host review run that started before the gate closed ended inside the
+window, and another project started a container.
+
+**Drain (coordinator, before briefing the operator).** `labci-run.sh` checks the
+gate only when it starts, so a run that started earlier keeps going. When it
+ends, it removes its containers (`<run>-pg` and `<run>-go`) and its bridge
+network `labci-<run>`. Removing a bridge network also removes Docker's iptables
+rules for that bridge, so the firewall hash changes as well.
+
+1. Write a gate line that does not begin with `open`, for example
+   `draining: W<n> (<UTC>)`. From then on the runner refuses new runs.
+2. Wait until every lab-host run that started before that line has printed its
+   `labci: exit` line, or its owner has stopped it. Do not stop another
+   delegate's run yourself. Never touch other projects' containers.
+3. Brief the operator with the drained runs' names, or "none in flight". The
+   operator then closes the gate for its window as in the fresh cycle.
+
+**Operator check at A.4.** `parent-before.json` must list no container named by
+a lab-host run: none of the brief's drained runs, and no `<run>-pg`/`<run>-go`
+of a run still in flight. If one is there, the drain is incomplete. Stop before
+the first lab02 send and report. Nothing is settled, because nothing was sent.
+
+**Reading a non-equal comparison.** It stays a stop. Taking nothing new from
+the parent, the report records from the two JSON files:
+- the containers added and removed;
+- whether `services` and `vm_uuid` are equal;
+- both firewall hashes;
+- lab02's opening and closing `observe-state.sh`.
+
+The reviewer may attribute the difference to other tenants only when all of
+these hold:
+1. only `containers` and/or `firewall` differ;
+2. `services` and lab01's `vm_uuid` are equal;
+3. every container added or removed is outside the agents-cloud lab (another
+   project, or a lab-host test run), and none is the operator's own;
+4. the window ran no parent command beyond the read-only observers and the
+   SSH jump of the QGA runner and the tunnel;
+5. lab02's closing observation equals the opening one, except the timestamp,
+   free space and memory.
+
+A firewall attribution is always inferred: the observer hashes the normalized
+rules and keeps no rule list. Accepting the attribution is the coordinator's and
+the user's decision. Record it before the next window starts. A difference at a
+window's close that came after its last lab02 step leaves nothing to settle;
+one found before a later step stops that window there.
+
+**Not done: excluding Docker from the comparison.** Making the comparison ignore
+non-agents-cloud containers and Docker-managed firewall rules would need two
+changes:
+- a new `parent-observe.py` (now the untracked `$TOOLS` file pinned `9c2fc155…`)
+  that hashes Docker-managed rules separately from all others. Docker-managed
+  rules are those in the `DOCKER*` chains and those naming `docker0` or a
+  `br-<id>` bridge;
+- a matching `parent-compare` in `cmd/lab-m3-teardown`, which runs from `fefb1350`.
+
+Both are pinned and shared with the M3 fresh cycle and the teardowns. So this
+needs its own reviewed PR with new pins, not a runbook edit. The split must be
+made rule by rule, not chain by chain: libvirt's NAT and forward rules for
+lab01 and lab02 share the built-in `FORWARD` and `POSTROUTING` chains with
+Docker's rules.
 
 ### A.P Parent capacity pre-check (before W2 and before W3)
 
@@ -1882,6 +1955,8 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | Where it stops | State left | Typed settlement (each needs its own review decision) |
 | --- | --- | --- |
 | A.P parent capacity not `true`, or lab02's write policy `guest_io_error`/`ignored`/`invalid` (before W2 or W3) | nothing sent to lab02 in the window | none in this runbook: the coordinator decides on parent space or the domain's policy; then a new window with a new A.P |
+| A.4 shows a lab-host test run's container ([A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window): drain incomplete) | nothing sent to lab02 in the window | none: the coordinator finishes the drain; then a new A.4 |
+| Parent comparison not equal (at a window's close, or before a later step) | as the window left it; if found after the window's last lab02 step, nothing is in flight | none in this runbook: record it as [A.G](#ag-lab-host-drain-and-the-parent-comparison-every-window) says; the coordinator and the user accept or reject the attribution before the next window |
 | lab02 paused on an I/O error during a window (parent full) | lab02 frozen; whatever step was running is uncertain | stop; do not resume lab02 from this runbook. Escalate: freeing parent space and `virsh resume` are coordinator/user decisions. After a resume, every step that was in flight is uncertain (its row below) and every deadline is treated as missed |
 | D (install) | as the install tool's journal | the install tool's recovery or r4 |
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
