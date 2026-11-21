@@ -53,9 +53,13 @@ func TestFailureCPSummaryCanonicalSchema(t *testing.T) {
 			t.Error("owned schema cleanup failed")
 		}
 	}()
+	// The fixture pool gets its own copy: stdlib.OpenDB copies ConnConfig
+	// shallowly, so the admin pool would otherwise share RuntimeParams.
+	config = config.Copy()
 	config.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*config)
 	defer db.Close()
+	requireAdminUntagged(t, ctx, admin, schema)
 	if e = Apply(ctx, db); e != nil {
 		t.Fatal(e)
 	}

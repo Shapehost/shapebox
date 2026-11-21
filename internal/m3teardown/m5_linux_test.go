@@ -178,6 +178,27 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 		}, "unexpected path"},
 		{"transition lifecycle incomplete", func(mf *m5Fixture) { mf.host.lab.transition.LifecycleOpen = 1 }, "transition lifecycle"},
 		{"execution grant unexpired", func(mf *m5Fixture) { mf.host.lab.transition.GrantsUnexpired = 1 }, "transition lifecycle"},
+		// G18 (0068): any cancellation is an escalation, not a teardown.
+		{"G18 cancellation recorded", func(mf *m5Fixture) { mf.host.lab.transition.TransitionCancellations = 1 }, "outside r4: stop and escalate"},
+		{"canceled incarnation recorded", func(mf *m5Fixture) { mf.host.lab.transition.IncarnationsCanceled = 1 }, "outside r4: stop and escalate"},
+		{"cancellation pinned as the recorded run", func(mf *m5Fixture) {
+			// A pin cannot admit it: the canceled attempt stays incomplete.
+			for _, t := range []*TransitionState{&mf.spec.Transition, &mf.host.lab.transition} {
+				t.TransitionAttempts, t.TransitionAttemptsOpen, t.Preparations, t.ResumeAttempts = 2, 1, 2, 4
+				t.TransitionCancellations, t.IncarnationsCanceled = 1, 1
+			}
+		}, "outside r4: stop and escalate"},
+		{"open attempt pinned as the recorded run", func(mf *m5Fixture) {
+			for _, t := range []*TransitionState{&mf.spec.Transition, &mf.host.lab.transition} {
+				t.TransitionAttempts, t.TransitionAttemptsOpen = 2, 1
+			}
+		}, "not settled: transition_attempts_incomplete=1"},
+		{"open lifecycle pinned as the recorded run", func(mf *m5Fixture) {
+			mf.spec.Transition.LifecycleOpen, mf.host.lab.transition.LifecycleOpen = 1, 1
+		}, "not settled: lifecycle_incomplete=1"},
+		{"unexpired preparation pinned as the recorded run", func(mf *m5Fixture) {
+			mf.spec.Transition.PreparationsUnexpired, mf.host.lab.transition.PreparationsUnexpired = 1, 1
+		}, "not settled: preparations_unexpired=1"},
 		{"no transition recorded", func(mf *m5Fixture) {
 			mf.host.lab.transition.TransitionAttempts, mf.host.lab.transition.LifecycleCleanup = 0, 0
 		}, "transition lifecycle"},
@@ -263,6 +284,69 @@ func TestM5PlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "M5-H8") {
 		t.Fatalf("plan without a database decision: %v", err)
 	}
+}
+
+// TestM5CancellationIsEscalatedFirst: a G18 cancellation leaves the machine
+// suspended with its holds when no later chain ran (the runbook's rule), which
+// r3's checks would refuse with a less useful message; r4 names the
+// escalation before any of them.
+func TestM5CancellationIsEscalatedFirst(t *testing.T) {
+	mf := newM5Fixture(t)
+	mf.host.cp.MachinesNotDeleted, mf.host.cp.MachineHolds, mf.host.cp.CheckpointHolds = 1, 1, 1
+	mf.host.lab.transition.TransitionCancellations, mf.host.lab.transition.IncarnationsCanceled = 1, 1
+	_, _, err := mf.planM5()
+	if err == nil || !strings.Contains(err.Error(), "outside r4: stop and escalate") || !strings.Contains(err.Error(), "do not give M5-H6(h)") {
+		t.Fatalf("plan: %v", err)
+	}
+	if ok, _ := exists(mf.env.path(StateDir + "/" + manifestName)); ok {
+		t.Fatal("a refused plan wrote a manifest")
+	}
+	t.Run("cancellation committed after the first read", func(t *testing.T) {
+		// The snapshot the plan binds is checked itself, not only the
+		// early read.
+		mf := newM5Fixture(t)
+		mf.host.lab.afterRead = func(l *fakeLab) { l.transition.TransitionCancellations = 1 }
+		_, _, err := mf.planM5()
+		if err == nil || !strings.Contains(err.Error(), "outside r4: stop and escalate") || mf.host.lab.transitionReads != 2 {
+			t.Fatalf("plan: %v (reads %d)", err, mf.host.lab.transitionReads)
+		}
+	})
+}
+
+// TestM5PlanAndReceiptBindTheCancellationCounts: the plan's and the receipt's
+// transition snapshot carry the 0068 counts (zero), so a reviewed manifest
+// proves no cancellation existed at plan and at the apply recheck.
+func TestM5PlanAndReceiptBindTheCancellationCounts(t *testing.T) {
+	mf := newM5Fixture(t)
+	sha := mf.mustPlan()
+	var m map[string]any
+	if err := mf.env.readPrivate(StateDir+"/"+manifestName, &m); err != nil {
+		t.Fatal(err)
+	}
+	r, err := mf.apply(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rb, _ := json.Marshal(r)
+	var rm map[string]any
+	json.Unmarshal(rb, &rm)
+	for name, doc := range map[string]map[string]any{"plan": m, "receipt": rm} {
+		tr, _ := doc["m5"].(map[string]any)["transition"].(map[string]any)
+		for _, k := range []string{"transition_cancellations", "incarnations_transition_canceled", "transition_attempts_incomplete"} {
+			if v, ok := tr[k]; !ok || v != float64(0) {
+				t.Fatalf("%s m5.transition.%s = %v (present %v)", name, k, v, ok)
+			}
+		}
+	}
+	t.Run("cancellation after plan", func(t *testing.T) {
+		// It stops the apply at the recheck.
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.host.lab.transition.TransitionCancellations = 1
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "transition lifecycle state changed") {
+			t.Fatalf("apply after a later cancellation: %v", err)
+		}
+	})
 }
 
 // TestM5HelperCloseAfterTransition: since #498 the helper's shutdown after a

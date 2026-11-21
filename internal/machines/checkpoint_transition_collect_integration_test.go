@@ -209,5 +209,7 @@ func testTransitionCollection(t *testing.T, running bool) {
 		}
 	}
 	completeTransitionCleanupTest(t, s, db, ctx, cert, r)
-
+	// The K.3 end state of the M5 success path passes teardown r4's
+	// unconditional settled/cancellation checks (PR #516).
+	assertR4SettledEndState(t, ctx, db)
 }

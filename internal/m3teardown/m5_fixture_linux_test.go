@@ -33,8 +33,12 @@ type fakeLab struct {
 	details     map[string]UnitDetail
 	helperClose UnitDetail
 	transition  TransitionState
-	unmounts    int
-	detaches    int
+	// transitionReads counts TransitionState calls; afterRead, when set,
+	// runs after each read (a row committed between two reads).
+	transitionReads int
+	afterRead       func(*fakeLab)
+	unmounts        int
+	detaches        int
 }
 
 func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
@@ -102,7 +106,12 @@ func (h *fakeHost) TransitionState(context.Context) (TransitionState, error) {
 	if !h.catalog.DatabaseExists {
 		return TransitionState{}, errors.New("database missing")
 	}
-	return h.lab.transition, nil
+	t := h.lab.transition
+	h.lab.transitionReads++
+	if h.lab.afterRead != nil {
+		h.lab.afterRead(h.lab)
+	}
+	return t, nil
 }
 
 // m5Fixture is the r3 fixture extended to the M5 installation as the G3

@@ -31,7 +31,10 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 	if e != nil {
 		t.Fatal("invalid database configuration")
 	}
-	adminDB := stdlib.OpenDB(*cfg)
+	// The admin pool gets its own copy: RuntimeParams is a map, and the
+	// fixture pool's search_path and application_name below must not reach
+	// the admin pool's later connections.
+	adminDB := stdlib.OpenDB(*cfg.Copy())
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	var random [12]byte
 	if _, e = rand.Read(random[:]); e != nil {
@@ -60,6 +63,7 @@ func admissionFixture(t *testing.T) (*Store, *sql.DB, context.Context, string) {
 		adminDB.Close()
 		cancel()
 	})
+	requireAdminUntagged(t, ctx, adminDB, schema)
 	if e = migrations.Apply(ctx, db); e != nil {
 		t.Fatal(e)
 	}
@@ -565,4 +569,31 @@ func TestAdmissionRequiresProjectPoolPermission(t *testing.T) {
 		t.Fatal("pool permission changed beneath active reservation", e)
 	}
 	assertAdmissionRows(t, db, ctx, 1)
+}
+
+// requireAdminUntagged fails when a connection the admin pool dials now
+// carries the fixture pool's search_path or application_name. stdlib.OpenDB
+// keeps the ConnConfig's RuntimeParams map and dials lazily, so a fixture
+// configuration that is not its own Copy leaks into later admin connections.
+// The admin pool has dialed at most one connection so far, so the second
+// checkout is dialed here, after the fixture's parameters were set.
+func requireAdminUntagged(t *testing.T, ctx context.Context, admin *sql.DB, schema string) {
+	t.Helper()
+	held, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fresh, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	var application, searchPath string
+	if err = fresh.QueryRowContext(ctx, `SELECT current_setting('application_name'), current_setting('search_path')`).Scan(&application, &searchPath); err != nil {
+		t.Fatal(err)
+	}
+	if application == schema || searchPath == schema {
+		t.Fatalf("admin pool carries the fixture pool's parameters: application_name=%q search_path=%q", application, searchPath)
+	}
 }

@@ -1,8 +1,9 @@
 # lab02 M5 payloads
 
 Used only by [the M5 installed transition runbook](../../../docs/runbooks/m5-lab02-installed-transition.md).
-This directory holds the read-only observation payloads of gap **G5** and the
-minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3)).
+This directory holds the read-only observation payloads of gap **G5**, the
+minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3))
+and the release verify payload of gap **G11a** ([below](#release-verify-gap-g11a-runbook-b2)).
 The fault (G4) and delivery/handoff (G7) payloads are added by their own PRs and
 listed by them.
 
@@ -44,7 +45,7 @@ is accepted.
 | `observe-qualification.sh` | optional `DB=`, optional `CHECKPOINT=<32 hex>`, optional `STATE=` (one of the two node state paths above) | helper retirement policy, resource policy, reserve and capacity; running helper and node executable SHA-256; node `identity.json` qualification progress (allowlisted fields only); every capture/acceptance in `<workspace>/qualification-provenance/` with root/lane helper, resource envelope, lane generation, typed provenance digest, `accepted_at`, `valid_until`, age and remaining seconds; `newest_acceptance`, `pending_at_node`; CP node row, newest 40 qualification rows and pending challenges. With `CHECKPOINT`, the E.4 source selection: `source_challenge_id`, `source_provenance_sha256` | D.8, E.3, E.4, F.2, H.2, H.3, I.2 |
 | `observe-ownership.sh` | `CHECKPOINT=<32 hex>`, optional `OWNER=<32 hex>` | the store: `owner=<owner> source=prepended` or `source=discovered` (the one fleet owner, or the unowned root store, holding the checkpoint; otherwise only `owner=none` or `owner=ambiguous` and the candidates); `<CHECKPOINT>.ownership.json`: metadata, version, revision, phase, resume, retired attempts or transition proof, file and typed digests, and the record verbatim as `ownership_json=` (F.4's `expected_ownership`) when every value has a fixed form; the manifest's digest, source, boot, resources and sizes; workspace entries (names and metadata only) for the checkpoint and every operation it names, including resume intents and prepared/launched journals | F.1, F.3, F.4, I.2 |
 | `observe-runtime.sh` | optional `OPERATION=<32 hex>` | helper/node/network units, main executable SHA-256 and cgroup inodes; the helper's delegated cgroup tree with inodes; jailer and Firecracker processes (UIDs, start ticks, cgroup and inode, `/dev/kvm` descriptors, bounded arguments); every `/dev/kvm` holder; every process in the runtime UID range; fleet entries, and the `persistent-ownership` journals of the root and of every fleet owner workspace, with `persistent_ownership_total` (prepared and launched counts) printed first | E.4, F.3, G, H.2, J.1, K.3 |
-| `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts, grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3 |
+| `observe-holds.sh` | `MACHINE=<32 hex>`, optional `DB=` | machine, machine reservation, checkpoints, checkpoint reservations, cold sources, resume/transition attempts and copy releases, retirements (retry ownership version/revision/phase/attempts) and executions, disposals and executions, transition preparations, policies, attempts (with the launch preparation's `launch_preparation_expires_at` and `canceled`), G18 cancellations (`TRANSITION-CANCELLATIONS`, migration 0068: outcome, `preparation_issued`, `canceled_at`, the incarnation's `transition_canceled_at`), grants, lifecycle and owner observations; `OPEN-HOLDS` for the machine and `NODE-HOLDS` beside `node_capacities`, by the product's admission accounting | E.4, F.5, G, I.4, J.3, K.2, K.3, the `admitted_not_launched` settlement |
 | `disk-survey.sh` | nothing | where lab02's disk space goes (M5-H11 sizing): every real filesystem (`df` bytes/human/inodes, tmpfs apart), ext/xfs/vfat mounts with options, `lsblk -b` (name, size, type, filesystem, serial, mount points), loop devices and backing files, swap; per XFS mount `xfs_info`, project-quota state and report (IDs and blocks); journal disk usage; `du -x` of the root filesystem's top-level directories and bounded `du -x --max-depth` (≤ 3) of `/var/lib`, the data XFS, `/opt`, `/srv`, `/home`, `/root`, `/var/log`, `/var/cache`, `/tmp`, `/var/tmp`, `/usr`, `/boot`, Docker/containerd/PostgreSQL/snapd when present; allocated and apparent totals of the data XFS and `/opt/agents-cloud-lab`; every recovery anchor (mode, owner, totals, depth-2 `du`); every `*.dump` below `/opt/agents-cloud-lab` and the anchors; every file over 256 MiB on every real filesystem, `/` included (size, allocated blocks, path). Sizes, modes and paths only: no file content, no write, no quota or mount change. Lowered priority (`renice 19`, `ionice` idle), a 1,200 s whole-survey budget, each `du`/`find` under `timeout -k 10` of at most 300 s, and `budget_exhausted=` lines for whatever the budget skips | [sizing report](../../../docs/reports/m5-lab02-disk-sizing-2026-11-19.md), before M5-H11 |
 
 ## Minimal Linux candidate (gap G16, runbook B.3)
@@ -89,3 +90,16 @@ and then run it on a relocated temporary root with fakes for `id`, `df`,
 `stat`, `renice`, `ionice`, `timeout`, `du` and `find` (the `du` and
 `find` fakes walk the tree as GNU `du`/`find` do for the payload's flags and
 refuse any other flag), comparing the whole tree before and after.
+
+## Release verify (gap G11a, runbook B.2)
+
+`release-verify.sh` is fresh-cycle C.2's `scripts/lab/m3_lab02_fresh/release-verify.sh`
+with the release version as a composed input. The fresh-cycle payload derives
+`v0.0.0-lab+m3.$REL` itself and so refuses an M5 release; it is unchanged. The
+stage is the same `/opt/agents-cloud-lab/release-m3-$REL-$DAY` (fresh-cycle
+`release-stage.sh`), whose `extracted/` the G3 tool, `minimal-admission.sh` and
+`handoff-stage.sh` read. Tests: `scripts/lab/test_m5_lab02_release_verify.py`.
+
+| File | Prepend | Kind | What it does |
+| --- | --- | --- | --- |
+| `release-verify.sh` | `REL`, `DAY`, `VER` (`v0.0.0-lab+m5.$REL` or `v0.0.0-lab+m3.$REL`), `ARCHIVE_SHA`, `MANIFEST_SHA`, `SIG_SHA`, `COMPANION_SHA`, `KEY_SHA` | mutating (stage only); refuses a rerun once `extracted/` exists | checks the six uploads (nothing else, single-link regular files) and their hashes, including the pinned `verify-bootstrap.py`; the independent bootstrap verifies the companion without running it; refuses `v0.0.0-lab+other` and the other profile tag's version; only then the companion's `release verify` and `release extract`. Installs nothing; the stage holds only the public key |

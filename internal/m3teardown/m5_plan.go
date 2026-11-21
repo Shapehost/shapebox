@@ -557,6 +557,21 @@ func (e *Env) m5CheckStage(source string, inv Inventory) error {
 	return fmt.Errorf("unknown stage %s", source)
 }
 
+// m5RefuseCancellation is r4's first database read: a G18 cancellation is an
+// escalation, reported before any r3 check (a canceled lineage also leaves the
+// machine suspended with its holds, which r3 would refuse less clearly).
+func (e *Env) m5RefuseCancellation(ctx context.Context) error {
+	h, err := e.m5Host()
+	if err != nil {
+		return err
+	}
+	t, err := h.TransitionState(ctx)
+	if err != nil {
+		return err
+	}
+	return transitionCanceled(t)
+}
+
 // m5Plan runs every r4 plan check that r3 does not have.
 func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error {
 	h, err := e.m5Host()
@@ -597,6 +612,12 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 		}
 	}
 	if m.M5.Transition, err = h.TransitionState(ctx); err != nil {
+		return err
+	}
+	if err = transitionCanceled(m.M5.Transition); err != nil {
+		return err
+	}
+	if err = transitionSettled(m.M5.Transition); err != nil {
 		return err
 	}
 	if m.M5.Transition != m5().Transition {
@@ -647,7 +668,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
 		return false
 	}
-	if x.Transition != s.Transition || len(x.Handoff) != 3 || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
+	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || transitionSettled(x.Transition) != nil || len(x.Handoff) != 3 || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
 		return false
 	}
 	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint {

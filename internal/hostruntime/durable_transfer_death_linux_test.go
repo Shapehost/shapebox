@@ -141,6 +141,10 @@ var hjDeathKinds = []hjDeathKind{
 		in := transitionAmbiguousCrashInput{Directory: f.dir, Profile: m.p, Command: c, PublicKey: public}
 		return hjDeathCase{in, "AGENTS_TRANSITION_AMBIGUOUS_CRASH", "TestTransitionAmbiguousCrashChild", t.TempDir(), hjTransitionAmbiguousFrom(f, c, public)}
 	}},
+	{"reboot-collection-v2", func(t *testing.T) hjDeathCase {
+		f := rebootCleanedCollectionV2Fixture(t)
+		return hjDeathCase{f, "AGENTS_CLOUD_REBOOT_COLLECTION_INPUT", "TestRebootCollectionCrashChild", t.TempDir(), hjRebootCollectionFrom(t, f)}
+	}},
 	{"chain2-collect-1", hjTwoLinkDeath("collect-1")},
 	{"chain2-collect-2", hjTwoLinkDeath("collect-2")},
 	{"chain2-cleanup", hjTwoLinkDeath("cleanup")},

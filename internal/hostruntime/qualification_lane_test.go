@@ -196,6 +196,7 @@ func TestQualificationResidueAfterCleanupStaysBlocked(t *testing.T) {
 
 func TestQualificationKernelInventoryRejectsMetadataFreeResidue(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	for _, kind := range []string{"orphan-table", "addressless-veth"} {
 		t.Run(kind, func(t *testing.T) {
 			k := newPoolKernel()
