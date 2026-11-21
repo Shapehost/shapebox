@@ -35,10 +35,10 @@ PLACEHOLDER = '<pinned at merge>'
 G11B_FILES = {
     'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '8945e4ac'),      # #533 (W3 E.4 stop fixes)
     'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
-    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '09428a5a'),
+    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', 'b43d2180'),           # #537 (F.3 clear gate)
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', '8945e4ac'),
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '8945e4ac'),
+    'scripts/lab/m5_lab02/README.md': ('G5', 'b43d2180'),
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', 'b43d2180'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
@@ -72,12 +72,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
             '`scripts/lab/test_m5_lab02_teardown.py`')
 
 # Rows of a merged fix whose pins PR has not merged yet: placeholders allowed. The W3 E.4
-# stop fixes' six rows (#533) were filled at its merge 8945e4ac, so the set is empty; a
-# future fix adds its rows here and its pins PR empties it again.
-# The F.3 clear-gate revision (observe-runtime.sh's ===RESUME-EVENTS, its tests and the
-# README row) awaits its pins PR.
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02/observe-runtime.sh', 'scripts/lab/test_m5_lab02_observe.py',
-                           'scripts/lab/m5_lab02/README.md'})
+# stop fixes' six rows (#533) were filled at its merge 8945e4ac and the F.3 clear-gate
+# revision's three rows (#537) at its merge b43d2180, so the set is empty; a future fix
+# adds its rows here and its pins PR empties it again.
+AWAITING_PINS = frozenset()
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 
