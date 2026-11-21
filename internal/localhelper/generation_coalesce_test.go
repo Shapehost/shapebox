@@ -385,9 +385,11 @@ func (l *capturedLogs) snapshot() []string {
 
 // TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter: a run
 // whose validation panics or calls runtime.Goexit is logged exactly once, with
-// the recovered value and the stack of the validation, before its callers are
-// released. Every caller still receives errGenerationValidationPanicked, an
-// ordinary error or success is not logged, and the coalescer is not wedged.
+// the recovered value and the stack of the validation. Every caller still
+// receives errGenerationValidationPanicked, and an ordinary error or success
+// is not logged. The line is written after release: a logger that blocks (a
+// stalled journald or stderr pipe) neither holds the run's callers nor wedges
+// the coalescer.
 func TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter(t *testing.T) {
 	const operation = "0123456789abcdef0123456789abcdef"
 	for _, tc := range []struct {
@@ -395,7 +397,7 @@ func TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter(t *testin
 		outcome validationOutcome
 		want    []string
 	}{
-		{"panic", validationOutcome{panic: true}, []string{"generation validation panicked: injected validation fault", "operation_id=" + operation, "panic(", "(*validationScript).observe"}},
+		{"panic", validationOutcome{panic: true}, []string{`generation validation panicked: "injected validation fault"`, "operation_id=" + operation, "panic(", "(*validationScript).observe"}},
 		{"goexit", validationOutcome{goexit: true}, []string{"generation validation ended by runtime.Goexit", "operation_id=" + operation, "runtime.Goexit(", "(*validationScript).observe"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -414,23 +416,30 @@ func TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter(t *testin
 			run1.release <- validationOutcome{}
 			success(t, a, 1)
 			h.script.next(t).release <- tc.outcome
-			// The line is written before the run's callers are released:
-			// while the logger is held, no waiter returns.
 			select {
 			case <-logs.entered:
 			case <-time.After(coalesceWait):
 				t.Fatal("abnormal end was not logged")
 			}
-			time.Sleep(100 * time.Millisecond)
-			for _, ch := range waiters {
-				pending(t, ch)
-			}
-			close(logs.hold)
+			// The logger is now held. Every waiter has its error anyway, and
+			// fresh runs, an error and a success, are served meanwhile.
 			for _, ch := range waiters {
 				if r := result(t, ch); !errors.Is(r.err, errGenerationValidationPanicked) || r.obs.SHA256 != "" {
 					t.Fatalf("waiter got %q %v, want %v and no observation", r.obs.SHA256, r.err, errGenerationValidationPanicked)
 				}
 			}
+			e := h.call(context.Background())
+			h.script.next(t).release <- validationOutcome{err: hostruntime.ErrRecoveryRequired}
+			if r := result(t, e); !errors.Is(r.err, hostruntime.ErrRecoveryRequired) {
+				t.Fatalf("got %v, want %v", r.err, hostruntime.ErrRecoveryRequired)
+			}
+			f := h.call(context.Background())
+			h.script.next(t).release <- validationOutcome{}
+			success(t, f, 4)
+			close(logs.hold)
+			// A second line, or a line for an ordinary run, would be written
+			// by now.
+			time.Sleep(100 * time.Millisecond)
 			lines := logs.snapshot()
 			if len(lines) != 1 {
 				t.Fatalf("logged %d lines, want exactly 1: %q", len(lines), lines)
@@ -440,20 +449,23 @@ func TestGenerationCoalescingLogsAbnormalEndOnceAndReleasesEveryWaiter(t *testin
 					t.Fatalf("log line lacks %q:\n%s", want, lines[0])
 				}
 			}
-			// Neither an ordinary error nor a success is logged, and the
-			// coalescer still serves fresh runs.
-			e := h.call(context.Background())
-			h.script.next(t).release <- validationOutcome{err: hostruntime.ErrRecoveryRequired}
-			if r := result(t, e); !errors.Is(r.err, hostruntime.ErrRecoveryRequired) {
-				t.Fatalf("got %v, want %v", r.err, hostruntime.ErrRecoveryRequired)
-			}
-			f := h.call(context.Background())
-			h.script.next(t).release <- validationOutcome{}
-			success(t, f, 4)
-			if lines := logs.snapshot(); len(lines) != 1 {
-				t.Fatalf("ordinary runs were logged: %q", lines[1:])
-			}
 		})
+	}
+}
+
+// TestBoundedPanicValueQuotesAndTruncates: the logged panic value is one
+// quoted line, cut to maxLoggedPanicValue bytes of its text.
+func TestBoundedPanicValueQuotesAndTruncates(t *testing.T) {
+	if got := boundedPanicValue(errors.New("a\nforged line")); got != `"a\nforged line"` {
+		t.Fatalf("got %s", got)
+	}
+	long := strings.Repeat("x", maxLoggedPanicValue+10)
+	got := boundedPanicValue(long)
+	if want := strconv.Quote(long[:maxLoggedPanicValue]) + fmt.Sprintf(" (truncated, %d bytes)", len(long)); got != want {
+		t.Fatalf("got %s, want %s", got, want)
+	}
+	if got := boundedPanicValue(strings.Repeat("y", maxLoggedPanicValue)); got != strconv.Quote(strings.Repeat("y", maxLoggedPanicValue)) {
+		t.Fatalf("a value of exactly the bound was cut: %s", got)
 	}
 }
 

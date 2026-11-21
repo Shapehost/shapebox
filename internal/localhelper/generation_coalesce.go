@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"runtime/debug"
+	"strconv"
 	"sync"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
@@ -123,40 +124,71 @@ func (c *generationCoalescer) leave(run *generationRun) bool {
 // the validation does not return normally: a panic or runtime.Goexit ends the
 // run as an error, never as an empty success, and never leaves running set.
 // The validation runs on its own goroutine, where net/http's per-request
-// recovery, and its log line with the stack, would no longer apply, so the
-// run logs that itself, once, before any caller is released.
+// recovery, and its log line with the stack, would no longer apply, so the run
+// logs that itself, once. The stack is taken before release, while the frames
+// of the validation are still on it. The line is written only after the
+// callers are released and the pending run started: a logger that blocks (a
+// stalled journald or stderr pipe) then holds only this goroutine, never the
+// callers or the coalescer.
 func (c *generationCoalescer) execute(run *generationRun) {
 	result, err := hostruntime.GenerationObservation{}, errGenerationValidationPanicked
 	returned := false
 	defer func() {
-		if p := recover(); p != nil { // a panic keeps the default error
-			c.logAbnormalEnd(run, fmt.Sprintf("panicked: %v", p), debug.Stack())
-		} else if !returned {
-			c.logAbnormalEnd(run, "ended by runtime.Goexit", debug.Stack())
+		p := recover() // a panic keeps the default error
+		var stack []byte
+		if p != nil || !returned {
+			stack = debug.Stack()
 		}
-		run.cancel()
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		run.result, run.err = result, err
-		close(run.done)
-		c.running = nil
-		if next := c.next; next != nil {
-			c.next = nil
-			c.running = next
-			go c.execute(next)
+		c.finish(run, result, err)
+		switch {
+		case p != nil:
+			c.logAbnormalEnd(run, "panicked: "+boundedPanicValue(p), stack)
+		case !returned:
+			c.logAbnormalEnd(run, "ended by runtime.Goexit", stack)
 		}
 	}()
 	result, err = c.observe(run.ctx)
 	returned = true
 }
 
+// finish publishes a run's outcome, releases its callers and starts the
+// pending run.
+func (c *generationCoalescer) finish(run *generationRun, result hostruntime.GenerationObservation, err error) {
+	run.cancel()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	run.result, run.err = result, err
+	close(run.done)
+	c.running = nil
+	if next := c.next; next != nil {
+		c.next = nil
+		c.running = next
+		go c.execute(next)
+	}
+}
+
+// maxLoggedPanicValue bounds the rendered panic value in the log line.
+const maxLoggedPanicValue = 512
+
+// boundedPanicValue renders a recovered panic value as one quoted line of at
+// most maxLoggedPanicValue bytes of its text. The validation reads host state
+// only, not request data, but a value can still be large or contain newlines;
+// quoting keeps it from forging log lines.
+func boundedPanicValue(p any) string {
+	s := fmt.Sprint(p)
+	if len(s) <= maxLoggedPanicValue {
+		return strconv.Quote(s)
+	}
+	return fmt.Sprintf("%s (truncated, %d bytes)", strconv.Quote(s[:maxLoggedPanicValue]), len(s))
+}
+
 // logAbnormalEnd logs one run that did not return normally. The run's context
 // carries its first registrant's values, so the line names that request's
-// operation when it has one.
+// operation when it has one; the operation ID is validated 32-hex.
 func (c *generationCoalescer) logAbnormalEnd(run *generationRun, what string, stack []byte) {
 	logf := c.logf
 	if logf == nil {
 		logf = log.Printf
 	}
-	logf("generation validation %s%s; every caller of this run receives %q\n%s", what, telemetry.LogSuffix(run.ctx), errGenerationValidationPanicked.Error(), stack)
+	logf("generation validation %s%s; every caller of this run received %q\n%s", what, telemetry.LogSuffix(run.ctx), errGenerationValidationPanicked.Error(), stack)
 }
