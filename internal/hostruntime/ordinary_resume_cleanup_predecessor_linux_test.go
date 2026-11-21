@@ -62,12 +62,12 @@ func ordinaryCleanupPredecessorFixture(t *testing.T, alreadyCollected bool) (*Pe
 	p.BootID = r.CurrentCompatibility.HostBootID
 	p.RootSize = r.Manifest.Artifacts.Root.Bytes
 	p.DataSize = r.Manifest.Artifacts.Data.Bytes
-	p.Helper = ProcessIdentity{999991, 42}
+	p.Helper = ProcessIdentity{2000999991, 42}
 	p.PreparedAtUTC = r.IssuedAt.Add(time.Second)
 	c.Prepared = p
 	c.Launched.OperationID = p.OperationID
 	c.Launched.PreparedSHA256, _ = p.SHA256()
-	c.Launched.Process = ProcessIdentity{999994, 44}
+	c.Launched.Process = ProcessIdentity{2000999994, 44}
 	c.Launched.LaunchedAt = p.PreparedAtUTC.Add(time.Second)
 	raw, err := os.ReadFile("/proc/self/exe")
 	if err != nil {

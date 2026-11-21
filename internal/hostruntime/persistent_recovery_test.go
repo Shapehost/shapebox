@@ -45,7 +45,7 @@ func recoveryFixture(t *testing.T) (*PersistentManager, RecoveryRequest) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: prepared.OperationID, PreparedSHA256: h, Process: ProcessIdentity{125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: prepared.PreparedAtUTC.Add(time.Second)}
+	launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: prepared.OperationID, PreparedSHA256: h, Process: ProcessIdentity{2000000125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: prepared.PreparedAtUTC.Add(time.Second)}
 	if e = writePersistentLaunched(work, prepared, launched); e != nil {
 		t.Fatal(e)
 	}

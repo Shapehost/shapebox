@@ -564,7 +564,7 @@ func transitionEquivalenceFamilies(t *testing.T) (families []transitionEquivalen
 	dead, _ := transitionTerminalFixture(t, "dead_exit")
 	execution := transitionPreparedExecutionFixture(never.Resume)
 	at := execution.Preparation.PreparedAt.Add(time.Second)
-	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: never.Resume.Identity.OperationID, CommandSHA256: never.Resume.SHA256(), ProfileSHA256: never.Resume.ProfileSHA256, RuntimeProfileSHA256: never.Resume.Manifest.Resources.SHA256(), NetworkMode: never.Resume.Manifest.Source.NetworkMode, RuntimeUID: 61001, RuntimeGID: 61001, BootID: never.Resume.CurrentCompatibility.HostBootID, Helper: ProcessIdentity{999, 2}, Work: ObjectIdentity{1, 2}, Jail: ObjectIdentity{1, 3}, RootDisk: ObjectIdentity{1, 4}, DataDisk: ObjectIdentity{1, 5}, Cgroup: ObjectIdentity{1, 6}, Namespace: ObjectIdentity{1, 7}, RootSize: 4096, DataSize: 4096, PreparedAtUTC: at}
+	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: never.Resume.Identity.OperationID, CommandSHA256: never.Resume.SHA256(), ProfileSHA256: never.Resume.ProfileSHA256, RuntimeProfileSHA256: never.Resume.Manifest.Resources.SHA256(), NetworkMode: never.Resume.Manifest.Source.NetworkMode, RuntimeUID: 61001, RuntimeGID: 61001, BootID: never.Resume.CurrentCompatibility.HostBootID, Helper: ProcessIdentity{2000000999, 2}, Work: ObjectIdentity{1, 2}, Jail: ObjectIdentity{1, 3}, RootDisk: ObjectIdentity{1, 4}, DataDisk: ObjectIdentity{1, 5}, Cgroup: ObjectIdentity{1, 6}, Namespace: ObjectIdentity{1, 7}, RootSize: 4096, DataSize: 4096, PreparedAtUTC: at}
 	if p.NetworkMode == "restricted_ipv4_egress" {
 		p.NetworkClaimSHA256 = strings.Repeat("8", 64)
 	}

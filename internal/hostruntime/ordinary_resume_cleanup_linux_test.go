@@ -108,6 +108,17 @@ func TestOrdinaryCleanupProtectedRemoval(t *testing.T) {
 	if err = ordinaryCleanupAbsent(context.Background(), m.p, c, chain); err != nil {
 		t.Fatal("absence", err)
 	}
+	if len(chain.Suspended) == 0 {
+		t.Fatal("cleanup chain has no suspended generation")
+	}
+	for _, pid := range liveFixturePIDs(t) {
+		live := chain
+		live.Suspended = append([]SuspendResult(nil), chain.Suspended...)
+		live.Suspended[len(live.Suspended)-1].SourceExit.Runtime.PID = pid
+		if err = ordinaryCleanupAbsent(context.Background(), m.p, c, live); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("live suspended runtime PID %d accepted: %v", pid, err)
+		}
+	}
 	plan, _, err := buildOrdinaryCleanupPlan(context.Background(), root, m.p, c, chain)
 	if err != nil {
 		t.Fatalf("plan %v totals=%+v root/data=%d/%d shards=%d", err, plan.Amounts, c.Disposal.Command.Recovery.Command.Prepared.RootSize, c.Disposal.Command.Recovery.Command.Prepared.DataSize, len(plan.Shards))

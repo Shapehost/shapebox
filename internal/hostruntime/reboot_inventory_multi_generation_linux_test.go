@@ -218,7 +218,7 @@ func newMultiGenerationRoot(t *testing.T) multiGenerationRoot {
 	}
 	m := &PersistentManager{ctx: ctx, p: p, lock: lock}
 	runtime := checkpointRuntimeFixture(id, c.SHA256(), q.OldGeneration.BootID)
-	runtime.PID, runtime.StartTicks = 104, 1004
+	runtime.PID, runtime.StartTicks = 2000000104, 1004
 	runtime.CgroupDevice, runtime.CgroupInode = prepared.Cgroup.Device, prepared.Cgroup.Inode
 	status := observationFixture()
 	status.Evidence.RuntimeUID = 65536

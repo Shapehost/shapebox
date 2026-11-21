@@ -19,7 +19,7 @@ func checkpointCommandFixture() (SuspendCommand, checkpoint.Manifest, ResumeComm
 	return s, m, r
 }
 func checkpointRuntimeFixture(op, hash, boot string) checkpoint.RuntimeIdentity {
-	return checkpoint.RuntimeIdentity{OperationID: op, CommandSHA256: hash, HostBootID: boot, PID: 100, StartTicks: 123, CgroupDevice: 1, CgroupInode: 2}
+	return checkpoint.RuntimeIdentity{OperationID: op, CommandSHA256: hash, HostBootID: boot, PID: 2000000100, StartTicks: 123, CgroupDevice: 1, CgroupInode: 2}
 }
 func TestCheckpointCommandsIdentityAndNoColdFallback(t *testing.T) {
 	s, m, r := checkpointCommandFixture()

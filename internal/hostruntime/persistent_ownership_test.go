@@ -19,7 +19,7 @@ func ownershipFixture(t *testing.T) (string, PersistentOwnership) {
 	if e := os.Chmod(work, 0700); e != nil {
 		t.Fatal(e)
 	}
-	r := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: strings.Repeat("a", 32), CommandSHA256: strings.Repeat("b", 64), ProfileSHA256: strings.Repeat("c", 64), RuntimeProfileSHA256: strings.Repeat("d", 64), NetworkMode: "isolated_no_nic", RuntimeUID: 61001, RuntimeGID: 61001, BootID: "01234567-89ab-cdef-0123-456789abcdef", Helper: ProcessIdentity{PID: 123, StartTicks: 42}, Work: ObjectIdentity{1, 1}, Jail: ObjectIdentity{1, 2}, RootDisk: ObjectIdentity{1, 3}, DataDisk: ObjectIdentity{1, 4}, Cgroup: ObjectIdentity{2, 5}, Namespace: ObjectIdentity{3, 6}, RootSize: 1024, DataSize: 1024, PreparedAtUTC: time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)}
+	r := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: strings.Repeat("a", 32), CommandSHA256: strings.Repeat("b", 64), ProfileSHA256: strings.Repeat("c", 64), RuntimeProfileSHA256: strings.Repeat("d", 64), NetworkMode: "isolated_no_nic", RuntimeUID: 61001, RuntimeGID: 61001, BootID: "01234567-89ab-cdef-0123-456789abcdef", Helper: ProcessIdentity{PID: 2000000123, StartTicks: 42}, Work: ObjectIdentity{1, 1}, Jail: ObjectIdentity{1, 2}, RootDisk: ObjectIdentity{1, 3}, DataDisk: ObjectIdentity{1, 4}, Cgroup: ObjectIdentity{2, 5}, Namespace: ObjectIdentity{3, 6}, RootSize: 1024, DataSize: 1024, PreparedAtUTC: time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)}
 	return work, r
 }
 func TestPersistentOwnershipImmutableBindingAndCallerLock(t *testing.T) {
@@ -43,7 +43,7 @@ func TestPersistentOwnershipImmutableBindingAndCallerLock(t *testing.T) {
 		t.Fatal("roundtrip", e)
 	}
 	hash, _ := r.SHA256()
-	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: hash, OperationID: r.OperationID, Process: ProcessIdentity{125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: r.PreparedAtUTC.Add(time.Second)}
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: hash, OperationID: r.OperationID, Process: ProcessIdentity{2000000125, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: r.PreparedAtUTC.Add(time.Second)}
 	if e = writePersistentLaunched(work, r, launch); e != nil {
 		t.Fatal(e)
 	}
@@ -80,7 +80,7 @@ func TestPersistentOwnershipValidation(t *testing.T) {
 		}
 	}
 	h, _ := r.SHA256()
-	l := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: r.OperationID, PreparedSHA256: h, Process: ProcessIdentity{2, 3}, Executable: ObjectIdentity{1, 4}, LaunchedAt: r.PreparedAtUTC.Add(-time.Second)}
+	l := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: r.OperationID, PreparedSHA256: h, Process: ProcessIdentity{2000000002, 3}, Executable: ObjectIdentity{1, 4}, LaunchedAt: r.PreparedAtUTC.Add(-time.Second)}
 	if l.Validate(r) == nil {
 		t.Fatal("launch predates preparation")
 	}

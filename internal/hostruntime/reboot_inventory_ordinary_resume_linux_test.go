@@ -79,8 +79,8 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	inventoryFixtureBootID, inventoryFixtureMachineCommandSHA256 = boot, strings.Repeat("9", 64)
 	t.Cleanup(func() { inventoryFixtureBootID, inventoryFixtureMachineCommandSHA256 = "", "" })
 	if o.cleanable {
-		inventoryFixtureSourcePID = 999981
-		t.Cleanup(func() { inventoryFixtureSourcePID = 101 })
+		inventoryFixtureSourcePID = 2000999981
+		t.Cleanup(func() { inventoryFixtureSourcePID = 2000000101 })
 	}
 	q, _, claimed, payload, add := inventoryCheckpointFixture(t, nil, false)
 	resume := claimed.Command
@@ -129,9 +129,9 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	if payload(relativeJail+"checkpoint-memory.bin", m.Artifacts.Memory.Bytes, 0444) != m.Artifacts.Memory || payload(relativeJail+"checkpoint-state.bin", m.Artifacts.State.Bytes, 0444) != m.Artifacts.State {
 		t.Fatal("backing payload differs from the manifest")
 	}
-	launchPID := 999994
+	launchPID := 2000999994
 	write(filepath.Join(jail, "firecracker.pid"), []byte(strconv.Itoa(launchPID)), 0600, 0)
-	prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: resume.SHA256(), ProfileSHA256: resume.ProfileSHA256, RuntimeProfileSHA256: m.Resources.SHA256(), NetworkMode: m.Source.NetworkMode, RuntimeUID: 65536, RuntimeGID: 65536, BootID: boot, Helper: ProcessIdentity{999991, 42}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), Cgroup: ObjectIdentity{28, 999992}, Namespace: ObjectIdentity{4, 999993}, RootSize: m.Artifacts.Root.Bytes, DataSize: m.Artifacts.Data.Bytes, PreparedAtUTC: resume.IssuedAt.Add(time.Second)}
+	prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: resume.SHA256(), ProfileSHA256: resume.ProfileSHA256, RuntimeProfileSHA256: m.Resources.SHA256(), NetworkMode: m.Source.NetworkMode, RuntimeUID: 65536, RuntimeGID: 65536, BootID: boot, Helper: ProcessIdentity{2000999991, 42}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), Cgroup: ObjectIdentity{28, 999992}, Namespace: ObjectIdentity{4, 999993}, RootSize: m.Artifacts.Root.Bytes, DataSize: m.Artifacts.Data.Bytes, PreparedAtUTC: resume.IssuedAt.Add(time.Second)}
 	preparedHash, e := prepared.SHA256()
 	if e != nil || prepared.Validate() != nil {
 		t.Fatal("prepared fixture", e)
@@ -179,7 +179,7 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 	}
 	repair := func(sequence int, repairID, prior, priorID string, at time.Time) OrdinaryResumeRecoveryRepairExecution {
 		r := OrdinaryResumeRecoveryRepairCommand{Version: 1, Sequence: sequence, RepairID: repairID, Command: c, PriorExecutionSHA256: prior, PriorRepairID: priorID, IssuedAt: at, NotBefore: at.Add(OrdinaryResumeRecoveryGrantDrain)}
-		p := OrdinaryResumeRecoveryRepairPreparation{Version: 1, RepairSHA256: r.SHA256(), RequestSHA256: strings.Repeat("b", 64), Preparation: preparation(r.NotBefore.Add(time.Second), 4000+sequence)}
+		p := OrdinaryResumeRecoveryRepairPreparation{Version: 1, RepairSHA256: r.SHA256(), RequestSHA256: strings.Repeat("b", 64), Preparation: preparation(r.NotBefore.Add(time.Second), 2000004000+sequence)}
 		e := OrdinaryResumeRecoveryRepairExecution{Repair: r, Preparation: p}
 		if !e.Valid() {
 			t.Fatal("invalid repair fixture", sequence)
@@ -202,7 +202,7 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 		t.Fatal(e)
 	}
 	unix.Close(directory)
-	out.original = OrdinaryResumeRecoveryExecution{Command: c, Preparation: preparation(c.NotBefore.Add(time.Second), 3001)}
+	out.original = OrdinaryResumeRecoveryExecution{Command: c, Preparation: preparation(c.NotBefore.Add(time.Second), 2000003001)}
 	publish("persistent-checkpoints", id+".ordinary-execution-intent.json", out.original)
 	accepting := out.original
 	if o.repaired {
