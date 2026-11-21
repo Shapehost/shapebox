@@ -244,6 +244,7 @@ func requireForwarding(t *testing.T) {
 }
 func TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	workspace := privatePoolWorkspace(t)
 	a := poolFixture(t, k, workspace, strings.Repeat("a", 32))
@@ -294,6 +295,7 @@ func TestPersistentNetworkConcurrentAllocationAndIsolatedCleanup(t *testing.T) {
 }
 func TestPersistentNetworkRejectsChangedOrUnownedForwarding(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	for _, change := range []string{"changed-policy", "foreign-forwarding", "orphan-table", "unknown-route"} {
 		t.Run(change, func(t *testing.T) {
 			k := newPoolKernel()
@@ -335,10 +337,21 @@ func TestPersistentNetworkUncertainClaimBlocksReuse(t *testing.T) {
 		t.Fatal(records, e)
 	}
 	requireForwarding(t)
+	// Without root, Setup fails on the transaction lock before it reads the
+	// claim, so the refusal below would pass for the wrong reason.
+	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	n := poolFixture(t, k, workspace, strings.Repeat("b", 32))
-	if e := n.Setup(context.Background(), 61001); e == nil {
+	// The refusal must come from the unfinished claim itself: preflight's
+	// owned-allocation binding rejects an entry that is neither active nor
+	// staged. Any earlier error (request, transaction lock) would make this
+	// pass vacuously.
+	e = n.Setup(context.Background(), 61001)
+	if e == nil {
 		t.Fatal("unfinished claim adopted")
+	}
+	if !errors.Is(e, ErrRecoveryRequired) || !strings.Contains(e.Error(), "preflight owned-allocation-binding") {
+		t.Fatalf("unfinished claim refused for another reason: %v", e)
 	}
 }
 func TestPoolFingerprintBindsPolicyNotCounters(t *testing.T) {
@@ -378,6 +391,7 @@ func TestPoolPolicyRetainsIsolationForEverySlot(t *testing.T) {
 	}
 }
 func TestPoolTransactionLockWaitsAndHonorsCancellation(t *testing.T) {
+	requirePoolTransactionLock(t)
 	first, e := poolLock(context.Background())
 	if e != nil {
 		t.Fatal(e)
@@ -406,6 +420,7 @@ func TestPoolTransactionLockWaitsAndHonorsCancellation(t *testing.T) {
 }
 func TestPoolAmbiguousCreationNeverReleasesSlot(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	workspace := privatePoolWorkspace(t)
 	n := poolFixture(t, k, workspace, strings.Repeat("a", 32))
@@ -452,6 +467,7 @@ func TestPersistentSpoofSourceIsAnotherSubnetHost(t *testing.T) {
 
 func TestPoolIdentityCorrelatesDetailedLinksAndAddressIndices(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	for _, corruption := range []string{"missing-alias", "changed-index", "address-index"} {
 		t.Run(corruption, func(t *testing.T) {
 			k := newPoolKernel()
