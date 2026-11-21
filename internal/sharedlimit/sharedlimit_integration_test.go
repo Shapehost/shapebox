@@ -63,6 +63,7 @@ func sharedDatabase(t *testing.T) (func() *sql.DB, context.Context) {
 	if err = migrations.Apply(ctx, open()); err != nil {
 		t.Fatal(err)
 	}
+	requireAdminUntagged(t, ctx, admin, schema)
 	return open, ctx
 }
 
@@ -407,5 +408,32 @@ func TestAdmitPlanUsesPrimaryKeyAtScale(t *testing.T) {
 	t.Logf("Admit with two charges over %d calls: p50 %v, p99 %v, max %v", len(took), took[len(took)/2], took[len(took)*99/100], took[len(took)-1])
 	if took[len(took)-1] > Timeout {
 		t.Fatal("Admit exceeded its timeout")
+	}
+}
+
+// requireAdminUntagged fails when a connection the admin pool dials now
+// carries the fixture pool's search_path or application_name. stdlib.OpenDB
+// keeps the ConnConfig's RuntimeParams map and dials lazily, so a fixture
+// configuration that is not its own Copy leaks into later admin connections.
+// The admin pool has dialed at most one connection so far, so the second
+// checkout is dialed here, after the fixture's parameters were set.
+func requireAdminUntagged(t *testing.T, ctx context.Context, admin *sql.DB, schema string) {
+	t.Helper()
+	held, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fresh, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	var application, searchPath string
+	if err = fresh.QueryRowContext(ctx, `SELECT current_setting('application_name'), current_setting('search_path')`).Scan(&application, &searchPath); err != nil {
+		t.Fatal(err)
+	}
+	if application == schema || searchPath == schema {
+		t.Fatalf("admin pool carries the fixture pool's parameters: application_name=%q search_path=%q", application, searchPath)
 	}
 }

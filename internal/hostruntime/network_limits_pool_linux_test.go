@@ -20,6 +20,7 @@ import (
 // digest binds them), and removed with that table on teardown.
 func TestPersistentNetworkLimitsJournaledAppliedAndRemoved(t *testing.T) {
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	workspace := privatePoolWorkspace(t)
 	a := poolFixture(t, k, workspace, strings.Repeat("a", 32))

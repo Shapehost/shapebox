@@ -35,9 +35,13 @@ func persistentDeletedAbsent(workspace, id string) error {
 	if e = unix.Fstatat(parent, id, &st, unix.AT_SYMLINK_NOFOLLOW); e != unix.ENOENT {
 		return ErrRecoveryRequired
 	}
-	return unix.Fsync(parent)
+	return durableSyncDir(parent, "persistent-absent:persistent-disks")
 }
 
+// Every unlink, rmdir and directory fsync below goes through the test-only
+// durableHook seam (durable.go); with no hook installed each wrapper performs
+// exactly the original system call, in the original order.
+//
 // Openat2 confines every opened directory to the retained workspace's mount.
 // Entries are validated before unlinking, and again while removing. Symlinks,
 // mounted trees, and unexpected jail contents are never followed or removed.
@@ -119,18 +123,18 @@ func deleteWalk(fd int, prefix, id string, remove bool, budget *int) error {
 				return e
 			}
 			if remove {
-				if e = unix.Unlinkat(fd, name, unix.AT_REMOVEDIR); e != nil {
+				if e = durableNamespace("rmdir", "persistent-delete:"+path, func() error { return unix.Unlinkat(fd, name, unix.AT_REMOVEDIR) }); e != nil {
 					return e
 				}
 			}
 		} else if remove {
-			if e = unix.Unlinkat(fd, name, 0); e != nil {
+			if e = durableNamespace("unlink", "persistent-delete:"+path, func() error { return unix.Unlinkat(fd, name, 0) }); e != nil {
 				return e
 			}
 		}
 	}
 	if remove {
-		return unix.Fsync(fd)
+		return durableSyncDir(fd, "persistent-delete-dir:"+prefix)
 	}
 	return nil
 }
@@ -150,7 +154,7 @@ func removePersistentOwned(workspace, id string) error {
 	defer unix.Close(parent)
 	fd, e := deleteOpen(parent, id)
 	if e == unix.ENOENT {
-		return unix.Fsync(parent)
+		return durableSyncDir(parent, "persistent-delete:persistent-disks")
 	}
 	if e != nil {
 		return e
@@ -171,8 +175,8 @@ func removePersistentOwned(workspace, id string) error {
 	if e = deleteWalk(fd, "", id, true, &budget); e != nil {
 		return e
 	}
-	if e = unix.Unlinkat(parent, id, unix.AT_REMOVEDIR); e != nil {
+	if e = durableNamespace("rmdir", "persistent-delete:"+id, func() error { return unix.Unlinkat(parent, id, unix.AT_REMOVEDIR) }); e != nil {
 		return e
 	}
-	return unix.Fsync(parent)
+	return durableSyncDir(parent, "persistent-delete:persistent-disks")
 }

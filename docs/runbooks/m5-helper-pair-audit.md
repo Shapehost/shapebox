@@ -7,15 +7,16 @@ This document is the helper-pair audit evidence for the M5 installed transition.
 The approver of **M5-H2** reads it. Its SHA-256, taken over the completed document, is the
 transition policy's `audit_evidence_sha256`.
 
-**Status: part 1 is complete and part 2 is pending B.2.**
+**Status: parts 1 and 2 are complete (part 2 filled by window W1 on 21 November).**
 
-- **Part 1 (this commit):** the two revisions, their diff, and an unsigned build comparison of
+- **Part 1 (merged `870d9ef0`):** the two revisions, their diff, and an unsigned build comparison of
   every release binary on the release target.
 - **Part 2 ([Pending B.2](#pending-b2), window W1):** both signed release manifests and archives,
-  the normalized supply-chain comparison, and the final `audit_evidence_sha256`.
+  the normalized supply-chain comparison, and the C.2 verification on lab02. The section keeps
+  its heading so that existing links stay valid.
 
-The document is not complete, and its hash is not `audit_evidence_sha256`, until part 2 is
-filled in.
+`audit_evidence_sha256` is the SHA-256 of this completed document, taken from the commit that
+holds it (item 6). The document cannot contain that value.
 
 ## 1. Revisions
 
@@ -424,7 +425,9 @@ behavioural helper change is RAM-compatible ([B.1](m5-lab02-installed-transition
 
 ## Pending B.2
 
-W1 fills in each item below from its own run outputs. Nothing here is a value yet.
+Filled by window W1 on 21 November 2026 from its own run outputs. The full run, including every
+payload hash and send, is in the [W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md). The
+first W1 attempt is in the [W1 report](../reports/m5-lab02-w1-2026-11-21.md).
 
 1. **Release A and release B, signed** ([B.2](m5-lab02-installed-transition.md#b2-build-deliver-and-verify-both-releases), fresh-cycle C.1 twice). Values:
    - `VER_A = v0.0.0-lab+m5.188b31a0` and `VER_B = v0.0.0-lab+m5.da882443`;
@@ -432,14 +435,92 @@ W1 fills in each item below from its own run outputs. Nothing here is a value ye
 
    | Release | Archive SHA-256 | Manifest SHA-256 | Signature SHA-256 | Companion SHA-256 | Public key SHA-256 / key ID |
    | --- | --- | --- | --- | --- | --- |
-   | A (`REV_S`) | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* |
-   | B (`REV_T`) | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* |
+   | A (`REV_S`) | `8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398` | `117e9b5ea535f3c03516d5bfd6beb8fe1f6faad3b453a4c7c26727ca9488b8f0` | `19bbdc43f07b98a808a93462fd885d25e1cb9b121d180b0aa30d9a96ff7d6a5f` | `68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4` | `049085869eb395269fd322fd83bf0af5484c5b68a966643bc4ebb76dc0ed468a` / `8712ed272aaefef4118fe81b4006dfcb08576aa3e5c6730b85d4477d9bccd1e5` |
+   | B (`REV_T`) | `d59fe9421dd781b7001a07330db44935648b8c343b2641a1a27bf99844a9c012` | `d61c28e9ceccbd74bd4a90315c300c6f0cab1f46df91307a20f183843cd66a71` | `14fe323fe8a9f021f248f52b9259815956c4e44dbd2ac17dcea46432516fd637` | `68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4` | `58bb2b9460ebfcb0539fefb326e4037dd05dcd98980c238199105215c4e057b0` / `bd729eb1a07b8fec762c35ea013ae99337787ed9d466e1825be7a60f7a773560` |
 
-2. **Both signed manifests, verbatim**: the two `agents-cloud-<VER>-linux-amd64.manifest.json` files.
-3. **The normalized supply-chain comparison**: the full `manifest-cmp.txt` output of the pinned `manifest-cmp.py` (G11). Pass requires:
+   Both builds ran on the Mac in `golang:1.27.3` (`sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e`,
+   the image of §4), each with its own disposable key inside a `--network none` container. Each release was
+   built twice, byte-identical. The companion is the same for both, because `bin/vmctl` is identical. Archive
+   sizes: A 53,017,857 bytes, B 53,014,754 bytes.
+
+2. **Both signed manifests, verbatim**:
+
+   `agents-cloud-v0.0.0-lab+m5.188b31a0-linux-amd64.manifest.json`:
+
+   ```json
+   {"format":1,"product":"agents-cloud","version":"v0.0.0-lab+m5.188b31a0","source_commit":"188b31a03ad5dff4b2e92017af84e300a2f1895c","go_version":"go1.27.3","os":"linux","arch":"amd64","key_id":"8712ed272aaefef4118fe81b4006dfcb08576aa3e5c6730b85d4477d9bccd1e5","archive":{"name":"agents-cloud-v0.0.0-lab+m5.188b31a0-linux-amd64.tar.gz","size":53017857,"sha256":"8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398"},"files":[{"path":"THIRD_PARTY_NOTICES","size":54315,"sha256":"52421625fafb50815fd80960576a8a7a6da0b0ef43cc55739319244e019911f1","mode":420},{"path":"bin/control-plane","size":29165914,"sha256":"bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77","mode":493},{"path":"bin/control-plane-recovery","size":19980840,"sha256":"fef213c3954bf3959d1e069f2cd4e499317e179dacf629618e68c1f0ba8364fb","mode":493},{"path":"bin/guest-agent","size":7685780,"sha256":"656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356","mode":493},{"path":"bin/node-agent","size":29031378,"sha256":"d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b","mode":493},{"path":"bin/vmctl","size":22218846,"sha256":"68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4","mode":493},{"path":"sbom/control-plane-recovery.spdx.json","size":23500,"sha256":"f50232978c19a0c10dfe7d71fbf05a9454169c7b30956951d4c0a61551c80862","mode":420},{"path":"sbom/control-plane.spdx.json","size":59835,"sha256":"1c655082098f8cc7ca2226f68843f083d0436d48181233b55f4edf63dac82017","mode":420},{"path":"sbom/guest-agent.spdx.json","size":3486,"sha256":"826b4279b133aaf0a6fbb6d6c6438d05ca501c464f3c358f4c43272c0d41a127","mode":420},{"path":"sbom/node-agent.spdx.json","size":22230,"sha256":"66c5ac6eeb0789012d9c2014c577d78a725ff71a80c67ca52bf97088e65ce7e3","mode":420},{"path":"sbom/vmctl.spdx.json","size":24040,"sha256":"c40a7bd164db8ed0e9072135b6b3d8c2af2436a64ad563a84dd17940c27b2cf1","mode":420},{"path":"share/systemd/agents-cloud-control-plane.service","size":2802,"sha256":"6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696","mode":420},{"path":"share/sysusers.d/agents-cloud-control-plane.conf","size":648,"sha256":"648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d","mode":420}]}
+   ```
+
+   `agents-cloud-v0.0.0-lab+m5.da882443-linux-amd64.manifest.json`:
+
+   ```json
+   {"format":1,"product":"agents-cloud","version":"v0.0.0-lab+m5.da882443","source_commit":"da88244332e20f834b4cbbe00158454df8918a09","go_version":"go1.27.3","os":"linux","arch":"amd64","key_id":"bd729eb1a07b8fec762c35ea013ae99337787ed9d466e1825be7a60f7a773560","archive":{"name":"agents-cloud-v0.0.0-lab+m5.da882443-linux-amd64.tar.gz","size":53014754,"sha256":"d59fe9421dd781b7001a07330db44935648b8c343b2641a1a27bf99844a9c012"},"files":[{"path":"THIRD_PARTY_NOTICES","size":54315,"sha256":"1535db15d67fc636e8bfa1f3458cdad6251107f192501195db55fcb232fc3931","mode":420},{"path":"bin/control-plane","size":29165914,"sha256":"bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77","mode":493},{"path":"bin/control-plane-recovery","size":19980840,"sha256":"fef213c3954bf3959d1e069f2cd4e499317e179dacf629618e68c1f0ba8364fb","mode":493},{"path":"bin/guest-agent","size":7685780,"sha256":"656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356","mode":493},{"path":"bin/node-agent","size":29029844,"sha256":"b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9","mode":493},{"path":"bin/vmctl","size":22218846,"sha256":"68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4","mode":493},{"path":"sbom/control-plane-recovery.spdx.json","size":23500,"sha256":"6beeb5d3785d73763f8f41e5aa5d9f8e449cbf9aea41324658bb5435ef5416e9","mode":420},{"path":"sbom/control-plane.spdx.json","size":59835,"sha256":"7d865b9a1143002702ac8cdf40caf12d80dd15ff4751627aafc5c6065f63a99c","mode":420},{"path":"sbom/guest-agent.spdx.json","size":3486,"sha256":"24c8654d81fc90149a651d08febb547d5db8609950cd9fac7c72fa205c5a0c20","mode":420},{"path":"sbom/node-agent.spdx.json","size":22230,"sha256":"e0e63557be5c1c24f948ddf437a4ffb4f748790ac62848f38e76e85fb0375e80","mode":420},{"path":"sbom/vmctl.spdx.json","size":24040,"sha256":"4941fb0becc277b39a15d9877971c82805594361240d29e2bbea5baae1c07d73","mode":420},{"path":"share/systemd/agents-cloud-control-plane.service","size":2802,"sha256":"6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696","mode":420},{"path":"share/sysusers.d/agents-cloud-control-plane.conf","size":648,"sha256":"648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d","mode":420}]}
+   ```
+
+3. **The normalized supply-chain comparison**: the full `manifest-cmp.txt` output of the pinned
+   `scripts/lab/m5_manifest_compare.py` (G11a), run as B.2 lists it. The file is byte-equal to the
+   listing W1 ran on 21 November (SHA-256 `ae2a82ed9deda17d38ba6435fb033620a7b20a662c12d0eabebe6d03cc9fb65a`);
+   its pin row in the runbook's pins table holds that value. The checked-out file hashed to that pin
+   before the run. Result: `manifest_cmp=0`, and the output file's SHA-256 is
+   `d2edcbef051f3309c5c68c8f04bd0d95a5f0f81155fe92c369418627dbca13ae`, byte-equal to the first W1
+   attempt's run of the listing:
+
+   ```text
+   differs ['THIRD_PARTY_NOTICES', 'bin/node-agent', 'sbom/control-plane-recovery.spdx.json', 'sbom/control-plane.spdx.json', 'sbom/guest-agent.spdx.json', 'sbom/node-agent.spdx.json', 'sbom/vmctl.spdx.json']
+   THIRD_PARTY_NOTICES normalized_equal
+   sbom/control-plane-recovery.spdx.json normalized_equal
+   sbom/control-plane.spdx.json normalized_equal
+   sbom/guest-agent.spdx.json normalized_equal
+   sbom/node-agent.spdx.json normalized_equal
+   sbom/vmctl.spdx.json normalized_equal
+   helper_a d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b
+   helper_b b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9
+   ```
+
+   Every pass condition holds:
    - `manifest_cmp=0`;
    - `differs` lists exactly `THIRD_PARTY_NOTICES`, `bin/node-agent` and the five `sbom/*.spdx.json`;
    - each supply-chain file is `normalized_equal`.
-4. **`HELPER_A` and `HELPER_B`**: the printed `helper_a` and `helper_b`. They are expected to equal `d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b` and `b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9` from §4.1, which used the same flags, environment and Go toolchain. A different value means the C.1 builder differs from this build, and the difference must be explained here before M5-H2.
-5. **C.2 verification** of both releases on lab02: the extracted directories and the verification results.
+
+4. **`HELPER_A` and `HELPER_B`**:
+   - `HELPER_A` = `d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b` (29,031,378 bytes);
+   - `HELPER_B` = `b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9` (29,029,844 bytes).
+
+   Both are equal to §4.1. So are the other four binaries, in hash and size:
+   - `control-plane` `bc7b83b4…`;
+   - `control-plane-recovery` `fef213c3…`;
+   - `guest-agent` `656c6a33…`;
+   - `vmctl` `68c46778…`.
+
+   The C.1 builder (an arm64 Mac container cross-compiling to linux/amd64) therefore produced the same
+   binaries as the lab-host build of §4. There is no difference to explain.
+
+5. **C.2 verification** of both releases on lab02, by the M5 payload `scripts/lab/m5_lab02/release-verify.sh`
+   (G11a, SHA-256 `b85adbe6156211c7528eafbb84ec500e853a307e7e7fd2ee0225a0ef74f5bc16`, equal to its pin) with
+   `VER_A` and `VER_B`.
+
+   Each release was staged by the fresh-cycle `release-stage.sh` (`8460c6d7…`). The six files were uploaded,
+   and the payload was sent once. Lab02 boot was `d7a1d856-0f6c-4926-9782-064907e41b68`.
+
+   | Release | Extracted directory | Verify receipt SHA-256 / result | Extract receipt SHA-256 |
+   | --- | --- | --- | --- |
+   | A | `/opt/agents-cloud-lab/release-m3-188b31a0-20261121/extracted` | `cbcbf8d40ff47405846e51de095918779c6f3f966c761ba49dbd76abae34867c` / `verify 188b31a03ad5dff4b2e92017af84e300a2f1895c 8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398` | `cf7204f5a296295c864b667f1d8d9728b8f63fefc87abc987ef9ecaf3127ba2f` |
+   | B | `/opt/agents-cloud-lab/release-m3-da882443-20261121/extracted` | `52c4a28c38c088c936c25c75c14cfc0b69ade4d6295718653204f5b7c60a3bcc` / `verify da88244332e20f834b4cbbe00158454df8918a09 d59fe9421dd781b7001a07330db44935648b8c343b2641a1a27bf99844a9c012` | `665bf287a58a6aa52e826c74a2a056e91e98926c0c7173f76e408221778c7916` |
+
+   For each release the run showed, in order:
+   - all six `sha256sum -c` lines `OK`;
+   - `openssl_package_files_unmodified`;
+   - the bootstrap receipt `verified: true`, `executed: false` for companion `68c46778…`;
+   - `refused_as_expected v0.0.0-lab+other`, and `refused_as_expected v0.0.0-lab+m3.<REV8>` (the other
+     profile tag);
+   - the companion's `release verify` and `release extract`;
+   - `release_verified_and_extracted`, exit 0.
+
+   The extracted `bin/*` and `share/*` hashes equal the signed manifest's values:
+   - `bin/node-agent` is `HELPER_A` in A and `HELPER_B` in B;
+   - every other extracted file is identical between A and B.
+
+   Each lab02 verify receipt is byte-equal to the receipt of W1's Mac `vmctl release verify` of the same
+   release (A `cbcbf8d4…`, B `52c4a28c…`).
+
 6. **`audit_evidence_sha256`**: the SHA-256 of this document once items 1–5 are filled in and committed, taken from the commit rather than a working copy: `git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`. A document cannot contain its own hash, so the value is recorded outside this file: in the M5-H2 approval, in the transition policy, and in the runbook's G9 row. The approver names the commit of this file that the hash covers.

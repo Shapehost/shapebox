@@ -67,6 +67,9 @@ func TestOIDCBrowserFixture(t *testing.T) {
 	if _, e = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); e != nil {
 		t.Fatal("schema create failed")
 	}
+	// The fixture pool gets its own copy: stdlib.OpenDB copies ConnConfig
+	// shallowly, so the admin pool would otherwise share RuntimeParams.
+	cfg = cfg.Copy()
 	cfg.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*cfg)
 	completed := false
@@ -85,6 +88,7 @@ func TestOIDCBrowserFixture(t *testing.T) {
 			t.Error("fixture cleanup failed")
 		}
 	}()
+	requireAdminUntagged(t, ctx, admin, schema)
 	if e = migrations.Apply(ctx, db); e != nil {
 		t.Fatal("migrations failed")
 	}

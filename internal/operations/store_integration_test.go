@@ -58,6 +58,7 @@ func database(t *testing.T) (*sql.DB, context.Context) {
 		admin.Close()
 		cancel()
 	})
+	requireAdminUntagged(t, ctx, admin, schema)
 	if err := migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -269,5 +270,32 @@ func TestAckRejectsLeaseExpiredWhileWaitingOnRowLock(t *testing.T) {
 	var delivered bool
 	if err = db.QueryRowContext(ctx, "SELECT delivered_at IS NOT NULL FROM outbox_events WHERE id=$1", event.ID).Scan(&delivered); err != nil || delivered {
 		t.Fatalf("expired event delivered: %v %v", delivered, err)
+	}
+}
+
+// requireAdminUntagged fails when a connection the admin pool dials now
+// carries the fixture pool's search_path or application_name. stdlib.OpenDB
+// keeps the ConnConfig's RuntimeParams map and dials lazily, so a fixture
+// configuration that is not its own Copy leaks into later admin connections.
+// The admin pool has dialed at most one connection so far, so the second
+// checkout is dialed here, after the fixture's parameters were set.
+func requireAdminUntagged(t *testing.T, ctx context.Context, admin *sql.DB, schema string) {
+	t.Helper()
+	held, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fresh, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	var application, searchPath string
+	if err = fresh.QueryRowContext(ctx, `SELECT current_setting('application_name'), current_setting('search_path')`).Scan(&application, &searchPath); err != nil {
+		t.Fatal(err)
+	}
+	if application == schema || searchPath == schema {
+		t.Fatalf("admin pool carries the fixture pool's parameters: application_name=%q search_path=%q", application, searchPath)
 	}
 }

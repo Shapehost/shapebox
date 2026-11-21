@@ -59,6 +59,7 @@ func fixture(t *testing.T) (*Store, *sql.DB, context.Context) {
 		adminDB.Close()
 		cancel()
 	})
+	requireAdminUntagged(t, ctx, adminDB, schema)
 	if err = migrations.Apply(ctx, db); err != nil {
 		t.Fatal(err)
 	}
@@ -280,5 +281,32 @@ func TestRedeemRollbackAndExpiredCertificate(t *testing.T) {
 	}
 	if _, err = s.Redeem(ctx, ticket.Token, request); !errors.Is(err, ErrUnavailable) {
 		t.Fatal("expired replay accepted")
+	}
+}
+
+// requireAdminUntagged fails when a connection the admin pool dials now
+// carries the fixture pool's search_path or application_name. stdlib.OpenDB
+// keeps the ConnConfig's RuntimeParams map and dials lazily, so a fixture
+// configuration that is not its own Copy leaks into later admin connections.
+// The admin pool has dialed at most one connection so far, so the second
+// checkout is dialed here, after the fixture's parameters were set.
+func requireAdminUntagged(t *testing.T, ctx context.Context, admin *sql.DB, schema string) {
+	t.Helper()
+	held, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer held.Close()
+	fresh, err := admin.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fresh.Close()
+	var application, searchPath string
+	if err = fresh.QueryRowContext(ctx, `SELECT current_setting('application_name'), current_setting('search_path')`).Scan(&application, &searchPath); err != nil {
+		t.Fatal(err)
+	}
+	if application == schema || searchPath == schema {
+		t.Fatalf("admin pool carries the fixture pool's parameters: application_name=%q search_path=%q", application, searchPath)
 	}
 }

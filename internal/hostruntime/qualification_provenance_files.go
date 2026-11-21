@@ -58,10 +58,10 @@ func (p *qualificationWorkspacePin) matches(g HostGeneration) bool {
 }
 func (p *qualificationWorkspacePin) captureDirectory(create bool) (int, error) {
 	if create {
-		if e := unix.Mkdirat(p.fd, "qualification-provenance", 0700); e != nil && e != unix.EEXIST {
+		if e := durableNamespace("mkdir", "qualification-provenance", func() error { return unix.Mkdirat(p.fd, "qualification-provenance", 0700) }); e != nil && e != unix.EEXIST {
 			return -1, e
 		}
-		if e := unix.Fsync(p.fd); e != nil {
+		if e := durableSyncDir(p.fd, "qualification-provenance"); e != nil {
 			return -1, e
 		}
 	}

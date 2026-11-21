@@ -136,6 +136,9 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 	if _, e = admin.ExecContext(ctx, "CREATE SCHEMA "+schema); e != nil {
 		t.Fatal("schema creation failed")
 	}
+	// The fixture pool gets its own copy: stdlib.OpenDB copies ConnConfig
+	// shallowly, so the admin pool would otherwise share RuntimeParams.
+	cfg = cfg.Copy()
 	cfg.RuntimeParams["search_path"] = schema
 	db := stdlib.OpenDB(*cfg)
 	result := map[string]any{"completed": false, "credential_cleanup_completed": false}
@@ -164,6 +167,7 @@ func TestAccountRecoveryBrowserFixture(t *testing.T) {
 			t.Error("result write failed")
 		}
 	}()
+	requireAdminUntagged(t, ctx, admin, schema)
 	if migrations.Apply(ctx, db) != nil {
 		t.Fatal("migration failed")
 	}

@@ -14,6 +14,7 @@ import (
 func stagedFixture(t *testing.T) (*PersistentNetwork, *poolKernel, PersistentNetworkStage) {
 	t.Helper()
 	requireForwarding(t)
+	requirePoolTransactionLock(t)
 	k := newPoolKernel()
 	n := poolFixture(t, k, privatePoolWorkspace(t), strings.Repeat("d", 32))
 	n.namespaceIdentity = func() (ObjectIdentity, error) { return ObjectIdentity{Device: 1, Inode: 42}, nil }

@@ -502,6 +502,41 @@ func hjTransitionLaunch(t *testing.T) *hjFixture {
 	return fx
 }
 
+// hjTransitionAmbiguousFrom drives the ambiguous-launch quarantine executor
+// (#453 follow-up: D5 had no row here). The executor only renames the
+// launch's runtime tree into checkpoint-transition-ambiguous-quarantine, so
+// no payload file may ever be missing and there is no deletion intent; its
+// receipt and ownership commit must not outlive the rename.
+func hjTransitionAmbiguous(t *testing.T) *hjFixture {
+	f, c, public := transitionAmbiguousFixture(t)
+	return hjTransitionAmbiguousFrom(f, c, public)
+}
+func hjTransitionAmbiguousFrom(f *PersistentFleet, c TransitionAmbiguousCommand, public string) *hjFixture {
+	m := f.managers[c.Execution.Request.Command.Manifest.Source.DiskOwnerOperationID]
+	ctx := context.Background()
+	return &hjFixture{
+		roots:   []string{m.p.Workspace, f.dir},
+		exclude: []string{filepath.Join(m.p.Workspace, "checkpoint-artifacts")},
+		payload: []string{filepath.Join(m.p.Workspace, "persistent-disks", c.Execution.Request.Command.Identity.OperationID)},
+		attempt: func(bool) (string, error) {
+			e, err := prepareTransitionAmbiguousWith(f, c, public)
+			if err != nil {
+				return "", err
+			}
+			r, err := f.ExecuteTransitionAmbiguous(ctx, e)
+			if err == nil && !r.ValidFor(c) {
+				err = errors.New("invalid ambiguous result")
+			}
+			return r.SHA256(), err
+		},
+		lookup: func() (string, bool, error) {
+			r, found, err := f.LookupTransitionAmbiguous(ctx, c)
+			return r.SHA256(), found, err
+		},
+		refused: hjRefusedRecovery,
+	}
+}
+
 var hjSequences = []hjSequence{
 	{"transition-launch", hjTransitionLaunch},
 	{"transition-never", func(t *testing.T) *hjFixture { return hjTransitionTerminal(t, false) }},
@@ -521,5 +556,6 @@ var hjSequences = []hjSequence{
 	{"reboot-retirement", hjRebootRetirement},
 	{"transition-collect", hjTransitionCollect},
 	{"transition-cleanup", hjTransitionCleanup},
+	{"transition-ambiguous", hjTransitionAmbiguous},
 	{"reboot-collection-v2", hjRebootCollectionV2},
 }
