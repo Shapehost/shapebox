@@ -74,7 +74,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # Rows of a merged fix whose pins PR has not merged yet: placeholders allowed. The W3 E.4
 # stop fixes' six rows (#533) were filled at its merge 8945e4ac, so the set is empty; a
 # future fix adds its rows here and its pins PR empties it again.
-AWAITING_PINS = frozenset()
+# The F.3 clear-gate revision (observe-runtime.sh's ===RESUME-EVENTS, its tests and the
+# README row) awaits its pins PR.
+AWAITING_PINS = frozenset({'scripts/lab/m5_lab02/observe-runtime.sh', 'scripts/lab/test_m5_lab02_observe.py',
+                           'scripts/lab/m5_lab02/README.md'})
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 

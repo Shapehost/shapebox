@@ -73,6 +73,12 @@ func TestM5TeardownEndToEnd(t *testing.T) {
 	for _, p := range []string{mf.spec.HandoffStage, mf.spec.DeliveryStage, mf.spec.FaultState} {
 		_ = p
 	}
+	// Both G4 records (the proof's and the settled W3b one) are archived.
+	for _, rec := range []string{mf.spec.FaultCheckpoint, mf.spec.FaultSettled[0].Checkpoint} {
+		if ok, _ := exists(mf.env.path(Anchors[1] + "/" + m5StageName(2) + "/" + rec + "/cleared")); !ok {
+			t.Fatalf("G4 record %s not archived", rec)
+		}
+	}
 	if ok, _ := exists(mf.env.path(Anchors[1] + "/handoff-stage/runs/" + mf.spec.HandoffWork + "/handoff.json")); !ok {
 		t.Fatal("handoff work directory not archived")
 	}
@@ -223,6 +229,46 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 		{"G4 record for another owner", func(mf *m5Fixture) {
 			mf.file(mf.spec.FaultState+"/"+mf.spec.FaultCheckpoint+"/record", "checkpoint="+mf.spec.FaultCheckpoint+"\nowner=x\nproject=46104\n", 0o644)
 		}, "another checkpoint"},
+		// Settled earlier records (W3b): each must be cleared and bound, and
+		// no third record directory is admitted.
+		{"settled G4 record not cleared", func(mf *m5Fixture) {
+			os.Remove(mf.env.path(mf.spec.FaultState + "/" + mf.spec.FaultSettled[0].Checkpoint + "/cleared"))
+		}, "not cleared"},
+		{"settled G4 record missing", func(mf *m5Fixture) {
+			os.RemoveAll(mf.env.path(mf.spec.FaultState + "/" + mf.spec.FaultSettled[0].Checkpoint))
+		}, "stage path differs"},
+		{"settled G4 record for another owner", func(mf *m5Fixture) {
+			fr := mf.spec.FaultSettled[0]
+			mf.file(mf.spec.FaultState+"/"+fr.Checkpoint+"/record", "checkpoint="+fr.Checkpoint+"\nowner="+mf.spec.FaultOwner+"\nproject=46104\n", 0o644)
+		}, "another checkpoint"},
+		{"settled G4 record for another project", func(mf *m5Fixture) {
+			fr := mf.spec.FaultSettled[0]
+			mf.file(mf.spec.FaultState+"/"+fr.Checkpoint+"/record", "checkpoint="+fr.Checkpoint+"\nowner="+fr.Owner+"\nproject=46105\n", 0o644)
+		}, "another checkpoint"},
+		{"a third G4 record", func(mf *m5Fixture) {
+			other := mf.spec.FaultState + "/" + strings.Repeat("e", 32)
+			mf.dir(other, 0o700)
+			mf.file(other+"/record", "checkpoint="+strings.Repeat("e", 32)+"\nowner="+mf.spec.FaultOwner+"\nproject=46104\n", 0o644)
+			mf.file(other+"/cleared", "", 0o644)
+		}, "unexpected stage path"},
+		{"settled G4 record nested path", func(mf *m5Fixture) {
+			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub", 0o700)
+			mf.file(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub/x", "", 0o644)
+		}, "unexpected stage path"},
+		{"settled G4 record holds an empty subdirectory", func(mf *m5Fixture) {
+			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/sub", 0o700)
+		}, "unexpected stage path"},
+		{"proof G4 record holds an empty subdirectory", func(mf *m5Fixture) {
+			mf.dir(mf.spec.FaultState+"/"+mf.spec.FaultCheckpoint+"/sub", 0o700)
+		}, "unexpected stage path"},
+		{"settled G4 record holds a symlink", func(mf *m5Fixture) {
+			if err := os.Symlink("record", mf.env.path(mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint+"/link")); err != nil {
+				panic(err)
+			}
+		}, "refusing symlink"},
+		{"settled record names the proof's checkpoint", func(mf *m5Fixture) {
+			mf.spec.FaultSettled = []FaultRecord{{Checkpoint: mf.spec.FaultCheckpoint, Owner: mf.spec.FaultOwner}}
+		}, "invalid G4 fault record binding"},
 		{"delivery stage extra file", func(mf *m5Fixture) { mf.file(mf.spec.DeliveryStage+"/stray.sh", "x", 0o600) }, "unexpected stage path"},
 		{"handoff stage file not root", func(mf *m5Fixture) {
 			mf.chown(mf.spec.HandoffStage+"/runs/"+mf.spec.HandoffWork+".run.stdout", 1000, 1000)
@@ -672,6 +718,22 @@ func TestM5LabStepsRefuse(t *testing.T) {
 		sha := mf.mustPlan()
 		mf.host.lab.transition.GrantsUnexpired = 1
 		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "transition lifecycle state changed") {
+			t.Fatalf("apply: %v", err)
+		}
+	})
+	t.Run("manifest without the settled G4 record refused", func(t *testing.T) {
+		mf := newM5Fixture(t)
+		mf.mustPlan()
+		var m Manifest
+		mf.env.readPrivate(StateDir+"/"+manifestName, &m)
+		if len(m.M5.FaultSettled) != 1 || m.M5.FaultSettled[0] != mf.spec.FaultState+"/"+mf.spec.FaultSettled[0].Checkpoint {
+			t.Fatalf("plan bound settled records %v", m.M5.FaultSettled)
+		}
+		m.M5.FaultSettled = nil
+		os.Remove(mf.env.path(StateDir + "/" + manifestName))
+		mf.env.writeNew(StateDir+"/"+manifestName, &m)
+		r, _ := mf.env.fileRecord(StateDir+"/"+manifestName, mf.env.rootOnly())
+		if _, err := mf.apply(r.SHA256); err == nil || !strings.Contains(err.Error(), "manifest M5 binding differs") {
 			t.Fatalf("apply: %v", err)
 		}
 	})

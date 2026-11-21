@@ -346,6 +346,16 @@ func (mf *m5Fixture) writeStages() {
 	for _, n := range []string{"owner.fsxattr", "owner.stat", "owner.children", "cleared"} {
 		f.file(rec+"/"+n, "", 0o644)
 	}
+	// The settled earlier records (W3b), cleared as fault-quota-clear.sh
+	// leaves them: set.started and set.done beside the five r4 needs.
+	for _, fr := range s.FaultSettled {
+		settled := s.FaultState + "/" + fr.Checkpoint
+		f.dir(settled, 0o700)
+		f.file(settled+"/record", "checkpoint="+fr.Checkpoint+"\nowner="+fr.Owner+"\nowner_dir=/y\nowner_ino_birth=3:4\nproject=46104\nneed_mib=3648\nlimit_mib=1824\n", 0o644)
+		for _, n := range []string{"owner.fsxattr", "owner.stat", "owner.children", "set.started", "set.done", "cleared"} {
+			f.file(settled+"/"+n, "", 0o644)
+		}
+	}
 	raw, _ := os.ReadFile(f.env.path(ServiceJournal + "/complete.json"))
 	mf.rewriteHandoff(digest(raw), nil)
 	// The install tool's two service-apply results (node-apply.sh).

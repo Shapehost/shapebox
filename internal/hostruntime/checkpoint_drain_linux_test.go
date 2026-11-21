@@ -14,10 +14,14 @@ import (
 	"time"
 )
 
-func checkpointDrainFixture(t *testing.T) (Profile, SuspendResult) {
+// checkpointDrainFixture is a workspace whose lineage ended in an ordinary
+// checkpoint cleanup after a resumed runtime exited: suspend, resume, stop
+// (resume_exited), checkpoint-delete. requested optionally names the workspace
+// directory (checkpointProjectionFixture).
+func checkpointDrainFixture(t *testing.T, requested ...string) (Profile, SuspendResult) {
 	t.Helper()
 	requireRootOwnedNamespace(t)
-	p, s, resume, put := checkpointProjectionFixture(t)
+	p, s, resume, put := checkpointProjectionFixture(t, requested...)
 	owner := checkpoint.Ownership{Version: 1, CheckpointID: s.Manifest.CheckpointID, ManifestSHA256: s.Manifest.SHA256(), Revision: 2, Phase: "retired", SourceExit: &s.SourceExit}
 	resumedStatus := observationFixture()
 	resumedStatus.OperationID = resume.Identity.OperationID

@@ -1313,8 +1313,9 @@ every 14 minutes (`internal/nodeclient/qualification.go:265`). The quota is on
 the machine directory only and the qualification lane works in
 `<workspace>/qualification`, so a renewal does not see it; F.2 still starts right
 after one because F.3 needs a Ready node and a renewal racing the window would
-make E.4/F.4's provenance selection ambiguous. F.2 → F.3 → clear takes well under
-the interval. `OWNER` is the manifest's `source.disk_owner_operation_id` (F.1);
+make E.4/F.4's provenance selection ambiguous. The fault may stay set across
+renewals (the [F.3 clear gate](#f3-clear-gate) clears it only after the
+helper's refusal; W3b held it 43 minutes across three accepted renewals). `OWNER` is the manifest's `source.disk_owner_operation_id` (F.1);
 the machine's directory is `<workspace>/fleet/<OWNER>` (`internal/hostruntime/fleet.go:207`):
 
 ```bash
@@ -1344,28 +1345,156 @@ It records the directory's fsxattr lines, inode and direct children under
 checks both predicates after setting. A non-zero exit after `set.started`: send
 the clear payload at once and stop.
 
-F.3. Resume once, under **M5-H6(a)**, then clear immediately, whatever the result:
+F.3. Resume once, under **M5-H6(a)**. Then run the [F.3 clear gate](#f3-clear-gate)
+and clear the fault **only when the gate opens**. `vmctl user resume` returns at
+the CP's admission, not at the helper's claim: in W3b the claim came about 7 s
+after the admission and the clear sent "at once" ran before it, so the fault was
+never tested ([W3b report](../reports/m5-lab02-w3b-2026-11-21.md)).
+
+If M5-H6(a)'s Go arrives after the acceptance F.2 relied on has expired (W3b:
+32 min), refresh before the resume, as the coordinator directed in W3b: after
+the next renewal, `observe-qualification.sh "${OQ[@]}"` (acceptance at most
+2 minutes old, nothing pending), `observe-ownership.sh` (unchanged: v1 rev 1
+`source_exited`, no resume) and `fault-quota-clear.sh MODE=verify`, read by its
+per-field lines, not by its `set_or_partial` token (owner fsxattr equal to
+`fault-set`'s line, the project row's hard limit `limit_mib`, the owner statfs
+equal to `fault-set`'s `statfs_after`, children unchanged). `fault-quota-set.sh
+MODE=verify` cannot serve: it refuses once the record exists.
 
 ```bash
-"$V" user resume "${C[@]}" --state-dir "$P/state-operator" --request m5-$DAY-resume-1 --project <TARGET> --machine <MACHINE> > "$E/resume-1.json" 2>&1; echo "resume_exit=$?"
+"$V" user resume "${C[@]}" --state-dir "$P/state-operator" --request <RESUME_REQUEST> --project <TARGET> --machine <MACHINE> > "$E/resume-1.json" 2>&1; echo "resume_exit=$?"
+date -u +%FT%TZ > "$E/resume-1.returned"      # T0: the gate's clock starts here
+```
+
+`RESUME_OP` is `resume-1.json`'s `resume_command.operation_id` (also the CP
+attempt row). `resume_exit` other than 0, or a reply that is not `resuming` with
+`replayed: false`: do not resend; keep the fault and run the gate anyway (an
+admission may exist; a replay of the same request name is read-only).
+
+#### F.3 clear gate
+
+Every round is read-only. Round `N` (1, 2, …) is, in this order:
+
+```bash
+compose "$E/f3gate-$N.sh" "$X5/observe-runtime.sh" OPERATION=<RESUME_OP>; send "$E/f3gate-$N" "$E/f3gate-$N.sh"
+"$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --checkpoint <CHECKPOINT> > "$E/f3gate-$N-cp.json"
+```
+
+`observe-runtime.sh` with `OPERATION` prints `===RESUME-EVENTS` before its
+cgroup, process and journal scans: this boot's `checkpoint_resume_failure`
+events of the helper unit for `RESUME_OP` (`resume_event source=helper …
+stage=<s> class=<c>`) and the node's `helper_call … call=checkpoint_resume`
+lines for it, then `resume_events_complete=yes|no` and the counts. Decide each
+round by the first row that matches:
+
+| | The round shows | Action |
+| --- | --- | --- |
+| **L** | launch or copy evidence: `vmm_processes`, `kvm_holders` or `runtime_uid_processes` not 0; `persistent_ownership_total … prepared=` or `launched=` not 0; a cgroup line `…/persistent/<RESUME_OP>`; a helper event for `RESUME_OP` at a stage after `backend_start`: `backend_contract`, `manager_inspect`, `runtime_identity`, `result_validation`, `ownership_running`, `resume_receipt`, or an inner session stage (`runtime_*`, `snapshot_load`, `guest_*`, `clock_sync`, `network_*`, `block_probe`), which keep their own stage and all come after `checkpointSpace` (`internal/hostruntime/checkpoint_resume_diagnostic.go:38-40`); a node line `outcome=success`; or the CP checkpoint `running`, or with a `resume_receipt` | **clear at once** (`fault-quota-clear.sh MODE=apply`, then `MODE=verify`), then stop: row "F.3 resume launched (fault missed)" if a receipt or VMM exists, otherwise "F.3 prepared/launched evidence, no running result". Clearing is safe here: the attempt is already past `checkpointSpace` |
+| **R** | the CP checkpoint has a `refusal_observation`, or `vmctl user machines` shows observed `resume_refused` | **keep the fault**, stop: row "F.3 not claimed". The settlement review decides when to clear |
+| **G** | `resume_events_complete=yes` and a line `resume_event source=helper … checkpoint=<CHECKPOINT> operation=<RESUME_OP> … stage=backend_start class=recovery_required` | confirm, in this order: (1) `observe-ownership.sh` into `"$E/ownership-f3"`: `version=1 revision=2 phase=resume_claimed`, `resume=<RESUME_OP>`, `runtime=absent resume_exit=absent`, an entry `persistent-checkpoints/<RESUME_OP>.resume-intent.json`, and **no** entry `persistent-disks/<RESUME_OP>` or `persistent-ownership/<RESUME_OP>.*`; (2) the CP read of this round: checkpoint `resuming`, `resume_command.operation_id` = `RESUME_OP`, no `resume_receipt`, no `refusal_observation`. All hold: **the gate is open; clear** (below). A copy entry in (1): clear (safe, the claiming call has ended), stop, row "F.3 prepared/launched evidence". Ownership not claimed: contradiction, **keep the fault**, stop, escalate |
+| **G′** | `resume_events_complete=yes`, no `backend_start`/`recovery_required` event, and a helper event at `manager_claim` with `recovery_required`, or at `manager_intent` or `backend_start` with another class | confirm (1) and (2) as in G. All hold: clear (safe: the claiming call has ended and no later call can launch), then stop and escalate: row "F.3 claimed, refusal not at the space check". Otherwise as in G |
+| **W** | anything else (no event yet; only pre-claim events, `fleet_*` or `manager_validation` … `manager_fence`, such as `fleet_source class=busy`; `resume_events_complete=no`; ownership still revision 1) | **keep the fault**; start round `N+1` 10 s after this round's last output arrived |
+
+Bounds. Rounds run until 180 s after T0 (`resume-1.returned`). The claiming
+call must end well inside that: the node delivers checkpoints one at a time
+(`checkpointMu`, `internal/nodeclient/checkpoint.go:1038`), a pass is bounded
+by 100 s (`:1030`) and passes are 2 s apart (`:1167`), and the helper's resume
+handler runs under the resume grant's deadline (at most 30 s,
+`executiongrant.CheckpointMaxLifetime`, `internal/localhelper/runtime_checkpoint.go:229`).
+W3b's whole successful launch took 28.2 s. **On timeout, keep the fault.**
+Clearing without the claim's refusal is exactly W3b's failure: a later claim
+would pass `checkpointSpace` and launch. Keeping it is harmless: the quota is on
+the machine directory only, the qualification lane is outside it, and W3b held
+it 43 minutes across three accepted renewals. Then watch read-only, one round
+every 60 s, for at most 15 minutes more, with the same table. If G opens in that
+watch, clear; F.3 passes late, and the operator states the delay in the
+M5-H6(b) question. If nothing opens, stop with the fault set: row "F.3 gate
+timeout (fault kept)". No step of this runbook clears it then; the settlement
+review does.
+
+Clear, once the gate is open (G):
+
+```bash
 compose "$E/fault-clear.sh" "$X5/fault-quota-clear.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=apply
 send "$E/fault-clear" "$E/fault-clear.sh"             # must end fault_quota_cleared
 compose "$E/fault-cleared.sh" "$X5/fault-quota-clear.sh" CHECKPOINT=<CHECKPOINT> OWNER=<OWNER> MODE=verify
 send "$E/fault-cleared" "$E/fault-cleared.sh"         # read-only; must print fault_quota_state=clear and record=cleared
 ```
 
-The fleet passes `fleet_capacity`; the helper claims the checkpoint
-(`manager_claim`) and writes `<operation>.resume-intent.json` (`manager_intent`),
-both inside directories that existed before the fault and so stay project 0;
-then `checkpointSpace` refuses on the machine directory before any copy,
-prepared or launched record (`persistent_checkpoint_manager.go:352-363`,
-`checkpoint_backend_linux.go:380`). Pass, all of:
+The clear payload's own record must read `ownership version=1
+phase=resume_claimed revision=2 resume=1 runtime=0`. Revision 1 there means the
+gate was misread: stop.
 
-- `observe-ownership.sh`: phase `resume_claimed`, `resume` set, `runtime` and
-  `resume_exit` absent;
-- `observe-runtime.sh` with `OPERATION=<the attempt's operation ID>`: no VMM,
-  no jailer, and `persistent_ownership_total` with `prepared=0 launched=0`
-  (it covers every fleet owner's `persistent-ownership`);
+**Why each condition, from the code.**
+- *The claim.* The helper claims inside the resume call, after its pre-claim
+  stages (`fleet_capacity`, projection, compatibility, ownership, fence):
+  `stage = "manager_claim"` at `persistent_checkpoint_manager.go:357`.
+  `observe-ownership.sh` reads the record `ClaimResume` rewrites. The claim
+  alone is not enough: the space check comes after it.
+- *The refusal (authoritative: the helper's own event).* After `manager_intent`
+  (`:365`) the helper enters `backend_start` (`:373`), and
+  `startCheckpointPersistentSession` runs `checkpointSpace` before the store
+  verification and the copy (`checkpoint_backend_linux.go:380`). Under the quota
+  it returns `ErrRecoveryRequired` with stage `backend_start` and no session
+  (G4b host test). The helper's resume handler logs `checkpoint_resume_failure`
+  **after** `manager.Resume` has returned (`internal/localhelper/runtime_checkpoint.go:231-233`,
+  `checkpoint_resume_diagnostic.go`), and the fleet releases the owner's
+  activity before that return (`fleet_checkpoint.go:249-250`). So the event
+  proves that the claiming call has ended, refused, before any copy.
+  The event names the stage, not the check: `startCheckpointPersistentSession`
+  also returns `ErrRecoveryRequired` for a compatibility re-observation
+  mismatch, a store verification failure or an artifact hash mismatch, all
+  before any copy (`checkpoint_backend_linux.go:376-378`, `:388-391`,
+  `:423-426`), and for a copy hash mismatch after `persistent-disks/<RESUME_OP>`
+  exists (`:485-488`). Every one of them ends the claiming call with the claim
+  not fresh, so the clear is equally safe; the copy case is what G's
+  `persistent-disks` check catches. That the refusal was the space check is an
+  inference: the fault is the only cause the runbook induces, and
+  `manager_compatibility` and `manager_ownership` passed seconds earlier in
+  the same call.
+- *Not authoritative.* The node's `helper_call … outcome=failure` line is the
+  node's view of the RPC and corroborates only. The CP cannot tell an in-flight
+  call from a refused one: the machine is observed `resuming` in both. A
+  `refusal_probe` on the checkpoint row is not refusal evidence either: in W3b
+  the CP issued probe `5bcbddf2…` at 16:24:45.716Z, during the call that went
+  on to launch; the helper answered it `ErrBusy` because the resume held the
+  owner's activity.
+- *No late launch after the event.* Resumes on one owner are serialized: a
+  second call returns `ErrBusy` at `fleet_source` while the activity is held
+  (`fleet_checkpoint.go:185`), and the manager holds its mutex for the whole
+  call. Every later call for the same operation finds the claim not fresh
+  (`internal/checkpoint/ownership.go:280-288`) and stops at `manager_claim` with
+  `ErrRecoveryRequired` (`persistent_checkpoint_manager.go:357-363`), before the
+  intent, the backend and any launch; a different operation gets `ErrConflict`.
+  Nothing else launches from a `resume_claimed` record without an explicit
+  operator command (ordinary resume recovery, cold recovery, transition), and F
+  issues none. So once G holds, the fault is no longer needed, and the clear may
+  come at any later time.
+- *Redelivery while the fault is set.* Until F.4 the CP keeps re-signing the
+  resume and the node retries about every 2 s. Before the claim, a retry is
+  impossible while the first call runs (the node is serial; the helper answers a
+  concurrent probe `ErrBusy`). After the claim, each retry logs a
+  `manager_claim`/`recovery_required` event and a node `failure` line, gets a
+  refusal probe the helper cannot answer for a claimed record
+  (`checkpoint_abort_manager.go:48`), and changes nothing. The gate tolerates
+  them: they only add events that prove the claiming call ended.
+- *The 7 s gap and a busy probe.* Rows W tolerate both: pre-claim events, a busy
+  probe and revision 1 all mean "wait", never "clear".
+
+Pass, all of:
+
+- the gate opened at row **G** (in the first 180 s, or late in the watch with
+  the delay reported);
+- `ownership-f3` as in G (1); its `ownership_json=` line is F.4's
+  `expected_ownership`;
+- the gate round's `observe-runtime.sh` (taken after the event, by the payload's
+  order): no VMM, no jailer, `kvm_holders=0`, `runtime_uid_processes=0`, and
+  `persistent_ownership_total` with `prepared=0 launched=0` (it covers every
+  fleet owner's `persistent-ownership`). Run `observe-runtime.sh` once more
+  after the clear (`"$E/runtime-f3"`) with the same pass. Neither output may
+  end with `output_truncated=` (320-line bound): a truncated output lacks the
+  lines this pass needs, so the pass is then not shown (the clear decision
+  rests on the event and `ownership-f3`, which a truncation does not hide);
 - the CP still holds the attempt: the machine has desired state `running` and
   observed state `resuming` on the resume operation as its current operation,
   the checkpoint row is `resuming` with that resume command, no resume receipt,
@@ -1378,31 +1507,26 @@ prepared or launched record (`persistent_checkpoint_manager.go:352-363`,
   (`checkpoint_resume_retirement.go:240`). "Running" here is the CP's desired
   state, not a launched VM; `observe-runtime.sh` is the evidence that nothing
   launched. Record the exact rows (`observe-holds.sh`). The CP's admission check
-  also accepts observed `resume_refused`, but this attempt cannot reach it: after
-  the helper's failure the node asks for a refusal probe, the helper cannot
-  answer it for a claimed record (`checkpoint_abort_manager.go:48`, it needs
-  `source_exited` revision 1), and the CP refuses a refusal at any other
-  revision (`hostruntime/checkpoint_prelaunch.go:103`). Observed
-  `resume_refused` therefore means the helper proved a **pre**-claim refusal
-  (an incompatibility or integrity finding): the attempt was never claimed;
-  stop ([settlement](#settlement-and-stop-table), row "F.3 not claimed").
-  Until F.4 the node keeps receiving the same resume
-  (`checkpoint_delivery.go:394`) and the CP keeps signing it; each retry ends at
-  the helper's `manager_claim` (not fresh: `ErrRecoveryRequired`,
-  `persistent_checkpoint_manager.go:356-363`) and changes nothing. Pinned by
+  also accepts observed `resume_refused`, but this attempt cannot reach it: the
+  helper cannot answer a refusal probe for a claimed record
+  (`checkpoint_abort_manager.go:48`, it needs `source_exited` revision 1), and
+  the CP refuses a refusal at any other revision
+  (`hostruntime/checkpoint_prelaunch.go:103`). Observed `resume_refused`
+  therefore means the helper proved a **pre**-claim refusal (row R). Until F.4
+  the node keeps receiving the same resume (`checkpoint_delivery.go:394`) and
+  each retry stops at `manager_claim`. Pinned by
   `TestG4ClaimedNeverLaunchedResumeCPStateThroughTransitionAdmission` [G4b];
 - `fault-quota-clear.sh` printed `owner_fsxattr=restored`, `owner_children=unchanged`,
   `project_46104=absent` (no block or inode on the filesystem carries the
   project) and `owner_statfs=whole_filesystem`. Any difference (exit 1) stops
   the proof; the clear payload may be resent until it succeeds, and refuses once
-  it has.
+  it has. (On a launched attempt, row L, the product itself may add a direct
+  child such as `checkpoint-network/` after the clear; a later `MODE=verify`
+  then prints `owner_child_added=…` and `set_or_partial`. That is the resume's
+  own record, not a fault residue.)
 
-If the resume launched (resume receipt recorded and machine observed `running`,
-or a VMM in `observe-runtime.sh`), the fault did not hold: stop, keep
-the machine running, settle by ordinary stop and delete in a later reviewed
-window, and start again from E with a new machine. If any prepared or launched
-evidence exists, the attempt is outside never-launched retirement: stop
-([settlement](#settlement-and-stop-table)).
+If any prepared or launched evidence exists, the attempt is outside
+never-launched retirement: stop ([settlement](#settlement-and-stop-table)).
 
 F.4. Retirement (helper A), under **M5-H6(b)**. Write the input from F.3's
 ownership output and E.3's provenance digest:
@@ -1996,7 +2120,7 @@ and `plan` refuses before it creates anything. The **r4 pin PR** after W5
 replaces every value marked `SYNTHETIC` from the evidence (D receipts and
 journal hash, the CP account and forwarding IDs, release A/B and candidate
 pins, the loop device and mount ID, the delivery/handoff stages, `WORK`,
-`CONFIG_SHA` and the H.2 receipt hash, the three target hashes, the G4 record,
+`CONFIG_SHA` and the H.2 receipt hash, the three target hashes, the proof's G4 record (W3b's settled record, `FaultSettled`, already holds observed values),
 the transition row counts of the run), the frozen tool copies, sets
 `Synthetic` false, then M.1 builds the binary from that merge.
 
@@ -2005,9 +2129,9 @@ after the database step and before any rename):
 
 | Step | What | Refuses (selection; each has a test) |
 | --- | --- | --- |
-| plan | binds the `data-fs` receipt (strict, same boot, loop device, mount ID, image size), the strict `node-prepare` receipt and `complete.json` (G2 `resume_retirement_policy` declared and equal to v2/`HELPER_A`/release path), the strict `helper.json`, the handoff receipt (completed, admission reopened, not rolled back, source helper killed, exactly the two units and `preflight.json`, backups = the installer's bytes, targets = the staged bytes, config bound to the boot, both binaries and the M5 `complete.json`), the release root (A `0755` as installed, B `0555` as the handoff wrote it, nothing else), the lab filesystem tree (tool paths exact, candidate copies pinned, product journals and node state by owner and mode, workspace by the workspace owners, ≤ 1 GiB to archive), the image (root `0600`, the recorded size, alone in its root `0700` directory on the data XFS), the database transition snapshot (equal to the run's counts and, whatever the pin says, every row complete, grants and preparations expired, every checkpoint retired; no G18 cancellation: `transition_cancellations` and `incarnations_transition_canceled` (migration 0068) are 0, bound in the plan's and the receipt's `m5.transition` and rechecked before the first change), the revoked node (#472: unit `inactive/dead`, `Result=success` with exit status 77 (`ExecMainCode=1`, `ExecMainStatus=77`: a SIGTERM stop or exit 0 is not a revocation), `NRestarts=0`, `revoked.json` naming the node) and the stages (delivery wrapper, handoff tool/config/targets/receipt pinned; G4 record `cleared` and naming the checkpoint, owner and project 46104) | a G18 cancellation (a `checkpoint_transition_cancellations` row or a canceled incarnation: **escalation**, refused first, before r3's checks, also when a pin names it; see below), a reboot since `data-fs` (no mount, no loop: **escalation**), any other mount at or below the mount point, another loop device or backing file, discard on, a quota row for project 46104, an fstab line or mount unit naming the image, any unknown receipt key, any drift beyond the handoff's targets, a drop-in (the delivery override included) |
+| plan | binds the `data-fs` receipt (strict, same boot, loop device, mount ID, image size), the strict `node-prepare` receipt and `complete.json` (G2 `resume_retirement_policy` declared and equal to v2/`HELPER_A`/release path), the strict `helper.json`, the handoff receipt (completed, admission reopened, not rolled back, source helper killed, exactly the two units and `preflight.json`, backups = the installer's bytes, targets = the staged bytes, config bound to the boot, both binaries and the M5 `complete.json`), the release root (A `0755` as installed, B `0555` as the handoff wrote it, nothing else), the lab filesystem tree (tool paths exact, candidate copies pinned, product journals and node state by owner and mode, workspace by the workspace owners, ≤ 1 GiB to archive), the image (root `0600`, the recorded size, alone in its root `0700` directory on the data XFS), the database transition snapshot (equal to the run's counts and, whatever the pin says, every row complete, grants and preparations expired, every checkpoint retired; no G18 cancellation: `transition_cancellations` and `incarnations_transition_canceled` (migration 0068) are 0, bound in the plan's and the receipt's `m5.transition` and rechecked before the first change), the revoked node (#472: unit `inactive/dead`, `Result=success` with exit status 77 (`ExecMainCode=1`, `ExecMainStatus=77`: a SIGTERM stop or exit 0 is not a revocation), `NRestarts=0`, `revoked.json` naming the node) and the stages (delivery wrapper, handoff tool/config/targets/receipt pinned; G4 records `cleared` and each naming its checkpoint, owner and project 46104: the proof's and W3b's settled one, nothing else, only regular files inside a record ([r4 and the W3b records](#r4-and-the-w3b-records))) | a G18 cancellation (a `checkpoint_transition_cancellations` row or a canceled incarnation: **escalation**, refused first, before r3's checks, also when a pin names it; see below), a reboot since `data-fs` (no mount, no loop: **escalation**), any other mount at or below the mount point, another loop device or backing file, discard on, a quota row for project 46104, an fstab line or mount unit naming the image, any unknown receipt key, any drift beyond the handoff's targets, a drop-in (the delivery override included) |
 | 02 helper stop | as r3, then the helper's exit form, recorded (`02-helper-stop.close`) before `reset-failed` resets `Result` | accepted: only a clean exit (`Result=success`, exited with status 0). Since #498 (`ac5c66aa`) the helper's shutdown over the settled, K.3-cleaned transition exits 0 (`stopCheckpointLocked` reads the successor projection); refused: the close error (`Result=exit-code`, status 1: an unsettled transition or a claimed resume, recovery required), with or without a transition, also after an operator's `reset-failed`; signal (also a SIGTERM death systemd counts as success, and a signal death an operator reset with `reset-failed`), timeout, core dump, any other status; a close record of any other form. **A refusal here is a stop and an escalation, not a retry** (the node and helper are already stopped; do not `reset-failed` and rerun, do not restart the helper from this runbook): r4 tears down only the lineage settled through the successor edge (K.1–K.3 passed). A run settled through a failure path (the I.5 `checkpoint-transition-terminal`/`-ambiguous` families and their disposals) keeps the helper's shutdown at status 1 (`transitionHistorySettled`, `internal/hostruntime/checkpoint_transition_successor_projection.go`), so its teardown is its own reviewed decision, and M5-H6(h) must not give the apply go-ahead for it |
-| 03 forwarding rollback | as r3; the drain is now transition-aware (`hostruntime.VerifyTransitionCleanedCheckpointHistory`, dispatched by `serviceinstall` when `checkpoint-transition-deletions` exists): the completed cleanup is the whole protected lineage, the store holds only the pins' collection metadata, every collection intent is complete, every quarantine family is empty, only the collectors' plans remain and every source runtime has its start record | uncleaned transition records, a stray payload, quarantined tree or plan; **release A's vmctl must contain this change** (the rollback is `vmctl node network-recover`), so G10 must merge before `REV_S` freezes (G12) |
+| 03 forwarding rollback | as r3; the drain is now transition-aware (`hostruntime.VerifyTransitionCleanedCheckpointHistory`, dispatched by `serviceinstall` when `checkpoint-transition-deletions` exists): the completed cleanup is the whole protected lineage, the store holds only the pins' collection metadata, every collection intent is complete, every quarantine family is empty, only the collectors' plans remain and every source runtime has its start record. Each fleet owner is judged by its own history: W3b's owner, which ended in an ordinary checkpoint cleanup after stop and checkpoint-delete, by `VerifyCollectedCheckpointHistory`, beside the rerun's transition-cleaned owner (tested: `TestDrainFleetWithOrdinaryAndTransitionCleanedOwners` → `TestTwoOwnerDrainFixture`) | uncleaned transition records, a stray payload, quarantined tree or plan; **release A's vmctl must contain this change** (the rollback is `vmctl node network-recover`), so G10 must merge before `REV_S` freezes (G12) |
 | 09 anchors | as r3, plus the data anchor `/var/lib/agents-cloud/.recovery-m5-20261120` | |
 | 09a lab archive | copies the settled lab filesystem (owners, modes, hashes) to `<data anchor>/lab-fs` through an owned `lab-fs.partial`, verified, then renamed; the two candidate images are verified in place, not copied | a lab filesystem that changed since 06 |
 | 09b unmount | `umount` of the mount point, never lazy or forced | busy (stop; resume after review) |
@@ -2125,7 +2249,9 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
   `service-network` are **on the lab filesystem**: r4 must read and archive them
   before it unmounts, and its strict decoders must declare the policy key.
 - **Order.** Stop node, helper and network units; verify no VMM, jailer or
-  runtime UID; the transition-aware workspace drain; the G4 fault record shows
+  runtime UID; the transition-aware workspace drain; every G4 fault record (the
+  proof's and W3b's settled one, `M5Spec.FaultSettled`, see
+  [r4 and the W3b records](#r4-and-the-w3b-records)) shows
   `cleared` (no project 46104 usage or limit; project IDs and quota records live
   inside the filesystem and go with it); archive as above; `umount` the mount
   point (refuse if busy; never lazy); `losetup -d` the device named in the
@@ -2173,7 +2299,9 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | lab02 paused on an I/O error during a window (parent full) | lab02 frozen; whatever step was running is uncertain | stop; do not resume lab02 from this runbook. Escalate: freeing parent space and `virsh resume` are coordinator/user decisions. After a resume, every step that was in flight is uncertain (its row below) and every deadline is treated as missed |
 | D (install) | as the install tool's journal | the install tool's recovery or r4 |
 | E (before F.3) | suspended source checkpoint, helper A | ordinary resume and delete, or `checkpoint-delete`; then r4 |
-| F.3 resume launched (fault missed) | running machine on A | ordinary stop and delete; new machine from E |
+| F.3 resume launched (fault missed) | running machine on A; source checkpoint consumed (`running`, resume receipt) and its reservation still held; fault record cleared | `vmctl user stop`, then `vmctl user checkpoint-delete` (ordinary `vmctl user delete` is refused while the checkpoint reservation is held, `internal/machines/deletion.go:89-95`); the cleanup retires the checkpoint, removes its artifacts and deletes the machine. Then a new machine from E. Exact steps for W3b's machine: [W3 rerun after the missed fault](#w3-rerun-after-the-missed-fault-w3c) |
+| F.3 gate timeout (fault kept): no gate row G, G′, L or R within 180 s and the 15-minute watch | fault **set**; attempt admitted, claimed or not; nothing launched | keep the fault; escalate. If a later read-only round opens G, the clear is safe then. Never clear while the ownership is revision 1 and the resume is still deliverable: a later claim would launch (W3b) |
+| F.3 claimed, refusal not at the space check (gate row G′) | fault cleared after the claiming call ended; ownership `resume_claimed`, no copy, prepared or launched record | escalate: whether never-launched retirement (F.4) applies to this attempt is a review decision; no F.4 without it |
 | F.3 not claimed (`observe-ownership.sh` still `source_exited` revision 1 without `resume`, or observed `resume_refused`) | unclaimed attempt: checkpoint `resuming`, compute and the three-copy hold held; without a refusal observation the node keeps receiving the resume (`checkpoint_delivery.go:394`), which after the clear can claim and launch | with observed `resume_refused`: `vmctl user checkpoint-abort` after review (the typed pre-claim abort; it needs that refusal observation; afterwards the checkpoint cannot resume ordinarily), then `checkpoint-delete` and a new machine from E; without it there is no CP settlement of an unclaimed attempt: escalate, and if a redelivery launches it, the "F.3 resume launched" row |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
 | F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
@@ -2294,10 +2422,10 @@ whole closure.
 | --- | --- |
 | `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `f3be11b79390d514109ca68936d6544e92194b2216058b29b26efd2becf19b89` |
 | `scripts/lab/m5_lab02/observe-ownership.sh` (G5, read-only) | `29d11792c929d8a045f450fdc3b3152ebc7d9a1c68df48c5a157f26563083f48` |
-| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `bbe4fff503be97faf4b492785662041305a6dad3307d47eb7820670b63904c72` |
+| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `e38e15e17d2bde87e15e7a27558c0de0a232dd38a59cf6f5a8c0d709b38b0851` |
-| `scripts/lab/m5_lab02/README.md` (G5) | `94c08fcc964ecfe257df11a96a663b0fee713d866c662ffd819668c50f26285b` |
-| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `ca57d0ff84e972d227c9af99c4a30e4b76431b949140c7549333306177d8c12c` |
+| `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
@@ -3150,3 +3278,229 @@ claims, without lab access. The payload is unchanged, so
   - The selection does not filter acceptances by `node_id` (the helper does).
     This is unchanged from `bd8da50b…`. lab02's workspace has only this node's
     records.
+
+## F.3 clear-gate revision (21 November)
+
+**Why.** W3b ([report](../reports/m5-lab02-w3b-2026-11-21.md), PR #536, merged
+`d4fd504d`) stopped at F.3. The runbook said to clear the G4 fault "at once"
+after `vmctl user resume`. That call returns at the CP's admission (16:24:38.42Z);
+the node's helper call started about 16:24:39Z, the clear ran at 16:24:39Z, the
+CP issued refusal probe `5bcbddf2…` at 16:24:45.716Z (answered `ErrBusy`), and
+the helper claimed at about 16:24:45.99Z, about 7 s after the admission. Its
+`checkpointSpace` statfs came after the claim and saw the whole filesystem, so
+the resume copied, prepared and launched. The fault mechanism was never
+exercised; it was cleared too early.
+
+**What changed.**
+- **F.3** now ends with the [F.3 clear gate](#f3-clear-gate): bounded read-only
+  rounds (10 s apart, 180 s, then a 15-minute watch at 60 s), and the fault is
+  cleared only after the helper's own `checkpoint_resume_failure` event at
+  `backend_start`/`recovery_required` for the attempt, with the ownership
+  `resume_claimed` and no copy, prepared, launched or VMM evidence. Launch
+  evidence clears at once; a timeout keeps the fault. The table, bounds and code
+  derivation are in F.3. F.2's "takes well under the interval" is replaced.
+- **`observe-runtime.sh`** (G5, read-only) gains one section, printed **only
+  with `OPERATION`**: `===RESUME-EVENTS`, between `===UNIT-PROCESSES` and the
+  cgroup, process and workspace scans. Every other line is unchanged, and
+  without `OPERATION` the output is byte-identical to `bbe4fff5…`. It reads the
+  newest 20,000 lines of this boot's helper and node unit journals
+  (`journalctl -u <unit> -b -n 20000 -o short-iso-precise --no-pager -q`) and
+  prints only fixed-form fields. No existing payload could serve:
+  `observe-ownership.sh` shows the claim but not that the claiming call ended
+  (in W3b the claim was durable from 16:24:45.99Z and the call ran until
+  16:25:03Z); the CP shows `resuming` both during the call and after a refusal,
+  and its refusal probe was issued during the call that launched;
+  `observe-state.sh` prints only the node journal's last 5 lines, which the
+  reconciliation lines displace, and never the helper's.
+- **Stop table.** "F.3 resume launched" now settles by `vmctl user stop` and
+  `vmctl user checkpoint-delete`: an ordinary `vmctl user delete` is refused
+  while the consumed checkpoint's reservation is held
+  (`internal/machines/deletion.go:89-95`). New rows "F.3 gate timeout (fault
+  kept)" and "F.3 claimed, refusal not at the space check".
+- **r4** (`internal/m3teardown`, a lab tool, not REV_S) accepts the settled W3b
+  fault record beside the rerun's, and counts W3b's checkpoint and resume
+  attempt ([below](#r4-and-the-w3b-records)).
+- **G4 design note**: the clear condition and the new interruption rows.
+- **Pins.** `observe-runtime.sh`, `test_m5_lab02_observe.py` and
+  `scripts/lab/m5_lab02/README.md` are `<pinned at merge>` until the pins PR,
+  which also updates the G5 gap row and empties `AWAITING_PINS` in
+  `test_m5_g11b_pins.py`. **No window may start until the pins PR has merged.**
+
+### W3 rerun after the missed fault (W3c)
+
+One window, **W3c**, settles W3b's machine and then reruns W3 from E.1 with a
+new machine. The capture ceiling now lands about **24 November
+00:10–00:20Z** (W3b review: 24 captures at 16:23:11Z, one per 14:26–14:27);
+W3c, W4 and W5 must all finish before it.
+
+**Before the window.**
+1. This PR is reviewed and merged, and its pins PR has merged.
+2. **M5-H5 for W3c**, naming both parts: the settlement of machine
+   `af63683a885a11cfe24e99bbc239c1b1` by stop and checkpoint-delete, and the
+   rerun E–G.
+3. Names. Evidence `E=$TOOLS/m5-lab02-w3c-<DAY>`; tunnel `w3c`; every vmctl
+   request name of the window is `m5-$DAY-w3c-<step>` (W3 and W3b used
+   `m5-20261121-*`; a request name with another body is refused as a conflict).
+   `DAY_D` stays `20261121`: the sealed, unused F.0 stage
+   `/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261121` is reused, and
+   `delivery-stage.sh` refuses a second `dir`/`seal` for it.
+
+**A, repeated in full** (A.G drain, A.1–A.4, A.P), on boot
+`d7a1d856-0f6c-4926-9782-064907e41b68` (any other boot is a stop). Until the
+settlement completes A.4 may show the running machine's lines; after E.4 the
+`helper probe rejected` lines of the **new** owner are the expected ones, as
+before.
+
+**Settlement (S.1–S.5), W3b's machine.** `M=af63683a885a11cfe24e99bbc239c1b1`,
+`CK=bd04633b65bb4f867418af627356ca3b`, `OWNER=8f361c2ee9ed1fe61c872cf6a80e5748`,
+resume operation `1e58894a6bab02811d2e2b27f6b07079`.
+
+S.1. Read-only, before anything:
+- `vmctl user machines` and `vmctl user checkpoint --checkpoint $CK`
+  (`"$E/settle-0-machines.json"`, `"$E/settle-0-checkpoint.json"`): machine
+  `running`/`running`, generation 2, current operation `1e58894a…`;
+  checkpoint `running` with a `resume_receipt` for `1e58894a…`, refusal probe
+  `5bcbddf2…` (expired) and no refusal observation.
+- `observe-ownership.sh CHECKPOINT=$CK` (`settle-0-ownership`): expected
+  `version=1 revision=3 phase=resume_running`, `resume=1e58894a…`,
+  `runtime=present`, `resume_exit=absent`, and an entry
+  `persistent-checkpoints/1e58894a….resumed.json`. Last observed in W3b at
+  revision 2 before the result completed; the helper's `success` return comes
+  after `RecordResumeRunning` and the `.resumed.json` write
+  (`persistent_checkpoint_manager.go`, `ownership_running`, `resume_receipt`).
+  Anything else: stop, report, do not settle.
+- `observe-runtime.sh OPERATION=1e58894a6bab02811d2e2b27f6b07079`
+  (`settle-0-runtime`): one Firecracker in `…/persistent/1e58894a…`;
+  `===RESUME-EVENTS` with `helper=0` and a node `outcome=success` line (if still
+  within the 20,000 lines).
+- `observe-holds.sh MACHINE=$M` (`settle-0-holds`): compute held, machine disk
+  3584, checkpoint 10944; no retirement, disposal, copy-release or transition
+  row.
+- **Do not send `fault-quota-clear.sh` for `$CK`.** Its `MODE=verify` now prints
+  `owner_child_added=checkpoint-network` and `set_or_partial`: the resume
+  created `checkpoint-network/` in the machine directory after the clear. That
+  is the product's own record, not a fault residue. The fault's state is
+  settled by `record=cleared` (W3b `fault-cleared`) and `project_46104=absent`;
+  r4 reads only the record files and the quota report.
+
+S.2. Stop:
+
+```bash
+"$V" user stop "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --machine $M --request m5-$DAY-w3c-settle-stop > "$E/settle-stop.json"
+"$V" user watch "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --operation <STOP_OP> --interval 2s --timeout 5m > "$E/settle-stop-watch.json"
+```
+
+Pass: the stop operation succeeds; `vmctl user machines` shows `stopped`/`stopped`;
+`observe-runtime.sh OPERATION=1e58894a…` shows `vmm_processes=0`,
+`kvm_holders=0`, `runtime_uid_processes=0` and no process in
+`…/persistent/1e58894a…`; `observe-holds.sh` shows `compute_holds=0`, machine
+disk 3584 and checkpoint 10944 still held; `observe-ownership.sh` shows
+`phase=resume_exited` (revision 4) with `resume_exit=present`.
+
+S.3. Checkpoint-delete (the cleanup also deletes the machine):
+
+```bash
+"$V" user checkpoint-delete "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --machine $M --request m5-$DAY-w3c-settle-delete > "$E/settle-delete.json"
+```
+
+The reply is checkpoint `$CK` in state `cleaning` with a `cleanup_command`
+pinning exactly `$CK`, `start_operation_id` `1e58894a…` and
+`disk_owner_operation_id` `$OWNER`. The node delivers it itself (ordinary
+checkpoint phase `cleanup`). Poll `vmctl user checkpoint --checkpoint $CK` every
+10 s for at most 5 minutes (`managed_checkpoint_fixture.py` uses 300 s) until
+state `retired` with `cleanup_receipt.artifacts_removed: true`. A replay of the
+same request returns the same operation. Any refusal or timeout: stop; the
+cleanup is idempotent on the helper and the CP replays it, but a second request
+name is a review decision.
+
+S.4. Pass after the cleanup:
+- `vmctl user machines`: the machine `deleted`/`deleted` (or absent);
+- `observe-holds.sh MACHINE=$M`: `OPEN-HOLDS` all zero (compute, machine disk,
+  checkpoint, cold source, resume copy); the checkpoint reservation released
+  with `release_recorded t`; the attempt `1e58894a…` with `resume_recorded t`
+  and `additional_disk_mib 0`; no retirement, disposal or transition row;
+  `NODE-HOLDS` held 0 vCPU / 0 MiB;
+- `observe-runtime.sh`: no VMM, no KVM holder, no runtime-UID process;
+- `observe-ownership.sh CHECKPOINT=$CK`: `phase=retired`; the checkpoint's
+  payloads gone (the manifest may print `absent`); record the entries.
+
+This also ends the exposure of W2's continuity nonce in this checkpoint's
+memory image. `$P/nonce` is retired: never reused.
+
+S.5. **What r4 sees afterwards** (checked against its queries):
+- r3's CP snapshot (`internal/m3teardown/sql.go`): the machine deleted, no
+  unreleased machine or checkpoint reservation, the checkpoint `retired`
+  (not open): nothing refused.
+- r4's `transitionSettled` (`m5_host.go`): an ordinary stop and
+  checkpoint-delete creates no retirement, disposal, transition, lifecycle,
+  owner-observation, grant, preparation or cancellation row, and leaves the
+  checkpoint retired: nothing open.
+- r4's exact lifecycle equality: W3b adds one checkpoint and one resume
+  attempt; the spec now expects `Checkpoints: 3, ResumeAttempts: 4`.
+- r4's G4 stage: two record directories (W3b's and the rerun's); see below.
+- The workspace drain (r4 step 03, `vmctl node network-recover`): `fleet/$OWNER`
+  ends in an ordinary checkpoint cleanup (`checkpoint-deletions/{intent,completed}.json`),
+  which the drain verifies with `VerifyCollectedCheckpointHistory`
+  (`internal/serviceinstall/forwarding_runtime_linux.go:84-125`), not the
+  transition verifier; each owner is judged by its own history. Tested in the
+  #537 review: `TestDrainFleetWithOrdinaryAndTransitionCleanedOwners`
+  (`internal/hostruntime`, root) builds that owner (suspend, resume, resume
+  exit, checkpoint cleanup) with its two fleet routes beside a
+  transition-cleaned owner and runs the installed drain
+  (`TestTwoOwnerDrainFixture`, `internal/serviceinstall`) over the whole
+  workspace: accepted, and a foreign capture in either owner, an ordinary
+  cleanup beside the transition cleanup, a changed or re-owned route and a
+  third unresolved owner are each refused. The `checkpoint-network/` records
+  are verified too (`verifyCheckpointNetworkHistory` admits only a networked
+  resume's exact request/ack/active records). If the real drain still refuses,
+  r4 stops at step 03 before any change (an escalation, not a silent pass).
+- The CP side of S.2–S.4 is pinned by `TestResumedCheckpointStopAndDeleteSettlesForR4`
+  (`internal/machines`, integration): the plain delete is refused while the
+  checkpoint is held; checkpoint-delete pins exactly the consumed checkpoint
+  with the resume as start operation and the original disk owner; after the
+  cleanup receipt the machine is `deleted`/`deleted`, every hold is released,
+  and r3's and r4's snapshot queries (read from their source) show one
+  checkpoint and one resume attempt and nothing else.
+
+#### r4 and the W3b records
+
+r4's `FaultState` check accepted exactly one record directory
+(`m5_plan.go`, `case s.FaultState`), and the rerun's F.2 creates a second one.
+Options:
+- **Archive or remove W3b's record** before F.2: a new mutating lab02 payload,
+  and r4 would no longer prove that W3b's quota was cleared. Rejected.
+- **Reuse it**: `fault-quota-set.sh` refuses an existing record for the
+  checkpoint, and the rerun's checkpoint is new. Not possible without changing
+  a pinned payload. Rejected.
+- **Chosen: r4 binds both.** `M5Spec.FaultSettled` lists W3b's record
+  (`bd04633b…`, owner `8f361c2e…`, observed values). Plan requires, for the
+  proof's record and for each settled one, the same five files including
+  `cleared` and a `record` naming that checkpoint, its owner and project 46104;
+  it refuses any third directory, any subdirectory, symlink or deeper path
+  inside a record, a duplicate or a settled record naming the proof's
+  checkpoint; the manifest binds the settled paths
+  (`g4_settled_fault_records`) and apply re-checks them. The whole directory is
+  still archived as `g4-fault`. `fault-quota-set.sh` already allows a new record
+  when every other one is `cleared`, which W3b's is.
+
+Tests (`internal/m3teardown`, root, `golang:1.27.3` container, not privileged):
+the fixture adds the settled record as the clear leaves it (`set.started`,
+`set.done` too); new refusals for a settled record not cleared, missing, of
+another owner or project, a third record, a nested path, an empty
+subdirectory in either record (review: it was accepted, for the proof's
+record too, before), a symlink and a settled record naming the proof's
+checkpoint; the end-to-end apply archives both; a manifest
+without the settled path is refused at apply. Mutations, all killed: no
+`only` check, proof record only, no owner line, no `cleared`, duplicates
+allowed, no manifest binding, nested paths allowed, no project line (8/8).
+
+**Rerun, E.1 onwards.** E.1–E.4 as written, with the new request names. E.2
+writes a **new** nonce file `NONCE=$P/nonce-w3c` (`m5_continuity.py start`
+creates it `O_EXCL`); J.2 and K.1 use `$NONCE` and W3c's `continuity-start.json`
+and `continuity-0.json`, not W3's. E.2a's memory gate and E.3 as written. E.4's
+selection on the new checkpoint (a fresh `qual-e4`). F.0 is not repeated:
+`deliver.sh` checks the sealed wrapper's hash and the `NODE_UNIT_SHA` at every
+delivery. F.1 must discover the new owner (the new machine's create operation).
+F.2 after a renewal; F.3 with the clear gate. **M5-H6(a), (b) and (c) are asked
+again**: W3b's Go is spent. G closes W3c. The G14 config's
+`source_selection_output` is W3c's `qual-e4/output.txt`.

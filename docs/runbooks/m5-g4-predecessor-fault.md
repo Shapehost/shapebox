@@ -1,6 +1,6 @@
 # M5 G4: the claimed, never-launched predecessor — design note
 
-Status: **option D chosen (19 November); fault pair committed; G4b host side done (review of #483); G4b CP side done (G4b CP PR).** This is
+Status: **option D chosen (19 November); fault pair committed; G4b host side done (review of #483); G4b CP side done (G4b CP PR); clear condition fixed after W3b (F.3 clear gate, 21 November).** This is
 the design note for gap **G4** of the [M5 installed transition runbook](m5-lab02-installed-transition.md#gap-list-prerequisite-prs-in-order).
 The original plan filled the lab-owned workspace filesystem so that the helper's
 free-space check would refuse the resume after the claim. **That cannot work on
@@ -162,12 +162,71 @@ Every state between the two payloads is on disk and is either undone by
 | helper restart or crash while the fault holds | unchanged by the payloads; a new direct child created by the helper would be tagged | clear reports it (`owner_child_added=…`, `project_46104=present`) and exits 1 until it is gone; stop and report |
 | lab02 reboot while the fault holds (the runbook forbids it; listed for completeness) | project ID, flag and limit persist in the image | clear binds the directory by inode number and birth time, so a re-attach on another loop minor still clears. If the image comes back mounted without `prjquota`, clear refuses; the limit is then inert (`statfs` ignores it) and r4 removes it with the filesystem |
 | clear, before `cleared` | partly restored | resend clear; it refuses only once `cleared` exists |
+| between the resume's admission and the helper's claim (W3b: about 7 s) | set; checkpoint still `source_exited` revision 1 | **never clear here**: a claim after the clear passes `checkpointSpace` and launches (W3b). Keep polling the [F.3 clear gate](#when-to-clear-the-f3-clear-gate) |
+| claimed, the claiming call still in flight | set; ownership revision 2 `resume_claimed`, no failure event yet | keep the fault: the call has not reached, or not finished, `checkpointSpace` |
+| claimed and refused (`checkpoint_resume_failure` at `backend_start`/`recovery_required`) | set; no copy, prepared or launched record | the gate is open: clear. No later call can launch (below), so the clear may come at any later time |
+| F.3 gate timeout | set | keep it and escalate ([stop table](m5-lab02-installed-transition.md#settlement-and-stop-table), "F.3 gate timeout"). Holding it is harmless: W3b held it 43 minutes across three accepted renewals |
+| the attempt launched (the fault missed) | set or cleared; the product may add a direct child such as `checkpoint-network/` after the clear | clear at once if still set. A later `MODE=verify` printing `owner_child_added=checkpoint-network` and `set_or_partial` after a launch is the resume's own record, not a fault residue; r4 reads only the record files and the quota report |
 
 Nothing outside `<workspace>/fleet/<OWNER>` and the quota record of project
 46104 is changed at any point. The helper's other paths on the same filesystem
 (the fleet directory, the qualification lane in `<workspace>/qualification`, the
 installer `data_dir` files at the mount root, other machines' directories) are
 project 0 without `PROJINHERIT`, so `statfs` and allocation there are unaffected.
+
+## When to clear: the F.3 clear gate
+
+The payload pair says nothing about *when* the clear may run. W3b (21 November,
+[report](../reports/m5-lab02-w3b-2026-11-21.md)) cleared at once after
+`vmctl user resume`, which returns at the CP's admission. The helper claimed
+about 7 s later, after the clear, and its post-claim `checkpointSpace` saw the
+whole filesystem, so the resume launched. The G4b host test drives
+`PersistentFleet.Resume` synchronously, so there the refusal always came before
+the clear; on the installed path the node fetches the resume and calls the
+helper asynchronously.
+
+The clear condition, derived from the code (full table and bounds in the
+runbook, [F.3 clear gate](m5-lab02-installed-transition.md#f3-clear-gate)):
+
+1. **The helper's refusal of the claiming call: authoritative.** The helper's
+   resume handler logs one `checkpoint_resume_failure` event after
+   `manager.Resume` returned (`internal/localhelper/runtime_checkpoint.go:231-233`),
+   after the fleet released the owner's activity (`fleet_checkpoint.go:249-250`).
+   Stage `backend_start` with class `recovery_required` is the refusal inside
+   `startCheckpointPersistentSession`, whose `checkpointSpace` runs before the
+   store verification and the copy (`checkpoint_backend_linux.go:380`).
+   The stage, not the check: an integrity or compatibility refusal inside the
+   same function also ends at `backend_start`/`recovery_required` before any
+   copy, and is equally safe to clear after (runbook, *The refusal*).
+   `observe-runtime.sh` with `OPERATION` prints these events (`===RESUME-EVENTS`).
+2. **The claim, never launched**: `observe-ownership.sh` shows revision 2
+   `resume_claimed` with this resume, no runtime and no exit, the resume
+   intent, and no `persistent-disks/<op>` or `persistent-ownership/<op>.*`;
+   `observe-runtime.sh`, read after the event, shows no VMM, jailer, KVM holder
+   or runtime-UID process and `prepared=0 launched=0`.
+3. **CP consistency only**: checkpoint `resuming`, no resume receipt, no
+   refusal observation. The CP cannot distinguish an in-flight call from a
+   refused one, and a `refusal_probe` on the row is not refusal evidence: in
+   W3b one was issued at 16:24:45.716Z during the call that went on to launch
+   (the helper answered it `ErrBusy`). The node's `helper_call … outcome=failure`
+   line corroborates only.
+
+**No late launch.** After the event, no call for this checkpoint can reach
+`checkpointSpace` again: resumes on one owner are serialized
+(`fleet_checkpoint.go:185`, and the manager's mutex), and every later call finds
+the claim not fresh (`internal/checkpoint/ownership.go:280-288`) and stops at
+`manager_claim` with `ErrRecoveryRequired`
+(`persistent_checkpoint_manager.go:357-363`); another operation gets
+`ErrConflict`. Nothing launches a `resume_claimed` record without an explicit
+operator command. **Redelivery** while the fault is set (the CP re-signs, the
+node retries about every 2 s) adds only `manager_claim` events and refusal
+probes the helper cannot answer for a claimed record
+(`checkpoint_abort_manager.go:48`).
+
+**Timeout.** Rounds 10 s apart for 180 s after the resume returns (the node's
+pass is bounded by 100 s and the helper call by the 30 s resume grant), then a
+15-minute watch at 60 s. On timeout the fault is **kept**: clearing before the
+claim's refusal is the W3b failure, and holding it is harmless.
 
 ## Filesystem contract for G3
 

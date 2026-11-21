@@ -21,7 +21,8 @@ package m3teardown
 //     checks over the checkpoint_transition_* and resume retirement/disposal
 //     rows, and a helper that must close cleanly after the transition (the
 //     settled shutdown of #498; any exit but status 0 is refused);
-//   - the G4 fault record (cleared, project 46104 absent), the delivery and
+//   - the G4 fault records (the proof's and each settled earlier attempt's,
+//     all cleared; project 46104 absent), the delivery and
 //     handoff work directories (archived), and the revoked node (#472: exit
 //     77 leaves the unit inactive, revoked.json in the node state).
 //
@@ -79,10 +80,23 @@ type M5Spec struct {
 	FaultState         string
 	FaultCheckpoint    string
 	FaultOwner         string
+	// FaultSettled are the records of earlier F.3 attempts whose fault was
+	// cleared before the helper's claim and whose machine was settled by
+	// stop and checkpoint-delete (stop table, "F.3 resume launched (fault
+	// missed)"). Each must be cleared exactly like the proof's record; it is
+	// never the proof's checkpoint.
+	FaultSettled []FaultRecord
 
 	// Transition is the exact lifecycle the CP database must show (the
 	// success path E -> K of the runbook).
 	Transition TransitionState
+}
+
+// FaultRecord names one G4 fault record directory <FaultState>/<Checkpoint>
+// and the fleet owner its record names (fault-quota-set.sh).
+type FaultRecord struct {
+	Checkpoint string
+	Owner      string
 }
 
 const (
@@ -216,14 +230,23 @@ var InstallM520261120 = &Installation{
 		FaultState:         LabRoot + "/m5-g4-fault",
 		FaultCheckpoint:    synthetic("checkpoint")[:32],
 		FaultOwner:         synthetic("owner")[:32],
+		// W3b (21 November): the fault on checkpoint bd04633b was cleared
+		// before the claim and the resume launched; the record is cleared
+		// and the machine is settled by stop and checkpoint-delete
+		// (runbook "W3 rerun after the missed fault"). These are observed
+		// values, not synthetic ones.
+		FaultSettled: []FaultRecord{{Checkpoint: "bd04633b65bb4f867418af627356ca3b", Owner: "8f361c2ee9ed1fe61c872cf6a80e5748"}},
 
 		// The runbook's success path: one machine, one source checkpoint
 		// (E.4) and one successor checkpoint (K.1); one resume claimed and
 		// retired never-launched (F.3/F.4) and disposed (F.5); one
 		// transition attempt (I.4/I.5) with its collection (K.2) and
-		// cleanup (K.3); one ordinary successor resume (K.1).
+		// cleanup (K.3); one ordinary successor resume (K.1). Plus the W3b
+		// machine settled before the rerun: its checkpoint bd04633b
+		// (retired by the checkpoint-delete cleanup) and its launched
+		// ordinary resume 1e58894a (no retirement, disposal or copy).
 		Transition: TransitionState{
-			Checkpoints: 2, ResumeAttempts: 3, ResumeRetirements: 1, ResumeDisposals: 1,
+			Checkpoints: 3, ResumeAttempts: 4, ResumeRetirements: 1, ResumeDisposals: 1,
 			TransitionAttempts: 1, LifecycleCollection: 1, LifecycleCleanup: 1, Preparations: 1,
 		},
 	},
@@ -278,8 +301,17 @@ func m5Describe() []string {
 	return []string{
 		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s, loop %s, label %s, mounted rw,prjquota at %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.LoopDevice, s.FSLabel, labMount()),
 		fmt.Sprintf("binding: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe())),
-		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared, project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, G4Project),
+		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared (settled earlier records %v, cleared), project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, faultSettledNames(s), G4Project),
 	}
+}
+
+// faultSettledNames lists the settled records' checkpoint IDs in spec order.
+func faultSettledNames(s *M5Spec) []string {
+	out := make([]string, 0, len(s.FaultSettled))
+	for _, r := range s.FaultSettled {
+		out = append(out, r.Checkpoint)
+	}
+	return out
 }
 
 // m5Allowlist is r3's archive order for the M5 installation: the lab
