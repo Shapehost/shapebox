@@ -2935,7 +2935,11 @@ line, so neither E.4 nor the G14 driver had a selection.
     - the manifest's source generation or `created_at` is invalid;
     - the provenance listing is incomplete (more than 1,024 names, or no
       directory) or holds an unreadable record. A missed newest capture would
-      select an older one.
+      select an older one. The helper itself never lets the directory grow
+      past 512 entries: it refuses a new capture once 256 exist
+      (`internal/hostruntime/qualification_provenance_files.go:106`), and its
+      transition and retirement resolvers refuse more than 512 entries. So the
+      1,024 bound is only a guard behind the helper's own bound.
   - Optional `OWNER=<32 hex>`, only with `CHECKPOINT`, names the store and skips
     discovery. No step of this runbook uses it.
   - **Fail closed (W2 review follow-up).** With an unreadable identity
@@ -2958,12 +2962,14 @@ line, so neither E.4 nor the G14 driver had a selection.
   with the manifest (fields of `checkpoint.Source`), the ownership record and
   artifacts, and another owner without the checkpoint. It covers:
   - discovery and `OWNER=`;
-  - none, ambiguous, root plus fleet, and a symlinked owner;
-  - a disk-owner or checkpoint mismatch;
+  - none, ambiguous, root plus fleet, a symlinked owner, and a store holding
+    only the ownership record;
+  - a disk-owner or checkpoint mismatch, and an invalid manifest source
+    generation or `created_at`;
   - incomplete provenance;
   - renewals after the suspend;
   - the default `STATE` on an M5-only node (fail closed).
-  `test_m5_transition_chain.py` adds the six E.4 refusals.
+  `test_m5_transition_chain.py` adds seven E.4 refusals.
 - **Runbook.**
   - E.4's and F.5's `vmctl user checkpoint` calls now pass
     `--checkpoint <CHECKPOINT>`. Without it vmctl refuses
@@ -2981,9 +2987,12 @@ The resumed window continues W3 on the **same** machine
 `af63683a885a11cfe24e99bbc239c1b1` and checkpoint
 `bd04633b65bb4f867418af627356ca3b`, suspended on helper A (stop-table row
 "E (before F.3)").
-- E.1–E.3 and E.4's suspend are **not** repeated. The machine is suspended,
-  and the continuity nonce in `$P/nonce` stays the one from W3 and is never
-  reused.
+- E.1–E.3 and E.4's suspend are **not** repeated. The machine is suspended.
+  E.2 in particular is not repeated: a second `start` on the same machine
+  refuses. The continuity baseline stays W3's `continuity-start.json` and
+  `continuity-0.json` in W3's evidence directory
+  (`$TOOLS/m5-lab02-w3-20261121`), under the same `$P/nonce`. J.2 and K.1
+  compare against those files, not against anything in the resumed directory.
 - Every send below is new, under a **new** evidence directory
   `E=$TOOLS/m5-lab02-w3b-<DAY>`. W3's directory is kept unchanged.
 
@@ -3002,10 +3011,14 @@ The resumed window continues W3 on the **same** machine
 - lab02 must still be on boot `d7a1d856-0f6c-4926-9782-064907e41b68`. The lab
   mount and loop device are not persistent, so any other boot is a stop: report
   it, never repair.
-- A.4 also records the node journal's `helper probe rejected` lines for
-  assignment `8f361c2e…` (W3 report, G). They are not an A pass condition in
-  this revision, and the review of this PR decides whether they are expected
-  for a checkpointed assignment.
+- A.4 also records the node journal's `Runtime reconciliation incomplete …
+  assignment 8f361c2ee9ed1fe61c872cf6a80e5748: helper probe rejected` lines.
+  They are **expected and not a stop**. They come from the node lifecycle
+  loop's read-only lookup of the suspended source, which the helper answers
+  with 409, and the loop returns before any desired-state action
+  ([W3 report, journal-line review](../reports/m5-lab02-w3-2026-11-21.md#node-journal-line-a-expected-for-a-suspended-checkpoint-harmless),
+  PR #531). A different message, or the line for any other assignment, is a
+  deviation: stop and report it.
 - Open a **new tunnel named `w3b`**. `w3` is used, and a name is never reused.
 - Sessions expire at 22:48Z on 21 November. After that, log in again from
   `$P/{admin,operator}.password`.
@@ -3051,15 +3064,25 @@ capture that matches all of these:
 The choice does not depend on when the payload runs. A renewal after the
 suspend completed after `created_at` and is never the source
 (`FleetSourceSelection.test_a_renewal_after_the_suspend_never_becomes_the_source`).
-The expected selection is `716d64b6…`/`ef321179…`, unless the manifest's
-`created_at` says otherwise. Stop E (read-only; the checkpoint stays as row
-"E (before F.3)") if any of these hold:
+The expected selection is `716d64b6…`/`ef321179…`. The manifest's
+`created_at` lies between that capture's completion (12:31:23Z) and the next
+renewal (about 12:45:5xZ): the suspend command was issued at 12:37:16Z. Stop E
+(read-only; the checkpoint stays as row "E (before F.3)") if any of these hold:
 - the payload selects another capture than the hand candidate: report both,
   pick neither;
 - it prints `source_challenge_id=none`;
-- it prints `source_selection=refused provenance_incomplete`. The listing holds
-  1,024 names, about 5 days of renewals from the W2 install, so a late resume
-  can hit it.
+- it prints any `source_selection=refused` line.
+
+**Capture ceiling (time bound for W3–W5).** The helper keeps every capture,
+never prunes, and refuses a new capture once 256 exist
+(`qualification_provenance_files.go:106`; `docs/qualification-provenance.md`).
+W3 counted 8 captures by 12:31:23Z on 21 November, at one renewal per
+about 14.5 minutes. At that rate the 256th capture completes around
+**24 November 00:30Z**. After it, renewals cannot record provenance, so the
+acceptance lapses within 15 minutes and every later step that needs a fresh
+acceptance stops (F.2, H's target qualification, I.2). This is an estimate from
+the W3 cadence, not an observation. The coordinator schedules W3's resume, W4
+and W5 well before it, and each window's A.4 records `captures_total=`.
 
 **F and G as written**, with `OWNER=8f361c2ee9ed1fe61c872cf6a80e5748` (F.1
 must discover the same owner) and suspend operation
@@ -3072,3 +3095,53 @@ must discover the same owner) and suspend operation
   without the resume, as for a non-zero exit after `set.started`. The window
   then stops at row "E (before F.3)".
 - M5-H6(b) and (c) are asked at F.4 and F.5, as in the W3 brief.
+
+### Independent review of the W3 E.4 stop fixes (PR #533, 21 November)
+
+The reviewer checked the PR against the product code and reproduced its
+claims, without lab access. The payload is unchanged, so
+`OBSERVE_QUALIFICATION_SHA256` stays `f3be11b7…`.
+- **Fleet layout.**
+  - `PersistentFleet.manager` (`internal/hostruntime/fleet.go:197-226`) gives
+    the manager `<ws>/fleet/<owner>`. The store is that workspace's
+    `checkpoint-artifacts`.
+  - A resume's routing record keeps the previous owner (`fleet.go:594`), so the
+    checkpoint never changes store before F.
+  - `fleetLegacyClear` keeps the root store free of retained work on a fleet
+    helper. A root-plus-fleet result is refused as ambiguous anyway.
+  - Discovery is the same as `observe-ownership.sh`'s.
+- **Selection rule.** It equals the helper's binding: a lane hash equal to the
+  manifest's `source.node_generation_sha256`, `CompletedAt` ≤ `created_at`, and
+  acceptance ≤ `created_at` + 5 s. This holds for both resolvers:
+  - transition: `checkpoint_transition_provenance.go:66`,
+    `checkpoint_transition_evidence.go:26,84`;
+  - retirement: `checkpoint_resume_retirement_current_linux.go:127`.
+
+  The helper accepts any capture that meets this binding and does not require
+  the capture active at the suspend. "Newest" is the runbook's deterministic
+  choice within that set.
+- **Output contract.** The old (`bd8da50b…`) and new payloads were run on the
+  same fixtures. With no `CHECKPOINT` the output is byte-identical apart from
+  timestamps, ages and `free_mib`. A root-store `CHECKPOINT` run adds only the
+  two new lines. The W3 fleet layout replaces `manifest=unreadable` with the
+  selection.
+- **Tests.**
+  - Two mutants of 18 survived. A store that holds only the ownership record
+    was not tested, and neither was an invalid manifest source generation.
+  - Two tests were added and both mutants are now killed.
+  - Every M5 suite passes under `/usr/bin/python3 -I`, and
+    `test_m5_lab02_install` under `python3.11 -I`. `bash -n` passes under
+    3.2.57.
+- **Runbook fixes.**
+  - The `helper probe rejected` line is expected, as #531's review found.
+  - The E.2 baseline stays in W3's directory.
+  - Any selection other than the hand candidate is a stop.
+  - The provenance bound is the helper's 256 captures, not the payload's
+    1,024 names. The capture-ceiling time bound is new.
+- **Non-blocking follow-ups.**
+  - The driver records the E.4 `source_owner` but does not compare it with the
+    S0 manifest's `source.disk_owner_operation_id`. The resume's step 1 checks
+    the same value by hand.
+  - The selection does not filter acceptances by `node_id` (the helper does).
+    This is unchanged from `bd8da50b…`. lab02's workspace has only this node's
+    records.

@@ -854,6 +854,31 @@ class FleetSourceSelection(QualificationFixture):
         out = self.run_refused({'CHECKPOINT': self.CK}, 'manifest_checkpoint_mismatch')
         self.assertIn('manifest checkpoint_matches=no ', out)
 
+    def test_an_ownership_record_alone_makes_a_store_a_candidate(self):
+        # observe-ownership.sh's rule: a store holds the checkpoint by its record or by its directory.
+        self.fleet_manifest()
+        other = self.fleet / self.OTHER / 'checkpoint-artifacts'
+        other.mkdir(mode=0o700)
+        self.write(other / (self.CK + '.ownership.json'), go_json({'version': 1, 'checkpoint_id': self.CK}) + b'\n')
+        out = self.run_refused({'CHECKPOINT': self.CK}, 'checkpoint_store_ambiguous')
+        self.assertIn('checkpoint_store=ambiguous checkpoint=%s candidates=%s,%s\n' % (self.CK, self.OWNER, self.OTHER), out)
+
+    def test_an_invalid_manifest_source_refuses_the_selection(self):
+        # Without a valid generation and created_at no capture can be bound: a refusal, never `none`.
+        self.fleet_manifest()
+        path = self.store / self.CK / 'manifest.json'
+        good = json.loads(path.read_text())
+        for field, value in (('node_generation_sha256', 'G' * 64), ('node_generation_sha256', None), ('created_at', '21 November')):
+            doc = json.loads(json.dumps(good))
+            if field == 'created_at':
+                doc['created_at'] = value
+            elif value is None:
+                del doc['source'][field]
+            else:
+                doc['source'][field] = value
+            self.write(path, go_json(doc))
+            self.run_refused({'CHECKPOINT': self.CK}, 'manifest_source_invalid')
+
     def test_an_incomplete_provenance_listing_refuses_the_selection(self):
         self.fleet_manifest()
         os.mkfifo(str(self.prov / ('d' * 32 + '.capture.json')))
