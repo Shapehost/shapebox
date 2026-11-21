@@ -1,8 +1,9 @@
 # lab02 M5 payloads
 
 Used only by [the M5 installed transition runbook](../../../docs/runbooks/m5-lab02-installed-transition.md).
-This directory holds the read-only observation payloads of gap **G5** and the
-minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3)).
+This directory holds the read-only observation payloads of gap **G5**, the
+minimal candidate payloads of gap **G16** ([below](#minimal-linux-candidate-gap-g16-runbook-b3))
+and the release verify payload of gap **G11a** ([below](#release-verify-gap-g11a-runbook-b2)).
 The fault (G4) and delivery/handoff (G7) payloads are added by their own PRs and
 listed by them.
 
@@ -89,3 +90,16 @@ and then run it on a relocated temporary root with fakes for `id`, `df`,
 `stat`, `renice`, `ionice`, `timeout`, `du` and `find` (the `du` and
 `find` fakes walk the tree as GNU `du`/`find` do for the payload's flags and
 refuse any other flag), comparing the whole tree before and after.
+
+## Release verify (gap G11a, runbook B.2)
+
+`release-verify.sh` is fresh-cycle C.2's `scripts/lab/m3_lab02_fresh/release-verify.sh`
+with the release version as a composed input. The fresh-cycle payload derives
+`v0.0.0-lab+m3.$REL` itself and so refuses an M5 release; it is unchanged. The
+stage is the same `/opt/agents-cloud-lab/release-m3-$REL-$DAY` (fresh-cycle
+`release-stage.sh`), whose `extracted/` the G3 tool, `minimal-admission.sh` and
+`handoff-stage.sh` read. Tests: `scripts/lab/test_m5_lab02_release_verify.py`.
+
+| File | Prepend | Kind | What it does |
+| --- | --- | --- | --- |
+| `release-verify.sh` | `REL`, `DAY`, `VER` (`v0.0.0-lab+m5.$REL` or `v0.0.0-lab+m3.$REL`), `ARCHIVE_SHA`, `MANIFEST_SHA`, `SIG_SHA`, `COMPANION_SHA`, `KEY_SHA` | mutating (stage only); refuses a rerun once `extracted/` exists | checks the six uploads (nothing else, single-link regular files) and their hashes, including the pinned `verify-bootstrap.py`; the independent bootstrap verifies the companion without running it; refuses `v0.0.0-lab+other` and the other profile tag's version; only then the companion's `release verify` and `release extract`. Installs nothing; the stage holds only the public key |

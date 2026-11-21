@@ -436,10 +436,14 @@ W1 fills in each item below from its own run outputs. Nothing here is a value ye
    | B (`REV_T`) | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* | *pending B.2* |
 
 2. **Both signed manifests, verbatim**: the two `agents-cloud-<VER>-linux-amd64.manifest.json` files.
-3. **The normalized supply-chain comparison**: the full `manifest-cmp.txt` output of the pinned `manifest-cmp.py` (G11). Pass requires:
+3. **The normalized supply-chain comparison**: the full `manifest-cmp.txt` output of the pinned
+   `scripts/lab/m5_manifest_compare.py` (G11a), run as B.2 lists it. The file is byte-equal to the
+   listing W1 ran on 21 November (SHA-256 `ae2a82ed9deda17d38ba6435fb033620a7b20a662c12d0eabebe6d03cc9fb65a`);
+   its pin row in the runbook's pins table must hold that value. Pass requires:
    - `manifest_cmp=0`;
    - `differs` lists exactly `THIRD_PARTY_NOTICES`, `bin/node-agent` and the five `sbom/*.spdx.json`;
    - each supply-chain file is `normalized_equal`.
 4. **`HELPER_A` and `HELPER_B`**: the printed `helper_a` and `helper_b`. They are expected to equal `d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b` and `b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9` from §4.1, which used the same flags, environment and Go toolchain. A different value means the C.1 builder differs from this build, and the difference must be explained here before M5-H2.
-5. **C.2 verification** of both releases on lab02: the extracted directories and the verification results.
+5. **C.2 verification** of both releases on lab02, by the M5 payload `scripts/lab/m5_lab02/release-verify.sh`
+   (G11a) with `VER_A` and `VER_B`: the extracted directories and the verification results.
 6. **`audit_evidence_sha256`**: the SHA-256 of this document once items 1–5 are filled in and committed, taken from the commit rather than a working copy: `git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`. A document cannot contain its own hash, so the value is recorded outside this file: in the M5-H2 approval, in the transition policy, and in the runbook's G9 row. The approver names the commit of this file that the hash covers.
