@@ -265,7 +265,7 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	status.ProfileSHA256 = rc.ProfileSHA256
 	status.StartedAt = rc.IssuedAt.Add(time.Second)
 	runtime := checkpointRuntimeFixture(rc.Identity.OperationID, rc.SHA256(), rc.CurrentCompatibility.HostBootID)
-	runtime.PID = 200
+	runtime.PID = 2000000200
 	// The backend's prepared/launched ownership and restored backing tree.
 	_, prepared := ownershipFixture(t)
 	prepared.OperationID = rc.Identity.OperationID

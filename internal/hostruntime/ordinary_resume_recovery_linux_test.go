@@ -37,13 +37,13 @@ func ordinaryRecoveryDiskFixture(t *testing.T) (*PersistentFleet, OrdinaryResume
 	put(filepath.Join(m.p.Workspace, "persistent-checkpoints", r.Identity.OperationID+".resume-intent.json"), r)
 	entry := fleetEntry{Version: 1, OperationID: r.Identity.OperationID, CommandSHA256: r.SHA256(), Owner: r.Manifest.Source.DiskOwnerOperationID, ProfileSHA256: profileHash(f.p), RuntimeUID: m.p.UID, RuntimeGID: m.p.GID, NetworkMode: "isolated_no_nic", RuntimeProfile: m.p.RuntimeProfile, RuntimeProfileSHA256: m.p.RuntimeProfileSHA256}
 	put(filepath.Join(f.dir, entry.OperationID+".json"), entry)
-	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: r.Identity.OperationID, CommandSHA256: r.SHA256(), ProfileSHA256: r.ProfileSHA256, RuntimeProfileSHA256: r.Manifest.Resources.SHA256(), NetworkMode: r.Manifest.Source.NetworkMode, RuntimeUID: m.p.UID, RuntimeGID: m.p.GID, BootID: r.CurrentCompatibility.HostBootID, Helper: ProcessIdentity{999991, 42}, Cgroup: ObjectIdentity{28, 999992}, Namespace: ObjectIdentity{4, 999993}, RootSize: r.Manifest.Artifacts.Root.Bytes, DataSize: r.Manifest.Artifacts.Data.Bytes, PreparedAtUTC: r.IssuedAt.Add(time.Second)}
+	p := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: r.Identity.OperationID, CommandSHA256: r.SHA256(), ProfileSHA256: r.ProfileSHA256, RuntimeProfileSHA256: r.Manifest.Resources.SHA256(), NetworkMode: r.Manifest.Source.NetworkMode, RuntimeUID: m.p.UID, RuntimeGID: m.p.GID, BootID: r.CurrentCompatibility.HostBootID, Helper: ProcessIdentity{2000999991, 42}, Cgroup: ObjectIdentity{28, 999992}, Namespace: ObjectIdentity{4, 999993}, RootSize: r.Manifest.Artifacts.Root.Bytes, DataSize: r.Manifest.Artifacts.Data.Bytes, PreparedAtUTC: r.IssuedAt.Add(time.Second)}
 	p = transitionCleanupRuntimeTree(t, m.p, p, r.Manifest, true)
 	if err := writePersistentPrepared(m.p.Workspace, p); err != nil {
 		t.Fatal(err)
 	}
 	hash, _ := p.SHA256()
-	launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: p.OperationID, PreparedSHA256: hash, Process: ProcessIdentity{999994, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: p.PreparedAtUTC.Add(time.Second)}
+	launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: p.OperationID, PreparedSHA256: hash, Process: ProcessIdentity{2000999994, 44}, Executable: ObjectIdentity{1, 9}, LaunchedAt: p.PreparedAtUTC.Add(time.Second)}
 	if err := writePersistentLaunched(m.p.Workspace, p, launched); err != nil {
 		t.Fatal(err)
 	}
@@ -197,7 +197,7 @@ func TestOrdinaryRecoveryRefusesLiveAndReusedPIDs(t *testing.T) {
 	if ordinaryStrictExecutorsAbsent(c) == nil {
 		t.Fatal("reused helper PID accepted")
 	}
-	c.Prepared.Helper = ProcessIdentity{999991, 42}
+	c.Prepared.Helper = ProcessIdentity{2000999991, 42}
 	c.Launched.Process = identity
 	c.Launched.Process.StartTicks++
 	if ordinaryStrictExecutorsAbsent(c) == nil {

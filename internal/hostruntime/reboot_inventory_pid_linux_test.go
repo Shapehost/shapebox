@@ -23,7 +23,7 @@ func TestRebootInventoryJailerPIDContext(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	write("101")
+	write("2000000101")
 	graph, e := InspectRecoveryInventory(context.Background(), q)
 	if e != nil {
 		t.Fatal(e)
@@ -37,7 +37,7 @@ func TestRebootInventoryJailerPIDContext(t *testing.T) {
 	if !found {
 		t.Fatal("missing protected PID context")
 	}
-	for _, raw := range []string{"102", "0101", "101\n", "+101", "0", "2147483648", "12345678901", ""} {
+	for _, raw := range []string{"2000000102", "02000000101", "2000000101\n", "+2000000101", "0", "2147483648", "12345678901", ""} {
 		t.Run("reject_"+strings.ReplaceAll(raw, "\n", "LF"), func(t *testing.T) {
 			write(raw)
 			if _, e := InspectRecoveryInventory(context.Background(), q); e == nil {
@@ -45,7 +45,7 @@ func TestRebootInventoryJailerPIDContext(t *testing.T) {
 			}
 		})
 	}
-	write("101")
+	write("2000000101")
 	if e := os.Chmod(name, 0644); e != nil {
 		t.Fatal(e)
 	}

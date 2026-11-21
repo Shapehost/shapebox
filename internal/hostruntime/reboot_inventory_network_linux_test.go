@@ -109,7 +109,7 @@ func TestRetainedNetworkSnapshotBindings(t *testing.T) {
 		t.Run(mode, func(t *testing.T) {
 			id, ownerID := strings.Repeat("a", 32), strings.Repeat("b", 32)
 			at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-			p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: "old-boot", Helper: ProcessIdentity{100, 1000}, PreparedAtUTC: at.Add(time.Second)}
+			p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: "old-boot", Helper: ProcessIdentity{2000000100, 1000}, PreparedAtUTC: at.Add(time.Second)}
 			claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 1, Owner: recoveryOwner(p), Uplink: "eth0", CreatedAt: at, HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 12}
 			if mode == "foreign_owner" {
 				claim.Owner = strings.Repeat("f", 64)
