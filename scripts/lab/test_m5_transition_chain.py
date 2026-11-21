@@ -732,7 +732,7 @@ class Runbook(unittest.TestCase):
             self.assertIn('`%s' % name, table)
 
     def test_payload_pins_equal_the_pin_table_once_filled(self):
-        # The driver pins deliver.sh and observe-qualification.sh itself. When the pins PR (G11) fills the
+        # The driver pins deliver.sh and observe-qualification.sh itself. When the pins PR (G11b) fills the
         # table, a drifted constant (or a payload changed without the driver) fails here.
         rb = (ROOT / 'docs/runbooks/m5-lab02-installed-transition.md').read_text()
         table = rb[rb.index('## Pins of the committed M5 files'):]
