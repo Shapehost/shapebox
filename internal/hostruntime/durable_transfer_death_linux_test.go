@@ -196,10 +196,11 @@ func hjLiveInodes(roots, exclude []string) map[uint64]bool {
 }
 
 // hjChildPrepare marks a child that refused in its own preparation, before
-// any journal operation. The ordinary fixtures record small historical PIDs
-// (persistent_checkpoint_test.go: PID 100); in a container PID namespace that
-// PID can belong to a live thread, and preparation correctly refuses an
-// occupied PID. The parent retries such a child on a fresh fixture.
+// any journal operation. The fixtures once recorded small historical PIDs
+// (persistent_checkpoint_test.go: PID 100) that a live thread in a container
+// PID namespace could hold, and preparation correctly refuses an occupied PID.
+// Fixture PIDs are now above PID_MAX_LIMIT (fixture_pid_guard_test.go), so no
+// process can hold one and a preparation refusal is a failure, never retried.
 const hjChildPrepare = "child-prepare-refused"
 
 func hjRunDeathChild(t *testing.T, c hjDeathCase, at int) (bool, string) {
@@ -256,19 +257,13 @@ func TestHostruntimeTransferProcessDeathAtEveryDurableOperation(t *testing.T) {
 			continue
 		}
 		t.Run(kind.name, func(t *testing.T) {
-			deaths, failClosed, retried := 0, 0, 0
+			deaths, failClosed := 0, 0
 			for at := 0; at < 400; at += stride {
 				c := kind.setup(t)
 				payload := hjInodes(t, c.fx.payload)
 				reached, label := hjRunDeathChild(t, c, at)
-				for try := 0; !reached && label == hjChildPrepare && try < 5; try++ {
-					retried++
-					c = kind.setup(t)
-					payload = hjInodes(t, c.fx.payload)
-					reached, label = hjRunDeathChild(t, c, at)
-				}
 				if label == hjChildPrepare {
-					t.Fatalf("child preparation refused five times at operation %d", at)
+					t.Fatalf("child preparation refused at operation %d", at)
 				}
 				if !reached {
 					if at == 0 {
@@ -310,7 +305,7 @@ func TestHostruntimeTransferProcessDeathAtEveryDurableOperation(t *testing.T) {
 					}
 				}
 			}
-			t.Logf("%s: %d deaths, %d replays failed closed, %d children retried after a preparation refusal", kind.name, deaths, failClosed, retried)
+			t.Logf("%s: %d deaths, %d replays failed closed", kind.name, deaths, failClosed)
 		})
 	}
 }

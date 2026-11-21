@@ -135,7 +135,7 @@ func transitionTwoLinkChainFixture(t *testing.T, diskLimit int64, suspended bool
 	status.ProfileSHA256 = t2.ProfileSHA256
 	status.StartedAt = t2.IssuedAt.Add(time.Second)
 	runtime := checkpointRuntimeFixture(t2.Identity.OperationID, t2.SHA256(), t2.CurrentCompatibility.HostBootID)
-	runtime.PID = 300
+	runtime.PID = 2000000300
 	execution := transitionPreparedExecutionFixture(t2)
 	key, err := executiongrant.GenerateKey()
 	if err != nil {

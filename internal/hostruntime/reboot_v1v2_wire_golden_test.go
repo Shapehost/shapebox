@@ -1,3 +1,5 @@
+//go:build linux
+
 package hostruntime
 
 import (
@@ -7,6 +9,10 @@ import (
 	"strings"
 	"testing"
 )
+
+// Linux only, like reboot_v1v2_golden_test.go: the version 2 cleaned
+// collection inventory request comes from recoveryInventoryForCollection
+// (reboot_collection_linux.go).
 
 // The #464 review extends the base-revision v1/v2 golden
 // (reboot_v1v2_golden_test.go) to the encodings it did not reach: a graph

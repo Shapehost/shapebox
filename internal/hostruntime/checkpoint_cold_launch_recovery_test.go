@@ -9,7 +9,7 @@ import (
 func TestCheckpointColdLaunchRecoveryBindings(t *testing.T) {
 	cold, completed := coldRecoveryFixture()
 	c := CheckpointColdLaunchRecoveryCommand{Version: 1, OperationID: strings.Repeat("7", 32), Cold: cold, IssuedAt: cold.IssuedAt.Add(time.Second), TargetDataLossAcknowledged: true}
-	r := CheckpointColdLaunchRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: cold.SHA256(), TargetProfileSHA256: strings.Repeat("9", 64), PreparedSHA256: strings.Repeat("8", 64), LaunchedSHA256: strings.Repeat("6", 64), HostBootID: cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID, Helper: ProcessIdentity{100, 1000}, Process: ProcessIdentity{101, 1001}, ExecutorsExited: true, ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: c.IssuedAt.Add(time.Second)}
+	r := CheckpointColdLaunchRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: cold.SHA256(), TargetProfileSHA256: strings.Repeat("9", 64), PreparedSHA256: strings.Repeat("8", 64), LaunchedSHA256: strings.Repeat("6", 64), HostBootID: cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID, Helper: ProcessIdentity{2000000100, 1000}, Process: ProcessIdentity{2000000101, 1001}, ExecutorsExited: true, ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: c.IssuedAt.Add(time.Second)}
 	if !c.Valid() || !r.ValidFor(c) {
 		t.Fatal("fixture")
 	}

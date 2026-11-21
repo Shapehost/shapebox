@@ -65,6 +65,21 @@ Root-only fixtures call `requireRoot` (or `requirePoolTransactionLock` or `requi
 - **Collected checkpoint history and drain metadata:** read through the uid-0 protected namespace (`checkpointDrainFixture`, `TestCheckpointDrainMetadataMaximumExpectedInventory`).
 - Several older root fixtures already skip on their own (`protected checkpoint fixtures require Linux root`, and similar).
 
+## Fixture PIDs
+
+Executors prove that a recorded process (an exited runtime, a historical helper, a launched Firecracker process) is gone by reading `/proc/<pid>` (`ownershipProcess`). Any live occupant of that PID, even an unrelated one, is a refusal with `ErrRecoveryRequired`. Fixtures therefore record PIDs above `PID_MAX_LIMIT` (4194304 on 64-bit Linux), such as 2000000100. `kernel.pid_max` can never exceed that limit, so the kernel never assigns such a PID in any namespace.
+
+Fixtures used to record small PIDs (100, 101, 123, 234, 300, 999, and others). In a fresh container PID namespace a toolchain process or one of the test binary's own threads can hold such a PID, and the transition, ordinary-recovery, cleanup and inventory fixtures then failed intermittently with `smoke recovery required` (or as power-loss and death-matrix violations). `TestFixturePIDsCannotBeLive` (`internal/hostruntime/fixture_pid_guard_test.go`) fails on any integer literal at or below the limit that a test assigns to a PID, apart from a short list of values that are never looked up in `/proc`.
+
+`internal/hostruntime/testdata/run-with-pinned-pids.sh` reproduces the old flake deterministically. As root, it pins a live process on every PID from 2 to 1100 and on 999981, 999991 and 999994 in a fresh PID namespace, then runs the command:
+
+```sh
+cd internal/hostruntime
+testdata/run-with-pinned-pids.sh -- /src/ht.test -test.skip 'TestHostruntimeTransfer(IOErrorInjection|PowerLoss)AtEveryDurableBoundary|TestHostruntimeTransferProcessDeathAtEveryDurableOperation' -test.timeout 120m
+```
+
+The run must fail only with the [expected environment failures](#expected-environment-failures).
+
 ## Expected environment failures
 
 These still fail in an otherwise correct environment. They are not regressions:

@@ -508,7 +508,7 @@ func (f retiredResumeInventory) launchAfterRetirement(t *testing.T, version int,
 	inventoryJSON(t, root, base+"persistent-ownership/"+id+".prepared.json", prepared)
 	preparedHash, _ := prepared.SHA256()
 	jail := filepath.Join(root, base, "persistent-disks", id, "jails/firecracker", id, "root")
-	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: id, PreparedSHA256: preparedHash, Process: ProcessIdentity{103, 1003}, Executable: inventoryObject(t, filepath.Join(jail, "firecracker")), LaunchedAt: retry.IssuedAt.Add(time.Second)}
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: id, PreparedSHA256: preparedHash, Process: ProcessIdentity{2000000103, 1003}, Executable: inventoryObject(t, filepath.Join(jail, "firecracker")), LaunchedAt: retry.IssuedAt.Add(time.Second)}
 	inventoryJSON(t, root, base+"persistent-ownership/"+id+".launched.json", launch)
 	status := observationFixture()
 	status.RuntimeProfile = &m.Resources

@@ -67,8 +67,9 @@ var inventoryFixtureCompatibility func(*checkpoint.Compatibility)
 
 // inventoryFixtureSourcePID is the PID of the checkpoint fixture's recorded
 // source exit. Executors that prove the old process absent read /proc for it,
-// so fixtures driving them choose one that cannot exist.
-var inventoryFixtureSourcePID = 101
+// so fixtures driving them choose one that cannot exist: above PID_MAX_LIMIT
+// (fixture_pid_guard_test.go).
+var inventoryFixtureSourcePID = 2000000101
 
 func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryRequest, func(string, string, uint32) PersistentOwnership) {
 	t.Helper()
@@ -151,12 +152,12 @@ func inventoryFixture(t *testing.T, restricted ...bool) (RecoveryInventoryReques
 			t.Fatal(e)
 		}
 		at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
-		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: "isolated_no_nic", BootID: old.BootID, Helper: ProcessIdentity{100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
+		prepared := PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: id, CommandSHA256: hash, ProfileSHA256: profileHash(derived), RuntimeProfileSHA256: derived.RuntimeShape().SHA256(), RuntimeUID: uid, RuntimeGID: uid, NetworkMode: "isolated_no_nic", BootID: old.BootID, Helper: ProcessIdentity{2000000100, 1000}, Work: inventoryObject(t, work), Jail: inventoryObject(t, jail), RootDisk: inventoryObject(t, filepath.Join(jail, "root.ext4")), DataDisk: inventoryObject(t, filepath.Join(jail, "data.ext4")), RootSize: 13, DataSize: 13, Cgroup: ObjectIdentity{1, 900}, Namespace: ObjectIdentity{1, 901}, PreparedAtUTC: at}
 		preparedHash, e := prepared.SHA256()
 		if e != nil {
 			t.Fatal(e)
 		}
-		launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: preparedHash, OperationID: id, Process: ProcessIdentity{101, 1001}, Executable: inventoryObject(t, filepath.Join(jail, "firecracker")), LaunchedAt: at.Add(time.Second)}
+		launched := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: preparedHash, OperationID: id, Process: ProcessIdentity{2000000101, 1001}, Executable: inventoryObject(t, filepath.Join(jail, "firecracker")), LaunchedAt: at.Add(time.Second)}
 		base := "fleet/" + owner + "/"
 		inventoryJSON(t, root, base+"persistent-ownership/"+id+".prepared.json", prepared)
 		inventoryJSON(t, root, base+"persistent-ownership/"+id+".launched.json", launched)
@@ -396,7 +397,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".prepared.json", targetPrepared)
 	preparedHash, _ := targetPrepared.SHA256()
 	targetJail := filepath.Join(root, base, "persistent-disks", resumeID, "jails/firecracker", resumeID, "root")
-	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: resume.IssuedAt.Add(time.Second)}
+	launch := LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", OperationID: resumeID, PreparedSHA256: preparedHash, Process: ProcessIdentity{2000000102, 1002}, Executable: inventoryObject(t, filepath.Join(targetJail, "firecracker")), LaunchedAt: resume.IssuedAt.Add(time.Second)}
 	inventoryJSON(t, root, base+"persistent-ownership/"+resumeID+".launched.json", launch)
 	var sourceRoute fleetEntry
 	sourceRouteRaw, e := os.ReadFile(filepath.Join(root, "fleet", owner+".json"))

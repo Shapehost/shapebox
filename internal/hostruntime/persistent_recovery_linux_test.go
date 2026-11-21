@@ -226,7 +226,7 @@ func TestRecoveryNamespaceTableInventory(t *testing.T) {
 	}
 }
 func TestRecoveryOwnerUsesRecordedHelperNotCurrentProcess(t *testing.T) {
-	p := PersistentOwnership{BootID: "boot", Helper: ProcessIdentity{PID: 234, StartTicks: 567}}
+	p := PersistentOwnership{BootID: "boot", Helper: ProcessIdentity{PID: 2000000234, StartTicks: 567}}
 	first := recoveryOwner(p)
 	p.Helper.StartTicks++
 	if first == recoveryOwner(p) {
