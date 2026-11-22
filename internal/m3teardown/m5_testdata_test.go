@@ -28,14 +28,29 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 			t.Fatalf("%s: %s, installation binds %s", name, got, want)
 		}
 	}
-	// The frozen copies are the committed pinned files, byte for byte.
+	// The frozen copies are the committed pinned files, byte for byte, except
+	// where the REV_S2 re-freeze (runbook step 7) re-pinned the live G3 tool
+	// for release A2: there the live tool and its test may differ from the
+	// frozen copies only inside their release-pin regions (the tool's
+	// constants from PLACEHOLDER to GUEST_AGENT_SHA, the test's pins section).
+	// Everything r4 checks below is outside those regions, so it holds for
+	// the live tool too, and a changed tool still needs its own re-pin.
 	for name, repo := range map[string]string{"m5_lab02_install.py": "../../scripts/lab/m5_lab02_install.py", "test_m5_lab02_install.py": "../../scripts/lab/test_m5_lab02_install.py",
 		"checkpoint_transition_handoff.py": "../../scripts/lab/checkpoint_transition_handoff.py", "checkpoint_transition_delivery.py": "../../scripts/lab/checkpoint_transition_delivery.py"} {
 		b, err := os.ReadFile(repo)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if string(b) != read(name) {
+		live, frozen := string(b), read(name)
+		if region := m5RepinRegions[name]; region != nil && live != frozen {
+			l, lok := cutRegion(live, region)
+			f, fok := cutRegion(frozen, region)
+			if !lok || !fok {
+				t.Fatalf("%s: the release-pin region is not exactly once in both the live and the frozen copy", name)
+			}
+			live, frozen = l, f
+		}
+		if live != frozen {
 			t.Fatalf("%s: the frozen copy differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, repo)
 		}
 	}
@@ -94,4 +109,20 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 			}
 		}
 	}
+}
+
+// m5RepinRegions: the only part of each re-pinned G3 file that may differ
+// from its frozen copy (REV_S2 re-freeze, runbook step 7).
+var m5RepinRegions = map[string]*regexp.Regexp{
+	"m5_lab02_install.py":      regexp.MustCompile(`(?ms)^PLACEHOLDER = '<pinned at merge>'\n.*?^GUEST_AGENT_SHA = [^\n]*\n`),
+	"test_m5_lab02_install.py": regexp.MustCompile(`(?ms)^# ---- pins -+\n.*?^# ---- capacity -+\n`),
+}
+
+// cutRegion removes the one match of re from s; ok is false unless it matches exactly once.
+func cutRegion(s string, re *regexp.Regexp) (string, bool) {
+	m := re.FindAllStringIndex(s, -1)
+	if len(m) != 1 {
+		return "", false
+	}
+	return s[:m[0][0]] + s[m[0][1]:], true
 }
