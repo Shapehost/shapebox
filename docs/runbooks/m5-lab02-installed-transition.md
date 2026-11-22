@@ -569,6 +569,54 @@ no sandbox for lab commands). Its general stop conditions apply, plus:
 Rotation and memory-headroom gates of the M3 browser executor do not apply:
 M5 uses no browser stream. Keep the Mac awake (`caffeinate`) for each window.
 
+**`caffeinate` does not prevent clamshell sleep** (W3c, 21–22 November;
+[W3c report](../reports/m5-lab02-w3c-2026-11-21.md)).
+
+What happened:
+- W3c ran with the lid closed. A.1 passed at 19:19:31Z
+  (`AppleClamshellState = Yes`, `AppleClamshellCausesSleep = No`), and
+  `caffeinate -dims -t 14400` was started.
+- At 23:10:07Z the Mac logged "Entering DarkWake state due to 'Clamshell
+  Sleep'". The closed-lid condition had been lost mid-window. The evidence does
+  not show why, for example the external display disconnecting or powering off.
+- `caffeinate` was still running. Its assertions held the Mac only in DarkWake
+  (display off), not in full wake.
+- At 23:19:31Z, the second its `-t` bound ended, the Mac entered full sleep
+  "due to 'Clamshell Sleep'". It then cycled Sleep/DarkWake, including a
+  15-second full wake at 05:52:53Z that went straight back to clamshell sleep,
+  until a full wake at 06:49:05Z.
+
+What this means:
+- `caffeinate` and `pmset -g assertions` cover **idle** sleep only.
+  `PreventUserIdleSystemSleep` (`-i`), `PreventSystemSleep` (`-s`, AC only) and
+  `PreventUserIdleDisplaySleep` (`-d`) listed by `pmset -g assertions` say
+  nothing about lid-closed sleep. Closing the lid is a forced sleep that these
+  assertions do not override; at most `-s` deferred it into DarkWake.
+- `pmset -g assertions` is not a lid check. The only A.1 signal is
+  `ioreg -r -k AppleClamshellState -d 1`: with the lid closed, the Mac stays
+  awake only while `AppleClamshellCausesSleep = No`.
+- With the lid closed, that signal stays `No` only while macOS is in Apple's
+  closed-display mode. That needs AC power and an attached, awake external
+  display, and Apple also lists an external keyboard or mouse. The condition
+  can be lost at any time during a window.
+- The other way to stop lid-closed sleep is `sudo pmset -a disablesleep 1`
+  (undocumented; `disablesleep 0` reverts it). It is **not** used: it changes a
+  persistent system setting, needs root on the Mac, and A.1 promises the
+  user's power settings stay unchanged. Using it would be the user's decision.
+- Simplest is to keep the lid open on AC power for the window. The 23:20:14Z
+  "Thermal Emergency Sleep" line is a further reason not to run long windows
+  with the lid closed.
+
+A window that may wait for a human answer must therefore:
+- choose `WINDOW_S` to cover the longest expected wait;
+- re-run A.1 in full right before every step that follows a wait: the
+  `ioreg` clamshell line, `pmset -g systemstate` with Graphics, and the
+  `pmset -g log` Sleep/DarkWake check. If `caffeinate` has ended, restart it
+  with a new bound.
+- treat any Sleep or DarkWake line inside the window, or
+  `AppleClamshellCausesSleep = Yes` while the lid is closed, as the brief's
+  "Mac slept: stop at a safe point".
+
 ## Phases
 
 `K` is a clean checkout at or after the pins merge the window needs: the G11a
