@@ -383,6 +383,11 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 			return nil, fmt.Errorf("%s: %w", stopStepFor(u), err)
 		}
 	}
+	if m5Abandon() != nil {
+		if err = e.stepAbandonQuarantine(ctx, m, sha); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepQuarantine, err)
+		}
+	}
 	fwd, err := e.stepForwarding(ctx, m, sha)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", stepForwarding, err)
@@ -400,6 +405,16 @@ func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
 	dump, err := e.stepDump(ctx, m, sha, fwd.Snapshot)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", stepDump, err)
+	}
+	if m5Abandon() != nil {
+		// Abandon: every archive precedes every removal (the lab
+		// filesystem copy before the database drop).
+		if err = e.stepAnchorsCreate(ctx, m, sha, fwd); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepAnchors, err)
+		}
+		if _, err = e.stepLabArchive(ctx, m, sha, fwd, settled); err != nil {
+			return nil, fmt.Errorf("%s: %w", stepLabArchive, err)
+		}
 	}
 	if err = e.stepDatabase(ctx, m, sha, fwd.Snapshot); err != nil {
 		return nil, fmt.Errorf("%s: %w", stepDatabase, err)
@@ -500,6 +515,11 @@ func (e *Env) recheckControlPlane(ctx context.Context, m *Manifest) (ControlPlan
 		}
 		if t != m.M5.Transition {
 			return ControlPlaneState{}, errors.New("transition lifecycle state changed since plan")
+		}
+		if m.M5.Abandon != nil {
+			if err = e.recheckAbandon(ctx, m); err != nil {
+				return ControlPlaneState{}, err
+			}
 		}
 	}
 	return probe.ControlPlane, nil
@@ -665,6 +685,11 @@ func (e *Env) stepForwarding(ctx context.Context, m *Manifest, sha string) (forw
 			err = json.Unmarshal(detail, &res)
 		}
 		return res, err
+	}
+	if m5Abandon() != nil {
+		if err := e.requireDone(sha, stepQuarantine); err != nil {
+			return res, err
+		}
 	}
 	intent, _, err := e.readStep(stepForwarding, "intent", sha)
 	if err != nil {
@@ -941,6 +966,11 @@ func (e *Env) stepDatabase(ctx context.Context, m *Manifest, sha string, fwd jso
 	}
 	if ok, _, err := e.readStep(stepDump, "done", sha); err != nil || !ok {
 		return errors.New("database dump has not completed")
+	}
+	if m5Abandon() != nil {
+		if err := e.requireDone(sha, stepLabArchive); err != nil {
+			return err
+		}
 	}
 	if err := e.guardStep(ctx, m, sha, fwd); err != nil {
 		return err
@@ -1713,7 +1743,7 @@ func (e *Env) stepAnchorsCreate(ctx context.Context, m *Manifest, sha string, fw
 	if ok, _, err := e.readStep(stepAnchors, "done", sha); err != nil || ok {
 		return err
 	}
-	if err := e.requireDone(sha, stepDatabase); err != nil {
+	if err := e.requireDone(sha, m5BeforeLabArchive()); err != nil {
 		return err
 	}
 	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {

@@ -186,13 +186,19 @@ func (e *Env) checkControlPlane(ctx context.Context, m *Manifest) error {
 	if !cp.SchemaMigrationsComplete || cp.PublicTables <= 0 {
 		return errors.New("control-plane schema is not present")
 	}
-	if cp.MachinesNotDeleted != 0 {
+	// The abandon mode admits exactly its one machine and its holds (the
+	// row-level snapshot binds which ones: abandonPlan, recheckAbandon).
+	notDeleted, want := 0, map[string]int{}
+	if m5Abandon() != nil {
+		notDeleted, want = 1, abandonHolds()
+	}
+	if cp.MachinesNotDeleted != notDeleted {
 		return fmt.Errorf("refusing: %d machine(s) are not deleted", cp.MachinesNotDeleted)
 	}
 	holds := map[string]int{"machine reservations": cp.MachineHolds, "checkpoint reservations": cp.CheckpointHolds, "open checkpoints": cp.CheckpointsOpen, "snapshot reservations": cp.SnapshotHolds, "publication reservations": cp.PublicationHolds, "transfer references": cp.TransferReferences}
 	names := make([]string, 0, len(holds))
 	for k, v := range holds {
-		if v != 0 {
+		if v != want[k] {
 			names = append(names, fmt.Sprintf("%s=%d", k, v))
 		}
 	}
@@ -350,6 +356,11 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if o.Revocation != RevocationRevoked && o.Revocation != RevocationNotReached {
 		return "", nil, errors.New("revocation must be revoked or not-reached")
 	}
+	if m5Abandon() != nil && (o.Revocation != RevocationRevoked || o.Database != DatabaseDrop) {
+		// Runbook M-A's decisions: M5-H7 revoke, M5-H8 drop after the
+		// verified dump (and only after the lab filesystem archive).
+		return "", nil, errors.New("the abandon mode plans only --revocation revoked --database drop (runbook M-A decisions)")
+	}
 	if err := e.prepareState(); err != nil {
 		return "", nil, err
 	}
@@ -464,7 +475,17 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if err = e.Host.ForwardingPrepared(ctx); err != nil {
 		return "", nil, fmt.Errorf("same-boot forwarding preparation not verified: %w", err)
 	}
-	if err = e.Host.WorkspaceDrained(ctx); err != nil {
+	if a := m5Abandon(); a != nil {
+		// Everything but the abandoned owner and its routes must be drained
+		// now; the unmodified verifier runs at 03 after 02q moved them.
+		h, err := e.m5Host()
+		if err != nil {
+			return "", nil, err
+		}
+		if err = h.WorkspaceDrainedExcept(ctx, abandonSkip(a)); err != nil {
+			return "", nil, fmt.Errorf("runtime workspace drain verifier (without the abandoned %v) refused: %w", abandonSkip(a), err)
+		}
+	} else if err = e.Host.WorkspaceDrained(ctx); err != nil {
 		return "", nil, fmt.Errorf("runtime workspace drain verifier refused: %w", err)
 	}
 	if err = e.checkNetworkAbsence(ctx); err != nil {

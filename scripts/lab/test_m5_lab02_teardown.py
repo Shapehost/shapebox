@@ -92,7 +92,12 @@ class RelocatedTeardownR4(Relocated):
                              ({'ACTION': 'plan', 'REVOCATION': 'maybe', 'DATABASE': 'keep'}, 'REVOCATION must be prepended'),
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'MANIFEST_SHA': H64}, 'MANIFEST_SHA applies only'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': 'x'}, 'MANIFEST_SHA must be prepended'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest')):
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c'}, 'must be w3c-f4'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w3c-f4'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w3c-f4'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w3c-f4')):
             self.assert_refused(self.run_payload('teardown-run.sh', values), text)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
@@ -146,7 +151,10 @@ class RelocatedTeardownR4(Relocated):
                  ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop']),
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                  ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
-                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64])):
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64]),
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3c-f4']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w3c-f4'])):
             r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('tool_ran', r.stdout)

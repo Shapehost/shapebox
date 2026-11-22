@@ -148,6 +148,11 @@ type M5Host interface {
 	DetachLoop(context.Context) error
 	UnitDetail(ctx context.Context, unit string) (UnitDetail, error)
 	TransitionState(context.Context) (TransitionState, error)
+	// AbandonState reads the abandon mode's open rows (abandonQuery).
+	AbandonState(context.Context) (AbandonCP, error)
+	// WorkspaceDrainedExcept runs the workspace drain verifier without the
+	// exact fleet entries named (serviceinstall, read-only).
+	WorkspaceDrainedExcept(ctx context.Context, skip []string) error
 }
 
 func (e *Env) m5Host() (M5Host, error) {

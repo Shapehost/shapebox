@@ -29,6 +29,8 @@ type M5Manifest struct {
 	FaultRecord string          `json:"g4_fault_record"`
 	// FaultSettled are the settled earlier records' paths (FaultSettled).
 	FaultSettled []string `json:"g4_settled_fault_records"`
+	// Abandon is the abandon mode's binding (nil on the success path).
+	Abandon *AbandonManifest `json:"abandon,omitempty"`
 }
 
 // faultID is a checkpoint or fleet owner ID as fault-quota-set.sh validates it.
@@ -120,6 +122,16 @@ func (e *Env) m5CheckLabFS(inv Inventory) error {
 		case strings.HasPrefix(rel, workspaceRel+"/"):
 			if (r.Kind != "file" && r.Kind != "dir") || !e.workspacePolicy().allowed(r) {
 				return fmt.Errorf("unexpected runtime workspace owner or kind: %s", rel)
+			}
+		case s.Abandon != nil && (rel == s.Abandon.Quarantine || rel == s.Abandon.Quarantine+"/fleet"):
+			// 02q's directories (plan refuses them before 02q).
+			if r.Kind != "dir" || r.UID != e.RootUID || r.GID != e.RootGID || r.Mode != 0o700 {
+				return fmt.Errorf("abandon quarantine directory differs: %s", rel)
+			}
+		case s.Abandon != nil && strings.HasPrefix(rel, s.Abandon.Quarantine+"/fleet/"):
+			// The moved workspace entries keep their workspace owners.
+			if (r.Kind != "file" && r.Kind != "dir") || !e.workspacePolicy().allowed(r) {
+				return fmt.Errorf("unexpected abandon quarantine owner or kind: %s", rel)
 			}
 		default:
 			return fmt.Errorf("unexpected path on the lab filesystem: %s", rel)
@@ -365,9 +377,13 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 		return errors.New("installer completion receipt does not carry the installation's v2 resume_retirement_policy")
 	}
 	m.InstallPlanSHA256 = done.PlanDigest
-	changes, err := e.m5Handoff(cr.SHA256)
-	if err != nil {
-		return err
+	var changes []HandoffChange
+	if m5Abandon() == nil {
+		// The abandon mode has no handoff: every installed file must be the
+		// installer's bytes (an empty replacement set).
+		if changes, err = e.m5Handoff(cr.SHA256); err != nil {
+			return err
+		}
 	}
 	m.M5.Handoff = changes
 	replaced := map[string]HandoffChange{}
@@ -457,6 +473,11 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 	a, b := "releases/"+m5().HelperA, "releases/"+m5().HelperB
 	want := map[string]rule{".": dir(0, 0, 0o755), "releases": dir(0, 0, 0o755), a: dir(0, 0, 0o755), a + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperA),
 		b: dir(0, 0, 0o555), b + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperB)}
+	if m5Abandon() != nil {
+		// No handoff: release A alone.
+		delete(want, b)
+		delete(want, b+"/node-agent")
+	}
 	if err = e.checkShape(ReleaseRoot, release, want); err != nil {
 		return err
 	}
@@ -657,7 +678,7 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if err = transitionCanceled(m.M5.Transition); err != nil {
 		return err
 	}
-	if err = transitionSettled(m.M5.Transition); err != nil {
+	if err = m5TransitionSettled(m.M5.Transition); err != nil {
 		return err
 	}
 	if m.M5.Transition != m5().Transition {
@@ -691,7 +712,18 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	}
 	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
 	m.M5.FaultSettled = faultSettledPaths(m5())
+	if m5Abandon() != nil {
+		return e.abandonPlan(ctx, m)
+	}
 	return nil
+}
+
+// m5TransitionSettled is transitionSettled, or its abandon variant.
+func m5TransitionSettled(t TransitionState) error {
+	if m5Abandon() != nil {
+		return abandonTransitionSettled(t)
+	}
+	return transitionSettled(t)
 }
 
 // m5Units restricts the r3 plan forms for the M5 node: #472's agent leaves
@@ -709,7 +741,14 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {
 		return false
 	}
-	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || transitionSettled(x.Transition) != nil || len(x.Handoff) != 3 || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
+	handoffs := 3
+	if s.Abandon != nil {
+		handoffs = 0
+	}
+	if !abandonConsistent(x) {
+		return false
+	}
+	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
 		return false
 	}
 	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {

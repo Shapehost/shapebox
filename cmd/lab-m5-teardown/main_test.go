@@ -23,6 +23,10 @@ func TestArguments(t *testing.T) {
 		{"apply"},
 		{"apply", "--manifest-sha256", strings.Repeat("a", 64), "--database", "drop"},
 		{"parent-compare", "--before", "x"},
+		{"allowlist", "--abandon", "w3c"},                                          // another shape name
+		{"allowlist", "--abandon", ""},                                             // empty is not a name
+		{"parent-compare", "--before", "x", "--after", "y", "--abandon", "w3c-f4"}, // no abandon form
+		{"plan", "--boot-id", boot, "--revocation", "revoked", "--database", "drop", "--abandon", "w3c-f4 "},
 	} {
 		if err := run(args, &bytes.Buffer{}); err == nil {
 			t.Fatalf("accepted %v", args)
@@ -100,5 +104,37 @@ func TestPlanRefusesAnEmptyDatabaseDecision(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "M5-H8") {
 			t.Fatalf("--database=%q: %v", v, err)
 		}
+	}
+}
+
+// TestAbandonBindsTheAbandonInstallation: --abandon w3c-f4 binds the W3c
+// shape (no handoff, the W3c G4 record, nothing pending); without it the
+// command binds the success-path installation.
+func TestAbandonBindsTheAbandonInstallation(t *testing.T) {
+	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
+	var out bytes.Buffer
+	if err := run([]string{"allowlist", "--abandon", "w3c-f4"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if m3teardown.Selected() != m3teardown.CurrentM5Abandon {
+		t.Fatal("--abandon did not bind the abandon installation")
+	}
+	text := out.String()
+	for _, want := range []string{"ABANDON w3c-f4", "62315312a151482320034d9fb3c8988a", "bab47c9f9ac7a9340cdb53205c7eb508", "/opt/agents-cloud-lab/m5-g4-fault/077b6672858411256e5e3d12f378115d", "abandoned-w3c-f4"} {
+		if !strings.Contains(text, want) {
+			t.Fatalf("allowlist lacks %q:\n%s", want, text)
+		}
+	}
+	for _, not := range []string{"PENDING", "handoff-stage", "m5-handoff-"} {
+		if strings.Contains(text, not) {
+			t.Fatalf("abandon allowlist names %q", not)
+		}
+	}
+	out.Reset()
+	if err := run([]string{"allowlist"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	if m3teardown.Selected() != m3teardown.CurrentM5 || strings.Contains(out.String(), "ABANDON") {
+		t.Fatal("without --abandon the command must bind the success-path installation")
 	}
 }

@@ -256,7 +256,12 @@ func (h *fakeHost) ObserveForwarding(context.Context) (json.RawMessage, error) {
 	}
 	return forwardingTarget(), nil
 }
-func (h *fakeHost) RuntimeDrained(context.Context) error   { return h.drainErr }
+func (h *fakeHost) RuntimeDrained(context.Context) error {
+	if h.lab != nil && h.lab.runtimeDrained != nil {
+		return h.lab.runtimeDrained()
+	}
+	return h.drainErr
+}
 func (h *fakeHost) WorkspaceDrained(context.Context) error { return h.wsErr }
 func (h *fakeHost) NetworkRecover(context.Context) ([]byte, error) {
 	h.recovers++

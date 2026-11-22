@@ -103,6 +103,10 @@ type ServiceIdentity struct {
 
 func nodeAgentExe() string {
 	if m5() != nil {
+		if m5().Abandon != nil {
+			// No handoff ran: the services still run release A.
+			return helperAExe()
+		}
 		// After the handoff the services run release B.
 		return helperBExe()
 	}
@@ -112,6 +116,9 @@ func nodeAgentExe() string {
 // runningAgentSHA256 is the node-agent the node and helper services run.
 func runningAgentSHA256() string {
 	if m5() != nil {
+		if m5().Abandon != nil {
+			return m5().HelperA
+		}
 		return m5().HelperB
 	}
 	return NodeAgentSHA256
@@ -379,7 +386,9 @@ var ownedCgroups []string
 
 func ownedText() []string {
 	if m5() != nil {
-		return append([]string{m5().Image, m5().ImageDir, m5().LoopDevice, m5().DeliveryStage, m5().HandoffStage, m5().FaultState, InstallState, CADir, ForwardHome}, m3OwnedText()...)
+		out := []string{m5().Image, m5().ImageDir, m5().LoopDevice}
+		out = append(out, m5LabStages()...)
+		return append(append(out, InstallState, CADir, ForwardHome), m3OwnedText()...)
 	}
 	return m3OwnedText()
 }

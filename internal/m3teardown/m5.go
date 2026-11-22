@@ -107,6 +107,11 @@ type M5Spec struct {
 	// Transition is the exact lifecycle the CP database must show (the
 	// success path E -> K of the runbook).
 	Transition TransitionState
+
+	// Abandon, when set, is the one unsettled shape the abandon mode tears
+	// down instead of the success path (m5_abandon.go). The handoff fields
+	// are then empty: no handoff ran.
+	Abandon *AbandonSpec
 }
 
 // PendingValue is one installation value only a later window gives: Field is
@@ -380,8 +385,28 @@ func m5ReleaseA() string       { return selected.Inputs[0] }
 func m5ReleaseB() string       { return selected.Inputs[1] }
 func m5Candidate() string      { return selected.Inputs[2] }
 func m5Firecracker() string    { return selected.Inputs[3] }
-func m5LabStages() []string    { return []string{m5().DeliveryStage, m5().HandoffStage, m5().FaultState} }
 func m5StageName(i int) string { return []string{"delivery-stage", "handoff-stage", "g4-fault"}[i] }
+
+// m5StageRoles are the indices (m5StageName) of the lab work directories the
+// installation has: all three, or without the handoff stage when abandoning.
+func m5StageRoles() []int {
+	if m5().Abandon != nil {
+		return []int{0, 2}
+	}
+	return []int{0, 1, 2}
+}
+
+func m5StageSource(i int) string {
+	return []string{m5().DeliveryStage, m5().HandoffStage, m5().FaultState}[i]
+}
+
+func m5LabStages() []string {
+	var out []string
+	for _, i := range m5StageRoles() {
+		out = append(out, m5StageSource(i))
+	}
+	return out
+}
 
 // discardSysfs is the loop device's discard knob that data-fs journalled.
 func discardSysfs() string {
@@ -393,7 +418,7 @@ func m5Describe() []string {
 	s := m5()
 	return []string{
 		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s (data XFS mount %s, device %s), loop %s, label %s, mounted rw,prjquota at %s as mount %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.DataMountID, s.DataDevice, s.LoopDevice, s.FSLabel, labMount(), s.LabMountID),
-		fmt.Sprintf("binding: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe())),
+		m5HandoffDescription(s),
 		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared (settled earlier records %v, cleared), project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, faultSettledNames(s), G4Project),
 	}
 }
@@ -476,6 +501,14 @@ func m5StringValues(path string, v reflect.Value, out map[string]string) {
 	}
 }
 
+func m5HandoffDescription(s *M5Spec) string {
+	if a := s.Abandon; a != nil {
+		return fmt.Sprintf("binding: ABANDON %s: no handoff (release %s alone, every installed file at the installer's bytes); open rows exactly machine %s running/resuming gen %d (reservation %d vCPU/%d MiB/%d MiB), checkpoint %s resume_retiring (suspend %s, reservation %d MiB), claimed resume %s, admitted retirement %s (command %s) with no execution; helper owner %s ownership %s manifest %s; drain without %v, moved by rename to %s/%s before 03",
+			a.Name, filepath.Dir(helperAExe()), a.Machine, a.MachineGeneration, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.RetirementCommandSHA, a.Owner, a.OwnershipFileSHA256, a.ManifestSHA256, abandonSkip(a), labMount(), a.Quarantine)
+	}
+	return fmt.Sprintf("binding: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe()))
+}
+
 // faultSettledNames lists the settled records' checkpoint IDs in spec order.
 func faultSettledNames(s *M5Spec) []string {
 	out := make([]string, 0, len(s.FaultSettled))
@@ -491,7 +524,7 @@ func faultSettledNames(s *M5Spec) []string {
 // handoff and G4 fault work directories are archived beside the install tool.
 func m5Allowlist() []EntrySpec {
 	etc, opt, varlib := Anchors[0], Anchors[1], Anchors[2]
-	return []EntrySpec{
+	out := []EntrySpec{
 		{Source: SSHDFragment, Target: etc + "/sshd-fragment.conf", Origin: OriginTool, Mutation: sshdFragment},
 		{Source: ForwardHome, Target: varlib + "/forward-home", Origin: OriginTool, Mutation: exact},
 		{Source: WantsDir + "/" + CPUnit, Target: etc + "/" + CPUnit + ".enable-link", Origin: OriginTool, Link: true, Mutation: exact},
@@ -506,11 +539,13 @@ func m5Allowlist() []EntrySpec {
 		{Source: InputOpt, Target: opt + "/input-binaries", Origin: OriginTool, Mutation: exact},
 		{Source: CPOpt, Target: opt + "/control-plane-binaries", Origin: OriginTool, Mutation: exact},
 		{Source: ToolDir, Target: opt + "/install-tool", Origin: OriginTool, Mutation: exact},
-		{Source: m5().DeliveryStage, Target: opt + "/" + m5StageName(0), Origin: OriginLab, Mutation: exact},
-		{Source: m5().HandoffStage, Target: opt + "/" + m5StageName(1), Origin: OriginLab, Mutation: exact},
-		{Source: m5().FaultState, Target: opt + "/" + m5StageName(2), Origin: OriginLab, Mutation: exact},
-		{Source: CADir, Target: varlib + "/server-ca", Origin: OriginTool, Mutation: exact},
-		{Source: MountTarget, Target: varlib + "/node-mount-target", Origin: OriginProduct, Optional: true, Mutation: exact},
-		{Source: InstallState, Target: varlib + "/install-journal", Origin: OriginTool, Mutation: exact},
 	}
+	for _, i := range m5StageRoles() {
+		out = append(out, EntrySpec{Source: m5StageSource(i), Target: opt + "/" + m5StageName(i), Origin: OriginLab, Mutation: exact})
+	}
+	return append(out,
+		EntrySpec{Source: CADir, Target: varlib + "/server-ca", Origin: OriginTool, Mutation: exact},
+		EntrySpec{Source: MountTarget, Target: varlib + "/node-mount-target", Origin: OriginProduct, Optional: true, Mutation: exact},
+		EntrySpec{Source: InstallState, Target: varlib + "/install-journal", Origin: OriginTool, Mutation: exact},
+	)
 }

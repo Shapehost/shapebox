@@ -12,3 +12,7 @@ func newForwardingIO() (forwardingIO, error) { return nil, errors.New("Linux req
 func forwardingRuntimeDrained(context.Context) error { return errors.New("Linux required") }
 
 func forwardingWorkspaceDrained(context.Context) error { return errors.New("Linux required") }
+
+func forwardingWorkspaceDrainedExcept(context.Context, []string) error {
+	return errors.New("Linux required")
+}

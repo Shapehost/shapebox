@@ -25,10 +25,9 @@ func main() {
 	}
 }
 
-const usage = "usage: lab-m5-teardown allowlist | plan --boot-id ID --revocation revoked|not-reached --database keep|drop | apply --manifest-sha256 SHA | parent-compare --before FILE --after FILE"
+const usage = "usage: lab-m5-teardown allowlist [--abandon NAME] | plan --boot-id ID --revocation revoked|not-reached --database keep|drop [--abandon NAME] | apply --manifest-sha256 SHA [--abandon NAME] | parent-compare --before FILE --after FILE"
 
 func run(args []string, out io.Writer) error {
-	m3teardown.Use(m3teardown.CurrentM5)
 	if len(args) == 0 {
 		return errors.New(usage)
 	}
@@ -41,11 +40,23 @@ func run(args []string, out io.Writer) error {
 	manifest := flags.String("manifest-sha256", "", "reviewed manifest sha256")
 	before := flags.String("before", "", "parent observation before teardown")
 	after := flags.String("after", "", "parent observation after teardown")
+	abandon := flags.String("abandon", "", "the abandon mode's shape name (runbook M-A); binds m3teardown.CurrentM5Abandon")
 	if err := flags.Parse(args[1:]); err != nil || flags.NArg() != 0 {
 		return errors.New("invalid arguments")
 	}
 	set := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// The abandon mode is a separate installation binding, chosen by name:
+	// the manifest it plans binds the shape, and an apply without the same
+	// --abandon (or with it over a success-path manifest) refuses.
+	if set["abandon"] {
+		if *abandon != m3teardown.CurrentM5Abandon.M5.Abandon.Name {
+			return fmt.Errorf("--abandon must name the bound abandon shape %q", m3teardown.CurrentM5Abandon.M5.Abandon.Name)
+		}
+		m3teardown.Use(m3teardown.CurrentM5Abandon)
+	} else {
+		m3teardown.Use(m3teardown.CurrentM5)
+	}
 	only := func(required []string, optional ...string) error {
 		want := map[string]bool{}
 		for _, n := range optional {
@@ -68,7 +79,7 @@ func run(args []string, out io.Writer) error {
 	defer cancel()
 	switch mode {
 	case "allowlist":
-		if err := only(nil); err != nil {
+		if err := only(nil, "abandon"); err != nil {
 			return err
 		}
 		m3teardown.PrintAllowlist(out)
@@ -91,7 +102,7 @@ func run(args []string, out io.Writer) error {
 		}
 		return err
 	case "plan":
-		if err := only([]string{"boot-id", "revocation", "database"}); err != nil {
+		if err := only([]string{"boot-id", "revocation", "database"}, "abandon"); err != nil {
 			return err
 		}
 		// M5-H8: an explicit decision; `--database=` is not one.
@@ -99,7 +110,7 @@ func run(args []string, out io.Writer) error {
 			return errors.New("--database must be keep or drop (M5-H8 has no default)")
 		}
 	case "apply":
-		if err := only([]string{"manifest-sha256"}); err != nil {
+		if err := only([]string{"manifest-sha256"}, "abandon"); err != nil {
 			return err
 		}
 	default:
