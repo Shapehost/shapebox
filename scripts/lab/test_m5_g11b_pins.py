@@ -9,9 +9,10 @@ Mac, against their pins (the runbook's D.1 `TOOL_SHA`, `DT`, `HT` and every
   the file in this checkout; the G3 and G14 directory rows are one row per file;
 - each group's gap row names G11b's merge and every merge that last changed
   its files (the reviewed bytes), as the G11a, G16 and G19 gap rows do;
-- the only placeholders left in the table are the five G10 rows, which the r4
-  pin PR fills after W5 (runbook M.1), and the AWAITING_PINS rows of a merged
-  fix whose pins PR has not merged yet (no window starts until it has).
+- the only placeholders left in the table are the AWAITING_PINS rows of a
+  merged fix whose pins PR has not merged yet (no window starts until it has).
+  The five G10 rows were filled by the M-A pins PR at #546's merge 7ae019d7;
+  test_m5_g10_pins.py checks their values.
 
 The test is its own file so that pinning does not change any pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -65,8 +66,8 @@ G11B_FILES = {
 }
 # The directories the G3 and G14 rows covered: every committed file in them has a row.
 DIRECTORIES = {'scripts/lab/m5_lab02_install': '*.sh', 'scripts/lab/testdata/m5_chain_fakes': '*'}
-# Left for the r4 pin PR (M.1): the binary is built from that merge, and it fills
-# TEARDOWN_SHA in the two teardown payloads.
+# Filled by the M-A pins PR (test_m5_g10_pins.py checks them); a placeholder in
+# any of them fails here too.
 G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teardown-stage.sh`',
             '`scripts/lab/m5_lab02/teardown-run.sh`', '`scripts/lab/m5_lab02/teardown-observe.sh`',
             '`scripts/lab/test_m5_lab02_teardown.py`')
@@ -132,10 +133,9 @@ def check(text, root):
     if 'pins at `%s`' % G11B_MERGE not in gap_row(text, 'G11b'):
         raise AssertionError('G11b gap row does not name merge %s' % G11B_MERGE)
     left = [line for line in pin_section(text).splitlines() if PLACEHOLDER in line and line.startswith('| ')]
-    others = [line for line in left if not any(line.startswith('| %s (G10' % name) for name in G10_ROWS)
-              and not any(line.startswith('| `%s` ' % path) for path in AWAITING_PINS)]
-    if others or len(left) != len(G10_ROWS) + len(AWAITING_PINS):
-        raise AssertionError('placeholders other than the five G10 rows: %s' % (others or left))
+    others = [line for line in left if not any(line.startswith('| `%s` ' % path) for path in AWAITING_PINS)]
+    if others or len(left) != len(AWAITING_PINS):
+        raise AssertionError('placeholders outside AWAITING_PINS: %s' % (others or left))
 
 
 def committed_files(directory, pattern):
@@ -190,17 +190,18 @@ class G11bPins(unittest.TestCase):
                 check(self.text[:start] + self.text[end:], ROOT)
         # A placeholder anywhere else in the table (here an earlier pin) is refused too.
         survey = rows['scripts/lab/m5_lab02/disk-survey.sh']
-        with self.assertRaisesRegex(AssertionError, 'placeholders other than the five G10 rows'):
+        with self.assertRaisesRegex(AssertionError, 'placeholders outside AWAITING_PINS'):
             check(self.text.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
-        # And so is a G10 row filled ahead of the r4 pin PR (the count changes).
-        start = self.text.index('| `scripts/lab/m5_lab02/teardown-observe.sh` (G10')
-        end = self.text.index('\n', start)
-        filled = self.text[:start] + self.text[start:end].replace(PLACEHOLDER, '0' * 64) + self.text[end:]
-        with self.assertRaisesRegex(AssertionError, 'placeholders other than the five G10 rows'):
-            check(filled, ROOT)
-        # Both at once keep the count at five; the rows themselves still differ.
-        with self.assertRaisesRegex(AssertionError, 'placeholders other than the five G10 rows'):
-            check(filled.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
+        # And so is any G10 row set back to the placeholder (all five are filled).
+        for name in G10_ROWS:
+            start = self.text.index('| %s (G10' % name)
+            end = self.text.index('\n', start)
+            line = self.text[start:end]
+            value = re.findall(r'`([0-9a-f]{64})` \|$', line)
+            self.assertEqual(len(value), 1, line)
+            back = self.text[:start] + line.replace(value[0], PLACEHOLDER) + self.text[end:]
+            with self.assertRaisesRegex(AssertionError, 'placeholders outside AWAITING_PINS', msg=name):
+                check(back, ROOT)
 
     def test_wrong_merge_fails(self):
         for gap in sorted({gap for p, (gap, _) in G11B_FILES.items() if p not in AWAITING_PINS}):
