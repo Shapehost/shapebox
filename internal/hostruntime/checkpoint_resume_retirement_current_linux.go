@@ -127,6 +127,9 @@ func (f *PersistentFleet) prepareCurrentRetirementProof(ctx context.Context, s *
 	if p.capture.Root.HelperSHA256 != policy.HistoricalHelperSHA256 || p.capture.Lane.HelperSHA256 != policy.HistoricalHelperSHA256 || p.capture.Lane.hash() != c.Identity.NodeGenerationSHA256 || p.capture.Lane.hash() != c.Manifest.Source.NodeGenerationSHA256 || p.capture.CompletedAt.After(c.Manifest.CreatedAt) || p.accepted.Acceptance.AcceptedAt.After(c.Manifest.CreatedAt.Add(5*time.Second)) {
 		return nil, ErrRecoveryRequired
 	}
+	if err = requireQualificationSourceWindow(ctx, p.root, c.Manifest, p.capture); err != nil {
+		return nil, err
+	}
 	if err = p.Revalidate(ctx, s); err != nil {
 		return nil, err
 	}

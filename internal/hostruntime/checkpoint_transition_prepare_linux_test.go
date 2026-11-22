@@ -25,6 +25,14 @@ func transitionProtectedPreparationFixture(t *testing.T) (*PersistentFleet, Tran
 
 func transitionProtectedPreparationDecoratedFixture(t *testing.T, decorate func(*CheckpointTransitionEvidence)) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver) {
 	t.Helper()
+	f, c, public, observe, _ := transitionProtectedPreparationSignedFixture(t, decorate)
+	return f, c, public, observe
+}
+
+// transitionProtectedPreparationSignedFixture also returns the acceptance
+// issuer, for tests that add further signed captures.
+func transitionProtectedPreparationSignedFixture(t *testing.T, decorate func(*CheckpointTransitionEvidence)) (*PersistentFleet, TransitionResumeCommand, string, qualificationProvenanceObserver, *executiongrant.Signer) {
+	t.Helper()
 	var root, lane Profile
 	var target QualificationProvenance
 	key, err := executiongrant.GenerateKey()
@@ -156,7 +164,7 @@ func transitionProtectedPreparationDecoratedFixture(t *testing.T, decorate func(
 		}
 		return target.Lane, target.LaneCompatibility, nil
 	}
-	return f, c, signer.PublicKey(), observe
+	return f, c, signer.PublicKey(), observe, signer
 }
 
 func TestTransitionPreparationRetainsProtectedPinsWithoutClaim(t *testing.T) {

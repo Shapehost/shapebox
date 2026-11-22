@@ -31,6 +31,8 @@ func TestPersistentDeleteAndCaptureDirectoryMutateOnlyThroughTheSeam(t *testing.
 	guarded := map[string][]string{
 		"persistent_delete_linux.go":        {"persistentDeletedAbsent", "deleteWalk", "removePersistentOwned"},
 		"qualification_provenance_files.go": {"captureDirectory"},
+		// Capture retention (removals and their directory barrier).
+		"qualification_provenance_retention.go": {"pruneQualificationProvenance"},
 	}
 	fset := token.NewFileSet()
 	for file, names := range guarded {
