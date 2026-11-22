@@ -1359,7 +1359,10 @@ manager for the machine works in `<workspace>/fleet/<owner>`
 (`internal/hostruntime/fleet.go`, `PersistentFleet.manager`); the payload
 prints `owner=<owner> source=discovered` when exactly one store holds the
 checkpoint, or `OWNER=<32 hex>` can be prepended. Pass: one owner, phase
-`source_exited`, revision 1, no resume.
+`source_exited`, revision 1, no resume. On `REV_S2` (the re-run) also send
+`observe-state.sh` once into `"$E/state-f1"`: its node journal lines must not
+show `helper probe rejected` for the source owner
+([REV_S2 node journal rule](#rev_s2-node-journal-rule)).
 
 F.2. Under the amended **M5-H4**, and only right after a qualification renewal
 on A was accepted (`observe-qualification.sh "${OQ[@]}"` into
@@ -1585,7 +1588,11 @@ Pass, all of:
 If any prepared or launched evidence exists, the attempt is outside
 never-launched retirement: stop ([settlement](#settlement-and-stop-table)).
 
-F.4. Retirement (helper A), under **M5-H6(b)**. Write the input from F.3's
+F.4. Retirement (helper A), under **M5-H6(b)**. On `REV_S2` (the re-run), first
+the [capture-store check](#rev_s2-capture-store-check): `observe-qualification.sh
+"${OQ[@]}"` into `"$E/qual-f4"` must show `unexpected_names=0`, `unreadable=0`
+and every per-record field that check lists; otherwise stop before the
+admission. Write the input from F.3's
 ownership output and E.3's provenance digest:
 
 ```json
@@ -1920,6 +1927,14 @@ caffeinate -i /usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" run --
   --work-root "$E/chain" --gate h6e > "$E/chain-run.txt"; echo "chain_exit=$?"
 /usr/bin/python3 -I "$K/scripts/lab/m5_transition_chain.py" status --work-root "$E/chain"
 ```
+
+On `REV_S2` (the re-run), right before `run`, the
+[capture-store check](#rev_s2-capture-store-check): a hand-run
+`observe-qualification.sh "${OQ[@]}"` into `"$E/qual-i2"` must pass it
+(`unexpected_names=0`, `unreadable=0` and every per-record field it lists), or
+the chain is not started. It stands for I.2 and I.5. After the run, the
+driver's S1 output (`$E/chain/<run>/qga/observe-qualification/output.txt`)
+must pass it too; the report records both.
 
 Pass: `chain_exit=0`, `phase=completed`, and every `steps/*.json` check `ok`.
 On any other exit, stop and follow the printed `settlement_row` (the
@@ -3339,6 +3354,9 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | F.3 not claimed (`observe-ownership.sh` still `source_exited` revision 1 without `resume`, or observed `resume_refused`) | unclaimed attempt: checkpoint `resuming`, compute and the three-copy hold held; without a refusal observation the node keeps receiving the resume (`checkpoint_delivery.go:394`), which after the clear can claim and launch | with observed `resume_refused`: `vmctl user checkpoint-abort` after review (the typed pre-claim abort; it needs that refusal observation; afterwards the checkpoint cannot resume ordinarily), then `checkpoint-delete` and a new machine from E; without it there is no CP settlement of an unclaimed attempt: escalate, and if a redelivery launches it, the "F.3 resume launched" row |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
 | F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
+| W3′–W5 (REV_S2/REV_T2): the node journal shows `helper probe rejected` for the source owner while the checkpoint is merely suspended (version 1 revision 1 `source_exited`, no resume), or a reconciliation line for another assignment or with another message ([REV_S2 node journal rule](#rev_s2-node-journal-rule)) | as the step left it; for a merely suspended source nothing is claimed | none: stop before the next step and report it (the #541 typed lookup is not answering as reviewed). Not a stop once a resume has claimed the capture |
+| F.4 or I.2/I.5 capture-store check failed (REV_S2/REV_T2: `observe-qualification.sh` before F.4 or before the chain shows `unexpected_names` or `unreadable` other than 0, no readable `provenance_dir`, a `captures_omitted_oldest=` line, or a record line without the fields the [REV_S2 capture-store check](#rev_s2-capture-store-check) lists) | before F.4: F.3's claimed, never-launched attempt (fault cleared); before the chain: F.5's `resume_retryable` checkpoint on helper B2; nothing sent for the step | none: stop before the step and escalate with the output. Do not remove or edit anything in `qualification-provenance/` by hand: every source binding (F.4, I.2, I.5) would refuse with `ErrRecoveryRequired`. If the only fault is one `unreadable` capture of a renewal in flight (the known transient window), a later read-only observation after the renewal may be taken and recorded; the step proceeds only on a review decision |
+| F.4 retirement or I.5 launch refused with recovery required on REV_S2/REV_T2 after a clean capture-store check | F.4: claimed, never-launched attempt, retirement admitted, not executed; I.5: as the driver's printed `settlement_row` (`launch_uncertain` or `admitted_not_launched`) | known possible cause (fail-closed, changes nothing): the source binding scanned the capture directory while a renewal's new capture was still empty (written outside the fleet lock, `qualification_provenance_files.go:117-128`). Record the receipt and a read-only `observe-qualification.sh` after the renewal, then stop per the row that applies (F.4: escalate, never redeliver; I.5: its row). Never resend the payload by itself |
 | F.4 finished with a CLI failure on REV_S (W3c: `helper probe rejected`, retirement admitted, no execution) | machine `running`/`resuming`, checkpoint `resume_retiring`, ownership rev 2 `resume_claimed`, holds kept; the node retries on its own | no settlement on REV_S (PR #544): the abandon teardown [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november), then the [re-freeze](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix). Never redeliver, never restart helper A |
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
@@ -4214,6 +4232,9 @@ The resumed window continues W3 on the **same** machine
     a resume (for example `resume_retiring` after a failed resume) or the
     transition history is unsettled. Those are recovery required, not
     suspended.
+  - `REV_S2` `49a1a075` and `REV_T2` include #541. From W3′ to W5 the second
+    rule applies, as the [REV_S2 node journal rule](#rev_s2-node-journal-rule)
+    states (G12 delta review, condition 3).
   - Node agent and helper must both include it. A node agent without it,
     talking to a helper with it, logs `invalid helper response` instead
     (its strict decoder rejects the new field); that is a deviation too.
@@ -4422,7 +4443,8 @@ W3c, W4 and W5 must all finish before it.
 settlement completes A.4 may show the running machine's lines; after E.4 the
 `helper probe rejected` lines of the **new** owner are the expected ones, as
 before. As above, that is true only on a release without the typed suspended
-lookup. REV_S `188b31a0` is such a release.
+lookup. REV_S `188b31a0` is such a release; `REV_S2` is not (the
+[REV_S2 node journal rule](#rev_s2-node-journal-rule) applies to the re-run).
 
 **Settlement (S.1–S.5), W3b's machine.** `M=af63683a885a11cfe24e99bbc239c1b1`,
 `CK=bd04633b65bb4f867418af627356ca3b`, `OWNER=8f361c2ee9ed1fe61c872cf6a80e5748`,
@@ -4704,7 +4726,7 @@ earlier section disagree, this section wins for the re-run.
 | --- | --- | --- | --- | --- |
 | 0 | **M-A** abandon teardown of the stuck install | new (this PR, its review, the pins PR with `TEARDOWN_SHA`, one lab window) | nothing below; it frees lab02 | review 2–4 h, pins 1 h, window 45–60 min |
 | 1 | **Product fix** (retained suspended session vs retirement prepare), with a test that starts from exactly what `Suspend` leaves (#544's reproduction turned into a regression test under v1 and v2) | new (separate delegate) | — | 0.5–1 day incl. review |
-| 1b | **Capture-retention fix** (the helper never prunes qualification captures and refuses the 257th, `qualification_provenance_files.go:106`) | new, **optional for REV_S2**: if it is not merged by the freeze, REV_S2 goes without it and the ceiling below applies | — | (separate) |
+| 1b | **Capture-retention fix** (the helper never prunes qualification captures and refuses the 257th, `qualification_provenance_files.go:106`) | new, **optional for REV_S2**: if it is not merged by the freeze, REV_S2 goes without it and the ceiling below applies. **Merged as #554 (`f140e13d`) before the freeze, so it is in REV_S2** ([REV_S2 time bound](#rev_s2-time-bound)) | — | (separate) |
 | 2 | **REV_S2** = the integration tip after (1) and, if ready, (1b) merge; frozen by commit SHA | new | 1 (1b) | 10 min |
 | 3 | **G12 delta review** `REV_S..REV_S2` (`docs/runbooks/m5-rev-s-review.md` gets a dated addendum, not a rewrite) | new, **delta only**: the 35 required merges and R1–R4/O1–O3 findings of the REV_S review carry over because REV_S is an ancestor of REV_S2 (verify with `git merge-base --is-ancestor 188b31a0 <REV_S2>`); the review covers every commit in `git log 188b31a0..<REV_S2>` that changes a release binary's sources (cmd/{control-plane,control-plane-recovery,node-agent,guest-agent,vmctl} and their dependency closure, `go.mod`/`go.sum`), reproduces the five release binaries' hashes twice, and states which binaries changed (expected: node-agent, vmctl and the CP if `internal/hostruntime`/`internal/serviceinstall`/`internal/machines` changed; guest-agent only if its closure changed) | 2 | 2–4 h |
 | 4 | **G9 REV_T2**: the same marker commit (`cmd/node-agent/build_marker.go`, #511's content) on top of REV_S2, and the audit. That is a separate dated document, [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md), not an addendum, because the first-pair audit's bytes (`ee2eec9e…`) are bound by the G3 install tests and the W1–W3b records. It holds `HELPER_A2`, `HELPER_B2`, the marker-only diff, the cold reproduction and the new `audit_evidence_sha256`. **Done:** #559, #562; `audit_evidence_sha256` = `baeb765090521e3765cabb91f76c2e9bb72ffb4fa73df46b122946a0cfb853e8` (commit `9992d12b`) | redo (the marker file is reused byte for byte; every hash is new) | 2 | 2–3 h incl. review |
@@ -4771,14 +4793,146 @@ parallel with 1–4.
   authority under the 2026-11-22 delegation for M5-H5/M5-H6. M5-H2 is re-given
   (step 5).
 
-### The 256-capture ceiling
+### Conditions of the G12 delta review (REV_S2)
 
-The helper refuses a new qualification capture once 256 exist and never
-prunes (#533 review). The captures live in the workspace on the lab
-filesystem, so **the count resets with W2′'s fresh image** (M-A removes the
-old store with the image, after archiving it). At W3c's rate (about 4.1 per
-hour; 84 captures 20 h after the W2 install) the ceiling is reached about
-**60 h after W2′'s D.7**: W2′ through W5 must then finish within about 2.5
-days, and every window's A records `captures_total`. **If the
-capture-retention fix (1b) is in REV_S2, the ceiling no longer applies**; the
-G12 delta review states which case holds.
+The G12 delta review approved `REV_S2` =
+`49a1a075f98e798b0024433520bb9ae8edbd7d59` **with conditions**
+([addendum](m5-rev-s-review.md#addendum-rev_s2-delta-review-2026-11-22),
+PR #563). None of them changes a release binary, so `REV_S2` stays frozen.
+This subsection is how the re-run meets conditions 1 and 3–5; condition 2 is
+step 7 (the addendum's D6 reuse list), and condition 6 (R5: the two
+`internal/m5purge` lock sites in the owner-lock guard's `nonOwnerLockSites`)
+is a test-only change that merges before W1′. Where an earlier section
+disagrees, this subsection wins from W1′ to W6.
+
+#### REV_S2 release bindings in the W1′ report
+
+The addendum's condition 1 (A2's rows, C.2's guest agent, and B2 differing from
+A2 only in `bin/node-agent`) is recorded **in the W1′ report**, as step 6
+says, never in either audit document (each stays at the bytes its
+`audit_evidence_sha256` hashes). Beyond step 6's `manifest_cmp` and
+node-agent check, the W1′ report has one table covering all five rows, filled from B.2's signed manifests and C.2's
+extraction on lab02:
+
+| Row | Required value | Release A2 (`REV_S2`) | Release B2 (`REV_T2`) |
+| --- | --- | --- | --- |
+| `bin/control-plane` | `beef175e029ecbe7be97f7c11f31acd123bb4e56e26bb6835e8717ea91790df2` | equal | equal to A2 |
+| `bin/control-plane-recovery` | `d155d526514e64d0e5e0dcda643c177b7107b291f69161ad7c87974d331f2cff` | equal | equal to A2 |
+| `bin/guest-agent` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` (also C.2's extracted file) | equal | equal to A2 |
+| `bin/node-agent` | A2: `HELPER_A2` = `c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f`; B2: `HELPER_B2` = `cc3de14f254317a8b78717aef11a3df4afbcfd62d3bcf3d026113b152571582e` | `HELPER_A2` | `HELPER_B2` (the only row that differs) |
+| `bin/vmctl` | `f911414748768bd09ec32cb5eb40e68f57689e7a216358397081fb77934826b1` | equal | equal to A2 |
+
+The report states the comparison as measured, not as "as expected": each
+signed row printed in full, and B.2's `m5_manifest_compare.py` of A2 against
+B2 with `differs` naming only `bin/node-agent` and the normalized supply-chain
+files, `helper_a`/`helper_b` equal to `HELPER_A2`/`HELPER_B2`, and
+`manifest_cmp=0`. Any row of A2 that differs from the required value, or any
+B2 row other than `bin/node-agent` that differs from A2's, is a W1′ stop
+before step 7 (a `bin/node-agent` mismatch stops the run as step 6 says). If only `bin/guest-agent` differs, the candidate is not reused:
+B.3 runs and the G16/G3 pins follow it ([what is reused](#what-is-reused-and-the-checks-that-allow-it)).
+
+**Policy value.** The re-run's `audit_evidence_sha256` is the one M5-H2,
+G9, [C](#c-helper-pair-audit-no-lab-access), I.1 and steps 4–6 above give:
+`baeb7650…` of [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md)
+(commit `9992d12b`). The value `25512ec7…` of an earlier #562 draft is void,
+and the first pair's `ee2eec9e…` is never used in the re-run.
+
+#### REV_S2 node journal rule
+
+`REV_S2` and `REV_T2` include the typed suspended lookup (#541). The helper
+answers the node lifecycle loop's read-only lookup of the **current,
+unclaimed** suspended source with a typed `suspended` object instead of 409,
+on helper A2 (which keeps the exited source session after E.4) and on any
+restarted helper. So, from W3′ to W5:
+
+- While the checkpoint is merely suspended (after E.4 and before F.3's claim:
+  `observe-ownership.sh` shows version 1, revision 1, `source_exited`, no
+  resume), a node journal line
+  `Runtime reconciliation incomplete … assignment <OWNER>: helper probe rejected`
+  for the source owner is a **deviation**: stop and report it (stop table).
+  The REV_S wording of [W3 resume from E.4](#w3-resume-from-e4-same-checkpoint-bd04633b)
+  and W3c ("expected and not a stop") does **not** apply to the re-run.
+- Once a resume has claimed the capture (F.3 on: `resume_claimed`,
+  `resume_retiring`), or the transition history is unsettled, the line is
+  expected and not a stop: that state is recovery required, not suspended.
+  Record it. After F.5 (`resume_retryable`, no resume) the helper may answer
+  the typed `suspended` state again, so the line may disappear in W4 and W5;
+  record which holds, and neither is a stop.
+- A different message, or the line for any assignment other than the source
+  owner, is a deviation at every step, as before.
+
+The evidence is the node journal lines that A.4 and every `observe-state.sh`
+call record. In W3′ the merely suspended interval is F.1–F.3, so F.1 takes one
+`observe-state.sh` (`"$E/state-f1"`) beside `observe-ownership.sh`; a resumed
+window that opens on a merely suspended source applies the rule at its A.4.
+
+#### REV_S2 capture-store check
+
+Under #554 every source binding scans the whole
+`<workspace>/qualification-provenance/` directory
+(`requireQualificationSourceWindow`). One record there that the helper cannot
+read strictly refuses F.4's retirement proof, I.2's transition evidence and
+the I.5 launch provenance (and ordinary resume recovery) with
+`ErrRecoveryRequired`. F.5's disposal binds no source capture, so it is not
+affected. It fails closed, and only the helper writes there, but the run must
+see a bad record before an irreversible step (G12 delta review, condition 4):
+
+- **Before F.4** (after the F.3 clear gate passed, before
+  `checkpoint-resume-retire`): `observe-qualification.sh "${OQ[@]}"` into
+  `"$E/qual-f4"`.
+- **Before I.2 and I.5**: a hand-run `observe-qualification.sh "${OQ[@]}"`
+  into `"$E/qual-i2"` just before the G14 driver's `run`. I.2–I.5 is one timed
+  chain and no hand-run step fits between I.4 and I.5, so this one check stands
+  for both. After the run, the driver's own S1 output
+  (`$E/chain/<run>/qga/observe-qualification/output.txt`) is checked the same
+  way and recorded; the driver itself checks none of these fields.
+
+Pass, besides the usual hand-run rules (`state=`, `database=`, `node_id=`,
+QGA exit 0, no `observation=refused`), all of:
+
+- the `provenance_dir` line is `kind=dir` (not `provenance_dir=unreadable`);
+- `unexpected_names=0` on the `provenance_entries=` line, and `unreadable=0`
+  on the `captures_total=` line;
+- **no** `captures_omitted_oldest=` line (only the newest 48 records are
+  printed; an omitted record is not shown, so the store is not proven);
+- every `capture challenge=…` line shows `uid=0 mode=600 nlink=1`,
+  `receipt_operation_matches=yes` and `canonical=yes`;
+- every `accepted challenge=…` line shows `uid=0 mode=600 nlink=1` and
+  `challenge_matches=yes`, and its continuation line
+  `generation_matches_capture=yes receipt_matches_capture=yes provenance_matches_capture=yes`.
+
+The two counters alone are not enough: the helper's scan
+(`readQualificationProvenanceMode`, `readQualificationAcceptanceMode`) also
+refuses a wrong owner, mode or link count, non-canonical bytes and an
+acceptance that does not match its capture, which the counters do not count.
+Anything else is a stop before the step (stop table). A capture without an
+acceptance (the renewal in flight) is not by itself a failure.
+
+**Known transient cause.** The helper writes a new capture outside the fleet
+lock: it creates `<id>.capture.json` with `O_EXCL` and then writes it
+(`qualification_provenance_files.go:117-128`). In that short window during a
+renewal the file is empty, so a source binding scanning at that moment refuses
+once (fail-closed), and an observation can show that capture as `unreadable`.
+This is a possible cause of a refused F.4 retirement proof or I.5 launch even
+after a clean check. It changes nothing, but it is still a stop: record the
+receipt and a read-only `observe-qualification.sh` taken after the renewal,
+follow the stop table, and never resend the payload. Whether the step is
+retried is a review decision.
+
+#### REV_S2 time bound
+
+This replaces the 256-capture ceiling and its "about 60 h after W2′'s D.7".
+
+- **The 256-capture ceiling does not apply to `REV_S2`** (nor to `REV_T2`, its
+  child): the capture-retention fix (#554, `f140e13d`, step 1b) is in it.
+  Before each renewal the helper prunes superseded, unreferenced captures and
+  keeps the source window of every checkpoint manifest on disk, so the E.4
+  source stays bindable through F.4 and I.2–I.5 (addendum D5). The cap at
+  `qualification_provenance_files.go:106` stays as the backstop.
+- **The next ceiling is the qualification lane journal**: 2048 entries, which
+  is 1024 renewals or about **10.3 days after W2′'s D.7**. The fix (#557) is not
+  in `REV_S2`. W2′ through W6 must therefore finish within about 10 days of
+  W2′'s D.7; a window that would end later is not started (escalate).
+- Every window's A still records `captures_total` (from A.4's
+  `observe-qualification.sh`). A count that grows without bound across windows
+  means the prune is not running: report it.
