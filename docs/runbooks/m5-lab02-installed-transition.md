@@ -4890,23 +4890,35 @@ see a bad record before an irreversible step (G12 delta review, condition 4):
 Pass, besides the usual hand-run rules (`state=`, `database=`, `node_id=`,
 QGA exit 0, no `observation=refused`), all of:
 
-- the `provenance_dir` line is `kind=dir` (not `provenance_dir=unreadable`);
+- the `provenance_dir` line is `uid=0 mode=700 kind=dir` (not
+  `provenance_dir=unreadable`; the helper refuses any other owner or mode of
+  the directory, `captureDirectory`);
 - `unexpected_names=0` on the `provenance_entries=` line, and `unreadable=0`
   on the `captures_total=` line;
 - **no** `captures_omitted_oldest=` line (only the newest 48 records are
   printed; an omitted record is not shown, so the store is not proven);
 - every `capture challenge=…` line shows `uid=0 mode=600 nlink=1`,
-  `receipt_operation_matches=yes` and `canonical=yes`;
-- every `accepted challenge=…` line shows `uid=0 mode=600 nlink=1` and
-  `challenge_matches=yes`, and its continuation line
+  `version=1`, `receipt_operation_matches=yes` and `canonical=yes`, and its
+  continuation line `lane_hash_matches_receipt=yes`;
+- every `accepted challenge=…` line shows `uid=0 mode=600 nlink=1`,
+  `version=1` and `challenge_matches=yes`, and its continuation line
   `generation_matches_capture=yes receipt_matches_capture=yes provenance_matches_capture=yes`.
 
 The two counters alone are not enough: the helper's scan
 (`readQualificationProvenanceMode`, `readQualificationAcceptanceMode`) also
-refuses a wrong owner, mode or link count, non-canonical bytes and an
+refuses a wrong owner, mode or link count, a version other than 1, a receipt
+whose generation is not the lane's hash, non-canonical bytes and an
 acceptance that does not match its capture, which the counters do not count.
 Anything else is a stop before the step (stop table). A capture without an
 acceptance (the renewal in flight) is not by itself a failure.
+
+The check is necessary, not sufficient. The helper also refuses what the
+observation does not print: a capture whose `root` names another workspace
+(device and inode, `qualificationWorkspacePin.matches`), the rest of
+`QualificationProvenance.Valid`, a non-canonical or over-4096-byte acceptance,
+and the acceptance's own validity. A refusal after a clean check is therefore
+possible for those causes too; the "refused with recovery required … after a
+clean capture-store check" stop row covers it.
 
 **Known transient cause.** The helper writes a new capture outside the fleet
 lock: it creates `<id>.capture.json` with `O_EXCL` and then writes it
