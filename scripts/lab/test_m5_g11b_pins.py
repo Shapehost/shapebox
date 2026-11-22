@@ -44,8 +44,8 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
-    'scripts/lab/m5_transition_chain.py': ('G14', 'f917bcd4'),               # #543 (H-K preflight)
-    'scripts/lab/test_m5_transition_chain.py': ('G14', 'f917bcd4'),
+    'scripts/lab/m5_transition_chain.py': ('G14', '91c85830'),               # #576 (W4 delivery revision)
+    'scripts/lab/test_m5_transition_chain.py': ('G14', '91c85830'),
     'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', 'f917bcd4'),
     'scripts/lab/testdata/m5_chain_fakes/fake_qga.py': ('G14', 'bc421e94'),   # #497
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
@@ -81,10 +81,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # The resume-event summary's three rows (#564) were filled at its merge 7b4d34b1 by REV_S2
 # step 7 (#567), which re-pinned the G3 tool and its test for release A2; its pins PR filled
 # those two rows at #567's merge d88f2923 (the new TOOL_SHA), so the set is empty again.
-# The W4 delivery revision (daemon workers versus the wrapper, 22 November) changed the G14 driver
-# (W3' "not pending" outputs count as measured) and its tests; their pins PR fills the two rows at
-# that PR's merge and empties the set again.
-AWAITING_PINS = frozenset({'scripts/lab/m5_transition_chain.py', 'scripts/lab/test_m5_transition_chain.py'})
+# The W4 delivery revision (#576, daemon workers versus the wrapper, 22 November) changed the G14
+# driver (W3' "not pending" outputs count as measured) and its tests; its pins PR filled the two rows
+# at #576's merge 91c85830, so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
