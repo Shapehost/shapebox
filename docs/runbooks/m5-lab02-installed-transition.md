@@ -4819,8 +4819,14 @@ audit stays at `ee2eec9e…`. `TestM5InstallInputsAreFrozen` required the live
 tool and its test to equal those copies byte for byte, which any step-7
 re-pin breaks. It now allows a difference only inside the two release-pin
 regions: the tool's constants block, and the test's `# ---- pins` section up
-to `# ---- capacity`. Each region must occur exactly once in both copies.
-Everything r4 checks in the tool's text lies outside those regions. The
+to `# ---- capacity`. Each region must occur exactly once in both copies. In
+the tool's block only pinned values and comments may differ: with comments
+dropped and every 64-hex or 8-hex value replaced by one token, both blocks
+must be the same lines, so the block cannot rebind any other constant. r4's
+text checks read the frozen tool with its block cut out, so they hold for the
+live tool byte for byte. (Review of #567: 19 mutations, the seven that the
+first form let through, such as an added `FS_LABEL = …` line inside the block,
+now fail.) The
 handoff and delivery tools must still equal their copies byte for byte. The
 W2′ install gets its own frozen copies and `Installation` in step 9.
 
@@ -4854,12 +4860,14 @@ placeholder or a first-pair value:
 | Where | Placeholder or name | Re-run value |
 | --- | --- | --- |
 | D.1–D.6 (G3) | `TOOL_SHA`, `TOOL8`, `S` | the G3 tool's row in the [pins table](#pins-of-the-committed-m5-files), `<pinned at merge>` until this step's pins PR; then `S=/opt/agents-cloud-lab/m5-install-<TOOL8>-<W2′ DAY>` |
-| D.6 `node-plan.sh` / `apply-verify`, F.0, F.4, F.5 (`NODE_SHA`) | `HELPER_A` | `HELPER_A2` `c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f` |
-| F.0 → every delivery before the handoff | `NODE_UNIT_A` | W2′'s value, from F.0's `node_unit_sha256` (not known before W2′) |
+| Mac variables (every window) | `RA`, `V` | `RA=~/.local/share/agents-cloud-tools/m3-release-49a1a075-20261122` (W1′ B.2), so `V=$RA/tools/vmctl-darwin`, built from `REV_S2`: `7fd838b79260db8c0e05c0e8d45bec44d691de6a4cb27e56cbfdeec6bc15c529` (W1′ report). `bin/vmctl` changed in `REV_S2`, so W1's `vmctl-darwin` `d95032db…` is never used in the re-run |
+| G14 chain configuration | `vmctl_sha256` | `7fd838b7…c529`, the `V` above |
+| D.6 `node-plan.sh` / `apply-verify`, F.0, F.4, F.5 (`NODE_SHA`), H.1, H.4, I.1 | `HELPER_A`, `<HELPER_A>` | `HELPER_A2` `c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f` |
+| F.0 → every delivery before the handoff; H.4 | `NODE_UNIT_A`; policy A (`67160d90…` was W2's) | W2′'s values: F.0's `node_unit_sha256`, and W2′'s `$I/artifact-policy-register.json` (not known before W2′) |
 | G7 delivery wrapper, handoff tool | `DT`, `HT` | unchanged: `ec0c3532…`, `407fc408…` (bytes reused, G12 D6) |
 | H.1 `handoff-stage.sh` | `REL_T`, `DAY_T`, `HELPER_A`, `HELPER_B` | `a10be53c`, `20261122`, `HELPER_A2`, `HELPER_B2` `cc3de14f254317a8b78717aef11a3df4afbcfd62d3bcf3d026113b152571582e`; release B2's node-agent is `/opt/agents-cloud-lab/release-m3-a10be53c-20261122/extracted/bin/node-agent` |
 | I.1 policy | `source_helper_sha256`, `target_helper_sha256`, `audit_evidence_sha256` | `HELPER_A2`, `HELPER_B2`, `baeb765090521e3765cabb91f76c2e9bb72ffb4fa73df46b122946a0cfb853e8` (never `ee2eec9e…`) |
-| G14 driver configuration (I.2–I.5), K deliveries (`NODE_SHA`) | `helper_b`, `HELPER_B` | `HELPER_B2`; `NODE_UNIT_B` from H |
+| H.2–H.4 (`<HELPER_B>`), G14 driver configuration (I.2–I.5), K deliveries (`NODE_SHA`) | `helper_b`, `HELPER_B`, `<HELPER_B>` | `HELPER_B2`; `NODE_UNIT_B` from H |
 | G14 driver embedded pins | `DELIVER_SHA256`, `OBSERVE_QUALIFICATION_SHA256` | unchanged: `7e20b288…`, `f3be11b7…`, equal to their rows (`test_m5_g11b_pins.py`) |
 | G16 minimal payloads, candidate | `CANDIDATE`, `AGENT` | unchanged (`candidate-aXSTmFd4`, `656c6a33…`); no B.3 |
 | Fresh-cycle and loopback pin tables (11 rows) | — | unchanged (G12 D6) |

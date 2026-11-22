@@ -32,9 +32,10 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	// where the REV_S2 re-freeze (runbook step 7) re-pinned the live G3 tool
 	// for release A2: there the live tool and its test may differ from the
 	// frozen copies only inside their release-pin regions (the tool's
-	// constants from PLACEHOLDER to GUEST_AGENT_SHA, the test's pins section).
-	// Everything r4 checks below is outside those regions, so it holds for
-	// the live tool too, and a changed tool still needs its own re-pin.
+	// constants from PLACEHOLDER to GUEST_AGENT_SHA, values and comments only;
+	// the test's pins section). Everything r4 checks below is read outside
+	// those regions, so it holds for the live tool too, and a changed tool
+	// still needs its own re-pin.
 	for name, repo := range map[string]string{"m5_lab02_install.py": "../../scripts/lab/m5_lab02_install.py", "test_m5_lab02_install.py": "../../scripts/lab/test_m5_lab02_install.py",
 		"checkpoint_transition_handoff.py": "../../scripts/lab/checkpoint_transition_handoff.py", "checkpoint_transition_delivery.py": "../../scripts/lab/checkpoint_transition_delivery.py"} {
 		b, err := os.ReadFile(repo)
@@ -42,11 +43,14 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 			t.Fatal(err)
 		}
 		live, frozen := string(b), read(name)
-		if region := m5RepinRegions[name]; region != nil && live != frozen {
-			l, lok := cutRegion(live, region)
-			f, fok := cutRegion(frozen, region)
+		if region := m5RepinRegions[name]; region.re != nil && live != frozen {
+			l, lblock, lok := cutRegion(live, region.re)
+			f, fblock, fok := cutRegion(frozen, region.re)
 			if !lok || !fok {
 				t.Fatalf("%s: the release-pin region is not exactly once in both the live and the frozen copy", name)
+			}
+			if region.valuesOnly && repinShape(lblock) != repinShape(fblock) {
+				t.Fatalf("%s: the release-pin region changes more than pinned values and comments", name)
 			}
 			live, frozen = l, f
 		}
@@ -57,7 +61,12 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 	if (len(in.M5.Pending) != 0) != strings.Contains(read("README.md"), "M5Spec.Pending") {
 		t.Fatal("the README must describe the pending values while any is pending")
 	}
-	tool := read("m5_lab02_install.py")
+	// What r4 checks below is read outside the release-pin region, so the
+	// live tool carries it byte for byte (the loop above).
+	tool, _, ok := cutRegion(read("m5_lab02_install.py"), m5RepinRegions["m5_lab02_install.py"].re)
+	if !ok {
+		t.Fatal("frozen G3 tool: no single release-pin region")
+	}
 	for _, want := range []string{
 		`journal('file', path, allocation='posix_fallocate', bytes=size)`,
 		`journal('mkfs', LAB_IMAGE, label=FS_LABEL, options='-K -m reflink=1,crc=1')`,
@@ -112,17 +121,43 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 }
 
 // m5RepinRegions: the only part of each re-pinned G3 file that may differ
-// from its frozen copy (REV_S2 re-freeze, runbook step 7).
-var m5RepinRegions = map[string]*regexp.Regexp{
-	"m5_lab02_install.py":      regexp.MustCompile(`(?ms)^PLACEHOLDER = '<pinned at merge>'\n.*?^GUEST_AGENT_SHA = [^\n]*\n`),
-	"test_m5_lab02_install.py": regexp.MustCompile(`(?ms)^# ---- pins -+\n.*?^# ---- capacity -+\n`),
+// from its frozen copy (REV_S2 re-freeze, runbook step 7). In the tool the
+// region may change only pinned values and comments (valuesOnly): a new
+// statement there could rebind a constant r4 checks above the region.
+var m5RepinRegions = map[string]struct {
+	re         *regexp.Regexp
+	valuesOnly bool
+}{
+	"m5_lab02_install.py":      {regexp.MustCompile(`(?ms)^PLACEHOLDER = '<pinned at merge>'\n.*?^GUEST_AGENT_SHA = [^\n]*\n`), true},
+	"test_m5_lab02_install.py": {regexp.MustCompile(`(?ms)^# ---- pins -+\n.*?^# ---- capacity -+\n`), false},
 }
 
-// cutRegion removes the one match of re from s; ok is false unless it matches exactly once.
-func cutRegion(s string, re *regexp.Regexp) (string, bool) {
+// cutRegion removes the one match of re from s and returns it as block; ok
+// is false unless it matches exactly once.
+func cutRegion(s string, re *regexp.Regexp) (rest, block string, ok bool) {
 	m := re.FindAllStringIndex(s, -1)
 	if len(m) != 1 {
-		return "", false
+		return "", "", false
 	}
-	return s[:m[0][0]] + s[m[0][1]:], true
+	return s[:m[0][0]] + s[m[0][1]:], s[m[0][0]:m[0][1]], true
+}
+
+// m5RepinValue: the values a release re-pin changes, a 64-hex digest or an
+// 8-digit revision prefix or day (the release version and directory name).
+var m5RepinValue = regexp.MustCompile(`[0-9a-f]{64}|[0-9a-f]{8}`)
+
+// repinShape is a release-pin block without its comments and blank lines,
+// every pinned value replaced by one token: two blocks of the same shape
+// assign the same names and keys in the same statements.
+func repinShape(block string) string {
+	var out []string
+	for _, line := range strings.Split(block, "\n") {
+		if i := strings.IndexByte(line, '#'); i >= 0 {
+			line = line[:i]
+		}
+		if line = strings.TrimRight(line, " "); line != "" {
+			out = append(out, m5RepinValue.ReplaceAllString(line, "<v>"))
+		}
+	}
+	return strings.Join(out, "\n")
 }
