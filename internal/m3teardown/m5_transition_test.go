@@ -58,11 +58,21 @@ func TestTransitionStateClassification(t *testing.T) {
 	}
 	// The spec r4 is built from must itself be settled and free of
 	// cancellations (the pin PR replaces its counts from W5).
-	if err := transitionSettled(InstallM520261120.M5.Transition); err != nil {
-		t.Fatal(err)
+	for _, in := range []*Installation{CurrentM5, InstallM520261120} {
+		if err := transitionSettled(in.M5.Transition); err != nil {
+			t.Fatal(in.Name, err)
+		}
+		if err := transitionCanceled(in.M5.Transition); err != nil {
+			t.Fatal(in.Name, err)
+		}
 	}
-	if err := transitionCanceled(InstallM520261120.M5.Transition); err != nil {
-		t.Fatal(err)
+	// The rerun's database is fresh: the first install's W3b checkpoint and
+	// resume attempt are not in it, and nothing else differs.
+	d := m5SuccessTransition
+	d.Checkpoints--
+	d.ResumeAttempts--
+	if m5RerunSuccessTransition != d {
+		t.Fatalf("rerun success path %+v, want the first install's less W3b's rows %+v", m5RerunSuccessTransition, d)
 	}
 }
 

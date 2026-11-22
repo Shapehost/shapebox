@@ -570,7 +570,7 @@ func TestM5ApplyResumesAfterCrash(t *testing.T) {
 		"lab-archive:after-file:service-agent/identity.json", "lab-archive:before-rename", "lab-unmount:before",
 		"lab-unmount:after", "lab-detach:after", "lab-image:after-unlink",
 		"lab-dirs:after-remove:IMAGE_DIR", "lab-dirs:after-remove:MOUNT_POINT",
-		"anchor:before-rename:" + DataRoot + "/.recovery-m5-20261120",
+		"anchor:before-rename:" + DataRoot + "/.recovery-" + CurrentM5.Name,
 	} {
 		t.Run(point, func(t *testing.T) {
 			mf := newM5Fixture(t)
@@ -651,7 +651,7 @@ func TestM5LabStepsRefuse(t *testing.T) {
 		mf := newM5Fixture(t)
 		sha := mf.mustPlan()
 		mf.env.Fault = func(p string) error {
-			if p == "anchor:before-rename:"+DataRoot+"/.recovery-m5-20261120" {
+			if p == "anchor:before-rename:"+DataRoot+"/.recovery-"+CurrentM5.Name {
 				mf.file(labMount()+"/workspace/late.json", "{}", 0o600)
 			}
 			return nil

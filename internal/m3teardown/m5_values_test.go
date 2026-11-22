@@ -10,12 +10,56 @@ import (
 	"testing"
 )
 
-// TestM5PendingValuesAreTheOnlyStandIns: every value a later window gives is
-// listed in M5Spec.Pending and holds a stand-in; no other value does, and no
-// value is left from the synthetic draft. The r4 pin PR is complete exactly
-// when Pending is empty and this test still passes.
+// TestM5PendingValuesAreTheOnlyStandIns: for each M5 installation, every
+// value a later window gives is listed in M5Spec.Pending and holds a
+// stand-in. No other value does, and no value is left from the synthetic
+// draft. The r4 pin PR is complete exactly when the bound installation's
+// Pending is empty and this test still passes. The first install
+// (InstallM520261120) is a record that is never pinned. Its pending set stays
+// as it was.
 func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
-	in := InstallM520261120
+	byInstall := map[*Installation]map[string]bool{}
+	for _, c := range []struct {
+		in         *Installation
+		transition TransitionState
+		// The only fields that may be pending: what the later windows give.
+		// The pin PR only removes entries.
+		allowed []string
+	}{
+		{InstallM520261120, m5SuccessTransition, []string{"M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256", "M5.HandoffStage", "M5.HandoffWork",
+			"M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}},
+		// The W2′ reinstall: W3′ also gives the re-sealed delivery stage.
+		{InstallM520261122, m5RerunSuccessTransition, []string{"M5.DeliveryStage", "M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256", "M5.HandoffStage", "M5.HandoffWork",
+			"M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}},
+	} {
+		t.Run(c.in.Name, func(t *testing.T) {
+			byInstall[c.in] = checkPendingStandIns(t, c.in, c.transition, c.allowed)
+		})
+	}
+	used := map[string]bool{}
+	for _, u := range byInstall {
+		for v := range u {
+			used[v] = true
+		}
+	}
+	for v, tag := range standIns {
+		if !used[v] {
+			t.Errorf("stand-in %s (%q) is no longer used: remove it", tag, v)
+		}
+	}
+	// The two installations never share a stand-in, so filling one never
+	// hides the other's.
+	for v := range byInstall[InstallM520261120] {
+		if byInstall[InstallM520261122][v] {
+			t.Errorf("stand-in %q (%s) is used by both installations", v, standIns[v])
+		}
+	}
+}
+
+// checkPendingStandIns checks one installation's pending list against its
+// stand-ins and returns the stand-in values it uses.
+func checkPendingStandIns(t *testing.T, in *Installation, transition TransitionState, allowed []string) map[string]bool {
+	t.Helper()
 	pending := map[string]bool{}
 	for _, p := range in.M5.Pending {
 		if pending[p.Field] || p.Window == "" || p.Source == "" {
@@ -45,11 +89,6 @@ func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
 			t.Errorf("%s is listed as pending but holds %q, not a stand-in: drop it from Pending", path, v)
 		}
 	}
-	for v, tag := range standIns {
-		if !used[v] {
-			t.Errorf("stand-in %s (%q) is no longer used: remove it", tag, v)
-		}
-	}
 	for field := range pending {
 		if field == "M5.Transition" {
 			continue
@@ -61,27 +100,24 @@ func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
 	// The counts are pending as a whole while they are the runbook's
 	// expected success path; the pin PR replaces them with W5's observed
 	// counts and drops the entry.
-	if pending["M5.Transition"] && in.M5.Transition != m5SuccessTransition {
+	if pending["M5.Transition"] && in.M5.Transition != transition {
 		t.Errorf("M5.Transition is pending but is not the expected success path: %+v", in.M5.Transition)
 	}
-	// FaultSettled is observed (W3b); the proof's record is W3c's.
+	// The proof's G4 checkpoint and owner come from the same record.
 	if pending["M5.FaultCheckpoint"] != pending["M5.FaultOwner"] {
-		t.Error("the proof's G4 checkpoint and owner come from the same W3c record")
+		t.Error("the proof's G4 checkpoint and owner come from the same record")
 	}
-	want := []string{"M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256", "M5.HandoffStage", "M5.HandoffWork",
-		"M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}
 	got := make([]string, 0, len(pending))
 	for f := range pending {
 		got = append(got, f)
 	}
 	sort.Strings(got)
-	// Before the pin PR the pending set is exactly what W3c-W5 give; the pin
-	// PR only removes entries.
 	for _, f := range got {
-		if !contains(want, f) {
-			t.Errorf("%s became pending: W2/W3b values are recorded, never pending again", f)
+		if !contains(allowed, f) {
+			t.Errorf("%s became pending: recorded values are never pending again", f)
 		}
 	}
+	return used
 }
 
 func contains(list []string, v string) bool {
@@ -182,7 +218,8 @@ func TestM5RecordedValues(t *testing.T) {
 }
 
 // TestM5PinChecklistNamesEveryPendingValue: runbook M.0's r4 pin PR checklist
-// names every pending field, so the post-W5 PR is mechanical.
+// names every pending field of the bound installation (CurrentM5), so the
+// post-W5 PR is mechanical.
 func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 	b, err := os.ReadFile("../../docs/runbooks/m5-lab02-installed-transition.md")
 	if err != nil {
@@ -198,7 +235,7 @@ func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 		t.Fatal("checklist section not terminated")
 	}
 	list := text[i : i+1+j]
-	for _, p := range InstallM520261120.M5.Pending {
+	for _, p := range CurrentM5.M5.Pending {
 		if !strings.Contains(list, "`"+p.Field+"`") {
 			t.Errorf("checklist omits %s", p.Field)
 		}
@@ -210,8 +247,25 @@ func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 // is left (the runtime guard does not rely on the pin PR's tests having run).
 // Both refuse before touching the host or the state directory: the Env has
 // no Host, and its empty Root stays empty (a guard that let them on would
-// fail on the nil Host or write only under that directory).
+// fail on the nil Host or write only under that directory). It holds for the
+// bound W2′ installation and for the first install's record.
 func TestM5UnpinnedRefusesAtPlanAndApply(t *testing.T) {
+	for _, c := range []struct {
+		in *Installation
+		// the plan refusal with Pending as recorded, and the sorted
+		// stand-in fields once Pending is emptied
+		pending, standIns string
+	}{
+		{InstallM520261122, "still pending (M5.DeliveryStage, M5.FaultCheckpoint, M5.FaultOwner, ",
+			"M5.DeliveryStage, M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins"},
+		{InstallM520261120, "still pending (M5.FaultCheckpoint, M5.FaultOwner, ",
+			"M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins"},
+	} {
+		t.Run(c.in.Name, func(t *testing.T) { checkUnpinnedRefuses(t, c.in, c.pending, c.standIns) })
+	}
+}
+
+func checkUnpinnedRefuses(t *testing.T, base *Installation, pendingErr, standInErr string) {
 	ctx := context.Background()
 	root := t.TempDir()
 	refuse := func(want string) {
@@ -226,32 +280,42 @@ func TestM5UnpinnedRefusesAtPlanAndApply(t *testing.T) {
 			t.Fatalf("plan or apply wrote %v", left)
 		}
 	}
-	useInstall(t, InstallM520261120)
-	if len(InstallM520261120.M5.Pending) == 0 {
+	useInstall(t, base)
+	if len(base.M5.Pending) == 0 {
 		t.Skip("pinned installation")
 	}
-	refuse("still pending (M5.FaultCheckpoint, M5.FaultOwner, ")
+	refuse(pendingErr)
 
 	// Pending emptied, values left: every stand-in field is named.
-	in := *InstallM520261120
+	in := *base
 	spec := *in.M5
 	spec.Pending = nil
 	in.M5 = &spec
 	useInstall(t, &in)
-	refuse("M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins")
+	refuse(standInErr)
 
 	// One stand-in left among filled values is enough.
 	spec.FaultCheckpoint, spec.FaultOwner = strings.Repeat("1", 32), strings.Repeat("2", 32)
 	spec.HandoffStage, spec.HandoffWork = LabRoot+"/m5-handoff-407fc408-20261123", "handoff"
 	spec.HandoffConfigSHA256, spec.HandoffReceiptSHA256 = strings.Repeat("3", 64), strings.Repeat("4", 64)
 	spec.TargetNodeUnitSHA256, spec.TargetHelperUnitSHA256 = strings.Repeat("5", 64), strings.Repeat("6", 64)
+	if _, ok := standIns[spec.DeliveryStage]; ok {
+		spec.DeliveryStage = LabRoot + "/m5-delivery-ec0c3532-20261123"
+	}
 	if got := standInFields(&in); !reflect.DeepEqual(got, []string{"M5.TargetPreflightSHA256"}) {
 		t.Fatalf("stand-ins left %v", got)
 	}
 	refuse("M5.TargetPreflightSHA256 still hold stand-ins")
 
-	// All filled: the guard passes (plan then goes on to its own checks).
+	// Only the delivery stage left (W2′: W3′ gives it).
 	spec.TargetPreflightSHA256 = strings.Repeat("7", 64)
+	if base == InstallM520261122 {
+		spec.DeliveryStage = base.M5.DeliveryStage
+		refuse("M5.DeliveryStage still hold stand-ins")
+		spec.DeliveryStage = LabRoot + "/m5-delivery-ec0c3532-20261123"
+	}
+
+	// All filled: the guard passes (plan then goes on to its own checks).
 	if err := m5Unpinned(); err != nil {
 		t.Fatalf("pinned spec refused: %v", err)
 	}
