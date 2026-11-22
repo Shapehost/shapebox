@@ -7,10 +7,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // m5AbandonFixture is the M5 fixture in the W3c-stuck shape: no handoff,
@@ -39,10 +43,15 @@ func newM5AbandonFixture(t *testing.T) *m5AbandonFixture {
 	}
 	useM5Abandon(t)
 	f := newFixtureCP(t, labCPID)
+	// This boot's misc table: the fixture jail's userfaultfd is 10:124.
+	oldMisc := procMisc
+	procMisc = filepath.Join(t.TempDir(), "misc")
+	t.Cleanup(func() { procMisc = oldMisc })
 	s := selected.M5
 	a := s.Abandon
 	mf := &m5Fixture{fixture: f, spec: s, installed: map[string]string{}, target: map[string]string{}}
 	af := &m5AbandonFixture{m5Fixture: mf, a: a, ws: labMount() + "/" + workspaceRel}
+	af.misc(" 57 memory_bandwidth\n124 userfaultfd\n183 hw_random\n236 device-mapper\n")
 	af.owner = af.ws + "/fleet/" + a.Owner
 	// Release A is what the fixture installed and still runs (no handoff).
 	s.HelperA = NodeAgentSHA256
@@ -112,6 +121,10 @@ func newM5AbandonFixture(t *testing.T) *m5AbandonFixture {
 
 // writeOwner writes the abandoned owner's tree as ownership-f4post listed it,
 // and the two routing records, binding the two pinned hashes to the bytes.
+// The source run's persistent-disks directory is the real layout a launched,
+// then suspended, run leaves (persistent_linux.go, checkpoint_backend_linux.go;
+// the M-A directory sizes: firecracker, jailer, jails), with the jail's
+// stale sockets and device nodes (writeJail).
 func (af *m5AbandonFixture) writeOwner() {
 	f, a, w := af.fixture, af.a, af.owner
 	for _, d := range []string{w, w + "/checkpoint-artifacts", w + "/checkpoint-artifacts/" + a.Checkpoint, w + "/checkpoint-captures", w + "/checkpoint-captures/" + a.Checkpoint,
@@ -120,15 +133,27 @@ func (af *m5AbandonFixture) writeOwner() {
 	}
 	a.OwnershipFileSHA256 = f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+".ownership.json", `{"version":1,"phase":"resume_claimed","revision":2}`+"\n", 0o600)
 	a.ManifestSHA256 = f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+"/manifest.json", `{"checkpoint_id":"`+a.Checkpoint+`"}`, 0o600)
+	// The checkpoint's artifacts, in the store and in the capture, as the
+	// manifest binds them (fixture bytes); state.bin is archived.
+	a.Artifacts = map[string]AbandonArtifact{}
+	for _, n := range []string{"root.ext4", "data.ext4", "memory.bin", "state.bin"} {
+		body := "checkpoint " + n
+		for _, dir := range []string{"checkpoint-artifacts", "checkpoint-captures"} {
+			f.file(w+"/"+dir+"/"+a.Checkpoint+"/"+n, body, 0o600)
+		}
+		if n != "state.bin" {
+			a.Artifacts[n] = AbandonArtifact{Bytes: int64(len(body)), SHA256: digest([]byte(body))}
+		}
+	}
 	f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+".provenance.json", "{}", 0o600)
 	f.file(w+"/persistent/"+a.Owner+".intent.json", "{}", 0o600)
 	f.file(w+"/persistent/"+a.Owner+".started.json", "{}", 0o600)
 	f.file(w+"/persistent-checkpoints/"+a.SuspendOp+".suspend-intent.json", "{}", 0o600)
 	f.file(w+"/persistent-checkpoints/"+a.SuspendOp+".suspended.json", "{}", 0o600)
 	f.file(w+"/persistent-checkpoints/"+a.ResumeOp+".resume-intent.json", "{}", 0o600)
-	f.file(w+"/persistent-disks/"+a.Owner+"/root.ext4", "retained source disk", 0o600)
 	f.file(w+"/persistent-ownership/"+a.Owner+".prepared.json", "{}", 0o600)
 	f.file(w+"/persistent-ownership/"+a.Owner+".launched.json", "{}", 0o600)
+	af.writeJail()
 	for _, op := range []string{a.Owner, a.ResumeOp} {
 		f.file(af.ws+"/fleet/"+op+".json", `{"version":1,"owner":"`+a.Owner+`","operation_id":"`+op+`"}`, 0o600)
 	}
@@ -136,6 +161,107 @@ func (af *m5AbandonFixture) writeOwner() {
 	for _, n := range []string{".intent.json", ".active.json", ".released.json"} {
 		f.file(af.ws+"/persistent-network/"+a.Owner+n, "{}", 0o600)
 	}
+}
+
+// jailUID is the runtime UID/GID of the abandoned run (the M5 cold launch
+// diagnostic's jail was 200002).
+const jailUID = 200002
+
+// jail is the abandoned run's jail root (fixture logical path).
+func (af *m5AbandonFixture) jail() string {
+	return labMount() + "/" + abandonJail(workspaceRel+"/fleet", af.a)
+}
+
+// writeJail writes the source run's work directory and jail as the jailer
+// and Firecracker leave them after the VMM exited (the M5 cold launch
+// diagnostic's tree, docs/reports/evidence/m5-cold-launch-recovery): root
+// 0555 binaries beside root:helper 0700 jail directories, the runtime-owned
+// jail root with its disks, kernel and copied VMM, the root-written pid
+// file, the stale API and vsock sockets and the four device nodes.
+func (af *m5AbandonFixture) writeJail() {
+	f, a := af.fixture, af.a
+	work := af.owner + "/persistent-disks/" + a.Owner
+	f.file(work+"/firecracker", "firecracker", 0o555)
+	f.file(work+"/jailer", "jailer", 0o555)
+	for _, d := range []string{work + "/jails", work + "/jails/firecracker", work + "/jails/firecracker/" + a.Owner} {
+		f.dir(d, 0o700)
+		f.chown(d, 0, NodeGID)
+	}
+	j := af.jail()
+	for _, d := range []string{j, j + "/dev", j + "/dev/net", j + "/run"} {
+		f.dir(d, 0o700)
+		f.chown(d, jailUID, jailUID)
+	}
+	for n, mode := range map[string]os.FileMode{"vmlinux": 0o600, "initrd": 0o600, "root.ext4": 0o600, "data.ext4": 0o600, "firecracker": 0o500} {
+		body := "jail " + n
+		if n == "root.ext4" || n == "data.ext4" {
+			// The paused guest's disks are what the capture cloned.
+			body = "checkpoint " + n
+		}
+		f.file(j+"/"+n, body, mode)
+		f.chown(j+"/"+n, jailUID, jailUID)
+	}
+	f.file(j+"/firecracker.pid", "130103", 0o600)
+	f.chown(j+"/firecracker.pid", 0, NodeGID)
+	for _, n := range []string{"api.socket", "vsock.sock"} {
+		af.staleSocket(j + "/" + n)
+	}
+	for n, dev := range map[string][2]uint32{"dev/kvm": {10, 232}, "dev/net/tun": {10, 200}, "dev/urandom": {1, 9}, "dev/userfaultfd": {10, 124}} {
+		af.device(j+"/"+n, unix.S_IFCHR, dev[0], dev[1], 0o600, jailUID)
+	}
+}
+
+// bindSocket binds a stream socket at the fixture path (through an O_PATH
+// handle on its directory: the path exceeds sun_path) and listens.
+func (af *m5AbandonFixture) bindSocket(p string, uid int) int {
+	af.t.Helper()
+	dir := af.env.path(filepath.Dir(p))
+	dfd, err := unix.Open(dir, unix.O_PATH|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		af.t.Fatal(err)
+	}
+	defer unix.Close(dfd)
+	s, err := unix.Socket(unix.AF_UNIX, unix.SOCK_STREAM|unix.SOCK_CLOEXEC, 0)
+	if err != nil {
+		af.t.Fatal(err)
+	}
+	if err = unix.Bind(s, &unix.SockaddrUnix{Name: fmt.Sprintf("/proc/self/fd/%d/%s", dfd, filepath.Base(p))}); err != nil {
+		af.t.Fatal(err)
+	}
+	if err = unix.Listen(s, 8); err != nil {
+		af.t.Fatal(err)
+	}
+	if err = os.Chmod(af.env.path(p), 0o700); err != nil {
+		af.t.Fatal(err)
+	}
+	af.chown(p, uid, uid)
+	return s
+}
+
+// staleSocket leaves a socket file whose listener has closed (what a
+// stopped VMM leaves).
+func (af *m5AbandonFixture) staleSocket(p string) {
+	unix.Close(af.bindSocket(p, jailUID))
+}
+
+// misc replaces this boot's /proc/misc.
+func (af *m5AbandonFixture) misc(table string) {
+	af.t.Helper()
+	if err := os.WriteFile(procMisc, []byte(table), 0o600); err != nil {
+		af.t.Fatal(err)
+	}
+}
+
+func (af *m5AbandonFixture) device(p string, kind uint32, major, minor uint32, mode uint32, uid int) {
+	af.t.Helper()
+	os.Remove(af.env.path(p))
+	if err := unix.Mknod(af.env.path(p), kind|mode, int(unix.Mkdev(major, minor))); err != nil {
+		af.t.Fatal(err)
+	}
+	if err := os.Chmod(af.env.path(p), os.FileMode(mode)); err != nil {
+		af.t.Fatal(err)
+	}
+	af.chown(p, uid, uid)
 }
 
 func (af *m5AbandonFixture) mustPlanAbandon() string {
@@ -184,11 +310,12 @@ func TestM5AbandonEndToEnd(t *testing.T) {
 	if err != nil || !bytes.Equal(got, ownership) {
 		t.Fatal("ownership record not archived", err)
 	}
-	for _, rel := range []string{a.Owner + ".json", a.ResumeOp + ".json", a.Owner + "/persistent-disks/" + a.Owner + "/root.ext4", a.Owner + "/persistent-checkpoints/" + a.ResumeOp + ".resume-intent.json"} {
+	for _, rel := range []string{a.Owner + ".json", a.ResumeOp + ".json", a.Owner + "/persistent-checkpoints/" + a.ResumeOp + ".resume-intent.json"} {
 		if ok, _ := exists(af.env.path(q + "/" + rel)); !ok {
 			t.Fatalf("archive lacks quarantined %s", rel)
 		}
 	}
+	checkAbandonArchive(t, af, m, r)
 	if ok, _ := exists(af.env.path(labArchiveTarget() + "/" + workspaceRel + "/fleet/" + a.Owner)); ok {
 		t.Fatal("the abandoned owner is still in the archived workspace")
 	}
@@ -539,8 +666,15 @@ func TestM5AbandonInstallationValues(t *testing.T) {
 		CheckpointMiB: 10944, ResumeOp: "6985f4241a0e256094551710fd324223", Retirement: "bab47c9f9ac7a9340cdb53205c7eb508",
 		RetirementCommandSHA: "8a10fe3acbd785398fa7c56d27ccb0b49aeac27dcb3ee43673860ffe0799166d", Owner: "a65ea46dedfccf296f11b17457b31699",
 		OwnershipFileSHA256: "ef7d12d16f591c7e9c623eba1fe0f45e5e057bf0a5c7636544bed20ccdd5aa10",
-		ManifestSHA256:      "43e2e431d41ab87e83889e2e2111460d56bcc9ab3ade4754f052205ea847ed63", Quarantine: "abandoned-w3c-f4"}
-	if *a != want {
+		ManifestSHA256:      "43e2e431d41ab87e83889e2e2111460d56bcc9ab3ade4754f052205ea847ed63", Quarantine: "abandoned-w3c-f4",
+		// checkpoint-f4post.json, the manifest's artifacts (state.bin
+		// 14668 B c3dd0ec6… is archived, not bound here).
+		Artifacts: map[string]AbandonArtifact{
+			"root.ext4":  {2147483648, "601176a9d1309e6d3b9dc6f82ce605afd9f2d376ac4956e1c31df73aa4732abd"},
+			"data.ext4":  {1073741824, "1e2dd13f58cbf36cfb02506ceaa4f24f2cd1e8ee1256782cfac345dcb023e406"},
+			"memory.bin": {536870912, "965774131f20ca1b29036266ea61588605eb4a0407d240e83f86752237a0ecb1"},
+		}}
+	if !reflect.DeepEqual(*a, want) {
 		t.Fatalf("abandon values\n got %+v\nwant %+v", *a, want)
 	}
 	if a.Node != in.ReservedNodeID {

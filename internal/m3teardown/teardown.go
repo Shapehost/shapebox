@@ -499,6 +499,17 @@ func (e *Env) liveServices(ctx context.Context, ids map[string]ServiceIdentity, 
 	return allowed, nil
 }
 
+// forwardSessionHint names the known cause of a process in the forwarding
+// account's session cgroup: an operator's control-plane tunnel (M-A, 22
+// November: the sshd of the tunnel opened for the revoke). The refusal
+// stands; the hint only says which session to close.
+func forwardSessionHint(p Process) string {
+	if !cgroupUnder(p.Cgroup, fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)) {
+		return ""
+	}
+	return fmt.Sprintf(" (a session of the forwarding account %s: an operator's control-plane tunnel is still open; close it and see 0 established SSH sessions before plan or apply)", ForwardUser)
+}
+
 // processGuard refuses every installation-related process other than the
 // exact main processes of the still-running installation services.
 func (e *Env) processGuard(allowed map[int]uint64) error {
@@ -524,7 +535,7 @@ func (e *Env) processGuard(allowed map[int]uint64) error {
 			continue
 		}
 		if r := ownedReason(p, ancestors[p.PID], e.cpAccount()); r != "" {
-			return fmt.Errorf("refusing owned or unexpected process %d (%s): %s", p.PID, filepath.Base(p.Exe), r)
+			return fmt.Errorf("refusing owned or unexpected process %d (%s): %s%s", p.PID, filepath.Base(p.Exe), r, forwardSessionHint(p))
 		}
 	}
 	return nil

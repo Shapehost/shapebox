@@ -460,7 +460,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 		return "", nil, errors.New("control plane is not listening on its port")
 	}
 	if _, residue, err := e.Host.CgroupResidue(fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)); err != nil || residue {
-		return "", nil, errors.New("forwarding account session remains")
+		return "", nil, fmt.Errorf("forwarding account session remains (%s: close any operator control-plane tunnel and see 0 established SSH sessions first)", ForwardUser)
 	}
 	if ok, err := exists(e.path(fmt.Sprintf("/run/user/%d", ForwardUID))); err != nil || ok {
 		return "", nil, errors.New("forwarding account runtime directory remains")

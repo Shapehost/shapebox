@@ -37,6 +37,9 @@ type LabArchive struct {
 	Bytes           int64             `json:"bytes"`
 	InventorySHA256 string            `json:"inventory_sha256"`
 	VerifiedInPlace map[string]string `json:"verified_not_copied"`
+	// SpecialNotCopied are the abandon mode's admitted special files (a
+	// socket or device node has no content); none on the success path.
+	SpecialNotCopied []SpecialFile `json:"special_files_not_copied,omitempty"`
 }
 
 // M5Receipt is the r4 part of the teardown receipt.
@@ -76,8 +79,7 @@ func labSkipped() map[string]string {
 	return map[string]string{c + "/root.ext4": m5().RootSHA256, c + "/data.ext4": m5().DataSHA256}
 }
 
-func normalizeLab(inv Inventory) map[string]labNormal {
-	skip := labSkipped()
+func normalizeLab(inv Inventory, skip map[string]string) map[string]labNormal {
 	out := map[string]labNormal{}
 	for k, r := range inv {
 		if _, ok := skip[k]; ok {
@@ -88,7 +90,9 @@ func normalizeLab(inv Inventory) map[string]labNormal {
 	return out
 }
 
-func labInventoryDigest(inv Inventory) string { return digest(canonical(normalizeLab(inv))) }
+func labInventoryDigest(inv Inventory, skip map[string]string) string {
+	return digest(canonical(normalizeLab(inv, skip)))
+}
 
 // planNetworkJournal is the plan inventory of the forwarding journal: an
 // entry for M3, the lab filesystem subtree for M5.
@@ -174,16 +178,28 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 	var rec LabArchive
 	target, partial := labArchiveTarget(), labArchivePartial()
 	inv := settled[labMount()]
+	if inv == nil {
+		return rec, errors.New("no settled lab filesystem inventory")
+	}
+	// The pinned candidate images and the abandoned owner's guest images
+	// are verified in place, never copied.
+	skip, err := labInPlace(inv, m.M5.LabFS)
+	if err != nil {
+		return rec, err
+	}
+	if err = inPlaceAsPlanned(skip, m); err != nil {
+		return rec, err
+	}
 	verify := func() (LabArchive, error) {
 		got, err := e.inventory(target, e.labPolicy(), false)
 		if err != nil {
 			return LabArchive{}, err
 		}
-		if !reflect.DeepEqual(normalizeLab(got), normalizeLab(inv)) {
+		if !reflect.DeepEqual(normalizeLab(got, skip), normalizeLab(inv, skip)) {
 			return LabArchive{}, errors.New("lab filesystem archive differs from the settled lab filesystem")
 		}
-		out := LabArchive{Target: target, InventorySHA256: labInventoryDigest(got), VerifiedInPlace: labSkipped()}
-		for k, r := range normalizeLab(got) {
+		out := LabArchive{Target: target, InventorySHA256: labInventoryDigest(got, skip), VerifiedInPlace: skip, SpecialNotCopied: archivedSpecials(m)}
+		for k, r := range normalizeLab(got, skip) {
 			switch {
 			case k == ".":
 			case r.Kind == "dir":
@@ -208,9 +224,6 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 		}
 		return rec, nil
 	}
-	if inv == nil {
-		return rec, errors.New("no settled lab filesystem inventory")
-	}
 	if err := e.requireDone(sha, m5BeforeLabArchive(), stepAnchors); err != nil {
 		return rec, err
 	}
@@ -220,19 +233,19 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 	if err := e.requireStoppedUnits(ctx); err != nil {
 		return rec, err
 	}
-	live, err := e.inventory(labMount(), e.labPolicy(), false)
+	live, _, err := e.labInventory(m.M5.Abandon)
 	if err != nil {
 		return rec, err
 	}
 	if !reflect.DeepEqual(live, inv) {
 		return rec, errors.New("lab filesystem changed since the services settled")
 	}
-	for k, want := range labSkipped() {
+	for k, want := range skip {
 		if inv[k].SHA256 != want {
 			return rec, fmt.Errorf("pinned lab image differs: %s", k)
 		}
 	}
-	binding := map[string]string{"source": labMount(), "target": target, "inventory_sha256": labInventoryDigest(inv)}
+	binding := map[string]string{"source": labMount(), "target": target, "inventory_sha256": labInventoryDigest(inv, skip)}
 	if err = e.writeStep(stepLabArchive, "intent", sha, binding, true); err != nil {
 		return rec, err
 	}
@@ -251,7 +264,7 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 				return rec, err
 			}
 		}
-		if err = e.copyLab(inv, partial); err != nil {
+		if err = e.copyLab(inv, partial, skip); err != nil {
 			return rec, err
 		}
 		if err = e.fault("lab-archive:before-rename"); err != nil {
@@ -272,8 +285,7 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 
 // copyLab copies every settled path except the pinned images, with the
 // recorded owner and mode, each file fsynced and hashed on the way.
-func (e *Env) copyLab(inv Inventory, dst string) error {
-	skip := labSkipped()
+func (e *Env) copyLab(inv Inventory, dst string, skip map[string]string) error {
 	keys := make([]string, 0, len(inv))
 	for k := range inv {
 		if _, ok := skip[k]; !ok {

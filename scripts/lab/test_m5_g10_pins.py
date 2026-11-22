@@ -11,6 +11,12 @@ teardown payloads to lab02 against these pins:
   `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
 - the G10 gap row and M-A.0 name the merge and the binary.
 
+While AWAITING is true (a merged r4 change whose pins PR has not merged yet,
+such as the abandon special-file revision after the 22 November M-A refusal),
+all five rows and both payloads' `TEARDOWN_SHA` must be `<pinned at merge>`:
+no window stages r4 until its pins PR fills them, sets AWAITING to false and
+names the new merge and binary below.
+
 The test is its own file so that pinning does not change any pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
 """
@@ -26,6 +32,12 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 
+# The r4 revision after the M-A refusal (stopped Firecracker jail special
+# files, verified-in-place guest images, the collected node unit, WHAT=replace)
+# awaits its pins PR, which fills the rows, sets this false and updates the two
+# values below (the last filled ones: #546's merge and its binary).
+AWAITING = True
+PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '7ae019d7'  # #546's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = '1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
@@ -61,8 +73,21 @@ def embedded(root, path):
     return found[0]
 
 
+def check_awaiting(text, root):
+    """Raise AssertionError unless every G10 row and both payload pins are the placeholder."""
+    rows = g10_rows(text)
+    for name, value in sorted(rows.items()):
+        if value != PLACEHOLDER:
+            raise AssertionError('%s: filled while AWAITING; the pins PR sets AWAITING false' % name)
+    for path in PAYLOADS:
+        if embedded(root, path) != PLACEHOLDER:
+            raise AssertionError('%s: TEARDOWN_SHA filled while AWAITING' % path)
+
+
 def check(text, root):
     """Raise AssertionError unless the G10 rows of `text` pin exactly the files under `root`."""
+    if AWAITING:
+        return check_awaiting(text, root)
     rows = g10_rows(text)
     for name, value in sorted(rows.items()):
         if not re.fullmatch(r'[0-9a-f]{64}', value):
@@ -86,6 +111,31 @@ def check(text, root):
 class G10Pins(unittest.TestCase):
     def setUp(self):
         self.text = RUNBOOK.read_text()
+        if AWAITING and self._testMethodName not in ('test_rows_equal_the_committed_bytes', 'test_awaiting_refuses_a_filled_pin'):
+            self.skipTest('G10 pins awaiting their pins PR')
+
+    def test_awaiting_refuses_a_filled_pin(self):
+        if not AWAITING:
+            self.skipTest('pinned')
+        for name in g10_rows(self.text):
+            start = self.text.index('| %s (G10' % name)
+            end = self.text.index('\n', start)
+            filled = self.text[:start] + self.text[start:end].replace(PLACEHOLDER, '0' * 64) + self.text[end:]
+            with self.assertRaisesRegex(AssertionError, 'filled while AWAITING', msg=name):
+                check(filled, ROOT)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in FILES:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(ROOT / path), str(root / path))
+            check(self.text, root)
+            for path in PAYLOADS:
+                target = root / path
+                original = target.read_bytes()
+                target.write_bytes(original.replace(PLACEHOLDER.encode(), ('0' * 64).encode()))
+                with self.assertRaisesRegex(AssertionError, 'TEARDOWN_SHA filled while AWAITING', msg=path):
+                    check(self.text, root)
+                target.write_bytes(original)
 
     def test_rows_equal_the_committed_bytes(self):
         check(self.text, ROOT)

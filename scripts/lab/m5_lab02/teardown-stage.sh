@@ -3,6 +3,14 @@
 # installed-transition installation. Prepend:
 #   WHAT=dirs     create root 0700 .../m5-teardown-20261120 and its teardown-r4/;
 #                 refuses an existing stage
+#   WHAT=replace  restage an unused stage (a plan that refused wrote no
+#                 manifest): the stage holds only teardown-r4/ with at most a
+#                 superseded r4 binary (SUPERSEDED_SHA) and state/ with at
+#                 most the plan's empty lock; removes that binary and nothing
+#                 else. Then upload.py and WHAT=binary, as after WHAT=dirs.
+#                 Refuses anything else: a manifest, step, dump or receipt
+#                 (a used stage is never restaged), a decision record, any
+#                 other file, or a staged binary that is not a superseded pin
 #   WHAT=binary   after upload.py: make teardown-r4/lab-m5-teardown root 0500
 #                 single-link and check its pin in this same call
 #   WHAT=decision (only with REVOCATION=not-reached, M5-H7 = not-revoked): after
@@ -12,20 +20,55 @@
 # forwarding account, so the tool's process guard cannot see it.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
-case "${WHAT-}" in dirs|binary|decision) ;; *) refuse 'WHAT must be prepended as dirs, binary or decision' ;; esac
+case "${WHAT-}" in dirs|replace|binary|decision) ;; *) refuse 'WHAT must be prepended as dirs, replace, binary or decision' ;; esac
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 S=/opt/agents-cloud-lab/m5-teardown-20261120
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
+TEARDOWN_SHA='<pinned at merge>'
+# The r4 binaries an earlier reviewed pin staged and a refused plan left
+# unused: 1dc47bd4… (#546's merge 7ae019d7, the 22 November M-A attempt).
+SUPERSEDED_SHA='1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
 set -e
 umask 077
 case "$WHAT" in
 dirs)
-  [ -e "$S" ] || [ -L "$S" ] && refuse "$S already exists"
+  [ -e "$S" ] || [ -L "$S" ] && refuse "$S already exists (a stage whose plan refused: WHAT=replace)"
   mkdir -m 0700 "$S" "$S/teardown-r4"
+  stat -c '%U:%G %a %n' "$S" "$S/teardown-r4"
+  ;;
+replace)
+  [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
+  root_dir() { [ -d "$1" ] && [ ! -L "$1" ] && [ "$(stat -c '%u %a' "$1")" = '0 700' ]; }
+  root_dir "$S" || refuse "$S is not the root 0700 stage (send WHAT=dirs for a new one)"
+  root_dir "$S/teardown-r4" || refuse 'teardown-r4 is not the root 0700 binary directory'
+  shopt -s nullglob dotglob
+  for p in "$S"/*; do
+    case "${p##*/}" in teardown-r4|state) ;; *) refuse "the stage holds ${p##*/}: not an unused stage" ;; esac
+  done
+  if [ -e "$S/state" ] || [ -L "$S/state" ]; then
+    root_dir "$S/state" || refuse 'state is not the root 0700 state directory'
+    for p in "$S/state"/*; do
+      [ "${p##*/}" = lock ] || refuse "state holds ${p##*/}: a plan or apply recorded it; a used stage is never restaged"
+    done
+    if [ -e "$S/state/lock" ] || [ -L "$S/state/lock" ]; then
+      [ -f "$S/state/lock" ] && [ ! -L "$S/state/lock" ] && [ "$(stat -c '%u %a %h %s' "$S/state/lock")" = '0 600 1 0' ] || refuse 'state/lock is not the empty root 0600 lock'
+    fi
+  fi
+  for p in "$S/teardown-r4"/*; do
+    [ "${p##*/}" = lab-m5-teardown ] || refuse "teardown-r4 holds ${p##*/}"
+  done
+  if [ -e "$B" ] || [ -L "$B" ]; then
+    [ -f "$B" ] && [ ! -L "$B" ] && [ "$(stat -c %h "$B")" = 1 ] || refuse 'binary is not a single-link regular file'
+    got=$(sha256sum "$B")
+    got=${got%% *}
+    [ "$got" = "$TEARDOWN_SHA" ] && refuse 'the stage already holds the pinned binary: send WHAT=binary'
+    case " $SUPERSEDED_SHA " in *" $got "*) ;; *) refuse "the staged binary $got is not a superseded r4 pin" ;; esac
+    rm -f -- "$B"
+    echo "removed superseded $got"
+  fi
   stat -c '%U:%G %a %n' "$S" "$S/teardown-r4"
   ;;
 binary)

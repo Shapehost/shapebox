@@ -136,6 +136,11 @@ type UnitDetail struct {
 	NRestarts      int    `json:"n_restarts"`
 	ExecMainCode   int    `json:"exec_main_code"`
 	ExecMainStatus int    `json:"exec_main_status"`
+	// ExecMainPID and ExecMainStartMonotonic (ExecMainStartTimestampMonotonic)
+	// are 0 when systemd holds no exec status for the unit (it was collected
+	// and reloaded, or never started this boot).
+	ExecMainPID            int    `json:"exec_main_pid"`
+	ExecMainStartMonotonic uint64 `json:"exec_main_start_monotonic"`
 }
 
 // M5Host is what r4 observes or does beyond Host. Every action is bound to

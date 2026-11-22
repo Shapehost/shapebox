@@ -83,6 +83,10 @@ type AbandonSpec struct {
 	Owner               string
 	OwnershipFileSHA256 string
 	ManifestSHA256      string
+	// Artifacts are the checkpoint manifest's artifacts that are verified in
+	// place, never copied (m5_abandon_special.go), by their file names in
+	// the store and the capture. state.bin is small and archived.
+	Artifacts map[string]AbandonArtifact
 	// Quarantine is the directory at the lab filesystem root that 02q moves
 	// the abandoned fleet entries into.
 	Quarantine string
@@ -247,7 +251,15 @@ var w3cAbandon = AbandonSpec{
 	Owner:                "a65ea46dedfccf296f11b17457b31699",
 	OwnershipFileSHA256:  "ef7d12d16f591c7e9c623eba1fe0f45e5e057bf0a5c7636544bed20ccdd5aa10",
 	ManifestSHA256:       "43e2e431d41ab87e83889e2e2111460d56bcc9ab3ade4754f052205ea847ed63",
-	Quarantine:           "abandoned-w3c-f4",
+	// The manifest's artifacts (checkpoint-f4post.json: the suspend
+	// receipt's, the resume command's and the retirement command's manifest
+	// all name these bytes and digests).
+	Artifacts: map[string]AbandonArtifact{
+		"root.ext4":  {Bytes: 2147483648, SHA256: "601176a9d1309e6d3b9dc6f82ce605afd9f2d376ac4956e1c31df73aa4732abd"},
+		"data.ext4":  {Bytes: 1073741824, SHA256: "1e2dd13f58cbf36cfb02506ceaa4f24f2cd1e8ee1256782cfac345dcb023e406"},
+		"memory.bin": {Bytes: 536870912, SHA256: "965774131f20ca1b29036266ea61588605eb4a0407d240e83f86752237a0ecb1"},
+	},
+	Quarantine: "abandoned-w3c-f4",
 }
 
 // abandonInstallation is base with the abandoned shape: the W3c G4 record is
@@ -287,6 +299,12 @@ type AbandonManifest struct {
 	CP    AbandonCP `json:"control_plane_open_rows"`
 	Skip  []string  `json:"drain_exempted_workspace_paths"`
 	Owner string    `json:"owner_inventory_sha256"`
+	// Specials are the abandoned jail's admitted special files (lab paths
+	// at the workspace), rechecked at every later lab inventory.
+	Specials []SpecialFile `json:"accepted_special_files"`
+	// InPlace are the abandoned owner's guest images verified in place and
+	// not copied by 09a (lab paths at the workspace, digests).
+	InPlace map[string]string `json:"verified_not_copied"`
 }
 
 // AbandonReceipt is the abandon part of the receipt.
@@ -371,7 +389,7 @@ func subtreeDigest(inv Inventory, fleet string, a *AbandonSpec) string {
 }
 
 // abandonPlan runs the abandon checks plan adds to m5Plan.
-func (e *Env) abandonPlan(ctx context.Context, m *Manifest) error {
+func (e *Env) abandonPlan(ctx context.Context, m *Manifest, specials []SpecialFile) error {
 	a := m5Abandon()
 	h, err := e.m5Host()
 	if err != nil {
@@ -391,7 +409,17 @@ func (e *Env) abandonPlan(ctx context.Context, m *Manifest) error {
 	if err = abandonShape(m.M5.LabFS, workspaceRel+"/fleet", a); err != nil {
 		return err
 	}
-	m.M5.Abandon = &AbandonManifest{Name: a.Name, CP: cp, Skip: abandonSkip(a), Owner: subtreeDigest(m.M5.LabFS, workspaceRel+"/fleet", a)}
+	if !specialsConsistent(specials, a) {
+		return errors.New("refusing: an admitted special file is not in the abandoned owner's workspace jail")
+	}
+	inPlace, err := abandonInPlace(m.M5.LabFS, m.M5.LabFS, a)
+	if err != nil {
+		return err
+	}
+	if specials == nil {
+		specials = []SpecialFile{}
+	}
+	m.M5.Abandon = &AbandonManifest{Name: a.Name, CP: cp, Skip: abandonSkip(a), Owner: subtreeDigest(m.M5.LabFS, workspaceRel+"/fleet", a), Specials: specials, InPlace: inPlace}
 	return nil
 }
 
@@ -403,6 +431,14 @@ func abandonConsistent(x *M5Manifest) bool {
 	}
 	if a == nil {
 		return true
+	}
+	if x.Abandon.Specials == nil || !specialsConsistent(x.Abandon.Specials, a) || x.Abandon.InPlace == nil {
+		return false
+	}
+	for k, v := range x.Abandon.InPlace {
+		if !strings.HasPrefix(k, workspaceRel+"/fleet/"+a.Owner+"/") || !hexPin.MatchString(v) {
+			return false
+		}
 	}
 	return x.Abandon.Name == a.Name && reflect.DeepEqual(x.Abandon.CP, expectedAbandonCP(a)) && reflect.DeepEqual(x.Abandon.Skip, abandonSkip(a)) && hexPin.MatchString(x.Abandon.Owner)
 }
@@ -440,7 +476,7 @@ func (e *Env) stepAbandonQuarantine(ctx context.Context, m *Manifest, sha string
 	a := m5Abandon()
 	q := a.Quarantine
 	verifyQuarantine := func() (quarantineRecord, error) {
-		inv, err := e.inventory(labMount(), e.labPolicy(), false)
+		inv, _, err := e.labInventory(m.M5.Abandon)
 		if err != nil {
 			return quarantineRecord{}, err
 		}
@@ -506,7 +542,7 @@ func (e *Env) stepAbandonQuarantine(ctx context.Context, m *Manifest, sha string
 		return err
 	}
 	if !intent {
-		live, err := e.inventory(labMount(), e.labPolicy(), false)
+		live, _, err := e.labInventory(m.M5.Abandon)
 		if err != nil {
 			return err
 		}

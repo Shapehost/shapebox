@@ -23,6 +23,12 @@ GUARDED = ('/var/lib/agents-cloud/m5-desktop-runtime', 'lab-m5-workspace-fs', 'a
            '/opt/agents-cloud-services', '/var/lib/agents-cloud-m5', 'm5-install-')
 
 
+def superseded():
+    found = re.findall(r"^SUPERSEDED_SHA='([^'\n]*)'$", (M5 / 'teardown-stage.sh').read_text(), re.M)
+    assert len(found) == 1 and re.match(r'^[0-9a-f]{64}( [0-9a-f]{64})*$', found[0]), found
+    return found[0]
+
+
 def pin(name):
     found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (M5 / name).read_text(), re.M)
     assert len(found) == 1, (name, found)
@@ -85,6 +91,11 @@ class RelocatedTeardownR4(Relocated):
         self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, mode)
         return tool, sha(tool)
 
+    def test_stage_values(self):
+        self.assert_refused(self.run_payload('teardown-stage.sh', {'WHAT': 'rebuild'}), 'dirs, replace, binary or decision')
+        self.fake_tool()
+        self.assertIn('WHAT=replace', self.run_payload('teardown-stage.sh', {'WHAT': 'dirs'}).stdout)
+
     def test_values_refuse_before_anything(self):
         for values, text in (({}, 'ACTION must be prepended'),
                              ({'ACTION': 'plan', 'DATABASE': 'keep'}, 'REVOCATION must be prepended'),
@@ -124,6 +135,71 @@ class RelocatedTeardownR4(Relocated):
         r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, digest)])
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertEqual(self.mode(tool), 0o500)
+
+    def unused_stage(self):
+        """The stage as the refused 22 November M-A plan left it: the superseded
+        binary root 0500, state/ root 0700 with the plan's empty lock."""
+        tool, digest = self.fake_tool()
+        state = tool.parent.parent / 'state'
+        state.mkdir(mode=0o700)
+        os.chmod(state, 0o700)
+        lock = self.write(state / 'lock', '', 0o600)
+        return tool, digest, lock
+
+    def replace(self, staged_digest, new_pin='a' * 64):
+        return self.run_payload('teardown-stage.sh', {'WHAT': 'replace'}, pins=[(self.PIN, new_pin), (superseded(), staged_digest)])
+
+    def test_replace_restages_only_an_unused_stage(self):
+        tool, digest, lock = self.unused_stage()
+        r = self.replace(digest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn('removed superseded ' + digest, r.stdout)
+        self.assertIn('teardown_r4_stage_replace_done', r.stdout)
+        self.assertFalse(tool.exists())
+        self.assertTrue(lock.exists())
+        self.assertEqual(self.mode(tool.parent), 0o700)
+        # Idempotent once the old binary is gone; then the new one stages as usual.
+        r = self.replace(digest)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertNotIn('removed', r.stdout)
+        new, new_digest = self.fake_tool(0o644)
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'binary'}, pins=[(self.PIN, new_digest)])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self.mode(new), 0o500)
+        # The new pin's own binary is never removed.
+        self.assert_refused(self.replace(digest, new_pin=new_digest), 'already holds the pinned binary')
+        self.assertTrue(new.exists())
+
+    def test_replace_refuses_a_used_or_unexpected_stage(self):
+        def refused(edit, text, digest_of=None):
+            with self.subTest(text):
+                tool, digest, lock = self.unused_stage()
+                undo = edit(tool, lock)
+                self.assert_refused(self.replace(digest_of or digest), text)
+                self.assertTrue(tool.exists() or digest_of == 'absent', 'binary removed on a refusal')
+                if undo:
+                    undo()
+                for p in sorted(self.at(STAGE).rglob('*'), reverse=True):
+                    p.unlink() if not p.is_dir() else p.rmdir()
+                self.at(STAGE).rmdir()
+        stage = self.at(STAGE)
+        for name in ('manifest.json', 'steps', 'database.dump', 'complete.json'):
+            refused(lambda t, l, n=name: self.write(l.parent / n, '{}') and None, 'a used stage is never restaged')
+        refused(lambda t, l: self.write(stage / 'revocation-decision.json', '{}') and None, 'not an unused stage')
+        refused(lambda t, l: self.write(l, 'x', 0o600) and None, 'not the empty root 0600 lock')
+        refused(lambda t, l: os.chmod(l.parent, 0o755), 'not the root 0700 state directory')
+        refused(lambda t, l: self.write(t.parent / 'extra', 'x') and None, 'teardown-r4 holds extra')
+        refused(lambda t, l: os.link(str(t), str(stage / 'hardlink')) and None, 'not an unused stage')
+        refused(lambda t, l: None, 'not a superseded r4 pin', digest_of='f' * 64)
+        refused(lambda t, l: os.chmod(stage, 0o755), 'is not the root 0700 stage')
+
+    def test_replace_needs_the_new_pin(self):
+        if self.PIN != PIN_PLACEHOLDER:
+            self.skipTest('pinned')
+        tool, digest, _ = self.unused_stage()
+        r = self.run_payload('teardown-stage.sh', {'WHAT': 'replace'}, pins=[(superseded(), digest)])
+        self.assert_refused(r, 'pin is not filled in')
+        self.assertTrue(tool.exists())
 
     def test_stage_decision_record(self):
         self.fake_tool()

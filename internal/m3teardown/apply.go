@@ -1089,11 +1089,11 @@ func (e *Env) verifyEntries(m *Manifest, fwd *forwardingResult) (map[string]Inve
 		// The lab filesystem is written by the services until they stop:
 		// settled like the node state, shape-checked, its installer journal
 		// equal to the plan.
-		got, err := e.inventory(labMount(), e.labPolicy(), false)
+		got, _, err := e.labInventory(m.M5.Abandon)
 		if err != nil {
 			return nil, err
 		}
-		if err = e.m5CheckLabFS(got); err != nil {
+		if err = e.m5CheckLabFS(got, m.M5.LabFS); err != nil {
 			return nil, err
 		}
 		for k, r := range m.M5.LabFS {
@@ -1533,7 +1533,7 @@ func (e *Env) stepAccount(ctx context.Context, m *Manifest, sha string, fwd json
 	}
 	if spec.Name == ForwardUser {
 		if _, residue, err := e.Host.CgroupResidue(fmt.Sprintf("/user.slice/user-%d.slice", ForwardUID)); err != nil || residue {
-			return errors.New("forwarding account session remains")
+			return fmt.Errorf("forwarding account session remains (%s: close any operator control-plane tunnel and see 0 established SSH sessions first)", ForwardUser)
 		}
 	}
 	if ok, err := exists(e.path(spec.Home)); err != nil || ok {
