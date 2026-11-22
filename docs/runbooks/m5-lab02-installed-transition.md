@@ -4785,8 +4785,9 @@ release A2's four `dist` files, the signed manifest parsed, and the key ID
 recomputed from `release-signing-test.pub.pem`. No lab access was used.
 **This PR does not merge before the W1′ report records C.2 as passed on
 lab02.** `test_m5_lab02_install.py` enforces that: it reads the committed W1′
-report, which must have no `TBD` left and must name the C.2 stage
-`/opt/agents-cloud-lab/release-m3-49a1a075-20261122`.
+report (PR #568), which must have no `TBD` left and must name the C.2 stage
+`/opt/agents-cloud-lab/release-m3-49a1a075-20261122`. Every value below was
+re-checked against that final report (head `c970c028`).
 
 **G3 tool constants** (`scripts/lab/m5_lab02_install.py`, the block from
 `PLACEHOLDER` to `GUEST_AGENT_SHA`, nothing else):
@@ -4823,7 +4824,7 @@ Everything r4 checks in the tool's text lies outside those regions. The
 handoff and delivery tools must still equal their copies byte for byte. The
 W2′ install gets its own frozen copies and `Installation` in step 9.
 
-**Install test** (`test_m5_lab02_install.py`, 70 tests, only its pins
+**Install test** (`test_m5_lab02_install.py`, 71 tests, only its pins
 section changed):
 - The tool carries W1′'s values, and the retirement policy names
   `HELPER_A2`. None of the first pair's release values is left in the live
@@ -4831,11 +4832,16 @@ section changed):
 - The REV_S2 audit is at `audit_evidence_sha256` `baeb7650…`, and its A2.2
   rows (`HELPER_A2`, `HELPER_B2`, control-plane, vmctl, guest-agent) equal
   the pins.
+- Release A2's signed manifest, verbatim in the W1′ report's appendix (plus
+  its newline), hashes to `RELEASE_MANIFEST_SHA`. Its version, source commit,
+  `key_id`, archive and file entries equal the pins.
 - The pins equal the W1′ report's tables: `REV`, `VER`, `DAY` → the release
   directory name, archive, manifest, companion, `key_id`, every signed file
   row of A2 with B2 `same`, and `bin/node-agent` A2/B2 =
   `HELPER_A2`/`HELPER_B2`. The report must also contain `manifest_cmp=0` and
-  the printed `helper_a`/`helper_b`.
+  the printed `helper_a`/`helper_b`. The C.2 table names the A2 release
+  directory on lab02, and the guest-agent line names its extracted
+  `bin/guest-agent`.
 - The candidate is W1's, unchanged (W1 resume report).
 - The frozen r4 copy still carries release A, and those values equal the
   manifest in the first-pair audit at `ee2eec9e…`. The live tool equals the

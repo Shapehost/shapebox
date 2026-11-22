@@ -223,6 +223,14 @@ def first_pair_manifest_a():
     return lines[0] + '\n'
 
 
+def w1p_manifest_a2():
+    """Release A2's signed manifest, verbatim in the W1' report's appendix, plus its newline."""
+    lines = [l.strip() for l in W1P_REPORT.read_text().splitlines()
+             if l.strip().startswith('{"format":1,') and '"version":"v0.0.0-lab+m5.49a1a075"' in l]
+    assert len(lines) == 1, lines
+    return lines[0] + '\n'
+
+
 def frozen_release_constants():
     """RELEASE_*, GUEST_AGENT_SHA and CANDIDATE_* as the frozen r4 copy of the tool assigns them."""
     names = {}
@@ -315,7 +323,24 @@ class PinTests(unittest.TestCase):
         # The companion is release A2's own vmctl (the same Go build).
         self.assertEqual(tool.RELEASE_COMPANION_SHA, tool.RELEASE_PINS['bin/vmctl'])
 
-    def test_pins_are_the_w1p_reports_signed_manifest(self):
+    def test_release_pins_are_the_w1p_signed_manifest(self):
+        # Release A2's signed manifest as the W1' report records it verbatim (step 6, never the audit).
+        text = w1p_manifest_a2()
+        self.assertEqual(sha(text.encode()), tool.RELEASE_MANIFEST_SHA)
+        manifest = json.loads(text)
+        files = {f['path']: f['sha256'] for f in manifest['files']}
+        self.assertEqual(len(files), len(manifest['files']))
+        self.assertEqual(manifest['version'], tool.RELEASE_VERSION)
+        self.assertEqual(manifest['source_commit'], REV_S2)
+        self.assertEqual(manifest['key_id'], tool.RELEASE_KEY_ID)
+        self.assertEqual(manifest['archive']['sha256'], tool.RELEASE_ARCHIVE_SHA)
+        self.assertEqual(manifest['archive']['name'], 'agents-cloud-%s-linux-amd64.tar.gz' % tool.RELEASE_VERSION)
+        for name, value in tool.RELEASE_PINS.items():
+            self.assertEqual(files[name], value, name)
+        self.assertEqual(files['bin/guest-agent'], tool.GUEST_AGENT_SHA)
+        self.assertEqual(tool.RELEASE_COMPANION_SHA, files['bin/vmctl'])
+
+    def test_pins_are_the_w1p_reports_tables(self):
         # The W1' report records release A2's signed manifest (step 6; never the audit). It must be
         # the final report: C.2 done on lab02, nothing left to fill.
         text = W1P_REPORT.read_text()
@@ -325,7 +350,10 @@ class PinTests(unittest.TestCase):
         self.assertEqual(tool.RELEASE_VERSION, 'v0.0.0-lab+m5.' + REV_S2[:8])
         day = re.fullmatch(r'`(20[0-9]{6})`.*', report_cells(W1P_REPORT, '`DAY`', text)[0]).group(1)
         self.assertEqual(tool.RELEASE_DIR_NAME, 'release-m3-%s-%s' % (REV_S2[:8], day))
-        self.assertIn('/opt/agents-cloud-lab/%s' % tool.RELEASE_DIR_NAME, text)
+        # C.2 verified and extracted release A2 there on lab02 (the C.2 table's A2 column).
+        self.assertTrue(report_cells(W1P_REPORT, '**release dir on lab02**', text)[0].startswith(
+            '**`/opt/agents-cloud-lab/%s`**' % tool.RELEASE_DIR_NAME))
+        self.assertIn('`/opt/agents-cloud-lab/%s/extracted/bin/guest-agent` on lab02 is the same' % tool.RELEASE_DIR_NAME, text)
         for label, value in (('**archive** (`.tar.gz`)', tool.RELEASE_ARCHIVE_SHA), ('**manifest** (2,236 B)', tool.RELEASE_MANIFEST_SHA),
                              ('**companion** (`.vmctl`, 22,224,972 B)', tool.RELEASE_COMPANION_SHA),
                              ("manifest `key_id` (= SHA-256 of the key's SPKI DER, recomputed on the Mac)", tool.RELEASE_KEY_ID)):
