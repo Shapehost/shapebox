@@ -325,8 +325,29 @@ func TestM5AbandonSpecialsRecheckedAtApply(t *testing.T) {
 		want string
 	}{
 		{"socket replaced (new inode)", func(af *m5AbandonFixture) {
-			os.Remove(af.env.path(af.jail() + "/api.socket"))
-			af.staleSocket(af.jail() + "/api.socket")
+			// Bind the replacement beside the original and rename it over:
+			// the original's inode is still allocated when the replacement's
+			// is, so the two numbers differ on every filesystem. Removing
+			// first lets ext4 (under the container overlay, a TMPDIR on
+			// /var/tmp or /root) hand the freed number straight back, and an
+			// idle socket at the same device and inode, with the same owner
+			// and mode, is by design the planned one (nothing held the old
+			// inode, or it could not have been freed).
+			p := af.env.path(af.jail() + "/api.socket")
+			var before, after unix.Stat_t
+			if err := unix.Lstat(p, &before); err != nil {
+				af.t.Fatal(err)
+			}
+			af.staleSocket(af.jail() + "/api.socket.new")
+			if err := os.Rename(p+".new", p); err != nil {
+				af.t.Fatal(err)
+			}
+			if err := unix.Lstat(p, &after); err != nil {
+				af.t.Fatal(err)
+			}
+			if after.Ino == before.Ino || after.Dev != before.Dev {
+				af.t.Fatalf("replacement socket is not a new inode on the same device (%d:%d, was %d:%d)", after.Dev, after.Ino, before.Dev, before.Ino)
+			}
 		}, "differ from the plan"},
 		{"device removed", func(af *m5AbandonFixture) { os.Remove(af.env.path(af.jail() + "/dev/userfaultfd")) }, "differ from the plan"},
 		// A path can be bound only while absent, so a listener after the
