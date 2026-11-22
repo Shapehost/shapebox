@@ -427,7 +427,7 @@ Colima container (D7).
 | --- | --- |
 | **`REV_S2`** | **`49a1a075f98e798b0024433520bb9ae8edbd7d59`** (merge of PR #555 into `codex/network-retention-integration`), reviewed detached |
 | `REV_S` | `188b31a03ad5dff4b2e92017af84e300a2f1895c` |
-| Containment | `git merge-base --is-ancestor 188b31a0 49a1a075`: **yes**. `git log 188b31a0..49a1a075`: 145 commits, 51 first-parent merges (#506–#558, listed below) |
+| Containment | `git merge-base --is-ancestor 188b31a0 49a1a075`: **yes**. `git log 188b31a0..49a1a075`: 145 commits, 50 first-parent merges (#506–#558, listed below) |
 | Not in `REV_S2` | #511 (`REV_T` marker; `cmd/node-agent/build_marker.go` is absent), #557 (lane journal and pool retention, open), #560 (tracker sync, docs only, merged after the freeze) |
 | **Verdict** | **APPROVE WITH CONDITIONS** (see [Verdict for REV_S2](#verdict-for-rev_s2)) |
 
@@ -482,7 +482,7 @@ which still ends at `0068`.
 | `guest-agent` | 20 | **none**. Only three `internal/checkpoint/*_test.go` files changed (#517) |
 
 Only seven merges change a non-test file in any release closure. The other
-44 change tests, docs, `scripts/` or the lab-only `internal/m3teardown`,
+43 change tests, docs, `scripts/` or the lab-only `internal/m3teardown`,
 `internal/m5purge` and `cmd/lab-*` packages, which no release binary imports.
 
 ### D3. Commit-by-commit table
@@ -718,7 +718,7 @@ tmpfs) with a clean `REV_S2` worktree.
 | `go vet ./...` | clean |
 | `go test -count=1 ./internal/localhelper ./internal/nodeclient ./internal/serviceinstall ./internal/checkpoint ./internal/userclient` | 5/5 ok. `internal/checkpoint` (crash matrices) passes on amd64 (595 s) |
 | `go test -v -run '<the #518/#519/#541/#554/#555 tests and TestOwnerLock*>' ./internal/hostruntime` | 35 top-level pass, 12 fail, 1 skip (`TestQualificationPruneCrashChild`, which runs only as a subprocess). Of the 12 failures, 10 are **environment** and 2 are **R5**, below |
-| the 10 environment failures, on C (Colima arm64, `--privileged`, root, test binary under a 0755 `/opt/t`, `TMPDIR` on tmpfs) | **all pass.** On L they fail with "smoke recovery required" (`checkpoint_transition_prepare_linux_test.go:62`), and `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession` with "typed disk projection checkpoint store requires exact protected artifacts". These are the root/privileged fixtures of the REV_S matrix (§2: "root-only fixtures that do not skip"). The 11 tests were rerun on C: `TestRetirementPrepareRefusesSameProcessSuspendedSourceSession`, `TestRetainedSourceSessionCurrentPolicyRetireDispose`, `TestTransitionPreparationRetainedSourceSession`, `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession`, `TestRetirementPrepareRefusesLiveForeignOrUnprovenSession`, `TestSameProcessSuspendFaultedResumeRetireDispose`, and the five #554 tests `TestQualificationRetentionKeeps{SuspendedCheckpointSourceForTransition,RetirementSource}`, `TestQualificationSourceWindowGatesEveryBinding` and `TestQualificationPrune{FailsClosedOnAnUnreadableManifest,KeepsWindowsInUnloadedOwnerStores}` |
+| the 10 environment failures, on C (Colima arm64, `--privileged`, root, test binary under a 0755 `/opt/t`, `TMPDIR` on tmpfs) | **all pass.** On L they fail with "smoke recovery required" (`checkpoint_transition_prepare_linux_test.go:62`), and `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession` with "typed disk projection checkpoint store requires exact protected artifacts". These are the root/privileged fixtures of the REV_S matrix (§2: "root-only fixtures that do not skip"). *Reviewer note:* at least the five #554 tests need only the documented preconditions, not `--privileged`: an `/etc/machine-id` and a `TMPDIR` whose ancestors are owner-only (`docs/testing/hostruntime-test-environment.md`). In an unprivileged `golang:1.27.3` container on L with both set, all five pass. The 11 tests were rerun on C: `TestRetirementPrepareRefusesSameProcessSuspendedSourceSession`, `TestRetainedSourceSessionCurrentPolicyRetireDispose`, `TestTransitionPreparationRetainedSourceSession`, `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession`, `TestRetirementPrepareRefusesLiveForeignOrUnprovenSession`, `TestSameProcessSuspendFaultedResumeRetireDispose`, and the five #554 tests `TestQualificationRetentionKeeps{SuspendedCheckpointSourceForTransition,RetirementSource}`, `TestQualificationSourceWindowGatesEveryBinding` and `TestQualificationPrune{FailsClosedOnAnUnreadableManifest,KeepsWindowsInUnloadedOwnerStores}` |
 | `TestOwnerLocksApplyRebootRecoveryFence`, `TestOwnerLockGuardRejectsUnfencedPrimitives` | **fail on L** (R5): `internal/m5purge/plan_linux.go:243 Env.lock` and `:48 Env.checkHost` are not classified in `nonOwnerLockSites` |
 
 `TestSameProcessSuspendFaultedResumeRetireDispose` (W3c's F.3→F.4→F.5 order
@@ -792,11 +792,20 @@ Conditions:
    wording "expected and not a stop".
 4. **Capture-store hygiene before F.4 and before I.2 (#554).** Every source
    binding now scans the whole `qualification-provenance/` directory. One
-   unreadable record or unexpected name there refuses F.4, F.5's source
-   checks and the I.5 launch with `ErrRecoveryRequired`. This fails closed,
-   and nothing in M5 writes there except the helper. The `observe-qualification.sh`
-   run just before F.4 and the one at I.2 should therefore show
-   `unexpected_names=0` and `unreadable=0`; anything else is a stop.
+   unreadable record or unexpected name there refuses F.4's retirement
+   proof, I.2's transition evidence and the I.5 launch provenance (and
+   ordinary resume recovery) with `ErrRecoveryRequired`. F.5's disposal binds
+   no source capture. This fails closed, and nothing in M5 writes there
+   except the helper. The `observe-qualification.sh` run just before F.4 and
+   the one at I.2 should therefore show `unexpected_names=0` and
+   `unreadable=0`. The helper's scan is stricter than those two counters
+   (`readQualificationProvenanceMode`, `readQualificationAcceptanceMode`), so
+   the same runs must also show no `captures_omitted_oldest` line, every
+   `capture` line with `uid=0 mode=600 nlink=1`, `receipt_operation_matches=yes`
+   and `canonical=yes`, and every `accepted` line with `uid=0 mode=600 nlink=1`,
+   `challenge_matches=yes` and `generation_matches_capture=yes
+   receipt_matches_capture=yes provenance_matches_capture=yes`. Anything else
+   is a stop.
 5. **Time bound.** Replace the re-freeze section's "about 60 h after W2′'s
    D.7" with the lane-journal bound: about 10.3 days (1024 renewals) for
    `REV_S2`/`REV_T2` (D5).
