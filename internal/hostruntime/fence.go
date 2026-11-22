@@ -63,7 +63,7 @@ func fence(ctx context.Context, p Profile, id string, residue func(Profile) erro
 		return empty, ErrRecoveryRequired
 	}
 	if !missing {
-		journal, e := scanJournal(ctx, dir, false, true)
+		journal, e := scanJournal(ctx, dir, false, true, journalScopeOf(p))
 		if e != nil {
 			return empty, e
 		}

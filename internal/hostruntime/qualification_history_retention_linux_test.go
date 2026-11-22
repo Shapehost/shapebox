@@ -320,12 +320,26 @@ func TestQualificationHistoryPruneCrashChild(t *testing.T) {
 }
 
 // The live readers accept the tree at every step: the lane journal scan, the
-// pool reader, and the drain verifier's pool check.
+// lane's Lookup and clean check (through a lane profile, as production builds
+// it), and the pool reader.
 func historyReadersAccept(t *testing.T, h *qualHistoryFixture) {
 	t.Helper()
-	if _, err := scanJournal(context.Background(), h.journal, false, true); err != nil {
+	journal, err := scanJournal(context.Background(), h.journal, false, true, laneJournal)
+	if err != nil {
 		t.Fatal("lane journal refused", err)
 	}
+	lane := Profile{Workspace: filepath.Dir(h.journal), qualificationNetwork: true}
+	if err = laneJournalClean(context.Background(), lane); err != nil {
+		t.Fatal("lane clean check refused", err)
+	}
+	for id := range journal.Receipts {
+		if _, err = lookup(context.Background(), lane, id); err != nil {
+			t.Fatal("lane lookup refused", id, err)
+		}
+	}
+	// readPool is also the drain verifier's pool check
+	// (VerifyReleasedPersistentNetworkHistory), which then requires every
+	// allocation released; this fixture keeps unreleased ones on purpose.
 	if _, err := readPool(h.r.root); err != nil {
 		t.Fatal("pool refused", err)
 	}
@@ -690,7 +704,7 @@ func TestQualificationHistoryCapsRemainTheBackstop(t *testing.T) {
 	for i := 0; i < 1025; i++ {
 		h.op(t, retentionID(i), at.Add(time.Duration(i)*retentionStep), false)
 	}
-	if _, err := scanJournal(context.Background(), h.journal, false, true); !errors.Is(err, ErrRecoveryRequired) {
+	if _, err := scanJournal(context.Background(), h.journal, false, true, laneJournal); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatal("journal cap", err)
 	}
 	before := len(historyNames(t, h.journal)) + len(historyNames(t, h.pool))

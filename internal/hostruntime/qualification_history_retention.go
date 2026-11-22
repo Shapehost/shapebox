@@ -45,9 +45,9 @@ import (
 // are rare (one per operator recovery).
 //
 // Removal order for each pruned X, with a directory fsync after each step:
-// the journal intent (X's receipt becomes a lone receipt, which every reader
-// accepts as complete evidence), then X's pool intent and active records, then
-// its pool released record, then the lone receipt. Every state a process
+// the journal intent (X's receipt becomes a lone receipt, which every lane
+// journal reader accepts as complete evidence), then X's pool intent and
+// active records, then its pool released record, then the lone receipt. Every state a process
 // death or power cut can leave is therefore one the live readers (scanJournal,
 // readPool) and the reboot inventory accept, and the receipt, the last record
 // of X anywhere, outlives every other.

@@ -29,6 +29,8 @@ type qualificationLane struct {
 	done     chan struct{}
 	capacity func(string, int64, int64) error
 	residue  func(context.Context, Profile) error
+	// retention counts the retention prunes' outcomes (guarded by f.mu).
+	retention qualificationRetentionState
 }
 
 func laneJournalClean(ctx context.Context, p Profile) error {
@@ -50,7 +52,7 @@ func laneJournalClean(ctx context.Context, p Profile) error {
 	} else if e != nil {
 		return ErrRecoveryRequired
 	}
-	_, e := scanJournal(ctx, dir, false, true)
+	_, e := scanJournal(ctx, dir, false, true, journalScopeOf(p))
 	return e
 }
 func qualificationLaneProfile(p Profile) Profile {
@@ -215,14 +217,27 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 	// the cap remains the backstop. Its cause is reported if the run fails.
 	// The journal and pool history prune runs only after a successful
 	// capture prune: an operation is kept while its capture is on disk.
+	// Every prune that does not complete is counted and reported
+	// (qualification_retention_report.go), so retention cannot stop
+	// silently.
 	pruneErr := f.pruneQualificationProvenanceLocked(ctx, entries, id)
+	events := []*QualificationRetentionEvent{lane.retention.record(retentionProvenance, pruneErr, false)}
 	if pruneErr == nil {
 		pruneErr = f.pruneQualificationHistoryLocked(ctx, id)
+		events = append(events, lane.retention.record(retentionHistory, pruneErr, false))
+	} else {
+		events = append(events, lane.retention.record(retentionHistory, nil, true))
 	}
+	report := lane.retention.report
 	lane.done = make(chan struct{})
 	done := lane.done
 	p := lane.profile
 	f.mu.Unlock()
+	for _, event := range events {
+		if event != nil {
+			report(*event)
+		}
+	}
 	runCtx, cancel := context.WithCancel(ctx)
 	stop := context.AfterFunc(f.ctx, cancel)
 	var receipt Receipt
@@ -249,7 +264,7 @@ func (f *PersistentFleet) legacyQualification(id string) (*Receipt, error) {
 	} else if e != nil {
 		return nil, e
 	}
-	journal, e := scanJournal(f.ctx, dir, false, true)
+	journal, e := scanJournal(f.ctx, dir, false, true, smokeJournal)
 	if e != nil {
 		return nil, e
 	}

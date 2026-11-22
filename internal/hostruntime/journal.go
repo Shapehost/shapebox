@@ -74,7 +74,7 @@ func run(ctx context.Context, p Profile, id string, runner Runner, observe func(
 	} else if !os.IsExist(e) {
 		return empty, e
 	}
-	journal, e := scanJournal(ctx, dir, created, true)
+	journal, e := scanJournal(ctx, dir, created, true, journalScopeOf(p))
 	if e != nil {
 		return empty, e
 	}
@@ -235,11 +235,38 @@ type journalRecords struct {
 	// receipt does not (operation, profile, generation, start), so a lone
 	// receipt is complete evidence of a finished operation and is returned
 	// like any other. An intent without its receipt is still an unfinished
-	// operation and still fails the scan.
+	// operation and still fails the scan. Only a laneJournal scan accepts
+	// lone receipts; in every other journal one still fails the scan.
 	Retiring map[string]bool
 }
 
-func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*journalRecords, error) {
+// journalScope names whose smoke journal a scan reads.
+type journalScope int
+
+const (
+	// smokeJournal is a standalone smoke profile's journal, including the
+	// legacy root journal <root>/operations a qualification lane replaced.
+	// No prune edits it, so a receipt without its intent there is damage and
+	// fails the scan, as it always did.
+	smokeJournal journalScope = iota
+	// laneJournal is the qualification lane journal
+	// <root>/qualification/operations, the only journal the history prune
+	// edits. A lone receipt there is the prune's committed midpoint.
+	laneJournal
+)
+
+// journalScopeOf is the scope of p's own journal (<p.Workspace>/operations).
+// Only the lane profile built by qualificationLaneProfile (or the recovery
+// source's identical reconstruction) carries qualificationNetwork; a profile
+// read from disk never does, because the field is not serialized.
+func journalScopeOf(p Profile) journalScope {
+	if p.qualificationNetwork {
+		return laneJournal
+	}
+	return smokeJournal
+}
+
+func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool, scope journalScope) (*journalRecords, error) {
 	st, e := os.Lstat(dir)
 	if e != nil || !st.IsDir() || st.Mode().Perm() != 0700 || !ownedByCurrentUser(st) {
 		return nil, ErrRecoveryRequired
@@ -312,6 +339,9 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 	retiring := map[string]bool{}
 	for key := range receipts {
 		if _, ok := intents[key]; !ok {
+			if scope != laneJournal {
+				return nil, ErrRecoveryRequired
+			}
 			retiring[key] = true
 		}
 	}
