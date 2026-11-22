@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"path/filepath"
 	"sort"
@@ -196,10 +197,26 @@ func (c *Client) reconcileLifecycleAssignment(ctx context.Context, command machi
 	observeCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	e := c.reconcileOwnedAssignment(observeCtx, command)
 	cancel()
-	if e != nil {
-		return e
+	// A suspended checkpoint is settled, not a failure. As before this
+	// change, no desired-state action follows its lookup.
+	if suspended, err := suspendedLookup(e, command); suspended || err != nil {
+		return err
 	}
 	return c.reconcileAssignment(ctx, command)
+}
+
+// suspendedLookup reports whether e is the helper's typed suspended answer
+// for exactly this assignment. Any other error is returned unchanged; a
+// suspended answer bound to another command is an error.
+func suspendedLookup(e error, command machines.Command) (bool, error) {
+	var s *hostruntime.SuspendedRuntimeError
+	if !errors.As(e, &s) {
+		return false, e
+	}
+	if s.Runtime.OperationID != command.OperationID || s.Runtime.CommandSHA256 != command.SHA256() {
+		return false, errors.New("suspended runtime lookup binding mismatch")
+	}
+	return true, nil
 }
 func (c *Client) reconcileOwnedAssignment(ctx context.Context, command machines.Command) error {
 	c.lifecycleMu.Lock()

@@ -863,6 +863,20 @@ func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
 	if g.active {
 		return ErrRecoveryRequired
 	}
+	latest, e := currentSuspendedCapture(g)
+	if e != nil {
+		return e
+	}
+	if latest != nil {
+		m.active = PersistentStatus{OperationID: latest.Command.Source.StartOperationID, CommandSHA256: latest.Command.Source.StartCommandSHA256, State: "suspended", GuestBootID: latest.Command.Source.GuestBootID}
+	}
+	return nil
+}
+
+// currentSuspendedCapture returns the workspace's one unclaimed suspended
+// capture, or nil when there is none. More than one is recovery required. The
+// caller must have checked that the projection holds no active work.
+func currentSuspendedCapture(g checkpointProjection) (*SuspendResult, error) {
 	var latest *SuspendResult
 	for id, r := range g.suspended {
 		if _, consumed := g.transitionOwners[id]; consumed {
@@ -872,16 +886,13 @@ func (m *PersistentManager) checkpointOpenLocked(ctx context.Context) error {
 		}
 		if g.owners[id].Resume == nil {
 			if latest != nil {
-				return ErrRecoveryRequired
+				return nil, ErrRecoveryRequired
 			}
 			copy := r
 			latest = &copy
 		}
 	}
-	if latest != nil {
-		m.active = PersistentStatus{OperationID: latest.Command.Source.StartOperationID, CommandSHA256: latest.Command.Source.StartCommandSHA256, State: "suspended", GuestBootID: latest.Command.Source.GuestBootID}
-	}
-	return nil
+	return latest, nil
 }
 func (m *PersistentManager) LookupSuspend(ctx context.Context, c SuspendCommand) (SuspendResult, bool, error) {
 	m.mu.Lock()
