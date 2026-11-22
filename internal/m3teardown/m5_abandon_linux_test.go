@@ -269,9 +269,21 @@ func TestM5AbandonQuarantineResumes(t *testing.T) {
 		t.Fatalf("apply: %v", err)
 	}
 	af.env.Fault = nil
+	// 03 never runs over a partial quarantine, even when called directly
+	// (the owner directory is already moved, so the fake drain would pass).
+	m, err := af.env.loadManifest(sha)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = af.env.stepForwarding(context.Background(), m, sha); err == nil || !strings.Contains(err.Error(), stepQuarantine) {
+		t.Fatalf("03 before 02q completed: %v", err)
+	}
+	if af.host.recovers != 0 {
+		t.Fatal("network-recover ran before the quarantine completed")
+	}
 	// The product drain still refuses (say, another owner is unsettled).
 	af.host.lab.runtimeDrained = func() error { return errors.New("another owner is unsettled") }
-	_, err := af.apply(sha)
+	_, err = af.apply(sha)
 	if err == nil || !strings.Contains(err.Error(), stepForwarding) || !strings.Contains(err.Error(), "unsettled") {
 		t.Fatalf("apply with the drain refusing: %v", err)
 	}
@@ -306,6 +318,10 @@ func TestM5AbandonHelperCloseForms(t *testing.T) {
 		{"status 1", UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 1}, helperCloseRecovery},
 		{"signal", UnitDetail{Result: "signal", ExecMainCode: 2, ExecMainStatus: 9}, ""},
 		{"status 2", UnitDetail{Result: "exit-code", ExecMainCode: 1, ExecMainStatus: 2}, ""},
+		// SIGHUP is signal 1: code 2 (killed), status 1. Never the close error.
+		{"SIGHUP", UnitDetail{Result: "signal", ExecMainCode: 2, ExecMainStatus: 1}, ""},
+		{"SIGHUP after reset-failed", UnitDetail{Result: "success", ExecMainCode: 2, ExecMainStatus: 1}, ""},
+		{"status 1 after reset-failed", UnitDetail{Result: "success", ExecMainCode: 1, ExecMainStatus: 1}, helperCloseRecovery},
 		{"timeout", UnitDetail{Result: "timeout", ExecMainCode: 1, ExecMainStatus: 1}, ""},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -326,6 +342,10 @@ func TestM5AbandonHelperCloseForms(t *testing.T) {
 				t.Fatalf("close %+v: %v %+v", c.d, err, r)
 			}
 		})
+	}
+	// A stored abandon close record is malformed for the success path.
+	if helperCloseAccepted(helperCloseRecovery) {
+		t.Fatal("the success path accepts the abandon close record")
 	}
 	mf := newM5Fixture(t)
 	sha := mf.mustPlan()
@@ -363,6 +383,18 @@ func TestM5AbandonPlanRefusesMutations(t *testing.T) {
 		{"machine generation 3", cp(func(c *AbandonCP) { c.Machines[0].Generation = 3 }), "open control-plane rows"},
 		{"another machine", cp(func(c *AbandonCP) { c.Machines[0].ID = strings.Repeat("2", 32) }), "open control-plane rows"},
 		{"machine reservation differs", cp(func(c *AbandonCP) { c.MachineReservations[0].DiskMiB = 4096 }), "open control-plane rows"},
+		{"machine on another node", cp(func(c *AbandonCP) { c.Machines[0].Node = strings.Repeat("5", 32) }), "open control-plane rows"},
+		{"machine compute released", cp(func(c *AbandonCP) { c.MachineReservations[0].ComputeReleased = true }), "open control-plane rows"},
+		{"machine disk released", cp(func(c *AbandonCP) { c.MachineReservations[0].DiskReleased = true }), "open control-plane rows"},
+		{"machine reboot release", cp(func(c *AbandonCP) { c.MachineReservations[0].RebootReleased = true }), "open control-plane rows"},
+		{"checkpoint of another source", cp(func(c *AbandonCP) { c.Checkpoints[0].Source = strings.Repeat("6", 32) }), "open control-plane rows"},
+		{"checkpoint without its suspend receipt", cp(func(c *AbandonCP) { c.Checkpoints[0].Suspended = false }), "open control-plane rows"},
+		{"checkpoint abort issued", cp(func(c *AbandonCP) { c.Checkpoints[0].Abort = true }), "open control-plane rows"},
+		{"checkpoint collect issued", cp(func(c *AbandonCP) { c.Checkpoints[0].Collect = true }), "open control-plane rows"},
+		{"checkpoint cold recovery", cp(func(c *AbandonCP) { c.Checkpoints[0].ColdRecoveries = 1 }), "open control-plane rows"},
+		{"checkpoint reservation release recorded", cp(func(c *AbandonCP) { c.CheckpointReservations[0].ReleaseRecorded = true }), "open control-plane rows"},
+		{"attempt on another node", cp(func(c *AbandonCP) { c.Attempts[0].Node = strings.Repeat("7", 32) }), "open control-plane rows"},
+		{"attempt reboot copy release", cp(func(c *AbandonCP) { c.Attempts[0].RebootReleases = 1 }), "open control-plane rows"},
 		{"checkpoint resume_retryable", cp(func(c *AbandonCP) { c.Checkpoints[0].State = "resume_retryable" }), "open control-plane rows"},
 		{"checkpoint resumed", cp(func(c *AbandonCP) { c.Checkpoints[0].ResumeRecorded = true }), "open control-plane rows"},
 		{"checkpoint cleanup issued", cp(func(c *AbandonCP) { c.Checkpoints[0].Cleanup = true }), "open control-plane rows"},
@@ -500,7 +532,21 @@ func TestM5AbandonInstallationValues(t *testing.T) {
 		t.Fatal("the abandon installation is another installation")
 	}
 	a := s.Abandon
-	for _, id := range []string{a.Machine, a.Checkpoint, a.SuspendOp, a.ResumeOp, a.Retirement, a.Owner} {
+	// Every value as the W3c part 2 evidence printed it (holds-f4post,
+	// ownership-f4post, retire-hash.txt, 2026-11-22T06:58Z).
+	want := AbandonSpec{Name: "w3c-f4", Machine: "62315312a151482320034d9fb3c8988a", Node: "d4d897aca240313ebe2c3c7a0cba4947", MachineGeneration: 2,
+		VCPUs: 1, MemoryMiB: 1024, MachineDiskMiB: 3584, Checkpoint: "077b6672858411256e5e3d12f378115d", SuspendOp: "1640cefc0b9b9bdfc23c630397976252",
+		CheckpointMiB: 10944, ResumeOp: "6985f4241a0e256094551710fd324223", Retirement: "bab47c9f9ac7a9340cdb53205c7eb508",
+		RetirementCommandSHA: "8a10fe3acbd785398fa7c56d27ccb0b49aeac27dcb3ee43673860ffe0799166d", Owner: "a65ea46dedfccf296f11b17457b31699",
+		OwnershipFileSHA256: "ef7d12d16f591c7e9c623eba1fe0f45e5e057bf0a5c7636544bed20ccdd5aa10",
+		ManifestSHA256:      "43e2e431d41ab87e83889e2e2111460d56bcc9ab3ade4754f052205ea847ed63", Quarantine: "abandoned-w3c-f4"}
+	if *a != want {
+		t.Fatalf("abandon values\n got %+v\nwant %+v", *a, want)
+	}
+	if a.Node != in.ReservedNodeID {
+		t.Fatal("the abandoned machine is not on the installation's node")
+	}
+	for _, id := range []string{a.Machine, a.Node, a.Checkpoint, a.SuspendOp, a.ResumeOp, a.Retirement, a.Owner} {
 		if !faultID.MatchString(id) {
 			t.Fatalf("ID %q", id)
 		}

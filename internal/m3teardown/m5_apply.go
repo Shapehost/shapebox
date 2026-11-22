@@ -705,9 +705,10 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 	if u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0) {
 		return "clean", nil
 	}
-	// Abandon: the helper keeps the claimed resume, so its close error
-	// (exit status 1, recovery required) is the other accepted form. The
-	// unmodified drain at 03 still proves no runtime survived it.
+	// Abandon: a status-1 exit (code 1 = exited, never a signal) is the
+	// other accepted form, as a failed unit or after reset-failed. The code
+	// predicts a clean close here (m5_abandon.go); status 1 does not name
+	// the error, and the unmodified drain at 03 judges what is left.
 	if m5Abandon() != nil && u.MainPID == 0 && (u.ActiveState == "failed" || u.ActiveState == "inactive") && d.ExecMainCode == 1 && d.ExecMainStatus == 1 &&
 		(d.Result == "exit-code" || (d.Result == "success" && u.ActiveState == "inactive")) {
 		return helperCloseRecovery, nil

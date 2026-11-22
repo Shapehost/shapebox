@@ -2505,11 +2505,11 @@ value is from the W3c evidence (part 2, `holds-f4post`, `ownership-f4post`,
 
 | Bound | Value |
 | --- | --- |
-| machine | `62315312a151482320034d9fb3c8988a`, `running`/`resuming`, generation 2, current op = the resume |
-| machine reservation | 1 vCPU, 1024 MiB, 3584 MiB disk, unreleased |
-| checkpoint | `077b6672858411256e5e3d12f378115d` `resume_retiring`, suspend `1640cefc…`, resume `6985f424…`, no resume receipt, no cleanup |
-| checkpoint reservation | 10,944 MiB, unreleased |
-| claimed attempt | `6985f4241a0e256094551710fd324223`: no receipt, `additional_disk_mib` 0, no copy release, no disposal |
+| machine | `62315312a151482320034d9fb3c8988a`, `running`/`resuming`, generation 2, current op = the resume, node `d4d897ac…` (the installation's) |
+| machine reservation | 1 vCPU, 1024 MiB, 3584 MiB disk, unreleased, no compute, disk or reboot release |
+| checkpoint | `077b6672858411256e5e3d12f378115d` `resume_retiring`, source = the owner `a65ea46d…`, suspend `1640cefc…` with its receipt, resume `6985f424…`, no resume receipt, no abort, cleanup or collect, no cold recovery |
+| checkpoint reservation | 10,944 MiB, unreleased, no release receipt |
+| claimed attempt | `6985f4241a0e256094551710fd324223` on node `d4d897ac…`: no receipt, `additional_disk_mib` 0, no copy release, no reboot copy release, no disposal |
 | admitted retirement | `bab47c9f9ac7a9340cdb53205c7eb508` (command `8a10fe3a…`): no result, no retry ownership, **no execution row** |
 | every other open row | none (each list in the snapshot holds every unsettled row of its kind) |
 | transition counts | checkpoints 2 (1 not retired), resume attempts 2, retirements 1 (1 incomplete), nothing else |
@@ -2537,9 +2537,23 @@ value is from the W3c evidence (part 2, `holds-f4post`, `ownership-f4post`,
    the anchors, 09a copies the whole lab filesystem (the quarantine included)
    into `.recovery-m5-20261120/lab-fs`, and only then 08 drops the database
    and 09b–09e remove the lab filesystem.
-5. **Helper close (02):** clean, or exactly the status-1 close error
-   (`Result=exit-code`, code 1, status 1: the helper keeps a claimed resume),
-   recorded as `recovery-required-abandon`; anything else refuses.
+5. **Helper close (02):** clean, or a status-1 exit (`ExecMainCode` 1 =
+   exited, status 1; `Result=exit-code`, or `success` after a
+   `reset-failed`), recorded as `recovery-required-abandon`; anything else
+   refuses (a signal, including SIGHUP's code 2/status 1, a timeout, any
+   other status). **Expected: clean.** Read from the code
+   (`persistent_checkpoint_shutdown.go`): the session the helper keeps is the
+   suspended source's, which `Suspend` already stopped (`CheckpointExit`), so
+   the shutdown's `stopCheckpointLocked` takes its `suspended` branch, whose
+   `Stop()` is a no-op, and drops it. It stops, cleans and syncs nothing. The
+   claimed attempt never had a session (its retries failed at
+   `manager_claim`, after the `manager_source` check that needs `suspended`).
+   The fleet close is bounded (30 s per wait, 35 s per manager). A systemd
+   stop timeout ends as `Result=timeout`, which refuses. Status 1 is the
+   fallback if the in-memory state differs (then the successor projection
+   reports recovery required). systemd's status does not name the error, so
+   r4 cannot tell `smoke recovery required` from another close error. The
+   unmodified drain and `network-recover` at 03 judge what is left either way.
 
 The manifest's `m5.abandon` and the receipt's `m5.abandon` bind the shape, the
 exempted paths, the owner inventory digest, the moves and the quarantined
@@ -2585,7 +2599,7 @@ W3c's `runs/retire/`, and the two cleared G4 records (`g4-fault`).
 | Where | State left | What to do |
 | --- | --- | --- |
 | M-A.4 plan refuses | nothing changed (plan writes only its manifest, and not on a refusal) | report the printed value; a pin fix is a reviewed PR, never a lab02 edit |
-| 02 helper close unaccepted | node and helper stopped; nothing moved | escalate (the helper stays stopped; do not `reset-failed` and rerun) |
+| 02 helper close unaccepted | node and helper stopped; nothing moved | escalate (the helper stays stopped; do not `reset-failed` and rerun). A status-1 close that an operator's `reset-failed` already turned into `Result=success` is still accepted. It is never a reason to `reset-failed` |
 | 02q refuses | as 02, or some of the three entries renamed (each rename is atomic and journaled) | escalate; a rerun of apply resumes the renames only from the recorded intent; never move entries by hand |
 | 03 drain or `network-recover` refuses | quarantine complete; forwarding still prepared; DB, lab filesystem and every archive source untouched | escalate: something outside the abandoned shape is unsettled; the quarantine stays (moving it back is its own reviewed decision) |
 | any later step | as r4's success path: each step resumes from its intent | rerun apply once after inspection, as M |
@@ -2595,13 +2609,19 @@ root, `golang:1.27.3` on the Mac's Colima, one container; the SQL also on a
 migrated PostgreSQL 17 in the same container): end-to-end; archive before any
 removal (a crash in 09a leaves the database and the lab filesystem; the
 database step refuses before 09a); quarantine crash and resume, 03 refusing
-after it, a reappeared entry refusing the replay; the two close forms and
-three refused ones (the success path still refuses status 1); 41 plan
+after it, a reappeared entry refusing the replay; the accepted close forms
+(clean, status 1, status 1 after `reset-failed`) and five refused ones
+(signal, status 2, timeout, SIGHUP, SIGHUP after `reset-failed`; the success
+path still refuses status 1 and a stored abandon close record); 53 plan
 mutations of the shape (CP counts, every open-row field, the counts, every
 helper record, a handoff); drift after plan (rows before 00, the ownership
-record before 02q); the binding both ways; the W3c values; the drain
-exemption (exact entries only, symlinks refused, missing or extra paths
-refused). Code mutations: 16 run, 16 killed.
+record before 02q); the binding both ways; the W3c values pinned literally
+against the evidence; the drain exemption (exact entries only, symlinks
+refused, missing or extra paths refused). Code mutations: 16 run, 16 killed;
+the independent review added 12 open-row fields (the node, the reservation's
+partial releases, the checkpoint's source, suspend receipt, abort, collect
+and cold recoveries, the checkpoint reservation's release receipt, the
+attempt's reboot copy releases) and re-ran the suites on the lab-host runner.
 
 ### r4 and the lab filesystem
 

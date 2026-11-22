@@ -40,9 +40,14 @@ package m3teardown
 //     included) and only then 08 drops the database (with --database drop)
 //     and 09b-09e remove the lab filesystem.
 //
-// The helper's close after its stop may be clean or the exact status-1
-// close error (recovery required: a claimed resume is retained); no other
-// form is accepted, and the unmodified drain still runs after it.
+// The helper's close after its stop may be clean or a status-1 close error;
+// no other form is accepted, and the unmodified drain still runs after it.
+// The code predicts clean: the retained session is the suspended source's,
+// which Suspend already stopped (CheckpointExit), so stopCheckpointLocked's
+// suspended branch only drops it; the claimed attempt never had a session.
+// Status 1 is the fallback if the helper's in-memory state differs (then
+// the successor projection reports recovery required); systemd's status
+// does not name the error, so the drain at 03 judges what is left.
 
 import (
 	"context"
@@ -62,6 +67,7 @@ type AbandonSpec struct {
 	Name string
 	// The CP rows (observe-holds.sh holds-f4post, W3c 06:58:27Z).
 	Machine              string
+	Node                 string
 	MachineGeneration    int64
 	VCPUs                int64
 	MemoryMiB            int64
@@ -101,6 +107,7 @@ type AbandonMachine struct {
 	Observed   string `json:"observed_state"`
 	CurrentOp  string `json:"current_operation_id"`
 	Generation int64  `json:"generation"`
+	Node       string `json:"node_id"`
 }
 
 type AbandonMachineHold struct {
@@ -108,30 +115,43 @@ type AbandonMachineHold struct {
 	VCPUs     int64  `json:"vcpus"`
 	MemoryMiB int64  `json:"memory_mib"`
 	DiskMiB   int64  `json:"disk_mib"`
+	// The partial releases (compute, disk, a reboot release receipt) a
+	// reservation can record before released_at.
+	ComputeReleased bool `json:"compute_released"`
+	DiskReleased    bool `json:"disk_released"`
+	RebootReleased  bool `json:"reboot_release_recorded"`
 }
 
 type AbandonCheckpoint struct {
 	ID             string `json:"id"`
 	Machine        string `json:"machine_id"`
 	State          string `json:"state"`
+	Source         string `json:"source_operation_id"`
 	SuspendOp      string `json:"suspend_operation_id"`
+	Suspended      bool   `json:"suspend_recorded"`
 	ResumeOp       string `json:"resume_operation_id"`
 	ResumeRecorded bool   `json:"resume_recorded"`
+	Abort          bool   `json:"abort_issued"`
 	Cleanup        bool   `json:"cleanup_issued"`
+	Collect        bool   `json:"collect_issued"`
+	ColdRecoveries int    `json:"cold_recoveries"`
 }
 
 type AbandonCheckpointHold struct {
-	Checkpoint string `json:"checkpoint_id"`
-	DiskMiB    int64  `json:"disk_mib"`
+	Checkpoint      string `json:"checkpoint_id"`
+	DiskMiB         int64  `json:"disk_mib"`
+	ReleaseRecorded bool   `json:"release_recorded"`
 }
 
 type AbandonAttempt struct {
 	Op             string `json:"operation_id"`
 	Checkpoint     string `json:"checkpoint_id"`
 	Machine        string `json:"machine_id"`
+	Node           string `json:"node_id"`
 	ResumeRecorded bool   `json:"resume_recorded"`
 	AdditionalMiB  int64  `json:"additional_disk_mib"`
 	CopyReleases   int    `json:"copy_releases"`
+	RebootReleases int    `json:"reboot_copy_releases"`
 	Disposals      int    `json:"disposals"`
 }
 
@@ -146,12 +166,14 @@ type AbandonRetirement struct {
 
 // abandonQuery reads AbandonCP. It issues no write.
 const abandonQuery = `SELECT json_build_object(
- 'machines_not_deleted', COALESCE((SELECT json_agg(json_build_object('id',id,'desired_state',desired_state,'observed_state',observed_state,'current_operation_id',COALESCE(current_operation_id,''),'generation',generation) ORDER BY id) FROM machines WHERE desired_state<>'deleted' OR observed_state<>'deleted'),'[]'::json),
- 'machine_reservations_unreleased', COALESCE((SELECT json_agg(json_build_object('machine_id',machine_id,'vcpus',vcpus,'memory_mib',memory_mib,'disk_mib',disk_mib) ORDER BY machine_id) FROM machine_reservations WHERE released_at IS NULL),'[]'::json),
- 'checkpoints_not_retired', COALESCE((SELECT json_agg(json_build_object('id',id,'machine_id',machine_id,'state',state,'suspend_operation_id',suspend_operation_id,'resume_operation_id',COALESCE(resume_operation_id,''),'resume_recorded',resume_receipt IS NOT NULL,'cleanup_issued',cleanup_operation_id IS NOT NULL) ORDER BY id) FROM machine_checkpoints WHERE state<>'retired'),'[]'::json),
- 'checkpoint_reservations_unreleased', COALESCE((SELECT json_agg(json_build_object('checkpoint_id',checkpoint_id,'disk_mib',disk_mib) ORDER BY checkpoint_id) FROM machine_checkpoint_reservations WHERE released_at IS NULL),'[]'::json),
- 'attempts_of_open_checkpoints', COALESCE((SELECT json_agg(json_build_object('operation_id',a.operation_id,'checkpoint_id',a.checkpoint_id,'machine_id',a.machine_id,'resume_recorded',a.resume_receipt IS NOT NULL,'additional_disk_mib',a.additional_disk_mib,
+ 'machines_not_deleted', COALESCE((SELECT json_agg(json_build_object('id',id,'desired_state',desired_state,'observed_state',observed_state,'current_operation_id',COALESCE(current_operation_id,''),'generation',generation,'node_id',COALESCE(node_id,'')) ORDER BY id) FROM machines WHERE desired_state<>'deleted' OR observed_state<>'deleted'),'[]'::json),
+ 'machine_reservations_unreleased', COALESCE((SELECT json_agg(json_build_object('machine_id',machine_id,'vcpus',vcpus,'memory_mib',memory_mib,'disk_mib',disk_mib,'compute_released',compute_released_at IS NOT NULL,'disk_released',disk_released_at IS NOT NULL,'reboot_release_recorded',reboot_compute_release_receipt IS NOT NULL OR reboot_storage_release_receipt IS NOT NULL) ORDER BY machine_id) FROM machine_reservations WHERE released_at IS NULL),'[]'::json),
+ 'checkpoints_not_retired', COALESCE((SELECT json_agg(json_build_object('id',id,'machine_id',machine_id,'state',state,'source_operation_id',source_operation_id,'suspend_operation_id',suspend_operation_id,'suspend_recorded',suspend_receipt IS NOT NULL,'resume_operation_id',COALESCE(resume_operation_id,''),'resume_recorded',resume_receipt IS NOT NULL,'abort_issued',abort_operation_id IS NOT NULL,'cleanup_issued',cleanup_operation_id IS NOT NULL,'collect_issued',collect_operation_id IS NOT NULL,
+   'cold_recoveries',(SELECT count(*) FROM machine_checkpoint_cold_recoveries k WHERE k.checkpoint_id=machine_checkpoints.id)) ORDER BY id) FROM machine_checkpoints WHERE state<>'retired'),'[]'::json),
+ 'checkpoint_reservations_unreleased', COALESCE((SELECT json_agg(json_build_object('checkpoint_id',checkpoint_id,'disk_mib',disk_mib,'release_recorded',release_receipt IS NOT NULL) ORDER BY checkpoint_id) FROM machine_checkpoint_reservations WHERE released_at IS NULL),'[]'::json),
+ 'attempts_of_open_checkpoints', COALESCE((SELECT json_agg(json_build_object('operation_id',a.operation_id,'checkpoint_id',a.checkpoint_id,'machine_id',a.machine_id,'node_id',a.node_id,'resume_recorded',a.resume_receipt IS NOT NULL,'additional_disk_mib',a.additional_disk_mib,
    'copy_releases',(SELECT count(*) FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id),
+   'reboot_copy_releases',(SELECT count(*) FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id),
    'disposals',(SELECT count(*) FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id)) ORDER BY a.operation_id)
    FROM checkpoint_resume_attempts a JOIN machine_checkpoints c ON c.id=a.checkpoint_id WHERE c.state<>'retired'),'[]'::json),
  'retirements_incomplete', COALESCE((SELECT json_agg(json_build_object('operation_id',t.operation_id,'resume_operation_id',t.resume_operation_id,'checkpoint_id',t.checkpoint_id,'result_recorded',t.result IS NOT NULL,'retry_ownership_recorded',t.retry_ownership IS NOT NULL,
@@ -164,12 +186,13 @@ const abandonSQL = "BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;
 // expectedAbandonCP is the snapshot the spec binds.
 func expectedAbandonCP(a *AbandonSpec) AbandonCP {
 	return AbandonCP{
-		Machines:               []AbandonMachine{{a.Machine, "running", "resuming", a.ResumeOp, a.MachineGeneration}},
-		MachineReservations:    []AbandonMachineHold{{a.Machine, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB}},
-		Checkpoints:            []AbandonCheckpoint{{a.Checkpoint, a.Machine, "resume_retiring", a.SuspendOp, a.ResumeOp, false, false}},
-		CheckpointReservations: []AbandonCheckpointHold{{a.Checkpoint, a.CheckpointMiB}},
-		Attempts:               []AbandonAttempt{{a.ResumeOp, a.Checkpoint, a.Machine, false, 0, 0, 0}},
-		Retirements:            []AbandonRetirement{{a.Retirement, a.ResumeOp, a.Checkpoint, false, false, 0}},
+		// Every field is named: a zero value here is a bound "absent".
+		Machines:               []AbandonMachine{{ID: a.Machine, Desired: "running", Observed: "resuming", CurrentOp: a.ResumeOp, Generation: a.MachineGeneration, Node: a.Node}},
+		MachineReservations:    []AbandonMachineHold{{Machine: a.Machine, VCPUs: a.VCPUs, MemoryMiB: a.MemoryMiB, DiskMiB: a.MachineDiskMiB}},
+		Checkpoints:            []AbandonCheckpoint{{ID: a.Checkpoint, Machine: a.Machine, State: "resume_retiring", Source: a.Owner, SuspendOp: a.SuspendOp, Suspended: true, ResumeOp: a.ResumeOp}},
+		CheckpointReservations: []AbandonCheckpointHold{{Checkpoint: a.Checkpoint, DiskMiB: a.CheckpointMiB}},
+		Attempts:               []AbandonAttempt{{Op: a.ResumeOp, Checkpoint: a.Checkpoint, Machine: a.Machine, Node: a.Node}},
+		Retirements:            []AbandonRetirement{{Op: a.Retirement, ResumeOp: a.ResumeOp, Checkpoint: a.Checkpoint}},
 	}
 }
 
@@ -210,6 +233,7 @@ func m5Abandon() *AbandonSpec {
 var w3cAbandon = AbandonSpec{
 	Name:                 "w3c-f4",
 	Machine:              "62315312a151482320034d9fb3c8988a",
+	Node:                 "d4d897aca240313ebe2c3c7a0cba4947",
 	MachineGeneration:    2,
 	VCPUs:                1,
 	MemoryMiB:            1024,
