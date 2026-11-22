@@ -1,0 +1,646 @@
+"""Tests for the M5-H9 purge payloads and the Mac helper in scripts/lab/m5_lab02_purge/.
+
+Run under the interpreters the payloads use on the Mac side (/bin/bash 3.2,
+/usr/bin/python3 3.9), from the repository root:
+  /usr/bin/python3 -I -B -m unittest discover -s scripts/lab -p test_m5_lab02_purge.py
+
+The lab02 payloads cannot run here (they need root on lab02). As for the M3
+purge (test_m3_lab02_fresh.py, whose relocated-root harness this file loads
+by path), the payloads run on a temporary root with their absolute lab02 paths
+rewritten into it and fakes for the GNU-only tools first on PATH. The tests
+prove that each payload refuses every malformed value before it acts, that
+the run payload execs exactly the bound tool command, that the observation's
+class table equals the Go table (internal/m5purge Secrets) on the same
+vectors, and that the Mac helper removes exactly its allowlist.
+"""
+import hashlib
+import importlib.util
+import os
+import re
+import stat
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[1]
+PURGE = LAB / 'm5_lab02_purge'
+REL = 'scripts/lab/m5_lab02_purge/'
+BASH = '/bin/bash'
+H64 = 'a' * 64
+PIN_PLACEHOLDER = '<pinned at merge>'
+ARCHIVE = 'm5-20261120'
+STAGE = '/opt/agents-cloud-lab/m5-purge-' + ARCHIVE
+TSTATE = '/opt/agents-cloud-lab/m5-teardown-20261120/state'
+ANCHORS = ('/etc/.agents-cloud-recovery-' + ARCHIVE, '/opt/.agents-cloud-recovery-' + ARCHIVE,
+           '/var/lib/.agents-cloud-recovery-' + ARCHIVE, '/var/lib/agents-cloud/.recovery-' + ARCHIVE)
+MANIFEST = '5f12c26f93f05c932301bbd7f96e4459fee637c4df14c338ac2ae592fef4e6ec'
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, str(path))
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+# The M3 relocated-root harness (fakes for stat -c, sha256sum, id, chown; the path rewrite).
+M3 = load('m3_fresh_harness', LAB / 'test_m3_lab02_fresh.py')
+
+
+def sha(path):
+    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def purge_pin(name):
+    """The PURGE_SHA value a purge payload carries: 64 hex, or the placeholder before the pins PR."""
+    found = re.findall(r"^PURGE_SHA='([^'\n]*)'$", (PURGE / name).read_text(), re.M)
+    assert len(found) == 1 and (found[0] == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', found[0])), (name, found)
+    return found[0]
+
+
+VALID = {
+    'purge-stage.sh': {'TEARDOWN': 'm-a', 'WHAT': 'dirs'},
+    'purge-run.sh': {'TEARDOWN': 'm-a', 'ACTION': 'plan', 'MANIFEST_SHA': MANIFEST, 'ANCHORS': ','.join(ANCHORS)},
+    'purge-observe.sh': {'TEARDOWN': 'm-a', 'WHEN': 'before'},
+}
+BAD = ['', 'X', H64[:63], 'A' * 64, H64 + ' x', '../x', 'm-a;id', 'M-A', 'w6x']
+
+
+def send(name, values):
+    """Run a payload as the QGA runner does, with assignment lines prepended (no relocation)."""
+    header = ''.join("%s='%s'\n" % (k, v) for k, v in values.items())
+    env = {'PATH': '/usr/bin:/bin:/usr/sbin:/sbin', 'HOME': tempfile.gettempdir(), 'LC_ALL': 'C'}
+    return subprocess.run([BASH, '-c', header + (PURGE / name).read_text()], capture_output=True, text=True, timeout=30, env=env)
+
+
+class PayloadValidation(unittest.TestCase):
+    """Every malformed or missing value refuses, by name, before the host check."""
+
+    def assert_refused(self, result, text):
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.startswith('refused: '), result.stdout)
+        self.assertIn(text, result.stdout)
+
+    def test_each_value_is_checked_before_anything_runs(self):
+        for name, good in VALID.items():
+            for key in good:
+                for bad in BAD + [None]:
+                    values = dict(good)
+                    if bad is None:
+                        del values[key]
+                    else:
+                        values[key] = bad
+                    with self.subTest(name=name, key=key, bad=bad):
+                        result = send(name, values)
+                        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                        self.assertIn(key, result.stdout)
+            # Well-formed values reach only the host check (root/hostname) here.
+            result = send(name, good)
+            self.assertEqual(result.returncode, 2)
+            self.assertRegex(result.stdout, r"refused: (run as root|not lab02)")
+
+    def test_w6_is_pending_in_every_payload(self):
+        for name, good in VALID.items():
+            self.assert_refused(send(name, dict(good, TEARDOWN='w6')), 'W6 teardown binding is pending')
+
+    def test_run_refuses_other_anchor_sets_and_wrong_action_inputs(self):
+        good = VALID['purge-run.sh']
+        m3 = ','.join(a.replace(ARCHIVE, 'm3-20261119') for a in ANCHORS)
+        for anchors in (m3, ','.join(ANCHORS[:3]), ','.join(ANCHORS + ANCHORS[:1]), ','.join(reversed(ANCHORS)),
+                        ','.join(ANCHORS).replace(ARCHIVE, 'm5-20261121')):
+            self.assert_refused(send('purge-run.sh', dict(good, ANCHORS=anchors)), 'ANCHORS must be prepended')
+        self.assert_refused(send('purge-run.sh', dict(good, PLAN_SHA=H64)), 'PLAN_SHA applies only to apply')
+        self.assert_refused(send('purge-run.sh', {'TEARDOWN': 'm-a', 'ACTION': 'apply', 'PLAN_SHA': H64, 'MANIFEST_SHA': MANIFEST}),
+                            'do not pass them to apply')
+        self.assert_refused(send('purge-run.sh', {'TEARDOWN': 'm-a', 'ACTION': 'apply', 'PLAN_SHA': H64, 'ANCHORS': ','.join(ANCHORS)}),
+                            'do not pass them to apply')
+
+
+class Pins(unittest.TestCase):
+    def test_payload_pins_are_equal_and_name_only_the_bound_purge(self):
+        pin = purge_pin('purge-run.sh')
+        self.assertEqual(purge_pin('purge-stage.sh'), pin)
+        self.assertIn(STAGE + '/purge-r1/lab-m5-purge', (PURGE / 'purge-stage.sh').read_text().replace('$S', STAGE).replace('$ARCHIVE', ARCHIVE))
+        run = (PURGE / 'purge-run.sh').read_text()
+        self.assertIn('T=/opt/agents-cloud-lab/m5-purge-$ARCHIVE/purge-r1/lab-m5-purge', run)
+        # The Go binding agrees: the stage, the archive and the teardown state.
+        spec = (ROOT / 'internal/m5purge/spec.go').read_text()
+        self.assertIn('return m3teardown.LabRoot + "/m5-purge-" + name', spec)
+        self.assertIn('Install:        m3teardown.InstallM5W3cAbandon', spec)
+        self.assertIn('ManifestSHA256: "%s"' % MANIFEST, spec)
+        r4 = (ROOT / 'internal/m3teardown/m5.go').read_text()
+        self.assertIn('Name: "%s"' % ARCHIVE, r4)
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261120"', r4)
+        for name in VALID:
+            text = (PURGE / name).read_text()
+            self.assertEqual(text.count('m-a) ARCHIVE=%s' % ARCHIVE), 1, name)
+            if name != 'purge-run.sh':
+                self.assertIn('TSTATE=%s' % TSTATE, text)
+
+
+class Relocated(M3.Relocated):
+    PIN = purge_pin('purge-run.sh')
+
+    def setUp(self):
+        super().setUp()
+        (self.bin / 'find').unlink()  # the observation needs the real find
+
+    def send(self, name, values, pins=(), **env):
+        return super().send(REL + name, values, pins, **env)
+
+    def stage(self):
+        s = self.at(STAGE)
+        (s / 'purge-r1').mkdir(parents=True, mode=0o700)
+        os.chmod(str(s), 0o700)
+        return s
+
+    def fake_tool(self, mode=0o500):
+        tool = self.stage() / 'purge-r1' / 'lab-m5-purge'
+        self.write(tool, '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s.argv"\necho tool_ran\n' % self.log, mode)
+        return tool, sha(tool)
+
+    def test_stage_needs_the_teardown_receipt_and_runs_once(self):
+        self.assert_refused(self.send('purge-stage.sh', VALID['purge-stage.sh']), 'teardown receipt')
+        self.write(self.at(TSTATE + '/complete.json'), '{}')
+        result = self.send('purge-stage.sh', VALID['purge-stage.sh'])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('purge_stage_dirs_done', result.stdout)
+        self.assertEqual(self.mode(self.at(STAGE)), 0o700)
+        self.assertEqual(os.listdir(str(self.at(STAGE))), ['purge-r1'])
+        self.assert_refused(self.send('purge-stage.sh', VALID['purge-stage.sh']), 'already exists')
+
+    def test_stage_binary_refuses_links_and_extra_files_and_checks_the_pin(self):
+        tool, digest = self.fake_tool(0o644)
+        binary = {'TEARDOWN': 'm-a', 'WHAT': 'binary'}
+        os.link(str(tool), str(tool.parent / 'other'))
+        self.assert_refused(self.send('purge-stage.sh', binary, pins=[(self.PIN, digest)]), 'not a single-link regular file')
+        os.unlink(str(tool.parent / 'other'))
+        self.write(tool.parent / '.hidden', 'x')
+        self.assert_refused(self.send('purge-stage.sh', binary, pins=[(self.PIN, digest)]), 'purge-r1 holds .hidden')
+        os.unlink(str(tool.parent / '.hidden'))
+        result = self.send('purge-stage.sh', binary, pins=[(self.PIN, 'f' * 64)])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn('purge_stage_binary_done', result.stdout)
+        result = self.send('purge-stage.sh', binary, pins=[(self.PIN, digest)])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('purge_stage_binary_done', result.stdout)
+        self.assertEqual(self.mode(tool), 0o500)
+
+    def test_run_checks_the_pin_and_execs_exactly_the_bound_command(self):
+        tool, digest = self.fake_tool(0o644)
+        anchors = ','.join(str(self.at(a)) for a in ANCHORS)
+        plan = dict(VALID['purge-run.sh'], ANCHORS=anchors)  # the relocated anchors (the payload's own are rewritten too)
+        self.assert_refused(self.send('purge-run.sh', plan, pins=[(self.PIN, 'f' * 64)]), 'differs from its pin')
+        self.assert_refused(self.send('purge-run.sh', plan, pins=[(self.PIN, digest)]), 'not root 0500 single-link')
+        os.chmod(str(tool), 0o500)
+        for values, argv in ((plan, ['plan', '--teardown', 'm-a', '--manifest-sha256', MANIFEST, '--anchors', anchors]),
+                             ({'TEARDOWN': 'm-a', 'ACTION': 'apply', 'PLAN_SHA': H64}, ['apply', '--teardown', 'm-a', '--plan-sha256', H64])):
+            result = self.send('purge-run.sh', values, pins=[(self.PIN, digest)])
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('tool_ran', result.stdout)
+            self.assertEqual(Path(str(self.log) + '.argv').read_text().splitlines(), argv)
+
+    def test_placeholder_pin_refuses(self):
+        for name, values in (('purge-stage.sh', {'TEARDOWN': 'm-a', 'WHAT': 'binary'}), ('purge-run.sh', VALID['purge-run.sh'])):
+            values = dict(values)
+            if 'ANCHORS' in values:
+                values['ANCHORS'] = ','.join(str(self.at(a)) for a in ANCHORS)
+            self.assert_refused(self.send(name, values, pins=[(self.PIN, PIN_PLACEHOLDER)]), 'purge binary pin is not filled in')
+
+    def archive(self):
+        etc, opt, varlib, data = ANCHORS
+        lab = data + '/lab-fs'
+        files = {
+            etc + '/owner.json': '{"archive_id":"m5-20261120"}\n',
+            etc + '/control-plane-configuration/private/server-key.pem': 'SECRET leaf key',
+            etc + '/control-plane-configuration/private/server.pem': 'leaf cert',
+            etc + '/input-configuration/ticket': 'SECRET ticket',
+            etc + '/services-configuration/ticket': 'SECRET ticket 2',
+            varlib + '/server-ca/ca-key.pem': 'SECRET ca key',
+            opt + '/install-tool/m5-forward.pub': 'ssh-ed25519 AAAA',
+            lab + '/service-agent/identity.json': 'SECRET identity',
+            lab + '/service-agent/identity.json.bak': 'not a match',
+            lab + '/service-agent/.identity-12x': 'not a match',
+            lab + '/service-agent/.certificate-recovery-4711': 'SECRET tmp recovery',
+            lab + '/service-agent/certificate-recovery-' + 'g' * 64 + '.json': 'not a match',
+            lab + '/service-agent/guest-execs/e1.json': 'exec data',
+            lab + '/workspace/fleet/o/checkpoint-captures/c/memory.bin': 'SECRET ram',
+            lab + '/workspace/fleet/o/checkpoint-captures/c/state.bin': 'vmstate',
+            lab + '/workspace/fleet/o/checkpoint-captures/c/memory.bin.sha256': 'not a match',
+            lab + '/abandoned-w3c-f4/fleet/o/persistent-disks/o/jails/firecracker/o/root/root.ext4': 'SECRET disk',
+            lab + '/linux-images/candidate-aXSTmFd4/root.ext4': 'not a match: outside the workspace',
+        }
+        for p, text in files.items():
+            self.write(self.at(p), text)
+        os.makedirs(str(self.at(lab + '/service-agent/identity-dir.json')), exist_ok=True)  # a directory is never tagged
+        return files
+
+    def test_observe_lists_identities_tags_secrets_and_withholds_ticket_hashes(self):
+        self.archive()
+        retained = '/etc/.agents-cloud-recovery-m3-20261118'
+        self.write(self.at(retained + '/control-plane-configuration/private/execution.key'), 'SECRET-OLD key')
+        self.write(self.at('/var/lib/agents-cloud/.recovery-m3-20261119/x'), 'SECRET-OLD x')
+        self.write(self.at(TSTATE + '/manifest.json'), '{}')
+        os.makedirs(str(self.at(TSTATE + '/steps')))
+        result = self.send('purge-observe.sh', VALID['purge-observe.sh'])
+        out = result.stdout
+        self.assertEqual(result.returncode, 0, out + result.stderr)
+        self.assertNotIn('SECRET', out)
+        self.assertIn(' withheld input-configuration/ticket class=enrollment-ticket', out)
+        self.assertNotIn(hashlib.sha256(b'SECRET ticket').hexdigest(), out)
+        key = hashlib.sha256(b'SECRET leaf key').hexdigest()
+        self.assertIn(' %s control-plane-configuration/private/server-key.pem class=server-tls-key' % key, out)
+        self.assertRegex(out, r' [0-9a-f]{64} control-plane-configuration/private/server.pem\n')
+        for rel, tag in (('lab-fs/service-agent/identity.json', 'class=node-identity'),
+                         ('lab-fs/service-agent/.certificate-recovery-4711', 'class=node-certificate-recovery'),
+                         ('lab-fs/workspace/fleet/o/checkpoint-captures/c/memory.bin', 'class=guest-memory-image'),
+                         ('lab-fs/abandoned-w3c-f4/fleet/o/persistent-disks/o/jails/firecracker/o/root/root.ext4', 'class=guest-disk-image'),
+                         ('lab-fs/service-agent/guest-execs/e1.json', 'keep=guest-data'),
+                         ('lab-fs/workspace/fleet/o/checkpoint-captures/c/state.bin', 'keep=guest-data')):
+            self.assertIn(' %s %s\n' % (rel, tag), out)
+        for rel in ('lab-fs/service-agent/identity.json.bak', 'lab-fs/service-agent/.identity-12x',
+                    'lab-fs/service-agent/certificate-recovery-' + 'g' * 64 + '.json', 'lab-fs/workspace/fleet/o/checkpoint-captures/c/memory.bin.sha256',
+                    'lab-fs/linux-images/candidate-aXSTmFd4/root.ext4', 'install-tool/m5-forward.pub'):
+            self.assertIn(' %s\n' % rel, out)
+        self.assertRegex(out, r'\ndir 0:0 \d+ \d+ - \d+ - lab-fs/service-agent/identity-dir.json\n')
+        self.assertIn('secret_matches=8\n', out)
+        self.assertEqual(out.count('retained='), 2)
+        self.assertIn('retained=%s paths=4 ' % self.at(retained), out)
+        self.assertIn('MISSING complete.json', out)
+        self.assertTrue(out.endswith('secret_matches=8\n'), out[-300:])
+        # Directories print no size (an XFS short-form directory shrinks when emptied).
+        self.assertNotRegex(out, r'\ndir \S+ \S+ \S+ \d+ ')
+        # After a purge the tags are gone; the retained summary is unchanged.
+        before = [l for l in out.splitlines() if l.startswith('retained=')]
+        for p, text in self.archive().items():
+            if text.startswith('SECRET'):
+                os.unlink(str(self.at(p)))
+        after = self.send('purge-observe.sh', {'TEARDOWN': 'm-a', 'WHEN': 'after'}).stdout
+        self.assertTrue(after.endswith('secret_matches=0\n'), after[-200:])
+        self.assertEqual([l for l in after.splitlines() if l.startswith('retained=')], before)
+
+
+class ObserveMatchesTheGoTable(unittest.TestCase):
+    """The observation's classes are the Go table's on the vectors internal/m5purge/spec_test.go pins."""
+
+    C = 'a' * 32
+    H = '0' * 64
+    VECTORS = {
+        'lab-fs/service-agent/identity.json': 'node-identity',
+        'lab-fs/service-agent/.identity-1': 'node-identity',
+        'lab-fs/service-agent/.identity-': '',
+        'lab-fs/service-agent/.identity-1x': '',
+        'lab-fs/service-agent/sub/.identity-1': '',
+        'lab-fs/service-agent/identity.json.bak': '',
+        'lab-fs/service-agent/certificate-recovery.json': 'node-certificate-recovery',
+        'lab-fs/service-agent/.certificate-recovery-123': 'node-certificate-recovery',
+        'lab-fs/service-agent/.certificate-recovery-1.json': '',
+        'lab-fs/service-agent/certificate-recovery-' + H + '.json': 'node-certificate-recovery',
+        'lab-fs/service-agent/certificate-recovery-' + 'A' * 64 + '.json': '',
+        'lab-fs/service-agent/certificate-recovery-' + H[:63] + '.json': '',
+        'lab-fs/workspace/fleet/' + C + '/checkpoint-captures/' + C + '/memory.bin': 'guest-memory-image',
+        'lab-fs/workspace/fleet/' + C + '/checkpoint-artifacts/.checkpoint-stage-' + C + '/memory.bin': 'guest-memory-image',
+        'lab-fs/workspace/fleet/' + C + '/jails/root/checkpoint-' + C + '-memory.bin': 'guest-memory-image',
+        'lab-fs/workspace/x/checkpoint-memory.bin': 'guest-memory-image',
+        'lab-fs/abandoned-w3c-f4/fleet/x/memory.bin': 'guest-memory-image',
+        'lab-fs/workspace/memory.bin': 'guest-memory-image',
+        'lab-fs/memory.bin': '',
+        'lab-fs/service-agent/memory.bin': '',
+        'lab-fs/workspace/x/memory.bin.sha256': '',
+        'lab-fs/workspace/x/checkpoint-ABC-memory.bin': '',
+        'lab-fs/workspace/fleet/' + C + '/root.ext4': 'guest-disk-image',
+        'lab-fs/abandoned-w3c-f4/fleet/x/data.ext4': 'guest-disk-image',
+        'lab-fs/linux-images/candidate-aXSTmFd4/root.ext4': '',
+        'lab-fs/workspace/x/root.ext4.partial': '',
+        'lab-fs/Abandoned-x/root.ext4': '',
+        'control-plane-configuration/private/database-url': 'database-url',
+        'control-plane-configuration/private/server-key.pem': 'server-tls-key',
+        'control-plane-configuration/private/node-ca/ca-key.pem': 'node-issuer-key',
+        'control-plane-configuration/private/execution.key': 'execution-signing-key',
+        'control-plane-configuration/private/bootstrap.token': 'bootstrap-token',
+        'server-ca/ca-key.pem': 'server-ca-key',
+        'input-configuration/ticket': 'enrollment-ticket',
+        'services-configuration/ticket': 'enrollment-ticket',
+        'services-configuration/publication-credentials.json': 'publication-credentials',
+        'services-configuration/old-ticket': '',
+    }
+
+    def class_of(self, rel):
+        text = (PURGE / 'purge-observe.sh').read_text()
+        fn = text[text.index('class_of() {'):text.index('\n}\n', text.index('class_of() {')) + 3]
+        r = subprocess.run([BASH, '-c', 'export LC_ALL=C\n' + fn + 'class_of "$1"', 'x', rel], capture_output=True, text=True)
+        return r.stdout.strip()
+
+    def test_vectors(self):
+        for rel, want in self.VECTORS.items():
+            with self.subTest(rel):
+                self.assertEqual(self.class_of(rel), want)
+
+    def test_the_same_classes_as_go(self):
+        go = (ROOT / 'internal/m5purge/spec.go').read_text()
+        go_classes = set(re.findall(r'\{Class: "([a-z-]+)"', go))
+        sh = (PURGE / 'purge-observe.sh').read_text()
+        sh = sh[sh.index('class_of() {'):sh.index('\n}\n', sh.index('class_of() {'))]
+        sh_classes = {c for pair in re.findall(r'echo ([a-z-]+) ;;|then echo ([a-z-]+)', sh) for c in pair if c}
+        self.assertEqual(go_classes, sh_classes)
+        # The Go spec test pins these same vectors (lab-relative).
+        spec = (ROOT / 'internal/m5purge/spec_test.go').read_text()
+        for rel in ('service-agent/.identity-1x', 'workspace/x/memory.bin.sha256', 'Abandoned-x/root.ext4'):
+            self.assertIn('"%s"' % rel, spec)
+
+
+MAC_PURGE = PURGE / 'mac-secret-purge.py'
+
+
+class MacSecretPurge(unittest.TestCase):
+    """The Mac half of the M5-H9 purge, on a temporary home directory."""
+
+    EVIDENCE = 'm5-lab02-install-20261121'
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.home = Path(os.path.realpath(self.tmp.name))
+        self.ev = self.home / '.local/share/agents-cloud-tools' / self.EVIDENCE
+        self.dir = self.ev / 'private'
+        self.dir.mkdir(parents=True)
+        os.chmod(str(self.ev), 0o700)
+        os.chmod(str(self.dir), 0o700)
+        self.state = self.home / 'purge-state'
+        files = {'admin.password': 'pw-admin', 'operator.password': 'pw-op', 'bootstrap.token': 'tok', 'node.ticket': 'ticket',
+                 'm5-forward-key': 'PRIVATE KEY', 'm5-forward-key.pub': 'ssh-ed25519 AAAA', 'm3-guest-known-hosts': 'hosts',
+                 'task-guest-ssh.conf': 'conf', 'server-ca.pem': 'ca', 'fetch-token.sh': '#!/bin/sh\n', 'nonce': 'n1', 'nonce-w3c': 'n2',
+                 'retire.json': '{}', '.lock': '', 'state-admin/session.json': 'cookie', 'state-admin/.lock': '',
+                 'state-admin/request-operator-m5-20261121-enroll.json': '{"key":"k"}', 'state-operator/session.json': 'cookie2',
+                 'state-operator/request-exec-m5c-probe-x.json': '{"key":"k"}', 'state-operator/nested/cache.json': 'c2'}
+        for rel, text in files.items():
+            p = self.dir / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(text)
+            os.chmod(str(p), 0o600)
+        # Evidence beside private/ (composed payloads, outputs): never touched.
+        for rel in ('enrollment-ticket.json', 'stage-ticket.sh', 'stage-ticket/output.txt', 'observe-0/output.txt'):
+            p = self.ev / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('evidence')
+        self.env = mock.patch.dict(os.environ, {'HOME': str(self.home)})
+        self.env.start()
+        self.mod = load('m5_mac_secret_purge', MAC_PURGE)
+
+    def tearDown(self):
+        self.env.stop()
+        self.tmp.cleanup()
+
+    REMOVED = ['admin.password', 'bootstrap.token', 'm5-forward-key', 'node.ticket', 'operator.password',
+               'state-admin/session.json', 'state-operator/session.json']
+
+    def listing(self, base=None):
+        base = str(base or self.dir)
+        out = set()
+        for b, dirs, files in os.walk(base):
+            for n in dirs + files:
+                out.add(os.path.relpath(os.path.join(b, n), base))
+        return out
+
+    def test_plan_apply_removes_exactly_the_allowlisted_files(self):
+        before, evidence = self.listing(), self.listing(self.ev)
+        sha, p = self.mod.plan(str(self.dir), str(self.state))
+        self.assertEqual([r['rel'] for r in p['removals']], self.REMOVED)
+        self.assertEqual(p['kept_secret_like'], ['fetch-token.sh'])
+        self.assertEqual(self.listing(), before)
+        self.assertEqual(stat.S_IMODE(os.stat(str(self.state / 'plan.json')).st_mode), 0o600)
+        rsha, rc = self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertEqual(self.listing(), before - set(self.REMOVED))
+        self.assertEqual(self.listing(self.ev), evidence - {'private/' + r for r in self.REMOVED})
+        for kept in ('m5-forward-key.pub', 'nonce', 'nonce-w3c', 'retire.json', 'state-admin/.lock',
+                     'state-admin/request-operator-m5-20261121-enroll.json', 'state-operator/nested/cache.json'):
+            self.assertIn(kept, rc['kept'])
+        self.assertEqual(self.mod.apply(str(self.dir), str(self.state), sha)[0], rsha)
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+
+    def test_refuses_other_directories(self):
+        tools = self.home / '.local/share/agents-cloud-tools'
+        bad = [self.ev, tools, self.home, tools / 'm3-lab02-install-20261119/private', tools / 'm5-lab02-x/private/state-admin',
+               tools / 'M5-lab02-x/private', tools / 'm5-lab02-/private', tools / 'm5-lab02-x/Private', tools / 'm5-lab02-x_Y/private']
+        for d in bad[3:]:
+            d.mkdir(parents=True, exist_ok=True)
+            os.chmod(str(d.parent), 0o700)
+            os.chmod(str(d), 0o700)
+        for d in bad:
+            with self.subTest(str(d)):
+                with self.assertRaises(self.mod.Refused):
+                    self.mod.plan(str(d), str(self.state))
+        link = tools / 'm5-lab02-link'
+        os.symlink(str(self.ev), str(link))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(link / 'private'), str(self.state))
+        for p in (self.ev, self.dir):
+            os.chmod(str(p), 0o755)
+            with self.assertRaises(self.mod.Refused):
+                self.mod.plan(str(self.dir), str(self.state))
+            os.chmod(str(p), 0o700)
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.dir / 'state'))
+        self.assertFalse(self.state.exists())
+        # A symlink above the tools directory (inside home) is refused too.
+        os.rename(str(self.home / '.local'), str(self.home / '.local-real'))
+        os.symlink(str(self.home / '.local-real'), str(self.home / '.local'))
+        with self.assertRaises(self.mod.Refused) as cm:
+            self.mod.plan(str(self.dir), str(self.state))
+        self.assertIn('no symlink on its path', str(cm.exception))
+        os.unlink(str(self.home / '.local'))
+        os.rename(str(self.home / '.local-real'), str(self.home / '.local'))
+        # Another M5 evidence directory's private/ is accepted (the W6 reinstall's).
+        other = tools / 'm5-lab02-install-20261124/private'
+        other.mkdir(parents=True)
+        os.chmod(str(other.parent), 0o700)
+        os.chmod(str(other), 0o700)
+        (other / 'node.ticket').write_text('t')
+        os.chmod(str(other / 'node.ticket'), 0o600)
+        self.assertEqual(len(self.mod.plan(str(other), str(self.home / 'state-2'))[1]['removals']), 1)
+
+    def tamper_cases(self):
+        def rewrite(d):
+            (d / 'admin.password').write_text('pw-admiN')
+
+        def replace(d):
+            (d / 'node.ticket.new').write_text('ticket')
+            os.chmod(str(d / 'node.ticket.new'), 0o600)
+            os.rename(str(d / 'node.ticket.new'), str(d / 'node.ticket'))
+
+        def hardlink(d):
+            os.link(str(d / 'm5-forward-key'), str(d / 'state-operator/copy'))
+
+        def symlink(d):
+            os.symlink('/etc/hosts', str(d / 'extra'))
+
+        def extra(d):
+            (d / 'notes.txt').write_text('x')
+
+        def kept_changed(d):
+            (d / 'm5-forward-key.pub').write_text('ssh-ed25519 BBBB')
+
+        def widened(d):
+            os.chmod(str(d / 'bootstrap.token'), 0o644)
+        return (rewrite, replace, hardlink, symlink, extra, kept_changed, widened)
+
+    def test_tampering_between_plan_and_apply_refuses_before_any_removal(self):
+        for tamper in self.tamper_cases():
+            with self.subTest(tamper.__name__):
+                self.tearDown()
+                self.setUp()
+                sha, _ = self.mod.plan(str(self.dir), str(self.state))
+                tamper(self.dir)
+                before = self.listing()
+                with self.assertRaises(self.mod.Refused):
+                    self.mod.apply(str(self.dir), str(self.state), sha)
+                self.assertEqual(self.listing(), before)
+
+    def test_widened_or_linked_secret_refuses_plan(self):
+        os.chmod(str(self.dir / 'node.ticket'), 0o644)
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+        os.chmod(str(self.dir / 'node.ticket'), 0o600)
+        os.link(str(self.dir / 'bootstrap.token'), str(self.home / 'copy'))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+        os.unlink(str(self.home / 'copy'))
+        os.symlink('/etc/hosts', str(self.dir / 'state-admin/link'))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.plan(str(self.dir), str(self.state))
+        self.assertFalse((self.state / 'plan.json').exists())
+
+    def test_changes_while_apply_runs_refuse(self):
+        for name, change in (('later secret rewritten', lambda: (self.dir / 'operator.password').write_text('pw-oq')),
+                             ('kept file changed', lambda: (self.dir / 'server-ca.pem').write_text('cb'))):
+            with self.subTest(name):
+                self.tearDown()
+                self.setUp()
+                sha, _ = self.mod.plan(str(self.dir), str(self.state))
+                real_unlink = os.unlink
+                fired = {}
+
+                def unlink(p, *a, **k):
+                    real_unlink(p, *a, **k)
+                    if not fired:
+                        fired['x'] = True
+                        change()
+                with mock.patch.object(self.mod.os, 'unlink', unlink):
+                    with self.assertRaises(self.mod.Refused):
+                        self.mod.apply(str(self.dir), str(self.state), sha)
+                self.assertFalse((self.state / 'receipt.json').exists())
+                if name == 'later secret rewritten':
+                    self.assertTrue((self.dir / 'operator.password').exists())
+
+    def test_crash_resume(self):
+        for crash_at in (0, 3, 6):
+            for phase in ('after-intent', 'after-unlink'):
+                with self.subTest(crash_at=crash_at, phase=phase):
+                    self.tearDown()
+                    self.setUp()
+                    sha, _ = self.mod.plan(str(self.dir), str(self.state))
+                    before = self.listing()
+                    calls = {'n': 0}
+                    real_unlink = os.unlink
+
+                    def unlink(p, *a, **k):
+                        if calls['n'] == crash_at:
+                            if phase == 'after-unlink':
+                                real_unlink(p, *a, **k)
+                            raise OSError('simulated crash')
+                        calls['n'] += 1
+                        return real_unlink(p, *a, **k)
+                    with mock.patch.object(self.mod.os, 'unlink', unlink):
+                        with self.assertRaises(OSError):
+                            self.mod.apply(str(self.dir), str(self.state), sha)
+                    _, rc = self.mod.apply(str(self.dir), str(self.state), sha)
+                    self.assertEqual(self.listing(), before - set(self.REMOVED))
+                    absent = [r['rel'] for r in rc['removed'] if r['absent_at_resume']]
+                    self.assertEqual(absent, [self.REMOVED[crash_at]] if phase == 'after-unlink' else [])
+
+    def test_change_between_the_check_and_the_unlink_refuses(self):
+        # A chmod to the same mode right after the per-file check moves only ctime.
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        real = self.mod.record
+
+        def record(path, rel, dir_fd=None, times=None):
+            r = real(path, rel, dir_fd=dir_fd, times=times)
+            if dir_fd is not None and rel == 'bootstrap.token':
+                os.chmod(str(self.dir / rel), 0o600)
+            return r
+        with mock.patch.object(self.mod, 'record', record):
+            with self.assertRaises(self.mod.Refused) as cm:
+                self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertIn('changed after it was verified', str(cm.exception))
+        self.assertTrue((self.dir / 'bootstrap.token').exists())
+
+    def test_completion_without_intent_refuses(self):
+        sha, p = self.mod.plan(str(self.dir), str(self.state))
+        r = p['removals'][0]
+        os.mkdir(str(self.state / 'steps'), 0o700)
+        self.mod.write_new(str(self.state / 'steps/000.done.json'), {'plan_sha256': sha, 'index': 0, 'rel': r['rel'], 'record': r['record'], 'removed': True})
+        with self.assertRaises(self.mod.Refused) as cm:
+            self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertIn('completion without intent', str(cm.exception))
+        self.assertTrue((self.dir / r['rel']).exists())
+
+    def test_plan_sha_and_journal_are_bound(self):
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        with self.assertRaises(self.mod.Refused):
+            self.mod.apply(str(self.dir), str(self.state), 'b' * 64)
+        os.mkdir(str(self.state / 'steps'), 0o700)
+        (self.state / 'steps/999.done.json').write_text('{}\n')
+        with self.assertRaises(self.mod.Refused):
+            self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertTrue((self.dir / 'admin.password').exists())
+
+    def test_directory_swapped_around_a_secret_during_apply_refuses(self):
+        sha, _ = self.mod.plan(str(self.dir), str(self.state))
+        real_unlink = os.unlink
+        fired = {}
+
+        def unlink(p, *a, **k):
+            real_unlink(p, *a, **k)
+            if not fired:
+                fired['x'] = True
+                v = self.dir / 'state-operator'
+                os.mkdir(str(self.dir / 'state-operator.new'), 0o700)
+                os.rename(str(v / 'session.json'), str(self.dir / 'state-operator.new/session.json'))
+                os.rename(str(v), str(self.dir / 'state-operator.old'))
+                os.rename(str(self.dir / 'state-operator.new'), str(v))
+        with mock.patch.object(self.mod.os, 'unlink', unlink):
+            with self.assertRaises(self.mod.Refused) as cm:
+                self.mod.apply(str(self.dir), str(self.state), sha)
+        self.assertIn('state-operator', str(cm.exception))
+        self.assertTrue((self.dir / 'state-operator/session.json').exists())
+        self.assertFalse((self.state / 'receipt.json').exists())
+
+    def test_cli_requires_isolated_mode_and_never_prints_ticket_hashes(self):
+        env = {'HOME': str(self.home), 'PATH': '/usr/bin:/bin', 'LC_ALL': 'C'}
+        result = subprocess.run(['/usr/bin/python3', str(MAC_PURGE), 'observe', '--dir', str(self.dir)], capture_output=True, text=True, env=env)
+        self.assertEqual((result.returncode, result.stdout.strip()), (2, 'refused: run with python3 -I'))
+        result = subprocess.run(['/usr/bin/python3', '-I', str(MAC_PURGE), 'observe', '--dir', str(self.dir)], capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn(' withheld node.ticket class=enrollment-ticket', result.stdout)
+        self.assertNotIn(hashlib.sha256(b'ticket').hexdigest(), result.stdout)
+        for name in ('enrollment-ticket.json', 'stage-ticket.sh', 'stage-ticket'):
+            self.assertIn('outside_private_secret_like %s\n' % name, result.stdout)
+        self.assertTrue(result.stdout.endswith('outside_private_secret_like_count=3\nsecret_matches=7\n'), result.stdout[-300:])
+        for secret in ('pw-admin', 'PRIVATE KEY', 'cookie', 'evidence'):
+            self.assertNotIn(secret, result.stdout)
+        result = subprocess.run(['/usr/bin/python3', '-I', str(MAC_PURGE), 'plan', '--dir', str(self.dir), '--state', str(self.state)],
+                                capture_output=True, text=True, env=env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertIn('remove enrollment-ticket node.ticket ', result.stdout)
+        self.assertIn('remove forward-ssh-private-key m5-forward-key ', result.stdout)
+        self.assertNotIn(hashlib.sha256(b'ticket').hexdigest(), result.stdout)
+        self.assertIn('keep file m5-forward-key.pub', result.stdout)
+        self.assertIn('kept_secret_like fetch-token.sh', result.stdout)
+        self.assertRegex(result.stdout.strip().splitlines()[-1], r'^plan_sha256=[0-9a-f]{64} removals=7$')
+
+
+if __name__ == '__main__':
+    unittest.main()

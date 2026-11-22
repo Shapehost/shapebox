@@ -410,6 +410,23 @@ func TestTamperedPlanRefuses(t *testing.T) {
 	if _, err := f.apply(f.replan(p)); err == nil {
 		t.Fatal("apply accepted a lab removal bound to another inode")
 	}
+	// The same file's record with another inode number: only the plan
+	// binding check sees it before the removal.
+	_, p = f.mustPlanAgain()
+	for i, r := range p.Removals {
+		if strings.HasSuffix(r.Path, "/service-agent/identity.json") {
+			p.Removals[i].Record.Inode++
+		}
+	}
+	if _, err := f.apply(f.replan(p)); err == nil || !strings.Contains(err.Error(), "inode plan observed") {
+		t.Fatalf("apply of a lab removal with another inode: %v", err)
+	}
+	// A removal's class changed: the removals are compared whole.
+	_, p = f.mustPlanAgain()
+	p.Removals[0].Class = "server-ca-key"
+	if _, err := f.apply(f.replan(p)); err == nil || !strings.Contains(err.Error(), "from what the teardown records") {
+		t.Fatalf("apply of a plan with a changed class: %v", err)
+	}
 	// A plan whose reviewed kept lists hide a name is refused too.
 	for _, edit := range []func(p *Plan){
 		func(p *Plan) { p.KeptSecretLike = []string{etc + "/control-plane-configuration/private/hidden.key"} },
@@ -449,6 +466,7 @@ func TestRecordedSecretIdentityRefuses(t *testing.T) {
 		"lab secret group readable": func(f *fixture) { os.Chmod(f.p(expected(f.in)[9]), 0o640) },
 		"lab secret root owned":     func(f *fixture) { os.Chown(f.p(expected(f.in)[9]), 0, 0) },
 		"memory image other owner":  func(f *fixture) { os.Chown(f.p(expected(f.in)[10]), cpID, cpID) },
+		"memory image root:cp":      func(f *fixture) { os.Chown(f.p(expected(f.in)[10]), 0, cpID) },
 		"memory image world write":  func(f *fixture) { os.Chmod(f.p(expected(f.in)[11]), 0o446) },
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -538,6 +556,9 @@ func (f *fixture) dropFromLabRecords(rel string) {
 // paths must be the candidate's and (abandon) the abandoned owner's images,
 // and the receipt and the 09a record must agree.
 func TestLabRecordsMustDeriveTheArchive(t *testing.T) {
+	msgs := map[string]string{"settled path added": "does not derive", "settled mode changed": "does not derive", "skip a copied file": "not a settled guest or candidate image",
+		"skip a non-image": "not a settled guest or candidate image", "skipped digest differs": "not a settled guest or candidate image",
+		"special file recorded": "special file", "target elsewhere": "differs from the teardown report"}
 	for name, edit := range map[string]func(settled Inventory, la *m3teardown.LabArchive){
 		"settled path added": func(s Inventory, la *m3teardown.LabArchive) { s["service-agent/new.json"] = s["service-agent/lock"] },
 		"settled mode changed": func(s Inventory, la *m3teardown.LabArchive) {
@@ -577,11 +598,48 @@ func TestLabRecordsMustDeriveTheArchive(t *testing.T) {
 			f.writeRecord(st+"/"+teardownLabStep, teardownStep{f.td().ManifestSHA256, teardownStepLab, labRaw})
 			rc.M5.LabArchive = la
 			f.td().ReceiptSHA256 = f.writeRecord(st+"/"+teardownReceipt, rc)
-			if _, _, err := f.plan(); err == nil {
-				t.Fatal("plan accepted inconsistent lab records")
+			if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), msgs[name]) {
+				t.Fatalf("plan with inconsistent lab records: %v", err)
 			}
 		})
 	}
+	// The copy and the settled record agree with each other but not with
+	// the receipt's digest: only the derivation check sees it.
+	t.Run("copy and settled agree, receipt does not", func(t *testing.T) {
+		f := newFixture(t, true)
+		rel := "service-agent/revoked.json"
+		os.WriteFile(f.p(f.secret(rel)), []byte(`{"node_id":"another"}`), 0o600)
+		live := f.inv(AnchorsOf(f.in.Name)[3] + "/" + labFS)[rel]
+		st := f.td().TeardownState()
+		var step teardownStep
+		raw, _ := os.ReadFile(f.p(st + "/" + teardownSettledStep))
+		json.Unmarshal(raw, &step)
+		var settled map[string]Inventory
+		json.Unmarshal(step.Detail, &settled)
+		r := settled[m3teardown.RuntimeRoot][rel]
+		r.Size, r.SHA256 = live.Size, live.SHA256
+		settled[m3teardown.RuntimeRoot][rel] = r
+		settledRaw, _ := json.Marshal(settled)
+		f.writeRecord(st+"/"+teardownSettledStep, teardownStep{f.td().ManifestSHA256, teardownStepSettled, settledRaw})
+		if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "does not derive the receipt's lab archive") {
+			t.Fatalf("plan: %v", err)
+		}
+	})
+	t.Run("settled record names another tree", func(t *testing.T) {
+		f := newFixture(t, true)
+		st := f.td().TeardownState()
+		var step teardownStep
+		raw, _ := os.ReadFile(f.p(st + "/" + teardownSettledStep))
+		json.Unmarshal(raw, &step)
+		var settled map[string]Inventory
+		json.Unmarshal(step.Detail, &settled)
+		settled["/var/lib/agents-cloud-node"] = Inventory{".": {Kind: "dir"}}
+		settledRaw, _ := json.Marshal(settled)
+		f.writeRecord(st+"/"+teardownSettledStep, teardownStep{f.td().ManifestSHA256, teardownStepSettled, settledRaw})
+		if _, _, err := f.plan(); err == nil || !strings.Contains(err.Error(), "not exactly the lab filesystem") {
+			t.Fatalf("plan: %v", err)
+		}
+	})
 	// The 09a record and the receipt must be the same record.
 	f := newFixture(t, true)
 	st := f.td().TeardownState()
@@ -597,6 +655,10 @@ func TestLabRecordsMustDeriveTheArchive(t *testing.T) {
 		t.Fatalf("plan with a 09a record unlike the receipt: %v", err)
 	}
 }
+
+// recordMsgs are the refusals of the cases another check would also catch.
+var recordMsgs = map[string]string{"cp account name (both)": "not a system account", "receipt archived inventory": "receipt inventory differs from its records",
+	"manifest entry origin": "differs from the allowlist", "receipt anchors": "teardown receipt anchors"}
 
 // TestTeardownRecordBindings: each receipt or manifest binding changed with
 // the record re-hashed and the Teardown re-bound to it refuses.
@@ -624,6 +686,12 @@ func TestTeardownRecordBindings(t *testing.T) {
 		"manifest cp account":     func(rc, m map[string]any) { m["control_plane_account"].(map[string]any)["uid"] = 5 },
 		"manifest journal":        func(rc, m map[string]any) { m["install_journal"].(map[string]any)["sha256"] = hexA },
 		"manifest entry dropped":  func(rc, m map[string]any) { m["entries"] = m["entries"].([]any)[1:] },
+		"cp account name (both)": func(rc, m map[string]any) {
+			rc["control_plane_account"].(map[string]any)["name"] = "other"
+			m["control_plane_account"].(map[string]any)["name"] = "other"
+		},
+		"receipt archived inventory": func(rc, m map[string]any) { rc["archived"].([]any)[3].(map[string]any)["inventory_sha256"] = hexA },
+		"manifest entry origin":      func(rc, m map[string]any) { m["entries"].([]any)[2].(map[string]any)["origin"] = "product" },
 		"manifest entry mutation": func(rc, m map[string]any) {
 			m["entries"].([]any)[2].(map[string]any)["mutation"] = "service_state_settled"
 		},
@@ -651,8 +719,8 @@ func TestTeardownRecordBindings(t *testing.T) {
 			for _, a := range AnchorsOf(f.in.Name) {
 				f.writeRecord(a+"/"+teardownAnchorOwner, map[string]string{"archive_id": f.in.Name, "manifest_sha256": f.td().ManifestSHA256})
 			}
-			if _, _, err := f.plan(); err == nil {
-				t.Fatal("plan accepted a changed teardown record")
+			if _, _, err := f.plan(); err == nil || (recordMsgs[name] != "" && !strings.Contains(err.Error(), recordMsgs[name])) {
+				t.Fatalf("plan with a changed teardown record: %v", err)
 			}
 		})
 	}
@@ -694,6 +762,30 @@ func TestMidApplyTamperStopsAtThatFile(t *testing.T) {
 	}
 }
 
+// TestSameSizeRewriteJustBeforeItsRemovalRefuses: a later secret rewritten
+// in place with bytes of the same length after the whole-anchor check keeps
+// its inode, size and mode: only the hash before the intent refuses it.
+func TestSameSizeRewriteJustBeforeItsRemovalRefuses(t *testing.T) {
+	f := newFixture(t, true)
+	sha, _ := f.mustPlan()
+	p := f.p(expected(f.in)[9])
+	orig, _ := os.ReadFile(p)
+	f.env.Fault = func(point string) error {
+		if point == "after-sync:8" {
+			b := append([]byte(nil), orig...)
+			b[len(b)-3] ^= 1
+			os.WriteFile(p, b, 0o600)
+		}
+		return nil
+	}
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "content differs from the teardown's record") {
+		t.Fatalf("apply: %v", err)
+	}
+	if ok, _ := exists(f.p(f.env.stepFile(9, "intent"))); ok {
+		t.Fatal("intent written for a rewritten file")
+	}
+}
+
 func TestChangeAfterVerifyRefuses(t *testing.T) {
 	f := newFixture(t, true)
 	sha, _ := f.mustPlan()
@@ -708,6 +800,57 @@ func TestChangeAfterVerifyRefuses(t *testing.T) {
 	}
 	if _, err := os.Lstat(f.p(expected(f.in)[9])); err != nil {
 		t.Fatal("removed a file changed after verification")
+	}
+}
+
+// TestChangesBeforeTheReceiptRefuse: a retained anchor or the teardown state
+// changed while apply ran refuses the receipt.
+func TestChangesBeforeTheReceiptRefuse(t *testing.T) {
+	for name, tc := range map[string]struct {
+		change func(f *fixture)
+		msg    string
+	}{
+		"retained anchor": {func(f *fixture) { os.Chmod(f.p(retainedNames[1]+"/unreadable"), 0o400) }, "retained anchor"},
+		"teardown state": {func(f *fixture) {
+			os.WriteFile(f.p(f.td().TeardownState()+"/steps/99-extra.json"), []byte("{}\n"), 0o600)
+		}, "teardown state changed during"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFixture(t, true)
+			sha, _ := f.mustPlan()
+			f.env.Fault = func(point string) error {
+				if point == "before-receipt" {
+					tc.change(f)
+				}
+				return nil
+			}
+			if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), tc.msg) {
+				t.Fatalf("apply: %v", err)
+			}
+			if ok, _ := exists(f.p(f.td().StateDir() + "/" + receiptName)); ok {
+				t.Fatal("receipt written")
+			}
+		})
+	}
+}
+
+// TestReplacedJustBeforeItsRemovalRefuses: a later secret replaced by an
+// equal copy after apply's whole-anchor check is refused by its own inode
+// check, through the directory descriptor.
+func TestReplacedJustBeforeItsRemovalRefuses(t *testing.T) {
+	f := newFixture(t, true)
+	sha, _ := f.mustPlan()
+	f.env.Fault = func(point string) error {
+		if point == "after-sync:8" {
+			f.replaceWithCopy(expected(f.in)[9], nodeID)
+		}
+		return nil
+	}
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "not the file the teardown recorded") {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, err := os.Lstat(f.p(expected(f.in)[9])); err != nil {
+		t.Fatal("the replacement was removed")
 	}
 }
 
@@ -868,8 +1011,8 @@ func TestUnexpectedJournalEntryRefuses(t *testing.T) {
 	}
 	r := p.Removals[0]
 	f.writeRecord(f.env.stepFile(0, "done"), stepRecord{PlanSHA256: sha, Index: 0, Path: r.Path, Class: r.Class, Record: r.Record, Removed: true})
-	if _, err := f.apply(sha); err == nil {
-		t.Fatal("accepted a completion without intent")
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "completion without intent") {
+		t.Fatalf("accepted a completion without intent: %v", err)
 	}
 	if _, err := os.Lstat(f.p(expected(f.in)[0])); err != nil {
 		t.Fatal("removed despite a bad journal")

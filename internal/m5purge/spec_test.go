@@ -85,6 +85,11 @@ func TestSecretMatchIsWholePath(t *testing.T) {
 		{"node-identity", "service-agent/.identity-", false},
 		{"node-identity", "service-agent/.identity-1x", false},
 		{"node-identity", "service-agent/sub/.identity-1", false},
+		{"node-identity", "x/service-agent/.identity-1", false},
+		{"node-certificate-recovery", "x/service-agent/.certificate-recovery-1", false},
+		{"guest-memory-image", "x/workspace/a/memory.bin", false},
+		{"guest-memory-image", "notworkspace/a/memory.bin", false},
+		{"guest-disk-image", "lab/abandoned-x/root.ext4", false},
 		{"node-identity", "x/service-agent/identity.json", false},
 		{"node-identity", "identity.json", false},
 		{"node-identity", "service-agent/identity.json.bak", false},
@@ -219,6 +224,19 @@ func TestTeardownsAndLookup(t *testing.T) {
 	}
 	if err := MA.check(); err != nil {
 		t.Fatal(err)
+	}
+	// The abandon name must be the installation's abandon shape, both ways.
+	for _, name := range []string{"", "other"} {
+		td := *MA
+		td.Abandon = name
+		if err := td.check(); err == nil || !strings.Contains(err.Error(), "abandon binding") {
+			t.Fatalf("abandon %q: %v", name, err)
+		}
+	}
+	td := *W6
+	td.Pending, td.Install, td.Abandon = nil, MA.Install, "w3c-f4"
+	if err := td.check(); err == nil {
+		t.Fatal("a binding without values accepted")
 	}
 	seen := map[string]bool{}
 	for _, td := range Teardowns {
