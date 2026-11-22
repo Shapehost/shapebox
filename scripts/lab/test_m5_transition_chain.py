@@ -190,13 +190,31 @@ class W5GoNoGo(Base):
     def test_only_measured_passing_w3_deliveries_count(self):
         for body in ('delivery_wall_ms=2000\ndelivery_pass=false\ntool_exit=4\n', 'delivery_wall_ms=2000\ndelivery_pass=false\ntool_exit=0\n',
                      'delivery_pass=true\ntool_exit=0\n',
-                     'delivery_wall_ms=abc\ndelivery_pass=true\ntool_exit=0\n'):
+                     'delivery_wall_ms=abc\ndelivery_pass=true\ntool_exit=0\n',
+                     not_pending_output('retirement').replace('tool_exit=1', 'tool_exit=4')):
             self.env()
             Path(json.loads(self.b['config'].read_text())['w3_delivery_outputs'][1]).write_text(body)
             rc, _, text = self.drive('run')
             self.assertEqual(rc, 2, text)
-            self.assertIn('is not a measured passing delivery', text)
+            self.assertIn('is not a measured passing or not-pending delivery', text)
             self.assertEqual(self.ops(), [])
+
+    def test_w3_not_pending_outputs_are_measured(self):
+        # W3' (REV_S2): the node daemon executed F.4 and F.5 before the wrapper ran; both outputs are the
+        # exact "not pending" form. They count with their wall times, the go record names their form, and
+        # the chain runs as with passing outputs.
+        self.env()
+        paths = json.loads(self.b['config'].read_text())['w3_delivery_outputs']
+        Path(paths[0]).write_text(not_pending_output('retirement', wall=3255))
+        Path(paths[1]).write_text(not_pending_output('disposal', wall=3206))
+        rc, _, text = self.drive('check')
+        self.assertEqual(rc, 0, text)
+        self.assertEqual(self.ops(), [])
+        rc, _, text = self.drive('run')
+        self.assertEqual(rc, 0, text)
+        go = json.loads((self.b['work'] / 'r1' / 'steps' / '01-preflight.json').read_text())['w5_go_no_go']
+        self.assertEqual(go['w3_delivery_wall_ms'], [3255, 3206])
+        self.assertEqual(go['w3_delivery_forms'], ['not_pending', 'not_pending'])
 
     def test_launch_allowance_is_bounded(self):
         for value in (59, 601):
@@ -724,6 +742,83 @@ class Safety(Base):
         rc, _, text = self.drive('check')
         self.assertEqual(rc, 2)
         self.assertIn('policy_window', text)
+
+
+def not_pending_output(what, wall=3255):
+    """A deliver.sh output.txt of the W3' form (F.4/F.5 on lab02, 22 November): the wrapper ran and restored the
+    daemon, the CLI exited 1 with an empty stdout and the node's "not pending" refusal (lines as deliver.sh prints
+    them; the receipt and unit dumps are shortened)."""
+    err = ('node agent failed: requested %s is not pending\n' % what).encode()
+    return ('delivery_config_sha256=%s\ndelivery_started_at=2026-11-22T16:39:48.547Z\ndelivery_finished_at=2026-11-22T16:39:51.804Z\n'
+            'delivery_wall_ms=%d\n== wrapper stderr (last 4 KiB)\nRuntimeError: CLI failed; actual exit retained separately from daemon restoration\n'
+            '== receipt.json\n{\n  "version": 1\n}\nreceipt_stage=restored\ncommand_exit=1\ncommand_result=exit-code\ndaemon_restored=true\n'
+            '== output.json (sha256 %s, first 64 KiB)\n\n== error.txt (sha256 %s, first 64 KiB)\n%s\n'
+            'node_receipt=absent\ndelivery_pass=false\nMainPID=214353\nNRestarts=0\nActiveState=active\n\ntool_exit=1\n'
+            % ('e' * 64, wall, hashlib.sha256(b'').hexdigest(), hashlib.sha256(err).hexdigest(), err.decode()))
+
+
+class W3DeliveryForm(unittest.TestCase):
+    def test_pass_and_not_pending_forms(self):
+        form = D['w3_delivery_form']
+        self.assertEqual(form('delivery_wall_ms=2000\nnode_receipt=typed\ndelivery_pass=true\ntool_exit=0\n'), 'pass')
+        for what in ('retirement', 'disposal'):
+            self.assertEqual(form(not_pending_output(what)), 'not_pending', what)
+
+    def test_the_real_w3p_error_hashes(self):
+        # error.txt hashes of W3' deliver-retire / deliver-dispose (report PR #575).
+        self.assertEqual(hashlib.sha256(D['W3_NOT_PENDING_ERRORS'][0]).hexdigest(), '65d1faf56ea43e9e0a43fed868b02042c64090d1e3e5e0d7cb822771ee796c8f')
+        self.assertEqual(hashlib.sha256(D['W3_NOT_PENDING_ERRORS'][1]).hexdigest(), '383513e7246765cd48a999ee247e23ea6d4fcdf2c589fe69a2270f136fdfb190')
+
+    def test_the_node_cli_still_prints_the_not_pending_errors(self):
+        src = (ROOT / 'internal/nodeclient/checkpoint_recovery_delivery.go').read_text()
+        for line in D['W3_NOT_PENDING_ERRORS']:
+            message = line.decode().rstrip('\n').split('node agent failed: ', 1)[1]
+            self.assertIn('errors.New("%s")' % message, src)
+        main = (ROOT / 'cmd/node-agent/main.go').read_text()
+        self.assertIn('fmt.Fprintln(stderr, "node agent failed:", err)', main)
+
+    def test_every_other_not_pending_variant_is_refused(self):
+        form, good = D['w3_delivery_form'], not_pending_output('retirement')
+        empty = hashlib.sha256(b'').hexdigest()
+        bad = [
+            good.replace('tool_exit=1', 'tool_exit=3'),
+            good.replace('delivery_pass=false', 'delivery_pass=true'),
+            good.replace('node_receipt=absent', 'node_receipt=mismatch: phase'),
+            good.replace('receipt_stage=restored', 'receipt_stage=node_cli_intent'),
+            good.replace('daemon_restored=true', 'daemon_restored=false'),
+            good.replace('command_exit=1', 'command_exit=unknown'),
+            good.replace('command_result=exit-code', 'command_result=signal'),
+            good.replace('delivery_wall_ms=3255', 'delivery_wall_ms=x'),
+            good.replace('requested retirement is not pending', 'requested retirement is not pendinG'),   # hash mismatch
+            good.replace('== error.txt', '== error.text'),                                           # no error.txt
+            good.replace('== output.json (sha256 %s' % empty, '== output.json (sha256 %s' % ('0' * 64)),
+        ]
+        # A non-empty stdout, printed with its true hash.
+        stdout = b'{"version": 1}\n'
+        bad.append(good.replace('== output.json (sha256 %s, first 64 KiB)\n\n' % empty,
+                                '== output.json (sha256 %s, first 64 KiB)\n%s\n' % (hashlib.sha256(stdout).hexdigest(), stdout.decode())))
+        # Another CLI error, printed with its true hash.
+        other = b'node agent failed: helper probe rejected\n'
+        bad.append(good.replace(hashlib.sha256(D['W3_NOT_PENDING_ERRORS'][0]).hexdigest(), hashlib.sha256(other).hexdigest())
+                       .replace(D['W3_NOT_PENDING_ERRORS'][0].decode(), other.decode()))
+        for i, text in enumerate(bad):
+            self.assertIsNone(form(text), i)
+
+    def test_only_the_f4_f5_refusals_and_only_for_w3_inputs(self):
+        # #576 review: the node CLI's other "not pending" refusals (ordinary recovery/cleanup/disposal deliveries)
+        # are never the W3' form, and the form is read only for the W3 inputs, never for a chain delivery.
+        form, good = D['w3_delivery_form'], not_pending_output('retirement')
+        line = D['W3_NOT_PENDING_ERRORS'][0]
+        for what in ('ordinary recovery', 'ordinary cleanup', 'ordinary disposal'):
+            other = ('node agent failed: requested %s is not pending\n' % what).encode()
+            text = good.replace(hashlib.sha256(line).hexdigest(), hashlib.sha256(other).hexdigest()).replace(line.decode(), other.decode())
+            self.assertIn(other.decode(), text)
+            self.assertIsNone(form(text), what)
+        src = DRIVER.read_text()
+        self.assertEqual(src.count('w3_delivery_form('), 2, 'definition and recorded_inputs only')
+        start = src.index('def recorded_inputs(')
+        call = src.index('form = w3_delivery_form(text)')
+        self.assertTrue(start < call < src.index('\ndef ', start + 1))
 
 
 class Parsing(unittest.TestCase):

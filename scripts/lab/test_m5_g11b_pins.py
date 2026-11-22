@@ -81,7 +81,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # The resume-event summary's three rows (#564) were filled at its merge 7b4d34b1 by REV_S2
 # step 7 (#567), which re-pinned the G3 tool and its test for release A2; its pins PR filled
 # those two rows at #567's merge d88f2923 (the new TOOL_SHA), so the set is empty again.
-AWAITING_PINS = frozenset()
+# The W4 delivery revision (daemon workers versus the wrapper, 22 November) changed the G14 driver
+# (W3' "not pending" outputs count as measured) and its tests; their pins PR fills the two rows at
+# that PR's merge and empties the set again.
+AWAITING_PINS = frozenset({'scripts/lab/m5_transition_chain.py', 'scripts/lab/test_m5_transition_chain.py'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 

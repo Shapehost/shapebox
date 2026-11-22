@@ -58,7 +58,14 @@ never sent late):
     LAUNCH_MARGIN_S) left before valid_until, and must finish before it.
 
 Delivery cost = max(the W3 measured delivery_wall_ms + the S1 QGA round trip,
-every chain delivery's Mac-side wall time so far).
+every chain delivery's Mac-side wall time so far). A W3 output counts if it is
+a passing delivery, or the exact "not pending" form W3' recorded: the node
+daemon's own worker had already executed the retirement or disposal, and the
+wrapper's run (daemon stop, CLI, daemon restore) found nothing pending. That
+form measures the wrapper's overhead without a CLI that did work, so it can
+understate the cost of I.2 and I.3. Every later gate uses the chain's own
+measured deliveries, so an understatement can only stop the chain at a step
+boundary before the admission.
 
 Mac clock anomalies: every time above is the larger of the wall and the
 monotonic time elapsed since the run started, so neither a sleep (macOS stops
@@ -297,11 +304,15 @@ def dumps(o):
     return (json.dumps(o, indent=1, sort_keys=True) + '\n').encode()
 
 
-def output_json(text):
-    """The CLI stdout that deliver.sh prints as output.json, verified against its printed SHA-256."""
+def printed_file(text, name):
+    """The bytes of a run file (output.json, error.txt) that deliver.sh prints, verified against its printed SHA-256.
+
+    None if the output prints no such file. deliver.sh prints `== <name> (sha256 <hex>, first 64 KiB)`, then
+    the bounded copy, then one `echo`.
+    """
     lines = text.split('\n')
     for i, line in enumerate(lines):
-        m = re.fullmatch(r'== output\.json \(sha256 ([0-9a-f]{64}), first 64 KiB\)', line)
+        m = re.fullmatch(r'== %s \(sha256 ([0-9a-f]{64}), first 64 KiB\)' % re.escape(name), line)
         if m:
             body = []
             for rest in lines[i + 1:]:
@@ -311,14 +322,53 @@ def output_json(text):
             raw = '\n'.join(body)
             if raw.endswith('\n'):
                 raw = raw[:-1]   # deliver.sh's `echo` after the bounded copy
-            data = (raw + '\n').encode()
+            data = (raw + '\n').encode() if raw else b''
             if sha256_bytes(data) != m.group(1):
-                raise ValueError('output.json differs from its printed SHA-256 (truncated or garbled)')
-            o = json.loads(data.decode())
-            if type(o) is not dict:
-                raise ValueError('output.json is not an object')
-            return o
-    raise ValueError('no output.json in the delivery output')
+                raise ValueError('%s differs from its printed SHA-256 (truncated or garbled)' % name)
+            return data
+    return None
+
+
+def output_json(text):
+    """The CLI stdout that deliver.sh prints as output.json, verified against its printed SHA-256."""
+    data = printed_file(text, 'output.json')
+    if data is None:
+        raise ValueError('no output.json in the delivery output')
+    o = json.loads(data.decode())
+    if type(o) is not dict:
+        raise ValueError('output.json is not an object')
+    return o
+
+
+# The node CLI's refusal when the daemon's own worker already executed the admitted operation
+# (internal/nodeclient/checkpoint_recovery_delivery.go at REV_S2 49a1a075), as error.txt holds it.
+W3_NOT_PENDING_ERRORS = (b'node agent failed: requested retirement is not pending\n',
+                         b'node agent failed: requested disposal is not pending\n')
+
+
+def w3_delivery_form(text):
+    """'pass', 'not_pending' or None for a W3 (F.4/F.5) deliver.sh output.
+
+    'not_pending' is exactly the W3' form: the wrapper ran and restored the daemon, the CLI exited 1 with
+    an empty stdout and one of W3_NOT_PENDING_ERRORS, and nothing else. Its product evidence (one
+    execution row, the CP's completion) is checked by the runbook, not here.
+    """
+    d = kv(text)
+    if not re.fullmatch(r'[0-9]{1,9}', d.get('delivery_wall_ms', '')):
+        return None
+    if d.get('tool_exit') == '0' and d.get('delivery_pass') == 'true':
+        return 'pass'
+    want = {'tool_exit': '1', 'delivery_pass': 'false', 'node_receipt': 'absent', 'receipt_stage': 'restored',
+            'daemon_restored': 'true', 'command_exit': '1', 'command_result': 'exit-code'}
+    if any(d.get(k) != v for k, v in want.items()):
+        return None
+    try:
+        out, err = printed_file(text, 'output.json'), printed_file(text, 'error.txt')
+    except ValueError:
+        return None
+    if out != b'' or err not in W3_NOT_PENDING_ERRORS:
+        return None
+    return 'not_pending'
 
 
 class Clock(object):
@@ -449,14 +499,16 @@ def recorded_inputs(c):
     except ValueError as e:
         raise Refused('I.1 policy window: %s' % e)
     out['policy'], out['policy_id'], out['policy_sha256'] = p, p['policy_id'], pout['policy_sha256']
-    # W3: measured delivery wall times (F.4, F.5); only passing deliveries count.
-    walls = []
+    # W3: measured delivery wall times (F.4, F.5); a passing delivery or the exact W3' "not pending" form.
+    walls, forms = [], []
     for path in c['w3_delivery_outputs']:
-        d = kv(read_text(path, 'W3 delivery output'))
-        if d.get('tool_exit') != '0' or d.get('delivery_pass') != 'true' or not re.fullmatch(r'[0-9]{1,9}', d.get('delivery_wall_ms', '')):
-            raise Refused('W3 delivery output %s is not a measured passing delivery' % path)
-        walls.append(int(d['delivery_wall_ms']))
-    out['w3_delivery_wall_ms'] = walls
+        text = read_text(path, 'W3 delivery output')
+        form = w3_delivery_form(text)
+        if form is None:
+            raise Refused('W3 delivery output %s is not a measured passing or not-pending delivery' % path)
+        walls.append(int(kv(text)['delivery_wall_ms']))
+        forms.append(form)
+    out['w3_delivery_wall_ms'], out['w3_delivery_forms'] = walls, forms
     out['w3_max_s'] = max(walls) / 1000.0
     return out
 
@@ -500,7 +552,8 @@ class Driver(object):
         self.tool_pins()
         self.rec = recorded_inputs(self.cfg)
         ok, total = w5_go_no_go(self.rec['w3_max_s'], self.cfg['launch_allowance_s'])
-        self.go = {'w3_delivery_wall_ms': self.rec['w3_delivery_wall_ms'], 'launch_allowance_s': self.cfg['launch_allowance_s'],
+        self.go = {'w3_delivery_wall_ms': self.rec['w3_delivery_wall_ms'], 'w3_delivery_forms': self.rec['w3_delivery_forms'],
+                   'launch_allowance_s': self.cfg['launch_allowance_s'],
                    'three_deliveries_plus_launch_s': round(total, 3), 'budget_s': W5_BUDGET_S, 'go': ok}
         if not ok:
             raise Refused('w5_timing_no_go: 3 x %.3f s + %d s = %.3f s > %d s; redesign the deliveries before W5'
