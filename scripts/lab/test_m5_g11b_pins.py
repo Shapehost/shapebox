@@ -42,10 +42,10 @@ G11B_FILES = {
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
-    'scripts/lab/m5_transition_chain.py': ('G14', '8945e4ac'),
-    'scripts/lab/test_m5_transition_chain.py': ('G14', '8945e4ac'),
-    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', 'bc421e94'),   # #497
-    'scripts/lab/testdata/m5_chain_fakes/fake_qga.py': ('G14', 'bc421e94'),
+    'scripts/lab/m5_transition_chain.py': ('G14', 'f917bcd4'),               # #543 (H-K preflight)
+    'scripts/lab/test_m5_transition_chain.py': ('G14', 'f917bcd4'),
+    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', 'f917bcd4'),
+    'scripts/lab/testdata/m5_chain_fakes/fake_qga.py': ('G14', 'bc421e94'),   # #497
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '8945e4ac'),
@@ -73,8 +73,9 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 
 # Rows of a merged fix whose pins PR has not merged yet: placeholders allowed. The W3 E.4
 # stop fixes' six rows (#533) were filled at its merge 8945e4ac and the F.3 clear-gate
-# revision's three rows (#537) at its merge b43d2180, so the set is empty; a future fix
-# adds its rows here and its pins PR empties it again.
+# revision's three rows (#537) at its merge b43d2180, and the H-K preflight fix's three rows
+# (#543: the driver, its tests and the fake) at its merge f917bcd4, so the set is empty; a
+# future fix adds its rows here and its pins PR empties it again.
 AWAITING_PINS = frozenset()
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
