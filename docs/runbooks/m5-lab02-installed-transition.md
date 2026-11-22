@@ -1467,13 +1467,17 @@ diagnostic and the node's call outcomes emit
 sources); any other value prints as `<unlisted>`, an event outside the fixed
 form as `<unprintable>`. How the table reads them:
 
-- the rows above decide on the `resume_event` lines, the counts and
+- rows G, G′ and W decide on the `resume_event` lines, the counts and
   `resume_events_complete=` exactly as before. A `resume_summary` line is never
   the line G or G′ needs: it carries no checkpoint ID and does not start with
-  `resume_event source=`;
-- a summary group at a row-L stage, or a node group `outcome=success`, **is** a
-  helper event at that stage (a node success) whose own line was past the 32
-  shown: row L;
+  `resume_event source=`, so never match G or G′ on a fragment such as
+  `stage=backend_start class=recovery_required`, which a summary line also
+  carries;
+- row L also reads the summary: a group at a row-L stage, or a node group
+  `outcome=success`, **is** a helper event at that stage (a node success),
+  whether or not its own line is among the 32 shown: row L. The summary can
+  only move a round to L (first in the table; clear, then stop), never to G
+  or G′;
 - summary groups only at pre-claim stages (`fleet_*`, `manager_validation` …
   `manager_fence`) add nothing to row W;
 - `complete=no` goes with `resume_events_complete=no` (row W);

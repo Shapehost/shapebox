@@ -219,7 +219,7 @@ with open(os.environ['FAKE_LOG'], 'a') as f:
     f.write('journalctl ' + ' '.join(a) + '\n')
 unit = a[a.index('-u') + 1]
 path = os.path.join(os.environ.get('FAKE_JOURNAL_DIR', '/nonexistent'), unit)
-if os.environ.get('FAKE_JOURNAL_FAIL'):
+if os.environ.get('FAKE_JOURNAL_FAIL') or os.environ.get('FAKE_JOURNAL_FAIL_UNIT') == unit:
     sys.exit(1)
 if os.path.exists(path):
     sys.stdout.write(open(path).read())
@@ -1533,6 +1533,16 @@ class Runtime(Relocated):
         self.assertIn('resume_summary_total source=node complete=no events=0 groups=0 shown=0 truncated=0 truncated_events=0\n', out)
         out = self.run_events(self.journals([], []), {})
         self.assertNotIn('resume_summary', out)
+
+    def test_summary_of_one_unreadable_unit_is_incomplete_for_that_unit_only(self):
+        helper, node = [self.helper_event('16:24:47', 'backend_start', 'recovery_required')], [self.node_call('16:24:47', 'success')]
+        for failed, readable in (('node', 'helper'), ('helper', 'node')):
+            out = self.run_events(dict(self.journals(helper, node), FAKE_JOURNAL_FAIL_UNIT='agents-cloud-%s.service' % failed))
+            self.assertIn('resume_events_complete=no\n', out)
+            self.assertEqual(self.summary_lines(out, failed), [])
+            self.assertIn('resume_summary_total source=%s complete=no events=0 groups=0 shown=0 truncated=0 truncated_events=0' % failed, out)
+            self.assertEqual(len(self.summary_lines(out, readable)), 1)
+            self.assertIn('resume_summary_total source=%s complete=yes events=1 groups=1 shown=1 truncated=0 truncated_events=0' % readable, out)
 
     def enums(self):
         text = (M5 / 'observe-runtime.sh').read_text()
