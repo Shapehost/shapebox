@@ -85,6 +85,14 @@ Every step goes through the durable seam (`durableNamespace`,
 `durable_persistent_delete_seam_linux_test.go` covers
 `pruneQualificationHistory`.
 
+The context is checked for the last time just before the first unlink. Once
+removal has started, a cancellation is ignored: the four steps and their
+barriers run to the end, or stop at the first I/O error. So a cancelled
+renewal never leaves a step half applied and not yet fsynced, and never
+leaves a midpoint at all. Only a process death, a power cut or an I/O error
+can leave one. The work is bounded by the victims: at most five unlinks each,
+and four directory fsyncs.
+
 The fsync between steps means a power cut can leave only these per-operation
 states: the full pair with complete pool history; a lone receipt with
 complete pool history, any part of it that still holds the released record,
@@ -92,11 +100,21 @@ or no pool history at all; or nothing. Every reader accepts exactly these
 states:
 
 - **`scanJournal`** returns a lone receipt as complete evidence
-  (`journalRecords.Retiring`). A receipt is written only after its intent was
+  (`journalRecords.Retiring`), but only in a `laneJournal` scan: the
+  qualification lane journal `<root>/qualification/operations`, the one
+  journal the prune edits. A receipt is written only after its intent was
   durable, and the intent records nothing the receipt does not (operation,
   profile, generation, start). So Lookup returns it, Run replays it without
-  relaunching, and Fence refuses it. An intent without its receipt is still
-  refused.
+  relaunching, Fence refuses it and the lane's clean check passes. An intent
+  without its receipt is still refused. The scope comes from the profile
+  (`journalScopeOf`). Only the lane profile built by `qualificationLaneProfile`
+  (or the recovery source's identical reconstruction) carries the unexported
+  `qualificationNetwork` marker, and a profile read from disk never does. Every
+  other journal is a `smokeJournal` and still refuses a lone receipt, because
+  no prune runs there and one can only mean damage. That covers the legacy
+  root journal `<root>/operations` (`legacyQualification` and the switch-over
+  check in `EnableQualificationLane`) and a standalone smoke profile's journal
+  (the helper's `Run`, `Lookup` and `Fence` without a lane).
 - **`readPool`** (`poolRetiringQualification`) accepts an
   `ac-qualification-<id>` allocation whose released record is present when
   some earlier records are gone. Every record still present must equal what
@@ -108,7 +126,10 @@ states:
   bindings as a pair, with its own fields standing in for the intent's. A lone
   receipt may have complete pool history, a part of it that holds the released
   record, or none. The helper-identity binding still applies. A pair still
-  requires complete history.
+  requires complete history. The inventory reads only
+  `qualification/operations`: a root `operations/` directory is an
+  `unsupported_root_context` refusal. So it accepts lone receipts in exactly
+  the journal `scanJournal` does.
 
 The receipt is the last record of X anywhere. Until it goes, Run(X) replays
 and Fence(X) refuses. After it goes, X is forgotten. The node agent never
@@ -118,13 +139,45 @@ accept, and Fence would vouch only for a challenge that was never accepted.
 The node agent refuses an accepted challenge with no helper receipt before
 it ever fences.
 
-The prune holds the lane workspace's exclusion lock, which Run, Lookup and
-Fence also take, and the shared pool lock throughout. Like every ordinary
-lane writer, it refuses while a reboot recovery fence holds the root
-(`recoveryAdmissionFence`). It reads every record durably first: data fsync
-each, then one directory barrier each. Any unreadable or unexpected record
-in the journal, the capture directory or the pool fails the prune with every
-file in place. The next prune selects the same victims and finishes the work.
+The prune takes the lane workspace's exclusion lock without waiting (Run,
+Lookup and Fence take the same lock; a held lane returns `ErrBusy`). It then
+takes the shared pool lock and holds both to the end. The lock order is lane,
+then pool. Like every ordinary lane writer, it refuses while a reboot recovery
+fence holds the root (`recoveryAdmissionFence`). It reads every record durably
+first: data fsync each, then one directory barrier each. Any unreadable or
+unexpected record in the journal, the capture directory or the pool fails the
+prune with every file in place. The next prune selects the same victims and
+finishes the work.
+
+Only the pool-lock wait is bounded: `qualificationHistoryPoolWait` is 5
+seconds, like the lane's other pool-lock wait under the fleet lock
+(`qualificationResourceCapacity`). A pool held longer, for example by a tenant
+network setup, skips the prune with `errQualificationHistoryBusy` and removes
+nothing. The durable scans run under the renewal request's context alone. An
+earlier version bounded the whole prune, scans included, by 5 seconds. On a
+slow disk that could time out every renewal, so retention stopped with no
+visible error. Now a slow disk makes the prune slow. It still completes,
+holding the fleet lock while it scans: about 200 journal records, 300 pool
+records and the captures in steady state.
+
+### Pool readers and the pool lock
+
+The prune removes pool records under the pool lock. Every reader of the pool
+directory:
+
+| Reader | Pool lock |
+| --- | --- |
+| `Setup`, `SetupForRestore*`, `Close` (release), `VerifyClosedForRestore`, `ActivateForRestore` (`network_pool_linux.go`, `network_pool_restore_linux.go`; `verifyRestoreKernel` and `verifyStageLocked` only under these) | Taken |
+| `qualificationIdleResidue` and the capacity checks (`qualification_lane_linux.go`) | Taken |
+| Checkpoint transition-never, resume retirement, cold contained validation and termination | Taken |
+| Persistent recovery `inspectNetwork` (through `inspectRecoveryResources`) | Held by every caller: `validatePersistentRecoveryResources`, `recoverPersistentResources`, the ordinary-recovery session (`s.pool` from prepare to close), and the recovery probe (`checkpointProbePoolLock`) |
+| `stagedOwnershipNetworkClaim` (restore launch ownership, checkpoint capture of a restored guest) | **Taken since this change.** It runs outside the fleet lock, so an unlocked read could see a pruned file vanish between the listing and its read and refuse a restore. No caller holds the lock there: the restore path takes and releases it in `SetupForRestorePreferringFreshSlot` just before, and checkpoint capture never takes it. |
+| `ownershipNetworkClaim` (unstaged), `inspectNetwork`'s record read | Read only the session's own tenant record by name, which the prune never touches |
+| `qualificationFenceResidue` | `Lstat` of the fenced operation's own names, under the lane lock the prune also takes |
+| `VerifyReleasedPersistentNetworkHistory` (service-install drain verifier) | **Not taken, by design.** It runs in the installer's process, and taking the lock would create the helper's `/run` lock file. Because the prune only removes records, released ones last, a racing read can only fail: a file vanishes between the listing and its read, or a released record is missing so the allocation looks unreleased. It can never pass a state that did not exist. It also runs only with the runtime drained, or under the recovery helper, which runs no lane. Every pool state an interrupted prune leaves, with all allocations released, passes it (`TestDrainVerifierAcceptsEveryPrunePoolMidpoint`). |
+| Reboot inventory | Reads a snapshot under the recovery fence, which the prune refuses |
+
+A new pool reader that can run outside the fleet lock must take the pool lock.
 
 ## When it runs
 
@@ -132,24 +185,71 @@ file in place. The next prune selects the same victims and finishes the work.
 the capture prune, and only if the capture prune succeeded. It is deferred
 under the same conditions: an in-flight checkpoint publication, or a
 prepared transition, retirement or recovery session. A failed or deferred
-prune never blocks the renewal. Its error is reported only when the run
-fails.
+prune never blocks the renewal. Its error is also joined into the renewal's
+error when the run fails.
+
+Every outcome of both prunes is counted, and every prune that does not
+complete is reported (`qualification_retention_report.go`). Without this, a
+prune that kept failing would stop retention with no sign until a record cap
+blocked the lane days later. The counters
+(`PersistentFleet.QualificationRetention`) are kept per prune:
+
+- completed;
+- deferred;
+- busy (the lane lock was held, or the pool-lock wait expired);
+- not_run (the history prune after an incomplete capture prune);
+- failed;
+- consecutive incomplete prunes.
+
+The helper installs a report hook that writes each incomplete prune to the
+service journal as one JSON line:
+
+```json
+{"version":1,"event":"qualification_retention_incomplete","prune":"history","outcome":"busy","class":"pool_lock","consecutive_incomplete":3}
+```
+
+`prune` is `provenance` or `history`. `class` is a fixed word:
+
+- `in_flight_session` for deferred;
+- `lane_lock` or `pool_lock` for busy;
+- `capture_prune_incomplete` for not_run;
+- `canceled`, `deadline`, `recovery_required` or `io` for failed.
+
+Like the generation metrics, neither the counters nor the events carry
+operation IDs, paths or error text. There are at most two lines per renewal,
+and none while retention completes. A `consecutive_incomplete` that keeps
+growing means retention has stopped, and the lane will block when a cap is
+reached.
 
 ## Compatibility
 
 The on-disk format is unchanged. A completed prune leaves only full pairs and
 full pool sets, which a helper without this change reads normally. The
 midpoint states (a lone receipt, or a released allocation missing earlier
-records) exist only while a prune is interrupted. An older helper refuses
-them: its lane blocks, and its `readPool` fails for every allocation. So
-downgrade only after a clean renewal under this helper. The first renewal
-after any interruption completes the prune.
+records) exist only after a prune was interrupted by a process death, a power
+cut or an I/O error during its removal. A cancelled renewal no longer leaves
+one: the prune ignores cancellation once removal has started. An older helper
+refuses these states: its lane blocks, and its `readPool` fails for every
+allocation. So downgrade only after a clean renewal under this helper. The
+first renewal after any interruption completes the prune. A
+`qualification_retention_incomplete` history event since the last completed
+prune means that renewal has not happened yet.
 
 ## Tests
 
 - **Unit tests.** `qualification_history_retention_test.go`: the rule keeps
   each reference, a pure 1300-renewal bound, and lone-receipt journal
-  semantics. In the Linux file: pool reader midpoints, reboot inventory
+  semantics, accepted in the lane journal and refused by every reader of any
+  other journal (`TestJournalLoneReceiptRefusedOutsideTheLane`).
+  `qualification_history_followups_linux_test.go`:
+  - a scan slower than 5 seconds still completes the prune;
+  - only the pool-lock wait is bounded, and lane-busy, pool-busy and
+    caller-cancelled prunes stay distinct;
+  - the counters and events, reported outside the fleet lock;
+  - a cancellation at every recorded operation either removes nothing or
+    completes the prune;
+  - `stagedOwnershipNetworkClaim` waits on a held pool lock and releases it;
+  - the drain verifier accepts every pool midpoint. In the Linux file: pool reader midpoints, reboot inventory
   midpoints (`TestRebootInventoryQualificationRetiringPoolHistory`,
   `TestRebootInventoryQualificationLoneReceipt`), fail-closed cases, the
   recovery fence, the cap backstop, and deferral in `runQualification`.
