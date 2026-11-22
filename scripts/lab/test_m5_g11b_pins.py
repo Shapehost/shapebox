@@ -78,7 +78,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # revision's three rows (#537) at its merge b43d2180, and the H-K preflight fix's three rows
 # (#543: the driver, its tests and the fake) at its merge f917bcd4, so the set is empty; a
 # future fix adds its rows here and its pins PR empties it again.
-AWAITING_PINS = frozenset()
+# The resume-event summary (observe-runtime.sh's resume_summary lines, their tests and the
+# README row) awaits its pins PR, in step 7 of the REV_S2 re-freeze.
+AWAITING_PINS = frozenset({'scripts/lab/m5_lab02/observe-runtime.sh', 'scripts/lab/test_m5_lab02_observe.py',
+                           'scripts/lab/m5_lab02/README.md'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 

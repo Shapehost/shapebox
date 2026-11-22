@@ -34,6 +34,15 @@
 #   node unit's helper_call lines for it (cmd/node-agent/telemetry.go), from the
 #   newest 20000 journal lines of each unit; only fixed-form fields are printed
 #   (IDs, digests, stage, class, call, outcome, duration), then the counts.
+#   Only the first 32 events of each unit print one line each; the counts and a
+#   bounded summary cover all of them: one resume_summary line per distinct
+#   (bucket, stage, class, probe) of the helper's events and per outcome of the
+#   node's calls, with count and first/last timestamp, most frequent first (at
+#   most 24 helper and 8 node groups, then resume_summary_total with groups=,
+#   shown= and truncated=). The summary prints the stage, class, probe and
+#   outcome only as the enums the helper and node emit
+#   (checkpoint_resume_diagnostic.go, telemetry.go callOutcomes); any other
+#   value prints as <unlisted>, an event outside the fixed form as <unprintable>.
 # Output is bounded. It writes nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -187,9 +196,57 @@ def journal(unit):
     return out if r.returncode == 0 else None
 
 
+# The values logCheckpointResumeFailure can log (internal/localhelper/checkpoint_resume_diagnostic.go
+# and internal/hostruntime/checkpoint_resume_diagnostic.go) and the node's call outcomes
+# (cmd/node-agent/telemetry.go callOutcomes). The summary prints only these.
+STAGES = frozenset((
+    'unknown', 'response_validation',
+    'fleet_validation', 'fleet_source', 'fleet_lookup', 'fleet_profile', 'fleet_entries', 'fleet_capacity', 'fleet_runtime', 'fleet_alias', 'fleet_activity',
+    'manager_validation', 'manager_profile', 'manager_open', 'manager_receipt', 'manager_source', 'manager_projection', 'manager_compatibility',
+    'manager_store', 'manager_ownership', 'manager_fence', 'manager_claim', 'manager_intent', 'backend_start', 'backend_contract', 'manager_inspect',
+    'runtime_identity', 'result_validation', 'ownership_running', 'resume_receipt',
+    'runtime_cgroup', 'runtime_workspace', 'runtime_artifacts', 'runtime_network', 'runtime_preparation', 'runtime_spawn', 'runtime_api',
+    'runtime_launch_receipt', 'snapshot_load', 'guest_ready', 'clock_sync', 'guest_identity', 'network_rebind', 'block_probe', 'network_probe',
+    'runtime_inspect'))
+CLASSES = frozenset(('unknown', 'invalid_result', 'deadline_exceeded', 'canceled', 'recovery_required', 'busy', 'profile_conflict', 'invalid',
+                     'not_found', 'permission'))
+PROBES = frozenset(('gateway-mac-observation', 'net-config', 'dns-allow', 'http-allow', 'tcp443-allow', 'private-deny', 'metadata-deny',
+                    'gateway-deny', 'port-deny', 'inter-vm-deny', 'spoof-ip-config', 'spoof-ip-deny', 'ipv6-config', 'ipv6-deny', 'restore-ip',
+                    'spoof-mac-deny', 'restore-network'))
+OUTCOMES = frozenset(('success', 'failure', 'canceled'))
+SUMMARY_GROUPS = {'helper': 24, 'node': 8}
+
+
+def listed(value, allowed):
+    return value if isinstance(value, str) and value in allowed else '<unlisted>'
+
+
+def tally(groups, key, at):
+    g = groups.get(key)
+    if g is None:
+        groups[key] = [1, at, at]
+    else:
+        g[0] += 1
+        g[2] = at
+
+
+def summary(source, groups, complete, extra=''):
+    """All of one unit's events for the operation, grouped: bounded, most frequent first."""
+    names = ('bucket', 'stage', 'class', 'probe') if source == 'helper' else ('call', 'outcome')
+    ordered = sorted(groups.items(), key=lambda kv: (-kv[1][0], kv[0]))
+    cap = SUMMARY_GROUPS[source]
+    for key, (n, first, last) in ordered[:cap]:
+        print('resume_summary source=%s count=%d %s first=%s last=%s' % (source, n, ' '.join('%s=%s' % kv for kv in zip(names, key)), first, last))
+    hidden = ordered[cap:]
+    print('resume_summary_total source=%s complete=%s events=%d groups=%d shown=%d truncated=%d truncated_events=%d%s' % (
+        source, 'yes' if complete else 'no', sum(g[0] for g in groups.values()), len(ordered), len(ordered) - len(hidden), len(hidden),
+        sum(g[0] for _, g in hidden), extra))
+
+
 def resume_events(op):
     """F.3's clear gate: the helper's resume failure events and the node's helper calls for op."""
     print('===RESUME-EVENTS')
+    helper_groups, node_groups, checkpoints, commands = {}, {}, set(), set()
     counts = {'helper': 0, 'helper_backend_start': 0, 'helper_manager_claim': 0, 'helper_other': 0, 'helper_unprintable': 0,
               'node': 0, 'node_failure': 0, 'node_success': 0, 'node_other': 0}
     helper = journal('agents-cloud-helper.service')
@@ -207,11 +264,17 @@ def resume_events(op):
         if not (ev.get('version') == 1 and isinstance(fields[0], str) and HEX32.fullmatch(fields[0]) and isinstance(fields[1], str) and HEX64.fullmatch(fields[1])
                 and all(isinstance(f, str) and WORD.fullmatch(f) for f in fields[2:])):
             counts['helper_unprintable'] += 1
+            tally(helper_groups, ('unprintable', '<unprintable>', '<unprintable>', '<unprintable>'), at)
             if counts['helper'] <= 32:
                 print('resume_event source=helper at=%s operation=%s unprintable' % (at, op))
             continue
         stage = fields[2]
-        counts['helper_backend_start' if stage == 'backend_start' else 'helper_manager_claim' if stage == 'manager_claim' else 'helper_other'] += 1
+        bucket = 'backend_start' if stage == 'backend_start' else 'manager_claim' if stage == 'manager_claim' else 'other'
+        counts['helper_' + bucket] += 1
+        probe = 'none' if 'probe' not in ev else listed(ev['probe'], PROBES)
+        tally(helper_groups, (bucket, listed(stage, STAGES), listed(fields[3], CLASSES), probe), at)
+        checkpoints.add(fields[0])
+        commands.add(fields[1])
         if counts['helper'] <= 32:
             print('resume_event source=helper at=%s checkpoint=%s operation=%s command_sha256=%s stage=%s class=%s' % ((at, fields[0], op) + fields[1:]))
     node = journal('agents-cloud-node.service')
@@ -222,10 +285,13 @@ def resume_events(op):
         counts['node'] += 1
         outcome = m.group(3)
         counts['node_' + outcome if outcome in ('failure', 'success') else 'node_other'] += 1
+        tally(node_groups, (m.group(2), listed(outcome, OUTCOMES)), at)
         if counts['node'] <= 32:
             print('resume_event source=node at=%s operation=%s call=%s outcome=%s duration_ms=%s' % (at, op, m.group(2), outcome, m.group(4)))
     print('resume_events_complete=%s' % ('yes' if helper is not None and node is not None else 'no'))
     print('resume_events ' + ' '.join('%s=%d' % kv for kv in counts.items()))
+    summary('helper', helper_groups, helper is not None, ' checkpoints=%d commands=%d' % (len(checkpoints), len(commands)))
+    summary('node', node_groups, node is not None)
 
 
 print('===UNIT-PROCESSES')

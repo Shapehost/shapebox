@@ -1396,6 +1396,174 @@ class Runtime(Relocated):
         self.assertEqual(out.count('resume_event source=helper'), 32)
         self.assertIn('resume_events helper=50 helper_backend_start=0 helper_manager_claim=50', out)
 
+    # ---- the bounded summary of every event (resume_summary), W3c's open observation
+    @staticmethod
+    def clock(i):
+        return '%02d:%02d:%02d' % (10 + i // 3600, i // 60 % 60, i % 60)
+
+    @staticmethod
+    def section(out):
+        return out[out.index('===RESUME-EVENTS'):out.index('===HELPER-CGROUPS')]
+
+    def summary_lines(self, out, source):
+        return [l for l in self.section(out).splitlines() if l.startswith('resume_summary source=%s ' % source)]
+
+    def test_summary_covers_every_event_of_the_w3c_shape(self):
+        """W3c's runtime-f4pre counts, with the 174 pre-claim events at stages no event line showed."""
+        stages = ([('backend_start', 'recovery_required', '')] + [('manager_claim', 'recovery_required', '')] * 40
+                  + [('fleet_source', 'busy', '')] * 100 + [('manager_claim', 'recovery_required', '')] * 3747
+                  + [('fleet_capacity', 'busy', '')] * 60 + [('fleet_runtime', 'busy', '')] * 13
+                  + [('network_probe', 'invalid', ',"probe":"dns-allow"')])
+        self.assertEqual(len(stages), 3962)
+        helper = [self.helper_event(self.clock(i), s, c, extra=x) for i, (s, c, x) in enumerate(stages)]
+        node = [self.node_call(self.clock(i), 'failure') for i in range(3962)]
+        out = self.run_events(self.journals(helper, node))
+        # Existing lines unchanged: the W3c counts line byte for byte, 32 event lines per unit.
+        self.assertIn('resume_events helper=3962 helper_backend_start=1 helper_manager_claim=3787 helper_other=174 helper_unprintable=0 '
+                      'node=3962 node_failure=3962 node_success=0 node_other=0\n', out)
+        self.assertEqual(out.count('resume_event source=helper'), 32)
+        self.assertEqual(out.count('resume_event source=node'), 32)
+        self.assertNotIn('stage=fleet_source', ''.join(l for l in out.splitlines(True) if l.startswith('resume_event ')))
+        at = lambda i: '2026-11-21T%s.000001+00:00' % self.clock(i)
+        self.assertEqual(self.summary_lines(out, 'helper'), [
+            'resume_summary source=helper count=3787 bucket=manager_claim stage=manager_claim class=recovery_required probe=none first=%s last=%s' % (at(1), at(3887)),
+            'resume_summary source=helper count=100 bucket=other stage=fleet_source class=busy probe=none first=%s last=%s' % (at(41), at(140)),
+            'resume_summary source=helper count=60 bucket=other stage=fleet_capacity class=busy probe=none first=%s last=%s' % (at(3888), at(3947)),
+            'resume_summary source=helper count=13 bucket=other stage=fleet_runtime class=busy probe=none first=%s last=%s' % (at(3948), at(3960)),
+            'resume_summary source=helper count=1 bucket=backend_start stage=backend_start class=recovery_required probe=none first=%s last=%s' % (at(0), at(0)),
+            'resume_summary source=helper count=1 bucket=other stage=network_probe class=invalid probe=dns-allow first=%s last=%s' % (at(3961), at(3961))])
+        self.assertIn('resume_summary_total source=helper complete=yes events=3962 groups=6 shown=6 truncated=0 truncated_events=0 '
+                      'checkpoints=1 commands=1\n', out)
+        self.assertEqual(sum(int(l.split('count=')[1].split()[0]) for l in self.summary_lines(out, 'helper') if 'bucket=other' in l), 174)
+        self.assertEqual(self.summary_lines(out, 'node'), [
+            'resume_summary source=node count=3962 call=checkpoint_resume outcome=failure first=%s last=%s'
+            % (at(0).replace('000001', '000002'), at(3961).replace('000001', '000002'))])
+        self.assertIn('resume_summary_total source=node complete=yes events=3962 groups=1 shown=1 truncated=0 truncated_events=0\n', out)
+        # After the counts line the gate reads, inside the section; never a gate line itself.
+        self.assertLess(out.index('resume_events helper='), out.index('resume_summary source='))
+        self.assertLess(out.index('resume_summary_total source=node'), out.index('===HELPER-CGROUPS'))
+        self.assertFalse(any(l.startswith('resume_event source=') for l in self.summary_lines(out, 'helper')))
+
+    def test_summary_prints_only_the_emitted_enums(self):
+        """Fields outside the helper's and node's enums never print, even in a fixed-form shape."""
+        url = 'https://admin:hunter2pw@cp.example.invalid/v1?token=' + SECRET
+        helper = [
+            self.helper_event('11:00:01', 'ghptokenvalue', 'recovery_required'),         # WORD-shaped, not an emitted stage
+            self.helper_event('11:00:02', 'fleet_source', 'skantkeyvalue'),              # WORD-shaped, not an emitted class
+            self.helper_event('11:00:03', 'network_probe', 'invalid', extra=',"probe":"%s"' % SECRET),
+            self.helper_event('11:00:04', 'network_probe', 'invalid', extra=',"probe":["dns-allow"]'),
+            self.helper_event('11:00:05', 'network_probe', 'invalid', extra=',"probe":"dns-allow","token":"%s","url":"%s","file":"%s"'
+                              % (SECRET, url, '-----BEGIN PRIVATE KEY-----')),
+            self.helper_event('11:00:06', 'fleet_source', 'busy', extra=',"message":"%s"' % url),
+            self.helper_event('11:00:07', 'manager_claim', 'recovery_required', ck='Z' * 32),  # unprintable: not hex
+            self.helper_event('11:00:08', 'stage with space', 'busy'),                    # unprintable: not a WORD
+        ]
+        node = [self.node_call('11:00:01', 'hunterpw'), self.node_call('11:00:02', 'failure')]
+        out = self.run_events(self.journals(helper, node))
+        section = self.section(out)
+        for leaked in ('ghptokenvalue', 'skantkeyvalue', 'hunterpw', 'hunter2pw', url, 'https:', 'BEGIN PRIVATE', 'token', 'message',
+                       'Z' * 32, 'stage with space'):
+            self.assertNotIn(leaked, '\n'.join(self.summary_lines(out, 'helper') + self.summary_lines(out, 'node')), leaked)
+        # The whole section never prints a field outside the fixed form. (The per-event lines, unchanged,
+        # print a WORD-shaped stage, class or outcome as it is; only the summary allowlists them.)
+        for leaked in ('hunter2pw', 'https:', 'BEGIN PRIVATE', 'token=', '"token"', 'message', 'Z' * 32, 'stage with space'):
+            self.assertNotIn(leaked, section, leaked)
+        self.assertIn('stage=ghptokenvalue class=recovery_required\n', section)
+        self.assertEqual(sorted(self.summary_lines(out, 'helper')), sorted([
+            'resume_summary source=helper count=2 bucket=other stage=network_probe class=invalid probe=<unlisted> '
+            'first=2026-11-21T11:00:03.000001+00:00 last=2026-11-21T11:00:04.000001+00:00',
+            'resume_summary source=helper count=2 bucket=unprintable stage=<unprintable> class=<unprintable> probe=<unprintable> '
+            'first=2026-11-21T11:00:07.000001+00:00 last=2026-11-21T11:00:08.000001+00:00',
+            'resume_summary source=helper count=1 bucket=other stage=<unlisted> class=recovery_required probe=none '
+            'first=2026-11-21T11:00:01.000001+00:00 last=2026-11-21T11:00:01.000001+00:00',
+            'resume_summary source=helper count=1 bucket=other stage=fleet_source class=<unlisted> probe=none '
+            'first=2026-11-21T11:00:02.000001+00:00 last=2026-11-21T11:00:02.000001+00:00',
+            'resume_summary source=helper count=1 bucket=other stage=network_probe class=invalid probe=dns-allow '
+            'first=2026-11-21T11:00:05.000001+00:00 last=2026-11-21T11:00:05.000001+00:00',
+            'resume_summary source=helper count=1 bucket=other stage=fleet_source class=busy probe=none '
+            'first=2026-11-21T11:00:06.000001+00:00 last=2026-11-21T11:00:06.000001+00:00']))
+        self.assertIn('resume_summary_total source=helper complete=yes events=8 groups=6 shown=6 truncated=0 truncated_events=0 '
+                      'checkpoints=1 commands=1\n', out)
+        self.assertIn('resume_events helper=8 helper_backend_start=0 helper_manager_claim=0 helper_other=6 helper_unprintable=2 ', out)
+        self.assertIn('resume_summary source=node count=1 call=checkpoint_resume outcome=<unlisted> ', out)
+        self.assertIn('resume_summary source=node count=1 call=checkpoint_resume outcome=failure ', out)
+        self.assertIn('resume_summary_total source=node complete=yes events=2 groups=2 shown=2 truncated=0 truncated_events=0\n', out)
+
+    def test_summary_is_bounded_with_an_explicit_truncation(self):
+        # 30 distinct (stage, class) groups of 30, 29, … 1 events; the 24 largest print.
+        stages = sorted(s for s in self.enums()['STAGES'] if s not in ('backend_start', 'manager_claim'))[:15]
+        groups = [(s, c) for s in stages for c in ('busy', 'invalid')]
+        helper, i = [], 0
+        for g, (s, c) in enumerate(groups):
+            for _ in range(30 - g):
+                helper.append(self.helper_event(self.clock(i), s, c))
+                i += 1
+        out = self.run_events(self.journals(helper))
+        lines = self.summary_lines(out, 'helper')
+        self.assertEqual(len(lines), 24)
+        self.assertEqual([int(l.split('count=')[1].split()[0]) for l in lines], list(range(30, 6, -1)))
+        self.assertIn('resume_summary_total source=helper complete=yes events=%d groups=30 shown=24 truncated=6 truncated_events=21 '
+                      'checkpoints=1 commands=1\n' % len(helper), out)
+        self.assertEqual(len(helper), 465)
+        self.assertEqual(out.count('resume_event source=helper'), 32)
+        self.assertTrue(all(len(l) <= 700 for l in out.splitlines()))
+        self.assertNotIn('output_truncated=', out)
+        # The cap itself, on the function: ties order by the group's fields.
+        ns = self.enums()
+        import contextlib, io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            ns['summary']('node', {('checkpoint_resume', o): [1, 't', 't'] for o in ('success', 'failure', 'canceled', '<unlisted>')}, True)
+            ns['summary']('helper', {('other', 's%02d' % k, 'busy', 'none'): [1, 't', 't'] for k in range(25)}, False, ' x=1')
+        text = buf.getvalue().splitlines()
+        self.assertEqual([l.split('outcome=')[1].split()[0] for l in text[:4]], ['<unlisted>', 'canceled', 'failure', 'success'])
+        self.assertEqual(text[4], 'resume_summary_total source=node complete=yes events=4 groups=4 shown=4 truncated=0 truncated_events=0')
+        self.assertEqual(text[5].split()[4], 'stage=s00')
+        self.assertEqual(text[28].split()[4], 'stage=s23')
+        self.assertEqual(text[29], 'resume_summary_total source=helper complete=no events=25 groups=25 shown=24 truncated=1 truncated_events=1 x=1')
+        self.assertEqual(len(text), 30)
+
+    def test_summary_of_an_unreadable_journal_is_incomplete(self):
+        out = self.run_events(dict(self.journals([self.helper_event('16:24:47', 'backend_start', 'recovery_required')],
+                                                 [self.node_call('16:24:47', 'failure')]), FAKE_JOURNAL_FAIL='1'))
+        self.assertIn('resume_events_complete=no\n', out)
+        self.assertEqual(self.summary_lines(out, 'helper') + self.summary_lines(out, 'node'), [])
+        self.assertIn('resume_summary_total source=helper complete=no events=0 groups=0 shown=0 truncated=0 truncated_events=0 '
+                      'checkpoints=0 commands=0\n', out)
+        self.assertIn('resume_summary_total source=node complete=no events=0 groups=0 shown=0 truncated=0 truncated_events=0\n', out)
+        out = self.run_events(self.journals([], []), {})
+        self.assertNotIn('resume_summary', out)
+
+    def enums(self):
+        text = (M5 / 'observe-runtime.sh').read_text()
+        py = text[text.index("<<'PY'"):]
+        py = py[py.index('\n') + 1:py.index("print('===UNIT-PROCESSES')")]
+        ns = {}
+        exec(compile(py.replace('helper_path, profile_path, operation = sys.argv[1:4]', ''), 'observe-runtime', 'exec'), ns)
+        return ns
+
+    def test_summary_enums_are_the_sources(self):
+        """The printed enums are exactly what the helper's diagnostic and the node's outcomes can emit."""
+        ns = self.enums()
+        diag = (ROOT / 'internal/hostruntime/checkpoint_resume_diagnostic.go').read_text()
+        body = diag[diag.index('func CheckpointResumeDiagnostic'):]
+        stage_case = body[body.index('switch failure.Stage {'):body.index('stage = failure.Stage')]
+        probe_case = body[body.index('switch failure.Probe {'):body.index('probe = failure.Probe')]
+        local = (ROOT / 'internal/localhelper/checkpoint_resume_diagnostic.go').read_text()
+        self.assertIn('stage, class = "response_validation", "invalid_result"', local)
+        self.assertIn('stage, class = "unknown", "unknown"', body)
+        stages = set(re.findall(r'"([a-z_]+)"', stage_case)) | {'unknown', 'response_validation'}
+        classes = set(re.findall(r'class = "([a-z_]+)"', body)) | {'invalid_result'}
+        self.assertEqual(ns['STAGES'], stages)
+        self.assertEqual(ns['CLASSES'], classes)
+        self.assertEqual(ns['PROBES'], set(re.findall(r'"([a-z0-9-]+)"', probe_case)))
+        tel = (ROOT / 'cmd/node-agent/telemetry.go').read_text()
+        outcomes = re.search(r'var callOutcomes = \[\]string\{([^}]*)\}', tel).group(1)
+        self.assertEqual(ns['OUTCOMES'], set(re.findall(r'"([a-z]+)"', outcomes)))
+        # Every printed value is a plain token: nothing a log reader could take for another field.
+        for v in ns['STAGES'] | ns['CLASSES'] | ns['PROBES'] | ns['OUTCOMES']:
+            self.assertRegex(v, r'^[a-z][a-z0-9_-]{0,39}$')
+
     def test_bad_workspace_or_config(self):
         self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': '/tmp/../etc'}))
         self.write(self.at('/etc/agents-cloud-services/helper.json'), '{')
