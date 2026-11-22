@@ -148,6 +148,13 @@ result contains `evidence`, `evidence_sha256`, `policy_sha256` and
 availability or authorize launch. Historical acceptances must remain verifiable
 with the configured issuer key. The explicit source-root guard agrees with the
 existing acceptance reader, which already rejects a replaced source root.
+The source must also be in the checkpoint's source window: one of the two
+newest captures of the manifest's source generation that completed by its
+creation and were accepted for its node by creation + 5 s. The helper prunes
+every other superseded capture; see
+[qualification provenance retention](qualification-provenance-retention.md).
+The same rule applies to `historical_provenance_sha256` for resume retirement
+and ordinary recovery.
 
 `vmctl user` now exposes typed `checkpoint-transition-resume`, `-terminal`,
 `-repair`, `-no-delivery`, `-ambiguous`, `-disposal`, `-ambiguous-disposal`,

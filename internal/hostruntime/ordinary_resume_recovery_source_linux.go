@@ -122,6 +122,10 @@ func (f *PersistentFleet) pinOrdinaryRecoverySource(ctx context.Context, c Ordin
 	if _, err = p.capture.EnvironmentForCompatibility(c.Resume.CurrentCompatibility); err != nil {
 		return nil, err
 	}
+	stage = "source window"
+	if err = requireQualificationSourceWindow(ctx, p.root, c.Resume.Manifest, p.capture); err != nil {
+		return nil, err
+	}
 	stage = "current executor"
 	process, err := ownershipProcess(os.Getpid())
 	if err != nil {

@@ -84,6 +84,11 @@ func (f *PersistentFleet) assembleTransitionEvidenceObserved(ctx context.Context
 	if pins.sourceAcceptance.Acceptance.NodeID != q.NodeID || pins.targetAcceptance.Acceptance.NodeID != q.NodeID || pins.targetAcceptance.Acceptance.Epoch <= pins.sourceAcceptance.Acceptance.Epoch || source.CompletedAt.After(q.Manifest.CreatedAt) || pins.sourceAcceptance.Acceptance.AcceptedAt.After(q.Manifest.CreatedAt.Add(5*time.Second)) || !pins.root.matches(source.Root) || !pins.lane.matches(source.Lane) {
 		return zero, ErrRecoveryRequired
 	}
+	// Only a capture in the manifest's source window may bind (retention
+	// keeps exactly those; see qualification_provenance_retention.go).
+	if err = requireQualificationSourceWindow(ctx, pins.root, q.Manifest, source); err != nil {
+		return zero, err
+	}
 	a, err := source.EnvironmentForCompatibility(q.Manifest.Compatibility)
 	if err != nil {
 		return zero, err

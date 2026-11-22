@@ -149,6 +149,10 @@ var hjDeathKinds = []hjDeathKind{
 	{"chain2-collect-2", hjTwoLinkDeath("collect-2")},
 	{"chain2-cleanup", hjTwoLinkDeath("cleanup")},
 	{"chain2-cleanup-direct", hjTwoLinkDeath("cleanup-direct")},
+	{"qualification-prune", func(t *testing.T) hjDeathCase {
+		fx, in := hjQualificationPrune(t)
+		return hjDeathCase{in, "AGENTS_QUALIFICATION_PRUNE_CRASH", "TestQualificationPruneCrashChild", t.TempDir(), fx}
+	}},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

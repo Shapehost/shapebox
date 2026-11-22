@@ -562,4 +562,5 @@ var hjSequences = []hjSequence{
 	{"chain2-collect-2", hjTwoLink("collect-2")},
 	{"chain2-cleanup", hjTwoLink("cleanup")},
 	{"chain2-cleanup-direct", hjTwoLink("cleanup-direct")},
+	{"qualification-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationPrune(t); return fx }},
 }

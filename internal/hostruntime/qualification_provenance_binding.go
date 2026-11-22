@@ -110,6 +110,18 @@ func (f *PersistentFleet) LookupAcceptedQualificationProvenance(ctx context.Cont
 	return p, record, nil
 }
 func readQualificationAcceptance(root *qualificationWorkspacePin, p QualificationProvenance, public string) (AcceptedQualificationProvenance, bool, error) {
+	return readQualificationAcceptanceMode(root, p, public, true)
+}
+
+// readQualificationAcceptanceData is the retention scan's reader: the record
+// must be structurally bound to the capture, but no issuer key is available
+// so the grant signature is not verified, and only the record's data is
+// fsynced (the scan calls qualificationCaptureBarrier after its last read).
+func readQualificationAcceptanceData(root *qualificationWorkspacePin, p QualificationProvenance) (AcceptedQualificationProvenance, bool, error) {
+	return readQualificationAcceptanceMode(root, p, "", false)
+}
+
+func readQualificationAcceptanceMode(root *qualificationWorkspacePin, p QualificationProvenance, public string, signed bool) (AcceptedQualificationProvenance, bool, error) {
 	var r AcceptedQualificationProvenance
 	dir, e := root.captureDirectory(false)
 	if e != nil {
@@ -133,7 +145,15 @@ func readQualificationAcceptance(root *qualificationWorkspacePin, p Qualificatio
 	if e != nil {
 		return r, false, e
 	}
-	if decode(raw, &r) != nil || !r.ValidFor(p, public) || !root.matches(p.Root) {
+	valid := false
+	if decode(raw, &r) == nil {
+		if signed {
+			valid = r.ValidFor(p, public)
+		} else {
+			valid = r.Version == 1 && r.Acceptance.ValidFor(p)
+		}
+	}
+	if !valid || !root.matches(p.Root) {
 		return r, false, ErrRecoveryRequired
 	}
 	canonical, _ := json.Marshal(r)
@@ -142,7 +162,7 @@ func readQualificationAcceptance(root *qualificationWorkspacePin, p Qualificatio
 	}
 	// The acceptance replay returns this record as success and transition
 	// evidence gates a launch on it: its directory entry must be durable too.
-	if e = durableSyncFile(file, "read:"+p.Receipt.OperationID+".accepted.json"); e != nil {
+	if e = durableSyncFile(file, "read:"+p.Receipt.OperationID+".accepted.json"); e != nil || !signed {
 		return r, true, e
 	}
 	return r, true, durableSyncDir(dir, "read:"+p.Receipt.OperationID+".accepted.json")

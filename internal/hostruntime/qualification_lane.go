@@ -210,6 +210,10 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 		f.mu.Unlock()
 		return empty, e
 	}
+	// Retention runs before this run's capture can meet the record cap. A
+	// failed or deferred prune never blocks a renewal: every file stays and
+	// the cap remains the backstop. Its cause is reported if the run fails.
+	pruneErr := f.pruneQualificationProvenanceLocked(ctx, entries, id)
 	lane.done = make(chan struct{})
 	done := lane.done
 	p := lane.profile
@@ -224,6 +228,9 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 	stop()
 	cancel()
 	journalErr := f.finishQualification(p, lane, done)
+	if runErr != nil && pruneErr != nil {
+		runErr = errors.Join(runErr, pruneErr)
+	}
 	return receipt, errors.Join(runErr, journalErr)
 }
 

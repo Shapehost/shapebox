@@ -66,6 +66,9 @@ func (f *PersistentFleet) resolveTransitionProvenanceLocked(ctx context.Context,
 	if p.source.CompletedAt.After(c.Manifest.CreatedAt) || p.sourceAcceptance.Acceptance.AcceptedAt.After(c.Manifest.CreatedAt.Add(5*time.Second)) || p.targetAcceptance.Acceptance.Epoch <= p.sourceAcceptance.Acceptance.Epoch || !p.root.matches(p.source.Root) || !p.lane.matches(p.source.Lane) {
 		return nil, ErrRecoveryRequired
 	}
+	if err = requireQualificationSourceWindow(ctx, p.root, c.Manifest, p.source); err != nil {
+		return nil, err
+	}
 	if err = p.revalidate(ctx, f.p, f.qualification.profile, c, observe); err != nil {
 		return nil, err
 	}
