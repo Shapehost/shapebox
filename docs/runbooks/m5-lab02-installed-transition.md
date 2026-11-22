@@ -1452,6 +1452,55 @@ round by the first row that matches:
 | **G′** | `resume_events_complete=yes`, no `backend_start`/`recovery_required` event, and a helper event at `manager_claim` with `recovery_required`, or at `manager_intent` or `backend_start` with another class | confirm (1) and (2) as in G. All hold: clear (safe: the claiming call has ended and no later call can launch), then stop and escalate: row "F.3 claimed, refusal not at the space check". Otherwise as in G |
 | **W** | anything else (no event yet; only pre-claim events, `fleet_*` or `manager_validation` … `manager_fence`, such as `fleet_source class=busy`; `resume_events_complete=no`; ownership still revision 1) | **keep the fault**; start round `N+1` 10 s after this round's last output arrived |
 
+**Resume-event summary (from W3′ on).** The payload prints one
+`resume_event` line for only the first 32 events of each unit; W3c's 174
+`helper_other` events were all past them, so no output named their stages
+([W3c report](../reports/m5-lab02-w3c-2026-11-21.md)). After the unchanged
+`resume_events …` counts line, `observe-runtime.sh` with `OPERATION` now also
+prints a bounded summary of **every** event it counted:
+
+- `resume_summary source=helper count=<n> bucket=<backend_start|manager_claim|other|unprintable> stage=<s> class=<c> probe=<p|none> first=<time> last=<time>`,
+  one line per distinct group, most frequent first, at most 24; `bucket` is
+  the counts line's key (`other` = `helper_other`), so the `other` lines name
+  the stages behind `helper_other` and their counts add up to it;
+- `resume_summary source=node count=<n> call=checkpoint_resume outcome=<o> first=<time> last=<time>`, at most 8;
+- per unit, `resume_summary_total source=<helper|node> complete=yes|no events=<n> groups=<g> shown=<k> truncated=<g−k> truncated_events=<n>`,
+  the helper's with `checkpoints=` and `commands=` (distinct checkpoint IDs and
+  command hashes among its printable events, 1 and 1 for one resume).
+
+Stage, class, probe and outcome print only as the enums the helper's
+diagnostic and the node's call outcomes emit
+(`internal/hostruntime/checkpoint_resume_diagnostic.go`,
+`internal/localhelper/checkpoint_resume_diagnostic.go`,
+`cmd/node-agent/telemetry.go` `callOutcomes`; a test binds the lists to these
+sources); any other value prints as `<unlisted>`, an event outside the fixed
+form as `<unprintable>`. How the table reads them:
+
+- rows G, G′ and W decide on the `resume_event` lines, the counts and
+  `resume_events_complete=` exactly as before. A `resume_summary` line is never
+  the line G or G′ needs: it carries no checkpoint ID and does not start with
+  `resume_event source=`, so never match G or G′ on a fragment such as
+  `stage=backend_start class=recovery_required`, which a summary line also
+  carries;
+- row L also reads the summary: a group at a row-L stage, or a node group
+  `outcome=success`, **is** a helper event at that stage (a node success),
+  whether or not its own line is among the 32 shown: row L. The summary can
+  only move a round to L (first in the table; clear, then stop), never to G
+  or G′;
+- summary groups only at pre-claim stages (`fleet_*`, `manager_validation` …
+  `manager_fence`) add nothing to row W;
+- `complete=no` goes with `resume_events_complete=no` (row W);
+- `truncated=` not 0 (more than 24 distinct helper groups) or a `<unlisted>`
+  value is outside every expected shape: record it, decide the round by the
+  rows as before, and name it in the M5-H6(b) question.
+
+W3′ records the summary lines of the gate round, of `"$E/runtime-f3"` and of
+an `observe-runtime.sh OPERATION=<RESUME_OP>` run just before F.4's admission
+and just after F.5 (`"$E/runtime-f4pre"`, `"$E/runtime-f5post"`), and its
+report names every `bucket=other` stage with its count. Until F.4 the node's
+retries add only `manager_claim`/`recovery_required` events; any other group
+that grows across those reads is reported, not explained away.
+
 Bounds. Rounds run until 180 s after T0 (`resume-1.returned`). The claiming
 call must end well inside that: the node delivers checkpoints one at a time
 (`checkpointMu`, `internal/nodeclient/checkpoint.go:1038`), a pass is bounded
@@ -3472,10 +3521,10 @@ whole closure.
 | --- | --- |
 | `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `f3be11b79390d514109ca68936d6544e92194b2216058b29b26efd2becf19b89` |
 | `scripts/lab/m5_lab02/observe-ownership.sh` (G5, read-only) | `29d11792c929d8a045f450fdc3b3152ebc7d9a1c68df48c5a157f26563083f48` |
-| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `e9b169c8a5a8a1a80d6a98d1e4df1325b47b3bd77363441d810607f499f9cdce` |
+| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `e38e15e17d2bde87e15e7a27558c0de0a232dd38a59cf6f5a8c0d709b38b0851` |
-| `scripts/lab/m5_lab02/README.md` (G5) | `fbe91ddcb4e98dd5c329dd25dc5d7d2902695caf51804ddfdf9a7c49eb502134` |
-| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `38283d64f6625ee71fd113bf8d0bef9685a2848f74b6be33247e73a83b169a7b` |
+| `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
@@ -4766,6 +4815,11 @@ parallel with 1–4.
   capacity, the G14 driver (its embedded helper and payload values are
   re-pinned in step 7 regardless), the G18 cancel paths. A changed file is
   re-pinned in step 7.
+  `observe-runtime.sh` (G5) changed after REV_S: it gained the resume-event
+  summary ([F.3 clear gate](#f3-clear-gate), "Resume-event summary"), with
+  its tests and its README row. Those three pin rows are `<pinned at merge>`
+  (`test_m5_g11b_pins.py` `AWAITING_PINS`) until their pins PR, which goes with
+  step 7's.
 - **Decisions that carry over:** M5-H1, M5-H3 (minimal profile), M5-H4
   (quota option D), M5-H11, the W6 end-of-run decisions, and the coordinator's
   authority under the 2026-11-22 delegation for M5-H5/M5-H6. M5-H2 is re-given
