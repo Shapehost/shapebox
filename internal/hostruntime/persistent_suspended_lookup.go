@@ -38,7 +38,8 @@ func (e *SuspendedRuntimeError) Is(t error) bool { return t == ErrRuntimeSuspend
 // suspended checkpoint. It applies the same rule that opens a manager over a
 // suspended checkpoint (checkpointOpenLocked): a settled successor projection,
 // no active work, exactly one unclaimed suspended capture, and no stop record
-// for id. Anything else stays ErrRecoveryRequired. It reads only.
+// for id. A retained session must be that exited suspended source. Anything
+// else stays ErrRecoveryRequired. It reads only.
 func (m *PersistentManager) LookupSuspended(ctx context.Context, id string) (SuspendedRuntime, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -46,14 +47,27 @@ func (m *PersistentManager) LookupSuspended(ctx context.Context, id string) (Sus
 	if !operationPattern.MatchString(id) {
 		return z, ErrInvalid
 	}
-	if m.session != nil {
+	// The helper that performed the suspend keeps the exited source session in
+	// memory with state "suspended" until it shuts down. Suspend sets that state
+	// only after the verified source exit and the receipt are durable, and
+	// shutdown and abort already treat it as no live work. Any other retained
+	// session, including one for a different operation, is not this answer.
+	retained := m.session != nil
+	if retained && (m.active.State != "suspended" || m.active.OperationID != id) {
 		return z, ErrRecoveryRequired
 	}
 	g, e := readCheckpointSuccessorProjection(ctx, m.p)
 	if e != nil {
 		return z, e
 	}
-	return suspendedRuntimeFor(g, id)
+	s, e := suspendedRuntimeFor(g, id)
+	if e != nil {
+		return z, e
+	}
+	if retained && m.active.CommandSHA256 != s.CommandSHA256 {
+		return z, ErrRecoveryRequired
+	}
+	return s, nil
 }
 
 func suspendedRuntimeFor(g checkpointProjection, id string) (SuspendedRuntime, error) {

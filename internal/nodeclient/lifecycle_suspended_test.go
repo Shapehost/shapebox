@@ -88,6 +88,18 @@ func TestLifecycleRecoveryRequiredLookupStillFails(t *testing.T) {
 		"inconsistent": errors.New("helper probe rejected"),
 		// A suspended answer bound to another command is not this assignment's state.
 		"foreign suspended": suspendedLookupError(other),
+		// Another operation id with this command's hash is not this assignment.
+		"foreign operation id": func() error {
+			e := suspendedLookupError(command).(*hostruntime.SuspendedRuntimeError)
+			e.Runtime.OperationID = strings.Repeat("9", 32)
+			return e
+		}(),
+		// The same operation with another command hash is not this assignment either.
+		"foreign command hash": func() error {
+			e := suspendedLookupError(command).(*hostruntime.SuspendedRuntimeError)
+			e.Runtime.CommandSHA256 = strings.Repeat("e", 64)
+			return e
+		}(),
 	} {
 		t.Run(name, func(t *testing.T) {
 			lifecycleErr, runtimeErr, paths, helper := lifecycleLookupCase(t, command, func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {

@@ -3153,11 +3153,20 @@ The resumed window continues W3 on the **same** machine
   PR #531). A different message, or the line for any other assignment, is a
   deviation: stop and report it.
   - This holds only for a release **without** the typed suspended lookup
-    (branch `t3/suspended-lookup-not-failure`). REV_S `188b31a0` does not
-    include it, so W3–W5 on REV_S still show the line.
+    (PR #541). REV_S `188b31a0` does not include it, so W3–W5 on REV_S
+    still show the line.
   - A release that includes it answers the lookup with a typed `suspended`
-    state, so the line disappears for a suspended source. On such a release
-    the line for a suspended source is a deviation: stop and report it.
+    state, so the line disappears for a suspended source. That holds both on
+    the helper that performed the suspend (which keeps the exited source
+    session) and on a helper restarted since. On such a release the line for
+    a suspended source is a deviation: stop and report it.
+  - The line stays expected on every release once the capture is claimed by
+    a resume (for example `resume_retiring` after a failed resume) or the
+    transition history is unsettled. Those are recovery required, not
+    suspended.
+  - Node agent and helper must both include it. A node agent without it,
+    talking to a helper with it, logs `invalid helper response` instead
+    (its strict decoder rejects the new field); that is a deviation too.
 - Open a **new tunnel named `w3b`**. `w3` is used, and a name is never reused.
 - Sessions expire at 22:48Z on 21 November. After that, log in again from
   `$P/{admin,operator}.password`.
