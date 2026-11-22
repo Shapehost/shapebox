@@ -1681,7 +1681,13 @@ anything is written. Pass: `tool_exit=0` (printed only with `delivery_pass=true`
 hash; a zero exit without it is `tool_exit=4`), the helper `MainPID`
 unchanged, and `observe-ownership.sh` shows version 2, phase
 `resume_retryable`, one retired attempt. Record `delivery_wall_ms` (the
-[I timing budget](#timing-of-i2i5)).
+[I timing budget](#timing-of-i2i5)). **Since W3′** the node daemon's
+checkpoint worker usually executes the admitted retirement within seconds,
+before the wrapper starts. The wrapper then finds nothing pending. The
+[pass rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute) of the
+delivery revision applies: a typed receipt **or** exactly the W3′ "not
+pending" form, and in both cases the product state (one execution row,
+ownership v2 `resume_retryable`, the machine `suspended`/`suspended`).
 
 F.5. Disposal of the retired attempt's copy, under **M5-H6(c)** (helper A,
 **completed before the handoff**: after it the helper-A disposal can no longer
@@ -1705,9 +1711,12 @@ deliver deliver-dispose MODE=deliver WORK=dispose GATE=h6c NODE_SHA=<HELPER_A> N
   COMMAND=checkpoint-recovery-deliver PHASE=resume-disposal OPERATION=<DISPOSE_OP> COMMAND_SHA=<DISPOSE_SHA>
 ```
 
-Pass: receipt `command_exit: 0`; `observe-holds.sh` shows the attempt copy
-released and the source checkpoint still held; `vmctl user checkpoint` shows
-`resume_retryable` and the machine `suspended`/`suspended`:
+Pass: receipt `command_exit: 0`, or (since W3′, the daemon's
+resume-disposal worker first) exactly the "not pending" form of the
+[pass rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute); in both cases `observe-holds.sh` shows the disposal
+completed with one execution row, the attempt copy released and the source
+checkpoint still held; `vmctl user checkpoint` shows `resume_retryable` and
+the machine `suspended`/`suspended`:
 
 ```bash
 "$V" user checkpoint "${C[@]}" --state-dir "$P/state-operator" --project <TARGET> --checkpoint <CHECKPOINT> > "$E/checkpoint-f5.json"
@@ -1748,6 +1757,9 @@ after the handoff). The tool runs as `python3 -I -B`.
 
 H.2. Under **M5-H6(d)**, and only right after a qualification renewal on A
 was accepted (newest acceptance at most 2 minutes old, no challenge pending),
+and only after a read-only `observe-holds.sh` shows that nothing is pending for
+daemon B's workers (every retirement and disposal completed, the checkpoint
+`resume_retryable`, no transition row: [H.2 precondition](#h2-nothing-may-be-pending-when-daemon-b-starts)),
 run the handoff once. A renewal's smoke microVM runs inside the helper cgroup;
 if one is running, the handoff refuses *after* freezing the cgroup ("Active KVM
 workload prevents handoff", `checkpoint_transition_handoff.py`, `no_kvm`), and
@@ -1850,7 +1862,9 @@ So:
 2. The chain needs three node-agent deliveries (I.2, I.3, I.5), each of which
    stops and restarts the node daemon, plus three CP calls and one command
    hash. W3's two deliveries (F.4, F.5) measure the delivery cost on lab02
-   through the real `compose`/`send` path; record each one's wall time. W5 may
+   through the real `compose`/`send` path; record each one's wall time (since
+   W3′ a "not pending" run counts, measuring the wrapper's own cost:
+   [delivery revision](#the-g14-driver-changed-needs-a-pins-pr)). W5 may
    start only if three measured deliveries, plus a launch allowance for the
    full-disk target copy, fit in 10 minutes. Otherwise stop and redesign
    (for example, run the deliveries from one lab02-side payload).
@@ -1943,7 +1957,7 @@ recorded values only:
 | `policy_input`, `policy_response` | `$P/policy.json` and `$E/policy.json` of I.1 |
 | `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line; the driver also requires one `checkpoint_store checkpoint=<checkpoint> … layout=fleet` line, `manifest checkpoint_matches=yes` and the owner-matching `manifest_owner` line, and refuses a fail-closed output). After the W3 stop: the resumed window's `qual-e4r/output.txt` ([W3 resume](#w3-resume-from-e4-same-checkpoint-bd04633b)) |
 | `handoff_stage_output`, `handoff_run_output` | H.1's seal and H.2's run `output.txt` (`NODE_UNIT_B`, a completed handoff) |
-| `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt` (measured, passing) |
+| `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt`: measured, and each either passing or exactly the W3′ "not pending" form ([delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper); W3′'s `deliver-retire/output.txt` and `deliver-dispose/output.txt`, 3,255 and 3,206 ms) |
 | `launch_allowance_s` | the W5 approval's value |
 
 Dry run, on the Mac, before W5 (no lab access; fakes only; the fake QGA runner
@@ -2211,7 +2225,10 @@ machine `running` on the resume operation, `compute_holds` 1 and `held_vcpus`
 and target copy still held. A helper
 refusal of the resume (`ErrRecoveryRequired` or `ErrBusy` at `fleet_*` or
 `manager_*`) is a stop: record the diagnostic stage, do not retry, settle
-through the stop table.
+through the stop table. The exception is a `fleet_source`/`busy` event that the
+daemon's own redelivery gets past: the same resume reaches `running` within
+2 minutes. Record it; it is not a stop
+([`fleet_source`/`busy`](#the-fleet_sourcebusy-resume-event-w3-163847z)).
 
 K.2. Collect the old capture, under **M5-H6(f)**, while the successor runs:
 
@@ -2224,9 +2241,24 @@ deliver deliver-collect MODE=deliver WORK=collect GATE=h6f NODE_SHA=<HELPER_B> N
   COMMAND=checkpoint-transition-deliver PHASE=transition-collect OPERATION=<COLLECT_OP> COMMAND_SHA=<COLLECT_SHA>
 ```
 
-Pass: receipt `command_exit: 0`; only the old capture/copy allocation is
-released; the successor and current disk allocations stay; the machine stays
-`running` on the K.1 resume operation.
+Send nothing else to the node between the collect admission and this
+delivery. The admission sets the old checkpoint `collecting`, and until the
+delivery completes the daemon's checkpoint worker refuses it every 2 s
+(`Checkpoint reconciliation incomplete …`, expected; [delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper)) and runs no
+other checkpoint operation.
+
+Pass: `tool_exit=0` with the typed receipt (`command_exit: 0`), and product
+state from `observe-holds.sh`:
+- `TRANSITION-LIFECYCLE`: the collection row `completed` `t`;
+- `CHECKPOINTS`: the old checkpoint `retired` (the transition collect sets no
+  `collect_receipt`, so `collected` stays `f`); `CHECKPOINT-RESERVATIONS`: its
+  reservation released, with `release_recorded` `t`;
+- only the old capture/copy allocation is released, and the successor and
+  current disk allocations stay;
+- the machine stays `running` on the K.1 resume operation.
+
+An `observe-state.sh` tail taken at least 60 s after the delivery holds no
+more than one `Checkpoint reconciliation incomplete` line.
 
 K.3. Stop the machine (ordinary `vmctl user stop` of the K.1 resume; the
 helper records its exit and stopped receipt), then, under **M5-H6(g)**, final
@@ -2242,8 +2274,9 @@ deliver deliver-cleanup MODE=deliver WORK=cleanup GATE=h6g NODE_SHA=<HELPER_B> N
   COMMAND=checkpoint-transition-deliver PHASE=transition-cleanup OPERATION=<CLEANUP_OP> COMMAND_SHA=<CLEANUP_SHA>
 ```
 
-Pass: receipt `command_exit: 0`; the machine `deleted`; `observe-holds.sh`
-shows **zero** open reservations for the machine; `observe-runtime.sh` shows
+Pass: `tool_exit=0` with the typed receipt (`command_exit: 0`); the machine
+`deleted`; `observe-holds.sh` shows the `TRANSITION-LIFECYCLE` cleanup row
+`completed` `t` and **zero** open reservations for the machine; `observe-runtime.sh` shows
 no VMM, no jailer, no runtime UID in use; the workspace holds no live
 checkpoint artifacts for it.
 
@@ -2471,7 +2504,7 @@ one is filled and its `M5.Pending` entry removed. It passes again only when
 `M5.Pending` is empty and no stand-in is left.
 
 1. **W3′ (F.0, F.2/F.3).**
-   - `M5.DeliveryStage`: `/opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D>`, as F.0's `delivery-stage.sh WHAT=dir` printed it. `M5.DeliveryToolSHA256` stays `ec0c3532…`.
+   - `M5.DeliveryStage`: `/opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D>`, as F.0's `delivery-stage.sh WHAT=dir` printed it. `M5.DeliveryToolSHA256` stays `ec0c3532…`. Its `runs/retire/` and `runs/dispose/` are W3′'s restored exit-1 runs, which the daemon executed first. `m5CheckStage` accepts them as they are (it binds only root protection and the `inputs/`/`runs/` location). Record them in the PR text. No r4 change ([r4 and W6](#r4-and-w6-the-two-restored-runs-need-no-change)).
    - `M5.FaultCheckpoint` and `M5.FaultOwner`: line 3 of the proof's `fault-quota-set.sh MODE=apply` output (`checkpoint=`, `owner=`). Its `fault-cleared` output must show `record=cleared`.
    - If F.3 missed the fault and W3′ settled that attempt by stop and checkpoint-delete, that record goes into `M5.FaultSettled`, which is otherwise empty. A record on lab02 that r4 is not told about refuses at plan.
 2. **W4 (H.1/H.2).**
@@ -3449,7 +3482,11 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | F.3 claimed, refusal not at the space check (gate row G′) | fault cleared after the claiming call ended; ownership `resume_claimed`, no copy, prepared or launched record | escalate: whether never-launched retirement (F.4) applies to this attempt is a review decision; no F.4 without it |
 | F.3 not claimed (`observe-ownership.sh` still `source_exited` revision 1 without `resume`, or observed `resume_refused`) | unclaimed attempt: checkpoint `resuming`, compute and the three-copy hold held; without a refusal observation the node keeps receiving the resume (`checkpoint_delivery.go:394`), which after the clear can claim and launch | with observed `resume_refused`: `vmctl user checkpoint-abort` after review (the typed pre-claim abort; it needs that refusal observation; afterwards the checkpoint cannot resume ordinarily), then `checkpoint-delete` and a new machine from E; without it there is no CP settlement of an unclaimed attempt: escalate, and if a redelivery launches it, the "F.3 resume launched" row |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
-| F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
+| F.4/F.5 delivery uncertain: any outcome that is neither a typed receipt nor exactly the W3′ "not pending" form, or either one without the product state of the [pass rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute) (no execution row, two rows, the operation still incomplete) | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation. A restored receipt (the W3′ form) is not recoverable by `MODE=recover`: escalate with the receipt and the `observe-holds.sh` rows |
+| A `requested … is not pending` (or any CLI failure) at I.2, I.3, I.5, K.2, K.3 | as the driver's `settlement_row` (I.2–I.5) or the K.2/K.3 row | no daemon worker executes these deliveries ([delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper)), so this is never the W3′ race: the step's own uncertain or failed row, never a pass |
+| H.2 precondition: `observe-holds.sh` before the handoff shows an incomplete retirement or disposal, the checkpoint not `resume_retryable`, another checkpoint in a delivered state, or a transition row | as W3′ left it; nothing sent | none: stop before H.2 and escalate (daemon B's workers would execute the pending operation on helper B) |
+| W4–W6 journal: `assignment <RESUME_OP>: checkpoint resume requires dedicated authority` after F.4; the bare `control-plane request failed` before F.4; `assignment <TRANSITION_OP>: checkpoint resume requires dedicated authority` after I.5; or `Checkpoint reconciliation incomplete` twice in a tail taken at least 60 s after K.2's delivery ([named lines](#journal-lines-named-for-w4w6)) | as the step left it | none: stop before the next step and report it with `observe-runtime.sh` (after I.5: J.1's) |
+| W4/W5: a helper resume event dated after W3′'s last one (16:39:38.58Z) and before I.5 | `resume_retryable` checkpoint; nothing should be resuming | none: stop before the next step and report it |
 | W3′–W5 (REV_S2/REV_T2): the node journal shows `helper probe rejected` for the source owner while the checkpoint is merely suspended (version 1 revision 1 `source_exited`, no resume), or a reconciliation line for another assignment or with another message ([REV_S2 node journal rule](#rev_s2-node-journal-rule)) | as the step left it; for a merely suspended source nothing is claimed | none: stop before the next step and report it (the #541 typed lookup is not answering as reviewed). Not a stop once a resume has claimed the capture |
 | W3′ before F.5: one `observe-state.sh` tail holds `Checkpoint disposal incomplete; retaining exact durable operation for retry` two or more times, or once and again in the re-read at least 60 s later ([W2′ start-up disposal line](#w2-start-up-disposal-line)) | as the step left it; the machine has no disposal row | none: stop before the next step and report it. A single line whose re-read holds none is recorded, not a stop |
 | F.4 or I.2/I.5 capture-store check failed (REV_S2/REV_T2: `observe-qualification.sh` before F.4 or before the chain shows `unexpected_names` or `unreadable` other than 0, no readable `provenance_dir`, a `captures_omitted_oldest=` line, or a record line without the fields the [REV_S2 capture-store check](#rev_s2-capture-store-check) lists) | before F.4: F.3's claimed, never-launched attempt (fault cleared); before the chain: F.5's `resume_retryable` checkpoint on helper B2; nothing sent for the step | none: stop before the step and escalate with the output. Do not remove or edit anything in `qualification-provenance/` by hand: every source binding (F.4, I.2, I.5) would refuse with `ErrRecoveryRequired`. If the only fault is one `unreadable` capture of a renewal in flight (the known transient window), a later read-only observation after the renewal may be taken and recorded; the step proceeds only on a review decision |
@@ -3605,8 +3642,8 @@ rows at `d88f2923` (#567's merge): `TOOL_SHA` `a2f00b25…` and the test
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `7668e5611a87a2640b159ff891f4320bac460cc04b7d036972ded0b75f3f707c` |
 | `scripts/lab/m5_continuity.py` (G8) | `5ca304c1fd8fe20f07df03360da331f645f0438b72e60fb61cc751deb088ba62` |
-| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `c383286160cd28493a0b66655957cbd4eca6e69a6f65d98d99db20d0ac875ab2` |
-| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `9e3e9fbfe28544ee92a990aa359f309e9039a632a4011dca3e38cb0401bc9369` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `b0a412132dd1cc987b9d56575d0a13e7feb9ae9a9192fdb001ae5401252ae444` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_qga.py` (G14 dry-run fake; never sent anywhere) | `bb9f20c1cc3d741af51d0bbcf0b978b1f78bac182ce64b5468c0f07a3f28b48b` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_upload.py` (G14 dry-run fake; never sent anywhere) | `4b2ae6fe543dfd2305d6690c990c5e88467d67cc22dd27c56e65ca55e7c05a50` |
@@ -5111,6 +5148,13 @@ restarted helper. So, from W3′ to W5:
 - A different message, or the line for any assignment other than the source
   owner, is a deviation at every step, as before.
 
+The [delivery revision](#journal-lines-named-for-w4w6) names the three
+further messages that W3′ recorded for the resume op, `checkpoint resume
+requires dedicated authority`, `helper probe rejected` and the bare
+`control-plane request failed`, with exactly when each is expected (W4–W6).
+It also names the K.2 and K.3 lines and the one transition line that is a
+stop.
+
 The evidence is the node journal lines that A.4 and every `observe-state.sh`
 call record. In W3′ the merely suspended interval is F.1–F.3, so F.1 takes one
 `observe-state.sh` (`"$E/state-f1"`) beside `observe-ownership.sh`; a resumed
@@ -5352,3 +5396,338 @@ now run over `CurrentM5`'s names. 22 code mutants were all killed:
 - the README;
 - a payload moved early;
 - the checklist.
+
+## Delivery revision before W4 (22 November): node daemon workers and the wrapper
+
+**Why.** In W3′ ([report](../reports/m5-lab02-w3p-2026-11-22.md), PR #575)
+the node daemon's own background workers executed F.4's retirement and F.5's
+disposal, exactly once each, 4.4 s and 1–2 s after the CP admitted them. The
+`deliver.sh` runs came after that and got `requested … is not pending`
+(`tool_exit=1`, `node_receipt=absent`). The coordinator accepted both as
+passes on product evidence. This section derives, from the code at `REV_S2`
+`49a1a075`, which later delivery the daemon can also execute. It then sets
+every delivery's pass on product state and names the journal lines that W3′
+left unnamed. Where it and an earlier section disagree, this section wins
+for W4–W6. Release `REV_S2` and the deliver payload, the wrapper and r4 are
+unchanged. Only the G14 driver changes.
+
+### Which deliveries the daemon can also execute
+
+How the daemon finds work:
+- **The daemon and a CLI run exclude each other.** Both take the node state
+  directory's exclusive lock (`internal/nodeclient/client.go:302-304`).
+  `checkpoint_transition_delivery.py` therefore stops the daemon before the
+  CLI runs, and restores it afterwards.
+- **The checkpoint worker** (`cmd/node-agent/main.go:450`,
+  `RunCheckpointWorker`, `checkpoint.go:1159`) runs every 2 s and polls
+  `/v1/nodes/checkpoints/next`. That endpoint offers only the states
+  `discovering`, `suspending`, `resuming`, `cleaning`, `aborting`,
+  `collecting` and `resume_retiring`, the last four first
+  (`internal/machines/checkpoint_delivery.go:394`). The worker maps each to an
+  ordinary phase. It has no transition phase (`checkpoint.go:685-720`).
+- **The resume-disposal worker** (`main.go:462`,
+  `checkpoint_resume_disposal_worker.go:77-93`) runs every 2 s and polls
+  `resume-disposal-next`. That returns any disposal without a result
+  (`machines/checkpoint_resume_disposal.go:301`).
+- **The lifecycle loop** (`main.go:563`, every 30 s) works the local command
+  inbox. `commands/next` adds a command only while the machine's observed
+  state is `pending` (`machines/delivery.go:164`).
+
+| Step | Delivery | Can the daemon execute it too? | Daemon first | Wrapper first | Pass |
+| --- | --- | --- | --- | --- | --- |
+| F.4 | `checkpoint-recovery-deliver PHASE=resume-retirement` | **yes**: admission sets `resume_retiring`, offered first, and the checkpoint worker executes it | the CLI fails `requested retirement is not pending` (`checkpoint_recovery_delivery.go:68-69`); `tool_exit=1`. Inside the ≈2 s before the daemon compacts its completed record (`checkpoint.go:1066`), the CLI finds it and prints a typed receipt (`:57-58`) | the CLI executes; the restored daemon finds the record completed and compacts it | [product rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute) |
+| F.5 | `checkpoint-recovery-deliver PHASE=resume-disposal` | **yes**: the resume-disposal worker | `requested disposal is not pending` (`:82-83`), `tool_exit=1`; the typed receipt inside the same ≈2 s window (`checkpoint_resume_disposal_worker.go:32`) | as F.4 | product rule |
+| H.2 | none: `checkpoint_transition_handoff.py` runs only `systemctl` | no CLI. Daemon B's workers start when the tool reopens admission (`checkpoint_transition_handoff.py:555`), and they execute any operation the CP still offers | — | — | H.2 as written, plus the new precondition (H.2 below) |
+| I.2 | `checkpoint-transition-evidence` | **no**: a local helper call only, with no CP request (`cmd/node-agent/checkpoint_transition_evidence.go:68`) | — | read-only; nothing is left | the typed receipt (its `output.json` is the product output) |
+| I.3 | `checkpoint-transition-accept` | **no**: only the CLI calls `transition-preparation-accept` | — | nothing local; a repeat before admission returns the same row (`machines/checkpoint_transition_preparation.go:291`) | typed receipt, and `observe-holds.sh` `TRANSITION-PREPARATIONS` shows the preparation with `node_accepted_at` set |
+| I.4 | (CP admission, no delivery) | admission sets the checkpoint `transitioning` and the machine `resuming` (`checkpoint_transition_admission.go:178,185`). Neither `checkpoints/next` nor `commands/next` offers that | — | — | unchanged |
+| I.5 | `checkpoint-transition-resume` | **no**: the v7 command first enters the node inbox through this CLI (`checkpoint_transition_resume.go:255`) | — | the restored daemon only re-sends an acknowledgement for a record that has a result | typed receipt, then J.1 and J.3 (product), and `TRANSITION-GRANTS` one row for the attempt |
+| after G18 | the discard delivery | **no**: a canceled attempt is back to `resume_retryable`, which no worker polls | — | — | unchanged (`tool_exit=1` with exactly the `ErrTransitionCanceled` line) |
+| K.1 | ordinary suspend and resume (vmctl) | **daemon only** (checkpoint worker); no wrapper | — | — | product, as written |
+| K.2 | `checkpoint-transition-deliver PHASE=transition-collect` | **no execution**, but a side effect: the collect admission sets the old checkpoint to `collecting` without a `collect_command` (`machines/checkpoint_transition_collect.go:163`). `checkpoints/next` offers it first, and the worker refuses it locally (`invalid checkpoint delivery`, `checkpoint.go:718`) before it writes anything | — | — | typed receipt, and product (K.2 below) |
+| K.3 | ordinary stop, then `checkpoint-transition-deliver PHASE=transition-cleanup` | the stop: **daemon only** (lifecycle loop). The cleanup: **no**: `transition_cleaning` is not offered (`checkpoint_transition_cleanup.go:195`) | — | — | typed receipt, and product (K.3 below) |
+| W6 | r4 | **no node delivery**: steps 01/02 stop the units (`apply.go:606`), and the node is revoked before plan (exit 77, M5-H7) | — | — | unchanged |
+
+So **only F.4 and F.5 race the daemon**, and both are done. For I.2, I.3,
+I.5, K.2, K.3 and the discard delivery, a `requested … is not pending`
+answer cannot come from the daemon. A wrapper result other than the step's
+pass is a stop, as before.
+
+### Pass rule for a delivery the daemon can also execute
+
+This applies to F.4 and F.5, and to any later window that reruns them. The
+wrapper's outcome must be exactly one of:
+
+1. **A typed receipt**: `tool_exit=0`, `delivery_pass=true`,
+   `node_receipt=typed`. The CLI either executed the operation or found the
+   daemon's completed record.
+2. **The W3′ form**, and nothing else: `tool_exit=1`,
+   `receipt_stage=restored`, `daemon_restored=true`, `command_exit=1`,
+   `command_result=exit-code`, `node_receipt=absent`, `delivery_pass=false`,
+   an empty `output.json` (`e3b0c442…`), and `error.txt` exactly one line:
+   - F.4: `node agent failed: requested retirement is not pending`
+     (`65d1faf5…`);
+   - F.5: `node agent failed: requested disposal is not pending`
+     (`383513e7…`).
+
+   The helper `MainPID` must be unchanged and the node unit active with
+   `NRestarts=0`.
+
+In both cases the pass is **product state**. Read it after the wrapper, with
+`observe-holds.sh`, `observe-ownership.sh` and `vmctl user checkpoint`:
+- **F.4:**
+  - `RETIREMENTS`: the retirement `completed` `t`;
+  - `RETIREMENT-EXECUTIONS`: exactly one row (sequence 1);
+  - ownership version 2, `resume_retryable`, one more retired attempt (the
+    resume op);
+  - the machine `suspended`/`suspended`;
+  - the checkpoint `resume_retryable`, with its `resume_retirement_receipt`.
+- **F.5:**
+  - `DISPOSALS`: the disposal `completed` `t`;
+  - `DISPOSAL-EXECUTIONS`: exactly one row;
+  - the attempt copy released from the checkpoint reservation (W3′:
+    10,944 → 7,296 MiB), with the checkpoint still held;
+  - no copy-release, transition or cancellation row;
+  - the machine `suspended`/`suspended`.
+
+Any other wrapper outcome is the stop row "F.4/F.5 delivery uncertain". So
+is a W3′ form whose product state is not exactly this: for example no
+execution row, two rows, or the operation still incomplete.
+
+### The G14 driver (changed; needs a pins PR)
+
+The driver's preflight required both `w3_delivery_outputs` to be passing
+deliveries (`tool_exit=0`, `delivery_pass=true`). W3′'s two outputs would
+have stopped `check` and `run` at `refused: W3 delivery output … is not a
+measured passing delivery` (exit 2, nothing sent), so W5 could not start.
+
+The driver now also accepts the exact W3′ form above:
+- `w3_delivery_form`, with each printed file's SHA-256 checked;
+- the same `printed_file` parser that reads `output.json`.
+
+What it records:
+- the wall time, as before;
+- `w3_delivery_forms` in the go record (`steps/01-preflight.json`).
+
+What a not-pending output measures:
+- It measures the wrapper's own cost: daemon stop, a CLI that refuses,
+  daemon restore with its 2 s settle. W3′ took 3,255 ms and 3,206 ms. It does
+  not include a CLI that worked, so it can understate I.2 and I.3.
+- That is safe. The delivery cost is the larger of this estimate and every
+  chain delivery measured so far. So the I.4 and I.5 gates use I.2's and
+  I.3's real wall times, and an understatement can only stop the chain at a
+  step boundary before the admission (`before_admission`, exit 3, a new
+  preparation after review).
+- The 10-minute go/no-go (`3 × max + launch_allowance_s ≤ 600 s`) is then
+  dominated by `launch_allowance_s`.
+
+The driver's chain steps are unchanged:
+- No worker can execute I.2, I.3 or I.5. A `tool_exit=1` there is still
+  `delivery_uncertain`/`launch_uncertain` (`Driver.deliver`), which is
+  correct.
+- The driver checks only the wrapper receipt and the CLI's `output.json`. The
+  product checks after the chain are J.1, J.3, and the I.3/I.5 rows in the
+  table above, which the report records from `observe-holds.sh`.
+
+Pins:
+- `m5_transition_chain.py` and `test_m5_transition_chain.py` are
+  `<pinned at merge>`, listed in `test_m5_g11b_pins.py` `AWAITING_PINS`.
+- After this merge, a pins PR:
+  - fills both rows from the merged bytes;
+  - changes their `G11B_FILES` merge to this PR's merge;
+  - names that merge in the G14 gap row;
+  - empties `AWAITING_PINS`.
+- No window starts before that pins PR merges.
+- These are unchanged, so nothing on lab02 is re-staged and r4's
+  `DeliveryToolSHA256` stays `ec0c3532…`:
+  - `deliver.sh` (`DELIVER_SHA256` `7e20b288…`);
+  - `checkpoint_transition_delivery.py` (`DT` `ec0c3532…`, sealed on lab02);
+  - the handoff tool and its payloads;
+  - the G18 rows.
+
+### H.2: nothing may be pending when daemon B starts
+
+The handoff restarts the node daemon on release B, and its workers execute
+whatever the CP offers. So H.2's precondition adds a read-only
+`observe-holds.sh` right before the handoff:
+- `RETIREMENTS` and `DISPOSALS`: every row `completed` `t`;
+- `CHECKPOINTS`: the checkpoint `resume_retryable`, no other checkpoint row
+  in `discovering`, `suspending`, `resuming`, `cleaning`, `aborting`,
+  `collecting` or `resume_retiring`;
+- `TRANSITION-PREPARATIONS` and `TRANSITION-ATTEMPTS` empty.
+
+Anything else stops before H.2 (read-only; nothing to settle). W3′ left
+exactly this state ([state left](../reports/m5-lab02-w3p-2026-11-22.md#state-left)).
+
+### Journal lines named for W4–W6
+
+These extend the [REV_S2 node journal rule](#rev_s2-node-journal-rule).
+
+**How the lines are printed.** All reconciliation lines come from one print
+(`main.go:575`, `Runtime reconciliation incomplete; retaining durable work
+for the next iteration: <err>`). `<err>` is the `errors.Join` of the tick's
+failures (`lifecycle.go:134,145`):
+- journald puts the first failure on the prefixed line and each later one on
+  its own line;
+- assignment failures carry `assignment <id>: `;
+- the rotating recovery probe's failure has no prefix.
+
+`RESUME_OP` is the W3′ resume `cc7e8370a61df573b77ad7d69c41e599` and
+`SOURCE_OP` is the source owner `ccd2c3b795065d4e6451f4b39a2eea8e`.
+
+| Message | Emitted by | Expected when | Not expected (stop) |
+| --- | --- | --- | --- |
+| `assignment <RESUME_OP>: checkpoint resume requires dedicated authority` | lifecycle `start` path for the machine's current op, desired `running`. The helper lookup answers 200 not-found, because helper A2 still held the exited source session, so the loop refuses a v5–v7 resume locally (`runtime.go:78-79`). It sends nothing and writes nothing | **only** while the resume is claimed (`resume_claimed`/`resume_retiring`, F.3 → F.4) on the helper process that suspended the source | from F.4's retirement on. The retirement drops the session (`checkpoint_resume_retirement_linux.go:419`) and the CP sets desired `suspended` (`machines/checkpoint_resume_retirement.go:240`), so in W4–W6 this line never names `RESUME_OP` |
+| `assignment <RESUME_OP>: helper probe rejected` | the lifecycle lookup of the retired resume op: alias kept, no session, `Inspect` recovery-required, lookup 409 (`localhelper/runtime.go:342-344`, `client.go:88-89`) | from F.4 on, every lifecycle tick (about 30 s), through F.5, W4 (helper B also has the alias and no session), and W5 until I.5's successor session is live. After I.5 the lookup of an op under a live session most likely answers `superseded` (not traced end to end): record whether it disappears. After K.3 ends the session it may return; record it | for any op other than `RESUME_OP` and, per the REV_S2 rule, `SOURCE_OP` |
+| `control-plane request failed` (bare line) | the rotating v5 recovery probe `observeFailedCheckpoint` (`checkpoint_recovery_probe.go:35-91`; rotation `:96-112`). Its helper `Inspect` of `RESUME_OP` fails, so it asks the CP for read-only recovery authority, and the CP refuses: 409 while the checkpoint is not `running`, 403 once I.4 moves `resume_operation_id` to the transition. `RequestError` prints only this text (`rotation.go:28`) | from F.4 on, every tick, while the v5 command stays in the node inbox (never pruned): all of W4 and W5, until the node stops at W6's revocation. Read-only: a refused probe stores nothing (`machines/checkpoint_prelaunch.go:84`) | before F.4 (W3′: that slot printed `helper probe rejected`) |
+
+Transition and successor lines:
+- **`assignment <TRANSITION_OP>: checkpoint resume requires dedicated authority`
+  is not expected.** The v7 command reaches the inbox only through I.5's CLI,
+  while the daemon is stopped, and after a passing launch the lookup finds
+  the successor. Seen after I.5, it means the lifecycle lookup finds no
+  runtime: stop before J and report it, with J.1's `observe-runtime.sh`.
+- **K.2: `Checkpoint reconciliation incomplete; retaining exact durable
+  operation for retry` is expected.** It repeats every 2 s from the collect
+  admission until K.2's delivery completes, because of the `collecting` side
+  effect (table). It writes nothing, but it blocks every other
+  `checkpoints/next` operation on the node, so **send no ordinary suspend,
+  resume or other checkpoint operation between K.2's admission and its
+  delivery**. K.2 runs right after its command hash. After K.2 (the
+  checkpoint `retired`) the line must stop. Two or more of these
+  lines in an `observe-state.sh` tail taken at least 60 s after K.2's
+  delivery is a stop.
+- **K.3: `assignment <K1_RESUME_OP>: missing desired deletion operation`
+  may appear.** The cleanup request sets desired `deleted` without a delete
+  operation, and the lifecycle loop returns this error, read-only
+  (`lifecycle.go:184`), if it gets that far for the current command.
+  Whether it does after the stop record (`:253`) is not determined from the
+  code. Record it; it is not a stop. K.3's pass is product state.
+
+Everything else follows the REV_S2 rule: another message, or a line for any
+other assignment, is a deviation at every step.
+
+### The `fleet_source`/`busy` resume event (W3′ 16:38:47Z)
+
+- **Where it comes from.**
+  - `PersistentFleet.resume` sets stage `fleet_source` and refuses with
+    `ErrBusy` when the source owner's in-memory checkpoint-activity gate is
+    held (`internal/hostruntime/fleet_checkpoint.go:179-187`).
+  - `checkpointSourceLocked` in the same range returns no busy, so the
+    report's attribution is right.
+  - `probe=none` means the event carries no `probe` field. Only stage
+    `network_probe` sets one
+    (`internal/localhelper/checkpoint_resume_diagnostic.go:11-28`).
+- **Who holds that gate.**
+  - Checkpoint operations take it (`beginCheckpointLocked`): discovery,
+    suspend, resume itself, collect, cleanup and shutdown.
+  - Recovery observations take it too
+    (`beginRecoveryObservationLocked`,
+    `checkpoint_recovery_probe_manager.go:147`): the recovery probe, and
+    every pre-launch call through `checkpointPrelaunchManager`
+    (`checkpoint_abort_manager.go:281`), including the refusal probe
+    `ProbeCheckpointResumeRefusal`, abort, retirement and disposal.
+  - Lookups (`Inspect`, `LookupSuspended`, `LookupResume`) only test the
+    gate. The qualification lane, provenance capture and heartbeat never
+    touch it.
+- **Most plausible holder: the lifecycle tick's refusal probe.** Not proven.
+  - While the attempt was claimed, the rotating probe's recovery request was
+    refused with 409 (not `running`).
+  - The node then asked for a refusal probe, which the CP issues for a
+    `resuming` checkpoint (`machines/checkpoint_prelaunch.go:20-27,64`).
+  - The helper's `ProbeCheckpointResumeRefusal` holds the gate while it
+    inspects the disk.
+  - It runs on the lifecycle goroutine. The checkpoint worker's redelivery
+    normally waits for it on `lifecycleMu` (`checkpoint_lifecycle.go:29`). A
+    `fleet_source` busy needs the probe to take the gate in the short gap
+    after the worker released `lifecycleMu`, which fits a single event.
+- **Harmless.**
+  - The refusal comes before `LookupResume`, the alias write (`:237`), the
+    worker's own gate (`:244`) and the claim, so nothing was written, copied
+    or launched.
+  - The node kept the delivery's intent and redelivered about 2 s later. The
+    following events are `manager_claim`/`recovery_required` again, as W3′
+    shows.
+- **Guidance.**
+  - **Before I.5** no resume is delivered: the checkpoint is
+    `resume_retryable`. So `observe-runtime.sh` lists no helper resume event
+    dated after W3′'s last one (16:39:38.58Z, `manager_claim`) in W4 and W5
+    until I.5. Any later one is a stop: report it.
+  - Judge by the event time, not the count. The payload reads the last
+    20,000 lines of the helper unit's journal for the boot (`journalctl -u
+    … -b -n 20000`), so older events can roll out of the window. H.2's
+    restart keeps the unit name, so helper A2's events stay in it.
+  - **At K.1**, one or more `fleet_source`/`busy` events for the ordinary
+    resume are recorded, not a stop, if the same resume operation then
+    reaches `running` (K.1's pass) within 2 minutes. They are the daemon's
+    own 2 s redelivery, and the operator sends nothing.
+  - **Stop at K.1** on a `recovery_required` at any stage, or on a busy at
+    any other stage, as K.1 already says.
+
+### r4 and W6: the two restored runs need no change
+
+`runs/retire/` and `runs/dispose/` (each with `receipt.json`
+`stage=restored`, the CLI's exit 1, an empty `output.json` and a one-line
+`error.txt`), with their `*.delivery.json` and `*.deliver.stdout|stderr`
+siblings, are accepted by r4 as they are:
+- **What r4 checks.** Its delivery-stage check
+  (`internal/m3teardown/m5_plan.go:533-568`, `m5CheckStage`) binds only:
+  - root ownership and no group or world write, for every path;
+  - the four fixed paths: the stage `0700`, the wrapper `0400` at
+    `DeliveryToolSHA256`, `inputs/` `0700` and `runs/` `0700`;
+  - that nothing lies outside `inputs/` and `runs/`.
+- **What it does not read:** run names, receipts and their content.
+  `checkpoint_transition_delivery.py` writes every run file root `0600` in a
+  `0700` directory (`:352-356`, `:80-93`), and `deliver.sh` runs under
+  `umask 077`.
+- **Where execution is bound:** in the database counts
+  (`m5RerunSuccessTransition`: `ResumeRetirements 1`, `ResumeDisposals 1`,
+  every row complete, `transitionSettled`, `m5_host.go:81`). They count one
+  retirement and one disposal row however each was executed.
+
+What the W6 pin PR does:
+- **No r4 rule change.** Its checklist item 1 fills `M5.DeliveryStage` as
+  written.
+- **The PR text records** that `runs/` holds these two restored exit-1 runs,
+  from the W3′ report.
+- **If a later review wants r4 to bind the delivery outcome**, the minimal
+  change is a new case in `m5CheckStage`, a rule change for its own PR. For
+  each `runs/<W>/receipt.json` it would require:
+  - a strict decode, `version` 1, `stage` `restored`, `daemon_restored`;
+  - `cli_exit` `{ExecMainCode 1, ExecMainStatus 0, Result success}`, or, for
+    `W` ∈ {`retire`, `dispose`} only, `ExecMainStatus 1` / `Result
+    exit-code` with an empty `output.json` and `error.txt` byte-equal to the
+    step's line above;
+  - the receipt's output hashes equal to the files.
+
+  This revision does not propose it.
+
+### Validation
+
+- **Code.** Read at `49a1a075` for:
+  - `cmd/node-agent/main.go` (worker setup);
+  - `internal/nodeclient`: `checkpoint.go`,
+    `checkpoint_resume_disposal_worker.go`,
+    `checkpoint_recovery_delivery.go`, `checkpoint_transition_*.go`,
+    `lifecycle.go`, `runtime.go`, `checkpoint_recovery_probe.go`,
+    `rotation.go`;
+  - `internal/machines`: `checkpoint_delivery.go`, `delivery.go`,
+    `checkpoint_transition_{admission,collect,cleanup,preparation}.go`,
+    `checkpoint_resume_retirement.go`, `checkpoint_prelaunch.go`;
+  - `internal/hostruntime`: `fleet_checkpoint.go`,
+    `checkpoint_recovery_probe_manager.go`;
+  - r4 at the integration tip.
+- **Not observed in the lab.** The K.2 `collecting` side effect was found by
+  reading the code; no test covers it.
+- **Driver tests.** `test_m5_transition_chain.py` (65 tests, `python3 -I`)
+  adds:
+  - the W3′ form as a measured input (`check` and `run`, with the forms
+    recorded);
+  - the real W3′ `error.txt` hashes;
+  - the node CLI's message source;
+  - thirteen refused variants: exit, pass flag, receipt, stage, daemon,
+    CLI exit, result, wall time, an error byte, missing `error.txt`, a
+    wrong `output.json` hash, a non-empty stdout and another CLI error.
+- **Mutants.** Four predicate mutants were all killed: the empty-stdout
+  check, the error-line check, the `daemon_restored` field, and the
+  empty-file hash.
