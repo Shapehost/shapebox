@@ -37,10 +37,10 @@ PLACEHOLDER = '<pinned at merge>'
 G11B_FILES = {
     'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '8945e4ac'),      # #533 (W3 E.4 stop fixes)
     'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
-    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', 'b43d2180'),           # #537 (F.3 clear gate)
+    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '7b4d34b1'),           # #564 (resume-event summary)
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', 'b43d2180'),
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', 'b43d2180'),
+    'scripts/lab/m5_lab02/README.md': ('G5', '7b4d34b1'),
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '7b4d34b1'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
@@ -51,7 +51,7 @@ G11B_FILES = {
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '8945e4ac'),
-    'scripts/lab/m5_lab02_install.py': ('G3', G11B_MERGE),                    # the G3 pin PR
+    'scripts/lab/m5_lab02_install.py': ('G3', G11B_MERGE),                    # the G3 pin PR; REV_S2 step 7 re-pins it
     'scripts/lab/test_m5_lab02_install.py': ('G3', G11B_MERGE),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
     'scripts/lab/m5_lab02_install/install-stage.sh': ('G3', '343c0bc5'),
@@ -78,10 +78,10 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # revision's three rows (#537) at its merge b43d2180, and the H-K preflight fix's three rows
 # (#543: the driver, its tests and the fake) at its merge f917bcd4, so the set is empty; a
 # future fix adds its rows here and its pins PR empties it again.
-# The resume-event summary (observe-runtime.sh's resume_summary lines, their tests and the
-# README row) awaits its pins PR, in step 7 of the REV_S2 re-freeze.
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02/observe-runtime.sh', 'scripts/lab/test_m5_lab02_observe.py',
-                           'scripts/lab/m5_lab02/README.md'})
+# The resume-event summary's three rows (#564) were filled at its merge 7b4d34b1 by REV_S2
+# step 7, which re-pins the G3 tool and its test for release A2: those two rows await the
+# step's pins PR (new TOOL_SHA at its merge; the gap row then names that merge).
+AWAITING_PINS = frozenset({'scripts/lab/m5_lab02_install.py', 'scripts/lab/test_m5_lab02_install.py'})
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
