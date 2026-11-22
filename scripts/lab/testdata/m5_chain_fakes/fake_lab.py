@@ -209,8 +209,9 @@ def observe(h, t0):
              'node_main_pid=2102 exe=/opt/agents-cloud-services/releases/%s/node-agent exe_sha256=%s' % (SC['helper_b'], exe),
              'node_id=%s' % IDS['node'],
              'node_challenge id=%s epoch=8 generation=%s issued_at=%s expires_at=%s' % (target, IDS['target_generation'], iso(acc - 20), iso(acc + 280)),
+             # The CP writes ready=false into every acceptance (internal/enrollment/qualification.go).
              'node_accepted challenge=%s epoch=8 scope=linux_smoke_only ready=%s accepted_at=%s valid_until=%s'
-             % (o.get('node_accepted') or target, o.get('ready', 'true'), iso(acc), iso(valid)),
+             % (o.get('node_accepted') or target, o.get('ready', 'false'), iso(acc), iso(valid)),
              'pending_at_node=%s' % ('d' * 32 if o.get('pending_node') else 'none'),
              'accepted challenge=%s uid=0 mode=600 nlink=1 size=900 version=1 challenge_matches=yes epoch=7 accepted_at=%s valid_until=%s age_s=%d remaining_s=%d grant=present'
              % (older, iso(older_acc), iso(older_acc + 900), t0 - older_acc, older_acc + 900 - t0),
@@ -220,7 +221,17 @@ def observe(h, t0):
         lines.append('newest_acceptance challenge=%s epoch=8 accepted_at=%s valid_until=%s age_s=%d remaining_s=%d provenance_sha256=%s lane_helper=%s'
                      % (o.get('newest') or target, iso(acc), iso(valid), t0 - acc, valid - t0,
                         SC['provenance'][o.get('newest') or target], helper))
-    lines += ['===CP', '===NODE', 'node inventory_state stored_state', '%s ready ready' % IDS['node'], '===QUALIFICATIONS',
+    # The real ===NODE section: psql unaligned, ' ' between fields, timestamps with one space, an
+    # unrevoked node's revoked_at empty (W3c qual-g/output.txt).
+    pg = lambda t: time.strftime('%Y-%m-%d %H:%M:%S', time.gmtime(int(t))) + '.000000+00'
+    node_row = '%s %s Validating %s t t 8 %s %s %s %s %s' % (
+        o.get('cp_node') or IDS['node'], o.get('inventory_state', 'Ready'), o.get('readiness_scope', 'linux_microvm'),
+        o.get('cp_qualification') or o.get('newest') or target, pg(valid), IDS['target_generation'], pg(t0 - 5),
+        pg(t0 - 60) if o.get('revoked') else '')
+    lines += ['===CP', '===NODE',
+              'node inventory_state stored_state readiness_scope linux_smoke_current artifact_policy_approved qualification_epoch '
+              'qualification_id qualification_valid_until reported_generation last_heartbeat_at revoked_at',
+              node_row, '===QUALIFICATIONS',
               'challenge epoch generation_sha256', '===PENDING', 'challenge epoch issued_at expires_at observed_at']
     lines += ['%s 9 2026-11-20 10:00:00+00 2026-11-20 10:05:00+00 2026-11-20 10:00:01+00' % ('9' * 32)] * o.get('pending_cp', 0)
     lines += ['rows_rc=0']
