@@ -734,6 +734,13 @@ rules for that bridge, so the firewall hash changes as well.
 3. Brief the operator with the drained runs' names, or "none in flight". The
    operator then closes the gate for its window as in the fresh cycle.
 
+**In practice no coordinator has written a `draining:` line.** W2, W3, W3b,
+W3c, M5-H9 part L and W1′ all ran the operator drain below. The coordinator
+brief, under the 2026-11-22 delegation, does not write to the gate file. So the
+operator drain is the normal path, not a fallback. A brief that says "none in
+flight" without a `draining:` line in the gate file is not a drain. (W1′ review,
+PR #568.)
+
 **When the brief's drain cannot be checked (operator).** This applies when the
 gate file has no `draining:` line, or when the brief's drain statement names a
 time or state that does not match the window. The operator does not wait for
