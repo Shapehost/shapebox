@@ -11,8 +11,9 @@ Mac, against their pins (the runbook's D.1 `TOOL_SHA`, `DT`, `HT` and every
   its files (the reviewed bytes), as the G11a, G16 and G19 gap rows do;
 - the only placeholders left in the table are the AWAITING_PINS rows of a
   merged fix whose pins PR has not merged yet (no window starts until it has).
-  The five G10 rows were filled by the M-A pins PR at #546's merge 7ae019d7;
-  test_m5_g10_pins.py checks their values.
+  The five G10 rows belong to test_m5_g10_pins.py: they may be placeholders
+  only while its AWAITING is true (read from that file, which -I cannot
+  import).
 
 The test is its own file so that pinning does not change any pinned file.
 Python 3.9, standard library only; run with `python3 -I`.
@@ -78,6 +79,8 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # (#543: the driver, its tests and the fake) at its merge f917bcd4, so the set is empty; a
 # future fix adds its rows here and its pins PR empties it again.
 AWAITING_PINS = frozenset()
+# test_m5_g10_pins.AWAITING, read from its text.
+G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 
@@ -132,7 +135,8 @@ def check(text, root):
             raise AssertionError('%s gap row does not name merge %s for %s' % (gap, merge, path))
     if 'pins at `%s`' % G11B_MERGE not in gap_row(text, 'G11b'):
         raise AssertionError('G11b gap row does not name merge %s' % G11B_MERGE)
-    left = [line for line in pin_section(text).splitlines() if PLACEHOLDER in line and line.startswith('| ')]
+    left = [line for line in pin_section(text).splitlines() if PLACEHOLDER in line and line.startswith('| ')
+            and not (G10_AWAITING and any(line.startswith('| %s (G10' % name) for name in G10_ROWS))]
     others = [line for line in left if not any(line.startswith('| `%s` ' % path) for path in AWAITING_PINS)]
     if others or len(left) != len(AWAITING_PINS):
         raise AssertionError('placeholders outside AWAITING_PINS: %s' % (others or left))
@@ -193,7 +197,7 @@ class G11bPins(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, 'placeholders outside AWAITING_PINS'):
             check(self.text.replace('`%s`' % survey, '`%s`' % PLACEHOLDER), ROOT)
         # And so is any G10 row set back to the placeholder (all five are filled).
-        for name in G10_ROWS:
+        for name in G10_ROWS if not G10_AWAITING else ():
             start = self.text.index('| %s (G10' % name)
             end = self.text.index('\n', start)
             line = self.text[start:end]

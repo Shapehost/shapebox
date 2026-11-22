@@ -29,6 +29,9 @@ type M5Manifest struct {
 	FaultRecord string          `json:"g4_fault_record"`
 	// FaultSettled are the settled earlier records' paths (FaultSettled).
 	FaultSettled []string `json:"g4_settled_fault_records"`
+	// RevokedExit is the revoked node unit's accepted end form
+	// (revokedNodeExit): exit-77 or collected.
+	RevokedExit string `json:"revoked_node_exit,omitempty"`
 	// Abandon is the abandon mode's binding (nil on the success path).
 	Abandon *AbandonManifest `json:"abandon,omitempty"`
 }
@@ -71,9 +74,17 @@ type HandoffChange struct {
 // the G3 tool created are exact; the product subtrees (node state,
 // installer and forwarding journals) and the runtime workspace are checked
 // by owner and kind and, where the product fixes them, by name.
-func (e *Env) m5CheckLabFS(inv Inventory) error {
+//
+// planInv is the plan's lab inventory (inv itself at plan): the abandon
+// mode's guest images verified in place (labInPlace) do not count toward the
+// archive bound.
+func (e *Env) m5CheckLabFS(inv, planInv Inventory) error {
 	s := m5()
 	cand := labCandidateRel()
+	inPlace, err := labInPlace(inv, planInv)
+	if err != nil {
+		return err
+	}
 	exact := map[string]rule{
 		".":                         dir(0, 0, 0o700),
 		"linux-images":              dir(0, 0, 0o700),
@@ -136,7 +147,7 @@ func (e *Env) m5CheckLabFS(inv Inventory) error {
 		default:
 			return fmt.Errorf("unexpected path on the lab filesystem: %s", rel)
 		}
-		if r.Kind == "file" {
+		if _, ok := inPlace[rel]; r.Kind == "file" && !ok {
 			total += r.Size
 		}
 	}
@@ -659,10 +670,11 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.LabRoot.Kind != "dir" || m.M5.LabRoot.UID != e.RootUID || m.M5.LabRoot.Mode != 0o700 {
 		return errors.New("the lab filesystem root is not root 0700")
 	}
-	if m.M5.LabFS, err = e.inventory(labMount(), e.labPolicy(), false); err != nil {
+	var specials []SpecialFile
+	if m.M5.LabFS, specials, err = e.labInventory(nil); err != nil {
 		return err
 	}
-	if err = e.m5CheckLabFS(m.M5.LabFS); err != nil {
+	if err = e.m5CheckLabFS(m.M5.LabFS, m.M5.LabFS); err != nil {
 		return err
 	}
 	// The forwarding journal on the lab filesystem: the prepared same-boot
@@ -693,8 +705,9 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 		// the unit counts as success (SuccessExitStatus) and never restarts.
 		// Result=success alone also fits a node stopped by SIGTERM.
 		d := m.M5.NodeDetail
-		if u := m.Units[NodeUnit]; !cleanlyStopped(u) || d.Result != "success" || d.ExecMainCode != 1 || d.ExecMainStatus != 77 || d.NRestarts != 0 {
-			return errors.New("revoked node unit is not inactive after a clean exit 77 (Result=success, NRestarts=0)")
+		if m.M5.RevokedExit = revokedNodeExit(d); !cleanlyStopped(m.Units[NodeUnit]) || m.M5.RevokedExit == "" {
+			b, _ := json.Marshal(d)
+			return fmt.Errorf("revoked node unit is not inactive after a clean exit 77 (Result=success, NRestarts=0), nor in systemd's collected form (no exec status, Result=success): %s", b)
 		}
 		if err = e.m5RevokedMarker(); err != nil {
 			return err
@@ -713,7 +726,7 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	m.M5.FaultRecord = m5().FaultState + "/" + m5().FaultCheckpoint
 	m.M5.FaultSettled = faultSettledPaths(m5())
 	if m5Abandon() != nil {
-		return e.abandonPlan(ctx, m)
+		return e.abandonPlan(ctx, m, specials)
 	}
 	return nil
 }
@@ -724,6 +737,36 @@ func m5TransitionSettled(t TransitionState) error {
 		return abandonTransitionSettled(t)
 	}
 	return transitionSettled(t)
+}
+
+// revokedNodeExit is how a revoked node unit may have ended (#472: the agent
+// exits 77 after a verified revocation; the unit lists 77 in
+// SuccessExitStatus and RestartPreventExitStatus):
+//
+//   - "exit-77": systemd still holds the exit (Result=success, ExecMainCode
+//     1 = exited, status 77, no restart);
+//   - "collected": systemd garbage-collected the unit after it went inactive
+//     and reloads it with no exec status at all (ExecMainCode, Status, PID
+//     and start time 0; Result=success; NRestarts=0). M-A (22 November) saw
+//     this: the revoked node unit is disabled and nothing references it, so
+//     from about 80 s after the revoke `systemctl show` printed an empty
+//     ExecMainStartTimestamp. That form cannot show status 77; revoked.json
+//     (the agent writes it only after a verified revocation, before exiting)
+//     and the control plane's Revoked row (checkControlPlane) carry the
+//     revocation, and a failed or restarting unit is never collected.
+//
+// Every other form ("" here) refuses: a recorded exit 0 or signal, a restart.
+func revokedNodeExit(d UnitDetail) string {
+	if d.Result != "success" || d.NRestarts != 0 {
+		return ""
+	}
+	switch {
+	case d.ExecMainCode == 1 && d.ExecMainStatus == 77:
+		return "exit-77"
+	case d.ExecMainCode == 0 && d.ExecMainStatus == 0 && d.ExecMainPID == 0 && d.ExecMainStartMonotonic == 0:
+		return "collected"
+	}
+	return ""
 }
 
 // m5Units restricts the r3 plan forms for the M5 node: #472's agent leaves
@@ -749,6 +792,9 @@ func m5ManifestConsistent(m *Manifest) bool {
 		return false
 	}
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
+		return false
+	}
+	if revoked := m.Revocation == RevocationRevoked; (revoked && x.RevokedExit != revokedNodeExit(x.NodeDetail)) || (revoked && x.RevokedExit == "") || (!revoked && x.RevokedExit != "") {
 		return false
 	}
 	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {

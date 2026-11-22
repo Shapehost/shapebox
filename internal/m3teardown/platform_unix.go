@@ -13,6 +13,8 @@ import (
 type fileID struct {
 	dev, ino, nlink uint64
 	uid, gid        uint32
+	// rdev is the device number a character or block device names.
+	rdev uint64
 }
 
 func identity(s os.FileInfo) (fileID, error) {
@@ -20,10 +22,12 @@ func identity(s os.FileInfo) (fileID, error) {
 	if !ok {
 		return fileID{}, errors.New("file identity unavailable")
 	}
-	return fileID{dev: uint64(st.Dev), ino: uint64(st.Ino), nlink: uint64(st.Nlink), uid: st.Uid, gid: st.Gid}, nil
+	return fileID{dev: uint64(st.Dev), ino: uint64(st.Ino), nlink: uint64(st.Nlink), uid: st.Uid, gid: st.Gid, rdev: uint64(st.Rdev)}, nil
 }
 
 const noFollowFlag = unix.O_NOFOLLOW
+
+func deviceNumbers(rdev uint64) (uint32, uint32) { return unix.Major(rdev), unix.Minor(rdev) }
 
 func openNoFollow(path string) (*os.File, error) {
 	fd, err := unix.Open(path, unix.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)

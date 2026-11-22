@@ -178,7 +178,7 @@ func (linuxHost) UnitDetail(ctx context.Context, unit string) (UnitDetail, error
 	if !knownUnits[unit] {
 		return d, errors.New("unit outside teardown scope")
 	}
-	b, err := run(ctx, 20*time.Second, 64<<10, "/usr/bin/systemctl", "show", unit, "--no-pager", "--property=Result,NRestarts,ExecMainCode,ExecMainStatus")
+	b, err := run(ctx, 20*time.Second, 64<<10, "/usr/bin/systemctl", "show", unit, "--no-pager", "--property=Result,NRestarts,ExecMainCode,ExecMainStatus,ExecMainPID,ExecMainStartTimestampMonotonic")
 	if err != nil {
 		return d, err
 	}
@@ -204,6 +204,10 @@ func parseUnitDetail(b []byte) (UnitDetail, error) {
 			d.ExecMainCode, err = strconv.Atoi(v)
 		case "ExecMainStatus":
 			d.ExecMainStatus, err = strconv.Atoi(v)
+		case "ExecMainPID":
+			d.ExecMainPID, err = strconv.Atoi(v)
+		case "ExecMainStartTimestampMonotonic":
+			d.ExecMainStartMonotonic, err = strconv.ParseUint(v, 10, 64)
 		default:
 			return d, fmt.Errorf("unexpected unit property %s", k)
 		}
@@ -211,7 +215,7 @@ func parseUnitDetail(b []byte) (UnitDetail, error) {
 			return d, err
 		}
 	}
-	if len(seen) != 4 {
+	if len(seen) != 6 {
 		return d, errors.New("incomplete unit detail")
 	}
 	return d, nil

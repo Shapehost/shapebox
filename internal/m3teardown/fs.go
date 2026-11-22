@@ -159,24 +159,88 @@ func (e *Env) record(logical string, policy ownerPolicy, allowLink bool) (Record
 	return r, nil
 }
 
+// SpecialFile is a non-regular inode that an inventory admitted by an
+// explicit path rule (inventoryWith): its identity and metadata, never
+// content. Only the abandon mode admits any (abandonAdmit).
+type SpecialFile struct {
+	// Path is relative to the inventory root.
+	Path   string `json:"path"`
+	Kind   string `json:"kind"`
+	Device uint64 `json:"device"`
+	Inode  uint64 `json:"inode"`
+	UID    uint32 `json:"uid"`
+	GID    uint32 `json:"gid"`
+	Mode   uint32 `json:"mode"`
+	Links  uint64 `json:"links"`
+	Size   int64  `json:"size"`
+	Major  uint32 `json:"device_major"`
+	Minor  uint32 `json:"device_minor"`
+}
+
+// Special file kinds an inventory can admit.
+const (
+	kindSocket     = "unix_socket"
+	kindCharDevice = "char_device"
+)
+
+// statSpecial reports a Unix socket or character device at logical (ok
+// false for every other type, which record judges as before).
+func (e *Env) statSpecial(logical, rel string) (SpecialFile, bool, error) {
+	s, err := os.Lstat(e.path(logical))
+	if err != nil {
+		return SpecialFile{}, false, err
+	}
+	kind := ""
+	switch {
+	case s.Mode()&os.ModeSocket != 0:
+		kind = kindSocket
+	case s.Mode()&os.ModeCharDevice != 0 && s.Mode()&os.ModeDevice != 0:
+		kind = kindCharDevice
+	default:
+		return SpecialFile{}, false, nil
+	}
+	if s.Mode()&os.ModeSetuid != 0 || s.Mode()&os.ModeSetgid != 0 || s.Mode()&os.ModeSticky != 0 {
+		return SpecialFile{}, false, fmt.Errorf("refusing special mode bits on %s", logical)
+	}
+	id, err := identity(s)
+	if err != nil {
+		return SpecialFile{}, false, err
+	}
+	out := SpecialFile{Path: rel, Kind: kind, Device: id.dev, Inode: id.ino, UID: id.uid, GID: id.gid, Mode: uint32(s.Mode().Perm()), Links: id.nlink, Size: s.Size()}
+	if kind == kindCharDevice {
+		out.Major, out.Minor = deviceNumbers(id.rdev)
+	}
+	return out, true, nil
+}
+
 // inventory walks one tree without following links and refuses symlinks
 // (other than an allowlisted enablement link root),
 // hardlinks, special files, foreign owners and cross-device children.
 func (e *Env) inventory(logical string, policy ownerPolicy, link bool) (Inventory, error) {
+	inv, _, err := e.inventoryWith(logical, policy, link, nil)
+	return inv, err
+}
+
+// inventoryWith is inventory that also admits a Unix socket or character
+// device at a path admit names (relative to the root), returned beside the
+// inventory instead of in it; every other special file, and one at any other
+// path, still refuses. A nil admit is exactly inventory.
+func (e *Env) inventoryWith(logical string, policy ownerPolicy, link bool, admit func(rel string) bool) (Inventory, []SpecialFile, error) {
 	if err := e.noSymlinkAncestors(logical); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	root, err := e.record(logical, policy, link)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	if link && root.Kind != "symlink" {
-		return nil, fmt.Errorf("expected enablement symlink at %s", logical)
+		return nil, nil, fmt.Errorf("expected enablement symlink at %s", logical)
 	}
 	out := Inventory{".": root}
 	if root.Kind != "dir" {
-		return out, nil
+		return out, nil, nil
 	}
+	var specials []SpecialFile
 	var walk func(rel string) error
 	walk = func(rel string) error {
 		dir := filepath.Join(logical, rel)
@@ -186,8 +250,21 @@ func (e *Env) inventory(logical string, policy ownerPolicy, link bool) (Inventor
 		}
 		for _, n := range names {
 			child := filepath.ToSlash(filepath.Join(rel, n))
-			if len(out) >= maxInventory {
+			if len(out)+len(specials) >= maxInventory {
 				return errors.New("inventory exceeds bound")
+			}
+			if admit != nil && admit(child) {
+				sp, ok, err := e.statSpecial(filepath.Join(logical, child), child)
+				if err != nil {
+					return err
+				}
+				if ok {
+					if sp.Device != root.Device {
+						return fmt.Errorf("refusing nested filesystem at %s", filepath.Join(logical, child))
+					}
+					specials = append(specials, sp)
+					continue
+				}
 			}
 			r, err := e.record(filepath.Join(logical, child), policy, false)
 			if err != nil {
@@ -206,9 +283,9 @@ func (e *Env) inventory(logical string, policy ownerPolicy, link bool) (Inventor
 		return nil
 	}
 	if err = walk(""); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	return out, nil
+	return out, specials, nil
 }
 
 // readNames lists a directory opened without following a final symlink, so a
