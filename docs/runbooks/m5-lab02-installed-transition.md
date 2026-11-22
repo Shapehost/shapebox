@@ -3018,10 +3018,20 @@ from the pins merge `4c8e5e0b`
 - retained anchors and teardown state unchanged;
 - parent comparison equal.
 
-Do not run part L for `m-a` again: plan is one-run. **Part M (Mac) for M-A has
-not run.** It waits for its precondition (W2′ started from fresh keys and
-sessions) and M5-H9(c); its one eligible directory is
-`m5-lab02-install-20261121/private`.
+Do not run part L for `m-a` again: plan is one-run. **Part M (Mac) for M-A ran
+once on 2026-11-22: pass** ([part M report](../reports/m5-mac-purge-m-install-20261121-2026-11-22.md)),
+on `m5-lab02-install-20261121/private` only, from 16:24:59 to 16:25:22 UTC, with
+`mac-secret-purge.py` `95ed3d54…`:
+- plan `8d4e55e2f41ca165a775903a97400e76ab374c14651a5596a0a6db7ff6449cd4`;
+- receipt `10ec8c5cea3237514ca09a6b20422bfb2fe10819941fee471ddf670a0262bd11`;
+- 7 files removed (the seven above), 42 kept;
+- M.4 `secret_matches=0`;
+- no APFS local snapshot, no Time Machine destination, FileVault on.
+
+Do not run part M for `install-20261121` again (its state directory
+`m5-lab02-mac-purge-m-a-20261122` holds the plan, journal and receipt). **W6
+part L and part M are pending** (the W6 binding, then the W2′ installation's
+own `$P`, `m5-lab02-install-20261122/private`, after M.6).
 
 - **part L** on lab02: `cmd/lab-m5-purge` (`internal/m5purge`) and the payloads
   in `scripts/lab/m5_lab02_purge/`;
@@ -3032,7 +3042,7 @@ The same code serves two teardowns. One binary binds one or both of them
 
 | `--teardown` | Teardown | Anchors | Status |
 | --- | --- | --- | --- |
-| `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M pending |
+| `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M **done** 2026-11-22 (Mac receipt `10ec8c5c…`) |
 | `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)) of the W2′ reinstall | the W2′ installation's name (a new r4 `Installation`, re-freeze step 9) | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
 
 ### What the purge takes as input
@@ -3176,7 +3186,7 @@ bytes stay in free space. Two M5 specifics:
 | **M5-H9** | archive, then purge | given (22 November); quote it |
 | **M5-H9(a)** | approval of this tool's PR and its pins PR, and the lab window for part L | review approval; window go-ahead (the coordinator, under the delegation) |
 | **M5-H9(b)** | part L apply: go-ahead naming the reviewed `plan_sha256` | "apply purge plan `<plan_sha256>`"; or the coordinator's advance GO under the delegation, valid only if every precondition and L.4 review item holds (the M-A form, 22 November): quote it verbatim, and record that the L.4 review held item by item, the pre-apply re-check time, and the `PLAN_SHA` the apply payload names |
-| **M5-H9(c)** | part M: go-ahead naming the reviewed Mac `plan_sha256`, after the precondition below | "purge the Mac plan `<plan_sha256>`" |
+| **M5-H9(c)** | part M: go-ahead naming the reviewed Mac `plan_sha256`, after the precondition below | "purge the Mac plan `<plan_sha256>`"; or the coordinator's advance GO under the delegation for one named `--dir`, valid only if the precondition and every M.2 review item hold (the M-A form, 22 November): quote it verbatim, and record that the M.2 review held item by item, the pre-apply re-check time, and the `--plan-sha256` the apply named |
 
 ### Part L: lab02
 
