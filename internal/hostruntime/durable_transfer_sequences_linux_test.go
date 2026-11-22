@@ -183,6 +183,20 @@ func hjResumeRetirementFrom(f *PersistentFleet, c CheckpointResumeRetirementComm
 	}
 }
 
+// hjRetainedReleased requires that a successful attempt leaves no retained
+// source session (it is dropped before the first durable write).
+func hjRetainedReleased(fx *hjFixture, m *PersistentManager) *hjFixture {
+	attempt := fx.attempt
+	fx.attempt = func(first bool) (string, error) {
+		r, err := attempt(first)
+		if err == nil && m.session != nil {
+			fx.extra = append(fx.extra, "attempt succeeded with the retained source session still held")
+		}
+		return r, err
+	}
+	return fx
+}
+
 func hjResumeDisposal(t *testing.T) *hjFixture {
 	f, c := resumeDisposalFleetFixture(t, false)
 	return hjResumeDisposalFrom(f, c)
@@ -395,7 +409,11 @@ func hjRebootFrom(in rebootCrashInput) *hjFixture {
 // checkpoint claim, resume intent, runtime start, running record and resumed
 // receipt. The test backend stands in for the VMM; it publishes the prepared
 // and launched ownership records through the real ownership writer.
-func hjTransitionLaunch(t *testing.T) *hjFixture {
+func hjTransitionLaunch(t *testing.T) *hjFixture { return hjTransitionLaunchWith(t, false) }
+
+// hjTransitionLaunchWith with retain launches in the helper that suspended the
+// source: the manager still holds the exit-proven source session.
+func hjTransitionLaunchWith(t *testing.T, retain bool) *hjFixture {
 	m, old, _ := transitionExecutionOnDiskFixture(t, true)
 	c := old.Command
 	ownership := filepath.Join(m.p.Workspace, "persistent-ownership")
@@ -467,6 +485,9 @@ func hjTransitionLaunch(t *testing.T) *hjFixture {
 		if fx.rec != nil {
 			fx.extra = append(fx.extra, fx.rec.requireDurable("launch", filepath.Join(dir, c.Identity.OperationID+".transition-execution.json"), filepath.Join(dir, c.Identity.OperationID+".transition-resume-intent.json"))...)
 		}
+		if m.session != nil {
+			fx.extra = append(fx.extra, "launch: a session coexists with the transition claim")
+		}
 		if err := publish(preparedName, preparedRaw); err != nil {
 			return nil, fmt.Errorf("prepared record: %w", err)
 		}
@@ -478,6 +499,9 @@ func hjTransitionLaunch(t *testing.T) *hjFixture {
 		}
 		starts++
 		return &transitionLaunchTestBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}, evidence: old.Status.Evidence, runtime: old.Runtime}, nil
+	}
+	if retain {
+		retainSuspendedSource(t, m, c.Manifest)
 	}
 	fx.attempt = func(bool) (string, error) {
 		// The launch publishes its exclusive execution record first; an
@@ -543,6 +567,29 @@ var hjSequences = []hjSequence{
 	{"transition-repair", func(t *testing.T) *hjFixture { return hjTransitionTerminal(t, true) }},
 	{"transition-disposal", hjTransitionDisposal},
 	{"resume-retirement", hjResumeRetirement},
+	// The same sequences in the helper that suspended the source (M5 W3c F.4):
+	// the manager still holds the exit-proven source session.
+	{"resume-retirement-retained", func(t *testing.T) *hjFixture {
+		f, c := claimedRetirementFleetFixture(t)
+		retainSuspendedSource(t, f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID], c.Resume.Manifest)
+		return hjRetainedReleased(hjResumeRetirementFrom(f, c), f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID])
+	}},
+	{"transition-never-retained", func(t *testing.T) *hjFixture {
+		f, c := transitionNeverFixture(t)
+		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+		retainSuspendedSource(t, m, c.Resume.Manifest)
+		return hjRetainedReleased(hjTerminalFrom(f, c, "", false), m)
+	}},
+	{"transition-launch-retained", func(t *testing.T) *hjFixture { return hjTransitionLaunchWith(t, true) }},
+	// A launch that stopped after its execution record but before the launch
+	// core's release and claim: the repair-authorized never-launched terminal
+	// settles it while the manager still holds the retained source session.
+	{"transition-repair-retained", func(t *testing.T) *hjFixture {
+		f, c, public := transitionRepairFixture(t)
+		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+		retainSuspendedSource(t, m, c.Resume.Manifest)
+		return hjRetainedReleased(hjTerminalFrom(f, c, public, true), m)
+	}},
 	{"resume-disposal", hjResumeDisposal},
 	{"ordinary-recovery", func(t *testing.T) *hjFixture {
 		f, c, public := ordinaryRecoveryDiskFixture(t)

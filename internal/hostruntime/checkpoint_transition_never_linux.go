@@ -151,7 +151,7 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 	if e = m.checkpointAbortLock(call); e != nil {
 		return z, e
 	}
-	if m.session != nil {
+	if m.session != nil && !m.retainedExitedSourceLocked(q.Command.Resume.Manifest, q.Command.Resume.ManifestSHA256) {
 		return z, ErrRecoveryRequired
 	}
 	graph, err := readCheckpointAccountingProjection(call, m.p)
@@ -408,6 +408,9 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 		return z, err
 	}
 	if err := ctx.Err(); err != nil {
+		return z, err
+	}
+	if err := s.manager.releaseRetainedExitedSourceLocked(e.Command.Resume.Manifest, e.Command.Resume.ManifestSHA256); err != nil {
 		return z, err
 	}
 	id := e.Command.Resume.Identity.OperationID

@@ -125,7 +125,7 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 			s.closeLocked()
 		}
 	}()
-	if m.closed || m.session != nil || q.Command.ProfileSHA256 != profileHash(m.p) {
+	if m.closed || (m.session != nil && !m.retainedExitedSourceLocked(q.Command.Manifest, q.Command.ManifestSHA256)) || q.Command.ProfileSHA256 != profileHash(m.p) {
 		return out, ErrRecoveryRequired
 	}
 	if m.lock == nil {
@@ -293,6 +293,12 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 		return out, ErrRecoveryRequired
 	}
 	if err := verify(false); err != nil {
+		return out, err
+	}
+	// As checkpoint cleanup does, drop the retained exited source session of a
+	// same-helper suspend before the claim: no claim coexists with a session.
+	// If the launch stops earlier, the never-launched terminal accepts it.
+	if err := m.releaseRetainedExitedSourceLocked(c.Manifest, c.ManifestSHA256); err != nil {
 		return out, err
 	}
 	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
