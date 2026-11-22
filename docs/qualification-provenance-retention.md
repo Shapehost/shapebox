@@ -146,3 +146,46 @@ The capture ceiling was the earliest. Later ceilings of the same kind remain:
   1700 runs.
 
 Both need their own retention design and follow-up issues.
+
+## Notes for the REV_S2 review
+
+**Shifted references.** The M5 runbook and reports cite `file:line` in the
+frozen REV_S code. This change moves three of those lines (REV_S line → line
+after this change):
+
+| Reference | Cited in | After this change |
+| --- | --- | --- |
+| `qualification_lane.go:333` (`qualificationConfigurationFits`) | `docs/runbooks/m5-lab02-installed-transition.md` lines 419 and 3179; `docs/reports/m5-lab02-disk-sizing-2026-11-19.md` lines 91 and 223 | `qualification_lane.go:340` |
+| `checkpoint_transition_provenance.go:81` (target `valid_until` check) | runbook line 1758 | `checkpoint_transition_provenance.go:84` |
+| `checkpoint_transition_evidence.go:129` (evidence `revalidate`) | runbook line 1760 | `checkpoint_transition_evidence.go:134` |
+
+These cited lines are unchanged: `qualification_lane.go:58`, `:114`, `:131`
+and `:146`; `checkpoint_transition_provenance.go:66`;
+`checkpoint_transition_evidence.go:26`;
+`checkpoint_resume_retirement_current_linux.go:127`; and
+`qualification_provenance_files.go:14` and `:106`. The source-window check
+comes right after the existing source checks at
+`checkpoint_transition_provenance.go:66`, `checkpoint_transition_evidence.go:84`
+and `checkpoint_resume_retirement_current_linux.go:127`. In ordinary recovery
+it comes after the `capture binding` stage.
+
+**Compatibility.** The on-disk format and the wire are unchanged. The window
+reads only `source.node_id`, `source.node_generation_sha256` and `created_at`,
+which REV_S manifests already carry. So a REV_S-era checkpoint resumes,
+retires and transitions under this helper as long as its selected source is
+in its window, and the E.4 newest-candidate selection always is. A REV_S-era
+selection outside the window (one the operator made by hand, or evidence
+signed under REV_S that names such a source) is refused with
+`ErrRecoveryRequired`. Once a prune has run, that capture may be gone, and the
+only way forward is a new E.4 selection, which lands in the window. A fresh
+install has no REV_S-era checkpoints.
+
+A helper built without this change (for example REV_T `da882443`) can read
+a pruned directory and binds the same in-window sources. It never prunes,
+though, so a node running it reaches the 256 cap again after about
+`256 − retained` renewals.
+
+**Install window.** After this change the next ceiling is the qualification
+lane journal, at about 10.3 days of renewals (see above). The network pool
+comes later for qualification alone, at three records per ordinary
+allocation, but machine allocations share that pool.

@@ -790,3 +790,62 @@ func TestQualificationPruneFailsClosedOnAnUnreadableManifest(t *testing.T) {
 		})
 	}
 }
+
+// After a helper restart an owner with only suspended checkpoints has no
+// loaded manager; its store is found through its fleet entry
+// (<fleet>/<owner>/checkpoint-artifacts). A manifest there whose window lies
+// outside every other retention rule keeps exactly that window, and the
+// window still binds.
+func TestQualificationPruneKeepsWindowsInUnloadedOwnerStores(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("root protected fixture")
+	}
+	f, c, _, _, signer := transitionProtectedPreparationSignedFixture(t, nil)
+	r, older := retentionFleetCaptures(t, f, signer, c.Evidence.NodeID)
+	owner := c.Manifest.Source.DiskOwnerOperationID
+	delete(f.managers, owner)
+	store := filepath.Join(f.dir, owner, "checkpoint-artifacts")
+	old := c.Manifest
+	old.CheckpointID = strings.Repeat("6d", 16)
+	old.CreatedAt = older[20].CompletedAt.Add(time.Minute)
+	if !old.Valid() {
+		t.Fatal("invalid synthetic manifest")
+	}
+	raw, _ := json.Marshal(old)
+	for _, dir := range []string{filepath.Join(f.dir, owner), store, filepath.Join(store, old.CheckpointID)} {
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(store, old.CheckpointID, "manifest.json"), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	entries, err := f.entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	refs, err := f.qualificationManifestRefsLocked(ctx, entries)
+	if err == nil && (len(refs) != 1 || refs[0] != qualificationManifestRefOf(old)) {
+		err = fmt.Errorf("manifests %+v", refs)
+	}
+	if err == nil {
+		err = f.pruneQualificationProvenanceLocked(ctx, entries, "")
+	}
+	f.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, p := range older {
+		_, err := os.Stat(filepath.Join(r.root, "qualification-provenance", p.Receipt.OperationID+".capture.json"))
+		if kept, want := err == nil, i < 6 || i == 20 || i == 21; kept != want {
+			t.Fatalf("older capture %d kept=%v", i, kept)
+		}
+	}
+	for _, p := range older[20:22] {
+		if err := requireQualificationSourceWindowRef(ctx, r.pin, qualificationManifestRefOf(old), p); err != nil {
+			t.Fatal("window source after prune:", err)
+		}
+	}
+}
