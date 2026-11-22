@@ -51,8 +51,8 @@ G11B_FILES = {
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '8945e4ac'),
-    'scripts/lab/m5_lab02_install.py': ('G3', G11B_MERGE),                    # the G3 pin PR; REV_S2 step 7 re-pins it
-    'scripts/lab/test_m5_lab02_install.py': ('G3', G11B_MERGE),
+    'scripts/lab/m5_lab02_install.py': ('G3', 'd88f2923'),                    # #567 (REV_S2 step 7, release A2)
+    'scripts/lab/test_m5_lab02_install.py': ('G3', 'd88f2923'),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
     'scripts/lab/m5_lab02_install/install-stage.sh': ('G3', '343c0bc5'),
     'scripts/lab/m5_lab02_install/install-tool.sh': ('G3', '343c0bc5'),
@@ -79,9 +79,9 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # (#543: the driver, its tests and the fake) at its merge f917bcd4, so the set is empty; a
 # future fix adds its rows here and its pins PR empties it again.
 # The resume-event summary's three rows (#564) were filled at its merge 7b4d34b1 by REV_S2
-# step 7, which re-pins the G3 tool and its test for release A2: those two rows await the
-# step's pins PR (new TOOL_SHA at its merge; the gap row then names that merge).
-AWAITING_PINS = frozenset({'scripts/lab/m5_lab02_install.py', 'scripts/lab/test_m5_lab02_install.py'})
+# step 7 (#567), which re-pinned the G3 tool and its test for release A2; its pins PR filled
+# those two rows at #567's merge d88f2923 (the new TOOL_SHA), so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
