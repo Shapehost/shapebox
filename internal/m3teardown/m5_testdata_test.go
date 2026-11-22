@@ -3,70 +3,105 @@ package m3teardown
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
 	"testing"
 )
 
-// TestM5InstallInputsAreFrozen binds the frozen G3 tool (the bytes W2 ran),
-// handoff and delivery wrappers to the r4 installation and checks that the
-// details r4 requires in the journal and receipts are what the frozen tool
-// writes.
+// m5FrozenInputs maps each M5 installation to the directory under testdata
+// that freezes the tool bytes it ran with: the first install (W2, release A)
+// and the W2′ reinstall (release A2, REV_S2 re-freeze step 9).
+var m5FrozenInputs = map[*Installation]string{
+	InstallM520261120: "testdata/install-m5-20261121",
+	InstallM520261122: "testdata/install-m5-20261122",
+}
+
+// m5FrozenFiles are the frozen files and their live paths.
+var m5FrozenFiles = map[string]string{
+	"m5_lab02_install.py":               "../../scripts/lab/m5_lab02_install.py",
+	"test_m5_lab02_install.py":          "../../scripts/lab/test_m5_lab02_install.py",
+	"checkpoint_transition_handoff.py":  "../../scripts/lab/checkpoint_transition_handoff.py",
+	"checkpoint_transition_delivery.py": "../../scripts/lab/checkpoint_transition_delivery.py",
+}
+
+// TestM5InstallInputsAreFrozen binds each M5 installation's frozen G3 tool
+// (the bytes its D ran), handoff tool and delivery wrapper to its r4
+// Installation. It requires the live files to equal the bound installation's
+// (CurrentM5's) copies byte for byte. It checks that the details r4 requires
+// in the journal and receipts are what the frozen tool writes.
+//
+// The first install's copies are history. They stay bound to
+// InstallM520261120, and they may differ from the W2′ copies only where the
+// REV_S2 re-freeze (runbook step 7) re-pinned the G3 tool for release A2:
+// inside the release-pin regions. In the tool that region runs over the
+// constants from PLACEHOLDER to GUEST_AGENT_SHA, and only values and comments
+// may change there. In the test it is the pins section.
 func TestM5InstallInputsAreFrozen(t *testing.T) {
-	in := InstallM520261120
-	read := func(name string) string {
-		b, err := os.ReadFile("testdata/install-m5-20261121/" + name)
+	read := func(dir, name string) string {
+		t.Helper()
+		b, err := os.ReadFile(dir + "/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return string(b)
 	}
-	for name, want := range map[string]string{"m5_lab02_install.py": in.ToolSHA256, "test_m5_lab02_install.py": in.ToolTestSHA256,
-		"checkpoint_transition_handoff.py": in.M5.HandoffToolSHA256, "checkpoint_transition_delivery.py": in.M5.DeliveryToolSHA256} {
-		if got := digest([]byte(read(name))); got != want {
-			t.Fatalf("%s: %s, installation binds %s", name, got, want)
+	for in, dir := range m5FrozenInputs {
+		for name, want := range map[string]string{"m5_lab02_install.py": in.ToolSHA256, "test_m5_lab02_install.py": in.ToolTestSHA256,
+			"checkpoint_transition_handoff.py": in.M5.HandoffToolSHA256, "checkpoint_transition_delivery.py": in.M5.DeliveryToolSHA256} {
+			if got := digest([]byte(read(dir, name))); got != want {
+				t.Fatalf("%s/%s: %s, installation %s binds %s", dir, name, got, in.Name, want)
+			}
+		}
+		if (len(in.M5.Pending) != 0) != strings.Contains(read(dir, "README.md"), "M5Spec.Pending") {
+			t.Fatalf("%s: the README must describe the pending values while any is pending", dir)
+		}
+		if !strings.Contains(read(dir, "README.md"), "`"+map[bool]string{true: "InstallM520261120", false: "InstallM520261122"}[in == InstallM520261120]+"`") {
+			t.Fatalf("%s: the README does not name its installation", dir)
 		}
 	}
-	// The frozen copies are the committed pinned files, byte for byte, except
-	// where the REV_S2 re-freeze (runbook step 7) re-pinned the live G3 tool
-	// for release A2: there the live tool and its test may differ from the
-	// frozen copies only inside their release-pin regions (the tool's
-	// constants from PLACEHOLDER to GUEST_AGENT_SHA, values and comments only;
-	// the test's pins section). Everything r4 checks below is read outside
-	// those regions, so it holds for the live tool too, and a changed tool
-	// still needs its own re-pin.
-	for name, repo := range map[string]string{"m5_lab02_install.py": "../../scripts/lab/m5_lab02_install.py", "test_m5_lab02_install.py": "../../scripts/lab/test_m5_lab02_install.py",
-		"checkpoint_transition_handoff.py": "../../scripts/lab/checkpoint_transition_handoff.py", "checkpoint_transition_delivery.py": "../../scripts/lab/checkpoint_transition_delivery.py"} {
+	// The bound installation's copies are the live files, byte for byte: a
+	// changed tool needs its own re-pin and a new frozen copy, and r4 is
+	// bound to what ran.
+	current, ok := m5FrozenInputs[CurrentM5]
+	if !ok || current != "testdata/install-m5-20261122" {
+		t.Fatalf("CurrentM5 %s has no frozen inputs of its own", CurrentM5.Name)
+	}
+	for name, repo := range m5FrozenFiles {
 		b, err := os.ReadFile(repo)
 		if err != nil {
 			t.Fatal(err)
 		}
-		live, frozen := string(b), read(name)
-		if region := m5RepinRegions[name]; region.re != nil && live != frozen {
-			l, lblock, lok := cutRegion(live, region.re)
-			f, fblock, fok := cutRegion(frozen, region.re)
-			if !lok || !fok {
-				t.Fatalf("%s: the release-pin region is not exactly once in both the live and the frozen copy", name)
+		if string(b) != read(current, name) {
+			t.Fatalf("%s: the frozen copy in %s differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, current, repo)
+		}
+	}
+	// The first install's copies (history) differ from the W2′ copies only
+	// inside the release-pin regions (#567's check, now between the two
+	// frozen copies).
+	old := m5FrozenInputs[InstallM520261120]
+	for name := range m5FrozenFiles {
+		cur, hist := read(current, name), read(old, name)
+		if region := m5RepinRegions[name]; region.re != nil && cur != hist {
+			c, cblock, cok := cutRegion(cur, region.re)
+			h, hblock, hok := cutRegion(hist, region.re)
+			if !cok || !hok {
+				t.Fatalf("%s: the release-pin region is not exactly once in both frozen copies", name)
 			}
-			if region.valuesOnly && repinShape(lblock) != repinShape(fblock) {
+			if region.valuesOnly && repinShape(cblock) != repinShape(hblock) {
 				t.Fatalf("%s: the release-pin region changes more than pinned values and comments", name)
 			}
-			live, frozen = l, f
+			cur, hist = c, h
 		}
-		if live != frozen {
-			t.Fatalf("%s: the frozen copy differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, repo)
+		if cur != hist {
+			t.Fatalf("%s: the frozen copies in %s and %s differ outside the release-pin region", name, old, current)
 		}
 	}
-	if (len(in.M5.Pending) != 0) != strings.Contains(read("README.md"), "M5Spec.Pending") {
-		t.Fatal("the README must describe the pending values while any is pending")
-	}
-	// What r4 checks below is read outside the release-pin region, so the
-	// live tool carries it byte for byte (the loop above).
-	tool, _, ok := cutRegion(read("m5_lab02_install.py"), m5RepinRegions["m5_lab02_install.py"].re)
-	if !ok {
-		t.Fatal("frozen G3 tool: no single release-pin region")
-	}
+	// What r4 checks is read from the bound installation's frozen tool, in
+	// full (it is the live tool). It also holds for the first install's
+	// copy outside its release-pin region (the loop above).
+	tool := read(current, "m5_lab02_install.py")
 	for _, want := range []string{
 		`journal('file', path, allocation='posix_fallocate', bytes=size)`,
 		`journal('mkfs', LAB_IMAGE, label=FS_LABEL, options='-K -m reflink=1,crc=1')`,
@@ -79,6 +114,12 @@ func TestM5InstallInputsAreFrozen(t *testing.T) {
 		`STATE = Path('/var/lib/agents-cloud-m5-install')`, `FWD_USER = 'ac-m5-forward'`, `CA_DIR = Path('/var/lib/agents-cloud-m5-ca')`,
 		`SHARED_SOURCE = '/dev/vdb'`, `CHAIN_DISK_MIB = 25472`, `RETIREMENT_CONTRACT = 'current-qualified-helper-before-start-v1'`,
 		`'historical_helper_path': '%s/releases/%s/node-agent' % (SERVICES_OPT, sha)`,
+		// The release block names what CurrentM5 binds.
+		"'bin/node-agent': '" + CurrentM5.NodeAgentSHA256 + "'",
+		"'bin/control-plane': '" + CurrentM5.ControlPlaneSHA256 + "'",
+		"'bin/vmctl': '" + CurrentM5.VMCTLSHA256 + "'",
+		"'share/systemd/agents-cloud-control-plane.service': '" + CurrentM5.CPUnitSHA256 + "'",
+		"RELEASE_DIR_NAME = '" + filepath.Base(CurrentM5.Inputs[0]) + "'",
 	} {
 		if !strings.Contains(tool, want) {
 			t.Fatalf("frozen G3 tool lacks %s", want)

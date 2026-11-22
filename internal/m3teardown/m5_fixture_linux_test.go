@@ -156,7 +156,9 @@ type m5Fixture struct {
 
 func useM5(t *testing.T) *M5Spec {
 	t.Helper()
-	in := *InstallM520261120
+	// The installation the command binds (the W2′ reinstall), so the r4
+	// paths run over its names: anchors, stage, tool directory, database.
+	in := *CurrentM5
 	spec := *in.M5
 	// The fixture builds the pending values itself (the handoff stage, the
 	// proof's G4 record, the transition rows), so nothing is pending here.
@@ -166,9 +168,16 @@ func useM5(t *testing.T) *M5Spec {
 	// (m5Unpinned refuses one even with Pending empty).
 	spec.FaultCheckpoint, spec.FaultOwner = "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "a0b1c2d3e4f5061728394a5b6c7d8e9f"
 	spec.HandoffStage, spec.HandoffWork = LabRoot+"/m5-handoff-407fc408-20261123", "handoff"
+	spec.DeliveryStage = LabRoot + "/m5-delivery-ec0c3532-20261123"
+	// One settled earlier record, as W3b left the first install: the
+	// settled-record paths (and the two-owner drain) stay covered even
+	// though the W2′ install starts with none.
+	if len(spec.FaultSettled) == 0 {
+		spec.FaultSettled = []FaultRecord{{Checkpoint: "1e2d3c4b5a69788796a5b4c3d2e1f00f", Owner: "b1c2d3e4f5061728394a5b6c7d8e9fa0"}}
+	}
 	in.M5 = &spec
 	in.ReceiptPrefixes = map[string]string{}
-	for k, v := range InstallM520261120.ReceiptPrefixes {
+	for k, v := range CurrentM5.ReceiptPrefixes {
 		in.ReceiptPrefixes[k] = v
 	}
 	useInstall(t, &in)

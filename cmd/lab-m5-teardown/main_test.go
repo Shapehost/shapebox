@@ -46,13 +46,17 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	}
 	text := out.String()
 	for _, want := range []string{
-		"installation: m5-20261120\n",
+		"installation: m5-20261122\n",
 		"persistent M5 installation",
-		"PENDING W3c F.2: M5.FaultCheckpoint",
+		"PENDING W3′ F.0: M5.DeliveryStage",
+		"PENDING W3′ F.2: M5.FaultCheckpoint",
 		"PENDING W5 I-K: M5.Transition",
-		"ac_m5_bb603515607b",
-		"d4d897aca240313ebe2c3c7a0cba4947",
-		"/opt/agents-cloud-lab/m5-install-273c19d5-20261121",
+		"ac_m5_77b353e6872a",
+		"4f11d9de8b85b2f0cf620a6014facd66",
+		"/opt/agents-cloud-lab/m5-install-a2f00b25-20261122",
+		"/opt/agents-cloud-lab/release-m3-49a1a075-20261122",
+		"/opt/agents-cloud-lab/release-m3-a10be53c-20261122",
+		"/etc/.agents-cloud-recovery-m5-20261122",
 		"mounted rw,prjquota at /var/lib/agents-cloud/m5-desktop-runtime as mount 62",
 		"/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
 		"umount /var/lib/agents-cloud/m5-desktop-runtime (never lazy or forced)",
@@ -62,7 +66,7 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 		"/var/lib/agents-cloud-m5-install/journal.jsonl (" + "70 lines",
 		"/opt/agents-cloud-lab/m5-handoff-",
 		"/opt/agents-cloud-lab/m5-g4-fault",
-		"state: /opt/agents-cloud-lab/m5-teardown-20261120/state\n",
+		"state: /opt/agents-cloud-lab/m5-teardown-20261122/state\n",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, text)
@@ -73,12 +77,19 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 			t.Fatalf("allowlist output names an M3 installation (%s)", old)
 		}
 	}
+	// Nor the first M5 install, which M-A tore down (its anchors and stage
+	// are still on lab02).
+	for _, old := range []string{"m5-20261120", "ac_m5_bb603515607b", "d4d897ac", "273c19d5", "release-m3-188b31a0", "release-m3-da882443", "d9784ab0"} {
+		if strings.Contains(text, old) {
+			t.Fatalf("allowlist output names the first M5 install (%s)", old)
+		}
+	}
 	if m3teardown.Selected() != m3teardown.CurrentM5 {
 		t.Fatal("command did not bind the M5 installation")
 	}
 }
 
-// TestPlanRefusesPendingValues: a binary built while any W3c-W5 value is
+// TestPlanRefusesPendingValues: a binary built while any W3′-W5 value is
 // pending can plan nothing; the refusal comes before any host observation.
 func TestPlanRefusesPendingValues(t *testing.T) {
 	m3teardown.Use(m3teardown.CurrentM5)

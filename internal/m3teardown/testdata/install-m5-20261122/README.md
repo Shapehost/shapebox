@@ -1,0 +1,34 @@
+# M5 W2′ installation inputs (r4, gap G10): the tools that ran
+
+The W2′ installation (REV_S2 re-freeze step 8) ran on lab02 in runbook part D
+on 2026-11-22 (`docs/reports/m5-lab02-w2p-2026-11-22.md`). It is a fresh
+install from release A2 (`REV_S2` `49a1a075`). This directory freezes the
+exact bytes that r4 binds as `InstallM520261122` in `../../m5.go`; that
+installation is `CurrentM5`:
+
+| File | SHA-256 | Bound to |
+| --- | --- | --- |
+| `m5_lab02_install.py` | `a2f00b25fd185b6e453cea99f34e240d7a7698f68fd4b15cf8ce6599b5f88966` | `ToolSHA256`: `TOOL_SHA` of the step-7 pins PR #570, sealed by W2′'s `install-seal.sh`. Also the journal sequence (`m5ExpectedJournal`) and the `data-fs` and `node-prepare` receipt keys (`m5DataFSReceipt`, `m5NodePrepare`) |
+| `test_m5_lab02_install.py` | `43dc5494360289b6c09868657efac59128118ab08d7494292d733893a621c239` | `ToolTestSHA256`, at its pin. W2′ did not upload it, and r4's rule for it is `Optional` |
+| `checkpoint_transition_handoff.py` | `407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff` | `HandoffToolSHA256` (`HT`, sealed at W4 H.1; unchanged by the re-freeze, G12 D6). Also the handoff receipt keys (`handoffReceipt`, `handoffConfig`) |
+| `checkpoint_transition_delivery.py` | `ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814` | `DeliveryToolSHA256` (`DT`, sealed again at W3′ F.0; unchanged, G12 D6) |
+
+`TestM5InstallInputsAreFrozen` requires each live file under `scripts/lab/`
+to equal its copy here **byte for byte**. A change to any of them needs its
+own re-pin and a new frozen copy. The first install's copies in
+`../install-m5-20261121/` are history: they stay bound to `InstallM520261120`
+and are compared with this directory only to check that they differ only in
+the G3 tool's release-pin regions.
+
+W2′ (D) filled the run values in `InstallM520261122`, and W1′ filled the
+release A2/B2 directories and helpers. Values that only later windows give are
+listed in `M5Spec.Pending` and hold stand-ins:
+- the proof's G4 record and the re-sealed delivery stage (W3′);
+- the handoff stage, run name and hashes (W4);
+- the transition row counts (W5).
+
+`plan` and `apply` refuse while `Pending` is not empty. The r4 pin PR after W5
+fills these values (runbook M.0, "r4 pin PR checklist") and empties
+`Pending`. M.1 then builds the binary twice from that PR's merge.
+`TestM5PendingValuesAreTheOnlyStandIns` binds the spec to `Pending`.
+`TestM5W2pRecordedValues` binds it to the W2′ and W1′ reports.
