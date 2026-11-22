@@ -18,12 +18,16 @@ import (
 // XFS free space, quota rows, persistent records, unit details and the
 // transition rows.
 type fakeLab struct {
-	mounted     bool
-	attached    bool
-	extraLoops  []string
-	discard     string
-	backing     string
-	mountID     string
+	mounted    bool
+	attached   bool
+	extraLoops []string
+	discard    string
+	backing    string
+	mountID    string
+	// dataMountID and dataDevice, when set, replace the data XFS mount's
+	// pinned ID and device.
+	dataMountID string
+	dataDevice  string
 	nested      []string
 	projectRows []string
 	persistent  []string
@@ -44,7 +48,7 @@ type fakeLab struct {
 func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 	l := h.lab
 	s := LabFSState{Nested: l.nested, ProjectRows: l.projectRows, Persistent: l.persistent, LoopDiscard: l.discard,
-		DataMounts: 1, DataMount: LabMount{MountID: "30", Device: "253:16", Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
+		DataMounts: 1, DataMount: LabMount{MountID: m5().DataMountID, Device: m5().DataDevice, Source: m5().SharedSource, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "prjquota"}}}
 	if l.mounted {
 		s.Mounts = []LabMount{{MountID: l.mountID, Device: "7:1", Source: m5().LoopDevice, FSType: "xfs", Options: []string{"rw", "relatime"}, SuperOptions: []string{"rw", "attr2", "inode64", "prjquota"}}}
 	}
@@ -53,6 +57,12 @@ func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
 		if l.backing == m5().Image {
 			s.LoopsForImage = []string{m5().LoopDevice}
 		}
+	}
+	if l.dataMountID != "" {
+		s.DataMount.MountID = l.dataMountID
+	}
+	if l.dataDevice != "" {
+		s.DataMount.Device = l.dataDevice
 	}
 	s.LoopsForImage = append(s.LoopsForImage, l.extraLoops...)
 	sort.Strings(s.LoopsForImage)
@@ -127,7 +137,14 @@ func useM5(t *testing.T) *M5Spec {
 	t.Helper()
 	in := *InstallM520261120
 	spec := *in.M5
-	spec.Synthetic = false
+	// The fixture builds the pending values itself (the handoff stage, the
+	// proof's G4 record, the transition rows), so nothing is pending here.
+	spec.Pending = nil
+	// The pending fields the fixture does not compute (its hashes are
+	// written by writeStages) get fixture values, so no stand-in is left
+	// (m5Unpinned refuses one even with Pending empty).
+	spec.FaultCheckpoint, spec.FaultOwner = "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "a0b1c2d3e4f5061728394a5b6c7d8e9f"
+	spec.HandoffStage, spec.HandoffWork = LabRoot+"/m5-handoff-407fc408-20261123", "handoff"
 	in.M5 = &spec
 	in.ReceiptPrefixes = map[string]string{}
 	for k, v := range InstallM520261120.ReceiptPrefixes {
@@ -157,7 +174,7 @@ func newM5Fixture(t *testing.T) *m5Fixture {
 		p.Exe, p.Cmdline = ids[unit].Exe, ids[unit].Cmdline
 		f.host.procs[pid] = p
 	}
-	f.host.lab = &fakeLab{mounted: true, attached: true, discard: "0", backing: s.Image, mountID: "412", freeBase: 20 << 30,
+	f.host.lab = &fakeLab{mounted: true, attached: true, discard: "0", backing: s.Image, mountID: s.LabMountID, freeBase: 20 << 30,
 		details: map[string]UnitDetail{NodeUnit: {Result: "success", ExecMainCode: 1, ExecMainStatus: 77}, HelperUnit: {Result: "success", ExecMainCode: 1}}, transition: s.Transition}
 
 	// Inputs: release A and B, the candidate, Firecracker.
@@ -366,11 +383,11 @@ func (mf *m5Fixture) writeStages() {
 func (mf *m5Fixture) dataFSReceipt() map[string]any {
 	s := mf.spec
 	cand := labMount() + "/" + labCandidateRel()
-	return map[string]any{"loop_device": s.LoopDevice, "mount_id": "412", "super_options": []string{"rw", "attr2", "inode64", "prjquota"}, "image": s.Image, "image_bytes": s.ImageBytes,
+	return map[string]any{"loop_device": s.LoopDevice, "mount_id": s.LabMountID, "super_options": []string{"rw", "attr2", "inode64", "prjquota"}, "image": s.Image, "image_bytes": s.ImageBytes,
 		"boot_id": BootID, "label": s.FSLabel, "mkfs": "-K -m reflink=1,crc=1", "persistent": false, "fstab_entry": false, "discard_max_bytes": 0,
 		"data_dir": labMount(), "workspace": labMount() + "/workspace", "project_quota": "accounting and enforcement on; no project ID or limit set (G4 project 46104 unused)",
 		"source_candidate": m5Candidate(), "candidate_manifest_sha256": strings.Repeat("e", 64), "lab_images": map[string]string{cand + "/root.ext4": s.RootSHA256, cand + "/data.ext4": s.DataSHA256},
-		"need_mib": 62976, "free_bytes_after_images": 60 << 30, "image_filesystem": map[string]string{"mount_point": DataRoot, "mount_id": "30", "device": "253:16", "source": s.SharedSource, "fstype": "xfs"},
+		"need_mib": 62976, "free_bytes_after_images": 60 << 30, "image_filesystem": map[string]string{"mount_point": DataRoot, "mount_id": s.DataMountID, "device": s.DataDevice, "source": s.SharedSource, "fstype": "xfs"},
 		"data_xfs_free_bytes_before": 89 << 30, "journal": InstallJournal}
 }
 

@@ -56,6 +56,9 @@ FILLED = {
     'RELEASE_VERSION': 'v0.0.0-lab+m5.0123abcd',
     'RELEASE_DIR_NAME': 'release-m3-0123abcd-20261120',
     'RELEASE_ARCHIVE_SHA': 'a' * 64,
+    'RELEASE_MANIFEST_SHA': 'c' * 64,
+    'RELEASE_COMPANION_SHA': 'd' * 64,
+    'RELEASE_KEY_ID': 'e' * 64,
     'GUEST_AGENT_SHA': 'b' * 64,
     'CANDIDATE_NAME': 'candidate-AbCd1234',
     'RELEASE_PINS': {'bin/control-plane': '1' * 64, 'bin/vmctl': '2' * 64, 'bin/node-agent': '3' * 64,
@@ -156,19 +159,212 @@ def journal_lines():
 
 # ---- pins ------------------------------------------------------------------
 
+# W1's recorded values (2026-11-21), copied from the merged reports and the audit
+# document; the test below re-derives each from those files.
+REV_S = '188b31a03ad5dff4b2e92017af84e300a2f1895c'
+AUDIT = ROOT / 'docs/runbooks/m5-helper-pair-audit.md'
+AUDIT_EVIDENCE_SHA = 'ee2eec9e8a88be2edc4a0fedc41e8ad0c711a7749255a7f4a17e4be9b583ac12'
+W1_REPORT = ROOT / 'docs/reports/m5-lab02-w1-2026-11-21.md'
+W1_RESUME = ROOT / 'docs/reports/m5-lab02-w1-resume-2026-11-21.md'
+W1_PINS = {
+    'RELEASE_VERSION': 'v0.0.0-lab+m5.188b31a0',
+    'RELEASE_DIR_NAME': 'release-m3-188b31a0-20261121',
+    'RELEASE_ARCHIVE_SHA': '8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398',
+    'RELEASE_MANIFEST_SHA': '117e9b5ea535f3c03516d5bfd6beb8fe1f6faad3b453a4c7c26727ca9488b8f0',
+    'RELEASE_COMPANION_SHA': '68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4',
+    'RELEASE_KEY_ID': '8712ed272aaefef4118fe81b4006dfcb08576aa3e5c6730b85d4477d9bccd1e5',
+    'GUEST_AGENT_SHA': '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356',
+    'RELEASE_PINS': {'bin/control-plane': 'bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77',
+                     'bin/vmctl': '68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4',
+                     'bin/node-agent': 'd9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b',
+                     'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
+                     'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d'},
+    'CANDIDATE_NAME': 'candidate-aXSTmFd4',
+    'CANDIDATE_PINS': {'root.ext4': '5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521',
+                       'data.ext4': '93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17',
+                       'build-manifest.json': 'c3dcc2e7dc6b6d233b189dacd0dbc317fb6df8d757db8965c3136ba3d9fc22ac',
+                       'SHA256SUMS': 'bf2197b4353e147a2e6d7e5cf3c6d3f2d1109617a60aabe04f1e44b6b48cfe6a'},
+}
+HELPER_A = 'd9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b'
+
+
+def audit_manifest_a():
+    """Release A's signed manifest, verbatim in the audit document (item 2), plus its newline."""
+    lines = [l.strip() for l in AUDIT.read_text().splitlines()
+             if l.strip().startswith('{"format":1,') and '"version":"v0.0.0-lab+m5.188b31a0"' in l]
+    assert len(lines) == 1, lines
+    return lines[0] + '\n'
+
+
+def report_cell(path, label):
+    """The first backticked 64-hex value in the table row of `path` whose first cell is `label`."""
+    rows = [l for l in path.read_text().splitlines() if l.startswith('| %s |' % label)]
+    assert len(rows) == 1, (path.name, label, rows)
+    return re.search(r'`([0-9a-f]{64})`', rows[0]).group(1)
+
+
+def release_stage_fixture(root, version='v0.0.0-lab+m5.0123abcd'):
+    """A C.2 stage: extracted/ release files, dist/ signed manifest and companion, trust/ key.
+
+    Returns (extracted, values to patch into the tool)."""
+    stage = root / 'release-m3-0123abcd-20261120'
+    extracted, dist, trust = stage / 'extracted', stage / 'dist', stage / 'trust'
+    for directory in (extracted / 'bin', extracted / 'share/systemd', extracted / 'share/sysusers.d', dist, trust):
+        directory.mkdir(parents=True)
+    contents = {name: name.encode() * 3 for name in FILLED['RELEASE_PINS']}
+    contents['bin/guest-agent'] = b'guest-agent'
+    for name, data in contents.items():
+        (extracted / name).write_bytes(data)
+    der = b'0*0\x05\x06\x03+ep\x03!\x00' + bytes(range(32))     # an Ed25519 SubjectPublicKeyInfo
+    (trust / 'release-signing-test.pub.pem').write_text(
+        '-----BEGIN PUBLIC KEY-----\n%s\n-----END PUBLIC KEY-----\n' % base64.b64encode(der).decode())
+    base = 'agents-cloud-%s-linux-amd64' % version
+    (dist / (base + '.vmctl')).write_bytes(b'companion')
+    manifest = {'format': 1, 'version': version, 'key_id': sha(der), 'archive': {'name': base + '.tar.gz', 'sha256': sha(b'archive')},
+                'files': [{'path': name, 'sha256': sha(data), 'size': len(data), 'mode': 493} for name, data in sorted(contents.items())]}
+    (dist / (base + '.manifest.json')).write_text(json.dumps(manifest) + '\n')
+    values = dict(RELEASE_VERSION=version, RELEASE_ARCHIVE_SHA=sha(b'archive'), RELEASE_KEY_ID=sha(der),
+                  RELEASE_MANIFEST_SHA=sha((dist / (base + '.manifest.json')).read_bytes()), RELEASE_COMPANION_SHA=sha(b'companion'),
+                  GUEST_AGENT_SHA=sha(contents['bin/guest-agent']),
+                  RELEASE_PINS={name: sha(contents[name]) for name in FILLED['RELEASE_PINS']})
+    return extracted, values
+
+
 class PinTests(unittest.TestCase):
-    def test_merged_tool_carries_placeholders_for_release_a_and_the_rebuilt_candidate(self):
-        missing = tool.missing_pins()
-        for name in ('RELEASE_VERSION', 'RELEASE_DIR_NAME', 'RELEASE_ARCHIVE_SHA', 'GUEST_AGENT_SHA', 'CANDIDATE_NAME'):
-            self.assertIn(name, missing)
-        for name in FILLED['RELEASE_PINS']:
-            self.assertIn('RELEASE_PINS[%s]' % name, missing)
-            self.assertEqual(tool.RELEASE_PINS[name], tool.PLACEHOLDER)
-        for name in FILLED['CANDIDATE_PINS']:
-            self.assertIn('CANDIDATE_PINS[%s]' % name, missing)
+    def test_tool_carries_w1s_release_a_and_candidate(self):
+        self.assertEqual(tool.missing_pins(), [])
+        tool.require_pins()
+        for name, value in W1_PINS.items():
+            self.assertEqual(getattr(tool, name), value, name)
+        self.assertEqual(tool.helper_a(), HELPER_A)
+        self.assertEqual(str(tool.release_dir()), '/opt/agents-cloud-lab/release-m3-188b31a0-20261121/extracted')
+        self.assertEqual(str(tool.candidate_dir()), '/var/lib/agents-cloud/linux-images/candidate-aXSTmFd4')
+        self.assertNotIn(tool.CANDIDATE_NAME, tool.FORBIDDEN_CANDIDATES)
+        # The v2 retirement policy names release A's node-agent at its content-addressed path.
+        policy = tool.retirement_policy()
+        self.assertEqual(policy['historical_helper_sha256'], HELPER_A)
+        self.assertEqual(policy['historical_helper_path'], '/opt/agents-cloud-services/releases/%s/node-agent' % HELPER_A)
+
+    def test_release_pins_are_the_audited_signed_manifest(self):
+        # The audit document at its approved bytes (G9 row, audit_evidence_sha256).
+        self.assertEqual(sha(AUDIT.read_bytes()), AUDIT_EVIDENCE_SHA)
+        text = audit_manifest_a()
+        self.assertEqual(sha(text.encode()), tool.RELEASE_MANIFEST_SHA)
+        manifest = json.loads(text)
+        files = {f['path']: f['sha256'] for f in manifest['files']}
+        self.assertEqual(manifest['version'], tool.RELEASE_VERSION)
+        self.assertEqual(manifest['source_commit'], REV_S)
+        self.assertEqual(manifest['key_id'], tool.RELEASE_KEY_ID)
+        self.assertEqual(manifest['archive']['sha256'], tool.RELEASE_ARCHIVE_SHA)
+        self.assertEqual(manifest['archive']['name'], 'agents-cloud-%s-linux-amd64.tar.gz' % tool.RELEASE_VERSION)
+        for name, value in tool.RELEASE_PINS.items():
+            self.assertEqual(files[name], value, name)
+        self.assertEqual(files['bin/guest-agent'], tool.GUEST_AGENT_SHA)
+        # The companion is release A's own vmctl (the same Go build), as C.2 recorded.
+        self.assertEqual(tool.RELEASE_COMPANION_SHA, files['bin/vmctl'])
+        self.assertTrue(tool.RELEASE_DIR_NAME.startswith('release-m3-%s-' % REV_S[:8]))
+        self.assertIn('/opt/agents-cloud-lab/%s/extracted' % tool.RELEASE_DIR_NAME, AUDIT.read_text())
+
+    def test_pins_are_the_w1_reports_values(self):
+        self.assertEqual(report_cell(W1_REPORT, '**archive** (`.tar.gz`)'), tool.RELEASE_ARCHIVE_SHA)
+        self.assertEqual(report_cell(W1_REPORT, '**manifest**'), tool.RELEASE_MANIFEST_SHA)
+        self.assertEqual(report_cell(W1_REPORT, '**companion** (`.vmctl`)'), tool.RELEASE_COMPANION_SHA)
+        self.assertEqual(report_cell(W1_REPORT, 'manifest `key_id`'), tool.RELEASE_KEY_ID)
+        for name in ('bin/control-plane', 'bin/vmctl', 'share/systemd/agents-cloud-control-plane.service',
+                     'share/sysusers.d/agents-cloud-control-plane.conf'):
+            self.assertEqual(report_cell(W1_REPORT, '`%s`' % name), tool.RELEASE_PINS[name], name)
+        self.assertEqual(report_cell(W1_REPORT, '`bin/guest-agent` (`AGENT` for B.3)'), tool.GUEST_AGENT_SHA)
+        resume = W1_RESUME.read_text()
+        self.assertIn('| `HELPER_A` | `%s` |' % tool.helper_a(), resume)
+        self.assertIn('| `CANDIDATE_NAME` | `%s` (`%s`) |' % (tool.CANDIDATE_NAME, tool.candidate_dir()), resume)
+        for name, label in (('root.ext4', '`root.ext4` (artifact policy `rootfs`)'), ('data.ext4', '`data.ext4` (artifact policy `data_disk`)'),
+                            ('build-manifest.json', '`build-manifest.json`'), ('SHA256SUMS', '`SHA256SUMS`')):
+            self.assertEqual(report_cell(W1_RESUME, label), tool.CANDIDATE_PINS[name], name)
+        self.assertEqual(report_cell(W1_RESUME, 'guest agent (embedded, `SHA256SUMS` row)'), tool.GUEST_AGENT_SHA)
+        # The candidate's manifest (all keys but inputs) as minimal-verify.sh printed it.
+        row = next(l for l in resume.splitlines() if l.startswith('| manifest (all keys but `inputs`) |'))
+        self.assertEqual(json.loads(re.search(r'`(\{.*\})`', row).group(1)), tool.CANDIDATE_MANIFEST)
+
+    def test_release_stage_identity_binds_the_signed_manifest_companion_and_key(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(tool, 'ROOT_UID', os.getuid()):
+            extracted, values = release_stage_fixture(Path(directory))
+            with mock.patch.object(tool, 'release_dir', return_value=extracted), filled(**values):
+                tool.check_release()
+            stage, base = extracted.parent, 'agents-cloud-v0.0.0-lab+m5.0123abcd-linux-amd64'
+            manifest = json.loads((stage / 'dist' / (base + '.manifest.json')).read_text())
+            wrong = {
+                'manifest hash': (dict(values, RELEASE_MANIFEST_SHA='0' * 64), 'release stage file differs: %s.manifest.json' % base),
+                'companion': (dict(values, RELEASE_COMPANION_SHA='0' * 64), 'release stage file differs: %s.vmctl' % base),
+                'key id': (dict(values, RELEASE_KEY_ID='0' * 64), 'trusted release key differs'),
+                'archive': (dict(values, RELEASE_ARCHIVE_SHA='0' * 64), 'signed release manifest differs from the release pins'),
+                'guest agent': (dict(values, GUEST_AGENT_SHA='0' * 64), 'signed release manifest differs from the release pins'),
+                'other release': (dict(values, RELEASE_VERSION='v0.0.0-lab+m5.89abcdef'), 'release stage file differs'),
+            }
+            for case, (patched, message) in wrong.items():
+                with mock.patch.object(tool, 'release_dir', return_value=extracted), filled(**patched):
+                    with self.assertRaisesRegex(tool.Refused, re.escape(message), msg=case):
+                        tool.check_release()
+            # A manifest whose entries disagree with an extracted file, re-pinned so only the entry differs.
+            for case, change in (('entry', lambda m: m['files'][0].update(sha256='0' * 64)), ('version', lambda m: m.update(version='v0.0.0-lab+m5.89abcdef')),
+                                 ('key_id', lambda m: m.update(key_id='0' * 64)), ('duplicate entry', lambda m: m['files'].append(dict(m['files'][0])))):
+                changed = json.loads(json.dumps(manifest))
+                change(changed)
+                path = stage / 'dist' / (base + '.manifest.json')
+                path.write_text(json.dumps(changed) + '\n')
+                with mock.patch.object(tool, 'release_dir', return_value=extracted), filled(**dict(values, RELEASE_MANIFEST_SHA=sha(path.read_bytes()))):
+                    with self.assertRaisesRegex(tool.Refused, 'signed release manifest differs', msg=case):
+                        tool.check_release()
+            path.write_text(json.dumps(manifest) + '\n')
+            key = stage / 'trust' / 'release-signing-test.pub.pem'
+            one = key.read_text()
+            for case, text in (('not a key', 'not a key\n'), ('two keys', one + one)):
+                key.write_text(text)
+                with mock.patch.object(tool, 'release_dir', return_value=extracted), filled(**values):
+                    with self.assertRaisesRegex(tool.Refused, 'not one PEM public key', msg=case):
+                        tool.check_release()
+
+    def test_pinned_release_and_candidate_refuse_other_bytes(self):
+        # The real pins (no patching of any pin) against a release and a candidate whose
+        # bytes are not W1's: every byte-level check refuses.
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(tool, 'ROOT_UID', os.getuid()):
+            extracted, _ = release_stage_fixture(Path(directory), version=tool.RELEASE_VERSION)
+            with mock.patch.object(tool, 'release_dir', return_value=extracted):
+                with self.assertRaisesRegex(tool.Refused, 'release file differs: bin/control-plane'):
+                    tool.check_release()
+        with sandbox() as root:
+            candidate, pins, agent, _ = candidate_fixture(root, name=tool.CANDIDATE_NAME)
+            for name in ('build-manifest.json', 'SHA256SUMS'):
+                self.assertNotEqual(pins[name], tool.CANDIDATE_PINS[name])
+            with self.assertRaisesRegex(tool.Refused, 'candidate file differs: build-manifest.json'):
+                tool.candidate_pins()
+            # Only the image pins wrong (the fixture's manifest and sums re-pinned, agent too).
+            with mock.patch.object(tool, 'CANDIDATE_PINS', dict(tool.CANDIDATE_PINS, **{k: pins[k] for k in ('build-manifest.json', 'SHA256SUMS')})), \
+                    mock.patch.object(tool, 'GUEST_AGENT_SHA', agent):
+                with self.assertRaisesRegex(tool.Refused, 'candidate image pin differs: root.ext4'):
+                    tool.candidate_pins()
+            with mock.patch.object(tool, 'CANDIDATE_PINS', dict(tool.CANDIDATE_PINS, **{k: pins[k] for k in ('build-manifest.json', 'SHA256SUMS')})):
+                with self.assertRaisesRegex(tool.Refused, "candidate guest agent differs from release A's agent"):
+                    tool.candidate_pins()
+        # One hex digit off in any pin is a different value, never a malformed one: only
+        # the bytes on lab02 can refuse it, which the checks above do.
+        with filled(CANDIDATE_PINS=dict(W1_PINS['CANDIDATE_PINS'], **{'root.ext4': '4' + W1_PINS['CANDIDATE_PINS']['root.ext4'][1:]})):
+            self.assertEqual(tool.missing_pins(), [])
+
+    def test_unfilled_pins_still_refuse(self):
+        unfilled = {name: (dict.fromkeys(value, tool.PLACEHOLDER) if isinstance(value, dict) else tool.PLACEHOLDER)
+                    for name, value in FILLED.items()}
+        with filled(**unfilled):
+            missing = tool.missing_pins()
+            for name in ('RELEASE_VERSION', 'RELEASE_DIR_NAME', 'RELEASE_ARCHIVE_SHA', 'RELEASE_MANIFEST_SHA', 'RELEASE_COMPANION_SHA',
+                         'RELEASE_KEY_ID', 'GUEST_AGENT_SHA', 'CANDIDATE_NAME'):
+                self.assertIn(name, missing)
+            for name in FILLED['RELEASE_PINS']:
+                self.assertIn('RELEASE_PINS[%s]' % name, missing)
+            for name in FILLED['CANDIDATE_PINS']:
+                self.assertIn('CANDIDATE_PINS[%s]' % name, missing)
+            with self.assertRaisesRegex(tool.Refused, 'pins not filled'):
+                tool.require_pins()
         self.assertEqual(tool.PLACEHOLDER, '<pinned at merge>')
-        with self.assertRaisesRegex(tool.Refused, 'pins not filled'):
-            tool.require_pins()
 
     def test_filled_pins_pass_and_each_malformed_value_is_named(self):
         with filled():
@@ -184,6 +380,8 @@ class PinTests(unittest.TestCase):
             self.assertEqual(tool.missing_pins(), ['CANDIDATE_PINS[root.ext4]'])
 
     def test_every_mutating_or_reviewing_command_refuses_unfilled_pins_before_any_host_change(self):
+        unfilled = {name: (dict.fromkeys(value, tool.PLACEHOLDER) if isinstance(value, dict) else tool.PLACEHOLDER)
+                    for name, value in FILLED.items()}
         argvs = (['data-fs'], ['route-account', '--public-key-file', '/nonexistent'], ['cp-prepare'], ['cp-start'],
                  ['node-prepare', '--reserved-node-id', 'a' * 32, '--ticket-file', '/nonexistent'], ['plan-review'],
                  ['apply-verify', '--attempt', 'apply', '--result-file', '/nonexistent'])
@@ -191,7 +389,7 @@ class PinTests(unittest.TestCase):
             with sandbox():
                 host = FakeHost()
                 err = io.StringIO()
-                with mock.patch.object(tool, 'run', host), contextlib.redirect_stderr(err):
+                with filled(**unfilled), mock.patch.object(tool, 'run', host), contextlib.redirect_stderr(err):
                     self.assertEqual(tool.main(argv), 2, argv)
                 self.assertIn('pins not filled', json.loads(err.getvalue())['refused'])
                 self.assertEqual(host.calls, [])
@@ -402,8 +600,9 @@ class ConfigTests(unittest.TestCase):
             self.assertNotIn('publication', services)
             with self.assertRaisesRegex(tool.Refused, 'release A node-agent'):
                 tool.services_config('2' * 64)
-        with self.assertRaisesRegex(tool.Refused, 'node-agent pin missing'):
-            tool.retirement_policy()
+        with filled(RELEASE_PINS=dict(FILLED['RELEASE_PINS'], **{'bin/node-agent': tool.PLACEHOLDER})):
+            with self.assertRaisesRegex(tool.Refused, 'node-agent pin missing'):
+                tool.retirement_policy()
 
     def test_services_config_fields_exist_in_strict_go_config(self):
         plan = go('internal/serviceinstall/plan.go')
@@ -695,9 +894,9 @@ class DataFsVerifyTests(unittest.TestCase):
                     tool.verify_data_fs()
 
 
-def candidate_fixture(root, manifest=None):
+def candidate_fixture(root, manifest=None, name=None):
     """A pinned source candidate under LINUX_IMAGES; returns the pins to patch."""
-    candidate = tool.LINUX_IMAGES / FILLED['CANDIDATE_NAME']
+    candidate = tool.LINUX_IMAGES / (name or FILLED['CANDIDATE_NAME'])
     candidate.mkdir(parents=True, mode=0o700)
     files = {'root.ext4': b'root' * 1000, 'data.ext4': b'data' * 500, 'guest-agent': b'agent'}
     for name, data in files.items():
@@ -1391,7 +1590,7 @@ class JournalTests(unittest.TestCase):
                     mock.patch.object(Path, 'iterdir', return_value=iter([])), \
                     mock.patch('os.statvfs', return_value=mock.Mock(f_bavail=1, f_frsize=4096)), contextlib.redirect_stdout(io.StringIO()):
                 out = tool.preflight(mock.Mock())
-            self.assertIn('CANDIDATE_NAME', out['pins_missing'])
+            self.assertEqual(out['pins_missing'], [])
             self.assertFalse(out['lab_image_fits'])
             self.assertEqual(out['lab_image_bytes'], 65536 << 20)
             self.assertEqual(out['chain_peak_mib'], 25472)

@@ -525,9 +525,9 @@ one is missing. None has a default.
 | **M5-H4** | Approval (**amended 19 November**: option D of the [G4 design note](m5-g4-predecessor-fault.md), chosen by the user) of the injected predecessor fault: a temporary XFS project quota on exactly the machine's fleet directory `<workspace>/fleet/<OWNER>` on the G3 lab filesystem. `fault-quota-set.sh` sets that one directory's project ID to 46104 with `PROJINHERIT` and a project hard limit of half the resume's `memory_mib + disk_mib + 64`, right before F.3; `fault-quota-clear.sh` removes the limit and restores the directory's recorded project ID and flags byte for byte right after F.3. Nothing else on the filesystem, and no file or record of the product, is changed | F.2, F.3 | `approve` in writing |
 | **M5-H5** | Approval of each gap PR (G2–G11b, G14) and of each lab window: W1 (B, releases and candidate), W2 (D, install), W3 (E–G, source checkpoint, fault, retirement, disposal), W4 (H, handoff), W5 (I–K, transition to cleanup), W6 (M, teardown) | each window | review approvals; window approval in the task brief, naming the window (W5's also names the G14 driver's `launch_allowance_s`, [rules](#the-g14-driver)) |
 | **M5-H6** | Go-ahead for each **irreversible** step, in writing: (a) the faulted resume (F.3; the claim is durable, so the checkpoint can never resume ordinarily again, only through retirement); (b) the retirement of the claimed attempt (F.4; the attempt can never resume); (c) the disposal of the retired attempt (F.5); (d) the handoff (H.2; helper A's process and cgroup end; recovery stops being automatic once node admission may have reopened); (e) the transition chain I.2–I.5 including the admission (I.4; from here the node's root holds two generations and cannot be reboot-retired, see [below](#why-lab02-must-not-reboot)) — given **once, before I.2**, for the whole chain, because waiting for a human at I.4 does not fit the [timing](#timing-of-i2i5); the driver stops without retry on any failed check, and a stop after I.4 but before I.5 obtained a launch grant is settled only by `checkpoint-transition-cancel` ([G18](#gap-list-prerequisite-prs-in-order)), which needs its own `go` under this item ([G18](#gap-list-prerequisite-prs-in-order)); that `go` also covers its one discard delivery ([after a G18 cancellation](#after-a-g18-cancellation)), and no chain follows a cancel in this run; (f) the collection of the old capture (K.2; deletes the source capture); (g) the final cleanup (K.3; fences the machine to deleted); (h) the r4 teardown apply (M), after its plan review | F.3, F.4, F.5, H.2, before I.2, K.2, K.3, M | `go` per step, at the step (except (e)) |
-| **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown | M | as in fresh-cycle H1 |
-| **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump | M | `keep` or `drop` |
-| **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no purge tool, as in fresh-cycle H3) | after M | `retain`, `purge` or "not decided" |
+| **M5-H7** | End of run: the node identity: `revoke` (with the raw `vmctl user node-revoke` of the [teardown runbook](m3-lab02-teardown.md)) or `not-revoked` (with the decision record) before teardown. **Decided 22 November (coordinator, under the user's delegation): `revoke`** ([W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)) | M | as in fresh-cycle H1 |
+| **M5-H8** | End of run: the database `ac_m3_*`/`ac_m5_*` of this install: `keep` or `drop` after the verified dump. **Decided 22 November (coordinator, under the user's delegation): `drop` after the verified dump** | M | `keep` or `drop` |
+| **M5-H9** | End of run: the archived secrets in the teardown anchors: `retain` or `purge` (there is still no M5 purge tool; H3′'s `lab-m3-purge` binds only the 19 November anchors). **Decided 22 November (coordinator, under the user's delegation): archive, then purge** with a separate reviewed tool after M.6 | after M | `retain`, `purge` or "not decided" |
 | **M5-H10** | Node `relay_project_percent` (recommended `50`, as fresh-cycle H5). **Decided: `50`** (G3 writes it explicitly) | G3 | an integer |
 | **M5-H11** | Where the G3 lab image lives. **Decided 20 November: no new host disk**. The fully allocated image is `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs` on lab02's existing data XFS (89,058 MiB free; the image plus the 16 GiB floor need 81,920; [fit](#g3-lab02-fit)). This replaces the 19 November "new host disk of about 80 GiB" (not used) | before W2 (D.1a) | decided |
 
@@ -2113,16 +2113,37 @@ review. It runs on the **same boot** as I.4.
 
 r4 is `cmd/lab-m5-teardown` over `internal/m3teardown` with the M5 installation
 `InstallM520261120` (`internal/m3teardown/m5.go`); `lab-m3-teardown` (r3) and
-its 18/19 November bindings are unchanged (their suites pass unchanged). **Its
-installation values are synthetic** (the G3 tool's expected shape, frozen in
-`internal/m3teardown/testdata/install-m5-synthetic`): `M5.Synthetic` is true
-and `plan` refuses before it creates anything. The **r4 pin PR** after W5
-replaces every value marked `SYNTHETIC` from the evidence (D receipts and
-journal hash, the CP account and forwarding IDs, release A/B and candidate
-pins, the loop device and mount ID, the delivery/handoff stages, `WORK`,
-`CONFIG_SHA` and the H.2 receipt hash, the three target hashes, the proof's G4 record (W3b's settled record, `FaultSettled`, already holds observed values),
-the transition row counts of the run), the frozen tool copies, sets
-`Synthetic` false, then M.1 builds the binary from that merge.
+its 18/19 November bindings are unchanged (their suites pass unchanged,
+`TestM3LayoutMatchesPreLayoutBase` byte-identical). **Its W2 and W3/W3b values
+are the observed ones** (the r4 pin draft, 22 November): the install day,
+window, command starts and five full receipt hashes, node, database, role,
+tool, key, release A/B, candidate and image pins, the loop device and the
+mount IDs (lab `62`, data XFS `46` on `253:16`, now bound at plan and at
+every lab guard before the unmount: a mount ID is fixed for the life of a
+mount and changes only by unmount and mount or by a reboot; the data XFS cannot
+be unmounted while the loop device holds the image, the lab filesystem is
+remounted by no step, and r4 is bound to boot `d7a1d856…`, so a different ID
+on this boot means an unreviewed change and refuses as an escalation, never
+an acceptance; both payloads and r4 read `/proc/self/mountinfo` in the same
+host mount namespace as `data-fs` did, through QGA), the
+delivery stage `/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261121` and W3b's
+settled G4 record. The frozen tool copies in
+`internal/m3teardown/testdata/install-m5-20261121` are the bytes that ran
+(`273c19d5…`, the test file at its pin `dc544891…`). **The values only W3c,
+W4 and W5 give are pending**: `M5.Pending` lists them, each holds a
+recognisable stand-in, and `plan` and `apply` both refuse before they touch
+the host or the state directory while the list is not empty ("still
+pending"); independently, both refuse while any field still holds a stand-in
+("still hold stand-ins"), so emptying `M5.Pending` without filling a value
+refuses at run time too (`m5Unpinned`; the tests below are not a gate before
+M.1). The **r4 pin PR** after W5 fills
+them by the [checklist](#r4-pin-pr-checklist), empties `M5.Pending`, then
+M.1 builds the binary from that merge. Tests bind this:
+`TestM5PendingValuesAreTheOnlyStandIns` (every pending field holds a
+stand-in, no other field does, no synthetic draft value is left),
+`TestM5RecordedValues` (every recorded value is stated verbatim in the W2 or
+W3b report), `TestM5InstallInputsAreFrozen` (the frozen copies equal the
+committed pinned files) and `TestM5PinChecklistNamesEveryPendingValue`.
 
 What r4 adds to r3, in apply order (steps `00`–`08` as r3; the lab steps run
 after the database step and before any rename):
@@ -2174,9 +2195,9 @@ payload. The journal is still bound three ways, all of which r4 already does:
 - **Plan review.** The manifest records the full hash, the line count and the
   first and last times, and M5-H6(h) is given against that `manifest_sha256`.
 
-So the pin PR sets:
-- `Day` `2026-11-21`, with `JournalFrom`/`JournalTo` a window around
-  10:46:07–10:49:11Z, for example `10:46:00`–`10:50:00`;
+So the pin sets (**done in the r4 pin draft**, `TestM5RecordedValues`):
+- `Day` `2026-11-21`, with `JournalFrom`/`JournalTo` `10:46:00`–`10:50:00`
+  around 10:46:07–10:49:11Z;
 - the five W2 `CommandStarts` and the five full receipt hashes;
 - `JournalPrefix` `""`.
 
@@ -2192,15 +2213,134 @@ give. `ToolTestSHA256`: W2 uploaded only the tool and the key, so the test file
 is absent from `ToolDir`. r4's rule for it is already `Optional`
 (`internal/m3teardown/shape.go`: an absent file passes, and a present file must
 equal the pin). The pin PR keeps `ToolTestSHA256` at the G3 test's pin
-`dc544891…` (the frozen copy in `testdata/install-m5-synthetic` must match it)
+`dc544891…` (the frozen copy in `testdata/install-m5-20261121` matches it)
 and changes no rule.
+
+#### Expected database counts (r4 `Transition`)
+
+r4 requires the CP database's `TransitionState` (one REPEATABLE READ snapshot,
+`internal/m3teardown/m5_host.go`) to equal the pinned counts exactly, and
+independently every open-row count to be 0 and no G18 cancellation. The rows
+are counted over the whole database `ac_m5_bb603515607b`, so they include
+W3b's machine. What each step inserts (`internal/machines`):
+
+| Count | After a successful W5 | Rows |
+| --- | --- | --- |
+| `checkpoints` | **3** | W3b's `bd04633b…` (E.4; `retired` by W3c's S.3 checkpoint-delete, observed `settle-4`), W3c's source `077b6672…` (E.4), the successor (K.1 suspend, `checkpoint.go:212`) |
+| `resume_attempts` | **4** | W3b's launched `1e58894a…`; W3c's F.3 resume `6985f424…`; the I.4 admission (it inserts the transition's resume attempt, `checkpoint_transition_admission.go:188`); the K.1 ordinary resume |
+| `resume_retirements` | **1** | F.4: W3c's `bab47c9f…` (admitted, not yet executed) |
+| `resume_disposals` | **1** | F.5 |
+| `ordinary_resume_disposals` | 0 | only ordinary recovery inserts one |
+| `transition_attempts` | **1** | I.4 |
+| `lifecycle_collection` / `_cleanup` / `_other` | **1 / 1 / 0** | K.2, K.3; terminal, ambiguous and disposal families only on failure paths |
+| `preparations` | **1** | I.2; **one more per earlier chain** that reached the CP prepare and stopped before admission (`before_admission`, rerun after review) |
+| every open count, `transition_cancellations`, `incarnations_transition_canceled` | 0 | r4 refuses any other value whatever the pin says |
+
+These are `m5SuccessTransition` in `internal/m3teardown/m5.go`, which the
+spec holds while `M5.Transition` is pending; #537's `Checkpoints: 3,
+ResumeAttempts: 4` are right for this path. They assume W3c's F.4 escalation
+completes the **same** retirement `bab47c9f…` (a reviewed recovery delivery of
+the same operation inserts no row) and then F.5. If the escalation instead
+needs a second retirement admission, `resume_retirements` is 2 (and every
+retirement must still be complete). If it abandons `077b6672…` and reruns from
+E with a new machine (a W3d), each rerun adds a checkpoint and an F.3 attempt
+(and its retirement and disposal if it gets that far), and the abandoned
+record moves from `FaultCheckpoint` to `FaultSettled`. The pin PR copies the
+**observed** counts from the K.4 `observe-holds.sh` and the CP; any
+difference from this table is a finding the PR explains, not a value copied
+silently.
+
+**If W5 ends on a G18 cancel** ([after a G18
+cancellation](#after-a-g18-cancellation)), the database holds:
+`checkpoints` 2 (W3c's source `resume_retryable`, so `checkpoints_not_retired`
+1), `resume_attempts` 3 (the canceled admission's attempt row stays), one
+retirement and one disposal, `transition_attempts` 1 with
+`transition_attempts_incomplete` 1 (0068 never completes it), `preparations` ≥ 1,
+`transition_cancellations` 1, `incarnations_transition_canceled` 1 (when the
+admission had created its incarnation), no lifecycle row. r4 refuses at plan,
+first, with "teardown after checkpoint-transition-cancel is outside r4: stop and
+escalate" (`transitionCanceled`, before any r3 check and whatever the pin
+says); no pin can change that, M5-H6(h) is not given, and the teardown is its
+own reviewed decision. The r4 pin PR is then not made in this form. The same
+holds for a run settled through an I.5 failure family: plan may pass the
+counts, but step 02 refuses the helper's exit status 1 (escalation).
+
+#### r4 pin PR checklist
+
+After W5 passes K.4 (and before W6), one PR against the integration branch.
+Every value below is copied from the window's evidence; nothing is typed from
+memory. `TestM5PendingValuesAreTheOnlyStandIns` fails until each one is
+filled and its `M5.Pending` entry removed, and passes again only when
+`M5.Pending` is empty and no stand-in is left.
+
+1. **W3c (F.2/F.3, the escalation's outcome).** `M5.FaultCheckpoint` and
+   `M5.FaultOwner`: line 3 of the proof's `fault-quota-set.sh MODE=apply`
+   output (`checkpoint=`, `owner=`). W3c observed `077b6672858411256e5e3d12f378115d`
+   / `a65ea46dedfccf296f11b17457b31699`, cleared at 21:43:55Z (`record=cleared`,
+   `project_46104=absent`). Use it if the F.4 escalation keeps that
+   checkpoint as the proof's; if a rerun from E made a new record, that one is
+   the proof's and `077b6672…`/`a65ea46d…` is appended to `M5.FaultSettled`
+   (its `fault-cleared` output must show `record=cleared`).
+2. **W4 (H.1/H.2).** `M5.HandoffStage`: `/opt/agents-cloud-lab/m5-handoff-407fc408-<DAY>`
+   as `handoff-stage.sh WHAT=dir` printed it; `M5.HandoffWork`: the `WORK=`
+   of the H.2 run (`handoff` in H.2; the draft's stand-in `h2` is not it);
+   `M5.HandoffConfigSHA256`: `handoff_config_sha256` (`CONFIG_SHA`) from
+   `WHAT=seal`; `M5.TargetNodeUnitSHA256` (`NODE_UNIT_B`),
+   `M5.TargetHelperUnitSHA256` and `M5.TargetPreflightSHA256`: the target
+   hashes `WHAT=seal` printed; `M5.HandoffReceiptSHA256`: the SHA-256 of
+   `runs/<WORK>/handoff.json` (`receipt_stage=completed`). Check that the
+   receipt names `HelperA` `d9784ab0…` and `HelperB` `b2aab4a4…` (both already
+   pinned) and that `HandoffToolSHA256` is still `407fc408…`.
+3. **W5 (I–K).** `M5.Transition`: the observed counts (the table above). If
+   they equal `m5SuccessTransition`, keep it; otherwise write the observed
+   struct and explain each difference in the PR.
+4. Remove every filled entry from `M5.Pending` (it ends empty), and the
+   `standIn`/`standInPath` calls with them. Update
+   `testdata/install-m5-20261121/README.md` (it must no longer describe
+   pending values) and the M.0 text above.
+5. Add the window reports the values came from to `TestM5RecordedValues`
+   (W3c, W4, W5), as the W2 and W3b reports are.
+6. Run the r4 suites in the release container as root (not privileged):
+   `go test -count=1 ./internal/m3teardown ./cmd/lab-m5-teardown ./cmd/lab-m3-teardown`
+   (r2/r3 unchanged: `TestM3LayoutMatchesPreLayoutBase`), and
+   `python3 -m unittest test_m5_lab02_teardown` in `scripts/lab`.
+7. **Pins.** The five G10 rows stay `<pinned at merge>` in this PR: the
+   binary's hash depends on the merge. After the merge, M.1 builds it twice;
+   a pins PR then fills `TEARDOWN_SHA` in `teardown-stage.sh` and
+   `teardown-run.sh` (one value) and the five rows from the merged bytes.
+   `teardown-observe.sh` and `test_m5_lab02_teardown.py` change only if the
+   pin PR changed them.
+
+Nothing else changes: `Name`, `Stage` and the data anchor keep r4's own
+`20261120` identifiers (they name no install fact, and the G10 payloads use
+them), and no rule changes.
+
+#### W6 end-of-run decisions (M5-H7, M5-H8, M5-H9)
+
+**Decided by the coordinator under the user's 2026-11-22 delegation** (take
+the best option on M5 approvals and go-aheads instead of waiting), following
+the M3 fresh-cycle precedent (H1 `revoked`, the database dropped after the
+verified dump, H3′ archive then purge). They are recorded here before W6; the
+W6 report quotes them verbatim. r4 still has no defaults: each value is
+passed explicitly in the payload, and an empty or other value refuses.
+
+| Input | Decision | How it runs |
+| --- | --- | --- |
+| **M5-H7** | **revoke** | After K.4 and before M.3, over the W6 tunnel as the administrator, exactly once: `"$V" user node-revoke "${C[@]}" "${A[@]}" --node d4d897aca240313ebe2c3c7a0cba4947 --confirm d4d897aca240313ebe2c3c7a0cba4947 > "$E/node-revoke.json"`, then `"$V" user nodes "${C[@]}" "${A[@]}" > "$E/nodes-revoked.json"` (`Revoked`). The node agent exits 77 (#472); `observe-state.sh` shows the node unit `inactive/dead`. M.3 passes `REVOCATION=revoked`; r4's plan requires `Result=success`, `ExecMainStatus=77`, `NRestarts=0` and `revoked.json` naming the node |
+| **M5-H8** | **drop after a verified dump** | M.3 passes `DATABASE=drop`. r4's step 07 writes the custom-format dump through an owned partial, verifies its table of contents against the plan's catalog and only then drops the database and role (step 08); the dump stays in `<Stage>/state/database.dump` (root-only), and M.6's `teardown-observe.sh` must show it readable (`DUMP_UNREADABLE` absent) and no `ac_m5_%` database |
+| **M5-H9** | **archive, then purge** | r4 archives (the anchors and `lab-fs`) and purges nothing; its receipt says so. The purge of the archived secrets (node identity key and certificate, server CA key, execution key, database URL, the bootstrap token and session profiles in `$P`) is a **separate reviewed tool after M.6**, as H3′ was for the 19 November installation (`cmd/lab-m3-purge`, PR #481): a follow-up PR binds the `m5-20261120` anchors and the receipt, with its own pins and lab send. Until it runs, the anchors stay root `0700` as r4 left them |
+
+M5-H6(h), the apply go-ahead, is not decided in advance: it is given at M.4
+against the reviewed `manifest_sha256`, and never after a G18 cancel or an
+I.5 failure-family settlement.
 
 Crash and resume: every lab step has an intent and a completion record; a
 rerun of `apply` resumes from the recorded state and never repeats the
 unmount or the detach (tested at every lab fault point, including after the unmount and after each directory removal). A completed apply
 rerun only re-verifies; a second `plan` refuses (one-run).
 
-Human inputs (explicit, none defaulted): **M5-H7** `REVOCATION=revoked` (after
+Human inputs (explicit, none defaulted in r4; the coordinator's decisions
+are [above](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): **M5-H7** `REVOCATION=revoked` (after
 the raw `vmctl user node-revoke`) or `not-reached` (with the staged decision
 record, `WHAT=decision`); **M5-H8** `DATABASE=keep|drop` (r4 has no default: the binary and `Plan` refuse an empty value, not only the payload);
 **M5-H9** the archived secrets (the node identity key and the CP secrets are
@@ -2233,7 +2373,7 @@ built from any other commit is refused by both payloads.
 | Step | Payload | Pass |
 | --- | --- | --- |
 | M.2 | `teardown-stage.sh WHAT=dirs`, upload the binary, `WHAT=binary` (and `WHAT=decision` only for `not-reached`) | root `0500` single-link binary, pin `OK` |
-| M.3 | `teardown-run.sh ACTION=plan REVOCATION=… DATABASE=…` | the allowlist, then the plan JSON with `manifest_sha256` and its `m5` section; review it against the table above |
+| M.3 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop` (the W6 decisions) | the allowlist, then the plan JSON with `manifest_sha256` and its `m5` section; review it against the table above |
 | M.4 | M5-H6(h) | written go-ahead naming `manifest_sha256` |
 | M.5 | `teardown-run.sh ACTION=apply MANIFEST_SHA=…` | the receipt, `m5.lab_fs_unmounted`/`loop_detached`/`image_removed` true, freed bytes ≥ image − 256 MiB |
 | M.6 | `teardown-observe.sh DB=… CP_ID=… FREE_BEFORE=…` (read-only) | `absent_failures=0`, no mount, no loop for the image, `fstab_clean`, `data_free_bytes` back, anchors root `0700` with `lab-fs`, parent comparison equal |
@@ -2336,7 +2476,7 @@ window that needs it.
 | **G7** | **Done in #492 (merged `57c0f8f1`), pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); `handoff-stage.sh` last changed in #501 (merged `21ef7ca9`).** Payloads `scripts/lab/m5_lab02/delivery-stage.sh` (F.0), `deliver.sh` (F.4, F.5, I.2, I.3, I.5, K.2, K.3 and the settlement phases), `handoff-stage.sh` (H.1) and `handoff-run.sh` (H.2, `MODE=recover` for the reviewed `--recover`). Their stable CLI, which G14 calls, is in `scripts/lab/m5_lab02/DELIVERY.md`. Each mutating payload checks the sealed tool (and the handoff config) hash right before it runs it, refuses a rerun, requires the step's M5-H6 token in `GATE` (`h6b`, `h6c`, `h6d`, `h6e`, `h6f`, `h6g`; `settle` for the settlement phases; `recover`), prints no secret, and parses under bash 3.2. Both wrappers now import only the standard library (six helpers copied from `persistent_user_workflow.py`, kept equal by a parity test), so each file is its own closure and runs as `python3 -I -B`. **First real-systemd qualification** (`scripts/lab/run_m5_delivery_systemd.sh`, systemd 257, a disposable privileged container, the installer's own units through `TestM5DeliveryUnitGoldensAreInstallerOutput`, a fake node-agent A/B). It found and fixed five defects that fake-systemd tests could not show: (1) a successful oneshot with `RemainAfterExit=no` is garbage-collected and its exit reads as 0, so every successful delivery waited 780 s and was retained as uncertain. The override now uses `RemainAfterExit=yes`, and the wrapper stops only the recorded, completed oneshot. (2) `LoadCredential` prints as `[unprintable]`, so the evidence delivery (I.2) always refused. It is now compared in typed D-Bus form. (3) A `Type=simple` start returns before exec, so the executable check after restoring the daemon (and after the handoff's target start) raced `systemd-executor`. Both now wait a bounded time. (4) The handoff wrote the target node-agent through the caller's umask: under `umask 077` it was `0500`, so UID 61002 failed with 203/EXEC **after admission reopened**. The mode is now set explicitly. (5) With the node unit loaded (for example enabled), `StartLimitBurst=5`/300 s survives `daemon-reload` on systemd 255 and 257 alike (probed on both), and every delivery starts the unit twice, so the I chain's third daemon restore would hit `start-limit-hit`. The wrapper now runs `reset-failed` before each start it issues. Delivery wall time in the container was 0.55–0.78 s with a fake CLI; W3 still measures it on lab02 (`delivery_wall_ms`). **Review** (same PR): the reset must not hide a crash loop, so the wrapper refuses a node daemon with `NRestarts` ≠ 0 before any change (an explicit start or `reset-failed` sets it to 0 and each automatic restart increments it; probed on 255.4 and 257.13), and a restored daemon must still be the same process 2 s after exec; a pass (`tool_exit=0`) now also requires the node's typed receipt for exactly the request (`node_receipt=typed`, `delivery_pass=true`; otherwise exit 4); the parity test binds every module-level name the copied helpers use; and the real-systemd suite also runs on systemd 255 (`M5_SYSTEMD_IMAGE=ubuntu:24.04`; 9/9, 6/6 and 9/9 on 255.4 and 257.13). With the 2 s settle check, container delivery wall time is 2.7–3.0 s | F.4 | W3 |
 | **G8** | **Built in #485 (merged `6d8bfac9`), pin in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b):** `scripts/lab/m5_continuity.py` with `test_m5_continuity.py`; `verify` added for a single probe; the review added the answered-challenge history (the later probe must have answered the earlier probe's challenge, which the counter cannot show after a restore of an older memory image); continuity semantics kept equal to `managed_checkpoint_fixture.validate_continuity` by a parity test instead of a shared module, so the tool stays one `python3 -I` file with no sibling import. Original scope: `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
 | **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read, without side effect, by an `init` in the marker file, which package initialization runs before `main`; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged. **Status:** REV_T = `da88244332e20f834b4cbbe00158454df8918a09` (parent `REV_S`), PR [#511](https://github.com/ccycv/agents-cloud/pull/511) (review only, do not merge before W1); unsigned lab-host build: only `node-agent` differs, by the marker alone; audit doc [m5-helper-pair-audit.md](m5-helper-pair-audit.md) part 1 written; part 2 (Pending B.2) filled by W1 ([W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md)): signed `HELPER_A` `d9784ab0…8a8b`, `HELPER_B` `b2aab4a4…f4b9`, `manifest_cmp=0`, C.2 passed for both releases. **`audit_evidence_sha256` = `ee2eec9e8a88be2edc4a0fedc41e8ad0c711a7749255a7f4a17e4be9b583ac12`**, the SHA-256 of the audit document at commit `0851bf73e3246c8a9ff11e2cbbc5a3adc48b4c86` (`git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`; recompute if review changes the file). M5-H2 is open | B | W1 |
-| **G10** | **Built (G10 PR, values synthetic until the r4 pin PR after W5; [M.0](#m0-r4-as-built-g10)).** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
+| **G10** | **Built (G10 PR); W2/W3b values filled by the r4 pin draft (22 November), the W3c/W4/W5 values pending (`M5.Pending`) until the r4 pin PR after W5 ([checklist](#r4-pin-pr-checklist)); the five G10 pin rows stay `<pinned at merge>` until M.1 ([M.0](#m0-r4-as-built-g10)).** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11a** | **Done in #523 (merged `170dcd47`), pins in the [pins table](#pins-of-the-committed-m5-files)**; `test_m5_g11a_pins.py` checks them. Split from G11 after W1 stopped before its first lab02 step ([W1 report](../reports/m5-lab02-w1-2026-11-21.md)). (1) `scripts/lab/m5_lab02/release-verify.sh`: the fresh-cycle C.2 payload with the version as a composed input `VER` (`v0.0.0-lab+m5.$REL`, or `+m3.`), since the fresh-cycle payload hardcodes `+m3.` and refuses the M5 releases; same stage `release-m3-<REV8>-<DAY>`; the fresh-cycle payload and its pin are unchanged. (2) `scripts/lab/m5_manifest_compare.py`: the B.2 compare, byte-equal to the listing W1 ran (`ae2a82ed…`). Tests `test_m5_lab02_release_verify.py` (bash 3.2 parse, value refusals, the body is the M3 body plus the version input, relocated-root fakes, and the real W1 builds through the payload and the Mac `vmctl`) and `test_m5_manifest_compare.py` (W1's output reproduced on the real W1 builds; extra differing file, changed guest agent, non-normalizable SBOM difference refused). Its own pins PR (as #502/#514) filled the four G11a rows | W1 cannot pass B.2 without both | W1 (rerun) |
 | **G11b** | **Done in #528 (pins at `f908f4c5`, the G3 pin PR's merge); the six rows the W3 E.4 stop fixes changed re-pinned at `8945e4ac` (#533's merge) by its pins PR; the three rows the F.3 clear-gate revision changed re-pinned at `b43d2180` (#537's merge) by its pins PR.** M5 pins PR after W1: filled every remaining `<pinned at merge>` row of the pins table with merged hashes (the old G11 scope, less the compare script, which G11a commits), except the five G10 rows, which the r4 pin PR fills after W5 (M.1); `test_m5_g11b_pins.py` checks them | all windows | W2 |
 | **G12** | **Review done in PR #510 ([review](m5-rev-s-review.md)), verdict APPROVE WITH CONDITIONS** for `REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c` (merge of #505): all required merges present; no product safety defect. Conditions: test-only PR #508 (stale cgroup parity test R1, owner-lock guard R1b, characterization tests) before W1, (merged a315c42f, before #510 a5981264), and a runbook revision before W5 (R2 stale node record after a G18 cancel, R3 teardown after a G18 cancel is outside r4, R4 one rule for a new chain, O1 preparation expiry): **done in PR #516** ([W5 cancel-path revision](#w5-cancel-path-revision-20-november); r4 refuses any G18 cancellation and any open row, the driver refuses a new chain once the vmctl profile holds a transition request, O2 `observe-holds.sh` cancellations). M5-H1 stays open: #138 `update` or `close` (both drafted in the review). Original scope: frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |

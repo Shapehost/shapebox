@@ -218,7 +218,8 @@ func m5CheckReceipts(dataFS, node []byte, dataFSSHA string) (*m5DataFSReceipt, e
 		d.Persistent || d.FstabEntry || d.DiscardMaxBytes != 0 || d.DataDir != labMount() || d.Workspace != labMount()+"/workspace" ||
 		d.SourceCandidate != m5Candidate() || !reflect.DeepEqual(d.LabImages, wantImages) || d.Journal != InstallJournal ||
 		d.ImageFilesystem.MountPoint != DataRoot || d.ImageFilesystem.Source != s.SharedSource || d.ImageFilesystem.FSType != "xfs" ||
-		!strings.Contains(strings.Join(d.SuperOptions, ","), "prjquota") || d.MountID == "" {
+		!strings.Contains(strings.Join(d.SuperOptions, ","), "prjquota") || d.MountID != s.LabMountID ||
+		d.ImageFilesystem.MountID != s.DataMountID || d.ImageFilesystem.Device != s.DataDevice {
 		return nil, errors.New("data-fs receipt differs from the installation")
 	}
 	var n m5NodePrepare

@@ -38,6 +38,11 @@ func TestM5TeardownEndToEnd(t *testing.T) {
 	if r.M5 == nil || !r.M5.Unmounted || !r.M5.LoopDetached || !r.M5.ImageRemoved || r.M5.HelperClose != "clean" || !r.M5.RevokedMarker {
 		t.Fatalf("receipt %+v", r.M5)
 	}
+	// M5-H9 is decided outside r4 (runbook M, W6 end-of-run decisions): the
+	// receipt states only that r4 purged nothing.
+	if !strings.Contains(r.M5.SecretPurge, "r4 purges nothing") {
+		t.Fatalf("secret purge %q", r.M5.SecretPurge)
+	}
 	if r.M5.DataFreeAfter-r.M5.DataFreeBefore != uint64(mf.spec.ImageBytes) || r.M5.LabArchive.Files == 0 {
 		t.Fatalf("free %d -> %d, archive %+v", r.M5.DataFreeBefore, r.M5.DataFreeAfter, r.M5.LabArchive)
 	}
@@ -103,7 +108,9 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 		edit func(mf *m5Fixture)
 		want string
 	}{
-		{"synthetic values", func(mf *m5Fixture) { mf.spec.Synthetic = true }, "synthetic"},
+		{"pending values", func(mf *m5Fixture) {
+			mf.spec.Pending = []PendingValue{{"M5.Transition", "W5 I-K", "test"}}
+		}, "still pending (M5.Transition)"},
 		{"after a reboot", func(mf *m5Fixture) { mf.host.lab.mounted, mf.host.lab.attached = false, false }, "rebooted"},
 		{"lab filesystem not mounted", func(mf *m5Fixture) { mf.host.lab.mounted = false }, "exactly the lab filesystem"},
 		{"nested mount", func(mf *m5Fixture) { mf.host.lab.nested = []string{labMount() + "/workspace/x"} }, "exactly the lab filesystem"},
@@ -125,6 +132,24 @@ func TestM5PlanRefusesLookAlikes(t *testing.T) {
 			mf.receipts["data-fs"]["boot_id"] = "00000000-0000-0000-0000-000000000000"
 			mf.writeReceipt("data-fs")
 		}, "data-fs receipt differs"},
+		// W2's mount IDs are pinned (lab 62, data XFS 46 on 253:16): a
+		// receipt and live mount that agree with each other but not with the
+		// pin are another installation's.
+		{"data-fs receipt and lab mount at another mount id", func(mf *m5Fixture) {
+			mf.receipts["data-fs"]["mount_id"] = "63"
+			mf.host.lab.mountID = "63"
+			mf.writeReceipt("data-fs")
+		}, "data-fs receipt differs"},
+		{"data-fs receipt data XFS at another mount id", func(mf *m5Fixture) {
+			mf.receipts["data-fs"]["image_filesystem"] = map[string]string{"mount_point": DataRoot, "mount_id": "47", "device": mf.spec.DataDevice, "source": mf.spec.SharedSource, "fstype": "xfs"}
+			mf.writeReceipt("data-fs")
+		}, "data-fs receipt differs"},
+		{"data-fs receipt data XFS on another device", func(mf *m5Fixture) {
+			mf.receipts["data-fs"]["image_filesystem"] = map[string]string{"mount_point": DataRoot, "mount_id": mf.spec.DataMountID, "device": "253:17", "source": mf.spec.SharedSource, "fstype": "xfs"}
+			mf.writeReceipt("data-fs")
+		}, "data-fs receipt differs"},
+		{"live data XFS at another mount id", func(mf *m5Fixture) { mf.host.lab.dataMountID = "47" }, "data-fs mount ID and device"},
+		{"live data XFS on another device", func(mf *m5Fixture) { mf.host.lab.dataDevice = "253:17" }, "data-fs mount ID and device"},
 		{"data-fs receipt with an unknown key", func(mf *m5Fixture) {
 			mf.receipts["data-fs"]["extra"] = true
 			mf.writeReceipt("data-fs")
@@ -735,6 +760,38 @@ func TestM5LabStepsRefuse(t *testing.T) {
 		r, _ := mf.env.fileRecord(StateDir+"/"+manifestName, mf.env.rootOnly())
 		if _, err := mf.apply(r.SHA256); err == nil || !strings.Contains(err.Error(), "manifest M5 binding differs") {
 			t.Fatalf("apply: %v", err)
+		}
+	})
+	t.Run("manifest moved to another lab mount id refused", func(t *testing.T) {
+		// A manifest whose data-fs receipt and lab mount agree with each
+		// other but not with W2's pinned mount ID 62.
+		mf := newM5Fixture(t)
+		mf.mustPlan()
+		var m Manifest
+		mf.env.readPrivate(StateDir+"/"+manifestName, &m)
+		if m.M5.DataFS.MountID != mf.spec.LabMountID || m.M5.LabMount.MountID != mf.spec.LabMountID {
+			t.Fatalf("plan bound mount %s/%s", m.M5.DataFS.MountID, m.M5.LabMount.MountID)
+		}
+		m.M5.DataFS.MountID, m.M5.LabMount.MountID = "63", "63"
+		mf.host.lab.mountID = "63"
+		os.Remove(mf.env.path(StateDir + "/" + manifestName))
+		mf.env.writeNew(StateDir+"/"+manifestName, &m)
+		r, _ := mf.env.fileRecord(StateDir+"/"+manifestName, mf.env.rootOnly())
+		if _, err := mf.apply(r.SHA256); err == nil || !strings.Contains(err.Error(), "manifest M5 binding differs") {
+			t.Fatalf("apply: %v", err)
+		}
+	})
+	t.Run("apply while values are pending refused", func(t *testing.T) {
+		// A manifest a pinned binary planned, applied by a binary whose
+		// values are still pending: nothing runs, not even the state lock.
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.spec.Pending = []PendingValue{{"M5.Transition", "W5 I-K", "test"}}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "still pending (M5.Transition)") {
+			t.Fatalf("apply: %v", err)
+		}
+		if _, err := os.Stat(mf.env.path(StateDir + "/" + stepsDirName)); !os.IsNotExist(err) {
+			t.Fatalf("apply created its steps directory: %v", err)
 		}
 	})
 	t.Run("manifest of r3 refused", func(t *testing.T) {
