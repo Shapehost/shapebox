@@ -280,7 +280,10 @@ func hjQualificationHistoryPrune(t *testing.T) (*hjFixture, qualificationHistory
 			}
 			return digest, true, nil
 		},
-		refused: hjRefusedRecovery,
+		// Every state the prune can leave is one the readers accept, so a
+		// replay must finish the prune: a replay that refuses is a blocked
+		// lane, not a safe failure.
+		refused: func(error) bool { return false },
 		state: func(list func(string) []string) string {
 			journal, pool := list(h.journal), list(h.pool)
 			for id, original := range victims {
@@ -486,6 +489,15 @@ func TestReadPoolAcceptsOnlyReleasedQualificationRetirement(t *testing.T) {
 	changed.HostIfIndex++
 	moved := q
 	moved.Slot++
+	// A released record alone is the only proof the claim holds no slot, so
+	// it must have the released shape: no live interface or namespace
+	// identity, and the policy digests and host interface of an activation.
+	tapped := q
+	tapped.TapMAC = "02:00:00:00:00:01"
+	unbound := q
+	unbound.HostIfIndex = 0
+	unpoliced := q
+	unpoliced.HostPolicySHA256 = ""
 	cases := []struct {
 		name   string
 		claim  poolClaim
@@ -503,6 +515,9 @@ func TestReadPoolAcceptsOnlyReleasedQualificationRetirement(t *testing.T) {
 		{"changed-intent", q, map[string]poolClaim{".intent.json": poolBase(moved), ".released.json": q}, false},
 		{"intent-as-released", q, map[string]poolClaim{".released.json": poolBase(q)}, false},
 		{"staged", q, map[string]poolClaim{".staged.json": q, ".released.json": q}, false},
+		{"released-tap", tapped, map[string]poolClaim{".released.json": tapped}, false},
+		{"released-no-host-interface", unbound, map[string]poolClaim{".released.json": unbound}, false},
+		{"released-no-policy", unpoliced, map[string]poolClaim{".intent.json": poolBase(unpoliced), ".released.json": unpoliced}, false},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -759,5 +774,63 @@ func TestQualificationHistoryPruneHonoursTheRecoveryFence(t *testing.T) {
 	}
 	if after := append(historyNames(t, journal), historyNames(t, pool)...); !reflect.DeepEqual(before, after) {
 		t.Fatal("fenced prune removed records")
+	}
+}
+
+// An acceptance whose capture is already gone still keeps its operation: the
+// rule keeps every operation with any record in the capture directory.
+func TestQualificationHistoryPruneKeepsOrphanAcceptance(t *testing.T) {
+	_, in := hjQualificationHistoryPrune(t)
+	id := retentionID(2)
+	if err := os.Remove(filepath.Join(in.Root, "qualification-provenance", id+".capture.json")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := in.prune(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	journal := filepath.Join(in.Lane, "operations")
+	if got := fmt.Sprint(historySuffixes(historyNames(t, journal), id)); got != "[.intent.json .receipt.json]" {
+		t.Fatal("operation with an orphan acceptance pruned", got)
+	}
+	if got := historySuffixes(historyNames(t, filepath.Join(in.Root, "persistent-network")), id); len(got) != 3 {
+		t.Fatal("pool history of an operation with an orphan acceptance pruned", got)
+	}
+}
+
+// Without a capture directory the capture prune returns before its own
+// deferral check, so the history prune must defer by itself while a
+// checkpoint publication is in flight.
+func TestRunQualificationDefersHistoryPruneWithoutCaptureDirectory(t *testing.T) {
+	h := newQualHistoryFixture(t)
+	f := laneTestFleet(t)
+	f.p.Workspace = h.r.root
+	f.qualification.profile.Workspace = h.lane
+	if err := os.RemoveAll(filepath.Join(h.r.root, "qualification-provenance")); err != nil {
+		t.Fatal(err)
+	}
+	base := time.Now().UTC().Add(-200 * time.Hour)
+	for i := 0; i < 40; i++ {
+		h.op(t, retentionID(i), base.Add(time.Duration(i)*retentionStep), true)
+	}
+	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	stop := errors.New("stop")
+	execute := func(context.Context, Profile, string, PolicyObserver) (Receipt, error) { return Receipt{}, stop }
+	f.mu.Lock()
+	f.checkpointActivities = map[string]*fleetCheckpointActivity{"owner": {done: make(chan struct{})}}
+	f.mu.Unlock()
+	if _, err := f.runQualification(context.Background(), retentionID(999), policy, execute); !errors.Is(err, stop) || !errors.Is(err, errQualificationPruneDeferred) {
+		t.Fatal(err)
+	}
+	if j, p := len(historyNames(t, h.journal)), len(historyNames(t, h.pool)); j != 80 || p != 120 {
+		t.Fatalf("deferred prune removed history: journal %d pool %d", j, p)
+	}
+	f.mu.Lock()
+	f.checkpointActivities = nil
+	f.mu.Unlock()
+	if _, err := f.runQualification(context.Background(), retentionID(998), policy, execute); !errors.Is(err, stop) || errors.Is(err, errQualificationPruneDeferred) {
+		t.Fatal(err)
+	}
+	if j := len(historyNames(t, h.journal)); j != 2*qualificationHistoryRetainNewest {
+		t.Fatalf("prune without a capture directory kept %d journal records", j)
 	}
 }

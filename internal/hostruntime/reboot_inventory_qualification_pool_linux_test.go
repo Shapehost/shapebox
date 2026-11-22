@@ -169,6 +169,17 @@ func TestRebootInventoryQualificationRetiringPoolHistory(t *testing.T) {
 		{"pair-released", false, []string{"released"}, false, false},
 		{"pair-active-released", false, []string{"active", "released"}, false, false},
 		{"pair-none", false, nil, false, false},
+		{"lone-intent-released-moved-intent", true, []string{"intent", "released"}, false, false},
+		{"lone-released-tap", true, []string{"released"}, false, false},
+		{"lone-released-no-host-interface", true, []string{"released"}, false, false},
+	}
+	// Each alteration rewrites one kept record: a left-over record must be
+	// exactly what the full released set holds, and a lone released record
+	// must have the released shape.
+	alters := map[string]func(c *poolClaim) (phase string){
+		"lone-intent-released-moved-intent": func(c *poolClaim) string { *c = poolBase(*c); c.Slot++; return "intent" },
+		"lone-released-tap":                 func(c *poolClaim) string { c.TapMAC = "02:00:00:00:00:01"; return "released" },
+		"lone-released-no-host-interface":   func(c *poolClaim) string { c.HostIfIndex = 0; return "released" },
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -182,6 +193,11 @@ func TestRebootInventoryQualificationRetiringPoolHistory(t *testing.T) {
 			if c.change {
 				claim.HostIfIndex++
 				inventoryJSON(t, root, "persistent-network/"+testID+".released.json", claim)
+			}
+			if alter := alters[c.name]; alter != nil {
+				v := claim
+				phase := alter(&v)
+				inventoryJSON(t, root, "persistent-network/"+testID+"."+phase+".json", v)
 			}
 			for _, phase := range []string{"intent", "active", "released"} {
 				kept := false
