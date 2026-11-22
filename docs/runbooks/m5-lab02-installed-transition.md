@@ -4787,7 +4787,9 @@ recomputed from `release-signing-test.pub.pem`. No lab access was used.
 lab02.** `test_m5_lab02_install.py` enforces that: it reads the committed W1′
 report (PR #568), which must have no `TBD` left and must name the C.2 stage
 `/opt/agents-cloud-lab/release-m3-49a1a075-20261122`. Every value below was
-re-checked against that final report (head `c970c028`).
+re-checked against that final report (head `c970c028`), and again against the
+merged report (#568 merged as `9cd669dd`, head `2db7ef61`; its review changes
+no value).
 
 **G3 tool constants** (`scripts/lab/m5_lab02_install.py`, the block from
 `PLACEHOLDER` to `GUEST_AGENT_SHA`, nothing else):
