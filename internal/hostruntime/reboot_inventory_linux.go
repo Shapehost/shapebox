@@ -43,6 +43,10 @@ type recoveryInventorySnapshot struct {
 	edges                   []RecoveryGraphEdge
 	qualificationReceipts   map[string]Receipt
 	qualificationPoolClaims map[string]poolClaim
+	// qualificationRetiring names the lone receipts a qualification history
+	// prune left (journal intent already removed; see
+	// qualification_history_retention.go).
+	qualificationRetiring map[string]bool
 }
 
 func (s *recoveryInventorySnapshot) close() {

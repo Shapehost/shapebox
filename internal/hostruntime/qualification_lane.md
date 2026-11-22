@@ -49,4 +49,4 @@ Run refuses to relaunch their IDs under the new generation, and Fence refuses to
 replace completed legacy evidence. Previously fenced legacy IDs remain fenced.
 Use explicit recovery before switching an outstanding old-profile qualification.
 The lane's own uncertain state requires operator recovery; a restart never erases
-or reinterprets it as success. Pool and journal retention remain bounded.
+or reinterprets it as success. Pool and journal retention remain bounded: settled, unreferenced lane operations and their released pool claims are pruned before each run (docs/qualification-history-retention.md).

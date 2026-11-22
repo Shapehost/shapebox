@@ -58,6 +58,19 @@ func armJournalDeath(t *testing.T) {
 	}
 }
 
+// hjLiveListing is a directory's sorted names on the live tree.
+func hjLiveListing(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		out = append(out, e.Name())
+	}
+	return out
+}
+
 type hjDeathCase struct {
 	input   any
 	env     string // variable naming the input file
@@ -152,6 +165,10 @@ var hjDeathKinds = []hjDeathKind{
 	{"qualification-prune", func(t *testing.T) hjDeathCase {
 		fx, in := hjQualificationPrune(t)
 		return hjDeathCase{in, "AGENTS_QUALIFICATION_PRUNE_CRASH", "TestQualificationPruneCrashChild", t.TempDir(), fx}
+	}},
+	{"qualification-history-prune", func(t *testing.T) hjDeathCase {
+		fx, in := hjQualificationHistoryPrune(t)
+		return hjDeathCase{in, "AGENTS_QUALIFICATION_HISTORY_PRUNE_CRASH", "TestQualificationHistoryPruneCrashChild", t.TempDir(), fx}
 	}},
 }
 
@@ -292,6 +309,11 @@ func TestHostruntimeTransferProcessDeathAtEveryDurableOperation(t *testing.T) {
 					}
 					if !present {
 						t.Errorf("death before %s: %d payload files gone without a deletion intent", label, missing)
+					}
+				}
+				if c.fx.state != nil {
+					if v := c.fx.state(hjLiveListing); v != "" {
+						t.Errorf("death before %s: %s", label, v)
 					}
 				}
 				digest, err := hjReplay(c.fx)

@@ -37,34 +37,44 @@ func (s *recoveryInventorySnapshot) validateQualificationPool(q RecoveryInventor
 		intentFile := s.files[prefix+".intent.json"]
 		activeFile := s.files[prefix+".active.json"]
 		releaseFile := s.files[prefix+".released.json"]
+		// A lone receipt (a history prune's midpoint) may have lost any of its
+		// pool records except that the released one goes last.
+		retiring := s.qualificationRetiring[id]
 		if intentFile == nil && activeFile == nil && releaseFile == nil {
 			// A successful restricted-network run must have allocated and released its
 			// shared claim. Failed runs can end before network setup starts.
-			if q.FleetProfile.RestrictedNetwork && receipt.Success {
+			if q.FleetProfile.RestrictedNetwork && receipt.Success && !retiring {
 				return inventoryFailure("successful qualification pool history missing")
 			}
 			continue
 		}
-		if !q.FleetProfile.RestrictedNetwork || intentFile == nil || activeFile == nil || releaseFile == nil {
+		if !q.FleetProfile.RestrictedNetwork || releaseFile == nil || (!retiring && (intentFile == nil || activeFile == nil)) {
 			return inventoryFailure("qualification pool closure missing")
 		}
 		if _, ok := routes[id]; ok {
 			return inventoryFailure("qualification pool tenant identity collision")
 		}
+		claimFile := activeFile
+		if claimFile == nil {
+			claimFile = releaseFile
+		}
 		var claim poolClaim
-		if decode(activeFile.raw, &claim) != nil || s.qualificationPoolClaims[id] != claim || claim.Namespace != "ac-qualification-"+id || claim.ID != id || len(proofs[claim.Owner]) == 0 || claim.CreatedAt.Before(receipt.StartedAt) || claim.CreatedAt.After(receipt.CompletedAt) {
+		if decode(claimFile.raw, &claim) != nil || s.qualificationPoolClaims[id] != claim || claim.Namespace != "ac-qualification-"+id || claim.ID != id || len(proofs[claim.Owner]) == 0 || claim.CreatedAt.Before(receipt.StartedAt) || claim.CreatedAt.After(receipt.CompletedAt) {
 			return inventoryFailure("qualification pool provenance missing")
 		}
 		// The shared parser has validated canonical bytes and every exact phase,
 		// including released==active. Never consume a record it did not validate.
 		for _, phase := range []string{"intent", "active", "released"} {
 			name := prefix + "." + phase + ".json"
+			if retiring && s.files[name] == nil {
+				continue
+			}
 			if e := s.consume(name, "qualification-network", "", nil); e != nil {
 				return e
 			}
 			s.edge("command_parent", name, "qualification/operations/"+id+".receipt.json")
 			s.edge("command_parent", name, proofs[claim.Owner][0])
-			if phase != "intent" {
+			if phase != "intent" && intentFile != nil {
 				s.edge("command_parent", name, prefix+".intent.json")
 			}
 		}

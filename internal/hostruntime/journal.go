@@ -228,6 +228,15 @@ func writeExclusive(dir, name string, value any) error {
 type journalRecords struct {
 	Receipts map[string]Receipt
 	Fences   map[string]FenceReceipt
+	// Retiring names the receipts whose intent is gone: the committed
+	// midpoint of a qualification history prune (see
+	// qualification_history_retention.go). A receipt is only ever written
+	// after its intent was durable, and the intent records nothing the
+	// receipt does not (operation, profile, generation, start), so a lone
+	// receipt is complete evidence of a finished operation and is returned
+	// like any other. An intent without its receipt is still an unfinished
+	// operation and still fails the scan.
+	Retiring map[string]bool
 }
 
 func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*journalRecords, error) {
@@ -300,9 +309,10 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 			return nil, ErrRecoveryRequired
 		}
 	}
+	retiring := map[string]bool{}
 	for key := range receipts {
 		if _, ok := intents[key]; !ok {
-			return nil, ErrRecoveryRequired
+			retiring[key] = true
 		}
 	}
 
@@ -314,5 +324,5 @@ func scanJournal(ctx context.Context, dir string, allowEmpty, durable bool) (*jo
 			return nil, ErrRecoveryRequired
 		}
 	}
-	return &journalRecords{receipts, fences}, nil
+	return &journalRecords{receipts, fences, retiring}, nil
 }

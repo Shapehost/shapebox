@@ -45,6 +45,23 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 	for id, phases := range records {
 		intent, hasIntent := phases["intent"]
 		active, hasActive := phases["active"]
+		if released, ok := phases["released"]; ok && (!hasIntent || !hasActive) && released.Namespace == "ac-qualification-"+id && s.qualificationRetiring[id] {
+			// A qualification history prune's midpoint: it removes the
+			// intent and active records before the released one, and only
+			// after the receipt became a lone receipt. What is left must be
+			// exactly what the full released set holds.
+			if (hasIntent && intent != poolBase(released)) || (hasActive && active != released) || released.InnerIfIndex != 0 || released.TapIfIndex != 0 || released.NamespaceDevice != 0 || released.NamespaceInode != 0 || released.TapMAC != "" || released.HostIfIndex < 1 || !digestPattern.MatchString(released.HostPolicySHA256) || !digestPattern.MatchString(released.NamespacePolicySHA256) {
+				return inventoryFailure("unsupported or inconsistent network history")
+			}
+			if _, ok := routes[id]; ok {
+				return inventoryFailure("qualification network tenant identity collision")
+			}
+			if s.qualificationPoolClaims == nil {
+				s.qualificationPoolClaims = map[string]poolClaim{}
+			}
+			s.qualificationPoolClaims[id] = released
+			continue
+		}
 		if !hasIntent || !hasActive || intent != poolBase(intent) || poolBase(active) != intent || active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" || active.HostIfIndex < 1 || !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) {
 			return inventoryFailure("unsupported or inconsistent network history")
 		}
