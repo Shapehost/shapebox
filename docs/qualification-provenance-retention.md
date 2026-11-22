@@ -131,6 +131,10 @@ and a reported success is durable.
 
 ## Other ceilings (not changed here)
 
+Both ceilings below are addressed for the release after REV_S2 in
+[qualification-history-retention.md](qualification-history-retention.md).
+REV_S2 keeps them.
+
 The capture ceiling was the earliest. Later ceilings of the same kind remain:
 
 - **Qualification lane smoke journal:** each run writes an intent and a
@@ -145,7 +149,7 @@ The capture ceiling was the earliest. Later ceilings of the same kind remain:
   machine allocations, which share the pool, it fills after roughly 1000 to
   1700 runs.
 
-Both need their own retention design and follow-up issues.
+Both needed their own retention design (see the link above).
 
 ## Notes for the REV_S2 review
 

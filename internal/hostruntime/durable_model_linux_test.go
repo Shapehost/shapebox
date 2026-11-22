@@ -658,6 +658,22 @@ func (r *hjRecorder) resolve(img hjImage, path string) hjID {
 	return 0
 }
 
+// listing returns the sorted names of the directory path names in img (nil
+// when absent).
+func (r *hjRecorder) listing(img hjImage, path string) []string {
+	id := r.resolve(img, path)
+	n := img[id]
+	if id == 0 || n == nil || !n.dir {
+		return nil
+	}
+	out := make([]string, 0, len(n.names))
+	for name := range n.names {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // reachable lists every node reachable from the roots in img.
 func (r *hjRecorder) reachable(img hjImage) map[hjID]bool {
 	out := map[hjID]bool{}

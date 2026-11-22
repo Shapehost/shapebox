@@ -82,7 +82,7 @@ func TestRebootInventoryQualificationCompletedProductionJournals(t *testing.T) {
 }
 
 func TestRebootInventoryQualificationRejectsUnsafeOrIncomplete(t *testing.T) {
-	for _, bad := range []string{"boot", "machine", "helper", "cgroup", "workspace", "profile", "intent_generation", "intent_start", "no_cleanup", "ready", "v1", "missing_receipt", "orphan_receipt", "fence", "active_run", "unknown", "directory_mode", "extra_directory", "unknown_field"} {
+	for _, bad := range []string{"boot", "machine", "helper", "cgroup", "workspace", "profile", "intent_generation", "intent_start", "no_cleanup", "ready", "v1", "missing_receipt", "fence", "active_run", "unknown", "directory_mode", "extra_directory", "unknown_field"} {
 		t.Run(bad, func(t *testing.T) {
 			q, r := qualificationInventoryFixture(t, false)
 			root := q.FleetProfile.Workspace
@@ -129,8 +129,6 @@ func TestRebootInventoryQualificationRejectsUnsafeOrIncomplete(t *testing.T) {
 			switch bad {
 			case "missing_receipt":
 				e = os.Remove(filepath.Join(root, base+".receipt.json"))
-			case "orphan_receipt":
-				e = os.Remove(filepath.Join(root, base+".intent.json"))
 			case "fence":
 				inventoryJSON(t, root, "qualification/operations/"+strings.Repeat("9", 32)+".fence.json", map[string]int{"version": 1})
 			case "active_run":
@@ -153,5 +151,44 @@ func TestRebootInventoryQualificationRejectsUnsafeOrIncomplete(t *testing.T) {
 				t.Fatal("unsafe qualification accepted")
 			}
 		})
+	}
+}
+
+// A lone receipt is a qualification history prune's committed midpoint (the
+// intent goes first, the receipt last). It carries every field the intent
+// does, so the same generation bindings apply; a receipt that fails them is
+// still refused.
+func TestRebootInventoryQualificationLoneReceipt(t *testing.T) {
+	for _, bad := range []bool{false, true} {
+		q, r := qualificationInventoryFixture(t, false)
+		root := q.FleetProfile.Workspace
+		base := "qualification/operations/" + testID
+		if e := os.Remove(filepath.Join(root, base+".intent.json")); e != nil {
+			t.Fatal(e)
+		}
+		if bad {
+			r.HostGeneration.HelperSHA256 = strings.Repeat("f", 64)
+			r.GenerationSHA256 = r.HostGeneration.hash()
+			inventoryJSON(t, root, base+".receipt.json", r)
+		}
+		graph, e := InspectRecoveryInventory(context.Background(), q)
+		if bad {
+			if e == nil {
+				t.Fatal("lone receipt of another generation accepted")
+			}
+			continue
+		}
+		if e != nil || !graph.Valid() {
+			t.Fatal("lone receipt refused", e)
+		}
+		count := 0
+		for _, node := range graph.Nodes {
+			if node.Kind == "qualification" {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatal("lone receipt nodes", count)
+		}
 	}
 }
