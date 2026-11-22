@@ -342,6 +342,11 @@ type Receipt struct {
 // completed steps are re-verified, and a step with an intent but no
 // completion continues only from a recognized state.
 func (e *Env) Apply(ctx context.Context, sha string) (*Receipt, error) {
+	// A binary whose M5 values are not all pinned applies nothing, even over
+	// a manifest another binary planned (its plan refused before any write).
+	if err := m5Unpinned(); err != nil {
+		return nil, err
+	}
 	if err := e.prepareState(); err != nil {
 		return nil, err
 	}

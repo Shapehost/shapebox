@@ -2118,14 +2118,25 @@ its 18/19 November bindings are unchanged (their suites pass unchanged,
 are the observed ones** (the r4 pin draft, 22 November): the install day,
 window, command starts and five full receipt hashes, node, database, role,
 tool, key, release A/B, candidate and image pins, the loop device and the
-mount IDs (lab `62`, data XFS `46` on `253:16`, now bound at plan), the
+mount IDs (lab `62`, data XFS `46` on `253:16`, now bound at plan and at
+every lab guard before the unmount: a mount ID is fixed for the life of a
+mount and changes only by unmount and mount or by a reboot; the data XFS cannot
+be unmounted while the loop device holds the image, the lab filesystem is
+remounted by no step, and r4 is bound to boot `d7a1d856…`, so a different ID
+on this boot means an unreviewed change and refuses as an escalation, never
+an acceptance; both payloads and r4 read `/proc/self/mountinfo` in the same
+host mount namespace as `data-fs` did, through QGA), the
 delivery stage `/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261121` and W3b's
 settled G4 record. The frozen tool copies in
 `internal/m3teardown/testdata/install-m5-20261121` are the bytes that ran
 (`273c19d5…`, the test file at its pin `dc544891…`). **The values only W3c,
 W4 and W5 give are pending**: `M5.Pending` lists them, each holds a
-recognisable stand-in, and `plan` refuses before it creates anything while
-the list is not empty ("still pending"). The **r4 pin PR** after W5 fills
+recognisable stand-in, and `plan` and `apply` both refuse before they touch
+the host or the state directory while the list is not empty ("still
+pending"); independently, both refuse while any field still holds a stand-in
+("still hold stand-ins"), so emptying `M5.Pending` without filling a value
+refuses at run time too (`m5Unpinned`; the tests below are not a gate before
+M.1). The **r4 pin PR** after W5 fills
 them by the [checklist](#r4-pin-pr-checklist), empties `M5.Pending`, then
 M.1 builds the binary from that merge. Tests bind this:
 `TestM5PendingValuesAreTheOnlyStandIns` (every pending field holds a
@@ -2202,7 +2213,7 @@ give. `ToolTestSHA256`: W2 uploaded only the tool and the key, so the test file
 is absent from `ToolDir`. r4's rule for it is already `Optional`
 (`internal/m3teardown/shape.go`: an absent file passes, and a present file must
 equal the pin). The pin PR keeps `ToolTestSHA256` at the G3 test's pin
-`dc544891…` (the frozen copy in `testdata/install-m5-synthetic` must match it)
+`dc544891…` (the frozen copy in `testdata/install-m5-20261121` matches it)
 and changes no rule.
 
 #### Expected database counts (r4 `Transition`)

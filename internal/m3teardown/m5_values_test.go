@@ -1,6 +1,7 @@
 package m3teardown
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"reflect"
@@ -8,35 +9,6 @@ import (
 	"strings"
 	"testing"
 )
-
-// m5StringValues walks v and returns every string it holds by Go path
-// ("M5.FaultCheckpoint", "ReceiptPrefixes[data-fs]", "Inputs[0]").
-func m5StringValues(path string, v reflect.Value, out map[string]string) {
-	switch v.Kind() {
-	case reflect.Pointer:
-		if !v.IsNil() {
-			m5StringValues(path, v.Elem(), out)
-		}
-	case reflect.Struct:
-		for i := 0; i < v.NumField(); i++ {
-			p := v.Type().Field(i).Name
-			if path != "" {
-				p = path + "." + p
-			}
-			m5StringValues(p, v.Field(i), out)
-		}
-	case reflect.Map:
-		for _, k := range v.MapKeys() {
-			m5StringValues(fmt.Sprintf("%s[%v]", path, k.Interface()), v.MapIndex(k), out)
-		}
-	case reflect.Slice:
-		for i := 0; i < v.Len(); i++ {
-			m5StringValues(fmt.Sprintf("%s[%d]", path, i), v.Index(i), out)
-		}
-	case reflect.String:
-		out[path] = v.String()
-	}
-}
 
 // TestM5PendingValuesAreTheOnlyStandIns: every value a later window gives is
 // listed in M5Spec.Pending and holds a stand-in; no other value does, and no
@@ -230,5 +202,62 @@ func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
 		if !strings.Contains(list, "`"+p.Field+"`") {
 			t.Errorf("checklist omits %s", p.Field)
 		}
+	}
+}
+
+// TestM5UnpinnedRefusesAtPlanAndApply: plan and apply both refuse while any
+// value is pending, and still refuse when Pending is emptied but a stand-in
+// is left (the runtime guard does not rely on the pin PR's tests having run).
+// Both refuse before touching the host or the state directory: the Env has
+// no Host, and its empty Root stays empty (a guard that let them on would
+// fail on the nil Host or write only under that directory).
+func TestM5UnpinnedRefusesAtPlanAndApply(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	refuse := func(want string) {
+		t.Helper()
+		if _, _, err := (&Env{Root: root}).Plan(ctx, PlanOptions{BootID: BootID, Revocation: RevocationRevoked, Database: DatabaseDrop}); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("plan: %v, want %q", err, want)
+		}
+		if _, err := (&Env{Root: root}).Apply(ctx, strings.Repeat("a", 64)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Fatalf("apply: %v, want %q", err, want)
+		}
+		if left, _ := os.ReadDir(root); len(left) != 0 {
+			t.Fatalf("plan or apply wrote %v", left)
+		}
+	}
+	useInstall(t, InstallM520261120)
+	if len(InstallM520261120.M5.Pending) == 0 {
+		t.Skip("pinned installation")
+	}
+	refuse("still pending (M5.FaultCheckpoint, M5.FaultOwner, ")
+
+	// Pending emptied, values left: every stand-in field is named.
+	in := *InstallM520261120
+	spec := *in.M5
+	spec.Pending = nil
+	in.M5 = &spec
+	useInstall(t, &in)
+	refuse("M5.FaultCheckpoint, M5.FaultOwner, M5.HandoffConfigSHA256, M5.HandoffReceiptSHA256, M5.HandoffStage, M5.HandoffWork, M5.TargetHelperUnitSHA256, M5.TargetNodeUnitSHA256, M5.TargetPreflightSHA256 still hold stand-ins")
+
+	// One stand-in left among filled values is enough.
+	spec.FaultCheckpoint, spec.FaultOwner = strings.Repeat("1", 32), strings.Repeat("2", 32)
+	spec.HandoffStage, spec.HandoffWork = LabRoot+"/m5-handoff-407fc408-20261123", "handoff"
+	spec.HandoffConfigSHA256, spec.HandoffReceiptSHA256 = strings.Repeat("3", 64), strings.Repeat("4", 64)
+	spec.TargetNodeUnitSHA256, spec.TargetHelperUnitSHA256 = strings.Repeat("5", 64), strings.Repeat("6", 64)
+	if got := standInFields(&in); !reflect.DeepEqual(got, []string{"M5.TargetPreflightSHA256"}) {
+		t.Fatalf("stand-ins left %v", got)
+	}
+	refuse("M5.TargetPreflightSHA256 still hold stand-ins")
+
+	// All filled: the guard passes (plan then goes on to its own checks).
+	spec.TargetPreflightSHA256 = strings.Repeat("7", 64)
+	if err := m5Unpinned(); err != nil {
+		t.Fatalf("pinned spec refused: %v", err)
+	}
+	// r3 has no M5 part: the guard never applies to it.
+	useInstall(t, Current)
+	if err := m5Unpinned(); err != nil {
+		t.Fatalf("r3 refused: %v", err)
 	}
 }

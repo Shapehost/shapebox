@@ -37,6 +37,8 @@ package m3teardown
 import (
 	"fmt"
 	"path/filepath"
+	"reflect"
+	"sort"
 	"strings"
 )
 
@@ -403,6 +405,75 @@ func pendingFields(s *M5Spec) string {
 		out = append(out, p.Field)
 	}
 	return strings.Join(out, ", ")
+}
+
+// m5Unpinned refuses an M5 installation a later window still has to fill:
+// any M5Spec.Pending entry, and independently any value that is still a
+// stand-in (standIn, standInPath), so that emptying Pending without filling
+// its values refuses too (the tests that bind the two are not run by any
+// gate before M.1 builds the binary). Plan and Apply call it first. The
+// transition counts are a struct, not a stand-in string: left at
+// m5SuccessTransition with Pending emptied, they still have to equal the live
+// database exactly at plan, which fails closed.
+func m5Unpinned() error {
+	s := m5()
+	if s == nil {
+		return nil
+	}
+	if len(s.Pending) != 0 {
+		return fmt.Errorf("refusing: %d M5 installation values are still pending (%s); the r4 pin PR must fill them from the W3c-W5 evidence before r4 can plan (runbook M.0, r4 pin PR checklist)", len(s.Pending), pendingFields(s))
+	}
+	if left := standInFields(selected); len(left) != 0 {
+		return fmt.Errorf("refusing: M5 installation values %s still hold stand-ins although none is listed pending; the r4 pin PR must fill them (runbook M.0, r4 pin PR checklist)", strings.Join(left, ", "))
+	}
+	return nil
+}
+
+// standInFields lists, sorted, the Go paths of the installation's strings
+// that are still stand-ins (M5.Pending's own strings excluded).
+func standInFields(in *Installation) []string {
+	values := map[string]string{}
+	m5StringValues("", reflect.ValueOf(in).Elem(), values)
+	var out []string
+	for path, v := range values {
+		if path == "M5.Pending" || strings.HasPrefix(path, "M5.Pending[") {
+			continue
+		}
+		if _, ok := standIns[v]; ok {
+			out = append(out, path)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// m5StringValues walks v and returns every string it holds by Go path
+// ("M5.FaultCheckpoint", "ReceiptPrefixes[data-fs]", "Inputs[0]").
+func m5StringValues(path string, v reflect.Value, out map[string]string) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			m5StringValues(path, v.Elem(), out)
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			p := v.Type().Field(i).Name
+			if path != "" {
+				p = path + "." + p
+			}
+			m5StringValues(p, v.Field(i), out)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			m5StringValues(fmt.Sprintf("%s[%v]", path, k), v.MapIndex(k), out)
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			m5StringValues(fmt.Sprintf("%s[%d]", path, i), v.Index(i), out)
+		}
+	case reflect.String:
+		out[path] = v.String()
+	}
 }
 
 // faultSettledNames lists the settled records' checkpoint IDs in spec order.

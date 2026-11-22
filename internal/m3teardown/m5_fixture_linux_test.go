@@ -140,6 +140,11 @@ func useM5(t *testing.T) *M5Spec {
 	// The fixture builds the pending values itself (the handoff stage, the
 	// proof's G4 record, the transition rows), so nothing is pending here.
 	spec.Pending = nil
+	// The pending fields the fixture does not compute (its hashes are
+	// written by writeStages) get fixture values, so no stand-in is left
+	// (m5Unpinned refuses one even with Pending empty).
+	spec.FaultCheckpoint, spec.FaultOwner = "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "a0b1c2d3e4f5061728394a5b6c7d8e9f"
+	spec.HandoffStage, spec.HandoffWork = LabRoot+"/m5-handoff-407fc408-20261123", "handoff"
 	in.M5 = &spec
 	in.ReceiptPrefixes = map[string]string{}
 	for k, v := range InstallM520261120.ReceiptPrefixes {

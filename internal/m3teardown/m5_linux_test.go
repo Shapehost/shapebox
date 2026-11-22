@@ -781,6 +781,19 @@ func TestM5LabStepsRefuse(t *testing.T) {
 			t.Fatalf("apply: %v", err)
 		}
 	})
+	t.Run("apply while values are pending refused", func(t *testing.T) {
+		// A manifest a pinned binary planned, applied by a binary whose
+		// values are still pending: nothing runs, not even the state lock.
+		mf := newM5Fixture(t)
+		sha := mf.mustPlan()
+		mf.spec.Pending = []PendingValue{{"M5.Transition", "W5 I-K", "test"}}
+		if _, err := mf.apply(sha); err == nil || !strings.Contains(err.Error(), "still pending (M5.Transition)") {
+			t.Fatalf("apply: %v", err)
+		}
+		if _, err := os.Stat(mf.env.path(StateDir + "/" + stepsDirName)); !os.IsNotExist(err) {
+			t.Fatalf("apply created its steps directory: %v", err)
+		}
+	})
 	t.Run("manifest of r3 refused", func(t *testing.T) {
 		mf := newM5Fixture(t)
 		sha := mf.mustPlan()
