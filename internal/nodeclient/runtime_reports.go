@@ -238,8 +238,10 @@ func (c *Client) ReconcileRuntimes(ctx context.Context) error {
 			continue
 		}
 		status, e := c.runtimeLookup(ctx, c.cfg.HelperSocket, id)
-		if e != nil {
-			failures = append(failures, e)
+		if suspended, err := suspendedLookup(e, commands[id]); suspended {
+			continue
+		} else if err != nil {
+			failures = append(failures, err)
 			continue
 		}
 		if status == nil {

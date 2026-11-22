@@ -324,11 +324,25 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if r.URL.Path == "/v1/linux-runtime/lookup" {
 			status, e = h.manager.Inspect(r.Context(), in.OperationID)
+			result := RuntimeLookupResponse{Version: 1, Scope: "persistent_runtime_lookup", OperationID: in.OperationID, Found: e == nil}
+			// A suspended checkpoint has no live runtime and no stopped receipt,
+			// so Inspect reports recovery required. Answer it as a typed state
+			// only when the exact current suspended capture names this
+			// operation; every other recovery-required answer stays 409.
+			if errors.Is(e, hostruntime.ErrRecoveryRequired) {
+				if lookup, ok := h.manager.(suspendedRuntimeLookup); ok {
+					if suspended, err := lookup.LookupSuspended(r.Context(), in.OperationID); err == nil && suspended.Valid() && suspended.OperationID == in.OperationID {
+						result.Suspended = &suspended
+						w.Header().Set("Content-Type", "application/json")
+						json.NewEncoder(w).Encode(result)
+						return
+					}
+				}
+			}
 			if e != nil && !errors.Is(e, hostruntime.ErrNotFound) {
 				http.Error(w, "runtime ownership uncertain", 409)
 				return
 			}
-			result := RuntimeLookupResponse{Version: 1, Scope: "persistent_runtime_lookup", OperationID: in.OperationID, Found: e == nil}
 			if e == nil {
 				result.Status = &status
 			}
@@ -390,7 +404,19 @@ type RuntimeLookupResponse struct {
 	OperationID string                        `json:"operation_id"`
 	Found       bool                          `json:"found"`
 	Status      *hostruntime.PersistentStatus `json:"status,omitempty"`
+	// Suspended is set, with Found false, when the operation exited into the
+	// workspace's current suspended checkpoint.
+	Suspended *hostruntime.SuspendedRuntime `json:"suspended,omitempty"`
 }
+type suspendedRuntimeLookup interface {
+	LookupSuspended(context.Context, string) (hostruntime.SuspendedRuntime, error)
+}
+
+// RuntimeLookup returns the live or terminal status, nil when absent, or a
+// *hostruntime.SuspendedRuntimeError (errors.Is ErrRuntimeSuspended) when the
+// operation is the source of the current suspended checkpoint. The suspended
+// answer is an error so that callers which treat nil as absent, such as start,
+// never read it as permission to launch.
 
 func RuntimeLookup(ctx context.Context, socket, id string) (*hostruntime.PersistentStatus, error) {
 	if !operationIDValid(id) {
@@ -401,8 +427,17 @@ func RuntimeLookup(ctx context.Context, socket, id string) (*hostruntime.Persist
 	if e := helperRequest(ctx, socket, 0, 35*time.Second, "POST", "/v1/linux-runtime/lookup", bytes.NewReader(raw), &result); e != nil {
 		return nil, e
 	}
+	return runtimeLookupResult(result, id)
+}
+func runtimeLookupResult(result RuntimeLookupResponse, id string) (*hostruntime.PersistentStatus, error) {
 	if result.Version != 1 || result.Scope != "persistent_runtime_lookup" || result.OperationID != id || result.Found != (result.Status != nil) {
 		return nil, errors.New("invalid runtime lookup response")
+	}
+	if result.Suspended != nil {
+		if result.Found || !result.Suspended.Valid() || result.Suspended.OperationID != id {
+			return nil, errors.New("invalid runtime lookup response")
+		}
+		return nil, &hostruntime.SuspendedRuntimeError{Runtime: *result.Suspended}
 	}
 	if result.Status != nil && (result.Status.OperationID != id || !result.Status.ValidObservation()) {
 		return nil, errors.New("invalid runtime lookup evidence")
