@@ -566,3 +566,22 @@ func TestRetirementPrepareRefusesLiveForeignOrUnprovenSession(t *testing.T) {
 		})
 	}
 }
+
+// The executors' release is itself bound: it drops only the exit-proven source
+// session of this checkpoint and never stops any other session.
+func TestReleaseRetainedSourceRefusesOtherSessions(t *testing.T) {
+	f, c := claimedRetirementFleetFixture(t)
+	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+	b := retainSuspendedSource(t, m, c.Resume.Manifest)
+	b.unproven = true
+	if err := m.releaseRetainedExitedSourceLocked(c.Resume.Manifest, c.Resume.ManifestSHA256); !errors.Is(err, ErrRecoveryRequired) || m.session != b || b.stops != 0 {
+		t.Fatalf("unproven session released: %v", err)
+	}
+	b.unproven = false
+	if err := m.releaseRetainedExitedSourceLocked(c.Resume.Manifest, c.Resume.ManifestSHA256); err != nil || m.session != nil || b.stops != 1 {
+		t.Fatalf("exit-proven session not released: %v", err)
+	}
+	if err := m.releaseRetainedExitedSourceLocked(c.Resume.Manifest, c.Resume.ManifestSHA256); err != nil || b.stops != 1 {
+		t.Fatalf("release without a session: %v", err)
+	}
+}

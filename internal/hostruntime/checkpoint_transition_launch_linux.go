@@ -227,11 +227,6 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	if err := verify(false); err != nil {
 		return out, err
 	}
-	// Drop the retained exited source session before any durable record of this
-	// execution, as checkpoint cleanup does; the manager lock is still held.
-	if err := m.releaseRetainedExitedSourceLocked(c.Manifest, c.ManifestSHA256); err != nil {
-		return out, err
-	}
 	// Reserve the complete target budget before any durable checkpoint claim.
 	f.mu.Lock()
 	entries, err := f.entries()
@@ -300,8 +295,9 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if err := verify(false); err != nil {
 		return out, err
 	}
-	// ExecuteTransitionResume already released it before its first record;
-	// this keeps the claim below from ever coexisting with a retained session.
+	// As checkpoint cleanup does, drop the retained exited source session of a
+	// same-helper suspend before the claim: no claim coexists with a session.
+	// If the launch stops earlier, the never-launched terminal accepts it.
 	if err := m.releaseRetainedExitedSourceLocked(c.Manifest, c.ManifestSHA256); err != nil {
 		return out, err
 	}
