@@ -4,12 +4,14 @@
 The M-A window (the r4 abandon teardown) stages the r4 binary and sends the two
 teardown payloads to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #546's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #550's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
   `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
-- the G10 gap row and M-A.0 name the merge and the binary.
+- the G10 gap row and M-A.0 name the merge and the binary;
+- `teardown-stage.sh`'s `SUPERSEDED_SHA` (what `WHAT=replace` may remove) names
+  exactly the binaries earlier pins staged, and never the current pin.
 
 While AWAITING is true (a merged r4 change whose pins PR has not merged yet,
 such as the abandon special-file revision after the 22 November M-A refusal),
@@ -34,12 +36,15 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 
 # The r4 revision after the M-A refusal (stopped Firecracker jail special
 # files, verified-in-place guest images, the collected node unit, WHAT=replace)
-# awaits its pins PR, which fills the rows, sets this false and updates the two
-# values below (the last filled ones: #546's merge and its binary).
-AWAITING = True
+# was pinned by its pins PR at #550's merge. A later r4 change sets this true
+# again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = '7ae019d7'  # #546's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = '1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
+G10_MERGE = '065ba612'  # #550's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = 'ac5440b3f53e150ded0c129b09192e1a22ab37a542e15e0abc8f51b5fd50063c'
+# The r4 binaries earlier pins staged that WHAT=replace may remove: #546's
+# merge 7ae019d7's, left staged by the refused 22 November M-A attempt.
+SUPERSEDED = ('1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772',)
 BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
 FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
          'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
@@ -73,6 +78,13 @@ def embedded(root, path):
     return found[0]
 
 
+def superseded(root):
+    found = re.findall(r"^SUPERSEDED_SHA='([^'\n]*)'$", (root / PAYLOADS[0]).read_text(), re.M)
+    if len(found) != 1:
+        raise AssertionError('%s: expected one SUPERSEDED_SHA, found %s' % (PAYLOADS[0], found))
+    return tuple(found[0].split(' '))
+
+
 def check_awaiting(text, root):
     """Raise AssertionError unless every G10 row and both payload pins are the placeholder."""
     rows = g10_rows(text)
@@ -101,6 +113,10 @@ def check(text, root):
         actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
         if rows['`%s`' % path] != actual:
             raise AssertionError('%s: pin %s != file %s' % (path, rows['`%s`' % path], actual))
+    if superseded(root) != SUPERSEDED:
+        raise AssertionError('SUPERSEDED_SHA %s is not exactly the earlier staged pins %s' % (superseded(root), SUPERSEDED))
+    if rows[BINARY_ROW] in SUPERSEDED or TEARDOWN_SHA in SUPERSEDED:
+        raise AssertionError('SUPERSEDED_SHA names the current pin: WHAT=replace could remove it')
     gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', text, re.M)
     if len(gap) != 1 or 'filled at `%s`' % G10_MERGE not in gap[0] or '`%s…`' % TEARDOWN_SHA[:8] not in gap[0]:
         raise AssertionError('the G10 gap row does not name the merge %s and the binary' % G10_MERGE)
@@ -182,6 +198,17 @@ class G10Pins(unittest.TestCase):
                     with self.assertRaises(AssertionError, msg=(path, offset)):
                         check(self.text, root)
                 target.write_bytes(original)
+            # SUPERSEDED_SHA widened, changed, or naming the current pin fails,
+            # even with the stage row re-pinned to the edited bytes.
+            target = root / PAYLOADS[0]
+            original = target.read_bytes()
+            line = ("SUPERSEDED_SHA='%s'" % ' '.join(SUPERSEDED)).encode()
+            for wrong in (' '.join(SUPERSEDED + ('f' * 64,)), 'f' * 64, ' '.join(SUPERSEDED + (TEARDOWN_SHA,)), TEARDOWN_SHA):
+                target.write_bytes(original.replace(line, ("SUPERSEDED_SHA='%s'" % wrong).encode()))
+                text = self.text.replace(hashlib.sha256(original).hexdigest(), hashlib.sha256(target.read_bytes()).hexdigest())
+                with self.assertRaisesRegex(AssertionError, 'SUPERSEDED_SHA', msg=wrong):
+                    check(text, root)
+            target.write_bytes(original)
             # One payload's TEARDOWN_SHA re-pinned (its own row updated to match) still fails.
             for path in PAYLOADS:
                 target = root / path
