@@ -1,0 +1,448 @@
+// Package m5purge is the allowlisted purge of the secret files that an M5
+// teardown (internal/m3teardown revision r4, cmd/lab-m5-teardown) archived on
+// lab02 (M5-H9 = archive then purge). It is the M5 counterpart of
+// internal/m3purge (H3′): one binary binds one completed r4 teardown by its
+// reviewed records (Teardown), and the code that reads them is the same for
+// the abandon teardown (M-A, 22 November) and the success-path teardown (W6).
+//
+// Nothing is derived from the live archive alone. The removal set is computed
+// from the teardown's own records (the receipt, the manifest it names, the
+// settled lab-filesystem inventory and the lab archive record), filtered
+// through a static, reviewed table of secret files (Secrets). The live
+// archive must then equal those records exactly before plan writes anything
+// and again before apply removes anything:
+//
+//   - the renamed trees (units, configuration, binaries, CA, install journal,
+//     work stages) inode for inode and byte for byte, as r4 recorded them in
+//     its manifest;
+//   - the lab filesystem copy (<data anchor>/lab-fs, r4 step 09a) path for
+//     path by kind, owner, mode, size and sha256 against the settled lab
+//     inventory (06-paths-settled) less the images r4 verified in place and
+//     never copied, with its normalized digest equal to the receipt's; its
+//     inodes are new (a copy), so plan records them and apply requires them.
+//
+// Every other archived file, the anchors' owner records, the whole teardown
+// state (manifest, step journal, database dump, receipt) and every other
+// recovery anchor on lab02 (earlier M3 and M5 teardowns) are kept and
+// verified unchanged.
+//
+// Removal is unlink(2) of the one name of a single-link file: see
+// docs/runbooks/m5-lab02-installed-transition.md, "M5-H9: purge of the
+// archived secrets", for what that does and does not remove.
+package m5purge
+
+import (
+	"fmt"
+	"io"
+	"regexp"
+	"sort"
+	"strings"
+
+	"github.com/ccycv/agents-cloud/internal/m3teardown"
+)
+
+const (
+	Version = 1
+
+	planName     = "plan.json"
+	receiptName  = "receipt.json"
+	lockName     = "lock"
+	stepsDirName = "steps"
+
+	// The teardown's state directory (m3teardown.StateDir) and file names
+	// (internal/m3teardown spec.go, apply.go, m5_apply.go).
+	teardownManifest    = "manifest.json"
+	teardownReceipt     = "complete.json"
+	teardownLock        = "lock"
+	teardownDump        = "database.dump"
+	teardownSettledStep = "steps/06-paths-settled.done.json"
+	teardownLabStep     = "steps/09a-lab-fs-archive.done.json"
+	teardownStepSettled = "06-paths-settled"
+	teardownStepLab     = "09a-lab-fs-archive"
+	teardownAnchorOwner = "owner.json"
+	teardownVersion     = 2
+	teardownScope       = "archive the persistent M5 lab02 installation; dump its database; keep the object store, PostgreSQL, release and candidate inputs"
+	teardownSecretPurge = "not an r4 input (M5-H9): r4 purges nothing; the archived secrets stay in the anchors until the separate reviewed purge after M.6"
+	// labFS is the lab filesystem copy below the data anchor (r4 labFSDir).
+	labFS        = "lab-fs"
+	labFSPartial = "lab-fs.partial"
+
+	maxTeardownRecord = 64 << 20
+	maxPurgeRecord    = 64 << 20
+	maxInventory      = 32768
+	// maxRetainedInventory bounds the stat-only walk of one retained anchor.
+	maxRetainedInventory = 262144
+	maxFileBytes         = 2 << 30
+
+	independentObservation = "required: this receipt is the executor's own record, not an independent observation"
+)
+
+// Filesystem types whose unlink semantics the runbook documents (statfs
+// f_type). Anything else is refused.
+const (
+	FSExt4 int64 = 0xEF53
+	FSXFS  int64 = 0x58465342
+)
+
+// AnchorParents are the four directories r4 creates anchors in, with the
+// name prefix each anchor carries (m3teardown.Use). Every other entry with
+// that prefix is another teardown's anchor: retained, never opened for
+// writing, verified unchanged.
+var AnchorParents = []struct{ Dir, Prefix string }{
+	{"/etc", ".agents-cloud-recovery-"},
+	{"/opt", ".agents-cloud-recovery-"},
+	{"/var/lib", ".agents-cloud-recovery-"},
+	{m3teardown.DataRoot, ".recovery-"},
+}
+
+// AnchorsOf is the four anchors of an installation's teardown, in r4's order.
+func AnchorsOf(name string) []string {
+	out := make([]string, 0, len(AnchorParents))
+	for _, p := range AnchorParents {
+		out = append(out, p.Dir+"/"+p.Prefix+name)
+	}
+	return out
+}
+
+// StageOf is the purge's stage directory for an installation's archive; its
+// state directory holds the lock, plan, step journal and receipt.
+func StageOf(name string) string { return m3teardown.LabRoot + "/m5-purge-" + name }
+
+func under(p, root string) bool { return p == root || strings.HasPrefix(p, root+"/") }
+
+// LabArchive is the binding of r4's lab filesystem copy (receipt
+// m5.lab_fs_archive): the normalized inventory digest and its counts.
+type LabArchive struct {
+	SHA256 string
+	Files  int
+	Dirs   int
+	Bytes  int64
+}
+
+// Teardown is one completed r4 teardown the purge may act on: r4's own
+// binding of the installation (Install, the code-defined layout and
+// allowlist) and the values its report and receipt give. Every value must be
+// equal in the teardown's records on lab02, or plan refuses.
+type Teardown struct {
+	// Name is the operator's --teardown value.
+	Name string
+	// Report is where the values come from.
+	Report string
+	// Install is r4's binding (m3teardown.Use); nil while pending.
+	Install *m3teardown.Installation
+	// Abandon is the r4 abandon shape's name ("" for the success path).
+	Abandon string
+	// The teardown state's records: manifest.json and complete.json (the
+	// receipt's bytes are the JSON line r4's apply printed), and what the
+	// receipt binds.
+	ManifestSHA256 string
+	ReceiptSHA256  string
+	JournalSHA256  string
+	DumpSHA256     string
+	LabArchive     LabArchive
+	// Archived is every present archive target's inventory sha256.
+	Archived map[string]string
+	// Pending names the values a later window still has to give; plan and
+	// apply refuse while it is not empty.
+	Pending []string
+}
+
+// MA is the M-A abandon teardown of the W3c-stuck installation (r4
+// ac5440b3, applied 2026-11-22 10:44-10:46Z;
+// docs/reports/m5-lab02-ma2-2026-11-22.md). The receipt values are the
+// receipt line M-A.6 printed (evidence m5-lab02-ma2-20261122/apply/output.txt,
+// line 3; its sha256 with the trailing newline is ReceiptSHA256).
+var MA = &Teardown{
+	Name:           "m-a",
+	Report:         "docs/reports/m5-lab02-ma2-2026-11-22.md",
+	Install:        m3teardown.InstallM5W3cAbandon,
+	Abandon:        "w3c-f4",
+	ManifestSHA256: "5f12c26f93f05c932301bbd7f96e4459fee637c4df14c338ac2ae592fef4e6ec",
+	ReceiptSHA256:  "daf16f1fc797364b90bb222ecab7c455bfc94f0cb133d3cf598b7152fa8ae066",
+	JournalSHA256:  "bc7cae92c06460fd13f0dddedc7227f972794414c1a0e8b3a07c2a140a2c7a1e",
+	DumpSHA256:     "e2b3a39de255f359da8a130cb7779ffa29f3bbf95f5c96bd1bb83b31ea4279ff",
+	LabArchive:     LabArchive{SHA256: "61136b71e6543f23e729b85c31a98bc3b4d9a5c21cd0b3b6c3dd1321cc44017a", Files: 844, Dirs: 51, Bytes: 61589896},
+	Archived: map[string]string{
+		"/etc/.agents-cloud-recovery-m5-20261120/sshd-fragment.conf":                             "bd8f5397dd83215aded1b27117163acffc46df72d198a62f57e686bbe4410f2f",
+		"/var/lib/.agents-cloud-recovery-m5-20261120/forward-home":                               "474b52e5a41878c4382c6550eb1d988fd59ce0ea0e6bf1ed1421481de23307e4",
+		"/etc/.agents-cloud-recovery-m5-20261120/agents-cloud-control-plane.service.enable-link": "f0ee336cc4cbc15013da97add557436489d2a3878478d5f0dec46bd0629f70d3",
+		"/etc/.agents-cloud-recovery-m5-20261120/agents-cloud-control-plane.service":             "9f581034e68a5ae844a37d13bc9bb7147db4729fbda4e1a6a99f33e14e8fc387",
+		"/etc/.agents-cloud-recovery-m5-20261120/agents-cloud-node.service":                      "ea350f475791fdfd50e54bd73a529064afc5d6055e35e328632adad305e7b9aa",
+		"/etc/.agents-cloud-recovery-m5-20261120/agents-cloud-helper.service":                    "ce882c63d00071c3a1f41a2772e35e274534305b599b9e462272b8a41d795743",
+		"/etc/.agents-cloud-recovery-m5-20261120/agents-cloud-network.service":                   "024a1505812136980f735cb60e2d3183f8c4e2c5ed5f0d2cd8bce1df2c391e94",
+		"/etc/.agents-cloud-recovery-m5-20261120/services-configuration":                         "9d4d6a5bb93cdcdd903b5f8e15c631faad47b9a64f5e9a360c57915ca148178d",
+		"/etc/.agents-cloud-recovery-m5-20261120/input-configuration":                            "5f5c8a39834d3bad4b1248beaee66c8452266c23b87c91859b86e41618720bb8",
+		"/etc/.agents-cloud-recovery-m5-20261120/control-plane-configuration":                    "e12528e89f162d6543d27f69fa9fed86013c2749d18e944b1d104f617d3b4f92",
+		"/opt/.agents-cloud-recovery-m5-20261120/services-release":                               "f8aaa1cf07e44b93ea5f54897a78d7cfac5500dd8b539d267942fa7262cd0c58",
+		"/opt/.agents-cloud-recovery-m5-20261120/input-binaries":                                 "e4a209866906269a4c240a8f2e77fa7e131b58ddf1ae69777eca7b5de63bac06",
+		"/opt/.agents-cloud-recovery-m5-20261120/control-plane-binaries":                         "0efa9b58b6fd71517bcbbb01f03f7330ebfa955b3ac0556e527aea6f6c364faf",
+		"/opt/.agents-cloud-recovery-m5-20261120/install-tool":                                   "25caf214d303c01ade6dc67381742430d8b608b529c001c4b34c5d61607bf695",
+		"/opt/.agents-cloud-recovery-m5-20261120/delivery-stage":                                 "4a6b24a554d44688f74174883fb282fcb341480e15b262dae1d8a14f2ea5c552",
+		"/opt/.agents-cloud-recovery-m5-20261120/g4-fault":                                       "459164a2f13fb13ffbd1a3cc3cb022fe3188666620320778c44cf5b767d86065",
+		"/var/lib/.agents-cloud-recovery-m5-20261120/server-ca":                                  "4b30989f745a44a5a4647f3bfd79f6ef18075623a4b09510b6962ca5dc66b0a8",
+		"/var/lib/.agents-cloud-recovery-m5-20261120/node-mount-target":                          "91465bc43f20e46285339b4aa62eb31b37c737f421838d4f758b15d8b6bc8181",
+		"/var/lib/.agents-cloud-recovery-m5-20261120/install-journal":                            "a7efe1a790ecefdb31b57341804be7a61753e3fd30f82e35557f09141f061bbd",
+	},
+}
+
+// W6 is the success-path teardown of the reinstalled (W2′) installation. Its
+// r4 Installation does not exist yet (the W2′ r4 binding, re-freeze step 9)
+// and its values come from the W6 report: a pin PR after M.6 fills them
+// (runbook "M5-H9 purge", the W6 binding checklist) and empties Pending.
+var W6 = &Teardown{
+	Name:   "w6",
+	Report: "the W6 report (after M.6)",
+	Pending: []string{
+		"Install: r4's Installation for the W2′ install (the r4 pin PR after W5′)",
+		"ManifestSHA256, ReceiptSHA256, JournalSHA256, DumpSHA256: the M.3 plan and M.5 receipt",
+		"LabArchive: the receipt's m5.lab_fs_archive inventory_sha256, files, dirs, bytes",
+		"Archived: the receipt's archived[] inventory_sha256 by target",
+	},
+}
+
+// Teardowns are the teardowns this binary knows, by --teardown name.
+var Teardowns = []*Teardown{MA, W6}
+
+// Lookup returns the named teardown.
+func Lookup(name string) (*Teardown, error) {
+	for _, t := range Teardowns {
+		if t.Name == name {
+			return t, nil
+		}
+	}
+	return nil, fmt.Errorf("unknown teardown %q (known: %s)", name, strings.Join(teardownNames(), ", "))
+}
+
+func teardownNames() []string {
+	var out []string
+	for _, t := range Teardowns {
+		out = append(out, t.Name)
+	}
+	return out
+}
+
+var hexPin = regexp.MustCompile(`^[0-9a-f]{64}$`)
+
+// check refuses a teardown binding that is pending or incomplete.
+func (t *Teardown) check() error {
+	if len(t.Pending) != 0 {
+		return fmt.Errorf("refusing: teardown %s still has pending values (%s); a pin PR must fill them from %s", t.Name, strings.Join(t.Pending, "; "), t.Report)
+	}
+	if t.Install == nil || t.Install.M5 == nil {
+		return fmt.Errorf("teardown %s is not bound to an r4 M5 installation", t.Name)
+	}
+	if (t.Abandon == "") != (t.Install.M5.Abandon == nil) || (t.Abandon != "" && t.Install.M5.Abandon.Name != t.Abandon) {
+		return fmt.Errorf("teardown %s abandon binding differs from its installation", t.Name)
+	}
+	for _, v := range []string{t.ManifestSHA256, t.ReceiptSHA256, t.JournalSHA256, t.DumpSHA256, t.LabArchive.SHA256} {
+		if !hexPin.MatchString(v) {
+			return fmt.Errorf("teardown %s has an unfilled sha256 value", t.Name)
+		}
+	}
+	for k, v := range t.Archived {
+		if !hexPin.MatchString(v) || !strings.HasPrefix(k, "/") {
+			return fmt.Errorf("teardown %s archive binding %s is malformed", t.Name, k)
+		}
+	}
+	if t.LabArchive.Files <= 0 || t.LabArchive.Dirs <= 0 || t.LabArchive.Bytes <= 0 || len(t.Archived) == 0 {
+		return fmt.Errorf("teardown %s lab archive binding is empty", t.Name)
+	}
+	return nil
+}
+
+// bind selects the teardown's installation in m3teardown, whose Allowlist,
+// Anchors, StateDir and layout the purge reads.
+func (t *Teardown) bind() error {
+	if err := t.check(); err != nil {
+		return err
+	}
+	m3teardown.Use(t.Install)
+	if m3teardown.ArchiveID != t.Install.Name || m3teardown.StateDir != t.Install.Stage+"/state" {
+		return fmt.Errorf("teardown binding differs: %s %s", m3teardown.ArchiveID, m3teardown.StateDir)
+	}
+	for i, a := range AnchorsOf(t.Install.Name) {
+		if m3teardown.Anchors[i] != a {
+			return fmt.Errorf("teardown anchors differ: %v", m3teardown.Anchors)
+		}
+	}
+	return nil
+}
+
+// Archive is the installation name the teardown's anchors carry.
+func (t *Teardown) Archive() string {
+	if t.Install == nil {
+		return ""
+	}
+	return t.Install.Name
+}
+
+// Stage and StateDir are the purge's own directories for this teardown.
+func (t *Teardown) Stage() string    { return StageOf(t.Archive()) }
+func (t *Teardown) StateDir() string { return t.Stage() + "/state" }
+
+// TeardownState is the teardown's state directory.
+func (t *Teardown) TeardownState() string { return t.Install.Stage + "/state" }
+
+// Owner is who may own a secret file, as the install tool and the product
+// created it.
+type Owner string
+
+const (
+	OwnerRoot Owner = "root"
+	// OwnerCP is the control-plane account the teardown bound from the
+	// cp-prepare receipt (manifest control_plane_account).
+	OwnerCP Owner = "control_plane_account"
+	// OwnerNode is the node account 61002:61002 (the node agent's state).
+	OwnerNode Owner = "node_account"
+	// OwnerHelper is root:61002, the helper's files in the workspace
+	// (User=root, Group=61002, internal/serviceinstall units.go).
+	OwnerHelper Owner = "helper"
+	// OwnerJail is a jail's runtime UID and GID (m3teardown RuntimeUIDBase).
+	OwnerJail Owner = "jail_runtime"
+)
+
+// LabSource is the Source of the lab filesystem tree in the class table: the
+// lab mount (the installer data_dir) r4 copied into <data anchor>/lab-fs.
+const LabSource = "lab-fs"
+
+// Secret is one reviewed class of archived secret file. Source is the
+// allowlisted teardown source tree (an r4 archive entry's source, or
+// LabSource); Rel is the exact path inside it, or Pattern an anchored
+// regular expression over the whole relative path, for files whose names
+// carry a digest or a temporary suffix. Required files must be in the
+// recorded inventory; optional ones are removed only if recorded. The file
+// must be owned by one of Owners and owner-only, except that ReadOnlyOK
+// also admits 0444 (the restore jail's checkpoint-memory.bin).
+type Secret struct {
+	Class      string  `json:"class"`
+	Source     string  `json:"source"`
+	Rel        string  `json:"rel,omitempty"`
+	Pattern    string  `json:"pattern,omitempty"`
+	Required   bool    `json:"required"`
+	Owners     []Owner `json:"owners"`
+	ReadOnlyOK bool    `json:"read_only_ok,omitempty"`
+	Why        string  `json:"why"`
+}
+
+// workspaceTree matches the runtime workspace and r4's abandon quarantine
+// (the abandoned owner's entries 02q moved out of the workspace) at the lab
+// filesystem root.
+const workspaceTree = `(?:workspace|abandoned-[a-z0-9-]+)/`
+
+// Secrets is the complete removal allowlist for the bound installation.
+// Anything not matched here stays. The tool-created trees are bound path by
+// path by r4's shape check (internal/m3teardown/shape.go), so their entries
+// are required; the product trees by the product installer's completion
+// journal (services-configuration) or by r4's lab filesystem rules
+// (m5CheckLabFS: the node state below service-agent, the workspace by owner
+// and kind). The guest image classes can only be present on a success-path
+// archive below r4's 1 GiB lab archive bound: the abandon mode and the
+// candidate images are verified in place and never copied
+// (verified_not_copied).
+func Secrets() []Secret {
+	cp, ca, input, cfg := m3teardown.CPEtc, m3teardown.CADir, m3teardown.InputEtc, m3teardown.ConfigRoot
+	root, cpo, node := []Owner{OwnerRoot}, []Owner{OwnerCP}, []Owner{OwnerNode}
+	guest := []Owner{OwnerHelper, OwnerRoot, OwnerJail}
+	return []Secret{
+		{Class: "database-url", Source: cp, Rel: "private/database-url", Required: true, Owners: cpo, Why: "PostgreSQL URL with the dedicated role's password"},
+		{Class: "server-tls-key", Source: cp, Rel: "private/server-key.pem", Required: true, Owners: cpo, Why: "control-plane TLS leaf private key"},
+		{Class: "node-issuer-key", Source: cp, Rel: "private/node-ca/ca-key.pem", Required: true, Owners: cpo, Why: "node certificate issuer private key"},
+		{Class: "execution-signing-key", Source: cp, Rel: "private/execution.key", Required: true, Owners: cpo, Why: "execution grant signing key"},
+		{Class: "bootstrap-token", Source: cp, Rel: "private/bootstrap.token", Required: true, Owners: cpo, Why: "administrator bootstrap token"},
+		{Class: "server-ca-key", Source: ca, Rel: "ca-key.pem", Required: true, Owners: root, Why: "server CA private key"},
+		{Class: "enrollment-ticket", Source: input, Rel: "ticket", Required: true, Owners: root, Why: "node enrollment ticket copy (install tool)"},
+		{Class: "enrollment-ticket", Source: cfg, Rel: "ticket", Required: true, Owners: root, Why: "node enrollment ticket copy (product installer, the one unhashed secret input)"},
+		{Class: "publication-credentials", Source: cfg, Rel: "publication-credentials.json", Owners: root, Why: "publication store credentials, when installed"},
+		{Class: "node-identity", Source: LabSource, Rel: "service-agent/identity.json", Required: true, Owners: node, Why: "node private key, certificate and any pending rotation key (internal/nodeclient client.go identity)"},
+		// internal/nodeclient client.go: os.CreateTemp(StateDirectory, ".identity-*").
+		{Class: "node-identity", Source: LabSource, Pattern: `service-agent/\.identity-[0-9]+`, Owners: node, Why: "an interrupted identity write (temporary copy of identity.json)"},
+		{Class: "node-certificate-recovery", Source: LabSource, Rel: "service-agent/certificate-recovery.json", Owners: node, Why: "certificate recovery state with its private key and any superseded rotation key"},
+		{Class: "node-certificate-recovery", Source: LabSource, Pattern: `service-agent/certificate-recovery-[0-9a-f]{64}\.json`, Owners: node, Why: "archived certificate recovery with its private key"},
+		// internal/nodeclient certificate_recovery.go: os.CreateTemp(dir, ".certificate-recovery-").
+		{Class: "node-certificate-recovery", Source: LabSource, Pattern: `service-agent/\.certificate-recovery-[0-9]+`, Owners: node, Why: "an interrupted certificate recovery write (temporary copy with its private key)"},
+		// internal/checkpoint manifest.go memory.bin in the store and the
+		// capture; hostruntime checkpoint_backend_linux.go's jail output
+		// checkpoint-<id>-memory.bin and the restore jail's checkpoint-memory.bin (0444).
+		{Class: "guest-memory-image", Source: LabSource, Pattern: workspaceTree + `(?:[^/]+/)*(?:memory\.bin|checkpoint-[0-9a-f]{32}-memory\.bin|checkpoint-memory\.bin)`, Owners: guest, ReadOnlyOK: true, Why: "raw guest RAM (every in-guest secret at suspend)"},
+		// Guest disks hold the guest SSH host key and instance.json.
+		{Class: "guest-disk-image", Source: LabSource, Pattern: workspaceTree + `(?:[^/]+/)*(?:root|data)\.ext4`, Owners: guest, Why: "raw guest disk (guest SSH host key, instance identity, user data)"},
+	}
+}
+
+// keptGuestData are archived files that hold guest or exec data rather than
+// a credential: kept as evidence and listed in the plan for review.
+var keptGuestData = regexp.MustCompile(`^(?:service-agent/guest-(?:execs|files)/[^/]+\.json|` + workspaceTree + `(?:[^/]+/)*(?:[^/]+\.result\.json|state\.bin))$`)
+
+// match reports whether rel (inside s.Source) is this secret.
+func (s Secret) match(rel string) bool {
+	if s.Rel != "" {
+		return rel == s.Rel
+	}
+	return regexp.MustCompile(`^(?:` + s.Pattern + `)$`).MatchString(rel)
+}
+
+// secretLikeName are names an archived file could carry if it held key
+// material that Secrets does not name. Plan lists such files for review
+// (they are kept).
+var secretLikeName = regexp.MustCompile(`(?i)(key|token|ticket|secret|passw|credential|identity|database-url|session|cookie)`)
+
+func secretLikeFile(rel string) bool {
+	n := rel[strings.LastIndex(rel, "/")+1:]
+	if n == "authorized_keys" || strings.HasSuffix(n, ".pub") {
+		return false
+	}
+	return secretLikeName.MatchString(n)
+}
+
+// PrintAllowlist writes the static scope without touching the host.
+func PrintAllowlist(w io.Writer, t *Teardown) {
+	fmt.Fprintf(w, "teardown: %s (%s)\n", t.Name, t.Report)
+	if err := t.check(); err != nil {
+		fmt.Fprintf(w, "binding: %v\n", err)
+		return
+	}
+	in := t.Install
+	fmt.Fprintf(w, "installation: %s (anchors %s)\n", in.Name, strings.Join(AnchorsOf(in.Name), " "))
+	mode := "success path"
+	if t.Abandon != "" {
+		mode = "abandon " + t.Abandon
+	}
+	fmt.Fprintf(w, "scope: %s\n", scopeOf(t))
+	fmt.Fprintf(w, "input: r4 teardown (%s) state %s: receipt %s sha256 %s, manifest %s sha256 %s, %s, %s; lab archive %s/%s inventory %s (%d files, %d dirs, %d bytes)\n",
+		mode, t.TeardownState(), teardownReceipt, t.ReceiptSHA256, teardownManifest, t.ManifestSHA256, teardownSettledStep, teardownLabStep,
+		AnchorsOf(in.Name)[3], labFS, t.LabArchive.SHA256, t.LabArchive.Files, t.LabArchive.Dirs, t.LabArchive.Bytes)
+	m3teardown.Use(in)
+	for _, s := range Secrets() {
+		name := s.Rel
+		if name == "" {
+			name = "/^" + s.Pattern + "$/"
+		}
+		req := "optional"
+		if s.Required {
+			req = "required"
+		}
+		src := s.Source
+		if src == LabSource {
+			src = m3teardown.RuntimeRoot + " (copied to " + AnchorsOf(in.Name)[3] + "/" + labFS + ")"
+		}
+		fmt.Fprintf(w, "remove: %s: %s/%s in its archive target [%s, owner %v]: %s\n", s.Class, src, name, req, s.Owners, s.Why)
+	}
+	fmt.Fprintf(w, "keep: every other archived file and directory (the lab filesystem's workspace records, journals, manifests, state.bin, kernels and binaries), the anchors' %s, the teardown state (manifest, steps, database dump, receipt)\n", teardownAnchorOwner)
+	fmt.Fprintf(w, "never touched: every other recovery anchor below %s, verified unchanged (stat-only, ctime included)\n", anchorParentList())
+	fmt.Fprintf(w, "removal: unlinkat(2) of a single-link regular file whose identity (renamed trees: device, inode, owner, mode, size, sha256 as r4 recorded; lab copy: owner, mode, size, sha256 as r4 recorded, device and inode as plan observed) holds, through directory descriptors opened without following links, on ext4 or XFS only, with no mount under an anchor and no process holding it open; no overwrite (see the runbook)\n")
+	fmt.Fprintf(w, "state: %s\n", t.StateDir())
+}
+
+func anchorParentList() string {
+	var out []string
+	for _, p := range AnchorParents {
+		out = append(out, p.Dir+"/"+p.Prefix+"*")
+	}
+	sort.Strings(out)
+	return strings.Join(out, " ")
+}
+
+// scopeOf is the plan's and receipt's scope string.
+func scopeOf(t *Teardown) string {
+	return "unlink the allowlisted secret files the " + t.Archive() + " r4 teardown (" + t.Name + ") archived; keep every other archived file, the teardown state and every other recovery anchor"
+}

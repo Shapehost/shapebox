@@ -1,0 +1,80 @@
+//go:build linux
+
+package m3teardown
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+// TestExportM5ArchivesForPurge runs only when M5PURGE_EXPORT names a
+// directory (internal/m5purge's end-to-end test). It applies r4 to this
+// package's own M5 fixtures, the success path and the abandon mode (revoked,
+// drop), and renames each applied root, inodes intact, to
+// $M5PURGE_EXPORT/<mode>, with <mode>.json holding what the purge binds: the
+// fixture's Installation and the values a teardown report gives (manifest,
+// receipt file, journal, dump, lab archive, archived inventories). So the
+// purge reads a teardown state and anchors written by r4's code, not by a
+// hand fixture. Test-only: the r4 binary is unchanged.
+func TestExportM5ArchivesForPurge(t *testing.T) {
+	dir := os.Getenv("M5PURGE_EXPORT")
+	if dir == "" {
+		t.Skip("M5PURGE_EXPORT not set")
+	}
+	for _, mode := range []string{"success", "abandon"} {
+		t.Run(mode, func(t *testing.T) {
+			// The package's TestMain runs every test once per M3
+			// installation; the M5 fixtures select their own, so one
+			// export is enough.
+			if _, err := os.Lstat(filepath.Join(dir, mode)); err == nil {
+				t.Skip("already exported")
+			}
+			var env *Env
+			var sha string
+			var r *Receipt
+			var err error
+			if mode == "abandon" {
+				af := newM5AbandonFixture(t)
+				sha = af.mustPlanAbandon()
+				r, err = af.apply(sha)
+				env = af.env
+			} else {
+				mf := newM5Fixture(t)
+				sha = mf.mustPlan()
+				r, err = mf.apply(sha)
+				env = mf.env
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			raw, err := os.ReadFile(env.path(StateDir + "/" + receiptName))
+			if err != nil {
+				t.Fatal(err)
+			}
+			archived := map[string]string{}
+			for _, a := range r.Archived {
+				if a.Present {
+					archived[a.Target] = a.InventorySHA256
+				}
+			}
+			abandon := ""
+			if m5Abandon() != nil {
+				abandon = m5Abandon().Name
+			}
+			b, err := json.Marshal(map[string]any{"installation": selected, "abandon": abandon, "manifest_sha256": sha, "receipt_sha256": digest(raw),
+				"journal_sha256": r.InstallJournalSHA256, "dump_sha256": r.DatabaseDump.SHA256, "lab_archive": r.M5.LabArchive, "archived": archived})
+			if err != nil {
+				t.Fatal(err)
+			}
+			dst := filepath.Join(dir, mode)
+			if err = os.Rename(env.Root, dst); err != nil {
+				t.Fatalf("export (same filesystem required): %v", err)
+			}
+			if err = os.WriteFile(dst+".json", b, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
