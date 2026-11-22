@@ -9,13 +9,14 @@ import (
 	"testing"
 )
 
-// TestM5SyntheticInputsAreFrozen binds the frozen G3 tool, handoff and
-// delivery wrappers to the r4 installation and checks that the details r4
-// requires in the journal and receipts are what the frozen tool writes.
-func TestM5SyntheticInputsAreFrozen(t *testing.T) {
+// TestM5InstallInputsAreFrozen binds the frozen G3 tool (the bytes W2 ran),
+// handoff and delivery wrappers to the r4 installation and checks that the
+// details r4 requires in the journal and receipts are what the frozen tool
+// writes.
+func TestM5InstallInputsAreFrozen(t *testing.T) {
 	in := InstallM520261120
 	read := func(name string) string {
-		b, err := os.ReadFile("testdata/install-m5-synthetic/" + name)
+		b, err := os.ReadFile("testdata/install-m5-20261121/" + name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -27,8 +28,19 @@ func TestM5SyntheticInputsAreFrozen(t *testing.T) {
 			t.Fatalf("%s: %s, installation binds %s", name, got, want)
 		}
 	}
-	if !in.M5.Synthetic || !strings.Contains(read("README.md"), "SYNTHETIC") {
-		t.Fatal("the M5 installation must stay labelled synthetic until the W2-W5 pin PR")
+	// The frozen copies are the committed pinned files, byte for byte.
+	for name, repo := range map[string]string{"m5_lab02_install.py": "../../scripts/lab/m5_lab02_install.py", "test_m5_lab02_install.py": "../../scripts/lab/test_m5_lab02_install.py",
+		"checkpoint_transition_handoff.py": "../../scripts/lab/checkpoint_transition_handoff.py", "checkpoint_transition_delivery.py": "../../scripts/lab/checkpoint_transition_delivery.py"} {
+		b, err := os.ReadFile(repo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(b) != read(name) {
+			t.Fatalf("%s: the frozen copy differs from %s (a changed tool needs its own re-pin, and r4 is bound to what ran)", name, repo)
+		}
+	}
+	if (len(in.M5.Pending) != 0) != strings.Contains(read("README.md"), "M5Spec.Pending") {
+		t.Fatal("the README must describe the pending values while any is pending")
 	}
 	tool := read("m5_lab02_install.py")
 	for _, want := range []string{

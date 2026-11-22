@@ -1,0 +1,234 @@
+package m3teardown
+
+import (
+	"fmt"
+	"os"
+	"reflect"
+	"sort"
+	"strings"
+	"testing"
+)
+
+// m5StringValues walks v and returns every string it holds by Go path
+// ("M5.FaultCheckpoint", "ReceiptPrefixes[data-fs]", "Inputs[0]").
+func m5StringValues(path string, v reflect.Value, out map[string]string) {
+	switch v.Kind() {
+	case reflect.Pointer:
+		if !v.IsNil() {
+			m5StringValues(path, v.Elem(), out)
+		}
+	case reflect.Struct:
+		for i := 0; i < v.NumField(); i++ {
+			p := v.Type().Field(i).Name
+			if path != "" {
+				p = path + "." + p
+			}
+			m5StringValues(p, v.Field(i), out)
+		}
+	case reflect.Map:
+		for _, k := range v.MapKeys() {
+			m5StringValues(fmt.Sprintf("%s[%v]", path, k.Interface()), v.MapIndex(k), out)
+		}
+	case reflect.Slice:
+		for i := 0; i < v.Len(); i++ {
+			m5StringValues(fmt.Sprintf("%s[%d]", path, i), v.Index(i), out)
+		}
+	case reflect.String:
+		out[path] = v.String()
+	}
+}
+
+// TestM5PendingValuesAreTheOnlyStandIns: every value a later window gives is
+// listed in M5Spec.Pending and holds a stand-in; no other value does, and no
+// value is left from the synthetic draft. The r4 pin PR is complete exactly
+// when Pending is empty and this test still passes.
+func TestM5PendingValuesAreTheOnlyStandIns(t *testing.T) {
+	in := InstallM520261120
+	pending := map[string]bool{}
+	for _, p := range in.M5.Pending {
+		if pending[p.Field] || p.Window == "" || p.Source == "" {
+			t.Fatalf("pending entry %+v is a duplicate or names no window or source", p)
+		}
+		pending[p.Field] = true
+	}
+	values := map[string]string{}
+	m5StringValues("", reflect.ValueOf(in).Elem(), values)
+	delete(values, "M5.Pending") // the list itself (its strings are paths)
+	for k := range values {
+		if strings.HasPrefix(k, "M5.Pending[") {
+			delete(values, k)
+		}
+	}
+	used := map[string]bool{}
+	for path, v := range values {
+		if strings.Contains(strings.ToUpper(v), "SYNTHETIC") || strings.Contains(v, "5YNTH") || strings.Contains(v, "5a5a5a5a") || strings.Contains(v, "5b5b5b5b") {
+			t.Errorf("%s still holds a synthetic draft value %q", path, v)
+		}
+		if tag, ok := standIns[v]; ok {
+			used[v] = true
+			if !pending[path] {
+				t.Errorf("%s holds the stand-in %q (%s) but is not listed as pending", path, v, tag)
+			}
+		} else if pending[path] {
+			t.Errorf("%s is listed as pending but holds %q, not a stand-in: drop it from Pending", path, v)
+		}
+	}
+	for v, tag := range standIns {
+		if !used[v] {
+			t.Errorf("stand-in %s (%q) is no longer used: remove it", tag, v)
+		}
+	}
+	for field := range pending {
+		if field == "M5.Transition" {
+			continue
+		}
+		if _, ok := values[field]; !ok {
+			t.Errorf("pending field %s does not exist", field)
+		}
+	}
+	// The counts are pending as a whole while they are the runbook's
+	// expected success path; the pin PR replaces them with W5's observed
+	// counts and drops the entry.
+	if pending["M5.Transition"] && in.M5.Transition != m5SuccessTransition {
+		t.Errorf("M5.Transition is pending but is not the expected success path: %+v", in.M5.Transition)
+	}
+	// FaultSettled is observed (W3b); the proof's record is W3c's.
+	if pending["M5.FaultCheckpoint"] != pending["M5.FaultOwner"] {
+		t.Error("the proof's G4 checkpoint and owner come from the same W3c record")
+	}
+	want := []string{"M5.FaultCheckpoint", "M5.FaultOwner", "M5.HandoffConfigSHA256", "M5.HandoffReceiptSHA256", "M5.HandoffStage", "M5.HandoffWork",
+		"M5.TargetHelperUnitSHA256", "M5.TargetNodeUnitSHA256", "M5.TargetPreflightSHA256", "M5.Transition"}
+	got := make([]string, 0, len(pending))
+	for f := range pending {
+		got = append(got, f)
+	}
+	sort.Strings(got)
+	// Before the pin PR the pending set is exactly what W3c-W5 give; the pin
+	// PR only removes entries.
+	for _, f := range got {
+		if !contains(want, f) {
+			t.Errorf("%s became pending: W2/W3b values are recorded, never pending again", f)
+		}
+	}
+}
+
+func contains(list []string, v string) bool {
+	for _, x := range list {
+		if x == v {
+			return true
+		}
+	}
+	return false
+}
+
+// TestM5RecordedValues binds every recorded value to the evidence it was
+// copied from: the W2 report (D receipts and outputs) and the W3b report (F.0
+// stage, the settled G4 record). A value in the spec that the report does not
+// state verbatim refuses.
+func TestM5RecordedValues(t *testing.T) {
+	read := func(p string) string {
+		b, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	w2 := read("../../docs/reports/m5-lab02-w2-2026-11-21.md")
+	w3b := read("../../docs/reports/m5-lab02-w3b-2026-11-21.md")
+	in, s := InstallM520261120, InstallM520261120.M5
+	for _, c := range []struct {
+		name, value, report string
+	}{
+		{"Day", "`" + in.Day + "`", w2},
+		{"BootID", in.BootID, w2},
+		{"ReservedNodeID", in.ReservedNodeID, w2},
+		{"DatabaseName", in.DatabaseName, w2},
+		{"DatabaseRole", in.DatabaseRole, w2},
+		{"ToolDir", in.ToolDir, w2},
+		{"ToolSHA256", in.ToolSHA256, w2},
+		{"ToolTestSHA256", in.ToolTestSHA256, w2},
+		{"ToolKeySHA256", in.ToolKeySHA256, w2},
+		{"CPUnitSHA256", in.CPUnitSHA256, w2},
+		{"ControlPlaneSHA256", in.ControlPlaneSHA256, w2},
+		{"VMCTLSHA256", in.VMCTLSHA256, w2},
+		{"NodeAgentSHA256", in.NodeAgentSHA256, w2},
+		{"FragmentSHA256", in.FragmentSHA256, w2},
+		{"ServicePlanPrefix", in.ServicePlanPrefix, w2},
+		{"AuthorizedKeyPrefix", in.AuthorizedKeyPrefix, w2},
+		{"M5.HelperA", s.HelperA, w2},
+		{"M5.HelperB", s.HelperB, w2},
+		{"M5.CandidateName", s.CandidateName, w2},
+		{"M5.RootSHA256", s.RootSHA256, w2},
+		{"M5.DataSHA256", s.DataSHA256, w2},
+		{"M5.LoopDevice", "**`" + s.LoopDevice + "`**", w2},
+		{"M5.LabMountID", "`mount_id`, `super_options` | **`" + s.LabMountID + "`**", w2},
+		{"M5.DataMountID/DataDevice", "device `" + s.DataDevice + "`, mount ID " + s.DataMountID, w2},
+		{"M5.Image", s.Image, w2},
+		{"M5.ImageBytes", "`image_bytes` | `/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs`, 68,719,476,736", w2},
+		{"Layout.ForwardUID/GID", fmt.Sprintf("UID **%d** / GID **%d**", in.Layout.ForwardUID, in.Layout.ForwardGID), w2},
+		{"M5.DeliveryStage", s.DeliveryStage, w3b},
+		{"M5.DeliveryToolSHA256", s.DeliveryToolSHA256, w3b},
+		{"M5.FaultState", s.FaultState + "/bd04633b", w3b},
+	} {
+		if c.value == "" || !strings.Contains(c.report, c.value) {
+			t.Errorf("%s = %q is not stated in its window report", c.name, c.value)
+		}
+	}
+	if s.ImageBytes != 68719476736 {
+		t.Errorf("image bytes %d", s.ImageBytes)
+	}
+	// The five receipts with each command's start, one table row each.
+	for name, sha := range in.ReceiptPrefixes {
+		if len(sha) != 64 {
+			t.Errorf("receipt %s is bound by a prefix only: %s", name, sha)
+		}
+		row := fmt.Sprintf("| `%s.json` | `%s` | %s |", name, sha, in.CommandStarts[name])
+		if !strings.Contains(w2, row) {
+			t.Errorf("W2 report has no receipt row %s", row)
+		}
+	}
+	if len(in.ReceiptPrefixes) != 5 || len(in.CommandStarts) != 5 || in.JournalPrefix != "" {
+		t.Error("the W2 journal binding is five receipts, five command starts and no journal hash (PR #529)")
+	}
+	if in.JournalFrom > in.CommandStarts["data-fs"] || in.CommandStarts["node-prepare"] > in.JournalTo {
+		t.Errorf("journal window %s-%s does not contain the command starts", in.JournalFrom, in.JournalTo)
+	}
+	for i, want := range []string{"/opt/agents-cloud-lab/release-m3-188b31a0-20261121", "/opt/agents-cloud-lab/release-m3-da882443-20261121",
+		"/var/lib/agents-cloud/linux-images/candidate-aXSTmFd4", "/opt/agents-cloud-lab/release-v1.16.0-x86_64"} {
+		if in.Inputs[i] != want || !strings.Contains(w2, want) {
+			t.Errorf("input %d: %s, W2 report names %s", i, in.Inputs[i], want)
+		}
+	}
+	if in.FragmentSHA256 != "5be9bc9875e945ccc61862c2d780ea949371cf7e3faaa1e40bfead15281377e4" {
+		t.Errorf("the M5 fragment text no longer hashes to route-account's fragment_sha256: %s", in.FragmentSHA256)
+	}
+	for _, r := range s.FaultSettled {
+		if !strings.Contains(w3b, r.Checkpoint) || !strings.Contains(w3b, r.Owner) {
+			t.Errorf("settled G4 record %+v not in the W3b report", r)
+		}
+	}
+}
+
+// TestM5PinChecklistNamesEveryPendingValue: runbook M.0's r4 pin PR checklist
+// names every pending field, so the post-W5 PR is mechanical.
+func TestM5PinChecklistNamesEveryPendingValue(t *testing.T) {
+	b, err := os.ReadFile("../../docs/runbooks/m5-lab02-installed-transition.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(b)
+	i := strings.Index(text, "#### r4 pin PR checklist")
+	if i < 0 {
+		t.Fatal("runbook M.0 has no r4 pin PR checklist")
+	}
+	j := strings.Index(text[i+1:], "\n#### ")
+	if j < 0 {
+		t.Fatal("checklist section not terminated")
+	}
+	list := text[i : i+1+j]
+	for _, p := range InstallM520261120.M5.Pending {
+		if !strings.Contains(list, "`"+p.Field+"`") {
+			t.Errorf("checklist omits %s", p.Field)
+		}
+	}
+}

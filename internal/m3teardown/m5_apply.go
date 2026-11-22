@@ -735,7 +735,7 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 		}
 	}
 	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen,
-		SecretPurge: "not decided (M5-H9): archived secrets stay in the anchors until a separate reviewed purge", DataXFSMounted: true}
+		SecretPurge: "not an r4 input (M5-H9): r4 purges nothing; the archived secrets stay in the anchors until the separate reviewed purge after M.6", DataXFSMounted: true}
 	var detail json.RawMessage
 	var ok bool
 	if ok, detail, err = e.readStep(stepLabArchive, "done", sha); err != nil || !ok || json.Unmarshal(detail, &r.LabArchive) != nil {

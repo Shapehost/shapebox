@@ -47,9 +47,9 @@ What differs from the M3 tool (M5 runbook section D; G2/G4 reviews):
   and the G4 fault pair bind that path; it is a name only.
 
 Every input is pinned here. Release A (REV_S) and the candidate rebuilt from
-release A's guest agent are `<pinned at merge>` placeholders that a later
-reviewed pin PR fills from the B.2/B.3 outputs; until then every mutating
-subcommand refuses before any host change.
+release A's guest agent were `<pinned at merge>` placeholders until the G3 pin
+PR filled them from W1's B.2/B.3 outputs (2026-11-21); while any is unfilled or
+malformed, every mutating subcommand refuses before any host change.
 """
 import argparse
 import base64
@@ -139,27 +139,34 @@ FIRECRACKER_PINS = {
 }
 
 PLACEHOLDER = '<pinned at merge>'
-# Release A: the signed lab release of REV_S (M5 runbook B.2), verified and extracted
-# on lab02 with fresh-cycle C.2. File pins are the signed manifest's values.
-RELEASE_VERSION = PLACEHOLDER                 # 'v0.0.0-lab+m5.<REV_S8>'
-RELEASE_ARCHIVE_SHA = PLACEHOLDER
-RELEASE_DIR_NAME = PLACEHOLDER                # 'release-m3-<REV_S8>-<DAY>' (C.2 payload prefix)
+# Release A: the signed lab release of REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c
+# (M5 runbook B.2), built by W1's C.1 on 2026-11-21 and verified and extracted on lab02
+# by the M5 C.2 payload (docs/reports/m5-lab02-w1-resume-2026-11-21.md). File pins are
+# the signed manifest's values; the manifest, the companion and the trusted key are the
+# C.2 stage's dist/ and trust/ files (check_release_identity).
+RELEASE_VERSION = 'v0.0.0-lab+m5.188b31a0'
+RELEASE_ARCHIVE_SHA = '8880aa692c52094d3a00a239fe46f47a4a4acb48055ee9f2e25849d394465398'
+RELEASE_MANIFEST_SHA = '117e9b5ea535f3c03516d5bfd6beb8fe1f6faad3b453a4c7c26727ca9488b8f0'
+RELEASE_COMPANION_SHA = '68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4'
+RELEASE_KEY_ID = '8712ed272aaefef4118fe81b4006dfcb08576aa3e5c6730b85d4477d9bccd1e5'   # sha256(SPKI DER) of the trusted key
+RELEASE_DIR_NAME = 'release-m3-188b31a0-20261121'   # C.2 stage (release-m3-<REV_S8>-<DAY>)
 RELEASE_PINS = {
-    'bin/control-plane': PLACEHOLDER,
-    'bin/vmctl': PLACEHOLDER,
-    'bin/node-agent': PLACEHOLDER,            # HELPER_A
-    'share/systemd/agents-cloud-control-plane.service': PLACEHOLDER,
-    'share/sysusers.d/agents-cloud-control-plane.conf': PLACEHOLDER,
+    'bin/control-plane': 'bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77',
+    'bin/vmctl': '68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4',
+    'bin/node-agent': 'd9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b',   # HELPER_A
+    'share/systemd/agents-cloud-control-plane.service': '6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696',
+    'share/sysusers.d/agents-cloud-control-plane.conf': '648519acd4569dcfde2e61e528a42a86dcc79a403ded6265831bd3467e33663d',
 }
-GUEST_AGENT_SHA = PLACEHOLDER                 # release A's bin/guest-agent
+GUEST_AGENT_SHA = '656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356'   # release A's bin/guest-agent
 # Minimal Linux candidate built from release A's guest agent (runbook B.3, payloads
-# m5_lab02/minimal-*.sh); every earlier desktop or minimal candidate is refused.
-CANDIDATE_NAME = PLACEHOLDER                  # 'candidate-XXXXXXXX'
+# m5_lab02/minimal-*.sh) in W1 on 2026-11-21: minimal-verify.sh CANDIDATE_OK, its
+# "== pins for the G3 pin PR" block. Every earlier desktop or minimal candidate is refused.
+CANDIDATE_NAME = 'candidate-aXSTmFd4'
 CANDIDATE_PINS = {
-    'root.ext4': PLACEHOLDER,
-    'data.ext4': PLACEHOLDER,
-    'build-manifest.json': PLACEHOLDER,
-    'SHA256SUMS': PLACEHOLDER,
+    'root.ext4': '5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521',
+    'data.ext4': '93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17',
+    'build-manifest.json': 'c3dcc2e7dc6b6d233b189dacd0dbc317fb6df8d757db8965c3136ba3d9fc22ac',
+    'SHA256SUMS': 'bf2197b4353e147a2e6d7e5cf3c6d3f2d1109617a60aabe04f1e44b6b48cfe6a',
 }
 # Desktop candidates (M3) and the 16 November minimal candidates (older guest agent, or failed).
 FORBIDDEN_CANDIDATES = ('candidate-tdhzf2wX', 'candidate-bXdzgpYY', 'candidate-YtRcg9uJ', 'candidate-G8jvIrWf',
@@ -452,7 +459,9 @@ def missing_pins():
         missing.append('RELEASE_VERSION')
     if not directory or (version and directory.group(1) != version.group(1)):
         missing.append('RELEASE_DIR_NAME')
-    for name, value in (('RELEASE_ARCHIVE_SHA', RELEASE_ARCHIVE_SHA), ('GUEST_AGENT_SHA', GUEST_AGENT_SHA)):
+    for name, value in (('RELEASE_ARCHIVE_SHA', RELEASE_ARCHIVE_SHA), ('RELEASE_MANIFEST_SHA', RELEASE_MANIFEST_SHA),
+                        ('RELEASE_COMPANION_SHA', RELEASE_COMPANION_SHA), ('RELEASE_KEY_ID', RELEASE_KEY_ID),
+                        ('GUEST_AGENT_SHA', GUEST_AGENT_SHA)):
         if not (isinstance(value, str) and SHA.match(value)):
             missing.append(name)
     for table, pins, keys in (('RELEASE_PINS', RELEASE_PINS, ('bin/control-plane', 'bin/vmctl', 'bin/node-agent',
@@ -715,6 +724,36 @@ def check_release():
     for name, sha in RELEASE_PINS.items():
         path = release / name
         require(path.is_file() and not path.is_symlink() and digest(path) == sha, 'release file differs: ' + name)
+    check_release_identity()
+
+
+def pem_key_id(path):
+    """sha256 of the SubjectPublicKeyInfo DER in a one-key PEM file (the release key_id)."""
+    lines = Path(path).read_text().strip().splitlines()
+    require(len(lines) >= 3 and lines[0] == '-----BEGIN PUBLIC KEY-----' and lines[-1] == '-----END PUBLIC KEY-----'
+            and not any(line.startswith('-----') for line in lines[1:-1]), 'trusted release key is not one PEM public key')
+    return hashlib.sha256(base64.b64decode(''.join(lines[1:-1]), validate=True)).hexdigest()
+
+
+def check_release_identity():
+    """The C.2 stage beside extracted/ holds release A's signed manifest, companion and key (B.2).
+
+    C.2 authenticated the archive against this manifest with the companion and extracted it;
+    the extracted file pins must be the manifest's own entries for them."""
+    stage, base = release_dir().parent, 'agents-cloud-%s-linux-amd64' % RELEASE_VERSION
+    for path, sha in ((stage / 'dist' / (base + '.manifest.json'), RELEASE_MANIFEST_SHA),
+                      (stage / 'dist' / (base + '.vmctl'), RELEASE_COMPANION_SHA)):
+        require(path.is_file() and not path.is_symlink() and digest(path) == sha, 'release stage file differs: ' + path.name)
+    key = stage / 'trust' / 'release-signing-test.pub.pem'
+    require(key.is_file() and not key.is_symlink() and pem_key_id(key) == RELEASE_KEY_ID, 'trusted release key differs')
+    manifest = read_json(stage / 'dist' / (base + '.manifest.json'))
+    files = manifest.get('files') if isinstance(manifest, dict) else None
+    require(isinstance(files, list) and all(isinstance(f, dict) for f in files), 'signed release manifest differs')
+    entries = {f.get('path'): f.get('sha256') for f in files}
+    require(len(entries) == len(files) and manifest.get('version') == RELEASE_VERSION and manifest.get('key_id') == RELEASE_KEY_ID
+            and isinstance(manifest.get('archive'), dict) and manifest['archive'].get('sha256') == RELEASE_ARCHIVE_SHA
+            and all(entries.get(name) == sha for name, sha in RELEASE_PINS.items())
+            and entries.get('bin/guest-agent') == GUEST_AGENT_SHA, 'signed release manifest differs from the release pins')
 
 
 def cp_prepare(args):

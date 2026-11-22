@@ -622,8 +622,8 @@ func PrintAllowlist(w io.Writer) {
 	fmt.Fprintf(w, "installation: %s\n", in.Name)
 	fmt.Fprintf(w, "scope: one-run teardown of the persistent %s installation on %s uuid %s boot %s\n", in.layout().Label, Hostname, VMUUID, BootID)
 	if m5() != nil {
-		if m5().Synthetic {
-			fmt.Fprintln(w, "SYNTHETIC: the installation values are the G3 tool's expected shape, not a run; plan refuses until a pin PR replaces them")
+		for _, p := range m5().Pending {
+			fmt.Fprintf(w, "PENDING %s: %s (%s); plan refuses until the r4 pin PR fills it\n", p.Window, p.Field, p.Source)
 		}
 		for _, l := range m5Describe() {
 			fmt.Fprintln(w, l)

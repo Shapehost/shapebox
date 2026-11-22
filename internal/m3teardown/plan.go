@@ -331,8 +331,8 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if selected == nil {
 		return "", nil, errors.New("no installation selected")
 	}
-	if m5() != nil && m5().Synthetic {
-		return "", nil, errors.New("refusing: the M5 installation values are synthetic (the G3 tool's expected shape); a pin PR from the W2-W5 evidence must replace them before r4 can plan")
+	if m5() != nil && len(m5().Pending) != 0 {
+		return "", nil, fmt.Errorf("refusing: %d M5 installation values are still pending (%s); the r4 pin PR must fill them from the W3c-W5 evidence before r4 can plan (runbook M.0, r4 pin PR checklist)", len(m5().Pending), pendingFields(m5()))
 	}
 	if o.BootID != BootID {
 		return "", nil, fmt.Errorf("plan is bound to boot %s", BootID)

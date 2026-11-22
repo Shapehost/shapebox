@@ -168,8 +168,9 @@ func (e *Env) m5CheckLabStack(st LabFSState, d *m5DataFSReceipt) error {
 	if st.LoopBacking != s.Image || st.LoopDiscard != "0" || !reflect.DeepEqual(st.LoopsForImage, []string{s.LoopDevice}) {
 		return errors.New("the loop device is not exactly the data-fs device backed by the image with discard off")
 	}
-	if st.DataMounts != 1 || st.DataMount.FSType != "xfs" || st.DataMount.Source != s.SharedSource || !has(st.DataMount.Options, "rw") {
-		return errors.New("the data XFS is not one rw mount of the shared source")
+	if st.DataMounts != 1 || st.DataMount.FSType != "xfs" || st.DataMount.Source != s.SharedSource || !has(st.DataMount.Options, "rw") ||
+		st.DataMount.MountID != s.DataMountID || st.DataMount.Device != s.DataDevice {
+		return errors.New("the data XFS is not one rw mount of the shared source at its data-fs mount ID and device")
 	}
 	if len(st.ProjectRows) != 0 {
 		return fmt.Errorf("project %d still has a quota row on the lab filesystem: clear the G4 fault first", G4Project)
@@ -702,7 +703,7 @@ func m5NodeUnitAccepted(u UnitState, revoked bool) bool {
 // m5ManifestConsistent re-checks at apply what plan bound for M5.
 func m5ManifestConsistent(m *Manifest) bool {
 	s, x := m5(), m.M5
-	if x.DataFS.LoopDevice != s.LoopDevice || x.DataFS.Image != s.Image || x.DataFS.ImageBytes != s.ImageBytes || x.DataFS.BootID != BootID || x.DataFS.MountID == "" {
+	if x.DataFS.LoopDevice != s.LoopDevice || x.DataFS.Image != s.Image || x.DataFS.ImageBytes != s.ImageBytes || x.DataFS.BootID != BootID || x.DataFS.MountID != s.LabMountID {
 		return false
 	}
 	if x.LabMount.MountID != x.DataFS.MountID || x.LabMount.Source != s.LoopDevice || x.DataMount.Source != s.SharedSource {

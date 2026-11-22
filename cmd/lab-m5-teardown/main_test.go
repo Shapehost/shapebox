@@ -44,7 +44,12 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	for _, want := range []string{
 		"installation: m5-20261120\n",
 		"persistent M5 installation",
-		"SYNTHETIC",
+		"PENDING W3c F.2: M5.FaultCheckpoint",
+		"PENDING W5 I-K: M5.Transition",
+		"ac_m5_bb603515607b",
+		"d4d897aca240313ebe2c3c7a0cba4947",
+		"/opt/agents-cloud-lab/m5-install-273c19d5-20261121",
+		"mounted rw,prjquota at /var/lib/agents-cloud/m5-desktop-runtime as mount 62",
 		"/var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
 		"umount /var/lib/agents-cloud/m5-desktop-runtime (never lazy or forced)",
 		"losetup -d /dev/loop1 only if its backing_file is /var/lib/agents-cloud/lab-m5-workspace-fs/workspace.xfs",
@@ -69,20 +74,20 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	}
 }
 
-// TestPlanRefusesSyntheticValues: a binary built from the synthetic values
-// can plan nothing; the refusal comes before any host observation.
-func TestPlanRefusesSyntheticValues(t *testing.T) {
+// TestPlanRefusesPendingValues: a binary built while any W3c-W5 value is
+// pending can plan nothing; the refusal comes before any host observation.
+func TestPlanRefusesPendingValues(t *testing.T) {
 	m3teardown.Use(m3teardown.CurrentM5)
-	if !m3teardown.CurrentM5.M5.Synthetic {
+	if len(m3teardown.CurrentM5.M5.Pending) == 0 {
 		t.Skip("pinned installation")
 	}
 	err := run([]string{"plan", "--boot-id", m3teardown.BootID, "--revocation", "revoked", "--database", "keep"}, &bytes.Buffer{})
-	want := "synthetic"
+	want := "still pending"
 	if os.Geteuid() != 0 {
-		want = "root required" // the synthetic refusal itself is proven as root
+		want = "root required" // the pending refusal itself is proven as root
 	}
 	if err == nil || !strings.Contains(err.Error(), want) {
-		t.Fatalf("plan of synthetic values: %v", err)
+		t.Fatalf("plan of pending values: %v", err)
 	}
 }
 

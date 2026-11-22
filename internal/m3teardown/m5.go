@@ -26,20 +26,27 @@ package m3teardown
 //     handoff work directories (archived), and the revoked node (#472: exit
 //     77 leaves the unit inactive, revoked.json in the node state).
 //
-// The M5 installation has not run yet. Its values below are SYNTHETIC: their
-// shape is the G3 tool's expected output (testdata/install-m5-synthetic), and
-// a pin PR from the W2-W5 evidence replaces them. Plan refuses a synthetic
-// installation, so a binary built from these values can tear down nothing.
+// The installation ran W2 (D, 21 November) and the W3/W3b windows; its values
+// below are the observed ones (docs/reports/m5-lab02-w2-2026-11-21.md, the W3
+// and W3b reports). The values only W3c (the proof's G4 record), W4 (the
+// handoff) and W5 (the transition counts) give are listed in M5Spec.Pending
+// and still hold stand-ins (standIn); plan refuses while any is pending, so a
+// binary built from these values can tear down nothing. The r4 pin PR after
+// W5 fills them (runbook M.0, "r4 pin PR checklist") and empties Pending.
 
 import (
 	"fmt"
 	"path/filepath"
+	"strings"
 )
 
 // M5Spec is everything r4 binds beyond the r3 Installation fields.
 type M5Spec struct {
-	// Synthetic: the values are derived from the G3 tool, not from a run.
-	Synthetic bool
+	// Pending names every value a later window still has to give. Plan
+	// refuses while it is not empty; each listed field holds a stand-in
+	// (standIn, or for the transition counts the runbook's expected success
+	// path), and no other field may (TestM5PendingValuesAreTheOnlyStandIns).
+	Pending []PendingValue
 
 	// The lab filesystem (data-fs). ImageDir and the mount point
 	// (Layout.RuntimeRoot) are direct children of DataRoot, root 0700,
@@ -51,6 +58,14 @@ type M5Spec struct {
 	LoopDevice   string
 	FSLabel      string
 	SharedSource string
+	// LabMountID is the lab filesystem's mount ID the data-fs receipt
+	// recorded (and the installer plan's snapshot); DataMountID and
+	// DataDevice are the data XFS's (the receipt's image_filesystem). The
+	// same boot keeps all three; plan requires the receipt and the live
+	// mounts to equal them.
+	LabMountID  string
+	DataMountID string
+	DataDevice  string
 	// CandidateName is the minimal candidate whose two images data-fs copied
 	// onto the lab filesystem (pinned in the receipt; verified, not copied
 	// into the archive).
@@ -92,6 +107,15 @@ type M5Spec struct {
 	Transition TransitionState
 }
 
+// PendingValue is one installation value only a later window gives: Field is
+// its Go path in the Installation ("M5.FaultCheckpoint"), Window the runbook
+// window and step, Source the evidence line the r4 pin PR copies it from.
+type PendingValue struct {
+	Field  string
+	Window string
+	Source string
+}
+
 // FaultRecord names one G4 fault record directory <FaultState>/<Checkpoint>
 // and the fleet owner its record names (fault-quota-set.sh).
 type FaultRecord struct {
@@ -122,9 +146,8 @@ var m5Layout = &Layout{
 	ForwardHome:  "/var/lib/agents-cloud-m5-forward",
 	SSHDFragment: "/etc/ssh/sshd_config.d/40-agents-cloud-m5-forward.conf",
 	ForwardUser:  "ac-m5-forward",
-	// useradd --system allocates the highest free system ID; r3 removed the
-	// 999/988 M3 account, so the M5 account is expected there. SYNTHETIC
-	// until the route-account receipt (W2) pins it.
+	// useradd --system allocated the highest free system ID: the 999/988 r3
+	// freed (W2 route-account receipt 20701c38…, 21 November).
 	ForwardUID:     999,
 	ForwardGID:     988,
 	RuntimeRoot:    DataRoot + "/m5-desktop-runtime",
@@ -138,117 +161,185 @@ var m5Layout = &Layout{
 	DBPrefix:       "ac_m5_",
 }
 
-// synthetic is a recognisable stand-in for a value only a run can give.
-func synthetic(tag string) string { return digest([]byte("SYNTHETIC m5 " + tag)) }
+// standIns records every stand-in value standIn made, by value, with its tag.
+var standIns = map[string]string{}
 
-// InstallM520261120 is the M5 installed-transition installation, as G3's
-// expected outputs shape it. Every value marked SYNTHETIC is replaced by the
-// W2 (install), W3/W4 (delivery, fault, handoff) and W5 (transition) evidence
-// in a pin PR before r4 is built for M; Synthetic stays true until then.
+// standIn is a recognisable stand-in for a value only a later window gives
+// (listed in M5Spec.Pending); n > 0 keeps its first n characters.
+func standIn(tag string, n int) string {
+	v := digest([]byte("PENDING m5 " + tag))
+	if n > 0 {
+		v = v[:n]
+	}
+	standIns[v] = tag
+	return v
+}
+
+// standInPath records a stand-in path (its final name needs a later window).
+func standInPath(tag, path string) string {
+	standIns[path] = tag
+	return path
+}
+
+// m5SuccessTransition is the runbook's success path over the whole run, the
+// count r4 expects after a successful W5 (runbook M.0, "Expected database
+// counts"). Rows by step:
+//
+//	checkpoints           3: W3b's bd04633b (E.4, retired by W3c's S.3
+//	                         checkpoint-delete), W3c's source (E.4) and the
+//	                         successor (K.1 suspend)
+//	resume_attempts       4: W3b's launched 1e58894a; W3c's F.3 resume; the I.4
+//	                         admission (it inserts the transition's resume
+//	                         attempt, checkpoint_transition_admission.go:188);
+//	                         the K.1 ordinary resume of the successor
+//	resume_retirements    1: F.4 (never launched)
+//	resume_disposals      1: F.5
+//	transition_attempts   1: I.4
+//	lifecycle collection  1: K.2; cleanup 1: K.3; other 0
+//	preparations          1: I.2 (one more per earlier chain that reached the
+//	                         CP prepare and stopped before admission)
+//	ordinary disposals    0: no ordinary recovery on the success path
+var m5SuccessTransition = TransitionState{
+	Checkpoints: 3, ResumeAttempts: 4, ResumeRetirements: 1, ResumeDisposals: 1,
+	TransitionAttempts: 1, LifecycleCollection: 1, LifecycleCleanup: 1, Preparations: 1,
+}
+
+// InstallM520261120 is the M5 installed-transition installation: W2's
+// install (D, 21 November) and the W3/W3b delivery stage and settled G4
+// record, with the W3c, W4 and W5 values pending (M5Spec.Pending). Its name,
+// stage and data anchor keep r4's own "20261120" identifiers: they name no
+// install fact, and the staged teardown payloads (G10 rows) use them.
 var InstallM520261120 = &Installation{
 	Name: "m5-20261120",
-	// SYNTHETIC: the install day and window, and each command's start.
-	Day:         "2026-11-20",
-	JournalFrom: "10:00:00",
-	JournalTo:   "10:30:00",
+	// W2: every journalled command ran on 21 November, 10:46:07-10:49:11Z
+	// (line 2 of each <install dir>/<command>/output.txt: the guest clock
+	// install-tool.sh printed just before it ran the tool). plan-review and
+	// apply-verify are read-only. The journal hash was not observed (no pinned
+	// payload prints it): the line sequence, this window, the command starts
+	// and the five full receipt hashes bind it, with JournalPrefix empty
+	// (decided in the W2 review, PR #529); M.3 records the printed hash.
+	Day:         "2026-11-21",
+	JournalFrom: "10:46:00",
+	JournalTo:   "10:50:00",
 	CommandStarts: map[string]string{
-		"data-fs":       "10:00:00",
-		"route-account": "10:05:00",
-		"cp-prepare":    "10:06:00",
-		"cp-start":      "10:07:00",
-		"node-prepare":  "10:09:00",
+		"data-fs":       "10:46:07",
+		"route-account": "10:46:41",
+		"cp-prepare":    "10:47:26",
+		"cp-start":      "10:47:42",
+		"node-prepare":  "10:49:09",
 	},
-	// The runbook's precondition boot (or a new boot accepted in writing);
-	// the data-fs receipt must name the same boot.
+	// The runbook's precondition boot; the data-fs receipt names it.
 	BootID:         "d7a1d856-0f6c-4926-9782-064907e41b68",
-	ReservedNodeID: synthetic("node")[:32],
-	DatabaseName:   "ac_m5_" + synthetic("database")[:12],
-	DatabaseRole:   "ac_m5_" + synthetic("role")[:12],
+	ReservedNodeID: "d4d897aca240313ebe2c3c7a0cba4947",
+	DatabaseName:   "ac_m5_bb603515607b",
+	DatabaseRole:   "ac_m5_b371e9fb94ee",
 	Stage:          LabRoot + "/m5-teardown-20261120",
-	// The G3 tool and tests at dc9a8800 (testdata/install-m5-synthetic); the
-	// G3 pin PR changes the tool, so W2's TOOL_SHA replaces these.
-	ToolDir:        LabRoot + "/m5-install-b34e5e28-20261120",
-	ToolSHA256:     "b34e5e28aaba2ba73b0c16bf3226e7c7e9e92c4c93bdfd3a365d709331003f66",
-	ToolTestSHA256: "02958584f78bc3cc7ebfd4325cb7803018d38759b509ab85779abdf69042c903",
+	// The G3 tool at its pin (the G3 pin PR #527, sealed by W2's
+	// install-seal); W2 uploaded only the tool and the key, so the test file
+	// is absent from ToolDir (its rule is Optional) and stays at its pin.
+	ToolDir:        LabRoot + "/m5-install-273c19d5-20261121",
+	ToolSHA256:     "273c19d54d901aacd29976558852251e2fbe75d37c37bad07a6d04bdaaa604a3",
+	ToolTestSHA256: "dc544891b713d1f51d4eb4e3f07da978d6af16ff2c88bdc99a5242d274fd7eff",
 	// install-seal.sh makes every uploaded file root 0400.
 	ToolKeyMode:   0o400,
-	ToolKeySHA256: synthetic("forward key"),
-	TicketSource:  LabRoot + "/m5-install-b34e5e28-20261120/node.ticket",
-	// SYNTHETIC release A pins (B.2).
-	CPUnitSHA256:        synthetic("cp unit"),
-	ControlPlaneSHA256:  synthetic("control-plane"),
-	VMCTLSHA256:         synthetic("vmctl"),
-	NodeAgentSHA256:     synthetic("node-agent A"),
-	FirecrackerSHA256:   "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
-	JailerSHA256:        "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
-	FragmentSHA256:      digest([]byte(fragmentText("M5", "ac-m5-forward"))),
-	ServicePlanPrefix:   synthetic("service plan"),
-	AuthorizedKeyPrefix: synthetic("authorized key"),
+	ToolKeySHA256: "c3acec23c3f171e06c03f94801687c9fe5bf413e0e4d0286f9c7d26e339f9b7d",
+	TicketSource:  LabRoot + "/m5-install-273c19d5-20261121/node.ticket",
+	// Release A (REV_S 188b31a0): cp-prepare and node-prepare.
+	CPUnitSHA256:       "6178afe76a9017ea54b966648e57d1e02f9507173e3bfa128251def59ae8f696",
+	ControlPlaneSHA256: "bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77",
+	VMCTLSHA256:        "68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4",
+	NodeAgentSHA256:    "d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b",
+	FirecrackerSHA256:  "9b15fcdc63f95262c40c9eacfb510fca4353b567dd7624086f759982158efa61",
+	JailerSHA256:       "86314fcb7754e21ab7c05704188985932c3688b2fe27976b1de4434373d8fc33",
+	// = route-account's fragment_sha256 5be9bc98… (TestM5W2Values).
+	FragmentSHA256: digest([]byte(fragmentText("M5", "ac-m5-forward"))),
+	// The service-plan.json file hash (PLAN_SHA), as 19 November's.
+	ServicePlanPrefix:   "d4782564ed8a6cc6ac7bf048314cb5d2ea3d85405967570da8ddb8ad3d24539f",
+	AuthorizedKeyPrefix: "20851fbd61725793a4ff5b85cb0e213213b763ee234f4ab1c0df084717761c86",
 	ReceiptPrefixes: map[string]string{
-		"data-fs":       synthetic("receipt data-fs"),
-		"route-account": synthetic("receipt route-account"),
-		"cp-prepare":    synthetic("receipt cp-prepare"),
-		"cp-start":      synthetic("receipt cp-start"),
-		"node-prepare":  synthetic("receipt node-prepare"),
+		"data-fs":       "d33a86afab3445f1b01abdde8800871c4b998037ad701dd0baf7d6af72b22fe1",
+		"route-account": "20701c38a0373c586c20dce03fcc244c404000dd170b08de05d1cce48e2343b3",
+		"cp-prepare":    "93b9b7a937f54382f5bc2cf8c789a70aaf38e843582447858157071ba9502f64",
+		"cp-start":      "a58663984b9df9eb5e51def412e0803d48c88e1ef8feae5abc031f2ebfe803b1",
+		"node-prepare":  "c6b5953e6f7c98478cc656f0c8ccf8ecdc6eeb0abaa15c2cdf39025892b60d74",
 	},
-	// lab02's ssh.service was active for the 19 November install and r3.
+	// route-account: ssh_service_was active, reloaded.
 	SSHActive:           true,
 	RelayProjectPercent: 50,
 	Inputs: []string{
-		LabRoot + "/release-m3-5a5a5a5a-20261120",     // release A (SYNTHETIC REV_S8)
-		LabRoot + "/release-m3-5b5b5b5b-20261120",     // release B (SYNTHETIC REV_T8)
-		DataRoot + "/linux-images/candidate-5YNTH5x5", // minimal candidate (SYNTHETIC)
+		LabRoot + "/release-m3-188b31a0-20261121",     // release A (REV_S 188b31a0, W1 C.2)
+		LabRoot + "/release-m3-da882443-20261121",     // release B (REV_T da882443, W1 C.2)
+		DataRoot + "/linux-images/candidate-aXSTmFd4", // minimal candidate (W1; data-fs source_candidate)
 		LabRoot + "/release-v1.16.0-x86_64",           // Firecracker and jailer
 	},
 	Layout: m5Layout,
 	M5: &M5Spec{
-		Synthetic:     true,
-		ImageDir:      DataRoot + "/lab-m5-workspace-fs",
-		Image:         DataRoot + "/lab-m5-workspace-fs/workspace.xfs",
-		ImageBytes:    65536 << 20,
-		LoopDevice:    "/dev/loop1",
-		FSLabel:       "ac-m5-ws",
-		SharedSource:  "/dev/vdb",
-		CandidateName: "candidate-5YNTH5x5",
-		RootSHA256:    synthetic("root.ext4"),
-		DataSHA256:    synthetic("data.ext4"),
+		Pending: []PendingValue{
+			// W3c's F.2 set (19:32:42Z) and F.3 clear (21:43:55Z, record=cleared)
+			// observed checkpoint 077b6672858411256e5e3d12f378115d, owner
+			// a65ea46dedfccf296f11b17457b31699. W3c stopped at F.4 (retirement
+			// bab47c9f admitted, not executed: escalation), so whether that record
+			// stays the proof's or becomes a second settled one (a rerun from E)
+			// is decided by the escalation; the pin PR copies the outcome.
+			{"M5.FaultCheckpoint", "W3c F.2", "fault-quota-set.sh MODE=apply line 3 checkpoint= of the F.3 proof's record (W3c: 077b6672…, pending the F.4 escalation)"},
+			{"M5.FaultOwner", "W3c F.2", "fault-quota-set.sh MODE=apply line 3 owner= of the same record (W3c: a65ea46d…)"},
+			{"M5.HandoffStage", "W4 H.1", "handoff-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-handoff-407fc408-<DAY of W4>"},
+			{"M5.HandoffWork", "W4 H.2", "handoff-run.sh WORK= (the runbook's H.2 uses WORK=handoff)"},
+			{"M5.HandoffConfigSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal handoff_config_sha256 (CONFIG_SHA)"},
+			{"M5.HandoffReceiptSHA256", "W4 H.2", "sha256 of runs/<WORK>/handoff.json (the handoff receipt, receipt_stage=completed)"},
+			{"M5.TargetNodeUnitSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target_node_unit_sha256 (NODE_UNIT_B)"},
+			{"M5.TargetHelperUnitSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target helper unit sha256"},
+			{"M5.TargetPreflightSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target_preflight sha256"},
+			{"M5.Transition", "W5 I-K", "observe-holds.sh / the CP rows after K.3: the expected success path is m5SuccessTransition"},
+		},
+		ImageDir:     DataRoot + "/lab-m5-workspace-fs",
+		Image:        DataRoot + "/lab-m5-workspace-fs/workspace.xfs",
+		ImageBytes:   65536 << 20,
+		LoopDevice:   "/dev/loop1",
+		FSLabel:      "ac-m5-ws",
+		SharedSource: "/dev/vdb",
+		// data-fs: mount_id 62; image_filesystem /dev/vdb at DataRoot,
+		// device 253:16, mount ID 46.
+		LabMountID:    "62",
+		DataMountID:   "46",
+		DataDevice:    "253:16",
+		CandidateName: "candidate-aXSTmFd4",
+		RootSHA256:    "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+		DataSHA256:    "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
 		KernelSHA256:  "e20e46d0c36c55c0d1014eb20576171b3f3d922260d9f792017aeff53af3d4f2",
 
-		HelperA:                synthetic("node-agent A"),
-		HelperB:                synthetic("node-agent B"),
-		HandoffStage:           LabRoot + "/m5-handoff-407fc408-20261120",
-		HandoffWork:            "h2",
+		// HELPER_A (node-prepare node_agent_sha256) and HELPER_B (release B's
+		// node-agent, W1; reproduced cold in the REV_T audit, PR #512). H.2
+		// installs B; its receipt must name these two.
+		HelperA:                "d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b",
+		HelperB:                "b2aab4a4ea0c082f595275adee928d16d6176ebe6c9af66008fadbf181b0f4b9",
+		HandoffStage:           standInPath("handoff stage (W4 day)", LabRoot+"/m5-handoff-407fc408-20261120"),
+		HandoffWork:            standInPath("handoff work", "h2"),
 		HandoffToolSHA256:      "407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff",
-		HandoffConfigSHA256:    synthetic("handoff config"),
-		HandoffReceiptSHA256:   synthetic("handoff receipt"),
-		TargetNodeUnitSHA256:   synthetic("target node unit"),
-		TargetHelperUnitSHA256: synthetic("target helper unit"),
-		TargetPreflightSHA256:  synthetic("target preflight"),
+		HandoffConfigSHA256:    standIn("handoff config", 0),
+		HandoffReceiptSHA256:   standIn("handoff receipt", 0),
+		TargetNodeUnitSHA256:   standIn("target node unit", 0),
+		TargetHelperUnitSHA256: standIn("target helper unit", 0),
+		TargetPreflightSHA256:  standIn("target preflight", 0),
 
-		DeliveryStage:      LabRoot + "/m5-delivery-ec0c3532-20261120",
+		// W3b F.0 (21 November): sealed, unused, reused by W3c (DAY_D 20261121).
+		DeliveryStage:      LabRoot + "/m5-delivery-ec0c3532-20261121",
 		DeliveryToolSHA256: "ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814",
 		FaultState:         LabRoot + "/m5-g4-fault",
-		FaultCheckpoint:    synthetic("checkpoint")[:32],
-		FaultOwner:         synthetic("owner")[:32],
+		FaultCheckpoint:    standIn("checkpoint", 32),
+		FaultOwner:         standIn("owner", 32),
 		// W3b (21 November): the fault on checkpoint bd04633b was cleared
 		// before the claim and the resume launched; the record is cleared
 		// and the machine is settled by stop and checkpoint-delete
 		// (runbook "W3 rerun after the missed fault"). These are observed
-		// values, not synthetic ones.
+		// values.
 		FaultSettled: []FaultRecord{{Checkpoint: "bd04633b65bb4f867418af627356ca3b", Owner: "8f361c2ee9ed1fe61c872cf6a80e5748"}},
 
-		// The runbook's success path: one machine, one source checkpoint
-		// (E.4) and one successor checkpoint (K.1); one resume claimed and
-		// retired never-launched (F.3/F.4) and disposed (F.5); one
-		// transition attempt (I.4/I.5) with its collection (K.2) and
-		// cleanup (K.3); one ordinary successor resume (K.1). Plus the W3b
-		// machine settled before the rerun: its checkpoint bd04633b
-		// (retired by the checkpoint-delete cleanup) and its launched
-		// ordinary resume 1e58894a (no retirement, disposal or copy).
-		Transition: TransitionState{
-			Checkpoints: 3, ResumeAttempts: 4, ResumeRetirements: 1, ResumeDisposals: 1,
-			TransitionAttempts: 1, LifecycleCollection: 1, LifecycleCleanup: 1, Preparations: 1,
-		},
+		// Pending W5: the runbook's success path (m5SuccessTransition). The
+		// r4 pin PR copies the observed counts; if they differ from this,
+		// the difference is a finding to explain before the pin, not a
+		// value to copy silently.
+		Transition: m5SuccessTransition,
 	},
 }
 
@@ -299,10 +390,19 @@ func discardSysfs() string {
 func m5Describe() []string {
 	s := m5()
 	return []string{
-		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s, loop %s, label %s, mounted rw,prjquota at %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.LoopDevice, s.FSLabel, labMount()),
+		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s (data XFS mount %s, device %s), loop %s, label %s, mounted rw,prjquota at %s as mount %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.DataMountID, s.DataDevice, s.LoopDevice, s.FSLabel, labMount(), s.LabMountID),
 		fmt.Sprintf("binding: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe())),
 		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared (settled earlier records %v, cleared), project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, faultSettledNames(s), G4Project),
 	}
+}
+
+// pendingFields lists the pending fields in spec order.
+func pendingFields(s *M5Spec) string {
+	out := make([]string, 0, len(s.Pending))
+	for _, p := range s.Pending {
+		out = append(out, p.Field)
+	}
+	return strings.Join(out, ", ")
 }
 
 // faultSettledNames lists the settled records' checkpoint IDs in spec order.
