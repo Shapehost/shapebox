@@ -786,6 +786,57 @@ func TestSameSizeRewriteJustBeforeItsRemovalRefuses(t *testing.T) {
 	}
 }
 
+// TestRemovalVanishedWithoutIntentRefuses: a planned file that something
+// else removes after the whole-anchor check, before the purge wrote its
+// intent, is a refusal: never a completion recorded as absent at resume.
+func TestRemovalVanishedWithoutIntentRefuses(t *testing.T) {
+	f := newFixture(t, true)
+	sha, _ := f.mustPlan()
+	p := f.p(expected(f.in)[9])
+	f.env.Fault = func(point string) error {
+		if point == "after-sync:8" {
+			os.Remove(p)
+		}
+		return nil
+	}
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "absent without a purge intent") {
+		t.Fatalf("apply: %v", err)
+	}
+	for _, kind := range []string{"intent", "done"} {
+		if ok, _ := exists(f.p(f.env.stepFile(9, kind))); ok {
+			t.Fatalf("%s record written for a file the purge did not remove", kind)
+		}
+	}
+}
+
+// TestHeldOpenJustBeforeItsRemovalRefuses: a process that opens a planned
+// file after the pre-removal holder scan is seen by the re-check just before
+// its unlink; the file stays, and the resume completes once it is released.
+func TestHeldOpenJustBeforeItsRemovalRefuses(t *testing.T) {
+	f := newFixture(t, true)
+	sha, _ := f.mustPlan()
+	p := f.p(expected(f.in)[9])
+	f.env.Fault = func(point string) error {
+		if point == "after-intent:9" {
+			f.held = append(f.held, p)
+		}
+		return nil
+	}
+	if _, err := f.apply(sha); err == nil || !strings.Contains(err.Error(), "held open") {
+		t.Fatalf("apply: %v", err)
+	}
+	if _, err := os.Lstat(p); err != nil {
+		t.Fatalf("held file removed: %v", err)
+	}
+	f.held, f.env.Fault = nil, nil
+	if _, err := f.apply(sha); err != nil {
+		t.Fatalf("resume after release: %v", err)
+	}
+	if _, err := os.Lstat(p); !os.IsNotExist(err) {
+		t.Fatalf("released file not removed: %v", err)
+	}
+}
+
 func TestChangeAfterVerifyRefuses(t *testing.T) {
 	f := newFixture(t, true)
 	sha, _ := f.mustPlan()

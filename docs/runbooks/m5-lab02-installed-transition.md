@@ -3193,11 +3193,37 @@ read-only names listing on 22 November found the expected seven:
 `m5-forward-key`, `state-admin/session.json`, `state-operator/session.json`.
 **For W6:** the W2′ installation's own `$P`.
 
-**Precondition (M5-H9(c)).** No later window reads this `$P`. For M-A: W2′
-uses a new evidence directory and generates its own forwarding key and
-sessions ([re-freeze](#what-is-reused-and-the-checks-that-allow-it): new
-users, request names and evidence directories); the coordinator confirms
-that before the go-ahead. For W6: after M.6 and part L.
+**Precondition (M5-H9(c); coordinator, 22 November, under the user's
+delegation).** Part M runs only on the `private/` directory of evidence
+directories that no later window reads. W2′ and every later window use **new**
+evidence directories
+([re-freeze](#what-is-reused-and-the-checks-that-allow-it): new users, request
+names and evidence directories), so the old W1–W3c and M-A `private/`
+directories may be purged **once the reinstall has started from fresh keys
+and sessions**. Before M5-H9(c) the coordinator confirms, and the report
+records, that:
+
+- W2′'s `$I` is a new directory under `$TOOLS`, not one listed below;
+- W2′'s D steps generated its own `m5-forward-key` and its own
+  `state-*/session.json` there.
+
+For W6: after M.6 and part L.
+
+**Eligible old directories (M-A).** A names-only listing of every
+`$TOOLS/m5-lab02-*` directory on 22 November gave the following:
+
+| Evidence directory | `private/` | Part M |
+| --- | --- | --- |
+| `m5-lab02-install-20261121` (W2's `$I`, read by W2 through W3c and M-A) | yes: the seven files above | **eligible**: the one `--dir` for M-A |
+| `m5-lab02-disk-survey-20261119`, `-w1-20261121`, `-w1-20261121-mac`, `-w3-20261121`, `-w3b-20261121`, `-w3c-20261121`, `-w3c-20261122`, `-w3c-diag-20261122`, `-ma-20261122`, `-ma2-20261122` | none | nothing to purge; the helper refuses a `--dir` without `private/` |
+
+None of these directories holds a copy of the seven secrets outside `$P`: a
+byte scan on 22 November found no password, token, ticket, cookie, CSRF value
+or forwarding-key body anywhere else under `$TOOLS`, and none in the files
+that `$P` keeps. The `session-admin.json` and `session-operator.json` files
+beside `private/` (in `install-20261121`, `ma-20261122` and `w3c-20261122`) are
+the CLI's login output: expiry and user only, with no cookie and no CSRF token.
+`observe` lists them by name, and they are kept.
 
 ```bash
 P=$TOOLS/m5-lab02-install-20261121/private        # M-A; for W6 the W2′ installation's

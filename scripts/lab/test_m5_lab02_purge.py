@@ -421,6 +421,23 @@ class MacSecretPurge(unittest.TestCase):
         with self.assertRaises(self.mod.Refused):
             self.mod.plan(str(self.dir), str(self.state))
 
+    def test_look_alike_names_are_kept(self):
+        # The rules match whole relative paths: a session, password, token, ticket or key
+        # name anywhere else in $P is kept and listed, never removed.
+        look = ['session.json', 'state-operator/nested/session.json', 'state-admin/session.json.old',
+                'old/admin.password', 'admin.password.bak', 'node.ticket.old', 'bootstrap.token~', 'm5-forward-key.old']
+        for rel in look:
+            p = self.dir / rel
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text('look-alike')
+            os.chmod(str(p), 0o600)
+        sha, p = self.mod.plan(str(self.dir), str(self.state))
+        self.assertEqual([r['rel'] for r in p['removals']], self.REMOVED)
+        self.assertEqual(p['kept_secret_like'], sorted(['fetch-token.sh'] + look))
+        self.mod.apply(str(self.dir), str(self.state), sha)
+        for rel in look:
+            self.assertTrue((self.dir / rel).exists(), rel)
+
     def test_refuses_other_directories(self):
         tools = self.home / '.local/share/agents-cloud-tools'
         bad = [self.ev, tools, self.home, tools / 'm3-lab02-install-20261119/private', tools / 'm5-lab02-x/private/state-admin',

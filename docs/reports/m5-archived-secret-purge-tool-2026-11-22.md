@@ -180,8 +180,13 @@ evidence directory, such as `enrollment-ticket.json` (CLI metadata) and
 `stage-ticket*`.
 
 A read-only names listing of W2's `$P` on 22 November found the expected seven
-files. The runbook makes part M wait on a precondition: no later window reads
-that `$P` (W2′ uses new evidence directories, keys and sessions).
+files. The runbook makes part M wait on the coordinator's precondition. Part M
+runs only for evidence directories that no later window reads. W2′ and later
+windows use new evidence directories, so the old W1–W3c and M-A `private/`
+directories may be purged once the reinstall has started from fresh keys and
+sessions. The runbook lists the eligible directories. Only
+`m5-lab02-install-20261121/private` exists, and no other `m5-lab02-*`
+directory has a `private/`.
 
 ## Tests
 
@@ -271,6 +276,62 @@ was never edited), and the suite was run against it.
   by another user, which a non-root test cannot create.
 - **Payloads: 14 of 15 killed.** The survivor (computing the class for
   directories) is equivalent: the tag is set only in the files-only branch.
+
+## Independent review (22 November)
+
+The review was strict and done before merge. It ran only read-only checks on
+the Mac: names, hashes and JSON key shapes. No secret content was printed, and
+the Mac tool was not run against real directories.
+
+- **Bindings against the M-A evidence.** In
+  `m5-lab02-ma2-20261122/apply/output.txt`, line 3 plus its newline hashes to
+  `daf16f1f…`. r4 writes `complete.json` with `writeNew`, which is
+  `json.Marshal` plus a newline. It prints the receipt with
+  `json.Encoder.Encode`. The two give the same bytes.
+  - The receipt's manifest, journal, dump, `lab_fs_archive` and all 19
+    `archived[]` `inventory_sha256` values equal `MA` exactly, with the same
+    set of targets.
+  - `verified_not_copied` is the two candidate images plus the abandoned
+    owner's eight images.
+  - The six special files are the jail's.
+  - The M.3 plan's lab inventory has `service-agent/identity.json` (node
+    `61002:61002`, `0600`), so the required node-identity row finds its file.
+    No other node-identity or certificate-recovery file is present.
+- **Removal set.**
+  - The `Secrets` rows equal H3′'s nine classes, with the node rows moved
+    under `lab-fs/service-agent/`. Two guest-image rows are added, scoped to
+    `workspace/` and `abandoned-*/`, which are the only places r4's
+    `m5CheckLabFS` admits guest files.
+  - The product code was swept again. Under the data directory, the node
+    agent writes only `identity.json`, `.identity-*`, `certificate-recovery*`
+    and `.certificate-recovery-*` as key material. Its other state (command
+    inbox, checkpoints, exec and retention records) holds no credential.
+  - `serviceinstall` writes only `ticket` and `publication-credentials.json`
+    as secrets. The install tool's database password exists only in
+    `private/database-url`.
+  - The tool directory's key is the public `m5-forward.pub`.
+- **The dump is kept, following H3′.** The schema keeps only hashes of
+  passwords, tokens, tickets and states, plus public certificates. Exec and
+  file bodies are guest data, which the coordinator accepted keeping. The
+  database and its role are dropped and the CP is gone, so nothing in the
+  dump authenticates anywhere.
+- **Mac.** The only `m5-lab02-*` directory with a `private/` is
+  `install-20261121`, and it holds the seven files. A byte scan of every file
+  under `$TOOLS` found no copy of any of the seven values outside `$P`, and
+  none in the files `$P` keeps. The runbook now states the coordinator's
+  precondition verbatim and lists the eligible directories.
+- **Mutation spot-check**, on the PR merged with the current base:
+  - **Go: 20 mutants, 18 killed.** The two survivors are now killed by new
+    tests:
+    - removing the absent-without-intent refusal inside `remove`
+      (`TestRemovalVanishedWithoutIntentRefuses`);
+    - removing the holder re-check just before the unlink
+      (`TestHeldOpenJustBeforeItsRemovalRefuses`).
+  - **Mac: 12 mutants, 10 killed.**
+    - The foreign-owner survivor needs root, as the report says.
+    - Widening the session rule to any `session.json` survived. It is now
+      killed by `test_look_alike_names_are_kept`.
+  - **Payloads: 5 of 5 killed.**
 
 ## Reproducible build
 
