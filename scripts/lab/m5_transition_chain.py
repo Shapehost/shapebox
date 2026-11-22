@@ -21,7 +21,7 @@ Subcommands:
             S0  read the checkpoint (vmctl user checkpoint, read-only);
             S1  select TARGET_CHALLENGE (G5 observe-qualification.sh, read-only):
                 the newest acceptance on helper B, at most 2 minutes old, no
-                pending challenge (node or CP);
+                pending challenge (node or CP), the CP node row Ready on it;
             I.2 evidence: selectors built from S0, the I.1 policy and S1, uploaded
                 into the delivery stage, delivered with G7 deliver.sh;
             I.3 vmctl user checkpoint-transition-prepare, then the node
@@ -248,6 +248,29 @@ def kv(text):
 
 def tokens(line):
     return dict(t.split('=', 1) for t in line.split() if '=' in t)
+
+
+# observe-qualification.sh ===NODE: the CP node_inventory row, psql unaligned with ' ' between fields.
+NODE_HEADER = ('node inventory_state stored_state readiness_scope linux_smoke_current artifact_policy_approved '
+               'qualification_epoch qualification_id qualification_valid_until reported_generation last_heartbeat_at revoked_at')
+
+
+def cp_node_row(text):
+    """The ===NODE row as a dict, or None unless it is exactly the header and one complete row.
+
+    Both timestamps hold one space and an unrevoked node's revoked_at is empty, so a
+    usable row is 13 tokens; a revoked node, a NULL validity or a missing heartbeat is not.
+    """
+    if '\n===NODE\n' not in text or '\n===QUALIFICATIONS\n' not in text:
+        return None
+    body = text.split('\n===NODE\n', 1)[1].split('\n===QUALIFICATIONS\n', 1)[0].split('\n')
+    if len(body) != 2 or body[0] != NODE_HEADER:
+        return None
+    t = body[1].split()
+    if len(t) != 13:
+        return None
+    return {'node': t[0], 'inventory_state': t[1], 'readiness_scope': t[3], 'linux_smoke_current': t[4],
+            'artifact_policy_approved': t[5], 'qualification_id': t[7]}
 
 
 def write_new(path, data, mode=0o600):
@@ -771,12 +794,19 @@ class Driver(object):
             exes = {k.split('_main_pid')[0]: tokens(l).get('exe_sha256') for l in lines for k in ('helper_main_pid', 'node_main_pid')
                     if l.startswith(k + '=')}
             pending = text.split('===PENDING', 1)[1].split('rows_rc=', 1)[0].strip().splitlines() if '===PENDING' in text else None
+            # Readiness is the CP's node_inventory view (===NODE), not the acceptance's `ready`: the CP
+            # writes Ready: false into every qualification result (internal/enrollment/qualification.go),
+            # so the node's persisted acceptance always prints ready=false.
+            node_row = cp_node_row(text) or {}
             checks = [
                 ('lane_helper==helper_b', n.get('lane_helper'), c['helper_b']),
                 ('helper_exe==helper_b', exes.get('helper'), c['helper_b']),
                 ('node_exe==helper_b', exes.get('node'), c['helper_b']),
                 ('node_accepted==newest', node_acc[0].get('challenge'), n['challenge']),
-                ('node_accepted_ready', node_acc[0].get('ready'), 'true'),
+                ('cp_node==node_id', node_row.get('node'), self.node_id),
+                ('cp_inventory_state', node_row.get('inventory_state'), 'Ready'),
+                ('cp_readiness_scope', node_row.get('readiness_scope'), 'linux_microvm'),
+                ('cp_qualification_id==newest', node_row.get('qualification_id'), n['challenge']),
             ]
             for name, value, want in checks:
                 if not self.check(rec['checks'], name, value, want, value == want):

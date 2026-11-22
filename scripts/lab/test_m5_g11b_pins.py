@@ -73,9 +73,14 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 
 # Rows of a merged fix whose pins PR has not merged yet: placeholders allowed. The W3 E.4
 # stop fixes' six rows (#533) were filled at its merge 8945e4ac and the F.3 clear-gate
-# revision's three rows (#537) at its merge b43d2180, so the set is empty; a future fix
-# adds its rows here and its pins PR empties it again.
-AWAITING_PINS = frozenset()
+# revision's three rows (#537) at its merge b43d2180. The H-K preflight fix (G14 S1 readiness
+# from the CP node row, not the acceptance's always-false `ready`) changes the driver, its tests
+# and the fake: its pins PR fills these three rows at its merge and empties the set again.
+AWAITING_PINS = frozenset({
+    'scripts/lab/m5_transition_chain.py',
+    'scripts/lab/test_m5_transition_chain.py',
+    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py',
+})
 
 ROW = re.compile(r'^\| `(scripts/lab/[^`]+)`(?: \(([^|]*)\))? \| `([^`]+)` \|$', re.M)
 

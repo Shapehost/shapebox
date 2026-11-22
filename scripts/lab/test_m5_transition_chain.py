@@ -221,10 +221,20 @@ class TargetSelection(Base):
 
     def test_target_must_be_helper_b_and_the_node_current_acceptance(self):
         for observe in ({'lane_helper': MAKE['HELPER_A']}, {'node_exe': MAKE['HELPER_A']}, {'node_accepted': IDS['older_challenge']},
-                        {'ready': 'false'}, {'newest': IDS['source_challenge']}, {'no_newest': True},
-                        {'newest': IDS['source_challenge'], 'node_accepted': IDS['source_challenge']}):
+                        {'newest': IDS['source_challenge']}, {'no_newest': True},
+                        {'newest': IDS['source_challenge'], 'node_accepted': IDS['source_challenge']},
+                        # The CP node row (===NODE): Ready on the newest acceptance, this node, not revoked.
+                        {'inventory_state': 'Validating'}, {'inventory_state': 'Revoked'}, {'readiness_scope': 'none'},
+                        {'cp_qualification': IDS['older_challenge']}, {'cp_node': '0' * 32}, {'revoked': True}):
             self.env(scenario={'observe': observe})
             self.assert_stop(self.drive('run'), 'target_qualification_invalid', 'none', 2, ['checkpoint', 'observe'])
+
+    def test_the_acceptance_ready_flag_is_not_readiness(self):
+        # The CP writes ready=false into every acceptance (internal/enrollment/qualification.go); every real
+        # observe-qualification.sh output of W2-W3c prints it. Readiness is the CP node row, so either value passes.
+        for ready in ('false', 'true'):
+            self.env(scenario={'observe': {'ready': ready}})
+            self.assertEqual(self.drive('run')[0], 0, ready)
 
     def test_valid_until_is_at_most_fifteen_minutes_after_acceptance(self):
         # The CP sets valid_until = accepted_at + 15 min; a later one would loosen every deadline.
@@ -726,6 +736,32 @@ class Parsing(unittest.TestCase):
         for bad in ('2026-11-20 10:00:00Z', '2026-11-20T10:00:00', None, ''):
             with self.assertRaises(ValueError):
                 pt(bad)
+
+    def test_cp_node_row_parses_the_real_node_section(self):
+        # Verbatim from W3c qual-g/output.txt (lab02, 22 November): header, one row, revoked_at empty.
+        real = ('===CP\n===NODE\n' + D['NODE_HEADER'] + '\n'
+                'd4d897aca240313ebe2c3c7a0cba4947 Ready Validating linux_microvm t t 1 97d5c1aad4302c0a2d5cec7a484495b9 '
+                '2026-11-22 06:55:56.391904+00 deea4855037f121f9cb3c16d077a9f41ea59bfd9cecb9e1a2f663657a059da42 '
+                '2026-11-22 06:50:15.830445+00 \n===QUALIFICATIONS\nchallenge epoch\n')
+        row = D['cp_node_row'](real)
+        self.assertEqual(row, {'node': 'd4d897aca240313ebe2c3c7a0cba4947', 'inventory_state': 'Ready', 'readiness_scope': 'linux_microvm',
+                               'linux_smoke_current': 't', 'artifact_policy_approved': 't',
+                               'qualification_id': '97d5c1aad4302c0a2d5cec7a484495b9'})
+        revoked = real.replace('06:50:15.830445+00 \n', '06:50:15.830445+00 2026-11-22 06:51:00+00\n')
+        no_validity = real.replace('2026-11-22 06:55:56.391904+00 ', '')
+        for bad in (revoked, no_validity, real.replace(D['NODE_HEADER'], 'node inventory_state'), real.replace('\n===QUALIFICATIONS', '\nx\n===QUALIFICATIONS'),
+                    real.replace('===NODE', '===NODES')):
+            self.assertIsNone(D['cp_node_row'](bad))
+
+    def test_node_header_and_ready_flag_are_the_product_source(self):
+        # The header is the payload's own SELECT column names, in order; the acceptance's ready flag is always false.
+        payload = (LAB / 'm5_lab02' / 'observe-qualification.sh').read_text()
+        select = payload[payload.index('\\echo ===NODE\nSELECT ') + len('\\echo ===NODE\nSELECT '):]
+        select = select[:select.index(' FROM node_inventory v')]
+        names = [col.strip().rsplit(' AS ', 1)[-1].split('.')[-1] for col in select.split(',')]
+        self.assertEqual(' '.join(names), D['NODE_HEADER'])
+        qual = (ROOT / 'internal/enrollment/qualification.go').read_text()
+        self.assertIn('Scope: "linux_smoke_only", Ready: false}', qual)
 
     def test_output_json_is_checked_against_its_printed_hash(self):
         data = json.dumps({'version': 1}) + '\n'

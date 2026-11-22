@@ -1663,11 +1663,34 @@ provenance capture. This challenge proves B qualified; it is **not**
 the evidence names the challenge that is newest at I.2
 ([timing](#timing-of-i2i5)).
 
-H.4. Register artifact policy B (helper = `HELPER_B`, all else equal to A,
-from the B.2 manifest, never hand-typed) with `vmctl user
-artifact-policy-register`; record `POLICY_B`. If H.3 waits on
-`artifact_policy_approved`, register it first; the order does not matter to
-the transition, and policy A stays.
+H.4. Register artifact policy B (helper = `HELPER_B`, all else equal to A)
+with `vmctl user artifact-policy-register`; record `POLICY_B`. The input is
+derived from W2's registration response of policy A (`$I/artifact-policy-register.json`,
+policy `67160d90…`), never hand-typed: only `helper` changes, from `HELPER_A`
+to `HELPER_B`, and both helper values are checked:
+
+```bash
+/usr/bin/python3 -I -c '
+import json, os, sys
+src, a, b, out = sys.argv[1:5]
+r = json.load(open(src))
+art = dict(r["artifacts"])
+assert r["pool"] == "lab" and art["helper"] == a and b != a and len(b) == 64, "not policy A of HELPER_A"
+art["helper"] = b
+fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+os.write(fd, (json.dumps({"pool": r["pool"], "artifacts": art}, sort_keys=True) + "\n").encode()); os.close(fd)
+' "$I/artifact-policy-register.json" <HELPER_A> <HELPER_B> "$P/artifact-policy-b.json"
+"$V" user artifact-policy-register "${C[@]}" "${A[@]}" --request m5-$DAY-policy-b --spec-stdin < "$P/artifact-policy-b.json" > "$E/artifact-policy-register-b.json"
+```
+
+Pass: a new policy `id` (`POLICY_B`, not A's), `pool` `lab`, `artifacts`
+equal to A's except `helper` = `HELPER_B`. **Run H.4 before H.2** (any time
+after H.1). The `node_inventory` view's `artifact_policy_approved` is "some
+unrevoked policy of the pool equals the node's qualified artifacts"
+(`migrations/0008_qualification_retirement.sql`), so registering B does not
+touch A's approval, and policy A stays. Without B, the node after the handoff
+qualifies but stays `Validating`: H.3 cannot pass, and the G14 driver's S1
+requires the CP node row `Ready` on the newest acceptance.
 
 ### I. Transition (window W5, part 1)
 
@@ -1707,6 +1730,14 @@ So:
    start only if three measured deliveries, plus a launch allowance for the
    full-disk target copy, fit in 10 minutes. Otherwise stop and redesign
    (for example, run the deliveries from one lab02-side payload).
+   That go/no-go (`check`) is necessary, not sufficient: the I.2 gate needs
+   `285 + 3c + launch_allowance_s` seconds (upload 60, two vmctl 90, hash 15,
+   margin 120, three deliveries at the delivery cost `c`) left before
+   `valid_until` when I.2 starts, so it passes only while the acceptance is at
+   most `900 − 285 − 3c − launch_allowance_s` seconds old (and never more than
+   120 s). Start `run` immediately after an observed renewal; with
+   `3c + launch_allowance_s` above 495 s, even an acceptance at the 120 s limit
+   stops at `deadline_evidence` (exit 2, nothing sent).
 3. The driver checks the clock before each step and stops at a step boundary,
    without retry, if I.4 would be sent more than 7 minutes after I.3's prepare,
    or if I.5 would start with less than one delivery plus the launch allowance
@@ -1737,7 +1768,7 @@ which S1 binds to lab02's (±5 s) and I.3 to the CP's:
 | Before | Rule (else a typed stop at that boundary, nothing sent late) |
 | --- | --- |
 | `run` | the chain config, tool and payload pins and every recorded input below are valid; `3 × max(W3 delivery_wall_ms) + launch_allowance_s ≤ 600 s` (`w5_timing_no_go`, exit 2); the I.1 policy is valid for the next 15 minutes; `--gate h6e`; the vmctl profile has not used this run's request names; no earlier run under the work root sent an admission (then only its settlement may follow), the vmctl profile holds no M5 transition request `request-operator-m5-<DAY>-r<N>-transition.json` (an admission sent under any work root or day ends the chains of this M5 run, also after a G18 cancel), and a run that stopped after sending anything needs `--after-review "<the review decision>"` |
-| S1 (selection) | `observe-qualification.sh STATE=…m5…`: lab02 boot ID unchanged; both guest clock lines within the Mac's send bracket ± 5 s; `newest_acceptance` is the node's current accepted challenge, `ready=true`, lane helper, running helper and node daemon all `HELPER_B`, not `SOURCE_CHALLENGE`; `pending_at_node=none` and no CP pending row; `valid_until` − `accepted_at` in (0, 901] s (the CP writes exactly 15 minutes, `internal/enrollment/qualification.go:165`) |
+| S1 (selection) | `observe-qualification.sh STATE=…m5…`: lab02 boot ID unchanged; both guest clock lines within the Mac's send bracket ± 5 s; `newest_acceptance` is the node's current accepted challenge, lane helper, running helper and node daemon all `HELPER_B`, not `SOURCE_CHALLENGE`; the CP node row (`===NODE`) is this node, `inventory_state` `Ready`, `readiness_scope` `linux_microvm`, `qualification_id` = `newest_acceptance`, not revoked (the acceptance's own `ready` is always `false`: the CP writes `Ready: false` into every result, `internal/enrollment/qualification.go:156`, and every real output of W2–W3c prints `ready=false`); `pending_at_node=none` and no CP pending row; `valid_until` − `accepted_at` in (0, 901] s (the CP writes exactly 15 minutes, `internal/enrollment/qualification.go:165`) |
 | I.2 | the acceptance is at most 120 s old; `valid_until` − now ≥ every later step's bound (upload 60 s, vmctl 45 s each, command hash 15 s, each delivery at the current delivery cost) + one delivery + `launch_allowance_s` + 120 s |
 | I.3 prepare, accept | the same projection from that step; the acceptance must finish by prepare + 420 s and one vmctl bound before the preparation's `expires_at`; the CP's preparation time (`expires_at` − 9 min) within the prepare call's bracket ± 5 s |
 | I.4 | now ≤ prepare + 420 s; ≥ 45 s before `expires_at`; `valid_until` − now ≥ 45 + 15 + one delivery + `launch_allowance_s` + 120 s. The state file records `admission_sent` **before** the call |
@@ -1985,10 +2016,16 @@ only in that Firecracker, and the node daemon back to `active`.
 J.2. Guest continuity:
 
 ```bash
+NONCE=$P/nonce-w3c; E3=$TOOLS/m5-lab02-w3c-20261121   # W3c's nonce and E.2 probe (W3c rerun); $P/nonce is retired
 /usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" probe --vmctl "$V" "${C[@]}" --state-dir "$P/state-operator" \
   --project <TARGET> --machine <MACHINE> > "$E/continuity-1.json"
-/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" compare --nonce-file "$P/nonce" "$E/continuity-0.json" "$E/continuity-1.json"
+/usr/bin/python3 -I "$K/scripts/lab/m5_continuity.py" compare --nonce-file "$NONCE" "$E3/continuity-0.json" "$E/continuity-1.json"
 ```
+
+`continuity-0.json` is W3c's (machine `62315312…`), not in W5's `$E`; W3's
+and W3b's probes and `$P/nonce` belong to deleted machines. A compare under
+the wrong nonce or against another machine's probe fails its HMAC or identity
+checks, which would read as the J.2 continuity failure of the stop list.
 
 Pass (`compare` exit 0, `"passed": true`): same guest `boot_id`, same PID and
 start ticks, both HMACs valid under the nonce (each binds boot ID, PID, start
@@ -2025,7 +2062,7 @@ needs the ordinary resume of a successor while the old capture is still held.
 
 K.1. Successor suspend, then ordinary resume, as the operator (`vmctl user
 suspend` / `resume`, new request names), then `m5_continuity.py probe` into
-`continuity-2.json` and `compare` of `continuity-1.json` with it. Pass as J.2. The successor checkpoint
+`continuity-2.json` and `compare --nonce-file "$NONCE" "$E/continuity-1.json" "$E/continuity-2.json"`. Pass as J.2. The successor checkpoint
 binds the target generation; the transition payload is dropped on the
 ordinary resume ([launch doc](../checkpoint-transition-launch.md#delivery-and-durable-recovery)).
 Also pass: after the suspend, `observe-holds.sh` shows `compute_holds` 0 and
@@ -2571,9 +2608,9 @@ whole closure.
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `7668e5611a87a2640b159ff891f4320bac460cc04b7d036972ded0b75f3f707c` |
 | `scripts/lab/m5_continuity.py` (G8) | `5ca304c1fd8fe20f07df03360da331f645f0438b72e60fb61cc751deb088ba62` |
-| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `03a7081c8f337f0436528349eca249ab54c609e7e282d4e0c9d7ce59aa2ae73a` |
-| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `2f57e8a50227c92b11c87ccb49e589a61f12714dfe18a1179233ee5df6060d8a` |
-| `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `fb7692cede5bd1437d5c3dd4da3317cdac63ee0c539bb21caafdf32ccd2f4b0b` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
+| `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_qga.py` (G14 dry-run fake; never sent anywhere) | `bb9f20c1cc3d741af51d0bbcf0b978b1f78bac182ce64b5468c0f07a3f28b48b` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_upload.py` (G14 dry-run fake; never sent anywhere) | `4b2ae6fe543dfd2305d6690c990c5e88467d67cc22dd27c56e65ca55e7c05a50` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_vmctl` (G14 dry-run fake; never sent anywhere) | `b4ae63f0dd5576fdb33613cb597b665f1650db49177baaee5cc717b0d3799038` |
@@ -3651,3 +3688,104 @@ delivery. F.1 must discover the new owner (the new machine's create operation).
 F.2 after a renewal; F.3 with the clear gate. **M5-H6(a), (b) and (c) are asked
 again**: W3b's Go is spent. G closes W3c. The G14 config's
 `source_selection_output` is W3c's `qual-e4/output.txt`.
+
+## H–K preflight review (22 November)
+
+A desk check of parts H–K against `REV_S` `188b31a0` and the real W1, W2,
+W3b and W3c evidence, before W4. It was done because W3 hit two defects that
+such a check would have caught. Each step's commands and flags were checked
+against `cmd/vmctl` and `cmd/node-agent` at `REV_S`, its paths against the M5
+layout, its inputs against earlier outputs, its pins against the pin table,
+and its pass lines against what the product emits.
+
+**Fixed here.**
+1. **G14 S1 could never pass (W5 blocker).** The driver required the node's
+   persisted acceptance to print `ready=true`. The CP writes `Ready: false`
+   into every qualification result (`internal/enrollment/qualification.go:156`),
+   and all eleven real `observe-qualification.sh` outputs of W2, W3b and W3c
+   print `node_accepted … ready=false`. The fake printed `ready=true`, so the
+   tests and the dry run passed. Every real run would have stopped at S1 with
+   `target_qualification_invalid` (exit 2). The driver now reads readiness from
+   the CP node row that the payload already prints (`===NODE`, the
+   `node_inventory` view): this node, `inventory_state` `Ready`,
+   `readiness_scope` `linux_microvm`, `qualification_id` = the newest
+   acceptance, and not revoked (a 13-token row; a revoked node, a NULL validity
+   or a changed header is refused). The acceptance's `ready` is ignored. The
+   fake now prints the real `===NODE` header and row and `ready=false`.
+   New tests:
+   - the parser runs on a verbatim W3c `===NODE` section;
+   - the header must equal the payload's own `SELECT` column names, and the
+     product source must still say `Ready: false`;
+   - `ready` false and true both pass;
+   - six CP-row variants each stop.
+
+   Mutations, all killed (6/6): no inventory check, no qualification-ID
+   check, no node check, no scope check, the old `ready=true` check, and a
+   `>= 13` token count. A dry run with the real W3c IDs (checkpoint
+   `077b6672…`, node `d4d897ac…`, project, machine, `HELPER_B`, `DT`) and
+   W3c's real `qual-e4/output.txt` passes. Before the fix, the same dry run
+   with `ready=false` stopped exactly as a real run would have.
+2. **J.2 and K.1 named the retired nonce and a missing probe.** J.2 compared
+   `"$E/continuity-0.json"` (W5's evidence directory has none) under
+   `$P/nonce`, which W3c retired. Both now use `NONCE=$P/nonce-w3c` and W3c's
+   `continuity-0.json` (machine `62315312…`).
+3. **H.4 had no command.** It now derives policy B from W2's public
+   registration response (only `helper` changes, and both values are
+   asserted). It also runs before H.2: without B the node stays `Validating`
+   after the handoff, and H.3 and the new S1 check both need `Ready`
+   (`migrations/0008_qualification_retirement.sql`: approval is any unrevoked
+   policy equal to the qualified artifacts, so B does not affect A).
+4. **Timing note.** `check`'s go/no-go is necessary, not sufficient. I.2
+   additionally needs the acceptance to be at most
+   `900 − 285 − 3c − launch_allowance_s` seconds old ([timing](#timing-of-i2i5),
+   item 2).
+
+**Pins.** The rows of `m5_transition_chain.py`, `test_m5_transition_chain.py`
+and `testdata/m5_chain_fakes/fake_lab.py` are `<pinned at merge>` and listed
+in `AWAITING_PINS` (`test_m5_g11b_pins.py`). **W4 may start after this PR has
+merged**, because H uses none of the three files. **W5 may start only after
+its pins PR has merged.** `DELIVER_SHA256` and `OBSERVE_QUALIFICATION_SHA256`
+are unchanged. No lab02 payload changed.
+
+**Checked, no defect.**
+- **H.1 (`handoff-stage.sh`, handoff tool `--validate-config`).** These match
+  the real installation:
+  - the release B node-agent path `release-m3-da882443-20261121/extracted/bin/node-agent`
+    is root-owned, its parent is 0700, and it hashes to `b2aab4a4…` (W1
+    `release-verify-da882443`);
+  - the units as `service-apply` rendered them (W2 `plan`) name the
+    node-agent once each and `Restart=on-failure` once, with no
+    `ExecStop`/`ExecStopPost`;
+  - the eight configs are under `/etc/agents-cloud-services/`;
+  - `helper.json` has `smoke_profile_file`, `runtime_trust_file`,
+    `resource_policy` and `runtime_capacity` (`internal/serviceinstall/apply.go`);
+  - the journal is `<data_dir>/service-install/complete.json`.
+- **H.2 (`handoff-run.sh`).** Its receipt lines are the ones the H.2 pass and
+  the driver's `recorded_inputs` read.
+- **I.1.** `checkpoint-transition-policy-approve` takes `--request` and
+  `--input-file` only. The policy fields and UTC times match
+  `CheckpointTransitionPolicy.Valid`.
+- **I.2–I.5.** The driver's vmctl argv match `userCheckpointTransitionCommand`:
+  - prepare and resume take `--project` `--machine` `--request` `--input-file`;
+  - command-hash takes `--kind transition-resume`;
+  - the owned 0600 inputs pass `readOwnedFile`;
+  - the prepare, admission, evidence, accept and launch response fields match
+    `httpapi` and `cmd/node-agent`.
+
+  The admin profile is owner of `m5-target` (W2 `projects-admin.json`), as
+  read and prepare need.
+- **The other paths.** The upload target `…/m5-delivery-ec0c3532-20261121/inputs/`
+  is accepted by `upload.py` (`/opt/agents-cloud-lab/` only). W3c's
+  `qual-e4/output.txt` passes `recorded_inputs`: one fleet store,
+  owner `a65ea46d…`, the manifest owner matches.
+- **J and K.** The `checkpoint-transition-collect` and `checkpoint-transition-cleanup`
+  flags match: collect takes `--checkpoint`, cleanup `--machine`, and both
+  take `{}`. So do the `command-hash` kinds `transition-collect` and
+  `transition-cleanup`, the `deliver.sh` phases and gates h6f and h6g, and the
+  node receipt `phase`/`operation_id`. The flags of `m5_continuity.py`
+  match its parser.
+- **Pins.** All the other rows equal the files. `DT` is `ec0c3532…`, the
+  sealed stage of W3b. `HELPER_A` and `HELPER_B` are W1's values.
+- **Open input, not a defect.** W3c's evidence has no F.4/F.5 delivery yet.
+  The driver's `check` refuses until both `deliver-retire` and
+  `deliver-dispose` outputs exist and pass.
