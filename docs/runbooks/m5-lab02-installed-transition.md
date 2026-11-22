@@ -3276,14 +3276,16 @@ Filled by this tool's pins PR from its merge commit, like the G10 rows
 and both payloads' `PURGE_SHA` are `<pinned at merge>` and the payloads
 refuse):
 
+Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archive 7dfe1681` piped into fresh `golang:1.27.3` containers with empty caches (release flags as in L.2), both `6a4a30ca…`, 9,109,636 B.
+
 | File | SHA-256 |
 | --- | --- |
-| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `<pinned at merge>` |
-| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `<pinned at merge>` |
+| purge binary `lab-m5-purge` (M5-H9; built twice from the merge, L.2) | `6a4a30ca15ce2461228daa459d9044b79688acfde9e05ae3e3d49963e2c7102a` |
+| `scripts/lab/m5_lab02_purge/purge-stage.sh` (M5-H9) | `b9193604943a9a40fd0c78e711db0aa3e522e810dbb1c740e6145b0974c5c8f8` |
+| `scripts/lab/m5_lab02_purge/purge-run.sh` (M5-H9) | `b48edf75e4b7dc5354cccbf81899d8313f3bfd52da77a909d5ffaf60f413e9e6` |
+| `scripts/lab/m5_lab02_purge/purge-observe.sh` (M5-H9, read-only) | `78a79002c260ed9ed4be97c9594d96fb817109c38d11a1871dc51df86fffa084` |
+| `scripts/lab/m5_lab02_purge/mac-secret-purge.py` (M5-H9, Mac) | `95ed3d546d4250b65ce335ee1c5e47120081b45706b24d6eb58feb9886bb1903` |
+| `scripts/lab/test_m5_lab02_purge.py` (M5-H9 tests) | `21565f2ee28ca19620f911f6988019d8b0561055321ec88fe28b9341c0913410` |
 
 ## Settlement and stop table
 
