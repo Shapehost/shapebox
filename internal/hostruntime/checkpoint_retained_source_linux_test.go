@@ -619,3 +619,76 @@ func TestReleaseRetainedSourceRefusesOtherSessions(t *testing.T) {
 		t.Fatalf("release without a session: %v", err)
 	}
 }
+
+// The predicate binds the caller's manifest and digest to each other and to
+// the suspend receipt: a manifest that differs from the receipt's (even with
+// its own matching digest), or a digest that is not the manifest's, is not
+// this checkpoint's source.
+func TestRetainedSourceRequiresTheReceiptManifest(t *testing.T) {
+	f, c := claimedRetirementFleetFixture(t)
+	m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+	retainSuspendedSource(t, m, c.Resume.Manifest)
+	if !m.retainedExitedSourceLocked(c.Resume.Manifest, c.Resume.ManifestSHA256) {
+		t.Fatal("exact retained source refused")
+	}
+	other := c.Resume.Manifest
+	other.CreatedAt = other.CreatedAt.Add(time.Second)
+	if m.retainedExitedSourceLocked(other, other.SHA256()) {
+		t.Fatal("manifest other than the receipt's accepted")
+	}
+	if m.retainedExitedSourceLocked(other, c.Resume.ManifestSHA256) {
+		t.Fatal("digest that is not the manifest's accepted")
+	}
+}
+
+// The never-launched transition terminal accepts only the same exit-proven
+// source session; a live, unproven or foreign session is still fleet activity.
+func TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession(t *testing.T) {
+	for _, kind := range []string{"exited", "running", "alive", "foreign_start", "foreign_runtime", "no_exit_contract"} {
+		t.Run(kind, func(t *testing.T) {
+			f, c := transitionNeverFixture(t)
+			m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+			b := retainSuspendedSource(t, m, c.Resume.Manifest)
+			var session persistentBackend = b
+			switch kind {
+			case "running":
+				b.exited = false
+				m.active.State = "running"
+			case "alive":
+				b.unproven = true
+			case "foreign_start":
+				m.active.OperationID = strings.Repeat("e", 32)
+			case "foreign_runtime":
+				b.identity.StartTicks++
+			case "no_exit_contract":
+				session = &checkpointFenceBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}}
+			}
+			m.session = session
+			active := m.active
+			now := time.Now().UTC()
+			q := TransitionTerminalPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+			p, err := f.prepareTransitionNeverTerminal(context.Background(), q, hjTerminalAudit(f, c), func(context.Context, Profile) (checkpoint.Compatibility, error) {
+				return c.Resume.CurrentCompatibility, nil
+			})
+			if kind == "exited" {
+				if err != nil {
+					t.Fatal("exit-proven source session refused", err)
+				}
+				// Preparation does not consume the session; execution drops it.
+				if m.session != session || b.stops != 0 {
+					t.Fatal("preparation consumed the retained session")
+				}
+				if _, err = f.executeTransitionNeverTerminal(context.Background(), TransitionTerminalExecution{Command: c, Preparation: p}, nil); err != nil || m.session != nil || b.stops != 1 {
+					t.Fatal("never-launched terminal did not drop the retained session", err, b.stops)
+				}
+				return
+			}
+			if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), "fleet_activity") {
+				t.Fatalf("preparation with a %s session: %v (want fleet_activity, recovery required)", kind, err)
+			}
+			if m.session != session || m.active.State != active.State || m.active.OperationID != active.OperationID || b.stops != 0 {
+				t.Fatal("refused preparation changed state")
+			}
+		})
+	}
+}
