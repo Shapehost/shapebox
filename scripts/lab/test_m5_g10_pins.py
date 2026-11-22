@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""The five G10 rows of the M5 runbook's pins table equal the committed bytes.
+
+The M-A window (the r4 abandon teardown) stages the r4 binary and sends the two
+teardown payloads to lab02 against these pins:
+
+- the binary row is the r4 binary built twice from #546's merge (M.1) and equals
+  the one `TEARDOWN_SHA` both payloads embed;
+- the four file rows equal the SHA-256 of the files in this checkout:
+  `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
+  `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
+- the G10 gap row and M-A.0 name the merge and the binary.
+
+The test is its own file so that pinning does not change any pinned file.
+Python 3.9, standard library only; run with `python3 -I`.
+"""
+
+import hashlib
+import re
+import shutil
+import tempfile
+import unittest
+from pathlib import Path
+
+LAB = Path(__file__).resolve().parent
+ROOT = LAB.parents[1]
+RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
+
+G10_MERGE = '7ae019d7'  # #546's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = '1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
+BINARY_ROW = 'teardown r4 binary `lab-m5-teardown`'
+FILES = ('scripts/lab/m5_lab02/teardown-stage.sh', 'scripts/lab/m5_lab02/teardown-run.sh',
+         'scripts/lab/m5_lab02/teardown-observe.sh', 'scripts/lab/test_m5_lab02_teardown.py')
+PAYLOADS = FILES[:2]
+
+
+def pin_section(text):
+    section = text[text.index('## Pins of the committed M5 files'):]
+    return section[:section.index('\n## ', 5)]
+
+
+def g10_rows(text):
+    """{name: value} of the five G10 rows (the binary's row keyed by BINARY_ROW)."""
+    rows = {}
+    for line in pin_section(text).splitlines():
+        for name in (BINARY_ROW,) + tuple('`%s`' % p for p in FILES):
+            if line.startswith('| %s (G10' % name):
+                found = re.findall(r'^\| [^|]* \| `([^`]+)` \|$', line)
+                if len(found) != 1 or name in rows:
+                    raise AssertionError('malformed or duplicate G10 row: %s' % line)
+                rows[name] = found[0]
+    if len(rows) != 5:
+        raise AssertionError('expected five G10 rows, found %s' % sorted(rows))
+    return rows
+
+
+def embedded(root, path):
+    found = re.findall(r"^TEARDOWN_SHA='([^'\n]*)'$", (root / path).read_text(), re.M)
+    if len(found) != 1:
+        raise AssertionError('%s: expected one TEARDOWN_SHA, found %s' % (path, found))
+    return found[0]
+
+
+def check(text, root):
+    """Raise AssertionError unless the G10 rows of `text` pin exactly the files under `root`."""
+    rows = g10_rows(text)
+    for name, value in sorted(rows.items()):
+        if not re.fullmatch(r'[0-9a-f]{64}', value):
+            raise AssertionError('%s: pin is not a full SHA-256: %r' % (name, value))
+    if rows[BINARY_ROW] != TEARDOWN_SHA:
+        raise AssertionError('binary row %s is not the reviewed build %s' % (rows[BINARY_ROW], TEARDOWN_SHA))
+    for path in PAYLOADS:
+        if embedded(root, path) != rows[BINARY_ROW]:
+            raise AssertionError('%s: TEARDOWN_SHA differs from the binary row' % path)
+    for path in FILES:
+        actual = hashlib.sha256((root / path).read_bytes()).hexdigest()
+        if rows['`%s`' % path] != actual:
+            raise AssertionError('%s: pin %s != file %s' % (path, rows['`%s`' % path], actual))
+    gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', text, re.M)
+    if len(gap) != 1 or 'filled at `%s`' % G10_MERGE not in gap[0] or '`%s…`' % TEARDOWN_SHA[:8] not in gap[0]:
+        raise AssertionError('the G10 gap row does not name the merge %s and the binary' % G10_MERGE)
+    if 'merge `%s`:** `TEARDOWN_SHA`\n   `%s`' % (G10_MERGE, TEARDOWN_SHA) not in text:
+        raise AssertionError('M-A.0 does not record the fill from %s' % G10_MERGE)
+
+
+class G10Pins(unittest.TestCase):
+    def setUp(self):
+        self.text = RUNBOOK.read_text()
+
+    def test_rows_equal_the_committed_bytes(self):
+        check(self.text, ROOT)
+
+    def test_one_digit_fails(self):
+        rows = g10_rows(self.text)
+        for name, value in sorted(rows.items()):
+            for i in (0, 31, 63):
+                wrong = value[:i] + ('0' if value[i] != '0' else '1') + value[i + 1:]
+                with self.assertRaises(AssertionError, msg=(name, i)):
+                    check(self.text.replace('`%s` |' % value, '`%s` |' % wrong), ROOT)
+
+    def test_placeholder_or_missing_row_fails(self):
+        rows = g10_rows(self.text)
+        for name, value in sorted(rows.items()):
+            with self.assertRaisesRegex(AssertionError, 'not a full SHA-256', msg=name):
+                check(self.text.replace('`%s` |' % value, '`<pinned at merge>` |'), ROOT)
+            start = self.text.index('| %s (G10' % name)
+            end = self.text.index('\n', start) + 1
+            with self.assertRaisesRegex(AssertionError, 'expected five G10 rows', msg=name):
+                check(self.text[:start] + self.text[end:], ROOT)
+
+    def test_wrong_merge_fails(self):
+        gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', self.text, re.M)[0]
+        with self.assertRaisesRegex(AssertionError, 'G10 gap row'):
+            check(self.text.replace(gap, gap.replace('filled at `%s`' % G10_MERGE, 'filled at `21ef7ca9`')), ROOT)
+        with self.assertRaisesRegex(AssertionError, 'M-A.0'):
+            check(self.text.replace('merge `%s`:** `TEARDOWN_SHA`' % G10_MERGE, 'merge `0123abcd`:** `TEARDOWN_SHA`'), ROOT)
+
+    def test_a_changed_byte_or_embedded_pin_fails(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for path in FILES:
+                (root / path).parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(str(ROOT / path), str(root / path))
+            check(self.text, root)
+            for path in FILES:
+                target = root / path
+                original = target.read_bytes()
+                for offset in (0, len(original) // 2, len(original) - 1):
+                    data = bytearray(original)
+                    data[offset] ^= 0x01
+                    target.write_bytes(bytes(data))
+                    with self.assertRaises(AssertionError, msg=(path, offset)):
+                        check(self.text, root)
+                target.write_bytes(original)
+            # One payload's TEARDOWN_SHA re-pinned (its own row updated to match) still fails.
+            for path in PAYLOADS:
+                target = root / path
+                original = target.read_bytes()
+                target.write_bytes(original.replace(TEARDOWN_SHA.encode(), ('0' * 64).encode()))
+                text = self.text.replace(hashlib.sha256(original).hexdigest(), hashlib.sha256(target.read_bytes()).hexdigest())
+                with self.assertRaisesRegex(AssertionError, 'TEARDOWN_SHA differs', msg=path):
+                    check(text, root)
+                target.write_bytes(original)
+            check(self.text, root)
+
+
+if __name__ == '__main__':
+    unittest.main()

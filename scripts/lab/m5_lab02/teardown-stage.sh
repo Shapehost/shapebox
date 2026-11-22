@@ -19,7 +19,7 @@ case "${WHAT-}" in dirs|binary|decision) ;; *) refuse 'WHAT must be prepended as
 S=/opt/agents-cloud-lab/m5-teardown-20261120
 B=$S/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='<pinned at merge>'
+TEARDOWN_SHA='1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772'
 set -e
 umask 077
 case "$WHAT" in
