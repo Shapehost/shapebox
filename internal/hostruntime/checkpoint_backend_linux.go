@@ -325,7 +325,18 @@ func (s *persistentSession) CheckpointExit(ctx context.Context) (checkpoint.Runt
 	if !s.processExited || !s.stopped {
 		return id, ErrRecoveryRequired
 	}
+	exited := id
+	s.checkpointExit = &exited
 	return id, nil
+}
+
+// checkpointSourceExit reports the identity CheckpointExit proved gone. It is
+// never true for a session that was not stopped through CheckpointExit.
+func (s *persistentSession) checkpointSourceExit() (checkpoint.RuntimeIdentity, bool) {
+	if s.checkpointExit == nil || !s.stopped || !s.processExited {
+		return checkpoint.RuntimeIdentity{}, false
+	}
+	return *s.checkpointExit, true
 }
 
 func checkpointBinaryVersion(ctx context.Context, a Artifact, name string) (string, error) {

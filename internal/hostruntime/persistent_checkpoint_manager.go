@@ -28,6 +28,12 @@ func checkpointDirectory(workspace, name string) (string, error) {
 // The manager retains its workspace lock: ordinary cold lifecycle operations
 // cannot turn an interrupted checkpoint into a second execution.
 func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (SuspendResult, error) {
+	return m.suspend(ctx, c, CurrentCheckpointCompatibility)
+}
+
+// suspend takes the host compatibility observer so that root tests without a
+// KVM-capable x86 host can drive the real capture, exit and receipt path.
+func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (SuspendResult, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	var zero SuspendResult
@@ -143,7 +149,7 @@ func (m *PersistentManager) Suspend(ctx context.Context, c SuspendCommand) (Susp
 	if s.Generation != generation || s.DiskOwnerOperationID != diskOwner {
 		return zero, ErrProfileConflict
 	}
-	actual, err := CurrentCheckpointCompatibility(ctx, m.p)
+	actual, err := observe(ctx, m.p)
 	if err != nil {
 		return zero, err
 	}

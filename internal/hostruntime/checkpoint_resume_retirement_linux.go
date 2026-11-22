@@ -163,7 +163,9 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 	if e = m.checkpointAbortLock(call); e != nil {
 		return z, e
 	}
-	if m.session != nil {
+	// The suspending helper keeps the source session whose exit Suspend proved;
+	// only that exact session is not fleet activity for this checkpoint.
+	if m.session != nil && !m.retainedExitedSourceLocked(q.Command.Resume.Manifest, q.Command.Resume.ManifestSHA256) {
 		return z, ErrRecoveryRequired
 	}
 	stage = "absence"
@@ -410,6 +412,11 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 		return z, err
 	}
 	if err := ctx.Err(); err != nil {
+		return z, err
+	}
+	// As checkpoint cleanup does, drop the retained exited source session before
+	// the first durable write. The manager lock has been held since preparation.
+	if err := s.manager.releaseRetainedExitedSourceLocked(e.Command.Resume.Manifest, e.Command.Resume.ManifestSHA256); err != nil {
 		return z, err
 	}
 	id := e.Command.Resume.Identity.OperationID

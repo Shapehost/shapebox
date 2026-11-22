@@ -95,6 +95,8 @@ type persistentSession struct {
 	processExited                                  bool
 	processWaitErr                                 error
 	forceSignalRequested                           bool
+	// checkpointExit is the exact runtime identity CheckpointExit proved gone.
+	checkpointExit *checkpoint.RuntimeIdentity
 }
 
 func startPersistentSession(ctx context.Context, p Profile, id, commandSHA string) (persistentBackend, error) {

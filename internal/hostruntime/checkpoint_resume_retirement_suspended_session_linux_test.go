@@ -12,7 +12,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
-// M5 W3c F.4 reproduction (REV_S 188b31a0, test only).
+// M5 W3c F.4 reproduction (PR #544, against REV_S 188b31a0).
 //
 // The helper that suspended a source keeps the exited source session in memory:
 // PersistentManager.Suspend sets active.State "suspended" and leaves m.session
@@ -22,15 +22,17 @@ import (
 // session and m.active stays "suspended" (later resumes reach manager_claim).
 //
 // In that state retirement lookup answers "not found" (HTTP 200), so the node
-// obtains CP preparation authority, and preparation then refuses at the
-// fleet_activity stage (checkpoint_resume_retirement_linux.go:166, any
-// non-nil session), which the helper answers 409 "preparation unavailable"
-// and the node reports as "helper probe rejected". The same refusal applies
-// to the version 1 and version 2 policies. Without the retained session (a
-// helper that did not perform the suspend, as every fixture so far) both pass.
+// obtains CP preparation authority. On REV_S preparation then refused at the
+// fleet_activity stage (any non-nil session), which the helper answers 409
+// "preparation unavailable" and the node reports as "helper probe rejected".
+//
+// Preparation now accepts exactly that exit-proven source session of this
+// checkpoint (retainedExitedSourceLocked) under both policies, and execution
+// drops it as checkpoint cleanup does. A session without an exit proof (the
+// fence backend #544 used, which models no CheckpointExit) is still refused.
 func TestRetirementPrepareRefusesSameProcessSuspendedSourceSession(t *testing.T) {
 	for _, policy := range []string{"v1", "v2"} {
-		for _, kind := range []string{"no_session", "suspended_session"} {
+		for _, kind := range []string{"no_session", "suspended_session", "unproven_session"} {
 			t.Run(policy+"/"+kind, func(t *testing.T) {
 				var f *PersistentFleet
 				var c CheckpointResumeRetirementCommand
@@ -57,10 +59,14 @@ func TestRetirementPrepareRefusesSameProcessSuspendedSourceSession(t *testing.T)
 				if m == nil {
 					t.Fatal("fixture has no cached source manager")
 				}
-				b := &checkpointFenceBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}}
-				if kind == "suspended_session" {
+				var exited *exitedSourceBackend
+				fence := &checkpointFenceBackend{forbiddenCheckpointBackend: forbiddenCheckpointBackend{t: t}}
+				switch kind {
+				case "suspended_session":
 					// Exactly what Suspend leaves in the live helper after E.4.
-					m.session = b
+					exited = retainSuspendedSource(t, m, c.Resume.Manifest)
+				case "unproven_session":
+					m.session = fence
 					m.active = PersistentStatus{OperationID: source.StartOperationID, CommandSHA256: source.StartCommandSHA256, State: "suspended", GuestBootID: source.GuestBootID}
 				}
 				_, found, err := f.LookupCheckpointResumeRetirement(context.Background(), c)
@@ -68,22 +74,29 @@ func TestRetirementPrepareRefusesSameProcessSuspendedSourceSession(t *testing.T)
 					t.Fatalf("lookup: found=%v err=%v (want not found, nil: the node then asks the CP for preparation authority)", found, err)
 				}
 				p, err := prepare()
-				if kind == "no_session" {
+				if kind != "unproven_session" {
 					if err != nil || !p.ValidFor(c) {
-						t.Fatalf("control preparation: %v", err)
+						t.Fatalf("%s preparation: %v", kind, err)
+					}
+					r, err := f.RetireCheckpointResume(context.Background(), CheckpointResumeRetirementExecution{Command: c, Preparation: p})
+					if err != nil || !r.ValidFor(c) {
+						t.Fatalf("%s retirement: %v", kind, err)
+					}
+					if m.session != nil || exited != nil && exited.stops != 1 {
+						t.Fatal("retirement did not drop the retained source session")
 					}
 					return
 				}
 				if err == nil {
-					t.Fatal("preparation accepted with the retained suspended source session")
+					t.Fatal("preparation accepted a session without an exit proof")
 				}
 				if !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), "checkpoint retirement preparation fleet_activity") {
 					t.Fatalf("refusal: %v (want fleet_activity, recovery required)", err)
 				}
-				if len(f.resumeRetirementSessions) != 0 || b.stops != 0 || b.calls != 0 {
-					t.Fatalf("refusal left a session or touched the retained source session: sessions=%d stops=%d calls=%d", len(f.resumeRetirementSessions), b.stops, b.calls)
+				if len(f.resumeRetirementSessions) != 0 || fence.stops != 0 || fence.calls != 0 {
+					t.Fatalf("refusal left a session or touched the retained source session: sessions=%d stops=%d calls=%d", len(f.resumeRetirementSessions), fence.stops, fence.calls)
 				}
-				if m.session != b || m.active.State != "suspended" {
+				if m.session != fence || m.active.State != "suspended" {
 					t.Fatal("refusal changed the manager state")
 				}
 				t.Logf("%s: lookup not found; preparation refused: %v", policy, err)
