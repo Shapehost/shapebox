@@ -753,7 +753,11 @@ func m5TransitionSettled(t TransitionState) error {
 //     ExecMainStartTimestamp. That form cannot show status 77; revoked.json
 //     (the agent writes it only after a verified revocation, before exiting)
 //     and the control plane's Revoked row (checkControlPlane) carry the
-//     revocation, and a failed or restarting unit is never collected.
+//     revocation, and a failed or restarting unit is never collected (the
+//     installed unit sets no CollectMode; systemd's default, inactive, keeps
+//     a failed unit loaded). With the marker present every later start
+//     exits 77 before any control-plane call, so the form cannot hide an
+//     agent that would come back.
 //
 // Every other form ("" here) refuses: a recorded exit 0 or signal, a restart.
 func revokedNodeExit(d UnitDetail) string {

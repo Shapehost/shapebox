@@ -127,6 +127,8 @@ func TestM5AbandonSpecialFileMutations(t *testing.T) {
 		}, "live listener"},
 		{"socket owned by root", func(af *m5AbandonFixture) { af.chown(af.jail()+"/api.socket", 0, 0) }, "differs from a stopped Firecracker jail's"},
 		{"socket of another runtime UID than the jail", func(af *m5AbandonFixture) { af.chown(af.jail()+"/api.socket", jailUID+1, jailUID+1) }, "not the jail root's"},
+		{"socket of another runtime UID, the jail's GID", func(af *m5AbandonFixture) { af.chown(af.jail()+"/api.socket", jailUID+1, jailUID) }, "not the jail root's"},
+		{"device of the jail's UID, another runtime GID", func(af *m5AbandonFixture) { af.chown(af.jail()+"/dev/kvm", jailUID, jailUID+1) }, "not the jail root's"},
 		{"socket mode 0755", func(af *m5AbandonFixture) { os.Chmod(af.env.path(af.jail()+"/api.socket"), 0o755) }, "differs from a stopped Firecracker jail's"},
 		{"socket hardlinked", func(af *m5AbandonFixture) {
 			os.Link(af.env.path(af.jail()+"/api.socket"), af.env.path(af.jail()+"/vsock.sock_52"))
@@ -143,6 +145,12 @@ func TestM5AbandonSpecialFileMutations(t *testing.T) {
 		{"userfaultfd of another major", func(af *m5AbandonFixture) {
 			af.device(af.jail()+"/dev/userfaultfd", unix.S_IFCHR, 11, 124, 0o600, jailUID)
 		}, "differs from a stopped Firecracker jail's"},
+		{"userfaultfd with another misc minor than this boot's (10:236 is device-mapper's)", func(af *m5AbandonFixture) {
+			af.device(af.jail()+"/dev/userfaultfd", unix.S_IFCHR, 10, 236, 0o600, jailUID)
+		}, "not this boot's userfaultfd (10:124)"},
+		{"this boot lists no userfaultfd", func(af *m5AbandonFixture) { af.misc(" 236 device-mapper\n") }, "lists 0 userfaultfd devices"},
+		{"this boot lists userfaultfd twice", func(af *m5AbandonFixture) { af.misc(" 124 userfaultfd\n 125 userfaultfd\n") }, "lists 2 userfaultfd devices"},
+		{"this boot's userfaultfd line is unreadable", func(af *m5AbandonFixture) { af.misc("0124 userfaultfd\n") }, "unreadable"},
 		{"kvm mode 0666", func(af *m5AbandonFixture) { os.Chmod(af.env.path(af.jail()+"/dev/kvm"), 0o666) }, "differs from a stopped Firecracker jail's"},
 		{"kvm as a block device", func(af *m5AbandonFixture) {
 			af.device(af.jail()+"/dev/kvm", unix.S_IFBLK, 10, 232, 0o600, jailUID)
@@ -197,6 +205,37 @@ func TestM5AbandonSpecialFileMutations(t *testing.T) {
 			}
 			if ok, _ := exists(af.env.path(StateDir + "/" + manifestName)); ok {
 				t.Fatal("a refused plan wrote a manifest")
+			}
+		})
+	}
+}
+
+// TestM5AbandonInPlaceAsPlanned: an image the plan verified in place that
+// vanished before 09a would be neither copied nor verified; 09a refuses
+// before its intent, before anything is archived or removed.
+func TestM5AbandonInPlaceAsPlanned(t *testing.T) {
+	for _, name := range []string{"checkpoint-captures/memory.bin", "checkpoint-artifacts/root.ext4", "jail data.ext4"} {
+		t.Run(name, func(t *testing.T) {
+			af := newM5AbandonFixture(t)
+			sha := af.mustPlanAbandon()
+			p := af.owner + "/" + strings.Replace(name, "/", "/"+af.a.Checkpoint+"/", 1)
+			if name == "jail data.ext4" {
+				p = af.jail() + "/data.ext4"
+			}
+			// Nothing before 09a compares the abandoned owner's files with
+			// the plan (its subtree digest is recorded, not re-compared).
+			if err := os.Remove(af.env.path(p)); err != nil {
+				t.Fatal(err)
+			}
+			_, err := af.apply(sha)
+			if err == nil || !strings.Contains(err.Error(), "differ from the plan's verified_not_copied") {
+				t.Fatalf("apply: %v", err)
+			}
+			if af.host.lab.unmounts != 0 || !af.host.catalog.DatabaseExists {
+				t.Fatal("something was removed after the vanished image")
+			}
+			if ok, _ := exists(af.env.path(labArchiveTarget())); ok {
+				t.Fatal("the lab filesystem was archived without the vanished image")
 			}
 		})
 	}

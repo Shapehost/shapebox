@@ -187,6 +187,9 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 	if err != nil {
 		return rec, err
 	}
+	if err = inPlaceAsPlanned(skip, m); err != nil {
+		return rec, err
+	}
 	verify := func() (LabArchive, error) {
 		got, err := e.inventory(target, e.labPolicy(), false)
 		if err != nil {

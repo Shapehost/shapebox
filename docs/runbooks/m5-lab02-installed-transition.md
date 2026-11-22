@@ -2535,8 +2535,9 @@ value is from the W3c evidence (part 2, `holds-f4post`, `ownership-f4post`,
    the namespaces exactly as on the success path.
 4. **Every archive precedes every removal:** 07 dumps (verified), 09 creates
    the anchors, 09a copies the whole lab filesystem (the quarantine included)
-   into `.recovery-m5-20261120/lab-fs`, and only then 08 drops the database
-   and 09b–09e remove the lab filesystem.
+   into `.recovery-m5-20261120/lab-fs`, except what it verifies in place
+   (item 5), and only then 08 drops the database and 09b–09e remove the lab
+   filesystem.
 5. **The stopped run's jail and guest images** ([r4 revision after the
    M-A refusal](#r4-revision-after-the-m-a-refusal-22-november)): plan admits
    exactly the stale sockets and device nodes of the source run's own jail
@@ -2612,8 +2613,13 @@ on lab02 the manifest, step records, receipt and dump in
 `/opt/agents-cloud-lab/m5-teardown-20261120/state`, the anchors (with
 `lab-fs`: installer journal, node state, forwarding journal, the drained
 workspace and the quarantined owner byte for byte, except the guest images
-verified in place and the jail's sockets and device nodes, which the archive
-record lists), the delivery stage with
+and the jail's sockets and device nodes. The guest images are not in the
+archive: their bytes are gone with the lab filesystem at 09b–09e, and what
+remains is the SHA-256 that 09a re-hashed in full from the lab filesystem
+before its intent, equal to the checkpoint manifest's (store, capture) or the
+plan's (jail disks), listed in the receipt's
+`lab_fs_archive.verified_not_copied`. The sockets and device nodes are
+listed in `special_files_not_copied`), the delivery stage with
 W3c's `runs/retire/`, and the two cleared G4 records (`g4-fault`).
 
 **Stops (M-A):**
@@ -2663,7 +2669,11 @@ hit next:
    cleanup removes it). A launched jail holds the Unix sockets `api.socket`,
    `vsock.sock`, `vsock.sock_52` and the jailer's device nodes `dev/kvm`
    10:232, `dev/net/tun` 10:200, `dev/urandom` 1:9, `dev/userfaultfd`
-   10:dynamic (the set `persistent_delete_linux.go` and
+   10:dynamic (the jailer reads this minor from `/proc/misc` when it makes
+   the node; the run was launched on the installation boot, which r4
+   requires, so since the review the node must carry exactly the minor this
+   boot's `/proc/misc` lists for `userfaultfd`, never another `10:x` misc
+   device under that name) (the set `persistent_delete_linux.go` and
    `reboot_nonregular.go` enumerate; devices 0600, sockets 0700, the runtime
    UID/GID, as observed on lab). No FIFO or block device is ever made there,
    and the jailer's bind mount lives in its own mount namespace. Admitted:
@@ -2700,6 +2710,18 @@ hit next:
    secrets. Every record, journal, manifest, `state.bin`, kernel and binary is
    still archived byte for byte. Plan hashes about 10 GiB more, so it takes
    about a minute longer.
+   **Review (22 November): accepted** (coordinator position: the memory image
+   may hold guest secrets, M5-H9 purges the archive anyway, and the digests
+   bound to the manifest are the evidence). What "verified in place" means
+   here: the images are **not** in `lab-fs` and do not survive 09b–09e. The
+   plan and 09a each hash every byte of each image (one descriptor read to
+   EOF, identity, size and mtime unchanged across the read; the settled
+   inventory and 09a's own re-inventory must be equal), 09a does so before
+   its intent and so before any removal, and 09a refuses unless the set it
+   verifies is exactly the plan's `verified_not_copied` moved to the
+   quarantine (an image that vanished after the plan would otherwise be
+   neither copied nor verified). The receipt's
+   `lab_fs_archive.verified_not_copied` is that set with its digests.
 3. **The revoked node unit's collected form** (`revokedNodeExit`,
    `m5_plan.go`). The plan's exit-77 check had never run on lab: both M-A
    plans refused before it. The M-A evidence shows it would have refused. The
@@ -2716,7 +2738,30 @@ hit next:
    `/var/lib/agents-cloud/m5-desktop-runtime/service-agent` = r4's
    `NodeState`), as UID 61002 with mode 0600. The control plane's `Revoked`
    row also stays required. A failed or restarting unit is never collected.
-   The form is bound as `m5.revoked_node_exit` and rechecked at apply.
+   The form is bound as `m5.revoked_node_exit`; apply's manifest check
+   recomputes it from the bound unit detail, and every apply step's guard
+   requires the unit still stopped.
+   **Review (22 November): accepted without a further binding.** The
+   collected form alone cannot tell exit 77 from exit 0, a clean signal
+   (SIGTERM) or a unit that never started this boot: after the collection
+   systemd holds no exec status, and `NRestarts` starts again at 0. What it
+   does exclude is a failed unit and a pending restart. The installed node
+   unit (r4 binds its bytes and refuses drop-ins) sets no `CollectMode`, so
+   systemd's default `inactive` keeps a failed unit loaded: a non-77 crash
+   loop ends `failed` at the start limit, and `activating (auto-restart)` is
+   not `inactive/dead`; both refuse. The revocation itself is carried by
+   `revoked.json` naming this node, which the agent writes only after a
+   verified TLS 1.3 `node_revoked` answer and before it exits, and by the CP
+   `Revoked` row. With the marker present every later start of the agent
+   exits 77 before any CP call (`nodeclient` `revocationFile`), so whatever
+   ended the last run, the unit cannot bring a working agent back. The M-A
+   evidence also fits exit 77: `observe-revoked-2` (08:58:29Z, 85 s after the
+   revoke) shows `node revoked by control plane; stopping`, then `Deactivated
+   successfully`, with `NRestarts=0`. A journal binding in r4 was considered
+   and not added. systemd logs a `SuccessExitStatus` exit only at debug
+   level, so no `status=77` line exists to bind, and the agent's own line
+   comes from the same UID that writes the marker, so it adds no independent
+   authority.
 4. **The tunnel refusal names the session:** a process in
    `user-999.slice` still refuses, now with "a session of the forwarding
    account ac-m5-forward: an operator's control-plane tunnel is still open;

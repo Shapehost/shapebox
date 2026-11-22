@@ -43,10 +43,15 @@ func newM5AbandonFixture(t *testing.T) *m5AbandonFixture {
 	}
 	useM5Abandon(t)
 	f := newFixtureCP(t, labCPID)
+	// This boot's misc table: the fixture jail's userfaultfd is 10:124.
+	oldMisc := procMisc
+	procMisc = filepath.Join(t.TempDir(), "misc")
+	t.Cleanup(func() { procMisc = oldMisc })
 	s := selected.M5
 	a := s.Abandon
 	mf := &m5Fixture{fixture: f, spec: s, installed: map[string]string{}, target: map[string]string{}}
 	af := &m5AbandonFixture{m5Fixture: mf, a: a, ws: labMount() + "/" + workspaceRel}
+	af.misc(" 57 memory_bandwidth\n124 userfaultfd\n183 hw_random\n236 device-mapper\n")
 	af.owner = af.ws + "/fleet/" + a.Owner
 	// Release A is what the fixture installed and still runs (no handoff).
 	s.HelperA = NodeAgentSHA256
@@ -237,6 +242,14 @@ func (af *m5AbandonFixture) bindSocket(p string, uid int) int {
 // stopped VMM leaves).
 func (af *m5AbandonFixture) staleSocket(p string) {
 	unix.Close(af.bindSocket(p, jailUID))
+}
+
+// misc replaces this boot's /proc/misc.
+func (af *m5AbandonFixture) misc(table string) {
+	af.t.Helper()
+	if err := os.WriteFile(procMisc, []byte(table), 0o600); err != nil {
+		af.t.Fatal(err)
+	}
 }
 
 func (af *m5AbandonFixture) device(p string, kind uint32, major, minor uint32, mode uint32, uid int) {

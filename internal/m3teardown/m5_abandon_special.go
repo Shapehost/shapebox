@@ -19,7 +19,13 @@ package m3teardown
 //	  firecracker.pid                                         regular (root:helper)
 //	  api.socket vsock.sock vsock.sock_52                     Unix sockets
 //	  dev/kvm 10:232, dev/net/tun 10:200, dev/urandom 1:9,
-//	  dev/userfaultfd 10:<dynamic>                            character devices
+//	  dev/userfaultfd 10:<this boot's misc minor>             character devices
+//
+// The jailer reads userfaultfd's minor from /proc/misc when it makes the node
+// (a dynamic misc minor: 257 in the lab's reboot diagnostic). The run was
+// launched on the installation boot, which r4 requires (BootID), so the node
+// must carry exactly the minor this boot's /proc/misc lists for userfaultfd;
+// another 10:x would be another misc device under that name.
 //
 // No FIFO or block device is ever made there (no logger or metrics FIFO is
 // configured), and the jailer's bind mount of the jail onto itself lives in
@@ -52,6 +58,8 @@ package m3teardown
 import (
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"path/filepath"
 	"reflect"
 	"sort"
@@ -68,7 +76,9 @@ type jailSpecial struct {
 	kind         string
 	mode         uint32
 	major, minor uint32
-	anyMinor     bool
+	// misc names the /proc/misc entry whose minor this boot's kernel
+	// assigned (bootMiscMinor); minor is then unused.
+	misc string
 }
 
 // jailSpecials are the jail-root-relative special files a launched, then
@@ -80,7 +90,7 @@ var jailSpecials = map[string]jailSpecial{
 	"dev/kvm":         {kind: kindCharDevice, mode: 0o600, major: 10, minor: 232},
 	"dev/net/tun":     {kind: kindCharDevice, mode: 0o600, major: 10, minor: 200},
 	"dev/urandom":     {kind: kindCharDevice, mode: 0o600, major: 1, minor: 9},
-	"dev/userfaultfd": {kind: kindCharDevice, mode: 0o600, major: 10, anyMinor: true},
+	"dev/userfaultfd": {kind: kindCharDevice, mode: 0o600, major: 10, misc: "userfaultfd"},
 }
 
 // abandonFleets are the two places the abandoned owner lives on the lab
@@ -112,14 +122,15 @@ func abandonAdmit(a *AbandonSpec) func(string) bool {
 	return func(rel string) bool { _, _, ok := abandonSpecialName(rel, a); return ok }
 }
 
-// specialRuleOK is the per-file rule, without the jail root's identity.
+// specialRuleOK is the per-file rule, without the jail root's identity and
+// without a misc device's boot-assigned minor (specialsThisBoot).
 func specialRuleOK(s SpecialFile, a *AbandonSpec) error {
 	_, name, ok := abandonSpecialName(s.Path, a)
 	if !ok {
 		return fmt.Errorf("refusing special file outside the abandoned jail: %s", s.Path)
 	}
 	r := jailSpecials[name]
-	if s.Kind != r.kind || s.Mode != r.mode || s.Links != 1 || s.Size != 0 || !runtimeID(s.UID) || !runtimeID(s.GID) || s.Major != r.major || (!r.anyMinor && s.Minor != r.minor) {
+	if s.Kind != r.kind || s.Mode != r.mode || s.Links != 1 || s.Size != 0 || !runtimeID(s.UID) || !runtimeID(s.GID) || s.Major != r.major || (r.misc == "" && s.Minor != r.minor) {
 		return fmt.Errorf("refusing: the abandoned jail's special file differs from a stopped Firecracker jail's: %s (%s %d:%d %o links %d size %d device %d:%d)", s.Path, s.Kind, s.UID, s.GID, s.Mode, s.Links, s.Size, s.Major, s.Minor)
 	}
 	return nil
@@ -143,6 +154,60 @@ func checkAbandonSpecials(inv Inventory, sp []SpecialFile, a *AbandonSpec) error
 		root, ok := inv[j]
 		if !ok || root.Kind != "dir" || root.UID != s.UID || root.GID != s.GID || root.Device != s.Device {
 			return fmt.Errorf("refusing: the special file %s is not the jail root's (owner, device)", s.Path)
+		}
+	}
+	return nil
+}
+
+// procMisc is the kernel's misc device table; tests replace it.
+var procMisc = "/proc/misc"
+
+// bootMiscMinor is the minor this boot's kernel assigned the misc device
+// name: exactly one /proc/misc line "<minor> <name>".
+func bootMiscMinor(name string) (uint32, error) {
+	f, err := os.Open(procMisc)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, 64<<10))
+	if err != nil {
+		return 0, err
+	}
+	found, minor := 0, uint32(0)
+	for _, line := range strings.Split(string(b), "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 2 || fields[1] != name {
+			continue
+		}
+		var n uint32
+		if _, err := fmt.Sscan(fields[0], &n); err != nil || fmt.Sprint(n) != fields[0] || n > 1<<20-1 {
+			return 0, fmt.Errorf("unreadable %s line for %s", procMisc, name)
+		}
+		found, minor = found+1, n
+	}
+	if found != 1 {
+		return 0, fmt.Errorf("%s lists %d %s devices", procMisc, found, name)
+	}
+	return minor, nil
+}
+
+// specialsThisBoot requires each admitted misc device to carry the minor
+// this boot's kernel assigned it: the jailer made it on this boot from that
+// same table.
+func specialsThisBoot(sp []SpecialFile, a *AbandonSpec) error {
+	for _, s := range sp {
+		_, name, _ := abandonSpecialName(s.Path, a)
+		r := jailSpecials[name]
+		if r.misc == "" {
+			continue
+		}
+		minor, err := bootMiscMinor(r.misc)
+		if err != nil {
+			return fmt.Errorf("refusing %s: %w", s.Path, err)
+		}
+		if s.Minor != minor {
+			return fmt.Errorf("refusing: the abandoned jail's %s is device %d:%d, not this boot's %s (10:%d)", s.Path, s.Major, s.Minor, r.misc, minor)
 		}
 	}
 	return nil
@@ -206,6 +271,9 @@ func (e *Env) labInventory(plan *AbandonManifest) (Inventory, []SpecialFile, err
 	}
 	sortSpecials(sp)
 	if err = checkAbandonSpecials(inv, sp, a); err != nil {
+		return nil, nil, err
+	}
+	if err = specialsThisBoot(sp, a); err != nil {
 		return nil, nil, err
 	}
 	if plan != nil {
@@ -280,6 +348,28 @@ func labInPlace(inv, planInv Inventory) (map[string]string, error) {
 		}
 	}
 	return out, nil
+}
+
+// inPlaceAsPlanned refuses unless what 09a verifies in place is exactly the
+// pinned candidate images and the plan's verified_not_copied, moved to the
+// quarantine: an image of the plan's that vanished since would otherwise be
+// neither copied nor verified, and the receipt's list is the manifest's.
+func inPlaceAsPlanned(skip map[string]string, m *Manifest) error {
+	a := m5Abandon()
+	if a == nil {
+		return nil
+	}
+	if m.M5.Abandon == nil {
+		return errors.New("abandon manifest missing")
+	}
+	want := labSkipped()
+	for k, v := range m.M5.Abandon.InPlace {
+		want[a.Quarantine+"/fleet"+strings.TrimPrefix(k, workspaceRel+"/fleet")] = v
+	}
+	if !reflect.DeepEqual(skip, want) {
+		return errors.New("refusing: the guest images verified in place differ from the plan's verified_not_copied")
+	}
+	return nil
 }
 
 // archivedSpecials are the plan's special files at the quarantine, where 09a
