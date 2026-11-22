@@ -54,15 +54,25 @@ func (s *recoveryInventorySnapshot) validateQualification(q RecoveryInventoryReq
 		return inventoryFailure("qualification empty operations")
 	}
 	s.qualificationReceipts = map[string]Receipt{}
+	s.qualificationRetiring = map[string]bool{}
 	for id := range ids {
 		var in intent
 		var receipt Receipt
 		prefix := "qualification/operations/" + id
-		if e := s.consume(prefix+".intent.json", "qualification", "", &in); e != nil {
-			return e
+		// A lone receipt is a history prune's committed midpoint: the prune
+		// removes the intent first and the receipt last. The receipt carries
+		// every field the intent does, so the same bindings hold.
+		retiring := s.files[prefix+".intent.json"] == nil && s.files[prefix+".receipt.json"] != nil
+		if !retiring {
+			if e := s.consume(prefix+".intent.json", "qualification", "", &in); e != nil {
+				return e
+			}
 		}
 		if e := s.consume(prefix+".receipt.json", "qualification", "", &receipt); e != nil {
 			return e
+		}
+		if retiring {
+			in = intent{GenerationSHA256: receipt.GenerationSHA256, OperationID: receipt.OperationID, ProfileSHA256: receipt.ProfileSHA256, StartedAt: receipt.StartedAt}
 		}
 		if in.OperationID != id || in.ProfileSHA256 != expected.ProfileSHA256 || in.GenerationSHA256 != expected.hash() || in.StartedAt.IsZero() ||
 			receipt.Version != 2 || receipt.OperationID != id || receipt.Scope != "linux_smoke_only" || receipt.Ready || !receipt.Evidence.CleanupVerified ||
@@ -72,6 +82,10 @@ func (s *recoveryInventorySnapshot) validateQualification(q RecoveryInventoryReq
 			return inventoryFailure("qualification terminal binding")
 		}
 		s.qualificationReceipts[id] = receipt
+		if retiring {
+			s.qualificationRetiring[id] = true
+			continue
+		}
 		s.edge("command_parent", prefix+".receipt.json", prefix+".intent.json")
 	}
 	return nil

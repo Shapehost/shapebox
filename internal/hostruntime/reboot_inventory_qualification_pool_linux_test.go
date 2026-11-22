@@ -143,3 +143,92 @@ func TestRebootInventoryQualificationPoolRefusesUnboundHistory(t *testing.T) {
 		})
 	}
 }
+
+// While a history prune removes a successful operation, its receipt is a
+// lone receipt and its pool records go intent and active first, released
+// last. Exactly those states are accepted; the pair still requires the
+// complete history, and a lone receipt never accepts an unreleased-looking
+// or altered set.
+func TestRebootInventoryQualificationRetiringPoolHistory(t *testing.T) {
+	cases := []struct {
+		name   string
+		lone   bool
+		keep   []string
+		change bool
+		ok     bool
+	}{
+		{"lone-full", true, []string{"intent", "active", "released"}, false, true},
+		{"lone-active-released", true, []string{"active", "released"}, false, true},
+		{"lone-intent-released", true, []string{"intent", "released"}, false, true},
+		{"lone-released", true, []string{"released"}, false, true},
+		{"lone-none", true, nil, false, true},
+		{"lone-intent-active", true, []string{"intent", "active"}, false, false},
+		{"lone-intent", true, []string{"intent"}, false, false},
+		{"lone-active", true, []string{"active"}, false, false},
+		{"lone-changed-release", true, []string{"active", "released"}, true, false},
+		{"pair-released", false, []string{"released"}, false, false},
+		{"pair-active-released", false, []string{"active", "released"}, false, false},
+		{"pair-none", false, nil, false, false},
+		{"lone-intent-released-moved-intent", true, []string{"intent", "released"}, false, false},
+		{"lone-released-tap", true, []string{"released"}, false, false},
+		{"lone-released-no-host-interface", true, []string{"released"}, false, false},
+	}
+	// Each alteration rewrites one kept record: a left-over record must be
+	// exactly what the full released set holds, and a lone released record
+	// must have the released shape.
+	alters := map[string]func(c *poolClaim) (phase string){
+		"lone-intent-released-moved-intent": func(c *poolClaim) string { *c = poolBase(*c); c.Slot++; return "intent" },
+		"lone-released-tap":                 func(c *poolClaim) string { c.TapMAC = "02:00:00:00:00:01"; return "released" },
+		"lone-released-no-host-interface":   func(c *poolClaim) string { c.HostIfIndex = 0; return "released" },
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			q, claim := qualificationPoolFixture(t, false)
+			root := q.FleetProfile.Workspace
+			if c.lone {
+				if e := os.Remove(filepath.Join(root, "qualification/operations/"+testID+".intent.json")); e != nil {
+					t.Fatal(e)
+				}
+			}
+			if c.change {
+				claim.HostIfIndex++
+				inventoryJSON(t, root, "persistent-network/"+testID+".released.json", claim)
+			}
+			if alter := alters[c.name]; alter != nil {
+				v := claim
+				phase := alter(&v)
+				inventoryJSON(t, root, "persistent-network/"+testID+"."+phase+".json", v)
+			}
+			for _, phase := range []string{"intent", "active", "released"} {
+				kept := false
+				for _, k := range c.keep {
+					kept = kept || k == phase
+				}
+				if !kept {
+					if e := os.Remove(filepath.Join(root, "persistent-network/"+testID+"."+phase+".json")); e != nil {
+						t.Fatal(e)
+					}
+				}
+			}
+			g, e := InspectRecoveryInventory(context.Background(), q)
+			if !c.ok {
+				if e == nil {
+					t.Fatal("unsafe retiring history accepted")
+				}
+				return
+			}
+			if e != nil || !g.Valid() {
+				t.Fatal("retiring history refused", e)
+			}
+			count := 0
+			for _, n := range g.Nodes {
+				if n.Kind == "qualification-network" {
+					count++
+				}
+			}
+			if count != len(c.keep) {
+				t.Fatal("pool nodes", count)
+			}
+		})
+	}
+}

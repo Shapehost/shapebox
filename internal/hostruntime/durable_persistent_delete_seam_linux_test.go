@@ -33,6 +33,8 @@ func TestPersistentDeleteAndCaptureDirectoryMutateOnlyThroughTheSeam(t *testing.
 		"qualification_provenance_files.go": {"captureDirectory"},
 		// Capture retention (removals and their directory barrier).
 		"qualification_provenance_retention.go": {"pruneQualificationProvenance"},
+		// Journal and pool history retention (removals and their barriers).
+		"qualification_history_retention_linux.go": {"pruneQualificationHistory"},
 	}
 	fset := token.NewFileSet()
 	for file, names := range guarded {

@@ -158,6 +158,12 @@ func runHJ(t *testing.T, seq hjSequence, fault *hjFault) hjOutcome {
 					out.violations = append(out.violations, fmt.Sprintf("%s: %d of %d payload files gone without a durable deletion intent", c.desc, missing, len(payload)))
 				}
 			}
+			if fx.state != nil {
+				img := c.img
+				if v := fx.state(func(dir string) []string { return r.listing(img, dir) }); v != "" {
+					out.violations = append(out.violations, fmt.Sprintf("%s: %s", c.desc, v))
+				}
+			}
 			if p.success {
 				if d := r.diffDurable(c, p.v); d != "" {
 					out.violations = append(out.violations, fmt.Sprintf("%s: reported success is not durable: %s", c.desc, d))

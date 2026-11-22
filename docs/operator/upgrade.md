@@ -138,6 +138,14 @@ volumes ([Compose](../control-plane-compose.md)).
 - Managed IPv4 forwarding is the only installer change with an explicit
   rollback: `vmctl node network-recover`, same boot only
   ([uninstall](uninstall.md#managed-ipv4-forwarding)).
+- Helpers with qualification history retention
+  ([design](../qualification-history-retention.md#compatibility)): an
+  interrupted prune can leave a lone lane receipt or a partly removed released
+  pool claim. A helper without retention refuses both: its qualification lane
+  blocks and its network pool reader fails for every allocation. Before a node
+  runs an older helper again (by any path, including a checkpoint transition),
+  let one qualification renewal finish under the newer helper; that renewal
+  completes the prune.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe

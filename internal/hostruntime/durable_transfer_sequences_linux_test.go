@@ -41,6 +41,10 @@ type hjFixture struct {
 	starts *int
 	rec    *hjRecorder
 	extra  []string // violations found inside the attempt (launch checks)
+	// state, when set, judges one on-disk state (a power-loss image or the
+	// tree a dead child left) through list, which returns a directory's
+	// names (nil when absent); it returns a violation or "".
+	state func(list func(dir string) []string) string
 }
 
 type hjSequence struct {
@@ -610,4 +614,5 @@ var hjSequences = []hjSequence{
 	{"chain2-cleanup", hjTwoLink("cleanup")},
 	{"chain2-cleanup-direct", hjTwoLink("cleanup-direct")},
 	{"qualification-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationPrune(t); return fx }},
+	{"qualification-history-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationHistoryPrune(t); return fx }},
 }
