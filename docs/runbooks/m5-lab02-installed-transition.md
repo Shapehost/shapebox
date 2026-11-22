@@ -3415,7 +3415,7 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
 | F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
 | W3′–W5 (REV_S2/REV_T2): the node journal shows `helper probe rejected` for the source owner while the checkpoint is merely suspended (version 1 revision 1 `source_exited`, no resume), or a reconciliation line for another assignment or with another message ([REV_S2 node journal rule](#rev_s2-node-journal-rule)) | as the step left it; for a merely suspended source nothing is claimed | none: stop before the next step and report it (the #541 typed lookup is not answering as reviewed). Not a stop once a resume has claimed the capture |
-| W3′–W5 before F.5: one `observe-state.sh` tail holds `Checkpoint disposal incomplete; retaining exact durable operation for retry` two or more times ([W2′ start-up disposal line](#w2-start-up-disposal-line)) | as the step left it; the machine has no disposal row | none: stop before the next step and report it. One line next to `Control plane unavailable` lines is recorded, not a stop |
+| W3′ before F.5: one `observe-state.sh` tail holds `Checkpoint disposal incomplete; retaining exact durable operation for retry` two or more times, or once and again in the re-read at least 60 s later ([W2′ start-up disposal line](#w2-start-up-disposal-line)) | as the step left it; the machine has no disposal row | none: stop before the next step and report it. A single line whose re-read holds none is recorded, not a stop |
 | F.4 or I.2/I.5 capture-store check failed (REV_S2/REV_T2: `observe-qualification.sh` before F.4 or before the chain shows `unexpected_names` or `unreadable` other than 0, no readable `provenance_dir`, a `captures_omitted_oldest=` line, or a record line without the fields the [REV_S2 capture-store check](#rev_s2-capture-store-check) lists) | before F.4: F.3's claimed, never-launched attempt (fault cleared); before the chain: F.5's `resume_retryable` checkpoint on helper B2; nothing sent for the step | none: stop before the step and escalate with the output. Do not remove or edit anything in `qualification-provenance/` by hand: every source binding (F.4, I.2, I.5) would refuse with `ErrRecoveryRequired`. If the only fault is one `unreadable` capture of a renewal in flight (the known transient window), a later read-only observation after the renewal may be taken and recorded; the step proceeds only on a review decision |
 | F.4 retirement or I.5 launch refused with recovery required on REV_S2/REV_T2 after a clean capture-store check | F.4: claimed, never-launched attempt, retirement admitted, not executed; I.5: as the driver's printed `settlement_row` (`launch_uncertain` or `admitted_not_launched`) | known possible cause (fail-closed, changes nothing): the source binding scanned the capture directory while a renewal's new capture was still empty (written outside the fleet lock, `qualification_provenance_files.go:117-128`). Record the receipt and a read-only `observe-qualification.sh` after the renewal, then stop per the row that applies (F.4: escalate, never redeliver; I.5: its row). Never resend the payload by itself |
 | F.4 finished with a CLI failure on REV_S (W3c: `helper probe rejected`, retirement admitted, no execution) | machine `running`/`resuming`, checkpoint `resume_retiring`, ownership rev 2 `resume_claimed`, holds kept; the node retries on its own | no settlement on REV_S (PR #544): the abandon teardown [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november), then the [re-freeze](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix). Never redeliver, never restart helper A |
@@ -5114,12 +5114,22 @@ counter, which no payload reads.
   A node restart reloads the stored identity.
 - A.4: the `observe-state.sh` tail holds no `Checkpoint disposal incomplete`
   line. The start-up line is outside its `--since -10min` window.
-- Before F.5 the machine has no disposal row (`observe-holds.sh`'s disposal
-  section is empty), so the line means that the worker's CP call or the local
-  checkpoint inventory failed. One line next to `Control plane unavailable`
-  lines is a CP outage: record it. Two or more of these lines in one tail is a
-  persistent fault (the worker retries every 2 s): stop before the next step
-  and report it (stop table).
+- Before F.5 the machine has no disposal row (`observe-holds.sh`'s
+  `===DISPOSALS` section is empty), so the line means that the worker's CP
+  call or the local checkpoint inventory failed. A failing worker prints one
+  line per iteration: 2 s apart plus the call (at most the 15 s HTTP client
+  timeout), longer only while another checkpoint phase holds the shared
+  `checkpointMu`. `observe-state.sh` drops `Heartbeat accepted` lines, so a
+  persistent fault soon fills its tail.
+  - Two or more of these lines in one tail: a persistent fault, with or
+    without `Control plane unavailable` lines. Stop before the next step and
+    report it (stop table).
+  - Exactly one, with or without `Control plane unavailable` lines: one line
+    cannot tell a transient CP error from a fault that began just before the
+    read. Before the next step, send `observe-state.sh` once more, at least
+    60 s later, into `"$E/state-<step>-disposal"`. If that tail holds the line
+    again, stop (stop table). If not, record both tails (a CP outage when
+    `Control plane unavailable` lines are present) and go on.
 - From F.5 on, the line can come from the delivered disposal's retry. Record
   it; F.5's own pass conditions decide.
 
