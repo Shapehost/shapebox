@@ -804,6 +804,22 @@ class W3DeliveryForm(unittest.TestCase):
         for i, text in enumerate(bad):
             self.assertIsNone(form(text), i)
 
+    def test_only_the_f4_f5_refusals_and_only_for_w3_inputs(self):
+        # #576 review: the node CLI's other "not pending" refusals (ordinary recovery/cleanup/disposal deliveries)
+        # are never the W3' form, and the form is read only for the W3 inputs, never for a chain delivery.
+        form, good = D['w3_delivery_form'], not_pending_output('retirement')
+        line = D['W3_NOT_PENDING_ERRORS'][0]
+        for what in ('ordinary recovery', 'ordinary cleanup', 'ordinary disposal'):
+            other = ('node agent failed: requested %s is not pending\n' % what).encode()
+            text = good.replace(hashlib.sha256(line).hexdigest(), hashlib.sha256(other).hexdigest()).replace(line.decode(), other.decode())
+            self.assertIn(other.decode(), text)
+            self.assertIsNone(form(text), what)
+        src = DRIVER.read_text()
+        self.assertEqual(src.count('w3_delivery_form('), 2, 'definition and recorded_inputs only')
+        start = src.index('def recorded_inputs(')
+        call = src.index('form = w3_delivery_form(text)')
+        self.assertTrue(start < call < src.index('\ndef ', start + 1))
+
 
 class Parsing(unittest.TestCase):
     def test_go_times(self):

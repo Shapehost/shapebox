@@ -2229,6 +2229,9 @@ through the stop table. The exception is a `fleet_source`/`busy` event that the
 daemon's own redelivery gets past: the same resume reaches `running` within
 2 minutes. Record it; it is not a stop
 ([`fleet_source`/`busy`](#the-fleet_sourcebusy-resume-event-w3-163847z)).
+Node journal lookup lines for the machine's ops from the suspend request
+until the resume is `running` are recorded, not a stop: the K.1 entry of the
+[named journal lines](#journal-lines-named-for-w4w6).
 
 K.2. Collect the old capture, under **M5-H6(f)**, while the successor runs:
 
@@ -3483,11 +3486,11 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | F.3 not claimed (`observe-ownership.sh` still `source_exited` revision 1 without `resume`, or observed `resume_refused`) | unclaimed attempt: checkpoint `resuming`, compute and the three-copy hold held; without a refusal observation the node keeps receiving the resume (`checkpoint_delivery.go:394`), which after the clear can claim and launch | with observed `resume_refused`: `vmctl user checkpoint-abort` after review (the typed pre-claim abort; it needs that refusal observation; afterwards the checkpoint cannot resume ordinarily), then `checkpoint-delete` and a new machine from E; without it there is no CP settlement of an unclaimed attempt: escalate, and if a redelivery launches it, the "F.3 resume launched" row |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
 | F.4/F.5 delivery uncertain: any outcome that is neither a typed receipt nor exactly the W3′ "not pending" form, or either one without the product state of the [pass rule](#pass-rule-for-a-delivery-the-daemon-can-also-execute) (no execution row, two rows, the operation still incomplete) | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation. A restored receipt (the W3′ form) is not recoverable by `MODE=recover`: escalate with the receipt and the `observe-holds.sh` rows |
-| A `requested … is not pending` (or any CLI failure) at I.2, I.3, I.5, K.2, K.3 | as the driver's `settlement_row` (I.2–I.5) or the K.2/K.3 row | no daemon worker executes these deliveries ([delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper)), so this is never the W3′ race: the step's own uncertain or failed row, never a pass |
+| A `requested … is not pending` (or any CLI failure) at I.2, I.3, I.5, K.2, K.3 | as the driver's `settlement_row` (I.2–I.5) or the K.2/K.3 row | no daemon worker executes these deliveries ([delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper)), so this is never the W3′ race: the step's own uncertain or failed row, never a pass. A CP state that shows the step completed after such a failure is the restored daemon acknowledging the CLI's own journaled result ([the one thing the daemon finishes](#which-deliveries-the-daemon-can-also-execute)): record it, still that row |
 | H.2 precondition: `observe-holds.sh` before the handoff shows an incomplete retirement or disposal, the checkpoint not `resume_retryable`, another checkpoint in a delivered state, or a transition row | as W3′ left it; nothing sent | none: stop before H.2 and escalate (daemon B's workers would execute the pending operation on helper B) |
 | W4–W6 journal: `assignment <RESUME_OP>: checkpoint resume requires dedicated authority` after F.4; the bare `control-plane request failed` before F.4; `assignment <TRANSITION_OP>: checkpoint resume requires dedicated authority` after I.5; or `Checkpoint reconciliation incomplete` twice in a tail taken at least 60 s after K.2's delivery ([named lines](#journal-lines-named-for-w4w6)) | as the step left it | none: stop before the next step and report it with `observe-runtime.sh` (after I.5: J.1's) |
 | W4/W5: a helper resume event dated after W3′'s last one (16:39:38.58Z) and before I.5 | `resume_retryable` checkpoint; nothing should be resuming | none: stop before the next step and report it |
-| W3′–W5 (REV_S2/REV_T2): the node journal shows `helper probe rejected` for the source owner while the checkpoint is merely suspended (version 1 revision 1 `source_exited`, no resume), or a reconciliation line for another assignment or with another message ([REV_S2 node journal rule](#rev_s2-node-journal-rule)) | as the step left it; for a merely suspended source nothing is claimed | none: stop before the next step and report it (the #541 typed lookup is not answering as reviewed). Not a stop once a resume has claimed the capture |
+| W3′–W5 (REV_S2/REV_T2): the node journal shows `helper probe rejected` for the source owner while the checkpoint is merely suspended (version 1 revision 1 `source_exited`, no resume), or a reconciliation line for another assignment or with another message ([REV_S2 node journal rule](#rev_s2-node-journal-rule); except the lines the [named journal lines](#journal-lines-named-for-w4w6) expect, including the K.1 lookup lines) | as the step left it; for a merely suspended source nothing is claimed | none: stop before the next step and report it (the #541 typed lookup is not answering as reviewed). Not a stop once a resume has claimed the capture |
 | W3′ before F.5: one `observe-state.sh` tail holds `Checkpoint disposal incomplete; retaining exact durable operation for retry` two or more times, or once and again in the re-read at least 60 s later ([W2′ start-up disposal line](#w2-start-up-disposal-line)) | as the step left it; the machine has no disposal row | none: stop before the next step and report it. A single line whose re-read holds none is recorded, not a stop |
 | F.4 or I.2/I.5 capture-store check failed (REV_S2/REV_T2: `observe-qualification.sh` before F.4 or before the chain shows `unexpected_names` or `unreadable` other than 0, no readable `provenance_dir`, a `captures_omitted_oldest=` line, or a record line without the fields the [REV_S2 capture-store check](#rev_s2-capture-store-check) lists) | before F.4: F.3's claimed, never-launched attempt (fault cleared); before the chain: F.5's `resume_retryable` checkpoint on helper B2; nothing sent for the step | none: stop before the step and escalate with the output. Do not remove or edit anything in `qualification-provenance/` by hand: every source binding (F.4, I.2, I.5) would refuse with `ErrRecoveryRequired`. If the only fault is one `unreadable` capture of a renewal in flight (the known transient window), a later read-only observation after the renewal may be taken and recorded; the step proceeds only on a review decision |
 | F.4 retirement or I.5 launch refused with recovery required on REV_S2/REV_T2 after a clean capture-store check | F.4: claimed, never-launched attempt, retirement admitted, not executed; I.5: as the driver's printed `settlement_row` (`launch_uncertain` or `admitted_not_launched`) | known possible cause (fail-closed, changes nothing): the source binding scanned the capture directory while a renewal's new capture was still empty (written outside the fleet lock, `qualification_provenance_files.go:117-128`). Record the receipt and a read-only `observe-qualification.sh` after the renewal, then stop per the row that applies (F.4: escalate, never redeliver; I.5: its row). Never resend the payload by itself |
@@ -5444,14 +5447,29 @@ How the daemon finds work:
 | I.5 | `checkpoint-transition-resume` | **no**: the v7 command first enters the node inbox through this CLI (`checkpoint_transition_resume.go:255`) | — | the restored daemon only re-sends an acknowledgement for a record that has a result | typed receipt, then J.1 and J.3 (product), and `TRANSITION-GRANTS` one row for the attempt |
 | after G18 | the discard delivery | **no**: a canceled attempt is back to `resume_retryable`, which no worker polls | — | — | unchanged (`tool_exit=1` with exactly the `ErrTransitionCanceled` line) |
 | K.1 | ordinary suspend and resume (vmctl) | **daemon only** (checkpoint worker); no wrapper | — | — | product, as written |
-| K.2 | `checkpoint-transition-deliver PHASE=transition-collect` | **no execution**, but a side effect: the collect admission sets the old checkpoint to `collecting` without a `collect_command` (`machines/checkpoint_transition_collect.go:163`). `checkpoints/next` offers it first, and the worker refuses it locally (`invalid checkpoint delivery`, `checkpoint.go:718`) before it writes anything | — | — | typed receipt, and product (K.2 below) |
-| K.3 | ordinary stop, then `checkpoint-transition-deliver PHASE=transition-cleanup` | the stop: **daemon only** (lifecycle loop). The cleanup: **no**: `transition_cleaning` is not offered (`checkpoint_transition_cleanup.go:195`) | — | — | typed receipt, and product (K.3 below) |
+| K.2 | `checkpoint-transition-deliver PHASE=transition-collect` | **no execution**, but a side effect: the collect admission sets the old checkpoint to `collecting` without a `collect_command` (`machines/checkpoint_transition_collect.go:163`). `checkpoints/next` offers it first, and the worker refuses it locally (`invalid checkpoint delivery`, `checkpoint.go:718`) before it writes anything | — | as I.5: the restored daemon only re-sends the completion for a `transition-collect` record that has a result | typed receipt, and product (K.2 below) |
+| K.3 | ordinary stop, then `checkpoint-transition-deliver PHASE=transition-cleanup` | the stop: **daemon only** (lifecycle loop). The cleanup: **no**: `transition_cleaning` is not offered (`checkpoint_transition_cleanup.go:195`) | — | as I.5, for a `transition-cleanup` record that has a result | typed receipt, and product (K.3 below) |
 | W6 | r4 | **no node delivery**: steps 01/02 stop the units (`apply.go:606`), and the node is revoked before plan (exit 77, M5-H7) | — | — | unchanged |
 
 So **only F.4 and F.5 race the daemon**, and both are done. For I.2, I.3,
 I.5, K.2, K.3 and the discard delivery, a `requested … is not pending`
 answer cannot come from the daemon. A wrapper result other than the step's
 pass is a stop, as before.
+
+**The one thing the daemon does finish** (review of #576). Before it polls
+`checkpoints/next`, the checkpoint worker flushes the first local journal
+record that holds a helper result but no CP acknowledgement, for every phase
+(`checkpoint.go:1075-1086`, `result()` `:154-246`), including
+`transition-resume`, `transition-collect` and `transition-cleanup`. For such a
+record `flushTransitionResume`/`flushTransitionCollect`/`flushTransitionCleanup`
+skip the helper call and only post `…-complete` (I.5 also re-reserves its
+inbox entry). So when an I.5, K.2 or K.3 CLI executed on the helper but lost
+its completion reply (a non-zero `tool_exit`), the restored daemon completes
+the CP side within about 2 s. That is the CLI's single execution being
+acknowledged, not a second one. The step is still its uncertain row, never a
+pass: settle it from the CP state, which may already show the step completed,
+and the node journal. A record without a result (intent or authority only) is
+never flushed by a worker.
 
 ### Pass rule for a delivery the daemon can also execute
 
@@ -5578,8 +5596,8 @@ failures (`lifecycle.go:134,145`):
 | Message | Emitted by | Expected when | Not expected (stop) |
 | --- | --- | --- | --- |
 | `assignment <RESUME_OP>: checkpoint resume requires dedicated authority` | lifecycle `start` path for the machine's current op, desired `running`. The helper lookup answers 200 not-found, because helper A2 still held the exited source session, so the loop refuses a v5–v7 resume locally (`runtime.go:78-79`). It sends nothing and writes nothing | **only** while the resume is claimed (`resume_claimed`/`resume_retiring`, F.3 → F.4) on the helper process that suspended the source | from F.4's retirement on. The retirement drops the session (`checkpoint_resume_retirement_linux.go:419`) and the CP sets desired `suspended` (`machines/checkpoint_resume_retirement.go:240`), so in W4–W6 this line never names `RESUME_OP` |
-| `assignment <RESUME_OP>: helper probe rejected` | the lifecycle lookup of the retired resume op: alias kept, no session, `Inspect` recovery-required, lookup 409 (`localhelper/runtime.go:342-344`, `client.go:88-89`) | from F.4 on, every lifecycle tick (about 30 s), through F.5, W4 (helper B also has the alias and no session), and W5 until I.5's successor session is live. After I.5 the lookup of an op under a live session most likely answers `superseded` (not traced end to end): record whether it disappears. After K.3 ends the session it may return; record it | for any op other than `RESUME_OP` and, per the REV_S2 rule, `SOURCE_OP` |
-| `control-plane request failed` (bare line) | the rotating v5 recovery probe `observeFailedCheckpoint` (`checkpoint_recovery_probe.go:35-91`; rotation `:96-112`). Its helper `Inspect` of `RESUME_OP` fails, so it asks the CP for read-only recovery authority, and the CP refuses: 409 while the checkpoint is not `running`, 403 once I.4 moves `resume_operation_id` to the transition. `RequestError` prints only this text (`rotation.go:28`) | from F.4 on, every tick, while the v5 command stays in the node inbox (never pruned): all of W4 and W5, until the node stops at W6's revocation. Read-only: a refused probe stores nothing (`machines/checkpoint_prelaunch.go:84`) | before F.4 (W3′: that slot printed `helper probe rejected`) |
+| `assignment <RESUME_OP>: helper probe rejected` | the lifecycle lookup of the retired resume op: alias kept, no session, `Inspect` recovery-required, lookup 409 (`localhelper/runtime.go:342-344`, `client.go:88-89`) | from F.4 on, every lifecycle tick (about 30 s), through F.5, W4 (helper B also has the alias and no session), and W5 until I.5's successor session is live. After I.5 it stops (traced in the #576 review): with a live session, `Inspect` of another op reads only the owner's history (`hostruntime/persistent.go:229-231,303-315`), which has no record of the never-launched resume, so the lookup answers 200 not-found, and the CP's desired state for a non-current op is `superseded` (`machines/desired.go:49`), which the loop skips. It may return during K.1 (next row) and after K.3 ends the session; record it | for any op other than `RESUME_OP` and, per the REV_S2 rule, `SOURCE_OP`, outside K.1 |
+| `control-plane request failed` (bare line) | the rotating v5 recovery probe `observeFailedCheckpoint` (`checkpoint_recovery_probe.go:35-91`; rotation `:96-112`). Its helper `Inspect` of `RESUME_OP` fails, so it asks the CP for read-only recovery authority, and the CP refuses: 409 while the checkpoint is not `running`, 403 once I.4 moves `resume_operation_id` to the transition. `RequestError` prints only this text (`rotation.go:28`). On a 409 the node next asks for a refusal probe (`checkpoint_recovery_probe.go:61-62`), which the CP also refuses outside `resuming` (`machines/checkpoint_prelaunch.go:20-22,52-55,64`); either refusal prints this bare line | from F.4 on, while the v5 command stays in the node inbox (never pruned), until the node stops at W6's revocation: every tick while `RESUME_OP` is the only v5 command in the inbox (all of W4, W5 until K.1). K.1's ordinary resume adds a second v5 command, so after it the probe alternates and the line appears about every other tick (`K1_RESUME_OP` answers `Inspect` while it runs, and prints the same line while its `Inspect` fails, during K.1's resume and after K.3). Record the pattern; a gap is not a stop. Read-only: a refused probe stores nothing (`machines/checkpoint_prelaunch.go:84`) | before F.4 (W3′: that slot printed `helper probe rejected`) |
 
 Transition and successor lines:
 - **`assignment <TRANSITION_OP>: checkpoint resume requires dedicated authority`
@@ -5587,6 +5605,30 @@ Transition and successor lines:
   while the daemon is stopped, and after a passing launch the lookup finds
   the successor. Seen after I.5, it means the lifecycle lookup finds no
   runtime: stop before J and report it, with J.1's `observe-runtime.sh`.
+- **K.1 (added in the #576 review): lookup lines for the machine's ops are
+  expected from the successor suspend request until the K.1 resume is
+  `running`.** They are recorded, not a stop, when K.1 passes on product
+  state. During K.1 the daemon's checkpoint worker runs the ordinary suspend
+  and resume, while the lifecycle tick (about 30 s, not serialized with them:
+  `prepareCheckpointResume` holds `lifecycleMu` only for the inbox write,
+  `checkpoint_lifecycle.go:28-29`) still looks up every inbox op. So:
+  - `assignment <op>: helper probe rejected` for any of `SOURCE_OP`,
+    `RESUME_OP`, `TRANSITION_OP` and `K1_RESUME_OP`. `PersistentFleet.Inspect`
+    answers `ErrBusy` while the owner's checkpoint-activity gate is held by
+    the suspend or the resume (`hostruntime/fleet.go:645-651`), the helper
+    lookup turns that into 409 (`localhelper/runtime.go:342-344`) and the
+    client into this line (`localhelper/client.go:89`). Between the suspend
+    and the resume no session is live, so a non-current op's `Inspect` is
+    recovery-required as before I.5.
+  - `assignment <K1_RESUME_OP>: checkpoint resume requires dedicated
+    authority`. The K.1 resume command enters the inbox before the helper
+    writes its fleet alias (`hostruntime/fleet_checkpoint.go:237`), so a tick
+    in that gap gets a 200 not-found lookup and the same local v5 refusal as
+    W3′ (`runtime.go:78-79`).
+  - the bare `control-plane request failed` for `K1_RESUME_OP` (the table).
+
+  Once the K.1 resume is `running`, these lines for `TRANSITION_OP` or
+  `K1_RESUME_OP` are a deviation again, as the REV_S2 rule says.
 - **K.2: `Checkpoint reconciliation incomplete; retaining exact durable
   operation for retry` is expected.** It repeats every 2 s from the collect
   admission until K.2's delivery completes, because of the `collecting` side
@@ -5719,15 +5761,24 @@ What the W6 pin PR does:
   - r4 at the integration tip.
 - **Not observed in the lab.** The K.2 `collecting` side effect was found by
   reading the code; no test covers it.
-- **Driver tests.** `test_m5_transition_chain.py` (65 tests, `python3 -I`)
-  adds:
+- **Driver tests.** `test_m5_transition_chain.py` (66 tests after the #576
+  review, `python3 -I`) adds:
   - the W3′ form as a measured input (`check` and `run`, with the forms
     recorded);
   - the real W3′ `error.txt` hashes;
   - the node CLI's message source;
   - thirteen refused variants: exit, pass flag, receipt, stage, daemon,
     CLI exit, result, wall time, an error byte, missing `error.txt`, a
-    wrong `output.json` hash, a non-empty stdout and another CLI error.
+    wrong `output.json` hash, a non-empty stdout and another CLI error;
+  - (review) the node CLI's three other `requested … is not pending`
+    refusals are refused too, and the form is read only in
+    `recorded_inputs`. A chain delivery in the W3′ form stays `uncertain` in
+    `Driver.deliver` (`tool_exit=1` is neither pass nor the exit-4 failure).
 - **Mutants.** Four predicate mutants were all killed: the empty-stdout
   check, the error-line check, the `daemon_restored` field, and the
-  empty-file hash.
+  empty-file hash. The #576 review killed 18 more: each of the seven `want`
+  fields dropped, a non-empty stdout or any error accepted, a swallowed hash
+  failure, the empty file hashed as a newline, the wall-time check dropped,
+  the preflight check bypassed, the forms not recorded, the error line
+  without its newline, the `node_receipt=` boundary dropped, a pass on
+  `tool_exit` alone, and `tool_exit` 4 accepted as the W3′ form.
