@@ -581,6 +581,15 @@ var hjSequences = []hjSequence{
 		return hjRetainedReleased(hjTerminalFrom(f, c, "", false), m)
 	}},
 	{"transition-launch-retained", func(t *testing.T) *hjFixture { return hjTransitionLaunchWith(t, true) }},
+	// A launch that stopped after its execution record but before the launch
+	// core's release and claim: the repair-authorized never-launched terminal
+	// settles it while the manager still holds the retained source session.
+	{"transition-repair-retained", func(t *testing.T) *hjFixture {
+		f, c, public := transitionRepairFixture(t)
+		m := f.managers[c.Resume.Manifest.Source.DiskOwnerOperationID]
+		retainSuspendedSource(t, m, c.Resume.Manifest)
+		return hjRetainedReleased(hjTerminalFrom(f, c, public, true), m)
+	}},
 	{"resume-disposal", hjResumeDisposal},
 	{"ordinary-recovery", func(t *testing.T) *hjFixture {
 		f, c, public := ordinaryRecoveryDiskFixture(t)
