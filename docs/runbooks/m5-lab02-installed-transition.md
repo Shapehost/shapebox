@@ -2891,7 +2891,8 @@ purge ([fresh-cycle runbook](m3-lab02-fresh-cycle.md#purge-archived-secrets-h3-t
 
 Status (M-A): **part L ran once on 2026-11-22: pass**
 ([purge report](../reports/m5-lab02-purge-l-ma-2026-11-22.md)). It ran on lab02
-from 12:34:42 to 12:37:10 UTC, from the pins merge `4c8e5e0b`
+from 12:34:42 to 12:37:00 UTC (parent observations 12:34:41 and 12:37:10),
+from the pins merge `4c8e5e0b`
 (`lab-m5-purge` `6a4a30ca…`):
 - plan `96044d39b9e0c3d91d797d0b7b8c17903716cd576e217755c39bbdb0acfbe446`;
 - receipt `b4c1de6fdcb4635eac5fdfd068ce85f9bafa7ff6d66e4c5a5b32f85c6cc4e640`;
@@ -2902,7 +2903,8 @@ from 12:34:42 to 12:37:10 UTC, from the pins merge `4c8e5e0b`
 
 Do not run part L for `m-a` again: plan is one-run. **Part M (Mac) for M-A has
 not run.** It waits for its precondition (W2′ started from fresh keys and
-sessions) and M5-H9(c).
+sessions) and M5-H9(c); its one eligible directory is
+`m5-lab02-install-20261121/private`.
 
 - **part L** on lab02: `cmd/lab-m5-purge` (`internal/m5purge`) and the payloads
   in `scripts/lab/m5_lab02_purge/`;
@@ -3056,7 +3058,7 @@ bytes stay in free space. Two M5 specifics:
 | --- | --- | --- |
 | **M5-H9** | archive, then purge | given (22 November); quote it |
 | **M5-H9(a)** | approval of this tool's PR and its pins PR, and the lab window for part L | review approval; window go-ahead (the coordinator, under the delegation) |
-| **M5-H9(b)** | part L apply: go-ahead naming the reviewed `plan_sha256` | "apply purge plan `<plan_sha256>`" |
+| **M5-H9(b)** | part L apply: go-ahead naming the reviewed `plan_sha256` | "apply purge plan `<plan_sha256>`"; or the coordinator's advance GO under the delegation, valid only if every precondition and L.4 review item holds (the M-A form, 22 November): quote it verbatim, and record that the L.4 review held item by item, the pre-apply re-check time, and the `PLAN_SHA` the apply payload names |
 | **M5-H9(c)** | part M: go-ahead naming the reviewed Mac `plan_sha256`, after the precondition below | "purge the Mac plan `<plan_sha256>`" |
 
 ### Part L: lab02
@@ -3259,7 +3261,10 @@ unlink removes the name; local snapshots and Time Machine backups taken while
 the files existed keep them, FileVault encrypts them at rest: record the
 three observations. Deleting snapshots or backups is outside this step.
 
-**Report** `docs/reports/m5-lab02-secret-purge-<teardown>-<DAY>.md`: M5-H9 and
+**Report** `docs/reports/m5-lab02-secret-purge-<teardown>-<DAY>.md`, or the
+path the coordinator names (M-A part L:
+[`m5-lab02-purge-l-ma-2026-11-22.md`](../reports/m5-lab02-purge-l-ma-2026-11-22.md);
+a separate part M report links the part L one): M5-H9 and
 M5-H9(a)–(c) verbatim; both build hashes; L.1 and L.6 counts and
 `secret_matches`; the plan review item by item; the plan and receipt hashes;
 the apply output; the parent comparison; part M (M.1–M.4 and the three Mac

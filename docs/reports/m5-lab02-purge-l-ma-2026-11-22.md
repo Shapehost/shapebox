@@ -50,7 +50,7 @@ lab-host test run to drain (below).
 | Bound teardown | M-A (`--teardown m-a`): manifest `5f12c26f…`, receipt `daf16f1f…` ([M-A report](m5-lab02-ma2-2026-11-22.md)) |
 | Evidence | `~/.local/share/agents-cloud-tools/m5-lab02-secret-purge-m-a-20261122/` (`evidence-sha256.txt`, 54 files; no `private/`) |
 | Gate | before: `open 2026-11-22T10:46:24Z (M-A DONE: …)`. Closed: `closed m5-h9-l 2026-11-22T12:25:28Z`. Reopened: `open 2026-11-22T12:37:47Z (M5-H9 part L PASS: M-A archive purge applied, plan 96044d39, receipt b4c1de6f, 9 removed, secret_matches=0, retained anchors and teardown state unchanged; parent compare equal)` |
-| Mac (A.1–A.2) | AC power; lid open (`AppleClamshellState = No`, `AppleClamshellCausesSleep = No`); capabilities include Graphics; newest Sleep/DarkWake 06:16Z; `lsof_exit=1`. Re-checked at 12:36:37Z, right before the apply. caffeinate PID 69794, 12:25:32–12:37:47Z (`WINDOW_S=5400`, killed at the end) |
+| Mac (A.1–A.2) | AC power; lid open (`AppleClamshellState = No`, `AppleClamshellCausesSleep = No`); capabilities include Graphics; newest Sleep/DarkWake 06:16Z; `lsof_exit=1`. Re-checked at 12:36:37Z, right before the apply. caffeinate PID 69794, 12:25:32–12:37:48Z (`WINDOW_S=5400`, killed at the end, `caffeinate.txt`) |
 
 Every send returned `qga_exit=0` with QGA `exitcode` 0 and an empty
 `stderr.txt`. Each saved `payload.sh` is byte-equal to its composed file.
@@ -314,7 +314,7 @@ The gate was reopened at 12:37:47Z.
 | 12:36:37 | pre-apply re-check |
 | 12:36:38–12:36:41 | L.5 apply |
 | 12:37:00 / 12:37:10 | L.6 observe-after / `parent-after.json` |
-| 12:37:47 | gate reopened; caffeinate stopped |
+| 12:37:47 / 12:37:48 | gate reopened / caffeinate stopped |
 
 ## What remains by design
 
@@ -352,6 +352,14 @@ The gate was reopened at 12:37:47Z.
   differs from the runbook's pattern
   `m5-lab02-secret-purge-<teardown>-<DAY>.md`. The evidence directory uses
   the runbook's name (`m5-lab02-secret-purge-m-a-20261122`).
+- **M5-H9(b) was given in advance, not naming the plan hash.** The
+  runbook's form is "apply purge plan `<plan_sha256>`", given after the plan
+  review. Here the coordinator, under the user's delegation, gave the GO
+  before the plan existed, valid only if every precondition held (quoted
+  under Decisions). The operator applied only after the L.4 review held item
+  by item and the pre-apply re-check passed, and the composed apply payload
+  names `PLAN_SHA=96044d39…`, so the applied plan is the reviewed one. The
+  runbook's M5-H9(b) row now records this form for later runs.
 - **Part M is not run**, by instruction, so the report's part M section is
   absent. The runbook's M5-H9 status line records part L as done and part M
   as pending.
