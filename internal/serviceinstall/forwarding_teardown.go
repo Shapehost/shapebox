@@ -2,9 +2,11 @@ package serviceinstall
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 )
 
 // Read-only teardown verifiers. None of these create files, take the
@@ -59,6 +61,36 @@ func VerifyForwardingRuntimeDrained(ctx context.Context) error {
 // teardown plan can verify it while the recovery helper is still serving.
 func VerifyForwardingWorkspaceDrained(ctx context.Context) error {
 	return forwardingWorkspaceDrained(ctx)
+}
+
+// VerifyForwardingWorkspaceDrainedExcept is VerifyForwardingWorkspaceDrained
+// over the workspace without the exact fleet entries in skip: an owner
+// directory ("fleet/<32 hex>") or a routing record ("fleet/<32 hex>.json").
+// It exists for one reviewed lab teardown (the M5 r4 abandon mode), which
+// moves exactly those entries out of the workspace before the unmodified
+// verifier and network-recover run; it is read-only and never a substitute
+// for the full verifier. Each skipped path must exist.
+func VerifyForwardingWorkspaceDrainedExcept(ctx context.Context, skip []string) error {
+	return forwardingWorkspaceDrainedExcept(ctx, skip)
+}
+
+var errAbandonedFleetPaths = errors.New("exempted workspace paths must be 1 to 8 distinct fleet/<id> or fleet/<id>.json entries")
+
+var abandonedFleetPath = regexp.MustCompile(`^fleet/[0-9a-f]{32}(\.json)?$`)
+
+// abandonedFleetPaths validates the skip list: 1 to 8 distinct fleet entries.
+func abandonedFleetPaths(skip []string) (map[string]bool, error) {
+	if len(skip) == 0 || len(skip) > 8 {
+		return nil, errAbandonedFleetPaths
+	}
+	out := map[string]bool{}
+	for _, p := range skip {
+		if !abandonedFleetPath.MatchString(p) || out[p] {
+			return nil, errAbandonedFleetPaths
+		}
+		out[p] = true
+	}
+	return out, nil
 }
 
 func verifyRolledBackJournal(dir, sha string, now ForwardingSnapshot) error {

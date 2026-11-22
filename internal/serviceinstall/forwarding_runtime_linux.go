@@ -82,10 +82,44 @@ func forwardingWorkspaceDrained(ctx context.Context) error {
 	}
 	return drainedWorkspace(ctx, p.Workspace)
 }
+
+// forwardingWorkspaceDrainedExcept is forwardingWorkspaceDrained with an
+// exact set of fleet entries left out of the walk (abandonedFleetPaths).
+func forwardingWorkspaceDrainedExcept(ctx context.Context, skip []string) error {
+	paths, e := abandonedFleetPaths(skip)
+	if e != nil {
+		return e
+	}
+	p, e := hostruntime.LoadProfileForInspection(configRoot + "/smoke-profile.json")
+	if e != nil {
+		return e
+	}
+	return drainedWorkspaceExcept(ctx, p.Workspace, paths)
+}
+
 func drainedWorkspace(ctx context.Context, workspace string) error {
+	return drainedWorkspaceExcept(ctx, workspace, nil)
+}
+
+// drainedWorkspaceExcept walks the workspace like drainedWorkspace but does
+// not enter or interpret the workspace-relative paths in skip. Every skipped
+// path must exist and be seen exactly once (a skip that matches nothing is a
+// binding error, not a pass). A nil skip is the full verifier.
+func drainedWorkspaceExcept(ctx context.Context, workspace string, skip map[string]bool) error {
 	if e := rootPath(workspace, true); e != nil {
 		return e
 	}
+	seen := map[string]bool{}
+	if e := drainedWorkspaceWalk(ctx, workspace, skip, seen); e != nil {
+		return e
+	}
+	if len(seen) != len(skip) {
+		return fmt.Errorf("%w: an exempted workspace path is missing", ErrRecoveryRequired)
+	}
+	return nil
+}
+
+func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[string]bool) error {
 	checkpointHistories := map[string]*hostruntime.CheckpointDrainHistory{}
 	checkpointHistory := func(owner string) (*hostruntime.CheckpointDrainHistory, error) {
 		if value, ok := checkpointHistories[owner]; ok {
@@ -143,6 +177,13 @@ func drainedWorkspace(ctx context.Context, workspace string) error {
 			return ErrRecoveryRequired
 		}
 		rel, _ := filepath.Rel(workspace, path)
+		if skip[filepath.ToSlash(rel)] {
+			seen[filepath.ToSlash(rel)] = true
+			if d.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if len(strings.Split(rel, string(os.PathSeparator))) > 7 {
 			return ErrRecoveryRequired
 		}

@@ -2378,6 +2378,146 @@ built from any other commit is refused by both payloads.
 | M.5 | `teardown-run.sh ACTION=apply MANIFEST_SHA=…` | the receipt, `m5.lab_fs_unmounted`/`loop_detached`/`image_removed` true, freed bytes ≥ image − 256 MiB |
 | M.6 | `teardown-observe.sh DB=… CP_ID=… FREE_BEFORE=…` (read-only) | `absent_failures=0`, no mount, no loop for the image, `fstab_clean`, `data_free_bytes` back, anchors root `0700` with `lab-fs`, parent comparison equal |
 
+### M-A. Abandon teardown of the W3c-stuck installation (r4 abandon mode, 22 November)
+
+**Decision (coordinator, 2026-11-22, under the user's delegation "take
+decisions … go with best option"):** (1) fix the product; (2) re-freeze a new
+`REV_S` and re-run the needed windows on a fresh install
+([Re-freeze revision](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix));
+(3) tear down the current stuck install, keeping all evidence. M-A is (3). It
+replaces W6's M.3–M.6 for this installation; the success-path M (above)
+is never run for `InstallM520261120`, whose W4/W5 values stay pending for good.
+
+**Why the success path cannot.** W3c stopped at F.4
+([report](../reports/m5-lab02-w3c-2026-11-21.md), PR #540; diagnosis PR #544):
+REV_S's helper refuses retirement preparation while it holds the suspended
+source's session (`checkpoint_resume_retirement_linux.go:166`), the CP has no
+cancel or supersede for `resume_retiring` (only a completed retirement leaves
+it), a helper restart changes the delegated cgroup inode that the v2
+generation binds (the command becomes permanently unexecutable), and a fixed
+helper cannot settle it either (v2 binds `HELPER_A`'s exact inode and the
+pre-suspend generation). So the state never settles, and r4's success path
+refuses it at every layer:
+
+| r4 success-path check | Refusal on the W3c state |
+| --- | --- |
+| r3 `checkControlPlane` | "1 machine(s) are not deleted"; holds `machine reservations=1, checkpoint reservations=1, open checkpoints=1` |
+| `transitionSettled` (#516) | `checkpoints_not_retired=1`, `resume_retirements_incomplete=1` |
+| `m5Unpinned` (#542) | 10 values pending (the W4 handoff, the W5 counts) |
+| `m5InstallBinding` | no handoff receipt (H.2 never ran); release root lacks release B |
+| `WorkspaceDrained` and release A's `network-recover` (03) | the owner `a65ea46d…`'s checkpoint history is unresolved, so the drain refuses and the forwarding rollback with it |
+| helper close (02) | (not reached) |
+
+**What the abandon mode is.** The same r4 binary with `--abandon w3c-f4`,
+which binds `m3teardown.CurrentM5Abandon` = `InstallM5W3cAbandon`
+(`internal/m3teardown/m5_abandon.go`): the W2/W3b values of
+`InstallM520261120` unchanged, plus the W3c G4 record (`077b6672…`/`a65ea46d…`,
+`cleared` at F.3) as the bound record, no handoff (every handoff field empty,
+release A alone, every installed file at the installer's bytes), the abandon
+transition counts, and the one enumerated shape. Nothing is pending; every
+value is from the W3c evidence (part 2, `holds-f4post`, `ownership-f4post`,
+`retire-hash.txt`):
+
+| Bound | Value |
+| --- | --- |
+| machine | `62315312a151482320034d9fb3c8988a`, `running`/`resuming`, generation 2, current op = the resume |
+| machine reservation | 1 vCPU, 1024 MiB, 3584 MiB disk, unreleased |
+| checkpoint | `077b6672858411256e5e3d12f378115d` `resume_retiring`, suspend `1640cefc…`, resume `6985f424…`, no resume receipt, no cleanup |
+| checkpoint reservation | 10,944 MiB, unreleased |
+| claimed attempt | `6985f4241a0e256094551710fd324223`: no receipt, `additional_disk_mib` 0, no copy release, no disposal |
+| admitted retirement | `bab47c9f9ac7a9340cdb53205c7eb508` (command `8a10fe3a…`): no result, no retry ownership, **no execution row** |
+| every other open row | none (each list in the snapshot holds every unsettled row of its kind) |
+| transition counts | checkpoints 2 (1 not retired), resume attempts 2, retirements 1 (1 incomplete), nothing else |
+| helper owner | `a65ea46dedfccf296f11b17457b31699`: `checkpoint-artifacts/077b6672….ownership.json` file sha `ef7d12d1…aa10` (v1 rev 2 `resume_claimed`), manifest `43e2e431…`, `persistent-checkpoints/6985f424….resume-intent.json`, and no other path naming the resume or the retirement (no `resumed`, `prepared`, `launched`, disk or ownership entry) |
+| routes | `fleet/a65ea46d….json`, `fleet/6985f424….json` |
+| decisions | plan accepts only `--revocation revoked --database drop` (binary and payload) |
+
+**What it does differently** (every other r4 check and step is unchanged):
+
+1. **Plan** runs the drain verifier over the workspace **without exactly**
+   `fleet/<owner>`, `fleet/<owner>.json` and `fleet/<resume>.json`
+   (`serviceinstall.VerifyForwardingWorkspaceDrainedExcept`, read-only: every
+   other owner, route, the network pool and every family is still the full
+   verifier; each exempted path must exist), and reads one REPEATABLE READ
+   snapshot of the open rows (`abandonQuery`) that must equal the table.
+2. **02q `abandon-quarantine`** (after 01/02, before 03): re-checks the shape
+   on the live tree, then **renames** those three entries on the lab
+   filesystem into `<lab>/abandoned-w3c-f4/fleet/` (nothing copied or deleted;
+   resumable per entry; its record lists anything the helper's stop added below
+   the owner).
+3. **03** then runs the **unmodified** product drain and release A's pinned
+   `network-recover`, which judge the rest of the workspace, the cgroups and
+   the namespaces exactly as on the success path.
+4. **Every archive precedes every removal:** 07 dumps (verified), 09 creates
+   the anchors, 09a copies the whole lab filesystem (the quarantine included)
+   into `.recovery-m5-20261120/lab-fs`, and only then 08 drops the database
+   and 09b–09e remove the lab filesystem.
+5. **Helper close (02):** clean, or exactly the status-1 close error
+   (`Result=exit-code`, code 1, status 1: the helper keeps a claimed resume),
+   recorded as `recovery-required-abandon`; anything else refuses.
+
+The manifest's `m5.abandon` and the receipt's `m5.abandon` bind the shape, the
+exempted paths, the owner inventory digest, the moves and the quarantined
+inventory digest. An abandon manifest is refused by the success-path binding
+and the reverse; r2/r3 are byte-identical (`TestM3LayoutMatchesPreLayoutBase`).
+
+#### M-A.0 Before the window (no lab access)
+
+1. Merge this PR after its independent review; the **pins PR** builds the r4
+   binary twice from the merge ([M.1](#m1-build-the-r4-binary), unchanged
+   recipe: the one binary holds both modes) and fills `TEARDOWN_SHA` in
+   `teardown-stage.sh` and `teardown-run.sh` and the five G10 pin rows.
+2. The product fix and REV_S2 do **not** gate M-A: M-A uses release A's
+   installed binaries only (its `vmctl` for `network-recover`).
+
+#### M-A.1–M-A.7 Run (one window, same boot `d7a1d856…`)
+
+| Step | Action | Pass |
+| --- | --- | --- |
+| M-A.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=62315312…`, `observe-ownership.sh CHECKPOINT=077b6672… OWNER=a65ea46d…`, `observe-runtime.sh` | boot `d7a1d856…`; holds and rows exactly the table; `file_sha256=ef7d12d1…`; no VMM; `persistent-network/a65ea46d….released.json` present. Anything else: stop (a node retry that completed the retirement is a different state: stop and re-plan) |
+| M-A.2 | **M5-H7 revoke** as [W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9): `vmctl user node-revoke` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead`, exit 77, `revoked.json` (#472). The node's retirement retries stop with it |
+| M-A.3 | [M.2](#m2m6-run) staging (dirs, binary, no decision record) | binary pin `OK` |
+| M-A.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w3c-f4` | the allowlist names `ABANDON w3c-f4` and no handoff stage; the plan JSON has `m5.abandon` with `control_plane_open_rows` equal to the table and `drain_exempted_workspace_paths` the three entries. A refusal prints the differing value: stop, never edit lab02 to fit |
+| M-A.5 | M5-H6(h) for the abandon apply: the coordinator names `manifest_sha256` | written go-ahead |
+| M-A.6 | `teardown-run.sh ACTION=apply MANIFEST_SHA=… ABANDON=w3c-f4` | receipt: `m5.abandon.moved` the three renames, `m5.helper_close` `clean` or `recovery-required-abandon`, `lab_fs_unmounted`/`loop_detached`/`image_removed` true, freed bytes ≥ image − 256 MiB, database dropped |
+| M-A.7 | M.6 `teardown-observe.sh` (read-only), `parent-after.json`, parent compare, close | `absent_failures=0`; `lab-fs/abandoned-w3c-f4/fleet/a65ea46d…/checkpoint-artifacts/077b6672….ownership.json` present in the anchor; parent comparison equal |
+
+**End-of-run decisions** (coordinator, 2026-11-22, as for W6): **M5-H7
+revoke** (M-A.2; the node identity `d4d897ac…` is never reused), **M5-H8 drop
+after the verified dump** (07 before 08, and in M-A also after 09a), **M5-H9
+archive, then purge** (r4 purges nothing; the separate reviewed purge tool
+after M-A.7 binds the `m5-20261120` anchors and this receipt, as H3′ did).
+
+**Evidence kept:** the W3c, W3c-diag and M-A evidence directories on the Mac;
+on lab02 the manifest, step records, receipt and dump in
+`/opt/agents-cloud-lab/m5-teardown-20261120/state`, the anchors (with
+`lab-fs`: installer journal, node state, forwarding journal, the drained
+workspace and the quarantined owner byte for byte), the delivery stage with
+W3c's `runs/retire/`, and the two cleared G4 records (`g4-fault`).
+
+**Stops (M-A):**
+
+| Where | State left | What to do |
+| --- | --- | --- |
+| M-A.4 plan refuses | nothing changed (plan writes only its manifest, and not on a refusal) | report the printed value; a pin fix is a reviewed PR, never a lab02 edit |
+| 02 helper close unaccepted | node and helper stopped; nothing moved | escalate (the helper stays stopped; do not `reset-failed` and rerun) |
+| 02q refuses | as 02, or some of the three entries renamed (each rename is atomic and journaled) | escalate; a rerun of apply resumes the renames only from the recorded intent; never move entries by hand |
+| 03 drain or `network-recover` refuses | quarantine complete; forwarding still prepared; DB, lab filesystem and every archive source untouched | escalate: something outside the abandoned shape is unsettled; the quarantine stays (moving it back is its own reviewed decision) |
+| any later step | as r4's success path: each step resumes from its intent | rerun apply once after inspection, as M |
+
+Tests (`internal/m3teardown`, `internal/serviceinstall`, `cmd/lab-m5-teardown`,
+root, `golang:1.27.3` on the Mac's Colima, one container; the SQL also on a
+migrated PostgreSQL 17 in the same container): end-to-end; archive before any
+removal (a crash in 09a leaves the database and the lab filesystem; the
+database step refuses before 09a); quarantine crash and resume, 03 refusing
+after it, a reappeared entry refusing the replay; the two close forms and
+three refused ones (the success path still refuses status 1); 41 plan
+mutations of the shape (CP counts, every open-row field, the counts, every
+helper record, a handoff); drift after plan (rows before 00, the ownership
+record before 02q); the binding both ways; the W3c values; the drain
+exemption (exact entries only, symlinks refused, missing or extra paths
+refused). Code mutations: 16 run, 16 killed.
+
 ### r4 and the lab filesystem
 
 What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
@@ -2445,6 +2585,7 @@ What G3 leaves for the r4 teardown (G10) to bind, beyond r3's scope:
 | F.3 not claimed (`observe-ownership.sh` still `source_exited` revision 1 without `resume`, or observed `resume_refused`) | unclaimed attempt: checkpoint `resuming`, compute and the three-copy hold held; without a refusal observation the node keeps receiving the resume (`checkpoint_delivery.go:394`), which after the clear can claim and launch | with observed `resume_refused`: `vmctl user checkpoint-abort` after review (the typed pre-claim abort; it needs that refusal observation; afterwards the checkpoint cannot resume ordinarily), then `checkpoint-delete` and a new machine from E; without it there is no CP settlement of an unclaimed attempt: escalate, and if a redelivery launches it, the "F.3 resume launched" row |
 | F.3 prepared/launched evidence, no running result | ambiguous ordinary attempt | [ordinary recovery delivery](ordinary-recovery-delivery.md) family; this proof stops |
 | F.4/F.5 delivery uncertain | wrapper receipt kept, node override possibly in place | `deliver.sh MODE=recover GATE=recover WORK=<same>` (the wrapper's `--recover`, once) after inspection, never a second delivery of the same operation |
+| F.4 finished with a CLI failure on REV_S (W3c: `helper probe rejected`, retirement admitted, no execution) | machine `running`/`resuming`, checkpoint `resume_retiring`, ownership rev 2 `resume_claimed`, holds kept; the node retries on its own | no settlement on REV_S (PR #544): the abandon teardown [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november), then the [re-freeze](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix). Never redeliver, never restart helper A |
 | H.2 handoff failed before admission reopened | source restored or retained | `checkpoint_transition_handoff.py --recover` after review |
 | H.2 failed after admission may have reopened | unknown service state | manual investigation; no automated recovery |
 | H.3 target not Ready | B installed, checkpoint `resume_retryable` | no transition; stop and escalate (there is no reviewed reverse handoff) |
@@ -3651,3 +3792,100 @@ delivery. F.1 must discover the new owner (the new machine's create operation).
 F.2 after a renewal; F.3 with the clear gate. **M5-H6(a), (b) and (c) are asked
 again**: W3b's Go is spent. G closes W3c. The G14 config's
 `source_selection_output` is W3c's `qual-e4/output.txt`.
+
+## Re-freeze revision (22 November): REV_S2 after the F.4 product fix
+
+**Why.** W3c's F.4 found a product bug in `REV_S` `188b31a0` (PR #544): the
+retirement prepare refuses while the same helper process holds the suspended
+source's session. F.4 cannot pass on any install of release A, so every proof
+step from F.4 on needs a release built from a fixed source. The coordinator's
+decision (2026-11-22, under the user's delegation): fix the product, re-freeze,
+re-run the needed windows on a fresh install, and tear the stuck install down
+first ([M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november)).
+This section lists exactly what is redone and what is reused. Where it and an
+earlier section disagree, this section wins for the re-run.
+
+### Order and what is redone
+
+| # | Step | Redo or reuse | Depends on | Wall time (estimate) |
+| --- | --- | --- | --- | --- |
+| 0 | **M-A** abandon teardown of the stuck install | new (this PR, its review, the pins PR with `TEARDOWN_SHA`, one lab window) | nothing below; it frees lab02 | review 2–4 h, pins 1 h, window 45–60 min |
+| 1 | **Product fix** (retained suspended session vs retirement prepare), with a test that starts from exactly what `Suspend` leaves (#544's reproduction turned into a regression test under v1 and v2) | new (separate delegate) | — | 0.5–1 day incl. review |
+| 1b | **Capture-retention fix** (the helper never prunes qualification captures and refuses the 257th, `qualification_provenance_files.go:106`) | new, **optional for REV_S2**: if it is not merged by the freeze, REV_S2 goes without it and the ceiling below applies | — | (separate) |
+| 2 | **REV_S2** = the integration tip after (1) and, if ready, (1b) merge; frozen by commit SHA | new | 1 (1b) | 10 min |
+| 3 | **G12 delta review** `REV_S..REV_S2` (`docs/runbooks/m5-rev-s-review.md` gets a dated addendum, not a rewrite) | new, **delta only**: the 35 required merges and R1–R4/O1–O3 findings of the REV_S review carry over because REV_S is an ancestor of REV_S2 (verify with `git merge-base --is-ancestor 188b31a0 <REV_S2>`); the review covers every commit in `git log 188b31a0..<REV_S2>` that changes a release binary's sources (cmd/{control-plane,control-plane-recovery,node-agent,guest-agent,vmctl} and their dependency closure, `go.mod`/`go.sum`), reproduces the five release binaries' hashes twice, and states which binaries changed (expected: node-agent, vmctl and the CP if `internal/hostruntime`/`internal/serviceinstall`/`internal/machines` changed; guest-agent only if its closure changed) | 2 | 2–4 h |
+| 4 | **G9 REV_T2**: the same marker commit (`cmd/node-agent/build_marker.go`, #511's content) on top of REV_S2, and the audit (`docs/runbooks/m5-helper-pair-audit.md` dated addendum: `HELPER_A2`, `HELPER_B2`, the marker-only diff, cold reproduction, new `audit_evidence_sha256`) | redo (the marker file is reused byte for byte; every hash is new) | 2 | 2–3 h incl. review |
+| 5 | **M5-H2** for the new pair and audit | redo (the coordinator under the delegation) | 4 | minutes |
+| 6 | **W1′**: B.2 builds and signs **both releases** A2 (REV_S2) and B2 (REV_T2), C.2 verifies them on lab02 (`release-m3-<REV_S2_8>-<DAY>`, `release-m3-<REV_T2_8>-<DAY>`); B.3 only if the candidate is not reusable (below) | redo B.2/C.2; B.3 conditional | 3, 4 | 1–1.5 h (B.3 adds 30–45 min) |
+| 7 | **G3 pins update**: release A2's pins (`CP`, `vmctl`, `HELPER_A2`, `GUEST_AGENT_SHA` unchanged only if reused), the candidate (unchanged if reused), new `TOOL_SHA`; then the dependent pins that name `HELPER_A`/`HELPER_B` or `TOOL_SHA` (G11b fresh-cycle/loopback tables, G7 delivery and handoff values, the G14 driver's embedded values, G16 if the candidate changes) | redo | 6 | 2–3 h incl. review |
+| 8 | **W2′** fresh install (D) | redo, new install day | 0, 7 | 1 h |
+| 9 | **r4 success-path binding** for the W2′ install: a new `Installation` (the pattern of `InstallM520261120` in the #542 pin draft; `InstallM520261120` and `InstallM5W3cAbandon` stay as historical records) | new | 8 | 2–3 h incl. review (W2′ values), later pin PR after W5′ |
+| 10 | **W3′** (E–G: E.1–E.4, F.0–F.5, G) | redo in full; F.0's delivery stage is re-sealed (its `NODE_UNIT_SHA` and `NODE_SHA` are release A2's) | 8 | 1.5–2.5 h (F.3's gate and M5-H6(a)–(c) answered promptly under the delegation) |
+| 11 | **W4** (H: handoff A2 → B2) | first run | 10 | 1 h |
+| 12 | **W5** (I–K: transition, continuity, successor lifecycle) | first run | 11 | 1.5–2 h |
+| 13 | **W6** (M: r4 success path on the W2′ install, decisions as [W6](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)) | first run; r4 pin PR from W2′–W5 evidence first | 12 | pin PR 2–3 h, window 1 h |
+
+Critical path without waiting for answers: about **3–4 working days**
+(1 → 2 → 3/4 in parallel → 6 → 7 → 8 → 10 → 11 → 12 → 13), with M-A done in
+parallel with 1–4.
+
+### What is reused, and the checks that allow it
+
+- **The minimal candidate `candidate-aXSTmFd4`** (root `5b763472…`, data
+  `93016547…`) **only if release A2's `bin/guest-agent` is byte-identical to
+  release A's `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356`**
+  (the candidate embeds that binary, B.3; `minimal-admission.sh` and the G3
+  tool bind `GUEST_AGENT_SHA`). How to check:
+  1. *Early (no build, decides whether to plan B.3):* if
+     `git diff --name-only 188b31a0 <REV_S2> -- $(go list -deps -f '{{.Dir}}' ./cmd/guest-agent | sed "s|^$PWD/||" | grep -v '^/') go.mod go.sum`
+     is empty (run in a REV_S2 worktree; the list is guest-agent's own
+     packages, the standard library is the pinned toolchain), the reproducible
+     release build (`-trimpath`, `-buildid=`, same `golang:1.27.3` image) gives
+     the same bytes.
+  2. *Binding (W1′ B.2):* release A2's signed manifest row for
+     `bin/guest-agent` must equal `656c6a33…`, and C.2's extracted
+     `bin/guest-agent` on lab02 too. If either differs, the candidate is **not**
+     reused: B.3 builds a new one with A2's agent, and G16/G3 pins follow it.
+  The candidate directory survives M-A (r4 keeps release and candidate
+  inputs) and `minimal-verify.sh` re-verifies it read-only before W2′.
+- **Kept on lab02 by M-A** (r4 never removes inputs): the Firecracker/jailer
+  release `release-v1.16.0-x86_64`, the kernel, the old releases
+  `release-m3-188b31a0-20261121` and `release-m3-da882443-20261121` (evidence;
+  never installed again), the W1 build stage.
+- **The data XFS on `/dev/vdb` (M5-H11)** and its sizing: unchanged. The lab
+  XFS **image itself is not reused**: M-A archives the lab filesystem and
+  removes the image (09d) and the mount point (09e); W2′'s `data-fs` creates a
+  fresh, fully allocated image (minutes) after A.P confirms the margin (the
+  data XFS gets the 64 GiB back at M-A). Reusing it would carry the abandoned
+  workspace and its capture store.
+- **Not reused:** the **node identity** `d4d897ac…` (revoked at M-A.2, M5-H7;
+  W2′ enrolls a new node with a new ticket), the database and role (dropped
+  after the dump), the forwarding account (removed; `useradd --system` gives
+  999/988 again), the CP UID (from W2′'s `cp-prepare` receipt), the nonce
+  files (`$P/nonce`, `$P/nonce-w3c` are retired; E.2 creates a new one), every
+  W3/W3b/W3c checkpoint and fault record, and the G4 records (archived by M-A;
+  W3′ starts `m5-g4-fault` empty, so r4's `FaultSettled` for the W2′ install is
+  empty unless W3′ settles a missed fault again).
+- **Reused unchanged unless their sources change between REV_S and REV_S2**
+  (check `git diff 188b31a0 <REV_S2> -- <file>` for each before W1′): the G7
+  delivery wrapper (`DT` `ec0c3532…`) and handoff tool (`HT` `407fc408…`), the
+  G4 fault payloads, G5 observe payloads, G8 continuity probe, G19 parent
+  capacity, the G14 driver (its embedded helper and payload values are
+  re-pinned in step 7 regardless), the G18 cancel paths. A changed file is
+  re-pinned in step 7.
+- **Decisions that carry over:** M5-H1, M5-H3 (minimal profile), M5-H4
+  (quota option D), M5-H11, the W6 end-of-run decisions, and the coordinator's
+  authority under the 2026-11-22 delegation for M5-H5/M5-H6. M5-H2 is re-given
+  (step 5).
+
+### The 256-capture ceiling
+
+The helper refuses a new qualification capture once 256 exist and never
+prunes (#533 review). The captures live in the workspace on the lab
+filesystem, so **the count resets with W2′'s fresh image** (M-A removes the
+old store with the image, after archiving it). At W3c's rate (about 4.1 per
+hour; 84 captures 20 h after the W2 install) the ceiling is reached about
+**60 h after W2′'s D.7**: W2′ through W5 must then finish within about 2.5
+days, and every window's A records `captures_total`. **If the
+capture-retention fix (1b) is in REV_S2, the ceiling no longer applies**; the
+G12 delta review states which case holds.

@@ -43,6 +43,27 @@ type fakeLab struct {
 	afterRead       func(*fakeLab)
 	unmounts        int
 	detaches        int
+	// The abandon mode: the open rows AbandonState returns, the skip list
+	// WorkspaceDrainedExcept saw and its answer, and RuntimeDrained's
+	// answer when set (the product drain at 03).
+	abandon        AbandonCP
+	abandonReads   int
+	exceptSkips    [][]string
+	exceptErr      error
+	runtimeDrained func() error
+}
+
+func (h *fakeHost) AbandonState(context.Context) (AbandonCP, error) {
+	if !h.catalog.DatabaseExists {
+		return AbandonCP{}, errors.New("database missing")
+	}
+	h.lab.abandonReads++
+	return h.lab.abandon, nil
+}
+
+func (h *fakeHost) WorkspaceDrainedExcept(_ context.Context, skip []string) error {
+	h.lab.exceptSkips = append(h.lab.exceptSkips, append([]string(nil), skip...))
+	return h.lab.exceptErr
 }
 
 func (h *fakeHost) LabFS(context.Context) (LabFSState, error) {
@@ -298,6 +319,9 @@ func (mf *m5Fixture) writeCompletion(planSHA, netSHA, helperSHA string, edit fun
 // complete.json hash; edit changes the receipt map first.
 func (mf *m5Fixture) rewriteHandoff(completeSHA string, edit func(map[string]any)) {
 	f, s := mf.fixture, mf.spec
+	if s.HandoffStage == "" { // the abandon mode: no handoff ran
+		return
+	}
 	if ok, _ := exists(f.env.path(s.HandoffStage)); !ok {
 		return
 	}
@@ -340,7 +364,15 @@ func (mf *m5Fixture) writeStages() {
 	f.dir(s.DeliveryStage+"/runs", 0o700)
 	f.file(s.DeliveryStage+"/runs/f4/receipt.json", `{"version":1,"daemon_restored":true}`, 0o600)
 	f.file(s.DeliveryStage+"/runs/f4.delivery.json", `{"command":"x"}`, 0o600)
-	// Handoff stage (H.1/H.2).
+	// Handoff stage (H.1/H.2); none in the abandon mode.
+	if s.HandoffStage != "" {
+		mf.writeHandoffStage()
+	}
+	mf.writeFaultRecords()
+}
+
+func (mf *m5Fixture) writeHandoffStage() {
+	f, s := mf.fixture, mf.spec
 	f.dir(s.HandoffStage, 0o700)
 	s.HandoffToolSHA256 = f.file(s.HandoffStage+"/checkpoint_transition_handoff.py", "handoff tool", 0o400)
 	f.dir(s.HandoffStage+"/target", 0o700)
@@ -355,6 +387,10 @@ func (mf *m5Fixture) writeStages() {
 	}
 	f.file(s.HandoffStage+"/runs/"+s.HandoffWork+".run.stdout", "", 0o600)
 	f.file(s.HandoffStage+"/runs/"+s.HandoffWork+".run.stderr", "", 0o600)
+}
+
+func (mf *m5Fixture) writeFaultRecords() {
+	f, s := mf.fixture, mf.spec
 	// G4 fault record, cleared.
 	rec := s.FaultState + "/" + s.FaultCheckpoint
 	f.dir(rec, 0o700)

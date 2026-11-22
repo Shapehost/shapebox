@@ -55,6 +55,7 @@ type M5Receipt struct {
 	SecretPurge     string          `json:"secret_purge"`
 	DataXFSMounted  bool            `json:"data_xfs_still_mounted"`
 	PersistentMount bool            `json:"persistent_mount_records"`
+	Abandon         *AbandonReceipt `json:"abandon,omitempty"`
 }
 
 // labNormal is an inventory record without its inode identity, so a copy
@@ -210,7 +211,7 @@ func (e *Env) stepLabArchive(ctx context.Context, m *Manifest, sha string, fwd f
 	if inv == nil {
 		return rec, errors.New("no settled lab filesystem inventory")
 	}
-	if err := e.requireDone(sha, stepDatabase, stepAnchors); err != nil {
+	if err := e.requireDone(sha, m5BeforeLabArchive(), stepAnchors); err != nil {
 		return rec, err
 	}
 	if err := e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
@@ -416,7 +417,7 @@ func (e *Env) stepLabUnmount(ctx context.Context, m *Manifest, sha string, fwd f
 		}
 		return check()
 	}
-	if err = e.requireDone(sha, stepLabArchive); err != nil {
+	if err = e.requireDone(sha, stepLabArchive, stepDatabase); err != nil {
 		return err
 	}
 	if err = e.guardStep(ctx, m, sha, fwd.Snapshot); err != nil {
@@ -662,7 +663,7 @@ func (e *Env) stepLabDirs(ctx context.Context, m *Manifest, sha string, fwd forw
 func (e *Env) helperClose(ctx context.Context, sha string) (string, error) {
 	if ok, detail, err := e.readStep(stepHelperStop, "close", sha); err != nil || ok {
 		var form string
-		if err == nil && (json.Unmarshal(detail, &form) != nil || form != "clean") {
+		if err == nil && (json.Unmarshal(detail, &form) != nil || !helperCloseAccepted(form)) {
 			err = errors.New("helper close record is malformed")
 		}
 		return form, err
@@ -703,6 +704,13 @@ func (e *Env) helperCloseForm(ctx context.Context) (string, error) {
 	}
 	if u.ActiveState == "inactive" && u.MainPID == 0 && d.Result == "success" && d.ExecMainStatus == 0 && (d.ExecMainCode == 1 || d.ExecMainCode == 0) {
 		return "clean", nil
+	}
+	// Abandon: the helper keeps the claimed resume, so its close error
+	// (exit status 1, recovery required) is the other accepted form. The
+	// unmodified drain at 03 still proves no runtime survived it.
+	if m5Abandon() != nil && u.MainPID == 0 && (u.ActiveState == "failed" || u.ActiveState == "inactive") && d.ExecMainCode == 1 && d.ExecMainStatus == 1 &&
+		(d.Result == "exit-code" || (d.Result == "success" && u.ActiveState == "inactive")) {
+		return helperCloseRecovery, nil
 	}
 	b, _ := json.Marshal(d)
 	hint := ""
@@ -754,5 +762,27 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 		return nil, errors.New("helper stop record missing")
 	}
 	r.HelperClose = stop["helper_close"]
+	if m.M5.Abandon != nil {
+		if r.Abandon, err = e.abandonReceipt(m, sha); err != nil {
+			return nil, err
+		}
+	}
 	return r, nil
+}
+
+// m5BeforeLabArchive is the step the anchors and the lab archive follow: the
+// database step on the success path; the dump in the abandon mode, whose
+// database step follows the archive (every archive before every removal).
+func m5BeforeLabArchive() string {
+	if m5Abandon() != nil {
+		return stepDump
+	}
+	return stepDatabase
+}
+
+// helperCloseRecovery is the abandon mode's second accepted helper close.
+const helperCloseRecovery = "recovery-required-abandon"
+
+func helperCloseAccepted(form string) bool {
+	return form == "clean" || (m5Abandon() != nil && form == helperCloseRecovery)
 }

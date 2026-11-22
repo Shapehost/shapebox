@@ -9,6 +9,9 @@
 # neither has a default. apply takes nothing else: the manifest binds both, and
 # M5-H6(h) is the go-ahead for apply after the plan review. The boot is fixed: the
 # lab filesystem does not survive a reboot, and the tool refuses any other boot.
+# Optional, for both actions: ABANDON=w3c-f4 runs the r4 abandon mode (runbook
+# M-A) instead of the success path; its plan takes only REVOCATION=revoked and
+# DATABASE=drop (the M-A decisions), and its apply must name it again.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${ACTION-}" in
@@ -23,6 +26,14 @@ apply)
   ;;
 *) refuse 'ACTION must be prepended as plan or apply' ;;
 esac
+ABANDON_ARGS=()
+if [ -n "${ABANDON+set}" ]; then
+  [ "$ABANDON" = w3c-f4 ] || refuse 'ABANDON, when prepended, must be w3c-f4 (runbook M-A)'
+  if [ "$ACTION" = plan ]; then
+    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-A decisions)'
+  fi
+  ABANDON_ARGS=(--abandon "$ABANDON")
+fi
 [ "$(id -u)" = 0 ] || refuse 'run as root'
 [ "$(cat /etc/hostname 2>/dev/null)" = agents-cloud-m0-02 ] || refuse 'not lab02 (hostname)'
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
@@ -36,6 +47,6 @@ echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary di
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'
 date -u +%FT%TZ
 if [ "$ACTION" = plan ]; then
-  exec "$T" plan --boot-id "$BOOT" --revocation "$REVOCATION" --database "$DATABASE"
+  exec "$T" plan --boot-id "$BOOT" --revocation "$REVOCATION" --database "$DATABASE" ${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}
 fi
-exec "$T" apply --manifest-sha256 "$MANIFEST_SHA"
+exec "$T" apply --manifest-sha256 "$MANIFEST_SHA" ${ABANDON_ARGS[@]+"${ABANDON_ARGS[@]}"}

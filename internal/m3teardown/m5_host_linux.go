@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"golang.org/x/sys/unix"
 )
 
@@ -223,4 +224,17 @@ func (linuxHost) TransitionState(ctx context.Context) (TransitionState, error) {
 		return s, err
 	}
 	return s, decodeOne(bytes.TrimSpace(b), &s)
+}
+
+func (linuxHost) AbandonState(ctx context.Context) (AbandonCP, error) {
+	var s AbandonCP
+	b, err := psql(ctx, DatabaseName, abandonSQL)
+	if err != nil {
+		return s, err
+	}
+	return s, decodeOne(bytes.TrimSpace(b), &s)
+}
+
+func (linuxHost) WorkspaceDrainedExcept(ctx context.Context, skip []string) error {
+	return serviceinstall.VerifyForwardingWorkspaceDrainedExcept(ctx, skip)
 }
