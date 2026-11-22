@@ -413,3 +413,395 @@ The two drafts below are alternatives; the choice is M5-H1.
 > CONDITIONS. Superseded by that review and by the M5 lab02 installed proof
 > (`docs/runbooks/m5-lab02-installed-transition.md`). The branch itself
 > stays; only this draft PR is closed.
+
+## Addendum: REV_S2 delta review (2026-11-22)
+
+This is step 3 (G12 delta) of the runbook's
+[re-freeze revision](m5-lab02-installed-transition.md#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix).
+It extends the review above and replaces none of it. It covers only
+`REV_S..REV_S2`. The release builds and tests used the lab host after the
+gate reopened, with no lab02 access. The privileged fixture tests ran in one
+Colima container (D7).
+
+| | |
+| --- | --- |
+| **`REV_S2`** | **`49a1a075f98e798b0024433520bb9ae8edbd7d59`** (merge of PR #555 into `codex/network-retention-integration`), reviewed detached |
+| `REV_S` | `188b31a03ad5dff4b2e92017af84e300a2f1895c` |
+| Containment | `git merge-base --is-ancestor 188b31a0 49a1a075`: **yes**. `git log 188b31a0..49a1a075`: 145 commits, 51 first-parent merges (#506–#558, listed below) |
+| Not in `REV_S2` | #511 (`REV_T` marker; `cmd/node-agent/build_marker.go` is absent), #557 (lane journal and pool retention, open), #560 (tracker sync, docs only, merged after the freeze) |
+| **Verdict** | **APPROVE WITH CONDITIONS** (see [Verdict for REV_S2](#verdict-for-rev_s2)) |
+
+No product safety defect was found in the delta. I looked for double launch,
+lost ownership, a reservation or quota leak, a fence bypass, a
+crash-consistency gap and an unauthenticated path. Every binary-affecting
+change either leaves the M5 path byte-for-byte equivalent or narrows it in a
+fail-closed way. The one exception is #555, which relaxes exactly the check
+that blocked W3c's F.4. It does so only for the session whose exit `Suspend`
+proved, and that session is bound to the receipt.
+
+### D1. Carry-over from the REV_S review
+
+- **35 required merges.** `REV_S` is an ancestor of `REV_S2`, so every merge
+  in §1 is one too.
+- **R1/R1b.** Fixed test-only by #508 (`a315c42f`, in `REV_S2`). R1b has
+  **recurred** for a new package: the owner-lock guard fails at `REV_S2` on
+  the two flock sites of `internal/m5purge` (#556). See [R5](#d8-new-findings).
+- **R2.** Holds unchanged: `internal/nodeclient/checkpoint_transition_resume.go`
+  did not change, and `TestTransitionResumeStaleCanceledRecordBlocksOtherCommand`
+  is still present.
+- **R3.** Holds, and r4 is now stricter. #516 made r4 refuse any G18
+  cancellation or canceled incarnation (`transitionCanceled`) and any open row
+  whatever the pin says (`transitionSettled`, `internal/m3teardown/m5_host.go`).
+  `transition_attempts_incomplete` is unchanged.
+- **R4.** The runbook text and stop row were aligned by #516.
+  `previous_runs_allow` still refuses a new chain once an admission was sent.
+- **O1.** Holds. #555 changes `checkpoint_transition_launch_linux.go` only at
+  `:128` (the session check) and after `:295`. The preparation session still
+  holds the owner's `PersistentManager.mu` until expiry. The cited lines
+  `:94/:120/:180` did not move.
+- **O2.** Fixed by #516 (`observe-holds.sh` shows cancellations).
+- **O3.** Holds: `internal/machines` has no non-test change in the delta.
+- **Conditions 1–2.** Done: #508 before W1, and the runbook revision in #516
+  before W5.
+
+### D2. Release-binary closure
+
+The dependency closure of each binary was taken with `go list -deps -f
+'{{if not .Standard}}{{.Dir}}{{end}}' ./cmd/<name>` under the release
+environment (`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, `-mod=readonly`), at both
+commits. The in-repository package sets are identical at `REV_S` and
+`REV_S2`. `go.mod` and `go.sum` are unchanged, and so is the migration set,
+which still ends at `0068`.
+
+| Binary | In-repo packages | Non-test files changed in the closure |
+| --- | ---: | --- |
+| `control-plane` | 52 | 19, all in `internal/hostruntime` |
+| `control-plane-recovery` | 45 | the same 19 |
+| `node-agent` | 54 | 26: the 19, plus `internal/localhelper` (2), `internal/nodeclient` (2) and `internal/serviceinstall` (3) |
+| `vmctl` | 59 | the same 26 |
+| `guest-agent` | 20 | **none**. Only three `internal/checkpoint/*_test.go` files changed (#517) |
+
+Only seven merges change a non-test file in any release closure. The other
+44 change tests, docs, `scripts/` or the lab-only `internal/m3teardown`,
+`internal/m5purge` and `cmd/lab-*` packages, which no release binary imports.
+
+### D3. Commit-by-commit table
+
+"Binary" means a non-test file in some release closure changed.
+
+| PR | Merge | Binary | What changed | Safe for the installed M5 flow |
+| --- | --- | --- | --- | --- |
+| #506 | `147e6b44` | no | flake fix, test files | n/a |
+| #507 | `9e71f0a8` | no | flake fix, test file | n/a |
+| #509 | `0369178d` | no | lock-waiter observers scoped, tests | n/a |
+| #512 | `870d9ef0` | no | G9 audit doc | n/a |
+| #513 | `b7a2a72c` | no | tracker docs | n/a |
+| #508 | `a315c42f` | no | R1/R1b fixes, R2/R3/O3 characterization tests, m3 loopback re-pin | n/a |
+| #510 | `a5981264` | no | this review | n/a |
+| #516 | `6e963051` | no | W5 cancel paths: runbook, G14 driver, `observe-holds.sh`, r4 (`m3teardown`) | n/a (lab tooling; pinned) |
+| #514 | `7a065afb` | no | G16 pins | n/a |
+| #517 | `79f0a311` | no | checkpoint matrix harness (inode pinning), tests | n/a |
+| **#515** | `488e8901` | **yes** | `localhelper/generation_coalesce.go`: a validation that panics or calls `Goexit` now logs one bounded, quoted line after release. The outcome, the waiter release and the start of the pending run are unchanged (`finish` is the old defer body) | **yes**: a log line only, written after callers are released |
+| #520 | `5ac97ee4` | no | hostruntime test env, docs | n/a |
+| #522 | `7e866001` | no | W1 report | n/a |
+| #523 | `170dcd47` | no | G11a `release-verify.sh` and `m5_manifest_compare.py` | n/a (pinned) |
+| #525 | `961961ce` | no | G11a pins | n/a |
+| #524 | `5f46863d` | no | fixture config copy, tests | n/a |
+| #526 | `7dd263e9` | no | W1 report, runbook A.G | n/a |
+| #527 | `f908f4c5` | no | G3 pins (`m5_lab02_install.py`) | n/a (pinned) |
+| #528 | `17fc11ad` | no | G11b pins | n/a |
+| #529 | `897db732` | no | W2 report, runbook | n/a |
+| **#518** | `24195697` | **yes** | `persistent_delete_linux.go` and `qualification_provenance_files.go`: raw `Unlinkat`/`Mkdirat`/`Fsync` routed through `durableNamespace`/`durableSyncDir` | **yes**: with `durableHook == nil` (it is assigned only in tests, by `git grep`), each wrapper is the same syscall in the same order |
+| **#519** | `f2f17b90` | **yes** | `reboot_collection_linux.go`: same seam routing, plus one extra root-directory fsync on a replay that finds the quarantine already removed, before the receipt | **yes**: one more barrier, fail-closed. The path is reboot collection, and lab02 never reboots in M5 |
+| #521 | `569238df` | no | two-chained-transition test | n/a |
+| #530 | `d0dd78d6` | no | tracker docs | n/a |
+| #531 | `282e0cfa` | no | W3 runbook | n/a |
+| #533 | `8945e4ac` | no | `observe-qualification.sh` fleet store, G14 driver, tests | n/a (pinned) |
+| #535 | `93e1be13` | no | W3 E.4 pins | n/a |
+| #536 | `d4fd504d` | no | W3b report | n/a |
+| #534 | `83213b97` | no | fake PIDs in hostruntime tests | n/a |
+| #532 | `0b7ab5ab` | no | darwin vet, tests | n/a |
+| #537 | `b43d2180` | no | F.3 clear gate: `observe-runtime.sh`, README, r4 G4 record | n/a (pinned) |
+| #538 | `a792076a` | no | F.3 pins | n/a |
+| #539 | `68e6e1b3` | no | tracker docs | n/a |
+| #542 | `e402bc3a` | no | r4 pin draft (`m3teardown`) | n/a |
+| #543 | `f917bcd4` | no | H–K preflight fixes, G14 driver | n/a (pinned) |
+| #540 | `62dc85f0` | no | W3c report | n/a |
+| #545 | `7203e522` | no | H–K pins | n/a |
+| **#546** | `7ae019d7` | **yes** | `serviceinstall/forwarding_*`: new `VerifyForwardingWorkspaceDrainedExcept` (r4 abandon mode). `drainedWorkspace` is now `drainedWorkspaceExcept(ctx, ws, nil)`. The rest is r4 (`m3teardown`, `cmd/lab-m5-teardown`) | **yes**: with a nil skip map the walk is the same and the `seen`/`skip` count check is 0 = 0. The only caller of the new export is `internal/m3teardown/m5_host_linux.go:243` (r4), not a release binary |
+| #547 | `c56fe775` | no | G10 pins | n/a |
+| **#541** | `ff540a11` | **yes** | typed suspended lookup: `hostruntime.LookupSuspended`/`ErrRuntimeSuspended`, `localhelper` `/v1/linux-runtime/lookup` adds a `suspended` field (with `found:false`) only for the exact current suspended capture, node `lifecycle.go`/`runtime_reports.go` treat it as settled, with no action | **yes**, with the journal-line change in condition 3. Only a 409 becomes a 200 with a typed body, and only when `LookupSuspended` proves the current, unclaimed, unstopped capture for this exact operation (and the exact command hash for a retained session). Every other recovery-required answer stays 409. `RuntimeLookup` returns the answer as an error (`SuspendedRuntimeError`), so start (`TestRuntimeStartRefusesSuspendedLookup`) and any caller that reads nil as absent still refuse. The node checks the operation ID and the command hash against the assignment |
+| #548 | `8bd015fa` | no | M-A report | n/a |
+| #550 | `065ba612` | no | r4 abandon special files | n/a (pinned) |
+| #549 | `c40abcbf` | no | live helper PID test | n/a |
+| #551 | `b8559daf` | no | G10 pins | n/a |
+| #553 | `e0def576` | no | tracker docs | n/a |
+| #552 | `07430dab` | no | M-A2 report | n/a |
+| **#554** | `f140e13d` | **yes** | qualification capture retention (1b), see [D5](#d5-the-256-capture-ceiling) | **yes**: prune only under the fleet lock with nothing in flight, never on doubt. A failed prune never blocks a renewal. The source-window check (`requireQualificationSourceWindow`) is added after the existing checks at all four source bindings: retirement-current proof, transition evidence, transition provenance and ordinary recovery source. It only refuses (`ErrRecoveryRequired`) |
+| #556 | `7dfe1681` | no | M5-H9 purge tool (`internal/m5purge`, `cmd/lab-m5-purge`) | n/a (not in any release closure) |
+| #558 | `4c8e5e0b` | no | purge pins | n/a |
+| **#555** | `49a1a075` | **yes** | retained exited source session: `retainedExitedSourceLocked` and `releaseRetainedExitedSourceLocked`, used by retirement prepare/execute and by transition launch and never-launched prepare/execute. `CheckpointExit` records the proven identity. The `suspend` seam is for tests | **yes**, see below |
+
+**#555 in detail.** It is the only change that relaxes a refusal.
+`retainedExitedSourceLocked` accepts `m.session` only when all of these hold:
+
+- the manifest hashes to the command's `ManifestSHA256`;
+- the manager is `suspended` for exactly the manifest's source start
+  operation, command hash and guest boot;
+- the session implements `checkpointSourceExit` and reports the identity
+  that `CheckpointExit` recorded, after `Stop` with `processExited && stopped`;
+- the durable suspend receipt (`<suspend op>.suspended.json`) is valid,
+  binds the same manifest hash, and its `SourceExit.Runtime` equals that
+  identity.
+
+Anything else is still `ErrRecoveryRequired` (see
+`TestRetirementPrepareRefusesLiveForeignOrUnprovenSession`,
+`TestReleaseRetainedSourceRefusesOtherSessions` and
+`TestRetainedSourceRequiresTheReceiptManifest`). Execution drops the session
+before its first durable write. That is `Stop()`, which returns at once for a
+stopped session, so it signals no process and cannot hit a recycled PID.
+After that the manager holds what a restarted helper holds. The other
+session-guarded paths still refuse any session: probe and observation
+managers, transition terminal/cleanup, cold paths and ordinary recovery. In
+M5 they run either on helper B2 after the W4 restart, which holds no
+retained session, or after F.4 dropped it. `TestSameProcessSuspendFaultedResumeRetireDispose`
+drives W3c's exact order: suspend, claimed and faulted resume, retire,
+dispose.
+
+**Per phase of the installed flow.**
+
+- **W2′ install.** The installer's drain verifier is unchanged for every
+  release caller (#546, nil skip). There are no CP schema or wire changes.
+- **W3′ E.**
+  - E.4's suspend is unchanged apart from the recorded exit identity (#555).
+  - The node's lookup of the suspended source is now quiet (#541,
+    condition 3).
+- **W3′ F.**
+  - **F.3:** the G4 quota fault and the clear gate touch nothing changed
+    here. A prune only unlinks, and a capture write refused under the quota
+    fails exactly as at `REV_S`.
+  - **F.4:** retirement now passes on the suspending helper (#555). That is
+    the fix, covered by `TestSameProcessSuspendFaultedResumeRetireDispose`.
+  - **F.5:** disposal runs after F.4 dropped the session.
+- **W4 handoff A2 → B2.** B2 (`REV_T2`) carries the same code. The restarted
+  helper holds no retained session, and its captures have B2's lane, so they
+  never enter the E.4 manifest's window. That window (A2's captures) is
+  retained while the manifest exists.
+- **W5.**
+  - I.2–I.5 bind the E.4 source, which is in the window (D5).
+  - K.2's collection removes the manifest, after which A2's captures may be
+    pruned. No later step reads them.
+- **W6 r4.** Its success-path binding is new (step 9) and built from W2′–W5
+  evidence. r4 reads no capture count.
+
+**Interfaces that the runbook, observers, G14 driver and r4 depend on.**
+
+- **No change:**
+  - CP error codes: `recovery_required`, `transition_canceled`,
+    `node_relay_timeout`/4504, `node_revoked`, the G18 reasons;
+  - receipt and command fields, the wire, the journal formats, and the
+    on-disk capture/acceptance format;
+  - `internal/machines`, `internal/userclient`, migrations, and every
+    `scripts/lab/m5_lab02/*` interface.
+- **Changes:**
+  - (a) the helper lookup answers a suspended source with a typed
+    `suspended` object instead of 409. No observer, the G14 driver and r4 do
+    not call `/v1/linux-runtime/lookup` (`git grep`), but the node journal
+    line changes (condition 3);
+  - (b) `captures_total` in `observe-qualification.sh` stays bounded
+    instead of growing;
+  - (c) an unreadable or unexpected record in `qualification-provenance/`
+    now refuses every source binding (condition 4).
+
+### D4. Release binaries (reproduced twice) and guest-agent reuse
+
+These were built on the lab host (gate open, 181 GiB free) with the release
+recipe (`internal/releasebuild/build.go:139,231`):
+
+- **Image:** `golang:1.27.3`, `sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e`, `go1.27.3 linux/amd64`.
+- **Environment:** `env -i` with `GOENV=off GOWORK=off GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 CGO_ENABLED=0 SOURCE_DATE_EPOCH=0`.
+- **Flags:** `go build -mod=readonly -trimpath -buildvcs=false -ldflags=-buildid=`.
+- **Source:** `git archive <commit> | ssh root@192.168.50.141 'docker run -i --rm --cpus 8 --memory 8g golang:1.27.3 …'`.
+- **Isolation:** a fresh container for each build, with GOCACHE and GOMODCACHE
+  inside the container (no volumes, no `--privileged`). All three runs were
+  removed (`docker ps -a --filter name=g12d-` is empty).
+
+| Binary | `REV_S2` build 1 | `REV_S2` build 2 | Size | `REV_S` (rebuilt once, 188b31a0) | Changed |
+| --- | --- | --- | ---: | --- | --- |
+| `control-plane` | `beef175e029ecbe7be97f7c11f31acd123bb4e56e26bb6835e8717ea91790df2` | identical | 29166218 | `bc7b83b4a2fc6769334efb6ece81a563124fbeb7787b18f42c5c325c4304ee77` | **yes** (imports `internal/hostruntime`) |
+| `control-plane-recovery` | `d155d526514e64d0e5e0dcda643c177b7107b291f69161ad7c87974d331f2cff` | identical | 19980872 | `fef213c3954bf3959d1e069f2cd4e499317e179dacf629618e68c1f0ba8364fb` | **yes** (same) |
+| `guest-agent` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | identical | 7685780 | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | **no** |
+| `node-agent` | `c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f` | identical | 29123550 | `d9784ab021194f6563b5597d3b3e303368259e714e4482d31ea629a258912a8b` | **yes** (= `HELPER_A2`) |
+| `vmctl` | `f911414748768bd09ec32cb5eb40e68f57689e7a216358397081fb77934826b1` | identical | 22224972 | `68c46778c87143c8bafbb88ffc6477931beb5b5f4ea56eba61df21238f8f79d4` | **yes** |
+
+The `REV_S` rebuild reproduces all five hashes and sizes recorded in the
+[helper-pair audit §4.1](m5-helper-pair-audit.md#41-per-binary-comparison)
+exactly, so the recipe is the one release A was built with.
+
+**Guest-agent reuse: yes.**
+
+- *Early check:* in a `REV_S2` tree,
+  `git diff --name-only 188b31a0 49a1a075 -- <guest-agent's 20 package dirs> go.mod go.sum`
+  lists only `internal/checkpoint/durable_model_linux_test.go`,
+  `durable_model_pin_linux_test.go` and `durable_model_pin_strict_linux_test.go`.
+  These are test files, which `go build` does not compile.
+- *Bytes:* the rebuilt `guest-agent` is
+  `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356`, which
+  equals release A's.
+
+So `candidate-aXSTmFd4` (root `5b763472…`, data `93016547…`) is reused and
+B.3 is not planned, subject to the W1′ binding check (condition 1).
+
+### D5. The 256-capture ceiling
+
+**The capture-retention fix (1b, #554, `f140e13d`) is in `REV_S2`, so the
+256-capture ceiling no longer applies.** The same holds for `REV_T2`, a child
+of `REV_S2`. Before each renewal the helper prunes every capture that is
+superseded and unreferenced. It keeps:
+
+- the 8 newest captures;
+- the newest accepted capture;
+- every capture whose acceptance was valid within the last hour;
+- the 2-capture source window of every checkpoint manifest on disk;
+- the capture of the run about to start.
+
+In steady state the store holds a small constant number of captures. The cap
+at `qualification_provenance_files.go:106` remains as the backstop.
+
+E.4's selection, the newest candidate in `observe-qualification.sh`, is
+always the first member of the helper's window. Both use the same criteria
+and the same tie-break (completion time, then the larger ID). The window is
+retained while the manifest exists, so the E.4 source stays bindable through
+F.4 and W5's I.2–I.5.
+
+The **next** ceiling for this freeze is the qualification lane journal: 2048
+entries, which is 1024 renewals or about **10.3 days** after W2′'s D.7. #557,
+which addresses it, is not in `REV_S2`. W2′ through W5 must therefore finish
+within about 10 days rather than about 60 h. Each window's A still records
+`captures_total`.
+
+### D6. Reuse list for step 7
+
+I checked all 48 hash rows of [Pins of the committed M5 files](m5-lab02-installed-transition.md#pins-of-the-committed-m5-files)
+and the 11 file pins in `m3-loopback-origin.md` and `m3-lab02-fresh-cycle.md`.
+**Every pinned file's bytes at `REV_S2` equal its pin.** The files changed
+since `REV_S` were already re-pinned by the intermediate pins PRs (#525, #527,
+#528, #535, #538, #545, #547 and #551). Step 7 therefore needs **no
+byte re-pin** for unchanged content. It does need the value re-pins the
+re-freeze section lists, which apply whether or not the file changed.
+
+| Reused item | `git diff --stat 188b31a0 49a1a075` | Step 7 |
+| --- | --- | --- |
+| G7 `checkpoint_transition_delivery.py` (`DT` `ec0c3532…`), `checkpoint_transition_handoff.py` (`HT` `407fc408…`), `delivery-stage.sh`, `deliver.sh`, `handoff-stage.sh`, `handoff-run.sh` | unchanged | bytes reused. The delivery and handoff **values** that name `HELPER_A`/`HELPER_B` and the F.0 `NODE_SHA`/`NODE_UNIT_SHA` are re-sealed for A2/B2 |
+| G4 `fault-quota-set.sh`, `fault-quota-clear.sh` | unchanged | reused |
+| G5 `observe-ownership.sh` | unchanged | reused |
+| G5 `observe-qualification.sh` (#533), `observe-runtime.sh` (#537), `observe-holds.sh` (#516), `m5_lab02/README.md`, `test_m5_lab02_observe.py` | **changed** | already pinned at the `REV_S2` bytes (`f3be11b7…`, `e9b169c8…`, `e38e15e1…`, `fbe91ddc…`, `38283d64…`); confirm, no new byte pin |
+| G8 `m5_continuity.py` | unchanged | reused |
+| G19 `m5_parent_capacity.sh`, `observe.py` (`PCAP_SHA`), README, tests | unchanged | reused |
+| G14 `m5_transition_chain.py` (#516, #533, #543), `test_m5_transition_chain.py`, fakes `fake_lab.py` and `make_dry_run.py` | **changed** | pinned at the `REV_S2` bytes (`c3832861…` and the others). The driver's **embedded helper and payload values** are re-pinned in step 7 regardless. `fake_qga.py`, `fake_upload.py` and `fake_vmctl` are unchanged |
+| G18 cancel paths (in the G14 driver, `observe-holds.sh` and r4, #516) | **changed** | covered by the G14, G5 and G10 rows |
+| G11a `release-verify.sh`, `m5_manifest_compare.py` and tests (#523) | **changed** | pinned at the `REV_S2` bytes (`b85adbe6…`, `ae2a82ed…`) |
+| G3 `m5_lab02_install.py` and `test_m5_lab02_install.py` (#527); `install-*.sh`, `node-*.sh` | the tool changed; the shells are unchanged | **new `TOOL_SHA`** in step 7 (release A2 pins: `CP` `beef175e…`, `vmctl` `f9114147…`, `HELPER_A2` `c0ec99dc…`, `GUEST_AGENT_SHA` unchanged `656c6a33…`) |
+| G16 `minimal-*.sh`, `test_m5_lab02_minimal.py`, `build-linux-rootfs.sh` and siblings | unchanged | reused; the candidate is unchanged (D4) |
+| M5-H11 `disk-survey.sh` and tests | unchanged | reused |
+| G10 `teardown-stage.sh`, `teardown-run.sh` (#546, #547, #550, #551), `test_m5_lab02_teardown.py`; r4 binary `ac5440b3…` | **changed** | pinned at the `065ba612` bytes. The W2′ r4 pin PR (step 9/13) builds and pins a new binary anyway. `teardown-observe.sh` is unchanged |
+| `scripts/lab/test_m3_lab02_operator_helpers.py` (m3 loopback table) | **changed** (#508) | pinned at its current bytes by #508 |
+
+### D7. Tests at `REV_S2` (lab host, amd64)
+
+These ran on the guarded runner (`labci-run.sh`: not privileged, `/tmp`
+tmpfs) with a clean `REV_S2` worktree.
+
+| Run | Result |
+| --- | --- |
+| `go build ./...`, `go build -tags integration ./...` | ok |
+| `go vet ./...` | clean |
+| `go test -count=1 ./internal/localhelper ./internal/nodeclient ./internal/serviceinstall ./internal/checkpoint ./internal/userclient` | 5/5 ok. `internal/checkpoint` (crash matrices) passes on amd64 (595 s) |
+| `go test -v -run '<the #518/#519/#541/#554/#555 tests and TestOwnerLock*>' ./internal/hostruntime` | 35 top-level pass, 12 fail, 1 skip (`TestQualificationPruneCrashChild`, which runs only as a subprocess). Of the 12 failures, 10 are **environment** and 2 are **R5**, below |
+| the 10 environment failures, on C (Colima arm64, `--privileged`, root, test binary under a 0755 `/opt/t`, `TMPDIR` on tmpfs) | **all pass.** On L they fail with "smoke recovery required" (`checkpoint_transition_prepare_linux_test.go:62`), and `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession` with "typed disk projection checkpoint store requires exact protected artifacts". These are the root/privileged fixtures of the REV_S matrix (§2: "root-only fixtures that do not skip"). The 11 tests were rerun on C: `TestRetirementPrepareRefusesSameProcessSuspendedSourceSession`, `TestRetainedSourceSessionCurrentPolicyRetireDispose`, `TestTransitionPreparationRetainedSourceSession`, `TestTransitionNeverPrepareRefusesLiveForeignOrUnprovenSession`, `TestRetirementPrepareRefusesLiveForeignOrUnprovenSession`, `TestSameProcessSuspendFaultedResumeRetireDispose`, and the five #554 tests `TestQualificationRetentionKeeps{SuspendedCheckpointSourceForTransition,RetirementSource}`, `TestQualificationSourceWindowGatesEveryBinding` and `TestQualificationPrune{FailsClosedOnAnUnreadableManifest,KeepsWindowsInUnloadedOwnerStores}` |
+| `TestOwnerLocksApplyRebootRecoveryFence`, `TestOwnerLockGuardRejectsUnfencedPrimitives` | **fail on L** (R5): `internal/m5purge/plan_linux.go:243 Env.lock` and `:48 Env.checkHost` are not classified in `nonOwnerLockSites` |
+
+`TestSameProcessSuspendFaultedResumeRetireDispose` (W3c's F.3→F.4→F.5 order
+on one helper) passes on both hosts. Not rerun here: the PostgreSQL
+integration suites (no CP-side change in the delta), the full hostruntime
+matrices (run in #554's and #555's reviews on the merged tree), and the
+Python/Node lab suites. Every pinned lab file is byte-equal to its pin (D6).
+
+### D8. New findings
+
+| ID | Severity | Where | Evidence |
+| --- | --- | --- | --- |
+| R5 | test regression (guard table), not a release input | `internal/hostruntime/reboot_fence_coverage_test.go` vs `internal/m5purge/plan_linux.go` (#556, `7dfe1681`, which added the package) | the failing run above (L) |
+| N1 | note: interface change (#541) | node journal | D3, condition 3 |
+| N2 | note: fail-closed widening (#554) | every source binding scans the whole capture directory | D3, condition 4 |
+
+**R5.** This is R1b again, for the M5-H9 purge tool. #556 copied
+`internal/m3purge`'s two locks into `internal/m5purge`:
+- `Env.lock`: an exclusive, non-blocking run lock in the tool's own state
+  directory;
+- `Env.checkHost`: a non-blocking `LOCK_SH` probe of the teardown lock,
+  released at once.
+
+Neither touches an owner workspace, and `internal/m5purge` is in no release
+closure (D2). The fix is test-only: add both sites to `nonOwnerLockSites`
+next to the `m3purge` entries (`reboot_fence_coverage_test.go:40-41`). It
+changes no release binary, so `REV_S2` stays frozen.
+
+### Verdict for REV_S2
+
+**APPROVE WITH CONDITIONS.**
+
+`REV_S2 = 49a1a075f98e798b0024433520bb9ae8edbd7d59`:
+
+- contains `REV_S` and so all of its required merges;
+- includes the F.4 fix (#555) and the capture-retention fix (#554);
+- changes no CP database or wire contract;
+- reproduces its five release binaries bit-for-bit twice.
+
+No product safety defect was found. Only `guest-agent` is unchanged, so the
+minimal candidate is reused. `control-plane`, `control-plane-recovery`,
+`node-agent` and `vmctl` change, and their pins follow in step 7.
+
+Conditions:
+
+1. **W1′ binding (B.2/C.2).** Release A2's signed manifest rows must equal
+   D4's `REV_S2` hashes:
+   - `bin/control-plane` `beef175e…0df2`
+   - `bin/control-plane-recovery` `d155d526…2cff`
+   - `bin/guest-agent` `656c6a33…f356`
+   - `bin/node-agent` `c0ec99dc…e38f`
+   - `bin/vmctl` `f9114147…26b1`
+
+   C.2's extracted `bin/guest-agent` must also be `656c6a33…`. If any row
+   differs, stop. If the guest-agent differs, B.3 runs and G16/G3 follow it.
+   Release B2 (`REV_T2`) must differ from A2 only in `bin/node-agent`, the
+   marker-only diff of step 4.
+2. **Step 7.** Apply D6: value re-pins for A2/B2 and `TOOL_SHA`; confirm
+   every changed row at the `REV_S2` bytes; no byte re-pin for unchanged
+   files.
+3. **W3′–W5 journal rule (#541).** On A2/B2 the node journal line
+   `Runtime reconciliation incomplete … assignment <OWNER>: helper probe rejected`
+   is **not** expected for a suspended source. After E.4, A.4 must not show
+   it while the checkpoint is merely suspended; seeing it there is a
+   deviation: stop and report. It stays expected once the capture is
+   claimed or the transition history is unsettled (for example
+   `resume_retiring` between F.1 and F.4). This is the rule the runbook
+   already states for "a release that includes it", in the A.4 note of
+   [W3 resume from E.4](m5-lab02-installed-transition.md#w3-resume-from-e4-same-checkpoint-bd04633b). The
+   re-freeze run should apply it to every W3′–W5 A.4, instead of the REV_S
+   wording "expected and not a stop".
+4. **Capture-store hygiene before F.4 and before I.2 (#554).** Every source
+   binding now scans the whole `qualification-provenance/` directory. One
+   unreadable record or unexpected name there refuses F.4, F.5's source
+   checks and the I.5 launch with `ErrRecoveryRequired`. This fails closed,
+   and nothing in M5 writes there except the helper. The `observe-qualification.sh`
+   run just before F.4 and the one at I.2 should therefore show
+   `unexpected_names=0` and `unreadable=0`; anything else is a stop.
+5. **Time bound.** Replace the re-freeze section's "about 60 h after W2′'s
+   D.7" with the lane-journal bound: about 10.3 days (1024 renewals) for
+   `REV_S2`/`REV_T2` (D5).
+6. **R5, before W1′.** A test-only PR adds the two `internal/m5purge` sites
+   to `nonOwnerLockSites`, as #508 did for R1b, so that the owner-lock guard
+   is green again on integration.
+
+None of these conditions changes a release binary, so `REV_S2` stays frozen.
