@@ -319,6 +319,25 @@ func (x *retainedSourceChain) faultedResume(t *testing.T) error {
 	return e
 }
 
+// lookupSuspended is #541's runtime lookup through the fleet route the helper
+// uses. want true requires the typed answer for exactly this capture; false
+// requires recovery required (never another answer).
+func (x *retainedSourceChain) lookupSuspended(t *testing.T, stage string, want bool, checkpointID string) {
+	t.Helper()
+	id := x.suspend.Source.StartOperationID
+	got, err := x.f.LookupSuspended(context.Background(), id)
+	if !want {
+		if !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatalf("%s: lookup %+v, %v (want recovery required)", stage, got, err)
+		}
+		return
+	}
+	expected := SuspendedRuntime{Version: 1, Scope: "persistent_runtime_suspended", OperationID: id, CommandSHA256: x.suspend.Source.StartCommandSHA256, SuspendOperationID: x.suspend.Source.SuspendOperationID, CheckpointID: checkpointID}
+	if err != nil || got != expected {
+		t.Fatalf("%s: lookup %+v, %v (want the typed suspended answer)", stage, got, err)
+	}
+}
+
 // TestSameProcessSuspendFaultedResumeRetireDispose is the M5 W3c sequence in
 // one helper process: one long-lived fleet and manager run the real Suspend
 // (E.4), the real fleet Resume claimed and refused at backend_start by the G4
@@ -337,6 +356,9 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if x.m.session != x.b || x.m.active.State != "suspended" || x.m.lock == nil || x.b.captures != 1 || x.b.exits != 1 || x.b.stops != 0 {
 		t.Fatalf("after suspend: session retained %v, state %q, captures %d, exits %d, stops %d", x.m.session == x.b, x.m.active.State, x.b.captures, x.b.exits, x.b.stops)
 	}
+	// #541: the retained session is exactly the suspended source (state
+	// "suspended", same operation and command hash), so the typed answer.
+	x.lookupSuspended(t, "after suspend, session retained", true, x.suspend.CheckpointID)
 	x.resume.Manifest = suspended.Manifest
 	x.resume.ManifestSHA256 = suspended.Manifest.SHA256()
 	x.resume.IssuedAt = time.Now().UTC()
@@ -347,6 +369,9 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if x.m.session != x.b || x.m.active.State != "suspended" {
 		t.Fatal("the faulted resume replaced the retained source session")
 	}
+	// The capture is now claimed by a resume: recovery required (#541), with or
+	// without the retained session.
+	x.lookupSuspended(t, "after the claimed faulted resume", false, "")
 	// Later redeliveries of the same resume stop at the claim, as on lab02.
 	_, err = x.resumeOnce(t, x.observe)
 	var failure *CheckpointResumeFailure
@@ -393,6 +418,11 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if x.m.session != x.b || x.b.stops != 0 {
 		t.Fatal("preparation changed the retained source session")
 	}
+	// While the preparation holds the manager, the fleet activity gate answers
+	// busy (it never blocks on the manager lock or answers another state).
+	if _, err := x.f.LookupSuspended(ctx, x.suspend.Source.StartOperationID); !errors.Is(err, ErrBusy) {
+		t.Fatalf("lookup during the held preparation: %v (want busy)", err)
+	}
 	retired, err := x.f.RetireCheckpointResume(ctx, CheckpointResumeRetirementExecution{Command: r, Preparation: preparation})
 	if err != nil || !retired.ValidFor(r) {
 		t.Fatal("retire", err)
@@ -405,6 +435,9 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if replay, found, err := x.f.LookupCheckpointResumeRetirement(ctx, r); err != nil || !found || replay.SHA256() != retired.SHA256() {
 		t.Fatal("durable retirement", err)
 	}
+	// The retirement released the claim and dropped the session: the source is
+	// the current unclaimed suspended capture again.
+	x.lookupSuspended(t, "after retirement, session dropped", true, x.suspend.CheckpointID)
 
 	// F.5.
 	disposal := CheckpointResumeDisposalCommand{Version: 1, OperationID: strings.Repeat("8", 32), Retirement: retired, IssuedAt: time.Now().UTC()}
@@ -420,6 +453,7 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if x.b.stops != 1 {
 		t.Fatal("disposal touched the dropped source session")
 	}
+	x.lookupSuspended(t, "after disposal", true, x.suspend.CheckpointID)
 	// The checkpoint is resumable again on this helper.
 	store, err = checkpoint.Open(filepath.Join(x.owner, "checkpoint-artifacts"))
 	if err != nil {
