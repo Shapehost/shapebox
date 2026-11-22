@@ -569,6 +569,22 @@ no sandbox for lab commands). Its general stop conditions apply, plus:
 Rotation and memory-headroom gates of the M3 browser executor do not apply:
 M5 uses no browser stream. Keep the Mac awake (`caffeinate`) for each window.
 
+**`caffeinate` does not prevent clamshell sleep** (W3c, 21–22 November).
+- W3c ran with the lid closed. At 23:10:07Z the Mac entered DarkWake for
+  "Clamshell Sleep" while `caffeinate -dims -t 14400` was still running.
+- At 23:19:31Z, the second its `-t` bound ended, it entered full sleep. It
+  then cycled Sleep/DarkWake until a full wake at 06:49Z
+  ([W3c report](../reports/m5-lab02-w3c-2026-11-21.md)).
+
+With the lid closed, A.1's pass requires `AppleClamshellCausesSleep = No`,
+which needs an external display that stays attached. `caffeinate` cannot
+replace it. A window that may wait for a human answer must therefore:
+- choose `WINDOW_S` to cover the longest expected wait;
+- re-run A.1 (and the `pmset -g log` Sleep/DarkWake check) right before every
+  step that follows a wait;
+- treat any Sleep or DarkWake line inside the window as the brief's "Mac slept:
+  stop at a safe point".
+
 ## Phases
 
 `K` is a clean checkout at or after the pins merge the window needs: the G11a
