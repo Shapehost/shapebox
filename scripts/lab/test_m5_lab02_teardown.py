@@ -14,7 +14,7 @@ from test_m3_lab02_fresh import BASH, H64, LAB02_BOOT, PIN_PLACEHOLDER, ROOT, Re
 
 M5 = ROOT / 'scripts' / 'lab' / 'm5_lab02'
 PAYLOADS = ('teardown-stage.sh', 'teardown-run.sh', 'teardown-observe.sh')
-STAGE = '/opt/agents-cloud-lab/m5-teardown-20261120'
+STAGE = '/opt/agents-cloud-lab/m5-teardown-20261122'
 SPEC = (ROOT / 'internal' / 'm3teardown' / 'm5.go').read_text()
 # What the tool's process guard treats as the installation's (ownedText for M5):
 # a payload whose own command line names one would be refused by the guard.
@@ -46,7 +46,7 @@ class Static(unittest.TestCase):
         self.assertTrue(pin('teardown-run.sh') == PIN_PLACEHOLDER or re.match(r'^[0-9a-f]{64}$', pin('teardown-run.sh')))
 
     def test_stage_and_boot_equal_the_bound_installation(self):
-        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261120"', SPEC)
+        self.assertIn('Stage:          LabRoot + "/m5-teardown-20261122"', SPEC)
         self.assertIn('BootID:         "%s"' % LAB02_BOOT, SPEC)
         for name in ('teardown-stage.sh', 'teardown-run.sh'):
             self.assertIn('S=' + STAGE if name == 'teardown-stage.sh' else 'T=' + STAGE + '/teardown-r4/lab-m5-teardown', (M5 / name).read_text())
@@ -64,7 +64,7 @@ class Static(unittest.TestCase):
                      'losetup -j', '/sys/block/loop*/loop/backing_file', '/etc/fstab', 'data_free_bytes=', '/var/lib/agents-cloud-m5-install',
                      '/var/lib/agents-cloud-m5-ca', '/var/lib/agents-cloud-m5-forward', '/opt/agents-cloud-lab/m5-g4-fault',
                      '/opt/agents-cloud-lab/m5-delivery-*', '/opt/agents-cloud-lab/m5-handoff-*', '/opt/agents-cloud-lab/m5-install-*',
-                     '.recovery-m5-20261120/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
+                     '.recovery-m5-20261122/lab-fs', "like 'ac_m5_%'", 'getent passwd ac-m5-forward', 'absent_failures=$n',
                      '/run/systemd/system', 'agents-cloud-local-object-store.service'):
             self.assertIn(want, text)
         # The data XFS (one rw xfs mount of /dev/vdb) and a readable dump count
@@ -104,11 +104,14 @@ class RelocatedTeardownR4(Relocated):
                              ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'MANIFEST_SHA': H64}, 'MANIFEST_SHA applies only'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': 'x'}, 'MANIFEST_SHA must be prepended'),
                              ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'DATABASE': 'drop'}, 'bound by the manifest'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c'}, 'must be w3c-f4'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w3c-f4'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w3c-f4'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'only REVOCATION=revoked DATABASE=drop'),
-                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w3c-f4')):
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5'}, 'must be w5-i2'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': ''}, 'must be w5-i2'),
+                             # M-A's shape is done: never bound again.
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'}, 'must be w5-i2'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, 'must be w5-i2'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'keep', 'ABANDON': 'w5-i2'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'}, 'only REVOCATION=revoked DATABASE=drop'),
+                             ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'x'}, 'must be w5-i2')):
             self.assert_refused(self.run_payload('teardown-run.sh', values), text)
         self.assertFalse(Path(str(self.log) + '.argv').exists())
 
@@ -137,8 +140,9 @@ class RelocatedTeardownR4(Relocated):
         self.assertEqual(self.mode(tool), 0o500)
 
     def unused_stage(self):
-        """The stage as the refused 22 November M-A plan left it: the superseded
-        binary root 0500, state/ root 0700 with the plan's empty lock."""
+        """A stage as a refused plan leaves it (the 22 November M-A attempt's form):
+        the superseded binary root 0500, state/ root 0700 with the plan's empty
+        lock."""
         tool, digest = self.fake_tool()
         state = tool.parent.parent / 'state'
         state.mkdir(mode=0o700)
@@ -228,9 +232,9 @@ class RelocatedTeardownR4(Relocated):
                 ({'ACTION': 'plan', 'REVOCATION': 'not-reached', 'DATABASE': 'keep'},
                  ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'not-reached', '--database', 'keep']),
                 ({'ACTION': 'apply', 'MANIFEST_SHA': H64}, ['apply', '--manifest-sha256', H64]),
-                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w3c-f4'},
-                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w3c-f4']),
-                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w3c-f4'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w3c-f4'])):
+                ({'ACTION': 'plan', 'REVOCATION': 'revoked', 'DATABASE': 'drop', 'ABANDON': 'w5-i2'},
+                 ['plan', '--boot-id', LAB02_BOOT, '--revocation', 'revoked', '--database', 'drop', '--abandon', 'w5-i2']),
+                ({'ACTION': 'apply', 'MANIFEST_SHA': H64, 'ABANDON': 'w5-i2'}, ['apply', '--manifest-sha256', H64, '--abandon', 'w5-i2'])):
             r = self.run_payload('teardown-run.sh', values, pins=[(self.PIN, digest)])
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
             self.assertIn('tool_ran', r.stdout)

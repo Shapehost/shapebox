@@ -186,10 +186,18 @@ func useM5(t *testing.T) *M5Spec {
 
 func newM5Fixture(t *testing.T) *m5Fixture {
 	t.Helper()
+	return newM5FixtureWith(t, useM5)
+}
+
+// newM5FixtureWith builds the M5 fixture (the handoff A -> B included) over
+// the installation use selects: the success path's (useM5) or the W5
+// abandon shape's, which went through the same handoff (useM5W5Abandon).
+func newM5FixtureWith(t *testing.T, use func(*testing.T) *M5Spec) *m5Fixture {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root required for ownership fixtures; run in the bounded Linux container")
 	}
-	useM5(t)
+	use(t)
 	f := newFixtureCP(t, labCPID)
 	s := selected.M5 // the fixture's copy (newFixtureCP copied the Installation, sharing this spec)
 	mf := &m5Fixture{fixture: f, spec: s, installed: map[string]string{}, target: map[string]string{}}
@@ -365,10 +373,17 @@ func (mf *m5Fixture) rewriteHandoff(completeSHA string, edit func(map[string]any
 
 func (mf *m5Fixture) writeStages() {
 	f, s := mf.fixture, mf.spec
-	// Delivery stage (F.0) with one retained run.
+	// Delivery stage (F.0) with one retained run, or exactly the abandoned
+	// shape's runs (writeAbandonDelivery).
 	f.dir(s.DeliveryStage, 0o700)
 	s.DeliveryToolSHA256 = f.file(s.DeliveryStage+"/checkpoint_transition_delivery.py", "delivery wrapper", 0o400)
 	f.dir(s.DeliveryStage+"/inputs", 0o700)
+	if s.Abandon != nil && s.Abandon.Delivery != nil {
+		mf.writeAbandonDelivery()
+		mf.writeHandoffStage()
+		mf.writeFaultRecords()
+		return
+	}
 	f.dir(s.DeliveryStage+"/runs/f4", 0o700)
 	f.dir(s.DeliveryStage+"/runs", 0o700)
 	f.file(s.DeliveryStage+"/runs/f4/receipt.json", `{"version":1,"daemon_restored":true}`, 0o600)

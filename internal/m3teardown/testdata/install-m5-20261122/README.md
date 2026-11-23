@@ -27,9 +27,10 @@ handoff stage, run name and hashes (W4). Only the transition row counts (W5)
 are still listed in `M5Spec.Pending`; they hold the runbook's expected success
 path, `m5RerunSuccessTransition`.
 
-`plan` and `apply` refuse while `Pending` is not empty. The r4 pin PR's
-follow-up after W5 fills the counts (runbook M.0, "r4 pin PR checklist") and
-empties `Pending`. M.1 then builds the binary twice from that PR's merge.
+`plan` and `apply` refuse while `Pending` is not empty. W5 stopped at I.2
+(23 November), so the counts are never filled for this installation: it is
+torn down by the r4 abandon mode instead (runbook M-B, `InstallM5W5Abandon`,
+`--abandon w5-i2`), which binds W5's exact end state over these values.
 `TestM5PendingValuesAreTheOnlyStandIns` binds the spec to `Pending`.
 `TestM5W2pRecordedValues` binds it to the W2′ and W1′ reports, and
 `TestM5W3pW4RecordedValues` to the W3′ and W4 reports.

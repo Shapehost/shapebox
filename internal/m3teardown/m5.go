@@ -26,7 +26,8 @@ package m3teardown
 //     handoff work directories (archived), and the revoked node (#472: exit
 //     77 leaves the unit inactive, revoked.json in the node state).
 //
-// Two M5 installations are known. InstallM520261120 is the first install
+// Two M5 installations are known, and an abandon binding of each.
+// InstallM520261120 is the first install
 // (W2, 21 November). W3c stuck it at F.4, and the abandon mode tore it down
 // (M-A, 22 November, InstallM5W3cAbandon). It is kept unchanged as a record
 // and is never pinned. InstallM520261122 is the W2′ reinstall from release
@@ -38,8 +39,10 @@ package m3teardown
 // (m5-lab02-w3p-2026-11-22.md) and the seven handoff values from W4
 // (m5-lab02-w4-2026-11-22.md). Only W5's transition counts are still listed
 // in M5Spec.Pending. plan and apply refuse while it is, so a binary built
-// from these values can tear down nothing. The follow-up after W5 fills it
-// (runbook M.0, "r4 pin PR checklist") and empties Pending.
+// from these values can tear down nothing on the success path. W5 stopped at
+// I.2 (the preflight-digest defect, PR #583), so the counts are never
+// filled: the M-B teardown runs the abandon mode over InstallM5W5Abandon,
+// this installation with W5's exact end state (m5_abandon.go).
 
 import (
 	"fmt"
@@ -394,10 +397,10 @@ var m5RerunSuccessTransition = TransitionState{
 //
 // Its Name, and so its anchors and its Stage, are new ("20261122"): the M-A
 // teardown of the first install used the "20261120" ones, and they are still on
-// lab02 (an anchor or a used stage is never reused). The G10 payloads still
-// name the M-A stage. The r4 pin PR's follow-up after W5, which empties
-// Pending, moves them to this Stage (runbook M.0, r4 pin PR checklist;
-// TestM5PayloadsNameTheStageOnlyOncePinned).
+// lab02 (an anchor or a used stage is never reused). The G10 payloads name
+// this Stage since the M-B PR (TestM5PayloadsNameTheStageOnlyOncePinned).
+// W5 stopped at I.2, so Pending is never emptied here: the install is torn
+// down by the abandon mode instead (InstallM5W5Abandon, runbook M-B).
 var InstallM520261122 = &Installation{
 	Name: "m5-20261122",
 	// W2′: every journalled command ran on 22 November, 15:02:41-15:06:09Z
@@ -596,9 +599,10 @@ func m5Firecracker() string    { return selected.Inputs[3] }
 func m5StageName(i int) string { return []string{"delivery-stage", "handoff-stage", "g4-fault"}[i] }
 
 // m5StageRoles are the indices (m5StageName) of the lab work directories the
-// installation has: all three, or without the handoff stage when abandoning.
+// installation has: all three, or without the handoff stage when abandoning
+// an installation the handoff never reached (W3c).
 func m5StageRoles() []int {
-	if m5().Abandon != nil {
+	if !m5HandoffRan() {
 		return []int{0, 2}
 	}
 	return []int{0, 1, 2}
@@ -710,11 +714,25 @@ func m5StringValues(path string, v reflect.Value, out map[string]string) {
 }
 
 func m5HandoffDescription(s *M5Spec) string {
+	handoff := fmt.Sprintf("helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe()))
+	if a := s.Abandon; a != nil && a.handoffRan() {
+		var runs []string
+		for _, r := range a.Delivery.Runs {
+			runs = append(runs, r.Name)
+		}
+		var policies []string
+		for _, p := range a.Policies {
+			policies = append(policies, p.ID)
+		}
+		return fmt.Sprintf("binding: ABANDON %s: %s; targets node unit %s, helper unit %s, preflight.json %s over backups %v; open rows exactly machine %s suspended/suspended gen %d on %s (reservation %d vCPU/%d MiB compute released, %d MiB disk held), checkpoint %s resume_retryable (suspend %s, reservation %d MiB), resume %s retired (%s, command %s) and disposed (%s, command %s, %d MiB), one execution each, no incomplete retirement; transition policies %v expired, unrevoked, never prepared; helper owner %s ownership %s manifest %s, the resume's records exactly %v; delivery stage exactly runs %v and inputs; drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped-jail set below %s (bound, not copied); the owner's guest images verified in place, not copied",
+			a.Name, handoff, s.TargetNodeUnitSHA256, s.TargetHelperUnitSHA256, s.TargetPreflightSHA256, a.HandoffBackups, a.Machine, a.MachineGeneration, a.ResumeOp, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.RetirementCommandSHA, a.Disposal, a.DisposalCommandSHA, a.DisposalCopyMiB,
+			policies, a.Owner, a.OwnershipFileSHA256, a.ManifestSHA256, a.ResumeRecords, runs, abandonSkip(a), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
+	}
 	if a := s.Abandon; a != nil {
 		return fmt.Sprintf("binding: ABANDON %s: no handoff (release %s alone, every installed file at the installer's bytes); open rows exactly machine %s running/resuming gen %d (reservation %d vCPU/%d MiB/%d MiB), checkpoint %s resume_retiring (suspend %s, reservation %d MiB), claimed resume %s, admitted retirement %s (command %s) with no execution; helper owner %s ownership %s manifest %s; drain without %v, moved by rename to %s/%s before 03; special files only the idle stopped-jail set below %s (bound, not copied); the owner's guest images verified in place, not copied",
 			a.Name, filepath.Dir(helperAExe()), a.Machine, a.MachineGeneration, a.VCPUs, a.MemoryMiB, a.MachineDiskMiB, a.Checkpoint, a.SuspendOp, a.CheckpointMiB, a.ResumeOp, a.Retirement, a.RetirementCommandSHA, a.Owner, a.OwnershipFileSHA256, a.ManifestSHA256, abandonSkip(a), labMount(), a.Quarantine, abandonJail(workspaceRel+"/fleet", a))
 	}
-	return fmt.Sprintf("binding: helper handoff %s run %s (tool %s, config %s, receipt %s): node and helper units and preflight.json only as its target bytes over the installer's bytes; release %s (0555) beside %s", s.HandoffStage, s.HandoffWork, s.HandoffToolSHA256, s.HandoffConfigSHA256, s.HandoffReceiptSHA256, filepath.Dir(helperBExe()), filepath.Dir(helperAExe()))
+	return "binding: " + handoff
 }
 
 // faultSettledNames lists the settled records' checkpoint IDs in spec order.

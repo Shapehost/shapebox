@@ -338,6 +338,12 @@ func (e *Env) m5Handoff(completeSHA string) ([]HandoffChange, error) {
 		if !ok1 || !ok2 || ch != (handoffPin{stagedTargets[dest], sha}) || !hexPin.MatchString(bk.SHA256) || filepath.Dir(bk.Path) != filepath.Dir(handoffReceiptPath()) {
 			return nil, fmt.Errorf("handoff record for %s differs", dest)
 		}
+		// The W5 abandon shape also pins the backups to the W4 receipt's
+		// values (the installer's A2 bytes; m5InstallBinding requires them
+		// equal to complete.json's as on the success path).
+		if a := m5Abandon(); a != nil && a.HandoffBackups != nil && bk.SHA256 != a.HandoffBackups[dest] {
+			return nil, fmt.Errorf("handoff backup of %s is not the W4 receipt's %s (abandon %s)", dest, a.HandoffBackups[dest], a.Name)
+		}
 		out = append(out, HandoffChange{dest, bk.SHA256, sha})
 	}
 	if c.TargetPreflight != (handoffPin{stagedTargets[ConfigRoot+"/preflight.json"], s.TargetPreflightSHA256}) ||
@@ -389,9 +395,10 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 	}
 	m.InstallPlanSHA256 = done.PlanDigest
 	var changes []HandoffChange
-	if m5Abandon() == nil {
-		// The abandon mode has no handoff: every installed file must be the
-		// installer's bytes (an empty replacement set).
+	if m5HandoffRan() {
+		// The W3c abandon shape has no handoff: every installed file must be
+		// the installer's bytes (an empty replacement set). The W5 shape ran
+		// it, and binds it as the success path does.
 		if changes, err = e.m5Handoff(cr.SHA256); err != nil {
 			return err
 		}
@@ -484,7 +491,7 @@ func (e *Env) m5InstallBinding(m *Manifest) error {
 	a, b := "releases/"+m5().HelperA, "releases/"+m5().HelperB
 	want := map[string]rule{".": dir(0, 0, 0o755), "releases": dir(0, 0, 0o755), a: dir(0, 0, 0o755), a + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperA),
 		b: dir(0, 0, 0o555), b + "/node-agent": pinned(file(0, 0, 0o555), m5().HelperB)}
-	if m5Abandon() != nil {
+	if !m5HandoffRan() {
 		// No handoff: release A alone.
 		delete(want, b)
 		delete(want, b+"/node-agent")
@@ -554,6 +561,9 @@ func (e *Env) m5CheckStage(source string, inv Inventory) error {
 	}
 	switch source {
 	case s.DeliveryStage:
+		if a := m5Abandon(); a != nil && a.Delivery != nil {
+			return e.abandonDeliveryStage(source, inv, a)
+		}
 		for _, c := range []struct {
 			rel, kind string
 			mode      uint32
@@ -789,7 +799,7 @@ func m5ManifestConsistent(m *Manifest) bool {
 		return false
 	}
 	handoffs := 3
-	if s.Abandon != nil {
+	if !m5HandoffRan() {
 		handoffs = 0
 	}
 	if !abandonConsistent(x) {
@@ -811,3 +821,103 @@ func m5ManifestConsistent(m *Manifest) bool {
 	}
 	return true
 }
+
+// abandonDeliveryStage binds the delivery stage exactly as the abandoned
+// windows left it (AbandonSpec.Delivery): the sealed wrapper, every uploaded
+// input by name and digest, and every run by name with each of its files;
+// the receipt, the delivery config, the input copy, the original unit and
+// the CLI output pinned to the bytes deliver.sh printed, and each receipt a
+// restored run of its command whose CLI exited 1. Any other path refuses.
+func (e *Env) abandonDeliveryStage(source string, inv Inventory, a *AbandonSpec) error {
+	s, d := m5(), a.Delivery
+	file := func(sha string) stageRule { return stageRule{"file", 0, sha} }
+	want := map[string]stageRule{
+		".":                                 {"dir", 0o700, ""},
+		"checkpoint_transition_delivery.py": {"file", 0o400, s.DeliveryToolSHA256},
+		"inputs":                            {"dir", 0o700, ""},
+		"runs":                              {"dir", 0o700, ""},
+	}
+	for name, sha := range d.Inputs {
+		want["inputs/"+name] = file(sha)
+	}
+	for _, r := range d.Runs {
+		w := "runs/" + r.Name
+		want[w] = stageRule{"dir", 0, ""}
+		want[w+"/receipt.json"] = file(r.ReceiptSHA256)
+		want[w+"/original-unit"] = file(r.NodeUnitSHA256)
+		want[w+"/output.json"] = file(emptySHA256)
+		want[w+"/error.txt"] = file(r.ErrorSHA256)
+		if r.Input != "" {
+			sha, ok := d.Inputs[r.Input]
+			if !ok {
+				return fmt.Errorf("refusing: delivery run %s names an unbound input %s (abandon %s)", r.Name, r.Input, a.Name)
+			}
+			want[w+"/input.json"] = file(sha)
+		}
+		want[w+".delivery.json"] = file(r.ConfigSHA256)
+		want[w+".deliver.stdout"] = file("")
+		want[w+".deliver.stderr"] = file("")
+	}
+	for rel, r := range inv {
+		c, ok := want[rel]
+		if !ok {
+			return fmt.Errorf("refusing: unexpected delivery stage path %s/%s (abandon %s binds the stage exactly)", source, rel, a.Name)
+		}
+		if r.Kind != c.kind || (c.mode != 0 && r.Mode != c.mode) || (c.sha != "" && r.SHA256 != c.sha) {
+			return fmt.Errorf("refusing: delivery stage path differs: %s/%s (abandon %s)", source, rel, a.Name)
+		}
+	}
+	for rel := range want {
+		if _, ok := inv[rel]; !ok {
+			return fmt.Errorf("refusing: delivery stage path missing: %s/%s (abandon %s)", source, rel, a.Name)
+		}
+	}
+	// Each receipt is a restored run of its command on its node unit, the
+	// CLI exited 1 (code 1 = exited, status 1), and its output record is the
+	// files beside it. The digests above already bind the bytes; this states
+	// what they are.
+	for _, r := range d.Runs {
+		p := source + "/runs/" + r.Name + "/receipt.json"
+		raw, err := e.readSmallBounded(p, inv["runs/"+r.Name+"/receipt.json"])
+		if err != nil {
+			return err
+		}
+		var rc struct {
+			Version        int    `json:"version"`
+			Command        string `json:"command"`
+			Stage          string `json:"stage"`
+			DaemonRestored bool   `json:"daemon_restored"`
+			NodeUnitSHA256 string `json:"node_unit_sha256"`
+			CLIExit        struct {
+				Code   string `json:"ExecMainCode"`
+				Status string `json:"ExecMainStatus"`
+				Result string `json:"Result"`
+			} `json:"cli_exit"`
+			Output map[string]struct {
+				Bytes  int64  `json:"bytes"`
+				SHA256 string `json:"sha256"`
+			} `json:"output"`
+		}
+		if err = json.Unmarshal(raw, &rc); err != nil {
+			return fmt.Errorf("delivery receipt %s: %w", p, err)
+		}
+		out, errf := rc.Output["output.json"], rc.Output["error.txt"]
+		if rc.Version != 1 || rc.Command != r.Command || rc.Stage != "restored" || !rc.DaemonRestored || rc.NodeUnitSHA256 != r.NodeUnitSHA256 ||
+			rc.CLIExit.Code != "1" || rc.CLIExit.Status != "1" || rc.CLIExit.Result != "exit-code" || len(rc.Output) != 2 ||
+			out.SHA256 != emptySHA256 || out.Bytes != 0 || errf.SHA256 != r.ErrorSHA256 || errf.Bytes != inv["runs/"+r.Name+"/error.txt"].Size {
+			return fmt.Errorf("refusing: delivery receipt %s is not a restored %s run whose CLI exited 1 (abandon %s)", p, r.Command, a.Name)
+		}
+	}
+	return nil
+}
+
+// stageRule is one exactly bound stage path: its kind, its mode (0: any
+// root-protected mode) and its SHA-256 ("": not pinned).
+type stageRule struct {
+	kind string
+	mode uint32
+	sha  string
+}
+
+// emptySHA256 is the SHA-256 of no bytes (an empty output.json).
+const emptySHA256 = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"

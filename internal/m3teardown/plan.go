@@ -359,7 +359,7 @@ func (e *Env) Plan(ctx context.Context, o PlanOptions) (string, *Manifest, error
 	if m5Abandon() != nil && (o.Revocation != RevocationRevoked || o.Database != DatabaseDrop) {
 		// Runbook M-A's decisions: M5-H7 revoke, M5-H8 drop after the
 		// verified dump (and only after the lab filesystem archive).
-		return "", nil, errors.New("the abandon mode plans only --revocation revoked --database drop (runbook M-A decisions)")
+		return "", nil, errors.New("the abandon mode plans only --revocation revoked --database drop (runbook M-A decisions, kept for M-B)")
 	}
 	if err := e.prepareState(); err != nil {
 		return "", nil, err

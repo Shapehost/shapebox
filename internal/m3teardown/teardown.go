@@ -103,8 +103,8 @@ type ServiceIdentity struct {
 
 func nodeAgentExe() string {
 	if m5() != nil {
-		if m5().Abandon != nil {
-			// No handoff ran: the services still run release A.
+		if !m5HandoffRan() {
+			// No handoff ran (W3c): the services still run release A.
 			return helperAExe()
 		}
 		// After the handoff the services run release B.
@@ -116,7 +116,7 @@ func nodeAgentExe() string {
 // runningAgentSHA256 is the node-agent the node and helper services run.
 func runningAgentSHA256() string {
 	if m5() != nil {
-		if m5().Abandon != nil {
+		if !m5HandoffRan() {
 			return m5().HelperA
 		}
 		return m5().HelperB
