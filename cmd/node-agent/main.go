@@ -26,6 +26,14 @@ import (
 	"time"
 )
 
+// heartbeatInterval is the pause after an accepted heartbeat in `run`.
+var heartbeatInterval = 30 * time.Second
+
+// overrideQualificationHelpers is nil in the product. Tests set it to replace
+// the helper probe and qualification hooks installed from localhelper, which
+// need a root-owned helper socket.
+var overrideQualificationHelpers func(*nodeclient.Client)
+
 func main() {
 	if code := exitStatus(os.Args[1:], run(os.Args[1:]), os.Stderr); code != 0 {
 		os.Exit(code)
@@ -165,6 +173,9 @@ func run(args []string) error {
 		return *r.Receipt, r.Found, nil
 	})
 	client.SetQualificationFence(localhelper.Fence)
+	if overrideQualificationHelpers != nil {
+		overrideQualificationHelpers(client)
+	}
 	client.SetRuntimeLookup(localhelper.RuntimeLookup)
 	client.SetRuntimeHelpers(func(ctx context.Context, path string, c machines.Command, g executiongrant.Grant) (hostruntime.PersistentStatus, error) {
 		s, start, d, e := helperCall(observability, ctx, "runtime_start", commandCorrelation(c), func(ctx context.Context) (hostruntime.PersistentStatus, error) {
@@ -555,6 +566,13 @@ func run(args []string) error {
 		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			fmt.Fprintln(os.Stderr, "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation")
+			// Retained progress that only explicit recovery may advance is a
+			// durable local state, not a fault of this process: exiting would
+			// meet it again on every restart until the start limit stopped the
+			// unit, which then could not even receive a revocation.
+			if nodeclient.QualificationRecoveryRequired(err) {
+				fmt.Fprintln(os.Stderr, "Qualification awaiting explicit recovery (node-agent qualification-recover):", errors.Unwrap(err))
+			}
 			err = nil
 		}
 		if err == nil && args[0] == "run" {
@@ -587,7 +605,7 @@ func run(args []string) error {
 		if err != nil && (args[0] != "run" || !nodeclient.Retryable(err)) {
 			return err
 		}
-		wait := 30 * time.Second
+		wait := heartbeatInterval
 		if err != nil {
 			fmt.Fprintln(os.Stderr, "Control plane unavailable; retrying with bounded backoff")
 			wait = backoff

@@ -26,10 +26,33 @@ func HeartbeatAccepted(err error) bool {
 	return errors.As(err, &deferred)
 }
 
-var errQualificationExpired = errors.New("qualification challenge expired; retained progress requires recovery")
+// qualificationRecoveryRequired marks retained qualification progress that
+// only explicit recovery (`node-agent qualification-recover`, RecoverQualification)
+// may advance: the automatic path never reruns, replaces or discards it. It is a
+// local, durable condition rather than a fault of this process, so a restart
+// meets it again unchanged. The service therefore keeps heartbeating (the
+// control plane withholds readiness, and revocation still stops it) instead of
+// exiting into a crash loop that ends at the unit's start limit.
+type qualificationRecoveryRequired struct{ reason string }
+
+func (e *qualificationRecoveryRequired) Error() string { return e.reason }
+
+// QualificationRecoveryRequired reports whether err is (or wraps) retained
+// qualification progress that waits for explicit recovery.
+func QualificationRecoveryRequired(err error) bool {
+	var r *qualificationRecoveryRequired
+	return errors.As(err, &r)
+}
+
+var (
+	errQualificationExpired          = &qualificationRecoveryRequired{"qualification challenge expired; retained progress requires recovery"}
+	errQualificationSmokeFailed      = &qualificationRecoveryRequired{"qualification smoke failed; retained receipt requires recovery"}
+	errQualificationRecoveryPending  = &qualificationRecoveryRequired{"qualification recovery pending; explicit recovery required"}
+	errQualificationPreviousUnsolved = &qualificationRecoveryRequired{"unresolved qualification on previous generation; recovery required"}
+)
 
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || errors.Is(err, errQualificationExpired) {
+	if Retryable(err) || QualificationRecoveryRequired(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
@@ -222,7 +245,7 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		}
 	}
 	if !v.progress.Receipt.ValidQualificationEvidence() {
-		return errors.New("qualification smoke failed; retained receipt requires recovery")
+		return errQualificationSmokeFailed
 	}
 	var a qualificationAccepted
 	if e := c.post(ctx, "/v1/nodes/qualification/result", v.progress.Receipt, &a, true); e != nil {
@@ -244,12 +267,12 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 	}
 	p := c.state.Qualification
 	if p != nil && p.RetirementKey != "" {
-		return nil, false, errors.New("qualification recovery pending; explicit recovery required")
+		return nil, false, errQualificationRecoveryPending
 	}
 	if p != nil {
 		if p.Generation != generation {
 			if p.Started && p.Receipt == nil {
-				return nil, false, errors.New("unresolved qualification on previous generation; recovery required")
+				return nil, false, errQualificationPreviousUnsolved
 			}
 			if e := c.archiveQualification(p, "generation_changed"); e != nil {
 				return nil, false, e

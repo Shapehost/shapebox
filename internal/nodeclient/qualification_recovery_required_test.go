@@ -1,0 +1,420 @@
+package nodeclient
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+)
+
+// failedQualificationReceipt is a clean receipt whose smoke failed: the guest's
+// internet probe (nslookup example.com 1.1.1.1) blipped. Cleanup is verified,
+// so it is retainable evidence of an attempt, but never qualification evidence.
+func failedQualificationReceipt(q qualificationChallenge, g hostruntime.GenerationObservation) hostruntime.Receipt {
+	r := testQualificationReceipt(q, g)
+	r.Success = false
+	r.ErrorCode = "smoke_failed"
+	network := *r.Evidence.Network
+	network.DNS = false
+	network.FailedStage = "dns-allow"
+	r.Evidence.Network = &network
+	return r
+}
+
+// renewalCP is a fake control plane for qualification renewals: challenge,
+// result, status and retirement, with a switchable heartbeat answer.
+type renewalCP struct {
+	t        *testing.T
+	server   *httptest.Server
+	mu       sync.Mutex
+	node     string
+	g        hostruntime.GenerationObservation
+	issued   []qualificationChallenge
+	keys     []string
+	results  []hostruntime.Receipt
+	statuses int
+	retired  map[string]string // challenge ID -> retirement key
+	revoked  bool
+}
+
+func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
+	t.Helper()
+	ca, key, e := nodepki.GenerateCA()
+	if e != nil {
+		t.Fatal(e)
+	}
+	issuer, e := nodepki.LoadIssuer(ca, key)
+	if e != nil {
+		t.Fatal(e)
+	}
+	cp := &renewalCP{t: t, node: "0123456789abcdef0123456789abcdef", g: g, retired: map[string]string{}}
+	cp.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cp.mu.Lock()
+		defer cp.mu.Unlock()
+		if r.URL.Path != "/v1/node-enrollments/redeem" && len(r.TLS.VerifiedChains) == 0 {
+			http.Error(w, "unauthorized", 401)
+			return
+		}
+		if cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem" {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(403)
+			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `"}`))
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/node-enrollments/redeem":
+			var input map[string]string
+			json.NewDecoder(r.Body).Decode(&input)
+			csr, e := nodepki.ParseCSR([]byte(input["csr_pem"]))
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			cert, _, e := issuer.Issue(csr, cp.node, "lab")
+			if e != nil {
+				t.Error(e)
+				return
+			}
+			json.NewEncoder(w).Encode(map[string]string{"node_id": cp.node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		case "/v1/nodes/heartbeat":
+			var input struct {
+				Sequence int64 `json:"sequence"`
+			}
+			json.NewDecoder(r.Body).Decode(&input)
+			json.NewEncoder(w).Encode(map[string]any{"id": cp.node, "sequence": input.Sequence, "state": "Validating", "linux_smoke_current": false})
+		case "/v1/nodes/qualification/challenge":
+			var input map[string]string
+			json.NewDecoder(r.Body).Decode(&input)
+			for i, k := range cp.keys {
+				if k == input["key"] {
+					json.NewEncoder(w).Encode(cp.issued[i])
+					return
+				}
+			}
+			id := strings.Repeat(string(rune('1'+len(cp.issued))), 32)
+			q := qualificationChallenge{ID: id, NodeID: cp.node, Epoch: 1, GenerationSHA256: cp.g.SHA256, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}
+			cp.keys, cp.issued = append(cp.keys, input["key"]), append(cp.issued, q)
+			json.NewEncoder(w).Encode(q)
+		case "/v1/nodes/qualification/result":
+			var receipt hostruntime.Receipt
+			json.NewDecoder(r.Body).Decode(&receipt)
+			cp.results = append(cp.results, receipt)
+			if !receipt.ValidQualificationEvidence() {
+				http.Error(w, "invalid qualification evidence", 409)
+				return
+			}
+			q := cp.issued[len(cp.issued)-1]
+			json.NewEncoder(w).Encode(qualificationAccepted{ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256, ReceiptSHA256: receiptDigest(receipt), AcceptedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(15 * time.Minute), Scope: "linux_smoke_only"})
+		case "/v1/nodes/qualification/status", "/v1/nodes/qualification/retire":
+			var input map[string]any
+			json.NewDecoder(r.Body).Decode(&input)
+			if r.URL.Path == "/v1/nodes/qualification/status" {
+				cp.statuses++
+			}
+			for i, k := range cp.keys {
+				if k != input["key"] {
+					continue
+				}
+				q := cp.issued[i]
+				status := qualificationStatus{Found: true, Challenge: &q}
+				if r.URL.Path == "/v1/nodes/qualification/retire" {
+					if input["challenge_id"] != q.ID {
+						http.Error(w, "challenge mismatch", 409)
+						return
+					}
+					if _, ok := cp.retired[q.ID]; !ok {
+						cp.retired[q.ID] = input["retirement_key"].(string)
+					}
+				}
+				if rk, ok := cp.retired[q.ID]; ok {
+					at := time.Now().UTC()
+					status.RetiredAt, status.RetirementKey = &at, rk
+				}
+				json.NewEncoder(w).Encode(status)
+				return
+			}
+			json.NewEncoder(w).Encode(qualificationStatus{})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(ca)
+	cp.server.TLS = &tls.Config{ClientAuth: tls.VerifyClientCertIfGiven, ClientCAs: roots, MinVersion: tls.VersionTLS13}
+	cp.server.StartTLS()
+	t.Cleanup(cp.server.Close)
+	dir := t.TempDir()
+	write := func(name string, b []byte) string {
+		p := filepath.Join(dir, name)
+		if e := os.WriteFile(p, b, 0600); e != nil {
+			t.Fatal(e)
+		}
+		return p
+	}
+	cfg := Config{ServerURL: cp.server.URL, ServerCAFile: write("server.pem", pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cp.server.Certificate().Raw})), NodeCAFile: write("node.pem", ca), TicketFile: write("ticket", []byte("ticket")), StateDirectory: filepath.Join(dir, "state"), AutoQualification: true, HelperSocket: "/run/test/helper.sock"}
+	return cp, cfg
+}
+
+// A clean failed renewal receipt is retained and waits for explicit recovery.
+// Before the fix, qualify's refusal of it was fatal for `run`, and every
+// restart met the same stored receipt and exited again (the M5 lab02 crash
+// loop). Now the heartbeat is accepted and deferred like an expired challenge:
+// the receipt is never replaced, the smoke never reruns, nothing is submitted
+// as evidence, revocation still stops the node, and qualification-recover
+// retires the attempt so that a fresh qualification can follow.
+func TestFailedRenewalReceiptDefersUntilExplicitRecovery(t *testing.T) {
+	g := testQualificationObservation()
+	cp, cfg := newRenewalCP(t, g)
+	var smokeMu sync.Mutex
+	var smokeIDs []string
+	open := func() *Client {
+		c, e := Open(cfg)
+		if e != nil {
+			t.Fatal(e)
+		}
+		c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
+		c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) { return g, nil }, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
+			smokeMu.Lock()
+			smokeIDs = append(smokeIDs, id)
+			first := len(smokeIDs) == 1
+			smokeMu.Unlock()
+			cp.mu.Lock()
+			q := cp.issued[len(cp.issued)-1]
+			cp.mu.Unlock()
+			if first {
+				return failedQualificationReceipt(q, g), nil
+			}
+			return testQualificationReceipt(q, g), nil
+		})
+		c.SetQualificationLookup(func(context.Context, string, string) (hostruntime.Receipt, bool, error) {
+			t.Error("lookup used although the receipt is retained")
+			return hostruntime.Receipt{}, false, errors.New("unexpected")
+		})
+		return c
+	}
+	smokes := func() int {
+		smokeMu.Lock()
+		defer smokeMu.Unlock()
+		return len(smokeIDs)
+	}
+	c := open()
+	defer func() { c.Close() }()
+	if e := c.EnsureEnrolled(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	// The failing renewal, then restarts: each heartbeat is accepted and
+	// deferred, the same retained receipt answers, and nothing reruns.
+	var retained hostruntime.Receipt
+	for attempt := 0; attempt < 4; attempt++ {
+		e := c.Heartbeat(context.Background())
+		if !HeartbeatAccepted(e) || !QualificationRecoveryRequired(e) || !errors.Is(e, errQualificationSmokeFailed) || Retryable(e) {
+			t.Fatal("failed renewal receipt was not deferred", attempt, e)
+		}
+		p := c.state.Qualification
+		if p == nil || p.Receipt == nil || p.Receipt.Success || !p.Started || p.Accepted != nil {
+			t.Fatal("failed receipt not retained", attempt)
+		}
+		if attempt == 0 {
+			retained = *p.Receipt
+		} else if receiptDigest(*p.Receipt) != receiptDigest(retained) {
+			t.Fatal("retained receipt replaced", attempt)
+		}
+		if attempt%2 == 1 {
+			c.Close()
+			c = open()
+		}
+	}
+	cp.mu.Lock()
+	issued, results := len(cp.issued), len(cp.results)
+	cp.mu.Unlock()
+	if smokes() != 1 || issued != 1 || results != 0 {
+		t.Fatal("failed renewal reran or was submitted", smokes(), issued, results)
+	}
+	// Expiry keeps its own precedence and still defers.
+	p := c.state.Qualification
+	challenge := *p.Challenge
+	p.Challenge.IssuedAt, p.Challenge.ExpiresAt = time.Now().Add(-6*time.Minute), time.Now().Add(-time.Minute)
+	// (qualify directly: Heartbeat would persist the altered challenge.)
+	if e := qualificationHeartbeatError(c.qualify(context.Background(), g.SHA256, false)); !HeartbeatAccepted(e) || !errors.Is(e, errQualificationExpired) {
+		t.Fatal("expired failed renewal", e)
+	}
+	*p.Challenge = challenge
+	// Explicit recovery retires the exact attempt, archives the failed
+	// receipt unchanged and clears progress; it launches nothing.
+	c.Close()
+	c = open()
+	key := c.state.Qualification.Key
+	if e := c.RecoverQualification(context.Background()); e != nil {
+		t.Fatal("recovery of a clean failed receipt", e)
+	}
+	if c.state.Qualification != nil || smokes() != 1 {
+		t.Fatal("recovery left progress or launched a guest")
+	}
+	raw, e := os.ReadFile(filepath.Join(cfg.StateDirectory, "qualification-history", key+".json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var archived qualificationArchive
+	if e = json.Unmarshal(raw, &archived); e != nil || archived.Reason != "explicit_retirement" || archived.Progress.Receipt == nil || receiptDigest(*archived.Progress.Receipt) != receiptDigest(retained) || archived.Progress.Retirement == nil {
+		t.Fatal("failed receipt not archived unchanged", e, archived.Reason)
+	}
+	cp.mu.Lock()
+	if cp.retired[challenge.ID] == "" {
+		t.Error("control plane did not retire the failed challenge")
+	}
+	cp.mu.Unlock()
+	// The next renewal is fresh: a new key, challenge and operation ID.
+	if e = c.Heartbeat(context.Background()); e != nil {
+		t.Fatal("fresh qualification after recovery", e)
+	}
+	if c.state.Qualification == nil || c.state.Qualification.Key == key || c.state.Qualification.Accepted == nil || c.state.Qualification.Challenge.ID == challenge.ID {
+		t.Fatal("recovery did not lead to fresh qualification")
+	}
+	smokeMu.Lock()
+	if len(smokeIDs) != 2 || smokeIDs[0] != challenge.ID || smokeIDs[1] == challenge.ID {
+		t.Fatal("unexpected smoke operations", smokeIDs)
+	}
+	smokeMu.Unlock()
+}
+
+// Revocation is never deferred: a node holding a failed renewal receipt still
+// stops with ErrNodeRevoked (exit 77 in `run`) at its next heartbeat.
+func TestFailedRenewalReceiptStillStopsOnRevocation(t *testing.T) {
+	g := testQualificationObservation()
+	cp, cfg := newRenewalCP(t, g)
+	c, e := Open(cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
+	smokes := 0
+	c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) { return g, nil }, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
+		smokes++
+		cp.mu.Lock()
+		defer cp.mu.Unlock()
+		return failedQualificationReceipt(cp.issued[len(cp.issued)-1], g), nil
+	})
+	if e = c.EnsureEnrolled(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.Heartbeat(context.Background()); !QualificationRecoveryRequired(e) {
+		t.Fatal(e)
+	}
+	cp.mu.Lock()
+	cp.revoked = true
+	cp.mu.Unlock()
+	e = c.Heartbeat(context.Background())
+	if !errors.Is(e, ErrNodeRevoked) || HeartbeatAccepted(e) || QualificationRecoveryRequired(e) {
+		t.Fatal("revocation while awaiting recovery", e)
+	}
+	if _, e = os.Stat(filepath.Join(cfg.StateDirectory, revocationFile)); e != nil {
+		t.Fatal("no revocation marker", e)
+	}
+	if smokes != 1 {
+		t.Fatal("smoke reran", smokes)
+	}
+}
+
+// Every refusal that waits for explicit recovery is deferred; corruption, a
+// changed request and revocation are not.
+func TestQualificationRecoveryRequiredClass(t *testing.T) {
+	g := testQualificationObservation()
+	node := strings.Repeat("2", 32)
+	fresh := func() qualificationChallenge {
+		return qualificationChallenge{ID: strings.Repeat("1", 32), NodeID: node, Epoch: 1, GenerationSHA256: g.SHA256, IssuedAt: time.Now(), ExpiresAt: time.Now().Add(5 * time.Minute)}
+	}
+	noSmoke := func(context.Context, string, string) (hostruntime.Receipt, error) {
+		t.Fatal("relaunched retained work")
+		return hostruntime.Receipt{}, nil
+	}
+	cases := []struct {
+		name       string
+		progress   func() *qualificationProgress
+		generation string
+		want       error
+	}{
+		{"failed receipt", func() *qualificationProgress {
+			q := fresh()
+			r := failedQualificationReceipt(q, g)
+			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true, Receipt: &r}
+		}, g.SHA256, errQualificationSmokeFailed},
+		{"failed receipt expired", func() *qualificationProgress {
+			q := fresh()
+			r := failedQualificationReceipt(q, g)
+			q.IssuedAt, q.ExpiresAt = time.Now().Add(-6*time.Minute), time.Now().Add(-time.Minute)
+			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true, Receipt: &r}
+		}, g.SHA256, errQualificationExpired},
+		{"started expired", func() *qualificationProgress {
+			q := fresh()
+			q.IssuedAt, q.ExpiresAt = time.Now().Add(-6*time.Minute), time.Now().Add(-time.Minute)
+			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true}
+		}, g.SHA256, errQualificationExpired},
+		{"recovery pending", func() *qualificationProgress {
+			q := fresh()
+			return &qualificationProgress{Key: strings.Repeat("3", 32), RetirementKey: strings.Repeat("4", 32), Generation: g.SHA256, Challenge: &q, Started: true}
+		}, g.SHA256, errQualificationRecoveryPending},
+		{"previous generation unresolved", func() *qualificationProgress {
+			q := fresh()
+			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true}
+		}, strings.Repeat("f", 64), errQualificationPreviousUnsolved},
+	}
+	for _, tc := range cases {
+		p := tc.progress()
+		before, _ := json.Marshal(p)
+		c := &Client{state: state{NodeID: node, Qualification: p}, qualificationSmoke: noSmoke}
+		e := qualificationHeartbeatError(c.qualify(context.Background(), tc.generation, false))
+		if !HeartbeatAccepted(e) || !QualificationRecoveryRequired(e) || !errors.Is(e, tc.want) || Retryable(e) {
+			t.Fatal(tc.name, e)
+		}
+		after, _ := json.Marshal(c.state.Qualification)
+		if c.state.Qualification != p || string(before) != string(after) {
+			t.Fatal(tc.name, "retained progress changed")
+		}
+		if e.(*QualificationDeferred).Unwrap().Error() != tc.want.Error() {
+			t.Fatal(tc.name, "message changed")
+		}
+	}
+	// The messages are what operators and the lab journal observer match.
+	for _, m := range []struct {
+		want string
+		err  error
+	}{
+		{"qualification smoke failed; retained receipt requires recovery", errQualificationSmokeFailed},
+		{"qualification challenge expired; retained progress requires recovery", errQualificationExpired},
+		{"qualification recovery pending; explicit recovery required", errQualificationRecoveryPending},
+		{"unresolved qualification on previous generation; recovery required", errQualificationPreviousUnsolved},
+	} {
+		if m.err.Error() != m.want {
+			t.Fatal("message", m.err.Error())
+		}
+	}
+	// Outside the class: invalid persisted progress (corruption), a refused
+	// control-plane request, revocation and plain failures stay fatal.
+	q := fresh()
+	bad := &Client{state: state{NodeID: node, Qualification: &qualificationProgress{Key: "short", Generation: g.SHA256, Challenge: &q}}}
+	if e := qualificationHeartbeatError(bad.qualify(context.Background(), g.SHA256, false)); HeartbeatAccepted(e) || QualificationRecoveryRequired(e) || e == nil {
+		t.Fatal("invalid progress deferred", e)
+	}
+	for _, e := range []error{&RequestError{Status: 409}, ErrNodeRevoked, errors.New("qualification smoke failed; retained receipt requires recovery"), errors.New("qualification history retention required")} {
+		if d := qualificationHeartbeatError(e); HeartbeatAccepted(d) || QualificationRecoveryRequired(d) || d != e {
+			t.Fatal("deferred outside the class", e)
+		}
+	}
+	if !QualificationRecoveryRequired(&QualificationDeferred{cause: errQualificationSmokeFailed}) || QualificationRecoveryRequired(nil) {
+		t.Fatal("predicate")
+	}
+}
