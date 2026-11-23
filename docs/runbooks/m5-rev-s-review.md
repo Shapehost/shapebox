@@ -1009,9 +1009,11 @@ merge was checked against the union closure of E2.
 - **W4″.** H.2 runs right after a renewal (M5-H6(d)), so no prune or smoke
   overlaps the helper restart.
 - **W5″ I.2–I.5.** The prepared transition session defers the prune, so
-  `deferred` lines are expected there. `stagedOwnershipNetworkClaim` (I.5's
-  restore path) now takes the pool lock (20 s cap). Its caller released it
-  just before, and no prune can hold it while the session is prepared.
+  deferral lines are expected there: per renewal a provenance `deferred`
+  line followed by a history `not_run` line (condition 3).
+  `stagedOwnershipNetworkClaim` (I.5's restore path) now takes the pool
+  lock (20 s cap). Its caller released it just before, and no prune can
+  hold it while the session is prepared.
 - **W5″ K.** Collection removes the manifest. After that, A3's captures and
   then their operations may be pruned. Nothing later reads them.
 - **W6 r4.** The drain verifier walks intents only: a lone receipt ends
@@ -1132,6 +1134,17 @@ merge was checked against the union closure of E2.
   with the default flags writes
   `YYYY/MM/DD HH:MM:SS {"version":1,"event":"qualification_retention_incomplete","prune":"provenance|history","outcome":"deferred|busy|not_run|failed","class":"…","consecutive_incomplete":n}`.
   A completed prune writes **nothing** (condition 3).
+  - Both prunes run once per renewal, provenance first
+    (`qualification_lane.go:223-230`). The history prune runs only after a
+    completed provenance prune; otherwise it is recorded as `not_run` (class
+    `capture_prune_incomplete`) without running.
+  - Both prunes check the same in-flight sessions, and the provenance prune
+    checks them first whenever `qualification-provenance/` exists (every
+    installed renewal after the first capture). So a session deferral logs
+    **two** lines per renewal: provenance `deferred`/`in_flight_session`, then
+    history `not_run`/`capture_prune_incomplete`. A history `deferred` line
+    does not occur in the installed flow. Each prune keeps its own
+    `consecutive_incomplete` counter.
 - **Changed counts.** `qualification/operations` and `persistent-network`
   now stay at about 200 entries and about 300 qualification records instead
   of growing. No observer prints them.
@@ -1204,7 +1217,8 @@ and the captured ones. In steady state that is constant.
 2. **A prune that keeps not completing**:
    - `busy`: the lane lock is held, or the pool lock is held for more than
      5 s;
-   - `not_run`: the capture prune did not complete;
+   - `not_run`: the capture prune did not complete (it is also logged on
+     every deferral, after the provenance `deferred` line; E3);
    - `failed`: an unreadable or unexpected record anywhere in the journal,
      capture directory or pool, the recovery fence, or I/O.
 
@@ -1287,7 +1301,7 @@ Earlier reviews recorded the other required runs, and I did not repeat them:
 | ID | Severity | Where | Evidence |
 | --- | --- | --- | --- |
 | R6 | test regression in a pinned lab test, not a release input | `scripts/lab/test_m5_lab02_install.py:809` vs `internal/localhelper/server.go` (#587) | E7 |
-| N3 | note: observation rule (runbook, step 1b) | `qualification_retention_report.go` `record`, `localhelper/qualification_retention_log.go` | E3, E5: completed prunes are silent, `consecutive_incomplete` also counts `deferred`, and lines carry the `log` date prefix |
+| N3 | note: observation rule (runbook, step 1b) | `qualification_retention_report.go` `record`, `localhelper/qualification_retention_log.go` | E3, E5: completed prunes are silent, `consecutive_incomplete` also counts `deferred`, a deferral logs provenance `deferred` then history `not_run`, and lines carry the `log` date prefix |
 | N4 | note: new failure form (runbook stop rows) | `cmd/node-agent/main.go:567-589` | E3: a failed renewal now leaves the unit `active/running` and the node `Validating`, not `failed/failed` |
 
 **R6.** The G3 install test asserts a source string,
@@ -1341,18 +1355,28 @@ Conditions:
      line behind its `YYYY/MM/DD HH:MM:SS ` `log` prefix.
    - **The rule cannot read state from `last_outcome` alone.** A completed
      prune writes no line, so `last_outcome` stays at the last incomplete
-     prune of the boot. For example, W5″'s expected `deferred` lines during
+     prune of the boot. For example, W5″'s expected deferral lines during
      I.2–I.5 would still be the last lines at W6's A.
-   - **The counter.** `consecutive_incomplete` counts `deferred` too, so
-     `busy`/`failed` after a deferral reads ≥ 2 at once.
-   - **The fix.** Each window's A records `lines=`. A stop requires new
-     lines since the previous window's A:
-     - any new `failed`, `busy` or `not_run` line whose count, less the
-       deferrals just before it, is 2 or more;
-     - or new `deferred` lines in two consecutive windows' A while no
-       session was expected;
+   - **A deferral ends in `not_run`, not `deferred`** (E3, "New helper
+     line"). Each deferred renewal logs a provenance `deferred` line and then
+     a history `not_run` line. So the runbook's rule misfires twice: the last
+     line is `not_run`, not `deferred`, and after two deferred renewals the
+     history `not_run` line carries `consecutive_incomplete` 2. The rule as
+     written would stop every expected I.2–I.5 deferral and never see the
+     "expected `deferred`" case.
+   - **The counter.** `consecutive_incomplete` counts `deferred` and
+     `not_run` too, so `busy`/`failed` after a deferral reads ≥ 2 at once.
+   - **The fix.** Each window's A records `lines=`. Read the new lines since
+     the previous window's A per renewal, with the provenance line first. A
+     history `not_run` line right after a provenance line of the same
+     renewal echoes that line and is not a signal of its own (a history
+     `not_run` line always has one). A stop requires:
+     - any new `failed` or `busy` line (either prune) whose count, less the
+       deferral and echo lines just before it, is 2 or more;
+     - or new provenance `deferred` lines in two consecutive windows' A
+       while no session was expected.
 
-     and in every case `captures_total` growing across windows.
+     A `captures_total` that grows across windows is a stop on its own.
    - **Optionally**, the observer can also print the newest line's
      timestamp, so that a stale value is visible.
 
@@ -1386,5 +1410,14 @@ Conditions:
    audit PR. A FAIL or SKIP that differs by name from base (other than
    #587's new tests), and that does not pass a `-count=5` recheck, is a stop
    for the freeze. The approval is conditional on this run.
+   - **Hard gate.** M5-H2 (step 5) does not start until this run is
+     recorded complete with that result. The partial run in E7 does not
+     satisfy it, and neither does the `-count=5` result of #587's review.
+   - **Pending investigation (independent review, 2026-11-23).** A separate
+     investigation of `REV_S3` `internal/hostruntime` failures is open:
+     `TestAssembleTransitionEvidence*` and transfer/transition subtests. It
+     is not recorded here. Its outcome must be read before this condition
+     is closed. A product cause found there is a stop for the freeze, not a
+     flake.
 
 None of these conditions changes a release binary, so `REV_S3` stays frozen.
