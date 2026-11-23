@@ -18,7 +18,9 @@ func TestArguments(t *testing.T) {
 		nil,
 		{"unknown"},
 		{"allowlist"},
-		{"allowlist", "--teardown", "m-b"},
+		{"allowlist", "--teardown", "m-c"},
+		{"plan", "--teardown", "m-b", "--manifest-sha256", sha},
+		{"apply", "--teardown", "m-b"},
 		{"allowlist", "--teardown", "m-a", "--plan-sha256", sha},
 		{"plan", "--teardown", "m-a"},
 		{"plan", "--teardown", "m-a", "--manifest-sha256", sha},
@@ -52,6 +54,24 @@ func TestAllowlistIsStatic(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, out.String())
 		}
+	}
+	out.Reset()
+	if err := run([]string{"allowlist", "--teardown", "m-b"}, &out, nowhere); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"teardown: m-b (docs/reports/m5-lab02-mb3-2026-11-23.md)", "installation: m5-20261122", "/etc/.agents-cloud-recovery-m5-20261122",
+		"/var/lib/agents-cloud/.recovery-m5-20261122/lab-fs", "abandon w5-i2", "1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509",
+		"c510f2919b9093b99abb82f1719450fb0c24ce346cb86281d222f7bf91103ba8", "97a415ff685ac74c70973e1321173744d7e4f1b24287274db9c7a22dff9b58db",
+		"(561 files, 41 dirs, 60389553 bytes)", "exact: lab archive verified in place, not copied: 10 images; special files not copied: 6; removals: exactly 9 files; kept secret-like names: exactly 0",
+		"exact removal: node-identity: /var/lib/agents-cloud/.recovery-m5-20261122/lab-fs/service-agent/identity.json",
+		"exact removal: server-ca-key: /var/lib/.agents-cloud-recovery-m5-20261122/server-ca/ca-key.pem",
+		"/opt/agents-cloud-lab/m5-teardown-20261122/state", "state: /opt/agents-cloud-lab/m5-purge-m5-20261122/state"} {
+		if !strings.Contains(out.String(), want) {
+			t.Fatalf("m-b allowlist output omits %q:\n%s", want, out.String())
+		}
+	}
+	if strings.Contains(out.String(), "m5-20261120") || strings.Count(out.String(), "exact removal: ") != 9 {
+		t.Fatalf("m-b allowlist:\n%s", out.String())
 	}
 	out.Reset()
 	if err := run([]string{"allowlist", "--teardown", "w6"}, &out, nowhere); err != nil {

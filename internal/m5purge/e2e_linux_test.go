@@ -16,8 +16,8 @@ import (
 
 // TestEndToEndOnRealR4Archives runs the purge on teardown states and anchors
 // that r4's own code wrote and applied (internal/m3teardown
-// TestExportM5ArchivesForPurge, both the success path and the abandon
-// mode):
+// TestExportM5ArchivesForPurge: the success path, the W3c abandon mode and
+// the W5 abandon mode in its dead node form, the M-B shape):
 //
 //	d=$(mktemp -d); M5PURGE_EXPORT=$d go test -run TestExportM5ArchivesForPurge ./internal/m3teardown && \
 //	  M5PURGE_EXPORT=$d go test -run TestEndToEnd ./internal/m5purge
@@ -25,14 +25,18 @@ import (
 // It checks that r4's archive layout is the one the purge derives (the lab
 // archive digest, the renamed trees, the anchors), that exactly the
 // allowlisted secrets are removed and every other path is unchanged, and
-// that the lab copy's identity.json is among them.
+// that the lab copy's identity.json is among them. The M-B shape is bound
+// with MB's own exact rows re-read for the export (its removal set and kept
+// names verbatim: r4's W5 fixture is the m5-20261122 installation; the lab
+// exceptions from the export's receipt, whose bytes are the fixture's), so
+// r4's real W5 archive layout derives exactly the reviewed removal set.
 func TestEndToEndOnRealR4Archives(t *testing.T) {
 	dir := os.Getenv("M5PURGE_EXPORT")
 	if dir == "" {
 		t.Skip("M5PURGE_EXPORT not set")
 	}
 	t.Cleanup(func() { m3teardown.Use(m3teardown.Current) })
-	for _, mode := range []string{"success", "abandon"} {
+	for _, mode := range []string{"success", "abandon", "abandon-w5-dead"} {
 		t.Run(mode, func(t *testing.T) {
 			raw, err := os.ReadFile(filepath.Join(dir, mode+".json"))
 			if err != nil {
@@ -55,6 +59,34 @@ func TestEndToEndOnRealR4Archives(t *testing.T) {
 			td := &Teardown{Name: "export-" + mode, Report: "r4 fixture", Install: &in, Abandon: b.Abandon, ManifestSHA256: b.ManifestSHA256,
 				ReceiptSHA256: b.ReceiptSHA256, JournalSHA256: b.JournalSHA256, DumpSHA256: b.DumpSHA256, Archived: b.Archived,
 				LabArchive: LabArchive{SHA256: b.LabArchive.InventorySHA256, Files: b.LabArchive.Files, Dirs: b.LabArchive.Dirs, Bytes: b.LabArchive.Bytes}}
+			if mode == "abandon-w5-dead" {
+				if in.Name != MB.Archive() || b.Abandon != MB.Abandon || len(b.Archived) != len(MB.Archived) {
+					t.Fatalf("the W5 export is not the M-B installation: %s %s %d", in.Name, b.Abandon, len(b.Archived))
+				}
+				for target := range MB.Archived {
+					if _, ok := b.Archived[target]; !ok {
+						t.Fatalf("r4's W5 archive lacks the bound target %s", target)
+					}
+				}
+				var want []string
+				for _, sp := range MB.Exact.SpecialFiles {
+					want = append(want, sp.Path)
+				}
+				var got []string
+				for _, sp := range b.LabArchive.SpecialNotCopied {
+					got = append(got, sp.Path)
+				}
+				if len(b.LabArchive.VerifiedInPlace) != len(MB.Exact.VerifiedInPlace) || len(got) == 0 {
+					t.Fatalf("r4's W5 lab exceptions: %d verified, specials %v (M-B: %v)", len(b.LabArchive.VerifiedInPlace), got, want)
+				}
+				for k := range MB.Exact.VerifiedInPlace {
+					if _, ok := b.LabArchive.VerifiedInPlace[k]; !ok && !strings.HasPrefix(k, "linux-images/") {
+						t.Fatalf("r4's W5 archive did not verify %s in place", k)
+					}
+				}
+				td.Exact = &Exact{VerifiedInPlace: b.LabArchive.VerifiedInPlace, SpecialFiles: b.LabArchive.SpecialNotCopied,
+					Removals: MB.Exact.Removals, KeptSecretLike: MB.Exact.KeptSecretLike}
+			}
 			f := &fixture{t: t, host: Identity{m3teardown.Hostname, m3teardown.VMUUID, in.BootID}, fstype: map[string]int64{}, in: &in}
 			f.env = testEnv(filepath.Join(dir, mode), f)
 			f.env.Teardown = td

@@ -11,8 +11,10 @@ import (
 
 // TestExportM5ArchivesForPurge runs only when M5PURGE_EXPORT names a
 // directory (internal/m5purge's end-to-end test). It applies r4 to this
-// package's own M5 fixtures, the success path and the abandon mode (revoked,
-// drop), and renames each applied root, inodes intact, to
+// package's own M5 fixtures, the success path, the abandon mode (W3c,
+// revoked, drop) and the W5 abandon mode in its dead node form (the M-B
+// shape: handoff stage, exact delivery stage, CP-only revoke), and renames
+// each applied root, inodes intact, to
 // $M5PURGE_EXPORT/<mode>, with <mode>.json holding what the purge binds: the
 // fixture's Installation and the values a teardown report gives (manifest,
 // receipt file, journal, dump, lab archive, archived inventories). So the
@@ -23,7 +25,7 @@ func TestExportM5ArchivesForPurge(t *testing.T) {
 	if dir == "" {
 		t.Skip("M5PURGE_EXPORT not set")
 	}
-	for _, mode := range []string{"success", "abandon"} {
+	for _, mode := range []string{"success", "abandon", "abandon-w5-dead"} {
 		t.Run(mode, func(t *testing.T) {
 			// The package's TestMain runs every test once per M3
 			// installation; the M5 fixtures select their own, so one
@@ -35,12 +37,18 @@ func TestExportM5ArchivesForPurge(t *testing.T) {
 			var sha string
 			var r *Receipt
 			var err error
-			if mode == "abandon" {
-				af := newM5AbandonFixture(t)
+			switch mode {
+			case "abandon", "abandon-w5-dead":
+				af := (*m5AbandonFixture)(nil)
+				if mode == "abandon" {
+					af = newM5AbandonFixture(t)
+				} else {
+					af = newDeadNodeFixture(t)
+				}
 				sha = af.mustPlanAbandon()
 				r, err = af.apply(sha)
 				env = af.env
-			} else {
+			default:
 				mf := newM5Fixture(t)
 				sha = mf.mustPlan()
 				r, err = mf.apply(sha)

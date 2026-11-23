@@ -2,8 +2,9 @@
 # (lab-m5-purge) for the archived secrets of one completed r4 M5 teardown
 # (docs/runbooks/m5-lab02-installed-transition.md, "M5-H9: purge of the
 # archived secrets"). Prepend:
-#   TEARDOWN=m-a  the M-A abandon teardown (anchors m5-20261120); w6 is pending
-#                 until its pin PR binds the W6 teardown
+#   TEARDOWN=m-a  the M-A abandon teardown (anchors m5-20261120)
+#   TEARDOWN=m-b  the M-B abandon teardown (anchors m5-20261122); w6 is
+#                 pending until its pin PR binds the W6 teardown
 #   WHAT=dirs     create root 0700 .../m5-purge-<archive> and its purge-r1/;
 #                 refuses an existing stage, and refuses unless the teardown
 #                 receipt exists
@@ -13,8 +14,9 @@ set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${TEARDOWN-}" in
 m-a) ARCHIVE=m5-20261120; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261120/state ;;
+m-b) ARCHIVE=m5-20261122; TSTATE=/opt/agents-cloud-lab/m5-teardown-20261122/state ;;
 w6) refuse 'the W6 teardown binding is pending (its pin PR fills it after M.6)' ;;
-*) refuse 'TEARDOWN must be prepended as m-a or w6' ;;
+*) refuse 'TEARDOWN must be prepended as m-a, m-b or w6' ;;
 esac
 case "${WHAT-}" in dirs|binary) ;; *) refuse 'WHAT must be prepended as dirs or binary' ;; esac
 [ "$(id -u)" = 0 ] || refuse 'run as root'
@@ -23,7 +25,7 @@ case "${WHAT-}" in dirs|binary) ;; *) refuse 'WHAT must be prepended as dirs or 
 S=/opt/agents-cloud-lab/m5-purge-$ARCHIVE
 B=$S/purge-r1/lab-m5-purge
 # The SHA-256 of lab-m5-purge built twice from this tool's merge commit.
-PURGE_SHA='6a4a30ca15ce2461228daa459d9044b79688acfde9e05ae3e3d49963e2c7102a'
+PURGE_SHA='<pinned at merge>'
 set -e
 umask 077
 case "$WHAT" in

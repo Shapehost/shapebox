@@ -19,14 +19,14 @@ import (
 )
 
 var modes = []struct {
-	name    string
-	abandon bool
-}{{"abandon", true}, {"success", false}}
+	name string
+	mode fixtureMode
+}{{"abandon", modeAbandon}, {"abandon-w5", modeW5}, {"success", modeSuccess}}
 
 func TestPlanApplyRemovesExactlyTheRecordedSecrets(t *testing.T) {
 	for _, md := range modes {
 		t.Run(md.name, func(t *testing.T) {
-			f := newFixture(t, md.abandon)
+			f := newFixtureMode(t, md.mode)
 			want := expected(f.in)
 			before := f.snapshot()
 			sha, p := f.mustPlan()
@@ -297,7 +297,7 @@ func TestTamperingBeforePlanRefuses(t *testing.T) {
 				if tc.after {
 					t.Skip("plan records this state; a change is only observable after plan")
 				}
-				f := newFixture(t, md.abandon)
+				f := newFixtureMode(t, md.mode)
 				if tc.do == nil {
 					defer exclusiveLock(t, f.p(f.td().TeardownState()+"/"+teardownLock))()
 				} else {
@@ -322,7 +322,7 @@ func TestTamperingBetweenPlanAndApplyRefuses(t *testing.T) {
 	for _, md := range modes {
 		for _, tc := range tamperCases {
 			t.Run(md.name+"/"+tc.name, func(t *testing.T) {
-				f := newFixture(t, md.abandon)
+				f := newFixtureMode(t, md.mode)
 				sha, _ := f.mustPlan()
 				if tc.do == nil {
 					defer exclusiveLock(t, f.p(f.td().TeardownState()+"/"+teardownLock))()
@@ -927,7 +927,7 @@ func TestKeptFileChangedDuringApplyRefuses(t *testing.T) {
 // reach exactly the clean result.
 func TestCrashResume(t *testing.T) {
 	for _, md := range modes {
-		clean := newFixture(t, md.abandon)
+		clean := newFixtureMode(t, md.mode)
 		want := expected(clean.in)
 		csha, _ := clean.mustPlan()
 		cleanBefore := clean.snapshot()
@@ -940,7 +940,7 @@ func TestCrashResume(t *testing.T) {
 		for _, idx := range []int{0, 4, 9, len(want) - 1} {
 			for _, pt := range points {
 				t.Run(fmt.Sprintf("%s/%s:%d", md.name, pt, idx), func(t *testing.T) {
-					f := newFixture(t, md.abandon)
+					f := newFixtureMode(t, md.mode)
 					sha, _ := f.mustPlan()
 					before := f.snapshot()
 					point := fmt.Sprintf("%s:%d", pt, idx)

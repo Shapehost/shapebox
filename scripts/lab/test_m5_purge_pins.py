@@ -29,7 +29,7 @@ LAB = Path(__file__).resolve().parent
 ROOT = LAB.parents[1]
 RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 
-AWAITING = False
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 BINARY_ROW = 'purge binary `lab-m5-purge`'
 FILES = ('scripts/lab/m5_lab02_purge/purge-stage.sh', 'scripts/lab/m5_lab02_purge/purge-run.sh',
