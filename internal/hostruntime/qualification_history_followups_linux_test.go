@@ -161,7 +161,7 @@ func TestRunQualificationReportsIncompleteRetention(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	stop := errors.New("stop")
 	execute := func(context.Context, Profile, string, PolicyObserver) (Receipt, error) { return Receipt{}, stop }
 	n := 900

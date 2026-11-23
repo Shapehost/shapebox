@@ -579,7 +579,7 @@ func historyLongRun(t *testing.T, n int) (journal, pool, captures int) {
 	t.Cleanup(func() { qualificationHistoryClock = func() time.Time { return time.Now().UTC() } })
 	tenant := strings.Repeat("a1", 16)
 	h.allocation(t, historyClaim(tenant, "ac-persistent-"+tenant, 2, base), false)
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	for i := 0; i < n; i++ {
 		at := base.Add(time.Duration(i) * retentionStep)
 		clock = at
@@ -728,7 +728,7 @@ func TestRunQualificationPrunesHistoryBeforeTheRun(t *testing.T) {
 	for i := 0; i < 40; i++ {
 		h.op(t, retentionID(i), base.Add(time.Duration(i)*retentionStep), true)
 	}
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	stop := errors.New("stop")
 	seen := 0
 	execute := func(context.Context, Profile, string, PolicyObserver) (Receipt, error) {
@@ -826,7 +826,7 @@ func TestRunQualificationDefersHistoryPruneWithoutCaptureDirectory(t *testing.T)
 	for i := 0; i < 40; i++ {
 		h.op(t, retentionID(i), base.Add(time.Duration(i)*retentionStep), true)
 	}
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	stop := errors.New("stop")
 	execute := func(context.Context, Profile, string, PolicyObserver) (Receipt, error) { return Receipt{}, stop }
 	f.mu.Lock()

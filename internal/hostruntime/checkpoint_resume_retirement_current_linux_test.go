@@ -242,7 +242,7 @@ func TestCurrentRetirementPublicEntryRequiresResourceContext(t *testing.T) {
 	now := time.Now().UTC()
 	q := CheckpointResumeRetirementPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
 	observed := false
-	_, err := f.PrepareCheckpointResumeRetirementWithProvenance(context.Background(), q, a.public, func(context.Context) (string, error) { observed = true; return "policy", nil })
+	_, err := f.PrepareCheckpointResumeRetirementWithProvenance(context.Background(), q, a.public, func(context.Context, string) (string, error) { observed = true; return "policy", nil })
 	if err == nil || observed || len(f.resumeRetirementSessions) != 0 {
 		t.Fatal("missing helper resource context proceeded", err)
 	}

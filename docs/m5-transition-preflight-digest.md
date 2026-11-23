@@ -1,7 +1,9 @@
 # M5 W5 I.2 refusal: the handoff re-pins the preflight digest (diagnosis and fix design)
 
-Status: **design only.** This note and two tests are the whole change. The
-product fix is not in it.
+Status: **fix (b′) implemented** (§6). §§1–5 are the diagnosis and option
+analysis as written for the decision below (PR #583); §6 is the implemented
+contract. The localhelper known-defect test of §2.4 is now an ordinary passing
+test (no skip); no test depends on `AGENTS_CLOUD_KNOWN_DEFECTS` for this case.
 
 **Decision (2026-11-23): the user chose (b′).** The product contract is the
 self-relative preflight digest of §4: a node-agent artifact that is exactly
@@ -9,7 +11,7 @@ the running helper's own pin (`/opt/agents-cloud-services/releases/<H>/node-agen
 sha256 `<H>`, with `H` = `HelperSHA256`) is hashed as a fixed `self` marker,
 and any other pin is hashed literally (preimage version 2). The validator, the
 CP, the node CLI, the launch command and `reboot_v3` do not change, and the
-diff's strict equality stays. A separate PR implements it. Options (a), (a′), (b), (c) and (d) are not
+diff's strict equality stays. §6 implements it. Options (a), (a′), (b), (c) and (d) are not
 pursued; (c) is not used as a workaround on the current install. Because the
 diff keeps requiring an equal digest, the I.2 assembly's refusal of a drifted
 digest is now the intended behaviour, so the hostruntime test of §2.4 is a
@@ -126,8 +128,11 @@ not in the non-private evidence.
 The author's open question is answered: `ProfileSHA256` does not change.
 Neither does any other field.
 
-### 2.4 Reproduction tests (this PR)
+### 2.4 Reproduction tests (PR #583)
 
+Since the (b′) fix the localhelper test is an ordinary test without a skip
+gate, renamed `TestW4HandoffSelfRepinPassesTransitionDiff` (§6.4); the
+hostruntime refusal test is unchanged. As written for #583:
 The localhelper test asserts the intended outcome. While the defect is
 present, it **skips** with `KNOWN DEFECT m5-w5-i2-preflight-repin`. With
 `AGENTS_CLOUD_KNOWN_DEFECTS=fail`, it **fails**. The repo had no known-defect
@@ -337,4 +342,120 @@ refuse that configuration, because the stale pin is not self. So choose (c)
 only as the contract, not as a workaround. The lane-journal ceiling (≈
 2026-12-02 22:19Z) allows it.
 
-Not done here: the product fix, any lab action, `docs/implementation-tracker.md`.
+## 6. The implemented contract (b′)
+
+### 6.1 Rule
+
+`installer.PreflightPolicyDigest(config, snapshot, runningHelperSHA256)`
+(`internal/installer/policy_digest.go`; the helper's `localhelper/policy.go`
+calls it) hashes preimage **version 2**:
+
+```
+{version: 2, node_agent: "self" | "literal" | "none", config, machine_id_hash,
+ os_id, os_version, architecture, kernel, filesystem, mount_id, data_device,
+ data_inode, controllers}
+```
+
+`config` is the loaded `installer.Config` as before, except that a **self pin**
+is replaced in place (same index) by `{kind: "node-agent", path: "self",
+sha256: "self"}`. A literal pin's path is a clean absolute path and its digest
+lowercase hex (`installer.normalize`), so neither can be spelled `self`, and
+`node_agent` says which spelling was used.
+
+A node-agent artifact is the self pin **only if every one** of these holds:
+
+1. `runningHelperSHA256` is a 64-character lowercase hex digest. It is the
+   `HelperSHA256` of the generation the digest is recorded in:
+   `hostruntime.policyGeneration` now observes the host generation first and
+   passes `g.HelperSHA256` (the hash of `/proc/self/exe`) to the observer
+   (`PolicyObserver func(ctx, helperSHA256)`). There is no second reading of the
+   executable. Otherwise: **error, no digest**.
+2. The config has exactly one artifact of kind `node-agent` (byte-exact kind;
+   `LoadConfig` already refuses duplicate kinds). More than one: **error**.
+   None: `node_agent: "none"`, nothing is marked.
+3. Its `sha256` is byte-equal to `runningHelperSHA256`, **and** its `path` is
+   byte-equal to `/opt/agents-cloud-services/releases/<runningHelperSHA256>/node-agent`
+   (`installer.SelfNodeAgentPath`, the split-service release path that
+   `resource_envelope_linux.go:95` binds the node process to). No cleaning,
+   case folding or symlink resolution: `//`, `/./`, a trailing slash, another
+   release root (for example `/opt/agents-cloud-node/releases/…`), another file
+   name or another release directory are literal pins.
+4. The snapshot holds **exactly one** `node-agent` observation, and it has
+   that path and that digest. `installer.Observe` records an observation only
+   after `safePath` (no symlink in any path component, a regular file, no
+   group/other-writable component) and a successful hash; a mismatch is also a
+   `Blocked` finding, which refuses the digest anyway. A pin spelled like the
+   self pin without that exact observation (none, two, another path, another
+   hash) is an **error, never a literal**.
+
+Every other node-agent pin (stale, foreign, wrong path or hash) is hashed
+literally, so it still changes the digest relative to the self pin.
+
+### 6.2 What does not change
+
+`ValidateCheckpointTransitionDiff` (and its strict-equality test
+`checkpoint_transition_test.go:96`), the CP (I.3), the node CLI, the launch
+check and `reboot_v3`'s `rebootGenerationComparable` are unchanged. A self
+re-pin A→B is invisible to the digest, but `HelperSHA256`, `Artifacts.Helper`
+and the envelope's node executable still change A→B, and the diff still
+requires exactly the policy's source and target helpers.
+
+### 6.3 One-time digest break
+
+No version 2 digest equals a version 1 digest. Every generation recorded by
+the first version 2 helper differs from the previous helper's generations in
+the preflight digest as well as in `HelperSHA256`. A helper change already
+replaces the generation everywhere else, so the break is visible only where
+the helper digest is the allowed difference:
+
+- checkpoints **retained across the upgrade** to the first version 2 helper
+  cannot be transitioned (I.2/I.3/launch refuse a version 1 source capture
+  against a version 2 target). Today that is lab02's `c7fdb796`, captured by
+  A2 (REV_S2, version 1): it cannot be carried to any version 2 helper, which
+  is why §5 requires a fresh install under `REV_S3`;
+- a version 3 reboot generation set (design only) mixing a version 1 and a
+  version 2 generation is `divergent`.
+
+No durable record is rewritten: captures, acceptances, CP qualification rows,
+checkpoint ownership and retirement/disposal receipts keep their values.
+Operator wording: [upgrade limits](operator/upgrade.md#rollback-limits).
+
+### 6.4 Tests
+
+- `internal/installer/policy_digest_test.go`: the self rule (A→B keeps the
+  digest; no-pin is helper-independent), every non-self form changes it,
+  every other input is still bound, fail-closed errors (helper digest
+  missing/uppercase/short/non-hex, two node-agent artifacts, self pin
+  unobserved/observed twice/elsewhere/other hash, blocked finding), and the
+  input is not rewritten.
+- `internal/localhelper/transition_preflight_repin_test.go`: the W4 bytes
+  (`249d8f64…`/`8b69db50…`) through `LoadConfig`, the helper's digest and the
+  W5 policy `a74a8f5b…`: the self re-pin passes the diff
+  (`TestW4HandoffSelfRepinPassesTransitionDiff`; version 2 digest
+  `c242fd58…`); a stale or foreign pin is refused; the helper change stays
+  gated by the exact pair (other target, other source, reversed pair, a third
+  self release, no helper change); version 1 (`d0b945bf…`, `46c4e86a…`, a
+  frozen copy of the REV_S2 preimage) never equals version 2, and a version 1
+  source with a version 2 target is refused.
+- `internal/hostruntime/checkpoint_transition_self_preflight_linux_test.go`
+  (`TestAssembleTransitionEvidenceSelfRelativePreflight`): the real I.2
+  assembly over protected signed captures whose digests are the real version 2
+  digests: an epoch-3 self re-pinned renewal assembles and passes the diff;
+  stale and foreign pins return `ErrRecoveryRequired`.
+- Unchanged and still passing, the strict rule (b′) relies on:
+  `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift`,
+  `TestCheckpointTransitionValidDigestDrift` and
+  `TestCheckpointTransitionEveryGenerationField`.
+- `internal/hostruntime/reboot_v3_preflight_test.go`: an A/B set of self
+  re-pinned generations is valid (and binds its lane); stale, foreign and
+  version 1 members are `divergent`.
+- `internal/hostruntime/policy_test.go`: the observer receives exactly the
+  generation's helper digest, only after a valid generation.
+
+The hostruntime tests reach the real digest through
+`preflight_digest_bridge_test.go` (package `hostruntime_test`): `installer`
+imports `nodeclient`, which imports `hostruntime`, so an in-package test cannot
+import it.
+
+Not done here: any lab action, the `REV_S3` re-freeze and its pins,
+`docs/implementation-tracker.md`.

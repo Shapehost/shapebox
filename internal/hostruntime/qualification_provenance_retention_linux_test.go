@@ -713,7 +713,7 @@ func TestRunQualificationPrunesBeforeTheNextCapture(t *testing.T) {
 	for i := 0; i < qualificationProvenanceMaxRecords; i++ {
 		r.capture(t, retentionID(i), at.Add(time.Duration(i)*retentionStep))
 	}
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	stop := errors.New("stop after observing the directory")
 	seen := -1
 	execute := func(context.Context, Profile, string, PolicyObserver) (Receipt, error) {

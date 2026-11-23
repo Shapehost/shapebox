@@ -97,7 +97,7 @@ supported; unknown fields or future versions fail closed.
 | Qualification lane | Explicitly mapped to the same protected fleet owner; fresh actual lane qualification, never substituted for the root identity |
 | Helper executable and helper-dependent artifact/envelope executable fields | Only exact old/new digests covered by a reviewed administrator policy; no arbitrary wildcard/version-range approval |
 | Delegated helper cgroup device/inode | May change only with exact recorded old identity, verified old-runtime fencing and actual new delegated hierarchy/controller/limit/ownership validation |
-| Preflight policy, envelope limits, isolation policy, network mode | Unchanged in this first policy; helper-dependent digest subfields may change only where explicitly enumerated and all other fields remain equal |
+| Preflight policy, envelope limits, isolation policy, network mode | Unchanged in this first policy; helper-dependent digest subfields may change only where explicitly enumerated and all other fields remain equal. The one enumerated subfield is the preflight node-agent pin: the version 2 preflight digest hashes a pin that is exactly the running helper's own release as a fixed `self` marker, so a self re-pin A→B keeps the digest while `HelperSHA256` A→B stays gated by the exact policy pair ([preflight digest](m5-transition-preflight-digest.md#6-the-implemented-contract-b)) |
 
 A helper upgrade policy identifies the old/new binary digests, audited snapshot
 load, journal interpretation, prepare-before-start, fencing and readiness
