@@ -271,7 +271,7 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 		cgFile.Close()
 		return nil, e
 	}
-	if e = s.prepareOwnership(commandSHA, cgFile); e != nil {
+	if e = s.prepareOwnership(ctx, commandSHA, cgFile); e != nil {
 		cgFile.Close()
 		return nil, e
 	}

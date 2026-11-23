@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -115,7 +116,7 @@ func ownershipProcObject(path string, flags int) (ObjectIdentity, unix.Stat_t, e
 	return ownershipObjectFD(fd)
 }
 
-func (s *persistentSession) prepareOwnership(commandSHA string, cgroupFD *os.File) error {
+func (s *persistentSession) prepareOwnership(ctx context.Context, commandSHA string, cgroupFD *os.File) error {
 	if os.Geteuid() != 0 || s.jailfd < 0 || cgroupFD == nil || !digestPattern.MatchString(commandSHA) {
 		return ErrRecoveryRequired
 	}
@@ -184,7 +185,7 @@ func (s *persistentSession) prepareOwnership(commandSHA string, cgroupFD *os.Fil
 	if e != nil {
 		return e
 	}
-	networkHash, e := s.ownershipNetworkClaim()
+	networkHash, e := s.ownershipNetworkClaim(ctx)
 	if e != nil {
 		return e
 	}
@@ -268,9 +269,9 @@ func (s *persistentSession) recordLaunchedOwnership() error {
 	return ownershipPIDAlive(s.pidfd)
 }
 
-func (s *persistentSession) ownershipNetworkClaim() (string, error) {
+func (s *persistentSession) ownershipNetworkClaim(ctx context.Context) (string, error) {
 	if s.restoreNetworkStage != nil {
-		return s.stagedOwnershipNetworkClaim()
+		return s.stagedOwnershipNetworkClaim(ctx)
 	}
 	if persistentNetworkMode(s.p) == "isolated_no_nic" {
 		if s.network != nil {

@@ -132,10 +132,12 @@ func TestQualificationHistoryVictimsBoundedOverLongRun(t *testing.T) {
 }
 
 // A lone receipt (a history prune's committed midpoint) is complete
-// evidence: lookup returns it, Run replays it without relaunching, and Fence
-// refuses it. An intent without its receipt still fails every scan.
+// evidence in the qualification lane journal: lookup returns it, Run replays
+// it without relaunching, Fence refuses it, and the lane's clean check
+// passes. An intent without its receipt still fails every scan.
 func TestJournalLoneReceiptIsCompleteEvidence(t *testing.T) {
 	p, f := fixture(t)
+	p.qualificationNetwork = true
 	r, err := run(context.Background(), p, testID, f, fixedGeneration)
 	if err != nil || !r.Success {
 		t.Fatal(r, err)
@@ -144,7 +146,7 @@ func TestJournalLoneReceiptIsCompleteEvidence(t *testing.T) {
 	if err = os.Remove(filepath.Join(dir, testID+".intent.json")); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := scanJournal(context.Background(), dir, false, true)
+	journal, err := scanJournal(context.Background(), dir, false, true, laneJournal)
 	if err != nil || !journal.Retiring[testID] || !reflect.DeepEqual(journal.Receipts[testID], r) {
 		t.Fatal("lone receipt", err)
 	}
@@ -157,12 +159,55 @@ func TestJournalLoneReceiptIsCompleteEvidence(t *testing.T) {
 	if _, err = fence(context.Background(), p, testID, func(Profile) error { return nil }); !errors.Is(err, ErrOperationConflict) {
 		t.Fatal("fence of a completed operation", err)
 	}
+	if err = laneJournalClean(context.Background(), p); err != nil {
+		t.Fatal("lane clean check", err)
+	}
 	// The other half stays refused.
 	other := fmt.Sprintf("%032x", 7)
 	if err = writeExclusive(dir, other+".intent.json", intent{OperationID: other, ProfileSHA256: r.ProfileSHA256, StartedAt: time.Now().UTC(), GenerationSHA256: r.GenerationSHA256}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = scanJournal(context.Background(), dir, false, true); !errors.Is(err, ErrRecoveryRequired) {
+	if _, err = scanJournal(context.Background(), dir, false, true, laneJournal); !errors.Is(err, ErrRecoveryRequired) {
 		t.Fatal("unfinished intent accepted", err)
+	}
+}
+
+// Only the lane journal accepts a lone receipt: no prune edits a standalone
+// smoke journal or the legacy root journal, so a receipt without its intent
+// there is damage. Every reader of such a journal refuses it, exactly as
+// before history retention, and Run does not relaunch over it.
+func TestJournalLoneReceiptRefusedOutsideTheLane(t *testing.T) {
+	p, f := fixture(t)
+	r, err := run(context.Background(), p, testID, f, fixedGeneration)
+	if err != nil || !r.Success {
+		t.Fatal(r, err)
+	}
+	dir := filepath.Join(p.Workspace, "operations")
+	if err = os.Remove(filepath.Join(dir, testID+".intent.json")); err != nil {
+		t.Fatal(err)
+	}
+	if journalScopeOf(p) != smokeJournal {
+		t.Fatal("a profile without the lane marker scanned as the lane")
+	}
+	for _, durable := range []bool{false, true} {
+		if _, err = scanJournal(context.Background(), dir, false, durable, smokeJournal); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("smoke journal accepted a lone receipt", durable, err)
+		}
+	}
+	if _, err = lookup(context.Background(), p, testID); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("lookup", err)
+	}
+	if _, err = run(context.Background(), p, testID, f, fixedGeneration); !errors.Is(err, ErrRecoveryRequired) || f.calls != 1 {
+		t.Fatal("run over a lone receipt", err, f.calls)
+	}
+	if _, err = fence(context.Background(), p, testID, func(Profile) error { return nil }); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("fence", err)
+	}
+	if err = laneJournalClean(context.Background(), p); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("legacy clean check", err)
+	}
+	// The same tree read as the lane journal is the prune's midpoint.
+	if _, err = scanJournal(context.Background(), dir, false, true, laneJournal); err != nil {
+		t.Fatal("lane scan", err)
 	}
 }

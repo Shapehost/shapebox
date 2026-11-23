@@ -42,7 +42,7 @@ func (s *persistentSession) CheckpointNetwork(ctx context.Context) (*checkpoint.
 	if s.network == nil || !s.evidence.NetworkRebind || !persistentNetworkPassed(s.evidence.Network) {
 		return nil, ErrRecoveryRequired
 	}
-	if _, e := s.ownershipNetworkClaim(); e != nil {
+	if _, e := s.ownershipNetworkClaim(ctx); e != nil {
 		return nil, e
 	}
 	cfg, e := s.network.checkpointGuestConfig(ctx)
@@ -110,13 +110,27 @@ func (s *persistentSession) activateCheckpointNetwork(ctx context.Context, ready
 
 // Decode a pinned staged claim without changing phase. Both staged and active
 // records contain the same immutable payload, so prepared ownership stays valid.
-func (s *persistentSession) stagedOwnershipNetworkClaim() (string, error) {
+//
+// It reads the whole pool, outside f.mu (a restore launch and a checkpoint
+// capture run without it), so it takes the shared pool lock like every other
+// in-process pool reader: the qualification history prune removes released
+// qualification records under that lock, and an unlocked read could see one
+// vanish between the listing and its read and refuse the restore. Lock order
+// n.mu -> pool, as in Setup and Close. No caller holds the pool lock here:
+// the restore path took and released it in SetupForRestorePreferringFreshSlot
+// just before, and checkpoint capture never takes it.
+func (s *persistentSession) stagedOwnershipNetworkClaim(ctx context.Context) (string, error) {
 	if s.restoreNetworkStage == nil || s.network == nil {
 		return "", ErrRecoveryRequired
 	}
 	n := s.network
 	n.mu.Lock()
 	defer n.mu.Unlock()
+	lock, e := poolLock(ctx)
+	if e != nil {
+		return "", e
+	}
+	defer lock.Close()
 	entries, e := readPool(s.p.networkWorkspace)
 	if e != nil {
 		return "", e

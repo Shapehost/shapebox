@@ -334,6 +334,17 @@ func (n *PersistentNetwork) closeRestoreGate(ctx context.Context) error {
 
 // VerifyReleasedPersistentNetworkHistory validates all journal phases. Kernel
 // absence must be checked separately by the forwarding owner before restoration.
+//
+// It is the only pool reader that does not take the pool lock: the service
+// installer's drain verifier calls it from its own process, and taking the
+// lock would create the helper's /run lock file. That is safe for the history
+// prune. The prune only removes records, released ones last, so a read racing
+// it can lose a file between the listing and its read (an error) or see a
+// set with a removed released record (an unreleased allocation, refused). It
+// can never pass a state that did not exist. And the drain verifier runs only
+// with the runtime drained or under the recovery helper, neither of which
+// runs a qualification lane. Every state an interrupted prune leaves, with
+// every allocation released, passes.
 func VerifyReleasedPersistentNetworkHistory(workspace string) error {
 	entries, e := readPool(workspace)
 	if e != nil {

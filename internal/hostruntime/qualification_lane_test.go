@@ -18,6 +18,8 @@ func laneTestFleet(t *testing.T) *PersistentFleet {
 	f.ctx, f.cancel = context.WithCancel(context.Background())
 	p := f.p
 	p.Workspace = filepath.Join(f.p.Workspace, "qualification")
+	// As qualificationLaneProfile marks every production lane profile.
+	p.qualificationNetwork = true
 	if e := os.Mkdir(p.Workspace, 0700); e != nil {
 		t.Fatal(e)
 	}

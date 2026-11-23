@@ -4,6 +4,7 @@ package hostruntime
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"time"
@@ -40,9 +41,12 @@ func sameQualificationHistoryDir(fd int, path string) error {
 // (qualificationHistoryVictims) from the lane journal and their released
 // qualification allocations from the shared network pool.
 //
-// It holds the lane workspace's exclusion lock (as Run, Lookup and Fence do)
-// and the shared pool lock throughout. Every journal record, capture-directory
-// record and pool record is read durably (data fsync each, one directory
+// It takes the lane workspace's exclusion lock without waiting (as Run,
+// Lookup and Fence do; a held lane returns ErrBusy), then the shared pool
+// lock, waiting at most qualificationHistoryPoolWait
+// (errQualificationHistoryBusy), and holds both to the end: lock order
+// lane -> pool. Every journal record, capture-directory record and pool
+// record is read durably (data fsync each, one directory
 // barrier each) before anything is removed; any unreadable or unexpected
 // record fails the prune with every file in place. Removal runs in four
 // steps, each made durable with one directory fsync before the next begins:
@@ -52,8 +56,10 @@ func sameQualificationHistoryDir(fd int, path string) error {
 //  3. each victim's pool released record;
 //  4. each victim's lone receipt.
 //
-// Every unlink and fsync goes through the durable seam. An interruption at
-// any point leaves a state every reader accepts, and the next prune (which
+// Every unlink and fsync goes through the durable seam. Cancellation is
+// honoured only before the first unlink; from then on the four steps run to
+// the end or to the first I/O error. A death, power cut or I/O error at any
+// point leaves a state every reader accepts, and the next prune (which
 // selects the same victims: none of their properties can change) finishes it.
 // root may be nil when the root workspace has no capture directory. Like
 // every ordinary writer of the lane workspace, the prune refuses while a
@@ -81,7 +87,7 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 		return 0, err
 	}
 	defer unix.Close(jfd)
-	journal, err := scanJournal(ctx, journalDir, false, true)
+	journal, err := scanJournal(ctx, journalDir, false, true, laneJournal)
 	if err != nil {
 		return 0, err
 	}
@@ -101,7 +107,12 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 			captured[id] = true
 		}
 	}
-	lock, err := poolLock(ctx)
+	// Lock order lane -> pool. Only this wait is bounded: a pool held by a
+	// tenant network transaction defers the prune (errQualificationHistoryBusy)
+	// rather than holding f.mu behind it. The durable scans before and after
+	// it run under the caller's context alone, so a slow disk makes the prune
+	// slow, never silently skipped.
+	lock, err := qualificationHistoryPoolLock(ctx)
 	if err != nil {
 		return 0, err
 	}
@@ -133,15 +144,22 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 	if len(victims) == 0 {
 		return 0, nil
 	}
+	// The last cancellation point. Once the first unlink runs, the removal
+	// finishes every step and its barrier, or stops at the first I/O error:
+	// a cancelled caller never leaves a step half applied and un-fsynced, nor
+	// a durable midpoint (lone receipts, released-only pool sets) that an
+	// older helper refuses. Only a process death, a power cut or an I/O error
+	// can leave one. The work is bounded by the victims (at most five unlinks
+	// each, and four directory fsyncs).
+	if err = ctx.Err(); err != nil {
+		return 0, err
+	}
 	removed := 0
 	step := func(dir int, label string, names []string) error {
 		if len(names) == 0 {
 			return nil
 		}
 		for _, name := range names {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
 			if err := durableNamespace("unlink", label+":"+name, func() error { return unix.Unlinkat(dir, name, 0) }); err != nil {
 				return err
 			}
@@ -182,6 +200,24 @@ func pruneQualificationHistory(ctx context.Context, lane Profile, root *qualific
 // runs on a synthetic clock).
 var qualificationHistoryClock = func() time.Time { return time.Now().UTC() }
 
+// qualificationHistoryPoolWait bounds the prune's wait for the shared pool
+// lock, like the lane's other pool-lock wait under f.mu
+// (qualificationResourceCapacity). A variable only so tests can shorten it.
+var qualificationHistoryPoolWait = 5 * time.Second
+
+// qualificationHistoryPoolLock takes the shared pool lock, waiting at most
+// qualificationHistoryPoolWait. Only the wait's own deadline becomes
+// errQualificationHistoryBusy; the caller's cancellation is returned as is.
+func qualificationHistoryPoolLock(ctx context.Context) (*os.File, error) {
+	wait, cancel := context.WithTimeout(ctx, qualificationHistoryPoolWait)
+	defer cancel()
+	lock, err := poolLock(wait)
+	if err != nil && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
+		return nil, errQualificationHistoryBusy
+	}
+	return lock, err
+}
+
 // pruneQualificationHistoryLocked is called with f.mu held and no
 // qualification run in progress, after the capture prune succeeded (so the
 // capture directory holds exactly what retention keeps).
@@ -205,10 +241,7 @@ func (f *PersistentFleet) pruneQualificationHistoryLocked(ctx context.Context, r
 	} else if !os.IsNotExist(err) {
 		return err
 	}
-	// Bounded like the lane's other pool-lock wait under f.mu
-	// (qualificationResourceCapacity): a busy pool defers the prune.
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
+	// Only the pool-lock wait inside is bounded (qualificationHistoryPoolWait).
 	_, err := pruneQualificationHistory(ctx, lane, root, f.p.Workspace, running, qualificationHistoryClock())
 	return err
 }

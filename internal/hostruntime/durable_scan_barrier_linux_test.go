@@ -49,7 +49,7 @@ func TestJournalDirectoryScansFsyncTheDirectoryOnceAfterReading(t *testing.T) {
 				names = append(names, id+".fence.json")
 			}
 			return dir, names, func() error {
-				j, err := scanJournal(t.Context(), dir, false, true)
+				j, err := scanJournal(t.Context(), dir, false, true, smokeJournal)
 				if err == nil && len(j.Fences) != n {
 					err = fmt.Errorf("scan returned %d fences", len(j.Fences))
 				}
