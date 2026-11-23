@@ -3238,6 +3238,24 @@ recovery before any revoke, an r4 revision for a failed unit with a CP-only
 revoke, or another reviewed route;
 [report](../reports/m5-lab02-mb2-2026-11-23.md#why-the-agent-cannot-start-the-certificate-has-expired)).
 
+**Status (23 November, attempt 3, [dead node form route](#m-b-attempt-3-route-r4-dead-node-form-23-november)): APPLIED**
+([report](../reports/m5-lab02-mb3-2026-11-23.md)). r4 `7b36a639…` was built
+twice from `0762d7bc`. A3.1 equalled attempt 2's closing reads (unit
+`failed/failed`, `NRestarts=5`; certificate expired 10:56:07Z). The **M5-H7
+CP revoke was sent once** (20:54:40Z, `revoked_at` 20:54:40.236214Z), then
+the tunnel was closed and `WHAT=dirs` restaged. The plan's manifest is
+`1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509`
+(`dead-certificate-expired`, marker false, 26 certificates all expired, no
+recovery ticket). The apply (20:57:19–20:58:13Z):
+- `helper_close` `clean`;
+- dump `dbadec56…`, then the database dropped;
+- `lab-fs` 561 files, inventory `97a415ff…`;
+- image removed (68,719,480,832 B freed);
+- 20 path archives; receipt line `c510f291…`.
+
+M-B.7 `absent_failures=0`, parent comparison equal. M-B is done; next is
+the [m-b purge binding](#m5-h9-for-m-b-the-m-b-purge-binding-plan).
+
 | Step | Action | Pass |
 | --- | --- | --- |
 | M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; the node unit `active/running` with `NRestarts=0` (`observe-runtime.sh` `===UNITS`; attempt 3: exactly A3.1's dead form instead); no VMM. Anything else: stop |
