@@ -9,8 +9,9 @@ attempt-2 route
 journal observation after the M-B.1 stop"). It also settles the unknown cause
 left by the [M-B attempt 1 report](m5-lab02-mb-2026-11-23.md).
 
-**What happened.** At 10:12:44Z the renewal smoke for challenge `0aff1a8e…`
-failed at its first guest network probe (`failed_stage=dns-allow`). The
+**What happened.** Challenge `0aff1a8e…` was issued at 10:12:44Z. Its
+renewal smoke (10:12:45.93Z to 10:12:56.05Z) failed at its first guest
+network probe (`failed_stage=dns-allow`). The
 helper returned a clean receipt with `success=no error_code=smoke_failed`,
 and the node agent retained it. `run` then exited 1 with "qualification
 smoke failed; retained receipt requires recovery". Each restart found the
@@ -109,7 +110,7 @@ evidence network mode=restricted_ipv4_egress failed_stage=dns-allow dns=no http=
 
 ## Which hypothesis (crash note §5)
 
-| Hypothesis | §5 confirming lines | Observed | Verdict |
+| Hypothesis | §5 confirming lines (as written before this PR) | Observed | Verdict |
 | --- | --- | --- | --- |
 | **H1** | `agent_failed count=6 … value=qualification smoke failed; retained receipt requires recovery` (first about 10:12:5xZ); `exit count=6 … exited 1/FAILURE`; `start_limit count=1`; `result … start-limit-hit`; `Result=start-limit-hit ExecMainCode=1 ExecMainStatus=1 NRestarts=6`; `success=no error_code=smoke_failed` with `cleanup_verified=yes` | All match except systemd's `Result`. The first failure was at 10:12:56.16Z. The start limit was hit ("Start request repeated too quickly", 10:14:03.89Z), but this systemd logs and keeps **`Result=exit-code`**, not `start-limit-hit` | **Confirmed.** The `Result` value is not one of §5's refuters ("any other `agent_failed` value; `success=yes`"). It was a wrong prediction of how systemd reports the start limit, not a different cause |
 | H1, network | `failed_stage=dns-allow` (or `http-allow`, `tcp443-allow`, …) with that probe's flag `=no` | `failed_stage=dns-allow`, `dns=no` | **Confirmed.** The first probe (`nslookup example.com 1.1.1.1` from the guest) failed. The later `=no` flags are consistent with probes that did not run after the first failure |
@@ -142,11 +143,37 @@ R2's two conditions both hold:
 - **The literal mismatch:** R2 quotes `Result=start-limit-hit`, and the unit
   shows `Result=exit-code`. The other start-limit evidence is present:
   "Start request repeated too quickly", `failed_to_start`, `NRestarts=6` and
-  `failed/failed`. **The coordinator should record that R2 is accepted with
-  this value**, rather than treat it as "any other hypothesis". The R3
+  `failed/failed`. **Coordinator decision: R2 is accepted with
+  `Result=exit-code`** (recorded below), not treated as "any other
+  hypothesis". The R3
   route-2 payload's pass rows (`active/running`, `NRestarts=0`,
   `Result=success`, deferred heartbeats) do not depend on it.
   `reset-failed` clears `failed` for either `Result`.
+
+**Coordinator decision (23 November, not reopened):** accept R2 with
+`Result=exit-code`; fix the runbook R2 row and the crash note §5 to the
+observed value. Both are fixed in this PR (and §2's expected sequence).
+
+**Why systemd reports `exit-code` here.** This is systemd behaviour, not a
+different cause. In systemd 255 (lab02's major) and 257,
+`src/core/service.c`:
+- `service_can_start()` (257: `service_test_startable()`) runs the start-limit
+  test and, when it is hit, calls
+  `service_enter_dead(s, SERVICE_FAILURE_START_LIMIT_HIT, false)`;
+- `service_enter_dead()` records the new result only
+  `if (s->result == SERVICE_SUCCESS)`, then logs `Failed with result '<result>'`;
+- `s->result` goes back to `SERVICE_SUCCESS` only in `service_start()` (which
+  runs after the start-limit test passes) and in `service_reset_failed()`.
+
+So when an automatic restart after an `exit-code` failure hits the limit,
+the result stays `exit-code`. The journal shows the same thing:
+"Start request repeated too quickly." and then "Failed with result
+'exit-code'." `start-limit-hit` appears only when the refused start follows a
+successful result. That is the control case in
+`scripts/lab/test_m5_delivery_systemd.py` (clean stop/start cycles), and
+`docs/operator/nodes.md` already records `exit-code` for the revoke-era
+crash loop. `service_reset_failed()` also sets `n_restarts = 0`, which R3's
+`NRestarts=0` relies on.
 
 **Why route 2 should hold (code check at `8973baa7`):**
 - On the same generation, unaccepted progress that has a challenge is kept
