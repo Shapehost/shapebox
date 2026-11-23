@@ -278,6 +278,15 @@ func TestAbandonQueryW5Shape(t *testing.T) {
 	differs("an unexpired policy",
 		[]any{`UPDATE checkpoint_transition_policies SET policy=jsonb_set(policy,'{expires_at}',to_jsonb(to_char(clock_timestamp() AT TIME ZONE 'UTC' + interval '1 hour','YYYY-MM-DD"T"HH24:MI:SS"Z"'))) WHERE id=$1`, p.ID},
 		[]any{`UPDATE checkpoint_transition_policies SET policy=$2::jsonb WHERE id=$1`, p.ID, policy})
+	// The expiry is read from the clock, not copied from the row: the same
+	// policy with a future expiry reads expired=false.
+	replica([]any{`UPDATE checkpoint_transition_policies SET policy=jsonb_set(policy,'{expires_at}',to_jsonb(to_char(clock_timestamp() AT TIME ZONE 'UTC' + interval '1 hour','YYYY-MM-DD"T"HH24:MI:SS"Z"'))) WHERE id=$1`, p.ID})
+	got = AbandonCP{}
+	query(abandonQuery, &got)
+	if len(got.Policies) != 1 || got.Policies[0].Expired {
+		t.Fatalf("a policy expiring in an hour reads %+v", got.Policies)
+	}
+	replica([]any{`UPDATE checkpoint_transition_policies SET policy=$2::jsonb WHERE id=$1`, p.ID, policy})
 	differs("a revoked policy",
 		[]any{`INSERT INTO checkpoint_transition_policy_revocations(policy_id,issuer_id) VALUES($1,'u')`, p.ID},
 		[]any{`DELETE FROM checkpoint_transition_policy_revocations WHERE policy_id=$1`, p.ID})
@@ -290,6 +299,9 @@ func TestAbandonQueryW5Shape(t *testing.T) {
 	differs("an incomplete retirement",
 		[]any{`UPDATE checkpoint_resume_retirements SET result=NULL,retry_ownership=NULL,completed_at=NULL WHERE operation_id=$1`, a.Retirement},
 		[]any{`UPDATE checkpoint_resume_retirements SET result='{}',retry_ownership='{"version":2}',completed_at=clock_timestamp() WHERE operation_id=$1`, a.Retirement})
+	differs("an incomplete disposal",
+		[]any{`UPDATE checkpoint_resume_disposals SET result=NULL,completed_at=NULL WHERE operation_id=$1`, a.Disposal},
+		[]any{`UPDATE checkpoint_resume_disposals SET result='{}',completed_at=clock_timestamp() WHERE operation_id=$1`, a.Disposal})
 	differs("compute held",
 		[]any{`UPDATE machine_reservations SET compute_released_at=NULL WHERE machine_id=$1`, a.Machine},
 		[]any{`UPDATE machine_reservations SET compute_released_at=clock_timestamp() WHERE machine_id=$1`, a.Machine})

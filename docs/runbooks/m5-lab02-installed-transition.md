@@ -3207,6 +3207,45 @@ special files, recorded in `lab_fs_archive`), the delivery stage with its
 four runs, the handoff stage with its receipt and backups, and the cleared G4
 record (`g4-fault`).
 
+Tests (`internal/m3teardown`, `cmd/lab-m5-teardown`, `internal/m5purge`,
+`internal/serviceinstall`: root in `golang:1.27.3` on the lab-host runner,
+not privileged, and the r4 suites once more on the Mac's Colima (arm64, one
+container); the SQL on a migrated PostgreSQL 16; `scripts/lab` on the Mac's
+Python 3.9):
+- the W5 fixture is the success path's M5 fixture (handoff, release B, units
+  and `preflight.json` at the target bytes) over `InstallM5W5Abandon`, with
+  the W5 open rows, the owner's v2 rev 3 records, the six resume records, the
+  emptied retirement quarantine, the stopped jail (sockets, device nodes,
+  disks) and the delivery stage with exactly the four restored runs;
+- end to end: the plan binds the three handoff changes, the open rows and
+  the counts; apply moves the three entries before 03, archives the handoff
+  and delivery stages and the quarantined owner, then drops the database and
+  removes the lab filesystem; a re-run is a no-op;
+- 76 plan refusals: every open-row field of the W5 shape (machine,
+  reservation, checkpoint, attempt, retirements, disposals, each policy
+  field, a second policy), r3's counts, the lifecycle counts (I.3's
+  preparation, I.4's attempt, K.1's checkpoint, an open retirement), the
+  helper records (each bound record, a left quarantine, a resume, retirement
+  or disposal named elsewhere), the delivery stage (an extra run, input or
+  file, a `.recover` marker, a missing file, each pinned hash, the wrapper's
+  mode, nine decoded receipt fields), the backups and the handoff's targets;
+- the close forms (clean, status 1 accepted; signal and timeout refused),
+  drift after plan (a revoked or prepared policy, a disposal execution, a
+  rewritten receipt: nothing stops), and the binding both ways (success path
+  and the W3c shape refuse a W5 manifest);
+- the values: every W5 value against this section's table and the W3′, W4
+  and W5 reports, with 34 one-value mutants; the counts derived from
+  `m5RerunSuccessTransition`; the W3c shape and M-A's tests unchanged except
+  for the new snapshot lists;
+- the SQL: the W5 rows on the migrated schema equal the shape and
+  `w5AbandonTransition`; an unexpired, revoked or prepared policy, a second
+  disposal execution, an incomplete retirement or disposal, or held compute
+  differs, and a policy expiring in an hour reads `expired=false`.
+
+Code mutations: 44 run, 44 killed (two survivors of the first pass, the
+receipt's output-record arity and a constant `expired`, were killed by the
+added tests).
+
 #### M5-H9 for M-B: the m-b purge binding plan
 
 r4 purges nothing. After M-B.7, the archived secrets of the W2′ install

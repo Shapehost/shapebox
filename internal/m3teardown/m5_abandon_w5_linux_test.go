@@ -287,6 +287,12 @@ func TestM5W5AbandonPlanRefusesMutations(t *testing.T) {
 		{"receipt on another node unit", receipt(2, func(v map[string]any) { v["node_unit_sha256"] = strings.Repeat("8", 64) }), "is not a restored"},
 		{"receipt output record differs", receipt(1, func(v map[string]any) { v["output"].(map[string]any)["error.txt"].(map[string]any)["bytes"] = 7 }), "is not a restored"},
 		{"receipt version 2", receipt(0, func(v map[string]any) { v["version"] = 2 }), "is not a restored"},
+		{"receipt output not empty", receipt(1, func(v map[string]any) {
+			v["output"].(map[string]any)["output.json"] = map[string]any{"bytes": 0, "sha256": strings.Repeat("9", 64)}
+		}), "is not a restored"},
+		{"receipt output names a third file", receipt(2, func(v map[string]any) {
+			v["output"].(map[string]any)["input.json"] = map[string]any{"bytes": 0, "sha256": emptySHA256}
+		}), "is not a restored"},
 		// The handoff, bound as on the success path plus the W4 backups.
 		{"backup pin is the target preflight", func(af *m5AbandonFixture) {
 			af.a.HandoffBackups[ConfigRoot+"/preflight.json"] = af.target[ConfigRoot+"/preflight.json"]
