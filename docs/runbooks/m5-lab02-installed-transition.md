@@ -3149,6 +3149,10 @@ one F.3 row because the I.4 admission is what inserts the transition's resume
    session to stop. Status 1 stays accepted as `recovery-required-abandon`
    (the M-A fallback); the unmodified drain and release A2's `network-recover`
    at 03 judge what is left.
+7. **The dead node form (M-B attempt 3; [route](#m-b-attempt-3-route-r4-dead-node-form-23-november)).**
+   `w5-i2` alone also accepts the node unit dead with a CP-only revoke and an
+   expired certificate, without `revoked.json`; the success path and
+   `w3c-f4` keep #472's form only.
 
 The payloads now name the W2′ stage `/opt/agents-cloud-lab/m5-teardown-20261122`
 and anchors `m5-20261122` (`TestM5PayloadsNameTheStageOnlyOncePinned`; the
@@ -3222,10 +3226,10 @@ revoke, or another reviewed route;
 | Step | Action | Pass |
 | --- | --- | --- |
 | M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; no VMM. Anything else: stop |
-| M-B.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): operator re-login if expired, `vmctl user node-revoke` for `4f11d9de…` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later), `revoked.json` (#472). **Never revoke twice**: a resumed M-B starts at M-B.2b |
+| M-B.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): operator re-login if expired, `vmctl user node-revoke` for `4f11d9de…` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later), `revoked.json` (#472). **Attempt 3:** the agent is dead, so the unit stays `failed/failed` and no `revoked.json` appears; the pass is the CP row `Revoked` in `vmctl user nodes` ([attempt-3 route](#m-b-attempt-3-route-r4-dead-node-form-23-november) A3.2). **Never revoke twice**: a resumed M-B starts at M-B.2b |
 | M-B.2b | **Close the CP tunnel** opened for M-B.2, as M-A.2b: kill the supervisor's PID (`supervisor-exit` in its log), `lsof -nP -iTCP:18443 -sTCP:LISTEN`, then `observe-tunnel-closed.sh` (repeat after about 30 s if `/run/user/999` is still present) | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent. No CP API call follows the revoke |
 | M-B.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261122`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
-| M-B.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w5-i2`, only after M-B.2b passed | the allowlist names `ABANDON w5-i2`, the handoff stage and the backups; the plan JSON has `m5.handoff_changes` (3), `m5.abandon.control_plane_open_rows` equal to the table, `drain_exempted_workspace_paths` the three entries, `accepted_special_files` only below `…/persistent-disks/ccd2c3b7…/jails/firecracker/ccd2c3b7…/root/`, `verified_not_copied` only the owner's guest images, `m5.transition` the counts, and `m5.revoked_node_exit` `exit-77` or `collected`. A refusal prints the differing value: stop, never edit lab02 to fit |
+| M-B.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w5-i2`, only after M-B.2b passed | the allowlist names `ABANDON w5-i2`, the handoff stage and the backups; the plan JSON has `m5.handoff_changes` (3), `m5.abandon.control_plane_open_rows` equal to the table, `drain_exempted_workspace_paths` the three entries, `accepted_special_files` only below `…/persistent-disks/ccd2c3b7…/jails/firecracker/ccd2c3b7…/root/`, `verified_not_copied` only the owner's guest images, `m5.transition` the counts, and `m5.revoked_node_exit` `exit-77` or `collected` (attempt 3: `dead-certificate-expired` with `m5.dead_node` as A3.5 lists, `m5.revoked_marker` false). A refusal prints the differing value: stop, never edit lab02 to fit |
 | M-B.5 | M5-H6(h) for the abandon apply: the coordinator names `manifest_sha256` | written go-ahead |
 | M-B.6 | `teardown-run.sh ACTION=apply MANIFEST_SHA=… ABANDON=w5-i2` | receipt: `m5.abandon.moved` the three renames, `m5.helper_close` `clean` (or `recovery-required-abandon`), `m5.handoff` the three changes, `lab_fs_unmounted`/`loop_detached`/`image_removed` true, freed bytes ≥ image − 256 MiB, database dropped after the dump |
 | M-B.7 | M.6 `teardown-observe.sh` (read-only), `parent-after.json`, parent compare, close | `absent_failures=0` (the install, delivery and handoff stages gone from `/opt/agents-cloud-lab`); the `m5-20261122` anchors root 0700 with `lab-fs` listing `abandoned-w5-i2`; the dump readable; parent comparison equal |
@@ -3237,6 +3241,11 @@ revoke, or another reviewed route;
 | M-B.1 differs (a new policy, a preparation, a capture-store change the observers name, the ownership file) | nothing changed | stop and report; a new row means someone acted on the install: escalate |
 | M-B.4 refuses on the policy (`expired` false) | nothing changed | wait until after 12:56:04Z and resend the identical plan once |
 | M-B.4 refuses on the delivery stage | nothing changed | report the printed path; a binding fix is a reviewed PR and a new pins PR, never a lab02 edit; the next attempt restages with `WHAT=replace` |
+| Attempt 3: the node unit is not exactly the dead form (M-B.1 shows it `active`, `activating`, `inactive/dead`, with a process, or M-B.4 refuses "not in the dead form": `Result` not `exit-code`, a signal, status not 1, `NRestarts` outside 5..6, no exec record) | before A3.2: nothing changed; after it: the node revoked | stop. Before A3.2, **do not revoke**. Never `reset-failed`, `start` or edit the unit to fit. Escalate |
+| Attempt 3: M-B.4 refuses "has not expired" (the node's `cert_not_after` or any issued certificate after the database clock) | node revoked | stop and escalate: something issued or extended a certificate. Never resend the revoke |
+| Attempt 3: the revoke is not visible in PostgreSQL (`vmctl user nodes` not `Revoked`, or M-B.4 refuses "not revoked … revoked_at not set") | revoke sent once | stop. **Never revoke a second time**; report the `node-revoke.json` and `nodes-revoked.json` and escalate |
+| Attempt 3: M-B.4 refuses "an open certificate recovery ticket" | node revoked | stop and escalate (nothing in M-B issues one) |
+| Attempt 3: apply refuses "the dead node unit changed since plan" or "dead node evidence changed since plan" | the steps journaled before it | stop; never rerun apply until the coordinator decides; report the printed unit fields and evidence |
 | 02 helper close unaccepted, 02q, 03, later steps | as M-A | as M-A |
 
 **Evidence kept:** the W3′, W4, W5 and M-B evidence directories on the Mac;
@@ -3287,6 +3296,101 @@ Python 3.9):
 Code mutations: 44 run, 44 killed (two survivors of the first pass, the
 receipt's output-record arity and a constant `expired`, were killed by the
 added tests).
+
+#### M-B attempt-3 route (r4 dead node form, 23 November)
+
+**Coordinator decision (23 November, under the user's 2026-11-22
+delegation; abandon teardown is on-runbook tooling, no product change).**
+Attempts 1 ([#588](../reports/m5-lab02-mb-2026-11-23.md)) and 2 (PR #605,
+`docs/reports/m5-lab02-mb2-2026-11-23.md`) stopped because the node agent is
+dead: the unit is `failed/failed` (`NRestarts` 6, then 5) and cannot be
+restarted, because its 1-hour node certificate (`internal/nodepki/pki.go:194`)
+expired while it was down ("node agent failed: untrusted issued
+certificate"). A revoke can never reach the agent, so #472's exit 77 and
+`revoked.json` can never appear. For `--abandon w5-i2` only, r4 now accepts
+the node unit in exactly this dead form (`AbandonSpec.DeadNode`,
+`internal/m3teardown/m5_dead_node.go`):
+
+| Bound | Value |
+| --- | --- |
+| unit | `ActiveState=failed`, `SubState=failed`, `MainPID=0` |
+| exit record (`systemctl show`) | `Result=exit-code`, `ExecMainCode=1` (exited, never a signal), `ExecMainStatus=1`, `NRestarts` 5..6 (attempt 1: 6, attempt 2: 5), `ExecMainPID` and `ExecMainStartTimestampMonotonic` non-zero (the exec record held, not the collected form) |
+| revoke | `--revocation revoked`: r3's snapshot shows the node `Revoked`, and r4's own read-only snapshot of the node row (`deadNodeQuery`) has `revoked_at` set. M5-H7 is a **CP-only** revoke that no agent acknowledges |
+| the agent cannot run | in the same snapshot, the row's `cert_not_after` and **every** `node_certificates` row of the node (enrollment, rotation and recovery all insert there) are at or before PostgreSQL's `clock_timestamp()`, the current certificate is among them, and no certificate recovery ticket is unconsumed and unexpired. A revoked node is issued no new certificate (`enrollment` `recoveryNode` and `Rotate` refuse it) |
+| marker | no `revoked.json` is required |
+
+**Plan** records the unit fields, the exit record, the accepted restart range
+and the CP evidence (with its read time) as `m5.dead_node`, sets
+`m5.revoked_node_exit` to `dead-certificate-expired` and `m5.revoked_marker`
+false. **Apply re-checks before every changing step** (`deadNodeGuard`, in
+`guardStep` and before the receipt):
+- the unit: until 01's intent, exactly the planned dead form and exit record
+  (never started, restarted or reset since plan); once 01 began, the planned
+  form or the form r4's own stop and `reset-failed` leave (`inactive/dead`,
+  `Result=success`, `NRestarts=0`, the planned exec record kept or none at
+  all); after 01, only that reset form;
+- the CP evidence: equal to the plan except its read time (`revoked_at`
+  still set, every certificate still expired, no new certificate or ticket),
+  at every step while the database exists, that is, until 08's drop intent
+  (07 dumped it first).
+
+r4 then stops (a no-op on a failed unit), resets, disables and removes the
+node unit as for any failed node (01, `verifyServiceGone`). Every other r4
+rule is unchanged: the success path and `w3c-f4` refuse the dead form, and
+`w5-i2`'s #472 form still plans as before. The r4 binary changes, so
+**`TEARDOWN_SHA` needs a new pins PR after this PR merges** (built twice from
+the merge as [M-B.0](#m-b0-before-the-window-no-lab-access) step 1); no M-B
+step stages r4 before it merges.
+
+**Route 2 (R2–R4) was tried and failed** in attempt 2: `node-unit-restart.sh`
+was sent once (18:22:34Z), `verdict=fail`, `ended=gate-lost`. It is spent and
+never resent; certificate recovery before the revoke is not taken (the
+revoke below makes it impossible).
+
+| # | Action | Pass |
+| --- | --- | --- |
+| A3.0 | Before the window: this PR and its pins PR merged; M-B.0 items 2–4 hold | `TEARDOWN_SHA` = the pins PR's value |
+| A3.1 | M-B.1 unchanged | as M-B.1, with the node unit `failed/failed`, no process, `NRestarts` 5 (attempt 2's close) or 6, last start 18:23:16Z. Anything else: stop, **no revoke** |
+| A3.2 | M-B.2: **M5-H7 revoke once via the CP** (`vmctl user node-revoke --node 4f11d9de8b85b2f0cf620a6014facd66 --confirm 4f11d9de8b85b2f0cf620a6014facd66`), then `vmctl user nodes` | the node `Revoked`. The unit stays `failed/failed` (no agent receives the revoke); no `revoked.json`. Never revoke twice |
+| A3.3 | M-B.2b tunnel close | as M-B.2b |
+| A3.4 | M-B.3 restage (`WHAT=dirs`, upload, `WHAT=binary`) | as M-B.3 |
+| A3.5 | M-B.4 plan | as M-B.4, with `m5.revoked_node_exit` `dead-certificate-expired`, `m5.revoked_marker` false, and `m5.dead_node`: `failed`/`failed`, `main_pid` 0, `unit_detail` (`exit-code`, code 1, status 1, `n_restarts` 5 or 6, the exec PID and start), `accepted_n_restarts` `[5,6]`, `control_plane_evidence` with `state` `Revoked`, `revoked_at` set, `cert_not_after` before `read_at`, every certificate `expired` true, `certificates_unexpired` 0, `certificate_recoveries_open` 0. The report records these values |
+| A3.6 | M-B.5–M-B.7 | as M-B; the receipt's `m5.dead_node` equals the plan's and `m5.revoked_marker` is false |
+
+Stops: the M-B stops above, including the attempt-3 rows.
+
+Tests (`internal/m3teardown`, `cmd/lab-m5-teardown`, with `-tags integration`
+on a migrated PostgreSQL 16, lab-host runner): the dead form plans and applies
+end to end on the W5 fixture (no `revoked.json`; the evidence re-read before
+every changing step until 08's drop intent, never after); every near miss
+refuses (running, `activating`, a failed unit with a process, `inactive/dead`
+after restarts without the marker, the collected form without the marker,
+`Result` `success`/`signal`/`start-limit-hit`/`timeout`, status 0 or 77,
+`NRestarts` 4 or 7, no exec record, an unexpired current or rotated
+certificate, `revoked_at` missing, the CP row not revoked, another node, an
+open recovery ticket, no dead form bound, `--revocation not-reached`); the
+success path and `w3c-f4` refuse the same unit; apply refuses drift before
+any stop, after the node stop and just before the drop; a crash inside 01
+resumes; the manifest applies only under its own binding; the SQL reads the
+migrated schema (a consumed or expired ticket and another node's certificate
+do not count). Code mutations: 33 run, 33 killed (three compile-only kills of
+the first pass were rerun as behavioural mutants and killed).
+
+**Review of #607** (independent reviewer): every certificate path refuses a
+revoked node (enrollment replay requires `Validating` and no `revoked_at`,
+and a new enrollment of the reserved ID collides with the node row's primary
+key; `Rotate` locks only a `Validating`, unexpired identity; recovery issue
+and redeem go through `recoveryNode`, which refuses `revoked_at`), and no code
+path clears `revoked_at` or deletes a node or certificate row. One defect
+fixed: a `w5-i2` plan that bound #472's form now refuses at apply a node unit
+found `failed/failed` before 01 (`deadNodeUnbound`; before the fix
+`m5NodeUnitAccepted` let it through for the shape). Tests added for the
+planned form back after 01, a start after the last step (the guard before
+the receipt), the manifest's marker, detail and unit consistency, and a
+consumed but unexpired recovery ticket. Reviewer mutations: 45 behavioural,
+44 killed; the survivor (the unbound check reading 01's `done` instead of its
+`intent`) is equivalent for a #472 plan, whose stop window keeps the
+pre-#607 rule.
 
 #### M5-H9 for M-B: the m-b purge binding plan
 
@@ -3849,7 +3953,7 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
-| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
+| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`; the one exception is M-B attempt 3's [dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november), `w5-i2` only, A3.2), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
 | W4″ H.3 or W5″ before I.2 (REV_S3): the preflight digest print shows `preflight_root_equals_lane=no`, `preflight_digests distinct` other than 1, `source_preflight` not 64 hex or not equal to `newest_accepted_lane`, or (W5″) a value other than W3″ E.4's ([digest equality](#w5-precondition-preflight-digest-equality-before-i2)) | after H.3: B3 Ready, checkpoint `resume_retryable`; before I.2: the same, plus the I.1 policy; nothing sent for the step | none: stop before the step, approve no I.1 policy (after H.3) and start no chain (before I.2). Escalate with the output: under (b′) the pair would be refused at I.2, I.3 and launch, and no redelivery can change that |
 
 ## Gap list: prerequisite PRs, in order
@@ -3868,7 +3972,7 @@ window that needs it.
 | **G7** | **Done in #492 (merged `57c0f8f1`), pins in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b); `handoff-stage.sh` last changed in #501 (merged `21ef7ca9`).** Payloads `scripts/lab/m5_lab02/delivery-stage.sh` (F.0), `deliver.sh` (F.4, F.5, I.2, I.3, I.5, K.2, K.3 and the settlement phases), `handoff-stage.sh` (H.1) and `handoff-run.sh` (H.2, `MODE=recover` for the reviewed `--recover`). Their stable CLI, which G14 calls, is in `scripts/lab/m5_lab02/DELIVERY.md`. Each mutating payload checks the sealed tool (and the handoff config) hash right before it runs it, refuses a rerun, requires the step's M5-H6 token in `GATE` (`h6b`, `h6c`, `h6d`, `h6e`, `h6f`, `h6g`; `settle` for the settlement phases; `recover`), prints no secret, and parses under bash 3.2. Both wrappers now import only the standard library (six helpers copied from `persistent_user_workflow.py`, kept equal by a parity test), so each file is its own closure and runs as `python3 -I -B`. **First real-systemd qualification** (`scripts/lab/run_m5_delivery_systemd.sh`, systemd 257, a disposable privileged container, the installer's own units through `TestM5DeliveryUnitGoldensAreInstallerOutput`, a fake node-agent A/B). It found and fixed five defects that fake-systemd tests could not show: (1) a successful oneshot with `RemainAfterExit=no` is garbage-collected and its exit reads as 0, so every successful delivery waited 780 s and was retained as uncertain. The override now uses `RemainAfterExit=yes`, and the wrapper stops only the recorded, completed oneshot. (2) `LoadCredential` prints as `[unprintable]`, so the evidence delivery (I.2) always refused. It is now compared in typed D-Bus form. (3) A `Type=simple` start returns before exec, so the executable check after restoring the daemon (and after the handoff's target start) raced `systemd-executor`. Both now wait a bounded time. (4) The handoff wrote the target node-agent through the caller's umask: under `umask 077` it was `0500`, so UID 61002 failed with 203/EXEC **after admission reopened**. The mode is now set explicitly. (5) With the node unit loaded (for example enabled), `StartLimitBurst=5`/300 s survives `daemon-reload` on systemd 255 and 257 alike (probed on both), and every delivery starts the unit twice, so the I chain's third daemon restore would hit `start-limit-hit`. The wrapper now runs `reset-failed` before each start it issues. Delivery wall time in the container was 0.55–0.78 s with a fake CLI; W3 still measures it on lab02 (`delivery_wall_ms`). **Review** (same PR): the reset must not hide a crash loop, so the wrapper refuses a node daemon with `NRestarts` ≠ 0 before any change (an explicit start or `reset-failed` sets it to 0 and each automatic restart increments it; probed on 255.4 and 257.13), and a restored daemon must still be the same process 2 s after exec; a pass (`tool_exit=0`) now also requires the node's typed receipt for exactly the request (`node_receipt=typed`, `delivery_pass=true`; otherwise exit 4); the parity test binds every module-level name the copied helpers use; and the real-systemd suite also runs on systemd 255 (`M5_SYSTEMD_IMAGE=ubuntu:24.04`; 9/9, 6/6 and 9/9 on 255.4 and 257.13). With the 2 s settle check, container delivery wall time is 2.7–3.0 s | F.4 | W3 |
 | **G8** | **Built in #485 (merged `6d8bfac9`), pin in the [pins table](#pins-of-the-committed-m5-files) at `f908f4c5` (G11b):** `scripts/lab/m5_continuity.py` with `test_m5_continuity.py`; `verify` added for a single probe; the review added the answered-challenge history (the later probe must have answered the earlier probe's challenge, which the counter cannot show after a restore of an older memory image); continuity semantics kept equal to `managed_checkpoint_fixture.validate_continuity` by a parity test instead of a shared module, so the tool stays one `python3 -I` file with no sibling import. Original scope: `scripts/lab/m5_continuity.py` (Mac): `start`, `probe`, `compare` over `vmctl user exec`, with the RAM-only nonce and HMAC challenge, reusing `counter_observation`/`validate_continuity` from `managed_checkpoint_fixture.py:35-47` (moved to a small shared module). The nonce crosses once, at `start`, in the exec environment (guest exec has no stdin), never in argv, a unit property or a file; the unit leaves the exec process group (guest exec kills the group on return). Tests include a guest-side fake that proves no argv/file carries the nonce. Python 3.9 and 3.12 tests. No committed tool measures continuity against an installed node today; every existing probe runs inside the disposable `service_split_smoke.py` harness, which refuses to run on an installed host | E.2 | W3 |
 | **G9** | Target helper revision `REV_T`: one commit on `REV_S` adding only a build marker under `cmd/node-agent/` that is **linked into the binary** (read, without side effect, by an `init` in the marker file, which package initialization runs before `main`; an ignored file or dead-code-eliminated symbol leaves `HELPER_B = HELPER_A`, and B.2 then stops), with a test that two builds differ only there, and a helper-pair audit document (both revisions, the diff, both manifests, the comparison) whose SHA-256 is `audit_evidence_sha256`. Reviewed, built (B.2), not necessarily merged. **Status:** REV_T = `da88244332e20f834b4cbbe00158454df8918a09` (parent `REV_S`), PR [#511](https://github.com/ccycv/agents-cloud/pull/511) (review only, do not merge before W1); unsigned lab-host build: only `node-agent` differs, by the marker alone; audit doc [m5-helper-pair-audit.md](m5-helper-pair-audit.md) part 1 written; part 2 (Pending B.2) filled by W1 ([W1 resume report](../reports/m5-lab02-w1-resume-2026-11-21.md)): signed `HELPER_A` `d9784ab0…8a8b`, `HELPER_B` `b2aab4a4…f4b9`, `manifest_cmp=0`, C.2 passed for both releases. **`audit_evidence_sha256` = `ee2eec9e8a88be2edc4a0fedc41e8ad0c711a7749255a7f4a17e4be9b583ac12`**, the SHA-256 of the audit document at commit `0851bf73e3246c8a9ff11e2cbbc5a3adc48b4c86` (`git show <commit>:docs/runbooks/m5-helper-pair-audit.md | sha256sum`; recompute if review changes the file). M5-H2 is open. **Re-run pair (re-freeze step 4):** `REV_T2` = `a10be53ce50c90e40f20ba460055e9d5ad7d7e2a` (parent `REV_S2` `49a1a075…`), PR [#559](https://github.com/ccycv/agents-cloud/pull/559) (review only, never merged); audit [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md) (PR [#562](https://github.com/ccycv/agents-cloud/pull/562)): `HELPER_A2` `c0ec99dc…e38f`, `HELPER_B2` `cc3de14f…582e`, each reproduced cold by the author and by the review. **Its `audit_evidence_sha256` = `baeb765090521e3765cabb91f76c2e9bb72ffb4fa73df46b122946a0cfb853e8`**, from `git show 9992d12b:docs/runbooks/m5-helper-pair-audit-rev-s2.md | sha256sum`. That value is the one for the REV_S2 run's M5-H2 and W5 policy (I.1). `ee2eec9e…` above stays the first pair's value. W1′ records its signed-manifest check in the W1′ report, not in either audit | B | W1 |
-| **G10** | **Built (G10 PR); W2/W3b values filled by the r4 pin draft (22 November), the W3c/W4/W5 values pending (`M5.Pending`) until the r4 pin PR after W5 ([checklist](#r4-pin-pr-checklist)); the five G10 pin rows were filled at `7ae019d7` (#546's merge, the abandon mode) by the M-A pins PR (`TEARDOWN_SHA` `1dc47bd4…`, built twice), and the W2′ install's r4 pin PR re-pins them ([M.0](#m0-r4-as-built-g10)). The [r4 revision after the M-A refusal](#r4-revision-after-the-m-a-refusal-22-november) set the five rows back to `<pinned at merge>` for its own pins PR; they were filled at `065ba612` (#550's merge; `TEARDOWN_SHA` `ac5440b3…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) revision (the `w5-i2` abandon shape; payloads moved to the `m5-20261122` stage and anchors) set them back to `<pinned at merge>` for its own pins PR; they were filled at `91c152d3` (#585's merge; `TEARDOWN_SHA` `c3e863d2…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`).** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
+| **G10** | **Built (G10 PR); W2/W3b values filled by the r4 pin draft (22 November), the W3c/W4/W5 values pending (`M5.Pending`) until the r4 pin PR after W5 ([checklist](#r4-pin-pr-checklist)); the five G10 pin rows were filled at `7ae019d7` (#546's merge, the abandon mode) by the M-A pins PR (`TEARDOWN_SHA` `1dc47bd4…`, built twice), and the W2′ install's r4 pin PR re-pins them ([M.0](#m0-r4-as-built-g10)). The [r4 revision after the M-A refusal](#r4-revision-after-the-m-a-refusal-22-november) set the five rows back to `<pinned at merge>` for its own pins PR; they were filled at `065ba612` (#550's merge; `TEARDOWN_SHA` `ac5440b3…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) revision (the `w5-i2` abandon shape; payloads moved to the `m5-20261122` stage and anchors) set them back to `<pinned at merge>` for its own pins PR; they were filled at `91c152d3` (#585's merge; `TEARDOWN_SHA` `c3e863d2…`, built twice; `SUPERSEDED_SHA` `1dc47bd4…`). The [M-B attempt-3](#m-b-attempt-3-route-r4-dead-node-form-23-november) revision (#607, the `w5-i2` dead node form) set them back to `<pinned at merge>` for its own pins PR.** Teardown r4 for this installation: bind its journal and receipts (drafted after D), including G2's `resume_retirement_policy` key in `helper.json` and `complete.json` (a strict receipt decoder must declare it); accept the handoff's replaced units and preflight only as the handoff receipt's exact target bytes; release A and B directories; the G3/G4 lab filesystem (see [r4 and the lab filesystem](#r4-and-the-lab-filesystem)); a transition-aware workspace drain (`VerifyCollectedCheckpointHistory` knows no transition directories); database checks over `checkpoint_transition_*` and resume retirement/disposal rows; handoff and delivery work directories archived; no drop-in left | M | W6 |
 | **G11a** | **Done in #523 (merged `170dcd47`), pins in the [pins table](#pins-of-the-committed-m5-files)**; `test_m5_g11a_pins.py` checks them. Split from G11 after W1 stopped before its first lab02 step ([W1 report](../reports/m5-lab02-w1-2026-11-21.md)). (1) `scripts/lab/m5_lab02/release-verify.sh`: the fresh-cycle C.2 payload with the version as a composed input `VER` (`v0.0.0-lab+m5.$REL`, or `+m3.`), since the fresh-cycle payload hardcodes `+m3.` and refuses the M5 releases; same stage `release-m3-<REV8>-<DAY>`; the fresh-cycle payload and its pin are unchanged. (2) `scripts/lab/m5_manifest_compare.py`: the B.2 compare, byte-equal to the listing W1 ran (`ae2a82ed…`). Tests `test_m5_lab02_release_verify.py` (bash 3.2 parse, value refusals, the body is the M3 body plus the version input, relocated-root fakes, and the real W1 builds through the payload and the Mac `vmctl`) and `test_m5_manifest_compare.py` (W1's output reproduced on the real W1 builds; extra differing file, changed guest agent, non-normalizable SBOM difference refused). Its own pins PR (as #502/#514) filled the four G11a rows | W1 cannot pass B.2 without both | W1 (rerun) |
 | **G11b** | **Done in #528 (pins at `f908f4c5`, the G3 pin PR's merge); the six rows the W3 E.4 stop fixes changed re-pinned at `8945e4ac` (#533's merge) by its pins PR; the three rows the F.3 clear-gate revision changed re-pinned at `b43d2180` (#537's merge) by its pins PR; the three rows the H–K preflight fix changed re-pinned at `f917bcd4` (#543's merge) by its pins PR; the two rows the W4 delivery revision changed re-pinned at `91c85830` (#576's merge) by its pins PR; the three G5 rows #564 changed pinned at `7b4d34b1` by REV_S2 step 7, which set the two G3 tool rows back to `<pinned at merge>`; its pins PR filled them at `d88f2923` (#567's merge).** M5 pins PR after W1: filled every remaining `<pinned at merge>` row of the pins table with merged hashes (the old G11 scope, less the compare script, which G11a commits), except the five G10 rows (filled at `7ae019d7` by the M-A pins PR, checked by `test_m5_g10_pins.py`); `test_m5_g11b_pins.py` checks them | all windows | W2 |
 | **G12** | **Review done in PR #510 ([review](m5-rev-s-review.md)), verdict APPROVE WITH CONDITIONS** for `REV_S = 188b31a03ad5dff4b2e92017af84e300a2f1895c` (merge of #505): all required merges present; no product safety defect. Conditions: test-only PR #508 (stale cgroup parity test R1, owner-lock guard R1b, characterization tests) before W1, (merged a315c42f, before #510 a5981264), and a runbook revision before W5 (R2 stale node record after a G18 cancel, R3 teardown after a G18 cancel is outside r4, R4 one rule for a new chain, O1 preparation expiry): **done in PR #516** ([W5 cancel-path revision](#w5-cancel-path-revision-20-november); r4 refuses any G18 cancellation and any open row, the driver refuses a new chain once the vmctl profile holds a transition request, O2 `observe-holds.sh` cancellations). M5-H1 stays open: #138 `update` or `close` (both drafted in the review). Original scope: frozen candidate review of `REV_S` (after G1–G8 and G14 merge), and #138's description updated or the PR closed (M5-H1) | B | W1 |
@@ -3963,6 +4067,9 @@ revision (#585) set the five rows and `TEARDOWN_SHA` back to
 merge), with the binary `c3e863d2…` built twice from it. `teardown-stage.sh`
 and `teardown-run.sh` are that pins PR's bytes, with `TEARDOWN_SHA` filled;
 `teardown-observe.sh` and `test_m5_lab02_teardown.py` are at `91c152d3`.
+The [M-B attempt-3](#m-b-attempt-3-route-r4-dead-node-form-23-november)
+revision (#607) set the five rows and `TEARDOWN_SHA` back to
+`<pinned at merge>` (`AWAITING = True`) until its own pins PR.
 The REV_S3 reinstall's r4 binds another installation, so it builds a new
 binary and re-pins these rows. The
 two directory rows of G3 and G14 are one row per file. The gap list names the
@@ -4027,11 +4134,11 @@ rows at `d88f2923` (#567's merge): `TOOL_SHA` `a2f00b25…` and the test
 | `scripts/lab/m5_parent_capacity/observe.py` (G19, parent payload, read-only; `PCAP_SHA`) | `6c466c9efc5f46534a87950eb4da0fa0440ea86031433c2ee752068c05993aa8` |
 | `scripts/lab/m5_parent_capacity/README.md` (G19) | `accff1ede2cd79e54e683a8e9da621745bb56c476af61fb67c5abd30037af1c5` |
 | `scripts/lab/test_m5_parent_capacity.py` (G19 tests) | `1076e99bacc0d2673875c0f7d34c873c9fd47c4744d34a74f9aeb8314e4de2f1` |
-| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `c3e863d2175394c2c6fb5926bd3137359dd9e33fcf5b0147bc675ef1844ab97d` |
-| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `8bf6f0953fdbe633b61bfcc9642ae96a1e626c382bd2aa50f599fd56c1ca529a` |
-| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `86e0c2e8de1c45931dd850c396d3fa201e9fa86a4b5d7df4cbf2e97435939fe7` |
-| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `71fa26fc956eccdece4501412aba83cc77e870c157644f8871cf4bae26319e26` |
-| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `f0efbef1d84ad7cd4bfd48e6484e3f8aa6724053ced1d5ec98d57ca39d6a3130` |
+| teardown r4 binary `lab-m5-teardown` (G10; built twice from the merge, [M.1](#m1-build-the-r4-binary)) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-stage.sh` (G10) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-run.sh` (G10) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/teardown-observe.sh` (G10, read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_teardown.py` (G10 tests) | `<pinned at merge>` |
 
 ## Validation of this revision
 
@@ -6241,6 +6348,12 @@ Route 2 only helps if the agent stays up until `node_revoked`. A crash loop
 with the same cause would end `failed` again, which is why R3 waits for
 deferred heartbeats before the revoke.
 
+**Outcome: tried and failed** (attempt 2, 23 November, PR #605): R3 ended
+`verdict=fail` (`untrusted issued certificate`, the expired 1-hour node
+certificate). R3's payload is spent. Attempt 3 takes the
+[r4 dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november)
+instead.
+
 **Part M timing (step 8b).** The brief asked for m-b's parts L and M before
 W2″. Part L runs before W2″ (step 7). Part M cannot: the M5-H9(c)
 precondition (coordinator, 22 November, applied to M-A) allows an old
@@ -6708,7 +6821,9 @@ There are two expected exceptions:
 - **Do not revoke.** M5-H7 is not spent: r4 accepts only a running node, or a
   revoked one that is `inactive/dead` with `NRestarts=0` and `revoked.json`
   (`m5NodeUnitAccepted`, `revokedNodeExit`). A failed agent cannot reach that
-  state.
+  state. The one exception is M-B attempt 3's
+  [dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november)
+  (`--abandon w5-i2` only), whose A3.2 revokes via the CP once.
 - **Do not touch the unit by hand.** No `reset-failed`, `start` or `restart`,
   and no edit of the unit.
 - **Diagnose read-only.** Take `observe-qualification.sh "${OQ[@]}"`,
