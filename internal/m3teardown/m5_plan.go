@@ -30,8 +30,11 @@ type M5Manifest struct {
 	// FaultSettled are the settled earlier records' paths (FaultSettled).
 	FaultSettled []string `json:"g4_settled_fault_records"`
 	// RevokedExit is the revoked node unit's accepted end form
-	// (revokedNodeExit): exit-77 or collected.
+	// (revokedNodeExit): exit-77 or collected; RevokedExitDead for the
+	// abandon mode's dead node form.
 	RevokedExit string `json:"revoked_node_exit,omitempty"`
+	// DeadNode is the dead node form's binding (nil otherwise).
+	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
 	// Abandon is the abandon mode's binding (nil on the success path).
 	Abandon *AbandonManifest `json:"abandon,omitempty"`
 }
@@ -710,7 +713,14 @@ func (e *Env) m5Plan(ctx context.Context, m *Manifest, d *m5DataFSReceipt) error
 	if m.M5.NodeDetail, err = h.UnitDetail(ctx, NodeUnit); err != nil {
 		return err
 	}
-	if m.Revocation == RevocationRevoked {
+	if f := deadNodeForm(); m.Revocation == RevocationRevoked && f != nil && m.Units[NodeUnit].ActiveState == "failed" {
+		// The w5-i2 dead node form (m5_dead_node.go): a CP-only revoke of
+		// an agent whose certificate expired; no exit 77, no marker.
+		if m.M5.DeadNode, err = e.deadNodePlan(ctx, m.Units[NodeUnit], m.M5.NodeDetail, f); err != nil {
+			return err
+		}
+		m.M5.RevokedExit = RevokedExitDead
+	} else if m.Revocation == RevocationRevoked {
 		// #472: a revoked agent exits 77 (code 1 = exited, status 77), which
 		// the unit counts as success (SuccessExitStatus) and never restarts.
 		// Result=success alone also fits a node stopped by SIGTERM.
@@ -784,9 +794,11 @@ func revokedNodeExit(d UnitDetail) string {
 }
 
 // m5Units restricts the r3 plan forms for the M5 node: #472's agent leaves
-// a revoked unit inactive/dead, never failed or restarting.
+// a revoked unit inactive/dead, never failed or restarting. The one
+// exception is an abandon shape's dead node form (w5-i2): failed/failed with
+// no process, its exit record and the CP evidence checked by deadNodePlan.
 func m5NodeUnitAccepted(u UnitState, revoked bool) bool {
-	return running(u) || (revoked && cleanlyStopped(u))
+	return running(u) || (revoked && cleanlyStopped(u)) || (revoked && deadNodeForm() != nil && deadNodeUnit(u))
 }
 
 // m5ManifestConsistent re-checks at apply what plan bound for M5.
@@ -808,10 +820,15 @@ func m5ManifestConsistent(m *Manifest) bool {
 	if x.Transition != s.Transition || transitionCanceled(x.Transition) != nil || m5TransitionSettled(x.Transition) != nil || len(x.Handoff) != handoffs || x.Image.Size != s.ImageBytes || x.Image.Kind != "file" || x.ImageDir.Kind != "dir" || x.LabFS == nil {
 		return false
 	}
-	if revoked := m.Revocation == RevocationRevoked; (revoked && x.RevokedExit != revokedNodeExit(x.NodeDetail)) || (revoked && x.RevokedExit == "") || (!revoked && x.RevokedExit != "") {
+	revoked := m.Revocation == RevocationRevoked
+	if x.DeadNode != nil {
+		if !revoked || x.RevokedExit != RevokedExitDead || x.RevokedSeen || !deadNodeConsistent(m) {
+			return false
+		}
+	} else if (revoked && x.RevokedExit != revokedNodeExit(x.NodeDetail)) || (revoked && x.RevokedExit == "") || (!revoked && x.RevokedExit != "") || revoked != x.RevokedSeen {
 		return false
 	}
-	if (m.Revocation == RevocationRevoked) != x.RevokedSeen || x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
+	if x.FaultRecord != s.FaultState+"/"+s.FaultCheckpoint || !reflect.DeepEqual(x.FaultSettled, faultSettledPaths(s)) {
 		return false
 	}
 	for _, c := range x.Handoff {

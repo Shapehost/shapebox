@@ -36,6 +36,10 @@ func useM5W5Abandon(t *testing.T) *M5Spec {
 	}
 	d.Runs = append([]AbandonDeliveryRun(nil), w5Abandon.Delivery.Runs...)
 	a.Delivery = &d
+	if w5Abandon.DeadNode != nil {
+		dn := *w5Abandon.DeadNode
+		a.DeadNode = &dn
+	}
 	in := abandonInstallation(InstallM520261122, &a)
 	useInstall(t, in)
 	return in.M5

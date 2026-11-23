@@ -88,10 +88,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **58** · medium: **249** · low: **269**
-- Status: open: **179** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **312**
-- Category: security: **129** · reliability: **226** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **133**. Found by review and not yet fixed: **12**.
+- Severity (proposed): blocker: **11** · high: **58** · medium: **251** · low: **269**
+- Status: open: **180** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **313**
+- Category: security: **129** · reliability: **228** · operability: **93** · test-infra: **139**
+- Found by review and fixed: **134**. Found by review and not yet fixed: **13**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -101,13 +101,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 22 | 7 | 5 | 20 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 97 | 0 | 21 | 55 | 21 | 28 | 7 | 2 | 60 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 29 | 7 | 2 | 61 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 34 | 3 | 7 | 17 | 7 | 15 | 3 | 3 | 13 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **587** | **11** | **58** | **249** | **269** | **179** | **46** | **50** | **312** |
+| **Total** | **589** | **11** | **58** | **251** | **269** | **180** | **46** | **50** | **313** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -164,6 +164,7 @@ the collection receipt bound, read-only readiness and key-less backups
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
+| [CKP-99](#ckp-99) | Deleted owners block reboot registration (no CP deleted-owner class) | open | medium |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
 | [LAB-15](#lab-15) | M3 install runbook enrollment step lacks --request/--output | open | low |
@@ -791,7 +792,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-97 findings.
+99 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -892,6 +893,8 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ckp-95"></a>**CKP-95** | Recovery view showed delete for fenced publications | operability | low — Actions offered that fail with conflict | fixed ([#395](https://github.com/ccycv/agents-cloud/pull/395) c88a6b8a) · review | [#395](https://github.com/ccycv/agents-cloud/pull/395) body (Remaining); `docs/reports/reboot-fence-completeness-2026-11-18.md:156-157`; [#395](https://github.com/ccycv/agents-cloud/pull/395) | None |
 | <a name="ckp-96"></a>**CKP-96** | Upload client sent 65,548-byte WebSocket message over 64 KiB limit | reliability | low — Client upload failed | fixed (b38080fe) | `docs/reports/m5-warm-file-cleanup-2026-11-15.md:27-29` | none |
 | <a name="ckp-97"></a>**CKP-97** | Warm cleanup contract draft required increasing assignment epoch | reliability | low — Would reject valid resumes; fixed pre-commit | fixed (359a323) · review | `docs/reports/m5-warm-file-cleanup-2026-11-15.md:11` | none |
+| <a name="ckp-98"></a>**CKP-98** | Reboot inventory refused every authorized-stop history as `unsupported_family` — `persistent-shutdown` (written by every `StopAuthorized` since 11-13) was never listed in `inventorySupportedFamily`, although the reader claimed to accept completed stops; an omission, not a decision. Status: fixed in source by [#598](https://github.com/ccycv/agents-cloud/pull/598) (merge only after REV_S3 is frozen): accepted only as the exact closure of a completed authorized stop, typed refusals otherwise, plus a `persistent-*` source-scan guard. | reliability | medium — Every root with an owner the CP stopped while running could not be reboot-registered; fail-closed | fixed ([#598](https://github.com/ccycv/agents-cloud/pull/598)) · review | [#595](https://github.com/ccycv/agents-cloud/pull/595) review (`docs/fleet-route-retention.md` §7); `internal/hostruntime/reboot_inventory_linux.go:448`; `internal/hostruntime/reboot_inventory_shutdown_linux.go:64`; `docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md` | installed reboot acceptance with a stopped owner |
+| <a name="ckp-99"></a>**CKP-99** | Deleted owners block reboot registration — `persistent-deletions` stays refused (typed `deleted_owner_history` since 11-23): a completed delete releases the reservation, and the CP has no registration class for a deleted owner (`rebootCleanedOwner` requires an ordinary cleanup), nor a storage-only collection for it. | reliability | medium — Any root with a deleted machine stays held until reboot collection exists for it; fail-closed | open · review | [#595](https://github.com/ccycv/agents-cloud/pull/595) review; `internal/hostruntime/reboot_inventory_linux.go:103`; `internal/machines/reboot_ownership.go:121`; `docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md` (deleted-owner class sketch, `disk_released_at` decision with [CKP-38](#ckp-38)) | design + review of a deleted-owner CP class, host closure and collection variant |
 
 ### AND — M6 Android
 

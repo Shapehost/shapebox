@@ -28,6 +28,31 @@ func (e *RecoveryInventoryRefusal) Unwrap() error { return ErrRecoveryRequired }
 // until a reviewed multi-generation reboot contract exists.
 const RecoveryRefusalTransitionHistory = "transition_history_cross_generation"
 
+// RecoveryRefusalDeletedOwnerHistory is the typed refusal for an owner
+// directory holding persistent-deletions. Only a completed ordinary delete
+// writes that family, and the control plane completes the delete by releasing
+// the machine's reservation, so such an owner is never a held graph owner.
+// Registering it needs a typed control-plane class bound to the completed
+// machine_deletions receipt and a storage-only collection variant, as 0067
+// added for cleaned owners. Neither exists, so the inventory refuses the
+// family by name (docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md).
+const RecoveryRefusalDeletedOwnerHistory = "deleted_owner_history"
+
+// Refusal reasons of the persistent-shutdown adapter
+// (reboot_inventory_shutdown_linux.go).
+const (
+	// RecoveryRefusalShutdownRecord: a record that is not one of the
+	// writer's three phases, or that does not equal the phase the terminal
+	// stop implies.
+	RecoveryRefusalShutdownRecord = "shutdown_record"
+	// RecoveryRefusalUnfinishedShutdown: shutdown records without an
+	// ordinary terminal stop that carries the shutdown evidence.
+	RecoveryRefusalUnfinishedShutdown = "unfinished_shutdown"
+	// RecoveryRefusalMissingShutdownProvenance: a terminal stop that carries
+	// shutdown evidence without the records its writer must have left.
+	RecoveryRefusalMissingShutdownProvenance = "missing_shutdown_provenance"
+)
+
 // RecoveryOwnerClaim must come from the original authenticated control-plane
 // records. Inspection checks consistency; it does not authenticate these inputs.
 type RecoveryOwnerClaim struct {

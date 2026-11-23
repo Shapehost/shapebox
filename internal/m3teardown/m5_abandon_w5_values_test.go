@@ -162,6 +162,13 @@ func m5W5AbandonProblems(in *Installation, mb, w5, w3p, w4 string) []string {
 	row("W5 error", fmt.Sprintf("`node agent failed: helper probe rejected`** (41 B, `%s`)", d.Runs[2].ErrorSHA256), w5)
 	row("W5 r1 config", fmt.Sprintf("`delivery_config_sha256` `%s`", short(d.Runs[2].ConfigSHA256)), w5)
 	row("W5 r2 config", fmt.Sprintf("(`%s`)", short(d.Runs[3].ConfigSHA256)), w5)
+	// The dead node form (M-B attempt 3): the restart range the two M-B
+	// windows observed, as the attempt-3 table states it.
+	if f := a.DeadNode; f == nil {
+		out = append(out, "no dead node form")
+	} else {
+		row("dead node restarts", fmt.Sprintf("`ExecMainStatus=1`, `NRestarts` %d..%d (attempt 1: %d, attempt 2: %d)", f.MinRestarts, f.MaxRestarts, f.MaxRestarts, f.MinRestarts), mb)
+	}
 	return out
 }
 
@@ -262,6 +269,8 @@ func TestM5W5AbandonValuesCatchMutations(t *testing.T) {
 		}
 		d.Runs = append([]AbandonDeliveryRun(nil), w5Abandon.Delivery.Runs...)
 		a.Delivery = &d
+		dn := *w5Abandon.DeadNode
+		a.DeadNode = &dn
 		return abandonInstallation(InstallM520261122, &a)
 	}
 	w3c := w3cAbandon
@@ -315,6 +324,9 @@ func TestM5W5AbandonValuesCatchMutations(t *testing.T) {
 		"kind retiring":       func(a *AbandonSpec) { a.Kind = AbandonRetiring },
 		"name":                func(a *AbandonSpec) { a.Name = "w5" },
 		"quarantine of M-A":   func(a *AbandonSpec) { a.Quarantine = w3c.Quarantine },
+		"no dead node form":   func(a *AbandonSpec) { a.DeadNode = nil },
+		"dead node from 0":    func(a *AbandonSpec) { a.DeadNode.MinRestarts = 0 },
+		"dead node up to 7":   func(a *AbandonSpec) { a.DeadNode.MaxRestarts = 7 },
 	} {
 		t.Run(name, func(t *testing.T) {
 			in := copySpec()

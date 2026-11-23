@@ -155,6 +155,9 @@ type M5Host interface {
 	TransitionState(context.Context) (TransitionState, error)
 	// AbandonState reads the abandon mode's open rows (abandonQuery).
 	AbandonState(context.Context) (AbandonCP, error)
+	// DeadNodeState reads the reserved node's row and issued certificates
+	// (deadNodeQuery, read-only).
+	DeadNodeState(context.Context) (DeadNodeEvidence, error)
 	// WorkspaceDrainedExcept runs the workspace drain verifier without the
 	// exact fleet entries named (serviceinstall, read-only).
 	WorkspaceDrainedExcept(ctx context.Context, skip []string) error
