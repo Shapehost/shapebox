@@ -1,15 +1,15 @@
 #!/usr/bin/env python3
 """The five G10 rows of the M5 runbook's pins table equal the committed bytes.
 
-The M-A window (the r4 abandon teardown) stages the r4 binary and sends the two
-teardown payloads to lab02 against these pins:
+The M-B window (the r4 abandon teardown of the W5-stuck W2′ install) stages the
+r4 binary and sends the two teardown payloads to lab02 against these pins:
 
-- the binary row is the r4 binary built twice from #550's merge (M.1) and equals
+- the binary row is the r4 binary built twice from #585's merge (M.1) and equals
   the one `TEARDOWN_SHA` both payloads embed;
 - the four file rows equal the SHA-256 of the files in this checkout:
   `teardown-stage.sh` and `teardown-run.sh` as this pins PR leaves them, with
   `TEARDOWN_SHA` filled; `teardown-observe.sh` and the payload tests as merged;
-- the G10 gap row and M-A.0 name the merge and the binary;
+- the G10 gap row and M-B.0 name the merge and the binary;
 - `teardown-stage.sh`'s `SUPERSEDED_SHA` (what `WHAT=replace` may remove) names
   exactly the binaries earlier pins staged, and never the current pin.
 
@@ -38,12 +38,13 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 # files, verified-in-place guest images, the collected node unit, WHAT=replace)
 # was pinned by its pins PR at #550's merge. The M-B revision (the W5 abandon
 # shape w5-i2 of the W2′ install, and the payloads moved to its
-# m5-teardown-20261122 stage and anchors) sets it true again until its own
-# pins PR builds the binary twice from its merge and fills the five rows.
-AWAITING = True
+# m5-teardown-20261122 stage and anchors) set it true again until its own pins
+# PR, which built the binary twice from #585's merge and filled the five rows.
+# A later r4 change sets this true again until its own pins PR.
+AWAITING = False
 PLACEHOLDER = '<pinned at merge>'
-G10_MERGE = '065ba612'  # #550's merge: the r4 binary is built from it (M.1)
-TEARDOWN_SHA = 'ac5440b3f53e150ded0c129b09192e1a22ab37a542e15e0abc8f51b5fd50063c'
+G10_MERGE = '91c152d3'  # #585's merge: the r4 binary is built from it (M.1)
+TEARDOWN_SHA = 'c3e863d2175394c2c6fb5926bd3137359dd9e33fcf5b0147bc675ef1844ab97d'
 # The r4 binaries earlier pins staged that WHAT=replace may remove: #546's
 # merge 7ae019d7's, left staged by the refused 22 November M-A attempt.
 SUPERSEDED = ('1dc47bd4d19b581f9e46577667baee8c32b9fa3141392a57171beb8beb30f772',)
@@ -123,7 +124,7 @@ def check(text, root):
     if len(gap) != 1 or 'filled at `%s`' % G10_MERGE not in gap[0] or '`%s…`' % TEARDOWN_SHA[:8] not in gap[0]:
         raise AssertionError('the G10 gap row does not name the merge %s and the binary' % G10_MERGE)
     if 'merge `%s`:** `TEARDOWN_SHA`\n   `%s`' % (G10_MERGE, TEARDOWN_SHA) not in text:
-        raise AssertionError('M-A.0 does not record the fill from %s' % G10_MERGE)
+        raise AssertionError('M-B.0 does not record the fill from %s' % G10_MERGE)
 
 
 class G10Pins(unittest.TestCase):
@@ -180,7 +181,7 @@ class G10Pins(unittest.TestCase):
         gap = re.findall(r'^\| \*\*G10\*\* \|[^\n]*$', self.text, re.M)[0]
         with self.assertRaisesRegex(AssertionError, 'G10 gap row'):
             check(self.text.replace(gap, gap.replace('filled at `%s`' % G10_MERGE, 'filled at `21ef7ca9`')), ROOT)
-        with self.assertRaisesRegex(AssertionError, 'M-A.0'):
+        with self.assertRaisesRegex(AssertionError, 'M-B.0'):
             check(self.text.replace('merge `%s`:** `TEARDOWN_SHA`' % G10_MERGE, 'merge `0123abcd`:** `TEARDOWN_SHA`'), ROOT)
 
     def test_a_changed_byte_or_embedded_pin_fails(self):
