@@ -7001,13 +7001,13 @@ M-B.2 **at once**, in the same window.
 ### Pins of the node unit restart payload
 
 Filled by this payload's pins PR with the SHA-256 of both files at the
-payload's merge commit. `scripts/lab/test_m5_node_unit_restart_pins.py` has
-`AWAITING` true until then, and while it is true both rows must be
-`<pinned at merge>`. The flag is in that separate test, so filling the rows
-changes neither pinned file. These rows are outside the G5/G11b table, so no
+payload's merge commit `bd89eca0` (PR #603, review head `8bd5a9f3`;
+`scripts/lab/test_m5_node_unit_restart_pins.py` `AWAITING` is now false; while
+it was true both rows were `<pinned at merge>`). The flag is in that separate
+test, so filling the rows changes neither pinned file. These rows are outside the G5/G11b table, so no
 other pin changes.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/node-unit-restart.sh` (route 2: one reset-failed and start) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_node_unit_restart.py` (its tests) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/node-unit-restart.sh` (route 2: one reset-failed and start) | `04792e7f4d02febb331b15a5186399d597c393f08af889cc0896726e90b5b5fd` |
+| `scripts/lab/test_m5_lab02_node_unit_restart.py` (its tests) | `1efe5a06c0d292f327ac3b753409be670bb2a9942dd7f17374efa43421076e94` |
