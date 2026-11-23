@@ -74,7 +74,13 @@ sequence is:
 - the original process exits at about 10:12:54Z;
 - five restarts follow, about 12 s apart, the last at 10:13:52Z;
 - the sixth scheduled restart is refused at about 10:14:04Z with
-  `Start request repeated too quickly` and `Result=start-limit-hit`.
+  `Start request repeated too quickly`, then `Failed with result
+  'exit-code'`; the unit stays `failed` with `Result=exit-code`. systemd
+  records `start-limit-hit` only when the previous result was success, and an
+  automatic restart keeps the `exit-code` of the run before it
+  (`service_enter_dead()` in systemd 255/257 `src/core/service.c`). The
+  [node-journal report](reports/m5-lab02-node-journal-2026-11-23.md) observed
+  this; this line said `Result=start-limit-hit` before that report.
 
 This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
 
@@ -176,7 +182,7 @@ challenge's expiry. The lines in the table below settle each hypothesis.
 
 | Hypothesis | Confirmed by (all of) | Refuted by |
 | --- | --- | --- |
-| **H1** | `summary agent_failed count=6 … value=qualification smoke failed; retained receipt requires recovery` (first about 10:12:5xZ); `summary exit count=6 … value=exited 1/FAILURE`; `summary start_limit count=1`, `summary result … value=start-limit-hit`; `unit=agents-cloud-node.service … Result=start-limit-hit ExecMainCode=1 ExecMainStatus=1 NRestarts=6`; `receipt operation=0aff1a8e… … success=no error_code=smoke_failed` with `cleanup_verified=yes` | any other `agent_failed` value; `success=yes` |
+| **H1** | `summary agent_failed count=6 … value=qualification smoke failed; retained receipt requires recovery` (first about 10:12:5xZ); `summary exit count=6 … value=exited 1/FAILURE`; `summary start_limit count=1`, `summary result … value=exit-code` (systemd keeps the last exit's result when an automatic restart hits the start limit, §2; this row said `start-limit-hit` before the [node-journal report](reports/m5-lab02-node-journal-2026-11-23.md)); `unit=agents-cloud-node.service … ActiveState=failed SubState=failed Result=exit-code ExecMainCode=1 ExecMainStatus=1 NRestarts=6`; `receipt operation=0aff1a8e… … success=no error_code=smoke_failed` with `cleanup_verified=yes` | any other `agent_failed` value; `success=yes` |
 | H1, network | `evidence network … failed_stage=dns-allow`, `http-allow` or `tcp443-allow` (or `net-config`, `gateway-mac-observation`), with that probe's flag `=no` | `failed_stage=none` and every allow/deny flag `yes` |
 | H1, generation conflict | every evidence flag passes, `failed_stage=none`, storage passes, but `success=no` | any failing evidence flag |
 | H1, guest/storage/cgroup | `guest_ready=no`, `vm_state≠Running`, a storage flag `=no` or `mode≠xfs_reflink_v1`, or a `cgroup_limits` value differing from the policy | — |
