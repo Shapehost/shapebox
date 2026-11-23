@@ -232,7 +232,7 @@ The transition is admin-only and compare-and-set: `--from` must match the curren
 
 ## Source changes delivered with this specification
 
-- **`/readyz`**: answers 503 while PostgreSQL is unreachable or read-only. It uses a 1s single-flight cache and a 2s timeout. `/healthz` remains process liveness only.
+- **`/readyz`**: answers 503 while PostgreSQL is unreachable or read-only (a hot standby, or a role or database whose `default_transaction_read_only` is on; the latter since OPS-07, `TestReadyRefusesReadOnlyDefaultTransactions`). It uses a 1s single-flight cache and a 2s timeout. `/healthz` remains process liveness only.
 - **Retired execution keys**: `execution_retired_public_keys` lets CP-retained grant records be verified after a scheduled execution key rotation. Before this change, all ten retained-grant verification paths used only the current signer, so every in-flight recovery, repair, disposal, cleanup or transition record failed closed for good after a rotation.
 - **Maintenance plan**: `GET /v1/nodes/{node}/maintenance-plan` and `vmctl user node-maintenance-plan --node NODE` give an administrator-only, read-only drain and upgrade assessment. It refuses RAM-checkpoint relocation, reports stranded checkpoints and ambiguous runtimes, and blocks upgrade until the node is cordoned, heartbeating and drained.
 - **Drain-only cordon (M7-02 follow-up)**: `POST /v1/nodes/{node}/maintenance-mode` and `vmctl user node-maintenance-set` move a node between `active`, `draining` and `cordoned` with typed, audited, admin-only transitions.

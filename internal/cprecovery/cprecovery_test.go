@@ -563,3 +563,59 @@ func TestReceiptGatesStartup(t *testing.T) {
 		t.Fatal("restored installation without keys accepted")
 	}
 }
+
+// OPS-15: restore always needs a key bundle whose identity equals the
+// manifest's, and export-keys refuses a key-less installation, so a key-less
+// backup must be refused before any output exists. An installation with keys
+// passes the key check and proceeds to the client-tool preflight.
+func TestBackupRefusesInstallationWithoutAuthorityKeys(t *testing.T) {
+	dir := privateDir(t)
+	keyed := installation(t, dir, "https://original.example")
+	emptyBin := privateDir(t)
+	for name, edit := range map[string]func(*config.Config){
+		"no keys": func(c *config.Config) { c.NodeCACertFile, c.NodeCAKeyFile, c.ExecutionSigningKeyFile = "", "", "" },
+	} {
+		cfg := keyed
+		edit(&cfg)
+		out := filepath.Join(privateDir(t), "backup")
+		_, err := Backup(context.Background(), BackupOptions{Config: cfg, Output: out, PostgresBin: emptyBin})
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "preflight: installation configures no authority keys") {
+			t.Fatal(name, "key-less backup not refused", err)
+		}
+		if _, statErr := os.Lstat(out); !os.IsNotExist(statErr) {
+			t.Fatal(name, "refused backup created output", statErr)
+		}
+	}
+	for name, edit := range map[string]func(*config.Config){
+		"all keys":           func(*config.Config) {},
+		"execution key only": func(c *config.Config) { c.NodeCACertFile, c.NodeCAKeyFile = "", "" },
+		"node CA only":       func(c *config.Config) { c.ExecutionSigningKeyFile = "" },
+	} {
+		cfg := keyed
+		edit(&cfg)
+		out := filepath.Join(privateDir(t), "backup")
+		_, err := Backup(context.Background(), BackupOptions{Config: cfg, Output: out, PostgresBin: emptyBin})
+		// Past the key check, the empty client-tool directory is the refusal.
+		if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "authority keys") || !strings.Contains(err.Error(), "preflight") {
+			t.Fatal(name, "keyed backup refused at the key check", err)
+		}
+	}
+}
+
+// OPS-15: a key-less backup sealed by an older release is refused at the key
+// stage with an explicit reason, before attestation or target configuration.
+func TestRestoreRefusesKeylessBackupBeforeTarget(t *testing.T) {
+	_, err := Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", KeyIdentity{}, nil), Mode: ModeFenced})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "keys: backup records no authority keys") {
+		t.Fatal("key-less backup not refused at the key stage", err)
+	}
+	cfg := installation(t, privateDir(t), "https://original.example")
+	_, keys, err := loadInstallationKeys(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = Restore(context.Background(), RestoreOptions{Backup: sealedBackup(t, "https://original.example", keys, nil), Mode: ModeFenced})
+	if !errors.Is(err, ErrRefused) || strings.Contains(err.Error(), "backup records no authority keys") {
+		t.Fatal("keyed backup refused at the key-less check", err)
+	}
+}

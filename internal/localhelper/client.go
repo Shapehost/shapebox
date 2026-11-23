@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"net"
@@ -103,6 +104,13 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	}
 	if path == checkpointPrefix+"transition-collect" || path == checkpointPrefix+"transition-collect-lookup" {
 		limit = 512 << 10
+	}
+	// A reboot-collection receipt lists every removed resource and is returned
+	// only after the storage is deleted; refusing a valid one would strand the
+	// receipt and its holds (CKP-13). Its bound derives from the receipt
+	// contract; keep it to this exact route.
+	if path == rebootCollectionPath {
+		limit = hostruntime.MaxRebootCollectionResultBytes
 	}
 	// Source cleanup carries a bounded full lineage plus its typed receipt.
 	// Keep the larger envelope restricted to these exact routes.

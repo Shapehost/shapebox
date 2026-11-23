@@ -580,6 +580,11 @@ func planRebootCollection(ctx context.Context, rootfd int, c RebootCollectionCom
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
+	// Refused here, before the intent and before any deletion: a larger
+	// receipt could not be journaled or completed (CKP-13).
+	if !rebootCollectionResourcesDeliverable(out) {
+		return nil, &RecoveryInventoryRefusal{Reason: "collection_receipt_bound"}
+	}
 	if !validCollectionResources(c, g, out) {
 		return nil, &RecoveryInventoryRefusal{Reason: "collection_inventory_mismatch"}
 	}
