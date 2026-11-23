@@ -34,11 +34,14 @@
 # - with CHALLENGE, ===SMOKE-JOURNAL (above);
 # - complete=yes|no last.
 # Redaction (fail closed): a line naming a PEM block, a private key, a JWT, an
-# Authorization/Bearer/Cookie header is withheld whole (counted); URL userinfo
-# and query strings, the value after any credential-like key (token, secret,
-# password, credential, key, auth, cookie, session, signature, ticket, dsn),
-# and opaque runs (mixed-case base64-like runs of 24+, long non-digest hex or
-# lowercase-alphanumeric runs) are replaced; non-printable bytes print as ?.
+# Authorization/Bearer/Cookie header, or a credential word followed by a blank
+# and a value-like word (`token X`) is withheld whole (counted); URL userinfo
+# (with or without a scheme, up to the last @) and query strings, the value
+# after any credential-like key (token, secret, pass/password, credential, key,
+# auth, cookie, session, signature, ticket, dsn; a quoted value through its
+# closing quote), and opaque runs (mixed-case base64-like runs of 24+, long
+# non-digest hex or lowercase-alphanumeric runs) are replaced; non-printable
+# bytes print as ?.
 # Output is bounded. It writes nothing.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
@@ -88,16 +91,26 @@ LINE_MAX = 400
 incomplete = []
 
 # ---------- redaction ----------
-WITHHOLD = re.compile(r'-----BEGIN|-----END|PRIVATE KEY|\beyJ[A-Za-z0-9_-]{6,}\.|(?i:authorization\s*[:=]|\bbearer\s+[A-Za-z0-9._~+/=-]|\bcookie\s*:|set-cookie)')
-USERINFO = re.compile(r'([A-Za-z][A-Za-z0-9+.-]{0,20}://)[^/\s@"\']+@')
+WITHHOLD = re.compile(r'-----BEGIN|-----END|PRIVATE KEY|\beyJ[A-Za-z0-9_-]{2,}\.|(?i:authorization\s*[:=]|\bbearer\s+[A-Za-z0-9._~+/=-]|\bcookie\s*:|set-cookie)')
+# Userinfo up to the token's last @ (a password may hold @ or /), with or without a scheme.
+USERINFO = re.compile(r'((?:[A-Za-z][A-Za-z0-9+.-]{0,20}:)?//)[^\s"\'<>]*@')
+USERPASS = re.compile(r'(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}:[^\s"\'<>]*@(?=[A-Za-z0-9\[(])')
 QUERY = re.compile(r'(://[^\s?#"\']*)\?[^\s"\'<>]*')
-SENSITIVE = r'(?:token|secret|passw(?:or)?d|passwd|pwd|credential|api[_-]?key|private[_-]?key|key|auth|cookie|session|signature|ticket|dsn)'
-KEYVALUE = re.compile(r'(?i)(\b[A-Za-z0-9_.-]*' + SENSITIVE + r'[A-Za-z0-9_.-]*"?\s*(?:=|:)\s*"?)([^\s",;}\]]+)')
+SENSITIVE = r'(?:token|secret|pass(?:w(?:or)?d|phrase)?|pwd|credential|api[_-]?key|private[_-]?key|key|auth|cookie|session|signature|ticket|dsn)'
+# The separator may be a non-printable byte (printed as ?); a quoted value is
+# replaced through its closing quote (escapes included), an unquoted one up to
+# the next blank or quote.
+SEP = r'["\']?[\s?]*[=:][\s?]*'
+KEYVALUE = re.compile(r'(?i)(\b[A-Za-z0-9_.-]*' + SENSITIVE + r'[A-Za-z0-9_.-]*' + SEP + r')("(?:[^"\\]|\\.)*"?|\'[^\']*\'?|[^\s"\']+)')
 MIXED = re.compile(r'[A-Za-z0-9+/_-]{24,}={0,2}')
 LONGRUN = re.compile(r'[A-Za-z0-9+_-]{33,}')
 DIGEST = re.compile(r'[0-9a-f]{32}|[0-9a-f]{40}|[0-9a-f]{64}|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}')
 IDENT = re.compile(r'[a-z][a-z0-9]*(?:[_.-][a-z0-9]+)*')
-AFTER = re.compile(r'(?i)' + SENSITIVE + r'"?\s*[=:]\s*"?(?!<redacted>)[^\s"]')
+AFTER = re.compile(r'(?i)' + SENSITIVE + SEP + r'["\']?(?!<redacted>)[^\s"\']')
+# A credential word followed by a blank and a value-like word (6+ characters
+# with a digit or a capital) is withheld: `token X`, `--password X`.
+SPACED = re.compile(r'(?i:\b(?:passw(?:or)?d|passwd|pwd|secrets?|tokens?|credentials?|private[ _-]?key|api[ _-]?key)["\']?[\s?]+["\']?)'
+                    r'(?!<redacted>|<opaque>|<userinfo>)(?=[^\s"\']{6,})(?=[^\s"\']*[0-9A-Z])')
 
 
 def opaque(m):
@@ -120,11 +133,12 @@ def redact(text):
     if WITHHOLD.search(text):
         return None, 'withheld'
     text = USERINFO.sub(r'\1<userinfo>@', text)
+    text = USERPASS.sub('<userinfo>@', text)
     text = QUERY.sub(r'\1?<query>', text)
     text = KEYVALUE.sub(lambda m: m.group(1) + '<redacted>', text)
     text = MIXED.sub(opaque, text)
     text = LONGRUN.sub(longrun, text)
-    if AFTER.search(text):
+    if AFTER.search(text) or SPACED.search(text):
         return None, 'withheld'
     if len(text) > LINE_MAX:
         text = text[:LINE_MAX] + '...(+%d)' % (len(text) - LINE_MAX)

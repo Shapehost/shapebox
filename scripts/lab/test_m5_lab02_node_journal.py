@@ -12,13 +12,12 @@ check on a relocated temporary root with fakes for id, systemctl and journalctl:
 the unit properties, the window passed to journalctl, the crash-loop summary,
 the redaction of planted secrets (fixed and fuzzed), the line and output bounds,
 the kernel filter, the smoke-journal records of one challenge and the refusals
-of unsafe records. The pin rows of the runbook section are checked last.
-
-The test is its own file, so this payload's pins change no other pinned file.
+of unsafe records. The pin rows of the runbook section are checked by
+test_m5_node_journal_pins.py, a separate file, so filling them changes neither
+pinned file.
 """
 import calendar
 import ast
-import hashlib
 import json
 import os
 import random
@@ -48,11 +47,6 @@ UNIT = 'agents-cloud-node.service'
 HELPER_UNIT = 'agents-cloud-helper.service'
 CP_UNIT = 'agents-cloud-control-plane.service'
 FAILED = 'qualification smoke failed; retained receipt requires recovery'
-# The section and its pin rows (filled by the pins PR after the merge).
-SECTION = '## Node agent journal observation after the M-B.1 stop (23 November)'
-AWAITING = True
-PLACEHOLDER = '<pinned at merge>'
-PINNED = ('scripts/lab/m5_lab02/node-journal.sh', 'scripts/lab/test_m5_lab02_node_journal.py')
 
 BAD_STAMP = ['', 'x', '2026-11-23T10:10:00', '2026-11-23 10:10:00Z', '2026-11-23T10:10:00z', '2026-13-23T10:10:00Z',
              '2026-11-32T10:10:00Z', '2026-11-23T24:10:00Z', '2026-11-23T10:60:00Z', '2026-11-23T10:10:60Z',
@@ -60,10 +54,6 @@ BAD_STAMP = ['', 'x', '2026-11-23T10:10:00', '2026-11-23 10:10:00Z', '2026-11-23
              "2026-11-23T10:10:00Z'; id", ' 2026-11-23T10:10:00Z', '@1795435800', '-1 hour']
 BAD_ID = ['', 'X', CHALLENGE[:31], CHALLENGE + '0', CHALLENGE.upper(), 'c0' * 15 + 'g0', CHALLENGE + ' x', CHALLENGE + '\nx',
           "c0c0'; id", '../' + CHALLENGE[3:]]
-
-
-def sha(path):
-    return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
 def epoch(stamp):
@@ -439,9 +429,52 @@ class Observation(Relocated):
         self.assertIn('signature <opaque>', out)
         self.assertIn('tab    here ?[31mred? bell ??', out)
         self.assertIn('~     continuation password=<redacted>', out)
+        self.assertIn('password=<redacted>', out)
         withheld = re.search(r'journal_end unit=%s printed=\d+ withheld=(\d+)' % UNIT, out)
-        self.assertEqual(int(withheld.group(1)), 6, out)
+        self.assertEqual(int(withheld.group(1)), 5, out)
         self.assertEqual(out.splitlines()[-1], 'complete=yes')
+
+    def test_adversarial_secrets(self):
+        """Quoted and multi-word values, separators after a key, userinfo holding @ or /, scheme-less
+        userinfo, spaced credential words, short JWTs and multi-line PEM bodies."""
+        planted = [
+            ('conn postgres://agents:p@ss%s@127.0.0.1/db failed' % SECRET, 'conn postgres://<userinfo>@127.0.0.1/db failed'),
+            ('conn postgres://agents:pa/ss%s@127.0.0.1/db failed' % SECRET, 'conn postgres://<userinfo>@127.0.0.1/db failed'),
+            ('dial agents:%s@tcp(127.0.0.1:5432)/db' % SECRET, 'dial <userinfo>@tcp(127.0.0.1:5432)/db'),
+            ('url=//user:%s@host/x' % SECRET, 'url=//<userinfo>@host/x'),
+            ('config password="my %s pass" next' % SECRET, 'config password=<redacted> next'),
+            ('config {"password": "a \\"b\\" %s", "x": 1}' % SECRET, 'config {"password": <redacted>, "x": 1}'),
+            ("config password='a %s'" % SECRET, 'config password=<redacted>'),
+            ('config password=abc,%s;x' % SECRET, 'config password=<redacted>'),
+            ('config pass=%s' % SECRET, 'config pass=<redacted>'),
+            ('config token\x00=%s' % SECRET, 'config token?=<redacted>'),
+            ('login with password %s' % SECRET, None),
+            ('flags --token %s' % SECRET, None),
+            ('the secret %s' % SECRET, None),
+            ('credentials %s' % SECRET, None),
+            ('tls: private key %s' % SECRET, None),
+            ('login with password hunt3r', None),
+            ('api key AbcDefGhi', None),
+            ('jwt eyJhbGci.eyJzdWIi.%s' % SECRET, None),
+            ('MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQC7%s' % SECRET, '<opaque>'),
+        ]
+        benign = ['credential changed during open', 'credential must be immutable regular file', 'Linux peer credentials required',
+                  'bootstrap token accepted', 'token ab1 kept', 'node agent failed: control-plane request failed']
+        text = ''.join(jline('2026-11-23T10:12:%02d.000000+00:00' % i, 'node-agent[1]', m) for i, m in enumerate(benign))
+        text += ''.join(jline('2026-11-23T10:13:%02d.000000+00:00' % i, 'node-agent[1]', m) for i, (m, _) in enumerate(planted))
+        self.journal(UNIT, text)
+        out = self.send().stdout
+        self.assertNotIn(SECRET, out)
+        self.assertNotIn('my ', out)
+        self.assertNotIn('hunt3r', out)
+        self.assertNotIn('AbcDefGhi', out)
+        for m in benign:
+            self.assertIn('node-agent[1] ' + m + '\n', out)
+        for m, shown in planted:
+            if shown is not None:
+                self.assertIn('node-agent[1] ' + shown + '\n', out)
+        withheld = re.search(r'journal_end unit=%s printed=\d+ withheld=(\d+)' % UNIT, out)
+        self.assertEqual(int(withheld.group(1)), len([1 for _, shown in planted if shown is None]), out)
 
     def test_secret_fuzz(self):
         rng = random.Random(11)
@@ -655,27 +688,6 @@ class SmokeJournal(Relocated):
         out = self.send(self.values()).stdout
         self.assertIn('dir lane not_a_directory', out)
         self.assertTrue(out.splitlines()[-1].startswith('complete=no incomplete=dir:lane'))
-
-
-class Pins(unittest.TestCase):
-    def test_runbook_section_and_pin_rows(self):
-        text = RUNBOOK.read_text(encoding='utf-8')
-        self.assertEqual(text.count('\n' + SECTION + '\n'), 1)
-        section = text[text.index(SECTION):]
-        end = section.find('\n## ', 5)
-        section = section if end < 0 else section[:end]
-        rows = dict(re.findall(r'^\| `(scripts/lab/[^`]+)`[^|]*\| `([^`]+)` \|$', section, re.M))
-        self.assertEqual(set(rows), set(PINNED))
-        for path, value in rows.items():
-            if AWAITING:
-                self.assertEqual(value, PLACEHOLDER, path)
-            else:
-                self.assertEqual(value, sha(ROOT / path), path)
-        # No row of this payload in the G5/G11b table: those pins stay untouched.
-        pins = text[text.index('## Pins of the committed M5 files'):]
-        pins = pins[:pins.index('\n## ', 5)]
-        for path in PINNED:
-            self.assertNotIn(path, pins)
 
 
 if __name__ == '__main__':

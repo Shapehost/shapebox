@@ -6136,8 +6136,10 @@ report: one read-only send that prints the exit reason.
   - with `CHALLENGE`, the helper's smoke-journal intent and receipt fields for
     that operation;
   - `complete=yes|no` last.
-- **Never printed:** a PEM, a JWT or an Authorization/Bearer/Cookie line, URL
-  userinfo or query strings, values after credential-like keys, opaque
+- **Never printed:** a PEM, a JWT or an Authorization/Bearer/Cookie line, a
+  line with a credential word followed by a value-like word (`token X`), URL
+  userinfo (also without a scheme) or query strings, values after
+  credential-like keys (a quoted value through its closing quote), opaque
   base64-like runs, and the receipt's host-generation body.
 
 **Send.** The payload is read-only, so it needs no approval beyond the window
@@ -6146,22 +6148,36 @@ itself.
   send. It can be the next M-B attempt's M-B.1.
 - **Check:** the payload's SHA-256 equals its row below. A `<pinned at merge>`
   row means it is not sent.
-- **Send it once** through the window's QGA `send` helper (as `mbenv.sh`),
-  with:
+- **Send it once**, from the window's operator shell (the fresh-cycle
+  variables and the `compose`/`send` helpers of `mbenv.sh`; `send` refuses an
+  existing name and needs this window's gate line):
 
-  ```
-  SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd
+  ```bash
+  K=<clean checkout at or after this payload's pins merge>
+  NJ=$K/scripts/lab/m5_lab02/node-journal.sh
+  shasum -a 256 "$NJ"                     # = the node-journal.sh row below, else stop
+  E=$TOOLS/m5-lab02-<phase>-$DAY          # this window's evidence directory (0700); in an M-B attempt, that attempt's
+  compose "$E/node-journal.sh" "$NJ" SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd
+  send "$E/node-journal" "$E/node-journal.sh"   # once; never resent, under this or another name
   ```
 
   The window covers the last good renewal at 09:58Z, the crash and the
   challenge's expiry at 10:17:44Z.
+- **Evidence:** `$E/node-journal.sh` (the composed payload), `$E/node-journal/`
+  (`output.txt`, `qga.json`, `stderr.txt`), and `node-journal.sent`,
+  `.returned` and `.send.txt`, all listed in the window's
+  `evidence-sha256.txt`. The output is redacted but stays in the evidence
+  directory; the report quotes its lines.
 
 **Pass.** QGA `exitcode` 0 and `complete=yes`. The crash note's §5 table maps
 the output lines to each hypothesis.
 
 **Stops:**
 - **Any `refused:` line, `complete=no`, or a wrong boot:** record it, do not
-  resend in that window, and report.
+  resend in that window, and report. The journals are read for this boot only
+  (`-b`): the crash was in boot `d7a1d856-0f6c-4926-9782-064907e41b68`, so a
+  different `boot_id=` means lab02 rebooted and the journal part is void (the
+  `===SMOKE-JOURNAL` fields still stand).
 - **The node journal prints `lines=0`:** the journal was rotated away. The
   `===SMOKE-JOURNAL` receipt fields still decide H1 against H2. Report it as
   such.
@@ -6170,10 +6186,11 @@ the output lines to each hypothesis.
 
 ### Pins of the node journal observer
 
-Filled by this payload's pins PR from its merge commit
-(`scripts/lab/test_m5_lab02_node_journal.py` `AWAITING`; while it is true
-both rows are `<pinned at merge>`). These rows are outside the G5/G11b table,
-so no other pin changes.
+Filled by this payload's pins PR with the SHA-256 of both files at the
+payload's merge commit (`scripts/lab/test_m5_node_journal_pins.py`
+`AWAITING`; while it is true both rows are `<pinned at merge>`). The flag is in
+that separate test, so filling the rows changes neither pinned file. These rows
+are outside the G5/G11b table, so no other pin changes.
 
 | File | SHA-256 |
 | --- | --- |
