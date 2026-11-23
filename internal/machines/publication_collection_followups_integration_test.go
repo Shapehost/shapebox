@@ -387,3 +387,125 @@ func TestCanceledDispatchedRemoteDebtCollectsThroughFencedSweep(t *testing.T) {
 		t.Fatal("collection during upload", next, e)
 	}
 }
+
+// SEC-57: collection-reassign refuses an unknown publication id, or another
+// project's, exactly like a non-member (403 unauthorized), even when the
+// caller's project has machine and publication quota rows. A publication of
+// the caller's project without a live tombstone stays a state conflict (409).
+func TestPublicationCollectionReassignUnknownOrForeignIDAnswersLikeUnknown(t *testing.T) {
+	s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
+	reassignmentFixture(t, db, ctx)
+	// The platform admin also owns the foreign project, which has machine and
+	// publication quota, so its quota locks succeed and only the ownership
+	// check can refuse.
+	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES('foreign-project','admin','owner')`); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureQuota(ctx, "admin", "foreign-project", Quota{Pool: "lab", Machines: 1, VCPUs: 1, MemoryMiB: 512, DiskMiB: 512}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "foreign-project", PublicationQuota{RemoteMiB: 1024, PendingLimit: 1}); e != nil {
+		t.Fatal(e)
+	}
+	ghost := strings.Repeat("d", 32)
+	reassigns := func() int {
+		t.Helper()
+		var ops, rows int
+		if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM operations WHERE action='snapshot.publication.collection.reassign'),(SELECT count(*) FROM snapshot_publication_collection_assignments)`).Scan(&ops, &rows); e != nil {
+			t.Fatal(e)
+		}
+		if ops != rows {
+			t.Fatal("reassign operations and assignment rows differ", ops, rows)
+		}
+		return ops
+	}
+	collector := func() string {
+		t.Helper()
+		var node string
+		if e := db.QueryRowContext(ctx, `SELECT collector_node_id FROM snapshot_publication_tombstones WHERE publication_id=$1 AND revoked_at IS NULL`, p.ID).Scan(&node); e != nil {
+			t.Fatal(e)
+		}
+		return node
+	}
+	refused := func(when string) {
+		t.Helper()
+		for _, c := range []struct{ name, actor, project, publication string }{
+			{"platform admin/own-ghost", "admin", "project", ghost},
+			{"platform admin/cross-real", "admin", "foreign-project", p.ID},
+			{"platform admin/cross-ghost", "admin", "foreign-project", ghost},
+			{"foreign owner/cross-real", "foreign", "foreign-project", p.ID},
+			{"non-admin operator/own-real", "operator", "project", p.ID},
+			{"viewer/own-real", "viewer", "project", p.ID},
+			{"non-member/real", "foreign", "project", p.ID},
+		} {
+			for _, to := range []string{"node-b", "node-a"} {
+				if _, _, e := s.ReassignPublicationCollection(ctx, c.actor, c.project, c.publication, "probe-"+when, to, CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrUnauthorized) {
+					t.Errorf("%s: %s collection-reassign to %s: %v, want ErrUnauthorized", when, c.name, to, e)
+				}
+			}
+		}
+	}
+	// Own real publication, never tombstoned: a state conflict.
+	if _, _, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "own-not-live", "node-b", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrConflict) {
+		t.Fatal("own publication without a tombstone", e)
+	}
+	refused("no tombstone")
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	// A live tombstone on the real id changes nothing for a foreign or
+	// unknown id, and the refused calls leave the collector in place.
+	refused("live tombstone")
+	// A platform administrator with only read membership is refused 403 for
+	// a reassignable own publication.
+	role := func(r string) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, `UPDATE project_memberships SET role=$1 WHERE project_id='project' AND user_id='admin'`, r); e != nil {
+			t.Fatal(e)
+		}
+	}
+	role("viewer")
+	if _, _, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "probe-viewer", "node-b", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrUnauthorized) {
+		t.Errorf("platform admin with read membership: %v, want ErrUnauthorized", e)
+	}
+	role("owner")
+	if node := collector(); node != "node-a" {
+		t.Fatal("refused reassign moved the collector", node)
+	}
+	if n := reassigns(); n != 0 {
+		t.Fatal("refused reassigns recorded operations", n)
+	}
+	a, replay, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "move", "node-b", CollectionSourceDeclaredLost, backend)
+	if e != nil || replay || a.FromNodeID != "node-a" || a.ToNodeID != "node-b" {
+		t.Fatal("own reassign", a, e)
+	}
+	if again, replay, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "move", "node-b", CollectionSourceDeclaredLost, backend); e != nil || !replay || again.OperationID != a.OperationID {
+		t.Fatal("own reassign replay", again, e)
+	}
+	// Ownership is checked before the idempotency record: reusing the key for
+	// an unknown id answers like an unknown id, not as a changed replay; a
+	// changed request on the own publication is still a 409.
+	if _, _, e = s.ReassignPublicationCollection(ctx, "admin", "project", ghost, "move", "node-b", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("key reused for an unknown id", e)
+	}
+	if _, _, e = s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "move", "node-a", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrConflict) {
+		t.Fatal("key reused for a changed own request", e)
+	}
+	refused("reassigned")
+	if node := collector(); node != "node-b" {
+		t.Fatal("collector after reassign", node)
+	}
+	if n := reassigns(); n != 1 {
+		t.Fatal("reassign operations", n)
+	}
+	// Own real publication whose tombstone is revoked (none live): conflict.
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "after-revoke", "node-a", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrConflict) {
+		t.Fatal("own publication without a live tombstone", e)
+	}
+	if again, replay, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "move", "node-b", CollectionSourceDeclaredLost, backend); e != nil || !replay || again.OperationID != a.OperationID {
+		t.Fatal("own reassign replay after revoke", again, e)
+	}
+}

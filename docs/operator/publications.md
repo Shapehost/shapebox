@@ -129,6 +129,12 @@ The control plane refuses the move unless all of these hold:
   current collector;
 - this control plane is configured with the publication's destination identity.
 
+Each refusal above answers `409 conflict`, as does reusing a request key with
+changed values. A caller that is not a platform administrator with write
+membership of the project, and a publication id that is unknown or belongs to
+another project, is refused `403 unauthorized` before the key or any state is
+read, so the answer is the same for another project's real id and a random one.
+
 After the move, the previous collector can no longer fetch or complete the
 collection. The new collector must report the same destination identity (backend
 ID, configuration digest and scope) when it asks for work; otherwise it gets

@@ -74,6 +74,14 @@ func (s *Store) ReassignPublicationCollection(ctx context.Context, actor, projec
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	// An unknown publication, or one of another project, is refused 403
+	// exactly like a non-member (SEC-57, as SEC-56 for delete-revoke), before
+	// the idempotency lookup and the quota locks, so its answer cannot depend
+	// on this project's quota rows, keys or tombstone state. A publication of
+	// this project without a live tombstone is a state conflict (409) below.
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.collection.reassign", key, map[string]string{"publication_id": publication, "to_node_id": toNode, "disposition": disposition})
 	if e != nil {
 		return empty, false, e

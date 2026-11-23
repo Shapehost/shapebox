@@ -55,11 +55,12 @@ type authzFixture struct {
 	ctx         context.Context
 	svc         *auth.Service
 	h           *Handler
-	admin       authzSession // platform admin; owns only the home project
+	admin       authzSession // platform admin; owns only home and bare
 	owner       authzSession // owner of project A
 	viewer      authzSession // viewer of project A
 	foreign     authzSession // owner of project B; no membership in A
-	home        string       // admin-owned project
+	home        string       // admin-owned project with machine and publication quota
+	bare        string       // admin-owned project without quota rows
 	projectA    string
 	projectB    string
 	machine     string // running machine in project A
@@ -126,11 +127,17 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	foreignID := provision(authzHex(t), "user.create", auth.ProvisionSpec{Email: "matrix-foreign@example.test"}, authzPassword).UserID
 	f.projectA = provision(authzHex(t), "project.create", auth.ProvisionSpec{Name: "Project A", OwnerID: ownerID}, "").ProjectID
 	f.projectB = provision(authzHex(t), "project.create", auth.ProvisionSpec{Name: "Project B", OwnerID: foreignID}, "").ProjectID
+	f.bare = provision(authzHex(t), "project.create", auth.ProvisionSpec{Name: "Admin Bare", OwnerID: f.admin.id}, "").ProjectID
 	provision(authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.projectA, UserID: viewerID, Role: "viewer"}, "")
 	f.owner, f.viewer, f.foreign = login("matrix-owner@example.test"), login("matrix-viewer@example.test"), login("matrix-foreign@example.test")
 	var memberships int
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM project_memberships WHERE project_id=$1 AND user_id=$2`, f.projectA, f.admin.id).Scan(&memberships); e != nil || memberships != 0 {
 		t.Fatal("platform admin must not be a member of project A", memberships, e)
+	}
+	// Both admin projects must carry owner membership, or their probes would
+	// be refused by the membership check alone and prove nothing.
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM project_memberships WHERE project_id IN ($1,$2) AND user_id=$3 AND role='owner'`, f.home, f.bare, f.admin.id).Scan(&memberships); e != nil || memberships != 2 || f.home == f.bare {
+		t.Fatal("platform admin must own its home and bare projects", memberships, e)
 	}
 
 	// A qualified node, artifact policy, template and a running machine in A.
@@ -350,13 +357,18 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES($1,$2,$3,'node-a',$4,$5,'ready',$6,$7,$8,clock_timestamp())`, snapshot, f.projectA, m.ID, f.template, create, marshal(c), marshal(manifest), manifest.SHA256())
 	exec(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES($1,$2,'node-a',256)`, snapshot, f.projectA)
 	f.resources["snapshot"] = snapshot
-	// Project B is configured like A (machine and publication quotas), so a
-	// foreign owner's refusal cannot come from its own project's missing
-	// quota rows alone; the admin's home project stays unconfigured.
-	if e = store.ConfigureQuota(ctx, f.admin.id, f.projectB, machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
-		t.Fatal(e)
+	// Project B and the admin's home project are configured like A (machine
+	// and publication quotas), so a foreign owner's or the platform admin's
+	// refusal cannot come from its own project's missing quota rows alone:
+	// the AdminMember routes are probed only by the admin, from its own
+	// project (SEC-57). The admin's second project, bare, stays unconfigured
+	// so a missing quota row is still probed for every route.
+	for _, project := range []string{f.projectB, f.home} {
+		if e = store.ConfigureQuota(ctx, f.admin.id, project, machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+			t.Fatal(e)
+		}
 	}
-	exec(`INSERT INTO snapshot_publication_quotas(project_id,remote_mib,pending_limit) VALUES($1,4096,8),($2,4096,8)`, f.projectA, f.projectB)
+	exec(`INSERT INTO snapshot_publication_quotas(project_id,remote_mib,pending_limit) VALUES($1,4096,8),($2,4096,8),($3,4096,8)`, f.projectA, f.projectB, f.home)
 	publication := authzHex(t)
 	source := snapshotexport.SourceSpec{ProjectID: f.projectA, SnapshotID: snapshot, SourceManifestSHA256: manifest.SHA256(), Root: snapshotexport.DiskSpec{Bytes: manifest.Root.Bytes, SHA256: manifest.Root.SHA256}, Data: snapshotexport.DiskSpec{Bytes: manifest.Data.Bytes, SHA256: manifest.Data.SHA256}}
 	exec(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,issuer_user_id) VALUES($1,$2,$3,$4,'node-a','matrix',repeat('b',64),'local',$5,$6,256,40,'pending',$7)`, publication, op("snapshot.publish"), f.projectA, snapshot, manifest.SHA256(), marshal(source), f.owner.id)
@@ -748,13 +760,16 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			actors := []actor{
 				{"foreign owner", f.foreign, f.projectB, []string{"real", "ghost", "cross-real", "cross-ghost"}},
 				{"platform admin", f.admin, f.home, []string{"real", "ghost", "cross-real", "cross-ghost"}},
+				{"platform admin (bare project)", f.admin, f.bare, []string{"cross-real", "cross-ghost"}},
 				{"project owner", f.owner, f.projectA, []string{"own-ghost"}},
 			}
 			if route.AdminMember {
 				// The owner of A is not a platform admin; the platform
-				// admin is probed with its own home project instead.
-				actors = actors[:2]
+				// admin is probed with its own projects instead, the home
+				// project having the quota rows A has.
+				actors = actors[:3]
 				actors[1].variants = append(actors[1].variants, "own-ghost")
+				actors[2].variants = append(actors[2].variants, "own-ghost")
 			}
 			for _, a := range actors {
 				real := f.real(route, ghostID)
