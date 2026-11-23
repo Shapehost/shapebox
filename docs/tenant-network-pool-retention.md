@@ -32,10 +32,14 @@ Citations are `path:line` at `f6163f95` (`codex/network-retention-integration`).
 - **This is not the last ceiling.** Fleet routes (`fleet/<op>.json`) are also
   never removed. `PersistentFleet.entries` refuses more than 2,048 entries
   in `fleet/` (`fleet.go:149`), and runtime UIDs are never reused
-  (`fleet.go:520`). With pool pruning, the fleet directory binds next, at
-  about 2,048 lifetime operations of any network mode. That is roughly 2.2×
-  today's runway, not unbounded. Route retention needs its own design,
-  because the route is the reuse witness and the inventory's anchor.
+  (`fleet.go:520`). With pool pruning, the fleet directory binds next for
+  normal launches, at about 2,048 lifetime operations of any network mode.
+  That is roughly 2.2× today's runway, not unbounded. For reboot
+  registration and the service-install drain walk, the 16,384-entry bound
+  binds earlier (correction from #595, see
+  [fleet-route-retention.md](fleet-route-retention.md) §7). Route
+  retention needs its own design, because the route is the reuse witness
+  and the inventory's anchor.
 
 ## 1. Readers of a tenant allocation
 
@@ -400,9 +404,19 @@ lane then cannot renew, and the node stops being qualified.
 
 So pool pruning alone raises the runway from about 920 restricted launches
 to about 2,048 launches of any kind, minus the owner count: about 2.2× for
-an all-restricted fleet. **Fleet route retention is the next design.** A
-route is the reuse witness (`fleet.go:520-552`) and the reboot inventory's
-anchor (`reboot_inventory_linux.go:494`, `:529`), so it needs the same
+an all-restricted fleet.
+
+**Correction (#595).** That runway is for normal launches only. The reboot
+inventory and the drain verifier each refuse past 16,384 walked entries
+(`reboot_inventory_linux.go:74-77`, `serviceinstall/forwarding_runtime_linux.go:173`).
+At about 9–14 files per launch, that is about 1,200–1,800 lifetime
+launches, so for reboot registration and service-install drains the
+entry bound binds before the `fleet/` cap. Publication import also refuses
+once `fleet/` holds 1,024 live routes (`publication_import.go:121`). See
+[fleet-route-retention.md](fleet-route-retention.md) §7.
+
+**Fleet route retention is the next design.** A route is the reuse witness
+(`fleet.go:520-552`) and the reboot inventory's anchor (`reboot_inventory_linux.go:494`, `:529`), so it needs the same
 reference analysis. That is out of scope here.
 
 ## 7. Implementation outline (for the separate PR)
