@@ -6185,7 +6185,7 @@ step 8 (W2″).
 
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
-| 0 | **M-B** abandon teardown of the W2′ install ([M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november)). **Attempt 1 stopped at M-B.1** (node unit `failed/failed`, `NRestarts=6`, [report](../reports/m5-lab02-mb-2026-11-23.md)). Attempt 2 follows the [M-B attempt-2 route](#m-b-attempt-2-route-step-0) below: PR #594's `node-journal.sh` once, then the coordinator's decision, and starts again at M-B.1. REV_S3 does not gate M-B (M-B.0 item 4). [Node unit failure](#node-unit-failure-during-a-window) applies to every attempt | first run (attempt 2) | #594 and its pins PR merged; the coordinator's route decision; the M-B r4 pin `c3e863d2…` unless route 3 re-pins it | #594 review + pins 0.5 d; the journal send 15 min; a reviewed `reset-failed`/`start` payload + pins 2–3 h; the M-B window 45–60 min |
+| 0 | **M-B** abandon teardown of the W2′ install ([M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november)). **Attempt 1 stopped at M-B.1** (node unit `failed/failed`, `NRestarts=6`, [report](../reports/m5-lab02-mb-2026-11-23.md)). Attempt 2 follows the [M-B attempt-2 route](#m-b-attempt-2-route-step-0) below: PR #594's `node-journal.sh` once, then the coordinator's decision, and starts again at M-B.1. REV_S3 does not gate M-B (M-B.0 item 4). [Node unit failure](#node-unit-failure-during-a-window) applies to every attempt | first run (attempt 2) | #594 and its pins PR merged; the coordinator's route decision; the M-B r4 pin `c3e863d2…` unless route 3 re-pins it | #594 review + pins 0.5 d; the journal send 15 min (done 23 November, PR #599); the reviewed `reset-failed`/`start` payload `node-unit-restart.sh` + pins 2–3 h; the M-B window 45–60 min |
 | 0b | **m-b purge**, after M-B.7 passed ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)). The binding PR (`MB`, `Teardowns = {MA, MB, W6}`, the `w6` row re-pointed to the REV_S3 install), then a pins PR (`lab-m5-purge` built twice, new `PURGE_SHA`), then **part L** (`TEARDOWN=m-b`, one run). **Part M** (`m5-lab02-install-20261122/private`) comes after W2″'s D, not before: see below | new | 0 | binding 2–3 h, pins 1 h, part L 30 min, part M 15 min |
 | 1 | **The (b′) fix**: PR #587 merges after its independent review. Before the G12 delta approves (step 3), its "still missing" full `internal/hostruntime` run must be recorded. That is base (`REV_S2` or #583's merge) against the branch, to completion, with FAIL/SKIP lists identical by name except #587's own tests. It belongs in #587's body or in the delta addendum | new (separate delegate) | — | review 0.5 d; the full run about 3 h on the lab-host runner (gate open only) |
 | 1a | **The renewal fix** (coordinator, 23 November): a separate product PR from #594's diagnosis that makes a failed renewal smoke receipt (and the other "retained progress requires recovery" refusals of `node-agent run`) non-fatal, wrapped in `QualificationDeferred`, so heartbeats, reconciliation and the revocation exit keep running while readiness stays withheld until `node-agent qualification-recover`. It merges after its independent review, with a test that drives `run`/`Heartbeat` through a failed receipt and survives it. Before the G12 delta approves, a full `internal/nodeclient` and `cmd/node-agent` run, base against branch, is recorded as in step 1. It does not wait for #594's lab send: the code defect stands whatever H1–H5 the journal confirms, and the send only says whether lab02 hit it | new (separate delegate) | — | write + review 0.5–1 d, in parallel with step 1 |
@@ -6217,7 +6217,7 @@ coordinator's decision, recorded verbatim in the M-B report.
 | --- | --- | --- |
 | R1 | **Route 1: diagnose read-only.** After PR #594 (`scripts/lab/m5_lab02/node-journal.sh`, `docs/m5-node-renewal-crash.md`) and its pins PR have merged, send `node-journal.sh` **once**, as #594's runbook section says, with `SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd`. The window can be attempt 2's M-B.1 | QGA exit 0 and `complete=yes`. #594's §5 table maps the output to H1–H5. Never act on the output in the same send |
 | R2 | **Coordinator decision row (not automatic).** If the output confirms **H1** (`agent_failed … qualification smoke failed; retained receipt requires recovery`, the start-limit line `Start request repeated too quickly` with the unit `failed/failed` `Result=exit-code` `NRestarts=6`, `receipt … success=no`; systemd keeps `exit-code` when an automatic restart hits the start limit, so `start-limit-hit` is not expected; corrected by coordinator decision after the [node-journal report](../reports/m5-lab02-node-journal-2026-11-23.md), which observed exactly this) **and** challenge `0aff1a8e…` has expired (it expired at 10:17:44Z), the coordinator-chosen route is route 2: a **reviewed** payload runs `systemctl reset-failed agents-cloud-node.service` and `systemctl start agents-cloud-node.service`, once, and prints the unit state. Under H1 the agent checks the expiry before the retained receipt (`qualification.go:204` before `:224`), so it should stay up, deferred | the coordinator's written choice, quoted in the report. Any other hypothesis, `complete=no`, or a challenge that is not expired: no route 2; escalate (route 3, an r4 revision that accepts a `failed` unit with a CP-only revoke, or another reviewed route) |
-| R3 | **Route 2 payload**, pinned like any lab02 payload, in the attempt-2 window after M-B.1 | `active/running`, `NRestarts=0`, `Result=success`, and at least two deferred heartbeat lines (`Heartbeat accepted; qualification unavailable or awaiting recovery …`, about 30 s apart) with no new `node agent failed` line. Anything else: stop; **never revoke** a unit that is not running |
+| R3 | **Route 2 payload** `scripts/lab/m5_lab02/node-unit-restart.sh` ([section](#node-unit-reset-failed-and-start-m-b-attempt-2-route-2-23-november)), pinned like any lab02 payload (its pins PR merged, `shasum` = its row), **sent once** in the attempt-2 window after M-B.1 passed, with `BOOT_ID=d7a1d856-0f6c-4926-9782-064907e41b68`. It refuses unless the unit is exactly `failed/failed` and the helper (read only; the node unit `Requires=` it) is `active/running`. Then it runs one `reset-failed` and one `start` and observes for at most 120 s. Never resent, under this or another name | QGA exit 0, `complete=yes`, `actions=reset-failed,start`, `ended=gate-met`, and `r3 … helper_kept=yes verdict=pass`: `active/running`, `NRestarts=0`, `Result=success`, and at least two deferred heartbeat lines (`Heartbeat accepted; qualification unavailable or awaiting recovery …`, about 30 s apart, at least 20 s) with no new `node agent failed` line, all confirmed against the printed `final unit=` and journal lines. Anything else (a `refused:` or `stopped:` line, `gate-lost`, `deadline`, `complete=no`): stop per the section's stop table; **never revoke** a unit that is not running, never a second reset or start |
 | R4 | **Revoke while it runs:** M-B.2 at once, in the same window, then M-B.2b onward unchanged | M-B.2's pass row: node `Revoked`, the unit `inactive/dead` (exit 77 or collected), `NRestarts=0`, `revoked.json`. If the agent failed again before `node_revoked`, the revoke is spent: stop and escalate |
 
 Route 2 only helps if the agent stays up until `node_revoked`. A crash loop
@@ -6884,3 +6884,130 @@ are outside the G5/G11b table, so no other pin changes.
 | --- | --- |
 | `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `5314712cc265d676532bdcdcfe34dde1e6466e0812f43e456d82d92e43e16bc5` |
 | `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `be094c58a6254f08907fe953a68f07bda383de2d2dd16761474b143cab897132` |
+
+## Node unit reset-failed and start (M-B attempt-2 route 2, 23 November)
+
+**Why.** Route 1's single read-only send confirmed H1 ([report](../reports/m5-lab02-node-journal-2026-11-23.md),
+PR #599): the node unit is `failed/failed` (`Result=exit-code`, `NRestarts=6`)
+because each start found the retained failed renewal receipt. Challenge
+`0aff1a8e…` expired at 10:17:44Z, so after a `reset-failed` and a `start` the
+agent should heartbeat deferred (`errQualificationExpired` comes before the
+retained-receipt check) and never run another smoke. The coordinator accepted
+R2 with `Result=exit-code` and chose route 2. This payload is row R3 of the
+[M-B attempt-2 route](#m-b-attempt-2-route-step-0). M-B.2 (R4) revokes the
+running node at once after it.
+
+**Payload.** `scripts/lab/m5_lab02/node-unit-restart.sh`, as root over QGA.
+- **Value.** `BOOT_ID`, the lowercase boot UUID of the window
+  (`d7a1d856-0f6c-4926-9782-064907e41b68` while lab02 stays on the crash boot).
+- **Refusals, before anything runs.** A missing or malformed `BOOT_ID`, a host
+  other than lab02 (root, hostname, SMBIOS UUID), or another boot.
+- **It does only this, in order:**
+  1. `systemctl show agents-cloud-node.service`. Unless it is exactly
+     `ActiveState=failed SubState=failed`, it prints `refused: the node unit is
+     not exactly failed/failed …; nothing changed` and exits 2 with
+     `actions=none`. Then `systemctl show agents-cloud-helper.service`, read
+     only (`helper_before` line). The node unit has
+     `Requires=agents-cloud-helper.service`, so a `start` would also start a
+     stopped helper. Unless the helper is `active/running` with a main PID, it
+     prints `refused: the helper unit is not active/running …; nothing
+     changed` and exits 2 with `actions=none` (review of #603).
+  2. `systemctl reset-failed agents-cloud-node.service`, once. Unless that
+     returns 0 and leaves the unit `inactive/dead` with `NRestarts=0`, it
+     prints `stopped: …; not started` and exits 3 (`actions=reset-failed`).
+  3. `systemctl start agents-cloud-node.service`, once.
+  4. Observes for at most 120 s, every 3 s. It reads the unit's state (each
+     change prints a `sample` line, at most 60) and the node journal since
+     just before step 2. It ends when the R3 gate is met (`ended=gate-met`), when the gate
+     can no longer be met (`ended=gate-lost`: a `node agent failed` line, a
+     `Main process exited` line, a revocation line, `NRestarts>0`, or the
+     unit not active), or at 120 s (`ended=deadline`).
+  5. Prints the final `systemctl show` of the node unit, then of the helper
+     (`helper_final`, read only), the node journal lines since step 2,
+     redacted by node-journal.sh's own block (byte for byte, checked by the
+     tests) and bounded (first 150 and last 50 lines), a summary (deferred
+     and plain heartbeat lines, `agent_failed`, exits, results, restart
+     counter, start limit), then one `r3` line, `ended=`, `actions=` and
+     `complete=yes|no` last.
+- **Never:** an action on another unit (it acts only on
+  `agents-cloud-node.service`; the helper is only read, twice, with
+  `systemctl show`), a revoke, `qualification-recover`, the node
+  agent binary, a second reset or start, or a restart loop. A second send
+  finds the unit no longer `failed/failed` and refuses. If the agent fails
+  again, only systemd's own `Restart=on-failure` acts.
+
+**The `r3` line.**
+
+```
+r3 active_state=… sub_state=… nrestarts=… result=… main_pids=… heartbeat_deferred=N deferred_from=node-agent[PID] deferred_span_s=S heartbeat_accepted=N agent_failed=N exits=N revoked=N helper_kept=yes|no verdict=pass|fail
+```
+
+`verdict=pass` means all of: `active/running`, `NRestarts=0`,
+`Result=success`, one main PID over every read (the final one included), at
+least two deferred heartbeat lines (`Heartbeat accepted; qualification
+unavailable or awaiting recovery …`), all from `node-agent[<that PID>]`, whose
+first and last are at least 20 s apart (the agent's loop is about 30 s), no
+`node agent failed`, exit or revocation line, and `helper_kept=yes`: the
+helper is still `active/running` with the `MainPID` and `InvocationID` of its
+`helper_before` line. The observation deadline uses the monotonic clock. The
+journal's `--since` is the wall clock: a clock step can only drop lines or add
+lines of other processes, and both fail the gate. The operator judges R3 from
+the printed lines; the verdict is the payload's own reading of the same lines.
+
+**Send** (route 2, the attempt-2 window, after M-B.1 passed and before M-B.2).
+- **Preconditions:**
+  - the coordinator's route-2 decision is quoted in the M-B report;
+  - M-B.1's observers passed;
+  - the gate is closed for this window, and A.1 and A.2 hold;
+  - the payload's SHA-256 equals its row below. A `<pinned at merge>` row means
+    it is not sent.
+- **Send it once**, from the window's operator shell (the `compose`/`send`
+  helpers of `mbenv.sh`; `send` refuses an existing name and needs this
+  window's gate line):
+
+  ```bash
+  K=<clean checkout at or after this payload's pins merge>
+  NR=$K/scripts/lab/m5_lab02/node-unit-restart.sh
+  shasum -a 256 "$NR"                     # = the node-unit-restart.sh row below, else stop
+  E=$TOOLS/m5-lab02-mb2-$DAY              # the attempt-2 window's evidence directory (0700)
+  compose "$E/node-unit-restart.sh" "$NR" BOOT_ID=d7a1d856-0f6c-4926-9782-064907e41b68
+  send "$E/node-unit-restart" "$E/node-unit-restart.sh"   # once; never resent, under this or another name
+  ```
+
+- **Evidence:**
+  - `$E/node-unit-restart.sh` (the composed payload);
+  - `$E/node-unit-restart/` (`output.txt`, `qga.json`, `stderr.txt`);
+  - `node-unit-restart.sent`, `.returned` and `.send.txt`.
+
+  All are listed in the window's `evidence-sha256.txt`.
+
+**Pass (R3).** QGA `exitcode` 0, `complete=yes`, `actions=reset-failed,start`,
+`ended=gate-met`, and an `r3 … helper_kept=yes verdict=pass` line whose
+values the operator confirms against the printed `final unit=`,
+`helper_before`/`helper_final` and journal lines. Then R4:
+M-B.2 **at once**, in the same window.
+
+**Stops (route 2):**
+
+| Output | State left | What to do |
+| --- | --- | --- |
+| `refused: BOOT_ID …`, `run as root`, `not lab02 …`, `not the boot …` | nothing changed | stop and report; a different boot voids the M-B.1 observations: escalate |
+| `refused: the node unit is not exactly failed/failed …` (exit 2, `actions=none`) | nothing changed | stop and report the `before` line. Never send again, and never revoke on it: someone or something acted on the unit, so escalate |
+| `refused: the helper unit is not active/running …` (exit 2, `actions=none`) | nothing changed; the node unit is still `failed/failed` | stop and report the `helper_before` line. Never start the helper or resend: M-B.1 saw it running, so something changed. Escalate |
+| `stopped: reset-failed did not succeed` or `stopped: the unit is not inactive/dead …` (exit 3, `actions=reset-failed`) | reset attempted, not started; the unit may be `inactive/dead` | stop. No start by hand, no resend, no revoke. Escalate (route 3) |
+| `ended=gate-lost` or `ended=deadline`, `verdict=fail` (including `helper_kept=no`), or `complete=no` (exit 0 or 4) | the unit was started once; systemd may be restarting it on its own | stop. **Never revoke** a unit that has not passed R3; no second reset or start. Report the `r3`, `sample` and journal lines; escalate (route 3, or a fix to the cause) |
+| QGA did not return or exited otherwise | unknown | stop; a read-only observation (`node-journal.sh` is spent; a new reviewed read) needs its own decision |
+
+### Pins of the node unit restart payload
+
+Filled by this payload's pins PR with the SHA-256 of both files at the
+payload's merge commit. `scripts/lab/test_m5_node_unit_restart_pins.py` has
+`AWAITING` true until then, and while it is true both rows must be
+`<pinned at merge>`. The flag is in that separate test, so filling the rows
+changes neither pinned file. These rows are outside the G5/G11b table, so no
+other pin changes.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m5_lab02/node-unit-restart.sh` (route 2: one reset-failed and start) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_node_unit_restart.py` (its tests) | `<pinned at merge>` |
