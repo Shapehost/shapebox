@@ -410,7 +410,7 @@ func TestPublicationTombstoneExcludedFromRecoveryArtifacts(t *testing.T) {
 // when the caller's project has publication quota rows. A publication of the
 // caller's project without a live tombstone stays a state conflict (409).
 func TestPublicationDeleteRevokeUnknownOrForeignIDAnswersLikeUnknown(t *testing.T) {
-	s, db, ctx, _, _, p, _ := publicationRestoreFixture(t)
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
 	// The foreign owner's project has machine and publication quota, so its
 	// quota locks succeed and only the ownership check can refuse.
 	if e := s.ConfigureQuota(ctx, "admin", "foreign-project", Quota{Pool: "lab", Machines: 1, VCPUs: 1, MemoryMiB: 512, DiskMiB: 512}); e != nil {
@@ -484,6 +484,23 @@ func TestPublicationDeleteRevokeUnknownOrForeignIDAnswersLikeUnknown(t *testing.
 	}
 	refused("revoked tombstone")
 	if n := revokes(); n != 1 {
+		t.Fatal("revoke operations", n)
+	}
+	// Reusing the key for another own publication is a changed request
+	// (409), not a replay of the first revoke; and the deletion of a
+	// canceled_dispatched publication passes the ownership check and is
+	// revocable like any other.
+	q := cancelDispatched(t, s, ctx, cert, backend, "debt")
+	if _, _, e = s.TombstonePublication(ctx, "operator", "project", q.ID, "delete-debt", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", q.ID, "undo"); !errors.Is(e, ErrConflict) {
+		t.Fatal("key reused for another own publication", e)
+	}
+	if v, replay, e := s.RevokePublicationTombstone(ctx, "operator", "project", q.ID, "undo-debt"); e != nil || replay || v.PublicationID != q.ID || v.RevokedAt == nil {
+		t.Fatal("revoke canceled_dispatched deletion", v, e)
+	}
+	if n := revokes(); n != 2 {
 		t.Fatal("revoke operations", n)
 	}
 }
