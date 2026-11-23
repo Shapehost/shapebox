@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"regexp"
 	"time"
@@ -26,10 +27,118 @@ func HeartbeatAccepted(err error) bool {
 	return errors.As(err, &deferred)
 }
 
-var errQualificationExpired = errors.New("qualification challenge expired; retained progress requires recovery")
+// qualificationRecoveryRequired marks retained qualification progress that
+// only explicit recovery (`node-agent qualification-recover`, RecoverQualification)
+// may advance: the automatic path never reruns, replaces or discards it. It is a
+// local, durable condition rather than a fault of this process, so a restart
+// meets it again unchanged. The service therefore keeps heartbeating (the
+// control plane withholds readiness, and revocation still stops it) instead of
+// exiting into a crash loop that ends at the unit's start limit.
+type qualificationRecoveryRequired struct{ reason string }
+
+func (e *qualificationRecoveryRequired) Error() string { return e.reason }
+
+// QualificationRecoveryRequired reports whether err is (or wraps) retained
+// qualification progress that waits for explicit recovery.
+func QualificationRecoveryRequired(err error) bool {
+	var r *qualificationRecoveryRequired
+	return errors.As(err, &r)
+}
+
+var (
+	errQualificationExpired          = &qualificationRecoveryRequired{"qualification challenge expired; retained progress requires recovery"}
+	errQualificationSmokeFailed      = &qualificationRecoveryRequired{"qualification smoke failed; retained receipt requires recovery"}
+	errQualificationRecoveryPending  = &qualificationRecoveryRequired{"qualification recovery pending; explicit recovery required"}
+	errQualificationPreviousUnsolved = &qualificationRecoveryRequired{"unresolved qualification on previous generation; recovery required"}
+)
+
+// qualificationRefused is a non-retryable control-plane refusal of the
+// qualification challenge or result request, other than an identity refusal
+// (401, 403) or a verified revocation. The request is idempotent (the same
+// request key, or the same retained receipt for the same challenge), so the
+// automatic path repeats it unchanged at the next heartbeat: a passing
+// conflict (another pending challenge, a stale generation report) heals by
+// itself, and a lasting one keeps the node Validating until explicit recovery
+// or a generation change. A refused result stops being re-sent once its
+// challenge expires locally: it then waits as errQualificationExpired. Nothing
+// new is launched: a refused challenge has
+// no operation ID to run, and a refused result keeps its receipt. A restart
+// meets the same refusal, so exiting would only crash-loop the unit.
+type qualificationRefused struct {
+	stage  string // "challenge" or "result"
+	status int
+}
+
+func (e *qualificationRefused) Error() string {
+	return fmt.Sprintf("qualification %s refused by control plane (HTTP %d)", e.stage, e.status)
+}
+
+// QualificationRefused reports whether err is (or wraps) a control-plane
+// refusal of the qualification challenge or result request.
+func QualificationRefused(err error) bool {
+	var r *qualificationRefused
+	return errors.As(err, &r)
+}
+
+// qualificationRefusal turns a non-retryable, non-identity refusal of one
+// qualification request into qualificationRefused; every other error,
+// including a revocation, is returned unchanged.
+func qualificationRefusal(stage string, err error) error {
+	var r *RequestError
+	if !errors.As(err, &r) || r.Retryable || r.Status < 400 || r.Status > 499 || r.Status == 401 || r.Status == 403 {
+		return err
+	}
+	return &qualificationRefused{stage: stage, status: r.Status}
+}
+
+// qualificationUnusableReceipt is a smoke reply that cannot be retained as
+// progress for its attempt: cleanup was not verified, or it names another
+// operation or host generation. It is never stored, submitted or archived, so
+// persisted progress keeps the started attempt without a receipt. Unverified
+// cleanup means a guest or its resources may remain, so the node must not
+// look healthy: it stays Validating and runs no further smoke for this
+// challenge in this process. The helper itself refuses to journal such a
+// receipt (hostruntime.ErrRecoveryRequired, answered as a retryable 409) and
+// then refuses every smoke and lookup until its journal is resolved, so this
+// reply means a helper outside that contract. Explicit recovery refuses the
+// same receipt, and a generation change leaves the started attempt as
+// errQualificationPreviousUnsolved, so only host inspection moves it on.
+type qualificationUnusableReceipt struct {
+	challenge string
+	reason    string
+}
+
+func (e *qualificationUnusableReceipt) Error() string {
+	return "qualification smoke receipt for operation " + e.challenge + " not retained: " + e.reason
+}
+
+// QualificationReceiptUnusable reports whether err is (or wraps) a smoke reply
+// that could not be retained for its attempt.
+func QualificationReceiptUnusable(err error) bool {
+	var r *qualificationUnusableReceipt
+	return errors.As(err, &r)
+}
+
+const (
+	unusableCleanupUnverified = "cleanup unverified; host inspection required"
+	unusableMismatch          = "receipt names another operation or host generation; host inspection required"
+)
+
+// unusableReceipt applies the receipt rule of validateQualification before the
+// receipt is committed: committing it would fail validation and leave the
+// in-memory progress invalid, which made every later heartbeat fatal.
+func unusableReceipt(p qualificationProgress, r hostruntime.Receipt) *qualificationUnusableReceipt {
+	switch {
+	case r.OperationID != p.Challenge.ID || r.GenerationSHA256 != p.Generation:
+		return &qualificationUnusableReceipt{challenge: p.Challenge.ID, reason: unusableMismatch}
+	case !r.Evidence.CleanupVerified:
+		return &qualificationUnusableReceipt{challenge: p.Challenge.ID, reason: unusableCleanupUnverified}
+	}
+	return nil
+}
 
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || errors.Is(err, errQualificationExpired) {
+	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
@@ -195,7 +304,7 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	if v.progress.Challenge == nil {
 		var q qualificationChallenge
 		if e := c.post(ctx, "/v1/nodes/qualification/challenge", map[string]string{"key": v.progress.Key, "generation_sha256": generation}, &q, true); e != nil {
-			return e
+			return qualificationRefusal("challenge", e)
 		}
 		if e := c.commitQualification(p, &v, func() { p.Challenge = &q }); e != nil {
 			return e
@@ -205,6 +314,9 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		return errQualificationExpired
 	}
 	if v.progress.Receipt == nil {
+		if u := c.qualificationUnusable; u != nil && u.challenge == v.progress.Challenge.ID {
+			return u
+		}
 		if v.smoke == nil {
 			return &RequestError{Retryable: true}
 		}
@@ -216,17 +328,21 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		if e != nil {
 			return &RequestError{Retryable: true}
 		}
+		if u := unusableReceipt(v.progress, r); u != nil {
+			c.qualificationUnusable = u
+			return u
+		}
 		// A clean failed receipt is retained and is never replaced by another attempt.
 		if e := c.commitQualification(p, &v, func() { p.Receipt = &r }); e != nil {
 			return e
 		}
 	}
 	if !v.progress.Receipt.ValidQualificationEvidence() {
-		return errors.New("qualification smoke failed; retained receipt requires recovery")
+		return errQualificationSmokeFailed
 	}
 	var a qualificationAccepted
 	if e := c.post(ctx, "/v1/nodes/qualification/result", v.progress.Receipt, &a, true); e != nil {
-		return e
+		return qualificationRefusal("result", e)
 	}
 	if e := c.commitQualification(p, &v, func() { p.Accepted = &a }); e != nil {
 		return e
@@ -244,12 +360,12 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 	}
 	p := c.state.Qualification
 	if p != nil && p.RetirementKey != "" {
-		return nil, false, errors.New("qualification recovery pending; explicit recovery required")
+		return nil, false, errQualificationRecoveryPending
 	}
 	if p != nil {
 		if p.Generation != generation {
 			if p.Started && p.Receipt == nil {
-				return nil, false, errors.New("unresolved qualification on previous generation; recovery required")
+				return nil, false, errQualificationPreviousUnsolved
 			}
 			if e := c.archiveQualification(p, "generation_changed"); e != nil {
 				return nil, false, e

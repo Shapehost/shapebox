@@ -104,7 +104,10 @@ func TestResourceEnvelopeNilQualificationCannotRunSmoke(t *testing.T) {
 	if !resourceQualificationAllowed(context.Background()) {
 		t.Fatal("legacy qualification changed")
 	}
-	_, e := RunWithPolicy(ctx, Profile{}, strings.Repeat("a", 32), func(context.Context) (string, error) { t.Fatal("unbudgeted smoke observed policy"); return "", nil })
+	_, e := RunWithPolicy(ctx, Profile{}, strings.Repeat("a", 32), func(context.Context, string) (string, error) {
+		t.Fatal("unbudgeted smoke observed policy")
+		return "", nil
+	})
 	if !errors.Is(e, ErrInvalid) {
 		t.Fatal(e)
 	}

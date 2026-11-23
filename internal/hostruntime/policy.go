@@ -7,20 +7,33 @@ import (
 
 // PolicyObserver is supplied by the trusted helper, never by a smoke request.
 // It returns a stable policy/environment digest only after fresh checks pass.
-type PolicyObserver func(context.Context) (string, error)
+// helperSHA256 is the HelperSHA256 of the generation the digest is recorded
+// in (the running executable, /proc/self/exe). The helper's observer binds its
+// node-agent pin relative to it (installer.PreflightPolicyDigest, version 2):
+// a pin that is exactly that helper's release is hashed as a self marker.
+type PolicyObserver func(ctx context.Context, helperSHA256 string) (string, error)
 
 func policyGeneration(observe PolicyObserver) func(context.Context, Profile) (HostGeneration, error) {
+	return policyGenerationFrom(observeHostGeneration, observe)
+}
+
+func policyGenerationFrom(host func(context.Context, Profile) (HostGeneration, error), observe PolicyObserver) func(context.Context, Profile) (HostGeneration, error) {
 	return func(ctx context.Context, p Profile) (HostGeneration, error) {
-		digest, e := observe(ctx)
+		// The host generation is observed first: the policy digest is relative
+		// to this generation's own helper digest, never to a separate reading.
+		g, e := host(ctx, p)
+		if e != nil {
+			return g, e
+		}
+		if !digestPattern.MatchString(g.HelperSHA256) {
+			return HostGeneration{}, errors.New("invalid helper digest")
+		}
+		digest, e := observe(ctx, g.HelperSHA256)
 		if e != nil {
 			return HostGeneration{}, e
 		}
 		if !digestPattern.MatchString(digest) {
 			return HostGeneration{}, errors.New("invalid qualification policy digest")
-		}
-		g, e := observeHostGeneration(ctx, p)
-		if e != nil {
-			return g, e
 		}
 		g.PreflightPolicySHA256 = digest
 		return g, nil

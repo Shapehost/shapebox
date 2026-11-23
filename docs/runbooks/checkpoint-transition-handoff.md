@@ -28,7 +28,10 @@ use `Restart=on-failure`. The source executable is the pinned content-addressed
 `/opt/agents-cloud-services/releases/<sha256>/node-agent`; the distinct target is
 staged into a new content-addressed release. Target unit bytes may change only
 that executable path, once. Target preflight JSON may change only the node-agent
-artifact path/hash. Pin all installed runtime configuration files (5–8), including
+artifact path/hash, and only to the target's own self pin
+(`/opt/agents-cloud-services/releases/<target sha256>/node-agent`, `<target sha256>`):
+the version 2 preflight digest is then unchanged; any other pin changes it and the
+transition diff refuses ([preflight digest](../m5-transition-preflight-digest.md#6-the-implemented-contract-b)). Pin all installed runtime configuration files (5–8), including
 helper, node, preflight, smoke-profile and runtime-trust. The helper must retain
 its resource policy/capacity and the exact delegated workload cgroup root.
 

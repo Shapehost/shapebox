@@ -172,6 +172,11 @@ type Client struct {
 	mu              sync.Mutex
 	// qualificationEpoch counts commits to state.Qualification (guarded by mu).
 	qualificationEpoch uint64
+	// qualificationUnusable remembers, for this process only, the challenge
+	// whose smoke returned a receipt that could not be retained, so that the
+	// automatic path does not invoke the helper for it again (guarded by
+	// qualificationMu).
+	qualificationUnusable *qualificationUnusableReceipt
 
 	cfg             Config
 	state           state

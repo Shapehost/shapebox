@@ -1,10 +1,10 @@
-# Nodes: enrollment, revocation, certificates, cordon
+# Nodes: enrollment, revocation, qualification recovery, certificates, cordon
 
 Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 [runtime installation](../runtime-installation.md),
 [expired certificate recovery](../node-certificate-recovery.md),
 `internal/enrollment`, `cmd/vmctl/user_onboarding.go`, `cmd/vmctl/user_node_admin.go`,
-`cmd/node-agent/main.go`.
+`cmd/node-agent/main.go`, `internal/nodeclient/qualification.go`.
 
 Every command below that takes `--origin --ca-file --state-dir` uses an
 authenticated administrator CLI profile (`vmctl user login`). Most mutations take
@@ -185,6 +185,193 @@ expiry and retries with a backoff capped at 30 s. `node-agent rotate --config FI
 rotates immediately. The old identity overlaps for at most five minutes and is
 retired on acknowledgement. Node ID, generation, assignments and holds are
 preserved. An agent outside the overlap or expiry window fails closed.
+
+## Qualification awaiting explicit recovery
+
+`node-agent run` renews the node's Linux qualification about every 15 minutes.
+Each renewal runs one smoke microVM through the helper for a control-plane
+challenge. Some outcomes leave retained progress that the automatic path never
+reruns, replaces or submits. `node-agent qualification-recover` advances it
+([qualification recovery](../architecture/qualification-recovery.md)). The only
+automatic way out is a host generation change (a reboot changes the boot ID; a
+helper, artifact or profile change changes the generation too): the next
+heartbeat then archives a retained receipt, or an expired challenge that never
+started, unchanged as `generation_changed` and starts a fresh qualification for
+the new generation. That does not apply to the last two reasons below. The
+cases (`internal/nodeclient/qualification.go`) and the reason the agent logs
+for each:
+
+| Reason | Cause |
+| --- | --- |
+| `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. |
+| `qualification challenge expired; retained progress requires recovery` | The challenge expired, five minutes after issue, before its result was accepted. This takes precedence over the failed-smoke reason. |
+| `qualification recovery pending; explicit recovery required` | A `qualification-recover` started but did not finish. |
+| `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. |
+
+**What the node looks like.** The agent keeps running. Every 30 s it
+heartbeats, runs lifecycle reconciliation and checks for revocation. Each
+iteration logs two lines:
+
+```
+Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation
+Qualification awaiting explicit recovery (node-agent qualification-recover): <reason>
+```
+
+A one-shot `node-agent heartbeat` in this state logs the second line and then
+exits 1 with `node agent failed: heartbeat accepted; qualification unavailable`.
+
+`agents_cloud_node_heartbeats_total{result="degraded"}` rises. The control
+plane keeps the node `Validating`, or moves it from `Ready` to `Validating` once
+the last accepted qualification's `valid_until` passes (at most 15 minutes).
+The node gets no new launch authority until fresh qualification is accepted. The
+retained receipt is never resubmitted. Revocation still works in this state: the
+next heartbeat gets `node_revoked`, and the agent writes `revoked.json` and
+exits 77 ([above](#what-the-node-agent-does-after-revocation)).
+
+**Recovering.** Recovery cannot run beside the daemon, because both need the
+exclusive state-directory lock.
+
+1. Find the reason in the journal:
+   `journalctl -u agents-cloud-node.service | grep 'Qualification awaiting explicit recovery'`.
+   For a failed smoke, read the receipt's failing evidence first, for example
+   with `node-agent smoke-inspect` (the operation ID is the challenge ID). A
+   real fault, such as a broken guest network, broken storage or a cgroup
+   mismatch, makes the next renewal fail the same way. Fix it before you
+   recover.
+2. Stop the node unit.
+3. Run `node-agent qualification-recover --config FILE` under the unit's own
+   service credentials and sandbox. Do not copy credentials or run a second
+   process against the live state. Recovery:
+   - asks the control plane for the exact challenge;
+   - retires it with compare-and-swap;
+   - archives the retained progress, failed receipt included, unchanged under
+     `qualification-history/`;
+   - clears current progress.
+
+   It launches no guest. If it stops with an error, the progress is kept, and
+   repeating the command is safe.
+4. Start the node unit. The next heartbeat starts a fresh qualification with a
+   new request key, challenge and operation ID.
+
+**Releases before this change.** An agent from such a release exits 1 on the
+failed-smoke, recovery-pending and previous-generation reasons. It meets the same
+retained progress at every restart, so systemd's start limit leaves the unit
+`failed`, and a failed unit cannot receive a revocation. Each exit logs
+`node agent failed: <reason>`. The journal then shows `Start request repeated
+too quickly`, while the unit keeps `Result=exit-code`, not `start-limit-hit`
+(systemd 255 on lab02, 2026-11-23:
+[node-journal report](../reports/m5-lab02-node-journal-2026-11-23.md)). On lab02
+one failed guest DNS probe (`failed_stage=dns-allow`) was enough: the challenge
+was issued at 10:12:44Z, the first exit came about 12 s later (10:12:56Z), and
+after six restarts the start limit stopped the unit at 10:14:03Z, about 80 s
+after the challenge. Only the expired-challenge reason was already non-fatal.
+The challenge expires five minutes after issue. After that, the expiry check
+runs before the receipt check, so a `systemctl reset-failed` and `start` of such a release stays up, in the
+expired-challenge state.
+
+### Other qualification states that keep the agent up
+
+Two more qualification outcomes used to make `node-agent run` exit 1 at every
+start until systemd's start limit stopped the unit. They now keep the agent
+running in the same way: it heartbeats every 30 s, runs lifecycle
+reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
+is set), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
+still stops with exit 77 and `revoked.json` on a revocation, including one
+answered to the qualification request itself. Neither state launches new
+qualification work. A one-shot `node-agent heartbeat` logs the reason line,
+then exits 1 with `node agent failed: heartbeat accepted; qualification
+unavailable`.
+
+**The control plane refuses the challenge or the result.** The first log line
+above is followed by:
+
+```
+Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat: qualification <challenge|result> refused by control plane (HTTP <status>)
+```
+
+This covers every 4xx except 401, 403 and 429. 429 and 5xx stay retryable, and
+401 and 403 (identity) stay fatal. The control plane's answers
+(`internal/enrollment/qualification.go`) are:
+- 409 `unavailable`: the node's last heartbeat is stale or reported no
+  generation; the request key's challenge expired or was retired; another
+  unexpired challenge is pending for this epoch; the node already has 1,024
+  challenges; or the result is outside the challenge's time bounds.
+- 409 `conflict`: the generation or epoch changed, or a different receipt was
+  already accepted for this challenge.
+- 400 `invalid_request`: for a result, the control plane does not accept the
+  receipt as qualification evidence.
+
+The agent repeats the same request, unchanged, at each heartbeat and after a
+restart: the same request key for a challenge, and the same retained receipt
+for a result. A passing refusal (a pending challenge that expires, a stale
+heartbeat) therefore clears by itself. A refused challenge has no operation ID,
+so no smoke runs. A refused result keeps its receipt and runs no new smoke. It
+is no longer sent once the challenge expires locally, five minutes after issue,
+and the node then waits in the expired-challenge state above, so
+`qualification-recover` retires it.
+
+For a challenge that keeps being refused, first check whether the control plane
+has a `node_qualifications` row for this node with the agent's request key.
+The key is `.qualification.key` in the agent's `identity.json`. That file also
+holds the node's private key, so print only this field, for example with
+`jq -r .qualification.key`.
+- **A row exists.** For example, the challenge reply was lost and the challenge
+  then expired or was retired. Stop the unit and run `qualification-recover` as
+  above. It retires that challenge, and the next start qualifies with a new
+  key.
+- **No row exists.** Causes are the 1,024-challenge cap, a stale heartbeat,
+  another pending challenge or a generation conflict. **Do not run
+  `qualification-recover`.** Fix the control-plane cause instead, for example
+  with retention below the cap. The next heartbeat then gets a challenge for
+  the same key, and the agent goes on by itself. Recovery cannot prove that a
+  challenge is absent. It stops with `qualification challenge absence is
+  unresolved; progress retained` and leaves its retirement marker. From then
+  on the agent reports `qualification recovery pending; explicit recovery
+  required` and no longer asks for the challenge. No later recovery or
+  generation change clears that marker. This behaviour predates this release.
+
+While no retirement marker is set, a host generation change archives the
+key-only progress as `generation_changed` and starts afresh.
+
+**The smoke returned a receipt the node cannot retain.** The first log line
+above is followed by:
+
+```
+Qualification blocked; not Ready, no further smoke for this challenge: qualification smoke receipt for operation <challenge ID> not retained: cleanup unverified; host inspection required
+```
+
+The variant ending `receipt names another operation or host generation; host
+inspection required` means the receipt does not belong to the attempt. The
+receipt is never stored, submitted or archived, so the node's progress keeps
+the started attempt with no receipt. The agent asks the helper for that
+operation once per process: each restart repeats the lost-reply resume, and
+gets the same answer.
+
+**Treat unverified cleanup as a host incident.** A guest or its resources
+(jailer process, cgroup, network namespace, disk clones) may still be present.
+The released helper never returns such a receipt. Instead it answers 409, keeps
+the operation's intent without a receipt in its journal, and refuses every
+later smoke and lookup until that journal is resolved. On such a host the agent
+logs only the first line (`qualification unavailable`), and the helper's own
+journal shows the cause. The `Qualification blocked` line therefore also means
+a helper outside its contract.
+
+There is no agent-side way forward from this state:
+- `qualification-recover` refuses the same receipt with the reason above. It
+  leaves its retirement marker, so the next starts report `qualification
+  recovery pending; explicit recovery required`.
+- A host generation change turns the attempt into `unresolved qualification on
+  previous generation; recovery required`, which recovery refuses the same way.
+
+Inspect the host, then follow the host's teardown or reinstall procedure.
+
+**Releases before this change** exit 1 in both states, at every restart, until
+the start limit:
+- for a refusal, with `node agent failed: control-plane request failed`;
+- for an unusable receipt, with `node agent failed: invalid persisted
+  qualification progress` on the same generation. After a generation change,
+  a release with [PR #596](https://github.com/ccycv/agents-cloud/pull/596)
+  reports the previous-generation reason and stays up.
 
 ## Expired-certificate recovery
 

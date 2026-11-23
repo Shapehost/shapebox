@@ -537,23 +537,8 @@ var authzKnownDefects = map[string]struct {
 	answer authzResult
 	detail string
 }{
-	// RevokePublicationTombstone (internal/machines/publication_retention.go:310-313)
-	// looks up a live tombstone by (publication, project) and answers a miss
-	// with ErrConflict without first checking that the publication exists in
-	// the project, as GetPublicationTombstone does. Once the caller's project
-	// has publication quota rows (lockPublicationProject succeeds), an
-	// unknown or foreign publication id answers 409 conflict instead of 403
-	// unauthorized. The answer does not depend on whether the id exists in
-	// another project, so it discloses nothing across projects. Only
-	// members of {project} reach the lookup; a non-member (the "real" and
-	// "ghost" variants, and the platform admin whose home project has no
-	// publication quota) must still be refused 403.
-	"POST /v1/projects/{project}/publications/{id}/delete-revoke": {
-		id:     "authz-publication-delete-revoke-unknown-id-409",
-		cases:  []string{"foreign owner/cross-real", "foreign owner/cross-ghost", "project owner/own-ghost"},
-		answer: authzResult{409, `{"error":"conflict"}`},
-		detail: "an unknown or foreign publication id answers 409 conflict, not 403 unauthorized (publication_retention.go:310-313)",
-	},
+	// None open. SEC-56 (publication delete-revoke answered an unknown or
+	// foreign id 409) was the first entry; it was removed with its fix.
 }
 
 func authzKnownDefect(t *testing.T, id, format string, args ...any) {

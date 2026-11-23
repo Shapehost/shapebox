@@ -66,7 +66,7 @@ func TestQualificationReserveIsSeparateAndAlwaysCounted(t *testing.T) {
 func TestQualificationFullJournalReplayUsesActualLaneGeneration(t *testing.T) {
 	f := laneTestFleet(t)
 	_, runner := fixture(t)
-	policy := func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
 	execute := func(ctx context.Context, p Profile, id string, _ PolicyObserver) (Receipt, error) {
 		return run(ctx, p, id, runner, fixedGeneration)
 	}
@@ -117,7 +117,7 @@ func TestQualificationRunAndFenceCloseRetainLeaseUntilFinished(t *testing.T) {
 			wait := func(ctx context.Context) { close(entered); <-ctx.Done(); close(canceled); <-release }
 			go func() {
 				if mode == "run" {
-					_, e := f.runQualification(context.Background(), testID, func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }, func(ctx context.Context, _ Profile, _ string, _ PolicyObserver) (Receipt, error) {
+					_, e := f.runQualification(context.Background(), testID, func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }, func(ctx context.Context, _ Profile, _ string, _ PolicyObserver) (Receipt, error) {
 						wait(ctx)
 						return Receipt{}, ctx.Err()
 					})
@@ -190,7 +190,7 @@ func TestQualificationResidueAfterCleanupStaysBlocked(t *testing.T) {
 		}
 		return nil
 	}
-	_, e := f.runQualification(context.Background(), testID, func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }, func(context.Context, Profile, string, PolicyObserver) (Receipt, error) { return Receipt{}, nil })
+	_, e := f.runQualification(context.Background(), testID, func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }, func(context.Context, Profile, string, PolicyObserver) (Receipt, error) { return Receipt{}, nil })
 	if !errors.Is(e, ErrRecoveryRequired) || !f.qualification.blocked {
 		t.Fatal("cleanup residue lost admission fence", e)
 	}
