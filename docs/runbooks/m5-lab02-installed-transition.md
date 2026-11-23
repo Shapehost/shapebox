@@ -6875,12 +6875,12 @@ the output lines to each hypothesis.
 ### Pins of the node journal observer
 
 Filled by this payload's pins PR with the SHA-256 of both files at the
-payload's merge commit (`scripts/lab/test_m5_node_journal_pins.py`
-`AWAITING`; while it is true both rows are `<pinned at merge>`). The flag is in
+payload's merge commit `12415ec8` (PR #594; `scripts/lab/test_m5_node_journal_pins.py`
+`AWAITING` is now false; while it was true both rows were `<pinned at merge>`). The flag is in
 that separate test, so filling the rows changes neither pinned file. These rows
 are outside the G5/G11b table, so no other pin changes.
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `<pinned at merge>` |
-| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `<pinned at merge>` |
+| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `5314712cc265d676532bdcdcfe34dde1e6466e0812f43e456d82d92e43e16bc5` |
+| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `be094c58a6254f08907fe953a68f07bda383de2d2dd16761474b143cab897132` |
