@@ -40,6 +40,8 @@ type renewalAgentCP struct {
 	mu         sync.Mutex
 	challenge  map[string]any
 	revoked    bool
+	// refuseChallenge, when set, answers the challenge with this status.
+	refuseChallenge int
 }
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
@@ -92,6 +94,11 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			json.NewEncoder(w).Encode(map[string]any{"id": agentTestNode, "sequence": in.Sequence, "state": "Validating", "linux_smoke_current": false})
 		case "/v1/nodes/qualification/challenge":
 			cp.challenges.Add(1)
+			if cp.refuseChallenge != 0 {
+				w.WriteHeader(cp.refuseChallenge)
+				w.Write([]byte(`{"error":"unavailable"}`))
+				return
+			}
 			if cp.challenge == nil {
 				now := time.Now().UTC()
 				cp.challenge = map[string]any{"id": strings.Repeat("1", 32), "node_id": agentTestNode, "epoch": 1, "generation_sha256": generation, "issued_at": now, "expires_at": now.Add(5 * time.Minute)}
