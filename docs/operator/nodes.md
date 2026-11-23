@@ -191,9 +191,14 @@ preserved. An agent outside the overlap or expiry window fails closed.
 `node-agent run` renews the node's Linux qualification about every 15 minutes.
 Each renewal runs one smoke microVM through the helper for a control-plane
 challenge. Some outcomes leave retained progress that the automatic path never
-reruns, replaces or discards. Only `node-agent qualification-recover` may
-advance it ([qualification recovery](../architecture/qualification-recovery.md)).
-The cases (`internal/nodeclient/qualification.go`) and the reason the agent logs
+reruns, replaces or submits. `node-agent qualification-recover` advances it
+([qualification recovery](../architecture/qualification-recovery.md)). The only
+automatic way out is a host generation change (a reboot changes the boot ID; a
+helper, artifact or profile change changes the generation too): the next
+heartbeat then archives a retained receipt, or an expired challenge that never
+started, unchanged as `generation_changed` and starts a fresh qualification for
+the new generation. That does not apply to the last two reasons below. The
+cases (`internal/nodeclient/qualification.go`) and the reason the agent logs
 for each:
 
 | Reason | Cause |
@@ -211,6 +216,9 @@ iteration logs two lines:
 Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation
 Qualification awaiting explicit recovery (node-agent qualification-recover): <reason>
 ```
+
+A one-shot `node-agent heartbeat` in this state logs the second line and then
+exits 1 with `node agent failed: heartbeat accepted; qualification unavailable`.
 
 `agents_cloud_node_heartbeats_total{result="degraded"}` rises. The control
 plane keeps the node `Validating`, or moves it from `Ready` to `Validating` once
@@ -251,13 +259,14 @@ retained progress at every restart, so systemd's start limit leaves the unit
 `failed`, and a failed unit cannot receive a revocation. Each exit logs
 `node agent failed: <reason>`. The journal then shows `Start request repeated
 too quickly`, while the unit keeps `Result=exit-code`, not `start-limit-hit`
-(systemd 257, lab02, 2026-11-23, node-journal report in PR #599). On lab02 one failed
-guest DNS probe (`failed_stage=dns-allow`) was enough: the first exit came
-about 11 s after the challenge, and the start limit about 80 s later. Only the
-expired-challenge reason was already
-non-fatal. The challenge expires five minutes after issue. After that, the
-expiry check runs before the receipt check, so a
-`systemctl reset-failed` and `start` of such a release stays up, in the
+(systemd 255 on lab02, 2026-11-23:
+[node-journal report](../reports/m5-lab02-node-journal-2026-11-23.md)). On lab02
+one failed guest DNS probe (`failed_stage=dns-allow`) was enough: the challenge
+was issued at 10:12:44Z, the first exit came about 12 s later (10:12:56Z), and
+after six restarts the start limit stopped the unit at 10:14:03Z, about 80 s
+after the challenge. Only the expired-challenge reason was already non-fatal.
+The challenge expires five minutes after issue. After that, the expiry check
+runs before the receipt check, so a `systemctl reset-failed` and `start` of such a release stays up, in the
 expired-challenge state.
 
 ## Expired-certificate recovery
