@@ -309,9 +309,14 @@ func Evaluate(info RunInfo, samples []Sample, events []Event) Report {
 		}
 		base, final := t.lastBaseline.Values, t.lastFinal.Values
 		notAbove := func(name, metric string, match func(map[string]string) bool, slack float64) {
+			// A series absent from one sample is zero there: labelled
+			// gauges drop series whose count is zero, so an idle baseline
+			// has no pending/running operation series. Only a series absent
+			// from both samples is not exported by this target. A missing
+			// final sample already failed leak_checks above.
 			b, okB := sum(base, metric, match)
 			f, okF := sum(final, metric, match)
-			if !okB || !okF {
+			if !okB && !okF {
 				return
 			}
 			add(Check{Name: name, Target: n, Status: statusOf(f <= b+slack), Baseline: b, Final: f, Limit: "<= baseline + " + strconv.FormatFloat(slack, 'g', -1, 64)})
