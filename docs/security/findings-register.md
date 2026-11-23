@@ -88,14 +88,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **58** · medium: **249** · low: **266**
-- Status: open: **183** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **305**
-- Category: security: **126** · reliability: **226** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **127**. Found by review and not yet fixed: **16**.
+- Severity (proposed): blocker: **11** · high: **58** · medium: **249** · low: **267**
+- Status: open: **182** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **307**
+- Category: security: **127** · reliability: **226** · operability: **93** · test-infra: **139**
+- Found by review and fixed: **129**. Found by review and not yet fixed: **14**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 55 | 4 | 10 | 24 | 17 | 21 | 5 | 13 | 16 |
+| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 56 | 4 | 10 | 24 | 18 | 20 | 5 | 13 | 18 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **584** | **11** | **58** | **249** | **266** | **183** | **46** | **50** | **305** |
+| **Total** | **585** | **11** | **58** | **249** | **267** | **182** | **46** | **50** | **307** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -169,9 +169,7 @@ and node revocation acceptance ([INS-17](#ins-17)); the publication collection l
 | [OPS-07](#ops-07) | /readyz ignores default_transaction_read_only | open | medium |
 | [OPS-11](#ops-11) | Maintenance plan offers only wait for transition_running checkpoints | open | medium |
 | [OPS-15](#ops-15) | Key-less installation backups seal but cannot be restored | open | low |
-| [SEC-09](#sec-09) | Authz matrix isolation probes use nonexistent ids for several resources | open | medium |
 | [SEC-10](#sec-10) | Capacity-refused preview retries consume durable attachment quota | open | medium |
-| [SEC-17](#sec-17) | Authorized authz probes accept router 404 not_found as live route | open | low |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
@@ -325,8 +323,8 @@ Still open:
 
 ## Findings fixed during review
 
-**127** register entries were found by a review pass and fixed before or at
-merge. Another 16 review-found entries are still open (listed
+**129** register entries were found by a review pass and fixed before or at
+merge. Another 14 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -365,6 +363,8 @@ or authority defects caught in review:
 | [SEC-53](#sec-53) | Request limiter constructor panicked on invalid limits | [#388](https://github.com/ccycv/agents-cloud/pull/388) | low |
 | [SEC-18](#sec-18) | F1: foreign/unknown ids answer 503 instead of 403 | [#406](https://github.com/ccycv/agents-cloud/pull/406) | low |
 | [SEC-23](#sec-23) | Overflow bucket debt refunded when key gets own bucket | [#406](https://github.com/ccycv/agents-cloud/pull/406) | low |
+| [SEC-09](#sec-09) | Authz matrix isolation probes use nonexistent ids for several resources | [#590](https://github.com/ccycv/agents-cloud/pull/590) | medium |
+| [SEC-17](#sec-17) | Authorized authz probes accept router 404 not_found as live route | [#590](https://github.com/ccycv/agents-cloud/pull/590) | low |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
 | [REL-15](#rel-15) | Release build accepted packaged files through linked parent directory | [#367](https://github.com/ccycv/agents-cloud/pull/367) 8dd50a60 | medium |
 | [REL-16](#rel-16) | Operator docs claims inaccurate (apply refusal, metrics listener) | [#354](https://github.com/ccycv/agents-cloud/pull/354) | low |
@@ -489,7 +489,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
-55 findings.
+56 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -500,7 +500,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-06"></a>**SEC-06** | Hostile-guest IPv4 gaps: ARP poisoning, fragments, DNS tunnelling, open 80/443 egress | security | high — Exfiltration/abuse paths accepted or untested; spoofing/metadata tested at rule level only (slices proposed high/medium) | open | `docs/security/threat-model.md:199`; `docs/security/threat-model.md:154`; `docs/implementation-tracker.md:516`; [#329](https://github.com/ccycv/agents-cloud/pull/329) body (Remaining open) | Human decide accepted egress model; lab tests |
 | <a name="sec-07"></a>**SEC-07** | No tamper-evident audit log | security | high — Plan §14 requires audit of permission, exec/session and snapshot access | open | `docs/security/threat-model.md:120`; `docs/security/threat-model.md:208` | Implement or accept for beta |
 | <a name="sec-08"></a>**SEC-08** | Preview public DNS, wildcard certificate and subdomain takeover unqualified | security | high — Preview origin isolation is the cookie boundary for untrusted content | open | `docs/security/threat-model.md:164`; `docs/security/threat-model.md:202`; `docs/implementation-tracker.md:460`; `docs/implementation-tracker.md:546`; `docs/private-preview-implementation.md:6`; `docs/private-preview-implementation.md:12`; `docs/private-preview-implementation.md:52`; `docs/private-preview-implementation.md:60`; `docs/private-preview-implementation.md:64`; `docs/reports/m3-private-preview-authority-2026-11-14.md:30`; `docs/reports/m3-private-preview-authority-2026-11-14.md:50`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:77`; `docs/reports/m3-private-preview-helper-2026-11-14.md:62`; `docs/reports/m3-desktop-integration-2026-11-14.md:589`; `docs/reports/m3-private-preview-foundation-2026-11-14.md:16` | Decide preview domain (D-04); qualify DNS/cert |
-| <a name="sec-09"></a>**SEC-09** | Authz matrix isolation probes use nonexistent ids for several resources — Codex P2 finding; routes still have no Resource fixture at integration head 6bc60f68. | security | medium — Removing membership checks on snapshot/publication/checkpoint/Android reads would go undetected; other authz layers exist | open · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:351); `internal/httpapi/authz_matrix_integration_test.go:354-362`; `internal/httpapi/authz_matrix_test.go:163-173` | Seed real project-A checkpoint/snapshot/publication/Android fixtures and use their ids in real/cross probes |
+| <a name="sec-09"></a>**SEC-09** | Authz matrix isolation probes use nonexistent ids for several resources — Codex P2 finding. Status: fixed in source by [#590](https://github.com/ccycv/agents-cloud/pull/590): the matrix fixture holds a real project-A checkpoint (real `Suspend` admission on a second running machine), a ready snapshot, a pending publication and an owner-session Android describe action, and their 18 routes name a `Resource`; a unit check requires every `{id}` route to name a Resource or a documented ghost-id reason (only `checkpoint-resume-disposals/{id}` remains). Project B now has machine and publication quotas. Mutation check on the lab-host PostgreSQL 16 runner: deleting the membership check in `GetSnapshot`, `GetPublication`, `GetPublicationTombstone` or `GetCheckpoint` fails the new matrix (foreign owner and platform admin read the row, `200`) and passes the base matrix; `GetExec` fails both (control). Deleting `androidPrincipal` in `GetAndroid` is still not detected: the requester-and-session binding of the same query refuses every cross-project actor. The stronger matrix found [SEC-56](#sec-56). | security | medium — Removing membership checks on snapshot/publication/checkpoint/Android reads would go undetected; other authz layers exist | fixed ([#590](https://github.com/ccycv/agents-cloud/pull/590)) · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:351); `internal/httpapi/authz_matrix_integration_test.go:295`; `internal/httpapi/authz_matrix_test.go:241`, `:497` | Residual: an actor that is the Android requester but lost membership is not in the matrix |
 | <a name="sec-10"></a>**SEC-10** | Capacity-refused preview retries consume durable attachment quota — Codex finding; no deletion path found. | security | medium — Repeated 429s exhaust 1024 retained attachments; route unusable permanently | open · review | [#357](https://github.com/ccycv/agents-cloud/pull/357) review comment (previewgateway/attachment.go:29); `internal/previewgateway/attachment.go:14-29`; `internal/machines/preview_session.go:232-237` | Delete refused attachments or acquire slot before attachment |
 | <a name="sec-11"></a>**SEC-11** | Cross-project object reuse not adversarially tested | security | medium — Keys derive from project scope; untested | open | `docs/security/threat-model.md:172` | Add test |
 | <a name="sec-12"></a>**SEC-12** | Disk/IO/inode exhaustion untested under adversarial load | reliability | medium — cgroup memory/cpu/pids exist; storage exhaustion behaviour unknown | open | `docs/security/threat-model.md:139`; `docs/security/threat-model.md:200` | Adversarial storage-pressure test (M7-04) |
@@ -508,7 +508,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-14"></a>**SEC-14** | No fuzzing of host-side vsock, relay and helper JSON parsers | security | medium — Guest is untrusted; parsers bounded but not fuzzed (Go memory-safe) | open | `docs/security/threat-model.md:146`; `docs/security/threat-model.md:207` | Add fuzz targets |
 | <a name="sec-15"></a>**SEC-15** | Signed-grant replay across helper restarts not adversarially tested | security | medium — Relies on helper journals; grants up to 5-10 min for checkpoint preparation | open | `docs/security/threat-model.md:206` | Add replay-across-restart test |
 | <a name="sec-16"></a>**SEC-16** | ~545 host filepath.Join sites lack an adversarial path suite | security | medium — Ids are 32-hex and ancestors root-owned; no dedicated tests | open | `docs/security/threat-model.md:130`; `docs/implementation-tracker.md:516`; [#329](https://github.com/ccycv/agents-cloud/pull/329) body (Remaining open) | Add host path adversarial suite |
-| <a name="sec-17"></a>**SEC-17** | Authorized authz probes accept router 404 not_found as live route — Codex P2 finding; not addressed at integration head. | test-infra | low — Weakens the guard that every matrix entry reaches a handler; combined with ghost ids a removed route passes | open · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:728); `internal/httpapi/authz_matrix_integration_test.go:715-735` | Reject router not_found in authorized probes with documented exceptions |
+| <a name="sec-17"></a>**SEC-17** | Authorized authz probes accept router 404 not_found as live route — Codex P2 finding. Status: fixed in source by [#590](https://github.com/ccycv/agents-cloud/pull/590): an authorized probe answering any `404` fails unless `authzProbeNotFound` documents it (the list is empty). Mutation check: un-routing `GET /v1/projects` fails the new matrix (`404 not_found`) and passes the base matrix. The `maintenance-mode` probe now runs last, so it no longer drains the fixture node before project admissions reach their handlers. | test-infra | low — Weakens the guard that every matrix entry reaches a handler; combined with ghost ids a removed route passes | fixed ([#590](https://github.com/ccycv/agents-cloud/pull/590)) · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:728); `internal/httpapi/authz_matrix_integration_test.go:953`; `internal/httpapi/authz_matrix_test.go:250` | none |
 | <a name="sec-19"></a>**SEC-19** | Four routes reject matrix body before authorization | test-infra | low — Source gives no rating; role checks covered only by other tests | open | `docs/security/threat-model.md:209` | Extend matrix with valid bodies |
 | <a name="sec-20"></a>**SEC-20** | Login throttle response-time equality not measured | security | low — Account-existence timing argued from code only | open | [#357](https://github.com/ccycv/agents-cloud/pull/357) body (Remaining) | Measure |
 | <a name="sec-21"></a>**SEC-21** | Matrix guard misses new methods on existing paths | test-infra | low — Guard detects new literals only | open | `docs/security/threat-model.md:210` | Keep guard in local validation; extend |
@@ -548,6 +548,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-23"></a>**SEC-23** | Overflow bucket debt refunded when key gets own bucket — Codex finding. | security | low — Per-key bound roughly doubled during key floods; global ceilings still apply | fixed ([#406](https://github.com/ccycv/agents-cloud/pull/406)) · review | [#388](https://github.com/ccycv/agents-cloud/pull/388) review comment (ratelimit.go:128); `internal/ratelimit/ratelimit.go:137`; `docs/operator/request-limits.md:177`; [#406](https://github.com/ccycv/agents-cloud/pull/406) commits 45c3282d, b186eff2 | none |
 | <a name="sec-54"></a>**SEC-54** | One project could hold every active relay stream of a node and, through the preview gateway, every preview data connection of a process — Status: fixed in source by the stream fair-share PR: the node agent caps each relay connection's active desktop/file/preview streams per project (`relay_project_percent`, default 50 %), and the preview gateway caps a project at the project share of the 16 preview data connections. Independent review (2026-11-19): the project bound is checked before the node's global bound so a project-share refusal depends only on that project's streams; a desktop/file-stream project-share refusal is typed (`refusal:"capacity"`, only on relay connections whose control plane announced `Agents-Cloud-Relay-Refusals`) and closes the browser stream `4429 capacity`, every other node refusal stays `4503 node_unavailable`; desktop/file-stream close requests are answered after the slot is released (≤ 1 s), so the control plane's attachment release never precedes the node's. | security | medium — Needs a project member; denies other projects' desktop, file and preview streams on a shared node or process | fixed (stream fair-share PR) | `docs/operator/request-limits.md` (Stream and relay fair shares); `docs/security/threat-model.md:110`; `docs/reports/stream-fair-share-2026-11-18.md` | Independent review; lab evidence with two projects on one node |
 | <a name="sec-55"></a>**SEC-55** | Stream and relay fair shares are per process and per node relay connection — no fairness across control-plane processes, two bounds during a relay handover, no node-side per-user share, no project share on the terminal relay's in-flight PTY window | security | low — A tenant can take its share once per process; the PTY window holds short requests only | accepted-risk-proposed | `docs/operator/request-limits.md` (Stream and relay fair shares); `docs/operator/known-gaps.md`; `docs/security/threat-model.md` §5 item 18 | Human accept residual or require shared stream accounting |
+| <a name="sec-56"></a>**SEC-56** | Publication delete-revoke answers an unknown or foreign publication id `409 conflict` instead of `403 unauthorized` — found by the strengthened authorization matrix ([#590](https://github.com/ccycv/agents-cloud/pull/590)). `RevokePublicationTombstone` looks up a live tombstone by publication and project and answers a miss with `ErrConflict`, without first checking that the publication exists in the project as `GetPublicationTombstone` does. Once the caller's project has publication quota rows, the matrix sees `409` for the project owner naming a random id and for a foreign owner naming project A's real or a random id. A foreign real id and an unknown id get the same answer, so nothing is disclosed across projects; the defect breaks the F1 refusal convention ([SEC-18](#sec-18)). Marked known-defect `authz-publication-delete-revoke-unknown-id-409` in the matrix for exactly those three member cases and that `409` body (review of #590 narrowed it from the whole route, which had also accepted a non-member's `409`); `AGENTS_CLOUD_KNOWN_DEFECTS=fail` fails it and a case that stops reproducing fails the matrix. Product code is unchanged. | security | low — Refusal-shape inconsistency; no cross-project existence oracle | open | `internal/machines/publication_retention.go:310-313`; `internal/httpapi/authz_matrix_integration_test.go:534` | Check publication membership in the project before the tombstone lookup (answer `ErrUnauthorized`), then remove the `authzKnownDefects` entry |
 
 ### REL — M7-05 release, supply chain and security policy
 
