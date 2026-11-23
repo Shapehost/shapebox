@@ -238,18 +238,34 @@ the REV_S2 pair's (A2.3):
     initialization, and both reach the normal usage refusal (`node agent failed: use enroll, …`, exit 1)
     without a `fips140` message;
   - negative control: a copy of T3 with one HMAC byte flipped panics with
-    `fips140: verification mismatch` (exit 2) under the same setting.
+    `fips140: verification mismatch` (exit 2) under the same setting;
+  - second negative control (G9 review of #609, container `ac-rv608-an2-p3`, 19:19:34): a copy of T3 with
+    one byte flipped inside the FIPS rodata region (64 bytes after `go:rodatafipsstart`) panics the same
+    way. So the HMAC does cover the region bytes.
 
   So the field is derived from the layout and stays self-consistent. It adds no behaviour.
-- **`.go.fipsinfo` in the REV_S2 pair (observation; the REV_S2 audit is not edited):** A2.3's
-  "`.go.fipsinfo` … show no difference" was only a `strings -n 6` comparison. Container
-  `ac-revt3-fips-s2` (19:09:20) ran `fips.sh` on `49a1a075`/`a10be53c`. It rebuilt `HELPER_A2`
-  `c0ec99dc…e38f` and `HELPER_B2` `cc3de14f…582e`, and their `.go.fipsinfo` differs in the same fields:
-  - the HMAC at offsets 16–47;
-  - the region addresses, shifted `+0x40`/`+0xa0`/`+0x40`/`+0x60` with A2.3's section growth.
-
-  Both pass the same self-check, and the flipped-byte copy fails it. The REV_S2 audit's conclusion stands,
-  and its approval and hash `baeb7650…` are unaffected. That audit's sentence is less precise than this one.
+- **Correction note for both older audits (`.go.fipsinfo`; neither file is edited):**
+  - What they say: the first-pair audit's §4.4 gives `.go.fipsinfo` Δ 0 in its section table and lists it
+    under "no difference". A2.3 says `.go.fipsinfo` shows "no difference".
+  - Where they are right: both statements hold for the section's size and for its `strings -n 6` output,
+    which is all either audit compared.
+  - Where they are wrong: read as "the section's bytes are equal", both are wrong. In both older pairs the
+    bytes differ in the same fields as in this pair:
+    - the HMAC at offsets 16–47;
+    - the region addresses, shifted `+0x40`/`+0xa0`/`+0x40`/`+0x60` (text/rodata/noptrdata/data) with
+      each pair's section growth.
+  - How to read them: as "same size, no printable-string difference". The byte-level result is this item
+    and the one above.
+  - Evidence for the REV_S2 pair: container `ac-revt3-fips-s2` (19:09:20) ran `fips.sh` on
+    `49a1a075`/`a10be53c`, and the G9 review repeated the check in `ac-rv608-an2-p2` (19:19:36). Both
+    rebuilt `HELPER_A2` `c0ec99dc…e38f` and `HELPER_B2` `cc3de14f…582e`.
+  - Evidence for the first pair: the G9 review rebuilt `HELPER_A` `d9784ab0…2a8b` and `HELPER_B`
+    `b2aab4a4…f4b9` from `188b31a0`/`da882443` in container `ac-rv608-an-p1` (19:23:19).
+  - Self-check in both pairs: both binaries pass the `GODEBUG=fips140=on` self-check. A T copy with one
+    HMAC byte flipped fails it, and so does a copy with one FIPS-region byte flipped.
+  - Effect: the conclusions of both audits stand. Their approvals and hashes (`ee2eec9e…`, `baeb7650…`)
+    are unaffected, because the difference is the same layout-derived field as in this pair and adds no
+    behaviour.
 - **`.rodata`:**
   - T3 contains the marker text once and the panic text `node-agent: helper build marker missing` once; S3
     contains neither.
