@@ -1,6 +1,7 @@
 package localhelper
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -372,5 +373,46 @@ func TestPreflightDigestVersion1And2NeverCompare(t *testing.T) {
 	e := w4Evidence(p, w4Environment(w4HelperA2, 90129, v1Source), w4Environment(w4HelperB2, 102477, v2Target))
 	if err := hostruntime.ValidateCheckpointTransitionDiff(p, e); !errors.Is(err, hostruntime.ErrCheckpointTransition) {
 		t.Fatalf("version 1 source capture paired with a version 2 target: %v", err)
+	}
+}
+
+// The helper's real observer (server.go) binds the digest to the helper digest
+// policyGeneration passes it, never to the config's own pin: the W4 source
+// config is the self pin under A2 and a stale literal pin under B2.
+func TestHelperPreflightObserverBindsTheGenerationHelper(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	var observed []installer.Config
+	var validated []installer.Snapshot
+	observe := func(_ context.Context, c installer.Config) (installer.Snapshot, error) {
+		observed = append(observed, c)
+		return w4PassedSnapshot(c), nil
+	}
+	workspace := func(s installer.Snapshot) error {
+		validated = append(validated, s)
+		return nil
+	}
+	policy := helperPreflightObserver(cfg.source, observe, workspace)
+	for _, tc := range []struct{ helper, want string }{{w4HelperA2, w4SelfDigestV2}, {w4HelperB2, w4StaleDigestV2}} {
+		if got, err := policy(context.Background(), tc.helper); err != nil || got != tc.want {
+			t.Fatalf("observer under helper %s: %s %v, want %s", tc.helper[:8], got, err, tc.want)
+		}
+	}
+	if got, err := helperPreflightObserver(cfg.target, observe, workspace)(context.Background(), w4HelperB2); err != nil || got != w4SelfDigestV2 {
+		t.Fatal("target self pin under B2", got, err)
+	}
+	if len(observed) != 3 || !reflect.DeepEqual(observed[0], cfg.source) || len(validated) != 3 || !reflect.DeepEqual(validated[0], w4PassedSnapshot(cfg.source)) {
+		t.Fatal("observer did not observe and validate the configured preflight", len(observed), len(validated))
+	}
+	if _, err := policy(context.Background(), ""); err == nil {
+		t.Fatal("observer accepted a missing helper digest")
+	}
+	failure := errors.New("injected")
+	if got, err := helperPreflightObserver(cfg.source, func(context.Context, installer.Config) (installer.Snapshot, error) {
+		return installer.Snapshot{}, failure
+	}, workspace)(context.Background(), w4HelperA2); !errors.Is(err, failure) || got != "" {
+		t.Fatal("observation failure not returned", got, err)
+	}
+	if got, err := helperPreflightObserver(cfg.source, observe, func(installer.Snapshot) error { return failure })(context.Background(), w4HelperA2); !errors.Is(err, failure) || got != "" {
+		t.Fatal("workspace failure not returned", got, err)
 	}
 }

@@ -67,16 +67,11 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			return hostruntime.Lookup(ctx, profile, id)
 		}
 		qualificationProfile := profile
-		policy := func(ctx context.Context, helperSHA256 string) (string, error) {
-			snapshot, e := installer.Observe(ctx, config)
-			if e != nil {
-				return "", e
-			}
-			if e = installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace); e != nil {
-				return "", e
-			}
-			return preflightPolicy(config, snapshot, helperSHA256)
-		}
+		// qualificationProfile is read at call time, as before: the
+		// qualification lane below may replace it.
+		policy := helperPreflightObserver(config, installer.Observe, func(s installer.Snapshot) error {
+			return installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)
+		})
 		// Every generation consumer (the public observation, runtime requests and
 		// reboot preparation) shares this one coalescer. A caller only receives
 		// a validation that started after it arrived; see coalesceGeneration.

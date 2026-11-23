@@ -81,6 +81,7 @@ func TestPreflightPolicyDigestNonSelfPinsStillChangeTheDigest(t *testing.T) {
 		"self path not canonical (dot segment)":       {Artifact{Kind: "node-agent", Path: "/opt/agents-cloud-services/releases/./" + digestHelperB + "/node-agent", SHA256: digestHelperB}, digestHelperB},
 		"self path with a trailing slash":             {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestHelperB) + "/", SHA256: digestHelperB}, digestHelperB},
 		"other kind spelled like node-agent":          {Artifact{Kind: "Node-Agent", Path: SelfNodeAgentPath(digestHelperB), SHA256: digestHelperB}, digestHelperB},
+		"self path with an uppercase digest":          {Artifact{Kind: "node-agent", Path: SelfNodeAgentPath(digestHelperB), SHA256: strings.ToUpper(digestHelperB)}, digestHelperB},
 	}
 	seen := map[string]string{self: "self"}
 	for name, tc := range cases {
@@ -161,7 +162,10 @@ func TestPreflightPolicyDigestFailsClosedOnAmbiguity(t *testing.T) {
 		"self pin observed elsewhere":  {digestHelperA, func(_ *Config, s *Snapshot) { s.Artifacts[1].Path = SelfNodeAgentPath(digestForeign) }},
 		"self pin observed other hash": {digestHelperA, func(_ *Config, s *Snapshot) { s.Artifacts[1].SHA256 = digestForeign }},
 		"no observations at all":       {digestHelperA, func(_ *Config, s *Snapshot) { s.Artifacts = nil }},
-		"blocked artifact finding":     {digestHelperA, func(_ *Config, s *Snapshot) { s.Findings = []Finding{{Code: "artifact.node-agent", Status: "Blocked"}} }},
+		"self pin plus a node-agent observation elsewhere": {digestHelperA, func(_ *Config, s *Snapshot) {
+			s.Artifacts = append(s.Artifacts, ArtifactObservation{Kind: "node-agent", Path: SelfNodeAgentPath(digestForeign), SHA256: digestForeign, SizeBytes: 1})
+		}},
+		"blocked artifact finding": {digestHelperA, func(_ *Config, s *Snapshot) { s.Findings = []Finding{{Code: "artifact.node-agent", Status: "Blocked"}} }},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
