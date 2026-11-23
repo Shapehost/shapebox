@@ -320,3 +320,114 @@ func TestM5W5DeadNodeManifestBinding(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestM5W5ExitPlanRefusesDeadUnitAtApply (review of #607): a w5-i2 plan that
+// bound #472's form (the unit inactive/dead after exit 77, revoked.json)
+// refuses at apply a node unit found failed/failed before r4's node stop.
+// m5NodeUnitAccepted accepts the dead form for the shape; only a plan that
+// bound it (m5.dead_node) may proceed with it, as before #607.
+func TestM5W5ExitPlanRefusesDeadUnitAtApply(t *testing.T) {
+	af := newM5W5AbandonFixture(t)
+	sha, m, err := af.planM5()
+	if err != nil || m.M5.DeadNode != nil || !m.M5.RevokedSeen {
+		t.Fatalf("plan: %v", err)
+	}
+	af.revokedNodeDown("failed", "failed")
+	af.host.lab.details[NodeUnit] = deadDetail()
+	af.host.lab.deadNode = deadEvidence()
+	if _, err = af.apply(sha); err == nil || !strings.Contains(err.Error(), stepRecheck) || !strings.Contains(err.Error(), "not the dead node form") {
+		t.Fatalf("apply: %v", err)
+	}
+	if af.host.stops[NodeUnit] != 0 || af.host.stops[HelperUnit] != 0 || af.host.lab.deadNodeReads != 0 {
+		t.Fatal("a unit stopped, or the dead node evidence was read, for a #472 plan")
+	}
+	// The unit back in the planned form applies.
+	af.revokedNodeDown("inactive", "dead")
+	af.host.lab.details[NodeUnit] = m.M5.NodeDetail
+	if _, err = af.apply(sha); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestM5W5DeadNodeLateRechecks (review of #607): after 01 only the reset form
+// passes (the planned failed form back means another start and exit), and
+// the guard before the receipt catches a unit started after the last step.
+func TestM5W5DeadNodeLateRechecks(t *testing.T) {
+	t.Run("planned form after the node stop", func(t *testing.T) {
+		af := newDeadNodeFixture(t)
+		sha := af.mustPlanAbandon()
+		af.env.Fault = func(p string) error {
+			if p == stepNodeStop+":after-gone" {
+				u := af.host.units[NodeUnit]
+				u.ActiveState, u.SubState = "failed", "failed"
+				af.host.units[NodeUnit] = u
+				af.host.lab.details[NodeUnit] = deadDetail()
+			}
+			return nil
+		}
+		if _, err := af.apply(sha); err == nil || !strings.Contains(err.Error(), stepHelperStop) || !strings.Contains(err.Error(), "dead node unit changed") {
+			t.Fatalf("apply: %v", err)
+		}
+		if af.host.stops[HelperUnit] != 0 {
+			t.Fatal("the helper stopped after the drift")
+		}
+	})
+	t.Run("started after the last step", func(t *testing.T) {
+		af := newDeadNodeFixture(t)
+		sha, m, err := af.planM5()
+		if err != nil {
+			t.Fatal(err)
+		}
+		accounts := Accounts(m.CPAccount)
+		last := "account:after-userdel:" + accounts[len(accounts)-1].Name
+		af.env.Fault = func(p string) error {
+			if p == last {
+				u := af.host.units[NodeUnit]
+				u.ActiveState, u.SubState, u.MainPID = "failed", "failed", 0
+				af.host.units[NodeUnit] = u
+				af.host.lab.details[NodeUnit] = UnitDetail{Result: "exit-code", NRestarts: 1, ExecMainCode: 1, ExecMainStatus: 1, ExecMainPID: 999, ExecMainStartMonotonic: 999}
+			}
+			return nil
+		}
+		r, err := af.apply(sha)
+		if err == nil || r != nil || !strings.Contains(err.Error(), "dead node unit changed") || strings.Contains(err.Error(), "12-account") {
+			t.Fatalf("apply: %v %+v", err, r)
+		}
+	})
+}
+
+// TestM5W5DeadNodeManifestConsistency (review of #607): a dead-form manifest
+// is consistent only with the marker false, the node detail equal to the
+// binding's and the planned unit failed/failed.
+func TestM5W5DeadNodeManifestConsistency(t *testing.T) {
+	af := newDeadNodeFixture(t)
+	_, m, err := af.planM5()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !m5ManifestConsistent(m) {
+		t.Fatal("planned manifest inconsistent")
+	}
+	m.M5.RevokedSeen = true
+	if m5ManifestConsistent(m) {
+		t.Fatal("consistent with revoked_marker true")
+	}
+	m.M5.RevokedSeen = false
+	d := m.M5.NodeDetail
+	m.M5.NodeDetail.NRestarts = 6
+	if m5ManifestConsistent(m) {
+		t.Fatal("consistent with the node detail differing from the dead node binding")
+	}
+	m.M5.NodeDetail = d
+	u := m.Units[NodeUnit]
+	pu := u
+	pu.ActiveState, pu.SubState = "inactive", "dead"
+	m.Units[NodeUnit] = pu
+	if m5ManifestConsistent(m) {
+		t.Fatal("consistent with the planned unit inactive/dead")
+	}
+	m.Units[NodeUnit] = u
+	if !m5ManifestConsistent(m) {
+		t.Fatal("restored manifest inconsistent")
+	}
+}

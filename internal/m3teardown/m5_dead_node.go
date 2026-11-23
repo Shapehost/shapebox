@@ -244,8 +244,11 @@ func deadNodeConsistent(m *Manifest) bool {
 // plan; and while the database exists the control plane's evidence still
 // equals the plan (revoked_at set, every certificate expired).
 func (e *Env) deadNodeGuard(ctx context.Context, m *Manifest, sha string) error {
-	if m.M5 == nil || m.M5.DeadNode == nil {
+	if m.M5 == nil {
 		return nil
+	}
+	if m.M5.DeadNode == nil {
+		return e.deadNodeUnbound(ctx, m, sha)
 	}
 	dn := m.M5.DeadNode
 	h, err := e.m5Host()
@@ -296,6 +299,30 @@ func (e *Env) deadNodeGuard(ctx context.Context, m *Manifest, sha string) error 
 	if !reflect.DeepEqual(ev, dn.Evidence) {
 		b, _ := json.Marshal(ev)
 		return fmt.Errorf("refusing: the control plane's dead node evidence changed since plan: %s", b)
+	}
+	return nil
+}
+
+// deadNodeUnbound refuses the dead unit form for a plan that bound #472's
+// revoked exit under a shape with a dead form (w5-i2): m5NodeUnitAccepted
+// accepts failed/failed for the shape, but that plan saw the unit
+// inactive/dead after exit 77 (or collected) with revoked.json, so a failed
+// unit before r4's node stop means it was started since plan. Once 01 began
+// the stop step's own rules apply.
+func (e *Env) deadNodeUnbound(ctx context.Context, m *Manifest, sha string) error {
+	if deadNodeForm() == nil {
+		return nil
+	}
+	stopping, _, err := e.readStep(stopStepFor(NodeUnit), "intent", sha)
+	if err != nil || stopping {
+		return err
+	}
+	u, err := e.Host.Unit(ctx, NodeUnit)
+	if err != nil {
+		return err
+	}
+	if deadNodeUnit(u) {
+		return fmt.Errorf("refusing: the node unit is %s/%s, but the plan bound #472's revoked exit (%s), not the dead node form: it was started since plan; stop and escalate", u.ActiveState, u.SubState, m.M5.RevokedExit)
 	}
 	return nil
 }

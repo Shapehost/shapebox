@@ -134,6 +134,13 @@ func TestDeadNodeQueryAgainstMigratedSchema(t *testing.T) {
 		t.Fatalf("an open ticket did not count: %+v", ev)
 	}
 	exec(`DELETE FROM node_certificate_recoveries WHERE id='r2'`)
+	// A consumed ticket inside its lifetime (review of #607): the recovery
+	// already issued, so the certificates carry it; the ticket is not open.
+	exec(`INSERT INTO node_certificate_recoveries(id,node_id,issuer_user_id,request_key,prior_fingerprint,csr_sha256,token_hash,ttl_seconds,expires_at,consumed_at,certificate_pem,ca_pem,new_fingerprint) VALUES('r3',$1,'admin','k3',decode($2,'hex'),decode(repeat('15',32),'hex'),decode(repeat('16',32),'hex'),600,clock_timestamp()+interval '5 minutes',clock_timestamp()-interval '1 minute','c','a',decode($2,'hex'))`, node, curFP)
+	if ev = read(); ev.RecoveriesOpen != 0 || checkDeadNodeEvidence(ev, m5Abandon()) != nil {
+		t.Fatalf("a consumed ticket counted: %+v", ev)
+	}
+	exec(`DELETE FROM node_certificate_recoveries WHERE id='r3'`)
 
 	// A rotated certificate still valid (an overlap row) refuses.
 	exec(`INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,overlap_until) VALUES(decode(repeat('ef',32),'hex'),$1,'3','new',clock_timestamp()-interval '1 minute',clock_timestamp()+interval '59 minutes','overlap',clock_timestamp()+interval '4 minutes')`, node)
