@@ -308,14 +308,30 @@ heartbeat) therefore clears by itself. A refused challenge has no operation ID,
 so no smoke runs. A refused result keeps its receipt and runs no new smoke. It
 is no longer sent once the challenge expires locally, five minutes after issue,
 and the node then waits in the expired-challenge state above, so
-`qualification-recover` retires it. For a challenge that keeps being refused,
-check the node's qualification rows on the control plane first. Then run
-`qualification-recover` as above, which retires a key the control plane knows.
-If recovery stops with `qualification challenge absence is unresolved; progress
-retained`, the control plane has no challenge for the key. This is the case at
-the 1,024-challenge cap, which needs retention on the control plane. A host
-generation change archives the key-only progress as `generation_changed` and
-starts afresh.
+`qualification-recover` retires it.
+
+For a challenge that keeps being refused, first check whether the control plane
+has a `node_qualifications` row for this node with the agent's request key.
+The key is `.qualification.key` in the agent's `identity.json`. That file also
+holds the node's private key, so print only this field, for example with
+`jq -r .qualification.key`.
+- **A row exists.** For example, the challenge reply was lost and the challenge
+  then expired or was retired. Stop the unit and run `qualification-recover` as
+  above. It retires that challenge, and the next start qualifies with a new
+  key.
+- **No row exists.** Causes are the 1,024-challenge cap, a stale heartbeat,
+  another pending challenge or a generation conflict. **Do not run
+  `qualification-recover`.** Fix the control-plane cause instead, for example
+  with retention below the cap. The next heartbeat then gets a challenge for
+  the same key, and the agent goes on by itself. Recovery cannot prove that a
+  challenge is absent. It stops with `qualification challenge absence is
+  unresolved; progress retained` and leaves its retirement marker. From then
+  on the agent reports `qualification recovery pending; explicit recovery
+  required` and no longer asks for the challenge. No later recovery or
+  generation change clears that marker. This behaviour predates this release.
+
+While no retirement marker is set, a host generation change archives the
+key-only progress as `generation_changed` and starts afresh.
 
 **The smoke returned a receipt the node cannot retain.** The first log line
 above is followed by:

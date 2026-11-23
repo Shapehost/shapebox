@@ -270,6 +270,86 @@ func TestRefusedQualificationChallengeRepeatsSameKey(t *testing.T) {
 	}
 }
 
+// A challenge that keeps being refused, and qualification-recover, as the
+// operator page describes it. "Known key": the control plane issued the key's
+// challenge, the reply was lost, and the challenge expired (the real control
+// plane then answers 409 unavailable for that key forever); recovery retires
+// it and a fresh qualification follows. "Unknown key" (the 1,024 cap, or any
+// refusal before a row exists): recovery cannot prove absence, refuses, and
+// leaves its retirement marker, so the agent stops asking for the challenge
+// even after the control plane would issue it. That is why the page says not
+// to run recovery for a key the control plane does not know.
+func TestRefusedQualificationChallengeRecovery(t *testing.T) {
+	g := testQualificationObservation()
+	for _, known := range []bool{true, false} {
+		t.Run(map[bool]string{true: "known key", false: "unknown key"}[known], func(t *testing.T) {
+			cp, cfg := newRenewalCP(t, g)
+			cp.refuseChallenge = 409
+			smokes := 0
+			c := qualificationTestClient(t, cfg, func() hostruntime.GenerationObservation { return g }, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
+				smokes++
+				cp.mu.Lock()
+				defer cp.mu.Unlock()
+				return testQualificationReceipt(cp.issued[len(cp.issued)-1], g), nil
+			}, nil)
+			defer func() { c.Close() }()
+			if e := c.EnsureEnrolled(context.Background()); e != nil {
+				t.Fatal(e)
+			}
+			if e := c.Heartbeat(context.Background()); !QualificationRefused(e) {
+				t.Fatal("refused challenge", e)
+			}
+			key := c.state.Qualification.Key
+			lost := strings.Repeat("9", 32)
+			if known {
+				now := time.Now().UTC()
+				cp.mu.Lock()
+				cp.keys = append(cp.keys, key)
+				cp.issued = append(cp.issued, qualificationChallenge{ID: lost, NodeID: cp.node, Epoch: 1, GenerationSHA256: g.SHA256, IssuedAt: now.Add(-6 * time.Minute), ExpiresAt: now.Add(-time.Minute)})
+				cp.mu.Unlock()
+			}
+			e := c.RecoverQualification(context.Background())
+			if !known {
+				if e == nil || e.Error() != "qualification challenge absence is unresolved; progress retained" {
+					t.Fatal("recovery of an unknown key", e)
+				}
+				cp.mu.Lock()
+				cp.refuseChallenge = 0
+				before := cp.challenges
+				cp.mu.Unlock()
+				if e := c.Heartbeat(context.Background()); !HeartbeatAccepted(e) || !errors.Is(e, errQualificationRecoveryPending) {
+					t.Fatal("after refused recovery", e)
+				}
+				cp.mu.Lock()
+				defer cp.mu.Unlock()
+				if p := c.state.Qualification; cp.challenges != before || smokes != 0 || p.Key != key || p.Challenge != nil || p.RetirementKey == "" {
+					t.Fatal("refused recovery did not leave key-only progress behind its marker", cp.challenges-before, smokes)
+				}
+				return
+			}
+			if e != nil {
+				t.Fatal("recovery of a known key", e)
+			}
+			archived := readQualificationArchive(t, cfg, key)
+			if archived.Reason != "explicit_retirement" || archived.Progress.Challenge == nil || archived.Progress.Challenge.ID != lost || archived.Progress.Started || archived.Progress.Receipt != nil {
+				t.Fatal("lost challenge not archived as never started", archived.Reason)
+			}
+			cp.mu.Lock()
+			if cp.retired[lost] == "" {
+				t.Error("control plane did not retire the lost challenge")
+			}
+			cp.refuseChallenge = 0
+			cp.mu.Unlock()
+			if e := c.Heartbeat(context.Background()); e != nil {
+				t.Fatal("fresh qualification after recovery", e)
+			}
+			if p := c.state.Qualification; p.Key == key || p.Accepted == nil || smokes != 1 {
+				t.Fatal("recovery did not lead to fresh qualification", smokes)
+			}
+		})
+	}
+}
+
 // H2 keeps revocation: a node waiting on a refused request still stops with
 // ErrNodeRevoked at its next heartbeat. Identity refusals stay fatal.
 func TestRefusedQualificationStillStopsOnRevocation(t *testing.T) {
@@ -459,7 +539,7 @@ func TestUnverifiedCleanupReceiptNeverRetained(t *testing.T) {
 // The class boundaries: which refusals are deferred, the pinned messages, and
 // the one-challenge scope of the unusable-receipt latch.
 func TestQualificationRefusedAndUnusableClass(t *testing.T) {
-	cause := map[int]bool{400: true, 404: true, 409: true, 413: true, 422: true, 401: false, 403: false}
+	cause := map[int]bool{400: true, 404: true, 409: true, 413: true, 422: true, 499: true, 401: false, 403: false, 204: false, 304: false, 399: false}
 	for status, refused := range cause {
 		in := &RequestError{Status: status}
 		out := qualificationRefusal("result", in)
