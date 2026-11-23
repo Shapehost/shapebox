@@ -814,3 +814,610 @@ Conditions:
    is green again on integration.
 
 None of these conditions changes a release binary, so `REV_S2` stays frozen.
+
+## Addendum: REV_S3 delta review (2026-11-23)
+
+This is step 3 (G12 delta) of the runbook's
+[REV_S3 re-freeze revision](m5-lab02-installed-transition.md#re-freeze-revision-23-november-rev_s3-after-the-preflight-digest-fix),
+with the scope set by
+[what the G12 delta reviews](m5-lab02-installed-transition.md#what-the-g12-delta-reviews).
+It extends the review and the REV_S2 addendum above and replaces neither. It
+covers only `REV_S2..REV_S3`. The builds and test runs used the lab host
+(gate `open` from 18:24Z, about 187 GiB free) until the gate closed at
+19:51Z for M-B attempt 3. There was no lab02 or lab01 access.
+
+| | |
+| --- | --- |
+| **`REV_S3`** | **`3cadf7d139225b77975d1ff7a94beeb27099c567`** (merge of PR #587 into `codex/network-retention-integration`), reviewed at that commit, never at a later tip |
+| `REV_S2` | `49a1a075f98e798b0024433520bb9ae8edbd7d59` |
+| Containment | `git merge-base --is-ancestor 49a1a075 3cadf7d1`: **yes**. `git log 49a1a075..3cadf7d1`: 138 commits, 44 first-parent merges (#560–#606, listed in E3). #587 (`3cadf7d1`) and the renewal fix #596 (`f97c6c11`) + #606 (`4363bfab`) are in it |
+| Not in `REV_S3` | #600 (SEC-56, merged after the freeze as `515b8478`, the branch tip this PR is based on), #591 and #598 (open, held until after the freeze), #559 (`REV_T2` marker, do not merge) |
+| **Verdict** | **APPROVE WITH CONDITIONS** (see [Verdict for REV_S3](#verdict-for-rev_s3)) |
+
+No product safety defect was found in the delta. I looked for double launch,
+lost ownership, a reservation, slot or quota leak, a fence bypass, a
+crash-consistency gap, an unauthenticated path and a lost revocation. Five
+merges change release-binary sources:
+
+- **#557 and #577** add a fail-closed history prune. It removes only settled,
+  unreferenced, released qualification history, under the lane and pool
+  locks.
+- **#587** changes only how one config field is hashed, and only when it
+  provably names the running helper.
+- **#596 and #606** turn five fatal `node-agent run` exits into deferrals.
+  In each case the agent stays up, withholds readiness and still exits 77
+  on a verified revocation.
+
+### E1. Carry-over from the REV_S review and the REV_S2 addendum
+
+- `REV_S2` is an ancestor of `REV_S3`, so every merge of §1 and of D3 is one
+  too. R2, R3, R4, O1 and O3 hold: none of
+  `internal/nodeclient/checkpoint_transition_resume.go`,
+  `checkpoint_transition_launch_linux.go`, `internal/machines` and the r4 G18
+  checks has a non-test change in the delta.
+- **REV_S2 conditions.**
+  - Condition 3 (journal rule, #541) and condition 4 (capture-store hygiene,
+    #554) carry over unchanged. None of the source-binding files changed:
+    `qualification_provenance_{binding,files,retention}.go`,
+    `checkpoint_transition_{evidence,provenance}.go`,
+    `checkpoint_resume_retirement_current_linux.go`,
+    `ordinary_resume_recovery_source_linux.go`,
+    `persistent_suspended_lookup.go` and `localhelper/runtime.go`. So
+    `requireQualificationSourceWindow`, the provenance scan and the typed
+    suspended lookup are byte-unchanged. `nodeclient/lifecycle.go`,
+    `runtime_reports.go` and `observe-qualification.sh` are unchanged too.
+    The new history prune only reads the capture directory (with the same
+    `scanQualificationCaptures`).
+  - Condition 5 (the 10.3-day bound) is replaced by E5.
+  - Condition 6 (R5) was done by #565.
+
+### E2. Release-binary closure
+
+The closures are `go list -deps` under the release environment
+(`GOOS=linux GOARCH=amd64 CGO_ENABLED=0`, `-mod=readonly`, `golang:1.27.3`),
+plus `vmctl` for `darwin/arm64`, taken at both commits:
+- the in-repository package sets are identical at `REV_S2` and `REV_S3`;
+- `go.mod`, `go.sum` and `migrations/` are unchanged (still ending at
+  `0068`);
+- no file a release package embeds changed;
+- `internal/serviceinstall`, `internal/controlplane`, `internal/machines`,
+  `internal/userclient` and `internal/checkpoint` have no non-test change.
+  `internal/httpapi` has only test changes (#590).
+
+"Compiled files changed" counts the files in each package's `GoFiles` for
+that platform.
+
+| Binary | In-repo packages | Compiled files changed |
+| --- | ---: | --- |
+| `control-plane` | 52 | 17, all in `internal/hostruntime` (#557, #577, #587's `policy.go`) |
+| `control-plane-recovery` | 45 | the same 17 |
+| `node-agent` | 54 | 25: the 17, plus `internal/installer/policy_digest.go`, `internal/localhelper/{policy,server,qualification_retention_log}.go`, `internal/nodeclient/{client,qualification,recovery}.go` and `cmd/node-agent/main.go` |
+| `vmctl` (linux) | 59 | 24: the node-agent set without `cmd/node-agent/main.go` |
+| `vmctl` (darwin, `vmctl-darwin`) | 57 | 15 (the `_linux.go` files drop out, `qualification_lane_other.go` comes in) |
+| `guest-agent` | 20 | **none**. `git diff --name-only 49a1a075 3cadf7d1 -- <its 20 package dirs> go.mod go.sum` prints nothing, test files included |
+
+The control plane calls none of the changed functions. Its packages
+reference `hostruntime` types and command or result structs, but not
+`PolicyObserver`, `QualificationRetention*`, the journal, pool or lane
+functions, or `VerifyReleasedPersistentNetworkHistory` (`git grep` over the
+non-test sources of its closure). Its two binaries change only because
+`hostruntime` is linked in.
+
+### E3. Commit-by-commit table
+
+"Binary" means that a compiled file of some release closure changed. Every
+merge was checked against the union closure of E2.
+
+| PR | Merge | Binary | What changed | Safe for the installed M5 flow |
+| --- | --- | --- | --- | --- |
+| #560 | `c5b3b710` | no | tracker docs | n/a |
+| #561 | `d8b21eb9` | no | part L report | n/a |
+| #563 | `e7bd0b4c` | no | REV_S2 delta addendum | n/a |
+| #562 | `84e8a518` | no | REV_T2 audit doc | n/a |
+| #564 | `7b4d34b1` | no | `observe-runtime.sh` resume-event summary | n/a (pinned) |
+| #566 | `912ea217` | no | r4 test | n/a |
+| #565 | `5523bec6` | no | R5 guard table (`hostruntime` test file), runbook | n/a |
+| #568 | `9cd669dd` | no | W1′ report | n/a |
+| #569 | `2f48953d` | no | tracker docs | n/a |
+| #567 | `d88f2923` | no | G3 re-pin, frozen-input test | n/a (pinned) |
+| #570 | `07f98c38` | no | G3 pins | n/a |
+| #571 | `0eb02e09` | no | W2′ report | n/a |
+| #572 | `6b651e4d` | no | runbook | n/a |
+| #573 | `63ae9987` | no | r4 binding (`m3teardown`, `cmd/lab-m5-teardown`) | n/a (not in any release closure) |
+| **#557** | `36399907` | **yes** | qualification lane journal and network-pool history retention: `qualification_history_retention{,_linux}.go` (new), lone-receipt journal reading, released-only qualification pool sets in `readPool`, reboot-inventory midpoints | **yes**, see below |
+| #574 | `16069eb3` | no | part M report | n/a |
+| #575 | `15726a5e` | no | W3′ report | n/a |
+| #578 | `693c3522` | no | tracker docs | n/a |
+| #576 | `91c85830` | no | W4 delivery revision, G14 driver | n/a (pinned) |
+| #579 | `99f06d71` | no | G14 pins | n/a |
+| **#577** | `f5950659` | **yes** | #557 follow-ups: lone receipts accepted **only** in the lane journal (`journalScope`); only the pool-lock wait is bounded (5 s); removal uncancellable once started; `stagedOwnershipNetworkClaim` takes the pool lock; retention counters and the `qualification_retention_incomplete` journal line | **yes**, see below |
+| #580 | `105693a6` | no | W4 report | n/a |
+| #582 | `e8a66b1f` | no | W5 report | n/a |
+| #583 | `40479151` | no | digest design note, known-defect tests (test files only) | n/a |
+| #584 | `e2ccea82` | no | tracker docs | n/a |
+| #585 | `91c152d3` | no | M-B r4 abandon mode (`m3teardown`, `m5purge`, `cmd/lab-m5-teardown`) | n/a (not in any release closure) |
+| #586 | `28e21759` | no | M-B r4 pins | n/a |
+| #588 | `f6163f95` | no | M-B report | n/a |
+| #590 | `ae404e1e` | no | authz matrix (`httpapi` test files) | n/a |
+| #592 | `f611573e` | no | design doc | n/a |
+| #589 | `1a89bea1` | no | `internal/soak`, `internal/androidacceptance` (in no release closure), scripts | n/a |
+| #593 | `6fb24dac` | no | REV_S3 runbook | n/a |
+| #595 | `c28cb609` | no | design doc | n/a |
+| #594 | `12415ec8` | no | `node-journal.sh`, crash note | n/a (pinned) |
+| #597 | `8973baa7` | no | node-journal pins | n/a |
+| #599 | `e710d574` | no | node-journal report | n/a |
+| #601 | `c87b97f8` | no | design doc | n/a |
+| #602 | `581a7be5` | no | tracker docs | n/a |
+| #603 | `bd89eca0` | no | `node-unit-restart.sh` | n/a (pinned) |
+| #604 | `28bfcd77` | no | its pins | n/a |
+| **#596** | `f97c6c11` | **yes** | `nodeclient/qualification.go`: typed `qualificationRecoveryRequired` for the four retained-progress refusals (failed receipt, expired challenge, recovery pending, unresolved previous generation), deferred after an accepted heartbeat; `cmd/node-agent/main.go`: one extra line, no exit | **yes**, see below |
+| #605 | `90b1c4d6` | no | M-B attempt-2 report | n/a |
+| **#606** | `4363bfab` | **yes** | the same for a non-identity CP 4xx refusal of the challenge or result (`qualificationRefused`) and for a smoke reply that cannot be retained (`qualificationUnusableReceipt`, checked before the commit, also in `RecoverQualification`) | **yes**, see below |
+| **#587** | `3cadf7d1` | **yes** | (b′): `installer.PreflightPolicyDigest` (preimage version 2, the self pin), `hostruntime.policyGeneration` observes the host generation first and passes its `HelperSHA256` to the observer, `localhelper.helperPreflightObserver` | **yes**, see below |
+
+**#557 + #577 in detail.**
+- **Selection** (`qualificationHistoryVictims`). A receipt is removed only if
+  all of these hold:
+  - it is not among the 16 newest;
+  - it is not the run about to start;
+  - it has no capture, acceptance or orphan record in
+    `qualification-provenance/` (after the capture prune);
+  - it has a non-zero `CompletedAt` at least 24 h old;
+  - its pool allocation, if any, is a **released** `ac-qualification-<id>`
+    claim.
+
+  Fences are never removed. An intent without a receipt still fails the
+  scan, so an unfinished run is never pruned.
+- **Order** (`pruneQualificationHistory`). It takes the lane workspace flock
+  non-blocking (`ErrBusy`), honours `recoveryAdmissionFence`, then takes the
+  shared pool lock (5 s wait).
+  - Every journal, capture and pool record is read durably and the
+    directories are re-identified (`sameQualificationHistoryDir`). Nothing is
+    removed on any doubt.
+  - Four steps follow, each with a directory fsync: journal intents, pool
+    intent/active, pool released, the lone receipts.
+  - A death, power cut or I/O error leaves only states that the live readers
+    and the reboot inventory accept. The next prune selects the same victims.
+- **Relaxations.**
+  - A lone receipt is accepted only by a `laneJournal` scan (#577). The
+    root's legacy journal and standalone smoke journals still refuse it.
+  - A released-only qualification pool set is accepted by `readPool`. A
+    released record is written only after the allocation's kernel objects
+    were verified gone, so it frees no slot that is still in use.
+  - The reboot inventory accepts these midpoints only for receipts it
+    classified as retiring.
+- **Deferral.** The prune runs inside `runQualification`, under `f.mu`, and
+  only after a completed capture prune. It is deferred (`deferred`, class
+  `in_flight_session`) while any checkpoint activity, transition-resume,
+  resume-retirement or ordinary-recovery session is held. Those are exactly
+  the sessions that may bind a capture (and so a lane operation).
+- **What still references a lane operation.** Only its capture (kept), the
+  node's current challenge (the newest, kept) and its own Run/Fence (the
+  current one). The CP never asks the helper about an old operation.
+
+**Per phase of the installed flow (#557/#577).**
+- **W2″.** The installer, serviceinstall and the drain verifier are
+  unchanged. Nothing is pruned for the first 24 h (minimum age).
+- **W3″ E.4.** The suspend's publication defers both prunes, and the source
+  window keeps the E.4 captures and so their operations.
+- **W3″ F.3.** The G4 quota sits on the owner directory. The prune touches
+  only the root workspace's lane journal, `persistent-network` and the
+  capture directory, and only unlinks and fsyncs. The clear gate
+  (`observe-runtime.sh`) is unchanged.
+- **W3″ F.4.** The retirement session defers the prune.
+- **W3″ F.5.** It binds no source capture.
+- **W4″.** H.2 runs right after a renewal (M5-H6(d)), so no prune or smoke
+  overlaps the helper restart.
+- **W5″ I.2–I.5.** The prepared transition session defers the prune, so
+  deferral lines are expected there: per renewal a provenance `deferred`
+  line followed by a history `not_run` line (condition 3).
+  `stagedOwnershipNetworkClaim` (I.5's restore path) now takes the pool
+  lock (20 s cap). Its caller released it just before, and no prune can
+  hold it while the session is prepared.
+- **W5″ K.** Collection removes the manifest. After that, A3's captures and
+  then their operations may be pruned. Nothing later reads them.
+- **W6 r4.** The drain verifier walks intents only: a lone receipt ends
+  neither in `.intent.json` nor in `.started.json`, so it is ignored. Its
+  `VerifyReleasedPersistentNetworkHistory` uses `readPool`, which accepts
+  every prune midpoint. r4 parses neither the lane journal nor the pool by
+  name (`git grep`). The prune only ever runs inside a renewal, so it
+  changes nothing in r4's plan/apply inventory compared with the renewals
+  that already add files.
+
+**#596 + #606 in detail.**
+- **The deferred set.** It grows by exactly:
+  - the four `qualificationRecoveryRequired` sentinels, whose messages are
+    byte-identical to before;
+  - `qualificationRefused`: any non-retryable 4xx except 401 and 403 (429
+    was already retryable, so already deferred);
+  - `qualificationUnusableReceipt`.
+
+  `qualificationHeartbeatError` runs only after the heartbeat POST was
+  accepted and its acknowledgement validated.
+- **Revocation.** A verified `node_revoked` (403 with the exact typed body,
+  over verified TLS 1.3) returns `ErrNodeRevoked` from `post` before any
+  typing. `qualificationRefusal` also excludes 401/403. So the revocation
+  exit 77 still fires, including when the revocation answers the challenge
+  or result request (tested in #606).
+- **Readiness stays withheld.** No failed or unusable receipt is ever
+  submitted, rerun or archived automatically. The CP code is unchanged, and
+  it withholds `Ready` once the last acceptance's `valid_until` passes.
+  `qualification-recover` remains the only way to advance a failed receipt,
+  apart from a generation change.
+- **Every other fatal exit is unchanged:** invalid persisted progress,
+  identity failures, archive and retention failures, and a sequence
+  exhausted.
+- **Certificate rotation.** It runs in every loop iteration before the
+  heartbeat (`main.go`), whatever the qualification state. A deferred agent
+  therefore keeps its certificate fresh. #605's stop ("untrusted issued
+  certificate" after the unit had been down past the 1-h certificate)
+  cannot recur while the unit stays up.
+- **H.2's helper restart.** If a renewal were in flight during it, the agent
+  would now defer with `unresolved qualification on previous generation;
+  recovery required` instead of crash-looping. H.3 would still fail (no B3
+  acceptance), and that is a stop.
+
+**#587 in detail.**
+- **The self pin.** A node-agent pin is hashed as `self` only if all of
+  these hold:
+  - its sha256 is byte-equal to the generation's `HelperSHA256`, which
+    `policyGeneration` takes from the host observation (`/proc/self/exe`),
+    never from config;
+  - its path is byte-equal to
+    `/opt/agents-cloud-services/releases/<HelperSHA256>/node-agent`;
+  - the snapshot holds exactly one node-agent observation, with that path and
+    digest.
+
+  Anything else is hashed literally, or is an error.
+- **Why the digest stays equal at W4″.**
+  - At W2″ serviceinstall writes exactly that path and sha
+    (`internal/serviceinstall/apply.go:390-396`, `releaseRoot =
+    /opt/agents-cloud-services`), so A3's installed config is a self pin.
+  - The handoff tool (`HT` `407fc408…`) rewrites the same two strings to
+    B3's.
+  - `git diff 49a1a075 3cadf7d1 --
+    scripts/lab/checkpoint_transition_handoff.py
+    scripts/lab/checkpoint_transition_delivery.py
+    scripts/lab/m5_lab02/handoff-*.sh` is empty.
+
+  So A3 and B3 hash the same v2 preimage on the same boot. `HelperSHA256`
+  A3→B3 stays visible in the generation, and the exact policy pair and audit
+  still gate it.
+- **What did not change.** No file defining or calling
+  `ValidateCheckpointTransitionDiff`, `rebootGenerationComparable`, the
+  transition preparation or launch, or `reboot_v3` changed (48 non-test
+  files, `git diff --stat` empty). The CP, the node CLI and the launch check
+  are unchanged too.
+- **The (b′) tests exist at `3cadf7d1`:**
+  - `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift`
+    (`checkpoint_transition_preflight_repin_linux_test.go`);
+  - `TestCheckpointTransitionValidDigestDrift` and
+    `TestCheckpointTransitionEveryGenerationField`
+    (`checkpoint_transition_test.go`);
+  - `TestW4HandoffSelfRepinPassesTransitionDiff`
+    (`localhelper/transition_preflight_repin_test.go`).
+
+  The three `hostruntime` tests PASS in E7's run on branch (before its
+  gate stop). The `localhelper` one passed in #587's review (full
+  localhelper `ok`).
+- **v1 never meets v2.** Every generation's `PreflightPolicySHA256` is v2
+  from W2″'s first observation, and nothing of a v1 install is retained.
+
+**Interfaces that the runbook, observers, the G14 driver,
+`node-journal.sh`/`node-unit-restart.sh` and r4 depend on.**
+- **No change:**
+  - CP error codes and the wire;
+  - the receipt, capture and acceptance formats;
+  - the helper HTTP API (`server.go` only installs the observer and the
+    report hook);
+  - migrations;
+  - every `node agent failed: …` text, including the G14 driver's
+    `W3_NOT_PENDING_ERRORS`;
+  - the `Heartbeat accepted; qualification unavailable or awaiting recovery;
+    continuing lifecycle reconciliation` line;
+  - every pinned M5 payload's bytes (E6).
+- **New node lines** (stderr, `run` and every other command). Each is
+  `<fixed text>: <reason>`:
+  - `Qualification awaiting explicit recovery (node-agent qualification-recover): …`
+    (#596);
+  - `Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat: qualification <challenge|result> refused by control plane (HTTP <n>)`;
+  - `Qualification blocked; not Ready, no further smoke for this challenge: qualification smoke receipt for operation <id> not retained: cleanup unverified; host inspection required`
+    (or `… receipt names another operation or host generation; host inspection required`).
+
+  None of them starts with `node agent failed:` or `Heartbeat accepted`.
+  `node-journal.sh` counts them under `qualification_line`.
+  `node-unit-restart.sh`'s gate counts only `agent_failed`, `exit`,
+  `revoked` and the deferred-heartbeat line, so these lines change no
+  verdict. The deferred-heartbeat line is now also printed for the refusal
+  and unusable classes.
+- **New helper line.** For every prune that did not complete, `log.Printf`
+  with the default flags writes
+  `YYYY/MM/DD HH:MM:SS {"version":1,"event":"qualification_retention_incomplete","prune":"provenance|history","outcome":"deferred|busy|not_run|failed","class":"…","consecutive_incomplete":n}`.
+  A completed prune writes **nothing** (condition 3).
+  - Both prunes run once per renewal, provenance first
+    (`qualification_lane.go:223-230`). The history prune runs only after a
+    completed provenance prune; otherwise it is recorded as `not_run` (class
+    `capture_prune_incomplete`) without running.
+  - Both prunes check the same in-flight sessions, and the provenance prune
+    checks them first whenever `qualification-provenance/` exists (every
+    installed renewal after the first capture). So a session deferral logs
+    **two** lines per renewal: provenance `deferred`/`in_flight_session`, then
+    history `not_run`/`capture_prune_incomplete`. A history `deferred` line
+    does not occur in the installed flow. Each prune keeps its own
+    `consecutive_incomplete` counter.
+- **Changed counts.** `qualification/operations` and `persistent-network`
+  now stay at about 200 entries and about 300 qualification records instead
+  of growing. No observer prints them.
+
+### E4. Release binaries (reproduced twice) and guest-agent reuse
+
+These were built on the lab host with the release recipe
+(`internal/releasebuild/build.go:139,231`):
+- **Image:** `golang:1.27.3`,
+  `sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e`,
+  `go1.27.3 linux/amd64`.
+- **Environment and flags:** `env -i` with `GOENV=off GOWORK=off
+  GOTOOLCHAIN=local GOOS=linux GOARCH=amd64 CGO_ENABLED=0
+  SOURCE_DATE_EPOCH=0`, then `go build -mod=readonly -trimpath
+  -buildvcs=false -ldflags=-buildid=`.
+- **Source:** `git archive <commit> | ssh root@192.168.50.141 'docker run -i
+  --rm --cpus 8 --memory 12g golang:1.27.3 …'`.
+- **Isolation:** a fresh container for each build (`g12d3-b1`, `g12d3-b2`,
+  `g12d3-s2`), with empty caches inside it (every module downloaded), no
+  volumes and no `--privileged`. All were removed, and
+  `docker ps -a --filter name=g12d3-` is empty after each.
+
+| Binary | `REV_S3` build 1 | `REV_S3` build 2 | Size | `REV_S2` (rebuilt once, `49a1a075`) | Changed |
+| --- | --- | --- | ---: | --- | --- |
+| `control-plane` | `1df716aee489c20d9587e59c85d9e6f96cf174178c1974fbf8e6c6159c2d1e13` | identical | 29167570 | `beef175e029ecbe7be97f7c11f31acd123bb4e56e26bb6835e8717ea91790df2` | **yes** (links `hostruntime`) |
+| `control-plane-recovery` | `0b319a91233873d9018e332c306f02f726bb10a2b2b9453c465990d1586afa15` | identical | 19981584 | `d155d526514e64d0e5e0dcda643c177b7107b291f69161ad7c87974d331f2cff` | **yes** (same) |
+| `guest-agent` | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | identical | 7685780 | `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356` | **no** |
+| `node-agent` | `6f5f440d0e42118dfc2aec1133aae92c6b4b8614ce205680cb56ffb7517abfa8` | identical | 29197403 | `c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f` | **yes** (= `HELPER_A3`) |
+| `vmctl` | `8a89e642212a34a53c2d17338e1f5e0c8a297a5eff9de67858ecac923d67b0b8` | identical | 22229960 | `f911414748768bd09ec32cb5eb40e68f57689e7a216358397081fb77934826b1` | **yes** |
+
+The `REV_S2` rebuild reproduces all five A2 hashes and sizes of D4 exactly,
+so the recipe is the one A2 was built with. `vmctl-darwin` was not built
+here: its closure changed (E2), so W1″ B.2 builds a new one (new `RA`/`V`).
+
+**Guest-agent reuse: yes.**
+- *Early check:* the runbook's command over the 20 release-environment
+  package directories of `./cmd/guest-agent`, plus `go.mod` and `go.sum`,
+  prints nothing for `49a1a075..3cadf7d1` (test files included). The only
+  external package is `golang.org/x/sys/unix`, whose version is unchanged.
+- *Bytes:* the rebuilt `guest-agent` is `656c6a33…f356` twice, equal to
+  A2's.
+
+So `candidate-aXSTmFd4` is reused and B.3 is not planned, subject to the W1″
+binding check (condition 1).
+
+### E5. The lane-journal and pool bound
+
+**The ~10-day bound is removed in steady state.** #557 and #577 are in
+`REV_S3`, and the code matches the runbook's
+[REV_S3 time bound](m5-lab02-installed-transition.md#rev_s3-time-bound):
+- the retention rule (E3);
+- its deferral conditions;
+- the 2048-entry journal cap (`journal.go:278`) and the 1024-allocation pool
+  cap (`network_pool.go:11`, plus at most 5120 files), which remain only as
+  backstops.
+
+At one renewal every about 14.5 minutes (about 99 a day), the 24-hour
+minimum age keeps about 100 operations. That is about 200 journal entries
+and about 100 qualification allocations (300 records), plus the 16 newest
+and the captured ones. In steady state that is constant.
+
+**What can still exhaust a cap:**
+1. **Continuous deferral**, a session held across renewals. The journal
+   reaches 2048 after about (2048 − 200) / 2 ≈ 924 renewals, which is
+   **≈ 9.3 days**. The pool's 1024 allocations are shared with tenant
+   allocations, so it is reached about `T` renewals earlier, `T` being the
+   number of tenant allocations on disk. No REV_S3 window holds a session
+   for more than a run. The cancel and settle paths that end every
+   transition are unchanged.
+2. **A prune that keeps not completing**:
+   - `busy`: the lane lock is held, or the pool lock is held for more than
+     5 s;
+   - `not_run`: the capture prune did not complete (it is also logged on
+     every deferral, after the provenance `deferred` line; E3);
+   - `failed`: an unreadable or unexpected record anywhere in the journal,
+     capture directory or pool, the recovery fence, or I/O.
+
+   Each logs one helper journal line and leaves every file in place.
+3. **Released tenant allocations**, which are never pruned. They grow with
+   tenant starts, not with time (#577's tracker gap); W3″–W5″ add a handful.
+4. **Fences**, one per operator recovery, never pruned.
+5. **An unreleased qualification allocation** (a qualification run that
+   failed with its pool claim still active) is kept forever. That state
+   already blocks the lane through `qualificationIdleResidue`.
+
+**When no renewal runs, nothing grows.** If the node agent is deferred on a
+failed receipt, it asks for no new challenge.
+
+**At a cap.** The renewal's run refuses with `ErrRecoveryRequired`. Under
+`REV_S3` the node then defers: it logs `Heartbeat accepted; qualification
+unavailable …`, stays up and goes `Validating` when the acceptance
+expires. It no longer crash-loops.
+
+The runbook's description is therefore correct, and the REV_S2 fallback
+(finishing within about 10 days of D.7) is **not** needed. One correction
+to its **observation rule** is needed (condition 3).
+
+### E6. Re-pin list for step 6b ("step-7-style value re-pins")
+
+**File pins.** I checked all 48 file rows of
+[Pins of the committed M5 files](m5-lab02-installed-transition.md#pins-of-the-committed-m5-files)
+against `3cadf7d1`:
+- every pinned file's bytes equal its pin;
+- no row reads `<pinned at merge>`.
+
+These pin tests pass at `3cadf7d1` (E7): `test_m5_g10_pins.py` (1 usual
+skip), `test_m5_g11a_pins.py`, `test_m5_g11b_pins.py`, `test_m5_g16_pins.py`,
+`test_m5_node_journal_pins.py`, `test_m5_node_unit_restart_pins.py`,
+`test_m5_purge_pins.py` and the m3 loopback table. **No byte re-pin is
+needed for unchanged content.**
+
+**Value re-pins:**
+
+| Where | REV_S3 value |
+| --- | --- |
+| A3 release rows (W1″ table, G3 `RELEASE_PINS`) | `bin/control-plane` `1df716ae…1e13`, `bin/control-plane-recovery` `0b319a91…fa15`, `bin/node-agent` = `HELPER_A3` `6f5f440d…bfa8`, `bin/vmctl` (= `RELEASE_COMPANION_SHA`) `8a89e642…b0b8`, `bin/guest-agent` `656c6a33…f356` (unchanged) |
+| B3 (`REV_T3`) | equal to A3 except `bin/node-agent` = `HELPER_B3` from the REV_S3 audit |
+| G3 tool block (`PLACEHOLDER` … `GUEST_AGENT_SHA`) | `RELEASE_VERSION`, `RELEASE_DIR_NAME`, archive, manifest and companion hashes, `RELEASE_KEY_ID` from W1″. The unit and sysusers rows stay `6178afe7…`/`648519ac…`: `internal/serviceinstall` is unchanged. `GUEST_AGENT_SHA`, `CANDIDATE_NAME` and `CANDIDATE_PINS` stay |
+| `TOOL_SHA` | new, from the pins PR after the G3 re-pin |
+| `RA`, `V` (`vmctl-darwin`), the G14 `vmctl_sha256` | new, from W1″ B.2 (its closure changed) |
+| `HELPER_A`/`HELPER_B` in D.6, F.0, F.4, F.5, H.1, H.4, I.1, the driver | `HELPER_A3` / `HELPER_B3` |
+| G7 delivery (`DT` `ec0c3532…`) and handoff (`HT` `407fc408…`) | bytes unchanged. F.0's `NODE_SHA`/`NODE_UNIT_SHA` and H.1's `REL_T`/`DAY_T`/`NODE_UNIT_B` are re-sealed for A3/B3 |
+| G14 driver embedded pins | `DELIVER_SHA256` `7e20b288…` unchanged; `OBSERVE_QUALIFICATION_SHA256` = the new G5 row of step 1b |
+| G5 (step 1b) | `observe-qualification.sh`, its test and the README get new rows. The rest of G5 is unchanged |
+| `test_m5_lab02_install.py` | `AUDIT` → `m5-helper-pair-audit-rev-s3.md` and its hash; `TestM5InstallInputsAreFrozen` relaxed to the two release-pin regions until step 9 |
+| I.1 policy | `HELPER_A3`, `HELPER_B3`, the REV_S3 audit's `audit_evidence_sha256` |
+
+### E7. Tests at `REV_S3`
+
+| Run | Result |
+| --- | --- |
+| Release builds ×2 and `REV_S2` rebuild (E4) | identical |
+| `scripts/lab` pin suites listed in E6 (`/usr/bin/python3 -I`) | all `OK` (g10: 6 run, 1 skip; g11a 6; g11b 8; g16 4; node-journal 4; node-unit-restart 5; purge 3); `test_m3_lab02_operator_helpers` 101 `OK` |
+| `test_m5_transition_chain.py`, `test_m5_lab02_observe.py` | 66 `OK`, 75 `OK` |
+| `test_m5_lab02_node_journal.py`, `test_m5_lab02_node_unit_restart.py` | 23 `OK`, 36 `OK` |
+| `test_m5_lab02_install.py` (`python3.11 -I`) | 71 run, **1 FAIL** (R6): `ConfigTests.test_installer_data_dir_is_the_lab_mount_and_runtime_lives_on_it`. It passes at `49a1a075` |
+| Full `go test -count=1 -json ./internal/hostruntime`, base `49a1a075` against branch `3cadf7d1`, to completion (runbook step 1's missing run) | **Incomplete: stopped by the gate.** It ran in one container on the lab host (golang:1.27.3, root, not privileged, fresh caches, `/etc/machine-id` set, owner-only `TMPDIR` on tmpfs, `-timeout 330m`) and started 19:09Z. The gate closed at 19:51Z for the M-B attempt-3 window, and the run's gate watcher stopped and removed the container at 19:51:39Z. By then 273 top-level tests had finished on base and 276 on branch, and both were inside `TestHostruntimeTransferProcessDeathAtEveryDurableOperation/chain2-cleanup`. **FAIL and SKIP lists identical by name, with one exception.** The shared lists: the 19 cold/reflink environment FAILs (`TestCheckpointCold*`, `TestColdContained*`) and 8 SKIPs (`*CrashChild` and the 3 known skips). The three extra branch tests are #587's (`TestAssembleTransitionEvidence{RefusesPreflightDigestDrift,SelfRelativePreflight}`, `TestCheckpointTransitionValidDigestDrift`), all PASS. The exception: `TestTransitionCleanedHistoryRefusesLookAlikes/cleanup_of_another_node_generation` failed on branch only with `cleanup smoke recovery required` (`checkpoint_transition_drain_linux_test.go:275`). That is the same name #587's review saw fail on **base** only under host load, and it then passed `-count=5` on both trees, so it is a known load flake. The test reaches no code changed in the delta. Condition 6 |
+
+Earlier reviews recorded the other required runs, and I did not repeat them:
+- **#587** (review on the merged head `aa73e139`). Full installer,
+  localhelper and nodeclient, and `machines -tags integration` (PG), were
+  `ok` on base and branch. The targeted hostruntime set completed on both
+  sides with equal FAIL/SKIP lists, after a `-count=5` flake re-check of the
+  four one-sided names.
+- **#596 and #606** (step 1a). `go test -race -count=1 ./cmd/node-agent
+  ./internal/nodeclient` was `ok` at each reviewed head (#606's final
+  `c2b0f3cd`: 4.8 s and 154.6 s), with `-count=30` on the new whole-`run`
+  tests.
+- **The `qualification-history-prune` matrix row** in full (process death,
+  power loss and I/O) in #557's and #577's reviews.
+
+### E8. New findings
+
+| ID | Severity | Where | Evidence |
+| --- | --- | --- | --- |
+| R6 | test regression in a pinned lab test, not a release input | `scripts/lab/test_m5_lab02_install.py:809` vs `internal/localhelper/server.go` (#587) | E7 |
+| N3 | note: observation rule (runbook, step 1b) | `qualification_retention_report.go` `record`, `localhelper/qualification_retention_log.go` | E3, E5: completed prunes are silent, `consecutive_incomplete` also counts `deferred`, a deferral logs provenance `deferred` then history `not_run`, and lines carry the `log` date prefix |
+| N4 | note: new failure form (runbook stop rows) | `cmd/node-agent/main.go:567-589` | E3: a failed renewal now leaves the unit `active/running` and the node `Validating`, not `failed/failed` |
+
+**R6.** The G3 install test asserts a source string,
+`installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace)`,
+in `internal/localhelper/server.go`. #587 moved that call into the
+`helperPreflightObserver` closure, where it reads
+`installer.ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)`. The
+behaviour the test protects is unchanged: the observer still validates the
+runtime workspace against `qualificationProfile.Workspace`, read at call
+time, before the digest. Only the spelling differs. The fix is test-only and
+belongs in step 6b's PR, which edits this pinned test anyway (its pins
+section). The assertion should name the new spelling, or better a
+behavioural anchor such as `helperPreflightObserver(config, installer.Observe`
+together with `ValidateRuntimeWorkspace(s, qualificationProfile.Workspace)`.
+No release binary changes.
+
+No product defect.
+
+### Verdict for REV_S3
+
+**APPROVE WITH CONDITIONS.**
+
+`REV_S3 = 3cadf7d139225b77975d1ff7a94beeb27099c567`:
+- contains `REV_S2`, the (b′) fix #587 and the renewal fix (#596, #606);
+- changes no CP database or wire contract, no migration and no
+  serviceinstall code;
+- reproduces its five release binaries bit for bit twice.
+
+No product safety defect was found. `guest-agent` is unchanged, so the
+minimal candidate is reused. `control-plane`, `control-plane-recovery`,
+`node-agent` and `vmctl` (and `vmctl-darwin`) change.
+
+Conditions:
+
+1. **W1″ binding (B.2/C.2).** Release A3's signed manifest rows must equal
+   E4's hashes:
+   - `bin/control-plane` `1df716ae…1e13`
+   - `bin/control-plane-recovery` `0b319a91…fa15`
+   - `bin/guest-agent` `656c6a33…f356`
+   - `bin/node-agent` `6f5f440d…bfa8`
+   - `bin/vmctl` `8a89e642…b0b8`
+
+   C.2's extracted `bin/guest-agent` must also be `656c6a33…`. If a row
+   differs, stop; if the guest agent differs, B.3 runs. B3 (`REV_T3`) may
+   differ from A3 only in `bin/node-agent`.
+2. **Step 6b.** Apply E6: value re-pins only, and no byte re-pin for
+   unchanged files.
+3. **Step 1b and the REV_S3 time-bound rule (N3), before W3″'s first A
+   uses it.**
+   - **The line.** The G5 `retention_incomplete` line must parse the helper
+     line behind its `YYYY/MM/DD HH:MM:SS ` `log` prefix.
+   - **The rule cannot read state from `last_outcome` alone.** A completed
+     prune writes no line, so `last_outcome` stays at the last incomplete
+     prune of the boot. For example, W5″'s expected deferral lines during
+     I.2–I.5 would still be the last lines at W6's A.
+   - **A deferral ends in `not_run`, not `deferred`** (E3, "New helper
+     line"). Each deferred renewal logs a provenance `deferred` line and then
+     a history `not_run` line. So the runbook's rule misfires twice: the last
+     line is `not_run`, not `deferred`, and after two deferred renewals the
+     history `not_run` line carries `consecutive_incomplete` 2. The rule as
+     written would stop every expected I.2–I.5 deferral and never see the
+     "expected `deferred`" case.
+   - **The counter.** `consecutive_incomplete` counts `deferred` and
+     `not_run` too, so `busy`/`failed` after a deferral reads ≥ 2 at once.
+   - **The fix.** Each window's A records `lines=`. Read the new lines since
+     the previous window's A per renewal, with the provenance line first. A
+     history `not_run` line right after a provenance line of the same
+     renewal echoes that line and is not a signal of its own (a history
+     `not_run` line always has one). A stop requires:
+     - any new `failed` or `busy` line (either prune) whose count, less the
+       deferral and echo lines just before it, is 2 or more;
+     - or new provenance `deferred` lines in two consecutive windows' A
+       while no session was expected.
+
+     A `captures_total` that grows across windows is a stop on its own.
+   - **Optionally**, the observer can also print the newest line's
+     timestamp, so that a stale value is visible.
+
+   This is runbook and observer text only. The retention code matches the
+   runbook (E5).
+4. **New failure form (N4), runbook stop table, before W2″.** From W2″ on, a
+   failed renewal smoke, a CP refusal of the challenge or result, or an
+   unretainable receipt no longer stops the unit. The agent keeps
+   heartbeating, prints one of the three new lines (E3) every 30 s, and the
+   CP node goes `Validating` when its acceptance expires.
+   - The [node unit failure](m5-lab02-installed-transition.md#node-unit-failure-during-a-window)
+     section should gain a sibling row. Any of the three lines, or the
+     deferred-heartbeat line, in a window's node journal is a stop before
+     the next step that needs a `Ready` node, with the same read-only
+     diagnosis and no hand action.
+   - `qualification-recover` needs its own reviewed payload, and none exists
+     today.
+   - Revocation still works in this state (exit 77). M5-H7 and r4's
+     acceptance of a revoked unit are unaffected.
+5. **R6, in step 6b's PR.** `test_m5_lab02_install.py` must be green again at
+   the re-pin: the assertion at `:809` follows #587's spelling, and the G3
+   test row is re-pinned with it.
+6. **Step 1's full hostruntime run, before step 5 (M5-H2).** The run in E7
+   was stopped by the gate after about 40 minutes. It is identical by name
+   up to the stop, apart from one known load flake. When the gate reopens,
+   it must be rerun to completion: base `49a1a075` against branch
+   `3cadf7d1`, sharded if needed (for example the three
+   `TestHostruntimeTransfer*` matrices apart from the rest), with
+   `TestTransitionCleanedHistoryRefusesLookAlikes` also run `-count=5` on
+   both trees. Record the result as a dated note under E7, or in the step-4
+   audit PR. A FAIL or SKIP that differs by name from base (other than
+   #587's new tests), and that does not pass a `-count=5` recheck, is a stop
+   for the freeze. The approval is conditional on this run.
+   - **Hard gate.** M5-H2 (step 5) does not start until this run is
+     recorded complete with that result. The partial run in E7 does not
+     satisfy it, and neither does the `-count=5` result of #587's review.
+   - **Pending investigation (independent review, 2026-11-23).** A separate
+     investigation of `REV_S3` `internal/hostruntime` failures is open:
+     `TestAssembleTransitionEvidence*` and transfer/transition subtests. It
+     is not recorded here. Its outcome must be read before this condition
+     is closed. A product cause found there is a stop for the freeze, not a
+     flake.
+
+None of these conditions changes a release binary, so `REV_S3` stays frozen.
