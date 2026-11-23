@@ -164,15 +164,18 @@ class ObserverTests(unittest.TestCase):
             process(70, 1, ['/firecracker', '--id', OP, '--start-time-us', '1', '--api-sock', '/api.socket'])
             process(71, 1, ['/usr/local/bin/jailer', '--id', other, '--chroot-base-dir', '/w/fleet/o/persistent-disks/' + other + '/jails'])
             process(72, 1, ['/usr/bin/firecracker', '--id', 'x' + OP])
+            # The operation as a path component or an --opt=value argument.
+            process(73, 1, ['/w/fleet/o/persistent-disks/' + OP + '/jailer', '--chroot-base-dir', '/w/fleet/o/persistent-disks/' + OP + '/jails'])
+            process(74, 1, ['firecracker', '--id=' + OP])
             process(80, 1, ['/usr/bin/socat', 'vsock'], helper + OP + '/child')
             process(81, 1, ['/usr/bin/sleep', '1'], helper + 'd' * 32)
-            self.assertEqual(scan([OP, other], 53), ['70', '71', '80'])
+            self.assertEqual(scan([OP, other], 53), ['70', '71', '73', '74', '80'])
             self.assertEqual(observer.lineage(proc, 53), {'53', '52', '51', '50', '1'})
             # Outside the lineage the observer chain is still not a runtime
             # process: only runtime binaries and the helper cgroup count.
-            self.assertEqual(scan([OP], 999), ['70', '80'])
+            self.assertEqual(scan([OP], 999), ['70', '73', '74', '80'])
             # A process in the lineage is never reported, even a runtime one.
-            self.assertEqual(scan([OP], 70), ['80'])
+            self.assertEqual(scan([OP], 70), ['73', '74', '80'])
 
     def test_main_envelope_for_leaks(self):
         with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \

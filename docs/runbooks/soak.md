@@ -171,11 +171,16 @@ soak-harness report --run /var/lib/agents-cloud-soak/runs/2026-11-20 --format js
 
 Leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
-A series absent from one of the two samples counts as zero there: labelled
-gauges drop series whose count is zero, so an idle baseline has no
-`status="pending"` or `status="running"` operation series, and work left
-active at the end still fails. A check whose metric is absent from both
-samples is omitted for that target, but a target without a successful baseline and final sample fails `leak_checks`,
+A series absent from one of the two samples counts as zero there:
+`agents_cloud_operations` exports only non-zero type/status counts, and
+`agents_cloud_http_streams_active` has no series before the first stream, so
+an idle baseline has no `status="pending"` or `status="running"` operation
+series, and work left active at the end still fails. A series cannot vanish
+silently because the exporter failed: refused series raise
+`agents_cloud_metrics_series_refused_total` (checked below) and unreadable
+process or node gauges are exported as NaN, which fails the check. A check
+whose metric is absent from both samples is omitted for that target, but a
+target without a successful baseline and final sample fails `leak_checks`,
 and the run fails `control_plane_accounting` unless some target exports the
 control-plane reservation aggregates at both points.
 
