@@ -29,6 +29,15 @@ import (
 // skip with a KNOWN DEFECT message (so the suite stays green); set
 // AGENTS_CLOUD_KNOWN_DEFECTS=fail to make them fail instead, which is how the
 // reproduction is shown. Once a fix lands they pass and the skip is dead code.
+// AGENTS_CLOUD_KNOWN_DEFECTS is new: the repo had no known-defect convention
+// before; it follows the AGENTS_CLOUD_* test-variable prefix. The skip runs
+// only after every control has passed, so it cannot hide a control regression.
+//
+// Decision 2026-11-23: the fix is (b'), a self-relative preflight digest. The
+// diff validator keeps requiring an equal PreflightPolicySHA256, so the fix
+// PR passes the running helper's digest to preflightPolicy (A2 for the
+// source config, B2 for the target), expects equal digests here, and removes
+// the knownDefect call.
 const knownDefectM5W5PreflightRepin = "m5-w5-i2-preflight-repin"
 
 func knownDefect(t *testing.T, id, format string, args ...any) {

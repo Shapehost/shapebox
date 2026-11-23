@@ -1,7 +1,30 @@
 # M5 W5 I.2 refusal: the handoff re-pins the preflight digest (diagnosis and fix design)
 
-Status: **design only, for a security decision.** This note and two
-reproduction tests are the whole change. The product fix is not in it.
+Status: **design only.** This note and two tests are the whole change. The
+product fix is not in it.
+
+**Decision (2026-11-23): the user chose (b′).** The product contract is the
+self-relative preflight digest of §4: a node-agent artifact that is exactly
+the running helper's own pin (`/opt/agents-cloud-services/releases/<H>/node-agent`,
+sha256 `<H>`, with `H` = `HelperSHA256`) is hashed as a fixed `self` marker,
+and any other pin is hashed literally (preimage version 2). The validator, the
+CP, the node CLI, the launch command and `reboot_v3` do not change, and the
+diff's strict equality stays. A separate PR implements it. Options (a), (a′), (b), (c) and (d) are not
+pursued; (c) is not used as a workaround on the current install. Because the
+diff keeps requiring an equal digest, the I.2 assembly's refusal of a drifted
+digest is now the intended behaviour, so the hostruntime test of §2.4 is a
+plain regression test, not a known-defect test (review of PR #583). The re-run
+path is §5's `REV_S3` row.
+
+Review finding (test gap, no product defect): `TestCheckpointTransitionEveryGenerationField`
+(`checkpoint_transition_test.go:96`) does not pin a *valid* digest drift. It
+appends `x`, which makes the digest invalid, so `e.Valid()` rejects the
+evidence before the diff rule runs. A mutant that clears
+`PreflightPolicySHA256` in `ValidateCheckpointTransitionDiff` still passes
+that subtest. Review added `TestCheckpointTransitionValidDigestDrift`
+(`PreflightPolicySHA256` and `ProfileSHA256` changed to other valid digests),
+which kills the mutant, as does the hostruntime assembly test of §2.4. These
+two tests are what pin the strict rule that (b′) relies on.
 
 Inputs: the W5 report (PR #582, `docs/reports/m5-lab02-w5-2026-11-23.md`),
 the W4 report (`docs/reports/m5-lab02-w4-2026-11-22.md`), and the non-private
@@ -45,7 +68,7 @@ between `49a1a075` and `105693a6`. No lab access was used.
 | Handler | `localhelper/checkpoint_transition_evidence.go:19-67` | 404 if the helper is historical or has no policy observer (it has one, `server.go:70-79,122/129`); 400 bad request; 403 foreign node; **409 for every assembly error or `!q.Matches(e)`** (`:61-62`). Nothing is logged |
 | Assembly | `hostruntime/checkpoint_transition_evidence.go:47-141` | Lookup of the source and target captures (`:57-64`), signed acceptances, epochs, source time window (`:76-91`), environments (`:92-99`), then **`q.Matches(e)` (`:101`) → `ErrRecoveryRequired`** |
 | `Matches` | `checkpoint_transition_evidence.go:25-27` | `… && ValidateCheckpointTransitionDiff(q.Policy, e) == nil` |
-| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `checkpoint_transition_test.go:96` pins that its drift is rejected |
+| Diff | `hostruntime/checkpoint_transition.go:95-126` | Requires the policy's helper pair (`:101`). Clears `HelperSHA256`, the cgroup device/inode (with `allow_cgroup_recreation`), `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (`:110-120`). Then **`reflect.DeepEqual` of everything else (`:121`)**. `PreflightPolicySHA256` is not cleared. `checkpoint_transition_test.go:96` was meant to pin that its drift is rejected, but it tests only an invalid digest (see the review finding above) |
 
 The digest's origin:
 
@@ -105,10 +128,13 @@ Neither does any other field.
 
 ### 2.4 Reproduction tests (this PR)
 
-Both tests assert the intended outcome. While the defect is present, they
-**skip** with `KNOWN DEFECT m5-w5-i2-preflight-repin`. With
-`AGENTS_CLOUD_KNOWN_DEFECTS=fail`, they **fail**. Each test has a control that
-must pass.
+The localhelper test asserts the intended outcome. While the defect is
+present, it **skips** with `KNOWN DEFECT m5-w5-i2-preflight-repin`. With
+`AGENTS_CLOUD_KNOWN_DEFECTS=fail`, it **fails**. The repo had no known-defect
+convention before; the variable follows the `AGENTS_CLOUD_*` test-variable
+prefix. Each test has a control that must pass, and the skip runs only after
+the control has passed, so it cannot hide a control regression. The
+hostruntime test pins the refusal path itself and passes now and after (b′).
 
 - `internal/localhelper/transition_preflight_repin_test.go`:
   `TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff`. No build tag
@@ -126,9 +152,10 @@ must pass.
 
   Control: the same pair with equal digests is accepted.
 - `internal/hostruntime/checkpoint_transition_preflight_repin_linux_test.go`:
-  `TestKnownDefectAssembleTransitionEvidenceRefusesRepinnedPreflight`. Linux,
-  root in a container, no `--privileged`. It runs the real I.2 assembly over
-  protected, signed captures:
+  `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift` (renamed from
+  `TestKnownDefectAssembleTransitionEvidenceRefusesRepinnedPreflight` in review,
+  see the decision above). Linux, root in a container, no `--privileged`. It
+  runs the real I.2 assembly over protected, signed captures:
   - a new epoch-3 renewal on the target helper, which differs from the
     accepted target only in `PreflightPolicySHA256`, returns
     `ErrRecoveryRequired`;
@@ -136,7 +163,8 @@ must pass.
 
   Control: the same renewal with the digest unchanged assembles.
 
-Run on the guarded lab-host runner (golang:1.27.3, 2026-11-23). The hostruntime
+Author's run on the guarded lab-host runner (golang:1.27.3, 2026-11-23), with
+the hostruntime test still in its known-defect form. The hostruntime
 package needs its documented environment: `/etc/machine-id` and
 `TMPDIR=/root/tmp` (0700).
 - Default: localhelper `SKIP` (`d0b945bf…` ≠ `46c4e86a…`, "checkpoint
@@ -146,6 +174,23 @@ package needs its documented environment: `/etc/machine-id` and
 - `AGENTS_CLOUD_KNOWN_DEFECTS=fail`: both `FAIL` with the defect message,
   and the controls still `PASS`.
 - `go vet` of both packages passes, and gofmt is clean.
+
+Review run, same runner, after the rename: gofmt and `go vet` clean.
+- Default: localhelper `SKIP` (same digests as above);
+  `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift` (both subtests),
+  `TestCheckpointTransitionValidDigestDrift`, `TestCheckpointTransition*` and
+  `TestAssembleTransitionEvidenceProtectedRecords` `PASS`.
+- `AGENTS_CLOUD_KNOWN_DEFECTS=fail`: only the localhelper test `FAIL`s, with
+  the defect message; everything else `PASS`es.
+- Mutant (the diff also clears `PreflightPolicySHA256`, i.e. a validator-side
+  exemption that (b′) rejects): the localhelper test `PASS`es (it detects a fix
+  of the composed outcome), and both strict tests `FAIL`
+  (`repinned-preflight` gets `<nil>`; `ValidDigestDrift/PreflightPolicySHA256`
+  "prohibited valid digest drift accepted").
+- The full localhelper package also has `TestOperatorRecoverySocketRefusesExistingLeafAndClosedAdmission`
+  failing under `TMPDIR=/root/tmp` ("invalid operator recovery socket path")
+  and passing with the default `TMPDIR`. That is environment-only and
+  unrelated to this PR, so run localhelper without the hostruntime `TMPDIR`.
 
 ### 2.5 After this one: the rest of I.2–I.5
 
@@ -266,7 +311,7 @@ binds the v1 digest forever. Only (a′) or (c) can reuse it.
 | # | Step | Wall time |
 | --- | --- | --- |
 | 0 | (Any path, read-only, recommended first.) The G5 `observe-qualification.sh` prints `root_preflight=`/`lane_preflight=` per capture. One send on lab02 then confirms directly: all A2 captures share one digest, all B2 captures another | 2–3 h incl. review and pins |
-| 1 | The (b′) PR. The two tests here become passing tests: drop the skip. Add a test that a stale or foreign pin still changes the digest, and a `reboot_v3` set test with A/B generations. Review | 0.5 d |
+| 1 | The (b′) PR. The localhelper test becomes a passing test: pass each config's helper digest to `preflightPolicy` and drop the skip. The hostruntime test stays as it is (the strict refusal is the contract). Add a test that a stale or foreign pin still changes the digest, and a `reboot_v3` set test with A/B generations. Review | 0.5 d |
 | 2 | Re-freeze `REV_S3` (G12 delta review, release build), `REV_T3` (build marker only), the G9 helper-pair audit A3/B3, the G3/G10/G16 re-pins | 0.5–1 d |
 | 3 | Tear down the current install (r4 abandon as in M-A2, purge parts L/M) | 3 h |
 | 4 | W1 (helper pair check), W2 (install A3), W3 (machine, checkpoint, suspend, retire → `resume_retryable`), W4 (handoff A3→B3, the re-pin unchanged), W5 (I.1–I.5), then J/K | ~1 d of windows (W1′–W5 took ≈ 1 day after the REV_S2 freeze) |

@@ -16,23 +16,22 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
-// Known defect m5-w5-i2-preflight-repin (docs/m5-transition-preflight-digest.md).
-// Skips while the defect is present; AGENTS_CLOUD_KNOWN_DEFECTS=fail fails.
-func knownTransitionDefect(t *testing.T, format string, args ...any) {
-	t.Helper()
-	if os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") == "fail" {
-		t.Fatalf("KNOWN DEFECT m5-w5-i2-preflight-repin: "+format, args...)
-	}
-	t.Skipf("KNOWN DEFECT m5-w5-i2-preflight-repin (set AGENTS_CLOUD_KNOWN_DEFECTS=fail to fail): "+format, args...)
-}
-
-// TestKnownDefectAssembleTransitionEvidenceRefusesRepinnedPreflight runs the
-// helper's I.2 assembly (the code behind POST /v1/linux-runtime/transition-evidence)
+// TestAssembleTransitionEvidenceRefusesPreflightDigestDrift runs the helper's
+// I.2 assembly (the code behind POST /v1/linux-runtime/transition-evidence)
 // over protected, signed captures. The target is a fresh renewal on the target
 // helper (epoch 3) whose generations differ from the fixture's accepted target
 // only in PreflightPolicySHA256, which is what W4's handoff did to every B2
-// capture. The control renewal keeps the digest and must assemble.
-func TestKnownDefectAssembleTransitionEvidenceRefusesRepinnedPreflight(t *testing.T) {
+// capture (M5 W5 I.2, docs/m5-transition-preflight-digest.md). The control
+// renewal keeps the digest and must assemble.
+//
+// Under the chosen fix (b', a self-relative preflight digest) this refusal is
+// the intended contract, not the defect: the diff keeps requiring an equal
+// digest, and the fix makes a handoff's self re-pin leave the digest equal.
+// So this is a plain regression test of the I.2 refusal path (assembly
+// ErrRecoveryRequired; the handler answers 409 and the node CLI prints
+// "helper probe rejected"). The known defect itself is reproduced in
+// internal/localhelper/transition_preflight_repin_test.go.
+func TestAssembleTransitionEvidenceRefusesPreflightDigestDrift(t *testing.T) {
 	if os.Geteuid() != 0 {
 		t.Skip("root protected fixture")
 	}
@@ -78,13 +77,9 @@ func TestKnownDefectAssembleTransitionEvidenceRefusesRepinnedPreflight(t *testin
 			if renewal.Lane.PreflightPolicySHA256 == source {
 				t.Fatal("fixture did not change the preflight digest")
 			}
-			if err == nil {
-				return // fixed
-			}
 			if !errors.Is(err, ErrRecoveryRequired) {
-				t.Fatalf("refused for another reason: %v", err)
+				t.Fatalf("I.2 assembly with a drifted preflight digest (%s -> %s) = %v, want ErrRecoveryRequired", source[:12], renewal.Lane.PreflightPolicySHA256[:12], err)
 			}
-			knownTransitionDefect(t, "I.2 assembly refused a target whose only non-helper difference is the preflight digest (%s -> %s): %v (the handler answers 409, the node CLI prints \"helper probe rejected\")", source[:12], renewal.Lane.PreflightPolicySHA256[:12], err)
 		})
 	}
 }

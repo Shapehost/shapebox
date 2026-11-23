@@ -119,6 +119,40 @@ func TestCheckpointTransitionEveryGenerationField(t *testing.T) {
 		})
 	}
 }
+
+// TestCheckpointTransitionValidDigestDrift closes a gap in
+// TestCheckpointTransitionEveryGenerationField: appending "x" makes a digest
+// field invalid, so e.Valid() rejects it before the diff rule runs (a mutant
+// that clears PreflightPolicySHA256 in the diff still passes there). Here each
+// digest changes to another valid digest, so only the diff can reject it. The
+// chosen M5 W5 I.2 fix (b', docs/m5-transition-preflight-digest.md) keeps this
+// rule strict.
+func TestCheckpointTransitionValidDigestDrift(t *testing.T) {
+	for _, name := range []string{"PreflightPolicySHA256", "ProfileSHA256"} {
+		t.Run(name, func(t *testing.T) {
+			p, e := transitionFixture()
+			// Root and lane keep the same preflight digest but distinct profiles.
+			values := []string{strings.Repeat("0", 64), strings.Repeat("0", 64)}
+			if name == "ProfileSHA256" {
+				values[1] = strings.Repeat("9", 64)
+			}
+			for i, g := range []*HostGeneration{&e.Target.Root, &e.Target.Qualification} {
+				v := reflect.ValueOf(g).Elem().FieldByName(name)
+				if v.String() == values[i] {
+					t.Fatal("fixture already uses the drift value")
+				}
+				v.SetString(values[i])
+			}
+			transitionPins(&e)
+			if !e.Valid() {
+				t.Fatal("valid digest drift made the evidence invalid")
+			}
+			if ValidateCheckpointTransitionDiff(p, e) == nil {
+				t.Fatal("prohibited valid digest drift accepted")
+			}
+		})
+	}
+}
 func TestCheckpointTransitionArtifactEnvelopeAndCompatibilityFields(t *testing.T) {
 	for _, name := range []string{"Architecture", "Firecracker", "Jailer", "Kernel", "RootFS", "DataDisk", "Initrd"} {
 		t.Run("artifact_"+name, func(t *testing.T) {
