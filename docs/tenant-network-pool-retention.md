@@ -45,7 +45,8 @@ A tenant allocation `X` has namespace `ac-persistent-X`, route
 `X.activation-intent.json`, then `X.active.json` and `X.released.json`
 (`network_pool_linux.go:262-381`). Every product reader of the pool or of a
 tenant record, found by grepping `readPool(`, `readPoolRecords(`,
-`"persistent-network"`, `NetworkClaimSHA256` and `scripts/lab`:
+`"persistent-network"`, `persistent-network/`, `NetworkClaimSHA256` and
+`scripts/lab`:
 
 | # | Reader | What it reads of a released tenant `X` | Safe if `X` is pruned? |
 | --- | --- | --- | --- |
@@ -65,11 +66,12 @@ tenant record, found by grepping `readPool(`, `readPoolRecords(`,
 | R14 | Reboot graph and retirement (`reboot_retirement.go:239-243`, `:283`, `:128`) | Tenant pool files are `network` nodes of the registered graph. | Yes, under the recovery fence, which the prune refuses (`reboot_retirement_authority.go:136-154`). The tombstone family must become a supported, owner-private node kind. |
 | R15 | Reboot collection (`reboot_collection.go:222-224`; [checkpoint-reboot-retirement.md](checkpoint-reboot-retirement.md) "Remaining gaps") | Refuses any selected owner with a `persistent-network` node. | Improved: owners whose allocations are all tombstoned no longer hold shared-directory nodes. |
 | R16 | Multi-generation reboot v3 (proposed; gated off at `reboot_retirement.go:227`, `:381`; [design](design/multi-generation-reboot-contract.md) §4.5, §4.6) | The `undelivered` class requires that no graph node path names the operation. The `collected` class enumerates a transition operation's record set. | Absence: fine. A pruned operation still has its route and tombstone, both naming it, so it never looks undelivered. **The v3 step-6 classifier must accept pool-or-tombstone for a transition operation's network.** That is a new obligation on that PR. |
-| R17 | Service-install drain verifier: `VerifyReleasedPersistentNetworkHistory` (`network_pool_restore_linux.go:348`) via `forwarding_runtime_linux.go:226-230`, **unlocked** by design | Every allocation must be released. The walk ignores unknown owner subdirectories and files that are not `*.intent.json`, `*.started.json` or `*.stop-intent.json` (`forwarding_runtime_linux.go:406`). | Yes, given R1's midpoint rule. A racing read can only fail: a vanished file, or a missing released record, which looks unreleased. It cannot pass a state that did not exist. Same argument as #557. Tombstones add walk entries (cap 16,384, `:173`), but each prune removes 3 to 5 pool files per tombstone. |
-| R18 | Qualification lane: `qualificationFenceResidue` (`qualification_lane_linux.go:23`), `qualificationIdleResidue` (`:58`) | Qualification IDs only. Tenant records only through R1. | Yes, given R1. |
+| R17 | Service-install drain verifier: `VerifyReleasedPersistentNetworkHistory` (`network_pool_restore_linux.go:348`) via `serviceinstall/forwarding_runtime_linux.go:226-230`, **unlocked** by design | Every allocation must be released. The walk ignores unknown owner subdirectories and files that are not `*.intent.json`, `*.started.json` or `*.stop-intent.json` (`serviceinstall/forwarding_runtime_linux.go:406`). | Yes, given R1's midpoint rule. A racing read can only fail: a vanished file, or a missing released record, which looks unreleased. It cannot pass a state that did not exist. Same argument as #557. Tombstones add walk entries (cap 16,384, `:173`), but each prune removes 3 to 5 pool files per tombstone. |
+| R18 | Qualification lane: `qualificationFenceResidue` (`qualification_lane_linux.go:23`), `qualificationIdleResidue` (`:58`); the reboot inventory's qualification-pool check (`reboot_inventory_qualification_pool_linux.go:36`) and graph classifier (`qualificationPoolRecordPath`, `reboot_retirement.go:659`) | Qualification IDs only. Tenant records only through R1 or R13. | Yes, given R1. |
 | R19 | Lab observers: `checkpoint_gate_observer.py:381-403`, `checkpoint_network_peer.py:34`, `runtime_ownership_fixture.py:63` | The **live** current operation's staged, activation-intent or active record. | Yes: unreleased. |
 | R20 | Lab diagnostics: `service_split_smoke.py:1970`, `:2025` | Copies `persistent-network/*.json` after a run. | Tolerant: copy errors are caught into `retention_errors`. Add `fleet/*/persistent-network-released/*.json` to the glob. |
 | R21 | r4 teardown and M5 observe payloads (`scripts/lab/m5_lab02/`) | Nothing in `persistent-network` (grep). r4 removes the workspace as a whole. | Yes. |
+| R22 | Qualification history prune (#557), `pruneQualificationHistoryLocked`: `readPoolRecords` of the whole pool (`qualification_history_retention_linux.go:128`) under lane → pool, with the same bounded wait | Every record, to classify victims. It selects only released `ac-qualification-<id>` sets (`qualification_history_retention.go:87`). | Yes, given R1: a tenant midpoint must read as released, or this prune refuses every renewal. It runs just before the tenant prune under the same `f.mu`, so the two never overlap, but the §3.4 matrix must still cover a tenant midpoint left by an earlier renewal. |
 
 **Readers that make in-place pruning unsafe:** R11 (recovery), R13
 (reboot inventory), and, as defense in depth, R2 (reuse). R16 adds an
@@ -82,9 +84,9 @@ locks in §2.1.
 
 | | Evidence | Why it is enough | Readers it covers |
 | --- | --- | --- | --- |
-| D1 | **Pool: a complete released set.** `readPoolRecords` returns `X` with `Released`. The set is intent plus active plus released, or for a restore intent plus staged plus activation-intent plus active plus released, every record equal under the existing rules (`network_pool_linux.go:317-374`). The released claim has the active shape: `HostIfIndex >= 1` and both policy digests. | A released record is written only after the kernel objects were verified gone (`:1173-1184`, `persistent_recovery_linux.go:609-612`), so `X` holds no slot. The active shape means a prepared ownership could have bound it. | R1, R3, R4, R7, R8, R9, R17, R18 |
+| D1 | **Pool: a released set.** `readPoolRecords` returns `X` with `Released`. The set is intent plus active plus released, or for a restore intent plus staged plus activation-intent plus active plus released, every record equal under the existing rules (`network_pool_linux.go:317-374`). The released claim has the active shape: `HostIfIndex >= 1` and both policy digests. The released file's **bytes** equal the active file's (and the staged file's, for a restore); otherwise `X` is kept. **Or** an interrupted prune's midpoint (T1–T3 in §3.2) whose tombstone already holds the released record's bytes: the prune resumes it at its next step, and the keep rules in §4 do not apply. | A released record is written only after the kernel objects were verified gone (`:1173-1184`, `persistent_recovery_linux.go:609-612`), so `X` holds no slot. The active shape means a prepared ownership could have bound it. Without the midpoint rule an interrupted prune would never reach T4. | R1, R3, R4, R7, R8, R9, R17, R18, R22 |
 | D2 | **Route.** `fleet/X.json` is valid in `f.entries()` (`fleet.go:146`), with `NetworkMode == restricted_ipv4_egress` and owner `O`. Namespace `ac-persistent-X`. | Every tenant allocation is made after its route is written. A pool ID without a route is damage, or belongs to the qualification lane. It is kept. | R13 (`:95-97`), R14 |
-| D3 | **Terminal record in `fleet/O`**, one of: (a) `persistent/X.stopped.json` with `State == stopped`, `ValidObservation`, `Evidence.CleanupVerified` and the route's `CommandSHA256`. This is the drain verifier's own test (`forwarding_runtime_linux.go:385-401`), written by `Stop`, `failedCleanStart` or `publishRecoveredStopped` (`persistent.go:349`, `:488`, `persistent_recovery.go:229`). (b) `persistent-checkpoints/X.checkpoint-stopped.json` plus `X.resume-exited.json` (`checkpoint_stop.go:122-133`). (c) A suspend receipt `persistent-checkpoints/<S>.suspended.json` that passes `SuspendResult.ValidateFor`, with `Command.Source.StartOperationID == X` and a recorded `SourceExit` (`persistent_checkpoint_manager.go:58`, `:241-246`). | The runtime exited and its cleanup was verified. Recovery commands (R12) exist only for prepared runtimes without such a record. §3.6 makes the implementation prove this for each caller. | R11, R12 |
+| D3 | **Terminal record in `fleet/O`**, one of: (a) `persistent/X.stopped.json` with `State == stopped`, `ValidObservation`, `Evidence.CleanupVerified` and the route's `CommandSHA256`. This is the drain verifier's own test (`serviceinstall/forwarding_runtime_linux.go:385-401`), written by `Stop`, `failedCleanStart` or `publishRecoveredStopped` (`persistent.go:349`, `:488`, `persistent_recovery.go:229`). (b) `persistent-checkpoints/X.checkpoint-stopped.json` plus `X.resume-exited.json` (`checkpoint_stop.go:122-133`). (c) A suspend receipt `persistent-checkpoints/<S>.suspended.json` that passes `SuspendResult.ValidateFor`, with `Command.Source.StartOperationID == X` and a recorded `SourceExit` (`persistent_checkpoint_manager.go:58`, `:241-246`). | The runtime exited and its cleanup was verified. Recovery commands (R12) exist only for prepared runtimes without such a record. §3.6 makes the implementation prove this for each caller. | R11, R12 |
 | D4 | **No in-flight authority.** Fleet level: every session map in `PersistentFleet` is empty (`fleet.go:41-57`). That is wider than the history prune's four-map check (`qualification_history_retention_linux.go:232`): it adds the ordinary disposal and cleanup, transition predecessor disposal, ambiguous, never, terminal and resume-disposal maps. Owner level: `f.checkpointActivities[O] == nil`, `snapshotOwnerPending(O)` false (`persistent_snapshot_store.go:340`), `guestExecPending()` false (`guest_exec.go:413`), `checkpointLifecycleFence(fleet/O)` passes (`checkpoint_lifecycle_fence.go:12`), and `persistent-restarts/` is empty. These are the preconditions `PersistentFleet.Delete` already uses (`fleet.go:670-688`, `persistent_delete.go:36-41`). | No command can be preparing a recovery, disposal, retirement or transition for `O` while the prune runs. | R11, R12, R16 |
 | D5 | **No unreleased reuse.** `X` is not the live session's operation (`m.active.OperationID`), and no later pool ID shares `X`'s 10-character link prefix while unreleased. | The live session's own records are R5 and R6. | R5, R6, R19 |
 | D6 | **Recovery fence absent.** `recoveryAdmissionFence(f.p)` passes (`reboot_retirement_authority.go:136`). | A registered root's graph binds the pool files (R14). | R13, R14, R16 |
@@ -171,7 +173,12 @@ The bytes are identical by construction. `writePool` marshals the claim
 (`:347`). The inventory requires canonical bytes (`reboot_inventory_network_linux.go:32-35`).
 So `sha256(tombstone) == sha256(X.active.json)`, or `sha256(X.staged.json)`
 for a restore. That is the `NetworkClaimSHA256` the prepared ownership
-binds (`persistent_ownership_linux.go:192`).
+binds (`persistent_ownership_linux.go:192`). This holds only when the same
+encoder wrote every record: `readPoolRecords` compares decoded claims, not
+bytes, and recovery (R11) hashes the raw active or staged file. A record
+written by an older release with a different field encoding would decode
+equal yet hash differently. The prune therefore compares the bytes (D1)
+instead of relying on this argument, and keeps `X` if they differ.
 
 Cancellation follows #577: the last `ctx.Err()` check comes before the first
 `linkat`. After that, the three steps and their barriers run to the end, or
@@ -288,6 +295,12 @@ each directory fsync. Each must stop with every later file in place.
   `"persistent-network"` must be listed, with its reader class from §1. An
   unlisted new reader fails the test. This keeps #557's rule that a new
   reader outside the fleet lock must take the pool lock.
+- The prune takes the owner workspace lock only through
+  `persistentProfileLock`, which applies `recoveryAdmissionFence`, and the
+  pool lock only through `poolLock` (the bounded wrapper
+  `qualificationHistoryPoolLock` calls it). It must pass the owner-lock guard
+  in `reboot_fence_coverage_test.go` without a new `nonOwnerLockSites`
+  entry.
 - Every call of `inspectRecoveryResources*` (R12) is listed with the gate
   that refuses an operation that has D3 evidence. That pins the D3 claim per
   caller. A caller that cannot be pinned keeps its operations out of the
@@ -380,10 +393,10 @@ lane then cannot renew, and the node stops being qualified.
 
 | Ceiling | Where | Counts | Days at 120/day, 10 owners |
 | --- | --- | --- | --- |
-| `fleet/` entries ≤ 2,048 | `fleet.go:149` | One route per launch of **any** network mode, plus one directory per owner | about 16.9 |
+| `fleet/` entries ≤ 2,048 | `fleet.go:149` | One route per launch of **any** network mode, plus one directory per owner | about 17 ((2,048 − 10) / 120) |
 | Runtime UIDs < base + 1,024 | `fleet.go:520` | Owners ever created (UIDs are never reused) | n/a (owners, not launches) |
-| Owner history < 1,024 | `persistent.go:151` | Launches of one owner | about 85 per machine at 12/day |
-| Drain verifier walk ≤ 16,384 | `forwarding_runtime_linux.go:173` | Files under the base, excluding skipped subtrees | depends on per-launch files |
+| Owner history < 1,024 | `persistent.go:151` | Launches of one owner | about 85 days for one machine at 12/day |
+| Drain verifier walk ≤ 16,384 | `serviceinstall/forwarding_runtime_linux.go:173` | Files under the base, excluding skipped subtrees | depends on per-launch files |
 
 So pool pruning alone raises the runway from about 920 restricted launches
 to about 2,048 launches of any kind, minus the owner count: about 2.2× for
