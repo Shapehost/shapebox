@@ -4,6 +4,8 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"os"
@@ -12,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/guestprotocol"
 )
@@ -96,6 +99,15 @@ func (b *scriptedShutdown) Shutdown(_ context.Context, e ShutdownEvidence, recor
 		}
 		exited(-1, true)
 		e.Outcome = "forced_termination"
+	case "request-cleanup-failure":
+		// The guest acknowledged and exited, but host cleanup failed:
+		// Shutdown returns an error, so StopAuthorized writes no stop.
+		if err = request(true); err != nil {
+			return e, err
+		}
+		exited(0, false)
+		e.Outcome = "guest_shutdown_observed"
+		return e, errors.New("cleanup failed")
 	default:
 		panic(b.script)
 	}
@@ -217,6 +229,22 @@ func readShutdownRecord(t *testing.T, workspace, id, phase string) shutdownRecor
 	return r
 }
 
+// stripShutdownEvidence rewrites the terminal stop as another stop path would
+// have written it: stopped, without the shutdown evidence.
+func stripShutdownEvidence(t *testing.T, w, o string) {
+	t.Helper()
+	var stopped PersistentStatus
+	raw, _ := os.ReadFile(filepath.Join(w, "persistent", o+".stopped.json"))
+	if json.Unmarshal(raw, &stopped) != nil || stopped.Shutdown == nil {
+		t.Fatal("stopped")
+	}
+	stopped.Shutdown = nil
+	raw, _ = json.Marshal(stopped)
+	if e := os.WriteFile(filepath.Join(w, "persistent", o+".stopped.json"), raw, 0600); e != nil {
+		t.Fatal(e)
+	}
+}
+
 // TestRebootInventoryRefusesNonTerminalOrDifferingShutdownRecords pins every
 // refused shape against an otherwise accepted closure.
 func TestRebootInventoryRefusesNonTerminalOrDifferingShutdownRecords(t *testing.T) {
@@ -259,6 +287,11 @@ func TestRebootInventoryRefusesNonTerminalOrDifferingShutdownRecords(t *testing.
 		"foreign-name": {"graceful", func(t *testing.T, w, o string) {
 			os.WriteFile(filepath.Join(w, family, "foreign.json"), []byte("{}"), 0600)
 		}, RecoveryRefusalShutdownRecord, family + "foreign.json"},
+		"nested-empty-directory": {"graceful", func(t *testing.T, w, o string) {
+			if e := os.Mkdir(filepath.Join(w, family, o), 0700); e != nil {
+				t.Fatal(e)
+			}
+		}, "", ""}, // refused by the generic empty-descendant rule
 		"nested-record": {"graceful", func(t *testing.T, w, o string) {
 			os.Mkdir(filepath.Join(w, family, o), 0700)
 			os.WriteFile(filepath.Join(w, family, o, "intent.json"), []byte("{}"), 0600)
@@ -316,16 +349,26 @@ func TestRebootInventoryRefusesNonTerminalOrDifferingShutdownRecords(t *testing.
 			}
 		}, RecoveryRefusalUnfinishedShutdown, ""},
 		// Another path completed the stop without the shutdown evidence.
-		"stopped-without-evidence": {"graceful", func(t *testing.T, w, o string) {
-			var stopped PersistentStatus
-			raw, _ := os.ReadFile(filepath.Join(w, "persistent", o+".stopped.json"))
-			if json.Unmarshal(raw, &stopped) != nil {
-				t.Fatal("stopped")
+		"stopped-without-evidence": {"graceful", stripShutdownEvidence, RecoveryRefusalUnfinishedShutdown, family + "intent"},
+		// The same with the intent as the only record (early exit).
+		"intent-only-beside-stopped-without-evidence": {"early-exit", stripShutdownEvidence, RecoveryRefusalUnfinishedShutdown, family + "intent"},
+		// Provenance is required for every outcome, not only a guest-observed one.
+		"all-records-removed-early-exit": {"early-exit", func(t *testing.T, w, o string) {
+			if e := os.RemoveAll(filepath.Join(w, persistentShutdownFamily)); e != nil {
+				t.Fatal(e)
 			}
-			stopped.Shutdown = nil
-			raw, _ = json.Marshal(stopped)
-			os.WriteFile(filepath.Join(w, "persistent", o+".stopped.json"), raw, 0600)
-		}, RecoveryRefusalUnfinishedShutdown, family + "intent"},
+		}, RecoveryRefusalMissingShutdownProvenance, "persistent/stopped"},
+		"all-records-removed-forced": {"fallback-forced", func(t *testing.T, w, o string) {
+			if e := os.RemoveAll(filepath.Join(w, persistentShutdownFamily)); e != nil {
+				t.Fatal(e)
+			}
+		}, RecoveryRefusalMissingShutdownProvenance, "persistent/stopped"},
+		// A well-formed record under a name that is not an operation id.
+		"record-name-not-operation-id": {"graceful", func(t *testing.T, w, o string) {
+			shutdownRecordJSON(t, w, "zz", "intent", readShutdownRecord(t, w, o, "intent"))
+		}, RecoveryRefusalShutdownRecord, family + "zz.intent.json"},
+		// Not writable by the owner, but still not the writer's exact 0700.
+		"directory-mode-0500": {"graceful", func(t *testing.T, w, o string) { os.Chmod(filepath.Join(w, persistentShutdownFamily), 0500) }, RecoveryRefusalShutdownRecord, persistentShutdownFamily},
 	}
 	names := make([]string, 0, len(cases))
 	for name := range cases {
@@ -361,6 +404,93 @@ func TestRebootInventoryRefusesNonTerminalOrDifferingShutdownRecords(t *testing.
 }
 
 const o32 = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+
+// TestRebootInventoryAuthorizedStopOfRestartedStart stops a restarted start
+// whose operation id differs from its owner's. Its records are named by and
+// bound to that start's own route, not the owner's.
+func TestRebootInventoryAuthorizedStopOfRestartedStart(t *testing.T) {
+	q, add := inventoryFixture(t)
+	owner := strings.Repeat("a", 32)
+	next := strings.Repeat("c", 32)
+	original := add(owner, owner, 65536)
+	add(owner, next, 65536)
+	q.Owners = []RecoveryOwnerClaim{{owner, strings.Repeat("d", 32), strings.Repeat("e", 32)}}
+	root := q.FleetProfile.Workspace
+	base := "fleet/" + owner + "/"
+	var started PersistentStatus
+	raw, e := os.ReadFile(filepath.Join(root, base, "persistent", owner+".started.json"))
+	if e != nil || json.Unmarshal(raw, &started) != nil {
+		t.Fatal(e)
+	}
+	inventoryJSON(t, root, base+"persistent/"+owner+".stop-intent.json", started)
+	inventoryJSON(t, root, base+"persistent/"+owner+".stopped.json", stoppedObservation(started))
+	hash := sha256.Sum256([]byte("retained-disk"))
+	record := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: RestartSpec{OperationID: next, CommandSHA256: original.CommandSHA256, PreviousOperationID: owner, PreviousCommandSHA256: original.CommandSHA256, DiskOwnerOperationID: owner, Generation: 2}, ProfileSHA256: original.ProfileSHA256, RuntimeProfile: q.FleetProfile.RuntimeProfile, RuntimeProfileSHA256: q.FleetProfile.RuntimeProfileSHA256, Root: retainedDiskSeal{SHA256: hex.EncodeToString(hash[:]), Bytes: 13, Device: original.RootDisk.Device, Inode: original.RootDisk.Inode}, Data: retainedDiskSeal{SHA256: hex.EncodeToString(hash[:]), Bytes: 13, Device: original.DataDisk.Device, Inode: original.DataDisk.Inode}, PreparedAt: started.StartedAt.Add(2 * time.Minute)}
+	for _, suffix := range []string{".intent.json", ".prepared.json", ".launch.json", ".successor.json", ".retired.json"} {
+		id := next
+		if suffix == ".successor.json" || suffix == ".retired.json" {
+			id = owner
+		}
+		inventoryJSON(t, root, base+"persistent-lineage/"+id+suffix, record)
+	}
+	if e = os.RemoveAll(filepath.Join(root, base, "persistent-disks", owner)); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = InspectRecoveryInventory(context.Background(), q); e != nil {
+		t.Fatal("restarted fixture", e)
+	}
+	if _, e = stopAuthorizedInFixture(t, filepath.Join(root, "fleet", owner), next, "request-fallback-forced"); e != nil {
+		t.Fatal("authorized stop", e)
+	}
+	graph, e := InspectRecoveryInventory(context.Background(), q)
+	if e != nil || !graph.Valid() {
+		t.Fatal(e)
+	}
+	edges := map[string]bool{}
+	for _, edge := range graph.Edges {
+		edges[edge.Kind+" "+edge.From+" "+edge.To] = true
+	}
+	for _, phase := range shutdownScripts["request-fallback-forced"] {
+		name := base + persistentShutdownFamily + "/" + next + "." + phase + ".json"
+		if !edges["command_parent "+name+" fleet/"+next+".json"] || edges["command_parent "+name+" fleet/"+owner+".json"] {
+			t.Fatalf("record %s not bound to its own start route", name)
+		}
+	}
+	// The original start's ordinary stop carries no evidence and needs none,
+	// but provenance renamed to it is refused.
+	if e = os.Rename(filepath.Join(root, base, persistentShutdownFamily, next+".intent.json"), filepath.Join(root, base, persistentShutdownFamily, owner+".intent.json")); e != nil {
+		t.Fatal(e)
+	}
+	requireShutdownRefusal(t, q, "", "")
+}
+
+// TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure pins a
+// reachable writer path whose records the final evidence does not cover. A
+// first StopAuthorized journals the request, the guest exits, and host cleanup
+// fails, so no stop is written. A retry on the same session sees the process
+// already exited and completes with early-exit evidence S that has no request
+// hash. The stop is terminal, but the request record is not derivable from S,
+// so the inventory refuses it rather than accept provenance S does not bind.
+func TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure(t *testing.T) {
+	q, workspace, owner := shutdownInventoryFixture(t)
+	var started PersistentStatus
+	raw, e := os.ReadFile(filepath.Join(workspace, "persistent", owner+".started.json"))
+	if e != nil || json.Unmarshal(raw, &started) != nil {
+		t.Fatal("started fixture", e)
+	}
+	backend := &scriptedShutdown{script: "request-cleanup-failure"}
+	m := &PersistentManager{ctx: context.Background(), p: Profile{Workspace: workspace}, active: started, session: backend}
+	if _, e = m.StopAuthorized(context.Background(), owner, started.CommandSHA256, shutdownStopID); e == nil {
+		t.Fatal("failed cleanup completed the stop")
+	}
+	requireShutdownRefusal(t, q, RecoveryRefusalUnfinishedShutdown, "fleet/"+owner+"/"+persistentShutdownFamily+"/"+owner+".intent.json")
+	backend.script = "early-exit"
+	stopped, e := m.StopAuthorized(context.Background(), owner, started.CommandSHA256, shutdownStopID)
+	if e != nil || stopped.Shutdown == nil || stopped.Shutdown.RequestSHA256 != "" {
+		t.Fatal("retry", e)
+	}
+	requireShutdownRefusal(t, q, RecoveryRefusalShutdownRecord, "fleet/"+owner+"/"+persistentShutdownFamily+"/"+owner+".request.json")
+}
 
 // TestRebootInventoryAuthorizedStopCrashRows kills the production authorized
 // stop before each durable operation it performs (the state a power loss

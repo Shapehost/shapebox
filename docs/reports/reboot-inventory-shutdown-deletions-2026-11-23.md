@@ -100,6 +100,7 @@ node can be drained.
 | records for a start with no `persistent/<start>.stopped.json` | `StopAuthorized` interrupted or failed after the intent: crash, journal error, backend error | `unfinished_shutdown` |
 | records, and `stopped.json` without `S` | the stop was finished by another path (`Stop`, manager close) after a failed authorized attempt | `unfinished_shutdown` |
 | records of a checkpoint-resumed or transition runtime | `stopCheckpointAuthorizedLocked` and the transition terminal stop end in `persistent-checkpoints/<id>.checkpoint-stopped.json`, which the inventory does not accept | `unfinished_shutdown`, or the earlier checkpoint or transition refusal |
+| records from a first attempt that `S` does not cover | a first `StopAuthorized` journals the request (or fallback), the guest exits, host cleanup fails, so no stop is written; a retry on the same session sees the exit and completes with early-exit `S` (no request hash). The stop is terminal, but its records are not derivable from `S`. Fail-closed by design: accepting them would admit provenance `S` does not bind | `shutdown_record` |
 | `stopped.json` with `S` and no records, or a required phase missing | records removed or lost | `missing_shutdown_provenance` |
 | a phase present that `S` forbids (a fallback after `guest_shutdown_observed`, a request without a request hash) | substitution | `shutdown_record` |
 | evidence, `phase` or `version` differs from the derived value | substitution | `shutdown_record` |
@@ -276,6 +277,33 @@ test passed.
 \* M12 survived the first run. The fallback injected after a graceful stop differed
 from the derived fallback, so it was refused for the wrong reason. The test now writes
 the exact derived fallback, so only the outcome rule can refuse it.
+
+### Independent review additions
+
+- **Host tests.** `TestRebootInventoryAuthorizedStopOfRestartedStart` stops a
+  restarted start whose id differs from its owner's and requires each record's
+  edge to go to that start's own route. `TestRebootInventoryRefusesAuthorizedStopRetriedAfterCleanupFailure`
+  pins the retry row above with the production writer. New refusal rows: records
+  beside a stop without `S` when the intent is the only record; all records removed
+  after early exit and after forced termination; a record name that is not an
+  operation id; a directory mode of `0500`; a nested empty directory (refused by the
+  generic empty-descendant rule).
+- **Control plane.** `TestRebootStoppedOwnerAuthorizedStopClaimedAndCollected`
+  (`internal/machines`, integration) stops a machine through the real CP stop path
+  with final evidence `S`. It then requires the following:
+  - an open stop refuses registration;
+  - the completed stop keeps the reservation, with compute released;
+  - the owner registers as held, not cleaned, with `compute_released`;
+  - retirement leaves `reboot_compute_release_receipt` NULL;
+  - collection removes the shutdown records and releases the storage exactly once.
+
+  Four CP mutants were killed: retirement always releasing compute, collection
+  requiring a retirement receipt, the held query excluding compute-released rows,
+  and the open-stop clause being dropped.
+- **Mutations.** 14 more host mutants, all killed. The new tests above killed the 5
+  that first survived (id pattern, start-route edge, weak directory mode,
+  provenance required only for graceful stops, an intent-only record beside a stop
+  without `S`).
 
 ## Not done here
 
