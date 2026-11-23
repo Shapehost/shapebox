@@ -249,7 +249,12 @@ exclusive state-directory lock.
 failed-smoke, recovery-pending and previous-generation reasons. It meets the same
 retained progress at every restart, so systemd's start limit leaves the unit
 `failed`, and a failed unit cannot receive a revocation. Each exit logs
-`node agent failed: <reason>`. Only the expired-challenge reason was already
+`node agent failed: <reason>`. The journal then shows `Start request repeated
+too quickly`, while the unit keeps `Result=exit-code`, not `start-limit-hit`
+(systemd 257, lab02, 2026-11-23, node-journal report in PR #599). On lab02 one failed
+guest DNS probe (`failed_stage=dns-allow`) was enough: the first exit came
+about 11 s after the challenge, and the start limit about 80 s later. Only the
+expired-challenge reason was already
 non-fatal. The challenge expires five minutes after issue. After that, the
 expiry check runs before the receipt check, so a
 `systemctl reset-failed` and `start` of such a release stays up, in the

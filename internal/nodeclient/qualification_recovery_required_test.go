@@ -20,10 +20,21 @@ import (
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 )
 
-// failedQualificationReceipt is a clean receipt whose smoke failed: the guest's
-// internet probe (nslookup example.com 1.1.1.1) blipped. Cleanup is verified,
-// so it is retainable evidence of an attempt, but never qualification evidence.
+// failedQualificationReceipt has the exact shape of the lab02 renewal receipt
+// that started the crash loop (challenge 0aff1a8e…, 2026-11-23 10:12:45Z,
+// docs/reports/m5-lab02-node-journal-2026-11-23.md): the guest booted, the
+// storage probe passed and cleanup was verified, but the first guest internet
+// probe (nslookup example.com 1.1.1.1) failed, so the later network probes
+// never ran, and the guest was already torn down (empty VM state, no cgroup,
+// namespace, chroot or seccomp fields). It is retainable evidence of a clean
+// attempt, never qualification evidence.
 func failedQualificationReceipt(q qualificationChallenge, g hostruntime.GenerationObservation) hostruntime.Receipt {
+	return hostruntime.Receipt{Version: 2, Scope: "linux_smoke_only", OperationID: q.ID, ProfileSHA256: g.Generation.ProfileSHA256, HostGeneration: &g.Generation, GenerationSHA256: g.SHA256, StartedAt: q.IssuedAt.Add(1700 * time.Millisecond), CompletedAt: q.IssuedAt.Add(11800 * time.Millisecond), Success: false, ErrorCode: "smoke_failed", Evidence: hostruntime.Evidence{Storage: &hostruntime.StorageEvidence{SourceImagesUnchanged: true, Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20, CloneVerified: true, IndependentWrites: true, ReopenedVerified: true, RootImageCloned: true, DataImageCloned: true}, GuestReady: true, GuestBootID: "1d0a4788-b6d1-4ef3-87ad-c724b4a4c0c1", BlockProbeVerified: true, CleanupVerified: true, VMState: "", CgroupVerified: false, NetworkNamespaceVerified: false, ChrootVerified: false, RuntimeUID: 0, SeccompMode: 0, Network: &hostruntime.NetworkEvidence{Mode: "restricted_ipv4_egress", FailedStage: "dns-allow"}}}
+}
+
+// failedOnlyDNSReceipt is a clean failed receipt in which every other piece
+// of evidence passes: only the DNS probe failed.
+func failedOnlyDNSReceipt(q qualificationChallenge, g hostruntime.GenerationObservation) hostruntime.Receipt {
 	r := testQualificationReceipt(q, g)
 	r.Success = false
 	r.ErrorCode = "smoke_failed"
@@ -350,6 +361,11 @@ func TestQualificationRecoveryRequiredClass(t *testing.T) {
 		{"failed receipt", func() *qualificationProgress {
 			q := fresh()
 			r := failedQualificationReceipt(q, g)
+			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true, Receipt: &r}
+		}, g.SHA256, errQualificationSmokeFailed},
+		{"failed receipt, only DNS failed", func() *qualificationProgress {
+			q := fresh()
+			r := failedOnlyDNSReceipt(q, g)
 			return &qualificationProgress{Key: strings.Repeat("3", 32), Generation: g.SHA256, Challenge: &q, Started: true, Receipt: &r}
 		}, g.SHA256, errQualificationSmokeFailed},
 		{"failed receipt expired", func() *qualificationProgress {

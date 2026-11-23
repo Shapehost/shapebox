@@ -170,7 +170,9 @@ func TestRunKeepsHeartbeatingWithFailedRenewalReceipt(t *testing.T) {
 		c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) { return g, nil }, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
 			smokes.Add(1)
 			now := time.Now().UTC()
-			return hostruntime.Receipt{Version: 2, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: g.Generation.ProfileSHA256, HostGeneration: &g.Generation, GenerationSHA256: g.SHA256, StartedAt: now, CompletedAt: now.Add(time.Second), Success: false, ErrorCode: "smoke_failed", Evidence: hostruntime.Evidence{CleanupVerified: true, GuestReady: true, Network: &hostruntime.NetworkEvidence{Mode: "restricted_ipv4_egress", FailedStage: "dns-allow"}}}, nil
+			// The lab02 receipt of 2026-11-23 10:12:45Z (failed_stage=dns-allow,
+			// guest ready, storage passed, cleanup verified, guest torn down).
+			return hostruntime.Receipt{Version: 2, Scope: "linux_smoke_only", OperationID: id, ProfileSHA256: g.Generation.ProfileSHA256, HostGeneration: &g.Generation, GenerationSHA256: g.SHA256, StartedAt: now, CompletedAt: now.Add(10 * time.Second), Success: false, ErrorCode: "smoke_failed", Evidence: hostruntime.Evidence{Storage: &hostruntime.StorageEvidence{SourceImagesUnchanged: true, Mode: "xfs_reflink_v1", ProbeBytes: 1 << 20, CloneVerified: true, IndependentWrites: true, ReopenedVerified: true, RootImageCloned: true, DataImageCloned: true}, GuestReady: true, GuestBootID: "1d0a4788-b6d1-4ef3-87ad-c724b4a4c0c1", BlockProbeVerified: true, CleanupVerified: true, Network: &hostruntime.NetworkEvidence{Mode: "restricted_ipv4_egress", FailedStage: "dns-allow"}}}, nil
 		})
 	}
 	args := []string{"run", "--ensure-enrolled", "--config", cp.config}
