@@ -14,22 +14,27 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sort"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/config"
 	"github.com/ccycv/agents-cloud/internal/desktoprelay"
 	"github.com/ccycv/agents-cloud/internal/enrollment"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/filestreamrelay"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestpty"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/nodepki"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
+	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
 )
 
@@ -274,7 +279,114 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 		t.Fatal("transfer", e)
 	}
 	f.resources["transfer"] = transfer.ID
+	f.seedRecords(t, store, p)
 	return f
+}
+
+// seedRecords gives the checkpoint, snapshot, publication and Android routes
+// real project-A rows (finding SEC-09). With placeholder ids a cross-project
+// probe is refused by the missing row alone, so deleting a membership check
+// in the store read would go unnoticed. The checkpoint comes from the real
+// Suspend admission on a second running machine, so its record is
+// product-shaped and f.machine stays free for guest operations. The snapshot and
+// publication are presentation rows shaped like seedRecoveryBrowser's; they
+// claim no host evidence. The Android action is the fixture exec rewritten as
+// the owner session's bounded describe command.
+func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner auth.Principal) {
+	t.Helper()
+	ctx, db := f.ctx, f.db
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, q, args...); e != nil {
+			t.Fatal("seed: ", e)
+		}
+	}
+	marshal := func(v any) string {
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(raw)
+	}
+	op := func(action string) string {
+		id := authzHex(t)
+		exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,$3,$1,decode(repeat('a',64),'hex'),'{}')`, id, f.projectA, action)
+		return id
+	}
+
+	// A second running machine owns the checkpoint (and the snapshot source).
+	m, _, e := store.Create(ctx, f.owner.id, f.projectA, "matrix-checkpoint-machine", f.template)
+	if e != nil {
+		t.Fatal("checkpoint machine", e)
+	}
+	command, e := store.NextCommand(ctx, f.nodeCert)
+	if e != nil || command == nil || command.MachineID != m.ID {
+		t.Fatal("checkpoint machine start command", e)
+	}
+	if _, e = store.AckCommand(ctx, f.nodeCert, command.OperationID, command.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	report := terminalRuntimeReport(*command, "running", true)
+	report.ReportKey = strings.Repeat("4", 32)
+	if _, _, e = store.ObserveRuntime(ctx, f.nodeCert, report); e != nil {
+		t.Fatal(e)
+	}
+	checkpoint, _, e := store.Suspend(ctx, f.owner.id, f.projectA, m.ID, "fixture-checkpoint")
+	if e != nil {
+		t.Fatal("checkpoint", e)
+	}
+	f.resources["checkpoint"] = checkpoint.ID
+
+	// A ready snapshot of that machine and a pending publication of it on the
+	// handler's configured backend.
+	snapshot, create := authzHex(t), op("snapshot.create")
+	now := time.Now().UTC().Add(-time.Minute)
+	c := hostruntime.SnapshotCommand{Version: 1, Action: "create", OperationID: create, SnapshotID: snapshot, ProjectID: f.projectA, SourceMachineID: m.ID, SourceGeneration: 1, SourceAssignmentID: authzHex(t), SourceAssignmentEpoch: 1, SourceStartOperationID: command.OperationID, SourceStartCommandSHA256: command.SHA256(), DiskOwnerOperationID: command.OperationID, SourceNodeID: "node-a", SourceNodeGenerationSHA256: strings.Repeat("a", 64), StopOperationID: authzHex(t), ShutdownEvidenceSHA256: strings.Repeat("a", 64), QualifiedProfileSHA256: strings.Repeat("a", 64), ArtifactPolicyID: f.policy, KernelSHA256: strings.Repeat("4", 64), RootFSSHA256: strings.Repeat("5", 64), DataDiskSHA256: strings.Repeat("6", 64), IssuedAt: now}
+	manifest := hostruntime.SnapshotManifest{Version: 1, Command: c, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: now}
+	if !manifest.Valid() {
+		t.Fatal("invalid snapshot fixture manifest")
+	}
+	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) VALUES($1,$2,$3,'node-a',$4,$5,'ready',$6,$7,$8,clock_timestamp())`, snapshot, f.projectA, m.ID, f.template, create, marshal(c), marshal(manifest), manifest.SHA256())
+	exec(`INSERT INTO snapshot_reservations(snapshot_id,project_id,node_id,disk_mib) VALUES($1,$2,'node-a',256)`, snapshot, f.projectA)
+	f.resources["snapshot"] = snapshot
+	// Project B is configured like A (machine and publication quotas), so a
+	// foreign owner's refusal cannot come from its own project's missing
+	// quota rows alone; the admin's home project stays unconfigured.
+	if e = store.ConfigureQuota(ctx, f.admin.id, f.projectB, machines.Quota{Pool: "lab", Machines: 4, VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal(e)
+	}
+	exec(`INSERT INTO snapshot_publication_quotas(project_id,remote_mib,pending_limit) VALUES($1,4096,8),($2,4096,8)`, f.projectA, f.projectB)
+	publication := authzHex(t)
+	source := snapshotexport.SourceSpec{ProjectID: f.projectA, SnapshotID: snapshot, SourceManifestSHA256: manifest.SHA256(), Root: snapshotexport.DiskSpec{Bytes: manifest.Root.Bytes, SHA256: manifest.Root.SHA256}, Data: snapshotexport.DiskSpec{Bytes: manifest.Data.Bytes, SHA256: manifest.Data.SHA256}}
+	exec(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,issuer_user_id) VALUES($1,$2,$3,$4,'node-a','matrix',repeat('b',64),'local',$5,$6,256,40,'pending',$7)`, publication, op("snapshot.publish"), f.projectA, snapshot, manifest.SHA256(), marshal(source), f.owner.id)
+	exec(`INSERT INTO snapshot_publication_reservations(publication_id,project_id,node_id,remote_mib,staging_mib) VALUES($1,$2,'node-a',256,40)`, publication, f.projectA)
+	exec(`INSERT INTO snapshot_transfer_references(publication_id,snapshot_id,node_id,project_id) VALUES($1,$2,'node-a',$3)`, publication, snapshot, f.projectA)
+	f.resources["publication"] = publication
+
+	// The owner session's Android describe action on f.machine. It copies the
+	// aged fixture exec's binding and timing, so it is readable but no longer
+	// pending and does not hold the machine's one guest-operation slot.
+	var raw []byte
+	if e = db.QueryRowContext(ctx, `SELECT command_private FROM machine_execs WHERE id=$1`, f.resources["exec"]).Scan(&raw); e != nil {
+		t.Fatal(e)
+	}
+	var android guestexec.Command
+	if e = json.Unmarshal(raw, &android); e != nil {
+		t.Fatal(e)
+	}
+	android.Version, android.ExecID, android.AuthSessionID = 2, authzHex(t), owner.SessionID
+	android.Android = &androidops.Request{Version: 1, DeviceID: f.machine, Action: "describe"}
+	android.Argv, android.Env, android.Cwd, android.TimeoutMS, android.MaxOutputBytes = nil, nil, "", 30000, guestexec.MaxOutputBytes
+	encoded, e := android.Canonical()
+	if e != nil {
+		t.Fatal("android command", e)
+	}
+	hash, e := android.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(`INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) SELECT $2,project_id,machine_id,requester_user_id,'fixture-android',request_sha256,node_id,start_operation_id,assignment_id,$3,issued_at,expires_at,private_until,$4,request_window_unix FROM machine_execs WHERE id=$1`, f.resources["exec"], android.ExecID, hash, string(encoded))
+	f.resources["android"] = android.ExecID
 }
 
 // authzRequest is one synthetic HTTP request against the dispatcher.
@@ -406,6 +518,44 @@ func authzUnknownAnswer(route authzRoute) authzResult {
 		return authzResult{403, `{"error":"file_transfer_denied"}`}
 	}
 	return authzResult{403, `{"error":"unauthorized"}`}
+}
+
+// authzKnownDefects are isolation answers that differ from
+// authzUnknownAnswer because of a product defect that is reported and
+// scheduled but not fixed in the test change that found it. The entry matches
+// one route and one exact wrong answer only, so any other deviation on that
+// route still fails. Following the AGENTS_CLOUD_KNOWN_DEFECTS convention
+// (docs/m5-transition-preflight-digest.md), a match is logged as KNOWN DEFECT
+// and does not fail, unless AGENTS_CLOUD_KNOWN_DEFECTS=fail. Unlike a
+// whole-test skip, the rest of the matrix keeps running. An entry that no
+// longer reproduces fails the test, so the fix removes it.
+var authzKnownDefects = map[string]struct {
+	id     string
+	answer authzResult
+	detail string
+}{
+	// RevokePublicationTombstone (internal/machines/publication_retention.go:310-313)
+	// looks up a live tombstone by (publication, project) and answers a miss
+	// with ErrConflict without first checking that the publication exists in
+	// the project, as GetPublicationTombstone does. Once the caller's project
+	// has publication quota rows (lockPublicationProject succeeds), an
+	// unknown or foreign publication id answers 409 conflict instead of 403
+	// unauthorized. The answer does not depend on whether the id exists in
+	// another project, so it discloses nothing across projects.
+	"POST /v1/projects/{project}/publications/{id}/delete-revoke": {
+		id:     "authz-publication-delete-revoke-unknown-id-409",
+		answer: authzResult{409, `{"error":"conflict"}`},
+		detail: "an unknown or foreign publication id answers 409 conflict, not 403 unauthorized (publication_retention.go:310-313)",
+	},
+}
+
+func authzKnownDefect(t *testing.T, id, format string, args ...any) {
+	t.Helper()
+	if os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") == "fail" {
+		t.Errorf("KNOWN DEFECT "+id+": "+format, args...)
+		return
+	}
+	t.Logf("KNOWN DEFECT "+id+" (set AGENTS_CLOUD_KNOWN_DEFECTS=fail to fail): "+format, args...)
 }
 
 // authzDigest fingerprints every table in the test schema.
@@ -559,6 +709,14 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	// indistinguishable from a nonexistent one, and a missing row is never a
 	// retryable 503 (finding F1).
 	t.Run("project-isolation", func(t *testing.T) {
+		reproduced := map[string]bool{}
+		defer func() {
+			for name, d := range authzKnownDefects {
+				if !reproduced[name] {
+					t.Errorf("known defect %s no longer reproduces on %s; remove it from authzKnownDefects", d.id, name)
+				}
+			}
+		}()
 		for _, route := range authzRoutes {
 			if route.Class != authzProject {
 				continue
@@ -570,9 +728,15 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				if got.status == 400 && route.PreAuthInput != "" {
 					return // input refused before authorization; compared below
 				}
-				if got != want {
-					t.Errorf("%s by %s (%s ids): %s, want %s", route.name(), actor, variant, got, want)
+				if got == want {
+					return
 				}
+				if d, ok := authzKnownDefects[route.name()]; ok && got == d.answer {
+					reproduced[route.name()] = true
+					authzKnownDefect(t, d.id, "%s by %s (%s ids): %s, want %s: %s", route.name(), actor, variant, got, want, d.detail)
+					return
+				}
+				t.Errorf("%s by %s (%s ids): %s, want %s", route.name(), actor, variant, got, want)
 			}
 			type variant struct {
 				name string
@@ -741,6 +905,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 	// prove each matrix entry is a live route (not a router 404/405) and that
 	// the refusals above are not the only possible answer. AdminMember routes
 	// are probed by the platform admin after it is granted membership of A.
+	// A 404 is refused unless authzProbeNotFound documents it (SEC-17): the
+	// router answers an unrouted path 404 not_found, so a removed or
+	// mis-routed entry must not pass as a "non-gate" answer.
 	if _, e := f.svc.Provision(f.ctx, f.admin.token, authzHex(t), "member.set", auth.ProvisionSpec{ProjectID: f.projectA, UserID: f.admin.id, Role: "admin"}, ""); e != nil {
 		t.Fatal(e)
 	}
@@ -752,7 +919,9 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			switch {
 			case !r.mutation():
 				return 0
-			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke":
+			// Draining the node would answer every later admission
+			// no_capacity before it reached its handler.
+			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode":
 				return 2
 			}
 			return 1
@@ -773,8 +942,15 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 			case "method_not_allowed", "invalid_origin", "invalid_csrf", "json_required", "query_not_supported":
 				t.Errorf("%s authorized probe hit a gate: %s", route.name(), got)
 			case "unauthorized":
-				if route.ProbeMayRefuse == "" && (route.Resource != "" || !strings.Contains(route.Path, "{id}")) {
+				// Every {id} route names a real Resource or a documented
+				// ghost id (TestAuthzMatrixCoversEveryDispatcherRoute).
+				if route.ProbeMayRefuse == "" {
 					t.Errorf("%s authorized probe refused: %s", route.name(), got)
+				}
+			}
+			if got.status == 404 {
+				if _, ok := authzProbeNotFound[route.name()]; !ok {
+					t.Errorf("%s authorized probe answered 404 (removed or mis-routed route?): %s", route.name(), got)
 				}
 			}
 			if got.status == 401 || got.status == 405 || got.status == 415 {
