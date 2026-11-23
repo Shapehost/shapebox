@@ -125,6 +125,13 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 			}
 			apply = func() { p.Fence = &fence }
 		} else {
+			// A receipt the attempt cannot retain (unverified cleanup, or
+			// another operation or generation) blocks retirement. Refuse it
+			// before the commit, which would fail validation only after
+			// installing it in memory.
+			if u := unusableReceipt(v.progress, receipt); u != nil {
+				return u
+			}
 			apply = func() { p.Receipt = &receipt }
 		}
 		if e = c.commitQualification(p, &v, apply); e != nil {

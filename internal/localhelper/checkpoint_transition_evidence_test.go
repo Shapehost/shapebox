@@ -28,7 +28,7 @@ func TestTransitionEvidenceHelperExactBoundary(t *testing.T) {
 			c := collect.Resume.Command
 			q := hostruntime.TransitionEvidenceRequest{Version: 1, NodeID: c.Evidence.NodeID, Manifest: c.Manifest, PriorOwnership: c.PriorOwnership, Policy: c.Policy, SourceChallengeID: strings.Repeat("a", 32), TargetChallengeID: strings.Repeat("b", 32)}
 			manager := &evidenceRuntimeFake{e: c.Evidence}
-			h := &runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: q.NodeID}, transitionPolicy: func(context.Context) (string, error) { return "", nil }}
+			h := &runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: q.NodeID}, transitionPolicy: func(context.Context, string) (string, error) { return "", nil }}
 			if kind == "foreign" {
 				h.trust.NodeID = "foreign"
 			}

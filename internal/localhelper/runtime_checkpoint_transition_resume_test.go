@@ -28,7 +28,7 @@ func (f *transitionResumeFake) PrepareTransitionResume(ctx context.Context, q ho
 	f.calls++
 	f.contextSeen = ctx.Value(transitionContextTestKey{}) == true
 	f.public = public
-	if _, e := policy(ctx); e != nil {
+	if _, e := policy(ctx, strings.Repeat("a", 64)); e != nil {
 		return hostruntime.TransitionResumePreparation{}, e
 	}
 	return resumePreparation(q), nil
@@ -68,7 +68,7 @@ func TestTransitionResumeHelperAuthority(t *testing.T) {
 			fake := &transitionResumeFake{result: collect.Resume}
 			h := &runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}, generation: func(context.Context) (hostruntime.GenerationObservation, error) {
 				return hostruntime.GenerationObservation{Version: 1, Scope: "generation_observation", Generation: c.Evidence.Target.Qualification, SHA256: c.Identity.NodeGenerationSHA256}, nil
-			}, transitionPolicy: func(context.Context) (string, error) { return strings.Repeat("a", 64), nil }, transitionContext: func(ctx context.Context) context.Context {
+			}, transitionPolicy: func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }, transitionContext: func(ctx context.Context) context.Context {
 				return context.WithValue(ctx, transitionContextTestKey{}, true)
 			}}
 			path := checkpointPrefix + "transition-resume-prepare"

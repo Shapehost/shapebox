@@ -149,6 +149,31 @@ volumes ([Compose](../control-plane-compose.md)).
   completes the prune. In the helper's service journal, a
   `qualification_retention_incomplete` event with `"prune":"history"` after
   the last renewal means the prune has not completed yet.
+- **Preflight digest version 2 (one-time break for helper transitions).** A
+  helper with the self-relative preflight digest
+  ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))
+  records `preflight_policy_sha256` with preimage version 2. No version 2
+  digest equals a version 1 digest, even for byte-identical `preflight.json` on
+  the same host and boot. Every helper upgrade already changes the node
+  generation (its `HelperSHA256`), so ordinary readiness and requalification are
+  unchanged. The break shows only where a generation of the old helper is
+  compared with one of the new helper and the helper digest is the allowed
+  difference:
+  - **RAM/device checkpoints retained across the upgrade.** A checkpoint
+    transition from a version 1 source capture to a version 2 target is refused
+    at I.2 (helper 409, `helper probe rejected`), I.3 and the launch check,
+    because the transition diff requires the digest to be equal. The upgrade to
+    the first version 2 helper therefore cannot carry a suspended machine:
+    resume or delete it on the old helper first
+    ([Suspended RAM checkpoints](#suspended-ram-checkpoints-restrict-host-changes)).
+    Transitions between two version 2 helpers are not affected.
+  - Version 3 reboot generation sets (design only) that mix a version 1 and a
+    version 2 generation are `divergent` for the same reason.
+  - Nothing is rewritten. Qualification captures, acceptances, CP
+    `node_qualifications` rows and checkpoint ownership/retirement receipts keep
+    their recorded values as history; ownership and receipts bind generation
+    hashes, which a helper change replaces anyway.
+  - Rolling back to a version 1 helper is the same break in reverse.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe

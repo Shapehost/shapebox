@@ -157,7 +157,7 @@ func (f *currentRetirementHelperFake) PrepareCheckpointResumeRetirementWithProve
 	if policy == nil {
 		return hostruntime.CheckpointResumeRetirementPreparation{}, hostruntime.ErrInvalid
 	}
-	value, err := policy(ctx)
+	value, err := policy(ctx, strings.Repeat("a", 64))
 	if err != nil || value != "configured-policy" {
 		return hostruntime.CheckpointResumeRetirementPreparation{}, hostruntime.ErrInvalid
 	}
@@ -182,7 +182,7 @@ func TestCurrentRetirementUsesHelperOwnedProvenanceContext(t *testing.T) {
 			fake := &currentRetirementHelperFake{}
 			h := runtimeHandler{manager: fake, trust: RuntimeTrust{NodeID: c.Resume.Manifest.Source.NodeID, PublicKey: signer.PublicKey()}, transitionContext: func(ctx context.Context) context.Context {
 				return context.WithValue(ctx, currentRetirementContextKey{}, "helper")
-			}, transitionPolicy: func(context.Context) (string, error) { return "configured-policy", nil }}
+			}, transitionPolicy: func(context.Context, string) (string, error) { return "configured-policy", nil }}
 			if kind == "missing-context" {
 				h.transitionContext = nil
 			}

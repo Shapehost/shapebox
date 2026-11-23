@@ -194,7 +194,12 @@ func TestRunRetriesTransientUnavailability(t *testing.T) {
 	done := make(chan error, 1)
 	go func() { done <- run([]string{"run", "--ensure-enrolled", "--config", cp.config}) }()
 	deadline := time.Now().Add(20 * time.Second)
-	for cp.heartbeats.Load() < 2 {
+	// The control plane counts a heartbeat when the request arrives, before
+	// the agent has read the refusal and logged its retry, so a stop at the
+	// second heartbeat could beat the second retry line. The agent sends the
+	// next heartbeat only after logging and waiting out its backoff, so the
+	// third one proves two complete retries.
+	for cp.heartbeats.Load() < 3 {
 		select {
 		case e := <-done:
 			os.Stderr = stderr

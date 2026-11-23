@@ -1,6 +1,7 @@
 package localhelper
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -19,34 +21,19 @@ import (
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 )
 
-// Known defect (M5 W5 I.2, docs/m5-transition-preflight-digest.md): the
-// same-boot handoff re-pins preflight.json's node-agent artifact, the helper
-// hashes the whole preflight config into HostGeneration.PreflightPolicySHA256,
-// and ValidateCheckpointTransitionDiff requires that digest to be equal, so a
-// target qualified after the handoff can never match a source captured before.
+// M5 W5 I.2 (docs/m5-transition-preflight-digest.md): the same-boot handoff
+// re-pins preflight.json's node-agent artifact to the target helper's release.
+// The version 1 digest hashed that pin literally, so ValidateCheckpointTransitionDiff
+// (which requires the digest to be equal) refused every W4-shaped pair. The
+// version 2 digest binds the pin relative to the running helper: a self pin
+// is a fixed marker, every other pin is literal. These tests compose the real
+// W4 bytes with the helper's digest and the unchanged validator.
 //
-// These tests assert the intended outcome. While the defect is present they
-// skip with a KNOWN DEFECT message (so the suite stays green); set
-// AGENTS_CLOUD_KNOWN_DEFECTS=fail to make them fail instead, which is how the
-// reproduction is shown. Once a fix lands they pass and the skip is dead code.
-// AGENTS_CLOUD_KNOWN_DEFECTS is new: the repo had no known-defect convention
-// before; it follows the AGENTS_CLOUD_* test-variable prefix. The skip runs
-// only after every control has passed, so it cannot hide a control regression.
-//
-// Decision 2026-11-23: the fix is (b'), a self-relative preflight digest. The
-// diff validator keeps requiring an equal PreflightPolicySHA256, so the fix
-// PR passes the running helper's digest to preflightPolicy (A2 for the
-// source config, B2 for the target), expects equal digests here, and removes
-// the knownDefect call.
-const knownDefectM5W5PreflightRepin = "m5-w5-i2-preflight-repin"
-
-func knownDefect(t *testing.T, id, format string, args ...any) {
-	t.Helper()
-	if os.Getenv("AGENTS_CLOUD_KNOWN_DEFECTS") == "fail" {
-		t.Fatalf("KNOWN DEFECT "+id+": "+format, args...)
-	}
-	t.Skipf("KNOWN DEFECT "+id+" (set AGENTS_CLOUD_KNOWN_DEFECTS=fail to fail): "+format, args...)
-}
+// TestW4HandoffSelfRepinPassesTransitionDiff is #583's known-defect
+// reproduction (TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff)
+// with the fix applied as #583 prescribed: it passes A2 for the source config
+// and B2 for the target to preflightPolicy, requires equal digests, and has no
+// knownDefect skip (AGENTS_CLOUD_KNOWN_DEFECTS no longer affects it).
 
 // W4/W5 values (docs/reports/m5-lab02-w4-2026-11-22.md H.1,
 // docs/reports/m5-lab02-w5-2026-11-23.md I.1).
@@ -115,7 +102,13 @@ func w4LoadPreflight(t *testing.T, raw []byte, want string) installer.Config {
 // One same-boot host observation: every snapshot field the digest binds is
 // identical before and after a handoff (no reboot, remount or kernel change).
 func w4PassedSnapshot(c installer.Config) installer.Snapshot {
-	return installer.Snapshot{Status: "PreflightPassed", ClockSynchronized: true, Systemd: true, KVMAccessible: true, CPUVirtualization: true, Filesystem: "xfs", MachineIDHash: strings.Repeat("7", 64), MountID: "62", DataDevice: 1793, DataInode: 128, DataDir: c.DataDir, MemoryAvailableBytes: 8 << 30, DiskAvailableBytes: 64 << 30, CgroupControllers: []string{"cpu", "memory", "pids", "io"}, OSID: "ubuntu", OSVersion: "24.04", Architecture: "amd64", Kernel: "6.8.0-88-generic"}
+	s := installer.Snapshot{Status: "PreflightPassed", ClockSynchronized: true, Systemd: true, KVMAccessible: true, CPUVirtualization: true, Filesystem: "xfs", MachineIDHash: strings.Repeat("7", 64), MountID: "62", DataDevice: 1793, DataInode: 128, DataDir: c.DataDir, MemoryAvailableBytes: 8 << 30, DiskAvailableBytes: 64 << 30, CgroupControllers: []string{"cpu", "memory", "pids", "io"}, OSID: "ubuntu", OSVersion: "24.04", Architecture: "amd64", Kernel: "6.8.0-88-generic"}
+	// Observe records each pinned artifact it hashed (safePath: no symlink in
+	// any component, a regular file); a passed snapshot has every pin's digest.
+	for _, a := range c.Artifacts {
+		s.Artifacts = append(s.Artifacts, installer.ArtifactObservation{Kind: a.Kind, Path: a.Path, SHA256: a.SHA256, SizeBytes: 1})
+	}
+	return s
 }
 
 func w4Envelope(helper string) *hostruntime.ResourceEnvelope {
@@ -165,17 +158,61 @@ func w4Evidence(p hostruntime.CheckpointTransitionPolicy, source, target hostrun
 	return hostruntime.CheckpointTransitionEvidence{Version: 1, NodeID: "4f11d9de8b85b2f0cf620a6014facd66", CheckpointID: "c7fdb7962ba19753bab256c40b70fb46", ManifestSHA256: strings.Repeat("8", 64), ExpectedOwnershipSHA256: strings.Repeat("9", 64), PolicySHA256: p.SHA256(), SourceNodeGenerationSHA256: w4GenerationHash(source.Qualification), TargetNodeGenerationSHA256: w4GenerationHash(target.Qualification), Source: source, Target: target}
 }
 
-// TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff composes the
-// real W4 preflight bytes, the handoff's rewrite rule, the helper's own config
-// load and digest, the W5 approved policy and the transition diff validator
-// that the helper (I.2), the node CLI, the CP (I.3) and the launch command all
-// call. The intended outcome is that the W4-shaped pair is accepted.
-func TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff(t *testing.T) {
+// preflightPolicyV1 is the version 1 preimage, frozen as REV_S2 (49a1a075)
+// shipped it: every artifact pin hashed literally. Every capture the A2 helper
+// wrote on lab02 binds a digest of this form. It exists only to prove that the
+// version 2 digest never equals it.
+func preflightPolicyV1(t *testing.T, c installer.Config, s installer.Snapshot) string {
+	t.Helper()
+	controllers := append([]string(nil), s.CgroupControllers...)
+	sort.Strings(controllers)
+	policy := struct {
+		Version       int              `json:"version"`
+		Config        installer.Config `json:"config"`
+		MachineIDHash string           `json:"machine_id_hash"`
+		OSID          string           `json:"os_id"`
+		OSVersion     string           `json:"os_version"`
+		Architecture  string           `json:"architecture"`
+		Kernel        string           `json:"kernel"`
+		Filesystem    string           `json:"filesystem"`
+		MountID       string           `json:"mount_id"`
+		DataDevice    uint64           `json:"data_device"`
+		DataInode     uint64           `json:"data_inode"`
+		Controllers   []string         `json:"controllers"`
+	}{1, c, s.MachineIDHash, s.OSID, s.OSVersion, s.Architecture, s.Kernel, s.Filesystem, s.MountID, s.DataDevice, s.DataInode, controllers}
+	b, err := json.Marshal(policy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// The version 1 digests #583 computed for the W4 A2 and B2 configs with this
+// snapshot (docs/m5-transition-preflight-digest.md §2.2: d0b945bf…, 46c4e86a…),
+// and the version 2 digest of both. Each preimage was recomputed independently
+// (Python json, compact separators, same field order) from the documented
+// preimage shape; a change to either preimage breaks these values.
+const (
+	w4SourceDigestV1 = "d0b945bf03e4d101921781b3929ec63eac24b6d374a7291c3fe56b3046470b94"
+	w4TargetDigestV1 = "46c4e86ac9989f55eaeeedbd534c30787995081dafda65f1b9f310806b1fdc9c"
+	w4SelfDigestV2   = "c242fd58b8bd387fa4056a02a1c48b560dce27f5fc757e1b5db5f2fd1923e804"
+	// The A2 config observed under B2 (a stale pin, "literal"), and a config
+	// with only a firecracker pin ("none"), recomputed the same way.
+	w4StaleDigestV2   = "4ffe87a6c2d44fca552e74ccaf701358372b08ac7a417e300224423f098c1f9a"
+	w4NoAgentDigestV2 = "3a7a19eb4d1ceec36798832c405948b1e3e473e17970f6bc6af80bd1a81724ec"
+)
+
+type w4Configs struct {
+	source, target installer.Config
+}
+
+func w4HandoffConfigs(t *testing.T) w4Configs {
+	t.Helper()
 	sourceRaw := w4InstalledPreflight(t, w4HelperA2)
 	targetRaw := w4HandoffRewrite(t, sourceRaw, w4HelperA2, w4HelperB2)
 	source := w4LoadPreflight(t, sourceRaw, w4SourcePreflightSHA)
 	target := w4LoadPreflight(t, targetRaw, w4TargetPreflightSHA)
-
 	// The handoff changes nothing but the one node-agent artifact.
 	masked := func(c installer.Config) installer.Config {
 		c.Artifacts = append([]installer.Artifact(nil), c.Artifacts...)
@@ -185,37 +222,197 @@ func TestKnownDefectW4HandoffPreflightRepinRefusesTransitionDiff(t *testing.T) {
 	if !reflect.DeepEqual(masked(source), masked(target)) || source.Artifacts[0].SHA256 != w4HelperA2 || target.Artifacts[0].SHA256 != w4HelperB2 || target.Artifacts[0].Path != w4ReleasePath(w4HelperB2) {
 		t.Fatal("W4 handoff changed more than the node-agent artifact")
 	}
-	snapshot := w4PassedSnapshot(source)
-	sourceDigest, err := preflightPolicy(source, snapshot)
+	return w4Configs{source, target}
+}
+
+func w4Digest(t *testing.T, c installer.Config, helper string) string {
+	t.Helper()
+	d, err := preflightPolicy(c, w4PassedSnapshot(c), helper)
 	if err != nil {
 		t.Fatal(err)
 	}
-	targetDigest, err := preflightPolicy(target, snapshot)
-	if err != nil {
-		t.Fatal(err)
+	return d
+}
+
+func w4Policy(t *testing.T, source, target string) hostruntime.CheckpointTransitionPolicy {
+	t.Helper()
+	p := w5Policy(t)
+	p.SourceHelperSHA256, p.TargetHelperSHA256 = source, target
+	return p
+}
+
+// TestW4HandoffSelfRepinPassesTransitionDiff composes the real W4 preflight
+// bytes, the handoff's rewrite rule, the helper's own config load and digest,
+// the W5 approved policy and the transition diff validator that the helper
+// (I.2), the node CLI, the CP (I.3) and the launch command all call. It was
+// the #583 known-defect reproduction; with the version 2 digest it passes.
+func TestW4HandoffSelfRepinPassesTransitionDiff(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	snapshot := w4PassedSnapshot(cfg.source)
+	if v1 := preflightPolicyV1(t, cfg.source, snapshot); v1 != w4SourceDigestV1 {
+		t.Fatalf("frozen version 1 reference drifted: %s", v1)
+	}
+	if v1 := preflightPolicyV1(t, cfg.target, w4PassedSnapshot(cfg.target)); v1 != w4TargetDigestV1 {
+		t.Fatalf("frozen version 1 reference drifted: %s", v1)
+	}
+	sourceDigest := w4Digest(t, cfg.source, w4HelperA2)
+	targetDigest := w4Digest(t, cfg.target, w4HelperB2)
+	if sourceDigest != w4SelfDigestV2 {
+		t.Fatalf("version 2 preimage drifted: %s", sourceDigest)
+	}
+	if sourceDigest != targetDigest {
+		t.Fatalf("self re-pin A2->B2 changed the preflight digest: %s != %s", sourceDigest, targetDigest)
 	}
 	p := w5Policy(t)
-
-	// Control: every other W4 difference (helper, artifacts.helper, envelope
-	// node executable, recreated cgroup inode) is an allowed difference.
-	control := w4Evidence(p, w4Environment(w4HelperA2, 90129, sourceDigest), w4Environment(w4HelperB2, 102477, sourceDigest))
-	if !control.Valid() {
-		t.Fatal("invalid W4-shaped evidence fixture")
-	}
-	if err := hostruntime.ValidateCheckpointTransitionDiff(p, control); err != nil {
-		t.Fatalf("W4-shaped pair with an unchanged preflight digest refused: %v", err)
-	}
-
 	e := w4Evidence(p, w4Environment(w4HelperA2, 90129, sourceDigest), w4Environment(w4HelperB2, 102477, targetDigest))
 	if !e.Valid() {
 		t.Fatal("invalid W4-shaped evidence")
 	}
-	err = hostruntime.ValidateCheckpointTransitionDiff(p, e)
-	if err == nil {
-		return // fixed: a node-agent re-pin to the policy's target helper is accepted
+	if err := hostruntime.ValidateCheckpointTransitionDiff(p, e); err != nil {
+		t.Fatalf("W4 handoff pair refused: %v", err)
 	}
-	if !errors.Is(err, hostruntime.ErrCheckpointTransition) || sourceDigest == targetDigest {
-		t.Fatalf("refused for another reason: %v", err)
+}
+
+// A pin that is not the running helper's own release (the handoff did not
+// re-pin, or pinned a foreign release) still changes the digest, so the
+// unchanged validator still refuses it.
+func TestW4StaleOrForeignPreflightPinStillRefused(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	p := w5Policy(t)
+	sourceDigest := w4Digest(t, cfg.source, w4HelperA2)
+	foreign := strings.Repeat("f0", 32)
+	foreignCfg := cfg.source
+	foreignCfg.Artifacts = []installer.Artifact{{Kind: "node-agent", Path: w4ReleasePath(foreign), SHA256: foreign}}
+	cases := map[string]installer.Config{
+		"stale: target still pins the source release": cfg.source,
+		"foreign: target pins a third release":        foreignCfg,
 	}
-	knownDefect(t, knownDefectM5W5PreflightRepin, "preflight digest %s (A2 config %s) != %s (B2 config %s) after the W4 handoff; ValidateCheckpointTransitionDiff: %v", sourceDigest[:12], w4SourcePreflightSHA[:12], targetDigest[:12], w4TargetPreflightSHA[:12], err)
+	for name, target := range cases {
+		t.Run(name, func(t *testing.T) {
+			targetDigest := w4Digest(t, target, w4HelperB2)
+			if targetDigest == sourceDigest {
+				t.Fatal("a non-self pin kept the digest")
+			}
+			e := w4Evidence(p, w4Environment(w4HelperA2, 90129, sourceDigest), w4Environment(w4HelperB2, 102477, targetDigest))
+			if err := hostruntime.ValidateCheckpointTransitionDiff(p, e); !errors.Is(err, hostruntime.ErrCheckpointTransition) {
+				t.Fatalf("non-self pin accepted: %v", err)
+			}
+		})
+	}
+	// The same literal pin on both sides is "preflight unchanged" (the (c)
+	// contract): it keeps the digest, because nothing in the preflight moved.
+	if w4Digest(t, foreignCfg, w4HelperA2) != w4Digest(t, foreignCfg, w4HelperB2) {
+		t.Fatal("a literal pin depends on the running helper")
+	}
+}
+
+// A self re-pin A->B hides nothing about the helper: HelperSHA256 (and the
+// generation hashes) still change, and only the policy's exact pair passes.
+func TestW4SelfRepinHelperChangeStaysGatedByPolicyPair(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	digest := w4Digest(t, cfg.source, w4HelperA2)
+	if w4Digest(t, cfg.target, w4HelperB2) != digest {
+		t.Fatal("self re-pin changed the digest")
+	}
+	source, target := w4Environment(w4HelperA2, 90129, digest), w4Environment(w4HelperB2, 102477, digest)
+	if source.Qualification.HelperSHA256 == target.Qualification.HelperSHA256 || w4GenerationHash(source.Qualification) == w4GenerationHash(target.Qualification) || w4GenerationHash(source.Root) == w4GenerationHash(target.Root) {
+		t.Fatal("the helper change is not visible in the generations")
+	}
+	other := strings.Repeat("d4", 32)
+	refused := map[string]struct {
+		policy         hostruntime.CheckpointTransitionPolicy
+		source, target hostruntime.CheckpointTransitionEnvironment
+	}{
+		"policy targets another helper":    {w4Policy(t, w4HelperA2, other), source, target},
+		"policy from another helper":       {w4Policy(t, other, w4HelperB2), source, target},
+		"policy pair reversed":             {w4Policy(t, w4HelperB2, w4HelperA2), source, target},
+		"target runs a third self release": {w5Policy(t), source, w4Environment(other, 102477, digest)},
+		"target still runs the source":     {w5Policy(t), source, w4Environment(w4HelperA2, 102477, digest)},
+	}
+	for name, tc := range refused {
+		t.Run(name, func(t *testing.T) {
+			e := w4Evidence(tc.policy, tc.source, tc.target)
+			if err := hostruntime.ValidateCheckpointTransitionDiff(tc.policy, e); !errors.Is(err, hostruntime.ErrCheckpointTransition) {
+				t.Fatalf("helper change outside the exact policy pair accepted: %v", err)
+			}
+		})
+	}
+	// A third helper's self re-pin has the same digest too: only the policy
+	// pair, never the digest, decides which helper may take over.
+	if w4Digest(t, installer.Config{DataDir: cfg.source.DataDir, Artifacts: []installer.Artifact{{Kind: "node-agent", Path: w4ReleasePath(other), SHA256: other}}, MinMemoryBytes: cfg.source.MinMemoryBytes, MinDiskBytes: cfg.source.MinDiskBytes, NodeConfigFile: cfg.source.NodeConfigFile}, other) != digest {
+		t.Fatal("self marker depends on which helper is running")
+	}
+}
+
+// A capture written by a version 1 helper (every A2 capture on lab02) never
+// compares equal to a version 2 digest of the same configuration.
+func TestPreflightDigestVersion1And2NeverCompare(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	p := w5Policy(t)
+	foreign := strings.Repeat("f0", 32)
+	noAgent := cfg.source
+	noAgent.Artifacts = []installer.Artifact{{Kind: "firecracker", Path: "/opt/firecracker/firecracker", SHA256: foreign}}
+	for name, tc := range map[string]struct {
+		c      installer.Config
+		helper string
+	}{"self pin": {cfg.source, w4HelperA2}, "literal pin": {cfg.source, w4HelperB2}, "no node-agent pin": {noAgent, w4HelperA2}} {
+		t.Run(name, func(t *testing.T) {
+			if preflightPolicyV1(t, tc.c, w4PassedSnapshot(tc.c)) == w4Digest(t, tc.c, tc.helper) {
+				t.Fatal("version 1 and version 2 digests compare equal")
+			}
+		})
+	}
+	if got := w4Digest(t, cfg.source, w4HelperB2); got != w4StaleDigestV2 {
+		t.Fatalf("version 2 literal preimage drifted: %s", got)
+	}
+	if got := w4Digest(t, noAgent, w4HelperA2); got != w4NoAgentDigestV2 {
+		t.Fatalf("version 2 no-pin preimage drifted: %s", got)
+	}
+	v1Source := preflightPolicyV1(t, cfg.source, w4PassedSnapshot(cfg.source))
+	v2Target := w4Digest(t, cfg.target, w4HelperB2)
+	e := w4Evidence(p, w4Environment(w4HelperA2, 90129, v1Source), w4Environment(w4HelperB2, 102477, v2Target))
+	if err := hostruntime.ValidateCheckpointTransitionDiff(p, e); !errors.Is(err, hostruntime.ErrCheckpointTransition) {
+		t.Fatalf("version 1 source capture paired with a version 2 target: %v", err)
+	}
+}
+
+// The helper's real observer (server.go) binds the digest to the helper digest
+// policyGeneration passes it, never to the config's own pin: the W4 source
+// config is the self pin under A2 and a stale literal pin under B2.
+func TestHelperPreflightObserverBindsTheGenerationHelper(t *testing.T) {
+	cfg := w4HandoffConfigs(t)
+	var observed []installer.Config
+	var validated []installer.Snapshot
+	observe := func(_ context.Context, c installer.Config) (installer.Snapshot, error) {
+		observed = append(observed, c)
+		return w4PassedSnapshot(c), nil
+	}
+	workspace := func(s installer.Snapshot) error {
+		validated = append(validated, s)
+		return nil
+	}
+	policy := helperPreflightObserver(cfg.source, observe, workspace)
+	for _, tc := range []struct{ helper, want string }{{w4HelperA2, w4SelfDigestV2}, {w4HelperB2, w4StaleDigestV2}} {
+		if got, err := policy(context.Background(), tc.helper); err != nil || got != tc.want {
+			t.Fatalf("observer under helper %s: %s %v, want %s", tc.helper[:8], got, err, tc.want)
+		}
+	}
+	if got, err := helperPreflightObserver(cfg.target, observe, workspace)(context.Background(), w4HelperB2); err != nil || got != w4SelfDigestV2 {
+		t.Fatal("target self pin under B2", got, err)
+	}
+	if len(observed) != 3 || !reflect.DeepEqual(observed[0], cfg.source) || len(validated) != 3 || !reflect.DeepEqual(validated[0], w4PassedSnapshot(cfg.source)) {
+		t.Fatal("observer did not observe and validate the configured preflight", len(observed), len(validated))
+	}
+	if _, err := policy(context.Background(), ""); err == nil {
+		t.Fatal("observer accepted a missing helper digest")
+	}
+	failure := errors.New("injected")
+	if got, err := helperPreflightObserver(cfg.source, func(context.Context, installer.Config) (installer.Snapshot, error) {
+		return installer.Snapshot{}, failure
+	}, workspace)(context.Background(), w4HelperA2); !errors.Is(err, failure) || got != "" {
+		t.Fatal("observation failure not returned", got, err)
+	}
+	if got, err := helperPreflightObserver(cfg.source, observe, func(installer.Snapshot) error { return failure })(context.Background(), w4HelperA2); !errors.Is(err, failure) || got != "" {
+		t.Fatal("workspace failure not returned", got, err)
+	}
 }

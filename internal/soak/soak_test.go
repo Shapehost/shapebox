@@ -2,6 +2,7 @@ package soak
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/metrics"
 )
 
@@ -430,5 +433,84 @@ func TestMissingLeakEvidenceFails(t *testing.T) {
 	rep = Evaluate(info, []Sample{sample("cp", PhaseBaseline, true, cp), sample("cp", PhaseSteady, true, cp), sample("cp", PhaseFinal, true, cp)}, events)
 	if !rep.Pass {
 		t.Fatalf("clean evidence must pass:\n%s", Markdown(rep))
+	}
+}
+
+// TST-007: guest exec refuses TimeoutMS above 30000 before transmitting, so
+// the default must fit and a larger configured value must be refused.
+func TestExecTimeoutFitsGuestExecBound(t *testing.T) {
+	good := Config{Origin: "https://cp.example.test", StateDirectory: "/tmp/s", Email: "a@b", PasswordFile: "/tmp/pw", Project: "p", Template: "t", OutputDirectory: "/tmp/o", Duration: Duration{time.Hour}, Workers: 1, MaxMachines: 1, Mix: Mix{Create: 1}, Targets: []Target{{Name: "cp", URL: "http://127.0.0.1:9464/metrics"}}}
+	c := good
+	if err := c.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if c.ExecTimeout.Duration != 30*time.Second {
+		t.Fatalf("default exec timeout %s", c.ExecTimeout.Duration)
+	}
+	cmd := guestexec.Command{Argv: []string{"/bin/sh"}, Env: []string{}, Cwd: "/", TimeoutMS: int(c.ExecTimeout.Duration / time.Millisecond), MaxOutputBytes: 4096}
+	if cmd.TimeoutMS < 1 || cmd.TimeoutMS > 30000 {
+		t.Fatalf("default exec timeout %d ms outside the guest exec bound", cmd.TimeoutMS)
+	}
+	for _, d := range []time.Duration{30*time.Second + time.Millisecond, 2 * time.Minute, -time.Second, time.Microsecond} {
+		c := good
+		c.ExecTimeout = Duration{d}
+		if err := c.Validate(); err == nil {
+			t.Fatalf("accepted exec_timeout %s", d)
+		}
+	}
+	c = good
+	c.ExecTimeout = Duration{30 * time.Second}
+	if err := c.Validate(); err != nil {
+		t.Fatalf("refused the 30s bound: %v", err)
+	}
+}
+
+// TST-008: the admission route answers {"exec": record, "replayed": bool}.
+func TestExecAdmissionEnvelopeDecoded(t *testing.T) {
+	rec := machines.ExecRecord{ID: "e1", Status: "pending"}
+	for _, replayed := range []bool{false, true} {
+		raw, err := json.Marshal(map[string]any{"exec": rec, "replayed": replayed})
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := decodeExecAdmission(raw)
+		if err != nil || got.ID != "e1" || got.Status != "pending" {
+			t.Fatalf("envelope not decoded: %+v %v", got, err)
+		}
+	}
+	bare, _ := json.Marshal(rec)
+	for _, bad := range [][]byte{bare, []byte(`{"exec":null,"replayed":false}`), []byte(`{"exec":{"status":"pending"}}`), []byte(`not json`)} {
+		if _, err := decodeExecAdmission(bad); err == nil {
+			t.Fatalf("accepted %s", bad)
+		}
+	}
+}
+
+// TST-010: a series absent from the baseline is zero, so an idle baseline
+// still catches operations left pending or running at the end.
+func TestLeakAfterIdleBaselineFails(t *testing.T) {
+	now := time.Now().UTC()
+	info := RunInfo{RunID: "r", Started: now, Tolerances: Tolerances{OpenFDs: 1, Goroutines: 1, ActionFailure: 0.5, ScrapeFailure: 0.5}}
+	events := []Event{{Time: now, Phase: PhaseSteady, Action: "create", Outcome: "success", Seconds: 1}}
+	sample := func(phase string, v map[string]float64) Sample {
+		return Sample{Time: now, Target: "cp", Phase: phase, OK: true, Values: v}
+	}
+	idle := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="succeeded",type="create"}`: 3}
+	leaked := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="succeeded",type="create"}`: 5, `agents_cloud_operations{status="running",type="create"}`: 1, `agents_cloud_sessions_active{kind="terminal"}`: 2}
+	rep := Evaluate(info, []Sample{sample(PhaseBaseline, idle), sample(PhaseSteady, idle), sample(PhaseFinal, leaked)}, events)
+	for _, name := range []string{"active_operations", "active_sessions"} {
+		if c := check(rep, name); rep.Pass || c == nil || c.Status != "fail" || c.Baseline != 0 {
+			t.Fatalf("%s leak after idle baseline not caught: %+v\n%s", name, c, Markdown(rep))
+		}
+	}
+	// Work that was active at baseline and finished drops its series: pass.
+	busy := map[string]float64{"agents_cloud_capacity_reserved_machines": 0, `agents_cloud_operations{status="running",type="create"}`: 1}
+	rep = Evaluate(info, []Sample{sample(PhaseBaseline, busy), sample(PhaseSteady, idle), sample(PhaseFinal, idle)}, events)
+	if c := check(rep, "active_operations"); !rep.Pass || c == nil || c.Status != "pass" || c.Final != 0 {
+		t.Fatalf("drained operations must pass: %+v\n%s", c, Markdown(rep))
+	}
+	// A series no sample exports is not checked on this target.
+	if c := check(rep, "open_streams"); c != nil {
+		t.Fatalf("unexported series checked: %+v", c)
 	}
 }

@@ -108,6 +108,9 @@ type Config struct {
 	KeepBucketsFor []string `json:"keep_buckets_for,omitempty"`
 }
 
+// MaxExecTimeout is the guest exec command bound (guestexec TimeoutMS <= 30000).
+const MaxExecTimeout = 30 * time.Second
+
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 var targetName = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,64}$`)
 
@@ -194,10 +197,15 @@ func (c *Config) Validate() error {
 	defaultDuration(&c.ThinkTime, 5*time.Second)
 	defaultDuration(&c.ActionTimeout, 15*time.Minute)
 	defaultDuration(&c.PollInterval, 5*time.Second)
-	defaultDuration(&c.ExecTimeout, 2*time.Minute)
+	defaultDuration(&c.ExecTimeout, MaxExecTimeout)
 	defaultDuration(&c.SampleInterval, time.Minute)
 	defaultDuration(&c.Settle, 2*time.Minute)
 	defaultDuration(&c.DrainTimeout, 30*time.Minute)
+	// Guest exec refuses commands above its 30 s bound before transmitting
+	// anything, so a larger timeout would fail every session action locally.
+	if c.ExecTimeout.Duration < time.Millisecond || c.ExecTimeout.Duration > MaxExecTimeout {
+		return errors.New("exec_timeout must be between 1ms and 30s")
+	}
 	if c.PollInterval.Duration < time.Second || c.SampleInterval.Duration < time.Second {
 		return errors.New("poll_interval and sample_interval must be at least 1s")
 	}

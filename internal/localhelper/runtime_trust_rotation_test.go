@@ -134,7 +134,7 @@ func TestTransitionEvidenceAcceptsRetainedRecordsUnderRetiredKey(t *testing.T) {
 	current, retired, unknown := rotationSigner(t).PublicKey(), rotationSigner(t).PublicKey(), rotationSigner(t).PublicKey()
 	for name, accept := range map[string]string{"retired": retired, "unknown": unknown} {
 		manager := &keyedEvidenceFake{accept: accept, e: c.Evidence}
-		h := &runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: q.NodeID, PublicKey: current, RetiredPublicKeys: []string{retired}}, transitionPolicy: func(context.Context) (string, error) { return "", nil }}
+		h := &runtimeHandler{manager: manager, trust: RuntimeTrust{NodeID: q.NodeID, PublicKey: current, RetiredPublicKeys: []string{retired}}, transitionPolicy: func(context.Context, string) (string, error) { return "", nil }}
 		raw, _ := json.Marshal(q)
 		request := httptest.NewRequest("POST", transitionEvidencePath, bytes.NewReader(raw))
 		request.Header.Set("Content-Type", "application/json")

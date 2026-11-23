@@ -858,3 +858,75 @@ func TestHundredCyclesClaimsM010AndReportsP95(t *testing.T) {
 		}
 	}
 }
+
+// TST-004: a failed orientation action returns no result; the check detail
+// must not dereference it, and teardown must still run.
+func TestFailedOrientationActionDoesNotPanic(t *testing.T) {
+	// Occurrence 1 is the landscape rotation, 3 the portrait rotation (2 is
+	// the stale-epoch request, which is refused either way).
+	for _, c := range []struct {
+		hit int
+		id  string
+	}{{1, "M6-02.orientation_landscape"}, {3, "M6-02.orientation_portrait"}} {
+		w := newWorld()
+		w.faults["android_orientation"] = c.hit
+		var r *Report
+		func() {
+			defer func() {
+				if p := recover(); p != nil {
+					t.Fatalf("%s: driver panicked: %v", c.id, p)
+				}
+			}()
+			r = driver(w, 1).Run(context.Background())
+		}()
+		if r.Passed || !failedIDs(r)[c.id] {
+			t.Fatalf("%s not failed: %v", c.id, r.Failures)
+		}
+		for _, f := range w.machines {
+			if f.m.ObservedState != "deleted" {
+				t.Fatalf("%s: machine %s left %s (teardown skipped)", c.id, f.m.ID, f.m.ObservedState)
+			}
+		}
+	}
+}
+
+// TST-002: a cancelled run did not complete its checks and must not pass,
+// whether the context ends between steps or inside one.
+func TestCancelledRunFails(t *testing.T) {
+	t.Run("between_steps", func(t *testing.T) {
+		w := newWorld()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d := driver(w, 1)
+		evidence := d.Evidence
+		d.Evidence = func(name string, data []byte) error {
+			cancel() // ends the context inside describe_and_first_frame
+			return evidence(name, data)
+		}
+		r := d.Run(ctx)
+		if r.Passed || !failedIDs(r)["run_complete"] || len(r.Skipped) == 0 {
+			t.Fatalf("cancelled run passed=%t failures=%v skipped=%v", r.Passed, r.Failures, r.Skipped)
+		}
+		if r.Teardown["passed"] != true {
+			t.Fatalf("teardown did not run cleanly: %v", r.Teardown)
+		}
+	})
+	t.Run("inside_last_step", func(t *testing.T) {
+		w := newWorld()
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		d := driver(w, 1)
+		d.Config.SuspendDwell = 7 * time.Second
+		d.Sleep = func(ctx context.Context, dur time.Duration) error {
+			if dur == 7*time.Second {
+				cancel() // ends the context during the checkpoint dwell
+			}
+			w.now = w.now.Add(dur)
+			return ctx.Err()
+		}
+		r := d.Run(ctx)
+		if r.Passed || !failedIDs(r)["checkpoint_cycles"] {
+			t.Fatalf("run cancelled in its last step passed=%t failures=%v", r.Passed, r.Failures)
+		}
+	})
+}
