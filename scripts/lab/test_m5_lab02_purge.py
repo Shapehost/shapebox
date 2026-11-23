@@ -165,9 +165,9 @@ class Pins(unittest.TestCase):
     def test_m_b_binding_agrees_with_go(self):
         spec = (ROOT / 'internal/m5purge/spec.go').read_text()
         mb = spec[spec.index('var MB = &Teardown{'):spec.index('// W6 is the success-path teardown')]
-        self.assertIn('Install: m3teardown.InstallM5W5Abandon', mb)
-        self.assertIn('Abandon: "w5-i2"', mb)
-        self.assertIn('ManifestSHA256: "%s"' % MB_MANIFEST, mb)
+        self.assertRegex(mb, r'\n\tInstall: +m3teardown\.InstallM5W5Abandon,\n')
+        self.assertRegex(mb, r'\n\tAbandon: +"w5-i2",\n')
+        self.assertRegex(mb, r'\n\tManifestSHA256: +"%s",\n' % MB_MANIFEST)
         self.assertIn('var Teardowns = []*Teardown{MA, MB, W6}', spec)
         r4 = (ROOT / 'internal/m3teardown/m5.go').read_text()
         self.assertIn('Name: "%s"' % MB_ARCHIVE, r4)

@@ -301,6 +301,18 @@ func TestMBBindingIsTheReport(t *testing.T) {
 		"dev/userfaultfd char_device", "vsock.sock unix_socket"}) {
 		t.Fatalf("special files %v", specials)
 	}
+	// Each entry's mode, device numbers and lab identity, as the receipt
+	// records them (M-B report, special_files_not_copied).
+	for i, want := range []struct {
+		mode         uint32
+		major, minor uint32
+		inode        uint64
+	}{{0o700, 0, 0, 100663443}, {0o600, 10, 232, 67240078}, {0o600, 10, 200, 100663441}, {0o600, 1, 9, 67240079}, {0o600, 10, 257, 67240080}, {0o700, 0, 0, 100663444}} {
+		sp := x.SpecialFiles[i]
+		if sp.Mode != want.mode || sp.Major != want.major || sp.Minor != want.minor || sp.Inode != want.inode || sp.Device != 1793 {
+			t.Fatalf("special file %d %+v", i, sp)
+		}
+	}
 	// The removals: the nine required secrets of the M-A shape at the M-B
 	// anchors, and nothing optional (no certificate recovery, no interrupted
 	// identity write, every guest image verified in place, no publication
