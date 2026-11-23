@@ -6292,8 +6292,9 @@ nothing that W2″ uses.
   `internal/releasebuild/build.go:139`, plus `vmctl` for `darwin/arm64`) at
   `f6163f95`. None of `internal/m3teardown`, `internal/m5purge` or
   `cmd/lab-m5-teardown` is in any of those closures. No release package embeds
-  a changed non-Go file. #591 (held until after the freeze) and
-  #589/#590/#592 (tests and docs) are not in `REV_S3`. The reviewer
+  a changed non-Go file. #591 is held until after the freeze. #590 and #592
+  (merged after `f6163f95`, at `f611573e`) and #589 change no non-test Go
+  source: if they are in `REV_S3`, they add nothing to the release delta. The reviewer
   recomputes this list at `<REV_S3>`.
 - **Expected changed binaries** (from those closures, to be confirmed by the
   reproduction):
