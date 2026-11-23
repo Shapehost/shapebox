@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **58** · medium: **249** · low: **269**
-- Status: open: **182** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **309**
+- Status: open: **179** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **312**
 - Category: security: **129** · reliability: **226** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **130**. Found by review and not yet fixed: **15**.
+- Found by review and fixed: **133**. Found by review and not yet fixed: **12**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -101,13 +101,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 22 | 7 | 5 | 20 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 97 | 0 | 21 | 55 | 21 | 29 | 7 | 2 | 59 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 97 | 0 | 21 | 55 | 21 | 28 | 7 | 2 | 60 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
-| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 34 | 3 | 7 | 17 | 7 | 17 | 3 | 3 | 11 |
+| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 34 | 3 | 7 | 17 | 7 | 15 | 3 | 3 | 13 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **587** | **11** | **58** | **249** | **269** | **182** | **46** | **50** | **309** |
+| **Total** | **587** | **11** | **58** | **249** | **269** | **179** | **46** | **50** | **312** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -158,17 +158,16 @@ human's.
 These defects were raised in review and are not fixed at the snapshot. None is
 proposed as a blocker on its own. The highest is persistent-install rediscovery
 and node revocation acceptance ([INS-17](#ins-17)); the publication collection limits
-([SNP-01](#snp-01), [SNP-03](#snp-03)) were fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412).
+([SNP-01](#snp-01), [SNP-03](#snp-03)) were fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412);
+the collection receipt bound, read-only readiness and key-less backups
+([CKP-13](#ckp-13), [OPS-07](#ops-07), [OPS-15](#ops-15)) by [#591](https://github.com/ccycv/agents-cloud/pull/591).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
-| [CKP-13](#ckp-13) | Helper 64 KiB response limit too small for collection receipts | open | medium |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
 | [LAB-15](#lab-15) | M3 install runbook enrollment step lacks --request/--output | open | low |
-| [OPS-07](#ops-07) | /readyz ignores default_transaction_read_only | open | medium |
 | [OPS-11](#ops-11) | Maintenance plan offers only wait for transition_running checkpoints | open | medium |
-| [OPS-15](#ops-15) | Key-less installation backups seal but cannot be restored | open | low |
 | [SEC-10](#sec-10) | Capacity-refused preview retries consume durable attachment quota | open | medium |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
@@ -323,8 +322,8 @@ Still open:
 
 ## Findings fixed during review
 
-**129** register entries were found by a review pass and fixed before or at
-merge. Another 14 review-found entries are still open (listed
+**132** register entries were found by a review pass and fixed before or at
+merge. Another 11 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -418,6 +417,7 @@ or authority defects caught in review:
 | [CKP-46](#ckp-46) | Recovery helper mode never attached reboot registry; locks unfenced | [#381](https://github.com/ccycv/agents-cloud/pull/381) | high |
 | [CKP-48](#ckp-48) | Storage collection receipts not bound to granted boot | [#397](https://github.com/ccycv/agents-cloud/pull/397) | high |
 | [CKP-49](#ckp-49) | Storage collection released disk while restore reference held | [#397](https://github.com/ccycv/agents-cloud/pull/397) | high |
+| [CKP-13](#ckp-13) | Helper 64 KiB response limit too small for collection receipts | [#591](https://github.com/ccycv/agents-cloud/pull/591) | medium |
 | [CKP-50](#ckp-50) | Abort intent written before source-exit receipt comparison | 519ce3d | medium |
 | [CKP-53](#ckp-53) | Certificate recovery ticket could expire during signing | ff773d9a | medium |
 | [CKP-59](#ckp-59) | Disposal gap: cold target complete but source completion unpublished | 0aa3335 (landed via [#117](https://github.com/ccycv/agents-cloud/pull/117) `c730940c`) | medium |
@@ -432,10 +432,12 @@ or authority defects caught in review:
 | [CKP-95](#ckp-95) | Recovery view showed delete for fenced publications | [#395](https://github.com/ccycv/agents-cloud/pull/395) c88a6b8a | low |
 | [CKP-97](#ckp-97) | Warm cleanup contract draft required increasing assignment epoch | 359a323 | low |
 | [OPS-25](#ops-25) | Bootstrap token left unexpired after fenced restore | [#332](https://github.com/ccycv/agents-cloud/pull/332) | high |
+| [OPS-07](#ops-07) | /readyz ignores default_transaction_read_only | [#591](https://github.com/ccycv/agents-cloud/pull/591) | medium |
 | [OPS-27](#ops-27) | /readyz cached false 503 when client disconnected | [#334](https://github.com/ccycv/agents-cloud/pull/334) | medium |
 | [OPS-28](#ops-28) | CP backup listed tombstoned publications as required artifacts | [#345](https://github.com/ccycv/agents-cloud/pull/345) | medium |
 | [OPS-31](#ops-31) | Metric gauges froze when step query failed | [#335](https://github.com/ccycv/agents-cloud/pull/335) | medium |
 | [OPS-33](#ops-33) | Recovery output guard bypassable via symlink in git checkout | [#332](https://github.com/ccycv/agents-cloud/pull/332) | medium |
+| [OPS-15](#ops-15) | Key-less installation backups seal but cannot be restored | [#591](https://github.com/ccycv/agents-cloud/pull/591) | low |
 | [OPS-34](#ops-34) | Maintenance plan failed for never-heartbeated node; misclassified checkpoints | [#334](https://github.com/ccycv/agents-cloud/pull/334) bc93e959 | low |
 | [LAB-30](#lab-30) | Archived witness endpoint unit enabled with restart loop | [#377](https://github.com/ccycv/agents-cloud/pull/377) 1278222f | medium |
 | [LAB-31](#lab-31) | d03 absence observer could report false absence (9 gaps) | [#358](https://github.com/ccycv/agents-cloud/pull/358) f5db89f9 | medium |
@@ -805,7 +807,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ckp-10"></a>**CKP-10** | Damaged checkpoints beyond same-inode corruption have no recovery path | reliability | medium — Missing/substituted files, damaged disks, legacy, old-boot cases fail-held; holds retained | open | `docs/reports/m5-checkpoint-integrity-recovery-2026-11-15.md:21`; `docs/reports/m5-checkpoint-integrity-recovery-2026-11-15.md:53` | design recovery or operator disposal for held cases |
 | <a name="ckp-11"></a>**CKP-11** | Failed checkpoint run left IPv4 forwarding=1 until maintenance — Fail-closed refusal is intended; maintenance later restored forwarding 0. | security | medium — Host forwarding stays enabled while network recovery refuses partial graph | open | `docs/reports/m5-managed-checkpoint-2026-11-14.md:73`; `docs/reports/m5-managed-checkpoint-2026-11-14.md:75` | define safe forwarding rollback for failed runs |
 | <a name="ckp-12"></a>**CKP-12** | Generic helper rejection and in-memory console lose failure cause — GDB observer diagnostics (PR #207) improved harness-side classification only. | operability | medium — Two failed network runs (13345, d03d) could not be root-caused because the original helper error was flattened | open | `docs/reports/network-741-terminal-failure-2026-11-16.md:7`; `docs/reports/network-741-terminal-failure-2026-11-16.md:31`; `docs/reports/network-gdb-observation-failure-2026-11-16.md:17-23`; `docs/reports/network-hundred-cycle-d03d-failure-2026-11-17.md:26-32` | preserve typed helper failure cause and bounded console capture durably for failed resumes |
-| <a name="ckp-13"></a>**CKP-13** | Helper 64 KiB response limit too small for collection receipts — Codex finding; route not in per-path exceptions at head. | reliability | medium — Storage deleted but receipt never submitted; holds stay reserved, retries refused | open · review | [#397](https://github.com/ccycv/agents-cloud/pull/397) review comment (runtime_reboot_collection.go:58); `internal/localhelper/client.go:91-113` | Add collection-specific response bound |
+| <a name="ckp-13"></a>**CKP-13** | Helper 64 KiB response limit too small for collection receipts — Codex finding; route not in per-path exceptions at head. Status: fixed in source by [#591](https://github.com/ccycv/agents-cloud/pull/591): the exact route `/v1/linux-runtime/reboot-collection` is admitted up to `hostruntime.MaxRebootCollectionResultBytes` (8 MiB). Review fix: the intent hash alone allowed receipts up to 8,390,588 bytes, above the helper's 8 MiB result journal and the control plane's 8 MiB completion ingress, so the largest ones would still have stranded after deletion. A valid collection now also needs its resources to encode within `MaxRebootCollectionResourceBytes` (8 MiB − 64 KiB), checked when the helper plans, before the intent and before any deletion (`collection_receipt_bound`). The largest valid receipt is 8,328,086 bytes and its completion body 8,328,146 bytes; one more byte of resources is invalid. Not in the frozen M5 candidate: merge after REV_S3 is frozen. | reliability | medium — Storage deleted but receipt never submitted; holds stay reserved, retries refused | fixed ([#591](https://github.com/ccycv/agents-cloud/pull/591)) · review | [#397](https://github.com/ccycv/agents-cloud/pull/397) review comment (runtime_reboot_collection.go:58); `internal/localhelper/client.go:91-113`; `internal/localhelper/client.go:113`; `internal/hostruntime/reboot_collection.go:24-47`; `internal/hostruntime/reboot_collection_linux.go:586`; `internal/hostruntime/reboot_collection_size_test.go:26`; `internal/httpapi/reboot_collection_bound_test.go:15`; `internal/localhelper/runtime_reboot_collection_client_linux_test.go:41` | Ships with the release after REV_S3; installed evidence with the next reboot-collection lab run |
 | <a name="ckp-14"></a>**CKP-14** | Helper auto-restart killed retained leaf before typed recovery — Installation-only quarantine; source holds remain. | reliability | medium — Automatic retry destroyed recoverable state; run quarantined without receipt | open | `docs/reports/m5-cold-contained-recovery-2026-11-15.md:26` | review helper restart policy vs retained leaves |
 | <a name="ckp-15"></a>**CKP-15** | Helper loss terminates resumed guest; peer preservation unproven — Outstanding file-transfer release also not claimed. | reliability | medium — Helper SIGKILL exited the resumed VMM; no running-peer preservation claimed | open | `docs/reports/m5-dead-resume-recovery-2026-11-15.md:23`; `docs/reports/m5-dead-resume-recovery-2026-11-15.md:31` | qualify running-peer preservation across helper loss |
 | <a name="ckp-16"></a>**CKP-16** | Lock guard does not prove checkpoint.Store callers hold owner lock | security | medium — Nested store lock classified, not proven fenced (slices proposed medium/low) | open | [#395](https://github.com/ccycv/agents-cloud/pull/395) body (Remaining); `docs/reports/reboot-fence-completeness-2026-11-18.md:81-84`; `docs/reports/reboot-fence-completeness-2026-11-18.md:231-232` | Extend guard |
@@ -917,7 +919,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ops-04"></a>**OPS-04** | No dashboards, alert rules or tracing | operability | high — Operators cannot detect incidents in a beta (slices proposed high/medium) | open | `docs/operator/known-gaps.md:81`; `docs/implementation-tracker.md:517`; `docs/observability.md:355`; `docs/observability.md:363`; [#322](https://github.com/ccycv/agents-cloud/pull/322) body (Remaining); [#335](https://github.com/ccycv/agents-cloud/pull/335) body (Not built) | M7-04 alerting minimum |
 | <a name="ops-05"></a>**OPS-05** | No node CA rotation; restored installations share CA and execution keys | security | high — Fenced restore leaves two installations with the same authority | open | `docs/operator/known-gaps.md:55`; `docs/implementation-tracker.md:514`; `docs/implementation-tracker.md:546`; `docs/implementation-tracker.md:567`; [#332](https://github.com/ccycv/agents-cloud/pull/332) body (Open: Key custody D-04); [#367](https://github.com/ccycv/agents-cloud/pull/367) body (no execution-key or node-CA rotation command); `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:110-111` | D-04 key custody; rotation feature |
 | <a name="ops-06"></a>**OPS-06** | Object-store durability objectives, backup scheduling and retention undefined | operability | high — No stated objectives or schedule for backups and remote artifacts (slices proposed high/medium) | open | [#332](https://github.com/ccycv/agents-cloud/pull/332) body (Open: D-05/D-06); `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:111`; `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:86-90` | Human decisions D-05/D-06 |
-| <a name="ops-07"></a>**OPS-07** | /readyz ignores default_transaction_read_only — Codex finding; unchanged at integration head. | reliability | medium — Read-only role/db reports ready while mutations fail | open · review | [#334](https://github.com/ccycv/agents-cloud/pull/334) review comment (readiness.go:19); `internal/auth/readiness.go:19` | Also check transaction_read_only in the probe |
+| <a name="ops-07"></a>**OPS-07** | /readyz ignores default_transaction_read_only — Codex finding; unchanged at integration head. Status: fixed in source by [#591](https://github.com/ccycv/agents-cloud/pull/591): the probe also requires `current_setting('transaction_read_only')='off'`, so a session whose role or database defaults to read-only transactions reports not ready (PostgreSQL test). Not in the frozen M5 candidate: merge after REV_S3 is frozen. | reliability | medium — Read-only role/db reports ready while mutations fail | fixed ([#591](https://github.com/ccycv/agents-cloud/pull/591)) · review | [#334](https://github.com/ccycv/agents-cloud/pull/334) review comment (readiness.go:19); `internal/auth/readiness.go:19`; `internal/auth/readiness.go:22`; `internal/auth/readiness_integration_test.go:22` | Ships with the release after REV_S3; M7-02 database drill can add a read-only-role case |
 | <a name="ops-08"></a>**OPS-08** | Desktop runtime sizing is provisional, not measured | operability | medium — 2 vCPU/2 GiB/6 GiB disk are experimental, not proven sufficient | open | `docs/reports/m3-desktop-integration-2026-11-14.md:118` | measure capacity before production default |
 | <a name="ops-09"></a>**OPS-09** | DR restore requires superuser; managed non-superuser role untested | operability | medium — Managed PostgreSQL may not grant superuser | open | `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:112`; `docs/runbooks/disaster-recovery.md:262-266`; `docs/runbooks/retained-schema-backup.md:59-61` | restore via non-superuser managed role |
 | <a name="ops-10"></a>**OPS-10** | Helper-side instrumentation gaps: VMM-exit hook, readiness, fds | operability | medium — Unexpected VMM deaths and helper leaks invisible except cgroup counters | open | `docs/observability.md:190`; `docs/observability.md:194`; `docs/observability.md:357`; `docs/implementation-tracker.md:517` | helper exit hook, guest readiness stages, relay byte and fd metrics; real-node cgroup/fs metric checks |
@@ -925,7 +927,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ops-12"></a>**OPS-12** | No outbox dispatcher; outbox backlog grows unbounded | reliability | medium — Table grows indefinitely in shipped binaries | open | `docs/observability.md:99` | ship dispatcher or retention |
 | <a name="ops-13"></a>**OPS-13** | No product log retention or shipping | operability | medium — Incident forensics depend on host defaults | open | `docs/operator/known-gaps.md:82` | Ship log config |
 | <a name="ops-14"></a>**OPS-14** | Unindexed operations scans; no operation-history retention | reliability | medium — Background scan cost grows with table size | open | `docs/observability.md:95`; `docs/observability.md:136`; `docs/observability.md:366` | add index/retention policy |
-| <a name="ops-15"></a>**OPS-15** | Key-less installation backups seal but cannot be restored — Codex finding; mainly dev_loopback configs. | operability | low — Backup accepts empty key identity, restore unconditionally requires a key bundle | open · review | [#332](https://github.com/ccycv/agents-cloud/pull/332) review comment (restore.go:296); `internal/cprecovery/backup.go:183`; `internal/cprecovery/restore.go:294`; `internal/cprecovery/keys.go:185-186` | Refuse key-less backups or allow bundle-less restore |
+| <a name="ops-15"></a>**OPS-15** | Key-less installation backups seal but cannot be restored — Codex finding; mainly dev_loopback configs. Status: fixed in source by [#591](https://github.com/ccycv/agents-cloud/pull/591): `backup` refuses an installation with no authority keys before creating output; `restore` refuses a key-less manifest from an older release at its keys stage, before attestation or target configuration; documented in the disaster-recovery runbook. Not in the frozen M5 candidate: merge after REV_S3 is frozen. | operability | low — Backup accepts empty key identity, restore unconditionally requires a key bundle | fixed ([#591](https://github.com/ccycv/agents-cloud/pull/591)) · review | [#332](https://github.com/ccycv/agents-cloud/pull/332) review comment (restore.go:296); `internal/cprecovery/backup.go:183`; `internal/cprecovery/restore.go:294`; `internal/cprecovery/keys.go:185-186`; `internal/cprecovery/backup.go:184`; `internal/cprecovery/restore.go:281`; `internal/cprecovery/cprecovery_test.go:571`; `internal/cprecovery/cprecovery_test.go:607`; `docs/runbooks/disaster-recovery.md:78` | none |
 | <a name="ops-16"></a>**OPS-16** | Known-gaps rows superseded by #368 (cordon, upgrade preflight, multi-key) — Underlying items still need installed drills | operability | low — Documentation drift: rows KG:43, KG:44, KG:54 describe gaps #368 closed in source | fixed ([#403](https://github.com/ccycv/agents-cloud/pull/403)) | `docs/operator/known-gaps.md:43`; `docs/operator/known-gaps.md:44`; `docs/operator/known-gaps.md:54`; [#368](https://github.com/ccycv/agents-cloud/pull/368) body; `docs/implementation-tracker.md:515` | Installed drills (see SEC-27, OPS rows); known-gaps rows 43, 44, 54, threat model B4 and §5 item 4, `docs/operator/nodes.md` and `docs/operator/upgrade.md` updated in #403 |
 | <a name="ops-17"></a>**OPS-17** | operation_transitions scan has no index or retention policy | reliability | low — Unbounded table growth scanned by metrics loop | open | [#335](https://github.com/ccycv/agents-cloud/pull/335) body (Not built) | Add index/retention |
 | <a name="ops-18"></a>**OPS-18** | Restore needs superuser; artifact verification is full re-read | operability | low — Managed PostgreSQL non-superuser restore unsupported; verification cost grows with data | open | [#332](https://github.com/ccycv/agents-cloud/pull/332) body (Open) | Support non-superuser role; measure verification at scale |

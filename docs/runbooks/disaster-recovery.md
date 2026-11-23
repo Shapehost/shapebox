@@ -75,6 +75,15 @@ control-plane-recovery verify-backup --backup /PROTECTED/backups/cp-... \
   --publication-backend /CUSTODY/publication-backend.json
 ```
 
+The backup refuses, before creating its output directory, an installation
+that configures no authority keys (no node enrollment CA and no execution
+signing key). A restore always needs a wrapped key bundle whose identity equals
+the one in `manifest.json`, and `export-keys` refuses an installation without
+keys, so such a backup would seal but could never be restored. Configure the
+keys first. A key-less backup sealed by an older release is refused by
+`restore` at its `keys` stage, before the attestation or target configuration
+is read.
+
 The backup runs against the live installation; writers do not have to stop.
 `pg_dump`, the artifact manifest and the inventory all read the same exported
 snapshot. Sequences are not MVCC: the tool re-reads every sequence after
@@ -115,7 +124,8 @@ The restore verifies, in order, and refuses **before touching the target** if
 any check fails:
 
 - backup directory protection and every sealed file digest; migration
-  identities equal to this release;
+  identities equal to this release; the manifest records at least one
+  authority key;
 - identity mode and, for takeover, the attestation;
 - target configuration: receipt and key paths new, origin separation, the
   same set of authority keys as the backup;

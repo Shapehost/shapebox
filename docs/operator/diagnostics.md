@@ -41,7 +41,9 @@ Source: `internal/httpapi/readiness.go`, `internal/auth/readiness.go`.
 
 - `/healthz` reports process liveness only. It does not check PostgreSQL.
 - `/readyz` reports database readiness. It returns `200 {"status":"ready"}`
-  when PostgreSQL is reachable and writable (`NOT pg_is_in_recovery()`), and
+  when PostgreSQL is reachable and writable (`NOT pg_is_in_recovery()`, and
+  the probe's transaction is not read-only, so a role or database with
+  `default_transaction_read_only=on` is not ready), and
   `503 database_unavailable` otherwise. It is unauthenticated and reads no
   tenant data. Results are cached for one second and shared between concurrent
   probes, and each check has a two-second timeout. It says nothing about nodes,

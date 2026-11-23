@@ -275,6 +275,12 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	r.BackupManifestSHA256, r.SourceSnapshotAt, r.SourceOrigin, r.Schema = v.ManifestSHA256, v.Manifest.SnapshotAt, v.Manifest.Source.ExternalOrigin, v.Manifest.Source.Schema
 	r.Migrations = MigrationSummary{v.Manifest.Migrations.Version, v.Manifest.Migrations.PlanSHA256}
 	r.Keys = v.Manifest.Keys
+	// Backups taken before OPS-15 could record no authority keys. No key
+	// bundle can match an empty identity (export-keys refuses one), so say so
+	// before reading any attestation or target configuration.
+	if v.Manifest.Keys.empty() {
+		return r, refuse("keys", "backup records no authority keys; it cannot be restored")
+	}
 
 	clock.begin("target_configuration")
 	if r.AttestationSHA256, err = o.attestation(v); err != nil {
