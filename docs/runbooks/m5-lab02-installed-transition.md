@@ -3202,6 +3202,23 @@ running node or a revoked `inactive/dead` one with `NRestarts=0` and
 coordinator route ([report](../reports/m5-lab02-mb-2026-11-23.md#why-no-revoke-and-what-each-route-needs))
 and starts again at M-B.1.
 
+**Status (23 November, attempt 2, route R2): STOPPED at R3, no revoke**
+([report](../reports/m5-lab02-mb2-2026-11-23.md)). M-B.1 passed: byte-equal
+to attempt 1 except timestamps. `node-unit-restart.sh` was sent **once**
+(18:22:34Z): `actions=reset-failed,start`, `ended=gate-lost`, `r3 …
+helper_kept=yes verdict=fail`. The agent exited at once with `node agent
+failed: untrusted issued certificate`, and systemd's own restarts left the
+unit `failed/failed` (`NRestarts=5`, last start 18:23:16Z). The likely cause
+(code read, not observed) is the node certificate's 1-hour lifetime
+(`internal/nodepki/pki.go:194`): the agent has been down since 10:14Z, so
+startup's certificate check (`nodeclient/client.go:742`) refuses. So route 2
+cannot pass without certificate recovery, and a revoke cannot reach the
+agent. M5-H7 is **not** spent, there is no stage and no plan, and the
+payload is spent. The next attempt needs a new coordinator route (certificate
+recovery before any revoke, an r4 revision for a failed unit with a CP-only
+revoke, or another reviewed route;
+[report](../reports/m5-lab02-mb2-2026-11-23.md#why-the-agent-cannot-start-the-certificate-has-expired)).
+
 | Step | Action | Pass |
 | --- | --- | --- |
 | M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; no VMM. Anything else: stop |
