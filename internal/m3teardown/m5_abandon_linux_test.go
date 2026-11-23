@@ -131,7 +131,11 @@ func (af *m5AbandonFixture) writeOwner() {
 		w + "/persistent", w + "/persistent-checkpoints", w + "/persistent-disks", w + "/persistent-disks/" + a.Owner, w + "/persistent-ownership"} {
 		f.dir(d, 0o700)
 	}
-	a.OwnershipFileSHA256 = f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+".ownership.json", `{"version":1,"phase":"resume_claimed","revision":2}`+"\n", 0o600)
+	ownership := `{"version":1,"phase":"resume_claimed","revision":2}`
+	if a.Kind == AbandonRetryable {
+		ownership = `{"version":2,"phase":"resume_retryable","revision":3,"retired_attempts":[{"resume":{"operation_id":"` + a.ResumeOp + `"}}]}`
+	}
+	a.OwnershipFileSHA256 = f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+".ownership.json", ownership+"\n", 0o600)
 	a.ManifestSHA256 = f.file(w+"/checkpoint-artifacts/"+a.Checkpoint+"/manifest.json", `{"checkpoint_id":"`+a.Checkpoint+`"}`, 0o600)
 	// The checkpoint's artifacts, in the store and in the capture, as the
 	// manifest binds them (fixture bytes); state.bin is archived.
@@ -150,7 +154,16 @@ func (af *m5AbandonFixture) writeOwner() {
 	f.file(w+"/persistent/"+a.Owner+".started.json", "{}", 0o600)
 	f.file(w+"/persistent-checkpoints/"+a.SuspendOp+".suspend-intent.json", "{}", 0o600)
 	f.file(w+"/persistent-checkpoints/"+a.SuspendOp+".suspended.json", "{}", 0o600)
-	f.file(w+"/persistent-checkpoints/"+a.ResumeOp+".resume-intent.json", "{}", 0o600)
+	// The resume's records, exactly as the shape binds them (W3c: the claim;
+	// W5: the claim, the retirement and the disposal, whose quarantine
+	// directory is left empty by the disposal).
+	for _, r := range a.ResumeRecords {
+		f.dir(w+"/"+filepath.Dir(r), 0o700)
+		f.file(w+"/"+r, `{"operation_id":"`+a.ResumeOp+`"}`, 0o600)
+	}
+	if a.Kind == AbandonRetryable {
+		f.dir(w+"/checkpoint-resume-quarantine", 0o700)
+	}
 	f.file(w+"/persistent-ownership/"+a.Owner+".prepared.json", "{}", 0o600)
 	f.file(w+"/persistent-ownership/"+a.Owner+".launched.json", "{}", 0o600)
 	af.writeJail()
@@ -547,11 +560,11 @@ func TestM5AbandonPlanRefusesMutations(t *testing.T) {
 		{"resume intent missing", func(af *m5AbandonFixture) {
 			os.Remove(af.env.path(af.owner + "/persistent-checkpoints/" + af.a.ResumeOp + ".resume-intent.json"))
 		}, "abandoned shape differs"},
-		{"resume receipt", file("persistent-checkpoints/6985f4241a0e256094551710fd324223.resumed.json", "{}"), "beyond the claim"},
-		{"resume prepared", file("persistent-ownership/6985f4241a0e256094551710fd324223.prepared.json", "{}"), "beyond the claim"},
-		{"resume launched", file("persistent/6985f4241a0e256094551710fd324223.intent.json", "{}"), "beyond the claim"},
-		{"resume disk copy", func(af *m5AbandonFixture) { af.dir(af.owner+"/persistent-disks/"+af.a.ResumeOp, 0o700) }, "beyond the claim"},
-		{"retirement record", file("persistent-checkpoints/bab47c9f9ac7a9340cdb53205c7eb508.retirement.json", "{}"), "beyond the claim"},
+		{"resume receipt", file("persistent-checkpoints/6985f4241a0e256094551710fd324223.resumed.json", "{}"), "beyond the bound shape"},
+		{"resume prepared", file("persistent-ownership/6985f4241a0e256094551710fd324223.prepared.json", "{}"), "beyond the bound shape"},
+		{"resume launched", file("persistent/6985f4241a0e256094551710fd324223.intent.json", "{}"), "beyond the bound shape"},
+		{"resume disk copy", func(af *m5AbandonFixture) { af.dir(af.owner+"/persistent-disks/"+af.a.ResumeOp, 0o700) }, "beyond the bound shape"},
+		{"retirement record", file("persistent-checkpoints/bab47c9f9ac7a9340cdb53205c7eb508.retirement.json", "{}"), "beyond the bound shape"},
 		{"resume route missing", func(af *m5AbandonFixture) { os.Remove(af.env.path(af.ws + "/fleet/" + af.a.ResumeOp + ".json")) }, "abandoned shape differs"},
 		{"quarantine exists", func(af *m5AbandonFixture) { af.dir(labMount()+"/"+af.a.Quarantine, 0o700) }, "quarantine"},
 		{"rest of the workspace not drained", func(af *m5AbandonFixture) { af.host.lab.exceptErr = errors.New("another owner") }, "without the abandoned"},
@@ -661,12 +674,14 @@ func TestM5AbandonInstallationValues(t *testing.T) {
 	a := s.Abandon
 	// Every value as the W3c part 2 evidence printed it (holds-f4post,
 	// ownership-f4post, retire-hash.txt, 2026-11-22T06:58Z).
-	want := AbandonSpec{Name: "w3c-f4", Machine: "62315312a151482320034d9fb3c8988a", Node: "d4d897aca240313ebe2c3c7a0cba4947", MachineGeneration: 2,
+	want := AbandonSpec{Name: "w3c-f4", Kind: AbandonRetiring, Machine: "62315312a151482320034d9fb3c8988a", Node: "d4d897aca240313ebe2c3c7a0cba4947", MachineGeneration: 2,
 		VCPUs: 1, MemoryMiB: 1024, MachineDiskMiB: 3584, Checkpoint: "077b6672858411256e5e3d12f378115d", SuspendOp: "1640cefc0b9b9bdfc23c630397976252",
 		CheckpointMiB: 10944, ResumeOp: "6985f4241a0e256094551710fd324223", Retirement: "bab47c9f9ac7a9340cdb53205c7eb508",
 		RetirementCommandSHA: "8a10fe3acbd785398fa7c56d27ccb0b49aeac27dcb3ee43673860ffe0799166d", Owner: "a65ea46dedfccf296f11b17457b31699",
 		OwnershipFileSHA256: "ef7d12d16f591c7e9c623eba1fe0f45e5e057bf0a5c7636544bed20ccdd5aa10",
 		ManifestSHA256:      "43e2e431d41ab87e83889e2e2111460d56bcc9ab3ade4754f052205ea847ed63", Quarantine: "abandoned-w3c-f4",
+		ResumeRecords: []string{"persistent-checkpoints/6985f4241a0e256094551710fd324223.resume-intent.json"},
+		Policies:      []AbandonPolicy{}, Transition: abandonTransition,
 		// checkpoint-f4post.json, the manifest's artifacts (state.bin
 		// 14668 B c3dd0ec6… is archived, not bound here).
 		Artifacts: map[string]AbandonArtifact{

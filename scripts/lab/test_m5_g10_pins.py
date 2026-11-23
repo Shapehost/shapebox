@@ -36,9 +36,11 @@ RUNBOOK = ROOT / 'docs/runbooks/m5-lab02-installed-transition.md'
 
 # The r4 revision after the M-A refusal (stopped Firecracker jail special
 # files, verified-in-place guest images, the collected node unit, WHAT=replace)
-# was pinned by its pins PR at #550's merge. A later r4 change sets this true
-# again until its own pins PR.
-AWAITING = False
+# was pinned by its pins PR at #550's merge. The M-B revision (the W5 abandon
+# shape w5-i2 of the W2′ install, and the payloads moved to its
+# m5-teardown-20261122 stage and anchors) sets it true again until its own
+# pins PR builds the binary twice from its merge and fills the five rows.
+AWAITING = True
 PLACEHOLDER = '<pinned at merge>'
 G10_MERGE = '065ba612'  # #550's merge: the r4 binary is built from it (M.1)
 TEARDOWN_SHA = 'ac5440b3f53e150ded0c129b09192e1a22ab37a542e15e0abc8f51b5fd50063c'

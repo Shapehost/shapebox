@@ -9,9 +9,10 @@
 # neither has a default. apply takes nothing else: the manifest binds both, and
 # M5-H6(h) is the go-ahead for apply after the plan review. The boot is fixed: the
 # lab filesystem does not survive a reboot, and the tool refuses any other boot.
-# Optional, for both actions: ABANDON=w3c-f4 runs the r4 abandon mode (runbook
-# M-A) instead of the success path; its plan takes only REVOCATION=revoked and
-# DATABASE=drop (the M-A decisions), and its apply must name it again.
+# Optional, for both actions: ABANDON=w5-i2 runs the r4 abandon mode (runbook
+# M-B: the W5-stuck W2′ install) instead of the success path; its plan takes
+# only REVOCATION=revoked and DATABASE=drop (the M-A decisions, kept for M-B),
+# and its apply must name it again. M-A's w3c-f4 is done and refused here.
 set -u
 refuse() { echo "refused: $*"; exit 2; }
 case "${ACTION-}" in
@@ -28,9 +29,9 @@ apply)
 esac
 ABANDON_ARGS=()
 if [ -n "${ABANDON+set}" ]; then
-  [ "$ABANDON" = w3c-f4 ] || refuse 'ABANDON, when prepended, must be w3c-f4 (runbook M-A)'
+  [ "$ABANDON" = w5-i2 ] || refuse 'ABANDON, when prepended, must be w5-i2 (runbook M-B)'
   if [ "$ACTION" = plan ]; then
-    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-A decisions)'
+    [ "$REVOCATION" = revoked ] && [ "$DATABASE" = drop ] || refuse 'ABANDON plan takes only REVOCATION=revoked DATABASE=drop (runbook M-B decisions)'
   fi
   ABANDON_ARGS=(--abandon "$ABANDON")
 fi
@@ -39,9 +40,9 @@ fi
 [ "$(tr A-Z a-z < /sys/class/dmi/id/product_uuid 2>/dev/null)" = cb9d447f-5fc1-4e42-9358-4db0d7925d83 ] || refuse 'not lab02 (SMBIOS UUID)'
 BOOT=d7a1d856-0f6c-4926-9782-064907e41b68
 [ "$(cat /proc/sys/kernel/random/boot_id)" = "$BOOT" ] || refuse 'lab02 is not on the installation boot; stop and escalate (runbook M: after a reboot r4 refuses)'
-T=/opt/agents-cloud-lab/m5-teardown-20261120/teardown-r4/lab-m5-teardown
+T=/opt/agents-cloud-lab/m5-teardown-20261122/teardown-r4/lab-m5-teardown
 # The SHA-256 of lab-m5-teardown built twice from r4's merge commit (runbook M.1).
-TEARDOWN_SHA='ac5440b3f53e150ded0c129b09192e1a22ab37a542e15e0abc8f51b5fd50063c'
+TEARDOWN_SHA='<pinned at merge>'
 [[ $TEARDOWN_SHA =~ ^[0-9a-f]{64}$ ]] || refuse 'teardown binary pin is not filled in (pins PR after the r4 merge)'
 echo "$TEARDOWN_SHA  $T" | sha256sum -c --strict - || refuse 'teardown binary differs from its pin'
 [ "$(stat -c '%u:%a:%h' "$T")" = 0:500:1 ] || refuse 'teardown binary is not root 0500 single-link (send teardown-stage.sh WHAT=binary)'
