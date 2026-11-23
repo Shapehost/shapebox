@@ -89,9 +89,9 @@ def build(root, fake_clock=True, scenario=None, config=None, w3_wall_ms=(2850, 2
                                          'manifest checkpoint_matches=yes sha256=%s created_at=x source_node_generation=%s\n'
                                          'manifest_owner disk_owner_operation_id=%s store_owner_matches=yes\n'
                                          'source_candidates=1\nsource_challenge_id=%s source_provenance_sha256=%s '
-                                         'completed_at=x accepted_at=y lane_helper=%s\n'
+                                         'completed_at=x accepted_at=y lane_helper=%s\nsource_preflight=%s\n'
                                          % (IDS['checkpoint'], IDS['owner'], '0f' * 32, '0e' * 32, IDS['owner'], IDS['source_challenge'],
-                                            'f1' * 32, HELPER_A)),
+                                            'f1' * 32, HELPER_A, '5a' * 32)),
         'handoff_stage_output': write(rec / 'hstage-seal.txt', 'config_valid=true\nvalidate_exit=0\ntarget_node_unit_sha256=%s\n'
                                       'handoff_config_sha256=%s\nhandoff_stage_sealed\n' % (NODE_UNIT_B, '7c' * 32)),
         'handoff_run_output': write(rec / 'handoff-run.txt', 'receipt_stage=completed\nnode_unit_sha256=%s\ntool_exit=0\n' % NODE_UNIT_B),

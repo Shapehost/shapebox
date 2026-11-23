@@ -196,7 +196,7 @@ class W5GoNoGo(Base):
             Path(json.loads(self.b['config'].read_text())['w3_delivery_outputs'][1]).write_text(body)
             rc, _, text = self.drive('run')
             self.assertEqual(rc, 2, text)
-            self.assertIn('is not a measured passing or not-pending delivery', text)
+            self.assertIn('deliver-dispose.txt is not a measured passing or F.5 not-pending delivery', text)
             self.assertEqual(self.ops(), [])
 
     def test_w3_not_pending_outputs_are_measured(self):
@@ -215,6 +215,46 @@ class W5GoNoGo(Base):
         go = json.loads((self.b['work'] / 'r1' / 'steps' / '01-preflight.json').read_text())['w5_go_no_go']
         self.assertEqual(go['w3_delivery_wall_ms'], [3255, 3206])
         self.assertEqual(go['w3_delivery_forms'], ['not_pending', 'not_pending'])
+
+    def test_each_not_pending_form_is_bound_to_its_own_step(self):
+        # #576 review gap: F.4's output may carry only the retirement refusal and F.5's only the disposal one.
+        for first, second, bad in (('disposal', 'disposal', 'deliver-retire.txt is not a measured passing or F.4 not-pending'),
+                                   ('retirement', 'retirement', 'deliver-dispose.txt is not a measured passing or F.5 not-pending'),
+                                   ('disposal', 'retirement', 'deliver-retire.txt is not a measured passing or F.4 not-pending')):
+            self.env()
+            paths = json.loads(self.b['config'].read_text())['w3_delivery_outputs']
+            Path(paths[0]).write_text(not_pending_output(first, wall=3255))
+            Path(paths[1]).write_text(not_pending_output(second, wall=3206))
+            for cmd in ('check', 'run'):
+                rc, _, text = self.drive(cmd)
+                self.assertEqual(rc, 2, text)
+                self.assertIn(bad, text, (first, second))
+            self.assertEqual(self.ops(), [])
+            self.assertFalse(self.b['work'].exists())
+        # One not-pending and one passing output: each in its own step's form.
+        self.env()
+        paths = json.loads(self.b['config'].read_text())['w3_delivery_outputs']
+        Path(paths[1]).write_text(not_pending_output('disposal', wall=3206))
+        self.assertEqual(self.drive('check')[0], 0)
+
+    def test_exactly_the_f4_and_f5_outputs(self):
+        self.env()
+        paths = json.loads(self.b['config'].read_text())['w3_delivery_outputs']
+        extra = str(Path(paths[0]).parent / 'deliver-extra.txt')
+        Path(extra).write_text('delivery_wall_ms=100\nnode_receipt=typed\ndelivery_pass=true\ntool_exit=0\n')
+        for outputs in ([paths[0]], paths + [extra], [paths[0], paths[0]], [paths[0], paths[1] + '/'],
+                        [paths[0], str(Path(paths[1]).parent) + '/./deliver-dispose.txt'], [paths[0], 'deliver-dispose.txt']):
+            self.env(config={'w3_delivery_outputs': outputs})
+            rc, _, text = self.drive('check')
+            self.assertEqual(rc, 2, (outputs, text))
+            self.assertIn('config w3_delivery_outputs must list exactly the F.4 and then the F.5 delivery output', text)
+        # The same output under two names is not two deliveries.
+        self.env()
+        paths = json.loads(self.b['config'].read_text())['w3_delivery_outputs']
+        Path(paths[1]).write_text(Path(paths[0]).read_text())
+        rc, _, text = self.drive('check')
+        self.assertEqual(rc, 2, text)
+        self.assertIn('deliver-dispose.txt is the same output as F.4; each step needs its own delivery', text)
 
     def test_launch_allowance_is_bounded(self):
         for value in (59, 601):
@@ -760,9 +800,23 @@ def not_pending_output(what, wall=3255):
 class W3DeliveryForm(unittest.TestCase):
     def test_pass_and_not_pending_forms(self):
         form = D['w3_delivery_form']
-        self.assertEqual(form('delivery_wall_ms=2000\nnode_receipt=typed\ndelivery_pass=true\ntool_exit=0\n'), 'pass')
-        for what in ('retirement', 'disposal'):
-            self.assertEqual(form(not_pending_output(what)), 'not_pending', what)
+        for step in ('F.4', 'F.5'):
+            self.assertEqual(form('delivery_wall_ms=2000\nnode_receipt=typed\ndelivery_pass=true\ntool_exit=0\n', step), 'pass')
+        self.assertEqual(form(not_pending_output('retirement'), 'F.4'), 'not_pending')
+        self.assertEqual(form(not_pending_output('disposal'), 'F.5'), 'not_pending')
+
+    def test_not_pending_form_is_its_own_steps(self):
+        # #576 review gap: each step's not-pending form carries only that step's refusal.
+        form = D['w3_delivery_form']
+        self.assertIsNone(form(not_pending_output('disposal'), 'F.4'))
+        self.assertIsNone(form(not_pending_output('retirement'), 'F.5'))
+        self.assertEqual(D['W3_STEPS'], (('F.4', D['W3_NOT_PENDING_ERRORS'][0]), ('F.5', D['W3_NOT_PENDING_ERRORS'][1])))
+        self.assertIn(b'retirement', D['W3_STEPS'][0][1])
+        self.assertIn(b'disposal', D['W3_STEPS'][1][1])
+        passing = 'delivery_wall_ms=2000\nnode_receipt=typed\ndelivery_pass=true\ntool_exit=0\n'
+        for step in ('F.3', 'I.2', '', None, 'f.4'):
+            self.assertIsNone(form(passing, step), step)
+            self.assertIsNone(form(not_pending_output('retirement'), step), step)
 
     def test_the_real_w3p_error_hashes(self):
         # error.txt hashes of W3' deliver-retire / deliver-dispose (report PR #575).
@@ -802,7 +856,8 @@ class W3DeliveryForm(unittest.TestCase):
         bad.append(good.replace(hashlib.sha256(D['W3_NOT_PENDING_ERRORS'][0]).hexdigest(), hashlib.sha256(other).hexdigest())
                        .replace(D['W3_NOT_PENDING_ERRORS'][0].decode(), other.decode()))
         for i, text in enumerate(bad):
-            self.assertIsNone(form(text), i)
+            self.assertIsNone(form(text, 'F.4'), i)
+        self.assertEqual(form(good, 'F.4'), 'not_pending')
 
     def test_only_the_f4_f5_refusals_and_only_for_w3_inputs(self):
         # #576 review: the node CLI's other "not pending" refusals (ordinary recovery/cleanup/disposal deliveries)
@@ -813,11 +868,12 @@ class W3DeliveryForm(unittest.TestCase):
             other = ('node agent failed: requested %s is not pending\n' % what).encode()
             text = good.replace(hashlib.sha256(line).hexdigest(), hashlib.sha256(other).hexdigest()).replace(line.decode(), other.decode())
             self.assertIn(other.decode(), text)
-            self.assertIsNone(form(text), what)
+            for step in ('F.4', 'F.5'):
+                self.assertIsNone(form(text, step), what)
         src = DRIVER.read_text()
         self.assertEqual(src.count('w3_delivery_form('), 2, 'definition and recorded_inputs only')
         start = src.index('def recorded_inputs(')
-        call = src.index('form = w3_delivery_form(text)')
+        call = src.index('form = w3_delivery_form(text, step)')
         self.assertTrue(start < call < src.index('\ndef ', start + 1))
 
 

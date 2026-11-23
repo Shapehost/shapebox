@@ -1957,7 +1957,7 @@ recorded values only:
 | `policy_input`, `policy_response` | `$P/policy.json` and `$E/policy.json` of I.1 |
 | `source_selection_output` | E.4's `observe-qualification` `output.txt` (its `source_challenge_id` line; the driver also requires one `checkpoint_store checkpoint=<checkpoint> … layout=fleet` line, `manifest checkpoint_matches=yes` and the owner-matching `manifest_owner` line, and refuses a fail-closed output). After the W3 stop: the resumed window's `qual-e4r/output.txt` ([W3 resume](#w3-resume-from-e4-same-checkpoint-bd04633b)) |
 | `handoff_stage_output`, `handoff_run_output` | H.1's seal and H.2's run `output.txt` (`NODE_UNIT_B`, a completed handoff) |
-| `w3_delivery_outputs` | F.4's and F.5's `deliver` `output.txt`: measured, and each either passing or exactly the W3′ "not pending" form ([delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper); W3′'s `deliver-retire/output.txt` and `deliver-dispose/output.txt`, 3,255 and 3,206 ms) |
+| `w3_delivery_outputs` | exactly two, F.4's then F.5's `deliver` `output.txt` (distinct clean absolute paths, distinct outputs): measured, and each either passing or exactly the W3′ "not pending" form of its own step, F.4 with the retirement refusal and F.5 with the disposal one (REV_S3 step 1b, closing the #576 review gap; [delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper); W3′'s `deliver-retire/output.txt` and `deliver-dispose/output.txt`, 3,255 and 3,206 ms) |
 | `launch_allowance_s` | the W5 approval's value |
 
 Dry run, on the Mac, before W5 (no lab access; fakes only; the fake QGA runner
@@ -3221,7 +3221,7 @@ revoke, or another reviewed route;
 
 | Step | Action | Pass |
 | --- | --- | --- |
-| M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; no VMM. Anything else: stop |
+| M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; the node unit `active/running` with `NRestarts=0` (`observe-runtime.sh` `===UNITS`); no VMM. Anything else: stop |
 | M-B.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): operator re-login if expired, `vmctl user node-revoke` for `4f11d9de…` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later), `revoked.json` (#472). **Never revoke twice**: a resumed M-B starts at M-B.2b |
 | M-B.2b | **Close the CP tunnel** opened for M-B.2, as M-A.2b: kill the supervisor's PID (`supervisor-exit` in its log), `lsof -nP -iTCP:18443 -sTCP:LISTEN`, then `observe-tunnel-closed.sh` (repeat after about 30 s if `/run/user/999` is still present) | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent. No CP API call follows the revoke |
 | M-B.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261122`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
@@ -3235,6 +3235,7 @@ revoke, or another reviewed route;
 | Where | State left | What to do |
 | --- | --- | --- |
 | M-B.1 differs (a new policy, a preparation, a capture-store change the observers name, the ownership file) | nothing changed | stop and report; a new row means someone acted on the install: escalate |
+| M-B.1: the node unit is not `active/running` with `NRestarts=0` (attempts 1 and 2: `failed/failed`) | nothing changed; M5-H7 not spent | stop before M-B.2. **Never revoke**: r4 (`m5NodeUnitAccepted`) accepts only a running node or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`, so with a failed unit both plan forms refuse at M-B.4, revoked or not (#588 review). No `reset-failed`, `start` or `restart` by hand. Diagnose read-only ([node unit failure](#node-unit-failure-during-a-window)) and record the unit's `Result`, `NRestarts` and last start; the next attempt follows the coordinator's recorded route ([attempt-2 route](#m-b-attempt-2-route-step-0) rows, or a later reviewed one) and starts again at M-B.1 |
 | M-B.4 refuses on the policy (`expired` false) | nothing changed | wait until after 12:56:04Z and resend the identical plan once |
 | M-B.4 refuses on the delivery stage | nothing changed | report the printed path; a binding fix is a reviewed PR and a new pins PR, never a lab02 edit; the next attempt restages with `WHAT=replace` |
 | 02 helper close unaccepted, 02q, 03, later steps | as M-A | as M-A |
@@ -3982,24 +3983,24 @@ rows at `d88f2923` (#567's merge): `TOOL_SHA` `a2f00b25…` and the test
 
 | File | SHA-256 |
 | --- | --- |
-| `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `f3be11b79390d514109ca68936d6544e92194b2216058b29b26efd2becf19b89` |
+| `scripts/lab/m5_lab02/observe-qualification.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-ownership.sh` (G5, read-only) | `29d11792c929d8a045f450fdc3b3152ebc7d9a1c68df48c5a157f26563083f48` |
-| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `d469084456ca5e159f8b9e6e7f8cea41afa6bc6d4b29046e720d0993df74fcc3` |
+| `scripts/lab/m5_lab02/observe-runtime.sh` (G5, read-only) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/observe-holds.sh` (G5, read-only) | `e38e15e17d2bde87e15e7a27558c0de0a232dd38a59cf6f5a8c0d709b38b0851` |
-| `scripts/lab/m5_lab02/README.md` (G5) | `87605c5c21b77414b65d67ce6b39f7f4d6711d92cd9040e2e28188e4f9149def` |
-| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `2632fce09f9bbe7ba4183bd09ee205a67d13b8e7f6c544a23a75764be04404ca` |
+| `scripts/lab/m5_lab02/README.md` (G5) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_observe.py` (G5 tests) | `<pinned at merge>` |
 | `scripts/lab/m5_lab02/disk-survey.sh` (M5-H11 sizing survey, read-only) | `2841e365f946753bd7963d3be109bb0333ad3b383e46a93aa3fc26edd44db179` |
 | `scripts/lab/test_m5_lab02_disk_survey.py` (its tests) | `654ae5079329da69625ba42fef63b2be9ca2a6917003cd0abe7c5cf3c0aee4d5` |
 | `scripts/lab/m5_lab02/fault-quota-set.sh` | `d05a6f082767c277d0c20d9b06315b03aee922036b8f88272054cb2335e2623e` |
 | `scripts/lab/m5_lab02/fault-quota-clear.sh` | `7668e5611a87a2640b159ff891f4320bac460cc04b7d036972ded0b75f3f707c` |
 | `scripts/lab/m5_continuity.py` (G8) | `5ca304c1fd8fe20f07df03360da331f645f0438b72e60fb61cc751deb088ba62` |
-| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `4867c2890aac09d576d8ff69ef970c7f02605f195867748d28c5ed976488a1ab` |
-| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `2f5f208438e439cf975efd863111de5e05d0590989f8ccc5799df66c800b8688` |
-| `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `b0a412132dd1cc987b9d56575d0a13e7feb9ae9a9192fdb001ae5401252ae444` |
+| `scripts/lab/m5_transition_chain.py` (G14; pins `deliver.sh` and `observe-qualification.sh` itself) | `<pinned at merge>` |
+| `scripts/lab/test_m5_transition_chain.py` (G14 tests) | `<pinned at merge>` |
+| `scripts/lab/testdata/m5_chain_fakes/fake_lab.py` (G14 dry-run fake; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_qga.py` (G14 dry-run fake; never sent anywhere) | `bb9f20c1cc3d741af51d0bbcf0b978b1f78bac182ce64b5468c0f07a3f28b48b` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_upload.py` (G14 dry-run fake; never sent anywhere) | `4b2ae6fe543dfd2305d6690c990c5e88467d67cc22dd27c56e65ca55e7c05a50` |
 | `scripts/lab/testdata/m5_chain_fakes/fake_vmctl` (G14 dry-run fake; never sent anywhere) | `b4ae63f0dd5576fdb33613cb597b665f1650db49177baaee5cc717b0d3799038` |
-| `scripts/lab/testdata/m5_chain_fakes/make_dry_run.py` (G14 dry-run fake; never sent anywhere) | `7488d65431e1094a5672271227a5ce86785668b033aa15ddfa104144d0cf218b` |
+| `scripts/lab/testdata/m5_chain_fakes/make_dry_run.py` (G14 dry-run fake; never sent anywhere) | `<pinned at merge>` |
 | `scripts/lab/m5_manifest_compare.py` (G11a; B.2 compare, read-only) | `ae2a82ed9deda17d38ba6435fb033620a7b20a662c12d0eabebe6d03cc9fb65a` |
 | `scripts/lab/test_m5_manifest_compare.py` (G11a tests) | `25c539c6362c3fb8493f8d2c177c48eba1fe6c48da0d0e2911cc737aed113757` |
 | `scripts/lab/m5_lab02/release-verify.sh` (G11a; B.2 release verify on lab02) | `b85adbe6156211c7528eafbb84ec500e853a307e7e7fd2ee0225a0ef74f5bc16` |
@@ -6392,13 +6393,15 @@ nothing that W2″ uses.
   - the G4 fault payloads, the G8 continuity probe, G19 parent capacity and
     the G18 cancel paths;
   - the G16 minimal payloads and the G11a release verify;
-  - the G5 observers other than `observe-qualification.sh` (and
-    `observe-runtime.sh`, which stays unchanged: the node-unit diagnosis is
-    #594's separate `node-journal.sh`);
+  - the G5 observers other than `observe-qualification.sh` and
+    `observe-runtime.sh` (which changes only by step 1b's fold-ins, item 6 of
+    the [G5 change](#rev_s3-g5-change-the-preflight-digest-print); the
+    node-unit diagnosis is #594's separate `node-journal.sh`);
   - the fresh-cycle and loopback tables.
 
   The G14 driver changes only in its embedded `OBSERVE_QUALIFICATION_SHA256`
-  ([G5 change](#rev_s3-g5-change-the-preflight-digest-print)). Its
+  and step 1b's W3 binding fold-in
+  ([G5 change](#rev_s3-g5-change-the-preflight-digest-print), items 3 and 6). Its
   `DELIVER_SHA256` `7e20b288…` is unchanged.
 - **Not reused**, because everything of the W2′ install is gone after M-B:
   - the node identity `4f11d9de…`;
@@ -6493,8 +6496,10 @@ a W2′ value):
 
 **The pins PR** (after the re-pin PR merges) fills, from the merged bytes:
 - the two G3 rows (the tool's row is the new `TOOL_SHA`);
-- the G5 rows of step 1b (`observe-qualification.sh`, its test, the README);
-- the G14 driver row and its test row;
+- the G5 rows of step 1b (`observe-qualification.sh`, `observe-runtime.sh`,
+  their test, the README), unless step 1b's own pins PR filled them first;
+- the G14 driver row, its test row and the two fake rows (`fake_lab.py`,
+  `make_dry_run.py`), likewise;
 - `G11B_FILES`, with the merges named;
 - `AWAITING_PINS`, emptied.
 
@@ -6560,7 +6565,10 @@ what W5 hit. Step 1b is therefore this change:
      10 captures, so this matters only when retention stalls, which is
      exactly when the print is needed. The PR raises the cap (for example to
      320) and adds a test with 48 accepted captures and a selected source that
-     checks no line is truncated.
+     checks no line is truncated. **As built:** the cap is 320; the worst case
+     tested (72 accepted captures, 48 printed, every one with both digests, a
+     prepended-owner fleet selection and three retention events) prints 269
+     lines, so 51 are left.
 2. **No node exit print here: PR #594 covers it.** The node-unit diagnosis
    that M-B route 1 and the
    [node unit failure](#node-unit-failure-during-a-window) stop need is
@@ -6569,8 +6577,8 @@ what W5 hit. Step 1b is therefore this change:
    the node, helper, CP and network units (`Result`, `ExecMainCode`/`Status`,
    `NRestarts`, timestamps), the windowed and redacted journals, kernel
    OOM/trap lines, and, with `CHALLENGE`, the smoke receipt's fields.
-   `observe-runtime.sh` does not change, and no `===NODE-EXIT` section is
-   added.
+   No `===NODE-EXIT` section is added; `observe-runtime.sh` changes only by
+   the fold-ins of item 6.
 3. **`m5_transition_chain.py`.** Only `OBSERVE_QUALIFICATION_SHA256` changes,
    to the new bytes, and `test_m5_transition_chain.py`'s pin test follows it.
    If `scripts/lab/testdata/m5_chain_fakes/` embeds `observe-qualification.sh`
@@ -6584,9 +6592,40 @@ what W5 hit. Step 1b is therefore this change:
    - 48 accepted captures with a selected source, nothing truncated;
    - golden output of every existing line unchanged;
    - the README row.
-5. **Pins** with step 6b's pins PR (`AWAITING_PINS` until then). It is
-   required before **W3″** (E.4 records the source digest), and in any case
-   before W4″.
+5. **Pins** with step 1b's own pins PR, or step 6b's if that comes first
+   (`AWAITING_PINS` until then). It is required before **W3″** (E.4 records
+   the source digest), and in any case before W4″.
+6. **Fold-ins in the same pin round** (no lab02 behaviour that any window
+   relied on changes):
+   - `observe-runtime.sh`: each per-event `resume_event` line prints `stage`,
+     `class` and `outcome` only as the frozen enums the #564 summary uses
+     (`STAGES`, `CLASSES`, `OUTCOMES`), any other value as `<unlisted>`. Journal
+     output is split at `\n` only (not U+2028, U+2029, U+0085 or the other
+     `str.splitlines()` breaks), and an event is a whole message: the log
+     date and time, then the helper's JSON object or the node's
+     `INFO helper_call …` record, never one embedded in another message. So
+     an event with a raw U+0085 in its JSON is counted once, and a forged
+     entry after a separator inside another message is not counted.
+   - The G14 driver: `w3_delivery_outputs` is exactly two outputs, F.4's then
+     F.5's (distinct clean absolute paths, distinct outputs), and each W3′
+     "not pending" form must carry its own step's refusal: F.4 the retirement
+     one, F.5 the disposal one (the #576 review gap).
+   - This runbook: M-B.1's pass row names the node unit state, and a stop
+     row covers a node unit that is not `active/running` (the #588 review
+     gap; #593 and #605 did not add it).
+
+   **Implemented (step 1b PR).** Eight rows are `<pinned at merge>` and in
+   `AWAITING_PINS`: `observe-qualification.sh`, `observe-runtime.sh`, the
+   README, `test_m5_lab02_observe.py`, the driver, its test, `fake_lab.py`
+   and `make_dry_run.py` (the two fakes gain the new lines). The driver's
+   embedded `OBSERVE_QUALIFICATION_SHA256` is the new payload's hash, and
+   `test_m5_g11b_pins.py` binds it to the file while the row awaits its pin
+   and to the row once filled. The #564 differential (every
+   `test_m5_lab02_observe.py` send of either payload also run against the
+   base payloads, with the same fixture) compared 166 sends: with the new
+   lines removed, every `observe-qualification.sh` output equals the base's,
+   and only the four fold-in tests' `observe-runtime.sh` outputs differ, in
+   the intended lines only.
 
 ### W5″ precondition: preflight digest equality before I.2
 

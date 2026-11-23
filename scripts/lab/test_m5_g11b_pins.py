@@ -84,7 +84,19 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # The W4 delivery revision (#576, daemon workers versus the wrapper, 22 November) changed the G14
 # driver (W3' "not pending" outputs count as measured) and its tests; its pins PR filled the two rows
 # at #576's merge 91c85830, so the set is empty again.
-AWAITING_PINS = frozenset()
+# REV_S3 step 1b (the preflight digest print, the retention line, the 320-line cap, and the fold-ins: the
+# per-event enums and '\n'-only journal entries of observe-runtime.sh, the driver's W3 F.4/F.5 binding)
+# changes these eight files; its pins PR (or step 6b's) fills them at its merge and empties the set again.
+AWAITING_PINS = frozenset((
+    'scripts/lab/m5_lab02/observe-qualification.sh',
+    'scripts/lab/m5_lab02/observe-runtime.sh',
+    'scripts/lab/m5_lab02/README.md',
+    'scripts/lab/test_m5_lab02_observe.py',
+    'scripts/lab/m5_transition_chain.py',
+    'scripts/lab/test_m5_transition_chain.py',
+    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py',
+    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py',
+))
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
@@ -241,13 +253,18 @@ class G11bPins(unittest.TestCase):
 
     def test_driver_embedded_pins_equal_the_payload_rows(self):
         # The G14 driver hashes these payloads at preflight against its own constants:
-        # with no placeholder left they must be exactly the table's rows.
+        # once filled they must be exactly the table's rows; while a payload row awaits its
+        # pin (AWAITING_PINS), exactly the committed payload's bytes, which its pins PR copies.
         driver = (ROOT / 'scripts/lab/m5_transition_chain.py').read_text()
         rows = pin_rows(self.text)
         for const, path in (('OBSERVE_QUALIFICATION_SHA256', 'scripts/lab/m5_lab02/observe-qualification.sh'),
                             ('DELIVER_SHA256', 'scripts/lab/m5_lab02/deliver.sh')):
             found = re.findall(r"^%s = '([0-9a-f]{64})'$" % const, driver, re.M)
-            self.assertEqual(found, [rows[path]], const)
+            if path in AWAITING_PINS:
+                self.assertEqual(rows[path], PLACEHOLDER, path)
+                self.assertEqual(found, [hashlib.sha256((ROOT / path).read_bytes()).hexdigest()], const)
+            else:
+                self.assertEqual(found, [rows[path]], const)
 
     def test_a_changed_file_byte_fails(self):
         with tempfile.TemporaryDirectory() as tmp:
