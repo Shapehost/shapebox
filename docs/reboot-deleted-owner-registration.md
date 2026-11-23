@@ -149,7 +149,7 @@ are absent: they died with the old boot, and the collection result already asser
 ### 1.3 Interrupted and substituted states (all refuse)
 
 New typed reasons, as constants beside `RecoveryRefusalDeletedOwnerHistory`
-(**#598** `reboot_inventory.go:31-38`):
+(**#598** `reboot_inventory.go:31-39`):
 
 | State | How it arises | Reason |
 |---|---|---|
@@ -304,7 +304,11 @@ owners do occur: a machine that once suspended and resumed, then was deleted, ha
 retired checkpoints. Registering them needs the delete closure composed with those
 adapters' terminal closures and the CP's checkpoint rows, which is a separate review.
 The retained-peer delete path already refuses any owner with a checkpoint projection
-(`retained_peer_linux.go:49-51`), so it is wholly inside v1.
+(`retained_peer_linux.go:49-51`), so its host shape is wholly inside v1. The CP side
+still applies §2.2 items 4–5: a retained peer serves a *historical* generation
+(`historicalGenerationAllowed`, `internal/localhelper/runtime_retained_peer.go:42`),
+so its deleted owner registers only when that generation is the registration's
+`OldGenerationSHA256`. Otherwise it refuses (`deleted_owner_generation`).
 
 ## 3. Storage-only collection variant
 
@@ -396,6 +400,13 @@ as immutable as the 0063 collection rows that bind it.
 Update `migrations/reboot_fence_completeness_integration_test.go:39-42` for the new
 column.
 
+**Number.** `0068` is the newest file at this base. No branch or open PR (#587, #591,
+#596, #598, #600 at review time) adds a `0069` file. Two other planned migrations are
+unnumbered and would also take the next free number: the multi-generation contract's
+§5.1 migration (step 7), and any schema for cancelling expired-certificate recovery
+tickets (`docs/operator/known-gaps.md:36`). Whichever merges second renumbers; the
+number here is not a reservation.
+
 ### 3.5 Executor changes and crash midpoints
 
 The helper executor is the existing version 2 path (`reboot_collection_linux.go`). It
@@ -408,6 +419,24 @@ keys several decisions on `c.Version == 2`, meaning "cleaned":
 `rebootCollectionCleanedProof` (`:380`) returns `ErrRecoveryRequired` unless
 `CleanedOwner != nil`. The CP has the same pattern at
 `internal/machines/reboot_collection.go:509-514` and `:599-608`.
+
+The complete list of sites that read "version 2" as "cleaned owner", at this base:
+
+| Site | Today, for a v2 command without `CleanedOwner` |
+|---|---|
+| host `reboot_collection.go:273-277` (`ValidFor` case 2) | refuses (`b == nil`) |
+| host `reboot_collection.go:270` (`ValidFor` case 1) and `:310-330` (`version3VariantValid`) | do not look at `DeletedOwner` at all, so each must refuse it explicitly |
+| host `reboot_collection_linux.go:109`, `:152` | registry and root-fence creation allowed (wanted for `DeletedOwner` too) |
+| host `reboot_collection_linux.go:175-183` | calls the cleaned proof, which refuses (`:381`) |
+| host `reboot_collection_linux.go:349` | nil-guarded on both sides, so the owner/cleanup comparison is skipped; the same-machine check at `:346` still refuses a second collection of the machine |
+| CP `reboot_collection.go:509-514` | refuses (`:510` nil check) |
+| CP `reboot_collection.go:600-608` | **dereferences `c.CleanedOwner.CleanupOperationID` at `:608` with no nil check** |
+| CP `reboot_cleaned_owner.go:226` | admission builds every v2 command as a cleaned owner |
+
+Today `:608` is unreachable for such a command: `CompleteRebootCollection` runs the
+preconditions (`:587`) first, and `:510` refuses. Once `:509` branches on the variant
+and `:600` does not, a `DeletedOwner` completion **panics at `:608`**. That is the
+one crash; every host site fails closed.
 
 Every such site must branch on the **variant**:
 
@@ -458,7 +487,8 @@ Facts:
   (`internal/machines/observability.go:141`) and the M5 abandon report. So a
   NULL `disk_released_at` on a released row counts nothing today.
 - Two authority rules key on `disk_released_at IS NOT NULL`:
-  - the cleaned-owner reservation predicate (`reboot_cleaned_owner.go:39`, 0067 trigger);
+  - the cleaned-owner reservation predicates (`reboot_cleaned_owner.go:39` at registration,
+    `:132` at collection, and the 0067 trigger);
   - the 0063 constraint that a storage-release receipt needs it.
 - The deleted machine's bytes on the host are already gone: `DisksRemoved = true`,
   proved absent before the receipt (§1.1). What remains is history files, which no CP
@@ -616,14 +646,15 @@ What matters is that step 1 leaves the deleted owner in a shape step 3 can colle
 - The deleted owner's prepared ownerships stay, and they bind pool records
   (#592 R13). Registration therefore needs the pool records **or** their tombstones.
   That works today: the network adapter is unchanged.
-- **Collection refuses any owner with a root-level pool node** (`reboot_collection.go:221-226`).
+- **Collection refuses any owner with a root-level pool node** (`reboot_collection.go:222-230`).
   A restricted deleted owner is collectable only after #592 has tombstoned every
   allocation (T4). Tombstones live under `fleet/<O>/persistent-network-released/`, so
   they are collected with the owner.
-- **Decision C.** #592's keep rules 2 (two newest per owner) and 3 (16 newest per node)
-  would pin a deleted owner's newest allocations **forever**, because a deleted owner
-  never launches again. Without a change, every restricted deleted owner is
-  registrable but never collectable. Proposed amendment to #592: when the owner holds a
+- **Decision C.** #592's keep rule 2 (two newest per owner) would pin a deleted
+  owner's two newest allocations **forever**, because a deleted owner never launches
+  again. Rule 3 (16 newest per node) pins them until 16 newer allocations exist on the
+  node, which on a quiet node may be never. Without a change, every restricted deleted
+  owner is registrable but never collectable. Proposed amendment to #592: when the owner holds a
   valid completed delete pair (§1.2), rules 2 and 3 do not apply to its allocations.
   Rule 1 (24 h age from the D3 terminal record), rule 4 (fences) and rule 5 (caps)
   stay. D1–D6 are unchanged; for a deleted owner, D3 is the members' `stopped.json`.
@@ -701,9 +732,10 @@ in either order.
 - **Step 6 untouched.** `checkpoint-transition-deletions` is a different family, written
   by transition cleanup. It stays refused with `transition_history_cross_generation`
   (**#598** walk order: the transition check precedes the deletions check). The
-  `CleanedTransition` variant and its migration are unaffected. This design's migration
-  only widens the one-authority CHECK. When step 6 adds a fourth authority, it widens it
-  again.
+  `CleanedTransition` variant is unaffected. The contract's one migration (§5.1, step 7)
+  does not touch `machine_reboot_collections`. This design's migration only widens the
+  one-authority CHECK. If step 6 persists cleaned-transition collections through a new
+  authority column, it widens the CHECK again.
 
 ## 9. Implementation outline (for the separate PRs)
 
