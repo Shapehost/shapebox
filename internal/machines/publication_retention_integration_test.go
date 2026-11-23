@@ -404,3 +404,86 @@ func TestPublicationTombstoneExcludedFromRecoveryArtifacts(t *testing.T) {
 		t.Fatal("revoked tombstone still excluded", set)
 	}
 }
+
+// SEC-56: delete-revoke refuses an unknown publication id, or another
+// project's, exactly like GetPublicationTombstone (403 unauthorized), even
+// when the caller's project has publication quota rows. A publication of the
+// caller's project without a live tombstone stays a state conflict (409).
+func TestPublicationDeleteRevokeUnknownOrForeignIDAnswersLikeUnknown(t *testing.T) {
+	s, db, ctx, _, _, p, _ := publicationRestoreFixture(t)
+	// The foreign owner's project has machine and publication quota, so its
+	// quota locks succeed and only the ownership check can refuse.
+	if e := s.ConfigureQuota(ctx, "admin", "foreign-project", Quota{Pool: "lab", Machines: 1, VCPUs: 1, MemoryMiB: 512, DiskMiB: 512}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "foreign-project", PublicationQuota{RemoteMiB: 1024, PendingLimit: 1}); e != nil {
+		t.Fatal(e)
+	}
+	ghost := strings.Repeat("d", 32)
+	revokes := func() int {
+		t.Helper()
+		var n int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM operations WHERE action='snapshot.publication.delete.revoke'`).Scan(&n); e != nil {
+			t.Fatal(e)
+		}
+		return n
+	}
+	refused := func(when string) {
+		t.Helper()
+		for _, c := range []struct{ name, actor, project, publication string }{
+			{"project owner/own-ghost", "operator", "project", ghost},
+			{"foreign owner/cross-real", "foreign", "foreign-project", p.ID},
+			{"foreign owner/cross-ghost", "foreign", "foreign-project", ghost},
+			{"viewer/own-real", "viewer", "project", p.ID},
+			{"non-member/real", "foreign", "project", p.ID},
+		} {
+			if _, _, e := s.RevokePublicationTombstone(ctx, c.actor, c.project, c.publication, "probe-"+when); !errors.Is(e, ErrUnauthorized) {
+				t.Errorf("%s: %s delete-revoke: %v, want ErrUnauthorized", when, c.name, e)
+			}
+			if c.actor == "viewer" {
+				continue // read membership: the retention read is allowed
+			}
+			if _, e := s.GetPublicationTombstone(ctx, c.actor, c.project, c.publication); !errors.Is(e, ErrUnauthorized) {
+				t.Errorf("%s: %s retention read: %v, want ErrUnauthorized", when, c.name, e)
+			}
+		}
+	}
+	// Own real publication, never tombstoned: a state conflict.
+	if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "own-not-live"); !errors.Is(e, ErrConflict) {
+		t.Fatal("own publication without a tombstone", e)
+	}
+	refused("no tombstone")
+	tomb, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete", time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	// A live tombstone on the real id changes nothing for a foreign caller,
+	// and a refused revoke leaves it live.
+	refused("live tombstone")
+	if v, e := s.GetPublicationTombstone(ctx, "operator", "project", p.ID); e != nil || v == nil || v.OperationID != tomb.OperationID || v.RevokedAt != nil {
+		t.Fatal("refused revoke changed the tombstone", v, e)
+	}
+	if n := revokes(); n != 0 {
+		t.Fatal("refused revokes recorded operations", n)
+	}
+	r, replay, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo")
+	if e != nil || replay || r.RevokedAt == nil {
+		t.Fatal("own revoke", r, e)
+	}
+	if again, replay, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo"); e != nil || !replay || again.RevokeOperationID != r.RevokeOperationID {
+		t.Fatal("own revoke replay", again, e)
+	}
+	// Ownership is checked before the idempotency record: reusing the key for
+	// an unknown id answers like an unknown id, not as a changed replay.
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", ghost, "undo"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("key reused for an unknown id", e)
+	}
+	// Own real publication whose tombstone is revoked (none live): conflict.
+	if _, _, e = s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo-again"); !errors.Is(e, ErrConflict) {
+		t.Fatal("own publication without a live tombstone", e)
+	}
+	refused("revoked tombstone")
+	if n := revokes(); n != 1 {
+		t.Fatal("revoke operations", n)
+	}
+}
