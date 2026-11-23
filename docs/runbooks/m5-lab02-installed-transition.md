@@ -6217,7 +6217,7 @@ coordinator's decision, recorded verbatim in the M-B report.
 | --- | --- | --- |
 | R1 | **Route 1: diagnose read-only.** After PR #594 (`scripts/lab/m5_lab02/node-journal.sh`, `docs/m5-node-renewal-crash.md`) and its pins PR have merged, send `node-journal.sh` **once**, as #594's runbook section says, with `SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd`. The window can be attempt 2's M-B.1 | QGA exit 0 and `complete=yes`. #594's §5 table maps the output to H1–H5. Never act on the output in the same send |
 | R2 | **Coordinator decision row (not automatic).** If the output confirms **H1** (`agent_failed … qualification smoke failed; retained receipt requires recovery`, the start-limit line `Start request repeated too quickly` with the unit `failed/failed` `Result=exit-code` `NRestarts=6`, `receipt … success=no`; systemd keeps `exit-code` when an automatic restart hits the start limit, so `start-limit-hit` is not expected; corrected by coordinator decision after the [node-journal report](../reports/m5-lab02-node-journal-2026-11-23.md), which observed exactly this) **and** challenge `0aff1a8e…` has expired (it expired at 10:17:44Z), the coordinator-chosen route is route 2: a **reviewed** payload runs `systemctl reset-failed agents-cloud-node.service` and `systemctl start agents-cloud-node.service`, once, and prints the unit state. Under H1 the agent checks the expiry before the retained receipt (`qualification.go:204` before `:224`), so it should stay up, deferred | the coordinator's written choice, quoted in the report. Any other hypothesis, `complete=no`, or a challenge that is not expired: no route 2; escalate (route 3, an r4 revision that accepts a `failed` unit with a CP-only revoke, or another reviewed route) |
-| R3 | **Route 2 payload** `scripts/lab/m5_lab02/node-unit-restart.sh` ([section](#node-unit-reset-failed-and-start-m-b-attempt-2-route-2-23-november)), pinned like any lab02 payload (its pins PR merged, `shasum` = its row), **sent once** in the attempt-2 window after M-B.1 passed, with `BOOT_ID=d7a1d856-0f6c-4926-9782-064907e41b68`. It refuses unless the unit is exactly `failed/failed`, then runs one `reset-failed` and one `start` and observes for at most 120 s. Never resent, under this or another name | QGA exit 0, `complete=yes`, `actions=reset-failed,start`, `ended=gate-met`, and `r3 … verdict=pass`: `active/running`, `NRestarts=0`, `Result=success`, and at least two deferred heartbeat lines (`Heartbeat accepted; qualification unavailable or awaiting recovery …`, about 30 s apart, at least 20 s) with no new `node agent failed` line, all confirmed against the printed `final unit=` and journal lines. Anything else (a `refused:` or `stopped:` line, `gate-lost`, `deadline`, `complete=no`): stop per the section's stop table; **never revoke** a unit that is not running, never a second reset or start |
+| R3 | **Route 2 payload** `scripts/lab/m5_lab02/node-unit-restart.sh` ([section](#node-unit-reset-failed-and-start-m-b-attempt-2-route-2-23-november)), pinned like any lab02 payload (its pins PR merged, `shasum` = its row), **sent once** in the attempt-2 window after M-B.1 passed, with `BOOT_ID=d7a1d856-0f6c-4926-9782-064907e41b68`. It refuses unless the unit is exactly `failed/failed` and the helper (read only; the node unit `Requires=` it) is `active/running`. Then it runs one `reset-failed` and one `start` and observes for at most 120 s. Never resent, under this or another name | QGA exit 0, `complete=yes`, `actions=reset-failed,start`, `ended=gate-met`, and `r3 … helper_kept=yes verdict=pass`: `active/running`, `NRestarts=0`, `Result=success`, and at least two deferred heartbeat lines (`Heartbeat accepted; qualification unavailable or awaiting recovery …`, about 30 s apart, at least 20 s) with no new `node agent failed` line, all confirmed against the printed `final unit=` and journal lines. Anything else (a `refused:` or `stopped:` line, `gate-lost`, `deadline`, `complete=no`): stop per the section's stop table; **never revoke** a unit that is not running, never a second reset or start |
 | R4 | **Revoke while it runs:** M-B.2 at once, in the same window, then M-B.2b onward unchanged | M-B.2's pass row: node `Revoked`, the unit `inactive/dead` (exit 77 or collected), `NRestarts=0`, `revoked.json`. If the agent failed again before `node_revoked`, the revoke is spent: stop and escalate |
 
 Route 2 only helps if the agent stays up until `node_revoked`. A crash loop
@@ -6906,7 +6906,12 @@ running node at once after it.
   1. `systemctl show agents-cloud-node.service`. Unless it is exactly
      `ActiveState=failed SubState=failed`, it prints `refused: the node unit is
      not exactly failed/failed …; nothing changed` and exits 2 with
-     `actions=none`.
+     `actions=none`. Then `systemctl show agents-cloud-helper.service`, read
+     only (`helper_before` line). The node unit has
+     `Requires=agents-cloud-helper.service`, so a `start` would also start a
+     stopped helper. Unless the helper is `active/running` with a main PID, it
+     prints `refused: the helper unit is not active/running …; nothing
+     changed` and exits 2 with `actions=none` (review of #603).
   2. `systemctl reset-failed agents-cloud-node.service`, once. Unless that
      returns 0 and leaves the unit `inactive/dead` with `NRestarts=0`, it
      prints `stopped: …; not started` and exits 3 (`actions=reset-failed`).
@@ -6917,14 +6922,16 @@ running node at once after it.
      can no longer be met (`ended=gate-lost`: a `node agent failed` line, a
      `Main process exited` line, a revocation line, `NRestarts>0`, or the
      unit not active), or at 120 s (`ended=deadline`).
-  5. Prints the final `systemctl show`, the node journal lines since step 2,
+  5. Prints the final `systemctl show` of the node unit, then of the helper
+     (`helper_final`, read only), the node journal lines since step 2,
      redacted by node-journal.sh's own block (byte for byte, checked by the
      tests) and bounded (first 150 and last 50 lines), a summary (deferred
      and plain heartbeat lines, `agent_failed`, exits, results, restart
      counter, start limit), then one `r3` line, `ended=`, `actions=` and
      `complete=yes|no` last.
-- **Never:** another unit (it names only `agents-cloud-node.service`; the
-  helper is not read or touched), a revoke, `qualification-recover`, the node
+- **Never:** an action on another unit (it acts only on
+  `agents-cloud-node.service`; the helper is only read, twice, with
+  `systemctl show`), a revoke, `qualification-recover`, the node
   agent binary, a second reset or start, or a restart loop. A second send
   finds the unit no longer `failed/failed` and refuses. If the agent fails
   again, only systemd's own `Restart=on-failure` acts.
@@ -6932,15 +6939,19 @@ running node at once after it.
 **The `r3` line.**
 
 ```
-r3 active_state=… sub_state=… nrestarts=… result=… main_pids=… heartbeat_deferred=N deferred_from=node-agent[PID] deferred_span_s=S heartbeat_accepted=N agent_failed=N exits=N revoked=N verdict=pass|fail
+r3 active_state=… sub_state=… nrestarts=… result=… main_pids=… heartbeat_deferred=N deferred_from=node-agent[PID] deferred_span_s=S heartbeat_accepted=N agent_failed=N exits=N revoked=N helper_kept=yes|no verdict=pass|fail
 ```
 
 `verdict=pass` means all of: `active/running`, `NRestarts=0`,
 `Result=success`, one main PID over every read (the final one included), at
 least two deferred heartbeat lines (`Heartbeat accepted; qualification
 unavailable or awaiting recovery …`), all from `node-agent[<that PID>]`, whose
-first and last are at least 20 s apart (the agent's loop is about 30 s), and
-no `node agent failed`, exit or revocation line. The operator judges R3 from
+first and last are at least 20 s apart (the agent's loop is about 30 s), no
+`node agent failed`, exit or revocation line, and `helper_kept=yes`: the
+helper is still `active/running` with the `MainPID` and `InvocationID` of its
+`helper_before` line. The observation deadline uses the monotonic clock. The
+journal's `--since` is the wall clock: a clock step can only drop lines or add
+lines of other processes, and both fail the gate. The operator judges R3 from
 the printed lines; the verdict is the payload's own reading of the same lines.
 
 **Send** (route 2, the attempt-2 window, after M-B.1 passed and before M-B.2).
@@ -6971,8 +6982,9 @@ the printed lines; the verdict is the payload's own reading of the same lines.
   All are listed in the window's `evidence-sha256.txt`.
 
 **Pass (R3).** QGA `exitcode` 0, `complete=yes`, `actions=reset-failed,start`,
-`ended=gate-met`, and an `r3 … verdict=pass` line whose values the operator
-confirms against the printed `final unit=` line and journal lines. Then R4:
+`ended=gate-met`, and an `r3 … helper_kept=yes verdict=pass` line whose
+values the operator confirms against the printed `final unit=`,
+`helper_before`/`helper_final` and journal lines. Then R4:
 M-B.2 **at once**, in the same window.
 
 **Stops (route 2):**
@@ -6981,8 +6993,9 @@ M-B.2 **at once**, in the same window.
 | --- | --- | --- |
 | `refused: BOOT_ID …`, `run as root`, `not lab02 …`, `not the boot …` | nothing changed | stop and report; a different boot voids the M-B.1 observations: escalate |
 | `refused: the node unit is not exactly failed/failed …` (exit 2, `actions=none`) | nothing changed | stop and report the `before` line. Never send again, and never revoke on it: someone or something acted on the unit, so escalate |
+| `refused: the helper unit is not active/running …` (exit 2, `actions=none`) | nothing changed; the node unit is still `failed/failed` | stop and report the `helper_before` line. Never start the helper or resend: M-B.1 saw it running, so something changed. Escalate |
 | `stopped: reset-failed did not succeed` or `stopped: the unit is not inactive/dead …` (exit 3, `actions=reset-failed`) | reset attempted, not started; the unit may be `inactive/dead` | stop. No start by hand, no resend, no revoke. Escalate (route 3) |
-| `ended=gate-lost` or `ended=deadline`, `verdict=fail`, or `complete=no` (exit 0 or 4) | the unit was started once; systemd may be restarting it on its own | stop. **Never revoke** a unit that has not passed R3; no second reset or start. Report the `r3`, `sample` and journal lines; escalate (route 3, or a fix to the cause) |
+| `ended=gate-lost` or `ended=deadline`, `verdict=fail` (including `helper_kept=no`), or `complete=no` (exit 0 or 4) | the unit was started once; systemd may be restarting it on its own | stop. **Never revoke** a unit that has not passed R3; no second reset or start. Report the `r3`, `sample` and journal lines; escalate (route 3, or a fix to the cause) |
 | QGA did not return or exited otherwise | unknown | stop; a read-only observation (`node-journal.sh` is spent; a new reviewed read) needs its own decision |
 
 ### Pins of the node unit restart payload

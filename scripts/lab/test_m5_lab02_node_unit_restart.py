@@ -19,6 +19,11 @@ redaction of planted secrets (node-journal's planted lines, fixed and fuzzed),
 the output bounds and failed reads. The pin rows of the runbook section are
 checked by test_m5_node_unit_restart_pins.py, a separate file, so filling them
 changes neither pinned file.
+
+Review of #603: the node unit Requires= the helper, so a start would start a
+stopped helper; the payload reads the helper (show only) and refuses unless it
+is active/running, reads it again at the end, and the verdict needs the same
+helper MainPID and InvocationID. The fake systemctl keeps a state per unit.
 """
 import ast
 import json
@@ -41,6 +46,7 @@ LAB02_BOOT = 'd7a1d856-0f6c-4926-9782-064907e41b68'
 PATH_RE = re.compile(r'(?<![\w.$/-])/(?:etc|opt|var|sys|proc|run)(?=/)')
 SECRET = 'SECRET-MATERIAL-9c4d'
 UNIT = 'agents-cloud-node.service'
+HELPER = 'agents-cloud-helper.service'
 DEFERRED = 'Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation'
 FAILED = 'qualification smoke failed; retained receipt requires recovery'
 REDACTION = '# ---------- redaction ----------\n'
@@ -54,6 +60,9 @@ FAILED_STATE = {'Id': UNIT, 'LoadState': 'loaded', 'ActiveState': 'failed', 'Sub
 RESET_STATE = dict(FAILED_STATE, ActiveState='inactive', SubState='dead', Result='success', NRestarts='0')
 RUNNING_STATE = dict(RESET_STATE, ActiveState='active', SubState='running', ExecMainPID='250001', MainPID='250001',
                      ExecMainCode='0', ExecMainStatus='0', ExecMainStartTimestamp='Mon 2026-11-23 16:00:01 UTC')
+HELPER_STATE = {'Id': HELPER, 'LoadState': 'loaded', 'ActiveState': 'active', 'SubState': 'running', 'Result': 'success',
+                'MainPID': '232318', 'NRestarts': '0', 'InvocationID': 'b' * 32}
+HELPER_PROPS = 'Id,LoadState,ActiveState,SubState,Result,MainPID,NRestarts,InvocationID'
 
 
 def payload_text():
@@ -113,12 +122,19 @@ class Text(unittest.TestCase):
 
     def test_only_the_node_unit_and_only_two_actions(self):
         text = payload_text()
-        self.assertEqual(sorted(set(re.findall(r'agents-cloud-[a-z0-9-]+\.service', text))), [UNIT])
-        self.assertNotIn('agents-cloud-helper', text)
+        self.assertEqual(sorted(set(re.findall(r'agents-cloud-[a-z0-9-]+\.service', text))), [HELPER, UNIT])
         body = python_body()
+        # The helper is named once and only ever read: two show() calls, never act() or journalctl.
+        self.assertEqual(body.count('agents-cloud-helper'), 1)
+        self.assertEqual(body.count("HELPER = 'agents-cloud-helper.service'"), 1)
+        self.assertEqual(re.findall(r'\bHELPER\b(?!_)[^\n]*', body),
+                         ["HELPER = 'agents-cloud-helper.service'", 'HELPER, HELPER_PROPS)', 'HELPER, HELPER_PROPS))',
+                          'HELPER, HELPER_PROPS)', 'HELPER, HELPER_PROPS))'])
+        self.assertEqual(body.count('show(HELPER, HELPER_PROPS)'), 2)
         self.assertEqual(re.findall(r"\bact\('([a-z-]+)'", body), ['reset-failed', 'start'])
+        self.assertIn("r = subprocess.run(['systemctl', verb, NODE], ", body)
         self.assertEqual(re.findall(r"subprocess\.run\((\[[^\]]*\]|\w+)", body),
-                         ["['systemctl', 'show', '-p', ','.join(PROPS), NODE]", "['systemctl', verb, NODE]", 'args'])
+                         ["['systemctl', 'show', '-p', ','.join(props), unit]", "['systemctl', verb, NODE]", 'args'])
         self.assertIn("args = ['journalctl', '-u', NODE, '-b', '--utc', '--since', '@%d' % since, '-o', 'short-iso-precise', "
                       "'--no-pager', '-q']", body)
         self.assertEqual(body.count("NODE = 'agents-cloud-node.service'"), 1)
@@ -156,6 +172,11 @@ class Text(unittest.TestCase):
         self.assertIn('set -o pipefail\n', body)
         self.assertTrue(body.rstrip().endswith('PY'))
         self.assertIn("2>&1 | cut -c1-600 | awk 'NR<=1500{print} END{if(NR>1500)print \"output_truncated=\"NR-1500}'", body)
+        py = python_body()
+        # The deadline and sample times are monotonic; the wall clock only gives the journal's --since.
+        self.assertEqual(re.findall(r'time\.(time|monotonic)\(\)', py), ['time', 'monotonic', 'monotonic', 'monotonic'])
+        self.assertIn('    since = int(time.time()) - 1\n', py)
+        self.assertIn('        if time.monotonic() - started >= OBSERVE_S:\n', py)
         for constant in ('OBSERVE_S = 120\n', 'POLL_S = 3\n', 'GATE_SPAN_S = 20\n', 'HEAD, TAIL = 150, 50\n', 'SAMPLES_MAX = 60\n'):
             self.assertEqual(python_body().count(constant), 1, constant)
 
@@ -180,6 +201,13 @@ import json, os, sys
 a = sys.argv[1:]
 with open(os.environ['FAKE_LOG'], 'a') as f:
     f.write('systemctl ' + ' '.join(a) + '\n')
+if a[:1] == ['show'] and a[-1] == 'agents-cloud-helper.service':
+    state = json.load(open(os.environ['FAKE_HELPER_STATE']))
+    for p in a[a.index('-p') + 1].split(','):
+        print('%s=%s' % (p, state.get(p, '')))
+    sys.exit(int(os.environ.get('FAKE_HELPER_SHOW_RC', '0')))
+if a[-1] != 'agents-cloud-node.service':
+    sys.exit('fake systemctl: unexpected ' + ' '.join(a))
 path = os.environ['FAKE_STATE']
 state = json.load(open(path))
 if a[:1] == ['show']:
@@ -198,6 +226,9 @@ if len(a) == 2 and a[1] == 'agents-cloud-node.service' and a[0] in ('reset-faile
     nxt = os.environ.get('FAKE_AFTER_' + a[0].upper().replace('-', '_'))
     if nxt:
         json.dump(json.loads(nxt), open(path, 'w'))
+    helper = os.environ.get('FAKE_HELPER_AFTER_' + a[0].upper().replace('-', '_'))
+    if helper:
+        json.dump(json.loads(helper), open(os.environ['FAKE_HELPER_STATE'], 'w'))
     sys.exit(rc)
 sys.exit('fake systemctl: unexpected ' + ' '.join(a))
 """
@@ -242,13 +273,14 @@ class Relocated(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         base = Path(os.path.realpath(self.tmp.name))
         self.root, self.bin, self.log = base / 'root', base / 'bin', base / 'calls'
-        self.state, self.jfile = base / 'state.json', base / 'journal'
+        self.state, self.jfile, self.hstate = base / 'state.json', base / 'journal', base / 'helper.json'
         self.write(self.at('/etc/hostname'), 'agents-cloud-m0-02\n')
         self.write(self.at('/sys/class/dmi/id/product_uuid'), LAB02_UUID.upper() + '\n')
         self.write(self.at('/proc/sys/kernel/random/boot_id'), LAB02_BOOT + '\n')
         for name, text in FAKES.items():
             self.write(self.bin / name, text, 0o755)
         self.set_state(FAILED_STATE)
+        self.set_helper(HELPER_STATE)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -267,6 +299,9 @@ class Relocated(unittest.TestCase):
     def set_state(self, state):
         self.state.write_text(json.dumps(state))
 
+    def set_helper(self, state):
+        self.hstate.write_text(json.dumps(state))
+
     def journal(self, text):
         self.write(self.jfile, text)
 
@@ -279,7 +314,7 @@ class Relocated(unittest.TestCase):
             text = text.replace('POLL_S = 3\n', 'POLL_S = %s\n' % poll)
         header = ''.join('%s=%s\n' % (k, shlex.quote(v)) for k, v in values.items())
         full = {'PATH': '%s:/usr/bin:/bin:/usr/sbin:/sbin' % self.bin, 'HOME': str(self.root), 'LC_ALL': 'C',
-                'FAKE_LOG': str(self.log), 'FAKE_STATE': str(self.state), 'FAKE_JOURNAL': str(self.jfile),
+                'FAKE_LOG': str(self.log), 'FAKE_STATE': str(self.state), 'FAKE_JOURNAL': str(self.jfile), 'FAKE_HELPER_STATE': str(self.hstate),
                 'FAKE_AFTER_RESET_FAILED': json.dumps(RESET_STATE), 'FAKE_AFTER_START': json.dumps(RUNNING_STATE)}
         full.update(env)
         return subprocess.run([BASH, '-c', header + text], capture_output=True, text=True, timeout=240, env=full)
@@ -288,7 +323,12 @@ class Relocated(unittest.TestCase):
         return self.log.read_text().splitlines() if self.log.exists() else []
 
     def verbs(self):
-        return [c.split()[1] for c in self.calls() if c.startswith('systemctl ')]
+        """The systemctl verbs on the node unit."""
+        return [c.split()[1] for c in self.calls() if c.startswith('systemctl ') and c.endswith(' ' + UNIT)]
+
+    def helper_calls(self):
+        """Every systemctl call on anything but the node unit: only the helper's show."""
+        return [c for c in self.calls() if c.startswith('systemctl ') and not c.endswith(' ' + UNIT)]
 
     def assert_refused(self, result, text):
         self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
@@ -336,6 +376,7 @@ class StateRefusals(Relocated):
             self.assertTrue(out[3].startswith('refused: the node unit is not exactly failed/failed'), out)
             self.assertEqual(out[-3:], ['ended=refused', 'actions=none', 'complete=yes'])
             self.assertEqual(self.verbs(), ['show'], state)
+            self.assertEqual(self.helper_calls(), [], state)
             self.assertNotIn('journalctl', '\n'.join(self.calls()))
 
     def test_a_failed_show_refuses_without_action(self):
@@ -388,15 +429,23 @@ class Observation(Relocated):
         self.assertEqual(out[1], 'boot_id=' + LAB02_BOOT)
         self.assertTrue(out[2].startswith('before unit=%s rc=0 Id=%s LoadState=loaded ActiveState=failed SubState=failed Result=exit-code'
                                           % (UNIT, UNIT)), out[2])
-        since = int(re.fullmatch(r'journal_since=@(\d+)', out[3]).group(1))
+        self.assertEqual(out[3], 'helper_before unit=%s rc=0 Id=%s LoadState=loaded ActiveState=active SubState=running Result=success '
+                                 'MainPID=232318 NRestarts=0 InvocationID=%s' % (HELPER, HELPER, 'b' * 32))
+        since = int(re.fullmatch(r'journal_since=@(\d+)', out[4]).group(1))
         self.assertTrue(before - 2 <= since <= after, (before, since, after))
-        self.assertEqual(out[4], 'reset-failed rc=0')
-        self.assertIn(' ActiveState=inactive SubState=dead Result=success ', out[5])
-        self.assertTrue(out[5].startswith('after_reset unit='))
-        self.assertEqual(out[6], 'start rc=0')
-        self.assertEqual(out[7], '===OBSERVE max_s=120 poll_s=3')
-        self.assertRegex(out[8], r'^sample t=\+\d+s rc=0 ActiveState=active SubState=running NRestarts=0 ExecMainPID=250001 Result=success$')
+        self.assertEqual(out[5], 'reset-failed rc=0')
+        self.assertIn(' ActiveState=inactive SubState=dead Result=success ', out[6])
+        self.assertTrue(out[6].startswith('after_reset unit='))
+        self.assertEqual(out[7], 'start rc=0')
+        self.assertEqual(out[8], '===OBSERVE max_s=120 poll_s=3')
+        self.assertRegex(out[9], r'^sample t=\+\d+s rc=0 ActiveState=active SubState=running NRestarts=0 ExecMainPID=250001 Result=success$')
         self.assertEqual(self.verbs(), ['show', 'reset-failed', 'show', 'start', 'show', 'show'])
+        self.assertEqual(self.helper_calls(), ['systemctl show -p %s %s' % (HELPER_PROPS, HELPER)] * 2)
+        self.assertTrue(self.one(result, 'helper_final unit=').endswith(' MainPID=232318 NRestarts=0 InvocationID=' + 'b' * 32))
+        names = [c.split()[0] + ' ' + c.split()[1] + ' ' + c.split()[-1] for c in self.calls()]
+        self.assertEqual(names, ['systemctl show ' + UNIT, 'systemctl show ' + HELPER, 'systemctl reset-failed ' + UNIT,
+                                 'systemctl show ' + UNIT, 'systemctl start ' + UNIT, 'systemctl show ' + UNIT,
+                                 'journalctl -u -q', 'systemctl show ' + UNIT, 'systemctl show ' + HELPER, 'journalctl -u -q'])
         window = '-b --utc --since @%d -o short-iso-precise --no-pager -q' % since
         self.assertEqual([c for c in self.calls() if c.startswith('journalctl')], ['journalctl -u %s %s' % (UNIT, window)] * 2)
         self.assertIn('2026-11-23T16:00:02.250000+00:00 node-agent[250001] ' + DEFERRED, out)
@@ -407,7 +456,7 @@ class Observation(Relocated):
         self.assertRegex(self.one(result, 'summary heartbeat_accepted '), r'^summary heartbeat_accepted count=2 ')
         self.assertEqual(self.one(result, 'r3 '), 'r3 active_state=active sub_state=running nrestarts=0 result=success main_pids=250001 '
                                                   'heartbeat_deferred=2 deferred_from=node-agent[250001] deferred_span_s=31 heartbeat_accepted=2 agent_failed=0 '
-                                                  'exits=0 revoked=0 verdict=pass')
+                                                  'exits=0 revoked=0 helper_kept=yes verdict=pass')
         self.assertTrue(self.one(result, 'final unit=').startswith('final unit=%s rc=0 ' % UNIT))
         self.assertEqual(out[-3:], ['ended=gate-met', 'actions=reset-failed,start', 'complete=yes'])
 
@@ -443,7 +492,7 @@ class Observation(Relocated):
         out = self.lines(result)
         self.assertIn('ended=deadline', out)
         self.assertTrue(self.one(result, 'r3 ').endswith('heartbeat_deferred=1 deferred_from=node-agent[250001] deferred_span_s=0 heartbeat_accepted=1 agent_failed=0 '
-                                                         'exits=0 revoked=0 verdict=fail'))
+                                                         'exits=0 revoked=0 helper_kept=yes verdict=fail'))
         verbs = self.verbs()
         self.assertEqual(verbs[:4], ['show', 'reset-failed', 'show', 'start'])
         self.assertGreaterEqual(len(verbs), 7)
@@ -601,13 +650,13 @@ class Observation(Relocated):
         result = self.send(observe=2, poll=1)
         self.assertIn('ended=deadline', self.lines(result))
         self.assertTrue(self.one(result, 'r3 ').endswith('heartbeat_deferred=0 deferred_from=none deferred_span_s=0 heartbeat_accepted=2 agent_failed=0 '
-                                                         'exits=0 revoked=0 verdict=fail'))
+                                                         'exits=0 revoked=0 helper_kept=yes verdict=fail'))
 
     def test_a_failure_line_alone_loses_the_gate(self):
         self.journal(recovered() + jline(stamp(40), 'node-agent[250001]', 'node agent failed: ' + FAILED))
         result = self.send(observe=30)
         self.assertIn('ended=gate-lost', self.lines(result))
-        self.assertIn(' agent_failed=1 exits=0 revoked=0 verdict=fail', self.one(result, 'r3 '))
+        self.assertIn(' agent_failed=1 exits=0 revoked=0 helper_kept=yes verdict=fail', self.one(result, 'r3 '))
 
     def test_exceptions_print_only_their_type(self):
         wrapper = ('#!/bin/sh\nshift\nexec /usr/bin/python3 -I -c \'import datetime, sys\n'
@@ -622,6 +671,85 @@ class Observation(Relocated):
         self.assertIn('observer_error RuntimeError', self.lines(result))
         self.assertEqual(self.lines(result)[-3:], ['ended=observer-error', 'actions=reset-failed,start', 'complete=no incomplete=observer'])
         self.assertEqual(self.verbs().count('start'), 1)
+
+
+class Helper(Relocated):
+    """The node unit Requires= the helper: a start would start a stopped helper, so the payload refuses unless it runs."""
+
+    def test_a_helper_not_active_running_refuses_without_action(self):
+        states = [dict(HELPER_STATE, ActiveState='inactive', SubState='dead', MainPID='0'),
+                  dict(HELPER_STATE, ActiveState='failed', SubState='failed', MainPID='0', Result='exit-code'),
+                  dict(HELPER_STATE, ActiveState='activating', SubState='start'), dict(HELPER_STATE, SubState='exited'),
+                  dict(HELPER_STATE, ActiveState='deactivating', SubState='stop-sigterm'), dict(HELPER_STATE, MainPID='0'),
+                  dict(HELPER_STATE, MainPID='12\x01'), {'Id': HELPER, 'LoadState': 'not-found', 'ActiveState': 'inactive', 'SubState': 'dead'}, {}]
+        for state in states:
+            self.set_state(FAILED_STATE)
+            self.set_helper(state)
+            if self.log.exists():
+                self.log.unlink()
+            result = self.send()
+            self.assertEqual(result.returncode, 2, (state, result.stdout))
+            out = self.lines(result)
+            self.assertTrue(out[3].startswith('helper_before unit=%s rc=0 ' % HELPER), out)
+            self.assertTrue(out[4].startswith('refused: the helper unit is not active/running ('), out)
+            self.assertTrue(out[4].endswith('); the node unit requires it, so a start would start it; nothing changed'), out)
+            self.assertEqual(out[-3:], ['ended=refused', 'actions=none', 'complete=yes'])
+            self.assertEqual(self.verbs(), ['show'], state)
+            self.assertEqual(self.helper_calls(), ['systemctl show -p %s %s' % (HELPER_PROPS, HELPER)], state)
+            self.assertNotIn('journalctl', '\n'.join(self.calls()))
+
+    def test_a_failed_helper_show_refuses_without_action(self):
+        result = self.send(FAKE_HELPER_SHOW_RC='1')
+        self.assertEqual(result.returncode, 2, result.stdout)
+        self.assertIn('refused: the helper unit is not active/running (ActiveState=active SubState=running rc=1)', result.stdout)
+        self.assertEqual(self.verbs(), ['show'])
+
+    def test_a_helper_that_changed_fails_the_verdict(self):
+        for after in (dict(HELPER_STATE, MainPID='260000'), dict(HELPER_STATE, InvocationID='c' * 32),
+                      dict(HELPER_STATE, ActiveState='failed', SubState='failed', MainPID='0'), dict(HELPER_STATE, ActiveState='deactivating')):
+            self.set_state(FAILED_STATE)
+            self.set_helper(HELPER_STATE)
+            self.journal(recovered())
+            if self.log.exists():
+                self.log.unlink()
+            result = self.send(FAKE_HELPER_AFTER_START=json.dumps(after))
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertIn('ended=gate-met', self.lines(result))
+            self.assertTrue(self.one(result, 'r3 ').endswith(' revoked=0 helper_kept=no verdict=fail'), (after, result.stdout))
+            self.assertEqual(self.verbs().count('start'), 1)
+
+    def test_a_failed_final_helper_show_fails_the_verdict(self):
+        self.journal(recovered())
+        result = self.send(FAKE_HELPER_AFTER_START=json.dumps(HELPER_STATE))
+        self.assertTrue(self.one(result, 'r3 ').endswith('helper_kept=yes verdict=pass'))
+        self.set_state(FAILED_STATE)
+        # The second helper read fails: rc 1 on every helper show after the start.
+        wrapper = self.bin / 'systemctl'
+        wrapper.write_text(FAKE_SYSTEMCTL.replace("sys.exit(int(os.environ.get('FAKE_HELPER_SHOW_RC', '0')))",
+                                                  "sys.exit(1 if os.path.exists(os.environ['FAKE_STATE'] + '.started') else 0)")
+                           .replace("    sys.exit(rc)\n", "    if a[0] == 'start':\n        open(path + '.started', 'w').close()\n    sys.exit(rc)\n"))
+        result = self.send()
+        self.assertTrue(self.one(result, 'helper_final unit=').startswith('helper_final unit=%s rc=1 ' % HELPER))
+        self.assertTrue(self.one(result, 'r3 ').endswith('helper_kept=no verdict=fail'))
+
+
+class ReviewGaps(Relocated):
+    def test_unprintable_property_values_are_not_printed(self):
+        self.set_state(dict(FAILED_STATE, ExecMainExitTimestamp='x\x1b[2J' + SECRET, InvocationID='y' * 121))
+        result = self.send(observe=0)
+        before = self.one(result, 'before unit=')
+        self.assertIn(' ExecMainExitTimestamp=<unprintable> ', before)
+        self.assertIn(' InvocationID=<unprintable> ', before)
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertNotIn('\x1b', result.stdout)
+
+    def test_a_withheld_failure_line_is_withheld_in_the_summary_too(self):
+        self.journal(recovered() + jline(stamp(40), 'node-agent[250001]', 'node agent failed: Authorization: Bearer ' + SECRET))
+        result = self.send(observe=30)
+        self.assertNotIn(SECRET, result.stdout)
+        self.assertIn('%s node-agent[250001] <withheld>' % stamp(40), self.lines(result))
+        self.assertEqual(self.one(result, 'summary agent_failed '), 'summary agent_failed count=1 first=%s last=%s value=<withheld>' % (stamp(40), stamp(40)))
+        self.assertIn('ended=gate-lost', self.lines(result))
 
 
 if __name__ == '__main__':

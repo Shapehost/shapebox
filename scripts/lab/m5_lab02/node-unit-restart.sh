@@ -8,7 +8,10 @@
 #
 # It does only this, as root, in this order:
 # 1. `systemctl show` of agents-cloud-node.service; unless it is exactly
-#    ActiveState=failed SubState=failed it refuses and changes nothing;
+#    ActiveState=failed SubState=failed it refuses and changes nothing; then
+#    `systemctl show` of agents-cloud-helper.service (read only): the node unit
+#    has Requires= on it, so a start would also start a stopped helper; unless
+#    the helper is active/running it refuses and changes nothing;
 # 2. `systemctl reset-failed agents-cloud-node.service`, once; unless that
 #    returns 0 and leaves the unit inactive/dead with NRestarts=0 it stops and
 #    does not start;
@@ -20,12 +23,13 @@
 #    gate can no longer be met (a
 #    `node agent failed` line, an exit, a revocation, NRestarts>0, or the unit
 #    not active), or the 120 s pass;
-# 5. prints the final `systemctl show`, the node journal lines since step 2
+# 5. prints the final `systemctl show` (node, then helper), the node journal lines since step 2
 #    through node-journal.sh's redaction (the block between its "redaction" and
 #    "units" markers, byte for byte), the heartbeat-accepted, deferred and exit
-#    counts, an `r3` line with the gate's values and verdict, `ended=`,
+#    counts, an `r3` line with the gate's values, whether the helper kept its
+#    main PID and invocation, and the verdict, `ended=`,
 #    `actions=` and `complete=yes|no` last.
-# It never touches another unit, never revokes, never runs the node agent or
+# It never acts on another unit (the helper is only read), never revokes, never runs the node agent or
 # qualification-recover, and never repeats the reset or the start: a second
 # send finds the unit not failed/failed and refuses. If the agent fails again,
 # systemd's own Restart=on-failure acts, not this payload.
@@ -48,9 +52,11 @@ python3 -I - <<'PY' 2>&1 | cut -c1-600 | awk 'NR<=1500{print} END{if(NR>1500)pri
 import datetime, re, subprocess, sys, time
 
 NODE = 'agents-cloud-node.service'
+HELPER = 'agents-cloud-helper.service'
 PROPS = ('Id', 'LoadState', 'ActiveState', 'SubState', 'Result', 'ExecMainCode', 'ExecMainStatus', 'ExecMainPID', 'MainPID',
          'NRestarts', 'ExecMainStartTimestamp', 'ExecMainExitTimestamp', 'ActiveEnterTimestamp', 'ActiveExitTimestamp',
          'InactiveEnterTimestamp', 'StateChangeTimestamp', 'InvocationID', 'NeedDaemonReload')
+HELPER_PROPS = ('Id', 'LoadState', 'ActiveState', 'SubState', 'Result', 'MainPID', 'NRestarts', 'InvocationID')
 VALUE = re.compile(r'[A-Za-z0-9 :._+/@=-]{0,120}')
 LINE_MAX = 400
 OBSERVE_S = 120
@@ -117,22 +123,26 @@ def redact(text):
 
 
 # ---------- unit ----------
-def show():
-    """(rc, {property: printable value}) of the node unit."""
+def show(unit=NODE, props=PROPS):
+    """(rc, {property: printable value}) of a unit (read only)."""
     try:
-        r = subprocess.run(['systemctl', 'show', '-p', ','.join(PROPS), NODE], capture_output=True, timeout=30)
+        r = subprocess.run(['systemctl', 'show', '-p', ','.join(props), unit], capture_output=True, timeout=30)
     except Exception as e:
         return 'error_' + type(e).__name__, {}
     got = {}
     for line in r.stdout.decode('utf-8', 'replace').splitlines()[:64]:
         k, sep, v = line.partition('=')
-        if sep and k in PROPS and k not in got:
+        if sep and k in props and k not in got:
             got[k] = v if VALUE.fullmatch(v) else '<unprintable>'
     return r.returncode, got
 
 
-def unit_line(label, rc, got):
-    return '%s unit=%s rc=%s %s' % (label, NODE, rc, ' '.join('%s=%s' % (k, got.get(k, '<absent>').replace(' ', '_')) for k in PROPS))
+def unit_line(label, rc, got, unit=NODE, props=PROPS):
+    return '%s unit=%s rc=%s %s' % (label, unit, rc, ' '.join('%s=%s' % (k, got.get(k, '<absent>').replace(' ', '_')) for k in props))
+
+
+def helper_running(rc, got):
+    return rc == 0 and got.get('ActiveState') == 'active' and got.get('SubState') == 'running' and got.get('MainPID', '0') not in ('0', '<unprintable>')
 
 
 def act(verb, timeout):
@@ -238,6 +248,12 @@ def main():
         print('refused: the node unit is not exactly failed/failed (ActiveState=%s SubState=%s rc=%s); nothing changed'
               % (before.get('ActiveState', '<absent>'), before.get('SubState', '<absent>'), rc))
         finish(2, 'refused')
+    hrc, helper = show(HELPER, HELPER_PROPS)
+    print(unit_line('helper_before', hrc, helper, HELPER, HELPER_PROPS))
+    if not helper_running(hrc, helper):
+        print('refused: the helper unit is not active/running (ActiveState=%s SubState=%s rc=%s); the node unit requires it, so a start '
+              'would start it; nothing changed' % (helper.get('ActiveState', '<absent>'), helper.get('SubState', '<absent>'), hrc))
+        finish(2, 'refused')
     since = int(time.time()) - 1
     print('journal_since=@%d' % since)
     if act('reset-failed', 30) != 0:
@@ -248,7 +264,7 @@ def main():
     if rc != 0 or reset.get('ActiveState') != 'inactive' or reset.get('SubState') != 'dead' or reset.get('NRestarts') != '0':
         print('stopped: the unit is not inactive/dead with NRestarts=0 after reset-failed; not started')
         finish(3, 'reset-failed')
-    started = time.time()
+    started = time.monotonic()  # the deadline and the sample times; the wall clock gives only --since
     act('start', 60)
     print('===OBSERVE max_s=%d poll_s=%d' % (OBSERVE_S, POLL_S))
     last, samples, pids, ended = None, 0, [], 'deadline'
@@ -263,7 +279,7 @@ def main():
             samples += 1
             if samples <= SAMPLES_MAX:
                 print('sample t=+%ds rc=%s ActiveState=%s SubState=%s NRestarts=%s ExecMainPID=%s Result=%s'
-                      % ((int(time.time() - started), rc) + key))
+                      % ((int(time.monotonic() - started), rc) + key))
             last = key
         got, err = journal(since)
         if got is not None:
@@ -275,7 +291,7 @@ def main():
         if lost(st, counts):
             ended = 'gate-lost'
             break
-        if time.time() - started >= OBSERVE_S:
+        if time.monotonic() - started >= OBSERVE_S:
             break
         time.sleep(POLL_S)
     print('samples=%d printed=%d' % (samples, min(samples, SAMPLES_MAX)))
@@ -286,6 +302,9 @@ def main():
     pid = st.get('ExecMainPID', '<absent>')
     if pid not in ('0', '<absent>') and pid not in pids:
         pids.append(pid)
+    hrc, helper_final = show(HELPER, HELPER_PROPS)
+    print(unit_line('helper_final', hrc, helper_final, HELPER, HELPER_PROPS))
+    helper_kept = helper_running(hrc, helper_final) and all(helper_final.get(k) == helper.get(k) for k in ('MainPID', 'InvocationID'))
     print('===JOURNAL unit=%s since=@%d' % (NODE, since))
     got, err = journal(since)
     if got is None:
@@ -315,13 +334,14 @@ def main():
                 text, reason = redact(message)
                 value = ' value=' + (text or '<withheld>')[:200]
             print('summary %s count=%d first=%s last=%s%s' % (name, c, first, last_at, value))
-    verdict = 'pass' if got is not None and gate(st, counts, span, idents, pids) else 'fail'
+    verdict = 'pass' if got is not None and gate(st, counts, span, idents, pids) and helper_kept else 'fail'
     print('r3 active_state=%s sub_state=%s nrestarts=%s result=%s main_pids=%s heartbeat_deferred=%d deferred_from=%s deferred_span_s=%d '
-          'heartbeat_accepted=%d agent_failed=%d exits=%d revoked=%d verdict=%s'
+          'heartbeat_accepted=%d agent_failed=%d exits=%d revoked=%d helper_kept=%s verdict=%s'
           % (st.get('ActiveState', '<absent>'), st.get('SubState', '<absent>'), st.get('NRestarts', '<absent>'),
              st.get('Result', '<absent>'), ','.join(pids[:8]) or 'none', n(counts, 'heartbeat_deferred'),
              ','.join(i for i in idents[:4] if JIDENT.fullmatch(i)) or 'none', span,
-             n(counts, 'heartbeat_accepted'), n(counts, 'agent_failed'), n(counts, 'exit'), n(counts, 'revoked'), verdict))
+             n(counts, 'heartbeat_accepted'), n(counts, 'agent_failed'), n(counts, 'exit'), n(counts, 'revoked'),
+             'yes' if helper_kept else 'no', verdict))
     finish(0, ended)
 
 
