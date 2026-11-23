@@ -467,7 +467,10 @@ func (e *Env) guardStep(ctx context.Context, m *Manifest, sha string, fwd json.R
 		return err
 	}
 	if m5() != nil {
-		return e.m5Guard(ctx, m, sha)
+		if err = e.m5Guard(ctx, m, sha); err != nil {
+			return err
+		}
+		return e.deadNodeGuard(ctx, m, sha)
 	}
 	return nil
 }
@@ -1591,6 +1594,9 @@ func (e *Env) finish(ctx context.Context, m *Manifest, sha string, fwd forwardin
 		all[u] = true
 	}
 	if err := e.guard(ctx, m, all, nil, fwd.Snapshot); err != nil {
+		return nil, err
+	}
+	if err := e.deadNodeGuard(ctx, m, sha); err != nil {
 		return nil, err
 	}
 	for _, u := range []string{CPUnit, NodeUnit, HelperUnit} {

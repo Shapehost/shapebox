@@ -51,6 +51,17 @@ type fakeLab struct {
 	exceptSkips    [][]string
 	exceptErr      error
 	runtimeDrained func() error
+	// The dead node form: the evidence DeadNodeState returns and its reads.
+	deadNode      DeadNodeEvidence
+	deadNodeReads int
+}
+
+func (h *fakeHost) DeadNodeState(context.Context) (DeadNodeEvidence, error) {
+	if !h.catalog.DatabaseExists {
+		return DeadNodeEvidence{}, errors.New("database missing")
+	}
+	h.lab.deadNodeReads++
+	return h.lab.deadNode, nil
 }
 
 func (h *fakeHost) AbandonState(context.Context) (AbandonCP, error) {

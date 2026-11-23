@@ -59,6 +59,9 @@ type M5Receipt struct {
 	DataXFSMounted  bool            `json:"data_xfs_still_mounted"`
 	PersistentMount bool            `json:"persistent_mount_records"`
 	Abandon         *AbandonReceipt `json:"abandon,omitempty"`
+
+	// DeadNode is the plan's dead node binding (the w5-i2 dead form only).
+	DeadNode *DeadNodeManifest `json:"dead_node,omitempty"`
 }
 
 // labNormal is an inventory record without its inode identity, so a copy
@@ -755,7 +758,7 @@ func (e *Env) m5Finish(ctx context.Context, m *Manifest, sha string) (*M5Receipt
 			return nil, fmt.Errorf("lab path remains: %s", p)
 		}
 	}
-	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen,
+	r := &M5Receipt{Unmounted: true, LoopDetached: true, ImageRemoved: true, Transition: m.M5.Transition, Handoff: m.M5.Handoff, RevokedMarker: m.M5.RevokedSeen, DeadNode: m.M5.DeadNode,
 		SecretPurge: "not an r4 input (M5-H9): r4 purges nothing; the archived secrets stay in the anchors until the separate reviewed purge after M.6", DataXFSMounted: true}
 	var detail json.RawMessage
 	var ok bool
