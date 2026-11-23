@@ -48,9 +48,12 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 	for _, want := range []string{
 		"installation: m5-20261122\n",
 		"persistent M5 installation",
-		"PENDING W3′ F.0: M5.DeliveryStage",
-		"PENDING W3′ F.2: M5.FaultCheckpoint",
 		"PENDING W5 I-K: M5.Transition",
+		// The W3′ and W4 values, filled (the first part of the W6 r4 pin PR).
+		"helper handoff /opt/agents-cloud-lab/m5-handoff-407fc408-20261122 run handoff (tool 407fc408",
+		"config f306d28b578e888745afc80cec54d0477ebc1b2cabfa6e446b07e792f01fe6f4, receipt 2d238627659cabab01458df4e91c9ebc2c8872ce0f50284958b514ef11ef6e31)",
+		"G4 fault /opt/agents-cloud-lab/m5-g4-fault/c7fdb7962ba19753bab256c40b70fb46 cleared (settled earlier records [], cleared)",
+		"/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261122",
 		"ac_m5_77b353e6872a",
 		"4f11d9de8b85b2f0cf620a6014facd66",
 		"/opt/agents-cloud-lab/m5-install-a2f00b25-20261122",
@@ -71,6 +74,9 @@ func TestCommandBindsTheM5Installation(t *testing.T) {
 		if !strings.Contains(text, want) {
 			t.Fatalf("allowlist output omits %q:\n%s", want, text)
 		}
+	}
+	if n := strings.Count(text, "PENDING "); n != 1 {
+		t.Fatalf("allowlist output lists %d pending values, want only W5's counts:\n%s", n, text)
 	}
 	for _, old := range []string{"m3-20261119", "fb235e48", "ac_m3_", "m3-desktop-runtime", "ac-m3-forward"} {
 		if strings.Contains(text, old) {

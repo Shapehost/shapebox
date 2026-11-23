@@ -31,14 +31,15 @@ package m3teardown
 // (M-A, 22 November, InstallM5W3cAbandon). It is kept unchanged as a record
 // and is never pinned. InstallM520261122 is the W2′ reinstall from release
 // A2 (REV_S2 re-freeze step 8, 22 November) that the command binds
-// (CurrentM5). Its values below are the observed ones
-// (docs/reports/m5-lab02-w2p-2026-11-22.md and the W1′ report). The values
-// only W3′ (the proof's G4 record, the re-sealed delivery stage), W4 (the
-// handoff) and W5 (the transition counts) give are listed in M5Spec.Pending
-// and still hold stand-ins (standIn). plan and apply refuse while any is
-// pending, so a binary built from these values can tear down nothing. The r4
-// pin PR after W5 fills them (runbook M.0, "r4 pin PR checklist") and empties
-// Pending.
+// (CurrentM5). Its values below are the observed ones: D from the W2′ report
+// (docs/reports/m5-lab02-w2p-2026-11-22.md), the releases from the W1′
+// report, and, since the first part of the W6 r4 pin PR, the proof's G4
+// record and the re-sealed delivery stage from W3′
+// (m5-lab02-w3p-2026-11-22.md) and the seven handoff values from W4
+// (m5-lab02-w4-2026-11-22.md). Only W5's transition counts are still listed
+// in M5Spec.Pending. plan and apply refuse while it is, so a binary built
+// from these values can tear down nothing. The follow-up after W5 fills it
+// (runbook M.0, "r4 pin PR checklist") and empties Pending.
 
 import (
 	"fmt"
@@ -366,13 +367,14 @@ var InstallM520261120 = &Installation{
 // m5SuccessTransition's W3b rows (checkpoint bd04633b, resume 1e58894a) are
 // not in it. Rows by step:
 //
-//	checkpoints           2: W3′'s source (E.4) and the successor (K.1 suspend)
-//	resume_attempts       3: W3′'s F.3 resume; the I.4 admission (it inserts the
-//	                         transition's resume attempt,
+//	checkpoints           2: W3′'s source c7fdb796… (E.4) and the successor
+//	                         (K.1 suspend)
+//	resume_attempts       3: W3′'s F.3 resume cc7e8370…; the I.4 admission (it
+//	                         inserts the transition's resume attempt,
 //	                         checkpoint_transition_admission.go:188); the K.1
 //	                         ordinary resume of the successor
-//	resume_retirements    1: F.4
-//	resume_disposals      1: F.5
+//	resume_retirements    1: F.4 e1f688a6… (W3′: one execution, completed)
+//	resume_disposals      1: F.5 d659864b… (W3′: one execution, completed)
 //	transition_attempts   1: I.4
 //	lifecycle collection  1: K.2; cleanup 1: K.3; other 0
 //	preparations          1: I.2 (one more per earlier chain that reached the
@@ -385,14 +387,17 @@ var m5RerunSuccessTransition = TransitionState{
 
 // InstallM520261122 is the W2′ reinstall (REV_S2 re-freeze step 8: part D on
 // 22 November, from release A2 = REV_S2 49a1a075). Every value from D, and
-// release A2/B2 from W1′, is the observed one (TestM5W2pRecordedValues). The
-// W3′, W4 and W5 values are pending (M5Spec.Pending).
+// release A2/B2 from W1′, is the observed one (TestM5W2pRecordedValues), and
+// so is every W3′ and W4 value (TestM5W3pW4RecordedValues: the first part of
+// the W6 r4 pin PR, copied from the raw evidence). The W5 transition counts
+// are pending (M5Spec.Pending).
 //
 // Its Name, and so its anchors and its Stage, are new ("20261122"): the M-A
 // teardown of the first install used the "20261120" ones, and they are still on
 // lab02 (an anchor or a used stage is never reused). The G10 payloads still
-// name the M-A stage. The r4 pin PR moves them to this Stage (runbook M.0, r4
-// pin PR checklist; TestM5PayloadsNameTheStageOnlyOncePinned).
+// name the M-A stage. The r4 pin PR's follow-up after W5, which empties
+// Pending, moves them to this Stage (runbook M.0, r4 pin PR checklist;
+// TestM5PayloadsNameTheStageOnlyOncePinned).
 var InstallM520261122 = &Installation{
 	Name: "m5-20261122",
 	// W2′: every journalled command ran on 22 November, 15:02:41-15:06:09Z
@@ -465,17 +470,9 @@ var InstallM520261122 = &Installation{
 	// account 987/987 is read from the cp-prepare receipt at plan.
 	Layout: m5Layout,
 	M5: &M5Spec{
+		// W3′ and W4 values are filled (the first part of the W6 r4 pin
+		// PR). Only W5's counts are left.
 		Pending: []PendingValue{
-			{"M5.DeliveryStage", "W3′ F.0", "delivery-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D of W3′> (F.0 re-seals the stage; W3b's 20261121 stage was archived by M-A)"},
-			{"M5.FaultCheckpoint", "W3′ F.2", "fault-quota-set.sh MODE=apply line 3 checkpoint= of the F.3 proof's record"},
-			{"M5.FaultOwner", "W3′ F.2", "fault-quota-set.sh MODE=apply line 3 owner= of the same record"},
-			{"M5.HandoffStage", "W4 H.1", "handoff-stage.sh WHAT=dir: /opt/agents-cloud-lab/m5-handoff-407fc408-<DAY_T of W4>"},
-			{"M5.HandoffWork", "W4 H.2", "handoff-run.sh WORK= (the runbook's H.2 uses WORK=handoff)"},
-			{"M5.HandoffConfigSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal handoff_config_sha256 (CONFIG_SHA)"},
-			{"M5.HandoffReceiptSHA256", "W4 H.2", "sha256 of runs/<WORK>/handoff.json (the handoff receipt, receipt_stage=completed)"},
-			{"M5.TargetNodeUnitSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target_node_unit_sha256 (NODE_UNIT_B)"},
-			{"M5.TargetHelperUnitSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target helper unit sha256"},
-			{"M5.TargetPreflightSHA256", "W4 H.1", "handoff-stage.sh WHAT=seal target_preflight sha256"},
 			{"M5.Transition", "W5 I-K", "observe-holds.sh / the CP rows after K.3: the expected success path is m5RerunSuccessTransition"},
 		},
 		ImageDir:     DataRoot + "/lab-m5-workspace-fs",
@@ -500,27 +497,56 @@ var InstallM520261122 = &Installation{
 		// HELPER_A2 (node-prepare node_agent_sha256) and HELPER_B2 (release
 		// B2's node-agent, W1′; the REV_S2 audit, PR #562). H.2 installs B2,
 		// and its receipt must name these two.
-		HelperA:                "c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f",
-		HelperB:                "cc3de14f254317a8b78717aef11a3df4afbcfd62d3bcf3d026113b152571582e",
-		HandoffStage:           standInPath("W2′ handoff stage (W4 day)", LabRoot+"/m5-handoff-407fc408-pending"),
-		HandoffWork:            standInPath("W2′ handoff work", "pending-handoff-work"),
+		HelperA: "c0ec99dca9543d5db1d1d6f96e9e6c713aa417a1f5def5518ea27f59416de38f",
+		HelperB: "cc3de14f254317a8b78717aef11a3df4afbcfd62d3bcf3d026113b152571582e",
+		// W4 (23 November, DAY_T kept at 20261122, the day the window first
+		// opened). H.1 hstage-dir printed the stage; hstage-seal printed
+		// handoff_config_sha256 (CONFIG_SHA, = the sha256 of the 3110 B
+		// handoff.json it printed) and the three target hashes (NODE_UNIT_B,
+		// the helper unit, target/preflight.json). H.2 ran handoff-run.sh
+		// WORK=handoff once. Its receipt runs/handoff/handoff.json was not
+		// re-hashed on lab02: 2d238627… is the sha256 of the 6099 B the
+		// payload printed with cat (handoff-run/output.txt, between
+		// "== receipt handoff.json" and "receipt_stage="), whose last byte is
+		// the file's own newline (the payload prints none between them, and
+		// the tool writes json.dumps(indent=2) + "\n"). r4's plan reads the
+		// file and refuses any other bytes. The receipt names HelperA as
+		// installed_binary and HelperB as target_binary; its backups are the
+		// installer's node unit ccb16955… (NODE_UNIT_A2, W3′ F.0), helper unit
+		// 043595a3… and preflight.json 249d8f64…, which r4 binds to the
+		// installer's complete.json, not to a pin here.
+		HandoffStage:           LabRoot + "/m5-handoff-407fc408-20261122",
+		HandoffWork:            "handoff",
 		HandoffToolSHA256:      "407fc408beb5d655189a838c15af6aeaac7dfe65ca8b656f5ca92828f72b85ff",
-		HandoffConfigSHA256:    standIn("W2′ handoff config", 0),
-		HandoffReceiptSHA256:   standIn("W2′ handoff receipt", 0),
-		TargetNodeUnitSHA256:   standIn("W2′ target node unit", 0),
-		TargetHelperUnitSHA256: standIn("W2′ target helper unit", 0),
-		TargetPreflightSHA256:  standIn("W2′ target preflight", 0),
+		HandoffConfigSHA256:    "f306d28b578e888745afc80cec54d0477ebc1b2cabfa6e446b07e792f01fe6f4",
+		HandoffReceiptSHA256:   "2d238627659cabab01458df4e91c9ebc2c8872ce0f50284958b514ef11ef6e31",
+		TargetNodeUnitSHA256:   "462f51641eb727e090415b2c41ad04cab32b119c560a07b1e39ad217ce141783",
+		TargetHelperUnitSHA256: "ea600d3018e87b89fa003543b931e52beacb4d4679ff66bf9a3f444a7e03ad88",
+		TargetPreflightSHA256:  "8b69db50121b2cc997318bf129dfbca996b5bd0e7d53482693b4e731c7547012",
 
-		// W3′ F.0 seals a new delivery stage (DT unchanged, G12 D6).
-		DeliveryStage:      standInPath("W2′ delivery stage (W3′ F.0 day)", LabRoot+"/m5-delivery-ec0c3532-pending"),
+		// W3′ F.0 (22 November, DAY_D 20261122) re-sealed the delivery stage
+		// for release A2 (DT unchanged, G12 D6; node_unit_sha256 ccb16955…,
+		// node_main_exe_sha256 = HelperA). Its runs/ holds F.4's retire and
+		// F.5's dispose runs, each receipt stage=restored with the CLI's exit
+		// 1 ("requested retirement/disposal is not pending": the node daemon
+		// had executed each operation once first). m5CheckStage binds only
+		// root protection and the inputs/ and runs/ location, so they are
+		// accepted as they are (runbook "r4 and W6: the two restored runs need
+		// no change").
+		DeliveryStage:      LabRoot + "/m5-delivery-ec0c3532-20261122",
 		DeliveryToolSHA256: "ec0c353235ebdd73622ef86751b37d267cc01f45b504bf30b7af290e8a66b814",
 		FaultState:         LabRoot + "/m5-g4-fault",
-		FaultCheckpoint:    standIn("W2′ checkpoint", 32),
-		FaultOwner:         standIn("W2′ owner", 32),
-		// M-A archived the first install's G4 records, and W3′ starts
-		// m5-g4-fault empty. So no record is settled unless W3′ settles a
-		// missed fault again. Then the pin PR appends it here (runbook M.0,
-		// checklist). A record r4 is not told about refuses at plan.
+		// W3′ F.2 fault-set (16:35:14Z) line 3: the source checkpoint of
+		// machine 83ca84e4… and its fleet owner (the create operation). F.3
+		// passed at the first attempt; fault-clear 16:36:26Z, fault-cleared
+		// record=cleared. The resume cc7e8370…, retirement e1f688a6… and
+		// disposal d659864b… are counted in Transition, not pinned here.
+		FaultCheckpoint: "c7fdb7962ba19753bab256c40b70fb46",
+		FaultOwner:      "ccd2c3b795065d4e6451f4b39a2eea8e",
+		// M-A archived the first install's G4 records, and W3′ started
+		// m5-g4-fault empty. F.3 did not miss the fault, so no record is
+		// settled (the W3′ report: FaultSettled stays empty). A record r4 is
+		// not told about refuses at plan.
 		FaultSettled: nil,
 
 		// Pending W5: the runbook's success path over this database

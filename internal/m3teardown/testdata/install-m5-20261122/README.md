@@ -21,14 +21,15 @@ and are compared with this directory only to check that they differ only in
 the G3 tool's release-pin regions.
 
 W2′ (D) filled the run values in `InstallM520261122`, and W1′ filled the
-release A2/B2 directories and helpers. Values that only later windows give are
-listed in `M5Spec.Pending` and hold stand-ins:
-- the proof's G4 record and the re-sealed delivery stage (W3′);
-- the handoff stage, run name and hashes (W4);
-- the transition row counts (W5).
+release A2/B2 directories and helpers. The first part of the W6 r4 pin PR
+filled the proof's G4 record and the re-sealed delivery stage (W3′) and the
+handoff stage, run name and hashes (W4). Only the transition row counts (W5)
+are still listed in `M5Spec.Pending`; they hold the runbook's expected success
+path, `m5RerunSuccessTransition`.
 
-`plan` and `apply` refuse while `Pending` is not empty. The r4 pin PR after W5
-fills these values (runbook M.0, "r4 pin PR checklist") and empties
-`Pending`. M.1 then builds the binary twice from that PR's merge.
+`plan` and `apply` refuse while `Pending` is not empty. The r4 pin PR's
+follow-up after W5 fills the counts (runbook M.0, "r4 pin PR checklist") and
+empties `Pending`. M.1 then builds the binary twice from that PR's merge.
 `TestM5PendingValuesAreTheOnlyStandIns` binds the spec to `Pending`.
-`TestM5W2pRecordedValues` binds it to the W2′ and W1′ reports.
+`TestM5W2pRecordedValues` binds it to the W2′ and W1′ reports, and
+`TestM5W3pW4RecordedValues` to the W3′ and W4 reports.
