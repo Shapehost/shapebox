@@ -61,6 +61,13 @@ type renewalCP struct {
 	statuses int
 	retired  map[string]string // challenge ID -> retirement key
 	revoked  bool
+	// refuseChallenge and refuseResult, when set, answer that request with
+	// this status (the request is still counted).
+	refuseChallenge, refuseResult int
+	challenges                    int
+	// revokeQualification answers only the qualification requests with the
+	// typed revocation (the heartbeat itself is still accepted).
+	revokeQualification bool
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -81,7 +88,7 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			http.Error(w, "unauthorized", 401)
 			return
 		}
-		if cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem" {
+		if (cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem") || (cp.revokeQualification && strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/")) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(403)
 			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `"}`))
@@ -111,6 +118,13 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 		case "/v1/nodes/qualification/challenge":
 			var input map[string]string
 			json.NewDecoder(r.Body).Decode(&input)
+			cp.challenges++
+			if cp.refuseChallenge != 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(cp.refuseChallenge)
+				w.Write([]byte(`{"error":"unavailable"}`))
+				return
+			}
 			for i, k := range cp.keys {
 				if k == input["key"] {
 					json.NewEncoder(w).Encode(cp.issued[i])
@@ -125,6 +139,12 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			var receipt hostruntime.Receipt
 			json.NewDecoder(r.Body).Decode(&receipt)
 			cp.results = append(cp.results, receipt)
+			if cp.refuseResult != 0 {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(cp.refuseResult)
+				w.Write([]byte(`{"error":"conflict"}`))
+				return
+			}
 			if !receipt.ValidQualificationEvidence() {
 				http.Error(w, "invalid qualification evidence", 409)
 				return

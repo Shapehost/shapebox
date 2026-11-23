@@ -577,6 +577,16 @@ func run(args []string) error {
 		if awaitingRecovery {
 			fmt.Fprintln(os.Stderr, "Qualification awaiting explicit recovery (node-agent qualification-recover):", errors.Unwrap(err))
 		}
+		// The same reasoning holds for a control-plane refusal of the
+		// qualification challenge or result (the next heartbeat repeats the
+		// same idempotent request) and for a smoke reply that could not be
+		// retained (no further smoke for that challenge in this process).
+		if nodeclient.QualificationRefused(err) {
+			fmt.Fprintln(os.Stderr, "Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
+		}
+		if nodeclient.QualificationReceiptUnusable(err) {
+			fmt.Fprintln(os.Stderr, "Qualification blocked; not Ready, no further smoke for this challenge:", errors.Unwrap(err))
+		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil
 		}

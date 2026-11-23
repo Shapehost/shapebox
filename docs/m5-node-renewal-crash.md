@@ -68,6 +68,11 @@ brief that the code rules out are marked.
 | — | the expired W5 transition policy `b48da138…` | — | **ruled out**: it expired at 12:56:04Z, after the crash, and no node path reads it |
 | — | rotation or enrollment failure, a start failure (credentials, `216/GROUP`) | — | **ruled out**: those come before the heartbeat, but the restart started at 10:13:52Z heartbeated at 10:13:53.87Z |
 
+H1 is fixed by PR #596. H2, and H3 together with a smoke reply without verified
+cleanup, are fixed by its follow-up: the agent stays up and logs a typed reason
+([operator page](operator/nodes.md#other-qualification-states-that-keep-the-agent-up)).
+Line references in this section are to the code before those fixes.
+
 The start limit is `StartLimitBurst=5` in 300 s with `RestartSec=10s`
 (`units.go:17-18,30-31`). With a process that lives about 2 s, the expected
 sequence is:
