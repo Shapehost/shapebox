@@ -14,20 +14,22 @@ import (
 )
 
 // CKP-13: the helper returns the collection receipt only after deleting the
-// storage, so the client's response bound must admit the largest valid
-// receipt. This builds one whose intent is exactly MaxRebootContractBytes (the
-// rebootHash ceiling ValidFor depends on), with a current generation that
-// maximizes every optional or variable-length field, and checks that its
-// helper encoding fits MaxRebootCollectionResultBytes with room left for a
-// maximal resource envelope and runtime profile. One more byte of resources
-// makes the receipt invalid, so no valid receipt carries more resources.
+// storage, so every later hop must carry the largest valid receipt: the
+// helper's result journal and the control plane's completion ingress (both
+// MaxRebootContractBytes) and the client's response bound. This builds a valid
+// receipt whose Resources encode to exactly MaxRebootCollectionResourceBytes,
+// with a current generation that maximizes every optional or variable-length
+// field, and checks each hop with room left for a maximal resource envelope
+// and runtime profile. One more byte of resources makes the receipt invalid
+// even though its intent is still below the hash ceiling, so the plan is
+// refused before the intent and before any deletion.
 func TestRebootCollectionLargestValidResultFitsHelperBound(t *testing.T) {
 	g, _, _, c, base := rebootCollectionContract(t)
 	owner := g.Owners[0]
 	parent := "fleet/" + owner.OwnerOperationID + "/ownership"
 	digest := strings.Repeat("e", 64)
 	current := base.CurrentGeneration
-	// JSON escapes '<' as <: a 512-byte kernel encodes to 3 KiB.
+	// JSON escapes '<' as \u003c: a 512-byte kernel encodes to 3 KiB.
 	current.Kernel = strings.Repeat("<", 512)
 	current.CgroupDevice, current.CgroupInode = math.MaxUint64, math.MaxUint64
 	current.PreflightPolicySHA256 = digest
@@ -37,15 +39,15 @@ func TestRebootCollectionLargestValidResultFitsHelperBound(t *testing.T) {
 		t.Fatal("maximal current generation invalid")
 	}
 	quarantine := ObjectIdentity{1, math.MaxUint64}
-	intentSize := func(resources []RebootCollectionResource) int {
-		raw, err := json.Marshal(rebootCollectionIntentFor(c, g, resources))
+	resourcesSize := func(resources []RebootCollectionResource) int {
+		raw, err := json.Marshal(resources)
 		if err != nil {
 			t.Fatal(err)
 		}
 		return len(raw)
 	}
 	resources := append([]RebootCollectionResource(nil), base.Resources...)
-	size := intentSize(resources)
+	size := resourcesSize(resources)
 	const maxPath = 4096
 	entry := func(i, pathLen int) RebootCollectionResource {
 		prefix := fmt.Sprintf("%s/%05d", parent, i)
@@ -56,24 +58,24 @@ func TestRebootCollectionLargestValidResultFitsHelperBound(t *testing.T) {
 		return len(raw) + 1 // separating comma
 	}
 	// Fill with near-maximal-path directories, then lengthen them so the
-	// intent lands exactly on the ceiling.
+	// resources land exactly on the bound.
 	first := len(resources)
 	for i := 0; len(resources) < MaxRebootCollectionResources; i++ {
 		next := entry(i, maxPath-64)
-		if size+encoded(next) > MaxRebootContractBytes {
+		if size+encoded(next) > MaxRebootCollectionResourceBytes {
 			break
 		}
 		resources = append(resources, next)
 		size += encoded(next)
 	}
-	for i := first; i < len(resources) && size < MaxRebootContractBytes; i++ {
-		grow := min(maxPath-len(resources[i].Path), MaxRebootContractBytes-size)
+	for i := first; i < len(resources) && size < MaxRebootCollectionResourceBytes; i++ {
+		grow := min(maxPath-len(resources[i].Path), MaxRebootCollectionResourceBytes-size)
 		resources[i].Path += strings.Repeat("x", grow)
 		size += grow
 	}
 	sort.Slice(resources, func(i, j int) bool { return resources[i].Path < resources[j].Path })
-	if got := intentSize(resources); got != MaxRebootContractBytes {
-		t.Fatal("intent not at the ceiling", got)
+	if got := resourcesSize(resources); got != MaxRebootCollectionResourceBytes {
+		t.Fatal("resources not at the bound", got)
 	}
 	r := NewRebootCollectionResult(c, g, resources, quarantine, current, base.CompletedAt)
 	if !r.ValidFor(c, g) {
@@ -92,14 +94,26 @@ func TestRebootCollectionLargestValidResultFitsHelperBound(t *testing.T) {
 		envelope.Cgroups = append(envelope.Cgroups, ResourceCgroup{Path: p, MemoryMax: "9223372036854775807", MemorySwapMax: "9223372036854775807"})
 	}
 	extra, _ := json.Marshal(HostGeneration{ResourceEnvelope: &envelope, RuntimeProfile: &runtimeprofile.Shape{Version: 1, VCPUs: maxInt, MemoryMiB: maxInt, OverheadMiB: maxInt, DiskMiB: maxInt, SnapshotMiB: maxInt, PidsMax: maxInt, Network: runtimeprofile.NetworkLimits{EgressKbps: maxInt, IngressKbps: maxInt, EgressPacketsPerSecond: maxInt, NewConnectionsPerSecond: maxInt, MaxConnections: maxInt}}, RuntimeProfileSHA256: digest})
-	t.Logf("largest valid receipt %d bytes, optional-field allowance %d, bound %d", helper.Len(), len(extra), MaxRebootCollectionResultBytes)
+	journal, _ := json.Marshal(r) // the helper's result journal
+	completion, _ := json.Marshal(struct {
+		OperationID string                 `json:"operation_id"`
+		Result      RebootCollectionResult `json:"result"`
+	}{c.OperationID, r}) // the node's completion request body
+	t.Logf("largest valid receipt %d bytes (journal %d, completion %d), optional-field allowance %d, client bound %d, journal and ingress bound %d", helper.Len(), len(journal), len(completion), len(extra), MaxRebootCollectionResultBytes, MaxRebootContractBytes)
 	if helper.Len()+len(extra) > MaxRebootCollectionResultBytes {
 		t.Fatal("largest valid receipt exceeds the helper response bound", helper.Len(), len(extra))
+	}
+	if len(journal)+len(extra) > MaxRebootContractBytes {
+		t.Fatal("largest valid receipt exceeds the helper result journal bound", len(journal), len(extra))
+	}
+	if len(completion)+len(extra) > MaxRebootContractBytes {
+		t.Fatal("largest valid receipt exceeds the control-plane completion ingress", len(completion), len(extra))
 	}
 	if helper.Len() <= 512<<10 {
 		t.Fatal("fixture is not near the contract ceiling", helper.Len())
 	}
-	// One more byte of resources pushes the intent over the hash ceiling.
+	// One more byte of resources is invalid, although its intent is still
+	// below the hash ceiling: the resource bound, not the intent hash, refuses.
 	over := append([]RebootCollectionResource(nil), resources...)
 	grown := false
 	for i := range over {
@@ -109,10 +123,13 @@ func TestRebootCollectionLargestValidResultFitsHelperBound(t *testing.T) {
 			break
 		}
 	}
-	if !grown || intentSize(over) != MaxRebootContractBytes+1 {
-		t.Fatal("over-ceiling fixture not one byte over")
+	if !grown || resourcesSize(over) != MaxRebootCollectionResourceBytes+1 || rebootCollectionResourcesDeliverable(over) {
+		t.Fatal("over-bound fixture not one byte over")
+	}
+	if rebootHash("collection-intent", rebootCollectionIntentFor(c, g, over)) == "" {
+		t.Fatal("over-bound fixture reached the intent ceiling; the test no longer isolates the resource bound")
 	}
 	if r := NewRebootCollectionResult(c, g, over, quarantine, current, base.CompletedAt); r.ValidFor(c, g) {
-		t.Fatal("receipt beyond the intent ceiling accepted")
+		t.Fatal("receipt beyond the resource bound accepted")
 	}
 }
