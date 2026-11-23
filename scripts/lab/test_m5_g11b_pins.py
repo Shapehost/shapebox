@@ -35,22 +35,22 @@ PLACEHOLDER = '<pinned at merge>'
 
 # path -> (gap row, the merge that last changed the file; its PR's final, reviewed head).
 G11B_FILES = {
-    'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '8945e4ac'),      # #533 (W3 E.4 stop fixes)
+    'scripts/lab/m5_lab02/observe-qualification.sh': ('G5', '86812892'),      # #611 (REV_S3 step 1b)
     'scripts/lab/m5_lab02/observe-ownership.sh': ('G5', '09428a5a'),         # #487
-    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '7b4d34b1'),           # #564 (resume-event summary)
+    'scripts/lab/m5_lab02/observe-runtime.sh': ('G5', '86812892'),
     'scripts/lab/m5_lab02/observe-holds.sh': ('G5', '6e963051'),              # #516
-    'scripts/lab/m5_lab02/README.md': ('G5', '7b4d34b1'),
-    'scripts/lab/test_m5_lab02_observe.py': ('G5', '7b4d34b1'),
+    'scripts/lab/m5_lab02/README.md': ('G5', '86812892'),
+    'scripts/lab/test_m5_lab02_observe.py': ('G5', '86812892'),
     'scripts/lab/m5_lab02/fault-quota-set.sh': ('G4', 'dc9a8800'),            # #496
     'scripts/lab/m5_lab02/fault-quota-clear.sh': ('G4', 'dc9a8800'),
     'scripts/lab/m5_continuity.py': ('G8', '6d8bfac9'),                       # #485
-    'scripts/lab/m5_transition_chain.py': ('G14', '91c85830'),               # #576 (W4 delivery revision)
-    'scripts/lab/test_m5_transition_chain.py': ('G14', '91c85830'),
-    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', 'f917bcd4'),
+    'scripts/lab/m5_transition_chain.py': ('G14', '86812892'),      # #611 (REV_S3 step 1b)
+    'scripts/lab/test_m5_transition_chain.py': ('G14', '86812892'),
+    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py': ('G14', '86812892'),
     'scripts/lab/testdata/m5_chain_fakes/fake_qga.py': ('G14', 'bc421e94'),   # #497
     'scripts/lab/testdata/m5_chain_fakes/fake_upload.py': ('G14', 'bc421e94'),
     'scripts/lab/testdata/m5_chain_fakes/fake_vmctl': ('G14', 'bc421e94'),
-    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '8945e4ac'),
+    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py': ('G14', '86812892'),
     'scripts/lab/m5_lab02_install.py': ('G3', 'd88f2923'),                    # #567 (REV_S2 step 7, release A2)
     'scripts/lab/test_m5_lab02_install.py': ('G3', 'd88f2923'),
     'scripts/lab/m5_lab02_install/install-seal.sh': ('G3', '343c0bc5'),       # #489
@@ -86,17 +86,8 @@ G10_ROWS = ('teardown r4 binary `lab-m5-teardown`', '`scripts/lab/m5_lab02/teard
 # at #576's merge 91c85830, so the set is empty again.
 # REV_S3 step 1b (the preflight digest print, the retention line, the 320-line cap, and the fold-ins: the
 # per-event enums and '\n'-only journal entries of observe-runtime.sh, the driver's W3 F.4/F.5 binding)
-# changes these eight files; its pins PR (or step 6b's) fills them at its merge and empties the set again.
-AWAITING_PINS = frozenset((
-    'scripts/lab/m5_lab02/observe-qualification.sh',
-    'scripts/lab/m5_lab02/observe-runtime.sh',
-    'scripts/lab/m5_lab02/README.md',
-    'scripts/lab/test_m5_lab02_observe.py',
-    'scripts/lab/m5_transition_chain.py',
-    'scripts/lab/test_m5_transition_chain.py',
-    'scripts/lab/testdata/m5_chain_fakes/fake_lab.py',
-    'scripts/lab/testdata/m5_chain_fakes/make_dry_run.py',
-))
+# changes these eight files; its pins PR filled them at #611's merge 86812892, so the set is empty again.
+AWAITING_PINS = frozenset()
 # test_m5_g10_pins.AWAITING, read from its text.
 G10_AWAITING = re.search(r'^AWAITING = (True|False)$', (LAB / 'test_m5_g10_pins.py').read_text(), re.M).group(1) == 'True'
 
