@@ -6,6 +6,7 @@ package hostruntime
 // process, and release no reservation by themselves.
 import (
 	"context"
+	"encoding/json"
 	"path"
 	"sort"
 	"strings"
@@ -21,6 +22,29 @@ const (
 	MaxRebootCollectionResources = MaxRebootGraphNodes
 	MaxRebootCollectionRepairs   = 16
 	RebootCollectionBasis        = "authenticated_same_node_boot_transition"
+	// MaxRebootCollectionResourceBytes bounds the JSON encoding of a
+	// collection's Resources (CKP-13). The helper deletes the storage before
+	// it publishes the receipt, and every later hop refuses above
+	// MaxRebootContractBytes: the helper's result journal
+	// (writeRebootJournal), and the control plane's completion request, whose
+	// ingress ceiling (httpapi rebootBodyLimit) equals it and also carries the
+	// operation envelope. The intent hash alone allowed a receipt of up to
+	// about 8 MiB + 2 KiB, which would have been deleted and then stranded.
+	// A plan above this bound is therefore not valid, so the helper refuses
+	// it before writing its intent and before any deletion. The 64 KiB left
+	// below MaxRebootContractBytes holds the rest of the receipt, which has a
+	// fixed shape: five digests, two identities, a boot ID, a basis enum, a
+	// bool, a timestamp, an int64 and CurrentGeneration. That generation's
+	// valid() admits only digests, an architecture of at most 32 bytes, a
+	// kernel of at most 512 bytes (at most 3 KiB once JSON-escaped), bounded
+	// integers, and an envelope of seven fixed cgroup rows: a few KiB. The
+	// remainder covers the completion envelope.
+	MaxRebootCollectionResourceBytes = MaxRebootContractBytes - 64<<10
+	// MaxRebootCollectionResultBytes bounds the helper's encoded collection
+	// receipt on the client. Every valid receipt is below it with tens of KiB
+	// to spare; a larger one could not have been journaled by the helper, and
+	// the control plane would refuse it.
+	MaxRebootCollectionResultBytes = MaxRebootContractBytes
 )
 
 // RebootCollectionCheckpointHold is a pre-collection checkpoint storage
@@ -483,8 +507,16 @@ func sameCollectionResource(want, got RebootCollectionResource) bool {
 // owners' registered storage: every registered file and special object, every
 // owner/runtime directory, and only additional directories that lie strictly
 // under a selected owner directory with protected ownership.
+// rebootCollectionResourcesDeliverable reports whether a receipt carrying
+// these resources fits every hop after deletion (CKP-13): see
+// MaxRebootCollectionResourceBytes.
+func rebootCollectionResourcesDeliverable(resources []RebootCollectionResource) bool {
+	raw, err := json.Marshal(resources)
+	return err == nil && len(raw) <= MaxRebootCollectionResourceBytes
+}
+
 func validCollectionResources(c RebootCollectionCommand, g RecoveryGraph, resources []RebootCollectionResource) bool {
-	if len(resources) == 0 || len(resources) > MaxRebootCollectionResources {
+	if len(resources) == 0 || len(resources) > MaxRebootCollectionResources || !rebootCollectionResourcesDeliverable(resources) {
 		return false
 	}
 	owners, _, _ := collectionSelected(g, c.ProjectID, c.MachineID)

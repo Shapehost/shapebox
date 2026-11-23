@@ -325,6 +325,16 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	var err error
 
 	out := recoveryDir(t)
+	// OPS-15: a key-less installation's backup could never be restored, so it
+	// is refused before any output exists.
+	keyless := srcCfg
+	keyless.NodeCACertFile, keyless.NodeCAKeyFile, keyless.ExecutionSigningKeyFile = "", "", ""
+	if _, err = cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: keyless, Output: filepath.Join(out, "keyless"), PostgresBin: pgBin}); !errors.Is(err, cprecovery.ErrRefused) || !strings.Contains(err.Error(), "no authority keys") {
+		t.Fatal("key-less backup not refused", err)
+	}
+	if _, statErr := os.Lstat(filepath.Join(out, "keyless")); !os.IsNotExist(statErr) {
+		t.Fatal("refused key-less backup left output", statErr)
+	}
 	manifest, err := cprecovery.Backup(ctx, cprecovery.BackupOptions{Config: srcCfg, Output: filepath.Join(out, "backup"), PostgresBin: pgBin, Timeout: 5 * time.Minute})
 	if err != nil {
 		t.Fatal("backup", err)
