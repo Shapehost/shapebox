@@ -3832,7 +3832,7 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
-| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-runtime.sh`, `observe-qualification.sh`) and escalate; the route is the coordinator's decision, and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
+| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
 | W4″ H.3 or W5″ before I.2 (REV_S3): the preflight digest print shows `preflight_root_equals_lane=no`, `preflight_digests distinct` other than 1, `source_preflight` not 64 hex or not equal to `newest_accepted_lane`, or (W5″) a value other than W3″ E.4's ([digest equality](#w5-precondition-preflight-digest-equality-before-i2)) | after H.3: B3 Ready, checkpoint `resume_retryable`; before I.2: the same, plus the I.1 policy; nothing sent for the step | none: stop before the step, approve no I.1 policy (after H.3) and start no chain (before I.2). Escalate with the output: under (b′) the pair would be refused at I.2, I.3 and launch, and no redelivery can change that |
 
 ## Gap list: prerequisite PRs, in order
@@ -6145,12 +6145,25 @@ merged `40479151`):
 The user chose **(b′)**, the self-relative digest (preimage version 2). A
 node-agent pin that is exactly the running helper's own release is hashed as
 `self`, and every other pin is hashed literally. PR #587 implements it
-(in review at head `f93e0dc7`, based on `40479151`). The validator, the CP,
-the node CLI, the launch check and `reboot_v3` stay unchanged.
+(in review; head `aa73e139` at this section's review, based on `40479151`).
+The validator, the CP, the node CLI, the launch check and `reboot_v3` stay
+unchanged.
+
+**A second product fix is in `REV_S3` (coordinator, 23 November): the
+renewal fix.** M-B attempt 1 found the W2′ node agent `failed/failed`. The
+read-only diagnosis (PR #594, `docs/m5-node-renewal-crash.md`) points to a
+product defect in `node-agent run`: a clean but failed renewal smoke receipt
+is fatal (`qualification smoke failed; retained receipt requires recovery`),
+every restart exits the same way, and systemd's start limit stops the unit.
+Any REV_S2 node agent can hit it on any renewal (about 100 a day), so W4″/W5″
+could too. The fix makes that refusal non-fatal (`QualificationDeferred`:
+heartbeats, reconciliation and the revocation exit keep running while
+readiness is withheld). It is a separate, reviewed product PR, named here
+**the renewal fix**, and `REV_S3` waits for it as it waits for #587.
 
 The W2′ source capture of checkpoint `c7fdb796…` binds the v1 digest forever,
 so (b′) cannot finish on that install. The re-run is a fresh install from a
-release built after the fix. This section is the plan for that third pass:
+release built after both fixes. This section is the plan for that third pass:
 
 | Item | Name used here |
 | --- | --- |
@@ -6172,15 +6185,16 @@ step 8 (W2″).
 
 | # | Step | Redo or reuse | Depends on | Wall time (estimate) |
 | --- | --- | --- | --- | --- |
-| 0 | **M-B** abandon teardown of the W2′ install ([M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november)). **Attempt 1 stopped at M-B.1** (node unit `failed/failed`, `NRestarts=6`, [report](../reports/m5-lab02-mb-2026-11-23.md)). Attempt 2 waits for the coordinator's route (the report's routes 1–3) and starts again at M-B.1. REV_S3 does not gate M-B (M-B.0 item 4). [Node unit failure](#node-unit-failure-during-a-window) applies to every attempt | first run (attempt 2) | the route decision (see below); the M-B r4 pin `c3e863d2…` unless route 3 re-pins it | route 1: observer PR 2–3 h; window 45–60 min |
+| 0 | **M-B** abandon teardown of the W2′ install ([M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november)). **Attempt 1 stopped at M-B.1** (node unit `failed/failed`, `NRestarts=6`, [report](../reports/m5-lab02-mb-2026-11-23.md)). Attempt 2 follows the [M-B attempt-2 route](#m-b-attempt-2-route-step-0) below: PR #594's `node-journal.sh` once, then the coordinator's decision, and starts again at M-B.1. REV_S3 does not gate M-B (M-B.0 item 4). [Node unit failure](#node-unit-failure-during-a-window) applies to every attempt | first run (attempt 2) | #594 and its pins PR merged; the coordinator's route decision; the M-B r4 pin `c3e863d2…` unless route 3 re-pins it | #594 review + pins 0.5 d; the journal send 15 min; a reviewed `reset-failed`/`start` payload + pins 2–3 h; the M-B window 45–60 min |
 | 0b | **m-b purge**, after M-B.7 passed ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)). The binding PR (`MB`, `Teardowns = {MA, MB, W6}`, the `w6` row re-pointed to the REV_S3 install), then a pins PR (`lab-m5-purge` built twice, new `PURGE_SHA`), then **part L** (`TEARDOWN=m-b`, one run). **Part M** (`m5-lab02-install-20261122/private`) comes after W2″'s D, not before: see below | new | 0 | binding 2–3 h, pins 1 h, part L 30 min, part M 15 min |
 | 1 | **The (b′) fix**: PR #587 merges after its independent review. Before the G12 delta approves (step 3), its "still missing" full `internal/hostruntime` run must be recorded. That is base (`REV_S2` or #583's merge) against the branch, to completion, with FAIL/SKIP lists identical by name except #587's own tests. It belongs in #587's body or in the delta addendum | new (separate delegate) | — | review 0.5 d; the full run about 3 h on the lab-host runner (gate open only) |
+| 1a | **The renewal fix** (coordinator, 23 November): a separate product PR from #594's diagnosis that makes a failed renewal smoke receipt (and the other "retained progress requires recovery" refusals of `node-agent run`) non-fatal, wrapped in `QualificationDeferred`, so heartbeats, reconciliation and the revocation exit keep running while readiness stays withheld until `node-agent qualification-recover`. It merges after its independent review, with a test that drives `run`/`Heartbeat` through a failed receipt and survives it. Before the G12 delta approves, a full `internal/nodeclient` and `cmd/node-agent` run, base against branch, is recorded as in step 1. It does not wait for #594's lab send: the code defect stands whatever H1–H5 the journal confirms, and the send only says whether lab02 hit it | new (separate delegate) | — | write + review 0.5–1 d, in parallel with step 1 |
 | 1b | **REV_S3 G5 change**: the [preflight digest print](#rev_s3-g5-change-the-preflight-digest-print). It is a lab payload, not a release source, so it does not gate the freeze. It must merge before step 6's pins PR, which also pins it | new | — | 2–3 h incl. review |
-| 2 | **Freeze `REV_S3`**: the `codex/network-retention-integration` tip right after #587's merge, recorded as a full SHA. Checks: `git merge-base --is-ancestor 49a1a075 <REV_S3>` and `git merge-base --is-ancestor <#587 merge> <REV_S3>`. Anything merged later is not in `REV_S3` | new | 1 | 10 min |
-| 3 | **G12 delta review `REV_S2..REV_S3`**: a dated addendum to [m5-rev-s-review.md](m5-rev-s-review.md), not a rewrite. The `REV_S` review and the `REV_S2` addendum carry over, because `49a1a075` is an ancestor. Scope: every commit in `git log 49a1a075..<REV_S3>` that changes a release binary's sources. See [what the delta covers](#what-the-g12-delta-reviews) | new, delta only | 2 (and step 1's full run) | 4–6 h (larger than REV_S2's: #557 and #577 changed `internal/hostruntime`) |
+| 2 | **Freeze `REV_S3`**: the `codex/network-retention-integration` tip right after **both** #587 and the renewal fix have merged (whichever merges second), recorded as a full SHA. #557 and #577 are already in it. Checks: `git merge-base --is-ancestor 49a1a075 <REV_S3>`, `git merge-base --is-ancestor <#587 merge> <REV_S3>` and `git merge-base --is-ancestor <renewal fix merge> <REV_S3>`. Anything merged later is not in `REV_S3`; #591 is held until after the freeze | new | 1, 1a | 10 min |
+| 3 | **G12 delta review `REV_S2..REV_S3`**: a dated addendum to [m5-rev-s-review.md](m5-rev-s-review.md), not a rewrite. The `REV_S` review and the `REV_S2` addendum carry over, because `49a1a075` is an ancestor. Scope: every commit in `git log 49a1a075..<REV_S3>` that changes a release binary's sources: #557, #577, #587 and the renewal fix. See [what the delta covers](#what-the-g12-delta-reviews) | new, delta only | 2 (and the full runs of steps 1 and 1a) | 5–7 h (larger than REV_S2's: #557 and #577 changed `internal/hostruntime`, and the renewal fix changes `internal/nodeclient`) |
 | 4 | **G9 `REV_T3`**: one commit on `REV_S3` adding exactly `cmd/node-agent/build_marker.go` and `build_marker_test.go`, the blobs `9d289932…` and `a8a1cbe7…` (byte-identical to `REV_T`/`REV_T2`). Check: `diff <(git diff <REV_S3> <REV_T3>) <(git diff 49a1a075 a10be53c)` prints nothing. It is a DO-NOT-MERGE PR like #511 and #559. The audit is a **new dated file**, `docs/runbooks/m5-helper-pair-audit-rev-s3.md`, in the form of [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md) (A3.1 revisions, A3.2 cold reproduction twice on the lab host, `HELPER_A3`/`HELPER_B3`, the marker-only diff), with a new `audit_evidence_sha256` (the file's SHA-256 at its commit). The REV_S2 audit stays byte-identical at `baeb7650…`, because W1′–W5 and `test_m5_lab02_install.py` (until step 6) bind it | redo (marker reused byte for byte; every hash new) | 2 (in parallel with 3) | 2–3 h incl. review |
 | 5 | **M5-H2** by the coordinator, under the 2026-11-22 delegation: `REV_T3`, the REV_S3 audit and its `audit_evidence_sha256`. The W5″ I.1 policy uses this value. Never `baeb7650…` or `ee2eec9e…` | redo | 3, 4 | minutes |
-| 6 | **W1″**: B.2 on the Mac builds and signs A3 (`REV_S3`) and B3 (`REV_T3`). It also rebuilds `vmctl-darwin` from `REV_S3`: `vmctl` changes, so a new `RA`/`V`. C.2 verifies both releases on lab02 as `release-m3-<REV_S3_8>-<DAY1>` and `release-m3-<REV_T3_8>-<DAY1>`. The W1″ report records the five-row table of [W1″ release bindings](#w1-release-bindings), `manifest_cmp=0`, and the [guest-agent reuse check](#what-is-reused-and-the-checks-that-allow-it-rev_s3). A mismatch stops the run before step 6b. **C.2 runs after M-B.7** (see [why](#why-w1-c2-waits-for-m-b7)). B.2 needs no lab and may run as soon as step 5 is done | redo B.2/C.2; B.3 only if the guest agent changed | 5; C.2 also 0 | 1–1.5 h (B.3 adds 30–45 min) |
+| 6 | **W1″**: B.2 on the Mac builds and signs A3 (`REV_S3`) and B3 (`REV_T3`). It also rebuilds `vmctl-darwin` from `REV_S3`: `vmctl` changes, so a new `RA`/`V`. C.2 verifies both releases on lab02 as `release-m3-<REV_S3_8>-<DAY1>` and `release-m3-<REV_T3_8>-<DAY1>`. The W1″ report records the five-row table of [W1″ release bindings](#w1-release-bindings), `manifest_cmp=0`, and the [guest-agent reuse check](#what-is-reused-and-the-checks-that-allow-it-rev_s3). A mismatch stops the run before step 6b. **C.2 runs after M-B.7, or before M-B.4's plan, never in between** (see [why](#when-w1-c2-may-run-relative-to-m-b)). B.2 needs no lab and may run as soon as step 5 is done | redo B.2/C.2; B.3 only if the guest agent changed | 5; C.2 also 0 | 1–1.5 h (B.3 adds 30–45 min) |
 | 6b | **Step-7-style value re-pins**: see [REV_S3 value re-pins](#rev_s3-value-re-pins). The PR changes the G3 tool's release block, its test and `TestM5InstallInputsAreFrozen`; its pins PR fills `TOOL_SHA` and the G3 rows, together with step 1b's G5 and driver rows | redo | 6, 1b | 2–3 h incl. review, pins 1 h |
 | 7 | **Gate before W2″** (no lab action). All of these hold: M-B.7 passed; m-b part L passed; the boot is still `d7a1d856…` (or a reboot was reviewed); step 6b's pins PR merged | — | 0, 0b (part L), 6b | — |
 | 8 | **W2″** fresh install (D) from A3 with the new `TOOL_SHA`. A.P runs first: M-B frees the 64 GiB image. New day `DAY2`, which differs from `20261120` and `20261122`. New evidence directory `m5-lab02-install-<DAY2>` with its own key, sessions and ticket. The node is Ready at D.7. [REV_S3 time bound](#rev_s3-time-bound) | redo | 7 | 1 h |
@@ -6193,19 +6207,22 @@ step 8 (W2″).
 | 14 | **W6** (M.1–M.6, the success path) on `InstallM5<DAY2>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
 | 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR from the W6 receipt, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2>/private`) | new | 14 | 2–3 h plus two short runs |
 
-**M-B route (step 0): recommendation.** M-B attempt 2 needs the coordinator's
-choice of route. Recommended order:
-- **Route 1 first.** Diagnose read-only why the node agent exited during the
-  10:12:44Z renewal. That needs a reviewed print of the node unit's exit
-  lines, which no pinned payload has; item 2 of the
-  [G5 change](#rev_s3-g5-change-the-preflight-digest-print) is that print.
-- **Then route 2 or route 3, depending on the cause.**
-  - Route 2: a reviewed payload runs `reset-failed` and `start`, then the
-    revoke goes out while the agent runs.
-  - Route 3: an r4 revision accepts a `failed` unit with a CP-only revoke.
-  - Route 2 only helps if the agent stays up until `node_revoked`. A crash
-    loop with the same cause ends `failed` again, and the revoke is then
-    spent.
+#### M-B attempt-2 route (step 0)
+
+Set by the coordinator on 23 November. Nothing in it is automatic: every
+lab02 change is a reviewed, pinned payload, and the route choice is the
+coordinator's decision, recorded verbatim in the M-B report.
+
+| # | Action | Pass, or what it decides |
+| --- | --- | --- |
+| R1 | **Route 1: diagnose read-only.** After PR #594 (`scripts/lab/m5_lab02/node-journal.sh`, `docs/m5-node-renewal-crash.md`) and its pins PR have merged, send `node-journal.sh` **once**, as #594's runbook section says, with `SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd`. The window can be attempt 2's M-B.1 | QGA exit 0 and `complete=yes`. #594's §5 table maps the output to H1–H5. Never act on the output in the same send |
+| R2 | **Coordinator decision row (not automatic).** If the output confirms **H1** (`agent_failed … qualification smoke failed; retained receipt requires recovery`, `Result=start-limit-hit`, `receipt … success=no`) **and** challenge `0aff1a8e…` has expired (it expired at 10:17:44Z), the coordinator-chosen route is route 2: a **reviewed** payload runs `systemctl reset-failed agents-cloud-node.service` and `systemctl start agents-cloud-node.service`, once, and prints the unit state. Under H1 the agent checks the expiry before the retained receipt (`qualification.go:204` before `:224`), so it should stay up, deferred | the coordinator's written choice, quoted in the report. Any other hypothesis, `complete=no`, or a challenge that is not expired: no route 2; escalate (route 3, an r4 revision that accepts a `failed` unit with a CP-only revoke, or another reviewed route) |
+| R3 | **Route 2 payload**, pinned like any lab02 payload, in the attempt-2 window after M-B.1 | `active/running`, `NRestarts=0`, `Result=success`, and at least two deferred heartbeat lines (`Heartbeat accepted; qualification unavailable or awaiting recovery …`, about 30 s apart) with no new `node agent failed` line. Anything else: stop; **never revoke** a unit that is not running |
+| R4 | **Revoke while it runs:** M-B.2 at once, in the same window, then M-B.2b onward unchanged | M-B.2's pass row: node `Revoked`, the unit `inactive/dead` (exit 77 or collected), `NRestarts=0`, `revoked.json`. If the agent failed again before `node_revoked`, the revoke is spent: stop and escalate |
+
+Route 2 only helps if the agent stays up until `node_revoked`. A crash loop
+with the same cause would end `failed` again, which is why R3 waits for
+deferred heartbeats before the revoke.
 
 **Part M timing (step 8b).** The brief asked for m-b's parts L and M before
 W2″. Part L runs before W2″ (step 7). Part M cannot: the M5-H9(c)
@@ -6215,17 +6232,32 @@ and sessions. That is why M-A's part M waited for W2′. Part M therefore runs
 right after W2″'s D.8. W2″ reads only its own new `$I`, so the order changes
 nothing that W2″ uses.
 
-#### Why W1″ C.2 waits for M-B.7
+#### When W1″ C.2 may run relative to M-B
 
 - **No precedent.** W1′ ran after M-A, so no r4 plan has yet run with an
   extra, unbound `release-m3-*` directory under `/opt/agents-cloud-lab`.
-- **Risk to M-B.** If M-B's plan inventories that root strictly, two new
-  release directories would make the plan refuse.
-- **What would allow C.2 first.** If M-B is still blocked when W1″ is
-  otherwise ready, the coordinator may let C.2 go first. That needs a code
-  read of r4 at `91c152d3` (the source of `c3e863d2…`) showing that the M5
-  plan neither inventories nor refuses unbound `release-m3-*` directories
-  there. The W1″ report then records that decision.
+- **The code read (r4 at `91c152d3`, the source of `c3e863d2…`; done in
+  #593's review).** `/opt/agents-cloud-lab` (`LabRoot`) is one of r4's
+  `preservedListings()` (`internal/m3teardown/spec.go:589-600`). The plan
+  records its direct children (`plan.go:607-622`) and refuses none by name:
+  the only check there collects `orphaned_ownership_after_account_removal`
+  for entries owned by the install's accounts, which C.2's root-owned
+  release directories are not. `guard`, re-run before every mutating apply
+  step (`teardown.go:795-797`), calls `checkListings` (`:807`,
+  `teardown.go:703-722`). That refuses any recorded child that changed and
+  any **new** child (`unexpected new path: /opt/agents-cloud-lab/…`). The M5
+  lab-filesystem inventory (`m5_plan.go:675-690`) is of `RuntimeRoot`, not
+  `LabRoot`.
+- **So:**
+  - C.2 **before M-B.4** (the plan) is safe for r4. The two directories are
+    recorded and preserved, and M-B removes nothing there that is not its own.
+  - C.2 **after M-B.7** is safe.
+  - C.2 **between M-B.4 and M-B.7** makes the apply refuse at its first guard.
+    Never do that.
+- **The rule.** C.2 runs after M-B.7 by default. If M-B is still blocked when
+  W1″ is otherwise ready, the coordinator may let C.2 go before attempt 2's
+  M-B.4, on this code read. The W1″ report records that decision. A new r4
+  (route 3) needs this read repeated at its source.
 - **B.2 does not wait.** It touches only the Mac.
 
 ### What the G12 delta reviews
@@ -6233,28 +6265,48 @@ nothing that W2″ uses.
 - **The commits.** Every commit in `git log 49a1a075..<REV_S3>` that changes
   `cmd/{control-plane,control-plane-recovery,node-agent,guest-agent,vmctl}`,
   their dependency closure, `go.mod` or `go.sum`. Read at the preparation tip
-  `f6163f95` plus #587's head `f93e0dc7`, those are:
+  `f6163f95` plus #587's head (`f93e0dc7` when written, `aa73e139` at
+  #593's review), those are:
   - **#557** (`36399907`): qualification lane journal and network-pool
     retention. It was "not in `REV_S2`" (addendum, "Not in `REV_S2`").
   - **#577** (`f5950659`): its follow-ups.
   - **#587**: `internal/installer/policy_digest.go`,
     `internal/localhelper/{policy,server}.go`, `internal/hostruntime/policy.go`.
+  - **The renewal fix** (step 1a, not yet written): expected in
+    `internal/nodeclient` (`qualification.go`, `client.go`) and possibly
+    `cmd/node-agent/main.go`. The delta reviews that the deferred form covers
+    exactly the "retained progress requires recovery" refusals. Readiness must
+    stay withheld until `qualification-recover`: a deferred heartbeat never
+    reports a failed receipt as qualified. The revocation exit 77
+    (`node_revoked`) must still fire while deferred. Every other fatal exit
+    must be unchanged.
 
-  Since `49a1a075`, the non-test sources changed in
-  `internal/hostruntime` (18 files) and `internal/localhelper` (2 files).
-  No other merge in `49a1a075..f6163f95` changes a non-test release source.
-  The others change tests, docs, `scripts/lab`, `internal/m3teardown` or
-  `internal/m5purge`, none of which is in a release binary. The reviewer
+  Since `49a1a075`, the non-test Go sources changed in
+  `internal/hostruntime` (17 files, plus the doc `qualification_lane.md`) and
+  `internal/localhelper` (2 files), all from #557 and #577. The other merges
+  in `49a1a075..f6163f95` that touch Go sources (#573, #585) change only
+  `internal/m3teardown`, `internal/m5purge` and `cmd/lab-m5-teardown`. The
+  rest change tests, docs or `scripts/lab`. #593's review checked this with
+  `go list -deps` of the five commands (`GOOS=linux GOARCH=amd64
+  CGO_ENABLED=0`, the release-build environment of
+  `internal/releasebuild/build.go:139`, plus `vmctl` for `darwin/arm64`) at
+  `f6163f95`. None of `internal/m3teardown`, `internal/m5purge` or
+  `cmd/lab-m5-teardown` is in any of those closures. No release package embeds
+  a changed non-Go file. #591 (held until after the freeze) and
+  #589/#590/#592 (tests and docs) are not in `REV_S3`. The reviewer
   recomputes this list at `<REV_S3>`.
-- **Expected changed binaries** (a scan of the non-test imports, to be
-  confirmed by the reproduction):
-  - `node-agent` and `vmctl` (they import `hostruntime`, `localhelper` and
-    `installer`);
-  - `control-plane` and `control-plane-recovery` (they import `hostruntime`);
-  - **not** `guest-agent`: its closure is 19 packages (`internal/checkpoint`,
-    `runtimeprofile`, `networkprofile`, the `guest*`/`android*` packages), and
-    none of their files, `go.mod` or `go.sum` changed in
-    `49a1a075..f6163f95` or at `f93e0dc7`.
+- **Expected changed binaries** (from those closures, to be confirmed by the
+  reproduction):
+  - `node-agent` and `vmctl` (they import `hostruntime`, `localhelper`,
+    `installer` and, for the renewal fix, `nodeclient`);
+  - `control-plane` and `control-plane-recovery` (they import `hostruntime`,
+    but not `localhelper`, `installer` or `nodeclient`);
+  - **not** `guest-agent`: its closure is 19 internal packages
+    (`internal/checkpoint`, `runtimeprofile`, `networkprofile`, the
+    `guest*`/`android*` packages) plus `golang.org/x/sys/unix`. None of their
+    files, `go.mod` or `go.sum` changed in `49a1a075..f6163f95`, at #587's
+    head `aa73e139`, or at #594's head `279cc2ed`. The renewal fix's
+    packages are not in it either.
 
   So every A3 row except `bin/guest-agent` is expected to change. The W1″
   table binds the measured values, not this expectation.
@@ -6278,8 +6330,9 @@ nothing that W2″ uses.
   `git diff 49a1a075 <REV_S3> -- scripts/lab/checkpoint_transition_handoff.py`
   is empty.
 - **#557's effect on the REV_S2 conditions.**
-  - **Time bound.** State the bound that replaces the 2048-entry lane-journal
-    ceiling ([REV_S3 time bound](#rev_s3-time-bound)).
+  - **Time bound.** Confirm, at `<REV_S3>`, the statement in
+    [REV_S3 time bound](#rev_s3-time-bound): the retention rule, its
+    deferral conditions, and the 2048/1024 caps as backstops.
   - **Capture-store check.** It is still sufficient: say whether
     `requireQualificationSourceWindow` and the provenance scan changed, and
     whether `observe-qualification.sh`'s fields still cover what the helper
@@ -6294,9 +6347,12 @@ nothing that W2″ uses.
   It is checked in the [REV_S2 way](#what-is-reused-and-the-checks-that-allow-it),
   with `49a1a075` as the base:
   1. **Early check (no build).** Run
-     `git diff --name-only 49a1a075 <REV_S3> -- $(go list -deps -f '{{.Dir}}' ./cmd/guest-agent | sed "s|^$PWD/||" | grep -v '^/') go.mod go.sum`
-     in a `REV_S3` worktree. It must print nothing. At this preparation,
-     an import scan gives that result for `f6163f95` and for #587's head.
+     `git diff --name-only 49a1a075 <REV_S3> -- $(GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go list -deps -f '{{.Dir}}' ./cmd/guest-agent | sed "s|^$PWD/||" | grep -v '^/') go.mod go.sum`
+     in a `REV_S3` worktree. The environment is the release build's; a plain
+     `go list` on the Mac would list the darwin closure. It must print
+     nothing. At this preparation it prints nothing for `f6163f95`, #587's
+     head `aa73e139` and #594's head `279cc2ed` (#593's review, `go list`
+     on the lab-host runner).
   2. **Binding check (W1″).** A3's signed manifest row for `bin/guest-agent`
      and C.2's extracted `bin/guest-agent` both equal `656c6a33…`. If not,
      B.3 builds a new candidate, and the G16 and G3 pins follow it.
@@ -6319,7 +6375,8 @@ nothing that W2″ uses.
     the G18 cancel paths;
   - the G16 minimal payloads and the G11a release verify;
   - the G5 observers other than `observe-qualification.sh` (and
-    `observe-runtime.sh`, if item 2 of the G5 change rides along);
+    `observe-runtime.sh`, which stays unchanged: the node-unit diagnosis is
+    #594's separate `node-journal.sh`);
   - the fresh-cycle and loopback tables.
 
   The G14 driver changes only in its embedded `OBSERVE_QUALIFICATION_SHA256`
@@ -6448,26 +6505,54 @@ what W5 hit. Step 1b is therefore this change:
      line: `  root_preflight=<64 hex|none|invalid> lane_preflight=<64 hex|none|invalid> preflight_root_equals_lane=yes|no`.
      The values come from the capture's `root` and `lane` objects; `none`
      means the key is absent.
+   - **The data is on disk.** Each `<id>.capture.json` in
+     `qualification-provenance/` holds `root` and `lane` as full
+     `HostGeneration` objects (`internal/hostruntime/qualification_provenance.go:15-16`),
+     and `HostGeneration` carries `preflight_policy_sha256` (`generation.go:22`,
+     `omitempty`). The payload already parses both objects (`root_helper`,
+     `lane_helper`), so no new file is read. These are the two values
+     `ValidateCheckpointTransitionDiff` compares pairwise
+     (`Source.Root`/`Target.Root` and `Source.Qualification`/`Target.Qualification`,
+     `checkpoint_transition.go:99`). The target root at I.2 is a fresh
+     observation by the same helper, so the capture's root is its proxy.
    - After the capture list, one summary line over the printed captures:
-     `preflight_digests distinct=<n> newest_accepted_lane=<64 hex|none>`.
-     `n` counts the distinct `lane_preflight` values among readable captures.
+     `preflight_digests distinct=<n> newest_accepted_lane=<64 hex|none|invalid>`.
+     `n` counts the distinct `lane_preflight` values among readable captures,
+     with `none` and `invalid` each counted as a value.
+     `newest_accepted_lane` is the lane value of the capture that the existing
+     `newest_acceptance` line names.
    - With `CHECKPOINT`, after the `source_challenge_id=` line:
      `source_preflight=<64 hex|none|invalid>`, the selected source capture's
-     lane value. It is `none` when no source is selected.
-2. **Recommended in the same PR:** a node exit print in
-   `observe-runtime.sh` (G5). It serves M-B route 1 and the
-   [node unit failure](#node-unit-failure-during-a-window) diagnosis. One new
-   section, `===NODE-EXIT`, prints:
-   - the node unit's `ActiveState`/`SubState`, `Result`, `NRestarts`,
-     `ExecMainCode`/`ExecMainStatus`, `ExecMainStartTimestamp` and
-     `ExecMainExitTimestamp`;
-   - the last 40 lines of `journalctl -u agents-cloud-node.service -b -p warning`;
-   - with `SINCE`/`UNTIL`, the window around a failure.
-
-   Each journal line is truncated, and any 64-hex or longer base64 run is
-   masked unless it matches the ID and hash patterns the payload already
-   prints. If the review prefers, this is its own PR. M-B route 1 needs it
-   first.
+     lane value. It is `none` when no source is selected. The selected source
+     is the accepted capture whose lane generation is the checkpoint
+     manifest's `source.node_generation_sha256` (an A3 capture), not the
+     newest one.
+   - One retention line, for the [REV_S3 time bound](#rev_s3-time-bound):
+     `retention_incomplete lines=<n> last_prune=<word|none> last_outcome=<deferred|busy|not_run|failed|none> last_class=<word|none> last_consecutive_incomplete=<n|none>`.
+     It counts this boot's `agents-cloud-helper.service` journal lines whose
+     JSON has `"event":"qualification_retention_incomplete"`
+     (`internal/localhelper/qualification_retention_log.go`), and prints the
+     last one's fixed words and count only.
+   - **Line budget.** The Python section prints at most 260 lines
+     (`awk 'NR<=260'`, then `files_truncated=`). Today a full list of 48
+     accepted captures takes about 4 lines each, plus about 25 other lines.
+     With the new line it takes 5 each, which is about 270 lines, so the
+     tail would be cut, including `source_…`, `preflight_digests` and the
+     driver's lines. In steady state the capture prune (#554) keeps about
+     10 captures, so this matters only when retention stalls, which is
+     exactly when the print is needed. The PR raises the cap (for example to
+     320) and adds a test with 48 accepted captures and a selected source that
+     checks no line is truncated.
+2. **No node exit print here: PR #594 covers it.** The node-unit diagnosis
+   that M-B route 1 and the
+   [node unit failure](#node-unit-failure-during-a-window) stop need is
+   #594's read-only `scripts/lab/m5_lab02/node-journal.sh`. It is its own
+   payload, with its own pin table and tests. It prints `systemctl show` of
+   the node, helper, CP and network units (`Result`, `ExecMainCode`/`Status`,
+   `NRestarts`, timestamps), the windowed and redacted journals, kernel
+   OOM/trap lines, and, with `CHALLENGE`, the smoke receipt's fields.
+   `observe-runtime.sh` does not change, and no `===NODE-EXIT` section is
+   added.
 3. **`m5_transition_chain.py`.** Only `OBSERVE_QUALIFICATION_SHA256` changes,
    to the new bytes, and `test_m5_transition_chain.py`'s pin test follows it.
    If `scripts/lab/testdata/m5_chain_fakes/` embeds `observe-qualification.sh`
@@ -6477,6 +6562,8 @@ what W5 hit. Step 1b is therefore this change:
    - captures with equal, different, absent and malformed digests;
    - `distinct` with 1 and 2 values;
    - a selected source with and without the key;
+   - the retention line with no event, a deferred event and a failed one;
+   - 48 accepted captures with a selected source, nothing truncated;
    - golden output of every existing line unchanged;
    - the README row.
 5. **Pins** with step 6b's pins PR (`AWAITING_PINS` until then). It is
@@ -6495,8 +6582,9 @@ what W5 hit. Step 1b is therefore this change:
 
 **Pass** (W4″ H.3 and W5″ before I.2):
 - every printed capture's `preflight_root_equals_lane=yes`;
-- `source_preflight` is 64 hex and equals `newest_accepted_lane`, which is a
-  B3 capture: its `root_helper` and `lane_helper` are `HELPER_B3`;
+- `source_preflight` (the checkpoint's A3 source capture) is 64 hex and
+  equals `newest_accepted_lane`, which is a B3 capture: its `root_helper` and
+  `lane_helper` are `HELPER_B3`;
 - `preflight_digests distinct=1`. The A3 and B3 captures share one digest:
   same boot, no remount, and the handoff's re-pin is self on both sides;
 - W5″ only: the value equals the one W3″ E.4 recorded.
@@ -6605,13 +6693,18 @@ There are two expected exceptions:
   state.
 - **Do not touch the unit by hand.** No `reset-failed`, `start` or `restart`,
   and no edit of the unit.
-- **Diagnose read-only.** Take `observe-runtime.sh` (with the node exit
-  print, once pinned) and `observe-qualification.sh "${OQ[@]}"`. Record the
-  unit's `NRestarts`, `Result`, last start, the pending challenge and the CP
-  node state.
-- **The route is the coordinator's decision**, recorded verbatim. The routes
-  are M-B report routes 1–3, or a reinstall; anything that changes lab02
-  needs a reviewed payload.
+- **Diagnose read-only.** Take `observe-qualification.sh "${OQ[@]}"`,
+  `observe-runtime.sh`, and PR #594's `node-journal.sh` (once pinned; a
+  window of at most 3600 s around the failure, with `CHALLENGE` set to the
+  pending challenge). Record the unit's `NRestarts`, `Result`, last start,
+  the pending challenge and the CP node state. With the renewal fix in
+  `REV_S3`, a failed renewal smoke no longer ends the process, so a failure
+  from W2″ on is a new cause: report it as such.
+- **The route is the coordinator's decision**, recorded verbatim. For M-B
+  attempt 2 the routes are the [attempt-2 route](#m-b-attempt-2-route-step-0)
+  rows. Later, they are the same forms (a reviewed `reset-failed`/`start`
+  payload, an r4 revision) or a reinstall. Anything that changes lab02 needs
+  a reviewed payload.
 - **In W5″ the driver's printed `settlement_row` governs** if the failure is
   seen during I.2–I.5. A transition step whose node CLI may have run is never
   resent.
@@ -6620,28 +6713,64 @@ There are two expected exceptions:
 
 - **Capture ceiling.** The 256-capture ceiling does not apply: #554 is in
   `REV_S3`.
-- **Lane-journal ceiling.** #557 (lane journal and pool retention) is in
-  `REV_S3`. So the REV_S2 lane-journal ceiling (2048 entries, about 10.3 days
-  after D.7) is expected not to apply. The G12 delta states the bound that
-  replaces it, from the code at `<REV_S3>`, and this subsection is then
-  updated.
-- **Until the delta says so,** the REV_S2 bound applies conservatively: W2″
-  through W6 finish within about 10 days of W2″'s D.7. A window that would
-  end later is not started; escalate.
-- **Every window's A still records `captures_total`.** Report it if the count
-  grows without bound across windows.
+- **Lane-journal ceiling: removed as a time bound in steady state.** #557
+  and #577 are in `REV_S3` (read at `f6163f95`,
+  `internal/hostruntime/qualification_history_retention.go`,
+  `docs/qualification-history-retention.md`).
+  - Before each renewal, after the capture prune, the helper prunes every
+    settled lane operation that meets all of these: no capture or acceptance
+    on disk, not among the 16 newest receipts, completed more than 24 h ago,
+    not the challenge about to run, and with only a released
+    `ac-qualification-<id>` pool claim.
+  - The journal then holds about 200 entries and the pool about 300
+    qualification records (one day of renewals). The 1250-renewal test
+    peaks at 200 journal entries.
+  - The 2048-entry journal cap and the 1024-allocation pool cap stay as
+    backstops only.
+- **What still bounds time.**
+  - **A deferred prune.** The prune is skipped while a checkpoint
+    publication is in flight or a transition, retirement or recovery
+    session is prepared. While skipped, the journal grows about 200 entries
+    a day, so about 9 days of continuous deferral would reach 2048. No REV_S3
+    window holds such a session for long: I.2–I.5 settle within the run, and
+    a prepared session left behind is already a stop.
+  - **A failing prune.** Each prune that does not complete logs one helper
+    journal line `{"event":"qualification_retention_incomplete",…,"consecutive_incomplete":n}`
+    (`internal/localhelper/qualification_retention_log.go`).
+  - **Tenant allocations** in the shared pool are not pruned. They grow with
+    tenant starts, not with time, and W3″–W5″ add a handful.
+- **The rule for W2″–W6.** The 10-day window from D.7 is dropped. Instead:
+  - every window's A records `captures_total` and the new
+    `retention_incomplete` line (A.4's `observe-qualification.sh`; no pinned
+    observer prints the helper's retention events today, so item 1 of the
+    [G5 change](#rev_s3-g5-change-the-preflight-digest-print) adds it);
+  - a `captures_total` that grows across windows stops the next window, and
+    so does a `last_outcome` of `failed`, `busy` or `not_run` with
+    `last_consecutive_incomplete` of 2 or more. Report it, because retention is
+    then not running.
+  - A `deferred` outcome (`last_class=in_flight_session`) is expected while a
+    session is prepared. It is recorded, and it is a stop only if two
+    consecutive windows' A both show it.
+
+  If the G12 delta finds that the code at `<REV_S3>` differs from this, the
+  REV_S2 bound (finish within about 10 days of W2″'s D.7) applies
+  conservatively until this subsection is corrected.
 
 ### Wall time
 
 | Path | Estimate |
 | --- | --- |
-| #587 review and merge (incl. the full hostruntime run) | 0.5 d |
-| Freeze; G12 delta ‖ `REV_T3` + audit; M5-H2 | 0.5 d |
-| W1″ (B.2 at once; C.2 after M-B.7) | 1–1.5 h |
+| #587 review and merge (incl. the full hostruntime run) ‖ the renewal fix written, reviewed and merged (incl. its nodeclient run) | 0.5–1 d (the later of the two sets the freeze) |
+| Freeze; G12 delta (four PRs) ‖ `REV_T3` + audit; M5-H2 | 0.5–0.75 d |
+| W1″ (B.2 at once; C.2 after M-B.7, or before M-B.4 by decision) | 1–1.5 h |
 | Value re-pins + G5 change, pins | 0.5 d |
 | W2″ → W3″ → W4″ → W5″ (step 9 in parallel) | about 1 d of windows (W1′–W5 took about 1 day after the REV_S2 freeze) |
 | W6 pin PR, W6, final purge | 0.5 d |
-| **Critical path** | **about 3–3.5 working days**, if M-B attempt 2, m-b part L and the M-B route finish within the first 1.5 days (in parallel with #587–W1″ B.2) |
+| **Critical path** | **about 3.5–4 working days**, if M-B attempt 2 and m-b part L finish within the first 2 days, in parallel with the two fixes, the freeze and W1″ B.2. M-B's path: #594 review + pins, the journal send, the coordinator's decision, a reviewed `reset-failed`/`start` payload + pins, then the M-B window and part L |
+
+The PR as first written gave 3–3.5 days with #587 as the only fix. #593's
+review added the renewal fix (coordinator, 23 November). Done in parallel
+with #587, it adds up to 0.5 d to the freeze and a little to the delta.
 
 M-B is the risk. If its route needs an r4 revision (route 3: review, pins
 and a window), W2″ waits for it and the path grows by about 0.5–1 day.
@@ -6650,7 +6779,8 @@ and a window), W2″ waits for it and the path grows by about 0.5–1 day.
 
 Docs only. No product code, payload or pin changed. No lab access was used.
 
-**Read** at `f6163f95` (the merge of #588) and at #587's head `f93e0dc7`:
+**Read** at `f6163f95` (the merge of #588) and at #587's head `f93e0dc7`
+(the review re-checked at `aa73e139` and #594's head `279cc2ed`):
 - this runbook's REV_S2 re-freeze, step 7, step 9, the delivery revision, M-B
   and the purge sections;
 - the M-B attempt-1 report;
