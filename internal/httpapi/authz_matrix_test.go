@@ -145,8 +145,8 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-transition-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-ambiguous-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-transition-predecessor-disposal"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","terminal_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
-	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-collect", Class: authzProject, AdminMember: true, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-ownership-observation", Class: authzProject, AdminMember: true, Body: authzEmpty},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-collect", Class: authzProject, AdminMember: true, Body: authzKey, Resource: "checkpoint"},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/transition-ownership-observation", Class: authzProject, AdminMember: true, Body: authzEmpty, Resource: "checkpoint"},
 	// Checkpoint lifecycle (checkpoints.go, checkpoint_*.go).
 	{Method: "POST", Path: authzMachine("suspend"), Class: authzProject, Body: authzKey},
 	{Method: "POST", Path: authzMachine("resume"), Class: authzProject, Body: authzKey},
@@ -158,7 +158,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-uncertain"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_target_data_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-cold-recover-contained"), Class: authzProject, Body: `{"key":"authz-matrix","acknowledge_termination":true,"acknowledge_target_data_loss":true}`},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","retirement_operation_id":"` + hex32a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
-	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true},
+	{Method: "GET", Path: authzMachine("checkpoint-resume-disposals/{id}"), Class: authzProject, AdminMember: true, ProbeMayRefuse: authzGhostIDRoutes["GET "+authzMachine("checkpoint-resume-disposals/{id}")]},
 	{Method: "POST", Path: authzMachine("checkpoint-resume-retire"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","historical_helper_sha256":"` + hex64a + `","historical_provenance_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recover"), Class: authzProject, AdminMember: true, PreAuthInput: "prepared/launched ownership must validate", Body: authzKey},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-recovery-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","recovery_command_sha256":"` + hex64a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
@@ -166,25 +166,25 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-cleanup-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","cleanup_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-dispose"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","recovery_operation_id":"` + hex32a + `","helper_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
 	{Method: "POST", Path: authzMachine("checkpoint-ordinary-resume-disposal-repair"), Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","disposal_operation_id":"` + hex32a + `","prior_execution_sha256":"` + hex64a + `"}`, ProbeMayRefuse: authzNoCheckpointRecord},
-	{Method: "GET", Path: "/v1/projects/{project}/checkpoints/{id}", Class: authzProject},
-	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/collect", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/cancel", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/discovery-refresh", Class: authzProject, Body: `{"discovery_sha256":"` + hex64a + `"}`},
+	{Method: "GET", Path: "/v1/projects/{project}/checkpoints/{id}", Class: authzProject, Resource: "checkpoint"},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/collect", Class: authzProject, Body: authzKey, Resource: "checkpoint"},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/cancel", Class: authzProject, Body: authzKey, Resource: "checkpoint"},
+	{Method: "POST", Path: "/v1/projects/{project}/checkpoints/{id}/discovery-refresh", Class: authzProject, Body: `{"discovery_sha256":"` + hex64a + `"}`, Resource: "checkpoint"},
 	// Snapshots, publications and recovery (snapshots.go, publications.go, snapshot_recovery.go).
 	{Method: "POST", Path: authzMachine("snapshots"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: "/v1/projects/{project}/snapshots", Class: authzProject},
-	{Method: "GET", Path: "/v1/projects/{project}/snapshots/{id}", Class: authzProject},
-	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/delete", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/restore", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/publications", Class: authzProject, Body: authzKey},
+	{Method: "GET", Path: "/v1/projects/{project}/snapshots/{id}", Class: authzProject, Resource: "snapshot"},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/delete", Class: authzProject, Body: authzKey, Resource: "snapshot"},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/restore", Class: authzProject, Body: authzKey, Resource: "snapshot"},
+	{Method: "POST", Path: "/v1/projects/{project}/snapshots/{id}/publications", Class: authzProject, Body: authzKey, Resource: "snapshot"},
 	{Method: "GET", Path: "/v1/projects/{project}/publications", Class: authzProject},
-	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}", Class: authzProject},
-	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/restore", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/cancel", Class: authzProject, Body: authzKey},
-	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}/retention", Class: authzProject},
-	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete-revoke", Class: authzProject, Body: authzKey},
-	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/collection-reassign", Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","to_node_id":"node-matrix","disposition":"source_declared_lost"}`},
+	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}", Class: authzProject, Resource: "publication"},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/restore", Class: authzProject, Body: authzKey, Resource: "publication"},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/cancel", Class: authzProject, Body: authzKey, Resource: "publication"},
+	{Method: "GET", Path: "/v1/projects/{project}/publications/{id}/retention", Class: authzProject, Resource: "publication"},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete", Class: authzProject, Body: authzKey, Resource: "publication"},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/delete-revoke", Class: authzProject, Body: authzKey, Resource: "publication"},
+	{Method: "POST", Path: "/v1/projects/{project}/publications/{id}/collection-reassign", Class: authzProject, AdminMember: true, Body: `{"key":"authz-matrix","to_node_id":"node-matrix","disposition":"source_declared_lost"}`, Resource: "publication"},
 	{Method: "POST", Path: authzMachine("publication-restore-abort"), Class: authzProject, Body: authzKey},
 	{Method: "GET", Path: "/v1/projects/{project}/snapshot-recovery", Class: authzProject},
 	// Idle policy, activity, wake and keepalive (idle.go).
@@ -205,7 +205,7 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("files"), Class: authzProject, Body: `{"key":"authz-matrix","action":"get","name":"matrix.txt","size":0,"timeout_ms":1000}`},
 	{Method: "GET", Path: authzMachine("files/{id}"), Class: authzProject, Resource: "file"},
 	{Method: "POST", Path: authzMachine("android/actions"), Class: authzProject, Body: `{"key":"authz-matrix","action":"describe"}`},
-	{Method: "GET", Path: authzMachine("android/actions/{id}"), Class: authzProject},
+	{Method: "GET", Path: authzMachine("android/actions/{id}"), Class: authzProject, Resource: "android"},
 	// Private preview (preview.go).
 	{Method: "POST", Path: authzMachine("previews"), Class: authzProject, Body: `{"key":"authz-matrix","port":8080}`},
 	{Method: "GET", Path: authzMachine("previews/{id}"), Class: authzProject, Resource: "preview"},
@@ -233,6 +233,21 @@ var authzRoutes = []authzRoute{
 	{Method: "POST", Path: authzMachine("terminals/{id}/tickets"), Class: authzProject, Body: `{"mode":"control"}`, Resource: "terminal"},
 	{Method: "GET", Path: authzMachine("terminals/{id}/attach"), Class: authzProject, Socket: terminalProtocol, Resource: "terminal"},
 }
+
+// authzGhostIDRoutes are the only {id} routes probed with a placeholder id
+// instead of a real fixture record (finding SEC-09). Each names why the
+// fixture holds no such record; every other {id} route must name a Resource so
+// the "real" and "cross-real" isolation variants hit a live project-A row.
+var authzGhostIDRoutes = map[string]string{
+	"GET " + authzMachine("checkpoint-resume-disposals/{id}"): "a resume disposal needs a resumed checkpoint with a retired resume helper; the fixture holds none, so absence is 403",
+}
+
+// authzProbeNotFound lists authorized probes that may answer 404 not_found
+// with the reason (finding SEC-17). The router answers 404 not_found for an
+// unrouted path, so an unlisted 404 means the matrix entry no longer reaches
+// a handler. Keep it empty unless a handler itself answers 404 for a real,
+// authorized request.
+var authzProbeNotFound = map[string]string{}
 
 const (
 	hex32a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
@@ -469,6 +484,31 @@ func TestAuthzMatrixCoversEveryDispatcherRoute(t *testing.T) {
 	for path, protocol := range authzNodeSockets {
 		if !authzIsNodePath(path) || protocol == "" {
 			t.Errorf("invalid node socket %s", path)
+		}
+	}
+	for _, r := range authzRoutes {
+		ghost, isGhost := authzGhostIDRoutes[r.name()]
+		switch {
+		case !strings.Contains(r.Path, "{id}"):
+			if r.Resource != "" || isGhost {
+				t.Errorf("%s has no {id} but names a Resource or ghost-id reason", r.name())
+			}
+		case r.Resource == "" && !isGhost:
+			t.Errorf("%s probes a placeholder {id}: seed a real fixture record and name it in Resource, or justify it in authzGhostIDRoutes (SEC-09)", r.name())
+		case r.Resource != "" && isGhost:
+			t.Errorf("%s names both a Resource and a ghost-id reason", r.name())
+		case isGhost && r.ProbeMayRefuse != ghost:
+			t.Errorf("%s probes a ghost id; its authorized probe must document the refusal with the ghost-id reason", r.name())
+		}
+	}
+	for name := range authzGhostIDRoutes {
+		if !seen[name] {
+			t.Errorf("authzGhostIDRoutes entry %q is not a matrix route", name)
+		}
+	}
+	for name, reason := range authzProbeNotFound {
+		if !seen[name] || reason == "" {
+			t.Errorf("authzProbeNotFound entry %q is not a matrix route or has no reason", name)
 		}
 	}
 	if len(authzRoutes) < 100 || len(nodePaths) < 100 {
