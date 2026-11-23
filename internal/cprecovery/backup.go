@@ -173,15 +173,22 @@ func Backup(ctx context.Context, o BackupOptions) (BackupManifest, error) {
 	if free, err := freeBytes(filepath.Dir(o.Output)); err != nil || free < 1<<30 {
 		return m, refuse("preflight", "output parent needs at least 1 GiB free")
 	}
+	_, keys, err := loadInstallationKeys(o.Config)
+	if err != nil {
+		return m, refuse("preflight", err.Error())
+	}
+	// Restore always requires a wrapped key bundle whose identity equals the
+	// manifest's, and export-keys refuses an installation without authority
+	// keys. A key-less backup would seal but could never be restored, so it is
+	// refused before any output exists (OPS-15).
+	if keys.empty() {
+		return m, refuse("preflight", "installation configures no authority keys; a backup without them cannot be restored")
+	}
 	t, err := locateTools(o.PostgresBin)
 	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}
 	if m.PgDump, err = toolVersion(ctx, t.dump); err != nil {
-		return m, refuse("preflight", err.Error())
-	}
-	_, keys, err := loadInstallationKeys(o.Config)
-	if err != nil {
 		return m, refuse("preflight", err.Error())
 	}
 	secret, err := config.ReadSecret(o.Config.DatabaseURLFile)

@@ -21,6 +21,18 @@ const (
 	MaxRebootCollectionResources = MaxRebootGraphNodes
 	MaxRebootCollectionRepairs   = 16
 	RebootCollectionBasis        = "authenticated_same_node_boot_transition"
+	// MaxRebootCollectionResultBytes bounds the helper's encoded collection
+	// receipt (CKP-13). ValidFor requires the intent hash, and rebootHash
+	// refuses an intent whose JSON exceeds MaxRebootContractBytes. The intent
+	// carries the receipt's exact Resources slice, encoded identically, plus
+	// the full command, so the Resources encoding of any valid receipt is
+	// below MaxRebootContractBytes. Everything else in the receipt is fixed
+	// shape: five digests, two identities, a boot ID, a basis enum, a bool, a
+	// timestamp, an int64 and CurrentGeneration, whose valid() admits only
+	// digests, a <=32-byte architecture, a <=512-byte kernel (<=3 KiB when
+	// JSON-escaped), bounded integers and an envelope of seven fixed cgroup
+	// rows: a few KiB. 64 KiB of headroom covers that with a wide margin.
+	MaxRebootCollectionResultBytes = MaxRebootContractBytes + 64<<10
 )
 
 // RebootCollectionCheckpointHold is a pre-collection checkpoint storage
