@@ -293,6 +293,14 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	// An unknown publication, or one of another project, is refused exactly
+	// like GetPublicationTombstone refuses it (403), before the idempotency
+	// lookup and the quota locks, so its answer cannot depend on this
+	// project's quota rows or tombstone state. A publication of this project
+	// without a live tombstone is a state conflict (409) below.
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publication.delete.revoke", key, map[string]string{"publication_id": publication})
 	if e != nil {
 		return empty, false, e
@@ -341,6 +349,18 @@ func (s *Store) RevokePublicationTombstone(ctx context.Context, actor, project, 
 	return t, false, tx.Commit()
 }
 
+// publicationInProject answers ErrUnauthorized unless publication is a
+// publication of project. Publication rows are never deleted, so an id that
+// passed once keeps passing (idempotent replays stay answerable).
+func publicationInProject(ctx context.Context, tx *sql.Tx, project, publication string) error {
+	var found string
+	e := tx.QueryRowContext(ctx, `SELECT id FROM snapshot_publications WHERE id=$1 AND project_id=$2`, publication, project).Scan(&found)
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	return e
+}
+
 // GetPublicationTombstone returns the most recent tombstone, or nil if none.
 func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, publication string) (*PublicationTombstone, error) {
 	var empty *PublicationTombstone
@@ -355,10 +375,7 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 	if e = member(ctx, tx, actor, project, false); e != nil {
 		return empty, e
 	}
-	var found string
-	if e = tx.QueryRowContext(ctx, `SELECT id FROM snapshot_publications WHERE id=$1 AND project_id=$2`, publication, project).Scan(&found); errors.Is(e, sql.ErrNoRows) {
-		return empty, ErrUnauthorized
-	} else if e != nil {
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
 		return empty, e
 	}
 	t, e := scanTombstone(tx.QueryRowContext(ctx, `SELECT `+tombstoneColumns+` FROM snapshot_publication_tombstones WHERE publication_id=$1 AND project_id=$2 ORDER BY tombstoned_at DESC,operation_id LIMIT 1`, publication, project))
