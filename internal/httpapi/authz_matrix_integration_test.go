@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -523,14 +524,16 @@ func authzUnknownAnswer(route authzRoute) authzResult {
 // authzKnownDefects are isolation answers that differ from
 // authzUnknownAnswer because of a product defect that is reported and
 // scheduled but not fixed in the test change that found it. The entry matches
-// one route and one exact wrong answer only, so any other deviation on that
-// route still fails. Following the AGENTS_CLOUD_KNOWN_DEFECTS convention
+// one route, the listed actor/variant cases and one exact wrong answer only,
+// so any other deviation on that route (for example a non-member of
+// {project} getting the same answer) still fails. Following the AGENTS_CLOUD_KNOWN_DEFECTS convention
 // (docs/m5-transition-preflight-digest.md), a match is logged as KNOWN DEFECT
 // and does not fail, unless AGENTS_CLOUD_KNOWN_DEFECTS=fail. Unlike a
 // whole-test skip, the rest of the matrix keeps running. An entry that no
-// longer reproduces fails the test, so the fix removes it.
+// longer reproduces in every listed case fails the test, so the fix removes it.
 var authzKnownDefects = map[string]struct {
 	id     string
+	cases  []string // "actor/variant" of the project-isolation phase
 	answer authzResult
 	detail string
 }{
@@ -541,9 +544,13 @@ var authzKnownDefects = map[string]struct {
 	// has publication quota rows (lockPublicationProject succeeds), an
 	// unknown or foreign publication id answers 409 conflict instead of 403
 	// unauthorized. The answer does not depend on whether the id exists in
-	// another project, so it discloses nothing across projects.
+	// another project, so it discloses nothing across projects. Only
+	// members of {project} reach the lookup; a non-member (the "real" and
+	// "ghost" variants, and the platform admin whose home project has no
+	// publication quota) must still be refused 403.
 	"POST /v1/projects/{project}/publications/{id}/delete-revoke": {
 		id:     "authz-publication-delete-revoke-unknown-id-409",
+		cases:  []string{"foreign owner/cross-real", "foreign owner/cross-ghost", "project owner/own-ghost"},
 		answer: authzResult{409, `{"error":"conflict"}`},
 		detail: "an unknown or foreign publication id answers 409 conflict, not 403 unauthorized (publication_retention.go:310-313)",
 	},
@@ -712,8 +719,13 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 		reproduced := map[string]bool{}
 		defer func() {
 			for name, d := range authzKnownDefects {
-				if !reproduced[name] {
-					t.Errorf("known defect %s no longer reproduces on %s; remove it from authzKnownDefects", d.id, name)
+				if len(d.cases) == 0 {
+					t.Errorf("known defect %s on %s lists no cases", d.id, name)
+				}
+				for _, c := range d.cases {
+					if !reproduced[name+" by "+c] {
+						t.Errorf("known defect %s no longer reproduces on %s by %s; remove the case or the entry from authzKnownDefects", d.id, name, c)
+					}
 				}
 			}
 		}()
@@ -731,8 +743,8 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				if got == want {
 					return
 				}
-				if d, ok := authzKnownDefects[route.name()]; ok && got == d.answer {
-					reproduced[route.name()] = true
+				if d, ok := authzKnownDefects[route.name()]; ok && got == d.answer && slices.Contains(d.cases, actor+"/"+variant) {
+					reproduced[route.name()+" by "+actor+"/"+variant] = true
 					authzKnownDefect(t, d.id, "%s by %s (%s ids): %s, want %s: %s", route.name(), actor, variant, got, want, d.detail)
 					return
 				}
