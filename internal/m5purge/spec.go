@@ -186,9 +186,12 @@ var MA = &Teardown{
 }
 
 // W6 is the success-path teardown of the reinstalled (W2′) installation. Its
-// r4 Installation does not exist yet (the W2′ r4 binding, re-freeze step 9)
-// and its values come from the W6 report: a pin PR after M.6 fills them
-// (runbook "M5-H9 purge", the W6 binding checklist) and empties Pending.
+// r4 Installation is m3teardown.InstallM520261122 (the W2′ r4 binding,
+// re-freeze step 9), which r4 can plan only once the r4 pin PR after W5 has
+// emptied its pending values. Install stays unset here until the W6 teardown
+// has run with it, and every value comes from the W6 report: a pin PR after
+// M.6 fills them (runbook "M5-H9 purge", the W6 binding checklist) and
+// empties Pending.
 var W6 = &Teardown{
 	Name:   "w6",
 	Report: "the W6 report (after M.6)",

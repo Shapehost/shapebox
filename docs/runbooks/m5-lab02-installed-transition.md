@@ -2327,8 +2327,9 @@ review. It runs on the **same boot** as I.4.
 reinstall `InstallM520261122`** ([step 9](#rev_s2-step-9-r4-binding-of-the-w2-install-22-november)).
 It has its own name, stage and anchors (`m5-20261122`), database
 `ac_m5_77b353e6872a`, node `4f11d9de…` and frozen copies
-(`testdata/install-m5-20261122`). Its W3′, W4 and W5 values are pending.
-The text below describes the first install, `InstallM520261120`, which is now
+(`testdata/install-m5-20261122`). Its W3′ and W4 values are filled (the
+first part of the W6 r4 pin PR, [checklist](#r4-pin-pr-checklist)); only
+W5's `M5.Transition` is pending. The text below describes the first install, `InstallM520261120`, which is now
 a record. Its rules apply to the W2′ install unchanged. Where a value differs,
 the step-9 section and the [checklist](#r4-pin-pr-checklist) give the W2′
 one.
@@ -2497,7 +2498,12 @@ counts, but step 02 refuses the helper's exit status 1 (escalation).
 
 #### r4 pin PR checklist
 
-After W5 passes K.4 (and before W6), one PR against the integration branch
+**It is made in two parts** (coordinator, 23 November): the first part, made
+while W5 runs, filled items 1, 2 and 5 for W3′ and W4 (below). It left
+`M5.Transition` pending, so `plan` and `apply` still refuse, and it moved
+no payload and re-pinned nothing. The follow-up after W5 does items 3–8.
+
+After W5 passes K.4 (and before W6), the PR against the integration branch
 fills **`InstallM520261122`**, the W2′ install that `CurrentM5` binds
 ([step 9](#rev_s2-step-9-r4-binding-of-the-w2-install-22-november)).
 `InstallM520261120` and `InstallM5W3cAbandon` are records and are not
@@ -2506,11 +2512,33 @@ typed from memory. `TestM5PendingValuesAreTheOnlyStandIns` fails until each
 one is filled and its `M5.Pending` entry removed. It passes again only when
 `M5.Pending` is empty and no stand-in is left.
 
-1. **W3′ (F.0, F.2/F.3).**
+1. **W3′ (F.0, F.2/F.3). Done in the first part** (values from the
+   [W3′ report](../reports/m5-lab02-w3p-2026-11-22.md) and its raw evidence
+   `m5-lab02-w3p-20261122`, manifest `996d2d2a…`): `M5.DeliveryStage`
+   `/opt/agents-cloud-lab/m5-delivery-ec0c3532-20261122`; `M5.FaultCheckpoint`
+   `c7fdb7962ba19753bab256c40b70fb46` and `M5.FaultOwner`
+   `ccd2c3b795065d4e6451f4b39a2eea8e` (`fault-set` line 3; `fault-cleared`
+   `record=cleared`); `M5.FaultSettled` empty (F.3 did not miss the fault).
+   `runs/` holds the two restored exit-1 runs `retire` and `dispose`; no r4
+   change.
    - `M5.DeliveryStage`: `/opt/agents-cloud-lab/m5-delivery-ec0c3532-<DAY_D>`, as F.0's `delivery-stage.sh WHAT=dir` printed it. `M5.DeliveryToolSHA256` stays `ec0c3532…`. Its `runs/retire/` and `runs/dispose/` are W3′'s restored exit-1 runs, which the daemon executed first. `m5CheckStage` accepts them as they are (it binds only root protection and the `inputs/`/`runs/` location). Record them in the PR text. No r4 change ([r4 and W6](#r4-and-w6-the-two-restored-runs-need-no-change)).
    - `M5.FaultCheckpoint` and `M5.FaultOwner`: line 3 of the proof's `fault-quota-set.sh MODE=apply` output (`checkpoint=`, `owner=`). Its `fault-cleared` output must show `record=cleared`.
    - If F.3 missed the fault and W3′ settled that attempt by stop and checkpoint-delete, that record goes into `M5.FaultSettled`, which is otherwise empty. A record on lab02 that r4 is not told about refuses at plan.
-2. **W4 (H.1/H.2).**
+2. **W4 (H.1/H.2). Done in the first part** (values from the
+   [W4 report](../reports/m5-lab02-w4-2026-11-22.md) and its raw evidence
+   `m5-lab02-w4-20261122`, manifest `bbefb9cd…`): stage
+   `/opt/agents-cloud-lab/m5-handoff-407fc408-20261122`, work `handoff`,
+   config `f306d28b…`, receipt `2d238627…`, target node unit `462f5164…`,
+   helper unit `ea600d30…`, preflight `8b69db50…`. The receipt was not
+   re-hashed on lab02. `2d238627…` is the SHA-256 of the 6,099 B that
+   `handoff-run.sh` printed with `cat`, between `== receipt handoff.json`
+   and `receipt_stage=`. The payload prints no separator there, so the last
+   byte (`\n`) is the file's own. The tool writes `json.dumps(indent=2) +
+   "\n"`, and re-serialising the printed bytes that way gives them back
+   exactly. Without that newline the hash would be `a7047c32…`, and a
+   mutant test refuses that value. `CONFIG_SHA` was confirmed the same way
+   from the 3,110 B `handoff.json` that `hstage-seal` printed. r4's `plan`
+   still reads the receipt itself and refuses any other bytes.
    - `M5.HandoffStage`: `/opt/agents-cloud-lab/m5-handoff-407fc408-<DAY_T>`, as `handoff-stage.sh WHAT=dir` printed it.
    - `M5.HandoffWork`: the `WORK=` of the H.2 run (`handoff` in H.2).
    - `M5.HandoffConfigSHA256`: `handoff_config_sha256` (`CONFIG_SHA`) from `WHAT=seal`.
@@ -2526,7 +2554,9 @@ one is filled and its `M5.Pending` entry removed. It passes again only when
    `testdata/install-m5-20261122/README.md` (it must no longer describe
    pending values) and the step-9 text.
 5. Add the window reports the values came from (W3′, W4, W5) to a test like
-   `TestM5W2pRecordedValues`, as the W2′ and W1′ reports are.
+   `TestM5W2pRecordedValues`, as the W2′ and W1′ reports are. **W3′ and W4:
+   done in the first part** (`TestM5W3pW4RecordedValues`, with
+   `TestM5W3pW4RecordedValuesCatchMutations`); W5 is added by the follow-up.
 6. Run the r4 suites in the release container as root (not privileged):
    `go test -count=1 ./internal/m3teardown ./cmd/lab-m5-teardown ./cmd/lab-m3-teardown`
    (r2/r3 unchanged: `TestM3LayoutMatchesPreLayoutBase`), and
@@ -5342,6 +5372,11 @@ report's rows from the installation; 57 one-value mutants in
 - W3′: `M5.DeliveryStage` (F.0 re-seals the delivery stage: `…/m5-delivery-ec0c3532-<DAY_D>`), `M5.FaultCheckpoint`, `M5.FaultOwner` (F.2);
 - W4: the seven handoff values;
 - W5: `M5.Transition`, held at `m5RerunSuccessTransition`.
+
+The first part of the W6 pin PR (23 November, while W5 ran) filled the W3′
+and W4 values from the raw evidence ([checklist](#r4-pin-pr-checklist)
+items 1, 2 and 5). Only `M5.Transition` is still pending, so `plan` and
+`apply` still refuse. The payloads and `TEARDOWN_SHA` are unchanged.
 
 **New name, stage and anchors.** The first install's `m5-20261120` anchors
 and its stage `/opt/agents-cloud-lab/m5-teardown-20261120` were used by M-A,
