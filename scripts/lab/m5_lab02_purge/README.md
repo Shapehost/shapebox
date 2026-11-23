@@ -4,8 +4,12 @@ The purge of the secret files an r4 M5 teardown archived (M5-H9 = archive,
 then purge). The procedure is
 [M5-H9: purge of the archived secrets](../../../docs/runbooks/m5-lab02-installed-transition.md#m5-h9-purge-of-the-archived-secrets);
 the lab02 tool is `cmd/lab-m5-purge` (`internal/m5purge`). Each lab02 payload
-takes `TEARDOWN=m-a` (the M-A abandon teardown, anchors `m5-20261120`);
-`TEARDOWN=w6` refuses until the W6 binding is pinned.
+takes `TEARDOWN=m-a` (the M-A abandon teardown, anchors `m5-20261120`; its
+part L ran on 22 November) or `TEARDOWN=m-b` (the M-B abandon teardown of
+the W2′ install, anchors `m5-20261122`, bound with its exact rows);
+`TEARDOWN=w6` refuses until the W6 binding (the REV_S3 reinstall's) is
+pinned. While `PURGE_SHA` is `<pinned at merge>` (after a binding change,
+before its pins PR) `purge-stage.sh WHAT=binary` and `purge-run.sh` refuse.
 
 | Payload | Effect | What it does |
 | --- | --- | --- |

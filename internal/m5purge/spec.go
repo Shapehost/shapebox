@@ -1,9 +1,10 @@
 // Package m5purge is the allowlisted purge of the secret files that an M5
 // teardown (internal/m3teardown revision r4, cmd/lab-m5-teardown) archived on
 // lab02 (M5-H9 = archive then purge). It is the M5 counterpart of
-// internal/m3purge (H3′): one binary binds one completed r4 teardown by its
+// internal/m3purge (H3′): one binary binds each completed r4 teardown by its
 // reviewed records (Teardown), and the code that reads them is the same for
-// the abandon teardown (M-A, 22 November) and the success-path teardown (W6).
+// the abandon teardowns (M-A, 22 November; M-B, 23 November) and the
+// success-path teardown (W6).
 //
 // Nothing is derived from the live archive alone. The removal set is computed
 // from the teardown's own records (the receipt, the manifest it names, the
@@ -142,9 +143,32 @@ type Teardown struct {
 	LabArchive     LabArchive
 	// Archived is every present archive target's inventory sha256.
 	Archived map[string]string
+	// Exact is what the teardown's records must derive beyond their hashes
+	// (M-B onward; nil for M-A, bound before these rows existed and purged).
+	Exact *Exact
 	// Pending names the values a later window still has to give; plan and
 	// apply refuse while it is not empty.
 	Pending []string
+}
+
+// Exact binds, value by value, what plan and apply derive from a teardown's
+// records: r4's lab archive exceptions as the receipt lists them, the
+// removal set and the kept secret-like names. The hashes above already fix
+// the records; these rows make the reviewed outcome itself part of the
+// binary, so that a file the review did not see (an unexpected secret, an
+// optional class present, a secret-like name in a stage) refuses instead of
+// being removed or kept silently.
+type Exact struct {
+	// VerifiedInPlace is the receipt's m5.lab_fs_archive verified_not_copied
+	// (lab-fs relative path -> sha256), exactly.
+	VerifiedInPlace map[string]string
+	// SpecialFiles is its special_files_not_copied, exactly and in order.
+	SpecialFiles []m3teardown.SpecialFile
+	// Removals is the derived removal set (absolute path -> class), exactly.
+	Removals map[string]string
+	// KeptSecretLike is the derived kept_secret_like_names, exactly (sorted;
+	// empty means none).
+	KeptSecretLike []string
 }
 
 // MA is the M-A abandon teardown of the W3c-stuck installation (r4
@@ -185,26 +209,108 @@ var MA = &Teardown{
 	},
 }
 
-// W6 is the success-path teardown of the reinstalled (W2′) installation. Its
-// r4 Installation is m3teardown.InstallM520261122 (the W2′ r4 binding,
-// re-freeze step 9), which r4 can plan only once the r4 pin PR after W5 has
-// emptied its pending values. Install stays unset here until the W6 teardown
-// has run with it, and every value comes from the W6 report: a pin PR after
-// M.6 fills them (runbook "M5-H9 purge", the W6 binding checklist) and
-// empties Pending.
+// MB is the M-B abandon teardown of the W5-stuck W2′ installation (r4
+// 7b36a639, the dead node form of #607, applied 2026-11-23 20:57:19-20:58:13Z;
+// docs/reports/m5-lab02-mb3-2026-11-23.md). Every value was copied by script
+// from the M-B attempt-3 evidence (m5-lab02-mb3-20261123): the receipt line
+// apply/output.txt line 3 (its sha256 with the trailing newline is
+// ReceiptSHA256), and for Exact its m5.lab_fs_archive and the plan's lab
+// inventory (plan/output.txt line 55: identity.json is the only lab secret;
+// no certificate recovery, no interrupted identity write, no secret-like
+// name). The 20 archive targets are r4's allowlist for InstallM5W5Abandon:
+// M-A's 19 plus the handoff stage, which holds no secret (the handoff tool,
+// its config of path and sha256 pins, the target units and preflight.json,
+// and the run's receipt, backups and output); the delivery stage holds the
+// wrapper, the two selector inputs and the four runs' receipts, units and
+// output (IDs and hashes only).
+var MB = &Teardown{
+	Name:           "m-b",
+	Report:         "docs/reports/m5-lab02-mb3-2026-11-23.md",
+	Install:        m3teardown.InstallM5W5Abandon,
+	Abandon:        "w5-i2",
+	ManifestSHA256: "1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509",
+	ReceiptSHA256:  "c510f2919b9093b99abb82f1719450fb0c24ce346cb86281d222f7bf91103ba8",
+	JournalSHA256:  "13529c17ff155da75e9899393c57c611ab845cfa912f009efde604b11312bff8",
+	DumpSHA256:     "dbadec56ed4be0eebdebc427405ae811eaf778bbe4e0e5fe8a1ef95c0c5941db",
+	LabArchive:     LabArchive{SHA256: "97a415ff685ac74c70973e1321173744d7e4f1b24287274db9c7a22dff9b58db", Files: 561, Dirs: 41, Bytes: 60389553},
+	Archived: map[string]string{
+		"/etc/.agents-cloud-recovery-m5-20261122/sshd-fragment.conf":                             "f21b18f3ab694023c097f7cf8d66f41f7586d92b7fca04395389596316ccac4e",
+		"/var/lib/.agents-cloud-recovery-m5-20261122/forward-home":                               "faed9d8373004551856ea329382769c93c93ee48f33d69a1e25284653b239f14",
+		"/etc/.agents-cloud-recovery-m5-20261122/agents-cloud-control-plane.service.enable-link": "09a9e37fe5dcb6607fcc6f04a3ac1c6a92812b2718704e7c03af2aa4c64abdf6",
+		"/etc/.agents-cloud-recovery-m5-20261122/agents-cloud-control-plane.service":             "c2baeb2ea43987707b877e44e3870f5be6c3a12ae29bbd7bfcc5ab7cf3667367",
+		"/etc/.agents-cloud-recovery-m5-20261122/agents-cloud-node.service":                      "b136356761f09f03bba529c086b437b7298b611d7b6a6302257c18bb5ef555b3",
+		"/etc/.agents-cloud-recovery-m5-20261122/agents-cloud-helper.service":                    "70b4b568ba227381b8426b8b774bf9347e39b70213b035889f5104f39d29fcde",
+		"/etc/.agents-cloud-recovery-m5-20261122/agents-cloud-network.service":                   "07b8e9e63056fa5dbc049594dd6f628f695039d1cfc6329b399836895a613663",
+		"/etc/.agents-cloud-recovery-m5-20261122/services-configuration":                         "0c5e3cbea9e95f21c9884ffe975a644f23983c8866fe87c02b991fe61d286e5b",
+		"/etc/.agents-cloud-recovery-m5-20261122/input-configuration":                            "bb94d3cc73068ee7871d966156d56149dbf152de7f8270d9c1bd8deab83275c5",
+		"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration":                    "18c97cb7a9524fd2eb0e90d4d5b59dc4126b01269b75b3b638d3c7769ea942ee",
+		"/opt/.agents-cloud-recovery-m5-20261122/services-release":                               "fca2b42e1ce43250d4ce1ad006ded67ead87648fc1c04f9de9527cf61fc7f71c",
+		"/opt/.agents-cloud-recovery-m5-20261122/input-binaries":                                 "c5aebe2fc2c37d6a87ecd4737a36ed2ac08bb564d6073590349a21d895f7659d",
+		"/opt/.agents-cloud-recovery-m5-20261122/control-plane-binaries":                         "39ad216c35c5b5c36d7d5c8e35cd0f39b8ff49148a53a7d7af0f5e32df0f8899",
+		"/opt/.agents-cloud-recovery-m5-20261122/install-tool":                                   "9f6834a802474e254272d2d6c38e4247e506465b7ae8a39ce427d109640946b3",
+		"/opt/.agents-cloud-recovery-m5-20261122/delivery-stage":                                 "db86781f34fc0f213ab1e59934daf3c3231172565911006c3a4e0207cd35c7ac",
+		"/opt/.agents-cloud-recovery-m5-20261122/handoff-stage":                                  "017a41d3fd94f2542910b0483f7d6fb89ccef72fdbe40777b7fca909597e4cc0",
+		"/opt/.agents-cloud-recovery-m5-20261122/g4-fault":                                       "82591f4bffa0307b05aaeb1811d7126126bec9353ad232171b073c8b7e1d4a3c",
+		"/var/lib/.agents-cloud-recovery-m5-20261122/server-ca":                                  "b91611fe7334599a2ebee91a8e8d359996d483f9a72acb855ae4bf6cd198a8ff",
+		"/var/lib/.agents-cloud-recovery-m5-20261122/node-mount-target":                          "d4e2802f06b7e64cf8b11bde9f13a30c088cc50bebb1bfea41db484e8a6a4237",
+		"/var/lib/.agents-cloud-recovery-m5-20261122/install-journal":                            "9ba33c121093e07bc628cb304d59ba7efa4ea321d7c4ce55597439822a3b5e3e",
+	},
+	Exact: &Exact{
+		VerifiedInPlace: map[string]string{
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-artifacts/c7fdb7962ba19753bab256c40b70fb46/data.ext4":                                                     "5105f5ff542c0e735bc718b5aabe2f503a7e1f954e5d77e4c88ee01c4ceff09b",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-artifacts/c7fdb7962ba19753bab256c40b70fb46/memory.bin":                                                    "255b70b0ab48a84c2e540af6cdf1f7045fa871c4b6bcf5eca7c6bdf402829321",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-artifacts/c7fdb7962ba19753bab256c40b70fb46/root.ext4":                                                     "5d967a95315ed99d3732a5c07633361a4c8c0cddbc1fe7cbffbd4c01487e1e1a",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-captures/c7fdb7962ba19753bab256c40b70fb46/data.ext4":                                                      "5105f5ff542c0e735bc718b5aabe2f503a7e1f954e5d77e4c88ee01c4ceff09b",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-captures/c7fdb7962ba19753bab256c40b70fb46/memory.bin":                                                     "255b70b0ab48a84c2e540af6cdf1f7045fa871c4b6bcf5eca7c6bdf402829321",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/checkpoint-captures/c7fdb7962ba19753bab256c40b70fb46/root.ext4":                                                      "5d967a95315ed99d3732a5c07633361a4c8c0cddbc1fe7cbffbd4c01487e1e1a",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/data.ext4": "5105f5ff542c0e735bc718b5aabe2f503a7e1f954e5d77e4c88ee01c4ceff09b",
+			"abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/root.ext4": "5d967a95315ed99d3732a5c07633361a4c8c0cddbc1fe7cbffbd4c01487e1e1a",
+			"linux-images/candidate-aXSTmFd4/data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+			"linux-images/candidate-aXSTmFd4/root.ext4": "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+		},
+		SpecialFiles: []m3teardown.SpecialFile{
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/api.socket", Kind: "unix_socket", Device: 1793, Inode: 100663443, UID: 200000, GID: 200000, Mode: 0o700, Links: 1, Size: 0, Major: 0, Minor: 0},
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/dev/kvm", Kind: "char_device", Device: 1793, Inode: 67240078, UID: 200000, GID: 200000, Mode: 0o600, Links: 1, Size: 0, Major: 10, Minor: 232},
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/dev/net/tun", Kind: "char_device", Device: 1793, Inode: 100663441, UID: 200000, GID: 200000, Mode: 0o600, Links: 1, Size: 0, Major: 10, Minor: 200},
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/dev/urandom", Kind: "char_device", Device: 1793, Inode: 67240079, UID: 200000, GID: 200000, Mode: 0o600, Links: 1, Size: 0, Major: 1, Minor: 9},
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/dev/userfaultfd", Kind: "char_device", Device: 1793, Inode: 67240080, UID: 200000, GID: 200000, Mode: 0o600, Links: 1, Size: 0, Major: 10, Minor: 257},
+			{Path: "abandoned-w5-i2/fleet/ccd2c3b795065d4e6451f4b39a2eea8e/persistent-disks/ccd2c3b795065d4e6451f4b39a2eea8e/jails/firecracker/ccd2c3b795065d4e6451f4b39a2eea8e/root/vsock.sock", Kind: "unix_socket", Device: 1793, Inode: 100663444, UID: 200000, GID: 200000, Mode: 0o700, Links: 1, Size: 0, Major: 0, Minor: 0},
+		},
+		Removals: map[string]string{
+			"/etc/.agents-cloud-recovery-m5-20261122/services-configuration/ticket":                          "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261122/input-configuration/ticket":                             "enrollment-ticket",
+			"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+			"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration/private/database-url":       "database-url",
+			"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration/private/execution.key":      "execution-signing-key",
+			"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+			"/etc/.agents-cloud-recovery-m5-20261122/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+			"/var/lib/.agents-cloud-recovery-m5-20261122/server-ca/ca-key.pem":                               "server-ca-key",
+			"/var/lib/agents-cloud/.recovery-m5-20261122/lab-fs/service-agent/identity.json":                 "node-identity",
+		},
+		KeptSecretLike: []string{},
+	},
+}
+
+// W6 is the success-path teardown of the REV_S3 reinstall (W2″). The W2′
+// installation never reaches W6: M-B tore it down instead (MB). Install
+// stays unset until the reinstall's W6 teardown has run with its r4
+// Installation, and every value comes from that W6 report: a pin PR after
+// M.6 fills them, Exact included (runbook "M5-H9 purge", the W6 binding
+// checklist), and empties Pending.
 var W6 = &Teardown{
 	Name:   "w6",
-	Report: "the W6 report (after M.6)",
+	Report: "the W6 report of the REV_S3 reinstall (after M.6)",
 	Pending: []string{
-		"Install: r4's Installation for the W2′ install (the r4 pin PR after W5′)",
+		"Install: r4's Installation for the REV_S3 reinstall (its r4 pin PR)",
 		"ManifestSHA256, ReceiptSHA256, JournalSHA256, DumpSHA256: the M.3 plan and M.5 receipt",
 		"LabArchive: the receipt's m5.lab_fs_archive inventory_sha256, files, dirs, bytes",
 		"Archived: the receipt's archived[] inventory_sha256 by target",
+		"Exact: the receipt's verified_not_copied and special_files_not_copied, and the reviewed removal set and kept secret-like names",
 	},
 }
 
 // Teardowns are the teardowns this binary knows, by --teardown name.
-var Teardowns = []*Teardown{MA, W6}
+var Teardowns = []*Teardown{MA, MB, W6}
 
 // Lookup returns the named teardown.
 func Lookup(name string) (*Teardown, error) {
@@ -249,6 +355,36 @@ func (t *Teardown) check() error {
 	}
 	if t.LabArchive.Files <= 0 || t.LabArchive.Dirs <= 0 || t.LabArchive.Bytes <= 0 || len(t.Archived) == 0 {
 		return fmt.Errorf("teardown %s lab archive binding is empty", t.Name)
+	}
+	if x := t.Exact; x != nil {
+		if len(x.VerifiedInPlace) == 0 || len(x.Removals) == 0 || x.KeptSecretLike == nil {
+			return fmt.Errorf("teardown %s exact binding is incomplete", t.Name)
+		}
+		if (t.Abandon != "") != (len(x.SpecialFiles) != 0) {
+			return fmt.Errorf("teardown %s exact special files do not fit its mode", t.Name)
+		}
+		for k, v := range x.VerifiedInPlace {
+			if !hexPin.MatchString(v) || k == "" || strings.HasPrefix(k, "/") {
+				return fmt.Errorf("teardown %s exact verified-in-place binding %s is malformed", t.Name, k)
+			}
+		}
+		classes := map[string]bool{}
+		for _, s := range Secrets() {
+			classes[s.Class] = true
+		}
+		anchors := AnchorsOf(t.Archive())
+		for p, c := range x.Removals {
+			in := false
+			for _, a := range anchors {
+				in = in || strings.HasPrefix(p, a+"/")
+			}
+			if !classes[c] || !in {
+				return fmt.Errorf("teardown %s exact removal %s (%s) is not a class in the teardown's anchors", t.Name, p, c)
+			}
+		}
+		if !sort.StringsAreSorted(x.KeptSecretLike) {
+			return fmt.Errorf("teardown %s exact kept secret-like names are not sorted", t.Name)
+		}
 	}
 	return nil
 }
@@ -429,6 +565,18 @@ func PrintAllowlist(w io.Writer, t *Teardown) {
 			src = m3teardown.RuntimeRoot + " (copied to " + AnchorsOf(in.Name)[3] + "/" + labFS + ")"
 		}
 		fmt.Fprintf(w, "remove: %s: %s/%s in its archive target [%s, owner %v]: %s\n", s.Class, src, name, req, s.Owners, s.Why)
+	}
+	if x := t.Exact; x != nil {
+		fmt.Fprintf(w, "exact: lab archive verified in place, not copied: %d images; special files not copied: %d; removals: exactly %d files; kept secret-like names: exactly %d (anything else refuses)\n",
+			len(x.VerifiedInPlace), len(x.SpecialFiles), len(x.Removals), len(x.KeptSecretLike))
+		var rs []string
+		for p := range x.Removals {
+			rs = append(rs, p)
+		}
+		sort.Strings(rs)
+		for _, p := range rs {
+			fmt.Fprintf(w, "exact removal: %s: %s\n", x.Removals[p], p)
+		}
 	}
 	fmt.Fprintf(w, "keep: every other archived file and directory (the lab filesystem's workspace records, journals, manifests, state.bin, kernels and binaries), the anchors' %s, the teardown state (manifest, steps, database dump, receipt)\n", teardownAnchorOwner)
 	fmt.Fprintf(w, "never touched: every other recovery anchor below %s, verified unchanged (stat-only, ctime included)\n", anchorParentList())

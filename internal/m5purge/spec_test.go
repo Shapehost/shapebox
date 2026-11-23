@@ -209,12 +209,198 @@ func TestMABindingIsTheReport(t *testing.T) {
 
 func filepathDir(p string) string { return p[:strings.LastIndex(p, "/")] }
 
+// TestMBBindingIsTheReport: the M-B binding is r4's W5 abandon installation
+// and the values of the M-B attempt-3 receipt (evidence
+// m5-lab02-mb3-20261123/apply/output.txt line 3) and report, written out;
+// its archive targets are exactly r4's W5 abandon allowlist (M-A's 19 plus
+// the handoff stage), and its exact rows are the receipt's lab archive
+// exceptions and the nine secrets of the reviewed shape.
+func TestMBBindingIsTheReport(t *testing.T) {
+	defer m3teardown.Use(m3teardown.Current)
+	if err := MB.bind(); err != nil {
+		t.Fatal(err)
+	}
+	if MB.Install != m3teardown.InstallM5W5Abandon || MB.Archive() != "m5-20261122" || MB.Abandon != "w5-i2" || MB.Report != "docs/reports/m5-lab02-mb3-2026-11-23.md" {
+		t.Fatal("M-B is not r4's W5 abandon installation")
+	}
+	for got, want := range map[string]string{
+		MB.ManifestSHA256:      "1c0565c64fce208c82e91f62d5e694fc80f370e4accff72c40083bd604302509",
+		MB.ReceiptSHA256:       "c510f2919b9093b99abb82f1719450fb0c24ce346cb86281d222f7bf91103ba8",
+		MB.JournalSHA256:       "13529c17ff155da75e9899393c57c611ab845cfa912f009efde604b11312bff8",
+		MB.DumpSHA256:          "dbadec56ed4be0eebdebc427405ae811eaf778bbe4e0e5fe8a1ef95c0c5941db",
+		MB.LabArchive.SHA256:   "97a415ff685ac74c70973e1321173744d7e4f1b24287274db9c7a22dff9b58db",
+		MB.TeardownState():     "/opt/agents-cloud-lab/m5-teardown-20261122/state",
+		MB.StateDir():          "/opt/agents-cloud-lab/m5-purge-m5-20261122/state",
+		m3teardown.RuntimeRoot: "/var/lib/agents-cloud/m5-desktop-runtime",
+	} {
+		if got != want {
+			t.Fatalf("binding %q, want %q", got, want)
+		}
+	}
+	if MB.LabArchive.Files != 561 || MB.LabArchive.Dirs != 41 || MB.LabArchive.Bytes != 60389553 {
+		t.Fatalf("lab archive %+v", MB.LabArchive)
+	}
+	targets := map[string]string{}
+	for _, s := range m3teardown.Allowlist() {
+		targets[s.Target] = s.Source
+		if filepathDir(s.Target) == AnchorsOf(MB.Archive())[3] {
+			t.Fatalf("an r4 entry is archived in the data anchor: %s", s.Target)
+		}
+	}
+	if len(targets) != 20 || len(MB.Archived) != 20 {
+		t.Fatalf("%d targets, %d bound", len(targets), len(MB.Archived))
+	}
+	for target := range MB.Archived {
+		if _, ok := targets[target]; !ok {
+			t.Fatalf("bound target %s is not in r4's allowlist", target)
+		}
+	}
+	// The one target M-A did not have: the W4 handoff stage.
+	if src := targets["/opt/.agents-cloud-recovery-m5-20261122/handoff-stage"]; src != "/opt/agents-cloud-lab/m5-handoff-407fc408-20261122" ||
+		MB.Archived["/opt/.agents-cloud-recovery-m5-20261122/handoff-stage"] != "017a41d3fd94f2542910b0483f7d6fb89ccef72fdbe40777b7fca909597e4cc0" {
+		t.Fatalf("handoff stage %q", src)
+	}
+	if !reflect.DeepEqual(m3teardown.Anchors, AnchorsOf(MB.Archive())) {
+		t.Fatal("anchors")
+	}
+	a := MB.Install.M5.Abandon
+	if a.Quarantine != "abandoned-w5-i2" || a.Owner != "ccd2c3b795065d4e6451f4b39a2eea8e" || a.Checkpoint != "c7fdb7962ba19753bab256c40b70fb46" || a.DeadNode == nil {
+		t.Fatalf("abandon %+v", a)
+	}
+	x := MB.Exact
+	if x == nil {
+		t.Fatal("M-B has no exact binding")
+	}
+	// verified_not_copied: the owner's eight guest images below the
+	// quarantine (the three artifacts twice, the jail's two disks) and the
+	// pinned candidate's two, each with the checkpoint manifest's digest.
+	o := a.Quarantine + "/fleet/" + a.Owner
+	jail := o + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root"
+	want := map[string]string{
+		jail + "/root.ext4": a.Artifacts["root.ext4"].SHA256, jail + "/data.ext4": a.Artifacts["data.ext4"].SHA256,
+		"linux-images/" + MB.Install.M5.CandidateName + "/root.ext4": "5b763472c8c33b758b2d78b9ae3589921b061b3d0d514c0e5c3117f86aee8521",
+		"linux-images/" + MB.Install.M5.CandidateName + "/data.ext4": "93016547743b9765a209c4634e29a80074b6d842d4a900d41fe0599d337aef17",
+	}
+	for _, dir := range []string{"checkpoint-artifacts", "checkpoint-captures"} {
+		for name, art := range a.Artifacts {
+			want[o+"/"+dir+"/"+a.Checkpoint+"/"+name] = art.SHA256
+		}
+	}
+	if !reflect.DeepEqual(x.VerifiedInPlace, want) || MB.Install.M5.CandidateName != "candidate-aXSTmFd4" {
+		t.Fatalf("verified in place %v, want %v", x.VerifiedInPlace, want)
+	}
+	// special_files_not_copied: the stopped jail's six entries, in r4's order.
+	var specials []string
+	for _, sp := range x.SpecialFiles {
+		specials = append(specials, strings.TrimPrefix(sp.Path, jail+"/")+" "+sp.Kind)
+		if sp.UID != 200000 || sp.GID != 200000 || sp.Links != 1 || sp.Size != 0 || !strings.HasPrefix(sp.Path, jail+"/") {
+			t.Fatalf("special file %+v", sp)
+		}
+	}
+	if !reflect.DeepEqual(specials, []string{"api.socket unix_socket", "dev/kvm char_device", "dev/net/tun char_device", "dev/urandom char_device",
+		"dev/userfaultfd char_device", "vsock.sock unix_socket"}) {
+		t.Fatalf("special files %v", specials)
+	}
+	// The removals: the nine required secrets of the M-A shape at the M-B
+	// anchors, and nothing optional (no certificate recovery, no interrupted
+	// identity write, every guest image verified in place, no publication
+	// credentials); no kept secret-like name.
+	etc, varlib, data := AnchorsOf(MB.Archive())[0], AnchorsOf(MB.Archive())[2], AnchorsOf(MB.Archive())[3]+"/"+labFS
+	wantRemovals := map[string]string{
+		etc + "/services-configuration/ticket":                          "enrollment-ticket",
+		etc + "/input-configuration/ticket":                             "enrollment-ticket",
+		etc + "/control-plane-configuration/private/bootstrap.token":    "bootstrap-token",
+		etc + "/control-plane-configuration/private/database-url":       "database-url",
+		etc + "/control-plane-configuration/private/execution.key":      "execution-signing-key",
+		etc + "/control-plane-configuration/private/node-ca/ca-key.pem": "node-issuer-key",
+		etc + "/control-plane-configuration/private/server-key.pem":     "server-tls-key",
+		varlib + "/server-ca/ca-key.pem":                                "server-ca-key",
+		data + "/service-agent/identity.json":                           "node-identity",
+	}
+	if !reflect.DeepEqual(x.Removals, wantRemovals) || x.KeptSecretLike == nil || len(x.KeptSecretLike) != 0 {
+		t.Fatalf("removals %v kept %v", x.Removals, x.KeptSecretLike)
+	}
+	// Every required class is in the set, and every entry is a required row.
+	for _, s := range Secrets() {
+		if !s.Required {
+			continue
+		}
+		hit := false
+		for p, c := range x.Removals {
+			hit = hit || (c == s.Class && strings.HasSuffix(p, "/"+s.Rel))
+		}
+		if !hit {
+			t.Fatalf("required %s/%s not bound", s.Class, s.Rel)
+		}
+	}
+	// M-A and M-B bind different archives, stages and teardown states.
+	if MA.Archive() == MB.Archive() || MA.StateDir() == MB.StateDir() || MA.TeardownState() == MB.TeardownState() {
+		t.Fatal("M-B binds M-A's archive")
+	}
+}
+
+// TestExactBindingChecks: a malformed exact binding refuses at check.
+func TestExactBindingChecks(t *testing.T) {
+	clone := func() *Teardown {
+		td := *MB
+		x := *MB.Exact
+		x.VerifiedInPlace, x.Removals = map[string]string{}, map[string]string{}
+		for k, v := range MB.Exact.VerifiedInPlace {
+			x.VerifiedInPlace[k] = v
+		}
+		for k, v := range MB.Exact.Removals {
+			x.Removals[k] = v
+		}
+		x.SpecialFiles = append([]m3teardown.SpecialFile(nil), MB.Exact.SpecialFiles...)
+		x.KeptSecretLike = append([]string{}, MB.Exact.KeptSecretLike...)
+		td.Exact = &x
+		return &td
+	}
+	if err := clone().check(); err != nil {
+		t.Fatal(err)
+	}
+	identity := AnchorsOf(MB.Archive())[3] + "/" + labFS + "/service-agent/identity.json"
+	for name, edit := range map[string]func(x *Exact){
+		"no verified in place":        func(x *Exact) { x.VerifiedInPlace = nil },
+		"no removals":                 func(x *Exact) { x.Removals = nil },
+		"kept list unset":             func(x *Exact) { x.KeptSecretLike = nil },
+		"no special files in abandon": func(x *Exact) { x.SpecialFiles = nil },
+		"verified digest not hex":     func(x *Exact) { x.VerifiedInPlace["linux-images/candidate-aXSTmFd4/root.ext4"] = "x" },
+		"verified path absolute":      func(x *Exact) { x.VerifiedInPlace["/abs/root.ext4"] = strings.Repeat("a", 64) },
+		"verified path empty":         func(x *Exact) { x.VerifiedInPlace[""] = strings.Repeat("a", 64) },
+		"removal of an unknown class": func(x *Exact) { x.Removals[identity] = "node-key" },
+		"removal outside the anchors": func(x *Exact) {
+			x.Removals["/etc/.agents-cloud-recovery-m5-20261120/server-ca/ca-key.pem"] = "server-ca-key"
+		},
+		"removal at an anchor-like path": func(x *Exact) { x.Removals[AnchorsOf(MB.Archive())[0]+"x/ticket"] = "enrollment-ticket" },
+		"kept list unsorted":             func(x *Exact) { x.KeptSecretLike = []string{"/b", "/a"} },
+	} {
+		td := clone()
+		edit(td.Exact)
+		if err := td.check(); err == nil || !strings.Contains(err.Error(), "exact") {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	// The success path has no special files; one bound there refuses.
+	td := clone()
+	td.Abandon, td.Install = "", m3teardown.InstallM520261120
+	if err := td.check(); err == nil || !strings.Contains(err.Error(), "exact special files") {
+		t.Fatalf("success path with special files: %v", err)
+	}
+}
+
 func TestTeardownsAndLookup(t *testing.T) {
 	if t1, err := Lookup("m-a"); err != nil || t1 != MA {
 		t.Fatal("m-a")
 	}
+	if t3, err := Lookup("m-b"); err != nil || t3 != MB {
+		t.Fatal("m-b")
+	}
 	if t2, err := Lookup("w6"); err != nil || t2 != W6 {
 		t.Fatal("w6")
+	}
+	if names := teardownNames(); !reflect.DeepEqual(names, []string{"m-a", "m-b", "w6"}) {
+		t.Fatalf("teardowns %v", names)
 	}
 	if _, err := Lookup("m3"); err == nil {
 		t.Fatal("unknown teardown accepted")
@@ -224,6 +410,19 @@ func TestTeardownsAndLookup(t *testing.T) {
 	}
 	if err := MA.check(); err != nil {
 		t.Fatal(err)
+	}
+	if err := MB.check(); err != nil {
+		t.Fatal(err)
+	}
+	// Every filled binding after M-A carries its exact rows (M-A's part L ran
+	// before they existed); W6 must add them with its values.
+	for _, td := range Teardowns {
+		if len(td.Pending) == 0 && td != MA && td.Exact == nil {
+			t.Fatalf("teardown %s has no exact binding", td.Name)
+		}
+	}
+	if MA.Exact != nil {
+		t.Fatal("M-A's binding changed after its purge ran")
 	}
 	// The abandon name must be the installation's abandon shape, both ways.
 	for _, name := range []string{"", "other"} {
@@ -245,9 +444,9 @@ func TestTeardownsAndLookup(t *testing.T) {
 		}
 		seen[td.Name] = true
 	}
-	// A filled W6 must bind another archive than M-A's (anchors and stage).
-	if W6.Install != nil && W6.Archive() == MA.Archive() {
-		t.Fatal("W6 binds M-A's archive")
+	// A filled W6 must bind another archive than M-A's and M-B's (anchors and stage).
+	if W6.Install != nil && (W6.Archive() == MA.Archive() || W6.Archive() == MB.Archive()) {
+		t.Fatal("W6 binds M-A's or M-B's archive")
 	}
 	if got := AnchorsOf("x"); !reflect.DeepEqual(got, []string{"/etc/.agents-cloud-recovery-x", "/opt/.agents-cloud-recovery-x", "/var/lib/.agents-cloud-recovery-x", "/var/lib/agents-cloud/.recovery-x"}) {
 		t.Fatalf("anchors %v", got)

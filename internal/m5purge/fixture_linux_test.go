@@ -21,9 +21,12 @@ import (
 // images r4 verified in place and the special files it does not copy), and
 // the teardown state with the records r4 writes (manifest, receipt, the
 // settled and lab archive step records, the dump). It is built for the
-// abandon mode (the M-A shape: the quarantine below the lab root) or the
-// success path (W6: the handoff stage, guest images small enough to have
-// been copied). Two other teardowns' anchors are present and retained.
+// abandon mode (the M-A shape: the quarantine below the lab root), the W5
+// abandon mode (the M-B shape: M-A's plus the W4 handoff stage, the exact
+// delivery stage, the stopped jail's six special files, and the exact
+// binding rows) or the success path (W6: the handoff stage, guest images
+// small enough to have been copied). Two other teardowns' anchors are
+// present and retained.
 
 const (
 	cpID    = 987
@@ -37,6 +40,24 @@ const (
 )
 
 var errCrash = errors.New("simulated crash")
+
+// fixtureMode selects the archive shape.
+type fixtureMode int
+
+const (
+	modeAbandon fixtureMode = iota // M-A: InstallM5W3cAbandon
+	modeSuccess                    // W6: the success path
+	modeW5                         // M-B: InstallM5W5Abandon, with the exact rows
+)
+
+// fixtureOpts adds records to the archive before the teardown's records are
+// written (so they are part of what r4 recorded, not a later tamper), or
+// drops the exact rows.
+type fixtureOpts struct {
+	lab     []node            // extra lab-fs nodes
+	tree    map[string][]node // extra nodes by allowlisted source
+	noExact bool
+}
 
 type node struct {
 	rel     string
@@ -57,6 +78,43 @@ func fl(rel string, uid, gid int, mode os.FileMode, c string) node {
 func shape(in *m3teardown.Installation) map[string][]node {
 	agent := "releases/" + in.M5.HelperA
 	stage := []node{d(".", 0, 0, 0o700), d("runs", 0, 0, 0o700), fl("runs/record.json", 0, 0, 0o600, `{"completed":true}`)}
+	// The W4 handoff stage as handoff-stage.sh and handoff-run.sh leave it
+	// (r4 m5_fixture: the sealed tool, the config, the three target files,
+	// the run's backups and receipt and the payload's output): 15 paths.
+	work := "runs/" + in.M5.HandoffWork
+	handoff := []node{d(".", 0, 0, 0o700), fl("checkpoint_transition_handoff.py", 0, 0, 0o400, "handoff tool"),
+		fl("handoff.json", 0, 0, 0o600, `{"configs":[{"path":"/etc/agents-cloud-services/helper.json","sha256":"x"}]}`), d("target", 0, 0, 0o700),
+		fl("target/"+m3teardown.NodeUnit, 0, 0, 0o644, "[Unit]\nnode B\n"), fl("target/"+m3teardown.HelperUnit, 0, 0, 0o644, "[Unit]\nhelper B\n"),
+		fl("target/preflight.json", 0, 0, 0o600, `{"artifacts":[]}`), d("runs", 0, 0, 0o700), d(work, 0, 0, 0o700),
+		fl(work+"/source-0", 0, 0, 0o644, "[Unit]\nnode A\n"), fl(work+"/source-1", 0, 0, 0o644, "[Unit]\nhelper A\n"), fl(work+"/source-2", 0, 0, 0o600, "{}"),
+		fl(work+"/handoff.json", 0, 0, 0o600, `{"stage":"completed"}`), fl(work+".run.stdout", 0, 0, 0o600, "== receipt handoff.json\n"), fl(work+".run.stderr", 0, 0, 0o600, "")}
+	delivery := stage
+	if a := in.M5.Abandon; a != nil && a.Delivery != nil {
+		// The exact delivery stage r4 binds (m5_abandon_w5 writeAbandonDelivery):
+		// the wrapper, the inputs and each run's files: 40 paths for W5.
+		delivery = []node{d(".", 0, 0, 0o700), fl("checkpoint_transition_delivery.py", 0, 0, 0o400, "delivery wrapper"), d("inputs", 0, 0, 0o700), d("runs", 0, 0, 0o700)}
+		for name := range a.Delivery.Inputs {
+			delivery = append(delivery, fl("inputs/"+name, 0, 0, 0o600, `{"selectors":"`+name+`"}`))
+		}
+		for _, r := range a.Delivery.Runs {
+			w := "runs/" + r.Name
+			delivery = append(delivery, d(w, 0, 0, 0o700), fl(w+"/original-unit", 0, 0, 0o600, "[Unit]\n"), fl(w+"/output.json", 0, 0, 0o600, ""),
+				fl(w+"/error.txt", 0, 0, 0o600, "node agent failed\n"), fl(w+"/receipt.json", 0, 0, 0o600, `{"version":1}`),
+				fl(w+".delivery.json", 0, 0, 0o600, `{"command":"`+r.Command+`"}`), fl(w+".deliver.stdout", 0, 0, 0o600, ""), fl(w+".deliver.stderr", 0, 0, 0o600, ""))
+			if r.Input != "" {
+				delivery = append(delivery, fl(w+"/input.json", 0, 0, 0o600, "{}"))
+			}
+		}
+	}
+	// The G4 fault record, cleared (fault-quota-set.sh and -clear.sh).
+	fault := in.M5.FaultCheckpoint
+	if len(in.M5.FaultSettled) != 0 {
+		fault = in.M5.FaultSettled[0].Checkpoint
+	}
+	g4 := []node{d(".", 0, 0, 0o700), d(fault, 0, 0, 0o700)}
+	for _, n := range []string{"record", "owner.fsxattr", "owner.stat", "owner.children", "set.started", "set.done", "cleared"} {
+		g4 = append(g4, fl(fault+"/"+n, 0, 0, 0o644, n))
+	}
 	return map[string][]node{
 		m3teardown.SSHDFragment:                           {fl(".", 0, 0, 0o644, m3teardown.FragmentText)},
 		m3teardown.ForwardHome:                            {d(".", 0, 0, 0o755), d(".ssh", 0, 0, 0o755), fl(".ssh/authorized_keys", 0, 0, 0o644, "restrict ssh-ed25519 AAAA m5-forward\n")},
@@ -83,9 +141,9 @@ func shape(in *m3teardown.Installation) map[string][]node {
 		m3teardown.CPOpt:       {d(".", 0, 0, 0o755), d("bin", 0, 0, 0o755), fl("bin/control-plane", 0, 0, 0o755, "cp"), fl("bin/vmctl", 0, 0, 0o755, "vmctl")},
 		in.ToolDir: {d(".", 0, 0, 0o700), fl("m5_lab02_install.py", 0, 0, 0o400, "tool"), fl("m5-forward.pub", 0, 0, 0o400, "ssh-ed25519 AAAA operator\n"),
 			fl("apply-result-apply.json", 0, 0, 0o600, "{}"), fl("apply-result-replay.json", 0, 0, 0o600, "{}")},
-		in.M5.DeliveryStage: stage,
-		in.M5.HandoffStage:  stage,
-		in.M5.FaultState:    {d(".", 0, 0, 0o700), d(in.M5.FaultSettled[0].Checkpoint, 0, 0, 0o700), fl(in.M5.FaultSettled[0].Checkpoint+"/cleared", 0, 0, 0o600, "{}")},
+		in.M5.DeliveryStage: delivery,
+		in.M5.HandoffStage:  handoff,
+		in.M5.FaultState:    g4,
 		m3teardown.CADir: {d(".", 0, 0, 0o700), fl("ca-key.pem", 0, 0, 0o600, "ca key"), fl("ca.pem", 0, 0, 0o644, "server ca"),
 			fl("server.csr", 0, 0, 0o644, "csr"), fl("server.pem", 0, 0, 0o644, "leaf"), fl("server.ext", 0, 0, 0o600, "ext")},
 		m3teardown.MountTarget: {d(".", 0, 0, 0o700)},
@@ -182,6 +240,17 @@ func expected(in *m3teardown.Installation) []string {
 	return out
 }
 
+// expectedClasses is the fixture's removal set with each file's class.
+func expectedClasses(in *m3teardown.Installation) map[string]string {
+	classes := []string{"enrollment-ticket", "enrollment-ticket", "bootstrap-token", "database-url", "execution-signing-key", "node-issuer-key",
+		"server-tls-key", "server-ca-key", "node-identity", "node-identity", "guest-memory-image", "guest-memory-image"}
+	out := map[string]string{}
+	for i, p := range expected(in) {
+		out[p] = classes[i]
+	}
+	return out
+}
+
 // successInstall is the success-path installation (r4's
 // InstallM520261120) with nothing pending: the purge reads only its layout,
 // allowlist and lab bindings.
@@ -202,6 +271,9 @@ type fixture struct {
 	mounts []string
 	fstype map[string]int64
 	host   Identity
+	opts   fixtureOpts
+	// exact: the binding carries its exact rows (the M-B shape).
+	exact bool
 }
 
 func (f *fixture) p(logical string) string { return f.env.path(logical) }
@@ -298,8 +370,8 @@ func (f *fixture) writeArchive(in *m3teardown.Installation) *Teardown {
 	}
 	sh := shape(in)
 	for _, s := range m3teardown.Allowlist() {
-		nodes := sh[s.Source]
-		if nodes == nil {
+		nodes := append(append([]node(nil), sh[s.Source]...), f.opts.tree[s.Source]...)
+		if sh[s.Source] == nil {
 			t.Fatalf("fixture has no shape for %s", s.Source)
 		}
 		f.mkTree(nodes, s.Target)
@@ -311,6 +383,7 @@ func (f *fixture) writeArchive(in *m3teardown.Installation) *Teardown {
 	// The lab filesystem copy and its settled record (other inodes: the
 	// lab filesystem was another filesystem) with the skipped images.
 	copied, skipped := labShape(in)
+	copied = append(copied, f.opts.lab...)
 	target := anchors[3] + "/" + labFS
 	f.mkTree(copied, target)
 	live := f.inv(target)
@@ -332,10 +405,30 @@ func (f *fixture) writeArchive(in *m3teardown.Installation) *Teardown {
 		settled[k] = Record{Kind: "file", Device: 4242, Inode: uint64(len(settled)) + 9000000, UID: 0, GID: nodeID, Mode: 0o600, Size: 1 << 30, SHA256: sha}
 	}
 	if a := in.M5.Abandon; a != nil {
-		la.SpecialNotCopied = []m3teardown.SpecialFile{{Path: a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root/api.socket",
-			Kind: "unix_socket", Device: 4242, Inode: 77, UID: jailID, GID: jailID, Mode: 0o700, Links: 1}}
+		jail := a.Quarantine + "/fleet/" + a.Owner + "/persistent-disks/" + a.Owner + "/jails/firecracker/" + a.Owner + "/root/"
+		la.SpecialNotCopied = []m3teardown.SpecialFile{{Path: jail + "api.socket", Kind: "unix_socket", Device: 4242, Inode: 77, UID: jailID, GID: jailID, Mode: 0o700, Links: 1}}
+		if a.Delivery != nil {
+			// The stopped jail's six entries as M-B's receipt lists them.
+			for i, sp := range []struct {
+				rel, kind    string
+				mode         uint32
+				major, minor uint32
+			}{{"dev/kvm", "char_device", 0o600, 10, 232}, {"dev/net/tun", "char_device", 0o600, 10, 200}, {"dev/urandom", "char_device", 0o600, 1, 9},
+				{"dev/userfaultfd", "char_device", 0o600, 10, 257}, {"vsock.sock", "unix_socket", 0o700, 0, 0}} {
+				la.SpecialNotCopied = append(la.SpecialNotCopied, m3teardown.SpecialFile{Path: jail + sp.rel, Kind: sp.kind, Device: 4242, Inode: uint64(78 + i),
+					UID: jailID, GID: jailID, Mode: sp.mode, Links: 1, Major: sp.major, Minor: sp.minor})
+			}
+		}
 	}
 	td.LabArchive = LabArchive{SHA256: la.InventorySHA256, Files: la.Files, Dirs: la.Dirs, Bytes: la.Bytes}
+	if f.exact {
+		x := &Exact{VerifiedInPlace: map[string]string{}, SpecialFiles: append([]m3teardown.SpecialFile(nil), la.SpecialNotCopied...),
+			Removals: expectedClasses(in), KeptSecretLike: []string{labPath(in, "service-agent/identity.json.bak")}}
+		for k, v := range skipped {
+			x.VerifiedInPlace[k] = v
+		}
+		td.Exact = x
+	}
 	rc.M5.LabArchive = la
 	for _, p := range []string{m3teardown.LabRoot, in.Stage, state, state + "/steps"} {
 		f.mk(d(".", 0, 0, 0o700), p)
@@ -398,6 +491,19 @@ func testEnv(root string, f *fixture) *Env {
 // Env to the fixture's teardown records.
 func newFixture(t *testing.T, abandon bool) *fixture {
 	t.Helper()
+	if abandon {
+		return newFixtureWith(t, modeAbandon, fixtureOpts{})
+	}
+	return newFixtureWith(t, modeSuccess, fixtureOpts{})
+}
+
+func newFixtureMode(t *testing.T, m fixtureMode) *fixture {
+	t.Helper()
+	return newFixtureWith(t, m, fixtureOpts{})
+}
+
+func newFixtureWith(t *testing.T, m fixtureMode, o fixtureOpts) *fixture {
+	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("root required for ownership fixtures; run in the bounded Linux container")
 	}
@@ -410,9 +516,14 @@ func newFixture(t *testing.T, abandon bool) *fixture {
 		f.mk(d(".", 0, 0, 0o755), p)
 	}
 	f.in = successInstall()
-	if abandon {
+	switch m {
+	case modeAbandon:
 		f.in = m3teardown.InstallM5W3cAbandon
+	case modeW5:
+		f.in = m3teardown.InstallM5W5Abandon
 	}
+	f.opts = o
+	f.exact = m == modeW5 && !o.noExact
 	f.env.Teardown = &Teardown{Install: f.in}
 	td := f.writeArchive(f.in)
 	f.env.Teardown = td

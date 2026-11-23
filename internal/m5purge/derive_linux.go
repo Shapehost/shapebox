@@ -237,6 +237,14 @@ func (e *Env) derive() (*derived, error) {
 		}
 		tb.LabSpecials = append(tb.LabSpecials, sp.Path)
 	}
+	if x := t.Exact; x != nil {
+		if !reflect.DeepEqual(la.VerifiedInPlace, x.VerifiedInPlace) {
+			return nil, errors.New("teardown lab archive verified-in-place images differ from the reviewed exact binding")
+		}
+		if len(la.SpecialNotCopied) != len(x.SpecialFiles) || (len(x.SpecialFiles) != 0 && !reflect.DeepEqual(la.SpecialNotCopied, x.SpecialFiles)) {
+			return nil, errors.New("teardown lab archive special files differ from the reviewed exact binding")
+		}
+	}
 	labWant := Inventory{}
 	files, dirs, size := 0, 0, int64(0)
 	for k, r := range labInv {
@@ -393,6 +401,36 @@ func (e *Env) derive() (*derived, error) {
 	}
 	sort.Strings(d.KeptSecretLike)
 	sort.Strings(d.KeptGuestData)
+	if x := t.Exact; x != nil {
+		if err := exactRemovals(d.Removals, x.Removals); err != nil {
+			return nil, err
+		}
+		if len(d.KeptSecretLike) != len(x.KeptSecretLike) || (len(x.KeptSecretLike) != 0 && !reflect.DeepEqual(d.KeptSecretLike, x.KeptSecretLike)) {
+			return nil, fmt.Errorf("kept secret-like names %v differ from the reviewed exact binding %v", d.KeptSecretLike, x.KeptSecretLike)
+		}
+	}
 	d.Owner = append(canonical(map[string]string{"archive_id": name, "manifest_sha256": mr.SHA256}), '\n')
 	return d, nil
+}
+
+// exactRemovals requires the derived removal set to be exactly the reviewed
+// one, path by path and class by class.
+func exactRemovals(got []Removal, want map[string]string) error {
+	seen := map[string]bool{}
+	for _, r := range got {
+		c, ok := want[r.Path]
+		if !ok {
+			return fmt.Errorf("removal %s (%s) is not in the reviewed exact binding", r.Path, r.Class)
+		}
+		if c != r.Class || seen[r.Path] {
+			return fmt.Errorf("removal %s is class %s, the reviewed exact binding has %s", r.Path, r.Class, c)
+		}
+		seen[r.Path] = true
+	}
+	for p := range want {
+		if !seen[p] {
+			return fmt.Errorf("reviewed exact removal %s is not derived from the teardown's records", p)
+		}
+	}
+	return nil
 }
