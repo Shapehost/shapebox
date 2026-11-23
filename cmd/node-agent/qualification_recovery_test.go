@@ -214,7 +214,27 @@ func TestRunKeepsHeartbeatingWithFailedRenewalReceipt(t *testing.T) {
 			if !strings.Contains(log, "Qualification awaiting explicit recovery (node-agent qualification-recover): qualification smoke failed; retained receipt requires recovery") || strings.Contains(log, "node agent failed") {
 				t.Fatalf("start 1 log:\n%s", log)
 			}
+			// A one-shot heartbeat still exits 1, and still names the reason
+			// (the deferral's own message does not carry it).
+			stop = captureStderr(t)
+			oneShot := []string{"heartbeat", "--config", cp.config}
+			e := run(oneShot)
+			var out bytes.Buffer
+			code := exitStatus(oneShot, e, &out)
+			log = stop()
+			if !nodeclient.QualificationRecoveryRequired(e) || code != 1 || !strings.Contains(log, "Qualification awaiting explicit recovery (node-agent qualification-recover): qualification smoke failed; retained receipt requires recovery") {
+				t.Fatalf("one-shot heartbeat: %v %d\n%s%s", e, code, log, out.String())
+			}
 			continue
+		}
+		// Recovery cannot run beside the daemon: the state lock is held.
+		if cfg, e := nodeclient.LoadConfig(cp.config); e != nil {
+			t.Fatal(e)
+		} else if c, e := nodeclient.Open(cfg); e == nil || !strings.Contains(e.Error(), "node state already in use") {
+			if c != nil {
+				c.Close()
+			}
+			t.Fatal("state opened beside the running agent", e)
 		}
 		cp.mu.Lock()
 		cp.revoked = true

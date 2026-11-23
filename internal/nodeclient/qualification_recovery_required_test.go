@@ -2,8 +2,10 @@ package nodeclient
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -299,6 +301,80 @@ func TestFailedRenewalReceiptDefersUntilExplicitRecovery(t *testing.T) {
 		t.Fatal("unexpected smoke operations", smokeIDs)
 	}
 	smokeMu.Unlock()
+}
+
+// Besides explicit recovery, a host generation change is the one automatic
+// way out (a reboot changes the boot ID; a helper or artifact change changes
+// the profile): it is not a recovery-required deferral. The failed receipt is
+// archived unchanged as generation_changed, never submitted, and a fresh
+// qualification for the new generation follows with a new key and challenge.
+func TestFailedRenewalReceiptArchivedOnGenerationChange(t *testing.T) {
+	g1 := testQualificationObservation()
+	g2 := testQualificationObservation()
+	g2.Generation.BootID = "11111111-89ab-cdef-0123-456789abcdef"
+	b, _ := json.Marshal(g2.Generation)
+	h := sha256.Sum256(b)
+	g2.SHA256 = hex.EncodeToString(h[:])
+	cp, cfg := newRenewalCP(t, g1)
+	c, e := Open(cfg)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer c.Close()
+	var mu sync.Mutex
+	current, smokes := g1, 0
+	c.SetHelperProbe(func(context.Context, string) (string, error) { return "PreflightPassed", nil })
+	c.SetQualificationHelpers(func(context.Context, string) (hostruntime.GenerationObservation, error) {
+		mu.Lock()
+		defer mu.Unlock()
+		return current, nil
+	}, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
+		mu.Lock()
+		g := current
+		smokes++
+		n := smokes
+		mu.Unlock()
+		cp.mu.Lock()
+		q := cp.issued[len(cp.issued)-1]
+		cp.mu.Unlock()
+		if n == 1 {
+			return failedQualificationReceipt(q, g), nil
+		}
+		return testQualificationReceipt(q, g), nil
+	})
+	if e = c.EnsureEnrolled(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.Heartbeat(context.Background()); !QualificationRecoveryRequired(e) || !errors.Is(e, errQualificationSmokeFailed) {
+		t.Fatal("failed renewal", e)
+	}
+	key, failed := c.state.Qualification.Key, *c.state.Qualification.Receipt
+	mu.Lock()
+	current = g2
+	mu.Unlock()
+	cp.mu.Lock()
+	cp.g = g2
+	cp.mu.Unlock()
+	if e = c.Heartbeat(context.Background()); e != nil {
+		t.Fatal("generation change did not lead to fresh qualification", e)
+	}
+	p := c.state.Qualification
+	if p == nil || p.Key == key || p.Generation != g2.SHA256 || p.Accepted == nil || p.Challenge.ID == failed.OperationID {
+		t.Fatal("no fresh qualification for the new generation")
+	}
+	raw, e := os.ReadFile(filepath.Join(cfg.StateDirectory, "qualification-history", key+".json"))
+	if e != nil {
+		t.Fatal(e)
+	}
+	var archived qualificationArchive
+	if e = json.Unmarshal(raw, &archived); e != nil || archived.Reason != "generation_changed" || archived.Progress.Receipt == nil || receiptDigest(*archived.Progress.Receipt) != receiptDigest(failed) {
+		t.Fatal("failed receipt not archived unchanged", e, archived.Reason)
+	}
+	cp.mu.Lock()
+	defer cp.mu.Unlock()
+	if smokes != 2 || len(cp.issued) != 2 || len(cp.results) != 1 || cp.results[0].OperationID == failed.OperationID {
+		t.Fatal("failed receipt submitted or smoke reran on the old generation", smokes, len(cp.issued), len(cp.results))
+	}
 }
 
 // Revocation is never deferred: a node holding a failed renewal receipt still

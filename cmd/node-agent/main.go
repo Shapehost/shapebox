@@ -564,15 +564,20 @@ func run(args []string) error {
 			err = client.Heartbeat(ctx)
 			observability.heartbeat(ctx, heartbeatStart, err)
 		}
+		awaitingRecovery := nodeclient.QualificationRecoveryRequired(err)
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			fmt.Fprintln(os.Stderr, "Heartbeat accepted; qualification unavailable or awaiting recovery; continuing lifecycle reconciliation")
-			// Retained progress that only explicit recovery may advance is a
-			// durable local state, not a fault of this process: exiting would
-			// meet it again on every restart until the start limit stopped the
-			// unit, which then could not even receive a revocation.
-			if nodeclient.QualificationRecoveryRequired(err) {
-				fmt.Fprintln(os.Stderr, "Qualification awaiting explicit recovery (node-agent qualification-recover):", errors.Unwrap(err))
-			}
+		}
+		// Retained progress that only explicit recovery may advance is a
+		// durable local state, not a fault of this process: exiting would
+		// meet it again on every restart until the start limit stopped the
+		// unit, which then could not even receive a revocation. The reason is
+		// logged for every command, because the deferral's own message (what a
+		// one-shot `heartbeat` exits with) does not carry it.
+		if awaitingRecovery {
+			fmt.Fprintln(os.Stderr, "Qualification awaiting explicit recovery (node-agent qualification-recover):", errors.Unwrap(err))
+		}
+		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil
 		}
 		if err == nil && args[0] == "run" {
