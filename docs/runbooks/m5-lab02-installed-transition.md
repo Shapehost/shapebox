@@ -6112,3 +6112,70 @@ What the W6 pin PR does:
   the preflight check bypassed, the forms not recorded, the error line
   without its newline, the `node_receipt=` boundary dropped, a pass on
   `tool_exit` alone, and `tool_exit` 4 accepted as the W3′ form.
+
+## Node agent journal observation after the M-B.1 stop (23 November)
+
+**Why.** M-B attempt 1 stopped at M-B.1 because the node unit was
+`failed/failed` (`NRestarts=6`, last start 10:13:52Z), during the 10:12:44Z
+renewal (challenge `0aff1a8e…`, never accepted). No pinned M5 payload prints
+the node agent's exit lines (PR #588, "What the node failure looks like"). The
+code diagnosis and the hypotheses are in
+[the crash note](../m5-node-renewal-crash.md). This section is route 1 of that
+report: one read-only send that prints the exit reason.
+
+**Payload.** `scripts/lab/m5_lab02/node-journal.sh` is read-only and bounded.
+- **Values.** It needs `SINCE` and `UNTIL` (UTC, `YYYY-MM-DDTHH:MM:SSZ`, at
+  most 3600 s apart). `CHALLENGE` is optional.
+- **Refusals.** It refuses a malformed or missing value, and a host other
+  than lab02 (root, hostname, SMBIOS UUID), before it runs anything.
+- **Output, this boot only:**
+  - `systemctl show` of the node, helper, control-plane and network units;
+  - each of the node, helper and control-plane journals in the window,
+    redacted and bounded, with a per-unit summary;
+  - this window's kernel OOM, segfault and trap lines;
+  - with `CHALLENGE`, the helper's smoke-journal intent and receipt fields for
+    that operation;
+  - `complete=yes|no` last.
+- **Never printed:** a PEM, a JWT or an Authorization/Bearer/Cookie line, URL
+  userinfo or query strings, values after credential-like keys, opaque
+  base64-like runs, and the receipt's host-generation body.
+
+**Send.** The payload is read-only, so it needs no approval beyond the window
+itself.
+- **Window:** a window with the gate closed, A.1 and A.2 as for any lab02
+  send. It can be the next M-B attempt's M-B.1.
+- **Check:** the payload's SHA-256 equals its row below. A `<pinned at merge>`
+  row means it is not sent.
+- **Send it once** through the window's QGA `send` helper (as `mbenv.sh`),
+  with:
+
+  ```
+  SINCE=2026-11-23T09:55:00Z UNTIL=2026-11-23T10:25:00Z CHALLENGE=0aff1a8ecdc974dc8bfbc91b2cd375bd
+  ```
+
+  The window covers the last good renewal at 09:58Z, the crash and the
+  challenge's expiry at 10:17:44Z.
+
+**Pass.** QGA `exitcode` 0 and `complete=yes`. The crash note's §5 table maps
+the output lines to each hypothesis.
+
+**Stops:**
+- **Any `refused:` line, `complete=no`, or a wrong boot:** record it, do not
+  resend in that window, and report.
+- **The node journal prints `lines=0`:** the journal was rotated away. The
+  `===SMOKE-JOURNAL` receipt fields still decide H1 against H2. Report it as
+  such.
+- **Never act on the output in the same window.** A `reset-failed`/`start` or
+  a revoke needs its own decision.
+
+### Pins of the node journal observer
+
+Filled by this payload's pins PR from its merge commit
+(`scripts/lab/test_m5_lab02_node_journal.py` `AWAITING`; while it is true
+both rows are `<pinned at merge>`). These rows are outside the G5/G11b table,
+so no other pin changes.
+
+| File | SHA-256 |
+| --- | --- |
+| `scripts/lab/m5_lab02/node-journal.sh` (read-only) | `<pinned at merge>` |
+| `scripts/lab/test_m5_lab02_node_journal.py` (its tests) | `<pinned at merge>` |
