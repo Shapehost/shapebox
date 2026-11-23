@@ -55,6 +55,7 @@ SECRET = 'SECRET-MATERIAL-7f3a'
 HELPER_A = 'a1' * 32
 HELPER_B = 'b2' * 32
 NODE = 'fb235e48' + '0' * 24
+ABSENT = object()   # a key left out of a fixture document
 
 
 def sha(path):
@@ -222,7 +223,7 @@ path = os.path.join(os.environ.get('FAKE_JOURNAL_DIR', '/nonexistent'), unit)
 if os.environ.get('FAKE_JOURNAL_FAIL') or os.environ.get('FAKE_JOURNAL_FAIL_UNIT') == unit:
     sys.exit(1)
 if os.path.exists(path):
-    sys.stdout.write(open(path).read())
+    sys.stdout.buffer.write(open(path, 'rb').read())
 """
 
 FAKES = {
@@ -538,10 +539,18 @@ class QualificationFixture(Relocated):
         return {'challenge_id': cid, 'epoch': epoch, 'generation_sha256': 'f' * 64, 'receipt_sha256': 'd' * 64,
                 'accepted_at': iso(self.now + offset), 'valid_until': iso(self.now + offset + 900), 'scope': 'linux_smoke_only', 'ready': True}
 
-    def capture(self, cid, completed, accepted=None, helper=HELPER_A, epoch=1, boot=LAB02_BOOT, provenance=None, generation_override=None):
+    def capture(self, cid, completed, accepted=None, helper=HELPER_A, epoch=1, boot=LAB02_BOOT, provenance=None, generation_override=None,
+                root_preflight=ABSENT, lane_preflight=ABSENT, root=ABSENT):
         lane = {'resource_envelope': {'version': 1}, 'version': 1, 'boot_id': boot, 'helper_sha256': helper, 'workspace_inode': 7}
+        root_doc = {'resource_envelope': {'version': 1}, 'version': 1, 'boot_id': boot, 'helper_sha256': helper}
+        # HostGeneration's field order (internal/hostruntime/generation.go): the digest comes before version.
+        for doc, value in ((lane, lane_preflight), (root_doc, root_preflight)):
+            if value is not ABSENT:
+                items = list(doc.items())
+                doc.clear()
+                doc.update(items[:1] + [('preflight_policy_sha256', value)] + items[1:])
         lane_hash = hashlib.sha256(go_json(lane)).hexdigest()
-        doc = {'version': 1, 'root': {'resource_envelope': {'version': 1}, 'version': 1, 'boot_id': boot, 'helper_sha256': helper},
+        doc = {'version': 1, 'root': root_doc if root is ABSENT else root,
                'lane': lane, 'receipt': {'version': 2, 'operation_id': cid, 'scope': 'linux_smoke_only', 'generation_sha256': generation_override or lane_hash,
                                          'evidence': {'note': 'RECEIPT-' + SECRET}},
                'receipt_sha256': 'd' * 64, 'started_at': iso(completed - 60), 'completed_at': iso(completed)}
@@ -757,7 +766,7 @@ class Qualification(QualificationFixture):
 
 
 
-class FleetSourceSelection(QualificationFixture):
+class FleetFixture(QualificationFixture):
     """E.4 on the installed helper's layout (the W3 stop): the checkpoint lives in its fleet owner's store.
 
     PersistentFleet.manager (internal/hostruntime/fleet.go) gives the machine's manager the
@@ -804,6 +813,8 @@ class FleetSourceSelection(QualificationFixture):
             self.write(store / self.CK / name, 'ART-' + SECRET)
         return hashlib.sha256(go_json(doc)).hexdigest()
 
+
+class FleetSourceSelection(FleetFixture):
     def test_the_w3_layout_selects_from_the_fleet_owner_store(self):
         digest = self.fleet_manifest()
         self.capture('c' * 32, self.created + 60, self.created + 61)   # the renewal after the suspend
@@ -925,6 +936,378 @@ class FleetSourceSelection(QualificationFixture):
         result = self.send('observe-qualification.sh', {'OWNER': self.OWNER})
         self.assert_refused(result, 'OWNER must be prepended only with CHECKPOINT')
         self.assertEqual(self.calls(), '')
+
+
+PF_A, PF_B = '5a' * 32, '6b' * 32   # two preflight digests (REV_S3 (b′): one per installed config)
+
+
+def preflight_rule(out, recorded=None):
+    """The runbook's W4″ H.3 / W5″ before-I.2 pass rule ("W5″ precondition: preflight digest equality before I.2")."""
+    lines = out.splitlines()
+    caps = [l for l in lines if l.startswith('  root_preflight=')]
+    src = [l for l in lines if l.startswith('source_preflight=')]
+    summary = [l for l in lines if l.startswith('preflight_digests ')]
+    if not caps or len(src) != 1 or len(summary) != 1:
+        return False
+    s = src[0].split('=', 1)[1]
+    t = dict(x.split('=', 1) for x in summary[0].split()[1:])
+    return (all(l.endswith(' preflight_root_equals_lane=yes') for l in caps) and re.fullmatch(r'[0-9a-f]{64}', s) is not None
+            and s == t['newest_accepted_lane'] and t['distinct'] == '1' and (recorded is None or s == recorded))
+
+
+class PreflightDigests(QualificationFixture):
+    """REV_S3 G5 change: each capture's root and lane preflight digests, the summary and the source's."""
+
+    def captures_and_digests(self, out):
+        """{challenge: the continuation line after its lane_generation line}; that line follows it directly."""
+        lines, found = out.splitlines(), {}
+        for i, line in enumerate(lines):
+            if line.startswith('capture challenge=') and ' unreadable ' not in line:
+                self.assertTrue(lines[i + 1].startswith('  lane_generation='), lines[i + 1])
+                self.assertTrue(lines[i + 2].startswith('  root_preflight='), lines[i + 2])
+                found[line.split()[1].split('=')[1]] = lines[i + 2]
+        self.assertEqual(len([l for l in lines if l.startswith('  root_preflight=')]), len(found))
+        return found
+
+    def test_equal_different_absent_and_malformed_digests(self):
+        cases = {
+            '1' * 32: (PF_A, PF_A, 'root_preflight=%s lane_preflight=%s preflight_root_equals_lane=yes' % (PF_A, PF_A)),
+            '2' * 32: (PF_A, PF_B, 'root_preflight=%s lane_preflight=%s preflight_root_equals_lane=no' % (PF_A, PF_B)),
+            '3' * 32: (ABSENT, ABSENT, 'root_preflight=none lane_preflight=none preflight_root_equals_lane=no'),
+            '4' * 32: (PF_A, ABSENT, 'root_preflight=%s lane_preflight=none preflight_root_equals_lane=no' % PF_A),
+            '5' * 32: (PF_A.upper(), PF_A.upper(), 'root_preflight=invalid lane_preflight=invalid preflight_root_equals_lane=no'),
+            '6' * 32: (None, PF_A, 'root_preflight=invalid lane_preflight=%s preflight_root_equals_lane=no' % PF_A),
+            '7' * 32: (PF_A, 17, 'root_preflight=%s lane_preflight=invalid preflight_root_equals_lane=no' % PF_A),
+            '8' * 32: ('', PF_A[:63], 'root_preflight=invalid lane_preflight=invalid preflight_root_equals_lane=no'),
+            '9' * 32: (PF_A + '\n' + SECRET, PF_A, 'root_preflight=invalid lane_preflight=%s preflight_root_equals_lane=no' % PF_A),
+        }
+        for i, (cid, (root, lane, _)) in enumerate(sorted(cases.items())):
+            self.capture(cid, self.now - 900 + i * 10, self.now - 895 + i * 10, root_preflight=root, lane_preflight=lane)
+        self.capture('a' * 32, self.now - 100, root=['not', 'an', 'object'])
+        out = self.run_ok()
+        found = self.captures_and_digests(out)
+        for cid, (_, _, want) in cases.items():
+            self.assertEqual(found[cid], '  ' + want, cid)
+        self.assertEqual(found['a' * 32], '  root_preflight=invalid lane_preflight=none preflight_root_equals_lane=no')
+        # distinct counts the lane values among the printed captures, none and invalid each as one value.
+        self.assertIn('preflight_digests distinct=4 newest_accepted_lane=%s\n' % PF_A, out)
+
+    def test_distinct_and_the_newest_accepted_lane(self):
+        self.capture('a' * 32, self.now - 900, self.now - 895, root_preflight=PF_A, lane_preflight=PF_A)
+        self.capture('b' * 32, self.now - 100, self.now - 95, helper=HELPER_B, root_preflight=PF_A, lane_preflight=PF_A)
+        out = self.run_ok()
+        self.assertEqual(self.line(out, 'preflight_digests '), 'preflight_digests distinct=1 newest_accepted_lane=%s' % PF_A)
+        self.assertLess(out.index('newest_acceptance challenge=%s' % ('b' * 32)), out.index('preflight_digests '))
+        # A newer capture without its acceptance yet: counted, but never the newest accepted one.
+        self.capture('c' * 32, self.now - 50, root_preflight=PF_B, lane_preflight=PF_B)
+        out = self.run_ok()
+        self.assertEqual(self.line(out, 'preflight_digests '), 'preflight_digests distinct=2 newest_accepted_lane=%s' % PF_A)
+        # The newest acceptance is the B capture: its lane value is the summary's.
+        self.capture('b' * 32, self.now - 100, self.now - 95, helper=HELPER_B, root_preflight=PF_B, lane_preflight=PF_B)
+        self.assertIn('preflight_digests distinct=2 newest_accepted_lane=%s\n' % PF_B, self.run_ok())
+
+    def test_no_capture_no_acceptance_and_unreadable_records(self):
+        self.assertIn('newest_acceptance=none\npreflight_digests distinct=0 newest_accepted_lane=none\n', self.run_ok())
+        self.capture('a' * 32, self.now - 100, lane_preflight=PF_A, root_preflight=PF_A)   # no acceptance
+        self.write(self.prov / ('b' * 32 + '.capture.json'), b'{')                           # unreadable: not a value
+        out = self.run_ok()
+        self.assertIn('capture challenge=%s unreadable ' % ('b' * 32), out)
+        self.assertIn('preflight_digests distinct=1 newest_accepted_lane=none\n', out)
+        self.assertEqual(len(self.captures_and_digests(out)), 1)
+
+    def test_only_the_printed_captures_count(self):
+        for i in range(50):
+            pf = PF_B if i < 2 else PF_A    # the two omitted oldest captures hold the other digest
+            self.capture('%032x' % (i + 1), self.now - 6000 + i * 60, self.now - 6000 + i * 60 + 5, root_preflight=pf, lane_preflight=pf)
+        out = self.run_ok()
+        self.assertIn('captures_omitted_oldest=2\n', out)
+        self.assertIn('preflight_digests distinct=1 newest_accepted_lane=%s\n' % PF_A, out)
+        self.assertNotIn(PF_B, out)
+
+    def test_old_captures_without_the_key_keep_every_existing_line(self):
+        # Every existing line of a capture is the same with or without the new digests; only the new line is added.
+        _, gen = self.capture('a' * 32, self.now - 100, self.now - 95)
+        before = self.run_ok()
+        self.assertIn('  root_preflight=none lane_preflight=none preflight_root_equals_lane=no\n', before)
+        old = [l for l in before.splitlines() if l.startswith('capture challenge=') or l.startswith('  lane_generation=')]
+        self.assertEqual(len(old), 2)
+        self.assertIn('  lane_generation=%s lane_hash_matches_receipt=yes receipt_sha256=%s provenance_sha256=' % (gen, 'd' * 64), before)
+
+
+class PreflightSource(FleetFixture):
+    """E.4's source_preflight, and the W4″ H.3 / W5″ I.2 rule over the printed values."""
+
+    def pair(self, source_pf, newest_pf, newest_root_pf=None):
+        """An A capture as the checkpoint's source and a later B acceptance (the target side after the handoff)."""
+        self.capture('a' * 32, self.created - 1770, self.created - 1765, root_preflight=source_pf, lane_preflight=source_pf)
+        self.src, self.gen = self.capture('b' * 32, self.created - 351, self.created - 350, root_preflight=source_pf, lane_preflight=source_pf)
+        self.fleet_manifest()
+        self.capture('c' * 32, self.created + 60, self.created + 61, helper=HELPER_B,
+                     root_preflight=newest_root_pf or newest_pf, lane_preflight=newest_pf)
+        return self.run_ok({'CHECKPOINT': self.CK, 'OWNER': self.OWNER})
+
+    def test_source_preflight_follows_the_source_line(self):
+        out = self.pair(PF_A, PF_A)
+        lines = out.splitlines()
+        i = lines.index(self.line(out, 'source_challenge_id='))
+        self.assertTrue(lines[i].startswith('source_challenge_id=%s ' % ('b' * 32)))
+        self.assertEqual(lines[i + 1], 'source_preflight=%s' % PF_A)
+        self.assertTrue(preflight_rule(out))
+        self.assertTrue(preflight_rule(out, recorded=PF_A))
+        self.assertFalse(preflight_rule(out, recorded=PF_B))   # W5″: not the value W3″ E.4 recorded
+
+    def test_the_source_is_the_checkpoint_capture_not_the_newest(self):
+        out = self.pair(PF_A, PF_B)
+        self.assertEqual(self.line(out, 'source_preflight='), 'source_preflight=%s' % PF_A)
+        self.assertEqual(self.line(out, 'preflight_digests '), 'preflight_digests distinct=2 newest_accepted_lane=%s' % PF_B)
+
+    def test_digest_mismatch_fails_the_rule(self):
+        # W5's defect: the handoff changed the digest between the A source and the B target.
+        self.assertFalse(preflight_rule(self.pair(PF_A, PF_B)))
+        # A root/lane split on the target side only.
+        self.assertFalse(preflight_rule(self.pair(PF_A, PF_A, newest_root_pf=PF_B)))
+        # A source without the key (a v1 helper's capture, or the key dropped).
+        self.assertFalse(preflight_rule(self.pair(ABSENT, ABSENT)))
+
+    def test_source_preflight_is_the_lane_value(self):
+        # The lane digest is what ValidateCheckpointTransitionDiff compares as Source.Qualification.
+        self.capture('a' * 32, self.created - 1770, self.created - 1765, root_preflight=PF_A, lane_preflight=PF_A)
+        self.src, self.gen = self.capture('b' * 32, self.created - 351, self.created - 350, root_preflight=PF_B, lane_preflight=PF_A)
+        self.fleet_manifest()
+        out = self.run_ok({'CHECKPOINT': self.CK, 'OWNER': self.OWNER})
+        self.assertIn('source_challenge_id=%s ' % ('b' * 32), out)
+        self.assertEqual(self.line(out, 'source_preflight='), 'source_preflight=%s' % PF_A)
+        self.assertFalse(preflight_rule(out))   # the source's own root/lane split fails the rule
+
+    def test_source_without_the_key_or_without_a_source(self):
+        out = self.pair(ABSENT, PF_A)
+        self.assertEqual(self.line(out, 'source_preflight='), 'source_preflight=none')
+        self.created -= 5000   # every capture completed after created_at: no source
+        self.fleet_manifest()
+        out = self.run_ok({'CHECKPOINT': self.CK, 'OWNER': self.OWNER})
+        self.assertIn('source_challenge_id=none\nsource_preflight=none\n', out)
+
+    def test_a_refused_selection_prints_no_source_preflight(self):
+        self.pair(PF_A, PF_A)
+        out = self.run_refused({'CHECKPOINT': self.CK, 'OWNER': self.OTHER})
+        self.assertNotIn('source_preflight', out)
+        self.assertIn('preflight_digests distinct=1 ', out)
+
+
+class OutputBudget(FleetFixture):
+    """48 accepted captures with digests, a selected source and the retention lines (16 events shown): nothing is cut."""
+
+    def test_worst_case_is_never_truncated(self):
+        self.capture('a' * 32, self.created - 1770, self.created - 1765, root_preflight=PF_A, lane_preflight=PF_A)
+        self.src, self.gen = self.capture('b' * 32, self.created - 351, self.created - 350, root_preflight=PF_A, lane_preflight=PF_A)
+        self.fleet_manifest()
+        for i in range(70):   # renewals after the suspend: 72 accepted captures, the newest 48 printed
+            self.capture('%032x' % (i + 1), self.created + 60 + i * 5, self.created + 61 + i * 5, helper=HELPER_B,
+                         root_preflight=PF_A, lane_preflight=PF_A)
+        env = self.retention_journal([retention_event('history', 'busy', 'pool_lock', n) for n in range(1, 21)])
+        result = self.send('observe-qualification.sh', {'CHECKPOINT': self.CK, 'OWNER': self.OWNER, 'STATE': STATE_M3}, **env)
+        out = result.stdout
+        self.assertEqual(result.returncode, 0, out + result.stderr)
+        files = out[out.index('===FILES\n') + 9:out.index('===CP\n')].splitlines()
+        self.assertNotIn('files_truncated', out)
+        self.assertEqual(len([l for l in files if l.startswith('capture challenge=')]), 48)
+        self.assertEqual(len([l for l in files if l.startswith('  root_preflight=')]), 48)
+        self.assertEqual(len([l for l in files if l.startswith('accepted challenge=')]), 48)
+        self.assertIn('captures_omitted_oldest=24', files)
+        self.assertEqual(len([l for l in files if l.startswith('  retention_event ')]), 16)
+        for prefix in ('retention_incomplete lines=20 shown=16 ', 'newest_acceptance challenge=', 'preflight_digests distinct=1 ', 'manifest_owner ',
+                       'source_candidates=2', 'source_challenge_id=%s ' % ('b' * 32), 'source_preflight=%s' % PF_A):
+            self.assertEqual(len([l for l in files if l.startswith(prefix)]), 1, prefix)
+        self.assertEqual(files[-1], 'source_preflight=%s' % PF_A)
+        self.assertTrue(preflight_rule(out))
+        # The old 260-line cap would have cut the tail (source and summary lines); the new one leaves room.
+        self.assertGreater(len(files), 260)
+        self.assertLessEqual(len(files) + 8, 320, len(files))
+        self.assertTrue(all(len(l) <= 700 for l in files))
+
+    def retention_journal(self, lines):
+        d = self.root.parent / 'journal'
+        self.write(d / 'agents-cloud-helper.service', ''.join(l + '\n' for l in lines).encode('utf-8'))
+        return {'FAKE_JOURNAL_DIR': str(d)}
+
+    def test_the_cap_is_the_one_documented(self):
+        text = (M5 / 'observe-qualification.sh').read_text()
+        self.assertIn("awk 'NR<=320{print} END{if(NR>320)print \"files_truncated=\"NR-320}'", text)
+        self.assertNotIn('NR<=260', text)
+
+
+AT = '2026-11-23T10:00:00.000001+00:00'
+
+
+def retention_event(prune, outcome, klass, n, at='10:00:00', raw=None):
+    ev = raw or '{"version":1,"event":"qualification_retention_incomplete","prune":"%s","outcome":"%s","class":"%s","consecutive_incomplete":%s}' % (
+        prune, outcome, klass, n)
+    return '2026-11-23T%s.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 %s %s' % (at, at, ev)
+
+
+L0 = 'retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none last_non_deferred=none'
+
+
+class Retention(QualificationFixture):
+    """The retention_incomplete line (REV_S3 time bound): this boot's helper journal events."""
+
+    def run_journal(self, lines, **env):
+        d = self.root.parent / 'journal'
+        self.write(d / 'agents-cloud-helper.service', ''.join(l + '\n' for l in lines).encode('utf-8'))
+        result = self.send('observe-qualification.sh', {}, FAKE_JOURNAL_DIR=str(d), **env)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Traceback', result.stdout)
+        self.assertNotIn(SECRET, result.stdout)
+        self.events = [l for l in result.stdout.splitlines() if l.startswith('  retention_event ')]
+        return self.line(result.stdout, 'retention_incomplete')
+
+    def test_no_event(self):
+        self.assertEqual(self.run_journal(['2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:00 ready']),
+                         'retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none last_non_deferred=none')
+        self.assertIn('journalctl -u agents-cloud-helper.service -b -n 20000 -o short-iso-precise --no-pager -q\n', self.calls())
+        self.assertEqual(len([l for l in self.calls().splitlines() if l.startswith('journalctl')]), 1)
+
+    def test_a_deferred_event(self):
+        self.assertEqual(self.run_journal([retention_event('provenance', 'deferred', 'in_flight_session', 1)]),
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=provenance last_outcome=deferred last_class=in_flight_session '
+                         'last_consecutive_incomplete=1 last_non_deferred=0' % AT)
+        self.assertEqual(self.events, ['  retention_event n=1 at=%s prune=provenance outcome=deferred class=in_flight_session '
+                                       'consecutive_incomplete=1 non_deferred=0' % AT])
+
+    def test_failed_events_last_one_wins(self):
+        lines = [retention_event('provenance', 'deferred', 'in_flight_session', 1, at='09:00:00'),
+                 retention_event('history', 'not_run', 'capture_prune_incomplete', 1, at='09:00:00'),
+                 retention_event('provenance', 'failed', 'io', 2, at='09:30:00'),
+                 # The real line of the helper's own test (qualification_retention_log_test.go), logged with the standard flags.
+                 retention_event('x', 'x', 'x', 0, at='09:31:00',
+                                 raw='{"version":1,"event":"qualification_retention_incomplete","prune":"history","outcome":"busy","class":"pool_lock","consecutive_incomplete":3}'),
+                 retention_event('provenance', 'failed', 'deadline', 3, at='10:00:00')]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=5 shown=5 last_at=%s last_prune=provenance last_outcome=failed last_class=deadline '
+                         'last_consecutive_incomplete=3 last_non_deferred=2' % AT)
+        # history: not_run 1 (non_deferred 1), then busy 3 without its 2: the streak's start is not seen.
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['0', '1', '1', 'unknown', '2'])
+
+    def test_values_outside_the_enums_print_as_invalid(self):
+        for args, want in (
+                (('History', 'busy', 'pool_lock', 1), 'last_prune=invalid last_outcome=busy last_class=pool_lock last_consecutive_incomplete=1 last_non_deferred=unknown'),
+                (('history', 'completed', 'pool_lock', 1), 'last_prune=history last_outcome=invalid last_class=pool_lock last_consecutive_incomplete=1 last_non_deferred=unknown'),
+                (('history', 'busy', SECRET, 1), 'last_prune=history last_outcome=busy last_class=invalid last_consecutive_incomplete=1 last_non_deferred=1'),
+                (('history', 'busy', 'pool_lock', '"2"'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 'true'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 0), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 2.5), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 2 ** 63), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown')):
+            self.assertEqual(self.run_journal([retention_event(*args)]), 'retention_incomplete lines=1 shown=1 last_at=%s %s' % (AT, want), args)
+
+    def test_only_whole_logged_events_count(self):
+        ok = retention_event('history', 'busy', 'pool_lock', 1)
+        lines = [
+            ok,
+            # not the event, or not one logged JSON object after the log prefix
+            retention_event('x', 'x', 'x', 0, raw='{"event":"qualification_retention_completed","note":"qualification_retention_incomplete"}'),
+            retention_event('x', 'x', 'x', 0, raw='{"event":"qualification_retention_incomplete"'),
+            retention_event('x', 'x', 'x', 0, raw='["qualification_retention_incomplete"]'),
+            '2026-11-23T10:00:02.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:02 prune: %s' % ok.split(' ', 5)[5],
+            'not a journal line {"event":"qualification_retention_incomplete"}',
+            # A message with its own U+2028 and U+0085: one entry, never a forged second one.
+            '2026-11-23T10:00:03.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:03 error\u2028%s' % retention_event('provenance', 'failed', 'io', 9),
+            '2026-11-23T10:00:04.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:04 error\u0085%s' % retention_event('provenance', 'failed', 'io', 9),
+        ]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=history last_outcome=busy last_class=pool_lock '
+                         'last_consecutive_incomplete=1 last_non_deferred=1' % AT)
+
+    def test_a_completed_prune_is_silent(self):
+        # REV_S3 G12 condition 3: record() logs nothing for a completed prune and resets the count, so the
+        # failed 1, 2 streak ended; the later failed 1 starts a new one. The last line stays the newest
+        # incomplete prune of the boot, and last_at shows how old it is.
+        lines = [retention_event('provenance', 'failed', 'io', 1, at='08:00:00'),
+                 retention_event('provenance', 'failed', 'io', 2, at='08:30:00'),
+                 retention_event('provenance', 'failed', 'deadline', 1, at='09:30:00')]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=3 shown=3 last_at=2026-11-23T09:30:00.000001+00:00 last_prune=provenance last_outcome=failed '
+                         'last_class=deadline last_consecutive_incomplete=1 last_non_deferred=1')
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', '2', '1'])
+        # Stale: two failures, then completed prunes only: the line still names failed 2, with its own time.
+        self.assertEqual(self.run_journal(lines[:2]),
+                         'retention_incomplete lines=2 shown=2 last_at=2026-11-23T08:30:00.000001+00:00 last_prune=provenance last_outcome=failed '
+                         'last_class=io last_consecutive_incomplete=2 last_non_deferred=2')
+
+    def test_deferrals_are_not_failures(self):
+        # consecutive_incomplete counts deferrals: deferred, deferred, failed reads 3 but is one failure.
+        lines = [retention_event('history', 'deferred', 'in_flight_session', 1, at='09:00:00'),
+                 retention_event('history', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'failed', 'io', 3, at='09:20:00')]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=3 shown=3 last_at=2026-11-23T09:20:00.000001+00:00 last_prune=history last_outcome=failed '
+                         'last_class=io last_consecutive_incomplete=3 last_non_deferred=1')
+        self.assertEqual(self.events[-1], '  retention_event n=3 at=2026-11-23T09:20:00.000001+00:00 prune=history outcome=failed class=io '
+                                          'consecutive_incomplete=3 non_deferred=1')
+        # busy after a deferral and a failure: two that were not deferrals.
+        lines = [retention_event('history', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'busy', 'pool_lock', 3, at='09:20:00')]
+        self.assertIn(' last_non_deferred=2', self.run_journal(lines))
+        # The two prunes are separate streaks, interleaved.
+        lines = [retention_event('provenance', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'not_run', 'capture_prune_incomplete', 1, at='09:00:00'),
+                 retention_event('provenance', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'not_run', 'capture_prune_incomplete', 2, at='09:10:00')]
+        self.run_journal(lines)
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', '1', '1', '2'])
+
+    def test_an_unreadable_event_breaks_its_streak(self):
+        # A history event whose outcome is outside the enums cannot be counted, so its streak is unknown
+        # until a count of 1 starts a new one, even when a later count looks like it continues the earlier one.
+        lines = [retention_event('history', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'completed', 'io', 2, at='09:10:00'),
+                 retention_event('history', 'failed', 'io', 2, at='09:20:00'),
+                 retention_event('history', 'failed', 'io', 1, at='09:30:00')]
+        self.run_journal(lines)
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', 'unknown', 'unknown', '1'])
+
+    def test_the_real_date_prefixed_line(self):
+        # Byte for byte as the helper writes it at REV_S3: log.Printf("%s", json.Marshal(event)) with the
+        # standard flags (YYYY/MM/DD HH:MM:SS, local time, one space), under journalctl -o short-iso-precise.
+        ev = json.dumps({'version': 1, 'event': 'qualification_retention_incomplete', 'prune': 'history', 'outcome': 'deferred',
+                         'class': 'in_flight_session', 'consecutive_incomplete': 1}, separators=(',', ':'))
+        real = '2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 agents-cloud-helper[812]: 2026/11/23 10:00:00 ' + ev
+        self.assertEqual(self.run_journal([real]),
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=history last_outcome=deferred last_class=in_flight_session '
+                         'last_consecutive_incomplete=1 last_non_deferred=0' % AT)
+        # Without the log prefix, with another prefix form, or with text after the object: not the helper's line.
+        for message in (ev, '2026/11/23 10:00:00.123456 ' + ev, '10:00:00 ' + ev, '2026/11/23 10:00:00 ' + ev + ' x',
+                        '2026/11/23 10:00:00 prefix ' + ev):
+            self.assertEqual(self.run_journal(['2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 agents-cloud-helper[812]: ' + message]),
+                             L0, message)
+
+    def test_only_the_newest_16_events_print(self):
+        lines = [retention_event('provenance', 'busy', 'lane_lock', n, at='09:%02d:00' % n) for n in range(1, 21)]
+        self.assertIn('retention_incomplete lines=20 shown=16 last_at=2026-11-23T09:20:00.000001+00:00 ', self.run_journal(lines))
+        self.assertEqual(len(self.events), 16)
+        self.assertTrue(self.events[0].startswith('  retention_event n=5 at=2026-11-23T09:05:00.000001+00:00 prune=provenance outcome=busy '))
+        self.assertTrue(self.events[-1].endswith(' consecutive_incomplete=20 non_deferred=20'))
+
+    def test_an_unreadable_journal_is_not_no_event(self):
+        self.assertEqual(self.run_journal([retention_event('history', 'busy', 'pool_lock', 1)], FAKE_JOURNAL_FAIL='1'),
+                         'retention_incomplete=unreadable journalctl_exit_1')
+
+    def test_the_enums_are_the_sources(self):
+        text = (M5 / 'observe-qualification.sh').read_text()
+        ns = {}
+        start = text.index('RETENTION = {')
+        exec(text[start:text.index('\n\n', start)], ns)
+        src = (ROOT / 'internal/hostruntime/qualification_retention_report.go').read_text()
+        names = dict(re.findall(r'\t(retention[A-Za-z]+)\s+= "([a-z_]+)"', src))
+        self.assertEqual(ns['RETENTION']['prune'], {names['retentionProvenance'], names['retentionHistory']})
+        self.assertEqual(ns['RETENTION']['outcome'], set(names.values()) - {'provenance', 'history', 'completed'})
+        classify = src[src.index('func classifyQualificationRetention'):src.index('// record counts')]
+        self.assertEqual(ns['RETENTION']['class'], set(re.findall(r', "([a-z_]+)"$', classify, re.M)))
+        self.assertIn('Event: "qualification_retention_incomplete"', src)
+        self.assertIn('json:"consecutive_incomplete"', src)
+        log = (ROOT / 'internal/localhelper/qualification_retention_log.go').read_text()
+        self.assertIn('log.Printf("%s", raw)', log)
 
 
 def ownership_v1(phase='source_exited', revision=1, resume=None):
@@ -1313,8 +1696,8 @@ class Runtime(Relocated):
 
     def journals(self, helper=(), node=()):
         d = self.root.parent / 'journal'
-        self.write(d / 'agents-cloud-helper.service', ''.join(l + '\n' for l in helper))
-        self.write(d / 'agents-cloud-node.service', ''.join(l + '\n' for l in node))
+        self.write(d / 'agents-cloud-helper.service', ''.join(l + '\n' for l in helper).encode('utf-8'))
+        self.write(d / 'agents-cloud-node.service', ''.join(l + '\n' for l in node).encode('utf-8'))
         return {'FAKE_JOURNAL_DIR': str(d)}
 
     def helper_event(self, at, stage, klass, op=None, ck=None, extra=''):
@@ -1464,11 +1847,14 @@ class Runtime(Relocated):
         for leaked in ('ghptokenvalue', 'skantkeyvalue', 'hunterpw', 'hunter2pw', url, 'https:', 'BEGIN PRIVATE', 'token', 'message',
                        'Z' * 32, 'stage with space'):
             self.assertNotIn(leaked, '\n'.join(self.summary_lines(out, 'helper') + self.summary_lines(out, 'node')), leaked)
-        # The whole section never prints a field outside the fixed form. (The per-event lines, unchanged,
-        # print a WORD-shaped stage, class or outcome as it is; only the summary allowlists them.)
-        for leaked in ('hunter2pw', 'https:', 'BEGIN PRIVATE', 'token=', '"token"', 'message', 'Z' * 32, 'stage with space'):
+        # The whole section never prints a field outside the fixed form. Since the REV_S3 fold-in the per-event
+        # lines allowlist stage, class and outcome as the summary does (#564 printed WORD-shaped values as they were).
+        for leaked in ('ghptokenvalue', 'skantkeyvalue', 'hunterpw', 'hunter2pw', 'https:', 'BEGIN PRIVATE', 'token=', '"token"',
+                       'message', 'Z' * 32, 'stage with space'):
             self.assertNotIn(leaked, section, leaked)
-        self.assertIn('stage=ghptokenvalue class=recovery_required\n', section)
+        self.assertIn('stage=<unlisted> class=recovery_required\n', section)
+        self.assertIn('stage=fleet_source class=<unlisted>\n', section)
+        self.assertIn('call=checkpoint_resume outcome=<unlisted> duration_ms=1200\n', section)
         self.assertEqual(sorted(self.summary_lines(out, 'helper')), sorted([
             'resume_summary source=helper count=2 bucket=other stage=network_probe class=invalid probe=<unlisted> '
             'first=2026-11-21T11:00:03.000001+00:00 last=2026-11-21T11:00:04.000001+00:00',
@@ -1573,6 +1959,73 @@ class Runtime(Relocated):
         # Every printed value is a plain token: nothing a log reader could take for another field.
         for v in ns['STAGES'] | ns['CLASSES'] | ns['PROBES'] | ns['OUTCOMES']:
             self.assertRegex(v, r'^[a-z][a-z0-9_-]{0,39}$')
+
+    # ---- per-event lines bound to the summary's enums; '\n'-only journal entries (REV_S3 step-7 fold-ins)
+    def test_event_lines_print_only_the_enums(self):
+        helper = [self.helper_event('10:00:01', 'backend_start', 'recovery_required'),
+                  self.helper_event('10:00:02', 'backend_restart', 'recovery_required'),   # a word, but no stage the helper emits
+                  self.helper_event('10:00:03', 'fleet_source', 'overloaded'),
+                  self.helper_event('10:00:04', 'manager_claim', 'busy', extra=',"probe":"dns-allow"')]
+        node = [self.node_call('10:00:01', 'failure'), self.node_call('10:00:02', 'timeout'), self.node_call('10:00:03', 'success')]
+        out = self.run_events(self.journals(helper, node))
+        events = [l for l in self.section(out).splitlines() if l.startswith('resume_event ')]
+        self.assertEqual([l.split(' stage=')[1] for l in events if 'source=helper' in l],
+                         ['backend_start class=recovery_required', '<unlisted> class=recovery_required', 'fleet_source class=<unlisted>',
+                          'manager_claim class=busy'])
+        self.assertEqual([l.split(' outcome=')[1] for l in events if 'source=node' in l],
+                         ['failure duration_ms=1200', '<unlisted> duration_ms=1200', 'success duration_ms=1200'])
+        self.assertNotIn('backend_restart', out)
+        self.assertNotIn('overloaded', out)
+        self.assertNotIn('timeout', out)
+        # The counts are unchanged: an unlisted value is still that bucket's event.
+        self.assertIn('resume_events helper=4 helper_backend_start=1 helper_manager_claim=1 helper_other=2 helper_unprintable=0 node=3 '
+                      'node_failure=1 node_success=1 node_other=1\n', out)
+
+    def test_event_lines_use_the_summary_enum_sets(self):
+        text = (M5 / 'observe-runtime.sh').read_text()
+        self.assertIn("listed(stage, STAGES), listed(fields[3], CLASSES)", text)
+        self.assertIn("listed(outcome, OUTCOMES), m.group(4)", text)
+        self.assertEqual(text.count("print('resume_event source="), 3)
+
+    def test_journal_entries_split_at_newline_only(self):
+        sep = ('\u2028', '\u2029', '\u0085', '\x1c', '\x1d', '\x1e', '\x0b', '\x0c', '\r')
+        # An event whose JSON holds a raw line separator that JSON allows in a string is one entry, counted once
+        # (Go escapes U+2028/U+2029 in JSON, but not U+0085; the C0 ones are not valid raw in JSON).
+        raw_ok = sep[:3]
+        helper = [self.helper_event('10:00:%02d' % i, 'manager_claim', 'recovery_required', extra=',"note":"a%sb"' % c)
+                  for i, c in enumerate(raw_ok)]
+        # A forged entry after a separator inside another message is never an event.
+        forged = self.helper_event('10:01:00', 'backend_start', 'recovery_required')
+        helper += ['2026-11-21T10:01:0%d.000000+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/21 10:01:00 error: x%s%s' % (i, c, forged)
+                   for i, c in enumerate(sep)]
+        node_forged = self.node_call('10:02:00', 'success')
+        node = ['2026-11-21T10:02:0%d.000000+00:00 agents-cloud-m0-02 node-agent[4200]: 2026/11/21 10:02:00 note%s%s' % (i, c, node_forged)
+                for i, c in enumerate(sep)]
+        out = self.run_events(self.journals(helper, node))
+        n = len(sep)
+        self.assertIn('journal unit=agents-cloud-helper.service rc=0 lines=%d parsed=%d ' % (n + 3, n + 3), out)
+        self.assertIn('journal unit=agents-cloud-node.service rc=0 lines=%d parsed=%d ' % (n, n), out)
+        self.assertIn('resume_events helper=3 helper_backend_start=0 helper_manager_claim=3 helper_other=0 helper_unprintable=0 node=0 ', out)
+        self.assertEqual(self.section(out).count('resume_event source=helper '), 3)
+        self.assertNotIn('stage=backend_start', out)
+        self.assertNotIn('source=node', out.replace('resume_summary_total source=node', ''))
+        # str.splitlines() would have broken every one of these entries in two (and counted the forged tails).
+        self.assertEqual(len(''.join(l + '\n' for l in helper).splitlines()), 2 * (n + 3))
+
+    def test_events_are_whole_messages(self):
+        ev = self.helper_event('10:00:00', 'backend_start', 'recovery_required')
+        call = self.node_call('10:00:00', 'failure')
+        prefix, record = ev.split(': ', 1)[0], ev.split(': ', 1)[1]
+        node_prefix, node_record = call.split(': ', 1)[0], call.split(': ', 1)[1]
+        helper = [ev,
+                  prefix + ': resume: ' + record,                    # a record inside another message
+                  prefix + ': ' + record[20:],                       # no log date and time
+                  prefix + ': ' + record + ' trailing',
+                  prefix + ': 2026/11/21 10:00:00 x ' + record[20:]]
+        node = [call, node_prefix + ': wrapped ' + node_record, node_prefix + ': ' + node_record[20:], node_prefix + ': ' + node_record + ' x']
+        out = self.run_events(self.journals(helper, node))
+        self.assertIn('resume_events helper=1 helper_backend_start=1 helper_manager_claim=0 helper_other=0 helper_unprintable=0 node=1 '
+                      'node_failure=1 node_success=0 node_other=0\n', out)
 
     def test_bad_workspace_or_config(self):
         self.write(self.at('/etc/agents-cloud-services/smoke-profile.json'), json.dumps({'workspace': '/tmp/../etc'}))

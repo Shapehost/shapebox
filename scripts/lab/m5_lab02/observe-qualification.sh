@@ -42,6 +42,27 @@
 #   the file bytes, which is the helper's SHA256() for a valid canonical capture),
 #   and each acceptance's epoch, accepted_at, valid_until, age and remaining time.
 #   Never the receipt body or the acceptance grant;
+# - per readable capture, its root and lane preflight digests
+#   (HostGeneration.preflight_policy_sha256, internal/hostruntime/generation.go:
+#   `  root_preflight=<64 hex|none|invalid> lane_preflight=<…> preflight_root_equals_lane=yes|no`;
+#   none: the key is absent; yes only for one and the same 64-hex value), then
+#   `preflight_digests distinct=<n> newest_accepted_lane=<…>` over the printed
+#   captures and, with CHECKPOINT, `source_preflight=<…>` after the
+#   `source_challenge_id=` line (runbook "REV_S3 G5 change"; W3″ E.4, W4″ H.3 and
+#   W5″ before I.2 compare them);
+# - `retention_incomplete lines=<n> shown=<m> last_at=… last_prune=… last_outcome=… last_class=…
+#   last_consecutive_incomplete=… last_non_deferred=…`, then one
+#   `  retention_event n= at= prune= outcome= class= consecutive_incomplete= non_deferred=`
+#   line for each of the newest 16: this boot's helper journal events
+#   `YYYY/MM/DD HH:MM:SS {"event":"qualification_retention_incomplete",…}`
+#   (internal/localhelper/qualification_retention_log.go, log.Printf with the
+#   standard flags) among its newest 20000 lines, fixed words and counts only
+#   (runbook "REV_S3 time bound"). A completed prune logs nothing and resets the
+#   helper's consecutive_incomplete, which also counts deferrals, so `last_` is
+#   the newest incomplete prune of the boot, not the current state, and
+#   non_deferred counts the streak's prunes that were not deferrals (unknown
+#   when the streak's start is not seen);
+#   `retention_incomplete=unreadable <reason>` when the journal cannot be read;
 # - `newest_acceptance` and `pending_at_node` / CP `===PENDING` (the I.2 rule:
 #   newest acceptance at most 2 minutes old and no pending challenge);
 # - the CP node row and its newest 40 qualification rows (IDs, epochs, generation,
@@ -92,7 +113,7 @@ echo "database=$db"
 echo "state=$S"
 C=/etc/agents-cloud-services
 echo ===FILES
-python3 -I - "$S/identity.json" "$C/helper.json" "$C/smoke-profile.json" "${CHECKPOINT:--}" "${OWNER:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=260{print} END{if(NR>260)print "files_truncated="NR-260}'
+python3 -I - "$S/identity.json" "$C/helper.json" "$C/smoke-profile.json" "${CHECKPOINT:--}" "${OWNER:--}" <<'PY' 2>&1 | cut -c1-700 | awk 'NR<=320{print} END{if(NR>320)print "files_truncated="NR-320}'
 import calendar, hashlib, json, os, re, stat, subprocess, sys, time
 identity_path, helper_path, profile_path, checkpoint, owner_id = sys.argv[1:6]
 NOW = time.time()
@@ -183,6 +204,14 @@ def g(doc, *keys):
     return doc
 
 
+def preflight(generation):
+    """A HostGeneration's preflight_policy_sha256: 64 hex, none (key absent, Go's omitempty) or invalid."""
+    if 'preflight_policy_sha256' not in generation:
+        return 'none'
+    value = generation['preflight_policy_sha256']
+    return value if isinstance(value, str) and P['hex'].fullmatch(value) else 'invalid'
+
+
 # --- helper configuration (policies and capacities only; no paths beyond the retained helper)
 _, _, helper = load('helper_config', helper_path)
 if helper is not None:
@@ -265,6 +294,71 @@ if ident is None or not (isinstance(ident.get('node_id'), str) and P['id'].fullm
 else:
     print('pending_at_node=%s' % (pending_node or 'none'))
 
+# --- qualification retention prunes that did not complete (helper journal, this boot)
+JOURNAL_LINES, RETENTION_SHOWN = 20000, 16
+JTIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}(Z|[+-][0-9]{2}:?[0-9]{2})')
+# The helper's log.Printf("%s", raw) with the standard flags: date, time, one JSON object, nothing else.
+LOGGED_JSON = re.compile(r'[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} (\{.*\})')
+# internal/hostruntime/qualification_retention_report.go: the prune names, the reported outcomes
+# (completed is never reported) and each outcome's classes.
+RETENTION = {'prune': frozenset(('provenance', 'history')), 'outcome': frozenset(('deferred', 'busy', 'not_run', 'failed')),
+             'class': frozenset(('in_flight_session', 'lane_lock', 'pool_lock', 'capture_prune_incomplete', 'canceled', 'deadline',
+                                 'recovery_required', 'io'))}
+
+
+def retention():
+    unit = 'agents-cloud-helper.service'
+    try:
+        r = subprocess.run(['journalctl', '-u', unit, '-b', '-n', str(JOURNAL_LINES), '-o', 'short-iso-precise', '--no-pager', '-q'],
+                           capture_output=True, timeout=60)
+    except Exception as e:
+        print('retention_incomplete=unreadable %s' % type(e).__name__)
+        return
+    if r.returncode != 0:
+        print('retention_incomplete=unreadable journalctl_exit_%d' % min(max(r.returncode, 0), 255))
+        return
+    # One journal entry per '\n': a message's own U+2028/U+0085 never starts a new entry.
+    events = []
+    for line in r.stdout.decode('utf-8', 'replace').split('\n')[-JOURNAL_LINES - 1:]:
+        at, _, rest = line.partition(' ')
+        _, sep, message = rest.partition(']: ')
+        m = LOGGED_JSON.fullmatch(message) if JTIME.fullmatch(at) and sep and '"qualification_retention_incomplete"' in message else None
+        if not m:
+            continue
+        try:
+            ev = json.loads(m.group(1))
+        except ValueError:
+            continue
+        if isinstance(ev, dict) and ev.get('event') == 'qualification_retention_incomplete':
+            events.append((at, ev))
+    # Per prune, a streak of incomplete prunes. The helper's consecutive_incomplete counts every
+    # incomplete outcome, deferred included, and a completed prune resets it to 0 without a line
+    # (qualification_retention_report.go record), as does a helper restart. So an event continues its
+    # prune's streak only when its count is the previous event's + 1, and starts one at 1; non_deferred
+    # is the streak's incomplete prunes that were not deferrals, this one included.
+    streaks, rows = {}, []
+    for at, ev in events:
+        word = lambda k: ev.get(k) if isinstance(ev.get(k), str) and ev.get(k) in RETENTION[k] else 'invalid'
+        prune, outcome, klass, n = word('prune'), word('outcome'), word('class'), ev.get('consecutive_incomplete')
+        n = n if type(n) is int and 1 <= n < 2**63 else None
+        prev = streaks.get(prune)
+        base = 0 if n == 1 else prev[1] if prev is not None and n is not None and n == prev[0] + 1 else None
+        nd = None if base is None or prune == 'invalid' or outcome == 'invalid' else base + (outcome != 'deferred')
+        if prune != 'invalid':
+            streaks[prune] = None if nd is None else (n, nd)
+        rows.append((at, prune, outcome, klass, 'invalid' if n is None else str(n), 'unknown' if nd is None else str(nd)))
+    shown = rows[-RETENTION_SHOWN:]
+    if not rows:
+        print('retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none '
+              'last_consecutive_incomplete=none last_non_deferred=none')
+        return
+    print('retention_incomplete lines=%d shown=%d last_at=%s last_prune=%s last_outcome=%s last_class=%s last_consecutive_incomplete=%s '
+          'last_non_deferred=%s' % ((len(rows), len(shown)) + rows[-1]))
+    for i, row in enumerate(shown, len(rows) - len(shown) + 1):
+        print('  retention_event n=%d at=%s prune=%s outcome=%s class=%s consecutive_incomplete=%s non_deferred=%s' % ((i,) + row))
+
+retention()
+
 # --- protected captures and acceptances
 records = {}
 provenance_complete = False
@@ -303,6 +397,8 @@ for cid, files in records.items():
                      root_envelope='present' if isinstance(root.get('resource_envelope'), dict) else 'absent',
                      lane_envelope='present' if isinstance(lane.get('resource_envelope'), dict) else 'absent',
                      root_boot=v(root.get('boot_id'), 'boot'), scope=v(g(doc, 'receipt', 'scope'), 'word'),
+                     root_preflight=preflight(doc['root']) if isinstance(doc.get('root'), dict) else 'invalid',
+                     lane_preflight=preflight(doc['lane']) if isinstance(doc.get('lane'), dict) else 'invalid',
                      receipt_sha=v(doc.get('receipt_sha256'), 'hex'), canonical=canonical(raw, doc),
                      provenance=hashlib.sha256(b'agents-cloud/qualification-provenance/v1\x00' + raw).hexdigest())
         except Exception as e:
@@ -338,6 +434,8 @@ for r in rows[-48:]:
                  r['root_helper'], r['lane_helper'], r['root_envelope'], r['lane_envelope'], r['root_boot']))
         print('  lane_generation=%s lane_hash_matches_receipt=%s receipt_sha256=%s provenance_sha256=%s'
               % (r['generation'], yn(r['lane_hash'] == r['generation']), r['receipt_sha'], r['provenance']))
+        print('  root_preflight=%s lane_preflight=%s preflight_root_equals_lane=%s'
+              % (r['root_preflight'], r['lane_preflight'], yn(P['hex'].fullmatch(r['lane_preflight']) and r['root_preflight'] == r['lane_preflight'])))
     if 'accepted_error' in r:
         print('accepted challenge=%s unreadable %s' % (r['id'], r['accepted_error']))
     elif 'a_meta' in r:
@@ -355,7 +453,10 @@ if accepted:
           % (n['id'], n['epoch'], n['accepted_at'], n['valid_until'], NOW - n['accepted'], '%d' % (n['valid'] - NOW) if n['valid'] else 'invalid',
              n['provenance'], n['lane_helper']))
 else:
+    n = None
     print('newest_acceptance=none')
+shown = [r for r in rows[-48:] if 'meta' in r]
+print('preflight_digests distinct=%d newest_accepted_lane=%s' % (len({r['lane_preflight'] for r in shown}), n['lane_preflight'] if n else 'none'))
 
 # --- source capture selection for one checkpoint (E.4)
 def real_dir(path):
@@ -435,8 +536,10 @@ def select_source():
         s = max(found, key=lambda r: (r['completed'], r['id']))
         print('source_challenge_id=%s source_provenance_sha256=%s completed_at=%s accepted_at=%s lane_helper=%s'
               % (s['id'], s['provenance'], s['completed_at'], s['accepted_at'], s['lane_helper']))
+        print('source_preflight=%s' % s['lane_preflight'])
     else:
         print('source_challenge_id=none')
+        print('source_preflight=none')
     return None
 
 

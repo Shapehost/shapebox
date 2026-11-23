@@ -61,7 +61,9 @@ Delivery cost = max(the W3 measured delivery_wall_ms + the S1 QGA round trip,
 every chain delivery's Mac-side wall time so far). A W3 output counts if it is
 a passing delivery, or the exact "not pending" form W3' recorded: the node
 daemon's own worker had already executed the retirement or disposal, and the
-wrapper's run (daemon stop, CLI, daemon restore) found nothing pending. That
+wrapper's run (daemon stop, CLI, daemon restore) found nothing pending. The
+config lists exactly two outputs, F.4's then F.5's, and each not-pending form
+must carry its own step's refusal (F.4: retirement, F.5: disposal). That
 form measures the wrapper's overhead without a CLI that did work, so it can
 understate the cost of I.2 and I.3. Every later gate uses the chain's own
 measured deliveries, so an understatement can only stop the chain at a step
@@ -108,7 +110,7 @@ import time
 
 # Pinned G5/G7 payloads this driver composes (merged files; a test binds them).
 DELIVER_SHA256 = '7e20b2888c4ab8c1ef855cf30963939dad1f874cef15e2d01ff708e17c3c242b'
-OBSERVE_QUALIFICATION_SHA256 = 'f3be11b79390d514109ca68936d6544e92194b2216058b29b26efd2becf19b89'
+OBSERVE_QUALIFICATION_SHA256 = '45cb3fd5322dafd9a06b02e8f6a2a521352305f7c849043227cdcd2b7edbe64a'
 # Prefixes of the UUID-pinned lab02 QGA runner and upload tool (fresh-cycle conventions).
 REAL_QGA_PREFIX = '47478b0b'
 REAL_UPLOAD_PREFIX = 'e0832e63'
@@ -344,15 +346,22 @@ def output_json(text):
 # (internal/nodeclient/checkpoint_recovery_delivery.go at REV_S2 49a1a075), as error.txt holds it.
 W3_NOT_PENDING_ERRORS = (b'node agent failed: requested retirement is not pending\n',
                          b'node agent failed: requested disposal is not pending\n')
+# Each W3 input in config order and the one refusal its not-pending form may carry: F.4 delivers the
+# resume retirement, F.5 the resume disposal (runbook "Pass rule for a delivery the daemon can also execute").
+W3_STEPS = (('F.4', W3_NOT_PENDING_ERRORS[0]), ('F.5', W3_NOT_PENDING_ERRORS[1]))
 
 
-def w3_delivery_form(text):
-    """'pass', 'not_pending' or None for a W3 (F.4/F.5) deliver.sh output.
+def w3_delivery_form(text, step):
+    """'pass', 'not_pending' or None for the W3 deliver.sh output of `step` ('F.4' or 'F.5').
 
     'not_pending' is exactly the W3' form: the wrapper ran and restored the daemon, the CLI exited 1 with
-    an empty stdout and one of W3_NOT_PENDING_ERRORS, and nothing else. Its product evidence (one
-    execution row, the CP's completion) is checked by the runbook, not here.
+    an empty stdout and that step's own W3_NOT_PENDING_ERRORS line (F.4: retirement, F.5: disposal), and
+    nothing else. Its product evidence (one execution row, the CP's completion) is checked by the runbook,
+    not here.
     """
+    errors = [e for s, e in W3_STEPS if s == step]
+    if len(errors) != 1:
+        return None
     d = kv(text)
     if not re.fullmatch(r'[0-9]{1,9}', d.get('delivery_wall_ms', '')):
         return None
@@ -366,7 +375,7 @@ def w3_delivery_form(text):
         out, err = printed_file(text, 'output.json'), printed_file(text, 'error.txt')
     except ValueError:
         return None
-    if out != b'' or err not in W3_NOT_PENDING_ERRORS:
+    if out != b'' or err != errors[0]:
         return None
     return 'not_pending'
 
@@ -428,8 +437,10 @@ def load_config(path, dry_run):
     for k in paths:
         if not os.path.isabs(c[k]) or os.path.normpath(c[k]) != c[k]:
             raise Refused('config %s must be a clean absolute path' % k)
-    if len(c['w3_delivery_outputs']) < 2 or not all(type(p) is str and os.path.isabs(p) for p in c['w3_delivery_outputs']):
-        raise Refused('config w3_delivery_outputs must list the F.4 and F.5 delivery outputs (absolute paths)')
+    w3 = c['w3_delivery_outputs']
+    if len(w3) != len(W3_STEPS) or not all(type(p) is str and os.path.isabs(p) and os.path.normpath(p) == p for p in w3) \
+            or len(set(w3)) != len(w3):
+        raise Refused('config w3_delivery_outputs must list exactly the F.4 and then the F.5 delivery output (two distinct clean absolute paths)')
     if not LAUNCH_ALLOWANCE_MIN_S <= c['launch_allowance_s'] <= W5_BUDGET_S:
         raise Refused('config launch_allowance_s must be %d..%d' % (LAUNCH_ALLOWANCE_MIN_S, W5_BUDGET_S))
     m = re.fullmatch(r'https://([A-Za-z0-9.-]+)(:[0-9]{1,5})?', c['origin'])
@@ -499,15 +510,19 @@ def recorded_inputs(c):
     except ValueError as e:
         raise Refused('I.1 policy window: %s' % e)
     out['policy'], out['policy_id'], out['policy_sha256'] = p, p['policy_id'], pout['policy_sha256']
-    # W3: measured delivery wall times (F.4, F.5); a passing delivery or the exact W3' "not pending" form.
-    walls, forms = [], []
-    for path in c['w3_delivery_outputs']:
+    # W3: measured delivery wall times (F.4, F.5); a passing delivery or the exact W3' "not pending" form,
+    # each bound to its own step: F.4's output may carry only the retirement refusal, F.5's only the disposal one.
+    walls, forms, texts = [], [], []
+    for (step, _), path in zip(W3_STEPS, c['w3_delivery_outputs']):
         text = read_text(path, 'W3 delivery output')
-        form = w3_delivery_form(text)
+        form = w3_delivery_form(text, step)
         if form is None:
-            raise Refused('W3 delivery output %s is not a measured passing or not-pending delivery' % path)
+            raise Refused('W3 delivery output %s is not a measured passing or %s not-pending delivery' % (path, step))
+        if text in texts:
+            raise Refused('W3 delivery output %s is the same output as F.4; each step needs its own delivery' % path)
         walls.append(int(kv(text)['delivery_wall_ms']))
         forms.append(form)
+        texts.append(text)
     out['w3_delivery_wall_ms'], out['w3_delivery_forms'] = walls, forms
     out['w3_max_s'] = max(walls) / 1000.0
     return out

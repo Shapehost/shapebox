@@ -33,7 +33,11 @@
 #   resume handler after manager.Resume returned, so the call has ended) and the
 #   node unit's helper_call lines for it (cmd/node-agent/telemetry.go), from the
 #   newest 20000 journal lines of each unit; only fixed-form fields are printed
-#   (IDs, digests, stage, class, call, outcome, duration), then the counts.
+#   (IDs, digests, stage, class, call, outcome, duration), then the counts; each
+#   event line prints stage, class and outcome only as the enums below (else
+#   <unlisted>), as the summary does. Journal entries are split at '\n' only, and
+#   an event is a whole message (log date and time, then the JSON object or the
+#   helper_call record), never one embedded in another message.
 #   Only the first 32 events of each unit print one line each; the counts and a
 #   bounded summary cover all of them: one resume_summary line per distinct
 #   (bucket, stage, class, probe) of the helper's events and per outcome of the
@@ -174,7 +178,11 @@ def arguments(raw):
 JOURNAL_LINES = 20000
 JTIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}(Z|[+-][0-9]{2}:?[0-9]{2})')
 HEX32, HEX64, WORD = re.compile(r'[0-9a-f]{32}'), re.compile(r'[0-9a-f]{64}'), re.compile(r'[a-z][a-z0-9_]{0,39}')
-NODE_CALL = re.compile(r'INFO helper_call operation_id=([0-9a-f]{32}) (?:[a-z_]{1,32}=[^ ]{0,80} ){0,8}call=([a-z_]{1,40}) outcome=([a-z]{1,16}) duration_ms=([0-9]{1,12})$')
+# Each event is a whole journal message as the helper and node log it (Go's log/slog default logger: date and
+# time, then the record), never a record embedded in another message.
+LOG_PREFIX = r'[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} '
+HELPER_EVENT = re.compile(LOG_PREFIX + r'(\{.*\})')
+NODE_CALL = re.compile(LOG_PREFIX + r'INFO helper_call operation_id=([0-9a-f]{32}) (?:[a-z_]{1,32}=[^ ]{0,80} ){0,8}call=([a-z_]{1,40}) outcome=([a-z]{1,16}) duration_ms=([0-9]{1,12})')
 
 
 def journal(unit):
@@ -185,7 +193,12 @@ def journal(unit):
     except Exception as e:
         print('journal unit=%s unreadable %s' % (unit, type(e).__name__))
         return None
-    lines = r.stdout.decode('utf-8', 'replace').splitlines()[-JOURNAL_LINES:]
+    # One journal entry per '\n' only: str.splitlines() would also break a message at U+2028, U+2029,
+    # U+0085, \r, \v, \f or \x1c-\x1e and make its tail look like an entry of its own.
+    lines = r.stdout.decode('utf-8', 'replace').split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    lines = lines[-JOURNAL_LINES:]
     out = []
     for line in lines:
         at, _, rest = line.partition(' ')
@@ -251,10 +264,11 @@ def resume_events(op):
               'node': 0, 'node_failure': 0, 'node_success': 0, 'node_other': 0}
     helper = journal('agents-cloud-helper.service')
     for at, message in helper or []:
-        if '"checkpoint_resume_failure"' not in message or op not in message or '{' not in message:
+        whole = HELPER_EVENT.fullmatch(message) if '"checkpoint_resume_failure"' in message and op in message else None
+        if not whole:
             continue
         try:
-            ev = json.loads(message[message.index('{'):])
+            ev = json.loads(whole.group(1))
         except ValueError:
             ev = None
         if not isinstance(ev, dict) or ev.get('event') != 'checkpoint_resume_failure' or ev.get('operation_id') != op:
@@ -276,10 +290,11 @@ def resume_events(op):
         checkpoints.add(fields[0])
         commands.add(fields[1])
         if counts['helper'] <= 32:
-            print('resume_event source=helper at=%s checkpoint=%s operation=%s command_sha256=%s stage=%s class=%s' % ((at, fields[0], op) + fields[1:]))
+            print('resume_event source=helper at=%s checkpoint=%s operation=%s command_sha256=%s stage=%s class=%s'
+                  % (at, fields[0], op, fields[1], listed(stage, STAGES), listed(fields[3], CLASSES)))
     node = journal('agents-cloud-node.service')
     for at, message in node or []:
-        m = NODE_CALL.search(message)
+        m = NODE_CALL.fullmatch(message)
         if not m or m.group(1) != op or m.group(2) != 'checkpoint_resume':
             continue
         counts['node'] += 1
@@ -287,7 +302,7 @@ def resume_events(op):
         counts['node_' + outcome if outcome in ('failure', 'success') else 'node_other'] += 1
         tally(node_groups, (m.group(2), listed(outcome, OUTCOMES)), at)
         if counts['node'] <= 32:
-            print('resume_event source=node at=%s operation=%s call=%s outcome=%s duration_ms=%s' % (at, op, m.group(2), outcome, m.group(4)))
+            print('resume_event source=node at=%s operation=%s call=%s outcome=%s duration_ms=%s' % (at, op, m.group(2), listed(outcome, OUTCOMES), m.group(4)))
     print('resume_events_complete=%s' % ('yes' if helper is not None and node is not None else 'no'))
     print('resume_events ' + ' '.join('%s=%d' % kv for kv in counts.items()))
     summary('helper', helper_groups, helper is not None, ' checkpoints=%d commands=%d' % (len(checkpoints), len(commands)))
