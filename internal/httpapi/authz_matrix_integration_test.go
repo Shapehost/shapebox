@@ -134,6 +134,11 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM project_memberships WHERE project_id=$1 AND user_id=$2`, f.projectA, f.admin.id).Scan(&memberships); e != nil || memberships != 0 {
 		t.Fatal("platform admin must not be a member of project A", memberships, e)
 	}
+	// Both admin projects must carry owner membership, or their probes would
+	// be refused by the membership check alone and prove nothing.
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM project_memberships WHERE project_id IN ($1,$2) AND user_id=$3 AND role='owner'`, f.home, f.bare, f.admin.id).Scan(&memberships); e != nil || memberships != 2 || f.home == f.bare {
+		t.Fatal("platform admin must own its home and bare projects", memberships, e)
+	}
 
 	// A qualified node, artifact policy, template and a running machine in A.
 	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
