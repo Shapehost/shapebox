@@ -31,7 +31,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 OPERATION = re.compile(r'[0-9a-f]{32}')
 MACHINE = re.compile(r'[A-Za-z0-9_-]{1,128}')
 CONTAINER = 'agents-cloud-android'
-HELPER_CGROUP = Path('/sys/fs/cgroup/system.slice/agents-cloud-helper.service/persistent')
+HELPER_CGROUP_REL = '/system.slice/agents-cloud-helper.service/persistent'
+HELPER_CGROUP = Path('/sys/fs/cgroup' + HELPER_CGROUP_REL)
+RUNTIME_BINARIES = ('jailer', 'firecracker')
 ADB_PORTS = (5555, 5037)
 
 
@@ -155,18 +157,59 @@ def adb_listeners(raw):
     return found
 
 
+def lineage(proc, pid):
+    """PIDs of this process and its ancestors: the observer and the ssh/sudo/shell
+    chain that started it carry the operation IDs in their own command lines."""
+    seen = set()
+    while pid > 0 and pid not in seen:
+        seen.add(pid)
+        try:
+            stat = (proc / str(pid) / 'stat').read_text()
+            pid = int(stat.rsplit(')', 1)[1].split()[1])
+        except (OSError, ValueError, IndexError):
+            break
+    return {str(p) for p in seen}
+
+
+def owned_process(entry, argv, operations):
+    """The operation a runtime process belongs to, or None.
+
+    A process is owned when it sits in the operation's helper cgroup, or when a
+    runtime binary (jailer, firecracker) names the operation as a whole argument
+    or path component. Any other process merely mentioning the ID (an operator's
+    grep, this observer) is not a runtime process."""
+    try:
+        for line in (entry / 'cgroup').read_text().splitlines():
+            path = line.split(':', 2)[-1]
+            if path.startswith(HELPER_CGROUP_REL + '/'):
+                op = path[len(HELPER_CGROUP_REL) + 1:].split('/', 1)[0]
+                if op in operations:
+                    return op
+    except OSError:
+        pass
+    if not argv or os.path.basename(argv[0]) not in RUNTIME_BINARIES:
+        return None
+    for arg in argv[1:]:
+        for part in [arg, *arg.split('/'), *arg.split('=', 1)[1:]]:
+            if part in operations:
+                return part
+    return None
+
+
 def leaks(workspace, operations, *, proc=Path('/proc'), cgroups=HELPER_CGROUP, netns=Path('/run/netns'), listeners=None):
     """Node resources still owned by any of the given operations."""
     live, paths, groups, spaces = [], [], [], []
+    ops = set(operations)
+    exclude = lineage(proc, os.getpid())
     for entry in proc.iterdir():
-        if not entry.name.isdigit():
+        if not entry.name.isdigit() or entry.name in exclude:
             continue
         try:
-            cmdline = (entry / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+            argv = [a.decode(errors='replace') for a in (entry / 'cmdline').read_bytes().split(b'\0') if a]
         except OSError:
             continue
-        if any(op in cmdline for op in operations):
-            live.append(entry.name + ' ' + cmdline.strip()[:200])
+        if owned_process(entry, argv, ops):
+            live.append(entry.name + ' ' + ' '.join(argv)[:200])
     fleet = Path(workspace) / 'fleet'
     owners = [p for p in fleet.iterdir()] if fleet.is_dir() else []
     for op in operations:

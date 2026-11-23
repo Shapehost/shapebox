@@ -430,10 +430,19 @@ func (d *Driver) Run(ctx context.Context) *Report {
 		if e := ctx.Err(); e != nil {
 			stopped = e
 			d.skip(s.name, "context ended")
+			// An interrupted run did not complete its checks; a clean
+			// teardown alone must not let it report passed.
+			d.check("run_complete", "acceptance run", "every step runs before the context ends", false, fmt.Sprintf("context ended before %s: %v", s.name, e))
 			continue
 		}
+		mark := len(d.r.Failures)
 		if e := s.fn(ctx); e != nil {
 			stopped = fmt.Errorf("%s: %w", s.name, e)
+			if len(d.r.Failures) == mark {
+				// A step that stopped the run (for example on cancellation)
+				// without recording a failed check still fails the run.
+				d.check(s.name, "acceptance step", "step completes", false, stopped.Error())
+			}
 		}
 	}
 	if created {
@@ -580,10 +589,19 @@ func (d *Driver) launch(ctx context.Context, machine, id string) error {
 	return nil
 }
 
+// displayText formats a result's display for a check. It is evaluated before
+// the error is inspected, so a failed action (nil result) must not panic.
+func displayText(res *androidops.Result) string {
+	if res == nil {
+		return "<nil>"
+	}
+	return fmt.Sprintf("%+v", res.Display)
+}
+
 func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	b := d.binding
 	res, _, e := d.android(ctx, d.source.ID, AndroidRequest{Action: "logcat", Binding: &b})
-	d.check("M6-02.logcat", "bounded logcat", "completed, at most 1024 bytes of valid UTF-8 bound to the current incarnation", e == nil && len(res.Log) <= androidops.MaxLogBytes, errText(e, func() string {
+	d.check("M6-02.logcat", "bounded logcat", "completed, at most 1024 bytes of valid UTF-8 bound to the current incarnation", e == nil && res != nil && len(res.Log) <= androidops.MaxLogBytes, errText(e, func() string {
 		if res == nil {
 			return ""
 		}
@@ -595,7 +613,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	d.check("M6-02.text_no_focus_refused", "typed text", "text with no focused editable field is definitely refused (not delivered, not unknown)", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	initial := d.display
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "landscape", DisplayEpoch: initial})
-	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 1280 && res.Display.Height == 720 && res.Display.Epoch != initial, errText(e, fmt.Sprintf("%+v", res.Display))) {
+	if !d.check("M6-02.orientation_landscape", "signed orientation", "ready 1280x720 landscape with a new display epoch", e == nil && res != nil && res.Display != nil && res.Display.Width == 1280 && res.Display.Height == 720 && res.Display.Epoch != initial, errText(e, displayText(res))) {
 		return errStop
 	}
 	landscape := res.Display.Epoch
@@ -605,7 +623,7 @@ func (d *Driver) stepDeviceOperations(ctx context.Context) error {
 	o, e = d.API.Android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: initial})
 	d.check("M6-02.orientation_stale_epoch_refused", "signed orientation", "rotation with a stale display epoch is definitely refused", refusedOutcome(o, e), errText(e, o.Status+" "+short(o.Detail)))
 	res, _, e = d.android(ctx, d.source.ID, AndroidRequest{Action: "orientation", Binding: &b, Orientation: "portrait", DisplayEpoch: landscape})
-	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with a new display epoch", e == nil && res.Display != nil && res.Display.Width == 720 && res.Display.Height == 1280 && res.Display.Epoch != landscape, errText(e, fmt.Sprintf("%+v", res.Display))) {
+	if !d.check("M6-02.orientation_portrait", "signed orientation", "ready 720x1280 portrait with a new display epoch", e == nil && res != nil && res.Display != nil && res.Display.Width == 720 && res.Display.Height == 1280 && res.Display.Epoch != landscape, errText(e, displayText(res))) {
 		return errStop
 	}
 	d.display = res.Display.Epoch
