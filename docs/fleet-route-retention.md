@@ -547,6 +547,13 @@ retention and needs its own fix and pins. Once those families are
 inventoried, their files count against the 16,384 bound as estimated
 above.
 
+*Follow-up (2026-11-23):* `persistent-shutdown` is now inventoried as the
+exact closure of a completed authorized stop. `persistent-deletions` stays
+refused, now with the typed reason `deleted_owner_history`, until the control
+plane has a deleted-owner registration class
+([reboot-inventory-shutdown-deletions-2026-11-23.md](reports/reboot-inventory-shutdown-deletions-2026-11-23.md);
+[CKP-98](security/findings-register.md#ckp-98), [CKP-99](security/findings-register.md#ckp-99)).
+
 **Consequence, and the reason this is flagged as unsafe (§8 item 4).**
 Today the 2,048-entry cap stops admission close to the inventory bound. If
 routes are retired and nothing replaces that cap, a node keeps launching

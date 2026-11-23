@@ -100,6 +100,9 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			if inventoryTransitionFamily(parts[2]) {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalTransitionHistory, Path: name}
 			}
+			if parts[2] == persistentDeletionFamily {
+				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
+			}
 			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
 		var before unix.Stat_t
@@ -444,7 +447,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks",
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily,
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
@@ -1043,6 +1046,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if successors != 1 {
 			return inventoryFailure("resume exit missing exact successor")
 		}
+	}
+	if e := s.inspectShutdownHistory(owner, stops); e != nil {
+		return e
 	}
 	if e := s.inspectRetainedNetwork(owner, prepared, routes); e != nil {
 		return e
