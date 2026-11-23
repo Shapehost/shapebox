@@ -3191,6 +3191,17 @@ M-A stage and anchors `m5-20261120` stay on lab02 untouched), and
 
 #### M-B.1–M-B.7 Run (one window, same boot `d7a1d856…`)
 
+**Status (23 November, attempt 1): STOPPED at M-B.1, nothing changed**
+([report](../reports/m5-lab02-mb-2026-11-23.md)). The CP rows, holds,
+policy `b48da138…`, ownership `cfe9fd98…` and helper equal the table. The
+node unit was `failed/failed` (`NRestarts=6`, since about 10:14Z: the agent
+stopped during the 10:12:44Z renewal; cause not observed). r4 accepts only a
+running node or a revoked `inactive/dead` one with `NRestarts=0` and
+`revoked.json`. So M5-H7 was **not** spent: no revoke, no tunnel, no stage
+(`m5-teardown-20261122` does not exist), no plan. The next attempt needs a
+coordinator route ([report](../reports/m5-lab02-mb-2026-11-23.md#why-no-revoke-and-what-each-route-needs))
+and starts again at M-B.1.
+
 | Step | Action | Pass |
 | --- | --- | --- |
 | M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; no VMM. Anything else: stop |
