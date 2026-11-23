@@ -456,6 +456,19 @@ func TestPublicationCollectionReassignUnknownOrForeignIDAnswersLikeUnknown(t *te
 	// A live tombstone on the real id changes nothing for a foreign or
 	// unknown id, and the refused calls leave the collector in place.
 	refused("live tombstone")
+	// A platform administrator with only read membership is refused 403 for
+	// a reassignable own publication.
+	role := func(r string) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, `UPDATE project_memberships SET role=$1 WHERE project_id='project' AND user_id='admin'`, r); e != nil {
+			t.Fatal(e)
+		}
+	}
+	role("viewer")
+	if _, _, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "probe-viewer", "node-b", CollectionSourceDeclaredLost, backend); !errors.Is(e, ErrUnauthorized) {
+		t.Errorf("platform admin with read membership: %v, want ErrUnauthorized", e)
+	}
+	role("owner")
 	if node := collector(); node != "node-a" {
 		t.Fatal("refused reassign moved the collector", node)
 	}
