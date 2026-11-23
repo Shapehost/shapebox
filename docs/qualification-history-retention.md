@@ -248,8 +248,11 @@ prune means that renewal has not happened yet.
   - the counters and events, reported outside the fleet lock;
   - a cancellation at every recorded operation either removes nothing or
     completes the prune;
-  - `stagedOwnershipNetworkClaim` waits on a held pool lock and releases it;
-  - the drain verifier accepts every pool midpoint. In the Linux file: pool reader midpoints, reboot inventory
+  - `stagedOwnershipNetworkClaim` waits on a held pool lock until the
+    caller's deadline, and releases it;
+  - the drain verifier accepts every pool midpoint.
+
+  In `qualification_history_retention_linux_test.go`: pool reader midpoints, reboot inventory
   midpoints (`TestRebootInventoryQualificationRetiringPoolHistory`,
   `TestRebootInventoryQualificationLoneReceipt`), fail-closed cases, the
   recovery fence, the cap backstop, and deferral in `runQualification`.

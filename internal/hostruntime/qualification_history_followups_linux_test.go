@@ -351,8 +351,14 @@ func TestStagedOwnershipNetworkClaimTakesThePoolLock(t *testing.T) {
 		t.Fatal("free pool", err)
 	}
 	release := holdPoolLock(t)
+	// The wait ends at the caller's deadline, not at poolLock's own 20 s
+	// ceiling: the restore launch's context is threaded through.
+	start := time.Now()
 	if err := call(150 * time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
 		t.Fatal("read the pool while its lock was held", err)
+	}
+	if elapsed := time.Since(start); elapsed > 5*time.Second {
+		t.Fatal("pool wait ignored the caller's deadline", elapsed)
 	}
 	release()
 	if err := call(5 * time.Second); !errors.Is(err, ErrRecoveryRequired) {
