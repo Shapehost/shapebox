@@ -1257,6 +1257,16 @@ class Retention(QualificationFixture):
         self.run_journal(lines)
         self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', '1', '1', '2'])
 
+    def test_an_unreadable_event_breaks_its_streak(self):
+        # A history event whose outcome is outside the enums cannot be counted, so its streak is unknown
+        # until a count of 1 starts a new one, even when a later count looks like it continues the earlier one.
+        lines = [retention_event('history', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'completed', 'io', 2, at='09:10:00'),
+                 retention_event('history', 'failed', 'io', 2, at='09:20:00'),
+                 retention_event('history', 'failed', 'io', 1, at='09:30:00')]
+        self.run_journal(lines)
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', 'unknown', 'unknown', '1'])
+
     def test_the_real_date_prefixed_line(self):
         # Byte for byte as the helper writes it at REV_S3: log.Printf("%s", json.Marshal(event)) with the
         # standard flags (YYYY/MM/DD HH:MM:SS, local time, one space), under journalctl -o short-iso-precise.
