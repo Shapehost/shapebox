@@ -1095,7 +1095,7 @@ class PreflightSource(FleetFixture):
 
 
 class OutputBudget(FleetFixture):
-    """48 accepted captures with digests, a selected source and the retention line: nothing is cut."""
+    """48 accepted captures with digests, a selected source and the retention lines (16 events shown): nothing is cut."""
 
     def test_worst_case_is_never_truncated(self):
         self.capture('a' * 32, self.created - 1770, self.created - 1765, root_preflight=PF_A, lane_preflight=PF_A)
@@ -1104,7 +1104,7 @@ class OutputBudget(FleetFixture):
         for i in range(70):   # renewals after the suspend: 72 accepted captures, the newest 48 printed
             self.capture('%032x' % (i + 1), self.created + 60 + i * 5, self.created + 61 + i * 5, helper=HELPER_B,
                          root_preflight=PF_A, lane_preflight=PF_A)
-        env = self.retention_journal([retention_event('history', 'busy', 'pool_lock', n) for n in range(1, 4)])
+        env = self.retention_journal([retention_event('history', 'busy', 'pool_lock', n) for n in range(1, 21)])
         result = self.send('observe-qualification.sh', {'CHECKPOINT': self.CK, 'OWNER': self.OWNER, 'STATE': STATE_M3}, **env)
         out = result.stdout
         self.assertEqual(result.returncode, 0, out + result.stderr)
@@ -1114,7 +1114,8 @@ class OutputBudget(FleetFixture):
         self.assertEqual(len([l for l in files if l.startswith('  root_preflight=')]), 48)
         self.assertEqual(len([l for l in files if l.startswith('accepted challenge=')]), 48)
         self.assertIn('captures_omitted_oldest=24', files)
-        for prefix in ('retention_incomplete lines=3 ', 'newest_acceptance challenge=', 'preflight_digests distinct=1 ', 'manifest_owner ',
+        self.assertEqual(len([l for l in files if l.startswith('  retention_event ')]), 16)
+        for prefix in ('retention_incomplete lines=20 shown=16 ', 'newest_acceptance challenge=', 'preflight_digests distinct=1 ', 'manifest_owner ',
                        'source_candidates=2', 'source_challenge_id=%s ' % ('b' * 32), 'source_preflight=%s' % PF_A):
             self.assertEqual(len([l for l in files if l.startswith(prefix)]), 1, prefix)
         self.assertEqual(files[-1], 'source_preflight=%s' % PF_A)
@@ -1135,10 +1136,16 @@ class OutputBudget(FleetFixture):
         self.assertNotIn('NR<=260', text)
 
 
+AT = '2026-11-23T10:00:00.000001+00:00'
+
+
 def retention_event(prune, outcome, klass, n, at='10:00:00', raw=None):
     ev = raw or '{"version":1,"event":"qualification_retention_incomplete","prune":"%s","outcome":"%s","class":"%s","consecutive_incomplete":%s}' % (
         prune, outcome, klass, n)
     return '2026-11-23T%s.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 %s %s' % (at, at, ev)
+
+
+L0 = 'retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none last_non_deferred=none'
 
 
 class Retention(QualificationFixture):
@@ -1151,17 +1158,21 @@ class Retention(QualificationFixture):
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertNotIn('Traceback', result.stdout)
         self.assertNotIn(SECRET, result.stdout)
+        self.events = [l for l in result.stdout.splitlines() if l.startswith('  retention_event ')]
         return self.line(result.stdout, 'retention_incomplete')
 
     def test_no_event(self):
         self.assertEqual(self.run_journal(['2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:00 ready']),
-                         'retention_incomplete lines=0 last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none')
+                         'retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none last_non_deferred=none')
         self.assertIn('journalctl -u agents-cloud-helper.service -b -n 20000 -o short-iso-precise --no-pager -q\n', self.calls())
         self.assertEqual(len([l for l in self.calls().splitlines() if l.startswith('journalctl')]), 1)
 
     def test_a_deferred_event(self):
         self.assertEqual(self.run_journal([retention_event('provenance', 'deferred', 'in_flight_session', 1)]),
-                         'retention_incomplete lines=1 last_prune=provenance last_outcome=deferred last_class=in_flight_session last_consecutive_incomplete=1')
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=provenance last_outcome=deferred last_class=in_flight_session '
+                         'last_consecutive_incomplete=1 last_non_deferred=0' % AT)
+        self.assertEqual(self.events, ['  retention_event n=1 at=%s prune=provenance outcome=deferred class=in_flight_session '
+                                       'consecutive_incomplete=1 non_deferred=0' % AT])
 
     def test_failed_events_last_one_wins(self):
         lines = [retention_event('provenance', 'deferred', 'in_flight_session', 1, at='09:00:00'),
@@ -1172,19 +1183,22 @@ class Retention(QualificationFixture):
                                  raw='{"version":1,"event":"qualification_retention_incomplete","prune":"history","outcome":"busy","class":"pool_lock","consecutive_incomplete":3}'),
                  retention_event('provenance', 'failed', 'deadline', 3, at='10:00:00')]
         self.assertEqual(self.run_journal(lines),
-                         'retention_incomplete lines=5 last_prune=provenance last_outcome=failed last_class=deadline last_consecutive_incomplete=3')
+                         'retention_incomplete lines=5 shown=5 last_at=%s last_prune=provenance last_outcome=failed last_class=deadline '
+                         'last_consecutive_incomplete=3 last_non_deferred=2' % AT)
+        # history: not_run 1 (non_deferred 1), then busy 3 without its 2: the streak's start is not seen.
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['0', '1', '1', 'unknown', '2'])
 
     def test_values_outside_the_enums_print_as_invalid(self):
         for args, want in (
-                (('History', 'busy', 'pool_lock', 1), 'last_prune=invalid last_outcome=busy last_class=pool_lock last_consecutive_incomplete=1'),
-                (('history', 'completed', 'pool_lock', 1), 'last_prune=history last_outcome=invalid last_class=pool_lock last_consecutive_incomplete=1'),
-                (('history', 'busy', SECRET, 1), 'last_prune=history last_outcome=busy last_class=invalid last_consecutive_incomplete=1'),
-                (('history', 'busy', 'pool_lock', '"2"'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid'),
-                (('history', 'busy', 'pool_lock', 'true'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid'),
-                (('history', 'busy', 'pool_lock', 0), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid'),
-                (('history', 'busy', 'pool_lock', 2.5), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid'),
-                (('history', 'busy', 'pool_lock', 2 ** 63), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid')):
-            self.assertEqual(self.run_journal([retention_event(*args)]), 'retention_incomplete lines=1 ' + want, args)
+                (('History', 'busy', 'pool_lock', 1), 'last_prune=invalid last_outcome=busy last_class=pool_lock last_consecutive_incomplete=1 last_non_deferred=unknown'),
+                (('history', 'completed', 'pool_lock', 1), 'last_prune=history last_outcome=invalid last_class=pool_lock last_consecutive_incomplete=1 last_non_deferred=unknown'),
+                (('history', 'busy', SECRET, 1), 'last_prune=history last_outcome=busy last_class=invalid last_consecutive_incomplete=1 last_non_deferred=1'),
+                (('history', 'busy', 'pool_lock', '"2"'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 'true'), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 0), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 2.5), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown'),
+                (('history', 'busy', 'pool_lock', 2 ** 63), 'last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=invalid last_non_deferred=unknown')):
+            self.assertEqual(self.run_journal([retention_event(*args)]), 'retention_incomplete lines=1 shown=1 last_at=%s %s' % (AT, want), args)
 
     def test_only_whole_logged_events_count(self):
         ok = retention_event('history', 'busy', 'pool_lock', 1)
@@ -1201,7 +1215,69 @@ class Retention(QualificationFixture):
             '2026-11-23T10:00:04.000001+00:00 agents-cloud-m0-02 node-agent[4100]: 2026/11/23 10:00:04 error\u0085%s' % retention_event('provenance', 'failed', 'io', 9),
         ]
         self.assertEqual(self.run_journal(lines),
-                         'retention_incomplete lines=1 last_prune=history last_outcome=busy last_class=pool_lock last_consecutive_incomplete=1')
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=history last_outcome=busy last_class=pool_lock '
+                         'last_consecutive_incomplete=1 last_non_deferred=1' % AT)
+
+    def test_a_completed_prune_is_silent(self):
+        # REV_S3 G12 condition 3: record() logs nothing for a completed prune and resets the count, so the
+        # failed 1, 2 streak ended; the later failed 1 starts a new one. The last line stays the newest
+        # incomplete prune of the boot, and last_at shows how old it is.
+        lines = [retention_event('provenance', 'failed', 'io', 1, at='08:00:00'),
+                 retention_event('provenance', 'failed', 'io', 2, at='08:30:00'),
+                 retention_event('provenance', 'failed', 'deadline', 1, at='09:30:00')]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=3 shown=3 last_at=2026-11-23T09:30:00.000001+00:00 last_prune=provenance last_outcome=failed '
+                         'last_class=deadline last_consecutive_incomplete=1 last_non_deferred=1')
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', '2', '1'])
+        # Stale: two failures, then completed prunes only: the line still names failed 2, with its own time.
+        self.assertEqual(self.run_journal(lines[:2]),
+                         'retention_incomplete lines=2 shown=2 last_at=2026-11-23T08:30:00.000001+00:00 last_prune=provenance last_outcome=failed '
+                         'last_class=io last_consecutive_incomplete=2 last_non_deferred=2')
+
+    def test_deferrals_are_not_failures(self):
+        # consecutive_incomplete counts deferrals: deferred, deferred, failed reads 3 but is one failure.
+        lines = [retention_event('history', 'deferred', 'in_flight_session', 1, at='09:00:00'),
+                 retention_event('history', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'failed', 'io', 3, at='09:20:00')]
+        self.assertEqual(self.run_journal(lines),
+                         'retention_incomplete lines=3 shown=3 last_at=2026-11-23T09:20:00.000001+00:00 last_prune=history last_outcome=failed '
+                         'last_class=io last_consecutive_incomplete=3 last_non_deferred=1')
+        self.assertEqual(self.events[-1], '  retention_event n=3 at=2026-11-23T09:20:00.000001+00:00 prune=history outcome=failed class=io '
+                                          'consecutive_incomplete=3 non_deferred=1')
+        # busy after a deferral and a failure: two that were not deferrals.
+        lines = [retention_event('history', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'busy', 'pool_lock', 3, at='09:20:00')]
+        self.assertIn(' last_non_deferred=2', self.run_journal(lines))
+        # The two prunes are separate streaks, interleaved.
+        lines = [retention_event('provenance', 'failed', 'io', 1, at='09:00:00'),
+                 retention_event('history', 'not_run', 'capture_prune_incomplete', 1, at='09:00:00'),
+                 retention_event('provenance', 'deferred', 'in_flight_session', 2, at='09:10:00'),
+                 retention_event('history', 'not_run', 'capture_prune_incomplete', 2, at='09:10:00')]
+        self.run_journal(lines)
+        self.assertEqual([l.split(' non_deferred=')[1] for l in self.events], ['1', '1', '1', '2'])
+
+    def test_the_real_date_prefixed_line(self):
+        # Byte for byte as the helper writes it at REV_S3: log.Printf("%s", json.Marshal(event)) with the
+        # standard flags (YYYY/MM/DD HH:MM:SS, local time, one space), under journalctl -o short-iso-precise.
+        ev = json.dumps({'version': 1, 'event': 'qualification_retention_incomplete', 'prune': 'history', 'outcome': 'deferred',
+                         'class': 'in_flight_session', 'consecutive_incomplete': 1}, separators=(',', ':'))
+        real = '2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 agents-cloud-helper[812]: 2026/11/23 10:00:00 ' + ev
+        self.assertEqual(self.run_journal([real]),
+                         'retention_incomplete lines=1 shown=1 last_at=%s last_prune=history last_outcome=deferred last_class=in_flight_session '
+                         'last_consecutive_incomplete=1 last_non_deferred=0' % AT)
+        # Without the log prefix, with another prefix form, or with text after the object: not the helper's line.
+        for message in (ev, '2026/11/23 10:00:00.123456 ' + ev, '10:00:00 ' + ev, '2026/11/23 10:00:00 ' + ev + ' x',
+                        '2026/11/23 10:00:00 prefix ' + ev):
+            self.assertEqual(self.run_journal(['2026-11-23T10:00:00.000001+00:00 agents-cloud-m0-02 agents-cloud-helper[812]: ' + message]),
+                             L0, message)
+
+    def test_only_the_newest_16_events_print(self):
+        lines = [retention_event('provenance', 'busy', 'lane_lock', n, at='09:%02d:00' % n) for n in range(1, 21)]
+        self.assertIn('retention_incomplete lines=20 shown=16 last_at=2026-11-23T09:20:00.000001+00:00 ', self.run_journal(lines))
+        self.assertEqual(len(self.events), 16)
+        self.assertTrue(self.events[0].startswith('  retention_event n=5 at=2026-11-23T09:05:00.000001+00:00 prune=provenance outcome=busy '))
+        self.assertTrue(self.events[-1].endswith(' consecutive_incomplete=20 non_deferred=20'))
 
     def test_an_unreadable_journal_is_not_no_event(self):
         self.assertEqual(self.run_journal([retention_event('history', 'busy', 'pool_lock', 1)], FAKE_JOURNAL_FAIL='1'),

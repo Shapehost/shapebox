@@ -214,7 +214,7 @@ def observe(h, t0):
              % (o.get('node_accepted') or target, o.get('ready', 'false'), iso(acc), iso(valid)),
              'pending_at_node=%s' % ('d' * 32 if o.get('pending_node') else 'none'),
              # REV_S3 G5 change: the retention line and (below) the preflight digest summary; the driver checks neither.
-             'retention_incomplete lines=0 last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none',
+             'retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none last_non_deferred=none',
              'accepted challenge=%s uid=0 mode=600 nlink=1 size=900 version=1 challenge_matches=yes epoch=7 accepted_at=%s valid_until=%s age_s=%d remaining_s=%d grant=present'
              % (older, iso(older_acc), iso(older_acc + 900), t0 - older_acc, older_acc + 900 - t0),
              'accepted challenge=%s uid=0 mode=600 nlink=1 size=900 version=1 challenge_matches=yes epoch=8 accepted_at=%s valid_until=%s age_s=%d remaining_s=%d grant=present'

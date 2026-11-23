@@ -50,11 +50,18 @@
 #   captures and, with CHECKPOINT, `source_preflight=<…>` after the
 #   `source_challenge_id=` line (runbook "REV_S3 G5 change"; W3″ E.4, W4″ H.3 and
 #   W5″ before I.2 compare them);
-# - `retention_incomplete lines=<n> last_prune=… last_outcome=… last_class=…
-#   last_consecutive_incomplete=…`: this boot's helper journal events
-#   {"event":"qualification_retention_incomplete",…}
-#   (internal/localhelper/qualification_retention_log.go) among its newest 20000
-#   lines, the last one's fixed words only (runbook "REV_S3 time bound");
+# - `retention_incomplete lines=<n> shown=<m> last_at=… last_prune=… last_outcome=… last_class=…
+#   last_consecutive_incomplete=… last_non_deferred=…`, then one
+#   `  retention_event n= at= prune= outcome= class= consecutive_incomplete= non_deferred=`
+#   line for each of the newest 16: this boot's helper journal events
+#   `YYYY/MM/DD HH:MM:SS {"event":"qualification_retention_incomplete",…}`
+#   (internal/localhelper/qualification_retention_log.go, log.Printf with the
+#   standard flags) among its newest 20000 lines, fixed words and counts only
+#   (runbook "REV_S3 time bound"). A completed prune logs nothing and resets the
+#   helper's consecutive_incomplete, which also counts deferrals, so `last_` is
+#   the newest incomplete prune of the boot, not the current state, and
+#   non_deferred counts the streak's prunes that were not deferrals (unknown
+#   when the streak's start is not seen);
 #   `retention_incomplete=unreadable <reason>` when the journal cannot be read;
 # - `newest_acceptance` and `pending_at_node` / CP `===PENDING` (the I.2 rule:
 #   newest acceptance at most 2 minutes old and no pending challenge);
@@ -288,7 +295,7 @@ else:
     print('pending_at_node=%s' % (pending_node or 'none'))
 
 # --- qualification retention prunes that did not complete (helper journal, this boot)
-JOURNAL_LINES = 20000
+JOURNAL_LINES, RETENTION_SHOWN = 20000, 16
 JTIME = re.compile(r'[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{6}(Z|[+-][0-9]{2}:?[0-9]{2})')
 # The helper's log.Printf("%s", raw) with the standard flags: date, time, one JSON object, nothing else.
 LOGGED_JSON = re.compile(r'[0-9]{4}/[0-9]{2}/[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2} (\{.*\})')
@@ -311,7 +318,7 @@ def retention():
         print('retention_incomplete=unreadable journalctl_exit_%d' % min(max(r.returncode, 0), 255))
         return
     # One journal entry per '\n': a message's own U+2028/U+0085 never starts a new entry.
-    count, last = 0, None
+    events = []
     for line in r.stdout.decode('utf-8', 'replace').split('\n')[-JOURNAL_LINES - 1:]:
         at, _, rest = line.partition(' ')
         _, sep, message = rest.partition(']: ')
@@ -323,15 +330,32 @@ def retention():
         except ValueError:
             continue
         if isinstance(ev, dict) and ev.get('event') == 'qualification_retention_incomplete':
-            count, last = count + 1, ev
-    if last is None:
-        print('retention_incomplete lines=0 last_prune=none last_outcome=none last_class=none last_consecutive_incomplete=none')
+            events.append((at, ev))
+    # Per prune, a streak of incomplete prunes. The helper's consecutive_incomplete counts every
+    # incomplete outcome, deferred included, and a completed prune resets it to 0 without a line
+    # (qualification_retention_report.go record), as does a helper restart. So an event continues its
+    # prune's streak only when its count is the previous event's + 1, and starts one at 1; non_deferred
+    # is the streak's incomplete prunes that were not deferrals, this one included.
+    streaks, rows = {}, []
+    for at, ev in events:
+        word = lambda k: ev.get(k) if isinstance(ev.get(k), str) and ev.get(k) in RETENTION[k] else 'invalid'
+        prune, outcome, klass, n = word('prune'), word('outcome'), word('class'), ev.get('consecutive_incomplete')
+        n = n if type(n) is int and 1 <= n < 2**63 else None
+        prev = streaks.get(prune)
+        base = 0 if n == 1 else prev[1] if prev is not None and n is not None and n == prev[0] + 1 else None
+        nd = None if base is None or prune == 'invalid' or outcome == 'invalid' else base + (outcome != 'deferred')
+        if prune != 'invalid':
+            streaks[prune] = None if nd is None else (n, nd)
+        rows.append((at, prune, outcome, klass, 'invalid' if n is None else str(n), 'unknown' if nd is None else str(nd)))
+    shown = rows[-RETENTION_SHOWN:]
+    if not rows:
+        print('retention_incomplete lines=0 shown=0 last_at=none last_prune=none last_outcome=none last_class=none '
+              'last_consecutive_incomplete=none last_non_deferred=none')
         return
-    word = lambda k: last.get(k) if isinstance(last.get(k), str) and last.get(k) in RETENTION[k] else 'invalid'
-    n = last.get('consecutive_incomplete')
-    print('retention_incomplete lines=%d last_prune=%s last_outcome=%s last_class=%s last_consecutive_incomplete=%s'
-          % (count, word('prune'), word('outcome'), word('class'), str(n) if type(n) is int and 1 <= n < 2**63 else 'invalid'))
-
+    print('retention_incomplete lines=%d shown=%d last_at=%s last_prune=%s last_outcome=%s last_class=%s last_consecutive_incomplete=%s '
+          'last_non_deferred=%s' % ((len(rows), len(shown)) + rows[-1]))
+    for i, row in enumerate(shown, len(rows) - len(shown) + 1):
+        print('  retention_event n=%d at=%s prune=%s outcome=%s class=%s consecutive_incomplete=%s non_deferred=%s' % ((i,) + row))
 
 retention()
 

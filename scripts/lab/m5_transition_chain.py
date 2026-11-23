@@ -110,7 +110,7 @@ import time
 
 # Pinned G5/G7 payloads this driver composes (merged files; a test binds them).
 DELIVER_SHA256 = '7e20b2888c4ab8c1ef855cf30963939dad1f874cef15e2d01ff708e17c3c242b'
-OBSERVE_QUALIFICATION_SHA256 = '37e596f5a814b35829e83a8b643f909675ab85c407f18b9214ebc936b67e58d7'
+OBSERVE_QUALIFICATION_SHA256 = '45cb3fd5322dafd9a06b02e8f6a2a521352305f7c849043227cdcd2b7edbe64a'
 # Prefixes of the UUID-pinned lab02 QGA runner and upload tool (fresh-cycle conventions).
 REAL_QGA_PREFIX = '47478b0b'
 REAL_UPLOAD_PREFIX = 'e0832e63'

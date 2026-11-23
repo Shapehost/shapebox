@@ -6663,12 +6663,24 @@ what W5 hit. Step 1b is therefore this change:
      is the accepted capture whose lane generation is the checkpoint
      manifest's `source.node_generation_sha256` (an A3 capture), not the
      newest one.
-   - One retention line, for the [REV_S3 time bound](#rev_s3-time-bound):
-     `retention_incomplete lines=<n> last_prune=<word|none> last_outcome=<deferred|busy|not_run|failed|none> last_class=<word|none> last_consecutive_incomplete=<n|none>`.
-     It counts this boot's `agents-cloud-helper.service` journal lines whose
-     JSON has `"event":"qualification_retention_incomplete"`
-     (`internal/localhelper/qualification_retention_log.go`), and prints the
-     last one's fixed words and count only.
+   - Retention lines, for the [REV_S3 time bound](#rev_s3-time-bound):
+     `retention_incomplete lines=<n> shown=<m> last_at=<journal time|none> last_prune=<word|none> last_outcome=<deferred|busy|not_run|failed|none> last_class=<word|none> last_consecutive_incomplete=<n|none> last_non_deferred=<n|unknown|none>`,
+     then one line per event for the newest 16:
+     `  retention_event n=<i> at=<journal time> prune= outcome= class= consecutive_incomplete= non_deferred=<n|unknown>`.
+     They count this boot's `agents-cloud-helper.service` journal lines whose
+     whole message is the helper's `log.Printf` line,
+     `YYYY/MM/DD HH:MM:SS {"version":1,"event":"qualification_retention_incomplete",…}`
+     (`internal/localhelper/qualification_retention_log.go`, standard `log`
+     flags), and print fixed words and counts only.
+   - **How to read them (G12 REV_S3 condition 3).** A completed prune logs
+     **nothing** and resets the helper's `consecutive_incomplete` to 0
+     (`qualification_retention_report.go` `record`), so `last_…` is the
+     newest *incomplete* prune of the boot, not the current state; `last_at`
+     shows its age. `consecutive_incomplete` counts deferrals too, so
+     `non_deferred` is the number of the prune's current streak that were not
+     deferrals, this one included. An event continues its prune's streak only
+     when its count is that prune's previous event's + 1, and a count of 1
+     starts one; any other count prints `non_deferred=unknown`.
    - **Line budget.** The Python section prints at most 260 lines
      (`awk 'NR<=260'`, then `files_truncated=`). Today a full list of 48
      accepted captures takes about 4 lines each, plus about 25 other lines.
@@ -6680,8 +6692,8 @@ what W5 hit. Step 1b is therefore this change:
      320) and adds a test with 48 accepted captures and a selected source that
      checks no line is truncated. **As built:** the cap is 320; the worst case
      tested (72 accepted captures, 48 printed, every one with both digests, a
-     prepended-owner fleet selection and three retention events) prints 269
-     lines, so 51 are left.
+     prepended-owner fleet selection and 20 retention events, 16 printed)
+     prints 285 lines, so 35 are left.
 2. **No node exit print here: PR #594 covers it.** The node-unit diagnosis
    that M-B route 1 and the
    [node unit failure](#node-unit-failure-during-a-window) stop need is
@@ -6692,8 +6704,8 @@ what W5 hit. Step 1b is therefore this change:
    OOM/trap lines, and, with `CHALLENGE`, the smoke receipt's fields.
    No `===NODE-EXIT` section is added; `observe-runtime.sh` changes only by
    the fold-ins of item 6.
-3. **`m5_transition_chain.py`.** Only `OBSERVE_QUALIFICATION_SHA256` changes,
-   to the new bytes, and `test_m5_transition_chain.py`'s pin test follows it.
+3. **`m5_transition_chain.py`.** `OBSERVE_QUALIFICATION_SHA256` changes to
+   the new bytes (the W3 binding is item 6's fold-in), and `test_m5_transition_chain.py`'s pin test follows it.
    If `scripts/lab/testdata/m5_chain_fakes/` embeds `observe-qualification.sh`
    output, it gains the new lines. The driver checks none of the new fields;
    the operator does, below.
@@ -6907,22 +6919,35 @@ There are two expected exceptions:
     window holds such a session for long: I.2–I.5 settle within the run, and
     a prepared session left behind is already a stop.
   - **A failing prune.** Each prune that does not complete logs one helper
-    journal line `{"event":"qualification_retention_incomplete",…,"consecutive_incomplete":n}`
-    (`internal/localhelper/qualification_retention_log.go`).
+    journal line `YYYY/MM/DD HH:MM:SS {"event":"qualification_retention_incomplete",…,"consecutive_incomplete":n}`
+    (`internal/localhelper/qualification_retention_log.go`). A completed
+    prune logs nothing and resets the count, and the count includes
+    deferrals (G12 REV_S3 condition 3).
   - **Tenant allocations** in the shared pool are not pruned. They grow with
     tenant starts, not with time, and W3″–W5″ add a handful.
 - **The rule for W2″–W6.** The 10-day window from D.7 is dropped. Instead:
-  - every window's A records `captures_total` and the new
-    `retention_incomplete` line (A.4's `observe-qualification.sh`; no pinned
-    observer prints the helper's retention events today, so item 1 of the
-    [G5 change](#rev_s3-g5-change-the-preflight-digest-print) adds it);
-  - a `captures_total` that grows across windows stops the next window, and
-    so does a `last_outcome` of `failed`, `busy` or `not_run` with
-    `last_consecutive_incomplete` of 2 or more. Report it, because retention is
-    then not running.
-  - A `deferred` outcome (`last_class=in_flight_session`) is expected while a
-    session is prepared. It is recorded, and it is a stop only if two
-    consecutive windows' A both show it.
+  - every window's A records `captures_total`, the `retention_incomplete`
+    line and its `retention_event` lines (A.4's `observe-qualification.sh`;
+    item 1 of the [G5 change](#rev_s3-g5-change-the-preflight-digest-print)).
+  - **Only new events count.** A completed prune logs nothing, so the
+    `last_…` fields keep the boot's newest incomplete prune for as long as the
+    boot lasts. W5″'s expected deferrals during I.2–I.5, for example, are
+    still the last lines at W6's A. Never decide on `last_outcome` alone. The
+    new events are those whose `at=` is later than the previous window's A
+    on the same boot; after a reboot, every event is new.
+  - A `captures_total` that grows across windows stops the next window.
+  - So does a new `failed`, `busy` or `not_run` event with `non_deferred=`
+    of 2 or more, or `unknown`. `consecutive_incomplete` also counts
+    deferrals, so `busy` or `failed` right after a deferral already reads
+    2; `non_deferred` leaves the deferrals out. Report it, because retention
+    is then not running.
+  - A new `deferred` event (`class=in_flight_session`) is expected while a
+    session is prepared. It is recorded. It is a stop only when two
+    consecutive windows' A both show new deferrals while no session was
+    expected.
+  - More new events than `shown=` (more than 16 since the previous A) is a
+    stop. The older ones are not printed, and that many incomplete prunes
+    means retention is not keeping up.
 
   If the G12 delta finds that the code at `<REV_S3>` differs from this, the
   REV_S2 bound (finish within about 10 days of W2″'s D.7) applies
