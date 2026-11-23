@@ -3832,6 +3832,8 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
+| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-runtime.sh`, `observe-qualification.sh`) and escalate; the route is the coordinator's decision, and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
+| W4″ H.3 or W5″ before I.2 (REV_S3): the preflight digest print shows `preflight_root_equals_lane=no`, `preflight_digests distinct` other than 1, `source_preflight` not 64 hex or not equal to `newest_accepted_lane`, or (W5″) a value other than W3″ E.4's ([digest equality](#w5-precondition-preflight-digest-equality-before-i2)) | after H.3: B3 Ready, checkpoint `resume_retryable`; before I.2: the same, plus the I.1 policy; nothing sent for the step | none: stop before the step, approve no I.1 policy (after H.3) and start no chain (before I.2). Escalate with the output: under (b′) the pair would be refused at I.2, I.3 and launch, and no redelivery can change that |
 
 ## Gap list: prerequisite PRs, in order
 
@@ -5324,6 +5326,11 @@ PR:
 
 ## Re-freeze revision (22 November): REV_S2 after the F.4 product fix
 
+**Superseded for the next pass (23 November):** W5 stopped at I.2 on the
+REV_S2 install. The third pass follows the
+[REV_S3 re-freeze revision](#re-freeze-revision-23-november-rev_s3-after-the-preflight-digest-fix).
+This section is kept unchanged as the record of the second pass.
+
 **Why.** W3c's F.4 found a product bug in `REV_S` `188b31a0` (PR #544): the
 retirement prepare refuses while the same helper process holds the suspended
 source's session. F.4 cannot pass on any install of release A, so every proof
@@ -6123,3 +6130,542 @@ What the W6 pin PR does:
   the preflight check bypassed, the forms not recorded, the error line
   without its newline, the `node_receipt=` boundary dropped, a pass on
   `tool_exit` alone, and `tool_exit` 4 accepted as the W3′ form.
+
+## Re-freeze revision (23 November): REV_S3 after the preflight-digest fix
+
+**Why.** W5 stopped at I.2 twice on the W2′ install
+([W5 report](../reports/m5-lab02-w5-2026-11-23.md), PR #582). The cause is
+confirmed in the [design note](../m5-transition-preflight-digest.md) (PR #583,
+merged `40479151`):
+- the W4 handoff re-pins `preflight.json`'s node-agent artifact from A2 to B2;
+- the helper hashes the whole installed config into
+  `HostGeneration.PreflightPolicySHA256`;
+- `ValidateCheckpointTransitionDiff` requires that digest to be equal.
+
+The user chose **(b′)**, the self-relative digest (preimage version 2). A
+node-agent pin that is exactly the running helper's own release is hashed as
+`self`, and every other pin is hashed literally. PR #587 implements it
+(in review at head `f93e0dc7`, based on `40479151`). The validator, the CP,
+the node CLI, the launch check and `reboot_v3` stay unchanged.
+
+The W2′ source capture of checkpoint `c7fdb796…` binds the v1 digest forever,
+so (b′) cannot finish on that install. The re-run is a fresh install from a
+release built after the fix. This section is the plan for that third pass:
+
+| Item | Name used here |
+| --- | --- |
+| Windows | W1″–W5″ (file and directory names use `pp`, e.g. `m5-lab02-w1pp-<DAY>`) |
+| Revisions | `REV_S3`, `REV_T3` |
+| Releases | A3, B3 |
+| Helpers | `HELPER_A3`, `HELPER_B3` |
+
+**Status: preparation only.** Nothing here has run, and every `<…>` value is
+filled by the step that produces it. Where this section and an earlier one
+disagree, this section wins from the REV_S3 freeze to the final purge. That
+includes the [REV_S2 re-freeze revision](#re-freeze-revision-22-november-rev_s2-after-the-f4-product-fix),
+which stays as the record of the second pass.
+
+### REV_S3 order and dependencies
+
+Steps 0 and 0b run in parallel with steps 1–7. They must be finished before
+step 8 (W2″).
+
+| # | Step | Redo or reuse | Depends on | Wall time (estimate) |
+| --- | --- | --- | --- | --- |
+| 0 | **M-B** abandon teardown of the W2′ install ([M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november)). **Attempt 1 stopped at M-B.1** (node unit `failed/failed`, `NRestarts=6`, [report](../reports/m5-lab02-mb-2026-11-23.md)). Attempt 2 waits for the coordinator's route (the report's routes 1–3) and starts again at M-B.1. REV_S3 does not gate M-B (M-B.0 item 4). [Node unit failure](#node-unit-failure-during-a-window) applies to every attempt | first run (attempt 2) | the route decision (see below); the M-B r4 pin `c3e863d2…` unless route 3 re-pins it | route 1: observer PR 2–3 h; window 45–60 min |
+| 0b | **m-b purge**, after M-B.7 passed ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)). The binding PR (`MB`, `Teardowns = {MA, MB, W6}`, the `w6` row re-pointed to the REV_S3 install), then a pins PR (`lab-m5-purge` built twice, new `PURGE_SHA`), then **part L** (`TEARDOWN=m-b`, one run). **Part M** (`m5-lab02-install-20261122/private`) comes after W2″'s D, not before: see below | new | 0 | binding 2–3 h, pins 1 h, part L 30 min, part M 15 min |
+| 1 | **The (b′) fix**: PR #587 merges after its independent review. Before the G12 delta approves (step 3), its "still missing" full `internal/hostruntime` run must be recorded. That is base (`REV_S2` or #583's merge) against the branch, to completion, with FAIL/SKIP lists identical by name except #587's own tests. It belongs in #587's body or in the delta addendum | new (separate delegate) | — | review 0.5 d; the full run about 3 h on the lab-host runner (gate open only) |
+| 1b | **REV_S3 G5 change**: the [preflight digest print](#rev_s3-g5-change-the-preflight-digest-print). It is a lab payload, not a release source, so it does not gate the freeze. It must merge before step 6's pins PR, which also pins it | new | — | 2–3 h incl. review |
+| 2 | **Freeze `REV_S3`**: the `codex/network-retention-integration` tip right after #587's merge, recorded as a full SHA. Checks: `git merge-base --is-ancestor 49a1a075 <REV_S3>` and `git merge-base --is-ancestor <#587 merge> <REV_S3>`. Anything merged later is not in `REV_S3` | new | 1 | 10 min |
+| 3 | **G12 delta review `REV_S2..REV_S3`**: a dated addendum to [m5-rev-s-review.md](m5-rev-s-review.md), not a rewrite. The `REV_S` review and the `REV_S2` addendum carry over, because `49a1a075` is an ancestor. Scope: every commit in `git log 49a1a075..<REV_S3>` that changes a release binary's sources. See [what the delta covers](#what-the-g12-delta-reviews) | new, delta only | 2 (and step 1's full run) | 4–6 h (larger than REV_S2's: #557 and #577 changed `internal/hostruntime`) |
+| 4 | **G9 `REV_T3`**: one commit on `REV_S3` adding exactly `cmd/node-agent/build_marker.go` and `build_marker_test.go`, the blobs `9d289932…` and `a8a1cbe7…` (byte-identical to `REV_T`/`REV_T2`). Check: `diff <(git diff <REV_S3> <REV_T3>) <(git diff 49a1a075 a10be53c)` prints nothing. It is a DO-NOT-MERGE PR like #511 and #559. The audit is a **new dated file**, `docs/runbooks/m5-helper-pair-audit-rev-s3.md`, in the form of [m5-helper-pair-audit-rev-s2.md](m5-helper-pair-audit-rev-s2.md) (A3.1 revisions, A3.2 cold reproduction twice on the lab host, `HELPER_A3`/`HELPER_B3`, the marker-only diff), with a new `audit_evidence_sha256` (the file's SHA-256 at its commit). The REV_S2 audit stays byte-identical at `baeb7650…`, because W1′–W5 and `test_m5_lab02_install.py` (until step 6) bind it | redo (marker reused byte for byte; every hash new) | 2 (in parallel with 3) | 2–3 h incl. review |
+| 5 | **M5-H2** by the coordinator, under the 2026-11-22 delegation: `REV_T3`, the REV_S3 audit and its `audit_evidence_sha256`. The W5″ I.1 policy uses this value. Never `baeb7650…` or `ee2eec9e…` | redo | 3, 4 | minutes |
+| 6 | **W1″**: B.2 on the Mac builds and signs A3 (`REV_S3`) and B3 (`REV_T3`). It also rebuilds `vmctl-darwin` from `REV_S3`: `vmctl` changes, so a new `RA`/`V`. C.2 verifies both releases on lab02 as `release-m3-<REV_S3_8>-<DAY1>` and `release-m3-<REV_T3_8>-<DAY1>`. The W1″ report records the five-row table of [W1″ release bindings](#w1-release-bindings), `manifest_cmp=0`, and the [guest-agent reuse check](#what-is-reused-and-the-checks-that-allow-it-rev_s3). A mismatch stops the run before step 6b. **C.2 runs after M-B.7** (see [why](#why-w1-c2-waits-for-m-b7)). B.2 needs no lab and may run as soon as step 5 is done | redo B.2/C.2; B.3 only if the guest agent changed | 5; C.2 also 0 | 1–1.5 h (B.3 adds 30–45 min) |
+| 6b | **Step-7-style value re-pins**: see [REV_S3 value re-pins](#rev_s3-value-re-pins). The PR changes the G3 tool's release block, its test and `TestM5InstallInputsAreFrozen`; its pins PR fills `TOOL_SHA` and the G3 rows, together with step 1b's G5 and driver rows | redo | 6, 1b | 2–3 h incl. review, pins 1 h |
+| 7 | **Gate before W2″** (no lab action). All of these hold: M-B.7 passed; m-b part L passed; the boot is still `d7a1d856…` (or a reboot was reviewed); step 6b's pins PR merged | — | 0, 0b (part L), 6b | — |
+| 8 | **W2″** fresh install (D) from A3 with the new `TOOL_SHA`. A.P runs first: M-B frees the 64 GiB image. New day `DAY2`, which differs from `20261120` and `20261122`. New evidence directory `m5-lab02-install-<DAY2>` with its own key, sessions and ticket. The node is Ready at D.7. [REV_S3 time bound](#rev_s3-time-bound) | redo | 7 | 1 h |
+| 8b | **m-b part M** on the Mac, after W2″'s D.8. The M5-H9(c) precondition ([part M](#part-m-mac-separate-after-part-l-passed)) requires that the reinstall has started from fresh keys and sessions in its own `$I` | new | 8 | 15 min |
+| 9 | **r4 success-path binding** for the W2″ install, in the [REV_S2 step 9](#rev_s2-step-9-r4-binding-of-the-w2-install-22-november) form. It adds `InstallM5<DAY2>` = `CurrentM5` with name and stage `m5-<DAY2>`, and new frozen copies `internal/m3teardown/testdata/install-m5-<DAY2>/` (the G3 tool at the new `TOOL_SHA` and its test, `HT` `407fc408…`, `DT` `ec0c3532…`). The W3″–W5″ values stay pending. `InstallM520261122` and `InstallM5W5Abandon` stay as records. It merges **after M-B is applied**: changing `CurrentM5` changes the r4 binary. If M-B took route 3 (an r4 revision), rebase on that pins PR | new | 8, 0 | 2–3 h incl. review (in parallel with W3″) |
+| 10 | **W3″** (E–G: E.1–E.4, F.0–F.5, G). F.0 re-seals the delivery stage `m5-delivery-ec0c3532-<DAY_D″>` with `NODE_UNIT_A3`. E.4 records the source capture's digest ([preflight print](#rev_s3-g5-change-the-preflight-digest-print)). The F.3 clear gate, the capture-store check before F.4, and the daemon-versus-wrapper pass rule for F.4/F.5 all apply, as listed in [what carries over](#what-carries-over-from-rev_s2) | redo in full | 8 (and 1b's pins) | 1.5–2.5 h |
+| 11 | **W4″** (H: handoff A3 → B3). The handoff tool (`HT` `407fc408…`, unchanged) still re-pins `preflight.json`'s node-agent artifact to `releases/<HELPER_B3>/node-agent`. Under (b′) that pin is B3's self pin, so the digest stays the same. **New H.3 pass condition:** the [digest equality](#w5-precondition-preflight-digest-equality-before-i2) on the first B3 capture. If it is not equal, stop before W5″ | redo | 10 | 1 h |
+| 12 | **W5″** (I–K). I.1 is a new policy A3 → B3 with the REV_S3 audit hash. **New precondition before I.2:** [digest equality](#w5-precondition-preflight-digest-equality-before-i2), read-only. Then the G14 driver (I.2–I.5), J and K | redo | 11 | 1.5–2 h |
+| 13 | **W6 r4 pin PR**: the W3″, W4″ and W5″ values from raw evidence ([checklist](#r4-pin-pr-checklist)), `M5.Transition` from W5″'s counts, r4 rebuilt twice from the merge, `TEARDOWN_SHA` and the G10 rows | new | 12, 9 | 2–3 h |
+| 14 | **W6** (M.1–M.6, the success path) on `InstallM5<DAY2>`, with the [W6 decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9) | first run | 13 | 1 h |
+| 15 | **Final purge**: the [W6 binding](#w6-binding-checklist) PR from the W6 receipt, `PURGE_SHA` pins, part L (`TEARDOWN=w6`), then part M (`m5-lab02-install-<DAY2>/private`) | new | 14 | 2–3 h plus two short runs |
+
+**M-B route (step 0): recommendation.** M-B attempt 2 needs the coordinator's
+choice of route. Recommended order:
+- **Route 1 first.** Diagnose read-only why the node agent exited during the
+  10:12:44Z renewal. That needs a reviewed print of the node unit's exit
+  lines, which no pinned payload has; item 2 of the
+  [G5 change](#rev_s3-g5-change-the-preflight-digest-print) is that print.
+- **Then route 2 or route 3, depending on the cause.**
+  - Route 2: a reviewed payload runs `reset-failed` and `start`, then the
+    revoke goes out while the agent runs.
+  - Route 3: an r4 revision accepts a `failed` unit with a CP-only revoke.
+  - Route 2 only helps if the agent stays up until `node_revoked`. A crash
+    loop with the same cause ends `failed` again, and the revoke is then
+    spent.
+
+**Part M timing (step 8b).** The brief asked for m-b's parts L and M before
+W2″. Part L runs before W2″ (step 7). Part M cannot: the M5-H9(c)
+precondition (coordinator, 22 November, applied to M-A) allows an old
+`private/` to be purged only once the reinstall has started from fresh keys
+and sessions. That is why M-A's part M waited for W2′. Part M therefore runs
+right after W2″'s D.8. W2″ reads only its own new `$I`, so the order changes
+nothing that W2″ uses.
+
+#### Why W1″ C.2 waits for M-B.7
+
+- **No precedent.** W1′ ran after M-A, so no r4 plan has yet run with an
+  extra, unbound `release-m3-*` directory under `/opt/agents-cloud-lab`.
+- **Risk to M-B.** If M-B's plan inventories that root strictly, two new
+  release directories would make the plan refuse.
+- **What would allow C.2 first.** If M-B is still blocked when W1″ is
+  otherwise ready, the coordinator may let C.2 go first. That needs a code
+  read of r4 at `91c152d3` (the source of `c3e863d2…`) showing that the M5
+  plan neither inventories nor refuses unbound `release-m3-*` directories
+  there. The W1″ report then records that decision.
+- **B.2 does not wait.** It touches only the Mac.
+
+### What the G12 delta reviews
+
+- **The commits.** Every commit in `git log 49a1a075..<REV_S3>` that changes
+  `cmd/{control-plane,control-plane-recovery,node-agent,guest-agent,vmctl}`,
+  their dependency closure, `go.mod` or `go.sum`. Read at the preparation tip
+  `f6163f95` plus #587's head `f93e0dc7`, those are:
+  - **#557** (`36399907`): qualification lane journal and network-pool
+    retention. It was "not in `REV_S2`" (addendum, "Not in `REV_S2`").
+  - **#577** (`f5950659`): its follow-ups.
+  - **#587**: `internal/installer/policy_digest.go`,
+    `internal/localhelper/{policy,server}.go`, `internal/hostruntime/policy.go`.
+
+  Since `49a1a075`, the non-test sources changed in
+  `internal/hostruntime` (18 files) and `internal/localhelper` (2 files).
+  No other merge in `49a1a075..f6163f95` changes a non-test release source.
+  The others change tests, docs, `scripts/lab`, `internal/m3teardown` or
+  `internal/m5purge`, none of which is in a release binary. The reviewer
+  recomputes this list at `<REV_S3>`.
+- **Expected changed binaries** (a scan of the non-test imports, to be
+  confirmed by the reproduction):
+  - `node-agent` and `vmctl` (they import `hostruntime`, `localhelper` and
+    `installer`);
+  - `control-plane` and `control-plane-recovery` (they import `hostruntime`);
+  - **not** `guest-agent`: its closure is 19 packages (`internal/checkpoint`,
+    `runtimeprofile`, `networkprofile`, the `guest*`/`android*` packages), and
+    none of their files, `go.mod` or `go.sum` changed in
+    `49a1a075..f6163f95` or at `f93e0dc7`.
+
+  So every A3 row except `bin/guest-agent` is expected to change. The W1″
+  table binds the measured values, not this expectation.
+- **The reproduction.** The five release binaries are built twice from
+  `<REV_S3>` (cold, `golang:1.27.3`), as in the REV_S2 addendum. The addendum
+  records their hashes. These are the "required values" of the W1″ table.
+- **The (b′) contract at `<REV_S3>`.** These tests must exist and pass:
+  - the strict tests `TestAssembleTransitionEvidenceRefusesPreflightDigestDrift`,
+    `TestCheckpointTransitionValidDigestDrift` and
+    `TestCheckpointTransitionEveryGenerationField`;
+  - `TestW4HandoffSelfRepinPassesTransitionDiff`.
+
+  `ValidateCheckpointTransitionDiff`, the CP preparation, the node CLI, the
+  launch check and `rebootGenerationComparable` must be byte-unchanged since
+  `49a1a075`. That is #587's claim, checked by `git diff`.
+- **The handoff rewrite is the self pin.** `checkpoint_transition_handoff.py`
+  and the W4 seal payload write the node-agent artifact as path
+  `/opt/agents-cloud-services/releases/<target helper>/node-agent` with
+  sha256 `<target helper>`, byte for byte. That is exactly #587's self pin.
+  So `HT` `407fc408…` and the handoff runbook's H.1 stay unchanged. Check:
+  `git diff 49a1a075 <REV_S3> -- scripts/lab/checkpoint_transition_handoff.py`
+  is empty.
+- **#557's effect on the REV_S2 conditions.**
+  - **Time bound.** State the bound that replaces the 2048-entry lane-journal
+    ceiling ([REV_S3 time bound](#rev_s3-time-bound)).
+  - **Capture-store check.** It is still sufficient: say whether
+    `requireQualificationSourceWindow` and the provenance scan changed, and
+    whether `observe-qualification.sh`'s fields still cover what the helper
+    refuses.
+  - **Journal rule.** It still holds: say whether the typed suspended lookup
+    and the lifecycle messages changed.
+
+### What is reused, and the checks that allow it (REV_S3)
+
+- **The minimal candidate `candidate-aXSTmFd4`**, only if A3's
+  `bin/guest-agent` is byte-identical to `656c6a33e6c4f8d32b8c7ae075bf440659d4850066487c5fc7839f459fe7f356`.
+  It is checked in the [REV_S2 way](#what-is-reused-and-the-checks-that-allow-it),
+  with `49a1a075` as the base:
+  1. **Early check (no build).** Run
+     `git diff --name-only 49a1a075 <REV_S3> -- $(go list -deps -f '{{.Dir}}' ./cmd/guest-agent | sed "s|^$PWD/||" | grep -v '^/') go.mod go.sum`
+     in a `REV_S3` worktree. It must print nothing. At this preparation,
+     an import scan gives that result for `f6163f95` and for #587's head.
+  2. **Binding check (W1″).** A3's signed manifest row for `bin/guest-agent`
+     and C.2's extracted `bin/guest-agent` both equal `656c6a33…`. If not,
+     B.3 builds a new candidate, and the G16 and G3 pins follow it.
+
+  M-B keeps the candidate (r4 keeps its inputs). `minimal-verify.sh`
+  re-verifies it read-only in W2″.
+- **Kept on lab02 by M-B:** the Firecracker/jailer release, the kernel, the
+  candidate, and the first-pair and A2/B2 release directories. The A2/B2
+  directories stay as evidence and are never installed again.
+- **The data XFS on `/dev/vdb`** (M5-H11) and its sizing are unchanged. The
+  lab XFS image is **not** reused: M-B removes it, and W2″'s `data-fs`
+  creates a new one after A.P.
+- **Unchanged files.** At `<REV_S3>` each of these must equal its pin row
+  (`test_m5_g11b_pins.py`, `test_m5_g16_pins.py`, `test_m5_g11a_pins.py`,
+  `test_m5_purge_pins.py` pass at the freeze; at the preparation tip
+  `f6163f95` they do):
+  - the G7 delivery wrapper (`DT` `ec0c3532…`) and `deliver.sh`/`delivery-stage.sh`;
+  - the handoff tool (`HT` `407fc408…`) and `handoff-*.sh`;
+  - the G4 fault payloads, the G8 continuity probe, G19 parent capacity and
+    the G18 cancel paths;
+  - the G16 minimal payloads and the G11a release verify;
+  - the G5 observers other than `observe-qualification.sh` (and
+    `observe-runtime.sh`, if item 2 of the G5 change rides along);
+  - the fresh-cycle and loopback tables.
+
+  The G14 driver changes only in its embedded `OBSERVE_QUALIFICATION_SHA256`
+  ([G5 change](#rev_s3-g5-change-the-preflight-digest-print)). Its
+  `DELIVER_SHA256` `7e20b288…` is unchanged.
+- **Not reused**, because everything of the W2′ install is gone after M-B:
+  - the node identity `4f11d9de…`;
+  - the database and role;
+  - the forwarding account (W2″'s `useradd --system` gives 999/988 again);
+  - the CP UID (from W2″'s `cp-prepare` receipt);
+  - the nonce and keys;
+  - checkpoint `c7fdb796…` and every W3′–W5 record;
+  - the G4 records (W3″ starts `m5-g4-fault` empty);
+  - the delivery and handoff stages (re-sealed under W3″'s and W4″'s days);
+  - policy `b48da138…` (expired).
+- **Decisions that carry over:** M5-H1, M5-H3, M5-H4, M5-H11, the W6
+  end-of-run decisions (revoke, drop after a verified dump, archive then
+  purge), and the coordinator's authority under the 2026-11-22 delegation
+  (M5-H5, M5-H6). M5-H2 is given again (step 5).
+
+### W1″ release bindings
+
+The W1″ report holds the table of
+[REV_S2 release bindings](#rev_s2-release-bindings-in-the-w1-report), with
+the G12 delta's reproduced hashes as the required values:
+
+| Row | Required value | A3 (`REV_S3`) | B3 (`REV_T3`) |
+| --- | --- | --- | --- |
+| `bin/control-plane` | `<delta>` | equal | equal to A3 |
+| `bin/control-plane-recovery` | `<delta>` | equal | equal to A3 |
+| `bin/guest-agent` | `656c6a33…` if reused, else `<delta>` (also C.2's extracted file) | equal | equal to A3 |
+| `bin/node-agent` | A3 `HELPER_A3` = `<delta>`; B3 `HELPER_B3` = the REV_S3 audit's | `HELPER_A3` | `HELPER_B3` (the only row that differs) |
+| `bin/vmctl` | `<delta>` | equal | equal to A3 |
+
+The report gives each signed row in full. It also gives
+`m5_manifest_compare.py` of A3 against B3, with `differs` naming only
+`bin/node-agent` and the normalized supply-chain files, the printed
+`helper_a`/`helper_b`, and `manifest_cmp=0`. Any other difference is a W1″
+stop before step 6b.
+
+### REV_S3 value re-pins
+
+Every value comes from W1″'s B.2 and C.2. As in #567, each is re-read from
+W1″'s Mac build directory, read-only. The PR does not merge before the W1″
+report records C.2 as passed. `test_m5_lab02_install.py` reads that report: it
+must have no `TBD`, and it must name the C.2 stage
+`/opt/agents-cloud-lab/release-m3-<REV_S3_8>-<DAY1>`.
+
+**G3 tool constants.** These live in `scripts/lab/m5_lab02_install.py`, in the
+block from `PLACEHOLDER` to `GUEST_AGENT_SHA` and nothing else:
+- `RELEASE_VERSION` = `v0.0.0-lab+m5.<REV_S3_8>`;
+- `RELEASE_DIR_NAME` = `release-m3-<REV_S3_8>-<DAY1>`;
+- `RELEASE_ARCHIVE_SHA`, `RELEASE_MANIFEST_SHA`, `RELEASE_COMPANION_SHA`
+  (= `bin/vmctl`) and `RELEASE_KEY_ID` (W1″'s disposable A3 key);
+- `RELEASE_PINS`: `bin/control-plane`, `bin/vmctl`, and `bin/node-agent` =
+  `HELPER_A3`. The unit and sysusers rows stay `6178afe7…` and `648519ac…`:
+  `internal/serviceinstall` has no non-test change since `49a1a075`, and the
+  delta confirms it.
+- `GUEST_AGENT_SHA`, `CANDIDATE_NAME` and `CANDIDATE_PINS` stay unchanged if
+  the candidate is reused.
+
+**Install test** (`test_m5_lab02_install.py`, only its pins section changes):
+- `AUDIT` points to `m5-helper-pair-audit-rev-s3.md` and its new hash. Its A3
+  rows equal the pins.
+- A3's signed manifest is checked verbatim in the W1″ report's appendix.
+- The W1″ report tables bind the values.
+- The first pair (`ee2eec9e…`, frozen copy `install-m5-20261121`) stays
+  history.
+- The A2 values live on in the frozen copy `install-m5-20261122`.
+
+**`TestM5InstallInputsAreFrozen`** (`internal/m3teardown/m5_testdata_test.go`)
+compares the live tool with `CurrentM5`'s copy (`install-m5-20261122`)
+strictly, byte for byte, so this re-pin breaks it. The PR relaxes it, as #567
+did: until step 9 moves `CurrentM5`, a difference is allowed only inside the
+two release-pin regions (values and comments only in the tool's block).
+Step 9 makes it strict again against `install-m5-<DAY2>`. This is a test-only
+change, so the r4 binary does not change.
+
+**Dependent values for W2″–W6** (wherever the runbook shows a placeholder or
+a W2′ value):
+
+| Where | Placeholder or name | REV_S3 value |
+| --- | --- | --- |
+| D.1–D.6 (G3) | `TOOL_SHA`, `TOOL8`, `S` | the G3 tool's row after the pins PR; `S=/opt/agents-cloud-lab/m5-install-<TOOL8>-<DAY2>`. `a2f00b25…` stays r4 history (`InstallM520261122`) and is never sent again |
+| Mac variables (every window) | `RA`, `V` | `RA=~/.local/share/agents-cloud-tools/m3-release-<REV_S3_8>-<DAY1>`, `V=$RA/tools/vmctl-darwin`, with the hash from the W1″ report. `7fd838b7…` (REV_S2) is never used again |
+| G14 chain configuration | `vmctl_sha256` | the new `V` |
+| D.6, F.0, F.4, F.5 (`NODE_SHA`), H.1, H.4, I.1 | `HELPER_A`, `<HELPER_A>` | `HELPER_A3` |
+| F.0 → every delivery before the handoff; H.4 | `NODE_UNIT_A`; policy A | W2″'s and W3″'s values (F.0's `node_unit_sha256`, W2″'s `$I/artifact-policy-register.json`) |
+| G7 delivery wrapper, handoff tool | `DT`, `HT` | unchanged: `ec0c3532…`, `407fc408…` |
+| H.1 `handoff-stage.sh` | `REL_T`, `DAY_T`, `HELPER_A`, `HELPER_B` | `<REV_T3_8>`, `<DAY1>`, `HELPER_A3`, `HELPER_B3`; release B3's node-agent is `/opt/agents-cloud-lab/release-m3-<REV_T3_8>-<DAY1>/extracted/bin/node-agent` |
+| I.1 policy | `source_helper_sha256`, `target_helper_sha256`, `audit_evidence_sha256` | `HELPER_A3`, `HELPER_B3`, the REV_S3 audit's hash |
+| H.2–H.4, the G14 driver (I.2–I.5), K deliveries | `HELPER_B`, `NODE_UNIT_B` | `HELPER_B3`; `NODE_UNIT_B` from W4″'s H.1 |
+| G14 driver embedded pins | `DELIVER_SHA256`, `OBSERVE_QUALIFICATION_SHA256` | `7e20b288…` unchanged; `OBSERVE_QUALIFICATION_SHA256` = the new G5 row |
+| Named journal lines ([W4–W6](#journal-lines-named-for-w4w6)) | `RESUME_OP`, `SOURCE_OP`, W3′'s last resume event `16:39:38.58Z` | W3″'s resume op, source owner and last helper resume event |
+| G16 minimal payloads, candidate | `CANDIDATE`, `AGENT` | unchanged if reused; otherwise B.3's |
+
+**The pins PR** (after the re-pin PR merges) fills, from the merged bytes:
+- the two G3 rows (the tool's row is the new `TOOL_SHA`);
+- the G5 rows of step 1b (`observe-qualification.sh`, its test, the README);
+- the G14 driver row and its test row;
+- `G11B_FILES`, with the merges named;
+- `AWAITING_PINS`, emptied.
+
+The G3 tool and the driver are Python files sealed by their hash, so nothing
+is built twice.
+
+### REV_S3 G5 change: the preflight digest print
+
+**What is missing.** No observer prints the preflight digest today:
+- `observe-qualification.sh` prints each capture's root and lane helper,
+  envelope presence, boot and lane generation, but not
+  `root.preflight_policy_sha256` or `lane.preflight_policy_sha256`;
+- the CP rows hold only the generation hash;
+- `observe-ownership.sh` prints the manifest's `node_generation_sha256`, a
+  hash over the whole lane.
+
+The design note says the same (§2.5, "What is not covered"). Without a
+print, the first place that can see a digest mismatch is I.2's 409, which is
+what W5 hit. Step 1b is therefore this change:
+
+1. **`observe-qualification.sh`** (G5). Read-only, bounded and
+   pattern-checked like its other values. Every existing line stays
+   byte-identical in format, so the driver's and the tests' parsers do not
+   change.
+   - After each capture's `  lane_generation=…` line, a new continuation
+     line: `  root_preflight=<64 hex|none|invalid> lane_preflight=<64 hex|none|invalid> preflight_root_equals_lane=yes|no`.
+     The values come from the capture's `root` and `lane` objects; `none`
+     means the key is absent.
+   - After the capture list, one summary line over the printed captures:
+     `preflight_digests distinct=<n> newest_accepted_lane=<64 hex|none>`.
+     `n` counts the distinct `lane_preflight` values among readable captures.
+   - With `CHECKPOINT`, after the `source_challenge_id=` line:
+     `source_preflight=<64 hex|none|invalid>`, the selected source capture's
+     lane value. It is `none` when no source is selected.
+2. **Recommended in the same PR:** a node exit print in
+   `observe-runtime.sh` (G5). It serves M-B route 1 and the
+   [node unit failure](#node-unit-failure-during-a-window) diagnosis. One new
+   section, `===NODE-EXIT`, prints:
+   - the node unit's `ActiveState`/`SubState`, `Result`, `NRestarts`,
+     `ExecMainCode`/`ExecMainStatus`, `ExecMainStartTimestamp` and
+     `ExecMainExitTimestamp`;
+   - the last 40 lines of `journalctl -u agents-cloud-node.service -b -p warning`;
+   - with `SINCE`/`UNTIL`, the window around a failure.
+
+   Each journal line is truncated, and any 64-hex or longer base64 run is
+   masked unless it matches the ID and hash patterns the payload already
+   prints. If the review prefers, this is its own PR. M-B route 1 needs it
+   first.
+3. **`m5_transition_chain.py`.** Only `OBSERVE_QUALIFICATION_SHA256` changes,
+   to the new bytes, and `test_m5_transition_chain.py`'s pin test follows it.
+   If `scripts/lab/testdata/m5_chain_fakes/` embeds `observe-qualification.sh`
+   output, it gains the new lines. The driver checks none of the new fields;
+   the operator does, below.
+4. **Tests** (`test_m5_lab02_observe.py`):
+   - captures with equal, different, absent and malformed digests;
+   - `distinct` with 1 and 2 values;
+   - a selected source with and without the key;
+   - golden output of every existing line unchanged;
+   - the README row.
+5. **Pins** with step 6b's pins PR (`AWAITING_PINS` until then). It is
+   required before **W3″** (E.4 records the source digest), and in any case
+   before W4″.
+
+### W5″ precondition: preflight digest equality before I.2
+
+**Where it is checked.** A read-only check, in three places:
+
+| Place | When | Output | Rule |
+| --- | --- | --- | --- |
+| W3″ E.4 | the source is suspended | `"$E/qual-e4"` | record `source_preflight`. Pass: 64 hex, `preflight_root_equals_lane=yes` on every capture, `distinct=1` |
+| W4″ H.3 | the first B3 capture is accepted | H.3's hand-run, with `CHECKPOINT=<C> OWNER=<O>` added | the rule below. This is the earliest point a handoff defect can show |
+| W5″ before I.2 | just before the G14 driver's `run` | the capture-store check's hand-run `"$E/qual-i2"`, `"${OQ[@]}" CHECKPOINT=<C> OWNER=<O>` | the rule below |
+
+**Pass** (W4″ H.3 and W5″ before I.2):
+- every printed capture's `preflight_root_equals_lane=yes`;
+- `source_preflight` is 64 hex and equals `newest_accepted_lane`, which is a
+  B3 capture: its `root_helper` and `lane_helper` are `HELPER_B3`;
+- `preflight_digests distinct=1`. The A3 and B3 captures share one digest:
+  same boot, no remount, and the handoff's re-pin is self on both sides;
+- W5″ only: the value equals the one W3″ E.4 recorded.
+
+**After the run.** The driver's own S1 output
+(`$E/chain/<run>/qga/observe-qualification/output.txt`) is checked the same
+way and recorded. A difference there is reported. It is not retroactively a
+stop, because I.2 has then already answered.
+
+Anything else is a stop before the step (stop table, "REV_S3 preflight
+digest" row). Nothing is sent and nothing settles: no I.1 approval after
+H.3, and no chain before I.2. Escalate with the output.
+
+Under (b′) a mismatch means one of these:
+- the installed config changed outside the handoff;
+- the handoff's target pin is not B3's self pin;
+- a host field changed (a remount);
+- the helper is not computing v2.
+
+A redelivery or a new chain cannot fix any of them.
+
+**Why this matters.** The capture-store check alone does not prove the pair
+comparable. W5's captures all passed it, and I.2 still refused.
+
+### What carries over from REV_S2
+
+From W1″ to W6, these hold as written. Wherever a value is a W2′ one, it is
+replaced by the W2″/W3″ value of the same name:
+
+| Carried over | Where | REV_S3 note |
+| --- | --- | --- |
+| Condition 1: release bindings in the W1 report | [REV_S2 release bindings](#rev_s2-release-bindings-in-the-w1-report) | the [W1″ table](#w1-release-bindings) |
+| Condition 2: value re-pins | REV_S2 step 7 | [REV_S3 value re-pins](#rev_s3-value-re-pins) |
+| **Condition 3**: node journal rule (#541) | [REV_S2 node journal rule](#rev_s2-node-journal-rule) | unchanged for `REV_S3`/`REV_T3` (the G12 delta confirms that the typed lookup did not change). A `helper probe rejected` line for the source owner while merely suspended is a stop; once a resume claimed the capture, it is recorded |
+| **Condition 4**: capture-store check before F.4 and before I.2/I.5 | [REV_S2 capture-store check](#rev_s2-capture-store-check) | unchanged, and now joined by the digest check above |
+| Condition 5: time bound | [REV_S2 time bound](#rev_s2-time-bound) | replaced by the [REV_S3 time bound](#rev_s3-time-bound) |
+| **#572**: start-up disposal line | [W2′ start-up disposal line](#w2-start-up-disposal-line) | W2″'s D.8 tail may show it once, and it has no durable effect. From W3″ on, the two-line and re-read rule applies |
+| **#576**: journal lines named for W4–W6, H.2 "nothing pending", the daemon-versus-wrapper pass rule for F.4/F.5, and no CLI failure ever passing at I.2/I.3/I.5/K.2/K.3 | [delivery revision](#delivery-revision-before-w4-22-november-node-daemon-workers-and-the-wrapper) | `RESUME_OP`, `SOURCE_OP` and the `fleet_source`/`busy` cutoff time are W3″'s |
+| **F.3 clear gate** (#537) | [F.3 clear gate](#f3-clear-gate) | unchanged: the two-owner drain and stop/delete rules, rows G, G′, L and R |
+| A, A.G drain, A.P (before W2″ and W3″), the `OQ` STATE/DB rule, the tunnel per window | [Phases](#phases) | unchanged. Tunnel names are new: `w3pp`, `w4pp`, `w5pp` |
+| **A.1**, including the 30-minute rule after a reboot or a thermal event, and the clamshell rule | [fresh-cycle A.1](m3-lab02-fresh-cycle.md#a1-mac-power-state), [gates](#gates-that-still-apply) | [window hygiene](#window-hygiene-for-w1w6) |
+| **Colima light during lab windows** | new here | [window hygiene](#window-hygiene-for-w1w6) |
+
+### Window hygiene for W1″–W6
+
+**A.1 after a reboot or a thermal event.** M-B attempt 1 is the reason: a
+Thermal Emergency Sleep and reboot at 12:44:34–12:45:09Z, 6 s after the gate
+closed.
+- **Pass condition.** A.1 passes only if both of these are more than 30
+  minutes old:
+  - the newest `Sleep`/`DarkWake`/`Wake` line in `pmset -g log` (any reason,
+    including `Thermal Emergency Sleep`);
+  - the boot, `sysctl -n kern.boottime`.
+- **A reboot or thermal sleep inside a window** is the brief's "Mac slept":
+  - stop at a safe point;
+  - send nothing irreversible before boot + 30 min and a full A.1;
+  - restart `caffeinate` with a new bound;
+  - record it as a deviation.
+- **After a reboot,** restore the gate file with the window's original
+  `closed …` line. Re-check that `K`, the window helpers and the evidence are
+  under `~/.local/share/agents-cloud-tools/`, never under `/private/tmp`
+  (a reboot empties `/private/tmp`). Any delegate's orphaned lab-host
+  containers are removed by their owner, never by the window operator; the
+  window waits for the A.G drain.
+- **The lid stays open on AC** for every window. The clamshell rule of
+  [gates](#gates-that-still-apply) is kept as written.
+
+**Colima light during lab windows.** The thermal reboot came with Colima at
+about 119% CPU from another delegate's container, while Spotlight
+reindexed. While the lab gate reads `closed`:
+- the Mac's Colima runs nothing but the window's own short containers (the
+  parent comparison, and an r4 or tool build the step needs). No test suites,
+  no builds and no other delegate's containers;
+- builds a window needs are done before the window (W1″'s B.2 is the
+  exception: it is the window's own work, and it runs before C.2's lab
+  sends);
+- delegates run suites on the lab-host runner only while the gate is
+  `open`. With the gate `closed`, they queue their runs and do not move them
+  to Colima;
+- A.1 also records `docker ps` on Colima, the load averages
+  (`sysctl -n vm.loadavg`) and the top three processes by CPU. If a
+  non-window container runs, or the 1-minute load is above `hw.ncpu`, A.1
+  waits until it clears. Any of these inside the window is recorded.
+
+### Node unit failure during a window
+
+This closes M-B attempt 1's gap. Its stop row did not name the node unit
+state, and no row gave a route.
+
+**When it applies.** In any window from M-B attempt 2 to W6, and in any
+observation, `agents-cloud-node.service` is one of:
+- not `active/running`;
+- `failed/failed` (M-B's form: `NRestarts=6` after a crash loop);
+- `NRestarts` higher than in the previous observation in the same install.
+
+There are two expected exceptions:
+- the revoked exit after M5-H7: `inactive/dead`, exit 77 or collected,
+  `NRestarts=0`, `revoked.json`;
+- the restarts that H.2 itself performs.
+
+**What to do:**
+- **Stop before the next step.** Send no further mutating payload.
+- **Do not revoke.** M5-H7 is not spent: r4 accepts only a running node, or a
+  revoked one that is `inactive/dead` with `NRestarts=0` and `revoked.json`
+  (`m5NodeUnitAccepted`, `revokedNodeExit`). A failed agent cannot reach that
+  state.
+- **Do not touch the unit by hand.** No `reset-failed`, `start` or `restart`,
+  and no edit of the unit.
+- **Diagnose read-only.** Take `observe-runtime.sh` (with the node exit
+  print, once pinned) and `observe-qualification.sh "${OQ[@]}"`. Record the
+  unit's `NRestarts`, `Result`, last start, the pending challenge and the CP
+  node state.
+- **The route is the coordinator's decision**, recorded verbatim. The routes
+  are M-B report routes 1–3, or a reinstall; anything that changes lab02
+  needs a reviewed payload.
+- **In W5″ the driver's printed `settlement_row` governs** if the failure is
+  seen during I.2–I.5. A transition step whose node CLI may have run is never
+  resent.
+
+### REV_S3 time bound
+
+- **Capture ceiling.** The 256-capture ceiling does not apply: #554 is in
+  `REV_S3`.
+- **Lane-journal ceiling.** #557 (lane journal and pool retention) is in
+  `REV_S3`. So the REV_S2 lane-journal ceiling (2048 entries, about 10.3 days
+  after D.7) is expected not to apply. The G12 delta states the bound that
+  replaces it, from the code at `<REV_S3>`, and this subsection is then
+  updated.
+- **Until the delta says so,** the REV_S2 bound applies conservatively: W2″
+  through W6 finish within about 10 days of W2″'s D.7. A window that would
+  end later is not started; escalate.
+- **Every window's A still records `captures_total`.** Report it if the count
+  grows without bound across windows.
+
+### Wall time
+
+| Path | Estimate |
+| --- | --- |
+| #587 review and merge (incl. the full hostruntime run) | 0.5 d |
+| Freeze; G12 delta ‖ `REV_T3` + audit; M5-H2 | 0.5 d |
+| W1″ (B.2 at once; C.2 after M-B.7) | 1–1.5 h |
+| Value re-pins + G5 change, pins | 0.5 d |
+| W2″ → W3″ → W4″ → W5″ (step 9 in parallel) | about 1 d of windows (W1′–W5 took about 1 day after the REV_S2 freeze) |
+| W6 pin PR, W6, final purge | 0.5 d |
+| **Critical path** | **about 3–3.5 working days**, if M-B attempt 2, m-b part L and the M-B route finish within the first 1.5 days (in parallel with #587–W1″ B.2) |
+
+M-B is the risk. If its route needs an r4 revision (route 3: review, pins
+and a window), W2″ waits for it and the path grows by about 0.5–1 day.
+
+### Validation of the REV_S3 revision
+
+Docs only. No product code, payload or pin changed. No lab access was used.
+
+**Read** at `f6163f95` (the merge of #588) and at #587's head `f93e0dc7`:
+- this runbook's REV_S2 re-freeze, step 7, step 9, the delivery revision, M-B
+  and the purge sections;
+- the M-B attempt-1 report;
+- the design note;
+- `observe-qualification.sh`, `observe-ownership.sh`, `observe-holds.sh` and
+  `observe-runtime.sh` (none prints `preflight_policy_sha256`);
+- `internal/m3teardown/m5_testdata_test.go`;
+- the non-test import closure of the five release commands.
+
+**Suites** run on this revision (23 November):
+- `scripts/lab/test_m5_*.py` under `/usr/bin/python3 -I` (with `scripts/lab`
+  on `sys.path`): every suite `OK`. The skips are the usual environment
+  skips: `delivery_systemd` 9, `g10_pins` 1, `lab02_fault` 2,
+  `lab02_teardown` 2.
+- `test_m5_lab02_install.py` under `python3.11 -I`: 71 tests, `OK`.
+- `go test -count=1 -v -run TestM5 ./internal/m3teardown/` on the guarded
+  lab-host runner (`golang:1.27.3`, PostgreSQL 16 on tmpfs, gate `open`):
+  84 pass, 0 fail, 0 skip.
