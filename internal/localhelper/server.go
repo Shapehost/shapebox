@@ -67,7 +67,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			return hostruntime.Lookup(ctx, profile, id)
 		}
 		qualificationProfile := profile
-		policy := func(ctx context.Context) (string, error) {
+		policy := func(ctx context.Context, helperSHA256 string) (string, error) {
 			snapshot, e := installer.Observe(ctx, config)
 			if e != nil {
 				return "", e
@@ -75,7 +75,7 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 			if e = installer.ValidateRuntimeWorkspace(snapshot, qualificationProfile.Workspace); e != nil {
 				return "", e
 			}
-			return preflightPolicy(config, snapshot)
+			return preflightPolicy(config, snapshot, helperSHA256)
 		}
 		// Every generation consumer (the public observation, runtime requests and
 		// reboot preparation) shares this one coalescer. A caller only receives
