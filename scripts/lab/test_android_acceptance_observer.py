@@ -134,6 +134,49 @@ class ObserverTests(unittest.TestCase):
             clean = observer.leaks(empty, [OP], proc=Path(empty), cgroups=Path(empty), netns=Path(empty), listeners='')
         self.assertFalse(any(clean.values()))
 
+    def test_leaks_ignore_observer_lineage_and_unowned_mentions(self):
+        """TST-001: the observer, its ssh/sudo ancestors and any other process
+        that merely mentions an operation ID are not runtime leaks."""
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            proc, empty = root / 'proc', root / 'empty'
+            empty.mkdir()
+            other = 'c' * 32
+            helper = '0::/system.slice/agents-cloud-helper.service/persistent/'
+
+            def scan(ops, pid):
+                with patch.object(observer.os, 'getpid', return_value=pid):
+                    found = observer.leaks(str(root / 'ws'), ops, proc=proc, cgroups=empty, netns=empty, listeners='')
+                return sorted(entry.split(' ', 1)[0] for entry in found['live_processes'])
+
+            def process(pid, ppid, argv, cgroup='0::/user.slice/session-1.scope'):
+                (proc / str(pid)).mkdir(parents=True)
+                (proc / str(pid) / 'cmdline').write_bytes(b'\0'.join(a.encode() for a in argv) + b'\0')
+                (proc / str(pid) / 'stat').write_text(f'{pid} ({argv[0][-15:]}) S {ppid} 1 1 0 -1')
+                (proc / str(pid) / 'cgroup').write_text(cgroup + '\n')
+            process(1, 0, ['/sbin/init'])
+            process(50, 1, ['sshd: lab@notty'])
+            process(51, 50, ['bash', '-c', 'sudo /usr/bin/python3 observer.py --workspace /w leaks --operation ' + OP])
+            process(52, 51, ['sudo', '/usr/bin/python3', 'observer.py', 'leaks', '--operation', OP])
+            process(53, 52, ['/usr/bin/python3', 'observer.py', '--workspace', '/w', 'leaks', '--operation', OP])
+            process(60, 1, ['grep', OP, '/var/log/agents-cloud.log'])
+            process(61, 1, ['/usr/bin/vim', '/tmp/notes-' + OP])
+            process(70, 1, ['/firecracker', '--id', OP, '--start-time-us', '1', '--api-sock', '/api.socket'])
+            process(71, 1, ['/usr/local/bin/jailer', '--id', other, '--chroot-base-dir', '/w/fleet/o/persistent-disks/' + other + '/jails'])
+            process(72, 1, ['/usr/bin/firecracker', '--id', 'x' + OP])
+            # The operation as a path component or an --opt=value argument.
+            process(73, 1, ['/w/fleet/o/persistent-disks/' + OP + '/jailer', '--chroot-base-dir', '/w/fleet/o/persistent-disks/' + OP + '/jails'])
+            process(74, 1, ['firecracker', '--id=' + OP])
+            process(80, 1, ['/usr/bin/socat', 'vsock'], helper + OP + '/child')
+            process(81, 1, ['/usr/bin/sleep', '1'], helper + 'd' * 32)
+            self.assertEqual(scan([OP, other], 53), ['70', '71', '73', '74', '80'])
+            self.assertEqual(observer.lineage(proc, 53), {'53', '52', '51', '50', '1'})
+            # Outside the lineage the observer chain is still not a runtime
+            # process: only runtime binaries and the helper cgroup count.
+            self.assertEqual(scan([OP], 999), ['70', '73', '74', '80'])
+            # A process in the lineage is never reported, even a runtime one.
+            self.assertEqual(scan([OP], 70), ['73', '74', '80'])
+
     def test_main_envelope_for_leaks(self):
         with tempfile.TemporaryDirectory() as ws, patch.object(observer.os, 'geteuid', return_value=0), \
                 patch.object(observer, 'leaks', return_value={'live_processes': [], 'work_paths': [], 'cgroups': [], 'namespaces': [], 'host_adb_listeners': []}):

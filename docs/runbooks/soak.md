@@ -52,7 +52,7 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   "think_time": "10s",
   "action_timeout": "15m",
   "poll_interval": "5s",
-  "exec_timeout": "2m",
+  "exec_timeout": "30s",
   "mix": {"create": 3, "stop_start": 3, "delete": 2, "snapshot": 1, "checkpoint_cycle": 2, "storage_pressure": 2},
   "targets": [
     {"name": "control-plane", "url": "http://127.0.0.1:9464/metrics"},
@@ -70,6 +70,9 @@ Strict JSON: unknown fields are rejected. Durations are strings.
   password is held only in memory. Client sessions live in subdirectories of
   `state_directory`, so keep that directory private too.
 - `output_directory` must not already contain a run.
+- `exec_timeout` bounds each guest command. It defaults to `30s`, and the
+  configuration is refused above `30s` because guest exec refuses longer
+  commands.
 - Omitted tolerances use the defaults shown above.
 - Optional `session_argv` and `storage_pressure_argv` replace the guest
   commands. By default, storage pressure overwrites one fixed 256 MiB file per
@@ -168,8 +171,16 @@ soak-harness report --run /var/lib/agents-cloud-soak/runs/2026-11-20 --format js
 
 Leak checks compare each target's **last baseline** sample with its **final**
 sample. The cluster is drained at both points, so anything that grew is a leak.
-A check whose metric a target does not export is omitted for that target, but
-a target without a successful baseline and final sample fails `leak_checks`,
+A series absent from one of the two samples counts as zero there:
+`agents_cloud_operations` exports only non-zero type/status counts, and
+`agents_cloud_http_streams_active` has no series before the first stream, so
+an idle baseline has no `status="pending"` or `status="running"` operation
+series, and work left active at the end still fails. A series cannot vanish
+silently because the exporter failed: refused series raise
+`agents_cloud_metrics_series_refused_total` (checked below) and unreadable
+process or node gauges are exported as NaN, which fails the check. A check
+whose metric is absent from both samples is omitted for that target, but a
+target without a successful baseline and final sample fails `leak_checks`,
 and the run fails `control_plane_accounting` unless some target exports the
 control-plane reservation aggregates at both points.
 

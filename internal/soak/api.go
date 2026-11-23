@@ -291,9 +291,9 @@ func (a *UserAPI) Exec(ctx context.Context, machine string, argv []string, timeo
 	if err != nil {
 		return -1, err
 	}
-	var rec machines.ExecRecord
-	if json.Unmarshal(data, &rec) != nil || rec.ID == "" {
-		return -1, errors.New("invalid exec response")
+	rec, err := decodeExecAdmission(data)
+	if err != nil {
+		return -1, err
 	}
 	for rec.Status == "pending" {
 		select {
@@ -315,6 +315,18 @@ func (a *UserAPI) Exec(ctx context.Context, machine string, argv []string, timeo
 		return -1, errExecFailed
 	}
 	return *rec.Result.ExitCode, nil
+}
+
+// decodeExecAdmission reads the 202 admission envelope
+// {"exec": record, "replayed": bool}; result polls return the bare record.
+func decodeExecAdmission(data json.RawMessage) (machines.ExecRecord, error) {
+	var env struct {
+		Exec *machines.ExecRecord `json:"exec"`
+	}
+	if json.Unmarshal(data, &env) != nil || env.Exec == nil || env.Exec.ID == "" {
+		return machines.ExecRecord{}, errors.New("invalid exec response")
+	}
+	return *env.Exec, nil
 }
 
 func firstNonEmpty(v ...string) string {

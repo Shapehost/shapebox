@@ -24,8 +24,10 @@ refused), and never resubmits a mutation. Each mutation has a fresh run-scoped
 request name. Polls are reads that stop at a deadline. A failed read or a missed
 deadline fails the assertion. Every assertion is recorded in the report, passed or
 failed. After a failed step, the steps that depend on it are recorded as skipped;
-nothing is attempted against unknown state. Teardown always runs, unless
-`--keep-on-failure` is given.
+nothing is attempted against unknown state. A step that stops the run without
+a failed assertion fails as its step name, and a context that ends before every
+step has run fails `run_complete`, so an interrupted run never passes. Teardown
+always runs, unless `--keep-on-failure` is given.
 
 | Step | Assertions (report `id`) |
 |---|---|
@@ -38,7 +40,7 @@ nothing is attempted against unknown state. Teardown always runs, unless
 | Negative checks | `M6-05.raw_{exec,files,terminals,previews}_refused` (403 `raw_android_access_not_offered`), `M6-05.other_project_denied` (a non-member's read and typed action are refused), `M6-05.adb_loopback_only` (observer evidence judged by the product's `androidruntime` parsers: guest listeners exactly 127.0.0.1, exact loopback publication, `INPUT`/`DOCKER-USER` drops, no guest NIC with `lo` present as evidence, runtime network mode exactly `isolated_no_nic`, no host ADB listener), `M6-05.no_public_adb` (TCP connect to every configured external target must fail) |
 | Stop, fork, start | `M6-01.stop`; with the source stopped: `M6-03.snapshot`, `.restore`, `.fork_disclosure`, `.fork_readiness`, `.fork_describe`, `.fork_app_copied` (probe still installed), `.fork_new_boot`, `.fork_container_identity_copied`, `.platform_identity_reset` (machine-id, hostname, and SSH host keys if present, all differ), `.android_identifiers_copied` (ANDROID_ID and ADB keys are equal, as disclosed), `.fork_delete`, `.snapshot_delete`. Then `M6-01.start`, `M6-01.cold_restart_readiness`, `M0-10.cold_new_boot`, `M0-10.cold_package_retained` (durable install survives), `M0-10.cold_relaunch`, and `M0-10.cold.*`: the probe must come back in its initial state, which proves RAM state did not survive the cold boundary. The probe state is then set up again. |
 | N checkpoint cycles | Per cycle: `M0-10.suspend` (checkpoint and machine suspended, with a receipt), `M0-10.resume` (warm v5 `machine.resume` of this cycle's checkpoint, no cold fallback), `M0-10.binder_display_ready` (node stage `ready` on the same guest boot), `M0-10.same_incarnation` (same boot, container and container epoch), `M0-10.adb_loopback_only`, `M0-10.clock` (guest `CLOCK_REALTIME` within tolerance of host time, bracketed), `M0-10.display`, `M0-10.app_state` (tap count and swipe colour preserved, compared by exact pixel-region digest), `M0-10.input_after_resume` (swipe flips colour for the next cycle), `M0-10.collect` (from cycle 2: the previous checkpoint is retired with artifacts and backing removed). The run stops at the first failed cycle. |
-| Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no process, persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
+| Teardown | `teardown.fork_delete`/`teardown.snapshot_delete` (only for leftovers from an interrupted fork step), `teardown.stop`, `teardown.checkpoint_delete` (retained checkpoint retired with a cleanup receipt) or `teardown.delete_admitted`, `teardown.deleted`, `teardown.leaks` (no runtime process (in the operation's helper cgroup, or a `jailer`/`firecracker` naming the operation; the observer and its ancestors are excluded), persistent work path, cgroup, network namespace or host ADB listener for any operation the run observed: each machine's creation operation and every runtime (current) operation seen after create, start and each resume) |
 
 The fork happens while the source is stopped, so only one Android runtime needs
 compute at a time. This keeps the run inside the reviewed managed resource
