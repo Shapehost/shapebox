@@ -628,11 +628,15 @@ func discardSysfs() string {
 // m5Describe is the M5 part of PrintAllowlist.
 func m5Describe() []string {
 	s := m5()
-	return []string{
+	out := []string{
 		fmt.Sprintf("binding: lab filesystem image %s (%d bytes, fully allocated) on %s (data XFS mount %s, device %s), loop %s, label %s, mounted rw,prjquota at %s as mount %s (data-fs receipt; same boot only)", s.Image, s.ImageBytes, s.SharedSource, s.DataMountID, s.DataDevice, s.LoopDevice, s.FSLabel, labMount(), s.LabMountID),
 		m5HandoffDescription(s),
 		fmt.Sprintf("binding: transition lifecycle %+v; G4 fault %s/%s cleared (settled earlier records %v, cleared), project %d absent", s.Transition, s.FaultState, s.FaultCheckpoint, faultSettledNames(s), G4Project),
 	}
+	if l := deadNodeDescription(); l != "" {
+		out = append(out, l)
+	}
+	return out
 }
 
 // pendingFields lists the pending fields in spec order.

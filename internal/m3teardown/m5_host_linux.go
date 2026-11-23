@@ -239,6 +239,19 @@ func (linuxHost) AbandonState(ctx context.Context) (AbandonCP, error) {
 	return s, decodeOne(bytes.TrimSpace(b), &s)
 }
 
+func (linuxHost) DeadNodeState(ctx context.Context) (DeadNodeEvidence, error) {
+	var s DeadNodeEvidence
+	q, err := deadNodeSQL()
+	if err != nil {
+		return s, err
+	}
+	b, err := psql(ctx, DatabaseName, q)
+	if err != nil {
+		return s, err
+	}
+	return s, decodeOne(bytes.TrimSpace(b), &s)
+}
+
 func (linuxHost) WorkspaceDrainedExcept(ctx context.Context, skip []string) error {
 	return serviceinstall.VerifyForwardingWorkspaceDrainedExcept(ctx, skip)
 }

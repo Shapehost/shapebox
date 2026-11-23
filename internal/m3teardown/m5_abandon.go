@@ -164,6 +164,10 @@ type AbandonSpec struct {
 	// Quarantine is the directory at the lab filesystem root that 02q moves
 	// the abandoned fleet entries into.
 	Quarantine string
+	// DeadNode (w5-i2 only, runbook M-B attempt 3) is the dead node unit
+	// form accepted with a CP-only revoke and an expired certificate
+	// (m5_dead_node.go); nil keeps #472's revoked exit as the only form.
+	DeadNode *DeadNodeForm
 }
 
 // handoffRan is whether the shape's installation went through the W4
@@ -559,6 +563,10 @@ var w5Abandon = AbandonSpec{
 		},
 	},
 	Quarantine: "abandoned-w5-i2",
+	// M-B attempt 1 (13:16Z) saw NRestarts=6 (the 10:13Z crash loop's start
+	// limit), attempt 2 NRestarts=5 after route 2's one reset-failed and
+	// start (18:23:16Z); both failed/failed, Result=exit-code, status 1.
+	DeadNode: &DeadNodeForm{MinRestarts: 5, MaxRestarts: 6},
 }
 
 // abandonInstallation is base with the abandoned shape: the shape's G4

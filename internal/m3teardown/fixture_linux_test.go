@@ -153,11 +153,12 @@ func (h *fakeHost) Systemctl(_ context.Context, action, unit string) error {
 		u := h.units[unit]
 		if u.ActiveState == "failed" {
 			u.ActiveState, u.SubState = "inactive", "dead"
-			// Like systemd, reset-failed sets Result back to success and
-			// keeps the main process's exit code and status.
+			// Like systemd, reset-failed sets Result back to success,
+			// clears the restart counter and keeps the main process's exit
+			// code and status.
 			if h.lab != nil {
 				if d, ok := h.lab.details[unit]; ok {
-					d.Result = "success"
+					d.Result, d.NRestarts = "success", 0
 					h.lab.details[unit] = d
 				}
 			}

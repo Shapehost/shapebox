@@ -3149,6 +3149,10 @@ one F.3 row because the I.4 admission is what inserts the transition's resume
    session to stop. Status 1 stays accepted as `recovery-required-abandon`
    (the M-A fallback); the unmodified drain and release A2's `network-recover`
    at 03 judge what is left.
+7. **The dead node form (M-B attempt 3; [route](#m-b-attempt-3-route-r4-dead-node-form-23-november)).**
+   `w5-i2` alone also accepts the node unit dead with a CP-only revoke and an
+   expired certificate, without `revoked.json`; the success path and
+   `w3c-f4` keep #472's form only.
 
 The payloads now name the W2′ stage `/opt/agents-cloud-lab/m5-teardown-20261122`
 and anchors `m5-20261122` (`TestM5PayloadsNameTheStageOnlyOncePinned`; the
@@ -3205,10 +3209,10 @@ and starts again at M-B.1.
 | Step | Action | Pass |
 | --- | --- | --- |
 | M-B.1 | A (every pre-check), A.G drain, `parent-before.json`; read-only `observe-holds.sh MACHINE=83ca84e4…`, `observe-ownership.sh CHECKPOINT=c7fdb796… OWNER=ccd2c3b7…`, `observe-runtime.sh OPERATION=cc7e8370…`, `observe-state.sh` | boot `d7a1d856…`; holds and rows exactly the table (`OPEN-HOLDS` `0 3584 7296 0 0 0`, `TRANSITION-POLICIES` only `b48da138…`, every other transition section empty); `file_sha256=cfe9fd98…`; helper and node on `cc3de14f…`; no VMM. Anything else: stop |
-| M-B.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): operator re-login if expired, `vmctl user node-revoke` for `4f11d9de…` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later), `revoked.json` (#472). **Never revoke twice**: a resumed M-B starts at M-B.2b |
+| M-B.2 | **M5-H7 revoke** ([W6 end-of-run decisions](#w6-end-of-run-decisions-m5-h7-m5-h8-m5-h9)): operator re-login if expired, `vmctl user node-revoke` for `4f11d9de…` once, `vmctl user nodes` | node `Revoked`; the node unit `inactive/dead` (exit 77, or the collected form about 80 s later), `revoked.json` (#472). **Attempt 3:** the agent is dead, so the unit stays `failed/failed` and no `revoked.json` appears; the pass is the CP row `Revoked` in `vmctl user nodes` ([attempt-3 route](#m-b-attempt-3-route-r4-dead-node-form-23-november) A3.2). **Never revoke twice**: a resumed M-B starts at M-B.2b |
 | M-B.2b | **Close the CP tunnel** opened for M-B.2, as M-A.2b: kill the supervisor's PID (`supervisor-exit` in its log), `lsof -nP -iTCP:18443 -sTCP:LISTEN`, then `observe-tunnel-closed.sh` (repeat after about 30 s if `/run/user/999` is still present) | `lsof_exit=1`; 0 established SSH sessions; `/run/user/999` absent. No CP API call follows the revoke |
 | M-B.3 | [M.2](#m2m6-run) staging: `teardown-stage.sh WHAT=dirs` (the new stage `m5-teardown-20261122`), `upload.py` of the pinned binary, `WHAT=binary` | `teardown_r4_stage_dirs_done`; binary pin `OK`, root 0500 single-link |
-| M-B.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w5-i2`, only after M-B.2b passed | the allowlist names `ABANDON w5-i2`, the handoff stage and the backups; the plan JSON has `m5.handoff_changes` (3), `m5.abandon.control_plane_open_rows` equal to the table, `drain_exempted_workspace_paths` the three entries, `accepted_special_files` only below `…/persistent-disks/ccd2c3b7…/jails/firecracker/ccd2c3b7…/root/`, `verified_not_copied` only the owner's guest images, `m5.transition` the counts, and `m5.revoked_node_exit` `exit-77` or `collected`. A refusal prints the differing value: stop, never edit lab02 to fit |
+| M-B.4 | `teardown-run.sh ACTION=plan REVOCATION=revoked DATABASE=drop ABANDON=w5-i2`, only after M-B.2b passed | the allowlist names `ABANDON w5-i2`, the handoff stage and the backups; the plan JSON has `m5.handoff_changes` (3), `m5.abandon.control_plane_open_rows` equal to the table, `drain_exempted_workspace_paths` the three entries, `accepted_special_files` only below `…/persistent-disks/ccd2c3b7…/jails/firecracker/ccd2c3b7…/root/`, `verified_not_copied` only the owner's guest images, `m5.transition` the counts, and `m5.revoked_node_exit` `exit-77` or `collected` (attempt 3: `dead-certificate-expired` with `m5.dead_node` as A3.5 lists, `m5.revoked_marker` false). A refusal prints the differing value: stop, never edit lab02 to fit |
 | M-B.5 | M5-H6(h) for the abandon apply: the coordinator names `manifest_sha256` | written go-ahead |
 | M-B.6 | `teardown-run.sh ACTION=apply MANIFEST_SHA=… ABANDON=w5-i2` | receipt: `m5.abandon.moved` the three renames, `m5.helper_close` `clean` (or `recovery-required-abandon`), `m5.handoff` the three changes, `lab_fs_unmounted`/`loop_detached`/`image_removed` true, freed bytes ≥ image − 256 MiB, database dropped after the dump |
 | M-B.7 | M.6 `teardown-observe.sh` (read-only), `parent-after.json`, parent compare, close | `absent_failures=0` (the install, delivery and handoff stages gone from `/opt/agents-cloud-lab`); the `m5-20261122` anchors root 0700 with `lab-fs` listing `abandoned-w5-i2`; the dump readable; parent comparison equal |
@@ -3220,6 +3224,11 @@ and starts again at M-B.1.
 | M-B.1 differs (a new policy, a preparation, a capture-store change the observers name, the ownership file) | nothing changed | stop and report; a new row means someone acted on the install: escalate |
 | M-B.4 refuses on the policy (`expired` false) | nothing changed | wait until after 12:56:04Z and resend the identical plan once |
 | M-B.4 refuses on the delivery stage | nothing changed | report the printed path; a binding fix is a reviewed PR and a new pins PR, never a lab02 edit; the next attempt restages with `WHAT=replace` |
+| Attempt 3: the node unit is not exactly the dead form (M-B.1 shows it `active`, `activating`, `inactive/dead`, with a process, or M-B.4 refuses "not in the dead form": `Result` not `exit-code`, a signal, status not 1, `NRestarts` outside 5..6, no exec record) | before A3.2: nothing changed; after it: the node revoked | stop. Before A3.2, **do not revoke**. Never `reset-failed`, `start` or edit the unit to fit. Escalate |
+| Attempt 3: M-B.4 refuses "has not expired" (the node's `cert_not_after` or any issued certificate after the database clock) | node revoked | stop and escalate: something issued or extended a certificate. Never resend the revoke |
+| Attempt 3: the revoke is not visible in PostgreSQL (`vmctl user nodes` not `Revoked`, or M-B.4 refuses "not revoked … revoked_at not set") | revoke sent once | stop. **Never revoke a second time**; report the `node-revoke.json` and `nodes-revoked.json` and escalate |
+| Attempt 3: M-B.4 refuses "an open certificate recovery ticket" | node revoked | stop and escalate (nothing in M-B issues one) |
+| Attempt 3: apply refuses "the dead node unit changed since plan" or "dead node evidence changed since plan" | the steps journaled before it | stop; never rerun apply until the coordinator decides; report the printed unit fields and evidence |
 | 02 helper close unaccepted, 02q, 03, later steps | as M-A | as M-A |
 
 **Evidence kept:** the W3′, W4, W5 and M-B evidence directories on the Mac;
@@ -3270,6 +3279,85 @@ Python 3.9):
 Code mutations: 44 run, 44 killed (two survivors of the first pass, the
 receipt's output-record arity and a constant `expired`, were killed by the
 added tests).
+
+#### M-B attempt-3 route (r4 dead node form, 23 November)
+
+**Coordinator decision (23 November, under the user's 2026-11-22
+delegation; abandon teardown is on-runbook tooling, no product change).**
+Attempts 1 ([#588](../reports/m5-lab02-mb-2026-11-23.md)) and 2 (PR #605,
+`docs/reports/m5-lab02-mb2-2026-11-23.md`) stopped because the node agent is
+dead: the unit is `failed/failed` (`NRestarts` 6, then 5) and cannot be
+restarted, because its 1-hour node certificate (`internal/nodepki/pki.go:194`)
+expired while it was down ("node agent failed: untrusted issued
+certificate"). A revoke can never reach the agent, so #472's exit 77 and
+`revoked.json` can never appear. For `--abandon w5-i2` only, r4 now accepts
+the node unit in exactly this dead form (`AbandonSpec.DeadNode`,
+`internal/m3teardown/m5_dead_node.go`):
+
+| Bound | Value |
+| --- | --- |
+| unit | `ActiveState=failed`, `SubState=failed`, `MainPID=0` |
+| exit record (`systemctl show`) | `Result=exit-code`, `ExecMainCode=1` (exited, never a signal), `ExecMainStatus=1`, `NRestarts` 5..6 (attempt 1: 6, attempt 2: 5), `ExecMainPID` and `ExecMainStartTimestampMonotonic` non-zero (the exec record held, not the collected form) |
+| revoke | `--revocation revoked`: r3's snapshot shows the node `Revoked`, and r4's own read-only snapshot of the node row (`deadNodeQuery`) has `revoked_at` set. M5-H7 is a **CP-only** revoke that no agent acknowledges |
+| the agent cannot run | in the same snapshot, the row's `cert_not_after` and **every** `node_certificates` row of the node (enrollment, rotation and recovery all insert there) are at or before PostgreSQL's `clock_timestamp()`, the current certificate is among them, and no certificate recovery ticket is unconsumed and unexpired. A revoked node is issued no new certificate (`enrollment` `recoveryNode` and `Rotate` refuse it) |
+| marker | no `revoked.json` is required |
+
+**Plan** records the unit fields, the exit record, the accepted restart range
+and the CP evidence (with its read time) as `m5.dead_node`, sets
+`m5.revoked_node_exit` to `dead-certificate-expired` and `m5.revoked_marker`
+false. **Apply re-checks before every changing step** (`deadNodeGuard`, in
+`guardStep` and before the receipt):
+- the unit: until 01's intent, exactly the planned dead form and exit record
+  (never started, restarted or reset since plan); once 01 began, the planned
+  form or the form r4's own stop and `reset-failed` leave (`inactive/dead`,
+  `Result=success`, `NRestarts=0`, the planned exec record kept or none at
+  all); after 01, only that reset form;
+- the CP evidence: equal to the plan except its read time (`revoked_at`
+  still set, every certificate still expired, no new certificate or ticket),
+  at every step while the database exists, that is, until 08's drop intent
+  (07 dumped it first).
+
+r4 then stops (a no-op on a failed unit), resets, disables and removes the
+node unit as for any failed node (01, `verifyServiceGone`). Every other r4
+rule is unchanged: the success path and `w3c-f4` refuse the dead form, and
+`w5-i2`'s #472 form still plans as before. The r4 binary changes, so
+**`TEARDOWN_SHA` needs a new pins PR after this PR merges** (built twice from
+the merge as [M-B.0](#m-b0-before-the-window-no-lab-access) step 1); no M-B
+step stages r4 before it merges.
+
+**Route 2 (R2–R4) was tried and failed** in attempt 2: `node-unit-restart.sh`
+was sent once (18:22:34Z), `verdict=fail`, `ended=gate-lost`. It is spent and
+never resent; certificate recovery before the revoke is not taken (the
+revoke below makes it impossible).
+
+| # | Action | Pass |
+| --- | --- | --- |
+| A3.0 | Before the window: this PR and its pins PR merged; M-B.0 items 2–4 hold | `TEARDOWN_SHA` = the pins PR's value |
+| A3.1 | M-B.1 unchanged | as M-B.1, with the node unit `failed/failed`, no process, `NRestarts` 5 (attempt 2's close) or 6, last start 18:23:16Z. Anything else: stop, **no revoke** |
+| A3.2 | M-B.2: **M5-H7 revoke once via the CP** (`vmctl user node-revoke --node 4f11d9de8b85b2f0cf620a6014facd66 --confirm 4f11d9de8b85b2f0cf620a6014facd66`), then `vmctl user nodes` | the node `Revoked`. The unit stays `failed/failed` (no agent receives the revoke); no `revoked.json`. Never revoke twice |
+| A3.3 | M-B.2b tunnel close | as M-B.2b |
+| A3.4 | M-B.3 restage (`WHAT=dirs`, upload, `WHAT=binary`) | as M-B.3 |
+| A3.5 | M-B.4 plan | as M-B.4, with `m5.revoked_node_exit` `dead-certificate-expired`, `m5.revoked_marker` false, and `m5.dead_node`: `failed`/`failed`, `main_pid` 0, `unit_detail` (`exit-code`, code 1, status 1, `n_restarts` 5 or 6, the exec PID and start), `accepted_n_restarts` `[5,6]`, `control_plane_evidence` with `state` `Revoked`, `revoked_at` set, `cert_not_after` before `read_at`, every certificate `expired` true, `certificates_unexpired` 0, `certificate_recoveries_open` 0. The report records these values |
+| A3.6 | M-B.5–M-B.7 | as M-B; the receipt's `m5.dead_node` equals the plan's and `m5.revoked_marker` is false |
+
+Stops: the M-B stops above, including the attempt-3 rows.
+
+Tests (`internal/m3teardown`, `cmd/lab-m5-teardown`, with `-tags integration`
+on a migrated PostgreSQL 16, lab-host runner): the dead form plans and applies
+end to end on the W5 fixture (no `revoked.json`; the evidence re-read before
+every changing step until 08's drop intent, never after); every near miss
+refuses (running, `activating`, a failed unit with a process, `inactive/dead`
+after restarts without the marker, the collected form without the marker,
+`Result` `success`/`signal`/`start-limit-hit`/`timeout`, status 0 or 77,
+`NRestarts` 4 or 7, no exec record, an unexpired current or rotated
+certificate, `revoked_at` missing, the CP row not revoked, another node, an
+open recovery ticket, no dead form bound, `--revocation not-reached`); the
+success path and `w3c-f4` refuse the same unit; apply refuses drift before
+any stop, after the node stop and just before the drop; a crash inside 01
+resumes; the manifest applies only under its own binding; the SQL reads the
+migrated schema (a consumed or expired ticket and another node's certificate
+do not count). Code mutations: 33 run, 33 killed (three compile-only kills of
+the first pass were rerun as behavioural mutants and killed).
 
 #### M5-H9 for M-B: the m-b purge binding plan
 
@@ -3832,7 +3920,7 @@ Filled at `7dfe1681` (#556's merge): `lab-m5-purge` built twice from `git archiv
 | J.2/K.1 continuity failed | running transition runtime | no acceptance; still settle through K.1–K.3 |
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
-| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
+| Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`; the one exception is M-B attempt 3's [dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november), `w5-i2` only, A3.2), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
 | W4″ H.3 or W5″ before I.2 (REV_S3): the preflight digest print shows `preflight_root_equals_lane=no`, `preflight_digests distinct` other than 1, `source_preflight` not 64 hex or not equal to `newest_accepted_lane`, or (W5″) a value other than W3″ E.4's ([digest equality](#w5-precondition-preflight-digest-equality-before-i2)) | after H.3: B3 Ready, checkpoint `resume_retryable`; before I.2: the same, plus the I.1 policy; nothing sent for the step | none: stop before the step, approve no I.1 policy (after H.3) and start no chain (before I.2). Escalate with the output: under (b′) the pair would be refused at I.2, I.3 and launch, and no redelivery can change that |
 
 ## Gap list: prerequisite PRs, in order
@@ -6224,6 +6312,12 @@ Route 2 only helps if the agent stays up until `node_revoked`. A crash loop
 with the same cause would end `failed` again, which is why R3 waits for
 deferred heartbeats before the revoke.
 
+**Outcome: tried and failed** (attempt 2, 23 November, PR #605): R3 ended
+`verdict=fail` (`untrusted issued certificate`, the expired 1-hour node
+certificate). R3's payload is spent. Attempt 3 takes the
+[r4 dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november)
+instead.
+
 **Part M timing (step 8b).** The brief asked for m-b's parts L and M before
 W2″. Part L runs before W2″ (step 7). Part M cannot: the M5-H9(c)
 precondition (coordinator, 22 November, applied to M-A) allows an old
@@ -6691,7 +6785,9 @@ There are two expected exceptions:
 - **Do not revoke.** M5-H7 is not spent: r4 accepts only a running node, or a
   revoked one that is `inactive/dead` with `NRestarts=0` and `revoked.json`
   (`m5NodeUnitAccepted`, `revokedNodeExit`). A failed agent cannot reach that
-  state.
+  state. The one exception is M-B attempt 3's
+  [dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november)
+  (`--abandon w5-i2` only), whose A3.2 revokes via the CP once.
 - **Do not touch the unit by hand.** No `reset-failed`, `start` or `restart`,
   and no edit of the unit.
 - **Diagnose read-only.** Take `observe-qualification.sh "${OQ[@]}"`,
