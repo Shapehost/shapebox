@@ -65,7 +65,7 @@ func TestGatewayUnauthenticatedRequestsNeverHoldSlots(t *testing.T) {
 }
 
 // One user or one project cannot occupy the gateway pool; the refusal is a
-// typed 429, releases the just-created attachment and holds no slot.
+// typed 429, creates no attachment (SEC-10) and holds no slot.
 func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 	for _, c := range []struct {
 		scope         streamlimit.Scope
@@ -96,8 +96,8 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 			if w.Code != 429 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error != "preview_capacity" || body.Scope != string(c.scope) || w.Header().Get("Retry-After") == "" {
 				t.Fatal("refusal", w.Code, w.Body.String())
 			}
-			if f.attached != 1 || f.released != 1 {
-				t.Fatal("refused attachment not released", f.attached, f.released)
+			if f.attached != 1 || f.created != 0 || f.released != 0 {
+				t.Fatal("refused request created an attachment", f.attached, f.created, f.released)
 			}
 			if slots, _, _ := g.slots.InUse(); slots != c.hold {
 				t.Fatal("refusal changed pool occupancy", slots)

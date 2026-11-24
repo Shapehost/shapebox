@@ -17,14 +17,21 @@ import (
 )
 
 type fakeAuthority struct {
-	check                        func() error
-	attach                       func() error
-	authorize                    func() error
-	attachToken                  func(token string) error
+	check       func() error
+	attach      func() error
+	authorize   func() error
+	attachToken func(token string) error
+	// commit fails the attachment after admit succeeded (the store's insert or
+	// commit failing); the store then runs admit's release itself.
+	commit func() error
+	// admitAs overrides the owner the store passes to admit.
+	admitAs                      *[2]string
 	mu                           sync.Mutex
 	consumed, attached, released int
-	host                         string
-	a                            machines.PreviewAttachment
+	// created counts durable attachment rows (admit succeeded and committed).
+	created int
+	host    string
+	a       machines.PreviewAttachment
 }
 
 func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host string) (machines.PreviewSession, error) {
@@ -36,7 +43,10 @@ func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host stri
 	}
 	return machines.PreviewSession{Token: "secret-cookie" + strings.TrimPrefix(token, "secret-ticket"), ExpectedHost: host, ExpiresAt: time.Now().Add(time.Minute), UserID: "user-a"}, nil
 }
-func (f *fakeAuthority) AttachPreview(_ context.Context, token, _ string) (machines.PreviewAttachment, error) {
+
+// AttachPreviewAdmitted mirrors the store: authenticate (attached counts every
+// request that reached the authority), then admit, then create the row.
+func (f *fakeAuthority) AttachPreviewAdmitted(_ context.Context, token, _ string, admit machines.PreviewAdmit) (machines.PreviewAttachment, error) {
 	f.mu.Lock()
 	f.attached++
 	f.mu.Unlock()
@@ -50,6 +60,23 @@ func (f *fakeAuthority) AttachPreview(_ context.Context, token, _ string) (machi
 			return machines.PreviewAttachment{}, e
 		}
 	}
+	user, project := f.a.UserID, f.a.Identity.Runtime.ProjectID
+	if f.admitAs != nil {
+		user, project = f.admitAs[0], f.admitAs[1]
+	}
+	release, e := admit(user, project)
+	if e != nil {
+		return machines.PreviewAttachment{}, e
+	}
+	if f.commit != nil {
+		if e := f.commit(); e != nil {
+			release()
+			return machines.PreviewAttachment{}, e
+		}
+	}
+	f.mu.Lock()
+	f.created++
+	f.mu.Unlock()
 	return f.a, nil
 }
 func (f *fakeAuthority) CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error) {
