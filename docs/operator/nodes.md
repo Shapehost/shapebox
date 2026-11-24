@@ -486,7 +486,9 @@ and starts afresh. Fix the control plane first, and do not run
 acceptance, if the control plane has one, from the status request. If that
 copy is malformed too, recovery stops with `invalid persisted qualification
 progress` and leaves its retirement marker, and the agent then reports
-`qualification recovery pending; explicit recovery required`.
+`qualification recovery pending; explicit recovery required` (from the
+release after REV_S3, followed by `(retained receipt not accepted)`, or by
+the expired-challenge reason once the challenge has expired).
 
 Once the control plane answers correctly, what happens depends on the
 challenge, which expires five minutes after issue:
