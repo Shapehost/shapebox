@@ -4172,6 +4172,7 @@ M-A's part L ran with the earlier pin, filled at `7dfe1681` (#556's merge) by #5
 | K.2/K.3 delivery uncertain | collection/cleanup intent | `deliver.sh MODE=recover` after inspection; lookup-first replay of the same operation (a new reviewed `WORK`) |
 | lab02 rebooted after I.4 | root with two generations | escalate; no operator path exists (multi-generation steps 3+) |
 | Any window from M-B attempt 2 to W6: `agents-cloud-node.service` not `active/running` (for example `failed/failed` with `NRestarts=6`, M-B attempt 1), or `NRestarts` higher than at the previous observation of the same install. Not a stop: the revoked exit after M5-H7, or H.2's own restart ([node unit failure](#node-unit-failure-during-a-window)) | as the window left it; the CP node lapses to `Validating` once its qualification expires | none in this runbook: stop before the next step. **Never revoke** (r4 accepts only a running node, or a revoked `inactive/dead` one with `NRestarts=0` and `revoked.json`; the one exception is M-B attempt 3's [dead node form](#m-b-attempt-3-route-r4-dead-node-form-23-november), `w5-i2` only, A3.2), never `reset-failed`, `start` or `restart` by hand. Diagnose read-only (`observe-qualification.sh`, `observe-runtime.sh`, and #594's `node-journal.sh` once pinned) and escalate; the route is the coordinator's decision ([M-B attempt-2 route](#m-b-attempt-2-route-step-0)), and any lab02 change needs a reviewed payload. During I.2–I.5 the driver's `settlement_row` governs |
+| Any window from W2″ to W6 (REV_S3): its A would start later than **W2″'s D.7 + 9 days**, or W6's M5-H7 revoke cannot be sent before D.7 + 9 days ([CP qualification-row ceiling](#rev_s3-time-bound)) | as the previous window left it | none in this runbook: do not start the window; escalate. The coordinator either finishes with W6 at once (if D.7 + 9 days still leaves its revoke time) or abandons the install (revoke, then an r4 abandon form). Past about D.7 + 10.15 days the CP refuses every new challenge (`count >= 1024`, `internal/enrollment/qualification.go:95`) and the node stays `Validating`; a generation change after that (H.2) makes `node-agent run` exit at the node-local archive cap (`internal/nodeclient/recovery.go:259` at `REV_S3`). The bound does not reset at W4″'s handoff |
 | W4″ H.3 or W5″ before I.2 (REV_S3): the preflight digest print shows `preflight_root_equals_lane=no`, `preflight_digests distinct` other than 1, `source_preflight` not 64 hex or not equal to `newest_accepted_lane`, or (W5″) a value other than W3″ E.4's ([digest equality](#w5-precondition-preflight-digest-equality-before-i2)) | after H.3: B3 Ready, checkpoint `resume_retryable`; before I.2: the same, plus the I.1 policy; nothing sent for the step | none: stop before the step, approve no I.1 policy (after H.3) and start no chain (before I.2). Escalate with the output: under (b′) the pair would be refused at I.2, I.3 and launch, and no redelivery can change that |
 
 ## Gap list: prerequisite PRs, in order
@@ -7156,7 +7157,40 @@ There are two expected exceptions:
     deferrals (G12 REV_S3 condition 3).
   - **Tenant allocations** in the shared pool are not pruned. They grow with
     tenant starts, not with time, and W3″–W5″ add a handful.
-- **The rule for W2″–W6.** The 10-day window from D.7 is dropped. Instead:
+- **CP qualification-row ceiling: a time bound for every `REV_S3` install**
+  ([CP qualification row retention](../cp-qualification-row-retention.md),
+  #628). #557 and #577 prune only the helper's stores. Nothing prunes the
+  CP's `node_qualifications` table or the node agent's own
+  `qualification-history` directory, and both are capped at 1,024 per node.
+  - Each renewal adds one CP row and one node-local archive. The M-B cycle
+    was 867.5 s (14 min 10.96 s from acceptance to the next challenge, plus
+    a 16.56 s smoke), about 99.6 rows a day, so the CP cap is reached
+    10.15–10.55 days after the node's first challenge (nominal 10.3 days).
+  - At the CP cap `Challenge` answers 409 `unavailable`
+    (`internal/enrollment/qualification.go:95`). The agent defers, keeps
+    heartbeating and rotating, and the node stays `Validating` for good
+    (retired rows still count).
+  - The node-local archive cap (`internal/nodeclient/recovery.go:259` at
+    `REV_S3`) is a plain error, so `node-agent run` exits 1 and crash-loops
+    until the 1-h certificate expires (the M-B attempt-2 shape). It is
+    normally hit one renewal after the CP cap, at once if the generation
+    changes after the CP cap (H.2), and earlier if any key-only progress was
+    ever archived.
+  - **Bound:** W6's M5-H7 revoke must be sent within **9 days of W2″'s D.7**
+    (D.7 is within minutes of the first challenge). That is at most about
+    910 rows, with 1.15–1.55 days of margin. A window whose A would start
+    later than D.7 + 9 days is not started
+    ([stop table](#settlement-and-stop-table)). W4″'s handoff does not reset
+    the count: the count is per node ID for the node's whole life.
+  - Every later window's A records `d7_plus_9d=<UTC>` (W2″'s D.7 plus 9
+    days) next to the window's start time.
+    The planned path (W2″ to W6 in about 1–2 days of windows) is well inside
+    it; the bound only matters if M5 stalls.
+  - The fix (CP pruning with tombstones plus node-local archive retention,
+    shipped together) is for the release after `REV_S3`; no re-freeze.
+- **The rule for W2″–W6.** The lane-journal 10-day window from D.7 is
+  dropped; the 9-day CP qualification-row bound above replaces it.
+  Instead of the journal window:
   - every window's A records `captures_total`, the `retention_incomplete`
     line and its `retention_event` lines (A.4's `observe-qualification.sh`;
     item 1 of the [G5 change](#rev_s3-g5-change-the-preflight-digest-print)).
@@ -7182,7 +7216,8 @@ There are two expected exceptions:
 
   If the G12 delta finds that the code at `<REV_S3>` differs from this, the
   REV_S2 bound (finish within about 10 days of W2″'s D.7) applies
-  conservatively until this subsection is corrected.
+  conservatively until this subsection is corrected. The 9-day CP
+  qualification-row bound above applies in every case.
 
 ### Wall time
 

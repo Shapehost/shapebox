@@ -233,6 +233,16 @@ The report also contains:
 3. Run the multi-day soak (the plan suggests at least 72h) with storage
    pressure and checkpoint cycles enabled, at a concurrency your capacity
    decision (D-06) allows.
+   **Node age limit** (until the qualification-row retention fix ships; see
+   [CP qualification row retention](../cp-qualification-row-retention.md)):
+   every node the soak uses must be less than about 9 days past its first
+   qualification challenge **when the soak ends**. A node renews about 100
+   times a day, and at 1,024 CP rows it stays `Validating` for good (its
+   node-local archive cap then makes `node-agent run` exit). For a 72-h soak,
+   use nodes enrolled at most about 6 days before the start. An in-place
+   upgrade does not reset the age; only a new enrollment (a new node ID)
+   does. A node that goes `Validating` with `qualification challenge refused
+   by control plane (HTTP 409)` in its journal ends the run as invalid.
 4. Archive the run directory in restricted storage. Track the sanitized
    `report.md` in Git; `events.jsonl` holds operation IDs and stays out of Git.
 5. Plan §17 asks for controller/gateway p99, agent memory growth and GC
