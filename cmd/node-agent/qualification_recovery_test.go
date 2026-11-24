@@ -42,6 +42,9 @@ type renewalAgentCP struct {
 	revoked    bool
 	// refuseChallenge, when set, answers the challenge with this status.
 	refuseChallenge int
+	// acceptance, when set, answers the result with 200 and this body
+	// instead of 409.
+	acceptance map[string]any
 }
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
@@ -106,6 +109,10 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			json.NewEncoder(w).Encode(cp.challenge)
 		case "/v1/nodes/qualification/result":
 			cp.results.Add(1)
+			if cp.acceptance != nil {
+				json.NewEncoder(w).Encode(cp.acceptance)
+				return
+			}
 			w.WriteHeader(409)
 		default:
 			w.WriteHeader(404)

@@ -592,6 +592,11 @@ func run(args []string) error {
 		if nodeclient.QualificationChallengeMalformed(err) {
 			fmt.Fprintln(os.Stderr, "Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
 		}
+		// Likewise for a result reply that could not be retained as the
+		// acceptance: the next heartbeat re-sends the same retained receipt.
+		if nodeclient.QualificationAcceptanceMalformed(err) {
+			fmt.Fprintln(os.Stderr, "Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat:", errors.Unwrap(err))
+		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil
 		}

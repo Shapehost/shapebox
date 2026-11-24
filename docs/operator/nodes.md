@@ -271,12 +271,13 @@ expired-challenge state.
 
 ### Other qualification states that keep the agent up
 
-Three more qualification outcomes used to make `node-agent run` exit 1 at
-every start until systemd's start limit stopped the unit. The third, a
-malformed challenge, is fixed only in the release after REV_S3. They now keep the agent
+Four more qualification outcomes used to make `node-agent run` exit 1 at
+every start until systemd's start limit stopped the unit. The last two, a
+malformed challenge and a malformed acceptance, are fixed only in the release
+after REV_S3. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
-is set), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
+is set; for a malformed acceptance, see the exception below), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
 still stops with exit 77 and `revoked.json` on a revocation, including one
 answered to the qualification request itself. None of these states launches
 new qualification work. A one-shot `node-agent heartbeat` logs the reason line,
@@ -373,15 +374,16 @@ release after REV_S3). The first log line above is followed by:
 Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat: qualification challenge from control plane not retained: <reason>
 ```
 
-The reason is one of `reply undecodable`, `invalid challenge ID`, `names
-another node`, `invalid epoch`, `names another host generation` or `invalid
-validity window` (issue time missing, expiry not after issue, or more than six
-minutes after it). The node checks the reply with the same rule it applies to
+The reason is one of `reply undecodable`, `reply over 64 KiB`, `invalid
+challenge ID`, `names another node`, `invalid epoch`, `names another host
+generation` or `invalid validity window` (issue time missing, expiry not after
+issue, or more than six minutes after it). The node checks the reply with the same rule it applies to
 stored progress, before it stores anything, so it never accepts such a
 challenge: its progress keeps only the request key, and no smoke runs. A
 released control plane does not send such a reply, so this line means a
-control-plane defect, or, for `reply undecodable`, something between the node
-and the control plane answering 200 itself. Investigate it there.
+control-plane defect, or, for `reply undecodable` or `reply over 64 KiB`,
+something between the node and the control plane answering 200 itself.
+Investigate it there.
 
 The agent repeats the same request key at each heartbeat and after a restart,
 as for a refused challenge. A host generation change archives the key-only
@@ -403,6 +405,53 @@ had issued a challenge for the key:
   above: stop the unit and run `qualification-recover`. The next start
   qualifies with a new key.
 
+**The control plane sent an acceptance the node cannot retain** (from the
+release after REV_S3). The first log line above is followed by:
+
+```
+Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat: qualification acceptance of challenge <challenge ID> from control plane not retained: <reason>
+```
+
+The reason is one of `reply undecodable`, `reply over 64 KiB`, `names another
+challenge`, `names another epoch`, `names another host generation`, `names
+another receipt`, `invalid scope`, `claims readiness` or `invalid validity
+window` (acceptance time missing, `valid_until` not after it, or more than 16
+minutes after it).
+The node checks the reply of the result request with the same rule it applies
+to stored progress, before it stores anything, so it is never qualified on
+such a reply: its progress keeps the challenge and the receipt without an
+acceptance, no `valid_until` is set in its state and no new smoke runs. The
+control plane's own record is separate. If the control plane itself stored the
+acceptance before it sent the bad reply, `vmctl user nodes …` can show the
+node `Ready` (given an approved artifact policy) until that acceptance's
+`valid_until`, 15 minutes after it was accepted, and the control plane may
+place machines on it in that time. A
+re-sent receipt gets the same stored acceptance back and does not extend it,
+so the node then returns to `Validating`. A released control plane does not
+send such a reply, so this line means a control-plane defect,
+or, for `reply undecodable` or `reply over 64 KiB`, something between the node
+and the control plane answering 200 itself. Investigate it there.
+
+The agent re-sends the same retained receipt at each heartbeat and after a
+restart, as for a refused result. A host generation change archives the
+attempt, with its receipt and without an acceptance, as `generation_changed`
+and starts afresh. Fix the control plane first, and do not run
+`qualification-recover` while the reply is still malformed. Recovery takes the
+acceptance, if the control plane has one, from the status request. If that
+copy is malformed too, recovery stops with `invalid persisted qualification
+progress` and leaves its retirement marker, and the agent then reports
+`qualification recovery pending; explicit recovery required`.
+
+Once the control plane answers correctly, what happens depends on the
+challenge, which expires five minutes after issue:
+- **The challenge is still unexpired:** the agent records the acceptance for
+  the same challenge and receipt by itself.
+- **The challenge expired**, as it does when the fix takes longer: the agent
+  stops sending the receipt, and the malformed line is replaced by the
+  expired-challenge state above (`qualification challenge expired; retained
+  progress requires recovery`). Stop the unit and run `qualification-recover`.
+  It retires the attempt, and the next start qualifies with a new key.
+
 **Releases before these changes** exit 1 in these states, at every restart, until
 the start limit:
 - for a refusal, with `node agent failed: control-plane request failed`;
@@ -413,7 +462,16 @@ the start limit:
 - for a malformed challenge (REV_S3 too), with `node agent failed: invalid
   persisted qualification progress`. If the same process saved any other state
   after that, the malformed challenge is stored, and every later start fails
-  with the same message while it opens the state, before its first heartbeat.
+  with the same message while it opens the state, before its first heartbeat;
+- for a malformed acceptance (REV_S3 too), with `node agent failed: invalid
+  persisted qualification progress`, or `node agent failed: invalid
+  control-plane response` if the reply does not decode. In REV_S3 the
+  malformed acceptance stays in memory, and a later save of other state in the
+  same process stores it, so every later start fails the same way while it
+  opens the state;
+- for a 200 challenge or result reply over 64 KiB (REV_S3 too), with
+  `node agent failed: response exceeds bound`. Nothing is stored, and each
+  start sends the same request again and exits.
 
 ## Expired-certificate recovery
 
