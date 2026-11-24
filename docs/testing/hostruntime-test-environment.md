@@ -49,6 +49,32 @@ hostruntime tests: the test environment does not meet 2 precondition(s); see doc
   - TMPDIR=/tmp: the overlayfs filesystem does not support O_TMPFILE (operation not supported). …
 ```
 
+A `-run` selection only prints this as a **warning** and then runs. A reviewer who skims past it will read the failures as a regression. Before you classify a hostruntime failure, check the top of the log for `hostruntime tests: warning`. If it names `TMPDIR`, the run says nothing about the code.
+
+#### Lab-host runner (root, not privileged, `--tmpfs /tmp`)
+
+The guarded lab-host runner starts `golang:1.27.3` as root without `--privileged`. It mounts `--tmpfs /tmp:exec` (mode `01777`) and does not mount a tmpfs `/root`. It therefore falls under the last case above: `TMPDIR=/tmp` breaks rule 1. `/root/tmp` there sits on the image's overlayfs, not on tmpfs. To meet both rules, remove the group and other write bits from the tmpfs (this changes only the container's own `/tmp`) and use a private directory on it:
+
+```sh
+head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/machine-id
+unset GOTMPDIR
+chmod 755 /tmp && mkdir -m 700 /tmp/w
+go test -c -o /tmp/ht.test ./internal/hostruntime && cd internal/hostruntime
+TMPDIR=/tmp/w /tmp/ht.test -test.count=1 -test.timeout 120m -test.run '…'
+```
+
+`HOME` stays `/root`, which is `0700` on overlayfs. That is enough for the `HOME` fixtures (see rule 2).
+
+On 2026-11-23 this was checked on the frozen M5 candidate REV_S3 (`3cadf7d1`), with one test binary run two ways:
+
+| Selection | `TMPDIR=/tmp/w` (recipe above) | `TMPDIR=/tmp` (`01777`) |
+| --- | --- | --- |
+| `TestAssembleTransitionEvidence*` (3), `TestTransition*Shutdown*` (3) | all pass | all 6 fail: `smoke recovery required`, `typed disk projection checkpoint store requires exact protected artifacts` |
+| `TestHostruntimeTransferPowerLossAtEveryDurableBoundary` | pass (38 s) | fail, same messages (transition, chain2 and ordinary transfer families) |
+| `TestHostruntimeTransferProcessDeathAtEveryDurableOperation` | pass (3768 s with 8 CPUs) | fail, same messages |
+
+A review of #598 reported the same failures with the default `TMPDIR=/tmp`. It reported the three Shutdown tests and the PowerLoss and ProcessDeath matrices on both `3cadf7d1` and `c28cb609`, with the same 36 failures on both, and the Assemble tests on `3cadf7d1`. The `TMPDIR=/tmp` run above has 36 `--- FAIL` lines for those 5 tests (the 5 tests and 31 subtests), and 17 for the Assemble tests (3 tests, 14 subtests): 53 in all. On Colima (one unprivileged container with `--tmpfs /root:exec` and `TMPDIR=/root/tmp`), the Assemble and Shutdown tests that exist at each commit pass: 4 at `49a1a075` (REV_S2), 5 at `c28cb609`, and all 6 at `f93e0dc7` and `aa73e139` (the #587 heads) and at `3cadf7d1`. With `TMPDIR=/tmp` they fail at every one of those commits.
+
 ## Non-root run
 
 A non-root run covers everything except the root-only fixtures. It needs the same `machine-id` and `exec` properties for both `TMPDIR` and `HOME`, and `O_TMPFILE` for `TMPDIR`. Protected ancestry also applies, but a directory owned by the test user is accepted. `nobody`'s home is `/nonexistent`, so set `HOME` too. For example, as root on a `--tmpfs /tmp:exec` container, before switching user:
