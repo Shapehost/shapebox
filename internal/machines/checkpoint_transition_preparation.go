@@ -212,6 +212,13 @@ func (s *Store) PrepareCheckpointTransition(ctx context.Context, actor, project,
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return zero, false, e
 	}
+	// SEC-58: an unknown or foreign machine is refused like an unknown id
+	// (403) before the preparation record the key names, so a reused key
+	// cannot turn the refusal into a changed-request 409. Machine rows are
+	// never deleted or moved, so a replay always passes.
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return zero, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-transition-prepare:"+actor+":"+key); e != nil {
 		return zero, false, e
 	}
