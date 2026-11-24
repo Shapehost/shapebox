@@ -584,6 +584,14 @@ func run(args []string) error {
 		if nodeclient.QualificationRefused(err) {
 			fmt.Fprintln(os.Stderr, "Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
 		}
+		// A full node-local qualification history (nothing prunable yet)
+		// keeps progress; the next heartbeat repeats the same archive. It
+		// used to be a plain error: `run` exited, every restart met the same
+		// directory, and the certificate expired once the start limit
+		// stopped the unit.
+		if nodeclient.QualificationHistoryFull(err) {
+			fmt.Fprintln(os.Stderr, "Qualification history full; not Ready, repeating the archive at the next heartbeat:", errors.Unwrap(err))
+		}
 		if nodeclient.QualificationReceiptUnusable(err) {
 			fmt.Fprintln(os.Stderr, "Qualification blocked; not Ready, no further smoke for this challenge:", errors.Unwrap(err))
 		}

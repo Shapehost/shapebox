@@ -79,13 +79,69 @@ var (
 // new is launched: a refused challenge has
 // no operation ID to run, and a refused result keeps its receipt. A restart
 // meets the same refusal, so exiting would only crash-loop the unit.
+//
+// reason, when set, is the node's constant text for a typed control-plane
+// refusal it recognizes (qualificationRefusalReason): the history backstop
+// and the daily challenge rate of a control plane with row retention
+// (docs/cp-qualification-row-retention.md §6 A.1). Both are lasting but
+// self-healing: the control plane prunes settled rows and the rate window
+// rolls, so the same key's challenge is issued later with no operator step.
 type qualificationRefused struct {
 	stage  string // "challenge" or "result"
 	status int
+	reason string
 }
 
 func (e *qualificationRefused) Error() string {
+	if e.reason != "" {
+		return fmt.Sprintf("qualification %s refused by control plane (HTTP %d, %s)", e.stage, e.status, e.reason)
+	}
 	return fmt.Sprintf("qualification %s refused by control plane (HTTP %d)", e.stage, e.status)
+}
+
+// The typed 409 codes of a control plane with qualification row retention
+// (A.1), and the node's constant text for each. No other control-plane text
+// is ever kept or logged.
+const (
+	cpQualificationHistoryFull = "qualification_history_full"
+	cpQualificationRateLimited = "qualification_rate_limited"
+
+	refusalQualificationHistoryFull = "control-plane qualification history full; it frees space as settled rows age past 24 h"
+	refusalQualificationRateLimited = "control-plane qualification challenge rate limit; it clears as the 24-h window rolls"
+)
+
+// qualificationRefusalReason recognizes the typed 409 answers of A.1 in a
+// refusal body: the node's constant text for an exact known code, otherwise
+// "". An older control plane answers neither (its cap is the shared
+// "unavailable"), so its refusals keep their untyped message.
+func qualificationRefusalReason(status int, body []byte) string {
+	if status != 409 {
+		return ""
+	}
+	var answer struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return ""
+	}
+	switch answer.Error {
+	case cpQualificationHistoryFull:
+		return refusalQualificationHistoryFull
+	case cpQualificationRateLimited:
+		return refusalQualificationRateLimited
+	}
+	return ""
+}
+
+// QualificationRefusalReason returns the node's constant text for a typed
+// control-plane refusal of qualification (the history backstop or the
+// challenge rate), or "" for any other error.
+func QualificationRefusalReason(err error) string {
+	var r *qualificationRefused
+	if errors.As(err, &r) {
+		return r.reason
+	}
+	return ""
 }
 
 // QualificationRefused reports whether err is (or wraps) a control-plane
@@ -103,7 +159,11 @@ func qualificationRefusal(stage string, err error) error {
 	if !errors.As(err, &r) || r.Retryable || r.Status < 400 || r.Status > 499 || r.Status == 401 || r.Status == 403 {
 		return err
 	}
-	return &qualificationRefused{stage: stage, status: r.Status}
+	reason := ""
+	if r.Reason == refusalQualificationHistoryFull || r.Reason == refusalQualificationRateLimited {
+		reason = r.Reason
+	}
+	return &qualificationRefused{stage: stage, status: r.Status, reason: reason}
 }
 
 // qualificationUnusableReceipt is a smoke reply that cannot be retained as
@@ -333,7 +393,7 @@ func acceptanceDefectDigest(a qualificationAccepted, q qualificationChallenge, g
 }
 
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) || QualificationAcceptanceMalformed(err) || QualificationAbandoned(err) {
+	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationHistoryFull(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) || QualificationAcceptanceMalformed(err) || QualificationAbandoned(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
