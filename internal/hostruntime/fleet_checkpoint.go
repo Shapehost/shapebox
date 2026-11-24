@@ -208,6 +208,14 @@ func (f *PersistentFleet) resume(ctx context.Context, c ResumeCommand, observe f
 		f.mu.Unlock()
 		return z, ErrProfileConflict
 	}
+	if !exists {
+		// W3: LookupResume above already returned the owner's replay. A
+		// retired alias without one is a conflict, never a new alias.
+		if e = f.refuseRetiredRouteReuse(entries, want.OperationID); e != nil {
+			f.mu.Unlock()
+			return z, e
+		}
+	}
 	stage = "fleet_capacity"
 	_, _, resources, e := f.resourceUsage(entries)
 	if e == nil {
@@ -234,6 +242,9 @@ func (f *PersistentFleet) resume(ctx context.Context, c ResumeCommand, observe f
 	// The immutable alias is a resource reservation before ClaimResume or launch.
 	stage = "fleet_alias"
 	if !exists {
+		e = f.rootHistoryAdmission()
+	}
+	if !exists && e == nil {
 		e = writeExclusive(f.dir, want.OperationID+".json", want)
 	}
 	if e != nil {

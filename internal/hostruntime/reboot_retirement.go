@@ -121,7 +121,7 @@ func (n RecoveryGraphNode) valid() bool {
 		return false
 	}
 	switch n.Kind {
-	case "qualification-network", "qualification", "base", "fleet", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact", "quarantine":
+	case "qualification-network", "qualification", "base", "fleet", "route-copy", "ownership", "intent", "result", "manifest", "backing", "collection", "cold", "transfer", "network", "disk", "artifact", "quarantine":
 	default:
 		return false
 	}
@@ -269,6 +269,10 @@ func (g RecoveryGraph) wellFormed() bool {
 	}
 	paths := map[string]bool{}
 	objects := map[ObjectIdentity]bool{}
+	// Retired routes (docs/fleet-route-retention.md §3.3, R14): the live
+	// fleet nodes by path, and every route-copy node, checked after the loop.
+	liveRoutes := map[string]RecoveryGraphNode{}
+	var routeCopies []RecoveryGraphNode
 	last := ""
 	for _, n := range g.Nodes {
 		if !n.valid() || n.key() <= last || paths[n.Path] || objects[n.Identity] || directories[n.Identity] {
@@ -298,14 +302,17 @@ func (g RecoveryGraph) wellFormed() bool {
 		}
 		if n.Kind == "fleet" {
 			route := n.Route
-			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID ||
-				n.Path != "fleet/"+route.OperationID+".json" || route.ProfileSHA256 != g.baseProfileHash() || !digestPattern.MatchString(route.CommandSHA256) ||
+			if route.Version != 1 || !operationPattern.MatchString(route.OperationID) || route.Owner != owner.OwnerOperationID || routeOperations[route.OperationID] ||
+				!validRouteNodePath(n.Path, route.Owner, route.OperationID) || route.ProfileSHA256 != g.baseProfileHash() || !digestPattern.MatchString(route.CommandSHA256) ||
 				route.RuntimeUID != owner.RuntimeUID || route.RuntimeGID != owner.RuntimeGID || route.NetworkMode != owner.NetworkMode ||
 				!sameRuntimeProfile(route.RuntimeProfile, owner.RuntimeProfile) || route.RuntimeProfileSHA256 != owner.RuntimeProfileSHA256 ||
 				(route.RestoreManifestSHA256 != "" && !digestPattern.MatchString(route.RestoreManifestSHA256)) {
 				return false
 			}
 			routeOperations[route.OperationID] = true
+			if n.Path == liveRouteNodePath(route.OperationID) {
+				liveRoutes[n.Path] = n
+			}
 			if route.OperationID == owner.OwnerOperationID {
 				if n.ContentSHA256 != owner.RouteSHA256 {
 					return false
@@ -314,6 +321,12 @@ func (g RecoveryGraph) wellFormed() bool {
 			}
 		} else if n.Kind != "network" && !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
 			return false
+		}
+		if n.Kind == "route-copy" {
+			if _, ok := retiredRouteNodeOperation(n.Path, n.OwnerOperationID); !ok {
+				return false
+			}
+			routeCopies = append(routeCopies, n)
 		}
 
 		derived, _ := owner.derived(g.FleetProfile, g.FleetLimits)
@@ -334,6 +347,15 @@ func (g RecoveryGraph) wellFormed() bool {
 	}
 	if len(routes) != len(owners) || !g.undeliveredClaimsBound(owners, paths, routeOperations) {
 		return false
+	}
+	// A route-copy is the T1 midpoint of a retirement: its live twin is the
+	// operation's one Route node, of the same owner and content.
+	for _, n := range routeCopies {
+		op, _ := retiredRouteNodeOperation(n.Path, n.OwnerOperationID)
+		twin, ok := liveRoutes[liveRouteNodePath(op)]
+		if !ok || twin.Route.Owner != n.OwnerOperationID || twin.ContentSHA256 != n.ContentSHA256 || twin.Size != n.Size {
+			return false
+		}
 	}
 	last = ""
 	for _, e := range g.Edges {
@@ -667,4 +689,31 @@ func qualificationPoolRecordPath(name string) bool {
 		}
 	}
 	return false
+}
+
+// liveRouteNodePath is the live route of operation op.
+func liveRouteNodePath(op string) string { return "fleet/" + op + ".json" }
+
+// retiredRouteNodeOperation returns the operation of a retired route path
+// fleet/<owner>/retired-routes/<op>.json, which never names an owner route.
+func retiredRouteNodeOperation(p, owner string) (string, bool) {
+	prefix := "fleet/" + owner + "/" + fleetRetiredRouteFamily + "/"
+	if !operationPattern.MatchString(owner) || !strings.HasPrefix(p, prefix) || !strings.HasSuffix(p, ".json") {
+		return "", false
+	}
+	op := strings.TrimSuffix(strings.TrimPrefix(p, prefix), ".json")
+	if !operationPattern.MatchString(op) || op == owner {
+		return "", false
+	}
+	return op, true
+}
+
+// validRouteNodePath accepts a fleet node at its live path, or at its retired
+// path when it is not the owner route (docs/fleet-route-retention.md R14).
+func validRouteNodePath(p, owner, op string) bool {
+	if p == liveRouteNodePath(op) {
+		return true
+	}
+	retired, ok := retiredRouteNodeOperation(p, owner)
+	return ok && retired == op
 }

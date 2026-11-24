@@ -69,6 +69,7 @@ type PersistentFleet struct {
 	publicationImportOwner          string
 	publicationImportCommand        string
 	publicationImportCancel         context.CancelFunc
+	routeRetention                  fleetRouteRetentionState
 	closed                          bool
 }
 
@@ -162,7 +163,7 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		}
 		raw, e := readJournalFile(filepath.Join(f.dir, name), true)
 		var v fleetEntry
-		if e != nil || decode(raw, &v) != nil || v.Version != 1 || (v.RestoreManifestSHA256 != "" && !digestPattern.MatchString(v.RestoreManifestSHA256)) || !validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) || v.OperationID != name[:32] || !operationPattern.MatchString(v.OperationID) || !operationPattern.MatchString(v.Owner) || !digestPattern.MatchString(v.CommandSHA256) || v.ProfileSHA256 != profileHash(f.p) || v.RuntimeUID < f.limits.UIDBase || v.RuntimeUID >= f.limits.UIDBase+1024 || v.RuntimeGID != f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) || (v.NetworkMode != "isolated_no_nic" && v.NetworkMode != "restricted_ipv4_egress") {
+		if e != nil || decode(raw, &v) != nil || !f.validRouteRecord(v, name[:32]) {
 			return nil, ErrRecoveryRequired
 		}
 		result[v.OperationID] = v
@@ -193,6 +194,12 @@ func (f *PersistentFleet) entries() (map[string]fleetEntry, error) {
 		uids[v.RuntimeUID] = v.Owner
 	}
 	return result, nil
+}
+
+// validRouteRecord is the per-record rule of a route, live or retired
+// (fleet_route_retired.go): the same fields bind both forms.
+func (f *PersistentFleet) validRouteRecord(v fleetEntry, id string) bool {
+	return v.Version == 1 && (v.RestoreManifestSHA256 == "" || digestPattern.MatchString(v.RestoreManifestSHA256)) && validRuntimeProfile(v.RuntimeProfile, v.RuntimeProfileSHA256) && v.OperationID == id && operationPattern.MatchString(v.OperationID) && operationPattern.MatchString(v.Owner) && digestPattern.MatchString(v.CommandSHA256) && v.ProfileSHA256 == profileHash(f.p) && v.RuntimeUID >= f.limits.UIDBase && v.RuntimeUID < f.limits.UIDBase+1024 && v.RuntimeGID == f.limits.GIDBase+(v.RuntimeUID-f.limits.UIDBase) && (v.NetworkMode == "isolated_no_nic" || v.NetworkMode == "restricted_ipv4_egress")
 }
 func (f *PersistentFleet) manager(v fleetEntry) (*PersistentManager, error) {
 	if m := f.managers[v.Owner]; m != nil {
@@ -508,6 +515,12 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 		return zero, e
 	}
 	v, exists := entries[id]
+	if !exists {
+		// W1 (docs/fleet-route-retention.md §3.3): a retired id is never new.
+		if e = f.refuseRetiredRouteReuse(entries, id); e != nil {
+			return zero, e
+		}
+	}
 	uid := f.limits.UIDBase
 	for _, r := range entries {
 		if r.RuntimeUID >= uid {
@@ -548,6 +561,9 @@ func (f *PersistentFleet) StartProfile(ctx context.Context, id, hash, mode strin
 		return zero, e
 	}
 	if !exists {
+		if e = f.rootHistoryAdmission(); e != nil {
+			return zero, e
+		}
 		v = want
 		if e = writeExclusive(f.dir, id+".json", v); e != nil {
 			return zero, e
@@ -600,6 +616,23 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 	if e != nil {
 		return zero, e
 	}
+	if !exists {
+		// W2: a retired copy of this exact restart is replayed from the
+		// owner's records, never routed again.
+		retired, e := f.retiredRouteReplay(entries, previous.Owner, want)
+		if e != nil {
+			return zero, e
+		}
+		if retired {
+			if _, e = m.Inspect(ctx, s.OperationID); e != nil {
+				if errors.Is(e, ErrNotFound) {
+					return zero, ErrRecoveryRequired
+				}
+				return zero, e
+			}
+			return m.Restart(ctx, s)
+		}
+	}
 	if exists {
 		_, e := m.Inspect(ctx, s.OperationID)
 		if e == nil {
@@ -620,6 +653,9 @@ func (f *PersistentFleet) RestartProfile(ctx context.Context, s RestartSpec, mod
 		return zero, e
 	}
 	if !exists {
+		if e = f.rootHistoryAdmission(); e != nil {
+			return zero, e
+		}
 		if e = writeExclusive(f.dir, s.OperationID+".json", want); e != nil {
 			return zero, e
 		}

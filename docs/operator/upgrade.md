@@ -174,6 +174,22 @@ volumes ([Compose](../control-plane-compose.md)).
     their recorded values as history; ownership and receipts bind generation
     hashes, which a helper change replaces anyway.
   - Rolling back to a version 1 helper is the same break in reverse.
+- **Fleet route retention, release N (readers and root history budget).**
+  This helper reads retired fleet routes
+  (`fleet/<owner>/retired-routes/<op>.json`,
+  [design](../fleet-route-retention.md#6-upgrade-and-downgrade)) and retires
+  none, so rolling it back changes nothing on disk. It adds one admission
+  refusal: a new launch (start, restart, warm or transition resume, cold
+  recovery, snapshot restore, publication import) is refused as busy once the
+  helper root holds 14,745 entries (90% of the reboot inventory's 16,384),
+  before a reboot registration of the root would fail. Replays of existing
+  operations and transition repairs are not refused.
+  **Order for the next release, which retires routes:** upgrade the control
+  plane to a release with this graph validator first. An older control plane
+  refuses a registration whose graph has a retired route node. Rolling a node
+  back past this release after any route was retired breaks reboot
+  registration of its root (the older inventory refuses `retired-routes`), and
+  the older start and restart writers no longer see retired operations.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe
