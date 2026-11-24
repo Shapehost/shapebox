@@ -174,6 +174,7 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_heartbeat_duration_seconds` | histogram | — |
 | `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
 | `agents_cloud_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
+| `agents_cloud_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
 | `agents_cloud_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `agents_cloud_build_info` | gauge | `component="node-agent"`, … |

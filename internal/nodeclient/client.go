@@ -97,6 +97,11 @@ type Client struct {
 	// plane last refused to retire its journal record (guarded by
 	// publicationMu). It only spaces out retries; it is never authority.
 	publicationRetireRefused map[string]time.Time
+	// publicationJournalObserved is the journal size and the number of
+	// records whose retirement the control plane refused within the retry
+	// interval, as of the last publication poll (nil before it). It is read
+	// lock-free by metrics, because publicationMu is held for a whole export.
+	publicationJournalObserved atomic.Pointer[publicationJournalObservation]
 	// publicationJournalFault is a test seam called at each durable boundary
 	// of journal retirement; nil in production.
 	publicationJournalFault func(point, publicationID string) error

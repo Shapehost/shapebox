@@ -219,6 +219,17 @@ func TestPublicationJournalRetirementOfCanceledDispatch(t *testing.T) {
 	}
 	_, stored := storedReceipt(t, db, ctx, p.ID, true)
 	in.Receipt = stored
+	// The database guard alone refuses a retirement row naming another node,
+	// or another receipt digest, for the settled publication.
+	reassignmentFixture(t, db, ctx)
+	for name, row := range map[string][]any{
+		"node":    {p.ID, "node-b", c.SHA256(), PublicationReceiptSHA256(stored)},
+		"receipt": {p.ID, "node-a", c.SHA256(), strings.Repeat("ab", 32)},
+	} {
+		if _, e := db.ExecContext(ctx, `INSERT INTO snapshot_publication_journal_retirements(publication_id,node_id,command_sha256,outcome,receipt_sha256) VALUES($1,$2,$3,'canceled',decode($4,'hex'))`, row...); e == nil {
+			t.Fatal("database accepted a retirement with a wrong", name)
+		}
+	}
 	if v, replay, e := s.RetirePublicationJournal(ctx, cert, in); e != nil || replay || v.Outcome != "canceled" {
 		t.Fatal("canceled retirement", v, e)
 	}
@@ -418,6 +429,16 @@ func TestPublicationStrandedTombstoneReasons(t *testing.T) {
 	if e := db.QueryRowContext(ctx, `SELECT reported_at FROM snapshot_publication_collector_reports WHERE node_id='node-a'`).Scan(&second); e != nil || !second.Equal(first) {
 		t.Fatal("unchanged report rewritten", first, second, e)
 	}
+	// A changed identity is written at once, within the minute.
+	third := backend
+	third.ConfigSHA256 = strings.Repeat("c", 64)
+	if c, e := s.NextPublicationCollectionFor(ctx, cert, third, &third); e != nil || c != nil {
+		t.Fatal("mismatched identity handed work", c, e)
+	}
+	var config string
+	if e := db.QueryRowContext(ctx, `SELECT backend_config_sha256 FROM snapshot_publication_collector_reports WHERE node_id='node-a'`).Scan(&config); e != nil || config != third.ConfigSHA256 {
+		t.Fatal("changed identity not recorded", config, e)
+	}
 	// A report older than the staleness bound is not reporting.
 	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET reported_at=clock_timestamp()-interval '2 hours' WHERE node_id='node-a'`); e != nil {
 		t.Fatal(e)
@@ -434,6 +455,14 @@ func TestPublicationStrandedTombstoneReasons(t *testing.T) {
 	}
 	if n := strandedCount(t, s, ctx, ""); n != 0 {
 		t.Fatal("gauge", n)
+	}
+	// The source collector reporting no identity is handed its own source
+	// publications: not stranded.
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_collector_reports SET backend_id=NULL,backend_config_sha256=NULL,backend_scope=NULL,reported_at=clock_timestamp() WHERE node_id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	if r := strandedReason(t, s, ctx, p.ID); r != "" {
+		t.Fatal("unreported source collector reported stranded", r)
 	}
 	// Reassigned to a collector that reports no identity.
 	certB := reassignmentFixture(t, db, ctx)

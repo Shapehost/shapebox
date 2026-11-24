@@ -445,3 +445,50 @@ func TestPublicationJournalPowerLossAfterSlotReuseNeverOverfills(t *testing.T) {
 		t.Fatal("power loss overfilled the journal", len(got), e)
 	}
 }
+
+// A failed directory sync after an unlink does not free the slot: the batch
+// stops, and a full journal still refuses the cancellation it cannot record,
+// because the unlink may come back after a power loss.
+func TestPublicationJournalSyncFailureKeepsSlotUsed(t *testing.T) {
+	records := retentionRecords(publicationInboxLimit)
+	cp := newRetentionCP(t, records)
+	unjournaled := nodePublicationCommand()
+	unjournaled.PublicationID, unjournaled.OperationID = strings.Repeat("9", 32), strings.Repeat("8", 32)
+	cancellation := machines.PublicationCancellation{Command: unjournaled, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cp.serve(w, r) {
+			return
+		}
+		switch r.URL.Path {
+		case "/v1/nodes/publications/cancellation-next":
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": cancellation})
+		case "/v1/nodes/publications/collection-next":
+			json.NewEncoder(w).Encode(map[string]any{"collection_page": nil})
+		default:
+			t.Error("unexpected path", r.URL.Path)
+			http.Error(w, "missing", 404)
+		}
+	}))
+	c := reconcilingClient(t, open)
+	defer c.Close()
+	writeRetentionJournal(t, c, records)
+	dir := filepath.Join(c.cfg.StateDirectory, "publications")
+	real := publicationJournalSync
+	publicationJournalSync = func(d string) error {
+		if d == dir {
+			return syscall.EIO
+		}
+		return real(d)
+	}
+	t.Cleanup(func() { publicationJournalSync = real })
+	e := c.ReconcilePublications(context.Background())
+	if !errors.Is(e, syscall.EIO) || !errors.Is(e, errPublicationInboxFull) {
+		t.Fatal("sync failure or full journal not reported", e)
+	}
+	if calls := cp.retireCalls(); len(calls) != 1 {
+		t.Fatal("retirement continued after a failed directory sync", len(calls))
+	}
+	if _, e := os.Stat(filepath.Join(dir, unjournaled.PublicationID+".json")); !os.IsNotExist(e) {
+		t.Fatal("cancellation journaled into a slot that is not durably free", e)
+	}
+}

@@ -83,15 +83,29 @@ func (c *Client) publicationFault(point, id string) error {
 	return c.publicationJournalFault(point, id)
 }
 
+type publicationJournalObservation struct {
+	records, retireRefused int
+}
+
+// PublicationJournalRecords reports, as of the last publication poll, how
+// many records the publication journal holds and how many of them the
+// control plane refused to retire within the last retry interval. ok is
+// false before the first poll. A refused record is otherwise visible only as
+// an incomplete publication iteration, so this is how an operator sees a
+// refusal that persists (SNP-33).
+func (c *Client) PublicationJournalRecords() (records, retireRefused int, ok bool) {
+	v := c.publicationJournalObserved.Load()
+	if v == nil {
+		return 0, 0, false
+	}
+	return v.records, v.retireRefused, true
+}
+
 // retirePublications frees terminal records above publicationJournalKeep and
 // removes them from records. A typed refusal keeps that record and moves on,
 // so a record the control plane cannot settle never starves later ones; any
 // other failure stops the batch. Called with publicationMu held.
 func (c *Client) retirePublications(ctx context.Context, records map[string]publicationState) error {
-	excess := len(records) - publicationJournalKeep
-	if excess <= 0 {
-		return nil
-	}
 	now := time.Now()
 	if c.publicationRetireRefused == nil {
 		c.publicationRetireRefused = map[string]time.Time{}
@@ -100,6 +114,16 @@ func (c *Client) retirePublications(ctx context.Context, records map[string]publ
 		if _, ok := records[id]; !ok || now.Sub(at) >= publicationRetireRetry {
 			delete(c.publicationRetireRefused, id)
 		}
+	}
+	e := c.retirePublicationBatch(ctx, records, now)
+	c.publicationJournalObserved.Store(&publicationJournalObservation{records: len(records), retireRefused: len(c.publicationRetireRefused)})
+	return e
+}
+
+func (c *Client) retirePublicationBatch(ctx context.Context, records map[string]publicationState, now time.Time) error {
+	excess := len(records) - publicationJournalKeep
+	if excess <= 0 {
+		return nil
 	}
 	var refused error
 	attempts := 0

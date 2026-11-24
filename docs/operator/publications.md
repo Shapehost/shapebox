@@ -213,7 +213,12 @@ A node keeps the newest 512 records as local evidence and retires older
 terminal ones, oldest first, at most 64 requests per poll. A record the
 control plane refuses to retire (for example, after a control-plane backup
 restore lost its settled state) is kept and asked about again after an hour.
-It never blocks the records behind it. An unavailable control plane stops
+It never blocks the records behind it. The node counts each refusal only as an
+incomplete publication iteration (`agents_cloud_node_worker_errors_total{worker="publication"}`);
+`agents_cloud_node_publication_journal_records{record="retire_refused"}` shows
+how many records are currently refused, and `{record="journal"}` the journal
+size ([observability](../observability.md)). The control plane keeps no record
+of a refused retirement. An unavailable control plane stops
 retirement for that poll only.
 
 Retirement frees only the node journal slot. The control plane's lifetime

@@ -307,10 +307,13 @@ func TestPublicationJournalRetirementSkipsRefusedRecordsWithoutStarving(t *testi
 	records := retentionRecords(n)
 	cp := newRetentionCP(t, records)
 	order := oldestFirst(records)
-	// The CP has no settled outcome for the three oldest (for example after
-	// restoring an older control-plane backup): it refuses them.
-	for _, id := range order[:3] {
-		cp.refuse[id] = 409
+	// The CP has no settled outcome for the four oldest (for example after
+	// restoring an older control-plane backup): it refuses them, with each
+	// typed status. A 404 (publication unknown, or an older control plane
+	// without the route) must not stop the batch either.
+	typed := []int{400, 403, 404, 409}
+	for i, id := range order[:len(typed)] {
+		cp.refuse[id] = typed[i]
 	}
 	open, _ := commandClientFixture(t, idleRetentionCP(t, cp))
 	c := reconcilingClient(t, open)
@@ -325,7 +328,7 @@ func TestPublicationJournalRetirementSkipsRefusedRecordsWithoutStarving(t *testi
 		t.Fatal("refused records starved later retirements", len(ids))
 	}
 	for i, id := range order {
-		if want := i < 3 || i >= 11; ids[id] != want {
+		if want := i < len(typed) || i >= len(typed)+8; ids[id] != want {
 			t.Fatalf("record %s (age rank %d) present=%v", id, i, ids[id])
 		}
 	}
@@ -502,5 +505,54 @@ func TestPublicationJournalRefusedRecordsAreNotAskedAgainEachPoll(t *testing.T) 
 	}
 	if ids := journalIDs(t, c); len(ids) != n {
 		t.Fatal("refused record freed", len(ids))
+	}
+}
+
+// A refused record is skipped only for the retry interval: once it expires
+// the record is asked about again and, if the control plane now settles it,
+// freed. While it is skipped, PublicationJournalRecords counts it, so a
+// refusal that persists is visible to an operator.
+func TestPublicationJournalRefusalExpiresAndIsCounted(t *testing.T) {
+	const n = 520
+	records := retentionRecords(n)
+	cp := newRetentionCP(t, records)
+	cp.status = 409
+	open, _ := commandClientFixture(t, idleRetentionCP(t, cp))
+	c := reconcilingClient(t, open)
+	defer c.Close()
+	if _, _, ok := c.PublicationJournalRecords(); ok {
+		t.Fatal("journal size reported before the first poll")
+	}
+	writeRetentionJournal(t, c, records)
+	if e := c.ReconcilePublications(context.Background()); !errors.Is(e, errPublicationRetirementRefused) {
+		t.Fatal("refusal not reported", e)
+	}
+	// Every refused record asked in the batch is counted (a refusal does not
+	// use up the excess, so the batch asks up to publicationRetireBatch).
+	if got, refused, ok := c.PublicationJournalRecords(); !ok || got != n || refused != publicationRetireBatch {
+		t.Fatal("refusals not counted", got, refused, ok)
+	}
+	// (TestPublicationJournalRefusedRecordsAreNotAskedAgainEachPoll covers
+	// the interval itself.) The interval passes and the control plane now settles them.
+	c.publicationMu.Lock()
+	for id := range c.publicationRetireRefused {
+		c.publicationRetireRefused[id] = time.Now().Add(-publicationRetireRetry)
+	}
+	c.publicationMu.Unlock()
+	cp.mu.Lock()
+	cp.status = 0
+	cp.mu.Unlock()
+	before := len(cp.retireCalls())
+	if e := c.ReconcilePublications(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if after := len(cp.retireCalls()); after != before+n-publicationJournalKeep {
+		t.Fatal("expired refusals not asked again", after-before)
+	}
+	if ids := journalIDs(t, c); len(ids) != publicationJournalKeep {
+		t.Fatal("expired refusals not retired", len(ids))
+	}
+	if got, refused, ok := c.PublicationJournalRecords(); !ok || got != publicationJournalKeep || refused != 0 {
+		t.Fatal("counts after retirement", got, refused, ok)
 	}
 }

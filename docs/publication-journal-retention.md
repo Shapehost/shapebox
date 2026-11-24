@@ -89,7 +89,7 @@ The retirement row is the durable, control-plane-side settlement.
 | Records kept as local evidence (`publicationJournalKeep`) | 512 newest |
 | Order of retirement | oldest terminal first: terminal time, then ID |
 | Requests per poll (`publicationRetireBatch`) | at most 64 |
-| A typed refusal (400, 403, 404, 409) | the record is kept and skipped; asked about again after an hour (in memory); reported once |
+| A typed refusal (400, 403, 404, 409) | the record is kept and skipped; asked about again after an hour (in memory); reported as an incomplete publication iteration when it happens, and counted in `agents_cloud_node_publication_journal_records{record="retire_refused"}` while it is skipped |
 | Any other failure (transport, 5xx, invalid confirmation, local I/O) | stops retirement for this poll; the rest of the poll still runs |
 
 Retirement runs first in the poll. A full journal of settled records frees
