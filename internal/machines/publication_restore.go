@@ -27,6 +27,14 @@ func (s *Store) RestorePublication(ctx context.Context, actor, project, publicat
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	// An unknown publication, or one of another project, is refused like
+	// an unknown id (403) before the idempotency record, so reusing a key
+	// cannot turn the refusal into a changed-request 409 (SEC-58).
+	// Publication rows are never deleted or moved, so a replay always
+	// passes.
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "machine.restore.publication", key, map[string]string{"publication_id": publication, "backend_id": backend.ID, "backend_config_sha256": backend.ConfigSHA256, "backend_scope": backend.Scope})
 	if e != nil {
 		return empty, false, e

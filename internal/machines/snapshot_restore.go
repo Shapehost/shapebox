@@ -27,6 +27,9 @@ func (s *Store) RestoreSnapshot(ctx context.Context, actor, project, snapshot, k
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	if e = snapshotInProject(ctx, tx, project, snapshot); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := snapshotRequest(ctx, tx, project, "machine.restore", key, snapshot)
 	if e != nil {
 		return empty, false, e

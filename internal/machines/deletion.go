@@ -60,6 +60,9 @@ func (s *Store) Delete(ctx context.Context, actor, project, machine, key string)
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-delete:"+project+":"+key); e != nil {
 		return empty, false, e
 	}

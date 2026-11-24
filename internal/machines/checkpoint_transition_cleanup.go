@@ -51,6 +51,9 @@ func (s *Store) requestTransitionCleanup(ctx context.Context, actor, project, ma
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine})
 	hash := sha256.Sum256(raw)
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return empty, false, err
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-cleanup:"+project+":"+key); err != nil {
 		return empty, false, err
 	}

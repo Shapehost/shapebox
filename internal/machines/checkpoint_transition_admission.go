@@ -34,6 +34,9 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	}
 	raw, _ := json.Marshal(map[string]string{"machine_id": machine, "preparation_id": preparation})
 	hash := sha256.Sum256(raw)
+	if e := machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if _, e := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "machine-checkpoint-transition:"+project+":"+key); e != nil {
 		return empty, false, e
 	}

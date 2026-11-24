@@ -33,6 +33,9 @@ func (s *Store) CollectCheckpoint(ctx context.Context, actor, project, checkpoin
 	}
 	raw, _ := json.Marshal(map[string]string{"checkpoint_id": checkpointID})
 	hash := sha256.Sum256(raw)
+	if e = checkpointInProject(ctx, tx, project, checkpointID); e != nil {
+		return empty, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-collect:"+project+":"+key); e != nil {
 		return empty, false, e
 	}

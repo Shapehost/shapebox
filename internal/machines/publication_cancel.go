@@ -25,6 +25,14 @@ func (s *Store) CancelPublication(ctx context.Context, actor, project, publicati
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	// An unknown publication, or one of another project, is refused like
+	// an unknown id (403) before the idempotency record, so reusing a key
+	// cannot turn the refusal into a changed-request 409 (SEC-58).
+	// Publication rows are never deleted or moved, so a replay always
+	// passes.
+	if e = publicationInProject(ctx, tx, project, publication); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publish.cancel", key, map[string]string{"publication_id": publication})
 	if e != nil {
 		return empty, false, e

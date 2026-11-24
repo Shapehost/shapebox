@@ -149,6 +149,9 @@ func (s *Store) requestTransitionTerminalRecovery(ctx context.Context, actor, pr
 		NoDelivery     bool `json:"no_delivery,omitempty"`
 	}{machine, kind, expected, launched, repair, noDelivery})
 	hash := sha256.Sum256(raw)
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return zero, false, err
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-terminal:"+project+":"+key); err != nil {
 		return zero, false, err
 	}

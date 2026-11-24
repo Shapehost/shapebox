@@ -33,6 +33,20 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	// An unknown or foreign snapshot is refused like a non-member before the
+	// idempotency record and any capability or quota answer, so its
+	// existence is not observable through the order of refusals (finding F1)
+	// and a reused key cannot turn the refusal into a changed-request 409
+	// (SEC-58). Snapshot rows are never deleted or moved, so a replay always
+	// passes. The locked lookup below still decides; this read takes no row
+	// lock and keeps the admission lock order.
+	var known bool
+	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE id=$1 AND project_id=$2)`, snapshot, project).Scan(&known); e != nil {
+		return empty, false, e
+	}
+	if !known {
+		return empty, false, ErrUnauthorized
+	}
 	request := publicationAdmissionRequest{SnapshotID: snapshot, Backend: backend, PublicationFormat: format}
 	old, raw, h, e := publicationRequest(ctx, tx, project, "snapshot.publish", key, request)
 	if e != nil {
@@ -44,17 +58,6 @@ func (s *Store) CreatePublicationWithFormat(ctx context.Context, actor, project,
 			return empty, false, e
 		}
 		return p, true, tx.Commit()
-	}
-	// An unknown or foreign snapshot is refused like a non-member before any
-	// capability or quota answer, so its existence is not observable through
-	// the order of refusals (finding F1). The locked lookup below still
-	// decides; this read takes no row lock and keeps the admission lock order.
-	var known bool
-	if e = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE id=$1 AND project_id=$2)`, snapshot, project).Scan(&known); e != nil {
-		return empty, false, e
-	}
-	if !known {
-		return empty, false, ErrUnauthorized
 	}
 	if e = publicationFormatAdmission(format); e != nil {
 		return empty, false, e
