@@ -1,8 +1,9 @@
 # Renewal smoke: tolerating a transient allow-probe failure (design)
 
-**Status: design only, for the release after REV_S3.** Nothing here is
-implemented. REV_S3 (`3cadf7d1`) and its helper pair A3/B3 are frozen and do
-not change. The recommended option changes the helper, the shared receipt type
+**Status: option (a) implemented for the release after REV_S3** (section 10;
+the lab02 acceptance in section 7 is pending,
+[runbook](runbooks/renewal-allow-probe-retry-lab.md)). REV_S3 (`3cadf7d1`)
+and its helper pair A3/B3 are frozen and do not change. The recommended option changes the helper, the shared receipt type
 and the smoke profile. It therefore needs a helper, node-agent and
 control-plane rebuild and a re-pin in the next release.
 
@@ -753,3 +754,56 @@ corrected it in place:
   state machine in the renewal path, spends permanent CP rows against the
   1,024 cap, almost always leaves a readiness gap, and is safe only when it
   is limited to allow stages, which needs (a)'s classifier anyway.
+
+## 10. Implementation
+
+Implemented as option (a) with the bounds of section 5, for the release after
+REV_S3. Where the code goes beyond this design, or chose between readings of
+it:
+
+- **Enforceable aggregate budget** (the #627 review's open P2 finding). Each
+  read of the two claim tables is bounded to 500 ms (a context bound and a
+  host-clock check). A slower or failed read counts as a change and refuses
+  the retry. With attempt 1 bounded to 3,500 ms and the fixed 1 s pause, the
+  retry adds at most 5.0 s, counter reads included
+  (`TestAllowProbeRetryCounterReadBound`).
+- **Success path: two reads, not one.** Section 5.5's `not_needed` event
+  reports the counters that changed across the allow probes, which needs a
+  read after `tcp443-allow` as well as the baseline. Both are bounded
+  (≤ 1 s in all) and happen only with the opt-in.
+- **Exit statuses.** The consistency rule also requires both attempts'
+  `exit_code` in [-1, 255], the guest's range. An attempt 2 that returned no
+  command result (a transport failure) is recorded with `exit_code: -1`,
+  `timed_out: false`, `passed: false`; such a record is a failing network.
+- **No deadline means no retry.** A run context without a deadline refuses
+  the retry with `refusal: "deadline"`; the 90 s run context always has one.
+- **Profile validation.** `qualification_allow_probe_retry` requires
+  `restricted_network`; `validateProfile` refuses it otherwise. Only the
+  qualification lane's network uses it (`allowRetryEnabled`): persistent
+  sessions, checkpoint resume and the plain `linux-smoke` path never retry.
+- **Session evidence.** Besides the four checks in section 5.2, the control
+  plane's checkpoint capacity check on a running session's observation
+  (`machines/checkpoint_network.go`, `sessionRebindProof`) refuses a retry
+  record. Its check of the node's accepted qualification receipt
+  (`qualificationRebindProof`) accepts a consistent one.
+- **The event.** `AllowProbeRetryEvent` (`hostruntime`) adds
+  `first_exit_code`, `first_timed_out`, `first_duration_ms` and
+  `counters_unavailable` to section 5.5's fields. The lane hands the sink to
+  the probe through the run context;
+  `PersistentFleet.SetQualificationProbeRetryReport` installs it, and the
+  helper logs it next to `qualification_retention_incomplete`.
+- **Install tooling.** The REV_S3 lab install tool
+  (`scripts/lab/m5_lab02_install.py`) is byte-pinned (G3, G11b) and is not
+  changed; it never sets the opt-in. The opt-in is set in the
+  `smoke_profile_file` the `vmctl node service-apply` plan pins, for an
+  install of this release or later
+  ([upgrade](operator/upgrade.md#node-services)); the release's successor
+  lab tool sets it there.
+- **Frozen skew fixtures.** `internal/revs3frozen` holds copies of the REV_S3
+  strict wire types (receipt, smoke and lookup replies, profile) for T17,
+  T27, T28 and the rollback rows; `internal/allowretryfixture` builds
+  retried receipts, including the largest (T23) for the tests outside
+  `hostruntime`.
+- **SEC-59 stays open.** The stray-drop residual of section 4.1 is accepted
+  for this release ([threat model](security/threat-model.md) §5 item 19).
+

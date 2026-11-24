@@ -49,6 +49,34 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   next renewal, generation change or `qualification-recover` prunes 64 old
   records first ([nodes](nodes.md#a-full-node-local-qualification-history)).
 
+- **The renewal smoke's allow-probe retry: control plane first, then an
+  opted-in install.** The release after REV_S3 can retry one failed
+  `dns-allow`, `http-allow` or `tcp443-allow` probe once in the renewal smoke
+  ([design](../renewal-smoke-probe-retry.md),
+  [what an operator sees](nodes.md#a-retried-allow-probe)). It is off unless
+  the smoke profile sets `"qualification_allow_probe_retry": true`.
+  1. **Upgrade the control plane first.** A control plane of this release
+     decodes and validates the receipt's `network.allow_retry` record. An
+     older one refuses a retried receipt with 400 `invalid_request` (the node
+     defers it, not Ready); its provenance authorization and restart path
+     would refuse the record too.
+  2. **Then set the opt-in at install time.** Set the field in the smoke
+     profile file that the `vmctl node service-apply` plan pins
+     (`smoke_profile_file`), and only for an install whose `node-agent`
+     artifact is this release or later; the node agent and the helper are one
+     executable, so they always move together. It needs
+     `"restricted_network": true`; without it the helper refuses the profile.
+     The REV_S3 lab install tool (`scripts/lab/m5_lab02_install.py`) is
+     byte-pinned and never sets it; its release successor sets it.
+  3. **It is a host change.** The profile digest is part of the host
+     generation, so setting or clearing the field on an existing installation
+     changes the generation (a fresh qualification, and the
+     [checkpoint restriction](#suspended-ram-checkpoints-restrict-host-changes)
+     below). With fresh installation as the only supported procedure, set it
+     when you install.
+  Without the opt-in, every receipt and profile is byte-identical to REV_S3's.
+  See the rollback notes below.
+
 ## Suspended RAM checkpoints restrict host changes
 
 Source: [checkpoint ownership](../checkpoint-ownership.md), `internal/machines/checkpoint_resume.go`.
@@ -191,6 +219,25 @@ volumes ([Compose](../control-plane-compose.md)).
     their recorded values as history; ownership and receipts bind generation
     hashes, which a helper change replaces anyway.
   - Rolling back to a version 1 helper is the same break in reverse.
+- **Allow-probe retry records and the opt-in** (the release after REV_S3,
+  [design](../renewal-smoke-probe-retry.md) §4.5). Every older strict reader
+  refuses a receipt that carries `network.allow_retry`, and a REV_S3 helper
+  refuses an opted-in smoke profile:
+  - an older helper does not start with the opted-in profile (strict
+    `LoadProfile`), so a checkpoint transition to an older target stops at
+    the target helper start. The handoff never changes `smoke-profile.json`,
+    so clear the opt-in only by a fresh installation;
+  - an older helper refuses a retried receipt in its lane journal
+    (`scanJournal`), so the lane blocks, and it refuses provenance sidecars
+    and reboot-retirement records that embed one;
+  - an older node agent refuses `identity.json` that retains a retried
+    receipt (`invalid node state` at `Open`); node rollback is not supported
+    anyway (fresh install only);
+  - an older control plane refuses the result, the provenance authorization
+    and the restart path's re-read of such a receipt, which is why it is
+    upgraded first.
+  Receipts of smokes that did not retry are byte-identical, so none of this
+  applies to them.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe

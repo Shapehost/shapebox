@@ -146,6 +146,12 @@ This sequence matches the observed `NRestarts=6` and the 10:13:52Z start.
    (`journal.go:110`). The whole smoke took 16.6 s at 09:58. A probe that fails
    early fits the shorter run that the 10:13:52Z start implies (about 10 s).
 
+   **Follow-up (the release after REV_S3):** a smoke profile with
+   `qualification_allow_probe_retry` now retries one such allow-probe failure
+   once in the renewal smoke, under bounds that never retry a deny probe
+   ([design](renewal-smoke-probe-retry.md),
+   [operator view](operator/nodes.md#a-retried-allow-probe)).
+
    **Other sub-causes**, told apart by the receipt's fields:
    - `ErrGenerationConflict` folded into `runErr`
      (`journal.go:104-106`): every evidence flag passes but `success=no`;
