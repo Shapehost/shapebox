@@ -3439,8 +3439,10 @@ purge binding PR after M-B attempt 3 applied,
 [report](../reports/m5-lab02-mb3-2026-11-23.md), PR #616), merged as
 `64ebdc32` (#618). Its `PURGE_SHA` and the M5-H9 pin rows are re-pinned at
 that merge by its pins PR ([pins](#pins-of-the-m5-h9-purge-files):
-`lab-m5-purge` `711ed625…`; `AWAITING` is false). Part L for `m-b` has not
-run; part M for the W2′ install waits for W2″ (below).
+`lab-m5-purge` `711ed625…`; `AWAITING` is false). **Part L for `m-b` ran
+once on 2026-11-24: pass** ([purge report](../reports/m5-lab02-purge-l-mb-2026-11-24.md):
+plan `dfff5efb…`, receipt `30047db5…`, the nine removals, `secret_matches=0`);
+part M for the W2′ install waits for W2″ (below).
 
 1. `MB = &Teardown{Name: "m-b", Report: "docs/reports/m5-lab02-mb3-2026-11-23.md",
    Install: m3teardown.InstallM5W5Abandon, Abandon: "w5-i2", …}`. Every value
@@ -3610,10 +3612,21 @@ Do not run part M for `install-20261121` again (its state directory
 Status (M-B): **the `m-b` binding is written** (M-B attempt 3 applied on
 2026-11-23, [report](../reports/m5-lab02-mb3-2026-11-23.md); values in
 [the plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)), with its exact rows.
-**Part L for `m-b` has not run**: the binding merged as `64ebdc32` (#618)
-and its pins PR filled `PURGE_SHA` (`711ed625…`) and the six rows, so part L
-is one run from here. **Part M for the W2′ install** (`m5-lab02-install-20261122/private`)
-waits until the W2″ reinstall has started from fresh keys and sessions. W6's
+**Part L for `m-b` ran once on 2026-11-24: pass**
+([purge report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)), from the pins
+merge `40736ab6` (`lab-m5-purge` `711ed625…`), on lab02 from 07:37:33 to
+07:41:05 UTC (parent observations 07:37:33 and 07:41:06; an operator takeover
+of a window closed at 2026-11-23T23:48:49Z):
+- plan `dfff5efbe1796bded10e08dc254a1e76aae9a039160a0c8447529bac9119babc`;
+- receipt `30047db50a918d058df011da9cb400e1b8b99ee100d382489d9a083bd4316336`;
+- 9 files removed, exactly `MB.Exact.Removals` (no optional class present);
+- `secret_matches=0`;
+- the 16 retained anchors (M3, d03d and the M-A `m5-20261120` four) and the
+  teardown state unchanged;
+- parent comparison equal.
+
+Do not run part L for `m-b` again: plan is one-run. **Part M for the W2′
+install** (`m5-lab02-install-20261122/private`) waits until the W2″ reinstall has started from fresh keys and sessions. W6's
 binding moves to the REV_S3 reinstall.
 
 - **part L** on lab02: `cmd/lab-m5-purge` (`internal/m5purge`) and the payloads
@@ -3626,7 +3639,7 @@ The same code serves every bound teardown. One binary binds them all
 | `--teardown` | Teardown | Anchors | Status |
 | --- | --- | --- | --- |
 | `m-a` | the [M-A](#m-a-abandon-teardown-of-the-w3c-stuck-installation-r4-abandon-mode-22-november) abandon teardown of the W3c-stuck install (r4 `ac5440b3`, applied 22 November, [report](../reports/m5-lab02-ma2-2026-11-22.md)) | `m5-20261120` | **bound**: every value below is from the M-A report and receipt. Part L **done** 2026-11-22 (receipt `b4c1de6f…`); part M **done** 2026-11-22 (Mac receipt `10ec8c5c…`) |
-| `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **not run**; part M after W2″ has fresh secrets |
+| `m-b` | the [M-B](#m-b-abandon-teardown-of-the-w5-stuck-w2-installation-r4-abandon-mode-w5-i2-23-november) abandon teardown of the W5-stuck W2′ install (r4 `7b36a639`, dead node form, applied 23 November, [report](../reports/m5-lab02-mb3-2026-11-23.md)) | `m5-20261122` | **bound** with exact rows ([plan](#m5-h9-for-m-b-the-m-b-purge-binding-plan)); merged `64ebdc32` (#618), `PURGE_SHA` `711ed625…` pinned at that merge. Part L **done** 2026-11-24 (receipt `30047db5…`, [report](../reports/m5-lab02-purge-l-mb-2026-11-24.md)); part M of `install-20261122/private` after W2″ has fresh secrets |
 | `w6` | the W6 success-path teardown ([M](#m-teardown-window-w6)); the W2′ install never reaches it (M-B replaces it), so it moves to the REV_S3 reinstall | that reinstall's name | **pending**: plan, apply and all three payloads refuse until the [W6 binding](#w6-binding-checklist) is filled |
 
 ### What the purge takes as input
