@@ -241,7 +241,7 @@ func (c *Client) nextPublicationCancellation(ctx context.Context, records map[st
 		}
 	} else {
 		if len(records) >= publicationInboxLimit {
-			return false, errPublicationInboxFull
+			return false, &publicationInboxFullError{*cancellation}
 		}
 		for _, old := range records {
 			if old.Command.OperationID == command.OperationID {

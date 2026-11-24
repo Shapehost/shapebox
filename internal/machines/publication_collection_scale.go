@@ -213,10 +213,35 @@ func recordCollectionHandout(ctx context.Context, tx *sql.Tx, t PublicationTombs
 	return &p, nil
 }
 
+// recordCollectorRequest records, for an authenticated node, the identity it
+// reported with this request, so publication-retention can say why a due
+// tombstone it is not handed stays uncollected. It grants nothing.
+func (s *Store) recordCollectorRequest(ctx context.Context, leaf *x509.Certificate, reported *PublicationBackend) error {
+	tx, e := s.db.BeginTx(ctx, nil)
+	if e != nil {
+		return e
+	}
+	defer tx.Rollback()
+	node, e := resolveNode(ctx, tx, leaf)
+	if e != nil {
+		return e
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return e
+	}
+	if e = recordCollectorReport(ctx, tx, node, reported); e != nil {
+		return e
+	}
+	return tx.Commit()
+}
+
 // handOutPublicationCollection is the shared hand-out. pageLimit 0 hands out
 // a plan of any size (in-process callers); otherwise a plan needing more pages
 // than pageLimit is not started or renewed and nothing is handed out.
 func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Certificate, backend PublicationBackend, reported *PublicationBackend, pageLimit int) (*PublicationCollectionPage, *PublicationCollection, error) {
+	if e := s.recordCollectorRequest(ctx, leaf, reported); e != nil {
+		return nil, nil, e
+	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return nil, nil, e

@@ -157,6 +157,18 @@ tombstones. Install it together with the node-side archive retention of the
 same release (see "Qualification history retention ships as one release on
 both sides" above).
 
+Migration `0070` (publication journal retention, the release after `REV_S3`;
+renumbered if the anchor-ledger migration lands first) adds three empty tables
+(`snapshot_publication_journal_retirements`,
+`snapshot_publication_cancellation_refusals`,
+`snapshot_publication_collector_reports`), one index and five triggers. It
+changes no row. Nodes of the same release retire their old terminal journal
+records over their next polls, 64 per poll, down to 512
+([publications](publications.md#node-publication-journal-retention)). A node
+agent of an older release never calls the new endpoints. A newer node against
+an older control plane gets `404` for each retirement and keeps every record,
+as before.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

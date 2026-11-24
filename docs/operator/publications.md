@@ -42,7 +42,9 @@ What happens:
   verified collection.
 
 `publication-retention` returns the latest tombstone, including
-`collector_node_id`, `deferred_reason` (why collection is waiting), and
+`collector_node_id`, `deferred_reason` (why collection is waiting),
+`stranded_reason` (why a due tombstone is not handed out at all, see
+[stranded tombstones](#stranded-tombstones)), and
 `collection_started_at` / `collected_at`.
 
 ### Which publications can be deleted
@@ -138,12 +140,13 @@ read, so the answer is the same for another project's real id and a random one.
 After the move, the previous collector can no longer fetch or complete the
 collection. The new collector must report the same destination identity (backend
 ID, configuration digest and scope) when it asks for work; otherwise it gets
-no work for that publication and nothing is recorded. The node's other
-collections are still handed out. A node that reports no identity is handed
-only collections of its own source publications. Such a tombstone shows in
-`publication-retention` as uncollected past grace with no `deferred_reason`.
-No metric or alert flags it. Configure the target node's publication backend
-file for the same destination before you reassign. The plan, its reference
+no work for that publication and nothing is recorded on the tombstone. The
+node's other collections are still handed out. A node that reports no
+identity is handed only collections of its own source publications. Such a
+tombstone shows `stranded_reason` in `publication-retention` and counts in
+`agents_cloud_publication_tombstones_stranded`
+([stranded tombstones](#stranded-tombstones)). Configure the target node's
+publication backend file for the same destination before you reassign. The plan, its reference
 fences, and the single remote-charge release are the same as for the original
 collector. Each move is recorded in `snapshot_publication_collection_assignments`
 with its operator and disposition.
@@ -156,6 +159,94 @@ or report again. A `source_declared_lost` move alone keeps waiting. Revoke the
 node (`POST /v1/nodes/{id}/revoke`, see [nodes](nodes.md#revocation)) if it will
 not return.
 
+## Stranded tombstones
+
+The collection hand-out skips, without writing anything, a tombstone its
+collector cannot be handed, and a revoked or silent collector asks for
+nothing. Such a tombstone has no `deferred_reason`. The control plane now
+records the destination identity each collector last reported with a
+collection request (at most one write a minute per node, in
+`snapshot_publication_collector_reports`; no endpoint or secret). From it,
+`publication-retention` derives `stranded_reason` for a live, uncollected
+tombstone past grace:
+
+| `stranded_reason` | Meaning | What to do |
+|---|---|---|
+| `collector_revoked` | The collector node is revoked; it can never ask again | Reassign (`source_revoked`) |
+| `collector_not_reporting` | No collection request from the collector for an hour (never, down, worker off, or busy with exports for longer than a run) | Check the node; reassign if it is lost |
+| `collector_identity_unreported` | The collector was reassigned and reports no destination identity | Configure its publication backend file for the publication's destination |
+| `collector_identity_mismatch` | The collector reports another destination identity | Fix its backend file, or reassign to a node with the right one |
+
+No value means the tombstone is due and will be handed out (or is waiting
+for the reason in `deferred_reason`). `stranded_reason` is evidence, not
+authority: the hand-out still checks the identity the node reports at that
+moment. The gauge `agents_cloud_publication_tombstones_stranded{reason}`
+counts the same tombstones ([observability](../observability.md)).
+
+## Node publication journal retention
+
+A node keeps one journal record per publication it was handed. Until this
+release the records were never freed, so a node that had journaled 1,024
+publications could not journal another cancellation ([SNP-33](../security/findings-register.md#snp-33)).
+
+Now a node frees a record only after the control plane confirms the
+publication is settled:
+
+- The record must be terminal on the node: the control plane acknowledged
+  the helper release of the verified upload (`released`) or of the dispatched
+  cancellation (`canceled_dispatched`).
+- The node sends `POST /v1/nodes/publications/journal-retire` with the helper
+  release receipt it holds. The control plane accepts only that publication's
+  node, only a settled outcome, and only the exact stored receipt (by
+  digest). It records an immutable row in
+  `snapshot_publication_journal_retirements`, and replays it on retry.
+- From then on, every node export request for the publication is refused
+  (`409 conflict`), and database triggers freeze its state and receipts.
+  Deletion, the tombstone and collection are unaffected: they never use the
+  node journal.
+- Only after the confirmation does the node unlink the record and sync the
+  directory. A crash or power loss before that sync can leave the record; it
+  is still terminal, and the next retirement is an exact replay. A record is
+  never removed without a control-plane retirement.
+
+A node keeps the newest 512 records as local evidence and retires older
+terminal ones, oldest first, at most 64 requests per poll. A record the
+control plane refuses to retire (for example, after a control-plane backup
+restore lost its settled state) is kept and asked about again after an hour.
+It never blocks the records behind it. The node counts each refusal only as an
+incomplete publication iteration (`agents_cloud_node_worker_errors_total{worker="publication"}`);
+`agents_cloud_node_publication_journal_records{record="retire_refused"}` shows
+how many records are currently refused, and `{record="journal"}` the journal
+size ([observability](../observability.md)). The control plane keeps no record
+of a refused retirement. An unavailable control plane stops
+retirement for that poll only.
+
+Retirement frees only the node journal slot. The control plane's lifetime
+counts (1,024 publications per node and per project) and the helper's 1,024
+export references still count retired publications. See
+[known limits](#limits).
+
+### A cancellation the node cannot journal
+
+If the journal is full of records that cannot be retired, the node cannot
+journal a cancellation for a publication it has no record of. It refuses it,
+journals nothing and asks the helper nothing, as before. Now it also reports a
+typed refusal (`POST /v1/nodes/publications/cancellation-refused`, reason
+`node_journal_full`, with its record count):
+
+- The publication stays `canceling` with its holds. `GET` of the publication
+  (`vmctl user publication`) shows `cancellation_refusal` with the reason,
+  the node's record count, the number of refusals and the first and last
+  refusal times, until the node drains the cancellation.
+- `agents_cloud_publication_cancellations_refused{reason="node_journal_full"}`
+  counts such publications.
+- The control plane hands out cancellations the node has not refused first,
+  least recently refused next. Today admission allows one dispatched,
+  unreleased publication per node, so a node has at most one `canceling`
+  publication; this ordering only matters if that changes.
+- The node still flushes its own unfinished records, then runs collection, in
+  the same poll.
+
 ## Limits
 
 - Source and contract evidence only (PostgreSQL 16 and SeaweedFS 4.53 in local
@@ -167,6 +258,13 @@ not return.
   a larger project keeps its tombstones uncollected.
 - The control plane does not record which nodes hold which destination
   credentials. The target node's report at hand-out is the only check.
+- Lifetime counts (SNP-33): the control plane admits at most 1,024
+  publications per node and per project, counting every row ever admitted,
+  and the node helper keeps at most 1,024 export references, released ones
+  included. Journal retention does not change either count, so a node that
+  has exported 1,024 publications still exports no more. Reclaiming those
+  counts needs a product decision; see
+  [journal retention](../publication-journal-retention.md#decision-needed).
 - `source_declared_lost` trusts the administrator. A node that is alive but
   declared lost cannot collect once the move commits, but it is not otherwise
   fenced.
