@@ -144,13 +144,16 @@ func unusableReceipt(p qualificationProgress, r hostruntime.Receipt) *qualificat
 // never stored, so persisted progress keeps only its request key and nothing
 // runs: no smoke is started without a retained challenge. The challenge is
 // idempotent for the key, so the automatic path repeats the same request at
-// the next heartbeat, like qualificationRefused: a corrected control plane
-// heals with no operator step, a generation change archives the key-only
-// progress and starts fresh, and otherwise the node stays Validating. Before
-// this check, the reply was installed in memory and then refused by
-// validation: the heartbeat was fatal, a later save of any other state could
-// persist the malformed challenge (Open then refused the state on every
-// start), and a restart received the same reply for the same key.
+// the next heartbeat, like qualificationRefused. A control plane corrected
+// while the challenge it issued for the key is unexpired (five minutes after
+// issue) heals with no operator step; after that it refuses the expired key
+// (409, qualificationRefused), which only explicit recovery retires. A
+// generation change archives the key-only progress and starts fresh, and
+// otherwise the node stays Validating. Before this check, the reply was
+// installed in memory and then refused by validation: the heartbeat was
+// fatal, a later save of any other state could persist the malformed
+// challenge (Open then refused the state on every start), and a restart
+// received the same reply for the same key.
 type qualificationMalformedChallenge struct{ reason string }
 
 func (e *qualificationMalformedChallenge) Error() string {

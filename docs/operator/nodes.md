@@ -380,17 +380,28 @@ minutes after it). The node checks the reply with the same rule it applies to
 stored progress, before it stores anything, so it never accepts such a
 challenge: its progress keeps only the request key, and no smoke runs. A
 released control plane does not send such a reply, so this line means a
-control-plane defect. Investigate it there.
+control-plane defect, or, for `reply undecodable`, something between the node
+and the control plane answering 200 itself. Investigate it there.
 
 The agent repeats the same request key at each heartbeat and after a restart,
-as for a refused challenge. When the control plane answers correctly, the agent
-goes on with the same key by itself. A host generation change archives the
-key-only progress as `generation_changed` and starts afresh. Fix the control
-plane rather than running `qualification-recover`. Recovery reads the challenge
-again, from the status request. If that copy is malformed too, recovery refuses
-it and leaves its retirement marker, and the agent then reports
-`qualification recovery pending; explicit recovery required` and no longer asks
-for the challenge.
+as for a refused challenge. A host generation change archives the key-only
+progress as `generation_changed` and starts afresh. Fix the control plane
+first, and do not run `qualification-recover` while the reply is still
+malformed. Recovery reads the challenge again, from the status request. If that
+copy is malformed too, recovery refuses it and leaves its retirement marker,
+and the agent then reports `qualification recovery pending; explicit recovery
+required` and no longer asks for the challenge.
+
+Once the control plane answers correctly, what happens depends on whether it
+had issued a challenge for the key:
+- **No challenge was issued** (for example, a proxy answered), or the issued
+  challenge is still unexpired: the agent goes on with the same key by itself.
+- **The issued challenge expired**, five minutes after issue, as it does when
+  the fix takes longer: the control plane now refuses the key, and the
+  malformed line is replaced by `qualification challenge refused by control
+  plane (HTTP 409)`. This is the **A row exists** case of a refused challenge
+  above: stop the unit and run `qualification-recover`. The next start
+  qualifies with a new key.
 
 **Releases before these changes** exit 1 in these states, at every restart, until
 the start limit:

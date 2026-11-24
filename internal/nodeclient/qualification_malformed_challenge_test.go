@@ -214,7 +214,7 @@ func TestCommitQualificationRestoresInvalidProgress(t *testing.T) {
 			if e := c.commitQualification(&p, &v, func() { tc.apply(&p) }); e == nil || e.Error() != "invalid persisted qualification progress" {
 				t.Fatal("invalid progress committed", e)
 			}
-			if p != tc.start || c.qualificationEpoch != 7 || v.epoch != 7 || c.validateQualification() != nil {
+			if p != tc.start || c.qualificationEpoch != 7 || v.epoch != 7 || v.progress != tc.start || c.validateQualification() != nil {
 				t.Fatal("progress not restored", c.qualificationEpoch)
 			}
 			if _, e := os.Stat(filepath.Join(dir, "identity.json")); !os.IsNotExist(e) {
@@ -271,9 +271,11 @@ func TestQualificationChallengeMalformedClass(t *testing.T) {
 		"epoch -1":         {edit(func(q *qualificationChallenge) { q.Epoch = -1 }), malformedEpoch},
 		"other generation": {edit(func(q *qualificationChallenge) { q.GenerationSHA256 = strings.Repeat("e", 64) }), malformedGeneration},
 		"zero issued":      {edit(func(q *qualificationChallenge) { q.IssuedAt = time.Time{} }), malformedWindow},
-		"equal":            {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt }), malformedWindow},
-		"inverted":         {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt.Add(-time.Second) }), malformedWindow},
-		"6 min + 1 ns":     {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt.Add(6*time.Minute + 1) }), malformedWindow},
+		// Only the zero check refuses this one: the window itself is valid.
+		"zero issued, 1 min": {edit(func(q *qualificationChallenge) { q.IssuedAt = time.Time{}; q.ExpiresAt = q.IssuedAt.Add(time.Minute) }), malformedWindow},
+		"equal":              {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt }), malformedWindow},
+		"inverted":           {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt.Add(-time.Second) }), malformedWindow},
+		"6 min + 1 ns":       {edit(func(q *qualificationChallenge) { q.ExpiresAt = q.IssuedAt.Add(6*time.Minute + 1) }), malformedWindow},
 	} {
 		if got := challengeDefect(tc.q, node, g.SHA256); got != tc.want {
 			t.Fatal(name, got)
