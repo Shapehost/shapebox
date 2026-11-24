@@ -44,9 +44,11 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 	if !registration.ValidFor(g) {
 		return empty, ErrInvalid
 	}
-	var accepted bool
+	// The old boot's generation may have been compacted into the anchor
+	// ledger (migration 0070); the pair reader reads both.
 	oldRaw, _ := json.Marshal(registration.OldGeneration)
-	if e := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, registration.NodeID, registration.OldGenerationSHA256, string(oldRaw)).Scan(&accepted); e != nil {
+	accepted, e := acceptedQualificationPair(ctx, tx, registration.NodeID, registration.OldGenerationSHA256, oldRaw)
+	if e != nil {
 		return empty, e
 	}
 	if !accepted {

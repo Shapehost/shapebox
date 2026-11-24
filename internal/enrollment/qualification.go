@@ -101,7 +101,7 @@ func (s *Store) Challenge(ctx context.Context, leaf *x509.Certificate, key, gene
 	// The prune commits only with the new row: every refusal below rolls it
 	// back with the transaction. The daily rate counts live rows only: a row
 	// issued within 24 h is never pruned (its expires_at is later still).
-	if _, e = pruneQualifications(ctx, tx, node); e != nil {
+	if _, _, e = pruneQualifications(ctx, tx, node); e != nil {
 		return q, e
 	}
 	var count, recent int

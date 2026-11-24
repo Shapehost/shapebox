@@ -65,6 +65,9 @@ var rebootFenceExemptTables = map[string]string{
 	"snapshot_publication_journal_retirements":   "node journal retirement of a settled publication; changes no outcome, hold or charge",
 	"snapshot_publication_cancellation_refusals": "typed node refusal of a cancellation; evidence only, grants and changes nothing",
 	"snapshot_publication_collector_reports":     "destination identity a collector last reported; node scoped, no machine lineage",
+	// Qualification anchors (0071) are the body-less ledger of compacted
+	// generation anchors: node scoped, like the tombstones they point to.
+	"node_qualification_anchors": "compacted generation anchors; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

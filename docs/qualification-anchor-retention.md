@@ -1,6 +1,8 @@
 # Qualification anchor retention (residual of #632)
 
-**Status:** design proposal, no code. Read at `6ab00915`
+**Status:** implemented in the release after `REV_S3`, together with #632
+and #633 (migration `0070`; `internal/enrollment/qualification_retention.go`,
+`internal/machines/qualification_anchors.go`). The design below was read at `6ab00915`
 (`codex/network-retention-integration`, which contains #632 `f65dd189` and
 #633 `1c12f362`). No lab access and no PG run was used. Everything here comes
 from reading the code. It answers the residual that the #632 review recorded in

@@ -36,8 +36,8 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
   never with a `never_launched` terminal request.
 - **Qualification history retention ships as one release on both sides.** The
-  release after REV_S3 adds control-plane row retention (A.1, migration
-  `0069`) and node-agent archive retention (A.2,
+  release after REV_S3 adds control-plane row retention (A.1, migrations
+  `0069` and `0070`) and node-agent archive retention (A.2,
   [design](../cp-qualification-row-retention.md) §6). Install both together:
   with A.1 alone, a node still exits at its 1,025th local
   `qualification-history` archive, about 10 days after its first challenge.
@@ -157,8 +157,7 @@ tombstones. Install it together with the node-side archive retention of the
 same release (see "Qualification history retention ships as one release on
 both sides" above).
 
-Migration `0070` (publication journal retention, the release after `REV_S3`;
-renumbered if the anchor-ledger migration lands first) adds three empty tables
+Migration `0070` (publication journal retention, the release after `REV_S3`) adds three empty tables
 (`snapshot_publication_journal_retirements`,
 `snapshot_publication_cancellation_refusals`,
 `snapshot_publication_collector_reports`), one index and five triggers. It
@@ -168,6 +167,22 @@ records over their next polls, 64 per poll, down to 512
 agent of an older release never calls the new endpoints. A newer node against
 an older control plane gets `404` for each retirement and keeps every record,
 as before.
+
+Migration `0071` (qualification anchor retention, the same release as `0069`;
+[design](../qualification-anchor-retention.md)) adds the
+`node_qualification_anchors` ledger, a `retirement_key` column on the
+tombstones, a replaced delete trigger and three ledger triggers. It also moves
+no row and changes no existing row, and an upgraded database answers every
+reader the same until a node's next challenge. From then on a challenge also
+compacts the node's generation anchors older than a day into the ledger and
+removes retired rows older than 7 days, so a node already at 1,024 live rows
+qualifies again in place; if it is also at the daily rate limit, it does so
+once the 24-h window rolls. `0071` is a release gate for `0069`: a control
+plane with `0069` alone never frees anchors, and a node that collects about
+1,024 anchors and retired rows stays `Validating` for good
+([nodes](nodes.md#control-plane-qualification-history)). Do not install one
+without the other. A restore of a version-69 backup brings back the compacted
+anchor rows without their ledger rows.
 
 ## Rollback limits
 

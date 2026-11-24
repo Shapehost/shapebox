@@ -506,9 +506,12 @@ launched on that generation, and no open reboot or transition record for that
 boot. It needs its own design. Until then, `qualification_history_full` is
 the operator's signal, and the count query in
 [nodes](operator/nodes.md#control-plane-qualification-history) shows how close
-a node is. **Design:** [qualification anchor retention](qualification-anchor-retention.md)
-(proposal: compact anchors into an immutable body-less ledger, migration
-`0070`, and prune retired rows after 7 days).
+a node is. **Design:** [qualification anchor retention](qualification-anchor-retention.md).
+**Fixed in the same release** (migration `0070`): anchors more than a day old
+are compacted into the immutable, body-less `node_qualification_anchors`
+ledger in the prune's transaction, retired rows are pruned after 7 days, and
+restart, reboot ownership, transition preparation and delivery and the
+multi-generation set read live rows and then the ledger.
 
 ## Open questions for the reviewer
 

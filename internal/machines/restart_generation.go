@@ -17,27 +17,24 @@ import (
 // authorizeRestartGeneration is called with the node admission lock held.
 // Historical qualification is compatibility evidence only; the replacement
 // command and all delivery grants remain bound to the current Ready generation.
+// The prior generation is read from its live row or, once compacted, from the
+// anchor ledger, under one rule (restartPriorGeneration). It is honoured only
+// if it equals, apart from the delegated cgroup inode, the current Ready row,
+// which passes the full current qualification predicate.
 func authorizeRestartGeneration(ctx context.Context, tx *sql.Tx, old Command, current string) error {
 	if current == old.NodeGeneration {
 		return nil
 	}
-	var priorRaw, nextRaw []byte
-	var priorDigest, nextDigest, priorID, nextID string
-	e := tx.QueryRowContext(ctx, `SELECT receipt,receipt_sha256,id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC,id LIMIT 1`, old.NodeID, old.NodeGeneration).Scan(&priorRaw, &priorDigest, &priorID)
-	if errors.Is(e, sql.ErrNoRows) {
-		return ErrNoCapacity
-	}
+	before, e := restartPriorGeneration(ctx, tx, old.NodeID, old.NodeGeneration)
 	if e != nil {
 		return e
 	}
+	var nextRaw []byte
+	var nextDigest, nextID string
 	e = tx.QueryRowContext(ctx, `SELECT q.receipt,q.receipt_sha256,q.id FROM nodes n JOIN node_inventory v ON v.id=n.id JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1 AND n.reported_generation=$2 AND q.node_id=n.id AND q.generation_sha256=n.reported_generation AND q.accepted_at IS NOT NULL AND v.state='Ready' AND v.readiness_scope='linux_microvm'`, old.NodeID, current).Scan(&nextRaw, &nextDigest, &nextID)
 	if errors.Is(e, sql.ErrNoRows) {
 		return ErrNoCapacity
 	}
-	if e != nil {
-		return e
-	}
-	before, e := restartQualificationGeneration(priorRaw, priorDigest, old.NodeGeneration, priorID)
 	if e != nil {
 		return e
 	}
@@ -50,6 +47,9 @@ func authorizeRestartGeneration(ctx context.Context, tx *sql.Tx, old Command, cu
 	}
 	return nil
 }
+
+// restartQualificationGeneration decodes the current Ready row's receipt and
+// applies the full current qualification predicate to it.
 func restartQualificationGeneration(raw []byte, receiptSHA, generationSHA, qualificationID string) (hostruntime.HostGeneration, error) {
 	var receipt hostruntime.Receipt
 	if len(raw) == 0 || len(raw) > 65536 {
