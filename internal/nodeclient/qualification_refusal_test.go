@@ -515,8 +515,10 @@ func TestUnverifiedCleanupReceiptNeverRetained(t *testing.T) {
 	if smokes != 2 {
 		t.Fatal("expected one replay per process", smokes)
 	}
-	// A generation change does not finish the attempt: it waits as the
-	// previous generation's unresolved attempt, and nothing runs.
+	// A generation change does not finish the attempt: the helper's history
+	// is read once (read-only) and holds only the unverified receipt, so the
+	// attempt waits as the previous generation's unresolved attempt, and
+	// nothing runs.
 	mu.Lock()
 	current = g2
 	mu.Unlock()
@@ -530,7 +532,7 @@ func TestUnverifiedCleanupReceiptNeverRetained(t *testing.T) {
 	c.Close()
 	c = open()
 	e := c.RecoverQualification(context.Background())
-	if !QualificationReceiptUnusable(e) || !strings.Contains(e.Error(), unusableCleanupUnverified) || lookups != 1 {
+	if !QualificationReceiptUnusable(e) || !strings.Contains(e.Error(), unusableCleanupUnverified) || lookups != 2 {
 		t.Fatal("recovery accepted an unverified receipt", e, lookups)
 	}
 	p := c.state.Qualification
@@ -610,9 +612,16 @@ func TestQualificationRefusedAndUnusableClass(t *testing.T) {
 		"unclean":      {uncleanFailedReceipt(q, g), unusableCleanupUnverified},
 		"other gen":    {testQualificationReceipt(q, other), unusableMismatch},
 		"other op":     {wrongOp, unusableMismatch},
-		"unclean, gen": {uncleanFailedReceipt(q, other), unusableMismatch},
+		// Unverified cleanup outranks the generation mismatch: it is the
+		// condition that needs host inspection.
+		"unclean, gen": {uncleanFailedReceipt(q, other), unusableCleanupUnverified},
 	} {
 		u := unusableReceipt(p, tc.r)
+		// Only a clean receipt for the operation that differs in its host
+		// generation is the abandonable other-generation receipt.
+		if otherGenerationReceipt(p, tc.r) != (name == "other gen") {
+			t.Fatal(name, "other-generation predicate")
+		}
 		if (u == nil) != (tc.want == "") || (u != nil && (u.reason != tc.want || u.challenge != q.ID)) {
 			t.Fatal(name, u)
 		}

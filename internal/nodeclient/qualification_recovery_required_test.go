@@ -83,6 +83,18 @@ type renewalCP struct {
 	retires      int
 	refuseStatus int
 	statusBody   string
+	// mangleStatus, when set, edits the JSON form of a found status or
+	// retirement reply on the wire (path names which).
+	mangleStatus func(path string, m map[string]any)
+	// oversize answers the named path with this status and a body over the
+	// 64 KiB response bound: a revocation-shaped JSON object padded past it.
+	// requests counts every request by path.
+	oversize map[string]int
+	requests map[string]int
+	// rotations holds the certificate issued per rotation key, so a
+	// repeated rotation request gets the same identity (as the real
+	// control plane's rotation receipt does).
+	rotations map[string][]byte
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -95,12 +107,19 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 	if e != nil {
 		t.Fatal(e)
 	}
-	cp := &renewalCP{t: t, node: "0123456789abcdef0123456789abcdef", g: g, retired: map[string]string{}}
+	cp := &renewalCP{t: t, node: "0123456789abcdef0123456789abcdef", g: g, retired: map[string]string{}, oversize: map[string]int{}, requests: map[string]int{}, rotations: map[string][]byte{}}
 	cp.server = httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		cp.mu.Lock()
 		defer cp.mu.Unlock()
 		if r.URL.Path != "/v1/node-enrollments/redeem" && len(r.TLS.VerifiedChains) == 0 {
 			http.Error(w, "unauthorized", 401)
+			return
+		}
+		cp.requests[r.URL.Path]++
+		if status, ok := cp.oversize[r.URL.Path]; ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `","pad":"` + strings.Repeat("x", 70000) + `"}`))
 			return
 		}
 		if (cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem") || (cp.revokeQualification && strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/")) {
@@ -127,6 +146,25 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				return
 			}
 			json.NewEncoder(w).Encode(map[string]string{"node_id": cp.node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		case "/v1/nodes/rotate":
+			var input map[string]string
+			json.NewDecoder(r.Body).Decode(&input)
+			cert, ok := cp.rotations[input["rotation_key"]]
+			if !ok {
+				csr, e := nodepki.ParseCSR([]byte(input["csr_pem"]))
+				if e != nil {
+					t.Error(e)
+					return
+				}
+				if cert, _, e = issuer.Issue(csr, cp.node, "lab"); e != nil {
+					t.Error(e)
+					return
+				}
+				cp.rotations[input["rotation_key"]] = cert
+			}
+			json.NewEncoder(w).Encode(map[string]string{"node_id": cp.node, "certificate_pem": string(cert), "ca_pem": string(ca)})
+		case "/v1/nodes/rotate/ack":
+			json.NewEncoder(w).Encode(map[string]bool{"acknowledged": true})
 		case "/v1/nodes/heartbeat":
 			var input struct {
 				Sequence int64 `json:"sequence"`
@@ -222,7 +260,15 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 					at := time.Now().UTC()
 					status.RetiredAt, status.RetirementKey = &at, rk
 				}
-				json.NewEncoder(w).Encode(status)
+				if cp.mangleStatus == nil {
+					json.NewEncoder(w).Encode(status)
+					return
+				}
+				var m map[string]any
+				b, _ := json.Marshal(status)
+				json.Unmarshal(b, &m)
+				cp.mangleStatus(r.URL.Path, m)
+				json.NewEncoder(w).Encode(m)
 				return
 			}
 			if cp.statusBody != "" && r.URL.Path == "/v1/nodes/qualification/status" {

@@ -597,6 +597,18 @@ func run(args []string) error {
 		if nodeclient.QualificationAcceptanceMalformed(err) {
 			fmt.Fprintln(os.Stderr, "Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat:", errors.Unwrap(err))
 		}
+		// An attempt whose smoke ran on another host generation is archived
+		// as generation_changed; the next heartbeat qualifies afresh.
+		if nodeclient.QualificationAbandoned(err) {
+			fmt.Fprintln(os.Stderr, "Qualification attempt abandoned after host generation change; not Ready, re-qualifying at the next heartbeat:", errors.Unwrap(err))
+		}
+		// A 200 reply over the response bound to a request whose repetition
+		// is safe was not read; the same request is repeated (with bounded
+		// backoff, or at the next heartbeat when the heartbeat itself was
+		// accepted).
+		if o := nodeclient.OversizedReply(err); o != nil {
+			fmt.Fprintln(os.Stderr, "Control-plane reply not read; repeating the same request:", o)
+		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil
 		}
