@@ -85,8 +85,10 @@ Each step was sent once.
 carry over: the Mac slept and dark-woke overnight. At takeover the newest
 lines were `Sleep … 'Maintenance Sleep'` at 07:05:39Z and a `DarkWake` at
 07:05:58Z, then a full wake (`DarkWake to FullWake … HID Activity`) at
-07:05:59Z. So A.1 could pass only from 07:35:58Z. The operator waited, and
-sent nothing to lab02 before then.
+07:05:59Z. The runbook's rule counts the newest `Sleep`/`DarkWake`/`Wake`
+line, which is that 07:05:59Z `Wake`. So A.1 could pass only from 07:35:59Z.
+The operator waited, and sent nothing to lab02 before then. The first send
+(07:37:33Z) came 1,894 s after that line.
 
 A scripted check (`precheck.sh`) ran before L.1, L.3, L.4 and the apply.
 Each run passed every item:
@@ -97,7 +99,9 @@ Each run passed every item:
 - `pmset -g systemstate` lists `CPU Graphics Audio Network`;
 - the newest Sleep/DarkWake line is more than 30 minutes old (1,833 s at
   07:36:31Z; 2,061 s at the pre-apply check, 07:40:19Z), and no Thermal line
-  in that time (the newest is 9.5 h old);
+  in that time (the newest is 9.5 h old). The script's pattern left out the
+  runbook's `Wake` lines (see Deviations). The 07:05:59Z `Wake` line was
+  1,832 s old at 07:36:31Z;
 - `caffeinate -dims -t 7200` PID 20089 asserts (07:16:41Z–07:41:53Z,
   `caffeinate-takeover.txt`, killed at the end);
 - the parent's `docker ps` lists no `labci-`/`-go`/`-pg` container.
@@ -431,7 +435,15 @@ The gate was reopened at 07:41:53Z.
 - **The first operator woke the Mac with `caffeinate -u -t 5`** from a
   clamshell DarkWake (23:47:41Z). That was a user-activity assertion, and no
   power setting changed. It does not bear on this window's A.1, which was
-  measured from the 07:05:59Z full wake.
+  measured from the 07:05:58Z `DarkWake` and 07:05:59Z `Wake` lines.
+- **`precheck.sh` matched only `Sleep`/`DarkWake` lines.** The runbook's A.1
+  rule ([window hygiene](../runbooks/m5-lab02-installed-transition.md#window-hygiene-for-w1w6))
+  counts `Sleep`/`DarkWake`/`Wake`, so a `Wake` line inside the window would
+  have gone unseen. None occurred. The reviewer re-read the Mac's
+  `pmset -g log` after the window: the newest such line is the 07:05:59Z
+  `Wake`, and nothing follows it through 07:41:53Z. So A.1 held under the
+  full rule at every check, with 30 minutes reached at 07:35:59Z, before the
+  first send at 07:37:33Z.
 - **One idle Colima container from another project** (`ux2-previews-pg`); see
   A.
 - **M5-H9(b) was given in advance, not naming the plan hash**, in the M-A form
