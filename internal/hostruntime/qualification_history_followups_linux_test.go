@@ -199,11 +199,13 @@ func TestRunQualificationReportsIncompleteRetention(t *testing.T) {
 	f.checkpointActivities = nil
 	f.mu.Unlock()
 
-	// A pool held past the wait skips only the history prune.
+	// A pool held past the wait skips the history prune and the tenant
+	// network prune (which completed above: the owner-level checkpoint
+	// activity only keeps that owner's allocations).
 	setPoolWait(t, 100*time.Millisecond)
 	release := holdPoolLock(t)
 	renew()
-	expect(ev("history", "busy", "pool_lock", 3))
+	expect(ev("history", "busy", "pool_lock", 3), ev("tenant_network", "busy", "pool_lock", 1))
 	if j := len(historyNames(t, h.journal)); j != 80 {
 		t.Fatalf("busy prune removed history: %d", j)
 	}
@@ -218,9 +220,16 @@ func TestRunQualificationReportsIncompleteRetention(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The pool holds only qualification allocations, which the tenant
+	// prune never classifies; the occupancy is the last prune's.
+	if !got.Pool.Observed || got.Pool.Limit != persistentNetworkRecords || got.Pool.Removed != 0 || got.Pool.Kept != (TenantNetworkKept{}) || got.Pool.Allocations < 1 {
+		t.Fatalf("pool occupancy %+v", got.Pool)
+	}
+	got.Pool = TenantNetworkPoolOccupancy{}
 	want := QualificationRetentionSnapshot{Version: 1,
-		Provenance: QualificationRetentionCounters{Completed: 2, Deferred: 2},
-		History:    QualificationRetentionCounters{Completed: 1, Busy: 1, NotRun: 2}}
+		Provenance:    QualificationRetentionCounters{Completed: 2, Deferred: 2},
+		History:       QualificationRetentionCounters{Completed: 1, Busy: 1, NotRun: 2},
+		TenantNetwork: QualificationRetentionCounters{Completed: 3, Busy: 1}}
 	if got != want {
 		t.Fatalf("counters %+v, want %+v", got, want)
 	}
@@ -253,6 +262,7 @@ func TestClassifyQualificationRetention(t *testing.T) {
 		{nil, true, "not_run", "capture_prune_incomplete"},
 		{errQualificationPruneDeferred, false, "deferred", "in_flight_session"},
 		{errQualificationHistoryBusy, false, "busy", "pool_lock"},
+		{errTenantNetworkOwnerBusy, false, "busy", "owner_busy"},
 		{ErrBusy, false, "busy", "lane_lock"},
 		{fmt.Errorf("scan: %w", context.Canceled), false, "failed", "canceled"},
 		{context.DeadlineExceeded, false, "failed", "deadline"},

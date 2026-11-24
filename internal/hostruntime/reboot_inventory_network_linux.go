@@ -41,6 +41,10 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			return inventoryFailure("network record bound")
 		}
 	}
+	tombstones, err := s.tenantNetworkTombstones(owner, routes)
+	if err != nil {
+		return err
+	}
 	slots, links := map[int]bool{}, map[string]bool{}
 	for id, phases := range records {
 		intent, hasIntent := phases["intent"]
@@ -61,6 +65,40 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			}
 			s.qualificationPoolClaims[id] = released
 			continue
+		}
+		if released, ok := phases["released"]; ok && released.Namespace == "ac-persistent-"+id {
+			// A tenant network prune's set (T1 to T3): the owner's tombstone
+			// holds the released record's exact bytes, which every pool
+			// record still present must agree with.
+			route, ok := routes[id]
+			if !ok || route.NetworkMode != "restricted_ipv4_egress" {
+				return inventoryFailure("network route missing")
+			}
+			if tomb := s.files[tenantNetworkTombstonePath(route.Owner, id)]; tomb != nil {
+				if !bytes.Equal(tomb.raw, s.files[base+"/"+id+".released.json"].raw) || (hasIntent && intent != poolBase(released)) || (hasActive && active != released) {
+					return inventoryFailure("network tombstone differs")
+				}
+				if !hasIntent || !hasActive {
+					if released.InnerIfIndex != 0 || released.TapIfIndex != 0 || released.NamespaceDevice != 0 || released.NamespaceInode != 0 || released.TapMAC != "" || released.HostIfIndex < 1 || !digestPattern.MatchString(released.HostPolicySHA256) || !digestPattern.MatchString(released.NamespacePolicySHA256) {
+						return inventoryFailure("unsupported or inconsistent network history")
+					}
+					if route.Owner != owner.OwnerOperationID {
+						continue
+					}
+					// The prepared binding is the tombstone's (below).
+					for phase := range phases {
+						name := base + "/" + id + "." + phase + ".json"
+						if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
+							return err
+						}
+						s.edge("command_parent", name, "fleet/"+id+".json")
+						if phase != "intent" && hasIntent {
+							s.edge("command_parent", name, base+"/"+id+".intent.json")
+						}
+					}
+					continue
+				}
+			}
 		}
 		if !hasIntent || !hasActive || intent != poolBase(intent) || poolBase(active) != intent || active.InnerIfIndex != 0 || active.TapIfIndex != 0 || active.NamespaceDevice != 0 || active.NamespaceInode != 0 || active.TapMAC != "" || active.HostIfIndex < 1 || !digestPattern.MatchString(active.HostPolicySHA256) || !digestPattern.MatchString(active.NamespacePolicySHA256) {
 			return inventoryFailure("unsupported or inconsistent network history")
@@ -116,13 +154,77 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		}
 		s.edge("command_parent", "fleet/"+owner.OwnerOperationID+"/persistent-ownership/"+id+".prepared.json", activeName)
 	}
+	for id, claim := range tombstones {
+		name := tenantNetworkTombstonePath(owner.OwnerOperationID, id)
+		if phases := records[id]; phases != nil {
+			if _, released := phases["released"]; !released {
+				return inventoryFailure("network tombstone differs")
+			}
+		}
+		p, ok := prepared[id]
+		if !ok || p.NetworkMode != "restricted_ipv4_egress" || p.NetworkClaimSHA256 != s.files[name].node.ContentSHA256 || claim.Owner != recoveryOwner(p) || claim.CreatedAt.After(p.PreparedAtUTC) {
+			return inventoryFailure("network prepared provenance")
+		}
+		if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
+			return err
+		}
+		s.edge("command_parent", name, "fleet/"+id+".json")
+		s.edge("command_parent", "fleet/"+owner.OwnerOperationID+"/persistent-ownership/"+id+".prepared.json", name)
+	}
 	for id, p := range prepared {
-		if p.NetworkMode == "restricted_ipv4_egress" && records[id] == nil {
+		_, tombstoned := tombstones[id]
+		if p.NetworkMode == "restricted_ipv4_egress" && records[id] == nil && !tombstoned {
 			return inventoryFailure("prepared network claim absent")
 		}
-		if p.NetworkMode == "isolated_no_nic" && records[id] != nil {
+		if p.NetworkMode == "isolated_no_nic" && (records[id] != nil || tombstoned) {
 			return inventoryFailure("no-NIC runtime has network claim")
 		}
 	}
 	return nil
+}
+
+// tenantNetworkTombstonePath is the inventory path of owner's tombstone for
+// allocation id (tenant_network_retention_linux.go).
+func tenantNetworkTombstonePath(owner, id string) string {
+	return "fleet/" + owner + "/" + tenantNetworkReleasedFamily + "/" + id + ".json"
+}
+
+// tenantNetworkTombstones parses owner's tenant network tombstones from the
+// captured inventory. Each is a root-owned 0600 canonical pool claim named
+// <id>.json in a root-owned 0700 directory, of the active shape (a stage
+// shape refuses as unsupported, exactly as staged pool phases do), for a
+// restricted route of this owner.
+func (s *recoveryInventorySnapshot) tenantNetworkTombstones(owner RecoveryOwnerProfile, routes map[string]RecoveryFleetRoute) (map[string]poolClaim, error) {
+	dir := "fleet/" + owner.OwnerOperationID + "/" + tenantNetworkReleasedFamily
+	if d, ok := s.dirs[dir]; ok && (d.UID != 0 || d.Mode != 0700) {
+		return nil, inventoryFailure("network tombstone directory identity")
+	}
+	out := map[string]poolClaim{}
+	for name, file := range s.files {
+		if !strings.HasPrefix(name, dir+"/") {
+			continue
+		}
+		leaf := strings.TrimPrefix(name, dir+"/")
+		id := strings.TrimSuffix(leaf, ".json")
+		if leaf != id+".json" || !operationPattern.MatchString(id) || file.node.Size > 65536 {
+			return nil, inventoryFailure("unsupported retained network phase")
+		}
+		if file.node.UID != 0 || file.node.Mode != 0600 {
+			return nil, inventoryFailure("network record identity")
+		}
+		var shape poolClaim
+		if decode(file.raw, &shape) == nil && (shape.InnerIfIndex != 0 || shape.TapIfIndex != 0 || shape.NamespaceDevice != 0 || shape.NamespaceInode != 0 || shape.TapMAC != "") {
+			return nil, inventoryFailure("unsupported retained network phase")
+		}
+		claim, err := tenantNetworkTombstoneClaim(id, file.raw)
+		if err != nil {
+			return nil, inventoryFailure("network record identity")
+		}
+		route, ok := routes[id]
+		if !ok || route.NetworkMode != "restricted_ipv4_egress" || route.Owner != owner.OwnerOperationID {
+			return nil, inventoryFailure("network route missing")
+		}
+		out[id] = claim
+	}
+	return out, nil
 }

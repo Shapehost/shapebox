@@ -170,6 +170,10 @@ var hjDeathKinds = []hjDeathKind{
 		fx, in := hjQualificationHistoryPrune(t)
 		return hjDeathCase{in, "AGENTS_QUALIFICATION_HISTORY_PRUNE_CRASH", "TestQualificationHistoryPruneCrashChild", t.TempDir(), fx}
 	}},
+	{"tenant-network-prune", func(t *testing.T) hjDeathCase {
+		fx, in := hjTenantNetworkPrune(t)
+		return hjDeathCase{in, "AGENTS_TENANT_NETWORK_PRUNE_CRASH", "TestTenantNetworkPruneCrashChild", t.TempDir(), fx}
+	}},
 }
 
 // hjInodes lists the inode of every non-directory node below dirs.

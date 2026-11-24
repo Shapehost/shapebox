@@ -149,6 +149,30 @@ volumes ([Compose](../control-plane-compose.md)).
   completes the prune. In the helper's service journal, a
   `qualification_retention_incomplete` event with `"prune":"history"` after
   the last renewal means the prune has not completed yet.
+- **Tenant network pool retention is one-way for reboot registration**
+  ([design](../tenant-network-pool-retention.md#5-upgrade-and-downgrade)).
+  From this release, each qualification renewal relocates dead tenant
+  allocations out of the shared pool (`persistent-network`) into owner
+  tombstones (`fleet/<owner>/persistent-network-released/<id>.json`). Nothing
+  changes until the first prune. After any prune, an older helper:
+  - runs normally (after a completed prune the pool holds only complete sets,
+    and live sessions never read tombstones);
+  - **refuses reboot registration** of that root: its inventory refuses the
+    `persistent-network-released` family and a restricted prepared ownership
+    without a pool record. Registration then needs this release again;
+  - after an *interrupted* prune (a process death, power loss or I/O error
+    left a released record with some of its earlier records removed), refuses
+    every pool read, tenant and qualification alike, so the node blocks. Let
+    one qualification renewal finish under the newer helper first; it
+    resumes the prune. A `qualification_retention_incomplete` event with
+    `"prune":"tenant_network"` after the last renewal means a prune has not
+    completed yet;
+  - passes the service-install drain verifier (it ignores the tombstones).
+
+  Do not roll a node that may need reboot registration back below this
+  release. A `qualification_retention_pool_occupancy` event in the helper's
+  journal means the pool held at least 768 of its 1,024 allocations after a
+  renewal: launches are outpacing the 24-hour keep floor.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))
