@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -125,6 +126,37 @@ func TestRFBViewerHandshakeFrameAndInput(t *testing.T) {
 	v.Close()
 	if !closed {
 		t.Fatal("session cleanup not run on close")
+	}
+}
+
+// An ended run context stops the real viewer before it writes anything: the
+// frame request and the first pointer press are never sent. The driver fakes
+// model the same refusal.
+func TestRFBViewerRefusesEndedContextBeforeWriting(t *testing.T) {
+	client, server := net.Pipe()
+	inputs := make(chan []byte, 64)
+	go rfbServer(t, server, 72, 128, serverPixelFormat, inputs)
+	v, e := NewRFBViewer(client, 72, 128, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer v.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, e = v.Frame(ctx); !errors.Is(e, context.Canceled) {
+		t.Fatalf("frame under an ended context: %v", e)
+	}
+	if e = v.Tap(ctx, 10, 20); !errors.Is(e, context.Canceled) {
+		t.Fatalf("tap under an ended context: %v", e)
+	}
+	if e = v.Swipe(ctx, 60, 100, 5, 100); !errors.Is(e, context.Canceled) {
+		t.Fatalf("swipe under an ended context: %v", e)
+	}
+	if e = v.Tap(context.Background(), 11, 21); e != nil {
+		t.Fatal(e)
+	}
+	if down := <-inputs; down[1] != 1 || binary.BigEndian.Uint16(down[2:4]) != 11 {
+		t.Fatalf("a refused call sent input before the live tap: %v", down)
 	}
 }
 

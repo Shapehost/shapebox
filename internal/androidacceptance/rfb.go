@@ -90,7 +90,11 @@ func NewRFBViewer(conn net.Conn, width, height int, onClose func()) (*RFBViewer,
 }
 
 // Frame requests and reads one complete, non-incremental framebuffer update.
+// An ended context refuses the request before anything is written.
 func (v *RFBViewer) Frame(ctx context.Context) (*Frame, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	deadline := time.Now().Add(15 * time.Second)
@@ -175,7 +179,11 @@ func pause(ctx context.Context, d time.Duration) error {
 }
 
 // Tap presses and releases at one point, paced under the ten-actions-per-second gate.
+// An ended context refuses the tap before the press is sent.
 func (v *RFBViewer) Tap(ctx context.Context, x, y int) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if e := v.pointer(1, x, y); e != nil {
@@ -188,7 +196,11 @@ func (v *RFBViewer) Tap(ctx context.Context, x, y int) error {
 }
 
 // Swipe drags in six paced steps, finishing well inside the one-second gesture bound.
+// An ended context refuses the swipe before the press is sent.
 func (v *RFBViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	if e := v.pointer(1, x1, y1); e != nil {

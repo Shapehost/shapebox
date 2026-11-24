@@ -324,7 +324,7 @@ Still open:
 
 ## Findings fixed during review
 
-**132** register entries were found by a review pass and fixed before or at
+**135** register entries were found by a review pass and fixed before or at
 merge. Another 13 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
@@ -366,6 +366,8 @@ or authority defects caught in review:
 | [SEC-23](#sec-23) | Overflow bucket debt refunded when key gets own bucket | [#406](https://github.com/ccycv/agents-cloud/pull/406) | low |
 | [SEC-09](#sec-09) | Authz matrix isolation probes use nonexistent ids for several resources | [#590](https://github.com/ccycv/agents-cloud/pull/590) | medium |
 | [SEC-17](#sec-17) | Authorized authz probes accept router 404 not_found as live route | [#590](https://github.com/ccycv/agents-cloud/pull/590) | low |
+| [SEC-57](#sec-57) | Collection-reassign answered unknown or foreign publication 409 instead of 403 | [#610](https://github.com/ccycv/agents-cloud/pull/610) | low |
+| [SEC-58](#sec-58) | Keyed project mutations read the idempotency record before the ownership check | [#622](https://github.com/ccycv/agents-cloud/pull/622) | low |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
 | [REL-15](#rel-15) | Release build accepted packaged files through linked parent directory | [#367](https://github.com/ccycv/agents-cloud/pull/367) 8dd50a60 | medium |
 | [REL-16](#rel-16) | Operator docs claims inaccurate (apply refusal, metrics listener) | [#354](https://github.com/ccycv/agents-cloud/pull/354) | low |
@@ -433,6 +435,7 @@ or authority defects caught in review:
 | [CKP-85](#ckp-85) | Unbounded request bodies on new storage-collection routes | [#397](https://github.com/ccycv/agents-cloud/pull/397) | medium |
 | [CKP-95](#ckp-95) | Recovery view showed delete for fenced publications | [#395](https://github.com/ccycv/agents-cloud/pull/395) c88a6b8a | low |
 | [CKP-97](#ckp-97) | Warm cleanup contract draft required increasing assignment epoch | 359a323 | low |
+| [CKP-98](#ckp-98) | Reboot inventory refused every authorized-stop history as `unsupported_family` | [#598](https://github.com/ccycv/agents-cloud/pull/598) | medium |
 | [OPS-25](#ops-25) | Bootstrap token left unexpired after fenced restore | [#332](https://github.com/ccycv/agents-cloud/pull/332) | high |
 | [OPS-07](#ops-07) | /readyz ignores default_transaction_read_only | [#591](https://github.com/ccycv/agents-cloud/pull/591) | medium |
 | [OPS-27](#ops-27) | /readyz cached false 503 when client disconnected | [#334](https://github.com/ccycv/agents-cloud/pull/334) | medium |
