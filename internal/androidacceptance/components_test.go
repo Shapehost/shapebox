@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/ccycv/agents-cloud/internal/androidops"
 	"github.com/ccycv/agents-cloud/internal/androidruntime"
@@ -157,6 +158,20 @@ func TestRFBViewerRefusesEndedContextBeforeWriting(t *testing.T) {
 	}
 	if down := <-inputs; down[1] != 1 || binary.BigEndian.Uint16(down[2:4]) != 11 {
 		t.Fatalf("a refused call sent input before the live tap: %v", down)
+	}
+}
+
+// pause, which paces the real viewer's gestures and Android polling, ends
+// with the context instead of waiting out its duration.
+func TestPauseEndsWithContext(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	start := time.Now()
+	if e := pause(ctx, time.Hour); !errors.Is(e, context.Canceled) || time.Since(start) > 10*time.Second {
+		t.Fatalf("pause under an ended context returned %v after %s", e, time.Since(start))
+	}
+	if e := pause(context.Background(), time.Millisecond); e != nil {
+		t.Fatalf("pause without cancellation returned %v", e)
 	}
 }
 
