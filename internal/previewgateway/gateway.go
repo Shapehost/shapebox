@@ -36,6 +36,7 @@ type authority interface {
 	RenewPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error)
 	AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error)
 	ReleasePreviewAttachment(context.Context, string, string, string) error
+	DiscardPreviewAttachment(context.Context, string, string, string) error
 }
 type Gateway struct {
 	ctx    context.Context

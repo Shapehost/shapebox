@@ -53,11 +53,11 @@ func TestGatewayCapacityRefusalsCreateNoAttachment(t *testing.T) {
 		release()
 	}
 	// Capacity freed: the next request is admitted, creates one attachment and
-	// releases it at the (stubbed) authorization refusal.
+	// discards it because its open never reaches a node (none is connected).
 	w := httptest.NewRecorder()
 	g.ServeHTTP(w, poolRequest(host))
-	if w.Code != 409 || f.created != 1 || f.released != 1 {
-		t.Fatal("route unusable after refusals", w.Code, f.created, f.released)
+	if w.Code != 409 || f.created != 1 || f.discarded != 1 || f.released != 0 {
+		t.Fatal("route unusable after refusals", w.Code, f.created, f.discarded, f.released)
 	}
 	if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
 		t.Fatal("slot leaked", slots, users, projects)
@@ -71,21 +71,21 @@ func TestGatewayRateRefusalsCreateNoAttachment(t *testing.T) {
 	l.AnonymousGlobal = ratelimit.Rate{Burst: 4000, PerSecond: 1}
 	l.Client = ratelimit.Rate{Burst: 4000, PerSecond: 1}
 	g, f, host, _ := limitedGateway(t, l)
-	// The user bucket (burst 6) admits six fresh sessions; each creates and
-	// releases one attachment at the stubbed authorization refusal.
+	// The user bucket (burst 6) admits six fresh sessions; each creates one
+	// attachment and discards it (no node is connected).
 	for i := 0; i < 6; i++ {
 		if w := serveGateway(g, previewRequest(host, "192.0.2.1:1", fmt.Sprint("secret-cookie-", i))); w.Code != 409 {
 			t.Fatal("within the user bucket", i, w.Code)
 		}
 	}
-	if f.created != 6 || f.released != 6 {
-		t.Fatal("setup", f.created, f.released)
+	if f.created != 6 || f.discarded != 6 {
+		t.Fatal("setup", f.created, f.discarded)
 	}
 	for i := 0; i < sec10Refusals; i++ {
 		wantLimited(t, serveGateway(g, previewRequest(host, "192.0.2.1:1", fmt.Sprint("secret-cookie-r", i))), scopeUser)
 	}
-	if f.created != 6 || f.released != 6 {
-		t.Fatal("rate refusals consumed attachments", f.created-6, f.released-6)
+	if f.created != 6 || f.discarded != 6 || f.released != 0 {
+		t.Fatal("rate refusals consumed attachments", f.created-6, f.discarded-6, f.released)
 	}
 	if in, _, _ := g.slots.InUse(); in != 0 {
 		t.Fatal("slots held", in)

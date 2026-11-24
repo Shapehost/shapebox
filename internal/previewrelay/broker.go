@@ -5,7 +5,9 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/noderelay"
+	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"github.com/coder/websocket"
 	"net"
 	"sync"
@@ -156,6 +158,9 @@ type Data struct {
 	closed                bool
 	delivered             bool
 	cancel                context.CancelFunc
+	// release returns the pending-pairing reservation (idempotent). It runs
+	// when the node's data hello consumes the nonce or at cleanup.
+	release func()
 }
 
 // Deliver transfers ownership only once and cannot outlive pairing cleanup.
@@ -208,7 +213,32 @@ type Broker struct {
 	lost     noderelay.Lost
 	data     map[string]*Data
 	slots    chan struct{}
+	// pairs bounds pending data pairings (Reserve to Consume or cleanup)
+	// globally and per user and project; opens holds, per node, the project
+	// shares of that node connection's NodeCalls in-flight calls taken by
+	// pending opens (SEC-60). A node's pool exists only while it holds a
+	// reservation, so at most PendingCapacity pools exist.
+	pairs  *streamlimit.Pool
+	opens  map[string]*streamlimit.Pool
+	shares streamlimit.Shares
 }
+
+// NodeCalls bounds the calls in flight on one node connection; the node
+// serves the same number concurrently (nodeclient). An open holds its call
+// until the node paired the data connection or gave up (up to
+// NodeCallBound), so pending opens take at most a project share of them: one
+// project whose guest never accepts the port cannot refuse other projects'
+// calls on a shared node (SEC-60).
+const NodeCalls = 4
+
+// PendingCapacity bounds the data pairings one broker keeps pending, from
+// Reserve until the node's data hello consumes the nonce or the caller cleans
+// up. Every pairing becomes one of the process's DataCapacity data
+// connections, so the table never needs more. It is shared per user and per
+// project (the stream shares): with the default shares one user holds at most
+// 4 and one project at most 8 pending pairings, so a tenant whose guest never
+// accepts the opened port cannot take the table from other tenants (SEC-60).
+const PendingCapacity = DataCapacity
 
 const maxOwners = 1024
 
@@ -261,8 +291,14 @@ func owned(q Request) string {
 	return ""
 }
 
-func New(ctx context.Context) *Broker {
-	return &Broker{ctx: ctx, peers: map[string]*peer{}, draining: map[string][]*peer{}, owners: map[string]*peer{}, lost: noderelay.Lost{}, data: map[string]*Data{}, slots: make(chan struct{}, 16)}
+// New is NewShared with the default stream shares.
+func New(ctx context.Context) *Broker { return NewShared(ctx, streamlimit.DefaultShares()) }
+
+// NewShared returns a broker whose pending data pairings are shared per user
+// and per project by shares. It panics on invalid shares (validated at
+// configuration load).
+func NewShared(ctx context.Context, shares streamlimit.Shares) *Broker {
+	return &Broker{ctx: ctx, peers: map[string]*peer{}, draining: map[string][]*peer{}, owners: map[string]*peer{}, lost: noderelay.Lost{}, data: map[string]*Data{}, slots: make(chan struct{}, 16), pairs: streamlimit.New(PendingCapacity, shares), opens: map[string]*streamlimit.Pool{}, shares: shares}
 }
 func random(n int) string {
 	b := make([]byte, n)
@@ -405,6 +441,22 @@ func (b *Broker) ServeNode(ctx context.Context, node string, leaf *x509.Certific
 	}
 }
 
+// unsentError marks a Call refusal decided before the request frame was
+// written: the node never received the request, so nothing it grants exists
+// on the node. It unwraps to the refusal's own error.
+type unsentError struct{ err error }
+
+func (e unsentError) Error() string { return e.err.Error() }
+func (e unsentError) Unwrap() error { return e.err }
+func unsent(err error) error        { return unsentError{err} }
+
+// Unsent reports whether err is a Call refusal that never wrote the request
+// to any node connection. A failed or partial write is not unsent.
+func Unsent(err error) bool {
+	var u unsentError
+	return errors.As(err, &u)
+}
+
 // Call returns noderelay.ErrReconnecting when the selected connection ends
 // before answering, noderelay.ErrAnswerTimeout when the node did not answer
 // within callBound while the caller waited (only this call fails; the
@@ -416,7 +468,7 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	case b.slots <- struct{}{}:
 		defer func() { <-b.slots }()
 	default:
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, unsent(ErrUnavailable)
 	}
 	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, callBound)
@@ -433,22 +485,22 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	reconnecting := p == nil && (b.lost.Recent(node) || len(b.draining[node]) > 0)
 	b.mu.Unlock()
 	if reconnecting {
-		return Response{}, nil, noderelay.ErrReconnecting
+		return Response{}, nil, unsent(noderelay.ErrReconnecting)
 	}
 	if p == nil {
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, unsent(ErrUnavailable)
 	}
 	q.ID = random(16)
 	p.mu.Lock()
-	if len(p.pending) >= 4 {
+	if len(p.pending) >= NodeCalls {
 		p.mu.Unlock()
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, unsent(ErrUnavailable)
 	}
 	// Every retired call was pending first, so admitting only below the
 	// bound keeps retired within it: no abandoned call is forgotten.
 	if len(p.pending)+len(p.retired) >= maxRetired {
 		p.mu.Unlock()
-		return Response{}, nil, noderelay.ErrAnswerBacklog
+		return Response{}, nil, unsent(noderelay.ErrAnswerBacklog)
 	}
 	// The sequence is committed only when the request is written: the node
 	// requires consecutive sequences, so a request that is never sent must
@@ -456,11 +508,11 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	q.Sequence = p.sequence + 1
 	if target, _, e := q.Binding(); e != nil || (q.Close == "" && target != node) {
 		p.mu.Unlock()
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, unsent(ErrUnavailable)
 	}
 	if ctx.Err() != nil {
 		p.mu.Unlock()
-		return Response{}, nil, ErrUnavailable
+		return Response{}, nil, unsent(ErrUnavailable)
 	}
 	p.sequence = q.Sequence
 	done := make(chan Response, 1)
@@ -532,35 +584,127 @@ func (b *Broker) Call(ctx context.Context, node string, q Request) (Response, *x
 	}
 	return r, p.leaf, nil
 }
-func (b *Broker) Prepare(ctx context.Context, node, attachment, hash string) (string, *Data, func(), error) {
-	if ctx.Err() != nil || node == "" || !hex32.MatchString(attachment) || !hex64.MatchString(hash) {
+
+// Pairing is one reserved pending data pairing of an authenticated owner. It
+// is taken before the caller creates any durable state for the stream (the
+// preview gateway takes it inside the attach transaction, before the
+// attachment row is inserted), so a full table refuses without leaving a row
+// behind (SEC-60). Prepare uses it once; Release returns it if it was never
+// prepared. Both are safe to call in any order and more than once.
+type Pairing struct {
+	b       *Broker
+	node    string
+	release func()
+	mu      sync.Mutex
+	used    bool
+}
+
+// Reserve takes one pending-pairing slot for an open to node by user and
+// project, or reports the bound that refused it: the process table (global,
+// project, then user) and the node's project share of its in-flight calls
+// (project, then global). Callers pass authenticated identifiers only; a
+// reservation for an empty node is never prepared.
+func (b *Broker) Reserve(node, user, project string) (*Pairing, streamlimit.Scope, bool) {
+	pending, scope, ok := b.pairs.Acquire(user, project)
+	if !ok {
+		return nil, scope, false
+	}
+	b.mu.Lock()
+	pool := b.opens[node]
+	if pool == nil {
+		pool = streamlimit.New(NodeCalls, b.shares)
+		b.opens[node] = pool
+	}
+	open, scope, ok := pool.AcquireProject(project)
+	if !ok {
+		b.dropIdleLocked(node, pool)
+	}
+	b.mu.Unlock()
+	if !ok {
+		pending()
+		return nil, scope, false
+	}
+	var once sync.Once
+	release := func() {
+		once.Do(func() {
+			b.mu.Lock()
+			open()
+			b.dropIdleLocked(node, pool)
+			b.mu.Unlock()
+			pending()
+		})
+	}
+	return &Pairing{b: b, node: node, release: release}, "", true
+}
+
+// dropIdleLocked forgets node's open pool once it holds nothing.
+func (b *Broker) dropIdleLocked(node string, pool *streamlimit.Pool) {
+	if n, _, _ := pool.InUse(); n == 0 && b.opens[node] == pool {
+		delete(b.opens, node)
+	}
+}
+
+// Release returns a reservation that was never prepared. After Prepare the
+// reservation belongs to the pairing's cleanup and the data hello.
+func (p *Pairing) Release() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.used {
+		p.used = true
+		p.release()
+	}
+}
+
+// Prepare registers the reserved pairing for its node, one attachment and
+// request hash. It never refuses for capacity. A refusal (another node,
+// invalid input, a cancelled context, a second use) returns the reservation.
+func (p *Pairing) Prepare(ctx context.Context, node, attachment, hash string) (string, *Data, func(), error) {
+	p.mu.Lock()
+	used := p.used
+	p.used = true
+	p.mu.Unlock()
+	if used {
 		return "", nil, nil, ErrUnavailable
 	}
+	b := p.b
 	nonce := random(32)
+	if ctx.Err() != nil || node == "" || node != p.node || !hex32.MatchString(attachment) || !hex64.MatchString(hash) || nonce == "" {
+		p.release()
+		return "", nil, nil, ErrUnavailable
+	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	if len(b.data) >= 8 || nonce == "" {
-		return "", nil, nil, ErrUnavailable
-	}
 	pairCtx, pairCancel := context.WithCancel(ctx)
 	ready := make(chan net.Conn, 1)
-	d := &Data{Node: node, Attachment: attachment, SHA: hash, Context: pairCtx, Ready: ready, ready: ready, cancel: pairCancel}
+	d := &Data{Node: node, Attachment: attachment, SHA: hash, Context: pairCtx, Ready: ready, ready: ready, cancel: pairCancel, release: p.release}
 	b.data[nonce] = d
 	cleanup := func() {
 		b.mu.Lock()
 		delete(b.data, nonce)
 		b.mu.Unlock()
 		d.close()
+		d.release()
 	}
 	return nonce, d, cleanup, nil
 }
+
+// Pending reports the reserved pending data pairings (tests and diagnostics).
+func (b *Broker) Pending() int {
+	n, _, _ := b.pairs.InUse()
+	return n
+}
+
 func (b *Broker) Consume(node string, h DataHello) (*Data, error) {
 	b.mu.Lock()
-	defer b.mu.Unlock()
 	d := b.data[h.Nonce]
 	if d == nil || d.Node != node || d.Attachment != h.AttachmentID || d.SHA != h.RequestSHA256 || d.Context.Err() != nil {
+		b.mu.Unlock()
 		return nil, ErrUnavailable
 	}
 	delete(b.data, h.Nonce)
+	b.mu.Unlock()
+	// The pairing is no longer pending: its connection now counts toward
+	// the data pool (DataCapacity) instead. The release takes b.mu itself.
+	d.release()
 	return d, nil
 }
