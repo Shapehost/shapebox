@@ -1389,10 +1389,8 @@ exists at base only.
   `TestPublicationAllocationMissingLinkCapabilityFailsClosed`. Its child
   drops `CAP_DAC_READ_SEARCH`, and the allocation still links (`allocation
   linked without required capability`). It is the same on both trees, and
-  the test dates from #75. The likely cause is that newer kernels let
-  `linkat(AT_EMPTY_PATH)` link a file the caller opened without that
-  capability. I have not verified that here. The environment doc does not
-  list it yet (follow-up, not a stop). The failing subtest names
+  the test dates from #75. The environment doc does not list it yet
+  (follow-up, not a stop); see the review below for the cause. The failing subtest names
   under these tests are also identical (44 on each side).
 - **Base only (2).** `TestOwnerLocksApplyRebootRecoveryFence` and
   `TestOwnerLockGuardRejectsUnfencedPrimitives` fail with
@@ -1425,18 +1423,109 @@ exists at base only.
   above counted 8 SKIPs only because it stopped early.
 - **Branch only (1).** `TestQualificationHistoryPruneCrashChild` is new in
   #557 (`509ee181`). Like every other `*CrashChild`, it skips with
-  `subprocess-only child` unless its parent sets the child environment, and
-  its parent tests PASS. It has no base counterpart to differ from, and a
-  `-count=5` re-check on branch gave 5/5 SKIP with the same reason. Not a stop.
+  `subprocess-only child` unless its parent sets the child environment. Its
+  parent is the `qualification-history-prune` sequence of the process-death
+  matrix, which PASSes in shard B with 152 deaths, so the child ran there 152
+  times. It has no base counterpart to differ from, and a
+  `-count=5` re-check on branch gave 5/5 SKIP with the same reason. Not a stop
+  (see the review below for how the condition's wording applies).
 - **Base only: none.**
 
-**Logs** are kept on the Mac, in the condition-6 worker's scratchpad under
-`c6-logs/wt-49a1a075/` and `c6-logs/wt-3cadf7d1/`:
+**Logs** are kept on the Mac, in durable storage under
+`~/.local/share/agents-cloud-tools/rev-s3-cond6-logs-20261124/`, in
+`wt-49a1a075/` and `wt-3cadf7d1/`:
 `labci-c6-rest-*.log` (A), `labci-c6-iolk-*.log` (C first pass + D),
 `labci-c6-io2a-*.log` and `labci-c6-io2b-*.log` (C shards) and
 `labci-c6-rck-*.log` (the `-count=5` re-checks). Shard B's logs are #615's
-`labci-mx-49a1a075.log` and `labci-sel-good-3cadf7d1.log`. SHA-256 prefixes:
+`labci-mx-49a1a075.log` and `labci-sel-good-3cadf7d1.log`. The review copied
+them into `shard-b-from-615/` in the same directory, together with #615's
+`cmd-good.txt`, `matrix-driver.sh` and the two `labci: exit 0` status files.
+Before that they existed only in #615's worker scratchpad. SHA-256 prefixes:
 `labci-c6-rest-49a1a075.log` `960dc3b5e172`, `labci-c6-rest-3cadf7d1.log` `b02a2ebe42a4`, `labci-c6-iolk-49a1a075.log` `d60c7ab12c61`, `labci-c6-iolk-3cadf7d1.log` `51c7cb026b18`, `labci-c6-io2a-49a1a075.log` `316debf75443`, `labci-c6-io2a-3cadf7d1.log` `f9663c18ba9e`, `labci-c6-io2b-49a1a075.log` `f8236045b9c7`, `labci-c6-io2b-3cadf7d1.log` `83c99417d068`, `labci-c6-rck-49a1a075.log` `c4199d6cc406`, `labci-c6-rck-3cadf7d1.log` `669b987bbbc6`, `labci-mx-49a1a075.log` `2ef37d432db4`, `labci-sel-good-3cadf7d1.log` `271772b6541b`.
+
+**Independent review (2026-11-25, PR #641).** Verdict: **condition 6 is
+met**, and the M5-H2 hard gate is clear on this condition. The reviewer
+checked the evidence again from the logs and the source and did not rerun
+anything.
+
+- **Log binding.** All 12 SHA-256 prefixes match the files. The shard-B
+  worktrees in #615's scratchpad are at the full commits
+  `49a1a075f98e…` and `3cadf7d13922…`, and the I/O-matrix summaries print at
+  `durable_transfer_fault_linux_test.go:297` on base and `:303` on branch,
+  which matches each tree's source. All runs went through the same
+  `labci-run.sh` (byte-identical copies), with `--cpus 8 --memory 12g`, a
+  4 GiB tmpfs `/tmp`, `golang:1.27.3` and kernel `7.0.0-43-generic`.
+- **Coverage.** The `func Test…(t *testing.T)` names in the package's
+  linux/amd64 test files (753 at base, 784 at branch, excluding the
+  `!linux` and `race` files) are exactly shard A's top-level `=== RUN` names
+  plus the three transfer matrices. Every `=== RUN` in shard A has a result
+  line. Shard A ran without `-test.run`, so `TestMain`'s environment check
+  was enforcing: it would have exited 2 before any test if a precondition
+  had been missing.
+- **Sharding the I/O matrix is equivalent to one run.** `hjSelected`
+  (`durable_transfer_fault_linux_test.go:205` at branch) only filters
+  `hjSequences` by name. Each sequence is its own `t.Run` that builds its own
+  fixture, so selecting a subset changes nothing else. The union of the
+  three logs has every name in `hjSequences` exactly once (23 at base, 24 at
+  branch), with no duplicates or missing names. The injection totals are
+  8,021 and 8,598. `AGENTS_HJ_STRIDE` was not set. The counts confirm stride 1:
+  `qualification-history-prune`'s 577 injections and 152 deaths equal #557's
+  full-matrix figures (`docs/qualification-history-retention.md:265`). The
+  condition itself allows sharding.
+- **Reusing #615's power-loss and process-death runs is acceptable.** The
+  commits are exact (above). The flags are `-test.count=1 -test.v
+  -test.timeout 120m` with the same `TMPDIR` recipe, machine-id reset and
+  `GOTMPDIR` unset (`cmd-good.txt`, `matrix-driver.sh`). Both used
+  `-test.run`, with no `AGENTS_HJ_*` variable set. The branch selection also
+  ran six `TestAssembleTransitionEvidence*` / `TestTransition*Shutdown*`
+  tests first in the same process. That can only add risk, and all of them
+  passed. The timeout differs from shard A (120m instead of 300m), but both
+  matrices finished well within it. Subtest sets are identical apart from
+  `qualification-history-prune`, and both runs exited 0. No rerun is needed.
+- **FAIL/SKIP diff, recomputed.** Top-level FAIL: 22 at base, 20 at branch.
+  The only difference is the two base-only owner-lock guard tests.
+  Subtest FAIL names are identical (44 each). A naive `--- FAIL` count gives
+  68 and 66. The extra line is
+  `TestCheckpointColdLaunchRecoveryRootArtifactsWithServiceGroup` echoed from
+  its subprocess output, so the note's 67 and 65 are right. SKIP: identical
+  apart from `TestQualificationHistoryPruneCrashChild` at branch only, with
+  23 identical subtest SKIPs. `9a5e31ab` is in `49a1a075..3cadf7d1` and not
+  in base. Its message names exactly the two `m5purge` sites seen failing.
+- **How the wording applies.** The condition stops on a difference "that
+  does not pass a `-count=5` recheck". The two base-only FAILs pass it on the
+  branch (5/5), so they are not a stop. `TestQualificationHistoryPruneCrashChild`
+  cannot "pass" a recheck because its designed result run standalone is SKIP.
+  The condition names only #587's new tests as exempt, because those were the
+  only new tests the partial run reached. #557 is in the same frozen delta,
+  and its child has no base counterpart. The reviewer applies the
+  new-test exception to it. The equivalent of a passing recheck is its
+  parent sequence passing with 152 child deaths (shard B) and a 5/5 SKIP
+  with the same reason. This is recorded here as an explicit reading of the
+  condition and is not left implicit. No other branch-only name exists.
+- **`TestPublicationAllocationMissingLinkCapabilityFailsClosed`: not a
+  product safety gap. This is a stale test premise on kernels 6.10 and
+  later.** The child drops `CAP_DAC_READ_SEARCH` and only then calls
+  `allocatePublicationPair`. That function opens its own `O_TMPFILE` fds
+  (`publication_import_allocation_linux.go:370`) and links them with
+  `linkat(fd, "", …, AT_EMPTY_PATH)` (`:414`). Upstream relaxed
+  `linkat(AT_EMPTY_PATH)` in April 2024 ("vfs: relax linkat() AT_EMPTY_PATH
+  — aka flink() — requirements"). Now the capability is required only when
+  the fd's open-time credentials differ from the caller's. Here they are the
+  same, so on the lab host's 7.0 kernel the link is allowed and the
+  allocation completes correctly. The failure is the test's expectation, not
+  an unsafe state. Production links only fds it opened itself, and the error
+  path after `linkat` is unchanged on both trees. The fixture was on
+  overlayfs (`type=0x794c7630`). The test does not check *which* error it
+  got, so on a 6.8 overlayfs host it may pass on `O_TMPFILE` `EOPNOTSUPP`
+  rather than on the capability. lab02 runs `6.8.0-149-generic`
+  (`docs/reports/lab02-reboot-149-2026-11-17.md`), which predates the
+  relaxation (backports not checked). So it does not affect M5 on lab02.
+  Follow-up (test-only, not a stop and not a security-register row): list
+  it in `docs/testing/hostruntime-test-environment.md`, and make the test
+  assert the `linkat` errno (`EPERM`/`ENOENT`) and treat a relaxed-`flink`
+  kernel as an environment result.
+- **Look-alikes.** 5/5 PASS on each tree, 145 = 29 × 5 subtest PASS lines,
+  and no FAIL or SKIP.
 
 ### E8. New findings
 
