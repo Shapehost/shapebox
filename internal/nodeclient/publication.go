@@ -295,7 +295,11 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); err != nil || handled {
+	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); errors.Is(err, errPublicationInboxFull) {
+		// The cancellation stays with the control plane until a record frees.
+		// Collection uses no journal record and must not starve behind it.
+		return errors.Join(err, c.collectPublication(ctx, node, settings))
+	} else if err != nil || handled {
 		return err
 	}
 	ids := make([]string, 0, len(records))
@@ -315,7 +319,9 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		}
 	}
 	if len(records) >= publicationInboxLimit {
-		return nil
+		// No further export identity can be journaled. Collection and the
+		// multipart sweep use no journal record, so they still run.
+		return c.collectPublication(ctx, node, settings)
 	}
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil

@@ -1,0 +1,163 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"crypto/x509"
+	"database/sql"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+// otherProjectPublication drives one snapshot of a new machine in project
+// through admission, verification and helper release on node-a, with the
+// control plane configured with backend.
+func otherProjectPublication(t *testing.T, s *Store, db *sql.DB, ctx context.Context, cert *x509.Certificate, project, name string, backend PublicationBackend, manifest string) SnapshotPublication {
+	t.Helper()
+	var template string
+	if e := db.QueryRowContext(ctx, `SELECT id FROM machine_templates ORDER BY id LIMIT 1`).Scan(&template); e != nil {
+		t.Fatal(e)
+	}
+	m, _, e := s.Create(ctx, "operator", project, name, template)
+	if e != nil {
+		t.Fatal(e)
+	}
+	c, e := s.NextCommand(ctx, cert)
+	if e != nil || c == nil || c.MachineID != m.ID {
+		t.Fatal("start command", c, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	snapshotStopFixture(t, s, ctx, cert, c, "operator", project, true)
+	r, _, e := s.CreateSnapshot(ctx, "operator", project, c.MachineID, name+"-snapshot")
+	if e != nil {
+		t.Fatal(e)
+	}
+	sm := hostruntime.SnapshotManifest{Version: 1, Command: r.Command, Consistency: "offline", Durability: "local_ready", Root: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("a", 64)}, Data: hostruntime.SnapshotDisk{Bytes: 128 << 20, SHA256: strings.Repeat("b", 64)}, CreatedAt: r.Command.IssuedAt.Add(time.Millisecond)}
+	result := hostruntime.SnapshotResult{Version: 1, OperationID: r.CreateOperationID, CommandSHA256: r.Command.SHA256(), SnapshotID: r.ID, State: "ready", Manifest: &sm, ManifestSHA256: sm.SHA256()}
+	if _, _, e = s.CompleteSnapshot(ctx, cert, result); e != nil {
+		t.Fatal(e)
+	}
+	p, _, e := s.CreatePublication(ctx, "operator", project, r.ID, name+"-publish", backend)
+	if e != nil {
+		t.Fatal(e)
+	}
+	export, e := s.NextPublication(ctx, cert, backend)
+	if e != nil || export == nil || export.PublicationID != p.ID {
+		t.Fatal("dispatch", export, e)
+	}
+	completion, _, e := s.CompletePublication(ctx, cert, PublicationResult{Command: *export, ManifestSHA256: manifest})
+	if e != nil {
+		t.Fatal(e)
+	}
+	receipt := hostruntime.ExportStatus{Version: 1, Command: *export, CommandSHA256: export.SHA256(), State: "released", Decision: &completion.Decision}
+	if _, _, e = s.CompletePublicationRelease(ctx, cert, receipt); e != nil {
+		t.Fatal(e)
+	}
+	return p
+}
+
+type tombstoneSnapshot struct {
+	reason  sql.NullString
+	next    time.Time
+	started bool
+	held    bool
+}
+
+func tombstoneState(t *testing.T, db *sql.DB, ctx context.Context, publication string) tombstoneSnapshot {
+	t.Helper()
+	var v tombstoneSnapshot
+	if e := db.QueryRowContext(ctx, `SELECT t.deferred_reason,t.next_check_at,t.collection_started_at IS NOT NULL,r.remote_released_at IS NULL FROM snapshot_publication_tombstones t JOIN snapshot_publication_reservations r ON r.publication_id=t.publication_id WHERE t.publication_id=$1 AND t.revoked_at IS NULL`, publication).Scan(&v.reason, &v.next, &v.started, &v.held); e != nil {
+		t.Fatal(e)
+	}
+	return v
+}
+
+// SNP-09: a due tombstone whose destination identity the collector does not
+// report is not selected, so it cannot starve later collections assigned to
+// the same node, whether or not its collection already started. Skipping it
+// records nothing and releases nothing.
+func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.T) {
+	s, db, ctx, cert, _, p, backendA := publicationRestoreFixture(t)
+	backendB := backendA
+	backendB.ConfigSHA256 = strings.Repeat("b", 64)
+	const other = "foreign-project"
+	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'operator','operator')`, other); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureQuota(ctx, "admin", other, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", other, PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
+		t.Fatal(e)
+	}
+	q := otherProjectPublication(t, s, db, ctx, cert, other, "other-a", backendB, strings.Repeat("7", 64))
+	q2 := otherProjectPublication(t, s, db, ctx, cert, other, "other-b", backendB, strings.Repeat("8", 64))
+	for _, tomb := range []struct{ project, id, key string }{{"project", p.ID, "delete-p"}, {other, q.ID, "delete-q"}} {
+		if _, _, e := s.TombstonePublication(ctx, "operator", tomb.project, tomb.id, tomb.key, time.Hour); e != nil {
+			t.Fatal(e)
+		}
+		expireGrace(t, db, ctx, tomb.id)
+	}
+	// p is due first: it was tombstoned first, and expireGrace makes each
+	// tombstone due at its tombstoning time.
+	if p1, q1 := tombstoneState(t, db, ctx, p.ID), tombstoneState(t, db, ctx, q.ID); !p1.next.Before(q1.next) {
+		t.Fatal("fixture order", p1.next, q1.next)
+	}
+	before := tombstoneState(t, db, ctx, p.ID)
+
+	// The node and control plane now use destination identity B.
+	c, e := s.NextPublicationCollectionFor(ctx, cert, backendB, &backendB)
+	if e != nil || c == nil || c.PublicationID != q.ID {
+		t.Fatal("collection starved behind an identity-mismatched tombstone", c, e)
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != before {
+		t.Fatalf("skipped tombstone changed: %+v -> %+v", before, after)
+	}
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, completedReport(*c)); e != nil {
+		t.Fatal(e)
+	}
+	if next, e := s.NextPublicationCollectionFor(ctx, cert, backendB, &backendB); e != nil || next != nil {
+		t.Fatal("mismatched tombstone handed out", next, e)
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != before {
+		t.Fatalf("skipped tombstone changed: %+v -> %+v", before, after)
+	}
+
+	// Reporting p's identity again collects it: the skip is per request.
+	started, e := s.NextPublicationCollectionFor(ctx, cert, backendA, &backendA)
+	if e != nil || started == nil || started.PublicationID != p.ID {
+		t.Fatal("matching identity", started, e)
+	}
+	expireLease(t, db, ctx, p.ID)
+	// A started collection sorts first and ignores next_check_at; with the
+	// other identity it must not starve q2 either.
+	if _, _, e = s.TombstonePublication(ctx, "operator", other, q2.ID, "delete-q2", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, q2.ID)
+	startedBefore := tombstoneState(t, db, ctx, p.ID)
+	c2, e := s.NextPublicationCollectionFor(ctx, cert, backendB, &backendB)
+	if e != nil || c2 == nil || c2.PublicationID != q2.ID {
+		t.Fatal("collection starved behind a started identity-mismatched collection", c2, e)
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != startedBefore || !after.started || !after.held {
+		t.Fatalf("started tombstone changed: %+v -> %+v", startedBefore, after)
+	}
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, completedReport(*c2)); e != nil {
+		t.Fatal(e)
+	}
+	// The started collection resumes with its own identity and plan.
+	resumed, e := s.NextPublicationCollectionFor(ctx, cert, backendA, &backendA)
+	if e != nil || resumed == nil || resumed.PublicationID != p.ID || resumed.PlanSHA256 != started.PlanSHA256 {
+		t.Fatal("started collection did not resume", resumed, e)
+	}
+	if done, _, e := s.CompletePublicationCollection(ctx, cert, completedReport(*resumed)); e != nil || done.CollectedAt == nil || remoteHeld(t, db, ctx, p.ID) {
+		t.Fatal("completion", done, e)
+	}
+}

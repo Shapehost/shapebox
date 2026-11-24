@@ -226,8 +226,21 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 	if e != nil {
 		return nil, nil, e
 	}
+	// Only tombstones this request can be handed are selected: one whose
+	// destination identity the node does not report (or, reporting none, one
+	// reassigned away from its source node) is skipped without any write.
+	// Selecting it would end the request with no work and, under LIMIT 1, be
+	// selected again on every request, starving every later collection
+	// assigned to this node (SNP-09). The locked re-check below still refuses
+	// a mismatch.
+	var reportedID, reportedConfig, reportedScope any
+	if reported != nil {
+		reportedID, reportedConfig, reportedScope = reported.ID, reported.ConfigSHA256, reported.Scope
+	}
 	var publication string
-	e = tx.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE collector_node_id=$1 AND revoked_at IS NULL AND collected_at IS NULL AND grace_until<=clock_timestamp() AND (collection_started_at IS NOT NULL OR next_check_at<=clock_timestamp()) ORDER BY collection_started_at NULLS LAST,next_check_at,publication_id LIMIT 1`, node).Scan(&publication)
+	e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
+ AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END
+ ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return nil, nil, e
