@@ -260,12 +260,12 @@ func TestHistoricalQualificationReaderGuardCatchesPlantedReaders(t *testing.T) {
 		body []byte
 		ok   bool
 	}{
-		"historical_reader":     {"internal/machines/planted.go", src(`SELECT DISTINCT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL`), false},
-		"hidden_subquery":       {"internal/machines/planted.go", src(`SELECT 1 FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE EXISTS(SELECT 1 FROM node_qualifications h WHERE h.node_id=n.id)`), false},
-		"script_line":           {"scripts/lab/planted.sh", []byte("SELECT generation_sha256 FROM node_qualifications WHERE accepted_at IS NOT NULL;\n"), false},
-		"allowlisted_elsewhere": {"internal/machines/planted.go", src(`SELECT id FROM node_qualifications WHERE node_id=$1 AND request_key=$2`), false},
-		"ledger_union":          {"internal/machines/planted.go", src(`SELECT generation_sha256 FROM node_qualifications WHERE node_id=$1 UNION SELECT generation_sha256 FROM node_qualification_anchors WHERE node_id=$1`), true},
-		"current_row":           {"internal/machines/planted.go", src(`SELECT q.receipt FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`), true},
+		"historical_reader":       {"internal/machines/planted.go", src(`SELECT DISTINCT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL`), false},
+		"hidden_subquery":         {"internal/machines/planted.go", src(`SELECT 1 FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE EXISTS(SELECT 1 FROM node_qualifications h WHERE h.node_id=n.id)`), false},
+		"script_line":             {"scripts/lab/planted.sh", []byte("SELECT generation_sha256 FROM node_qualifications WHERE accepted_at IS NOT NULL;\n"), false},
+		"allowlisted_elsewhere":   {"internal/machines/planted.go", src(`SELECT id FROM node_qualifications WHERE node_id=$1 AND request_key=$2`), false},
+		"ledger_union":            {"internal/machines/planted.go", src(`SELECT generation_sha256 FROM node_qualifications WHERE node_id=$1 UNION SELECT generation_sha256 FROM node_qualification_anchors WHERE node_id=$1`), true},
+		"current_row":             {"internal/machines/planted.go", src(`SELECT q.receipt FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`), true},
 		"ledger_named_in_comment": {"internal/machines/planted.go", src(`SELECT 1 FROM node_qualifications WHERE generation_sha256=$1 -- node_qualification_anchors`), false},
 		"split_literal":           {"internal/machines/planted.go", []byte("package machines\n\nconst q = \"SELECT 1 FROM node_\" + (\"qualifications WHERE generation_sha256=$1\")\n"), false},
 		"split_literal_ledger":    {"internal/machines/planted.go", []byte("package machines\n\nconst q = \"SELECT 1 FROM node_qualifications WHERE node_id=$1 \" + \"UNION SELECT 1 FROM node_qualification_anchors WHERE node_id=$1\"\n"), true},
