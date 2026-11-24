@@ -55,6 +55,9 @@ var rebootFenceExemptTables = map[string]string{
 	// Transition cancellations (0068) resolve the canceled attempt's machine
 	// like the generic history fence.
 	"checkpoint_transition_cancellations": "cancellation of an admitted, never-authorized transition attempt; own reboot fence trigger",
+	// Qualification tombstones (0069) are body-less records of pruned
+	// node_qualifications rows: node scoped, like the rows they replace.
+	"node_qualification_tombstones": "pruned node qualification challenges; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

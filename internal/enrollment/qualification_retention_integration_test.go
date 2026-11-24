@@ -1,0 +1,903 @@
+//go:build integration
+
+package enrollment
+
+import (
+	"context"
+	"crypto/sha256"
+	"crypto/x509"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/jackc/pgx/v5/pgconn"
+)
+
+// The renewal cycle observed at M-B (design §2): about 99.6 rows a day.
+const retentionCycle = 867500 * time.Millisecond
+
+func retentionGeneration(boot string) hostruntime.HostGeneration {
+	g := qualificationGeneration()
+	g.BootID = boot
+	return g
+}
+func retentionDigest(g hostruntime.HostGeneration) string {
+	b, _ := json.Marshal(g)
+	s := sha256.Sum256(b)
+	return hex.EncodeToString(s[:])
+}
+func retentionReceipt(q QualificationChallenge, g hostruntime.HostGeneration) hostruntime.Receipt {
+	r := qualificationReceipt(q)
+	r.HostGeneration = &g
+	r.ProfileSHA256 = g.ProfileSHA256
+	r.Evidence.GuestBootID = g.BootID
+	return r
+}
+func retentionKey(prefix string, i int) string {
+	s := sha256.Sum256([]byte(fmt.Sprintf("%s-%d", prefix, i)))
+	return hex.EncodeToString(s[:16])
+}
+
+// retentionNode drives one enrolled node's renewals on a virtual clock: after
+// every renewal all of the node's live rows are moved one cycle into the
+// past, so the history ages as on a real node while the test runs in
+// seconds. Tombstones are immutable and keep the time they were removed at.
+type retentionNode struct {
+	t        *testing.T
+	s        *Store
+	db       *sql.DB
+	ctx      context.Context
+	cert     *x509.Certificate
+	node     string
+	seq      int64
+	n        int
+	ledger   []*retentionEntry
+	byID     map[string]*retentionEntry
+	gen      hostruntime.HostGeneration
+	digest   string
+	epoch    int64
+	pairSeen map[string]bool
+}
+type retentionEntry struct {
+	order      int
+	id, key    string
+	epoch      int64
+	generation string
+	accepted   bool
+	receipt    string
+	retired    bool
+}
+
+func newRetentionNode(t *testing.T) *retentionNode {
+	t.Helper()
+	s, db, _, _, _, identity := enrolled(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
+	t.Cleanup(cancel)
+	r := &retentionNode{t: t, s: s, db: db, ctx: ctx, cert: leaf(t, identity), node: identity.NodeID, byID: map[string]*retentionEntry{}, pairSeen: map[string]bool{}}
+	r.switchGeneration(retentionGeneration("01234567-89ab-cdef-0123-456789abcdef"))
+	return r
+}
+func (r *retentionNode) switchGeneration(g hostruntime.HostGeneration) {
+	r.t.Helper()
+	r.gen, r.digest = g, retentionDigest(g)
+	r.seq++
+	if _, e := r.s.Heartbeat(r.ctx, r.cert, r.seq, qualificationCaps(r.digest)); e != nil {
+		r.t.Fatal(e)
+	}
+	if e := r.db.QueryRowContext(r.ctx, `SELECT qualification_epoch FROM nodes WHERE id=$1`, r.node).Scan(&r.epoch); e != nil {
+		r.t.Fatal(e)
+	}
+}
+
+// challenge asks for a new key, keeping the heartbeat fresh.
+func (r *retentionNode) challenge() (QualificationChallenge, string) {
+	r.t.Helper()
+	if _, e := r.db.ExecContext(r.ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+		r.t.Fatal(e)
+	}
+	r.n++
+	key := retentionKey(r.node, r.n)
+	q, e := r.s.Challenge(r.ctx, r.cert, key, r.digest)
+	if e != nil {
+		r.t.Fatalf("challenge %d: %v", r.n, e)
+	}
+	entry := &retentionEntry{order: len(r.ledger), id: q.ID, key: key, epoch: q.Epoch, generation: q.GenerationSHA256}
+	r.ledger = append(r.ledger, entry)
+	r.byID[q.ID] = entry
+	return q, key
+}
+
+// renew is one renewal: a challenge, its acceptance unless expire is set,
+// and one cycle of virtual time.
+func (r *retentionNode) renew(expire bool) *retentionEntry {
+	r.t.Helper()
+	q, _ := r.challenge()
+	entry := r.byID[q.ID]
+	if !expire {
+		a, e := r.s.AcceptQualification(r.ctx, r.cert, retentionReceipt(q, r.gen))
+		if e != nil {
+			r.t.Fatalf("accept %d: %v", r.n, e)
+		}
+		entry.accepted, entry.receipt = true, a.ReceiptSHA256
+		r.pairSeen[r.digest] = true
+	}
+	r.age(retentionCycle)
+	return entry
+}
+func (r *retentionNode) age(d time.Duration) {
+	r.t.Helper()
+	if _, e := r.db.ExecContext(r.ctx, `UPDATE node_qualifications SET issued_at=issued_at-$2::double precision*interval '1 second',expires_at=expires_at-$2::double precision*interval '1 second',accepted_at=accepted_at-$2::double precision*interval '1 second',valid_until=valid_until-$2::double precision*interval '1 second',retired_at=retired_at-$2::double precision*interval '1 second' WHERE node_id=$1`, r.node, d.Seconds()); e != nil {
+		r.t.Fatal(e)
+	}
+}
+func (r *retentionNode) ids(query string) map[string]bool {
+	r.t.Helper()
+	rows, e := r.db.QueryContext(r.ctx, query, r.node)
+	if e != nil {
+		r.t.Fatal(e)
+	}
+	defer rows.Close()
+	out := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			r.t.Fatal(e)
+		}
+		out[id] = true
+	}
+	if e = rows.Err(); e != nil {
+		r.t.Fatal(e)
+	}
+	return out
+}
+func (r *retentionNode) live() map[string]bool {
+	return r.ids(`SELECT id FROM node_qualifications WHERE node_id=$1`)
+}
+func (r *retentionNode) tombstones() map[string]bool {
+	return r.ids(`SELECT id FROM node_qualification_tombstones WHERE node_id=$1`)
+}
+
+// check verifies every keep-rule and every reader of docs §4 against the
+// ledger. It returns the live and tombstone counts.
+func (r *retentionNode) check(label string) (int, int) {
+	t := r.t
+	t.Helper()
+	live, tomb := r.live(), r.tombstones()
+	if len(live)+len(tomb) != len(r.ledger) {
+		t.Fatalf("%s: live %d + tombstones %d != issued %d", label, len(live), len(tomb), len(r.ledger))
+	}
+	for id := range live {
+		if tomb[id] || r.byID[id] == nil {
+			t.Fatalf("%s: row %s is live and tombstoned, or unknown", label, id)
+		}
+	}
+	// Tombstones keep every field but the body.
+	rows, e := r.db.QueryContext(r.ctx, `SELECT id,request_key,epoch,generation_sha256,COALESCE(receipt_sha256,''),accepted_at IS NOT NULL,retired_at IS NULL,removed_at-GREATEST(expires_at,accepted_at,valid_until)>interval '24 hours',accepted_at IS NOT NULL OR expires_at<=removed_at FROM node_qualification_tombstones WHERE node_id=$1`, r.node)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rows.Next() {
+		var id, key, generation, receipt string
+		var epoch int64
+		var accepted, unretired, old, settled bool
+		if e = rows.Scan(&id, &key, &epoch, &generation, &receipt, &accepted, &unretired, &old, &settled); e != nil {
+			t.Fatal(e)
+		}
+		l := r.byID[id]
+		if l == nil || l.key != key || l.epoch != epoch || l.generation != generation || l.receipt != receipt || l.accepted != accepted {
+			t.Fatalf("%s: tombstone %s does not match its row", label, id)
+		}
+		if !unretired || !old || !settled || l.retired {
+			t.Fatalf("%s: tombstone %s broke a keep-rule: unretired=%v old=%v settled=%v", label, id, unretired, old, settled)
+		}
+	}
+	rows.Close()
+	// The 40 newest, every retired row and the current row stay.
+	for i := len(r.ledger) - 1; i >= 0 && i >= len(r.ledger)-QualificationKeepNewest; i-- {
+		if !live[r.ledger[i].id] {
+			t.Fatalf("%s: row %d of the 40 newest was pruned", label, i)
+		}
+	}
+	retired := 0
+	for _, l := range r.ledger {
+		if l.retired {
+			retired++
+			if !live[l.id] {
+				t.Fatalf("%s: retired row %s was pruned", label, l.id)
+			}
+		}
+	}
+	var current sql.NullString
+	if e = r.db.QueryRowContext(r.ctx, `SELECT qualification_id FROM nodes WHERE id=$1`, r.node).Scan(&current); e != nil {
+		t.Fatal(e)
+	}
+	if current.Valid && !live[current.String] {
+		t.Fatalf("%s: current row pruned", label)
+	}
+	// Rows younger than 24 h and unsettled rows stay.
+	var young, unsettled int
+	if e = r.db.QueryRowContext(r.ctx, `SELECT count(*) FILTER (WHERE GREATEST(expires_at,accepted_at,valid_until)>=clock_timestamp()-interval '24 hours'),count(*) FILTER (WHERE accepted_at IS NULL AND expires_at>clock_timestamp()) FROM node_qualifications WHERE node_id=$1`, r.node).Scan(&young, &unsettled); e != nil {
+		t.Fatal(e)
+	}
+	// Anchors, per generation: restart_generation.go:26 reads the newest
+	// accepted row; reboot_ownership.go:49 and
+	// checkpoint_transition_preparation.go:140 need one accepted row with
+	// the generation's host_generation; the multi-generation v3 set is the
+	// DISTINCT accepted generations.
+	newest := map[string]*retentionEntry{}
+	for _, l := range r.ledger {
+		if l.accepted {
+			newest[l.generation] = l
+		}
+	}
+	for generation, l := range newest {
+		if !live[l.id] {
+			t.Fatalf("%s: anchor of %s pruned", label, generation[:8])
+		}
+		var id string
+		if e = r.db.QueryRowContext(r.ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC,id LIMIT 1`, r.node, generation).Scan(&id); e != nil || id != l.id {
+			t.Fatalf("%s: restart_generation reader changed for %s: %s %v", label, generation[:8], id, e)
+		}
+		var exists bool
+		if e = r.db.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=(SELECT receipt->'host_generation' FROM node_qualifications WHERE id=$3))`, r.node, generation, l.id).Scan(&exists); e != nil || !exists {
+			t.Fatalf("%s: reboot ownership reader lost %s: %v", label, generation[:8], e)
+		}
+	}
+	distinct := r.ids(`SELECT DISTINCT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL`)
+	if len(distinct) != len(newest) {
+		t.Fatalf("%s: accepted generation set changed: %d != %d", label, len(distinct), len(newest))
+	}
+	for generation := range newest {
+		if !distinct[generation] {
+			t.Fatalf("%s: generation %s missing from the accepted set", label, generation[:8])
+		}
+	}
+	// observe-qualification.sh:591 reads exactly the 40 newest issued rows.
+	rows, e = r.db.QueryContext(r.ctx, `SELECT q.id FROM node_qualifications q JOIN nodes n ON n.id = q.node_id WHERE q.node_id = $1 ORDER BY q.issued_at DESC LIMIT 40`, r.node)
+	if e != nil {
+		t.Fatal(e)
+	}
+	i := len(r.ledger) - 1
+	for rows.Next() {
+		var id string
+		if e = rows.Scan(&id); e != nil {
+			t.Fatal(e)
+		}
+		if id != r.ledger[i].id {
+			t.Fatalf("%s: observe row %d is %s, want %s", label, len(r.ledger)-1-i, id, r.ledger[i].id)
+		}
+		i--
+	}
+	rows.Close()
+	// Bounded: one day of renewals, the keep window, anchors and retired
+	// rows, plus at most one prune batch of backlog.
+	if limit := young + QualificationKeepNewest + len(newest) + retired + unsettled + 1; len(r.ledger) > 300 && len(live) > limit {
+		t.Fatalf("%s: %d live rows, above %d", label, len(live), limit)
+	}
+	return len(live), len(tomb)
+}
+
+// TestQualificationRetentionElevenDayHistory is design §6 "Tests": a node
+// that keeps renewing for 11.5 virtual days (more than 1,100 challenges,
+// past the old 1,024 lifetime cap) through generation changes (A→B→A→C),
+// unaccepted expiries and an explicit retirement. After every 100 renewals
+// every keep-rule and every reader holds, and at the end every pruned key is
+// refused on replay without a new row and answers status as typed pruned.
+func TestQualificationRetentionElevenDayHistory(t *testing.T) {
+	r := newRetentionNode(t)
+	genA := r.gen
+	genB := retentionGeneration("11111111-2222-3333-4444-555555555555")
+	genC := retentionGeneration("66666666-7777-8888-9999-aaaaaaaaaaaa")
+	var retiredEntry *retentionEntry
+	maxLive := 0
+	for i := 1; i <= 1150; i++ {
+		switch i {
+		case 300:
+			r.switchGeneration(genB)
+		case 600:
+			r.switchGeneration(genA)
+		case 900:
+			r.switchGeneration(genC)
+		}
+		expire := i%97 == 0
+		if i == 450 {
+			// An operator recovery retires the newest challenge.
+			q, key := r.challenge()
+			entry := r.byID[q.ID]
+			if _, e := r.s.RetireQualification(r.ctx, r.cert, QualificationRetirement{Key: key, RetirementKey: retentionKey("retire", i), ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256}); e != nil {
+				t.Fatal(e)
+			}
+			entry.retired = true
+			retiredEntry = entry
+			r.age(retentionCycle)
+			continue
+		}
+		r.renew(expire)
+		if i%100 == 0 {
+			live, _ := r.check(fmt.Sprintf("renewal %d", i))
+			if live > maxLive {
+				maxLive = live
+			}
+		}
+	}
+	live, tomb := r.check("end")
+	t.Logf("issued %d, live %d (max %d), tombstones %d", len(r.ledger), live, maxLive, tomb)
+	if len(r.ledger) <= 1100 || tomb < len(r.ledger)-260 || maxLive > 260 {
+		t.Fatalf("retention did not bound the history: issued %d live %d max %d tombstones %d", len(r.ledger), live, maxLive, tomb)
+	}
+	if retiredEntry == nil || !r.live()[retiredEntry.id] {
+		t.Fatal("retired row not kept")
+	}
+	// Replay every pruned key: refused like an expired key (ErrConflict for an
+	// earlier epoch, ErrUnavailable for this one), never a new row.
+	tombs := r.tombstones()
+	before := len(r.live())
+	sameEpoch, otherEpoch := 0, 0
+	for i, l := range r.ledger {
+		if !tombs[l.id] {
+			continue
+		}
+		if i%100 == 0 {
+			if _, e := r.db.ExecContext(r.ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+				t.Fatal(e)
+			}
+		}
+		_, e := r.s.Challenge(r.ctx, r.cert, l.key, r.digest)
+		switch {
+		case l.epoch == r.epoch && errors.Is(e, ErrUnavailable):
+			sameEpoch++
+		case l.epoch != r.epoch && errors.Is(e, ErrConflict):
+			otherEpoch++
+		default:
+			t.Fatalf("replayed pruned key %d (epoch %d, now %d): %v", l.order, l.epoch, r.epoch, e)
+		}
+	}
+	if sameEpoch == 0 || otherEpoch == 0 || len(r.live()) != before {
+		t.Fatalf("replay coverage %d/%d or rows changed %d -> %d", sameEpoch, otherEpoch, before, len(r.live()))
+	}
+	// Status of a pruned key is typed: not found, with its tombstone.
+	for _, l := range r.ledger {
+		if !tombs[l.id] || !l.accepted {
+			continue
+		}
+		st, e := r.s.QualificationStatus(r.ctx, r.cert, l.key)
+		if e != nil || st.Found || st.Challenge != nil || st.Pruned == nil || st.Pruned.ChallengeID != l.id || st.Pruned.ReceiptSHA256 != l.receipt || st.Pruned.Epoch != l.epoch || st.Pruned.AcceptedAt == nil || st.Pruned.RemovedAt.IsZero() {
+			t.Fatalf("pruned status: %+v %v", st, e)
+		}
+		if _, e = r.s.RetireQualification(r.ctx, r.cert, QualificationRetirement{Key: l.key, RetirementKey: retentionKey("late", l.order), ChallengeID: l.id, Epoch: l.epoch, GenerationSHA256: l.generation}); !errors.Is(e, ErrUnavailable) {
+			t.Fatal("pruned key retired", e)
+		}
+		break
+	}
+	unknown, e := r.s.QualificationStatus(r.ctx, r.cert, retentionKey("never", 0))
+	if e != nil || unknown.Found || unknown.Pruned != nil {
+		t.Fatal("unknown key status", unknown, e)
+	}
+	// A pruned challenge's result is refused like an expired one.
+	for _, l := range r.ledger {
+		if tombs[l.id] && l.epoch == r.epoch {
+			if _, e = r.s.AcceptQualification(r.ctx, r.cert, retentionReceipt(QualificationChallenge{ID: l.id, NodeID: r.node, Epoch: l.epoch, GenerationSHA256: l.generation, IssuedAt: time.Now().Add(-time.Second)}, r.gen)); !errors.Is(e, ErrUnavailable) {
+				t.Fatal("pruned challenge result", e)
+			}
+			break
+		}
+	}
+	// The node renews normally afterwards.
+	r.renew(false)
+	r.check("after replays")
+}
+
+// seedQualifications inserts n settled, accepted rows for node, issued one
+// cycle apart and ending two days ago, all of one generation and
+// host_generation. It returns their IDs oldest first.
+func seedQualifications(t *testing.T, ctx context.Context, db *sql.DB, node string, epoch int64, generation, hostGeneration string, n int, tag string) []string {
+	t.Helper()
+	return seedQualificationsEnding(t, ctx, db, node, epoch, generation, hostGeneration, n, tag, 48*time.Hour)
+}
+func seedQualificationsEnding(t *testing.T, ctx context.Context, db *sql.DB, node string, epoch int64, generation, hostGeneration string, n int, tag string, ago time.Duration) []string {
+	t.Helper()
+	rows, e := db.QueryContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until)
+ SELECT md5($1||$6||'id'||i),$1,md5($1||$6||'key'||i),$2,$3,t,t+interval '5 minutes',encode(sha256(convert_to($1||$6||i,'UTF8')),'hex'),jsonb_build_object('host_generation',$4::jsonb),t+interval '16 seconds',t+interval '15 minutes 16 seconds'
+ FROM generate_series(1,$5) i, LATERAL (SELECT clock_timestamp()-$7::double precision*interval '1 second'-($5-i)*interval '867 seconds' AS t) x
+ RETURNING id,issued_at`, node, epoch, generation, hostGeneration, n, tag, ago.Seconds())
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	type row struct {
+		id string
+		at time.Time
+	}
+	var out []row
+	for rows.Next() {
+		var x row
+		if e = rows.Scan(&x.id, &x.at); e != nil {
+			t.Fatal(e)
+		}
+		out = append(out, x)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].at.Before(out[j].at) })
+	ids := make([]string, len(out))
+	for i, x := range out {
+		ids[i] = x.id
+	}
+	return ids
+}
+func hostGenerationJSON(t *testing.T, g hostruntime.HostGeneration) string {
+	b, e := json.Marshal(g)
+	if e != nil {
+		t.Fatal(e)
+	}
+	return string(b)
+}
+func counts(t *testing.T, ctx context.Context, db *sql.DB, node string) (int, int) {
+	t.Helper()
+	var live, tomb int
+	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualifications WHERE node_id=$1),(SELECT count(*) FROM node_qualification_tombstones WHERE node_id=$1)`, node).Scan(&live, &tomb); e != nil {
+		t.Fatal(e)
+	}
+	return live, tomb
+}
+
+// TestQualificationRetentionUpgradeBacklogPairAnchors is the upgrade case: a
+// node at the old 1,024 cap, all rows older than a day. Each challenge prunes
+// exactly 64 rows, oldest first, so the first challenge after the upgrade
+// succeeds instead of being refused. A legacy receipt with another
+// host_generation for the same generation (as a policy upgrade rewrote, see
+// TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade) is its own anchor.
+func TestQualificationRetentionUpgradeBacklogPairAnchors(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	g := hostGenerationJSON(t, r.gen)
+	legacy := r.gen
+	legacy.PreflightPolicySHA256 = ""
+	legacyIDs := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, legacy), 4, "legacy", 48*time.Hour+1020*867*time.Second+time.Hour)
+	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, g, 1020, "seed")
+	if live, _ := counts(t, ctx, db, r.node); live != 1024 {
+		t.Fatal("seed", live)
+	}
+	start := time.Now()
+	q, _ := r.challenge()
+	took := time.Since(start)
+	live, tomb := counts(t, ctx, db, r.node)
+	if live != 1024-64+1 || tomb != 64 {
+		t.Fatalf("first challenge after upgrade: live %d tombstones %d", live, tomb)
+	}
+	t.Logf("challenge pruning 64 of 1,024 rows took %v", took)
+	if took > 5*time.Second {
+		t.Fatalf("prune held the node lock for %v", took)
+	}
+	// Oldest first: the legacy rows are oldest, but the newest legacy row is
+	// the anchor of its host_generation and stays; the other 3 go first.
+	tombs := r.tombstones()
+	for i, id := range legacyIDs {
+		if tombs[id] != (i < 3) {
+			t.Fatalf("legacy row %d tombstoned=%v", i, tombs[id])
+		}
+	}
+	for i, id := range ids {
+		if tombs[id] != (i < 61) {
+			t.Fatalf("seed row %d tombstoned=%v", i, tombs[id])
+		}
+	}
+	if _, e := r.s.AcceptQualification(ctx, r.cert, retentionReceipt(q, r.gen)); e != nil {
+		t.Fatal(e)
+	}
+	for i := 0; i < 40; i++ {
+		r.age(retentionCycle)
+		r.renew(false)
+	}
+	live, _ = counts(t, ctx, db, r.node)
+	// Pruned down to the 40 newest, the rows of the last day and one anchor
+	// per host_generation (the seed's anchor is newer than all of it).
+	var young int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM node_qualifications WHERE node_id=$1 AND GREATEST(expires_at,accepted_at,valid_until)>=clock_timestamp()-interval '24 hours'`, r.node).Scan(&young); e != nil {
+		t.Fatal(e)
+	}
+	if live > QualificationKeepNewest+young+2 || !r.live()[legacyIDs[3]] {
+		t.Fatalf("backlog not drained: live %d young %d legacy anchor kept %v", live, young, r.live()[legacyIDs[3]])
+	}
+	var exists bool
+	if e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, r.node, r.digest, hostGenerationJSON(t, legacy)).Scan(&exists); e != nil || !exists {
+		t.Fatal("legacy host_generation anchor lost", e)
+	}
+}
+
+// TestQualificationPruneIsAtomicWithChallenge: the prune commits only with
+// the new row. A refused challenge (a pending one, or an INSERT that fails)
+// leaves the history and the tombstones exactly as they were.
+func TestQualificationPruneIsAtomicWithChallenge(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 200, "atomic")
+	// A failing INSERT after the prune: a test trigger in this test schema.
+	if _, e := db.ExecContext(ctx, `CREATE FUNCTION retention_test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'injected'; END $$`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `CREATE TRIGGER retention_test_fail BEFORE INSERT ON node_qualifications FOR EACH ROW EXECUTE FUNCTION retention_test_fail()`); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := r.s.Challenge(ctx, r.cert, retentionKey("fail", 1), r.digest); e == nil || !strings.Contains(e.Error(), "injected") {
+		t.Fatal("injected insert failure", e)
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 200 || tomb != 0 {
+		t.Fatalf("failed challenge kept its prune: live %d tombstones %d", live, tomb)
+	}
+	if _, e := db.ExecContext(ctx, `DROP TRIGGER retention_test_fail ON node_qualifications`); e != nil {
+		t.Fatal(e)
+	}
+	q, _ := r.challenge()
+	if live, tomb := counts(t, ctx, db, r.node); live != 200-64+1 || tomb != 64 {
+		t.Fatalf("challenge: live %d tombstones %d", live, tomb)
+	}
+	// q is pending: another key is refused, and its prune rolls back.
+	if _, e := r.s.Challenge(ctx, r.cert, retentionKey("pending", 1), r.digest); !errors.Is(e, ErrUnavailable) {
+		t.Fatal("parallel challenge", e)
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 137 || tomb != 64 {
+		t.Fatalf("refused challenge kept its prune: live %d tombstones %d", live, tomb)
+	}
+	// The pending row itself is never a victim, and its replay is idempotent.
+	again, e := r.s.Challenge(ctx, r.cert, r.ledger[len(r.ledger)-1].key, r.digest)
+	if e != nil || again != q {
+		t.Fatal("replay of the pending key", again, e)
+	}
+}
+
+// TestQualificationConcurrentChallengesPruneOnce: challenges for one node
+// serialize on the nodes row lock. Distinct keys: one is issued, the rest see
+// it pending, and exactly one prune committed. One key: every caller gets
+// the same challenge and one row.
+func TestQualificationConcurrentChallengesPruneOnce(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 300, "concurrent")
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+		t.Fatal(e)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 8)
+	issued := make(chan QualificationChallenge, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			q, e := r.s.Challenge(ctx, r.cert, retentionKey("race", i), r.digest)
+			if e == nil {
+				issued <- q
+			}
+			errs <- e
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	close(issued)
+	ok := 0
+	for e := range errs {
+		switch {
+		case e == nil:
+			ok++
+		case !errors.Is(e, ErrUnavailable):
+			t.Fatal(e)
+		}
+	}
+	if live, tomb := counts(t, ctx, db, r.node); ok != 1 || live != 300-64+1 || tomb != 64 {
+		t.Fatalf("distinct keys: %d issued, live %d tombstones %d", ok, live, tomb)
+	}
+	q := <-issued
+	if _, e := r.s.AcceptQualification(ctx, r.cert, retentionReceipt(q, r.gen)); e != nil {
+		t.Fatal(e)
+	}
+	same := retentionKey("same", 0)
+	results := make(chan QualificationChallenge, 8)
+	errs = make(chan error, 8)
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			q, e := r.s.Challenge(ctx, r.cert, same, r.digest)
+			results <- q
+			errs <- e
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	close(results)
+	for e := range errs {
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	var first *QualificationChallenge
+	for q := range results {
+		if first == nil {
+			c := q
+			first = &c
+		} else if q != *first {
+			t.Fatal("same key gave different challenges")
+		}
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 300-128+2 || tomb != 128 {
+		t.Fatalf("same key: live %d tombstones %d", live, tomb)
+	}
+}
+
+// TestQualificationPruneHoldsNodeLockAdmissionSkips: the prune runs under the
+// nodes row lock that admission takes with FOR UPDATE SKIP LOCKED
+// (machines/admission.go:212). While a challenge waits for or holds the lock,
+// admission's statement skips the node; once it commits, the node is
+// lockable again and the prune is visible with its new row.
+func TestQualificationPruneHoldsNodeLockAdmissionSkips(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 1000, "skip")
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+		t.Fatal(e)
+	}
+	holder, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer holder.Rollback()
+	var id string
+	if e = holder.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, r.node).Scan(&id); e != nil {
+		t.Fatal(e)
+	}
+	var holderPID int
+	if e = holder.QueryRowContext(ctx, `SELECT pg_backend_pid()`).Scan(&holderPID); e != nil {
+		t.Fatal(e)
+	}
+	done := make(chan error, 1)
+	go func() {
+		_, e := r.s.Challenge(ctx, r.cert, retentionKey("skip", 1), r.digest)
+		done <- e
+	}()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		var waiting bool
+		if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_stat_activity WHERE datname=current_database() AND application_name=current_setting('application_name') AND pid<>pg_backend_pid() AND wait_event_type='Lock' AND $1=ANY(pg_blocking_pids(pid)) AND query LIKE '%nodes%' AND query NOT LIKE '%pg_stat_activity%')`, holderPID).Scan(&waiting); e != nil {
+			t.Fatal(e)
+		}
+		if waiting {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("challenge never waited on the node lock")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	// admissionTry is admission's statement (machines/admission.go:212).
+	admissionTry := func() (bool, error) {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			return false, e
+		}
+		defer tx.Rollback()
+		var got string
+		e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE SKIP LOCKED`, r.node).Scan(&got)
+		if errors.Is(e, sql.ErrNoRows) {
+			return false, nil
+		}
+		return e == nil, e
+	}
+	admission := func() bool {
+		ok, e := admissionTry()
+		if e != nil {
+			t.Fatal(e)
+		}
+		return ok
+	}
+	if admission() {
+		t.Fatal("admission locked a node whose lock is held")
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 1000 || tomb != 0 {
+		t.Fatal("prune ran before the node lock", live, tomb)
+	}
+	if e = holder.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if e = <-done; e != nil {
+		t.Fatal(e)
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 1000-64+1 || tomb != 64 {
+		t.Fatal("challenge after the lock", live, tomb)
+	}
+	if !admission() {
+		t.Fatal("admission cannot lock the node after the challenge")
+	}
+	// While challenges keep pruning 64 rows each, admission's statement
+	// still finds the node unlocked between them.
+	stop := make(chan struct{})
+	got := make(chan int, 1)
+	failed := make(chan error, 1)
+	go func() {
+		n := 0
+		for {
+			select {
+			case <-stop:
+				got <- n
+				return
+			default:
+			}
+			ok, e := admissionTry()
+			if e != nil {
+				failed <- e
+				got <- n
+				return
+			}
+			if ok {
+				n++
+			}
+		}
+	}()
+	for i := 2; i < 8; i++ {
+		if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET expires_at=clock_timestamp()-interval '1 second',issued_at=clock_timestamp()-interval '6 minutes' WHERE node_id=$1 AND accepted_at IS NULL`, r.node); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+			t.Fatal(e)
+		}
+		start := time.Now()
+		if _, e = r.s.Challenge(ctx, r.cert, retentionKey("skip", i), r.digest); e != nil {
+			t.Fatal(e)
+		}
+		if took := time.Since(start); took > 5*time.Second {
+			t.Fatalf("challenge %d took %v", i, took)
+		}
+	}
+	close(stop)
+	n := <-got
+	select {
+	case e = <-failed:
+		t.Fatal(e)
+	default:
+	}
+	if n == 0 {
+		t.Fatal("admission never locked the node between challenges")
+	}
+	if _, tomb := counts(t, ctx, db, r.node); tomb != 7*64 {
+		t.Fatal("tombstones", tomb)
+	}
+}
+
+// TestQualificationHistoryFullAndRateLimitAreTyped: the 1,024 backstop and the
+// daily rate refuse with their own errors, never ErrUnavailable, after
+// the prune (rolled back with the refusal). A replay of an issued key is
+// never limited.
+func TestQualificationHistoryFullAndRateLimitAreTyped(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	// 1,024 retired rows: recovery evidence, never pruned.
+	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationHistoryCap, "full")
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=accepted_at+interval '1 minute',retirement_key=md5(id) WHERE node_id=$1`, r.node); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
+		t.Fatal(e)
+	}
+	_, e := r.s.Challenge(ctx, r.cert, retentionKey("full", 1), r.digest)
+	if !errors.Is(e, ErrQualificationHistoryFull) || errors.Is(e, ErrUnavailable) {
+		t.Fatal("history full", e)
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != QualificationHistoryCap || tomb != 0 {
+		t.Fatal("history full changed rows", live, tomb)
+	}
+	// The database refuses to remove a retired row even with a tombstone.
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tx.ExecContext(ctx, `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at FROM d`, ids[0]); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); !constraintError(e, "node_qualification_tombstone_required") {
+		t.Fatal("retired row removed", e)
+	}
+	// Free the cap (un-retire all but 40), then exhaust the daily rate.
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=NULL,retirement_key=NULL WHERE node_id=$1`, r.node); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=clock_timestamp()-interval '30 minutes',expires_at=clock_timestamp()-interval '25 minutes',accepted_at=clock_timestamp()-interval '29 minutes',valid_until=clock_timestamp()-interval '14 minutes' WHERE id IN (SELECT id FROM node_qualifications WHERE node_id=$1 ORDER BY issued_at DESC LIMIT $2)`, r.node, QualificationDailyChallenges-1); e != nil {
+		t.Fatal(e)
+	}
+	q, key := r.challenge() // the 256th within 24 h
+	if _, e = r.s.AcceptQualification(ctx, r.cert, retentionReceipt(q, r.gen)); e != nil {
+		t.Fatal(e)
+	}
+	live, tomb := counts(t, ctx, db, r.node)
+	_, e = r.s.Challenge(ctx, r.cert, retentionKey("rate", 1), r.digest)
+	if !errors.Is(e, ErrQualificationRateLimited) || errors.Is(e, ErrUnavailable) || errors.Is(e, ErrQualificationHistoryFull) {
+		t.Fatal("rate limit", e)
+	}
+	if l, tb := counts(t, ctx, db, r.node); l != live || tb != tomb {
+		t.Fatal("rate-limited challenge changed rows", l, tb)
+	}
+	if replay, e := r.s.Challenge(ctx, r.cert, key, r.digest); e != nil || replay != q {
+		t.Fatal("replay of an issued key was limited", e)
+	}
+	var recent int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM node_qualifications WHERE node_id=$1 AND issued_at>clock_timestamp()-interval '24 hours'`, r.node).Scan(&recent); e != nil || recent != QualificationDailyChallenges {
+		t.Fatal("recent", recent, e)
+	}
+	r.age(24*time.Hour + time.Minute)
+	if _, e = r.s.Challenge(ctx, r.cert, retentionKey("rate", 2), r.digest); e != nil {
+		t.Fatal("challenge after the window", e)
+	}
+}
+
+func constraintError(e error, name string) bool {
+	var pg *pgconn.PgError
+	return errors.As(e, &pg) && pg.ConstraintName == name
+}
+
+// TestQualificationTombstoneDatabaseGuards: migration 0069 keeps "one key,
+// one challenge" and the tombstone record in the database itself.
+func TestQualificationTombstoneDatabaseGuards(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 100, "guard")
+	r.challenge()
+	tombs := r.tombstones()
+	if len(tombs) != 60 || !tombs[ids[0]] || tombs[ids[60]] {
+		t.Fatal("tombstones", len(tombs))
+	}
+	var key string
+	if e := db.QueryRowContext(ctx, `SELECT request_key FROM node_qualification_tombstones WHERE id=$1`, ids[0]).Scan(&key); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256) VALUES(md5('fresh'),$1,$2,$3,$4)`, r.node, key, r.epoch, r.digest); !constraintError(e, "node_qualification_key_tombstoned") {
+		t.Fatal("tombstoned key reinserted", e)
+	}
+	if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256) VALUES($2,$1,md5('fresh'),$3,$4)`, r.node, ids[0], r.epoch, r.digest); !constraintError(e, "node_qualification_key_tombstoned") {
+		t.Fatal("tombstoned id reinserted", e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualification_tombstones SET receipt_sha256=repeat('0',64) WHERE id=$1`, ids[0]); !constraintError(e, "node_qualification_tombstone_immutable") {
+		t.Fatal("tombstone updated", e)
+	}
+	if _, e := db.ExecContext(ctx, `DELETE FROM node_qualification_tombstones WHERE id=$1`, ids[0]); !constraintError(e, "node_qualification_tombstone_immutable") {
+		t.Fatal("tombstone deleted", e)
+	}
+	if _, e := db.ExecContext(ctx, `DELETE FROM node_qualifications WHERE id=$1`, ids[80]); !constraintError(e, "node_qualification_tombstone_required") {
+		t.Fatal("row deleted without a tombstone", e)
+	}
+	// A tombstone that does not match its row is no tombstone.
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, e = tx.ExecContext(ctx, `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until) SELECT id,node_id,request_key,epoch,generation_sha256,repeat('0',64),issued_at,expires_at,accepted_at,valid_until FROM d`, ids[80]); e != nil {
+		t.Fatal(e)
+	}
+	if e = tx.Commit(); !constraintError(e, "node_qualification_tombstone_required") {
+		t.Fatal("mismatched tombstone accepted", e)
+	}
+	if live, tomb := counts(t, ctx, db, r.node); live != 41 || tomb != 60 {
+		t.Fatal("guards changed rows", live, tomb)
+	}
+}
+
+// TestQualificationPruneKeepsCurrentRowExplicitly (rule 1): the current row
+// is kept even when it is old and a newer accepted row of its pair exists, so
+// it is neither among the newest rows nor an anchor. Without the explicit
+// check the nodes FK would fail the whole challenge.
+func TestQualificationPruneKeepsCurrentRowExplicitly(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 100, "current")
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET qualification_id=$2,qualification_valid_until=clock_timestamp()+interval '1 minute' WHERE id=$1`, r.node, ids[10]); e != nil {
+		t.Fatal(e)
+	}
+	r.challenge()
+	tombs := r.tombstones()
+	if len(tombs) != 59 || tombs[ids[10]] || !tombs[ids[9]] || !tombs[ids[59]] {
+		t.Fatalf("current row: %d tombstones, current pruned %v", len(tombs), tombs[ids[10]])
+	}
+}
