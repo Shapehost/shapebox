@@ -244,13 +244,13 @@ SELECT count(*) AS live, count(*) FILTER (WHERE issued_at > now() - interval '24
 SELECT count(*) AS pruned, max(removed_at) AS last_prune FROM node_qualification_tombstones WHERE node_id = '<node>';
 ```
 
-**The node agent's own archive.** This change is the control-plane part only.
-The agent still refuses its 1,025th `qualification-history` archive and then
-exits, so a node running past about 10 days still crash-loops, now one renewal
-later than the old control-plane cap. The node-side archive retention is a
-separate change, and the two must ship in the same release. Until then the
-node-age limits in the [M5 runbook](../runbooks/m5-lab02-installed-transition.md#rev_s3-time-bound)
-and the [soak runbook](../runbooks/soak.md) still apply.
+**The node agent's own archive.** The node-side archive retention of the same
+release prunes the agent's `qualification-history` too, and a full history is
+a deferral, not an exit ([a full node-local qualification
+history](#a-full-node-local-qualification-history)). Run both sides from the
+same release. Nodes on `REV_S3` keep the node-age limits in the
+[M5 runbook](../runbooks/m5-lab02-installed-transition.md#rev_s3-time-bound)
+and the [soak runbook](../runbooks/soak.md).
 
 ## Qualification awaiting explicit recovery
 

@@ -6,8 +6,9 @@ in #627 ("This should be verified and tracked separately"). Read at
 `3cadf7d1` differs, this doc says so. No lab access and no PG run was used for
 §1–§6. Everything there comes from reading the code. **A.1 (the control-plane
 part) is implemented for the release after `REV_S3`**, migration `0069`; see
-[Implementation of A.1](#implementation-of-a1). A.2 (the node-side archive) is
-not, and the two must ship together (§3).
+[Implementation of A.1](#implementation-of-a1) (#632). A.2 (the node-side
+archive) is implemented too, in [Implementation of A.2](#implementation-of-a2)
+(#633). The two ship in the same release (§3).
 
 **Line numbers at `REV_S3`.** `internal/enrollment/qualification.go`,
 `internal/httpapi/nodes.go` and `migrations/` are the same at `3cadf7d1`.
@@ -442,14 +443,16 @@ Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
   under `pruned`. `RetireQualification` and `AcceptQualification` of a pruned
   challenge answer `ErrUnavailable`, as before for a missing row (an accept
   replay of a pruned challenge was already refused as expired).
-- **Node side (compatibility only).** The current agent decodes status replies
-  without `DisallowUnknownFields`, so it reads `pruned` as a plain
+- **Node side.** An agent without A.2 (`REV_S3` included) decodes status
+  replies without `DisallowUnknownFields`, so it reads `pruned` as a plain
   `found: false`: key-only progress takes the unknown-key path, and a retained
-  challenge the record-missing refusal (progress and marker kept). That message
-  still names another or restored database. A node holds a pruned key only
-  with a restored or rolled-back state directory, since the CP keeps the 40
-  newest rows. The typed node-side reading belongs to A.2.
-  `internal/nodeclient` gets only a test of that decoding.
+  challenge the record-missing refusal (progress and marker kept), whose
+  message names another or restored database. Both 409 codes are an ordinary
+  deferred refusal for it. A node holds a pruned key only with a restored or
+  rolled-back state directory, since the CP keeps the 40 newest rows. The A.2
+  agent reads `pruned` and both codes typed
+  ([Implementation of A.2](#implementation-of-a2)). `internal/nodeclient`
+  keeps a test of the older plain decoding.
 - **Limits.** `count >= 1024` live rows answers 409
   `qualification_history_full` (`ErrQualificationHistoryFull`). 256 challenges
   in a rolling 24 h answer 409 `qualification_rate_limited`

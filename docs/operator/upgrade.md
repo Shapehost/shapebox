@@ -153,9 +153,9 @@ at its next challenge
 ([nodes](nodes.md#control-plane-qualification-history)). An older control
 plane cannot start against the upgraded database (as for every migration), and
 a restore of an older backup brings the pruned rows back without their
-tombstones. Ship it only together with the node-side archive retention: with
-the control-plane part alone, a node still exits at its 1,025th local
-`qualification-history` archive, about 10 days after its first challenge.
+tombstones. Install it together with the node-side archive retention of the
+same release (see "Qualification history retention ships as one release on
+both sides" above).
 
 ## Rollback limits
 
