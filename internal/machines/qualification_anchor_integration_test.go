@@ -23,7 +23,7 @@ import (
 // (docs/qualification-anchor-retention.md §2.4, §5).
 
 // compactQualificationForTest moves one row as the prune does: its
-// timestamps are first moved back by age (so it is old enough for the 0070
+// timestamps are first moved back by age (so it is old enough for the 0071
 // keep-rules), an accepted row is copied into the anchor ledger, and the row
 // moves into its tombstone, in one transaction.
 func compactQualificationForTest(t *testing.T, ctx context.Context, db *sql.DB, id string, age time.Duration) {

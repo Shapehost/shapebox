@@ -15,7 +15,7 @@ import (
 )
 
 // Source-scan guard of docs/qualification-anchor-retention.md §2.4: migration
-// 0070 compacts generation anchors out of node_qualifications into
+// 0071 compacts generation anchors out of node_qualifications into
 // node_qualification_anchors, so a reader of an older qualification that
 // reads only node_qualifications silently loses compacted generations. Every
 // SQL literal of production code (and every line of the lab scripts) that

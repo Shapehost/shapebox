@@ -16,7 +16,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
-// Anchor retention (docs/qualification-anchor-retention.md, migration 0070):
+// Anchor retention (docs/qualification-anchor-retention.md, migration 0071):
 // the prune compacts generation anchors into node_qualification_anchors and
 // removes retired rows after 7 days. Each test keeps an independent oracle of
 // every accepted (generation, host_generation) pair (retentionNode.pairs) and

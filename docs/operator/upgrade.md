@@ -157,8 +157,8 @@ tombstones. Install it together with the node-side archive retention of the
 same release (see "Qualification history retention ships as one release on
 both sides" above).
 
-Migration `0070` (publication journal retention, the release after `REV_S3`) adds three empty tables
-(`snapshot_publication_journal_retirements`,
+Migration `0070` (publication journal retention, the release after `REV_S3`)
+adds three empty tables (`snapshot_publication_journal_retirements`,
 `snapshot_publication_cancellation_refusals`,
 `snapshot_publication_collector_reports`), one index and five triggers. It
 changes no row. Nodes of the same release retire their old terminal journal

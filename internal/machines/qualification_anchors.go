@@ -18,7 +18,7 @@ import (
 // §2.4). Challenge compacts an accepted row that is the newest of its
 // (generation_sha256, receipt->'host_generation') pair into the body-less
 // node_qualification_anchors ledger once it is more than 24 h old (migration
-// 0070), so every reader of an older generation reads the live rows and the
+// 0071), so every reader of an older generation reads the live rows and the
 // ledger. Live rows come first, or both are read in one statement, never the
 // ledger first: under READ COMMITTED each statement takes its own snapshot,
 // and a prune that commits between two reads has already made its ledger row

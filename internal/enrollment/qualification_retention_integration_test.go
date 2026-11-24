@@ -478,7 +478,7 @@ func counts(t *testing.T, ctx context.Context, db *sql.DB, node string) (int, in
 // succeeds instead of being refused. A legacy receipt with another
 // host_generation for the same generation (as a policy upgrade rewrote, see
 // TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade) is its own anchor:
-// since 0070 it is compacted into its own ledger row, with its own spelling.
+// since 0071 it is compacted into its own ledger row, with its own spelling.
 func TestQualificationRetentionUpgradeBacklogPairAnchors(t *testing.T) {
 	r := newRetentionNode(t)
 	ctx, db := r.ctx, r.db
@@ -954,7 +954,7 @@ func TestQualificationTombstoneDatabaseGuards(t *testing.T) {
 	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET id=$2 WHERE id=$1`, ids[81], ids[1]); !constraintError(e, "node_qualification_key_tombstoned") {
 		t.Fatal("live row renamed to a tombstoned id", e)
 	}
-	// Since 0070 the anchor ledger references the tombstones, so the FK
+	// Since 0071 the anchor ledger references the tombstones, so the FK
 	// refuses a plain TRUNCATE before the trigger does; with CASCADE both
 	// tables' triggers refuse (migrations' TRUNCATE guard test).
 	var pg *pgconn.PgError
@@ -990,7 +990,7 @@ func TestQualificationPruneKeepsCurrentRowExplicitly(t *testing.T) {
 // TestQualificationPruneAnchorTieBreak (rule 6, review of #632): two accepted
 // rows of one pair with the same accepted_at, both old and outside the 40
 // newest. machines/restart_generation.go reads the first by (accepted_at
-// DESC, id), so the smaller ID is the anchor: since 0070 both are removed and
+// DESC, id), so the smaller ID is the anchor: since 0071 both are removed and
 // the ledger row names the anchor, in the same order as the 0069 predicate.
 func TestQualificationPruneAnchorTieBreak(t *testing.T) {
 	r := newRetentionNode(t)

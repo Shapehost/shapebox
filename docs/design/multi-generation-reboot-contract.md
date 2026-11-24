@@ -406,7 +406,7 @@ Notes on the query:
   proposed default for Q3.
 - **The set of accepted pairs only grows.** Each challenge is its own row
   (`migrations/0006_node_qualification.sql:5-22`), and the only writes to an existing row
-  are its acceptance and its retirement. Since migrations `0069` and `0070` (the release
+  are its acceptance and its retirement. Since migrations `0069` and `0071` (the release
   after `REV_S3`), old rows are pruned, but an accepted row that is the newest of its
   `(generation_sha256, host_generation)` pair leaves only into the append-only
   `node_qualification_anchors` ledger, in the same transaction, and the database refuses

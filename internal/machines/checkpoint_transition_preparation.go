@@ -138,7 +138,7 @@ func transitionQualificationsFresh(ctx context.Context, tx *sql.Tx, r Transition
 	artifacts, _ := json.Marshal(r.Evidence.Target.Qualification.Artifacts)
 	// Preparation and delivery (checkpoint_transition_delivery.go) both
 	// call this: a source prepared while live may be compacted into the
-	// anchor ledger (migration 0070) by delivery.
+	// anchor ledger (migration 0071) by delivery.
 	valid, e := acceptedQualificationPair(ctx, tx, r.Evidence.NodeID, r.Evidence.SourceNodeGenerationSHA256, source)
 	if e != nil {
 		return e

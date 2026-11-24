@@ -23,7 +23,7 @@ func constraintNamed(e error, name string) bool {
 	return errors.As(e, &pg) && pg.ConstraintName == name
 }
 
-// Migration 0070 (docs/qualification-anchor-retention.md §2.2, §2.5, §5 items
+// Migration 0071 (docs/qualification-anchor-retention.md §2.2, §2.5, §5 items
 // 3 and 5): the anchor ledger, retirement_key on tombstones, the replaced
 // delete trigger and the ledger guards.
 
@@ -53,15 +53,15 @@ func seedAnchorHistory(t *testing.T, ctx context.Context, db *sql.DB, n int) {
 const compactLedgerSQL = `INSERT INTO node_qualification_anchors(node_id,generation_sha256,host_generation,challenge_id,receipt_sha256,accepted_at) SELECT node_id,generation_sha256,receipt->'host_generation',id,receipt_sha256,accepted_at FROM node_qualifications WHERE id=$1 ON CONFLICT (node_id,generation_sha256,host_generation_digest) DO NOTHING`
 const compactTombstoneSQL = `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key FROM d`
 
-// TestQualificationAnchorUpgradeFrom69 applies 0070 on PostgreSQL 16 to a
-// version-69 database whose node has 1,100 anchors (past the old cap; a
+// TestQualificationAnchorUpgradeFrom70 applies 0071 on PostgreSQL 16 to a
+// version-70 database (0069's tombstones, #640's 0070) whose node has 1,100 anchors (past the old cap; a
 // generated digest column would make this migration fail with "generation
 // expression is not immutable"). It adds no row and changes no row, the
 // ledger starts empty, and the plan entry and SHA256 constant match the file.
 // The new guards then hold on the upgraded data.
-func TestQualificationAnchorUpgradeFrom69(t *testing.T) {
+func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 	db, ctx := testDatabase(t)
-	if e := apply(ctx, db, migrationPlan()[:69]); e != nil {
+	if e := apply(ctx, db, migrationPlan()[:70]); e != nil {
 		t.Fatal(e)
 	}
 	var pgVersion int
@@ -97,22 +97,22 @@ func TestQualificationAnchorUpgradeFrom69(t *testing.T) {
 	}
 	before := snapshot()
 	if e = Apply(ctx, db); e != nil {
-		t.Fatal("apply 0070", e)
+		t.Fatal("apply 0071", e)
 	}
 	if after := snapshot(); after != before {
 		t.Fatal("upgrade changed qualification history")
 	}
 	var ledger, keyed int
 	var generated, version, checksum string
-	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualification_tombstones WHERE retirement_key IS NOT NULL),(SELECT attgenerated::text FROM pg_attribute WHERE attrelid='node_qualification_anchors'::regclass AND attname='host_generation_digest'),(SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=70)`).Scan(&ledger, &keyed, &generated, &version, &checksum); e != nil {
+	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualification_tombstones WHERE retirement_key IS NOT NULL),(SELECT attgenerated::text FROM pg_attribute WHERE attrelid='node_qualification_anchors'::regclass AND attname='host_generation_digest'),(SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=71)`).Scan(&ledger, &keyed, &generated, &version, &checksum); e != nil {
 		t.Fatal(e)
 	}
-	if ledger != 0 || keyed != 0 || generated != "" || version != "70" || checksum != SHA256 {
+	if ledger != 0 || keyed != 0 || generated != "" || version != "71" || checksum != SHA256 {
 		t.Fatal("upgraded schema", ledger, keyed, generated, version, checksum)
 	}
 	plan := migrationPlan()
-	if last := plan[len(plan)-1]; last.version != 70 || last.name != "qualification_anchor_retention" || last.checksum != SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != SHA256 || plan[68].checksum != Version69SHA256 || Version != 70 {
-		t.Fatal("plan entry or SHA256 constant does not match 0070")
+	if last := plan[len(plan)-1]; last.version != 71 || last.name != "qualification_anchor_retention" || last.checksum != SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != SHA256 || plan[68].checksum != Version69SHA256 || plan[69].checksum != Version70SHA256 || Version != 71 {
+		t.Fatal("plan entry or SHA256 constant does not match 0071")
 	}
 	if e = Apply(ctx, db); e != nil {
 		t.Fatal("upgrade replay", e)
@@ -153,7 +153,7 @@ func TestQualificationAnchorUpgradeFrom69(t *testing.T) {
 	}
 }
 
-// TestQualificationAnchorLedgerGuards is §5 item 5: every 0070 guard, each
+// TestQualificationAnchorLedgerGuards is §5 item 5: every 0071 guard, each
 // refusing with its own constraint name.
 func TestQualificationAnchorLedgerGuards(t *testing.T) {
 	db, ctx := testDatabase(t)

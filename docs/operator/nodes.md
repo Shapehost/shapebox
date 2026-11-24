@@ -194,7 +194,7 @@ plane refuses every new challenge, so a node stays `Validating` for good about
 10.3 days after its first challenge
 ([design](../cp-qualification-row-retention.md)).
 
-From the release after `REV_S3` (migrations `0069` and `0070`), every new
+From the release after `REV_S3` (migrations `0069` and `0071`), every new
 challenge first prunes the node's old rows, in the same transaction and under
 the same node lock (`internal/enrollment/qualification_retention.go`). A row is
 removed only if all of these hold:
@@ -231,7 +231,7 @@ with it; once the 24-h window rolls, the next heartbeat's challenge compacts
 and is issued, with no operator step.
 
 Each removed row moves into `node_qualification_tombstones`, with every field
-except the receipt body (`retirement_key` included, from `0070`). The database
+except the receipt body (`retirement_key` included, from `0071`). The database
 refuses a row removed without its exact tombstone, any change to a tombstone
 or a ledger row (`TRUNCATE` included, also through `CASCADE` from `nodes`,
 `node_qualifications` or the tombstones), a ledger row that does not copy a
@@ -246,10 +246,10 @@ false` with the tombstone under `pruned`, not a plain absence; a pruned
 retirement's fields stay in the database only.
 
 Two limits remain, each with its own 409 code:
-- `qualification_history_full`: the node has 1,024 live rows. With `0070`
+- `qualification_history_full`: the node has 1,024 live rows. With `0071`
   this is transient: it needs hundreds of operator retirements within 7 days,
   and it heals as rows age past 24 h, or 7 days for retired rows. A control
-  plane with `0069` but without `0070` never frees anchors, so there it is
+  plane with `0069` but without `0071` never frees anchors, so there it is
   permanent once anchors and retired rows are near 1,024 (below).
 - `qualification_rate_limited`: the node was issued 256 challenges in the last
   24 h. Normal renewal issues about 100. A node that requalifies on every loop
@@ -273,7 +273,7 @@ SELECT count(*) AS anchors_compacted, count(DISTINCT host_generation->>'boot_id'
 ```
 
 To tell the transient case from the permanent one (a control plane without
-`0070`), count the live anchors and retired rows:
+`0071`), count the live anchors and retired rows:
 
 ```sql
 SELECT count(*) AS live,
@@ -283,16 +283,16 @@ SELECT count(*) AS live,
 FROM node_qualifications q WHERE q.node_id = '<node>';
 ```
 
-With `0070`, live anchors older than a day are compacted at the next
-challenge, so `anchors` stays small. Without `0070`, the case is permanent
+With `0071`, live anchors older than a day are compacted at the next
+challenge, so `anchors` stays small. Without `0071`, the case is permanent
 when `anchors + retired` is close to 1,024; if `live` is 1,024 but
 `anchors + retired` is well below it, the node heals as rows age past 24 h.
-There is no supported way to free anchors on a control plane without `0070`:
+There is no supported way to free anchors on a control plane without `0071`:
 `qualification-recover` only retires, and a manual `DELETE` is refused by the
 triggers, which must not be disabled (that would change reboot and transition
-answers). Watch `anchors` and warn above about 800; install `0070`, whose
+answers). Watch `anchors` and warn above about 800; install `0071`, whose
 first challenge compacts the anchors in place, or re-enroll the node through
-the [revoked-host procedure](#re-using-a-revoked-host). `0070` ships in the
+the [revoked-host procedure](#re-using-a-revoked-host). `0071` ships in the
 same release as `0069`, so no released control plane has `0069` alone.
 
 **The node agent's own archive.** The node-side archive retention of the same

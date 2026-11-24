@@ -11,7 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 )
 
-// TestQualificationAnchorGuardBypassAttempts tries to get round each 0070
+// TestQualificationAnchorGuardBypassAttempts tries to get round each 0071
 // guard (docs/qualification-anchor-retention.md §2.5, "Guard scope"). The
 // guards hold against any ordering of DML in a transaction, deferred
 // constraints set IMMEDIATE, upserts and MERGE, and TRUNCATE through every

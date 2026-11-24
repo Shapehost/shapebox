@@ -45,7 +45,7 @@ func validateRebootOwnership(ctx context.Context, tx *sql.Tx, registration hostr
 		return empty, ErrInvalid
 	}
 	// The old boot's generation may have been compacted into the anchor
-	// ledger (migration 0070); the pair reader reads both.
+	// ledger (migration 0071); the pair reader reads both.
 	oldRaw, _ := json.Marshal(registration.OldGeneration)
 	accepted, e := acceptedQualificationPair(ctx, tx, registration.NodeID, registration.OldGenerationSHA256, oldRaw)
 	if e != nil {

@@ -9,7 +9,7 @@ import (
 
 // CP qualification row retention (docs/cp-qualification-row-retention.md
 // §6 A.1, migration 0069; docs/qualification-anchor-retention.md, migration
-// 0070). Challenge prunes old rows of its node in its own transaction, under
+// 0071). Challenge prunes old rows of its node in its own transaction, under
 // the nodes row lock it already holds: it copies each removed generation
 // anchor into the body-less anchor ledger and moves each removed row into a
 // body-less tombstone. The prune, the ledger rows, the tombstones and the new
@@ -67,7 +67,7 @@ const QualificationRetiredPruneAge = 7 * 24 * time.Hour
 //  4. its newest timestamp, retired_at included, is more than $4 seconds
 //     old;
 //  5. (5′) it is not retired, or its retirement is more than $6 seconds old
-//     (QualificationRetiredPruneAge; the 0070 trigger also refuses a younger
+//     (QualificationRetiredPruneAge; the 0071 trigger also refuses a younger
 //     one);
 //  6. (6′) anchors are no longer kept: an accepted row that is the newest of
 //     its (generation_sha256, receipt->'host_generation') pair is compacted
@@ -78,7 +78,7 @@ const QualificationRetiredPruneAge = 7 * 24 * time.Hour
 //
 // Both statements below act on exactly this ID list, so a row that turns 24 h
 // old between them, or a later edit to one copy of a predicate, cannot give a
-// removed anchor without its ledger row. The deferred 0070 trigger is the
+// removed anchor without its ledger row. The deferred 0071 trigger is the
 // backstop.
 const qualificationVictimsSQL = `WITH boundary AS (SELECT issued_at,id FROM node_qualifications WHERE node_id=$1 ORDER BY issued_at DESC,id DESC OFFSET $3 LIMIT 1),
 current AS (SELECT qualification_id FROM nodes WHERE id=$1)
