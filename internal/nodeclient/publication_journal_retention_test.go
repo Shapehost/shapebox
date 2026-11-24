@@ -96,6 +96,7 @@ type retentionCP struct {
 	status     int  // non-zero: every retire answers this status
 	dropReply  bool // commit, then answer 503 (lost reply)
 	badReceipt bool // answer a confirmation with another receipt digest
+	badAck     bool // acknowledge a cancellation refusal for another publication
 	retires    []string
 	refusals   []machines.PublicationCancellationRefusalRequest
 	persist    string
@@ -173,7 +174,11 @@ func (cp *retentionCP) serve(w http.ResponseWriter, r *http.Request) bool {
 		cp.refusals = append(cp.refusals, in)
 		cp.mu.Unlock()
 		now := time.Now().UTC()
-		json.NewEncoder(w).Encode(map[string]any{"refusal": machines.PublicationCancellationRefusal{PublicationID: in.Cancellation.Command.PublicationID, NodeID: commandTestNode, CancelOperationID: in.Cancellation.CancelOperationID, Reason: in.Reason, JournalRecords: in.JournalRecords, Refusals: 1, FirstRefusedAt: now, LastRefusedAt: now}})
+		id := in.Cancellation.Command.PublicationID
+		if cp.badAck {
+			id = strings.Repeat("0", 32)
+		}
+		json.NewEncoder(w).Encode(map[string]any{"refusal": machines.PublicationCancellationRefusal{PublicationID: id, NodeID: commandTestNode, CancelOperationID: in.Cancellation.CancelOperationID, Reason: in.Reason, JournalRecords: in.JournalRecords, Refusals: 1, FirstRefusedAt: now, LastRefusedAt: now}})
 		return true
 	}
 	return false
@@ -554,5 +559,64 @@ func TestPublicationJournalRefusalExpiresAndIsCounted(t *testing.T) {
 	}
 	if got, refused, ok := c.PublicationJournalRecords(); !ok || got != publicationJournalKeep || refused != 0 {
 		t.Fatal("counts after retirement", got, refused, ok)
+	}
+}
+
+// The record is re-read before the unlink: one that no longer holds the
+// exact confirmed receipt is kept, even though the control plane confirmed.
+func TestPublicationJournalRecordChangedAfterConfirmationIsKept(t *testing.T) {
+	const n = publicationJournalKeep + 1
+	records := retentionRecords(n)
+	cp := newRetentionCP(t, records)
+	open, _ := commandClientFixture(t, idleRetentionCP(t, cp))
+	c := reconcilingClient(t, open)
+	defer c.Close()
+	writeRetentionJournal(t, c, records)
+	oldest := oldestFirst(records)[0]
+	changed := records[indexOfRecord(records, oldest)]
+	if changed.Released == nil {
+		t.Fatal("fixture: oldest record is not a released one")
+	}
+	decision := changed.Completion.Decision
+	decision.ManifestSHA256 = strings.Repeat("8", 64)
+	result, completion, helper, released := *changed.Result, *changed.Completion, *changed.HelperReleased, *changed.Released
+	result.ManifestSHA256, completion.Decision, released.Decision, helper.Decision = decision.ManifestSHA256, decision, decision, &decision
+	changed.Result, changed.Completion, changed.HelperReleased, changed.Released = &result, &completion, &helper, &released
+	if !validPublicationState(changed) {
+		t.Fatal("fixture: changed record invalid")
+	}
+	path := filepath.Join(c.cfg.StateDirectory, "publications", oldest+".json")
+	c.publicationJournalFault = func(point, id string) error {
+		if point == "retire-confirmed" && id == oldest {
+			raw, _ := json.Marshal(changed)
+			if e := os.WriteFile(path, raw, 0600); e != nil {
+				t.Fatal(e)
+			}
+		}
+		return nil
+	}
+	if e := c.ReconcilePublications(context.Background()); e == nil || !strings.Contains(e.Error(), "changed before retirement") {
+		t.Fatal("changed record not refused", e)
+	}
+	if _, e := os.Stat(path); e != nil {
+		t.Fatal("changed record removed", e)
+	}
+}
+
+// A refusal acknowledgement for another publication is not accepted.
+func TestPublicationCancellationRefusalAcknowledgementIsChecked(t *testing.T) {
+	cp := newRetentionCP(t, nil)
+	cp.badAck = true
+	open, _ := commandClientFixture(t, idleRetentionCP(t, cp))
+	c := reconcilingClient(t, open)
+	defer c.Close()
+	command := nodePublicationCommand()
+	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
+	if e := c.refusePublicationCancellation(context.Background(), cancellation, publicationInboxLimit); e == nil {
+		t.Fatal("acknowledgement for another publication accepted")
+	}
+	cp.badAck = false
+	if e := c.refusePublicationCancellation(context.Background(), cancellation, publicationInboxLimit); e != nil {
+		t.Fatal(e)
 	}
 }
