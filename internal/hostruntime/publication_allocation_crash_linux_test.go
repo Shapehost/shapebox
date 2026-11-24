@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"syscall"
 	"testing"
@@ -32,7 +31,8 @@ type allocationCrashInput struct {
 	Profile            Profile
 	Spec               PublicationRestoreSpec
 	Boundary           string
-	DropLinkCapability bool
+	DropLinkCapability string // "", linkDropBeforeOpen or linkDropAfterOpen
+	ProbeDir           string
 }
 
 // This child intentionally never returns from the requested durable boundary.
@@ -50,33 +50,8 @@ func TestPublicationAllocationCrashChild(t *testing.T) {
 	if err = json.Unmarshal(raw, &input); err != nil {
 		t.Fatal(err)
 	}
-	if input.DropLinkCapability {
-		runtime.LockOSThread()
-		var header unix.CapUserHeader
-		header.Version = unix.LINUX_CAPABILITY_VERSION_3
-		var caps [2]unix.CapUserData
-		if err = unix.Capget(&header, &caps[0]); err != nil {
-			t.Fatal(err)
-		}
-		bit := uint32(1) << uint(unix.CAP_DAC_READ_SEARCH)
-		caps[0].Effective &^= bit
-		caps[0].Permitted &^= bit
-		caps[0].Inheritable &^= bit
-		if err = unix.Capset(&header, &caps[0]); err != nil {
-			t.Fatal(err)
-		}
-		// Capget pid=0 inspects this same locked OS thread used by allocation.
-		var observed [2]unix.CapUserData
-		if err = unix.Capget(&header, &observed[0]); err != nil {
-			t.Fatal(err)
-		}
-		if observed[0].Effective&bit != 0 || observed[0].Permitted&bit != 0 {
-			t.Fatal("link capability remains on allocation thread")
-		}
-		if err = allocatePublicationPair(context.Background(), input.Profile, input.Spec); err == nil {
-			t.Fatal("allocation linked without required capability")
-		}
-		fmt.Fprintln(os.Stdout, "ALLOCATION_CAPABILITY_REJECTED")
+	if input.DropLinkCapability != "" {
+		runAllocationLinkCapabilityChild(t, input)
 		return
 	}
 	err = allocatePublicationPairWithHook(context.Background(), input.Profile, input.Spec, func(boundary string) error {
@@ -423,25 +398,5 @@ func TestPublicationAllocationFailureBeforeOwnershipLeavesNoNamedOrphans(t *test
 				t.Fatal("failure published ownership", err)
 			}
 		})
-	}
-}
-
-func TestPublicationAllocationMissingLinkCapabilityFailsClosed(t *testing.T) {
-	_, m, s, _, _ := allocationCrashFixture(t)
-	raw, err := json.Marshal(allocationCrashInput{Profile: m.p, Spec: s, DropLinkCapability: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-	defer cancel()
-	child := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestPublicationAllocationCrashChild$", "-test.v")
-	child.Env = append(os.Environ(), allocationCrashChildEnv+"="+base64.RawURLEncoding.EncodeToString(raw))
-	output, err := child.CombinedOutput()
-	if err != nil || !bytes.Contains(output, []byte("ALLOCATION_CAPABILITY_REJECTED")) {
-		t.Fatalf("capability failure not observed: %v\n%s", err, output)
-	}
-	assertAllocationNamedAbsent(t, m.p, s)
-	if _, err = os.Stat(filepath.Join(m.p.Workspace, "publication-import-disks.json")); !os.IsNotExist(err) {
-		t.Fatal("unsupported capability published ownership", err)
 	}
 }
