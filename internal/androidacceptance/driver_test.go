@@ -92,9 +92,14 @@ func (f *fakeMachine) binding() androidops.Binding {
 
 // --- API ---
 
+// Every fake call returns the context error once its context ends, as the
+// real client, observer, viewer and pause do.
 type fakeAPI struct{ w *world }
 
-func (a fakeAPI) Templates(context.Context) ([]machines.Template, error) {
+func (a fakeAPI) Templates(ctx context.Context) ([]machines.Template, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	if a.w.hit("templates") {
 		return nil, errFake
 	}
@@ -125,7 +130,10 @@ func (a fakeAPI) add(container string) *fakeMachine {
 	return f
 }
 
-func (a fakeAPI) CreateMachine(_ context.Context, _, template string) (machines.Machine, error) {
+func (a fakeAPI) CreateMachine(ctx context.Context, _, template string) (machines.Machine, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.Machine{}, e
+	}
 	if a.w.hit("create") {
 		return machines.Machine{}, errFake
 	}
@@ -134,7 +142,10 @@ func (a fakeAPI) CreateMachine(_ context.Context, _, template string) (machines.
 	return f.m, nil
 }
 
-func (a fakeAPI) Machine(_ context.Context, id string) (machines.Machine, error) {
+func (a fakeAPI) Machine(ctx context.Context, id string) (machines.Machine, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.Machine{}, e
+	}
 	if a.w.on("machine_reads") {
 		return machines.Machine{}, errFake
 	}
@@ -154,7 +165,10 @@ func failName(w *world, name string) bool {
 	return false
 }
 
-func (a fakeAPI) Lifecycle(_ context.Context, name, action, id string) error {
+func (a fakeAPI) Lifecycle(ctx context.Context, name, action, id string) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if failName(a.w, name) {
 		return errFake
 	}
@@ -189,7 +203,10 @@ func (a fakeAPI) Lifecycle(_ context.Context, name, action, id string) error {
 	return nil
 }
 
-func (a fakeAPI) CheckpointAction(_ context.Context, name, action, id string) (machines.CheckpointOperation, error) {
+func (a fakeAPI) CheckpointAction(ctx context.Context, name, action, id string) (machines.CheckpointOperation, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.CheckpointOperation{}, e
+	}
 	if failName(a.w, name) {
 		return machines.CheckpointOperation{}, errFake
 	}
@@ -239,19 +256,28 @@ func (a fakeAPI) CheckpointAction(_ context.Context, name, action, id string) (m
 	return machines.CheckpointOperation{}, errors.New("action")
 }
 
-func (a fakeAPI) Checkpoint(_ context.Context, id string) (machines.CheckpointOperation, error) {
+func (a fakeAPI) Checkpoint(ctx context.Context, id string) (machines.CheckpointOperation, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.CheckpointOperation{}, e
+	}
 	a.w.now = a.w.now.Add(time.Second)
 	return *a.w.cps[id], nil
 }
 
-func (a fakeAPI) Collect(_ context.Context, name, id string) (machines.CheckpointOperation, error) {
+func (a fakeAPI) Collect(ctx context.Context, name, id string) (machines.CheckpointOperation, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.CheckpointOperation{}, e
+	}
 	c := a.w.cps[id]
 	c.State = "retired"
 	c.CollectReceipt = &hostruntime.CheckpointCollectResult{ArtifactsRemoved: true, BackingRemoved: !a.w.hit("collect_backing_kept")}
 	return *c, nil
 }
 
-func (a fakeAPI) CreateSnapshot(_ context.Context, name, machine string) (machines.Snapshot, error) {
+func (a fakeAPI) CreateSnapshot(ctx context.Context, name, machine string) (machines.Snapshot, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.Snapshot{}, e
+	}
 	if a.w.hit("snapshot_create") {
 		return machines.Snapshot{}, errFake
 	}
@@ -263,11 +289,17 @@ func (a fakeAPI) CreateSnapshot(_ context.Context, name, machine string) (machin
 	return *s, nil
 }
 
-func (a fakeAPI) Snapshot(_ context.Context, id string) (machines.Snapshot, error) {
+func (a fakeAPI) Snapshot(ctx context.Context, id string) (machines.Snapshot, error) {
+	if e := ctx.Err(); e != nil {
+		return machines.Snapshot{}, e
+	}
 	return *a.w.snaps[id], nil
 }
 
-func (a fakeAPI) RestoreSnapshot(_ context.Context, name, snap string) (ForkResult, error) {
+func (a fakeAPI) RestoreSnapshot(ctx context.Context, name, snap string) (ForkResult, error) {
+	if e := ctx.Err(); e != nil {
+		return ForkResult{}, e
+	}
 	if a.w.hit("restore") {
 		return ForkResult{}, errFake
 	}
@@ -296,7 +328,10 @@ func (a fakeAPI) RestoreSnapshot(_ context.Context, name, snap string) (ForkResu
 	return ForkResult{Machine: f.m, Disclosure: &d}, nil
 }
 
-func (a fakeAPI) DeleteSnapshot(_ context.Context, name, id string) error {
+func (a fakeAPI) DeleteSnapshot(ctx context.Context, name, id string) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if failName(a.w, name) {
 		return errFake
 	}
@@ -312,7 +347,10 @@ func refused() (AndroidOutcome, error) {
 	return AndroidOutcome{OperationID: hexN(2, 32), Status: "completed", Refused: true, Detail: "exit=1"}, nil
 }
 
-func (a fakeAPI) Android(_ context.Context, id string, q AndroidRequest) (AndroidOutcome, error) {
+func (a fakeAPI) Android(ctx context.Context, id string, q AndroidRequest) (AndroidOutcome, error) {
+	if e := ctx.Err(); e != nil {
+		return AndroidOutcome{}, e
+	}
 	f := a.w.machines[id]
 	if a.w.hit("android_" + q.Action) {
 		return refused()
@@ -381,7 +419,10 @@ func (a fakeAPI) Android(_ context.Context, id string, q AndroidRequest) (Androi
 	return refused()
 }
 
-func (a fakeAPI) UploadAPK(_ context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+func (a fakeAPI) UploadAPK(ctx context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+	if e := ctx.Err(); e != nil {
+		return Upload{}, e
+	}
 	if a.w.hit("upload") {
 		return Upload{}, errFake
 	}
@@ -391,7 +432,10 @@ func (a fakeAPI) UploadAPK(_ context.Context, name, machine string, apk []byte, 
 	return u, nil
 }
 
-func (a fakeAPI) OpenViewer(_ context.Context, id, orientation string) (Viewer, error) {
+func (a fakeAPI) OpenViewer(ctx context.Context, id, orientation string) (Viewer, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	if a.w.hit("viewer_open") {
 		return nil, errFake
 	}
@@ -405,7 +449,10 @@ func (a fakeAPI) OpenViewer(_ context.Context, id, orientation string) (Viewer, 
 	return &fakeViewer{w: a.w, f: a.w.machines[id], width: w, height: h}, nil
 }
 
-func (a fakeAPI) RawAccess(_ context.Context, machine, kind string) (*userclient.APIError, error) {
+func (a fakeAPI) RawAccess(ctx context.Context, machine, kind string) (*userclient.APIError, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	if a.w.on("raw_" + kind + "_accepted") {
 		return nil, errors.New("probe request was accepted")
 	}
@@ -425,7 +472,10 @@ const swipeTop, swipeBottom = 700, 1240
 // frameCache shares immutable rendered frames; tests run sequentially.
 var frameCache = map[string][]byte{}
 
-func (v *fakeViewer) Frame(context.Context) (*Frame, error) {
+func (v *fakeViewer) Frame(ctx context.Context) (*Frame, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, e
+	}
 	if v.w.hit("frame") {
 		return nil, errFake
 	}
@@ -451,7 +501,10 @@ func (v *fakeViewer) Frame(context.Context) (*Frame, error) {
 	return f, nil
 }
 
-func (v *fakeViewer) Tap(_ context.Context, x, y int) error {
+func (v *fakeViewer) Tap(ctx context.Context, x, y int) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if v.w.on("tap_ignored") {
 		return nil
 	}
@@ -461,7 +514,10 @@ func (v *fakeViewer) Tap(_ context.Context, x, y int) error {
 	return nil
 }
 
-func (v *fakeViewer) Swipe(_ context.Context, x1, y1, x2, y2 int) error {
+func (v *fakeViewer) Swipe(ctx context.Context, x1, y1, x2, y2 int) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if v.w.hit("swipe_ignored") {
 		return nil
 	}
@@ -483,7 +539,10 @@ func (v *fakeViewer) Close() error { return nil }
 
 type fakeObserver struct{ w *world }
 
-func (o fakeObserver) Readiness(_ context.Context, m MachineRef) (Readiness, error) {
+func (o fakeObserver) Readiness(ctx context.Context, m MachineRef) (Readiness, error) {
+	if e := ctx.Err(); e != nil {
+		return Readiness{}, e
+	}
 	f := o.w.machines[m.ID]
 	progression := []string{"agent", "container", "android", "binder", "ready"}
 	stage := progression[min(f.ready, len(progression)-1)]
@@ -506,7 +565,10 @@ func goodExposure(id string) Exposure {
 		HostListeners: "LISTEN 0 4096 0.0.0.0:22 0.0.0.0:*"}
 }
 
-func (o fakeObserver) Exposure(_ context.Context, m MachineRef) (Exposure, error) {
+func (o fakeObserver) Exposure(ctx context.Context, m MachineRef) (Exposure, error) {
+	if e := ctx.Err(); e != nil {
+		return Exposure{}, e
+	}
 	x := goodExposure(m.ID)
 	if o.w.hit("exposure_wildcard") {
 		x.GuestListeners = strings.Replace(x.GuestListeners, "127.0.0.1:"+fmt.Sprint(androidruntime.ADBDevicePort), "0.0.0.0:"+fmt.Sprint(androidruntime.ADBDevicePort), 1)
@@ -514,7 +576,10 @@ func (o fakeObserver) Exposure(_ context.Context, m MachineRef) (Exposure, error
 	return x, nil
 }
 
-func (o fakeObserver) Clock(_ context.Context, m MachineRef) (ClockSample, error) {
+func (o fakeObserver) Clock(ctx context.Context, m MachineRef) (ClockSample, error) {
+	if e := ctx.Err(); e != nil {
+		return ClockSample{}, e
+	}
 	g := o.w.now.Unix()
 	if o.w.hit("clock_skew") {
 		g += 60
@@ -523,7 +588,10 @@ func (o fakeObserver) Clock(_ context.Context, m MachineRef) (ClockSample, error
 	return ClockSample{Version: 1, Verb: "clock", MachineID: m.ID, HostBeforeUnixM: ms - 100, GuestUnixS: g, HostAfterUnixM: ms + 100}, nil
 }
 
-func (o fakeObserver) Identity(_ context.Context, m MachineRef) (Identity, error) {
+func (o fakeObserver) Identity(ctx context.Context, m MachineRef) (Identity, error) {
+	if e := ctx.Err(); e != nil {
+		return Identity{}, e
+	}
 	if o.w.hit("identity") {
 		return Identity{}, errFake
 	}
@@ -533,7 +601,10 @@ func (o fakeObserver) Identity(_ context.Context, m MachineRef) (Identity, error
 	return id, nil
 }
 
-func (o fakeObserver) Leaks(_ context.Context, ops []string) (Leaks, error) {
+func (o fakeObserver) Leaks(ctx context.Context, ops []string) (Leaks, error) {
+	if e := ctx.Err(); e != nil {
+		return Leaks{}, e
+	}
 	l := Leaks{Version: 1, Verb: "leaks", Operations: ops}
 	if o.w.on("leak") {
 		l.LiveProcesses = []string{"firecracker 123"}
@@ -548,7 +619,10 @@ func (o fakeObserver) Leaks(_ context.Context, ops []string) (Leaks, error) {
 
 type fakeForeign struct{ w *world }
 
-func (f fakeForeign) Probe(context.Context, string, string) (*userclient.APIError, *userclient.APIError, error) {
+func (f fakeForeign) Probe(ctx context.Context, _, _ string) (*userclient.APIError, *userclient.APIError, error) {
+	if e := ctx.Err(); e != nil {
+		return nil, nil, e
+	}
 	if f.w.on("foreign_allowed") {
 		return &userclient.APIError{Status: 403, Code: "unauthorized"}, &userclient.APIError{Status: 409, Code: "conflict"}, nil
 	}
@@ -557,7 +631,10 @@ func (f fakeForeign) Probe(context.Context, string, string) (*userclient.APIErro
 
 type fakePorts struct{ w *world }
 
-func (p fakePorts) Dial(context.Context, string) error {
+func (p fakePorts) Dial(ctx context.Context, _ string) error {
+	if e := ctx.Err(); e != nil {
+		return e
+	}
 	if p.w.on("public_adb") {
 		return nil
 	}
@@ -571,7 +648,13 @@ func driver(w *world, cycles int) *Driver {
 	d := &Driver{API: fakeAPI{w}, Foreign: fakeForeign{w}, Observer: fakeObserver{w}, Ports: fakePorts{w}, RunID: "android-accept-test0001",
 		Config: Config{Project: "proj", TemplateID: "tmpl", APK: probeAPK, APKSHA256: hex.EncodeToString(sum[:]), Cycles: cycles, ExternalADBTargets: []string{"192.0.2.1:1"}},
 		Now:    func() time.Time { return w.now },
-		Sleep:  func(_ context.Context, d time.Duration) error { w.now = w.now.Add(d); return nil },
+		Sleep: func(ctx context.Context, d time.Duration) error {
+			if e := ctx.Err(); e != nil {
+				return e
+			}
+			w.now = w.now.Add(d)
+			return nil
+		},
 		Evidence: func(name string, data []byte) error {
 			if w.hit("evidence") {
 				return errFake
@@ -929,4 +1012,101 @@ func TestCancelledRunFails(t *testing.T) {
 			t.Fatalf("run cancelled in its last step passed=%t failures=%v", r.Passed, r.Failures)
 		}
 	})
+}
+
+// The fake world refuses calls under an ended context, as the real client,
+// observer, viewer and pause do; otherwise a driver that passed its run context
+// to teardown would look correct in tests.
+func TestFakeWorldHonoursCancellation(t *testing.T) {
+	w := newWorld()
+	api, obs := fakeAPI{w}, fakeObserver{w}
+	f := api.add(hexN(4242, 64))
+	ref := MachineRef{ID: f.m.ID}
+	view := &fakeViewer{w: w, f: f, width: 720, height: 1280}
+	w.cps["c"] = &machines.CheckpointOperation{ID: "c", MachineID: f.m.ID, State: "suspended"}
+	w.snaps["s"] = &machines.Snapshot{ID: "s", SourceMachineID: f.m.ID, State: "ready"}
+	f.snapshot = "c"
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	calls := map[string]func() error{
+		"Templates":        func() error { _, e := api.Templates(ctx); return e },
+		"CreateMachine":    func() error { _, e := api.CreateMachine(ctx, "n", "tmpl"); return e },
+		"Machine":          func() error { _, e := api.Machine(ctx, f.m.ID); return e },
+		"Lifecycle":        func() error { return api.Lifecycle(ctx, "n", "stop", f.m.ID) },
+		"CheckpointAction": func() error { _, e := api.CheckpointAction(ctx, "n", "suspend", f.m.ID); return e },
+		"Checkpoint":       func() error { _, e := api.Checkpoint(ctx, "c"); return e },
+		"Collect":          func() error { _, e := api.Collect(ctx, "n", "c"); return e },
+		"CreateSnapshot":   func() error { _, e := api.CreateSnapshot(ctx, "n", f.m.ID); return e },
+		"Snapshot":         func() error { _, e := api.Snapshot(ctx, "s"); return e },
+		"RestoreSnapshot":  func() error { _, e := api.RestoreSnapshot(ctx, "n", "s"); return e },
+		"DeleteSnapshot":   func() error { return api.DeleteSnapshot(ctx, "n", "s") },
+		"Android":          func() error { _, e := api.Android(ctx, f.m.ID, AndroidRequest{Action: "describe"}); return e },
+		"UploadAPK":        func() error { _, e := api.UploadAPK(ctx, "n", f.m.ID, probeAPK, ""); return e },
+		"OpenViewer":       func() error { _, e := api.OpenViewer(ctx, f.m.ID, "portrait"); return e },
+		"RawAccess":        func() error { _, e := api.RawAccess(ctx, f.m.ID, "adb"); return e },
+		"Frame":            func() error { _, e := view.Frame(ctx); return e },
+		"Tap":              func() error { return view.Tap(ctx, 1, swipeTop-1) },
+		"Swipe":            func() error { return view.Swipe(ctx, 1, 1, 2, 2) },
+		"Readiness":        func() error { _, e := obs.Readiness(ctx, ref); return e },
+		"Exposure":         func() error { _, e := obs.Exposure(ctx, ref); return e },
+		"Clock":            func() error { _, e := obs.Clock(ctx, ref); return e },
+		"Identity":         func() error { _, e := obs.Identity(ctx, ref); return e },
+		"Leaks":            func() error { _, e := obs.Leaks(ctx, nil); return e },
+		"Probe":            func() error { _, _, e := fakeForeign{w}.Probe(ctx, "proj", f.m.ID); return e },
+		"Dial":             func() error { return fakePorts{w}.Dial(ctx, "192.0.2.1:1") },
+		"Sleep":            func() error { return driver(w, 1).Sleep(ctx, time.Second) },
+	}
+	for name, call := range calls {
+		if e := call(); !errors.Is(e, context.Canceled) {
+			t.Errorf("%s under a cancelled context returned %v, want context.Canceled", name, e)
+		}
+	}
+	if f.m.ObservedState != "running" || len(w.machines) != 1 || len(w.snaps) != 1 || w.snaps["s"].State != "ready" || len(w.cps) != 1 || w.cps["c"].State != "suspended" || f.app.taps != 0 {
+		t.Fatalf("a refused call mutated the world: state=%s machines=%d snaps=%d cps=%d checkpoint=%s taps=%d", f.m.ObservedState, len(w.machines), len(w.snaps), len(w.cps), w.cps["c"].State, f.app.taps)
+	}
+}
+
+// cancelOnUpload ends the run context once the APK upload is admitted, so the
+// rest of the APK step runs under a cancelled context.
+type cancelOnUpload struct {
+	fakeAPI
+	cancel context.CancelFunc
+}
+
+func (a cancelOnUpload) UploadAPK(ctx context.Context, name, machine string, apk []byte, sum string) (Upload, error) {
+	u, e := a.fakeAPI.UploadAPK(ctx, name, machine, apk, sum)
+	a.cancel()
+	return u, e
+}
+
+// A run cancelled inside a step stops that step on its next call, and
+// teardown still deletes the machine because it runs without the cancelled
+// run context (the #589 review's surviving mutant G12).
+func TestTeardownOutlivesCancelledStep(t *testing.T) {
+	w := newWorld()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d := driver(w, 1)
+	d.API = cancelOnUpload{fakeAPI{w}, cancel}
+	r := d.Run(ctx)
+	failed := failedIDs(r)
+	if r.Passed || !failed["M6-02.apk_install"] {
+		t.Fatalf("cancelled APK step not failed: passed=%t failures=%v", r.Passed, r.Failures)
+	}
+	for _, a := range r.Assertions {
+		if a.ID == "M6-02.apk_install" && !strings.Contains(a.Observed, context.Canceled.Error()) {
+			t.Fatalf("APK install observed %q, want the cancellation", a.Observed)
+		}
+	}
+	if r.Teardown["passed"] != true {
+		t.Fatalf("teardown did not run cleanly after cancellation: %v failures=%v", r.Teardown, r.Failures)
+	}
+	if len(w.machines) == 0 {
+		t.Fatal("no machine was created")
+	}
+	for _, f := range w.machines {
+		if f.m.ObservedState != "deleted" {
+			t.Fatalf("machine %s left %s after a cancelled run", f.m.ID, f.m.ObservedState)
+		}
+	}
 }
