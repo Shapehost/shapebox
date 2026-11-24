@@ -1296,6 +1296,148 @@ Earlier reviews recorded the other required runs, and I did not repeat them:
 - **The `qualification-history-prune` matrix row** in full (process death,
   power loss and I/O) in #557's and #577's reviews.
 
+#### E7 note (2026-11-24): condition 6, full `hostruntime` run complete
+
+**Verdict: condition 6 is met.** The whole `./internal/hostruntime` package
+now has a completed run at base `49a1a075` and at branch `3cadf7d1`, in four
+shards. No FAIL or SKIP name is on the branch side only, apart from one new
+subprocess-only `*CrashChild` from #557, which skips by design. All three
+transfer matrices pass on both trees, and
+`TestTransitionCleanedHistoryRefusesLookAlikes` passes `-count=5` on both. Two
+names fail on base only. They are source-guard tests that the delta fixes
+(#565), and the branch passes them `-count=5`. So nothing here is a stop for
+the freeze. This note replaces the partial run in the row above. It does not
+edit that row.
+
+**Environment.** All runs used the same setup: `golang:1.27.3` on the amd64
+lab host (kernel `7.0.0-43-generic`), through the guarded lab-host runner.
+Each container ran as root, not privileged, with `--cpus 8 --memory 12g`, a 4
+GiB tmpfs `/tmp` and a fresh `/etc/machine-id`, and with `GOTMPDIR` unset.
+Each tree was a clean detached worktree at the full commit
+(`49a1a075f98e798b0024433520bb9ae8edbd7d59`,
+`3cadf7d139225b77975d1ff7a94beeb27099c567`). Each container built its own
+binary with `go test -c -o /tmp/ht.test ./internal/hostruntime` and ran it
+from `internal/hostruntime`.
+
+**`TMPDIR` recipe.** Every run set an owner-only temp directory:
+
+```sh
+chmod 755 /tmp && mkdir -m 700 /tmp/w && export TMPDIR=/tmp/w
+```
+
+`checkpoint.Open` walks every component of the store root. It refuses
+(`ErrStore`) any directory with a group or other write bit (`st.Mode&0022`),
+or one not owned by root or the effective uid
+(`internal/checkpoint/store.go:75`, the same at both commits). Docker's tmpfs
+`/tmp` is mode `1777`, so fixtures under the default `t.TempDir()` fail
+closed. This is the designed refusal, not a defect. It is what the earlier
+`REV_S3` failures with `TMPDIR=/tmp` were, and it closes the "pending
+investigation" item under condition 6 (#615,
+`docs/testing/hostruntime-test-environment.md`).
+
+**Shards and commands.**
+
+| Shard | Command (after the build and the `TMPDIR` recipe) | Base `49a1a075` | Branch `3cadf7d1` |
+| --- | --- | --- | --- |
+| A. Package without the three transfer matrices | `/tmp/ht.test -test.count=1 -test.v -test.timeout 300m -test.skip "^TestHostruntimeTransfer(PowerLoss\|ProcessDeath\|IOErrorInjection)"` | ran to completion, 14:57–15:20Z | ran to completion, 14:58–16:41Z |
+| B. Power-loss and process-death matrices | #615's runs: `-test.run "TestHostruntimeTransfer(PowerLoss\|ProcessDeath)"` at base, and the selection `"TestAssembleTransitionEvidence\|TestTransition.*Shutdown\|TestHostruntimeTransfer(PowerLoss\|ProcessDeath)"` at branch. Same image and recipe, `-test.count=1 -test.v -test.timeout 120m`. I checked the logs and did not repeat the runs | both PASS (`ProcessDeath` 3514.66 s, `PowerLoss` 39.22 s), 17 + 23 subtests PASS | both PASS (3767.82 s, 37.88 s), 18 + 24 subtests PASS |
+| C. I/O-error matrix `TestHostruntimeTransferIOErrorInjectionAtEveryDurableBoundary` | `-test.count=1 -test.v -test.timeout 240m -test.run "^…IOErrorInjectionAtEveryDurableBoundary$"`. On both trees this hit the 240m timeout inside `chain2-cleanup`, after 20 sequences had each printed their summary line. The rest went to sequence shards (`AGENTS_HJ_SEQUENCES`, read by `hjSelected`, `-test.timeout 360m`): `chain2-cleanup` alone, and `chain2-cleanup-direct,qualification-prune` (plus `qualification-history-prune` on branch) | all 23 sequences, 0 failing injections | all 24 sequences, 0 failing injections |
+| D. Look-alike re-check | `-test.count=5 -test.v -test.run "^TestTransitionCleanedHistoryRefusesLookAlikes$"` | 5/5 PASS, 29/29 subtests each time | 5/5 PASS, 29/29 subtests each time |
+
+In shard C, every sequence has the same injection count and the same count
+of retries that failed closed on both trees. Each has `0 failing
+injections`, `0 tolerated` and `0 not reached`, for 8,021 injections on base
+and 8,598 on branch. The first pass ran 14:59Z–19:02Z on base and
+15:20Z–19:23Z on branch. The shards ran 19:37Z–22:06Z and all exited 0:
+`chain2-cleanup` had 374 injections on each tree, and `chain2-cleanup-direct`
+had 486. The power-loss state counts differ slightly in `transition-cleanup`
+(63,395 / 63,591), `chain2-cleanup-direct` (157,958 / 158,287) and
+`chain2-cleanup` (95,278 / 95,265). The branch-only sequence `qualification-history-prune` is #557's,
+with 577 injections and 0 failing. In shard B, the subtest names are the same
+on both trees apart from that same branch-only sequence in each matrix.
+`TestTransitionCleanedHistoryRefusesLookAlikes` also passed once in shard A
+on both trees, including `cleanup_of_another_node_generation`, the name the
+partial run above saw fail.
+
+**Counts (shard A).**
+
+| | Base top-level | Branch top-level | Base incl. subtests | Branch incl. subtests |
+| --- | --- | --- | --- | --- |
+| PASS | 700 | 732 | 2,947 | 3,504 |
+| FAIL | 22 | 20 | 67 | 65 |
+| SKIP | 28 | 29 | 51 | 52 |
+| Total | 750 | 781 | | |
+
+Every top-level `=== RUN` has a result line on both sides. The branch has 31
+more top-level tests: 30 PASS and 1 SKIP (see below). They are #587's
+(`f93e0dc7`, `7d4fb22b`: `TestAssembleTransitionEvidence{RefusesPreflightDigestDrift,SelfRelativePreflight}`,
+`TestCheckpointTransitionValidDigestDrift`,
+`TestPolicyGenerationPassesTheGenerationsHelperDigest`,
+`TestRebootV3GenerationSetSelfRelativePreflight`), and #557's and #577's
+qualification-history tests (`509ee181`, `3d177084`, `6339b9c8`). No test
+exists at base only.
+
+**FAIL list, by name.**
+- **The same on both trees (20).** These are the 19 reflink fixtures, each
+  `operation not supported` on tmpfs, as listed in the environment doc:
+  `TestCheckpointColdClonesOnlyAuthenticatedDisks`,
+  `TestCheckpointColdDisposal{RemovesAllocatedDisksAndReplays,RepairsCompletedWinnerWithoutLaunching,ResumesPinnedUnlinkPrefix,UnknownLaunchAndSubstitutionHeld}`,
+  `TestCheckpointColdLaunchRecovery{CollectsAndRepairsPublication,DrainFailureRetainsFence,LiveCompletedWinnerRepairsSource,MutatedTargetPreservesSource,RejectsMissingOrChangedEvidence,RemovalPrefixes,RootArtifactsWithServiceGroup,StartedGapBindings}`,
+  `TestColdContainedExecutableMetadataAndContent`,
+  `TestColdContainedRecovery{InterruptedDrainRetainsExactFence,JournalAndPublicationReplay,KillJournalPrefixes,RefusesUnprovenAuthorityBeforeFence}`,
+  `TestColdContainedRemovalReplaysMissingExecutable`. The twentieth is
+  `TestPublicationAllocationMissingLinkCapabilityFailsClosed`. Its child
+  drops `CAP_DAC_READ_SEARCH`, and the allocation still links (`allocation
+  linked without required capability`). It is the same on both trees, and
+  the test dates from #75. The likely cause is that newer kernels let
+  `linkat(AT_EMPTY_PATH)` link a file the caller opened without that
+  capability. I have not verified that here. The environment doc does not
+  list it yet (follow-up, not a stop). The failing subtest names
+  under these tests are also identical (44 on each side).
+- **Base only (2).** `TestOwnerLocksApplyRebootRecoveryFence` and
+  `TestOwnerLockGuardRejectsUnfencedPrimitives` fail with
+  `internal/m5purge/plan_linux.go:Env.lock` and `…:Env.checkHost` "not
+  classified in nonOwnerLockSites". Base has #556's `m5purge` lock sites but
+  not their classification. That classification is `9a5e31ab` (REV_S2 R5,
+  #565), which is in the delta. A `-count=5` re-check gave 5/5 FAIL on base,
+  with the same message each time, and 5/5 PASS on branch. The difference
+  favours the branch, so it is not a stop.
+- **Branch only: none.**
+
+**SKIP list, by name.**
+- **The same on both trees: 28 top-level and 23 subtests.** 14 of the 28 are
+  subprocess-only `*CrashChild` entry points:
+  `Test{ClaimedRetirement,OrdinaryCleanup,OrdinaryDisposal,PublicationAdmission,PublicationAllocation,PublicationPrepared,QualificationPrune,RebootCollection,RebootRetirement,ResumeDisposal,TransitionAmbiguous,TransitionCollect,TransitionPredecessor,TransitionTerminal}CrashChild`.
+  The other 14 are opt-in or lab-only fixtures:
+  `TestCheckpointGateDisposableDebuggerBoundary`,
+  `TestColdContainedKernelLeafKillAndReplay`,
+  `TestContainedStartupRetainsOnlyAuthenticatedLiveLeaf`,
+  `TestG4{FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched,OwnerProjectQuotaSeparatesTheTwoChecks,WorkspaceFillerIsRefusedBeforeTheClaim}`
+  (`AGENTS_CLOUD_G4_XFS_ROOT` not set),
+  `TestManagedCheckpointActualRAMContinuity`,
+  `TestOfflineExt4RealFormattedImage` (`mke2fs` unavailable),
+  `TestPoolPolicyKernel{GuestLimits,HostileGuest}`,
+  `TestPublication{Admission,Allocation,Prepared}VMResetCheckpoint` and
+  `TestRestoreRouteKernelOrdering`. The 23 subtests are
+  `TestPublicationAdmissionBeginSIGKILLReopenResumeAndAbort/*` (8),
+  `TestPublicationAdmissionLegacyReplayAndMalformedRetention/*` (4) and
+  `TestRebootInventoryTransitionRefusalCorpus/plain/*` (11). The partial run
+  above counted 8 SKIPs only because it stopped early.
+- **Branch only (1).** `TestQualificationHistoryPruneCrashChild` is new in
+  #557 (`509ee181`). Like every other `*CrashChild`, it skips with
+  `subprocess-only child` unless its parent sets the child environment, and
+  its parent tests PASS. It has no base counterpart to differ from, and a
+  `-count=5` re-check on branch gave 5/5 SKIP with the same reason. Not a stop.
+- **Base only: none.**
+
+**Logs** are kept on the Mac, in the condition-6 worker's scratchpad under
+`wt-49a1a075/` and `wt-3cadf7d1/`:
+`labci-c6-rest-*.log` (A), `labci-c6-iolk-*.log` (C first pass + D),
+`labci-c6-io2a-*.log` and `labci-c6-io2b-*.log` (C shards) and
+`labci-c6-rck-*.log` (the `-count=5` re-checks). Shard B's logs are #615's
+`labci-mx-49a1a075.log` and `labci-sel-good-3cadf7d1.log`. SHA-256 prefixes:
+`labci-c6-rest-49a1a075.log` `960dc3b5e172`, `labci-c6-rest-3cadf7d1.log` `b02a2ebe42a4`, `labci-c6-iolk-49a1a075.log` `d60c7ab12c61`, `labci-c6-iolk-3cadf7d1.log` `51c7cb026b18`, `labci-c6-io2a-49a1a075.log` `316debf75443`, `labci-c6-io2a-3cadf7d1.log` `f9663c18ba9e`, `labci-c6-io2b-49a1a075.log` `f8236045b9c7`, `labci-c6-io2b-3cadf7d1.log` `83c99417d068`, `labci-c6-rck-49a1a075.log` `c4199d6cc406`, `labci-c6-rck-3cadf7d1.log` `669b987bbbc6`, `labci-mx-49a1a075.log` `2ef37d432db4`, `labci-sel-good-3cadf7d1.log` `271772b6541b`.
+
 ### E8. New findings
 
 | ID | Severity | Where | Evidence |
