@@ -560,6 +560,11 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		return &RequestError{Retryable: true}
 	}
 	if len(body) > responseLimit {
+		// Only a 200 reply is typed: an oversize refusal keeps its fatal,
+		// untyped error, so a 401 or 403 is never deferred by its size.
+		if response.StatusCode == 200 {
+			return errOversizedControlPlaneResponse
+		}
 		return errors.New("response exceeds bound")
 	}
 	if response.StatusCode != 200 {
@@ -577,6 +582,10 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 // errInvalidControlPlaneResponse is a 200 reply that does not decode into the
 // expected response.
 var errInvalidControlPlaneResponse = errors.New("invalid control-plane response")
+
+// errOversizedControlPlaneResponse is a 200 reply over the response bound. Its
+// message is the bound's message for every other status.
+var errOversizedControlPlaneResponse = errors.New("response exceeds bound")
 
 func (c *Client) Enroll(ctx context.Context) error {
 	c.identityMu.Lock()

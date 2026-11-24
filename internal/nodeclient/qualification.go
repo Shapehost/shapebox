@@ -138,7 +138,8 @@ func unusableReceipt(p qualificationProgress, r hostruntime.Receipt) *qualificat
 }
 
 // qualificationMalformedChallenge is a challenge reply that cannot be retained
-// as progress: it does not decode, or it fails the challenge rule of
+// as progress: a 200 reply over the response bound or one that does not
+// decode, or one that fails the challenge rule of
 // validateQualification (another node or host generation, an invalid ID or
 // epoch, or an invalid validity window). It is refused before the commit and
 // never stored, so persisted progress keeps only its request key and nothing
@@ -169,6 +170,7 @@ func QualificationChallengeMalformed(err error) bool {
 
 const (
 	malformedUndecodable = "reply undecodable"
+	malformedOversized   = "reply over 64 KiB"
 	malformedID          = "invalid challenge ID"
 	malformedNode        = "names another node"
 	malformedEpoch       = "invalid epoch"
@@ -195,8 +197,76 @@ func challengeDefect(q qualificationChallenge, node, generation string) string {
 	return ""
 }
 
+// qualificationMalformedAcceptance is a reply to the qualification result
+// that cannot be retained as the acceptance of the submitted receipt: a 200
+// reply over the response bound or one that does not decode, or one that
+// fails the acceptance rule of validateQualification (it names another
+// challenge, epoch, host generation or receipt, has another scope, claims
+// readiness, or has an invalid validity window). It is refused before the
+// commit and never stored, so persisted progress keeps the challenge and the
+// clean receipt without an acceptance: the node is never qualified on it, and
+// nothing new runs. The result request is idempotent for the retained
+// receipt, so the automatic path re-sends the same receipt at the next
+// heartbeat, like qualificationRefused. A control plane corrected while the
+// challenge is unexpired (five minutes after issue) heals with the same key
+// and receipt and no operator step. After that the receipt is no longer sent:
+// the progress waits as errQualificationExpired, which only explicit recovery
+// retires, as for a refused result. A generation change archives the attempt
+// and starts fresh. Before this check, the commit backstop already kept the
+// reply out of memory and state, but the heartbeat returned the bare
+// validation or decode error, which was fatal, and each restart re-sent the
+// receipt and met the same reply.
+type qualificationMalformedAcceptance struct {
+	challenge string
+	reason    string
+}
+
+func (e *qualificationMalformedAcceptance) Error() string {
+	return "qualification acceptance of challenge " + e.challenge + " from control plane not retained: " + e.reason
+}
+
+// QualificationAcceptanceMalformed reports whether err is (or wraps) a result
+// reply that could not be retained as the acceptance.
+func QualificationAcceptanceMalformed(err error) bool {
+	var m *qualificationMalformedAcceptance
+	return errors.As(err, &m)
+}
+
+const (
+	malformedAcceptanceChallenge = "names another challenge"
+	malformedAcceptanceEpoch     = "names another epoch"
+	malformedAcceptanceReceipt   = "names another receipt"
+	malformedAcceptanceScope     = "invalid scope"
+	malformedAcceptanceReady     = "claims readiness"
+)
+
+// acceptanceDefect is the acceptance rule of validateQualification, which uses
+// it for persisted progress: "" when a may be retained as the acceptance of
+// receipt r for challenge q on generation, otherwise the first defect. The
+// shared reasons (host generation, validity window) use the challenge's
+// wording; the acceptance window is at most 16 minutes.
+func acceptanceDefect(a qualificationAccepted, q qualificationChallenge, generation string, r hostruntime.Receipt) string {
+	switch {
+	case a.ChallengeID != q.ID:
+		return malformedAcceptanceChallenge
+	case a.Epoch != q.Epoch:
+		return malformedAcceptanceEpoch
+	case a.GenerationSHA256 != generation:
+		return malformedGeneration
+	case a.ReceiptSHA256 != receiptDigest(r):
+		return malformedAcceptanceReceipt
+	case a.Scope != "linux_smoke_only":
+		return malformedAcceptanceScope
+	case a.Ready:
+		return malformedAcceptanceReady
+	case a.AcceptedAt.IsZero() || !a.ValidUntil.After(a.AcceptedAt) || a.ValidUntil.Sub(a.AcceptedAt) > 16*time.Minute:
+		return malformedWindow
+	}
+	return ""
+}
+
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) {
+	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) || QualificationAcceptanceMalformed(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
@@ -290,7 +360,7 @@ func (c *Client) validateQualification() error {
 		}
 	}
 	if a := p.Accepted; a != nil {
-		if p.Receipt == nil || !p.Receipt.ValidSmokeEvidence() || a.ChallengeID != q.ID || a.Epoch != q.Epoch || a.GenerationSHA256 != p.Generation || a.ReceiptSHA256 != receiptDigest(*p.Receipt) || a.Scope != "linux_smoke_only" || a.Ready || a.AcceptedAt.IsZero() || !a.ValidUntil.After(a.AcceptedAt) || a.ValidUntil.Sub(a.AcceptedAt) > 16*time.Minute {
+		if p.Receipt == nil || !p.Receipt.ValidSmokeEvidence() || acceptanceDefect(*a, *q, p.Generation, *p.Receipt) != "" {
 			return bad
 		}
 	}
@@ -324,7 +394,8 @@ func (c *Client) qualificationViewLocked(p *qualificationProgress) qualification
 // committed: invalid progress left in memory would make every later heartbeat
 // fatal, and the next save of any other state would persist it, so that Open
 // refused the state on every start. Callers check what they apply before the
-// commit (unusableReceipt, challengeDefect), so this is a backstop. On success
+// commit (unusableReceipt, challengeDefect, acceptanceDefect), so this is a
+// backstop. On success
 // v is refreshed.
 func (c *Client) commitQualification(p *qualificationProgress, v *qualificationView, apply func()) error {
 	c.mu.Lock()
@@ -373,6 +444,9 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 			if errors.Is(e, errInvalidControlPlaneResponse) {
 				return &qualificationMalformedChallenge{reason: malformedUndecodable}
 			}
+			if errors.Is(e, errOversizedControlPlaneResponse) {
+				return &qualificationMalformedChallenge{reason: malformedOversized}
+			}
 			return qualificationRefusal("challenge", e)
 		}
 		// Refuse a reply that cannot be retained before the commit, which
@@ -416,7 +490,18 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	}
 	var a qualificationAccepted
 	if e := c.post(ctx, "/v1/nodes/qualification/result", v.progress.Receipt, &a, true); e != nil {
+		if errors.Is(e, errInvalidControlPlaneResponse) {
+			return &qualificationMalformedAcceptance{challenge: v.progress.Challenge.ID, reason: malformedUndecodable}
+		}
+		if errors.Is(e, errOversizedControlPlaneResponse) {
+			return &qualificationMalformedAcceptance{challenge: v.progress.Challenge.ID, reason: malformedOversized}
+		}
 		return qualificationRefusal("result", e)
+	}
+	// Refuse a reply that cannot be retained before the commit, whose
+	// backstop would refuse it only with the fatal validation error.
+	if d := acceptanceDefect(a, *v.progress.Challenge, v.progress.Generation, *v.progress.Receipt); d != "" {
+		return &qualificationMalformedAcceptance{challenge: v.progress.Challenge.ID, reason: d}
 	}
 	if e := c.commitQualification(p, &v, func() { p.Accepted = &a }); e != nil {
 		return e

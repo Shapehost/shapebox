@@ -68,9 +68,15 @@ type renewalCP struct {
 	// revokeQualification answers only the qualification requests with the
 	// typed revocation (the heartbeat itself is still accepted).
 	revokeQualification bool
+	// revokedQualification lists the qualification paths answered with the
+	// revocation.
+	revokedQualification []string
 	// mangleChallenge, when set, edits the JSON form of the issued challenge
 	// on the wire; the stored challenge for the key stays well formed.
 	mangleChallenge func(map[string]any)
+	// mangleAcceptance, when set, edits the JSON form of the acceptance on
+	// the wire.
+	mangleAcceptance func(map[string]any)
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -92,6 +98,9 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			return
 		}
 		if (cp.revoked && r.URL.Path != "/v1/node-enrollments/redeem") || (cp.revokeQualification && strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/")) {
+			if strings.HasPrefix(r.URL.Path, "/v1/nodes/qualification/") {
+				cp.revokedQualification = append(cp.revokedQualification, r.URL.Path)
+			}
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(403)
 			w.Write([]byte(`{"error":"node_revoked","node_id":"` + cp.node + `"}`))
@@ -164,7 +173,16 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				return
 			}
 			q := cp.issued[len(cp.issued)-1]
-			json.NewEncoder(w).Encode(qualificationAccepted{ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256, ReceiptSHA256: receiptDigest(receipt), AcceptedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(15 * time.Minute), Scope: "linux_smoke_only"})
+			a := qualificationAccepted{ChallengeID: q.ID, Epoch: q.Epoch, GenerationSHA256: q.GenerationSHA256, ReceiptSHA256: receiptDigest(receipt), AcceptedAt: time.Now().UTC(), ValidUntil: time.Now().UTC().Add(15 * time.Minute), Scope: "linux_smoke_only"}
+			if cp.mangleAcceptance == nil {
+				json.NewEncoder(w).Encode(a)
+				return
+			}
+			var m map[string]any
+			b, _ := json.Marshal(a)
+			json.Unmarshal(b, &m)
+			cp.mangleAcceptance(m)
+			json.NewEncoder(w).Encode(m)
 		case "/v1/nodes/qualification/status", "/v1/nodes/qualification/retire":
 			var input map[string]any
 			json.NewDecoder(r.Body).Decode(&input)

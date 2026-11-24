@@ -76,6 +76,10 @@ follow-up, had the same effect: `qualify` installed the reply in memory before
 validation refused it. It is fixed in the release after REV_S3, not in REV_S3:
 the reply is checked before it is stored and is refused with a typed reason
 that keeps the agent up.
+A malformed acceptance reply to the result request had the same effect, and
+is fixed the same way in the release after REV_S3: the agent re-sends the
+retained receipt instead of exiting. A 200 challenge or result reply over the
+64 KiB response bound is refused the same way.
 Line references in this section are to the code before those fixes.
 
 The start limit is `StartLimitBurst=5` in 300 s with `RestartSec=10s`

@@ -31,6 +31,7 @@ var malformedChallenges = map[string]struct {
 		m["expires_at"] = issued.Add(6*time.Minute + time.Second)
 	}, malformedWindow},
 	"undecodable": {func(m map[string]any) { m["id"] = 7 }, malformedUndecodable},
+	"oversized":   {func(m map[string]any) { m["padding"] = strings.Repeat("x", 65536) }, malformedOversized},
 }
 
 func readStateFile(t *testing.T, cfg Config) []byte {
@@ -244,7 +245,7 @@ func TestQualificationChallengeMalformedClass(t *testing.T) {
 	if m.Error() != "qualification challenge from control plane not retained: names another node" {
 		t.Fatal("message", m.Error())
 	}
-	pinned := map[string]string{malformedUndecodable: "reply undecodable", malformedID: "invalid challenge ID", malformedNode: "names another node", malformedEpoch: "invalid epoch", malformedGeneration: "names another host generation", malformedWindow: "invalid validity window"}
+	pinned := map[string]string{malformedUndecodable: "reply undecodable", malformedOversized: "reply over 64 KiB", malformedID: "invalid challenge ID", malformedNode: "names another node", malformedEpoch: "invalid epoch", malformedGeneration: "names another host generation", malformedWindow: "invalid validity window"}
 	for got, want := range pinned {
 		if got != want {
 			t.Fatal("pinned reason", got)
