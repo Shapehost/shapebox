@@ -205,7 +205,7 @@ for each:
 | --- | --- |
 | `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. |
 | `qualification challenge expired; retained progress requires recovery` | The challenge expired, five minutes after issue, before its result was accepted. This takes precedence over the failed-smoke reason. |
-| `qualification recovery pending; explicit recovery required` | A `qualification-recover` started but did not finish. |
+| `qualification recovery pending; explicit recovery required (<condition>)` | A `qualification-recover` started but did not finish. From the release after REV_S3, `<condition>` names what the retained progress waits on, so the marker no longer hides it. It is one of the other reasons in this table, or `no challenge retained for the request key`, `started smoke has no retained receipt`, `started smoke fenced as absent`, `retained receipt not accepted`, `accepted qualification retained` or `challenge retained, smoke not started`. Earlier releases log the reason without the condition. |
 | `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. |
 
 **What the node looks like.** The agent keeps running. Every 30 s it
@@ -249,7 +249,9 @@ exclusive state-directory lock.
    - clears current progress.
 
    It launches no guest. If it stops with an error, the progress is kept, and
-   repeating the command is safe.
+   repeating the command is safe. The exception, from the release after
+   REV_S3, is a request key the control plane has no challenge for: see
+   [No row exists](#other-qualification-states-that-keep-the-agent-up) below.
 4. Start the node unit. The next heartbeat starts a fresh qualification with a
    new request key, challenge and operation ID.
 
@@ -322,15 +324,57 @@ holds the node's private key, so print only this field, for example with
   above. It retires that challenge, and the next start qualifies with a new
   key.
 - **No row exists.** Causes are the 1,024-challenge cap, a stale heartbeat,
-  another pending challenge or a generation conflict. **Do not run
-  `qualification-recover`.** Fix the control-plane cause instead, for example
-  with retention below the cap. The next heartbeat then gets a challenge for
-  the same key, and the agent goes on by itself. Recovery cannot prove that a
-  challenge is absent. It stops with `qualification challenge absence is
-  unresolved; progress retained` and leaves its retirement marker. From then
-  on the agent reports `qualification recovery pending; explicit recovery
-  required` and no longer asks for the challenge. No later recovery or
-  generation change clears that marker. This behaviour predates this release.
+  another pending challenge or a generation conflict. Fix the control-plane
+  cause, for example with retention below the cap. The next heartbeat then
+  gets a challenge for the same key, and the agent goes on by itself.
+  Recovery has nothing to retire here. From the release after REV_S3, if you
+  run it anyway, it exits 1 with:
+
+  ```
+  node agent failed: qualification recovery: control plane has no qualification for the request key; nothing retired, recovery marker cleared; the next heartbeat repeats the challenge request for the same key
+  ```
+
+  It retires and archives nothing and keeps the request key. It clears only
+  its own retirement marker, which it writes before asking the control plane.
+  No retirement was ever sent with that marker, because retirement needs a
+  stored challenge. After the next start the agent again logs the refusal
+  line above, or goes on with the same key once the control plane issues its
+  challenge. A challenge the control plane issues late for the key, from an
+  earlier request, is the one the node then runs. If that late challenge has
+  already expired when the node asks for it, the control plane refuses the
+  same key with 409 from then on. A row now exists, so handle it as **A row
+  exists** above: recovery retires that challenge, and the next start
+  qualifies with a new key.
+  While the control plane still has no row, running recovery again gives the
+  same result.
+
+  **Releases up to REV_S3** handle this differently. Recovery stops with
+  `qualification challenge absence is unresolved; progress retained` and
+  leaves its retirement marker. From then on the agent reports
+  `qualification recovery pending; explicit recovery required` and no longer
+  asks for the challenge. No later recovery on such a release, and no
+  generation change, clears that marker, so do not run `qualification-recover`
+  there for a key without a row. A node already stuck in this way recovers
+  after an upgrade to the release after REV_S3. The marked start reports
+  `qualification recovery pending; explicit recovery required (no challenge
+  retained for the request key)`. Stop the unit, run `qualification-recover`
+  once (it gives the result above), and start the unit.
+- **No row exists, but `.qualification.challenge` is set.** The control plane
+  issued that challenge and never deletes these rows, so this means a
+  different or restored control-plane database. From the release after
+  REV_S3, recovery refuses it with `qualification recovery refused: control
+  plane has no record of retained challenge <ID>; progress and recovery marker
+  retained; control-plane inspection required`. It retires, archives and
+  launches nothing. The agent then reports recovery pending with the retained
+  condition. Restore the control plane's `node_qualifications` row, or
+  re-enroll the node after inspecting the host.
+
+A status reply that is neither a found challenge nor a plain `found: false`
+stops recovery with `invalid qualification status reply; progress retained`
+(`invalid control-plane response` if it does not decode), and the marker
+stays. A failed status request (429, 5xx, a timeout) keeps the
+marker too, and repeating recovery is safe. 401 and 403 stay fatal, and a
+revocation still ends the agent with exit 77 and `revoked.json`.
 
 While no retirement marker is set, a host generation change archives the
 key-only progress as `generation_changed` and starts afresh.
@@ -361,7 +405,8 @@ a helper outside its contract.
 There is no agent-side way forward from this state:
 - `qualification-recover` refuses the same receipt with the reason above. It
   leaves its retirement marker, so the next starts report `qualification
-  recovery pending; explicit recovery required`.
+  recovery pending; explicit recovery required (started smoke has no retained
+  receipt)` (without the condition before the release after REV_S3).
 - A host generation change turns the attempt into `unresolved qualification on
   previous generation; recovery required`, which recovery refuses the same way.
 
@@ -392,7 +437,8 @@ first, and do not run `qualification-recover` while the reply is still
 malformed. Recovery reads the challenge again, from the status request. If that
 copy is malformed too, recovery refuses it and leaves its retirement marker,
 and the agent then reports `qualification recovery pending; explicit recovery
-required` and no longer asks for the challenge.
+required` (from the release after REV_S3, followed by `(no challenge retained
+for the request key)`) and no longer asks for the challenge.
 
 Once the control plane answers correctly, what happens depends on whether it
 had issued a challenge for the key:
@@ -440,7 +486,9 @@ and starts afresh. Fix the control plane first, and do not run
 acceptance, if the control plane has one, from the status request. If that
 copy is malformed too, recovery stops with `invalid persisted qualification
 progress` and leaves its retirement marker, and the agent then reports
-`qualification recovery pending; explicit recovery required`.
+`qualification recovery pending; explicit recovery required` (from the
+release after REV_S3, followed by `(retained receipt not accepted)`, or by
+the expired-challenge reason once the challenge has expired).
 
 Once the control plane answers correctly, what happens depends on the
 challenge, which expires five minutes after issue:
