@@ -215,14 +215,17 @@ func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 	})
 	t.Run("truncate_cascade_each_guard_alone", func(t *testing.T) {
 		// Each table's own BEFORE TRUNCATE trigger refuses a cascade that
-		// reaches it, with the other's guard disabled.
-		for disabled, constraint := range map[string]string{
-			"node_qualification_tombstones DISABLE TRIGGER node_qualification_tombstone_truncate": "node_qualification_anchor_immutable",
-			"node_qualification_anchors DISABLE TRIGGER node_qualification_anchor_truncate":       "node_qualification_tombstone_immutable",
+		// reaches it, with every other TRUNCATE trigger of the schema (the
+		// other guard and later migrations' tables) disabled.
+		only := func(trigger string) string {
+			return `DO $$DECLARE r record; BEGIN FOR r IN SELECT c.relname,t.tgname FROM pg_trigger t JOIN pg_class c ON c.oid=t.tgrelid WHERE c.relnamespace=current_schema()::regnamespace AND NOT t.tgisinternal AND (t.tgtype & 32)<>0 AND t.tgname<>'` + trigger + `' LOOP EXECUTE format('ALTER TABLE %I DISABLE TRIGGER %I',r.relname,r.tgname); END LOOP; END$$`
+		}
+		for trigger, constraint := range map[string]string{
+			"node_qualification_anchor_truncate":    "node_qualification_anchor_immutable",
+			"node_qualification_tombstone_truncate": "node_qualification_tombstone_immutable",
 		} {
 			for _, q := range []string{`TRUNCATE nodes CASCADE`, `TRUNCATE node_qualifications CASCADE`, `TRUNCATE node_qualification_tombstones CASCADE`} {
-				e := run(`ALTER TABLE `+disabled, q)
-				want(t, e, constraint)
+				want(t, run(only(trigger), q), constraint)
 			}
 		}
 	})
