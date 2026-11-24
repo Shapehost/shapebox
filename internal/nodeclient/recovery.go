@@ -301,6 +301,13 @@ func retainedQualificationCondition(p *qualificationProgress, generation string,
 		return "no challenge retained for the request key"
 	case p.Generation != generation && p.Started && p.Receipt == nil:
 		return errQualificationPreviousUnsolved.reason
+	case p.Accepted != nil:
+		// qualify binds or archives accepted progress before its expiry and
+		// receipt checks, so it never reports an accepted attempt as expired
+		// or failed: an acceptance whose challenge has since expired, or
+		// whose receipt an earlier control plane accepted without the
+		// current qualification evidence, is still an accepted attempt.
+		return "accepted qualification retained"
 	case !now.Before(q.ExpiresAt):
 		return errQualificationExpired.reason
 	case p.Started && p.Receipt == nil && p.Fence != nil:
@@ -309,8 +316,6 @@ func retainedQualificationCondition(p *qualificationProgress, generation string,
 		return "started smoke has no retained receipt"
 	case p.Receipt != nil && !p.Receipt.ValidQualificationEvidence():
 		return errQualificationSmokeFailed.reason
-	case p.Accepted != nil:
-		return "accepted qualification retained"
 	case p.Receipt != nil:
 		return "retained receipt not accepted"
 	}

@@ -359,6 +359,14 @@ func TestRecoveryPendingDetail(t *testing.T) {
 	}
 	ok := testQualificationReceipt(*fresh(), g)
 	failed := failedQualificationReceipt(*fresh(), g)
+	// Smoke evidence an earlier control plane accepted, without the storage
+	// evidence qualification now also requires: valid persisted acceptance,
+	// but not ValidQualificationEvidence.
+	smokeOnly := testQualificationReceipt(*fresh(), g)
+	smokeOnly.Evidence.Storage = nil
+	if !smokeOnly.ValidSmokeEvidence() || smokeOnly.ValidQualificationEvidence() {
+		t.Fatal("precondition: smoke-only evidence")
+	}
 	fence := hostruntime.FenceReceipt{}
 	accepted := qualificationAccepted{}
 	for _, tc := range []struct {
@@ -375,6 +383,11 @@ func TestRecoveryPendingDetail(t *testing.T) {
 		{qualificationProgress{Challenge: fresh(), Started: true}, g.SHA256, "started smoke has no retained receipt"},
 		{qualificationProgress{Challenge: fresh(), Started: true, Receipt: &failed}, g.SHA256, errQualificationSmokeFailed.reason},
 		{qualificationProgress{Challenge: fresh(), Started: true, Receipt: &ok, Accepted: &accepted}, g.SHA256, "accepted qualification retained"},
+		// qualify handles accepted progress before expiry and the receipt
+		// check, so neither hides the acceptance.
+		{qualificationProgress{Challenge: expired(), Started: true, Receipt: &ok, Accepted: &accepted}, g.SHA256, "accepted qualification retained"},
+		{qualificationProgress{Challenge: fresh(), Started: true, Receipt: &smokeOnly, Accepted: &accepted}, g.SHA256, "accepted qualification retained"},
+		{qualificationProgress{Challenge: expired(), Started: true, Receipt: &ok, Accepted: &accepted}, strings.Repeat("f", 64), "accepted qualification retained"},
 		{qualificationProgress{Challenge: fresh(), Started: true, Receipt: &ok}, g.SHA256, "retained receipt not accepted"},
 		{qualificationProgress{Challenge: fresh()}, g.SHA256, "challenge retained, smoke not started"},
 	} {

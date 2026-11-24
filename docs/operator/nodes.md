@@ -340,8 +340,13 @@ holds the node's private key, so print only this field, for example with
   stored challenge. After the next start the agent again logs the refusal
   line above, or goes on with the same key once the control plane issues its
   challenge. A challenge the control plane issues late for the key, from an
-  earlier request, is the one the node then runs. Running recovery again
-  gives the same result.
+  earlier request, is the one the node then runs. If that late challenge has
+  already expired when the node asks for it, the control plane refuses the
+  same key with 409 from then on. A row now exists, so handle it as **A row
+  exists** above: recovery retires that challenge, and the next start
+  qualifies with a new key.
+  While the control plane still has no row, running recovery again gives the
+  same result.
 
   **Releases up to REV_S3** handle this differently. Recovery stops with
   `qualification challenge absence is unresolved; progress retained` and
