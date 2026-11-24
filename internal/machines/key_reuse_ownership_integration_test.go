@@ -3,10 +3,14 @@
 package machines
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // SEC-58: the project methods that name a publication, snapshot or machine
@@ -316,4 +320,96 @@ func TestTransitionPreparationChecksMachineBeforeKey(t *testing.T) {
 	if _, _, e := s.PrepareCheckpointTransition(ctx, "admin", execProject, old.MachineID, "prep", p.PolicyID, strings.Repeat("f", 32), ev); !errors.Is(e, ErrConflict) {
 		t.Errorf("own changed request: %v, want ErrConflict", e)
 	}
+}
+
+// SEC-58 for the two keyed admin routes the authorization matrix reaches only
+// with a 400 (their bodies need node-pinned evidence): transition ambiguous
+// and ordinary-resume recover. Each project already used the key for the
+// action with a request no call below makes. Reusing it for an unknown
+// machine, or for another project's machine from a project the admin owns,
+// answers 403 like a fresh key, never the changed-request 409 the stored
+// record gives the own machine.
+func TestUnprobedKeyedAdminRoutesCheckMachineBeforeKey(t *testing.T) {
+	const reused = "reused"
+	ghost := strings.Repeat("d", 32)
+	seed := func(t *testing.T, db *sql.DB, ctx context.Context, action string) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner'),('foreign-project','admin','owner') ON CONFLICT DO NOTHING`, execProject); e != nil {
+			t.Fatal(e)
+		}
+		for _, project := range []string{execProject, "foreign-project"} {
+			op, e := id()
+			if e != nil {
+				t.Fatal(e)
+			}
+			if _, e = db.ExecContext(ctx, `INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES($1,$2,$3,$4,decode(repeat('b',64),'hex'),'{}','failed')`, op, project, action, reused); e != nil {
+				t.Fatal(action, e)
+			}
+		}
+	}
+	check := func(t *testing.T, db *sql.DB, ctx context.Context, own string, call func(project, machine, key string) error) {
+		t.Helper()
+		var before, after int
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM operations`).Scan(&before); e != nil {
+			t.Fatal(e)
+		}
+		for _, c := range []struct{ name, project, machine string }{
+			{"unknown machine", execProject, ghost},
+			{"another project's machine", "foreign-project", own},
+		} {
+			for _, key := range []string{"fresh", reused} {
+				if e := call(c.project, c.machine, key); !errors.Is(e, ErrUnauthorized) {
+					t.Errorf("%s with the %s key: %v, want ErrUnauthorized", c.name, key, e)
+				}
+			}
+		}
+		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM operations`).Scan(&after); e != nil {
+			t.Fatal(e)
+		}
+		if after != before {
+			t.Errorf("refused calls recorded operations %d -> %d", before, after)
+		}
+		if e := call(execProject, own, reused); !errors.Is(e, ErrConflict) {
+			t.Errorf("own machine with the used key: %v, want ErrConflict", e)
+		}
+	}
+
+	t.Run("ordinary-resume recover", func(t *testing.T) {
+		s, db, ctx, _, start, _ := execStoreFixture(t)
+		seed(t, db, ctx, "machine.checkpoint.ordinary-resume-recovery")
+		at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+		p := hostruntime.PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: strings.Repeat("a", 32), CommandSHA256: strings.Repeat("1", 64), ProfileSHA256: strings.Repeat("2", 64), RuntimeProfileSHA256: strings.Repeat("3", 64), NetworkMode: "isolated_no_nic", RuntimeUID: 200000, RuntimeGID: 200000, BootID: "00000000-0000-4000-8000-000000000000", Helper: hostruntime.ProcessIdentity{PID: 100, StartTicks: 1000}, Work: hostruntime.ObjectIdentity{Device: 1, Inode: 2}, Jail: hostruntime.ObjectIdentity{Device: 1, Inode: 3}, RootDisk: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, DataDisk: hostruntime.ObjectIdentity{Device: 1, Inode: 5}, Cgroup: hostruntime.ObjectIdentity{Device: 1, Inode: 6}, Namespace: hostruntime.ObjectIdentity{Device: 1, Inode: 7}, RootSize: 4096, DataSize: 4096, PreparedAtUTC: at}
+		pin, e := p.SHA256()
+		if e != nil {
+			t.Fatal("prepared ownership fixture", e)
+		}
+		in := OrdinaryResumeRecoveryAdmission{ResumeOperationID: p.OperationID, ResumeCommandSHA256: strings.Repeat("4", 64), Prepared: p, Launched: hostruntime.LaunchedOwnership{Version: 1, Scope: "persistent_linux_launch", PreparedSHA256: pin, OperationID: p.OperationID, Process: hostruntime.ProcessIdentity{PID: 200, StartTicks: 2000}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 8}, LaunchedAt: at}, HistoricalHelperSHA256: strings.Repeat("5", 64), HistoricalProvenanceSHA256: strings.Repeat("e", 64), RecoveryHelperSHA256: strings.Repeat("f", 64)}
+		check(t, db, ctx, start.MachineID, func(project, machine, key string) error {
+			_, _, e := s.RequestOrdinaryResumeRecovery(ctx, "admin", project, machine, key, in)
+			return e
+		})
+	})
+
+	t.Run("transition ambiguous", func(t *testing.T) {
+		s, db, ctx, cert, r := terminalTransitionFixture(t)
+		seed(t, db, ctx, "machine.checkpoint-transition-ambiguous")
+		c := r.Command
+		q, _, e := s.prepareTransitionResume(ctx, cert, r.CheckpointID, c.SHA256())
+		if e != nil {
+			t.Fatal(e)
+		}
+		ev := c.CheckpointTransition.Evidence
+		prep := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("2", 32), SourceProvenanceSHA256: ev.Source.ProvenanceSHA256, TargetProvenanceSHA256: ev.Target.ProvenanceSHA256, CurrentRootSHA256: transitionTestHash(ev.Target.Root), CurrentLaneSHA256: c.NodeGeneration, PayloadInventorySHA256: strings.Repeat("3", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
+		authority := hostruntime.TransitionExecutionAuthorization{Version: 1, Execution: hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: prep}}
+		if authority.Execution.SHA256() == "" {
+			t.Fatal("execution fixture")
+		}
+		x := shortLaunch{r: r, execution: authority.Execution}
+		x.grant.Payload.IssuedAt = q.IssuedAt.UTC()
+		prepared := ambiguousPrepared(x)
+		check(t, db, ctx, c.MachineID, func(project, machine, key string) error {
+			_, _, e := s.RequestCheckpointTransitionAmbiguous(ctx, "admin", project, machine, key, transitionExpectedOwner(r), authority, prepared)
+			return e
+		})
+	})
 }
