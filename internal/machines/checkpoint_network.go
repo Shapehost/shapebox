@@ -24,8 +24,7 @@ func checkpointNetworkQualified(ctx context.Context, tx *sql.Tx, c Command) erro
 	if err != nil {
 		return err
 	}
-	var evidence hostruntime.Evidence
-	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.Passed() {
+	if !qualificationRebindProof(raw) {
 		return ErrNoCapacity
 	}
 	return nil
@@ -46,11 +45,23 @@ func checkpointNetworkSource(ctx context.Context, tx *sql.Tx, c Command) error {
 	if err != nil {
 		return err
 	}
-	var evidence hostruntime.Evidence
-	// A session never retries an allow probe; only the node's qualification
-	// receipt (checkpointNetworkQualified) may carry a retry record.
-	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.Passed() || evidence.Network.AllowRetry != nil {
+	if !sessionRebindProof(raw) {
 		return ErrNoCapacity
 	}
 	return nil
+}
+
+// qualificationRebindProof checks the node's accepted qualification
+// evidence. Its smoke may have retried one allow probe; Passed checks the
+// record's consistency (docs/renewal-smoke-probe-retry.md).
+func qualificationRebindProof(raw []byte) bool {
+	var evidence hostruntime.Evidence
+	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed()
+}
+
+// sessionRebindProof checks a running session's evidence. A session never
+// retries an allow probe, so its evidence refuses a retry record.
+func sessionRebindProof(raw []byte) bool {
+	var evidence hostruntime.Evidence
+	return json.Unmarshal(raw, &evidence) == nil && evidence.NetworkRebind && evidence.Network.Passed() && evidence.Network.AllowRetry == nil
 }

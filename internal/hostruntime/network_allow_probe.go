@@ -131,6 +131,12 @@ func (n *NetworkEvidence) allowRetryConsistent() bool {
 		}
 	}
 	first, second := r.Attempts[0], r.Attempts[1]
+	// Guest exit statuses are -1 (killed, or no command result) to 255.
+	for _, a := range r.Attempts {
+		if a.ExitCode < -1 || a.ExitCode > 255 {
+			return false
+		}
+	}
 	if first.Passed || (first.ExitCode == 0 && !first.TimedOut) || first.DurationMS < 0 || first.DurationMS > allowProbeRetryWithin.Milliseconds() {
 		return false
 	}

@@ -570,6 +570,8 @@ func TestAllowRetryConsistencyRule(t *testing.T) {
 		"attempt 2 timed out":    func(n *NetworkEvidence) { n.AllowRetry.Attempts[1].TimedOut = true },
 		"attempt 2 failed":       func(n *NetworkEvidence) { n.AllowRetry.Attempts[1].Passed = false },
 		"attempt 1 over 3500":    func(n *NetworkEvidence) { n.AllowRetry.Attempts[0].DurationMS = 3501 },
+		"attempt 1 exit 256":     func(n *NetworkEvidence) { n.AllowRetry.Attempts[0].ExitCode = 256 },
+		"attempt 1 exit -2":      func(n *NetworkEvidence) { n.AllowRetry.Attempts[0].ExitCode = -2 },
 		"attempt 1 negative":     func(n *NetworkEvidence) { n.AllowRetry.Attempts[0].DurationMS = -1 },
 		"attempt 2 over 5000":    func(n *NetworkEvidence) { n.AllowRetry.Attempts[1].DurationMS = 5001 },
 		"attempt 2 negative":     func(n *NetworkEvidence) { n.AllowRetry.Attempts[1].DurationMS = -1 },
