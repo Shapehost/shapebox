@@ -2,6 +2,7 @@ package previewgateway
 
 import (
 	"context"
+	"errors"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"net"
@@ -11,11 +12,34 @@ import (
 
 // attach owns the pairing, claimed connection, authority watcher and terminal release.
 func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm admission, token, host string) (net.Conn, func(), error) {
+	// Request limits charge the authenticated user (once for an anonymous
+	// admission), then the stream slot is taken for the stored route's user
+	// and project, never the request's. Both run inside the attach after
+	// authentication and before the attachment row is inserted: a refusal
+	// creates no durable attachment (SEC-10) and a failed authentication
+	// charges nothing.
+	var slot func()
+	var admittedUser, admittedProject string
+	admit := func(user, project string) (func(), error) {
+		if e := g.admitPrincipal(adm, token, user); e != nil {
+			return nil, e
+		}
+		release, scope, ok := g.slots.Acquire(user, project)
+		if !ok {
+			return nil, busyError{scope}
+		}
+		slot, admittedUser, admittedProject = release, user, project
+		return release, nil
+	}
 	call, end := context.WithTimeout(ctx, 8*time.Second)
-	a, e := g.store.AttachPreview(call, token, host)
+	a, e := g.store.AttachPreviewAdmitted(call, token, host, admit)
 	end()
+	var limited rateLimitedError
+	var busy busyError
 	if e != nil {
-		g.forgetSession(token)
+		if !errors.As(e, &limited) && !errors.As(e, &busy) {
+			g.forgetSession(token)
+		}
 		return nil, nil, e
 	}
 	release := func() {
@@ -23,24 +47,18 @@ func (g *Gateway) attach(ctx context.Context, cancel context.CancelFunc, adm adm
 		defer end()
 		g.store.ReleasePreviewAttachment(clean, token, host, a.Identity.AttachmentID)
 	}
-	// Request limits: charge the authenticated user (once for an anonymous
-	// admission) before any slot or relay work.
-	if e = g.admitPrincipal(adm, token, a.UserID); e != nil {
-		release()
-		return nil, nil, e
-	}
-	// The project comes from the stored route, never from the request.
-	slot, scope, ok := g.slots.Acquire(a.UserID, a.Identity.Runtime.ProjectID)
-	if !ok {
-		release()
-		return nil, nil, busyError{scope}
-	}
 	handedOff := false
 	defer func() {
-		if !handedOff {
+		if !handedOff && slot != nil {
 			slot()
 		}
 	}()
+	// Fail closed: the attachment must belong to the owner that was charged
+	// and admitted.
+	if slot == nil || a.UserID != admittedUser || a.Identity.Runtime.ProjectID != admittedProject {
+		release()
+		return nil, nil, errUnavailable
+	}
 	q := guestpreview.Open{Version: 1, Identity: a.Identity, ExpiresAt: a.ExpiresAt}
 	call, end = context.WithTimeout(ctx, 8*time.Second)
 	grant, e := g.store.AuthorizePreviewRequest(call, token, host, q.Request())

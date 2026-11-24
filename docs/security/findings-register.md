@@ -89,13 +89,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **58** · medium: **251** · low: **270**
-- Status: open: **180** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **314**
+- Status: open: **179** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **315**
 - Category: security: **130** · reliability: **228** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **135**. Found by review and not yet fixed: **13**.
+- Found by review and fixed: **136**. Found by review and not yet fixed: **12**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 59 | 4 | 10 | 24 | 21 | 20 | 5 | 13 | 21 |
+| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 59 | 4 | 10 | 24 | 21 | 19 | 5 | 13 | 22 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **590** | **11** | **58** | **251** | **270** | **180** | **46** | **50** | **314** |
+| **Total** | **590** | **11** | **58** | **251** | **270** | **179** | **46** | **50** | **315** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -160,7 +160,8 @@ proposed as a blocker on its own. The highest is persistent-install rediscovery
 and node revocation acceptance ([INS-17](#ins-17)); the publication collection limits
 ([SNP-01](#snp-01), [SNP-03](#snp-03)) were fixed in source by [#412](https://github.com/ccycv/agents-cloud/pull/412);
 the collection receipt bound, read-only readiness and key-less backups
-([CKP-13](#ckp-13), [OPS-07](#ops-07), [OPS-15](#ops-15)) by [#591](https://github.com/ccycv/agents-cloud/pull/591).
+([CKP-13](#ckp-13), [OPS-07](#ops-07), [OPS-15](#ops-15)) by [#591](https://github.com/ccycv/agents-cloud/pull/591);
+the preview attachment quota consumed by refused retries ([SEC-10](#sec-10)) by [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
@@ -169,7 +170,6 @@ the collection receipt bound, read-only readiness and key-less backups
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
 | [LAB-15](#lab-15) | M3 install runbook enrollment step lacks --request/--output | open | low |
 | [OPS-11](#ops-11) | Maintenance plan offers only wait for transition_running checkpoints | open | medium |
-| [SEC-10](#sec-10) | Capacity-refused preview retries consume durable attachment quota | open | medium |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
@@ -324,8 +324,8 @@ Still open:
 
 ## Findings fixed during review
 
-**135** register entries were found by a review pass and fixed before or at
-merge. Another 13 review-found entries are still open (listed
+**136** register entries were found by a review pass and fixed before or at
+merge. Another 12 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -368,6 +368,7 @@ or authority defects caught in review:
 | [SEC-17](#sec-17) | Authorized authz probes accept router 404 not_found as live route | [#590](https://github.com/ccycv/agents-cloud/pull/590) | low |
 | [SEC-57](#sec-57) | Collection-reassign answered unknown or foreign publication 409 instead of 403 | [#610](https://github.com/ccycv/agents-cloud/pull/610) | low |
 | [SEC-58](#sec-58) | Keyed project mutations read the idempotency record before the ownership check | [#622](https://github.com/ccycv/agents-cloud/pull/622) | low |
+| [SEC-10](#sec-10) | Capacity-refused preview retries consumed durable attachment quota | [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM) | medium |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
 | [REL-15](#rel-15) | Release build accepted packaged files through linked parent directory | [#367](https://github.com/ccycv/agents-cloud/pull/367) 8dd50a60 | medium |
 | [REL-16](#rel-16) | Operator docs claims inaccurate (apply refusal, metrics listener) | [#354](https://github.com/ccycv/agents-cloud/pull/354) | low |
@@ -508,7 +509,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-07"></a>**SEC-07** | No tamper-evident audit log | security | high — Plan §14 requires audit of permission, exec/session and snapshot access | open | `docs/security/threat-model.md:120`; `docs/security/threat-model.md:208` | Implement or accept for beta |
 | <a name="sec-08"></a>**SEC-08** | Preview public DNS, wildcard certificate and subdomain takeover unqualified | security | high — Preview origin isolation is the cookie boundary for untrusted content | open | `docs/security/threat-model.md:164`; `docs/security/threat-model.md:202`; `docs/implementation-tracker.md:460`; `docs/implementation-tracker.md:546`; `docs/private-preview-implementation.md:6`; `docs/private-preview-implementation.md:12`; `docs/private-preview-implementation.md:52`; `docs/private-preview-implementation.md:60`; `docs/private-preview-implementation.md:64`; `docs/reports/m3-private-preview-authority-2026-11-14.md:30`; `docs/reports/m3-private-preview-authority-2026-11-14.md:50`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:77`; `docs/reports/m3-private-preview-helper-2026-11-14.md:62`; `docs/reports/m3-desktop-integration-2026-11-14.md:589`; `docs/reports/m3-private-preview-foundation-2026-11-14.md:16` | Decide preview domain (D-04); qualify DNS/cert |
 | <a name="sec-09"></a>**SEC-09** | Authz matrix isolation probes use nonexistent ids for several resources — Codex P2 finding. Status: fixed in source by [#590](https://github.com/ccycv/agents-cloud/pull/590): the matrix fixture holds a real project-A checkpoint (real `Suspend` admission on a second running machine), a ready snapshot, a pending publication and an owner-session Android describe action, and their 18 routes name a `Resource`; a unit check requires every `{id}` route to name a Resource or a documented ghost-id reason (only `checkpoint-resume-disposals/{id}` remains). Project B now has machine and publication quotas. Mutation check on the lab-host PostgreSQL 16 runner: deleting the membership check in `GetSnapshot`, `GetPublication`, `GetPublicationTombstone` or `GetCheckpoint` fails the new matrix (foreign owner and platform admin read the row, `200`) and passes the base matrix; `GetExec` fails both (control). Deleting `androidPrincipal` in `GetAndroid` is still not detected: the requester-and-session binding of the same query refuses every cross-project actor. The stronger matrix found [SEC-56](#sec-56). | security | medium — Removing membership checks on snapshot/publication/checkpoint/Android reads would go undetected; other authz layers exist | fixed ([#590](https://github.com/ccycv/agents-cloud/pull/590)) · review | [#320](https://github.com/ccycv/agents-cloud/pull/320) review comment (authz_matrix_integration_test.go:351); `internal/httpapi/authz_matrix_integration_test.go:295`; `internal/httpapi/authz_matrix_test.go:241`, `:497` | Residual: an actor that is the Android requester but lost membership is not in the matrix |
-| <a name="sec-10"></a>**SEC-10** | Capacity-refused preview retries consume durable attachment quota — Codex finding; no deletion path found. | security | medium — Repeated 429s exhaust 1024 retained attachments; route unusable permanently | open · review | [#357](https://github.com/ccycv/agents-cloud/pull/357) review comment (previewgateway/attachment.go:29); `internal/previewgateway/attachment.go:14-29`; `internal/machines/preview_session.go:232-237` | Delete refused attachments or acquire slot before attachment |
+| <a name="sec-10"></a>**SEC-10** | Capacity-refused preview retries consume durable attachment quota — Codex finding; no deletion path found. Status: fixed in source by [#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM): the gateway's per-user rate charge and its stream slot are now decided inside the attach transaction (`AttachPreviewAdmitted` with a `PreviewAdmit` callback), after the preview session is authenticated and the live (4) and retained (1,024) bounds are checked, and before the attachment row is inserted. A `429 rate_limited` or `429 preview_capacity` refusal returns before the insert and leaves no row; a failed insert or commit after admit returns the slot. Failed authentication never reaches admit (no charge, no slot). Non-owner and quota answers are unchanged: the same `409 preview unavailable`. The gateway also refuses, and releases, an attachment whose owner differs from the admitted owner (fail closed). Lab-host PostgreSQL 16 runner: 1,100 refused attaches leave no row; with the pre-fix order the 1,025th answered `quota_exceeded`. 13 mutations killed (6 store, 7 gateway). No migration. | security | medium — Repeated 429s exhaust 1024 retained attachments; route unusable permanently | fixed ([#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM)) · review | [#357](https://github.com/ccycv/agents-cloud/pull/357) review comment (previewgateway/attachment.go:29); `internal/previewgateway/attachment.go:14-29`; `internal/machines/preview_session.go:232-237`; `internal/machines/preview_attach_admit_integration_test.go`; `internal/previewgateway/sec10_test.go` | Residual: other refusals before the node opens the stream (authorization refused during a reboot fence, relay prepare or open failure) still keep a revoked or expiring attachment row, bounded only by the request limits |
 | <a name="sec-11"></a>**SEC-11** | Cross-project object reuse not adversarially tested | security | medium — Keys derive from project scope; untested | open | `docs/security/threat-model.md:172` | Add test |
 | <a name="sec-12"></a>**SEC-12** | Disk/IO/inode exhaustion untested under adversarial load | reliability | medium — cgroup memory/cpu/pids exist; storage exhaustion behaviour unknown | open | `docs/security/threat-model.md:139`; `docs/security/threat-model.md:200` | Adversarial storage-pressure test (M7-04) |
 | <a name="sec-13"></a>**SEC-13** | Jailer/seccomp/cgroup isolation verified only at lab qualification | security | medium — Not continuously verified in production | open | `docs/security/threat-model.md:138` | Decide on runtime re-verification |

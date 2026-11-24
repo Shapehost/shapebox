@@ -220,7 +220,26 @@ func previewSessionAuthority(ctx context.Context, tx *sql.Tx, token, host string
 func previewIdentity(r PreviewRoute, attachment string) guestpreview.Identity {
 	return guestpreview.Identity{Runtime: r.Discovery.Runtime, Target: r.Discovery.Target, Epochs: r.Result.Epochs, RouteID: r.ID, AttachmentID: attachment}
 }
+
+// PreviewAdmit charges and reserves the caller's capacity for one attachment
+// of the authenticated route owner (user, project). It must not block. A
+// non-nil error refuses the attachment: AttachPreviewAdmitted returns it
+// unchanged and inserts nothing. On success the returned release (non-nil)
+// belongs to the caller once the attachment commits; on any later failure
+// AttachPreviewAdmitted runs it.
+type PreviewAdmit func(user, project string) (release func(), err error)
+
 func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewAttachment, error) {
+	return s.AttachPreviewAdmitted(ctx, token, host, nil)
+}
+
+// AttachPreviewAdmitted creates one attachment for the browser session. The
+// admit decision (gateway request rate and stream capacity) is taken inside
+// the transaction after authentication and the attachment bounds, and before
+// the row is inserted, so a refused request never consumes the route's
+// retained attachments (SEC-10). Requests that fail authentication never
+// reach admit.
+func (s *Store) AttachPreviewAdmitted(ctx context.Context, token, host string, admit PreviewAdmit) (_ PreviewAttachment, err error) {
 	var out PreviewAttachment
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -238,6 +257,17 @@ func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewA
 	}
 	if live >= 4 || retained >= 1024 {
 		return out, ErrQuotaExceeded
+	}
+	if admit != nil {
+		release, e := admit(r.UserID, r.Discovery.Runtime.ProjectID)
+		if e != nil {
+			return out, e
+		}
+		defer func() {
+			if err != nil {
+				release()
+			}
+		}()
 	}
 	attachment, e := id()
 	if e != nil {
