@@ -3,3 +3,7 @@
 
 # Local vendor dependency installation; generated browser assets are committed.
 /tools/terminal-assets/node_modules/
+
+# Python bytecode caches written by imports; never tracked.
+__pycache__/
+*.py[cod]
