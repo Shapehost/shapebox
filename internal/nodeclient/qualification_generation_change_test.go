@@ -412,3 +412,74 @@ func TestQualificationAbandonedClass(t *testing.T) {
 		t.Fatal("other-generation predicate")
 	}
 }
+
+// abandonQualification archives and clears only the progress its view was
+// taken from: after another commit (epoch), a replaced progress or another
+// node identity it is errStateChanged, with nothing archived, cleared or
+// saved, so a stale abandonment can never clear newer progress.
+func TestAbandonQualificationRefusesStaleView(t *testing.T) {
+	f := newGenerationChangeFixture(t)
+	f.lostReply = true
+	c := f.open()
+	defer func() { c.Close() }()
+	if e := c.EnsureEnrolled(context.Background()); e != nil {
+		t.Fatal(e)
+	}
+	if e := c.Heartbeat(context.Background()); !Retryable(e) {
+		t.Fatal("lost reply", e)
+	}
+	p := c.state.Qualification
+	if p == nil || !p.Started || p.Challenge == nil || p.Receipt != nil {
+		t.Fatal("started attempt not retained")
+	}
+	c.mu.Lock()
+	v := c.qualificationViewLocked(p)
+	c.mu.Unlock()
+	before := readStateFile(t, f.cfg)
+	other := *p
+	for name, stale := range map[string]func(undo bool){
+		"epoch": func(undo bool) {
+			if undo {
+				c.qualificationEpoch--
+			} else {
+				c.qualificationEpoch++
+			}
+		},
+		"progress": func(undo bool) {
+			if undo {
+				c.state.Qualification = p
+			} else {
+				c.state.Qualification = &other
+			}
+		},
+		"node": func(undo bool) {
+			if undo {
+				c.state.NodeID = v.node
+			} else {
+				c.state.NodeID = "fedcba9876543210fedcba9876543210"
+			}
+		},
+	} {
+		c.mu.Lock()
+		stale(false)
+		c.mu.Unlock()
+		e := c.abandonQualification(p, &v, nil)
+		c.mu.Lock()
+		retained := c.state.Qualification
+		stale(true)
+		c.mu.Unlock()
+		if e != errStateChanged || (name != "progress" && retained != p) || (name == "progress" && retained != &other) {
+			t.Fatal(name, "stale abandonment applied", e)
+		}
+		if _, e := os.Stat(filepath.Join(f.cfg.StateDirectory, "qualification-history", p.Key+".json")); !os.IsNotExist(e) {
+			t.Fatal(name, "stale abandonment archived", e)
+		}
+		if after := readStateFile(t, f.cfg); string(after) != string(before) {
+			t.Fatal(name, "stale abandonment saved")
+		}
+	}
+	// The current view still abandons.
+	if e := c.abandonQualification(p, &v, nil); !QualificationAbandoned(e) || c.state.Qualification != nil {
+		t.Fatal("current view not abandoned", e)
+	}
+}

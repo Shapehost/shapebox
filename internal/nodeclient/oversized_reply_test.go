@@ -362,3 +362,44 @@ func TestOversizedReplyClass(t *testing.T) {
 		t.Fatal("predicate or bound message")
 	}
 }
+
+// The response bound is inclusive: a 200 reply of exactly 65,536 bytes is read
+// and decoded, and one byte more is the oversize 200 that oversizedRetry types.
+// The body is read through a LimitReader of bound+1, so the extra byte is what
+// tells the two apart. An oversize 401 keeps the untyped, fatal bound error.
+func TestControlPlaneResponseBoundIsInclusive(t *testing.T) {
+	const bound = 65536
+	body := func(n int) []byte {
+		prefix, suffix := `{"pad":"`, `"}`
+		return []byte(prefix + strings.Repeat("x", n-len(prefix)-len(suffix)) + suffix)
+	}
+	for _, tc := range []struct {
+		status, size int
+		oversize     bool
+	}{{200, bound, false}, {200, bound + 1, true}, {200, bound - 1, false}, {401, bound + 1, true}} {
+		raw := body(tc.size)
+		if len(raw) != tc.size {
+			t.Fatal("fixture size", len(raw))
+		}
+		server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			w.Write(raw)
+		}))
+		c := &Client{cfg: Config{ServerURL: server.URL}, rootPEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}
+		var out struct {
+			Pad string `json:"pad"`
+		}
+		e := c.post(context.Background(), "/v1/nodes/heartbeat", map[string]string{}, &out, false)
+		server.Close()
+		typed := oversizedRetry("heartbeat", e)
+		switch {
+		case !tc.oversize && (e != nil || len(out.Pad) != tc.size-len(`{"pad":""}`)):
+			t.Fatal("reply within the bound not read", tc.size, e)
+		case tc.oversize && tc.status == 200 && (!errors.Is(e, errOversizedControlPlaneResponse) || OversizedReply(typed) == nil || !Retryable(typed)):
+			t.Fatal("oversize 200 not typed", tc.size, e)
+		case tc.oversize && tc.status != 200 && (e == nil || e.Error() != "response exceeds bound" || errors.Is(e, errOversizedControlPlaneResponse) || OversizedReply(typed) != nil || Retryable(typed) || errors.Is(e, ErrNodeRevoked)):
+			t.Fatal("oversize refusal not fatal", tc.size, e)
+		}
+	}
+}
