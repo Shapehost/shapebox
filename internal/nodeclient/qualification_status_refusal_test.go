@@ -317,3 +317,41 @@ func TestQualificationStatusInvalidClass(t *testing.T) {
 		t.Fatal("lost acceptance", d)
 	}
 }
+
+// An acceptance the status reply reports is committed with the rest of the
+// reply, and a retirement acknowledgement that then drops it is refused
+// ("acceptance lost") instead of archiving the attempt without its accepted
+// result. With both replies carrying it, recovery archives it unchanged.
+func TestRecoveryKeepsStatusAcceptanceThroughRetirement(t *testing.T) {
+	f, c, _ := statusRefusalFixture(t, baseValidReceipt)
+	key := c.state.Qualification.Key
+	r := *c.state.Qualification.Receipt
+	f.cp.mu.Lock()
+	q := f.cp.issued[len(f.cp.issued)-1]
+	now := time.Now().UTC()
+	accepted := map[string]any{"challenge_id": q.ID, "epoch": q.Epoch, "generation_sha256": q.GenerationSHA256, "receipt_sha256": receiptDigest(r), "accepted_at": now, "valid_until": now.Add(15 * time.Minute), "scope": "linux_smoke_only", "ready": false}
+	dropOnRetire := true
+	f.cp.mangleStatus = func(path string, m map[string]any) {
+		if path == "/v1/nodes/qualification/retire" && dropOnRetire {
+			return
+		}
+		m["accepted"] = accepted
+	}
+	f.cp.mu.Unlock()
+	e := c.RecoverQualification(context.Background())
+	if !QualificationStatusInvalid(e) || e.Error() != statusRefusalMessage("retirement", retirementLostAcceptance) {
+		t.Fatal("dropped acceptance not refused", e)
+	}
+	if p := c.state.Qualification; p == nil || p.Accepted == nil || p.Accepted.ReceiptSHA256 != receiptDigest(r) || p.Retirement != nil {
+		t.Fatal("status acceptance not committed, or retirement copied")
+	}
+	f.cp.mu.Lock()
+	dropOnRetire = false
+	f.cp.mu.Unlock()
+	if e := c.RecoverQualification(context.Background()); e != nil || c.state.Qualification != nil {
+		t.Fatal("recovery did not heal", e)
+	}
+	if a := readQualificationArchive(t, f.cfg, key); a.Progress.Accepted == nil || a.Progress.Accepted.ReceiptSHA256 != receiptDigest(r) || a.Progress.Retirement == nil {
+		t.Fatal("acceptance not archived")
+	}
+}
