@@ -53,7 +53,7 @@ A `-run` selection only prints this as a **warning** and then runs. A reviewer w
 
 #### Lab-host runner (root, not privileged, `--tmpfs /tmp`)
 
-The guarded lab-host runner starts `golang:1.27.3` as root without `--privileged`. It mounts `--tmpfs /tmp:exec` (mode `01777`) and does not mount a tmpfs `/root`. It therefore falls under the last case above: `TMPDIR=/tmp` breaks rule 1. `/root/tmp` there sits on the image's overlayfs, not on tmpfs. To meet both rules, tighten the tmpfs and use a private directory on it:
+The guarded lab-host runner starts `golang:1.27.3` as root without `--privileged`. It mounts `--tmpfs /tmp:exec` (mode `01777`) and does not mount a tmpfs `/root`. It therefore falls under the last case above: `TMPDIR=/tmp` breaks rule 1. `/root/tmp` there sits on the image's overlayfs, not on tmpfs. To meet both rules, remove the group and other write bits from the tmpfs (this changes only the container's own `/tmp`) and use a private directory on it:
 
 ```sh
 head -c16 /dev/urandom | od -An -tx1 | tr -d ' \n' > /etc/machine-id
@@ -73,7 +73,7 @@ On 2026-11-23 this was checked on the frozen M5 candidate REV_S3 (`3cadf7d1`), w
 | `TestHostruntimeTransferPowerLossAtEveryDurableBoundary` | pass (38 s) | fail, same messages (transition, chain2 and ordinary transfer families) |
 | `TestHostruntimeTransferProcessDeathAtEveryDurableOperation` | pass (3768 s with 8 CPUs) | fail, same messages |
 
-A review of #598 reported these 8 tests as failing on `3cadf7d1` and on `c28cb609` (36 subtests). Those runs used the default `TMPDIR=/tmp`. On Colima (one unprivileged container with `--tmpfs /root:exec` and `TMPDIR=/root/tmp`), the six Assemble and Shutdown tests pass at `49a1a075` (REV_S2), `c28cb609`, `f93e0dc7`, `aa73e139` (the #587 heads) and `3cadf7d1`. With `TMPDIR=/tmp` they fail at every one of those commits.
+A review of #598 reported the same failures with the default `TMPDIR=/tmp`. It reported the three Shutdown tests and the PowerLoss and ProcessDeath matrices on both `3cadf7d1` and `c28cb609`, with the same 36 failures on both, and the Assemble tests on `3cadf7d1`. The `TMPDIR=/tmp` run above has 36 `--- FAIL` lines for those 5 tests (the 5 tests and 31 subtests), and 17 for the Assemble tests (3 tests, 14 subtests): 53 in all. On Colima (one unprivileged container with `--tmpfs /root:exec` and `TMPDIR=/root/tmp`), the Assemble and Shutdown tests that exist at each commit pass: 4 at `49a1a075` (REV_S2), 5 at `c28cb609`, and all 6 at `f93e0dc7` and `aa73e139` (the #587 heads) and at `3cadf7d1`. With `TMPDIR=/tmp` they fail at every one of those commits.
 
 ## Non-root run
 
