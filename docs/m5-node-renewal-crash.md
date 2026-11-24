@@ -80,6 +80,24 @@ A malformed acceptance reply to the result request had the same effect, and
 is fixed the same way in the release after REV_S3: the agent re-sends the
 retained receipt instead of exiting. A 200 challenge or result reply over the
 64 KiB response bound is refused the same way.
+Three residuals of those fixes are closed in the same release, also not in
+REV_S3 ([operator page](operator/nodes.md#a-host-generation-change-during-a-smoke)):
+- **H3 with a clean receipt.** When the generation changes between the node's
+  probe and the helper's start of the smoke, the helper journals a clean
+  receipt for the new generation. The agent used to refuse it, then reported
+  `unresolved qualification on previous generation` for good, and
+  `qualification-recover` refused the same receipt. Now the attempt is archived
+  as `generation_changed` with that receipt and the next heartbeat qualifies
+  afresh, also after a restart or a lost reply (read-only helper lookup), and
+  recovery accepts the receipt as safe-retirement evidence.
+- **Oversize replies to other requests.** A 200 heartbeat, rotation,
+  rotation-acknowledgement, enrollment or provenance-authorization reply over
+  64 KiB was fatal, and every restart met it again. These requests are safe to
+  repeat, so the reply is now a typed retryable error. An oversize 401 or 403
+  stays fatal and is never read as a revocation.
+- **Recovery status copies.** `qualification-recover` checks the whole status
+  reply and the retirement acknowledgement before it copies any of it into
+  progress, and refuses a bad one with a typed reason.
 Line references in this section are to the code before those fixes.
 
 The start limit is `StartLimitBurst=5` in 300 s with `RestartSec=10s`

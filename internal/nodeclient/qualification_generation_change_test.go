@@ -306,10 +306,16 @@ func TestGenerationChangeWithoutCleanReceiptStaysUnresolved(t *testing.T) {
 	wrong.OperationID = strings.Repeat("9", 32)
 	f.journal[id] = wrong
 	unresolved("other operation")
+	// Another operation's clean receipt for the new generation is not the
+	// attempt's evidence either.
+	wrongOther := testQualificationReceipt(*c.state.Qualification.Challenge, f.g2)
+	wrongOther.OperationID = strings.Repeat("9", 32)
+	f.journal[id] = wrongOther
+	unresolved("other operation, other generation")
 	// No lookup hook.
 	c.SetQualificationLookup(nil)
 	unresolved("no lookup")
-	if smokes, lookups, results, retires := f.counts(); smokes != 1 || lookups != 4 || results != 0 || retires != 0 {
+	if smokes, lookups, results, retires := f.counts(); smokes != 1 || lookups != 5 || results != 0 || retires != 0 {
 		t.Fatal("counts", smokes, lookups, results, retires)
 	}
 }
@@ -397,6 +403,11 @@ func TestQualificationAbandonedClass(t *testing.T) {
 	clean := testQualificationReceipt(q, other)
 	bad := clean
 	bad.GenerationSHA256 = "not-a-generation"
+	otherOp := clean
+	otherOp.OperationID = strings.Repeat("9", 32)
+	if otherGenerationReceipt(p, otherOp) {
+		t.Fatal("another operation's receipt")
+	}
 	if !otherGenerationReceipt(p, clean) || otherGenerationReceipt(p, testQualificationReceipt(q, g)) || otherGenerationReceipt(p, uncleanFailedReceipt(q, other)) || otherGenerationReceipt(p, bad) || otherGenerationReceipt(qualificationProgress{Generation: g.SHA256}, clean) {
 		t.Fatal("other-generation predicate")
 	}

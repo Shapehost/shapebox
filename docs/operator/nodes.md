@@ -206,7 +206,7 @@ for each:
 | `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. |
 | `qualification challenge expired; retained progress requires recovery` | The challenge expired, five minutes after issue, before its result was accepted. This takes precedence over the failed-smoke reason. |
 | `qualification recovery pending; explicit recovery required (<condition>)` | A `qualification-recover` started but did not finish. From the release after REV_S3, `<condition>` names what the retained progress waits on, so the marker no longer hides it. It is one of the other reasons in this table, or `no challenge retained for the request key`, `started smoke has no retained receipt`, `started smoke fenced as absent`, `retained receipt not accepted`, `accepted qualification retained` or `challenge retained, smoke not started`. Earlier releases log the reason without the condition. |
-| `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. |
+| `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. From the release after REV_S3, the agent first reads the helper's history for that operation (read-only) at each heartbeat. A clean receipt there ends the attempt by itself ([generation change during a smoke](#other-qualification-states-that-keep-the-agent-up)). This reason remains only when the helper has no record, the lookup fails, or cleanup was not verified. |
 
 **What the node looks like.** The agent keeps running. Every 30 s it
 heartbeats, runs lifecycle reconciliation and checks for revocation. Each
@@ -276,7 +276,11 @@ expired-challenge state.
 Four more qualification outcomes used to make `node-agent run` exit 1 at
 every start until systemd's start limit stopped the unit. The last two, a
 malformed challenge and a malformed acceptance, are fixed only in the release
-after REV_S3. They now keep the agent
+after REV_S3. So are three related cases further down: a [host generation
+change during a smoke](#a-host-generation-change-during-a-smoke), [control-plane
+replies over 64 KiB](#control-plane-replies-over-64-kib) to other requests, and
+[recovery status replies](#recovery-status-replies-that-cannot-be-retained)
+that cannot be retained. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
 is set; for a malformed acceptance, see the exception below), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
@@ -372,7 +376,8 @@ holds the node's private key, so print only this field, for example with
 A status reply that is neither a found challenge nor a plain `found: false`
 stops recovery with `invalid qualification status reply; progress retained`
 (`invalid control-plane response` if it does not decode), and the marker
-stays. A failed status request (429, 5xx, a timeout) keeps the
+stays. A found reply that cannot be retained is refused before any of it is
+copied; see [recovery status replies](#recovery-status-replies-that-cannot-be-retained). A failed status request (429, 5xx, a timeout) keeps the
 marker too, and repeating recovery is safe. 401 and 403 stay fatal, and a
 revocation still ends the agent with exit 77 and `revoked.json`.
 
@@ -387,7 +392,12 @@ Qualification blocked; not Ready, no further smoke for this challenge: qualifica
 ```
 
 The variant ending `receipt names another operation or host generation; host
-inspection required` means the receipt does not belong to the attempt. The
+inspection required` means the receipt does not belong to the attempt. From
+the release after REV_S3, a receipt with verified cleanup that names only
+another host generation is not this state: see [a host generation change
+during a smoke](#a-host-generation-change-during-a-smoke). A receipt without
+verified cleanup reports the cleanup reason even when its generation differs
+too. The
 receipt is never stored, submitted or archived, so the node's progress keeps
 the started attempt with no receipt. The agent asks the helper for that
 operation once per process: each restart repeats the lost-reply resume, and
@@ -435,7 +445,11 @@ as for a refused challenge. A host generation change archives the key-only
 progress as `generation_changed` and starts afresh. Fix the control plane
 first, and do not run `qualification-recover` while the reply is still
 malformed. Recovery reads the challenge again, from the status request. If that
-copy is malformed too, recovery refuses it and leaves its retirement marker,
+copy is malformed too, recovery refuses it (from the release after REV_S3 with
+`qualification recovery refused: control-plane status reply not retained:
+challenge <reason>; …`, see [recovery status
+replies](#recovery-status-replies-that-cannot-be-retained)) and leaves its
+retirement marker,
 and the agent then reports `qualification recovery pending; explicit recovery
 required` (from the release after REV_S3, followed by `(no challenge retained
 for the request key)`) and no longer asks for the challenge.
@@ -484,8 +498,11 @@ attempt, with its receipt and without an acceptance, as `generation_changed`
 and starts afresh. Fix the control plane first, and do not run
 `qualification-recover` while the reply is still malformed. Recovery takes the
 acceptance, if the control plane has one, from the status request. If that
-copy is malformed too, recovery stops with `invalid persisted qualification
-progress` and leaves its retirement marker, and the agent then reports
+copy is malformed too, recovery stops and leaves its retirement marker: with
+`invalid persisted qualification progress` up to REV_S3, and from the release
+after REV_S3 with `qualification recovery refused: control-plane status
+reply not retained: acceptance <reason>; …`, before anything of the reply is
+stored ([recovery status replies](#recovery-status-replies-that-cannot-be-retained)), and the agent then reports
 `qualification recovery pending; explicit recovery required` (from the
 release after REV_S3, followed by `(retained receipt not accepted)`, or by
 the expired-challenge reason once the challenge has expired).
@@ -500,8 +517,102 @@ challenge, which expires five minutes after issue:
   progress requires recovery`). Stop the unit and run `qualification-recover`.
   It retires the attempt, and the next start qualifies with a new key.
 
-**Releases before these changes** exit 1 in these states, at every restart, until
-the start limit:
+#### A host generation change during a smoke
+
+From the release after REV_S3. The node probes the host generation, and the helper observes it
+again when it starts the smoke. If the generation changes in between (a
+helper, artifact or profile change, for example), the helper runs and
+journals the operation under the new generation, with verified cleanup. Such a
+receipt can never qualify the attempt, whose challenge names the old
+generation, but it proves that the operation finished and was cleaned up. The
+agent therefore ends the attempt: it archives it as `generation_changed`, with
+that receipt in the record's `other_generation_receipt` field, clears its
+progress, and logs, after the first line above:
+
+```
+Qualification attempt abandoned after host generation change; not Ready, re-qualifying at the next heartbeat: qualification attempt <challenge ID> abandoned after a host generation change; archived as generation_changed, the next heartbeat qualifies afresh
+```
+
+The next heartbeat reports the new generation and starts a fresh
+qualification with a new request key. Nothing is submitted or retired for the
+abandoned challenge; the control plane's challenge names the old generation and
+expires. The same happens after a restart, or when the smoke reply was lost:
+once the node reports the new generation, the agent reads the helper's history
+for the started operation (read-only, once per heartbeat). A clean receipt for
+another generation ends the attempt as above. A clean receipt for the attempt's
+own generation (a finished smoke whose reply was lost) is first retained, and
+then archived with the attempt in the same way. Without a clean receipt (no
+record, a lookup error, unverified cleanup) the attempt waits as `unresolved
+qualification on previous generation` as before. `qualification-recover` also
+accepts such a clean other-generation receipt as safe-retirement evidence. It
+retires the challenge and archives the attempt as `explicit_retirement` with
+the receipt. A node that an earlier recovery left with its marker set
+(recovery pending) therefore recovers with one more `qualification-recover`.
+Before this change the receipt was refused as unusable (`Qualification
+blocked`), the attempt then waited as `unresolved qualification on previous
+generation` on every heartbeat, and recovery refused the same receipt, so the
+node stayed `Validating` for good.
+
+#### Control-plane replies over 64 KiB
+
+From the release after REV_S3. The agent never reads a reply over its response bound (64 KiB for these
+requests). For a 200 reply to a request that is safe to repeat, it now logs:
+
+```
+Control-plane reply not read; repeating the same request: control-plane <request> reply over the response bound; not read, the same request is safe to repeat
+```
+
+| Request | `<request>` | What happens |
+| --- | --- | --- |
+| heartbeat | `heartbeat` | `run` treats it like an unreachable control plane (`Control plane unavailable; retrying with bounded backoff`) and sends the next heartbeat, with a new sequence, after the backoff. |
+| certificate rotation, and its acknowledgement | `rotation`, `rotation acknowledgement` | The pending rotation is kept with the same rotation key and CSR, which the control plane answers with the same identity. `run` repeats it after the backoff. |
+| enrollment (`run --ensure-enrolled`) | `enrollment` | The stored CSR is redeemed again, with the same answer. |
+| qualification provenance authorization, after an acceptance | `qualification provenance authorization` | The heartbeat is accepted and the authorization (read-only on the control plane) is repeated at the next heartbeat. |
+| `qualification-recover` status and retirement | `qualification status`, `qualification retirement` | Recovery exits 1 with that line's reason. Progress and the marker are unchanged, and running the same recovery again is safe (the retirement replays for the same retirement key). |
+
+Qualification challenge and result replies over 64 KiB are the malformed
+challenge and acceptance cases above. An oversize reply with any other status,
+including 401 and 403, is still fatal (`node agent failed: response exceeds
+bound`) and is never read, so it is never taken for a revocation. Every other
+request keeps its existing handling of a failed request, which this reply is:
+inside `run`, lifecycle, runtime, exec, file and checkpoint work is non-fatal
+and keeps its durable state for the next iteration, and the one-shot reboot,
+certificate-recovery and checkpoint commands exit 1. A released control plane does not send such a
+reply, so this line means a control-plane defect or something between the node
+and the control plane answering 200 itself.
+
+#### Recovery status replies that cannot be retained
+
+From the release after REV_S3. `qualification-recover` now checks the whole status reply, and later
+the retirement acknowledgement, before it copies any of it into progress. A
+reply that cannot be retained, or that contradicts the retained attempt or the
+helper's evidence, stops recovery with:
+
+```
+node agent failed: qualification recovery refused: control-plane <status|retirement> reply not retained: <reason>; progress and recovery marker retained
+```
+
+The reasons are `found without a challenge`, `challenge <challenge reason>`
+(the malformed-challenge reasons above), `names another challenge than the
+retained one`, `acceptance <acceptance reason>` (the malformed-acceptance
+reasons above), `acceptance differs from the retained one`, `acceptance
+without a completed helper receipt for this generation`, `acceptance
+contradicts the durable absence fence`, `acceptance of a smoke that never
+started`, `acceptance of a receipt that is not qualification evidence`,
+`retired by a different recovery`, `retirement key without retirement time`,
+`invalid retirement time`, `not retired by this recovery` and `acceptance
+lost`. Nothing is copied and no helper fence is requested. At the status stage
+nothing is retired either. The marker stays, so the agent reports recovery
+pending, and the same recovery completes once the control plane answers
+correctly. Before this change, recovery stored the status reply's challenge
+first and checked the rest afterwards. It could also store the helper's
+receipt, or even have the helper write a durable fence, before it refused the
+reply, often with the bare `invalid persisted qualification progress`.
+
+#### Releases before these changes
+
+These releases exit 1 in most of these states, at every restart, until the
+start limit:
 - for a refusal, with `node agent failed: control-plane request failed`;
 - for an unusable receipt, with `node agent failed: invalid persisted
   qualification progress` on the same generation. After a generation change,
@@ -519,7 +630,15 @@ the start limit:
   opens the state;
 - for a 200 challenge or result reply over 64 KiB (REV_S3 too), with
   `node agent failed: response exceeds bound`. Nothing is stored, and each
-  start sends the same request again and exits.
+  start sends the same request again and exits. The same holds for a 200
+  heartbeat, rotation, enrollment or provenance-authorization reply over
+  64 KiB, until the release after REV_S3;
+- for a generation change during a smoke (REV_S3 too) they do not exit, but
+  they never recover by themselves: after the
+  `Qualification blocked … receipt names another operation or host
+  generation` line, the agent stays up but reports `unresolved qualification
+  on previous generation; recovery required` for good, and
+  `qualification-recover` refuses the receipt.
 
 ## Expired-certificate recovery
 
