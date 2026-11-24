@@ -194,55 +194,106 @@ plane refuses every new challenge, so a node stays `Validating` for good about
 10.3 days after its first challenge
 ([design](../cp-qualification-row-retention.md)).
 
-From the release after `REV_S3` (migration `0069`), every new challenge first
-prunes the node's superseded rows, in the same transaction and under the same
-node lock (`internal/enrollment/qualification_retention.go`). A row is removed
-only if all of these hold:
+From the release after `REV_S3` (migrations `0069` and `0071`), every new
+challenge first prunes the node's old rows, in the same transaction and under
+the same node lock (`internal/enrollment/qualification_retention.go`). A row is
+removed only if all of these hold:
 - it is not the node's current qualification (`nodes.qualification_id`);
 - it is not among the node's 40 newest rows (the node holds only its newest
   request key, and `observe-qualification.sh` reads the newest 40);
 - it is settled: accepted, or unaccepted and expired;
 - its newest timestamp is more than 24 h old;
-- it is not retired;
-- it is not the newest accepted row of its generation and `host_generation`.
-  Restart, reboot ownership, transition preparation and the multi-generation
-  generation set therefore read the same answer as before.
+- if it is retired, its retirement is more than 7 days old.
+
+A **generation anchor**, the newest accepted row of its generation and
+`host_generation`, is no longer kept live
+([anchor retention](../qualification-anchor-retention.md)). Before it is
+removed, its generation, its full `host_generation`, its challenge ID, its
+receipt hash and its acceptance time are copied into the body-less ledger
+`node_qualification_anchors`, in the same transaction. Restart, reboot
+ownership, transition preparation and delivery, and the multi-generation
+generation set read the live rows and then the ledger, so they answer the
+same as before. Only the receipt body of an anchor more than a day old is
+gone. Restart honours a prior generation only if its stored `host_generation`
+decodes strictly, hashes to the recorded generation, passes today's
+host-generation checks and equals the current Ready row apart from the
+delegated cgroup inode. It does not re-check the prior receipt's smoke
+evidence, live or compacted, so compaction never changes its answer.
 
 One challenge removes at most 64 rows, oldest first, so the node lock (which
 admission takes with `SKIP LOCKED`) is held briefly. In steady state a node
-keeps about 100–140 rows. After an upgrade, a node with a long history loses
-64 rows per challenge until it reaches that level; a node already at 1,024 rows
-qualifies again at its next challenge.
+keeps about 100–170 live rows at normal to hourly restart rates, and at most about 300 at the daily rate limit (a crash loop). After an upgrade, a
+node with a long history loses 64 rows per challenge until it reaches that
+level; a node already at 1,024 rows qualifies again at its next challenge. If
+that node is also at the daily rate limit (a crash loop that just ended), each
+challenge is refused `qualification_rate_limited` and its prune rolls back
+with it; once the 24-h window rolls, the next heartbeat's challenge compacts
+and is issued, with no operator step.
 
 Each removed row moves into `node_qualification_tombstones`, with every field
-except the receipt body. The database refuses a row removed without its exact
-tombstone, any change to a tombstone (`TRUNCATE` included) and any new or
-renamed row with a tombstoned key or ID. It also keeps the keep-rules that
-protect a reader, whatever code path deletes: it refuses to remove a retired
-row, an unsettled row or one under 24 h old, and the newest accepted row of a
-generation and `host_generation`. A pruned key is refused like an expired one (409 `unavailable`, or 409
-`conflict` for an earlier epoch), so it never gets a new challenge. Its status
-reply (`/v1/nodes/qualification/status`) is `found: false` with the tombstone
-under `pruned`, not a plain absence.
+except the receipt body (`retirement_key` included, from `0071`). The database
+refuses a row removed without its exact tombstone, any change to a tombstone
+or a ledger row (`TRUNCATE` included, also through `CASCADE` from `nodes`,
+`node_qualifications` or the tombstones), a ledger row that does not copy a
+live accepted row removed in the same transaction, and any new or renamed row
+with a tombstoned key or ID. It also keeps the keep-rules that protect a
+reader, whatever code path deletes: it refuses to remove an unsettled row or
+one under 24 h old, a retired row under 7 days old, and an anchor whose pair
+is not in the ledger. A pruned key is refused like an expired one (409
+`unavailable`, or 409 `conflict` for an earlier epoch), so it never gets a new
+challenge. Its status reply (`/v1/nodes/qualification/status`) is `found:
+false` with the tombstone under `pruned`, not a plain absence; a pruned
+retirement's fields stay in the database only.
 
 Two limits remain, each with its own 409 code:
-- `qualification_history_full`: the node has 1,024 live rows. Pruning keeps a
-  node far below this; reaching it needs hundreds of generation anchors or
-  retired rows.
+- `qualification_history_full`: the node has 1,024 live rows. With `0071`
+  this is transient: it needs hundreds of operator retirements within 7 days,
+  and it heals as rows age past 24 h, or 7 days for retired rows. A control
+  plane with `0069` but without `0071` never frees anchors, so there it is
+  permanent once anchors and retired rows are near 1,024 (below).
 - `qualification_rate_limited`: the node was issued 256 challenges in the last
   24 h. Normal renewal issues about 100. A node that requalifies on every loop
   (for example a sustained `linux_smoke_current=false`) reaches it in a few
   hours and then waits for the window.
 
-Both are ordinary refusals for the agent: it logs `qualification challenge
-refused by control plane (HTTP 409)` and repeats the same key at each
-heartbeat. The code is only in the control plane's reply. To see the node's
-history:
+Both are ordinary refusals for the agent. It repeats the same key at each
+heartbeat and logs its own constant text, which is true against every control
+plane because the reply carries only the code:
+
+```
+… qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)
+```
+
+To see the node's history:
 
 ```sql
 SELECT count(*) AS live, count(*) FILTER (WHERE issued_at > now() - interval '24 hours') AS last_24h FROM node_qualifications WHERE node_id = '<node>';
 SELECT count(*) AS pruned, max(removed_at) AS last_prune FROM node_qualification_tombstones WHERE node_id = '<node>';
+SELECT count(*) AS anchors_compacted, count(DISTINCT host_generation->>'boot_id') AS boots FROM node_qualification_anchors WHERE node_id = '<node>';
 ```
+
+To tell the transient case from the permanent one (a control plane without
+`0071`), count the live anchors and retired rows:
+
+```sql
+SELECT count(*) AS live,
+ count(*) FILTER (WHERE retired_at IS NOT NULL) AS retired,
+ count(*) FILTER (WHERE accepted_at IS NOT NULL AND NOT EXISTS (SELECT 1 FROM node_qualifications n WHERE n.node_id=q.node_id AND n.generation_sha256=q.generation_sha256 AND n.accepted_at IS NOT NULL AND (n.accepted_at>q.accepted_at OR (n.accepted_at=q.accepted_at AND n.id<q.id)) AND n.receipt->'host_generation'=q.receipt->'host_generation')) AS anchors,
+ count(DISTINCT q.receipt->'host_generation'->>'boot_id') AS boots
+FROM node_qualifications q WHERE q.node_id = '<node>';
+```
+
+With `0071`, live anchors older than a day are compacted at the next
+challenge, so `anchors` stays small. Without `0071`, the case is permanent
+when `anchors + retired` is close to 1,024; if `live` is 1,024 but
+`anchors + retired` is well below it, the node heals as rows age past 24 h.
+There is no supported way to free anchors on a control plane without `0071`:
+`qualification-recover` only retires, and a manual `DELETE` is refused by the
+triggers, which must not be disabled (that would change reboot and transition
+answers). Watch `anchors` and warn above about 800; install `0071`, whose
+first challenge compacts the anchors in place, or re-enroll the node through
+the [revoked-host procedure](#re-using-a-revoked-host). `0071` ships in the
+same release as `0069`, so no released control plane has `0069` alone.
 
 **The node agent's own archive.** The node-side archive retention of the same
 release prunes the agent's `qualification-history` too, and a full history is
@@ -369,7 +420,7 @@ codes of a control plane with qualification row retention
 its own constant text. It never logs the control plane's reply:
 
 ```
-… qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; it frees space as settled rows age past 24 h)
+… qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)
 … qualification challenge refused by control plane (HTTP 409, control-plane qualification challenge rate limit; it clears as the 24-h window rolls)
 ```
 
@@ -755,12 +806,13 @@ each new archive first removes records that meet **all** of these:
 
 At most 64 records go per archive, oldest first. Only regular `0600` files of
 the agent's user with a record's name are removed; any other entry is kept and
-counted. A node therefore keeps about one day of renewals plus the keep window
+counted. Kept entries count toward the 1,024 cap, so more than 1,024 of them
+keep the history full until an operator removes them. A node therefore keeps about one day of renewals plus the keep window
 (about 115 records). A REV_S3 node at 1,024 records archives again at its next
 renewal, generation change or recovery, with no operator step, and drains to
 that level 64 records per renewal. The newest records, which `qualification-recover`
 and the lab smoke read, are always kept. Retired attempts stay on the control
-plane, which never prunes retired rows.
+plane for 7 days, and their tombstones keep the retirement for good.
 
 A record is written whole: staged as `.staging-<random>`, fsynced, linked to
 its name and the directory fsynced. A process death or power loss leaves every

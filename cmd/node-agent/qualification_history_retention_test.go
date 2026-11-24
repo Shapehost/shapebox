@@ -125,7 +125,7 @@ func TestRunSurvivesFullQualificationHistory(t *testing.T) {
 		t.Fatalf("run: %v\n%s", e, log)
 	}
 	for _, want := range []string{
-		"Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat: qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; it frees space as settled rows age past 24 h)",
+		"Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat: qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)",
 		"Qualification history full; not Ready, repeating the archive at the next heartbeat: qualification history full: 1,024 archived attempts and none prunable yet (each under 24 h old or among the 16 newest); progress retained, the next heartbeat repeats the archive",
 	} {
 		if !strings.Contains(log, want) {

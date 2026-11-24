@@ -83,7 +83,22 @@ func (g GenerationObservation) Valid() bool {
 
 // ValidQualificationEvidence requires the current policy-bound evidence format.
 func (r Receipt) ValidQualificationEvidence() bool {
-	return r.ValidSmokeEvidence() && r.Evidence.Storage.Passed() && r.HostGeneration.Artifacts.Valid() && digestPattern.MatchString(r.HostGeneration.PreflightPolicySHA256)
+	return r.ValidSmokeEvidence() && r.Evidence.Storage.Passed() && r.HostGeneration.ValidQualificationGeneration()
+}
+
+// ValidQualificationGeneration is the host-generation part of
+// ValidQualificationEvidence: a valid amd64 generation with valid artifacts
+// and a preflight policy digest. Restart applies it, without the smoke
+// evidence, to a prior generation read from a live receipt or from the
+// compacted anchor ledger (docs/qualification-anchor-retention.md §1.2).
+func (g *HostGeneration) ValidQualificationGeneration() bool {
+	return g != nil && g.valid() && g.Architecture == "amd64" && g.Artifacts.Valid() && digestPattern.MatchString(g.PreflightPolicySHA256)
+}
+
+// SHA256 is the generation digest: the SHA-256 of its JSON encoding, the
+// value a receipt's GenerationSHA256 must equal.
+func (g HostGeneration) SHA256() string {
+	return g.hash()
 }
 
 func (g HostGeneration) ValidRuntimeProfile() bool {

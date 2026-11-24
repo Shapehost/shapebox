@@ -65,6 +65,11 @@ type retentionNode struct {
 	digest   string
 	epoch    int64
 	pairSeen map[string]bool
+	// pairs is the independent oracle of every accepted (generation,
+	// host_generation) pair, keyed generation|jsonb text; pairText is the
+	// current generation's jsonb text.
+	pairs    map[string]bool
+	pairText string
 }
 type retentionEntry struct {
 	order      int
@@ -74,6 +79,7 @@ type retentionEntry struct {
 	accepted   bool
 	receipt    string
 	retired    bool
+	pair       string
 }
 
 func newRetentionNode(t *testing.T) *retentionNode {
@@ -81,13 +87,17 @@ func newRetentionNode(t *testing.T) *retentionNode {
 	s, db, _, _, _, identity := enrolled(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Minute)
 	t.Cleanup(cancel)
-	r := &retentionNode{t: t, s: s, db: db, ctx: ctx, cert: leaf(t, identity), node: identity.NodeID, byID: map[string]*retentionEntry{}, pairSeen: map[string]bool{}}
+	r := &retentionNode{t: t, s: s, db: db, ctx: ctx, cert: leaf(t, identity), node: identity.NodeID, byID: map[string]*retentionEntry{}, pairSeen: map[string]bool{}, pairs: map[string]bool{}}
 	r.switchGeneration(retentionGeneration("01234567-89ab-cdef-0123-456789abcdef"))
 	return r
 }
 func (r *retentionNode) switchGeneration(g hostruntime.HostGeneration) {
 	r.t.Helper()
 	r.gen, r.digest = g, retentionDigest(g)
+	raw, _ := json.Marshal(g)
+	if e := r.db.QueryRowContext(r.ctx, `SELECT $1::jsonb::text`, string(raw)).Scan(&r.pairText); e != nil {
+		r.t.Fatal(e)
+	}
 	r.seq++
 	if _, e := r.s.Heartbeat(r.ctx, r.cert, r.seq, qualificationCaps(r.digest)); e != nil {
 		r.t.Fatal(e)
@@ -127,7 +137,9 @@ func (r *retentionNode) renew(expire bool) *retentionEntry {
 			r.t.Fatalf("accept %d: %v", r.n, e)
 		}
 		entry.accepted, entry.receipt = true, a.ReceiptSHA256
+		entry.pair = r.digest + "|" + r.pairText
 		r.pairSeen[r.digest] = true
+		r.pairs[entry.pair] = true
 	}
 	r.age(retentionCycle)
 	return entry
@@ -166,7 +178,9 @@ func (r *retentionNode) tombstones() map[string]bool {
 }
 
 // check verifies every keep-rule and every reader of docs §4 against the
-// ledger. It returns the live and tombstone counts.
+// ledger, with anchors compacted into node_qualification_anchors and retired
+// rows removed after 7 days (docs/qualification-anchor-retention.md §2). It
+// returns the live and tombstone counts.
 func (r *retentionNode) check(label string) (int, int) {
 	t := r.t
 	t.Helper()
@@ -179,40 +193,47 @@ func (r *retentionNode) check(label string) (int, int) {
 			t.Fatalf("%s: row %s is live and tombstoned, or unknown", label, id)
 		}
 	}
-	// Tombstones keep every field but the body.
-	rows, e := r.db.QueryContext(r.ctx, `SELECT id,request_key,epoch,generation_sha256,COALESCE(receipt_sha256,''),accepted_at IS NOT NULL,retired_at IS NULL,removed_at-GREATEST(expires_at,accepted_at,valid_until)>interval '24 hours',accepted_at IS NOT NULL OR expires_at<=removed_at FROM node_qualification_tombstones WHERE node_id=$1`, r.node)
+	// Tombstones keep every field but the body, retirement included.
+	rows, e := r.db.QueryContext(r.ctx, `SELECT id,request_key,epoch,generation_sha256,COALESCE(receipt_sha256,''),accepted_at IS NOT NULL,retired_at IS NOT NULL,retirement_key IS NOT NULL,removed_at-GREATEST(expires_at,accepted_at,valid_until,retired_at)>interval '24 hours',accepted_at IS NOT NULL OR expires_at<=removed_at,retired_at IS NULL OR removed_at-retired_at>interval '7 days' FROM node_qualification_tombstones WHERE node_id=$1`, r.node)
 	if e != nil {
 		t.Fatal(e)
 	}
 	for rows.Next() {
 		var id, key, generation, receipt string
 		var epoch int64
-		var accepted, unretired, old, settled bool
-		if e = rows.Scan(&id, &key, &epoch, &generation, &receipt, &accepted, &unretired, &old, &settled); e != nil {
+		var accepted, retired, retirementKey, old, settled, retiredOld bool
+		if e = rows.Scan(&id, &key, &epoch, &generation, &receipt, &accepted, &retired, &retirementKey, &old, &settled, &retiredOld); e != nil {
 			t.Fatal(e)
 		}
 		l := r.byID[id]
-		if l == nil || l.key != key || l.epoch != epoch || l.generation != generation || l.receipt != receipt || l.accepted != accepted {
+		if l == nil || l.key != key || l.epoch != epoch || l.generation != generation || l.receipt != receipt || l.accepted != accepted || l.retired != retired || retired != retirementKey {
 			t.Fatalf("%s: tombstone %s does not match its row", label, id)
 		}
-		if !unretired || !old || !settled || l.retired {
-			t.Fatalf("%s: tombstone %s broke a keep-rule: unretired=%v old=%v settled=%v", label, id, unretired, old, settled)
+		if !old || !settled || !retiredOld {
+			t.Fatalf("%s: tombstone %s broke a keep-rule: old=%v settled=%v retired_old=%v", label, id, old, settled, retiredOld)
 		}
 	}
 	rows.Close()
-	// The 40 newest, every retired row and the current row stay.
+	// Every ledger row is a tombstoned, accepted challenge of this node.
+	rows, e = r.db.QueryContext(r.ctx, `SELECT challenge_id,generation_sha256,receipt_sha256,host_generation::text FROM node_qualification_anchors WHERE node_id=$1`, r.node)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for rows.Next() {
+		var id, generation, receipt, hg string
+		if e = rows.Scan(&id, &generation, &receipt, &hg); e != nil {
+			t.Fatal(e)
+		}
+		l := r.byID[id]
+		if l == nil || !tomb[id] || !l.accepted || l.generation != generation || l.receipt != receipt || l.pair != generation+"|"+hg {
+			t.Fatalf("%s: ledger row %s is not a compacted accepted challenge", label, id)
+		}
+	}
+	rows.Close()
+	// The 40 newest and the current row stay.
 	for i := len(r.ledger) - 1; i >= 0 && i >= len(r.ledger)-QualificationKeepNewest; i-- {
 		if !live[r.ledger[i].id] {
 			t.Fatalf("%s: row %d of the 40 newest was pruned", label, i)
-		}
-	}
-	retired := 0
-	for _, l := range r.ledger {
-		if l.retired {
-			retired++
-			if !live[l.id] {
-				t.Fatalf("%s: retired row %s was pruned", label, l.id)
-			}
 		}
 	}
 	var current sql.NullString
@@ -222,44 +243,12 @@ func (r *retentionNode) check(label string) (int, int) {
 	if current.Valid && !live[current.String] {
 		t.Fatalf("%s: current row pruned", label)
 	}
-	// Rows younger than 24 h and unsettled rows stay.
-	var young, unsettled int
-	if e = r.db.QueryRowContext(r.ctx, `SELECT count(*) FILTER (WHERE GREATEST(expires_at,accepted_at,valid_until)>=clock_timestamp()-interval '24 hours'),count(*) FILTER (WHERE accepted_at IS NULL AND expires_at>clock_timestamp()) FROM node_qualifications WHERE node_id=$1`, r.node).Scan(&young, &unsettled); e != nil {
+	// Rows younger than 24 h, unsettled rows and retirements under 7 days.
+	var young, unsettled, retiredYoung int
+	if e = r.db.QueryRowContext(r.ctx, `SELECT count(*) FILTER (WHERE GREATEST(expires_at,accepted_at,valid_until,retired_at)>=clock_timestamp()-interval '24 hours'),count(*) FILTER (WHERE accepted_at IS NULL AND expires_at>clock_timestamp()),count(*) FILTER (WHERE retired_at>=clock_timestamp()-interval '7 days') FROM node_qualifications WHERE node_id=$1`, r.node).Scan(&young, &unsettled, &retiredYoung); e != nil {
 		t.Fatal(e)
 	}
-	// Anchors, per generation: restart_generation.go:26 reads the newest
-	// accepted row; reboot_ownership.go:49 and
-	// checkpoint_transition_preparation.go:140 need one accepted row with
-	// the generation's host_generation; the multi-generation v3 set is the
-	// DISTINCT accepted generations.
-	newest := map[string]*retentionEntry{}
-	for _, l := range r.ledger {
-		if l.accepted {
-			newest[l.generation] = l
-		}
-	}
-	for generation, l := range newest {
-		if !live[l.id] {
-			t.Fatalf("%s: anchor of %s pruned", label, generation[:8])
-		}
-		var id string
-		if e = r.db.QueryRowContext(r.ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC,id LIMIT 1`, r.node, generation).Scan(&id); e != nil || id != l.id {
-			t.Fatalf("%s: restart_generation reader changed for %s: %s %v", label, generation[:8], id, e)
-		}
-		var exists bool
-		if e = r.db.QueryRowContext(r.ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=(SELECT receipt->'host_generation' FROM node_qualifications WHERE id=$3))`, r.node, generation, l.id).Scan(&exists); e != nil || !exists {
-			t.Fatalf("%s: reboot ownership reader lost %s: %v", label, generation[:8], e)
-		}
-	}
-	distinct := r.ids(`SELECT DISTINCT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL`)
-	if len(distinct) != len(newest) {
-		t.Fatalf("%s: accepted generation set changed: %d != %d", label, len(distinct), len(newest))
-	}
-	for generation := range newest {
-		if !distinct[generation] {
-			t.Fatalf("%s: generation %s missing from the accepted set", label, generation[:8])
-		}
-	}
+	r.checkPairs(label)
 	// observe-qualification.sh:591 reads exactly the 40 newest issued rows.
 	rows, e = r.db.QueryContext(r.ctx, `SELECT q.id FROM node_qualifications q JOIN nodes n ON n.id = q.node_id WHERE q.node_id = $1 ORDER BY q.issued_at DESC LIMIT 40`, r.node)
 	if e != nil {
@@ -277,12 +266,40 @@ func (r *retentionNode) check(label string) (int, int) {
 		i--
 	}
 	rows.Close()
-	// Bounded: one day of renewals, the keep window, anchors and retired
-	// rows, plus at most one prune batch of backlog.
-	if limit := young + QualificationKeepNewest + len(newest) + retired + unsettled + 1; len(r.ledger) > 300 && len(live) > limit {
+	// Bounded: one day of renewals, the keep window, young retirements and
+	// unsettled rows, plus at most one prune batch of backlog. Anchors no
+	// longer count once they are a day old.
+	if limit := young + QualificationKeepNewest + retiredYoung + unsettled + QualificationPruneBatch; len(r.ledger) > 300 && len(live) > limit {
 		t.Fatalf("%s: %d live rows, above %d", label, len(live), limit)
 	}
 	return len(live), len(tomb)
+}
+
+// checkPairs verifies that the pair set over live rows and the ledger equals
+// the oracle: no accepted pair was lost and none invented.
+// restart_generation.go, reboot_ownership.go,
+// checkpoint_transition_preparation.go and the multi-generation set read
+// exactly this set (internal/machines tests run the readers themselves).
+func (r *retentionNode) checkPairs(label string) {
+	t := r.t
+	t.Helper()
+	pairs := r.ids(`SELECT generation_sha256||'|'||(receipt->'host_generation')::text FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL AND jsonb_typeof(receipt->'host_generation')='object' UNION SELECT generation_sha256||'|'||host_generation::text FROM node_qualification_anchors WHERE node_id=$1`)
+	if len(pairs) != len(r.pairs) {
+		t.Fatalf("%s: accepted pair set has %d pairs, oracle %d", label, len(pairs), len(r.pairs))
+	}
+	for p := range r.pairs {
+		if !pairs[p] {
+			t.Fatalf("%s: accepted pair %s lost", label, p[:8])
+		}
+	}
+	distinct := r.ids(`SELECT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NOT NULL AND jsonb_typeof(receipt->'host_generation')='object' UNION SELECT generation_sha256 FROM node_qualification_anchors WHERE node_id=$1`)
+	generations := map[string]bool{}
+	for p := range r.pairs {
+		generations[p[:64]] = true
+	}
+	if len(distinct) != len(generations) {
+		t.Fatalf("%s: accepted generation set changed: %d != %d", label, len(distinct), len(generations))
+	}
 }
 
 // TestQualificationRetentionElevenDayHistory is design §6 "Tests": a node
@@ -308,7 +325,7 @@ func TestQualificationRetentionElevenDayHistory(t *testing.T) {
 			r.switchGeneration(genC)
 		}
 		expire := i%97 == 0
-		if i == 450 {
+		if i == 400 {
 			// An operator recovery retires the newest challenge.
 			q, key := r.challenge()
 			entry := r.byID[q.ID]
@@ -321,6 +338,11 @@ func TestQualificationRetentionElevenDayHistory(t *testing.T) {
 			continue
 		}
 		r.renew(expire)
+		if i%200 == 0 {
+			if _, e := r.db.ExecContext(r.ctx, `VACUUM node_qualifications`); e != nil {
+				t.Fatal(e)
+			}
+		}
 		if i%100 == 0 {
 			live, _ := r.check(fmt.Sprintf("renewal %d", i))
 			if live > maxLive {
@@ -333,8 +355,11 @@ func TestQualificationRetentionElevenDayHistory(t *testing.T) {
 	if len(r.ledger) <= 1100 || tomb < len(r.ledger)-260 || maxLive > 260 {
 		t.Fatalf("retention did not bound the history: issued %d live %d max %d tombstones %d", len(r.ledger), live, maxLive, tomb)
 	}
-	if retiredEntry == nil || !r.live()[retiredEntry.id] {
-		t.Fatal("retired row not kept")
+	// The retirement happened about 7.5 virtual days before the end: its row
+	// is pruned, and its tombstone keeps the retirement (rule 5′).
+	var retirementKey sql.NullString
+	if e := r.db.QueryRowContext(r.ctx, `SELECT retirement_key FROM node_qualification_tombstones WHERE id=$1 AND removed_at-retired_at>interval '7 days'`, retiredEntry.id).Scan(&retirementKey); e != nil || !retirementKey.Valid || retirementKey.String != retentionKey("retire", 400) {
+		t.Fatal("retired row not pruned into its tombstone after 7 days", retirementKey, e)
 	}
 	// Replay every pruned key: refused like an expired key (ErrConflict for an
 	// earlier epoch, ErrUnavailable for this one), never a new row.
@@ -452,7 +477,8 @@ func counts(t *testing.T, ctx context.Context, db *sql.DB, node string) (int, in
 // exactly 64 rows, oldest first, so the first challenge after the upgrade
 // succeeds instead of being refused. A legacy receipt with another
 // host_generation for the same generation (as a policy upgrade rewrote, see
-// TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade) is its own anchor.
+// TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade) is its own anchor:
+// since 0071 it is compacted into its own ledger row, with its own spelling.
 func TestQualificationRetentionUpgradeBacklogPairAnchors(t *testing.T) {
 	r := newRetentionNode(t)
 	ctx, db := r.ctx, r.db
@@ -475,18 +501,27 @@ func TestQualificationRetentionUpgradeBacklogPairAnchors(t *testing.T) {
 	if took > 5*time.Second {
 		t.Fatalf("prune held the node lock for %v", took)
 	}
-	// Oldest first: the legacy rows are oldest, but the newest legacy row is
-	// the anchor of its host_generation and stays; the other 3 go first.
+	// Oldest first: the 4 legacy rows go first, their anchor (the newest
+	// legacy row) into the ledger; then 60 seed rows, which are superseded by
+	// the seed's newer rows and get no ledger row.
 	tombs := r.tombstones()
 	for i, id := range legacyIDs {
-		if tombs[id] != (i < 3) {
-			t.Fatalf("legacy row %d tombstoned=%v", i, tombs[id])
+		if !tombs[id] {
+			t.Fatalf("legacy row %d kept", i)
 		}
 	}
 	for i, id := range ids {
-		if tombs[id] != (i < 61) {
+		if tombs[id] != (i < 60) {
 			t.Fatalf("seed row %d tombstoned=%v", i, tombs[id])
 		}
+	}
+	var anchor string
+	if e := db.QueryRowContext(ctx, `SELECT challenge_id FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb`, r.node, r.digest, hostGenerationJSON(t, legacy)).Scan(&anchor); e != nil || anchor != legacyIDs[3] {
+		t.Fatal("legacy anchor not compacted into its own ledger row", anchor, e)
+	}
+	var ledger int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM node_qualification_anchors WHERE node_id=$1`, r.node).Scan(&ledger); e != nil || ledger != 1 {
+		t.Fatal("ledger rows", ledger, e)
 	}
 	if _, e := r.s.AcceptQualification(ctx, r.cert, retentionReceipt(q, r.gen)); e != nil {
 		t.Fatal(e)
@@ -496,18 +531,20 @@ func TestQualificationRetentionUpgradeBacklogPairAnchors(t *testing.T) {
 		r.renew(false)
 	}
 	live, _ = counts(t, ctx, db, r.node)
-	// Pruned down to the 40 newest, the rows of the last day and one anchor
-	// per host_generation (the seed's anchor is newer than all of it).
+	// Pruned down to the 40 newest and the rows of the last day.
 	var young int
 	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM node_qualifications WHERE node_id=$1 AND GREATEST(expires_at,accepted_at,valid_until)>=clock_timestamp()-interval '24 hours'`, r.node).Scan(&young); e != nil {
 		t.Fatal(e)
 	}
-	if live > QualificationKeepNewest+young+2 || !r.live()[legacyIDs[3]] {
-		t.Fatalf("backlog not drained: live %d young %d legacy anchor kept %v", live, young, r.live()[legacyIDs[3]])
+	if live > QualificationKeepNewest+young+1 {
+		t.Fatalf("backlog not drained: live %d young %d", live, young)
 	}
-	var exists bool
-	if e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb)`, r.node, r.digest, hostGenerationJSON(t, legacy)).Scan(&exists); e != nil || !exists {
-		t.Fatal("legacy host_generation anchor lost", e)
+	// Both spellings still answer the pair readers, live or compacted.
+	for _, hg := range []string{g, hostGenerationJSON(t, legacy)} {
+		var exists bool
+		if e := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL AND receipt->'host_generation'=$3::jsonb) OR EXISTS(SELECT 1 FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb)`, r.node, r.digest, hg).Scan(&exists); e != nil || !exists {
+			t.Fatal("host_generation pair lost", e)
+		}
 	}
 }
 
@@ -775,9 +812,9 @@ func TestQualificationPruneHoldsNodeLockAdmissionSkips(t *testing.T) {
 func TestQualificationHistoryFullAndRateLimitAreTyped(t *testing.T) {
 	r := newRetentionNode(t)
 	ctx, db := r.ctx, r.db
-	// 1,024 retired rows: recovery evidence, never pruned.
+	// 1,024 rows retired two days ago: recovery evidence, kept for 7 days.
 	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationHistoryCap, "full")
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=accepted_at+interval '1 minute',retirement_key=md5(id) WHERE node_id=$1`, r.node); e != nil {
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '2 days',retirement_key=md5(id) WHERE node_id=$1`, r.node); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
@@ -790,12 +827,13 @@ func TestQualificationHistoryFullAndRateLimitAreTyped(t *testing.T) {
 	if live, tomb := counts(t, ctx, db, r.node); live != QualificationHistoryCap || tomb != 0 {
 		t.Fatal("history full changed rows", live, tomb)
 	}
-	// The database refuses to remove a retired row even with a tombstone.
+	// The database refuses to remove a retired row under 7 days old even
+	// with its exact tombstone.
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = tx.ExecContext(ctx, `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at FROM d`, ids[0]); e != nil {
+	if _, e = tx.ExecContext(ctx, `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key FROM d`, ids[0]); e != nil {
 		t.Fatal(e)
 	}
 	if e = tx.Commit(); !constraintError(e, "node_qualification_tombstone_required") {
@@ -916,8 +954,15 @@ func TestQualificationTombstoneDatabaseGuards(t *testing.T) {
 	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET id=$2 WHERE id=$1`, ids[81], ids[1]); !constraintError(e, "node_qualification_key_tombstoned") {
 		t.Fatal("live row renamed to a tombstoned id", e)
 	}
-	if _, e = db.ExecContext(ctx, `TRUNCATE node_qualification_tombstones`); !constraintError(e, "node_qualification_tombstone_immutable") {
+	// Since 0071 the anchor ledger references the tombstones, so the FK
+	// refuses a plain TRUNCATE before the trigger does; with CASCADE both
+	// tables' triggers refuse (migrations' TRUNCATE guard test).
+	var pg *pgconn.PgError
+	if _, e = db.ExecContext(ctx, `TRUNCATE node_qualification_tombstones`); !constraintError(e, "node_qualification_tombstone_immutable") && !(errors.As(e, &pg) && pg.Code == "0A000") {
 		t.Fatal("tombstones truncated", e)
+	}
+	if _, e = db.ExecContext(ctx, `TRUNCATE node_qualification_tombstones CASCADE`); !constraintError(e, "node_qualification_tombstone_immutable") && !constraintError(e, "node_qualification_anchor_immutable") {
+		t.Fatal("tombstones truncated with CASCADE", e)
 	}
 	if live, tomb := counts(t, ctx, db, r.node); live != 41 || tomb != 60 {
 		t.Fatal("guards changed rows", live, tomb)
@@ -942,12 +987,11 @@ func TestQualificationPruneKeepsCurrentRowExplicitly(t *testing.T) {
 	}
 }
 
-// TestQualificationPruneAnchorTieBreak (rule 5, review of #632): two accepted
+// TestQualificationPruneAnchorTieBreak (rule 6, review of #632): two accepted
 // rows of one pair with the same accepted_at, both old and outside the 40
 // newest. machines/restart_generation.go reads the first by (accepted_at
-// DESC, id), so the smaller ID is the anchor and stays; the other is pruned.
-// The 0069 trigger uses the same order, so a prune with the opposite order
-// fails at commit.
+// DESC, id), so the smaller ID is the anchor: since 0071 both are removed and
+// the ledger row names the anchor, in the same order as the 0069 predicate.
 func TestQualificationPruneAnchorTieBreak(t *testing.T) {
 	r := newRetentionNode(t)
 	ctx, db := r.ctx, r.db
@@ -964,11 +1008,11 @@ func TestQualificationPruneAnchorTieBreak(t *testing.T) {
 	}
 	r.challenge()
 	tombs := r.tombstones()
-	if tombs[keep] || !tombs[drop] {
+	if !tombs[keep] || !tombs[drop] {
 		t.Fatalf("tie: anchor %s pruned=%v, other %s pruned=%v", keep, tombs[keep], drop, tombs[drop])
 	}
 	var id string
-	if e := db.QueryRowContext(ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC,id LIMIT 1`, r.node, oldDigest).Scan(&id); e != nil || id != keep {
-		t.Fatal("restart reader after prune", id, e)
+	if e := db.QueryRowContext(ctx, `SELECT challenge_id FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 ORDER BY accepted_at DESC,challenge_id LIMIT 1`, r.node, oldDigest).Scan(&id); e != nil || id != keep {
+		t.Fatal("ledger row of the tied pair", id, e)
 	}
 }

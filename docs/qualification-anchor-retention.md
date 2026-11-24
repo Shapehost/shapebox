@@ -1,6 +1,8 @@
 # Qualification anchor retention (residual of #632)
 
-**Status:** design proposal, no code. Read at `6ab00915`
+**Status:** implemented in the release after `REV_S3`, together with #632
+and #633 (migration `0071`; `internal/enrollment/qualification_retention.go`,
+`internal/machines/qualification_anchors.go`). The design below was read at `6ab00915`
 (`codex/network-retention-integration`, which contains #632 `f65dd189` and
 #633 `1c12f362`). No lab access and no PG run was used. Everything here comes
 from reading the code. It answers the residual that the #632 review recorded in
@@ -40,7 +42,7 @@ anchors no reader needs").
     current Ready row, which passes the full current predicate (§1.2).
   - No reader needs a retired row after the node has cleared its progress. The
     retirement fields can live in the tombstone.
-- **Recommendation: phase 1, compaction (§2).** Migration **`0070`** adds an
+- **Recommendation: phase 1, compaction (§2).** Migration **`0071`** adds an
   immutable, body-less **anchor ledger** `node_qualification_anchors`. Two
   changes to the prune:
   - An anchor that would otherwise be prunable (settled, more than 24 h old,
@@ -259,7 +261,7 @@ become full for good. Two edges, neither permanent nor a product defect:
 | D. Raise the cap | Only postpones the cap (×k days) |
 | E. A per-boot or per-day cap on new generations | Does not stop the accumulation. The rate limit already bounds the speed |
 
-### 2.2 The anchor ledger (migration `0070`)
+### 2.2 The anchor ledger (migration `0071`)
 
 ```sql
 CREATE TABLE node_qualification_anchors (
@@ -288,7 +290,7 @@ CREATE INDEX node_qualification_anchors_boot_idx ON node_qualification_anchors(n
     `pg_proc`. The migration would fail with "generation expression is not
     immutable". The column is an ordinary one. The `BEFORE INSERT` trigger
     (§2.5) sets it or checks it, and a trigger may call stable functions.
-    The migration test must apply `0070` on the lab PG 16.
+    The migration test must apply `0071` on the lab PG 16.
   - The digest is a storage key only. Every reader and the delete trigger
     match the pair with `jsonb` equality on `host_generation`, exactly as
     the live queries do, never with the digest.
@@ -361,7 +363,7 @@ A **source-scan guard** (Go test, like the reboot-fence completeness test) lists
 every `FROM node_qualifications` that is not joined through `qualification_id`.
 It fails on a new historical reader that does not also read the ledger.
 
-### 2.5 Database enforcement (`0070`, consistent with `0069`)
+### 2.5 Database enforcement (`0071`, consistent with `0069`)
 
 - **`node_qualification_tombstones`:**
   - `ADD COLUMN retirement_key text CHECK (retirement_key ~ '^[0-9a-f]{32}$')`;
@@ -403,7 +405,7 @@ It fails on a new historical reader that does not also read the ledger.
   refuse, as for tombstones. Phase 2 would replace this guard in its own
   migration.
 - **`TRUNCATE` (review).** Row triggers, the deferred delete trigger
-  included, never fire on `TRUNCATE`. So 0069 and 0070 protect
+  included, never fire on `TRUNCATE`. So 0069 and 0071 protect
   `node_qualifications` through the FK graph:
   - `TRUNCATE node_qualifications` alone is refused, because
     `nodes.qualification_id` references it.
@@ -414,17 +416,52 @@ It fails on a new historical reader that does not also read the ledger.
     through its FK. Both refuse.
   - The guard test lists each of these.
 - **`reject_tombstoned_qualification`:** unchanged.
+- **Guard scope (review of #639).** The guards are a backstop against a code
+  path that removes the wrong row, not against a writer that sets out to bypass
+  them. `migrations/qualification_anchor_bypass_integration_test.go` pins each
+  boundary on PostgreSQL 16:
+  - **Hold:** any order of the ledger insert and the delete in one
+    transaction (the ledger row must be written while its source is live),
+    deferred constraints set `IMMEDIATE` at any point, a ledger row for
+    another node, an insert-then-delete of a new accepted row in one
+    transaction (refused by the 24-h rule), `INSERT … ON CONFLICT DO UPDATE`
+    and `MERGE … DELETE`/`UPDATE` on the ledger, every `TRUNCATE … CASCADE`
+    path with either table's `TRUNCATE` trigger alone, a ledger row of the
+    same `host_generation` under another node or another generation, and a
+    DELETE that could cascade (no FK reaches the ledger or the tombstones
+    with an action).
+  - **Do not hold, by design:**
+    - a superuser's `session_replication_role = replica` skips every trigger
+      and FK. A non-superuser cannot set it (`42501`);
+    - the tables' **owner** can `ALTER TABLE … DISABLE TRIGGER` the guards
+      (not the FK triggers, which need a superuser). The control plane's
+      database role owns the tables, because it applies the migrations at
+      start (`cmd/control-plane/main.go`). A non-owner cannot (`42501`);
+    - an **UPDATE** of `node_qualifications` is not guarded, as since `0006`.
+      Un-accepting an anchor (receipt, receipt hash, `accepted_at` and
+      `valid_until` set to NULL) lets it leave as an expired unaccepted row,
+      with no ledger row. Production code updates a row only to accept a
+      pending one (`AcceptQualification`) or to retire one
+      (`RetireQualification`). A guard would have to refuse every change to an
+      accepted row's identity and receipt, and the integration fixtures
+      rewrite accepted rows in place in dozens of places, so it is left to a
+      later migration (register OPS-35).
+  - **Restore:** `pg_restore` of a full dump creates the triggers and FKs
+    after the data, as `cprecovery.Restore` does. A data-only restore into an
+    existing schema would fire the ledger's insert trigger and refuse every
+    ledger row, whose source is gone by construction.
 - **Reboot-fence classification:** add the ledger to
   `migrations/reboot_fence_completeness_integration_test.go`'s exempt list:
   "compacted generation anchors; node scoped, no machine lineage".
 
-**Migration number.** `0069` is the newest file at this base, and no open PR
-(#635, #637) adds a migration. The deleted-owner registration design (#601,
-§3.4) also planned "the next free number" and now needs `0070` too. The
-multi-generation step-7 migration and any recovery-ticket schema are
-unnumbered. Whichever merges second renumbers: the file name, its
-`//go:embed`, its plan entry and `SHA256` constant in `migrations/migrate.go`,
-and the integration tests' version prefix.
+**Migration number.** The design was written as `0070`, then the newest free
+number. #640 (publication journal retention) merged first with `0070`, so
+this migration is `0071`, renumbered in the review of #639: the file name,
+its `//go:embed`, its plan entry (`Version70SHA256` is #640's), the version
+prefix of its integration tests and these docs. The deleted-owner
+registration design (#601, §3.4) planned "the next free number" too, which is
+now `0072`. The multi-generation step-7 migration and any recovery-ticket
+schema are unnumbered.
 
 ### 2.6 Phase 2 (deferred): pruning ledger rows of closed boots
 
@@ -491,7 +528,7 @@ ledger size matters.
 
 ## 3. Migration: summary
 
-**Yes, one migration (`0070`).** It contains:
+**Yes, one migration (`0071`).** It contains:
 
 - the ledger table and its index;
 - `retirement_key` on tombstones;
@@ -511,7 +548,7 @@ Go changes in the same release:
 - the node agent's typed refusal text (§4), with its tests;
 - the operator docs.
 
-`0070` must not ship without the reader changes. Without them, R2 and R3
+`0071` must not ship without the reader changes. Without them, R2 and R3
 would refuse a compacted anchor's pair.
 
 ## 4. What the operator sees at `qualification_history_full`, and what to do today
@@ -531,8 +568,8 @@ would refuse a compacted anchor's pair.
 
   **In the anchor case the second clause is false.** Nothing ages out.
   *Review:* the fix does not make it true either.
-  - After `0070`, retired rows free only after 7 days.
-  - A pre-`0070` control plane never frees anchors.
+  - After `0071`, retired rows free only after 7 days.
+  - A pre-`0071` control plane never frees anchors.
   - The agent cannot tell which control plane it talks to, because the reply
     is only `{"error":"qualification_history_full"}`.
 
@@ -548,10 +585,10 @@ would refuse a compacted anchor's pair.
   and `cmd/node-agent/qualification_history_retention_test.go:128`, and the
   quoted line in [nodes](operator/nodes.md#other-qualification-states-that-keep-the-agent-up).
   nodes.md then explains both cases:
-  - with `0070`: transient, healing within 24 h, or 7 days for retired rows;
-  - without `0070`: permanent when `anchors + retired` is near 1,024 (below).
+  - with `0071`: transient, healing within 24 h, or 7 days for retired rows;
+  - without `0071`: permanent when `anchors + retired` is near 1,024 (below).
 
-  The agent change ships with the same node release as #633. If `0070` slips
+  The agent change ships with the same node release as #633. If `0071` slips
   out of #632's release (§6), that release's nodes.md must carry the
   permanent-case caveat.
 
@@ -592,7 +629,7 @@ node ID starts at 0 rows.
 - Watch `anchors` with the query above. Warn above about 800.
 - Stop helper restart loops early. A loop at the rate limit fills the history
   in about 4 days (§1.6).
-- Once a release with `0070` is installed, the first challenge compacts 64
+- Once a release with `0071` is installed, the first challenge compacts 64
   anchors. A node that is already full qualifies again in place, with no
   re-enrollment. If it is also at the daily rate limit, this happens once the
   24-h window rolls (§2.3).
@@ -603,12 +640,12 @@ added.
 - **The prune already runs at every heartbeat.** The agent repeats its
   deferred challenge then, and that challenge runs the prune. A hand-run
   "compact now" command would only call the same prune earlier.
-- **A command could not help a pre-`0070` control plane.** There, the 0069
+- **A command could not help a pre-`0071` control plane.** There, the 0069
   triggers refuse to remove an anchor at all.
 - **A manual anchor delete stays forbidden.** It is exactly what the triggers
   exist to refuse.
 
-What closes the gap is the release gate in §6: `0070` ships in the same
+What closes the gap is the release gate in §6: `0071` ships in the same
 release as #632. Both are on the unreleased integration branch, so no
 released control plane ever has the permanent state. Until then, the
 diagnosis query above and the ledger query (§2.8) are the operator's
@@ -645,7 +682,7 @@ independent oracle ledger of every accepted pair:**
    - The same full node, also at the daily rate limit: each challenge is
      refused `qualification_rate_limited`, and the compaction rolls back with
      it (no row changes). Once the window rolls, it compacts and is issued.
-   - `0070` applies on the lab PG 16 (the digest column is not generated),
+   - `0071` applies on the lab PG 16 (the digest column is not generated),
      and `migrate.go`'s plan entry and `SHA256` constant match the file.
 4. **R1 fallback edges:** a ledger `host_generation` whose hash does not match,
    one with an unknown field, one failing the host-generation predicate, and an
@@ -694,6 +731,14 @@ independent oracle ledger of every accepted pair:**
    new exempt entry.
 9. **Backup and restore:** the M7-01 local drill with a compacted node, and the
    readers answer the same after the restore.
+   *Run in the review of #639* on the lab host (PostgreSQL 16.16 source and a
+   separate 16.16 restore server, the server image's own `pg_dump` and
+   `pg_restore`, the in-memory artifact backend):
+   `TestControlPlaneDisasterRecovery` compacts one accepted generation of the
+   source's node before the backup, and after the fenced and the takeover
+   restore R1's ledger path, the R2/R3 pair reader and the R4 set return it,
+   its ledger row, digest and tombstone are present, the four ledger triggers
+   are enabled, and a ledger delete is refused. It passed.
 
 **Mutations, each to be killed:**
 
@@ -752,10 +797,10 @@ heals by itself. It is not permanent.
   release gate, not a preference).**
   - #632 is on `codex/network-retention-integration` and not on `main`, so
     no released control plane has the permanent anchor case yet.
-  - Shipping #632 without `0070` would create a release in which a crash loop
+  - Shipping #632 without `0071` would create a release in which a crash loop
     at the rate limit leaves a node `Validating` for good after about 4 days,
     with re-enrollment as the only way out and a false agent log line.
-  - If `0070` must slip anyway, §4's in-place compaction still heals a full
+  - If `0071` must slip anyway, §4's in-place compaction still heals a full
     node at upgrade. That release must then carry the nodes.md caveat and the
     `anchors` watch (§4).
 - **No re-freeze.** M5 installs live 1–4 days on `REV_S3`, which has neither
@@ -805,7 +850,7 @@ The decisions:
   already protects every retired row that recovery can still ask about
   (§1.3). The tombstone keeps every retirement field for good.
 - **Recovery at the cap: no operator command.** The upgrade compaction is the
-  recovery path (§4), and `0070` is gated into #632's release (§6).
+  recovery path (§4), and `0071` is gated into #632's release (§6).
 - **Phase 2:** deferred as written. Design it with tombstone retention. At
   about 16 MB a node a year in the hourly worst case, the growth is accepted
   until then.

@@ -106,7 +106,7 @@ const (
 	cpQualificationHistoryFull = "qualification_history_full"
 	cpQualificationRateLimited = "qualification_rate_limited"
 
-	refusalQualificationHistoryFull = "control-plane qualification history full; it frees space as settled rows age past 24 h"
+	refusalQualificationHistoryFull = "control-plane qualification history full; see the operator guide, control-plane qualification history"
 	refusalQualificationRateLimited = "control-plane qualification challenge rate limit; it clears as the 24-h window rolls"
 )
 

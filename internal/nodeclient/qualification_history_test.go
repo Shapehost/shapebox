@@ -626,3 +626,46 @@ func TestQualificationHistoryLongRun(t *testing.T) {
 		}
 	}
 }
+
+// TestQualificationHistoryForeignEntriesCountTowardCap
+// (docs/qualification-anchor-retention.md §1.7): entries that are not the
+// agent's 0600 <32 hex>.json records are never removed, whatever their age,
+// and count toward the 1,024 cap. 1,024 of them keep the history full (the
+// typed deferral, not an exit) until an operator removes them; then the same
+// renewal archives.
+func TestQualificationHistoryForeignEntriesCountTowardCap(t *testing.T) {
+	f := newHistoryFixture(t)
+	dir := historyDir(f.cfg)
+	old := time.Now().Add(-30 * 24 * time.Hour)
+	for i := 0; i < qualificationHistoryCap; i++ {
+		writeHistoryRecord(t, dir, fmt.Sprintf("operator-note-%04d.txt", i), []byte("kept for inspection"), old)
+	}
+	key := f.c.state.Qualification.Key
+	for round := 0; round < 2; round++ {
+		e := f.c.Heartbeat(context.Background())
+		if !HeartbeatAccepted(e) || !QualificationHistoryFull(e) || Retryable(e) {
+			t.Fatal("foreign entries did not fill the history", round, e)
+		}
+		got := historyFiles(t, dir)
+		if len(got) != qualificationHistoryCap {
+			t.Fatal("foreign entries removed or record archived", len(got))
+		}
+		for name := range got {
+			if !strings.HasPrefix(name, "operator-note-") {
+				t.Fatal("unexpected entry", name)
+			}
+		}
+		if q := f.c.state.Qualification; q == nil || q.Key != key {
+			t.Fatal("progress changed")
+		}
+	}
+	if e := os.Remove(filepath.Join(dir, "operator-note-0000.txt")); e != nil {
+		t.Fatal(e)
+	}
+	if e := f.c.Heartbeat(context.Background()); e != nil {
+		t.Fatal("renewal after the operator removed an entry", e)
+	}
+	if got := historyFiles(t, dir); len(got) != qualificationHistoryCap || got[key+".json"] == nil {
+		t.Fatal("archive after removal", len(got))
+	}
+}
