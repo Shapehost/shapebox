@@ -32,7 +32,12 @@ anchors no reader needs").
     multi-generation v3 set (Proposed) also needs only `generation_sha256` and
     `host_generation`.
   - No reader needs an old anchor's **receipt body**, apart from restart's
-    re-validation (§1, R1).
+    re-validation (§1, R1). **Review decision:** restart stops re-checking a
+    prior generation's smoke evidence on both paths, live and compacted, so
+    its answer does not change when a row is compacted. The prior generation
+    is still honoured only if its `host_generation` passes today's
+    host-generation predicate and equals, apart from the cgroup inode, the
+    current Ready row, which passes the full current predicate (§1.2).
   - No reader needs a retired row after the node has cleared its progress. The
     retirement fields can live in the tombstone.
 - **Recommendation: phase 1, compaction (§2).** Migration **`0070`** adds an
@@ -74,7 +79,7 @@ The historical readers are these:
 | --- | --- | --- | --- |
 | R1 | Restart, `machines/restart_generation.go:26` (from `restart.go:113`) | The newest accepted row of `(node, old.NodeGeneration)`, **receipt body**: strict decode, `ValidQualificationEvidence`, the digest and the operation ID, then `restartCgroupInodeCompatible` (`:77`) against the current row | Only an anchor of a generation that is (a) the `NodeGeneration` of some machine's current command on the node and (b) from the **current boot**. `restartCgroupInodeCompatible` lets only the cgroup inode differ. For an older-boot generation both "absent" and "present" give `ErrNoCapacity`. |
 | R2 | Reboot ownership, `machines/reboot_ownership.go:49`. Called by `RegisterRebootRoot` (`reboot_retirement.go:103`), `ConfirmRebootRoot` (`:159`), `AdmitRebootRetirement` (`:212`), collection (`reboot_collection.go:275`) and cleaned-owner collection (`reboot_cleaned_owner.go:183`) | `EXISTS` of an accepted row with `generation_sha256` and `receipt->'host_generation'` equal to the registration's `OldGeneration`. Retired rows are included. No body is read | Anchors of **older boots only**: the registration requires `OldGeneration.BootID != CurrentGeneration.BootID` (`hostruntime/reboot_retirement.go:398`). There is **no age bound**. A later registration may replace an expired one, or follow another reboot (`:573`), as long as the host keeps that boot's records. The answer matters while any CP record can still be recovered under that generation: held machines (open reservation plus an incarnation on it) and cleaned owners. |
-| R3 | Transition preparation, `machines/checkpoint_transition_preparation.go:140` | `EXISTS` of an accepted source row with `host_generation` equal to the evidence's source qualification. Retired rows included, no body read | Only **current-boot** anchors. `ValidateCheckpointTransitionDiff` (`hostruntime/checkpoint_transition.go:95-124`) compares source and target with only the helper, artifact-helper, node-executable and, with `AllowCgroupRecreation`, cgroup fields cleared, so the boot IDs must match. The target must be the node's current Ready row (`:147`). An older-boot source is refused before `:140`. |
+| R3 | Transition preparation and delivery: `transitionQualificationsFresh`, `machines/checkpoint_transition_preparation.go:140`, called by preparation (`:191`) and again at delivery (`checkpoint_transition_delivery.go:40`) | `EXISTS` of an accepted source row with `host_generation` equal to the evidence's source qualification. Retired rows included, no body read | Only **current-boot** anchors. `ValidateCheckpointTransitionDiff` (`hostruntime/checkpoint_transition.go:95-124`) compares source and target with only the helper, artifact-helper, node-executable and, with `AllowCgroupRecreation`, cgroup fields cleared, so the boot IDs must match. The target must be the node's current Ready row (`:147`). An older-boot source is refused before `:140`. |
 | R4 | Multi-generation v3 completeness (`design/multi-generation-reboot-contract.md` §4.1, **Proposed**; the CP refuses v3 typed today, `machines/reboot_v3.go`) | `DISTINCT generation_sha256` of accepted rows of one **old** boot and workspace (boot ID, workspace device and inode taken from `host_generation`), retired and expired rows included. No body read | Every generation of each older boot that can still be registered (as R2). The design's premise "rows are never deleted … the set of accepted rows only grows" (§4.1 notes) is already false after #632 for non-anchors. It must hold for the **pair set**. |
 | R5 | Recovery: `QualificationStatus` and `RetireQualification` (`enrollment/qualification_recovery.go:35`, `:111`) and `Challenge`'s idempotent lookup (`qualification.go:76`) | One row **by request key** | Only the row of the key the node holds. The node holds only its newest key and clears it once the archive returns (A.2). A pruned key gets its tombstone (`pruned`), so the node reports a restored state directory, not another database. Anchors play no part. |
 | R6 | Audit and lab observation: `observe-qualification.sh:591` (40 newest), `:593` (pending), `observe-terminal.sh:81` (one window, run during it), reports | Live rows; captured challenge IDs and receipt hashes | The 40 newest and the pending rows are kept by rule 2 and by the age rule. Reports cite values captured at the time, and a tombstone checks a challenge ID and receipt hash. No report joins an old receipt body. |
@@ -102,6 +107,56 @@ The historical readers are these:
   "Historical qualification is compatibility evidence only"
   (`restart_generation.go:17-19`).
 
+**Review decision (smoke re-check).** Dropping the smoke re-check is
+acceptable. It must be dropped on **both** paths, with one rule for both.
+
+- **Why it adds no safety.** Restart honours a prior generation only through
+  `restartCgroupInodeCompatible` (`restart_generation.go:77`). That compares
+  the whole `HostGeneration` struct, apart from the cgroup inode, with the
+  current Ready row. That row passes the full current
+  `ValidQualificationEvidence` at `:44`. It is also joined to a non-revoked
+  artifact policy with an equal manifest (`restart.go:106`).
+  - So every policy-bearing field of the prior generation equals a value the
+    CP accepts today: boot, helper, artifacts, preflight policy digest,
+    resource envelope, runtime profile and kernel.
+  - "Its recorded policy or fingerprint is still accepted" therefore holds by
+    construction.
+  - Forced re-qualification would add nothing: the current Ready row already
+    is a current-rules qualification of the same configuration.
+  - The old receipt's smoke evidence describes one smoke run in a delegated
+    cgroup that has since been recreated. The replacement command and every
+    delivery grant are bound to the current generation (`:17-19`).
+- **It is not "honoured forever".**
+  - R1 honours only generations of the **current boot**, because `BootID` is
+    in the compared struct. A compacted generation stops being usable by
+    restart at the next reboot.
+  - R2 and R4 honour a compacted pair for as long as recovery of its boot
+    lasts. But they read existence only. They authorize recovery and cleanup
+    of owners the CP already records under that generation, never new
+    execution. "This node ran this generation" is a historical fact that a
+    later, stricter rule does not revoke.
+- **Why both paths.** Suppose the live path kept the smoke re-check and only
+  the ledger path dropped it. Then a CP upgrade that tightens the smoke
+  predicate would refuse a restart while the prior row is live, and allow the
+  same restart once the row turns 24 h old and is compacted. Retention must not
+  change an authorization answer.
+- **The rule (R1, both paths).** `before` is taken from the stored
+  `host_generation`: the live receipt's, or the ledger row's. It is honoured
+  only if all of these hold:
+  - it decodes strictly into `HostGeneration` (`DisallowUnknownFields`,
+    ≤ 65,536 bytes);
+  - its re-marshalled hash equals `old.NodeGeneration`;
+  - it passes the host-generation part of `ValidQualificationEvidence`
+    (`valid()`, architecture `amd64`, `Artifacts.Valid()`, a
+    `PreflightPolicySHA256` digest), through one new exported method;
+  - `restartCgroupInodeCompatible(before, after)` holds, with `after` passing
+    the full current predicate, as now.
+
+  The live path also keeps its integrity checks on the stored row: a strict
+  receipt decode, the receipt hash and the operation ID. Those are integrity
+  checks, not policy. The ledger's insert trigger (§2.5) gives the same
+  binding for a compacted row.
+
 ### 1.3 Are retired rows needed after N days?
 
 - **Retirement is operator-driven only.** `RetireQualification` is reached only
@@ -122,13 +177,27 @@ The historical readers are these:
   progress is cleared. 7 days is proposed as an operator-diagnosis window,
   longer than the 24 h of other rows because retirements are rare and
   investigated by hand.
+- **Why correctness does not depend on the 7 days (review).**
+  - A retired row can be a victim only once 40 newer rows of the node exist
+    (rule 2).
+  - Only `Challenge` adds rows, and only for a new request key.
+  - The agent asks for a new key only after the retirement's progress is
+    cleared (`internal/nodeclient/recovery.go`: progress holds one key, and a
+    challenge uses that key).
+  - So while recovery can still ask about a retired key, its row is among the
+    40 newest and is never pruned, whatever the age rule.
+  - The tombstone keeps `retired_at` and `retirement_key` for good. No audit
+    needs the row itself for longer.
+  - The 7 days are kept as a diagnosis margin only.
 
 ### 1.4 What #632 already guarantees, and what changes
 
 #632's rules 1–4 (current, 40 newest, settled, older than 24 h) are diagnosis
-and idempotence rules. This design keeps them unchanged. It changes only
-rule 5 (anchors) from *keep* to *compact*, and rule 6 (retired) from *keep* to
-*keep for 7 days*.
+and idempotence rules. This design keeps them unchanged. It changes only the
+two other rules, numbered as in `pruneQualificationsSQL`
+(`enrollment/qualification_retention.go`):
+- rule 5 (retired) goes from *keep* to *keep for 7 days* (rule 5′);
+- rule 6 (anchors) goes from *keep* to *compact*.
 
 ### 1.5 Other stores checked
 
@@ -197,7 +266,7 @@ CREATE TABLE node_qualification_anchors (
  node_id text NOT NULL REFERENCES nodes(id),
  generation_sha256 text NOT NULL CHECK (generation_sha256 ~ '^[0-9a-f]{64}$'),
  host_generation jsonb NOT NULL CHECK (jsonb_typeof(host_generation)='object' AND host_generation ? 'boot_id'),
- host_generation_digest text GENERATED ALWAYS AS (encode(sha256(convert_to(host_generation::text,'UTF8')),'hex')) STORED,
+ host_generation_digest text NOT NULL CHECK (host_generation_digest ~ '^[0-9a-f]{64}$'), -- set and checked by the insert trigger (§2.5)
  challenge_id text NOT NULL CHECK (challenge_id ~ '^[0-9a-f]{32}$'),
  receipt_sha256 text NOT NULL CHECK (receipt_sha256 ~ '^[0-9a-f]{64}$'),
  accepted_at timestamptz NOT NULL,
@@ -214,6 +283,15 @@ CREATE INDEX node_qualification_anchors_boot_idx ON node_qualification_anchors(n
     `host_generation` is about 1.5 KB (the lab fixture
     `hostruntime/testdata/retained-13345-qualification-generation.json` is
     1,529 bytes), and `jsonb::text` is deterministic.
+  - **It cannot be a generated column (review).** PostgreSQL requires an
+    immutable generation expression, and `convert_to` is `STABLE` in
+    `pg_proc`. The migration would fail with "generation expression is not
+    immutable". The column is an ordinary one. The `BEFORE INSERT` trigger
+    (§2.5) sets it or checks it, and a trigger may call stable functions.
+    The migration test must apply `0070` on the lab PG 16.
+  - The digest is a storage key only. Every reader and the delete trigger
+    match the pair with `jsonb` equality on `host_generation`, exactly as
+    the live queries do, never with the digest.
   - Legacy rows whose `host_generation` spelling differs for the same
     generation keep their own ledger row, as they keep their own anchor today.
 - **Each ledger row is also a tombstone** (deferred FK). Every ledger row is a
@@ -228,27 +306,33 @@ The prune keeps #632's place: after the key and tombstone lookups, before the
 pending, cap and rate checks, under `lockIdentity`'s `nodes` row lock. A
 refusal after it still rolls it back.
 
-1. **Read `now` once** (`SELECT clock_timestamp()`) and pass it to both
-   statements, so they select the same victims. If each statement read its own
-   clock, a row that turns 24 h old between them would be a victim of the
-   delete but have no ledger row, and the commit trigger would fail the
-   challenge.
-2. **Victims** (at most 64, `ORDER BY issued_at, id`), a row that meets all of
-   these:
+1. **Read `now` once** (`SELECT clock_timestamp()`).
+2. **Select the victims once** (at most 64, `ORDER BY issued_at, id`) into an
+   ID list, and pass that list (`$ids::text[]`) to both statements below.
+   *Review:* the first draft let each statement recompute the victims from the
+   same `now`. That is correct today, because statement 1 does not change
+   `node_qualifications`. But it makes the equality of the two sets depend on
+   two copies of one predicate. With one list, a row turning 24 h old between
+   the statements, or a later edit to one copy, cannot give a victim with no
+   ledger row. The deferred trigger stays the backstop. A victim is a row that
+   meets all of these:
    - rule 1: not `nodes.qualification_id`;
    - rule 2: older than the 40th newest by `(issued_at, id)`;
    - rule 3: settled;
    - rule 4: `GREATEST(expires_at, accepted_at, valid_until, retired_at) < now − 24 h`;
-   - **rule 6′:** `retired_at IS NULL OR retired_at < now − 7 days`.
+   - **rule 5′:** `retired_at IS NULL OR retired_at < now − 7 days`.
 
-   **There is no anchor exclusion any more.**
+   **There is no anchor exclusion (rule 6) any more.**
 3. **Statement 1, ledger:** for each victim that is an anchor (the 0069
    predicate: no newer accepted live row of its pair),
-   `INSERT INTO node_qualification_anchors … SELECT node_id, generation_sha256, receipt->'host_generation', id, receipt_sha256, accepted_at FROM victims … ON CONFLICT DO NOTHING`.
-   A conflict means the pair is already in the ledger: the node went A → B → A,
-   and A's earlier anchor was compacted. The pair answer is the same.
+   `INSERT INTO node_qualification_anchors … SELECT node_id, generation_sha256, receipt->'host_generation', id, receipt_sha256, accepted_at FROM node_qualifications WHERE id = ANY($ids) AND <anchor> … ON CONFLICT (node_id, generation_sha256, host_generation_digest) DO NOTHING`.
+   - A conflict means the pair is already in the ledger: the node went
+     A → B → A, and A's earlier anchor was compacted. The pair answer is the
+     same.
+   - The conflict target is named. A bare `DO NOTHING` would also swallow a
+     `(node_id, challenge_id)` duplicate, which must fail loudly.
 4. **Statement 2, tombstones:** #632's `DELETE … RETURNING` into
-   `node_qualification_tombstones` over the same victims. It now also copies
+   `node_qualification_tombstones`, over `id = ANY($ids)`. It now also copies
    `retirement_key`.
 5. **Count, pending, cap and rate:** unchanged. Tombstones and ledger rows
    are not counted.
@@ -258,12 +342,18 @@ first challenge on the new release, because 64 of its old anchors are now
 victims. The lock hold grows by up to 64 small inserts. #632 measured 64 removals
 at 75 ms on the lab host.
 
+*Review:* a refusal after the prune rolls the compaction back. A full node
+that is also at the daily rate limit (a crash loop that just ended) therefore
+compacts nothing until the 24-h window rolls. It then compacts and qualifies
+at its next heartbeat. This is self-healing, within 24 h, and needs a test
+(§5, item 3).
+
 ### 2.4 Reader changes (the same release)
 
 | Reader | Change |
 | --- | --- |
-| R2 `reboot_ownership.go:49`, R3 `checkpoint_transition_preparation.go:140` | `EXISTS(<live, as now>) OR EXISTS(SELECT 1 FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb)` |
-| R1 `restart_generation.go:26` | If there is no live accepted row of `old.NodeGeneration`, read the ledger row (`ORDER BY accepted_at DESC, challenge_id LIMIT 1`). Strictly decode `host_generation` into `HostGeneration` (`DisallowUnknownFields`, ≤ 65,536 bytes). Require the host-generation part of `ValidQualificationEvidence`, through a new exported `HostGeneration` method: `valid()`, architecture `amd64`, `Artifacts.Valid()` and the `PreflightPolicySHA256` digest. Require that its hash equals `old.NodeGeneration`. Then call `restartCgroupInodeCompatible` as now. Anything else is `ErrNoCapacity` |
+| R2 `reboot_ownership.go:49`, R3 `checkpoint_transition_preparation.go:140` (preparation and delivery) | One statement: `EXISTS(<live, as now>) OR EXISTS(SELECT 1 FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 AND host_generation=$3::jsonb)` |
+| R1 `restart_generation.go:26` | Read the newest live accepted row of `old.NodeGeneration` first. Only if there is none, read the ledger row (`ORDER BY accepted_at DESC, challenge_id LIMIT 1`). Under READ COMMITTED each statement takes its own snapshot, so this order matters: a prune that commits between the reads has already committed its ledger row. Reading the ledger first could see neither. A single `UNION ALL` statement is equally correct. Then apply **one rule to both paths** (§1.2): strict decode of `host_generation`, the hash equal to `old.NodeGeneration`, the host-generation part of `ValidQualificationEvidence` through a new exported `HostGeneration` method, then `restartCgroupInodeCompatible` as now. The live path keeps its receipt-integrity checks (strict receipt decode, receipt hash, operation ID). It no longer applies the smoke predicate to the *prior* receipt. Anything else is `ErrNoCapacity` |
 | R4 v3 completeness (when step 7 implements it) | `SELECT generation_sha256 FROM <live accepted> UNION SELECT generation_sha256 FROM node_qualification_anchors`, with the same boot and workspace filters. Amend §4.1's note to "the ledger is append-only, so the set of accepted pairs only grows". The step-3b source-scan guard then covers the ledger too |
 | R5, R6 | No change. The status reply's `pruned` object keeps its wire fields. The retirement fields stay in the database only, because A.2 refuses a `pruned` that carries `retired_at` |
 
@@ -288,19 +378,41 @@ It fails on a new historical reader that does not also read the ledger.
     than 24 h old;
   - if it is retired, `retired_at` is more than 7 days old;
   - if it is accepted, either a newer accepted live row of its pair exists
-    (0069) **or the pair's ledger row exists** (new).
+    (0069) **or the pair's ledger row exists** (new). The ledger clause
+    matches `node_id`, `generation_sha256` and
+    `host_generation = OLD.receipt->'host_generation'` (`jsonb` equality),
+    not the digest and not `challenge_id`. In the A → B → A case the ledger
+    row names an earlier challenge.
 
   An anchor can therefore leave `node_qualifications` only into the ledger,
   whatever code path deletes it.
-- **New `BEFORE INSERT` on `node_qualification_anchors`:** the row named by
-  `challenge_id` must exist live, accepted, of the same node. Its
-  `generation_sha256`, `receipt_sha256`, `accepted_at` and
-  `receipt->'host_generation'` must equal the new row's. A ledger row can
-  therefore never be invented. Together with the deferred FK, it is exactly a
-  compacted anchor.
+- **New `BEFORE INSERT` on `node_qualification_anchors`:**
+  - The row named by `challenge_id` must exist live, accepted, of the same
+    node.
+  - Its `generation_sha256`, `receipt_sha256`, `accepted_at` and
+    `receipt->'host_generation'` must equal the new row's.
+  - It sets `host_generation_digest` from `NEW.host_generation`, or refuses
+    a supplied value that differs.
+
+  A ledger row can therefore never be invented. With the deferred FK, it is
+  an accepted row that was removed in the same transaction, so its pair was
+  in the live pair set.
+  - The trigger fires before `ON CONFLICT` is evaluated. A conflicting
+    insert is checked too, and is then skipped.
 - **The ledger is immutable:** `BEFORE UPDATE OR DELETE` and `BEFORE TRUNCATE`
-  refuse, as for tombstones. A `TRUNCATE` of `nodes` cascades through the FK
-  and is refused too. Phase 2 would replace this guard in its own migration.
+  refuse, as for tombstones. Phase 2 would replace this guard in its own
+  migration.
+- **`TRUNCATE` (review).** Row triggers, the deferred delete trigger
+  included, never fire on `TRUNCATE`. So 0069 and 0070 protect
+  `node_qualifications` through the FK graph:
+  - `TRUNCATE node_qualifications` alone is refused, because
+    `nodes.qualification_id` references it.
+  - With `CASCADE`, it also truncates `nodes`, which in turn truncates the
+    tombstones and the ledger (both reference `nodes`). Their `BEFORE
+    TRUNCATE` triggers then refuse the whole statement.
+  - `TRUNCATE node_qualification_tombstones CASCADE` reaches the ledger
+    through its FK. Both refuse.
+  - The guard test lists each of these.
 - **`reject_tombstoned_qualification`:** unchanged.
 - **Reboot-fence classification:** add the ledger to
   `migrations/reboot_fence_completeness_integration_test.go`'s exempt list:
@@ -347,8 +459,10 @@ ledger size matters.
   backwards could only make the trigger refuse: the challenge fails closed and
   is repeated at the next heartbeat.
 - **Readers in other transactions** see either the row or its ledger entry,
-  never neither. The delete and the ledger insert commit together. R1, R2 and
-  R3 read both tables in the same statement or transaction snapshot.
+  never neither. The delete and the ledger insert commit together.
+  - R2 and R3 read both tables in one statement, so with one snapshot.
+  - R1 reads live first, then the ledger (§2.4). A prune that commits between
+    the two statements has already made its ledger row visible to the second.
 - **Anchors cannot change during the prune.** Acceptance takes the same lock.
 - **Idempotence holds as in #632.** A replayed key is the newest row and never
   a victim. A tombstoned key stays refused.
@@ -389,9 +503,12 @@ to 70 answers every reader the same until the first challenge compacts.
 
 Go changes in the same release:
 
-- `pruneQualificationsSQL` split into the two statements with one `now`;
+- `pruneQualificationsSQL` split into a victim select (one `now`, one ID
+  list) and the two statements over that list;
 - `QualificationRetiredPruneAge = 7 * 24h`;
-- R1, R2 and R3 read the ledger, and the source-scan guard;
+- R1, R2 and R3 read the ledger, R1 with one rule for both paths (§1.2), and
+  the source-scan guard;
+- the node agent's typed refusal text (§4), with its tests;
 - the operator docs.
 
 `0070` must not ship without the reader changes. Without them, R2 and R3
@@ -412,8 +529,31 @@ would refuse a compacted anchor's pair.
   qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; it frees space as settled rows age past 24 h)
   ```
 
-  **In the anchor case the second clause is false.** Nothing ages out. The
-  fix makes it true again. Until then, nodes.md should say so.
+  **In the anchor case the second clause is false.** Nothing ages out.
+  *Review:* the fix does not make it true either.
+  - After `0070`, retired rows free only after 7 days.
+  - A pre-`0070` control plane never frees anchors.
+  - The agent cannot tell which control plane it talks to, because the reply
+    is only `{"error":"qualification_history_full"}`.
+
+  **Plan:** change the agent's constant text
+  (`internal/nodeclient/qualification.go:109`, `refusalQualificationHistoryFull`)
+  to a clause that is true against every control plane, for example:
+
+  ```
+  control-plane qualification history full; see the operator guide, control-plane qualification history
+  ```
+
+  Update its expectations in `internal/nodeclient/qualification_retention_answers_test.go:51`
+  and `cmd/node-agent/qualification_history_retention_test.go:128`, and the
+  quoted line in [nodes](operator/nodes.md#other-qualification-states-that-keep-the-agent-up).
+  nodes.md then explains both cases:
+  - with `0070`: transient, healing within 24 h, or 7 days for retired rows;
+  - without `0070`: permanent when `anchors + retired` is near 1,024 (below).
+
+  The agent change ships with the same node release as #633. If `0070` slips
+  out of #632's release (§6), that release's nodes.md must carry the
+  permanent-case caveat.
 
 **Diagnosis:**
 
@@ -454,7 +594,25 @@ node ID starts at 0 rows.
   in about 4 days (§1.6).
 - Once a release with `0070` is installed, the first challenge compacts 64
   anchors. A node that is already full qualifies again in place, with no
-  re-enrollment.
+  re-enrollment. If it is also at the daily rate limit, this happens once the
+  24-h window rolls (§2.3).
+
+**Recovery path for a node already at the cap (review decision).** The
+in-place compaction on upgrade *is* the recovery path. No operator command is
+added.
+- **The prune already runs at every heartbeat.** The agent repeats its
+  deferred challenge then, and that challenge runs the prune. A hand-run
+  "compact now" command would only call the same prune earlier.
+- **A command could not help a pre-`0070` control plane.** There, the 0069
+  triggers refuse to remove an anchor at all.
+- **A manual anchor delete stays forbidden.** It is exactly what the triggers
+  exist to refuse.
+
+What closes the gap is the release gate in §6: `0070` ships in the same
+release as #632. Both are on the unreleased integration branch, so no
+released control plane ever has the permanent state. Until then, the
+diagnosis query above and the ledger query (§2.8) are the operator's
+read-only tools.
 
 ## 5. Test plan and days to the cap after the fix
 
@@ -469,8 +627,11 @@ independent oracle ledger of every accepted pair:**
      24 h 20 min + 1, that the cap is never met, and that the ledger ∪ live
      anchors equals the oracle.
    - Check R1 (same-boot cgroup change, after compaction), R2 (a registration
-     of each past boot), R3 (a compacted same-boot source) and the R4 union
-     query, each against the oracle.
+     of each past boot), R3 (a compacted same-boot source, at preparation
+     **and at delivery**, prepared while live and delivered after compaction)
+     and the R4 union query, each against the oracle.
+   - Compact a retired accepted anchor after 7 days. R2 and R4 still answer
+     its pair.
 2. **Crash loop, 30 virtual days:** challenges at the 256-per-24-h limit, each
    on a new generation and accepted. Live stays at most about 300. The rate
    limit is the only refusal, never `qualification_history_full`.
@@ -481,9 +642,22 @@ independent oracle ledger of every accepted pair:**
    - The first challenge compacts 64 rows and is issued.
    - Later challenges converge to the steady state.
    - A legacy `host_generation` spelling keeps its own ledger row.
+   - The same full node, also at the daily rate limit: each challenge is
+     refused `qualification_rate_limited`, and the compaction rolls back with
+     it (no row changes). Once the window rolls, it compacts and is issued.
+   - `0070` applies on the lab PG 16 (the digest column is not generated),
+     and `migrate.go`'s plan entry and `SHA256` constant match the file.
 4. **R1 fallback edges:** a ledger `host_generation` whose hash does not match,
    one with an unknown field, one failing the host-generation predicate, and an
    older-boot generation. Each gives `ErrNoCapacity`.
+   - **Equivalence (review).** For every R1 fixture, the answer with the prior
+     row live equals the answer after it is compacted.
+   - Include a prior receipt that fails today's smoke predicate but passes
+     the host-generation predicate: allowed on **both** paths.
+   - Include a prior generation that differs from the current one in the
+     preflight policy digest, the helper or the artifacts: refused on both.
+   - **Read order:** a reader that runs its live read before a concurrent
+     compaction commits and its ledger read after it still finds the pair.
 5. **Guards:**
    - deleting an anchor without its ledger row is refused;
    - a ledger insert without a live source, with a different
@@ -492,7 +666,11 @@ independent oracle ledger of every accepted pair:**
    - a ledger row whose source was not removed fails the deferred FK at
      commit;
    - an update, delete or `TRUNCATE` of the ledger is refused, and so is a
-     `TRUNCATE` of `nodes`;
+     `TRUNCATE` of `nodes`, of `node_qualifications … CASCADE` and of
+     `node_qualification_tombstones … CASCADE`;
+   - a ledger insert with a wrong `host_generation_digest` is refused;
+   - an `ON CONFLICT` insert that repeats a `challenge_id` fails rather
+     than being skipped;
    - a retired row younger than 7 days is refused;
    - a retired tombstone without its `retirement_key` is refused.
 6. **Atomicity and timing:**
@@ -500,7 +678,8 @@ independent oracle ledger of every accepted pair:**
      new row's `INSERT`: nothing changes;
    - a pending refusal rolls back the compaction;
    - a row at the 24-h boundary between the two statements, through a test
-     hook that sleeps between them: both statements use the same `now`;
+     hook that sleeps between them: both statements act on the same victim
+     list;
    - 8 concurrent challenges;
    - admission's `SKIP LOCKED` while compaction holds the lock;
    - lock hold with 64 anchors compacted, bounded as in #632.
@@ -511,7 +690,8 @@ independent oracle ledger of every accepted pair:**
    - A.2's `internal/nodeclient` decoding tests stay unchanged and pass.
 8. **Source-scan guard:** fails on a new historical `node_qualifications`
    reader that does not also read the ledger. Exercise it on a planted
-   fixture.
+   fixture. It also covers `migrations/reboot_fence_completeness_integration_test.go`'s
+   new exempt entry.
 9. **Backup and restore:** the M7-01 local drill with a compacted node, and the
    readers answer the same after the restore.
 
@@ -520,14 +700,23 @@ independent oracle ledger of every accepted pair:**
 - no ledger insert;
 - each reader without its ledger branch;
 - R1 without the hash check or without the strict decode;
-- two clock reads instead of one `now`;
+- two clock reads instead of one `now`, or the two statements recomputing
+  their victims instead of sharing the list;
+- R1 reading the ledger before the live row;
+- R1's live path keeping the prior-receipt smoke predicate (the equivalence
+  test fails);
+- the delete trigger's ledger clause matching by digest or `challenge_id`
+  instead of `jsonb` equality;
+- a bare `ON CONFLICT DO NOTHING`;
 - a retired age of 0 or 24 h;
 - the trigger without its ledger clause or with a non-deferred FK;
 - `ON CONFLICT` removed (the A → B → A case);
 - the tombstone without `retirement_key`.
 
-**Node side:** no code change. Add one sentence to nodes.md, with a unit test
-that foreign entries are counted and kept.
+**Node side:** no retention change. Two small changes:
+- the typed refusal text (§4) and its two test expectations;
+- one sentence in nodes.md, with a unit test that foreign entries are counted
+  and kept.
 
 **Days to the cap after the fix.** Live rows are bounded by:
 
@@ -546,16 +735,29 @@ Anchors no longer count after 24 h.
 | Hourly helper restart | ≈ 38 d | ≈ 125–165 | **never** | ≈ 8,760 rows (≈ 16 MB) a year |
 | Crash loop at the rate limit | ≈ 4 d | ≤ ≈ 300 | **never** | ≤ 256 rows (≈ 0.46 MB) a loop day |
 
-"Never" holds while operator retirements stay below about 470 in any 7 days.
+"Never" holds while operator retirements stay below about 1,024 minus the
+steady live rows. Retirements of the last 24 h are already among those rows.
+*Review:* the first draft said "about 470", which matches neither case. The
+correct figures are:
+- about 720 retirements more than 24 h old in any 7 days at the crash-loop
+  worst case (1,024 − ≈ 300);
+- about 860 at the hourly rate (1,024 − ≈ 165).
+
 Above that, the cap is met only until the oldest retirements pass 7 days, so it
 heals by itself. It is not permanent.
 
 ## 6. Where it lands
 
-- **The release after `REV_S3`.** Preferably the same one as #632 and #633: it
-  closes the residual before any node can meet it, and the crash-loop case
-  takes only about 4 days. It may also follow in a later release, because
-  §4's upgrade compacts a full node in place.
+- **The release after `REV_S3`, the same one as #632 and #633 (review: a
+  release gate, not a preference).**
+  - #632 is on `codex/network-retention-integration` and not on `main`, so
+    no released control plane has the permanent anchor case yet.
+  - Shipping #632 without `0070` would create a release in which a crash loop
+    at the rate limit leaves a node `Validating` for good after about 4 days,
+    with re-enrollment as the only way out and a false agent log line.
+  - If `0070` must slip anyway, §4's in-place compaction still heals a full
+    node at upgrade. That release must then carry the nodes.md caveat and the
+    `anchors` watch (§4).
 - **No re-freeze.** M5 installs live 1–4 days on `REV_S3`, which has neither
   #632 nor this design.
 - **Docs to update with the code:**
@@ -568,15 +770,55 @@ heals by itself. It is not permanent.
     §4.1: completeness over live ∪ ledger;
   - the register's OPS-35 next action.
 
-## Open questions for the reviewer
+## Review decisions (#638)
 
-- **R1's narrowing.** Restart of a machine whose generation was compacted no
-  longer re-checks the old receipt's *smoke evidence* under the current
-  predicate. It still checks the host-generation part and the hash binding. Is
-  that acceptable? The alternative is to keep anchor bodies of the current
-  boot for N days, but at hourly restarts that brings back hundreds of live
-  rows.
-- **7 days for retired rows**, or the same 24 h as every other row? Every
-  retirement field survives in the tombstone either way.
-- **Phase 2:** design it with tombstone retention, or close it as accepted
-  growth (about 16 MB a node a year at the hourly worst case)?
+Each reader claim was checked against the code at `6ab00915`. Every
+`node_qualifications` query outside the tests was listed with `git grep`.
+- Only R1 reads an old receipt body.
+- R2, R3, R4 and R5 read the pair or the key only.
+- The scripts read the 40 newest rows and the pending ones, without bodies:
+  `observe-qualification.sh:591`/`:593` and `observe-terminal.sh:81`.
+- The G8 continuity probe (`scripts/lab/m5_continuity.py`) is a guest-unit
+  challenge, with no CP qualification rows.
+- The M5 transition chain uses only `observe-qualification.sh`. The purge
+  tools do not touch the table.
+- The other `receipt` readers (`checkpoint_network.go:20`, `network.go:30`,
+  `resource_capacity.go:20`, `runtime_profile_capability.go:22`,
+  `snapshot.go:318`) join the current row only.
+
+The decisions:
+
+- **R1's narrowing: accepted, with one rule for both paths** (§1.2).
+  - Restart no longer re-checks a prior receipt's smoke evidence, live or
+    compacted.
+  - The prior generation is honoured only through the strict decode, the hash
+    binding and today's host-generation predicate.
+  - It must also equal, apart from the cgroup inode, the current Ready row,
+    which passes the full current predicate and a non-revoked artifact
+    policy.
+  - No forced re-qualification: the current row is that re-qualification. Use
+    is bounded to the current boot.
+  - Keeping current-boot anchor bodies for N days is rejected. It would bring
+    back hundreds of live rows, and it would keep the answer
+    compaction-dependent.
+- **7 days for retired rows: kept, as a diagnosis margin only.** Rule 2 alone
+  already protects every retired row that recovery can still ask about
+  (§1.3). The tombstone keeps every retirement field for good.
+- **Recovery at the cap: no operator command.** The upgrade compaction is the
+  recovery path (§4), and `0070` is gated into #632's release (§6).
+- **Phase 2:** deferred as written. Design it with tombstone retention. At
+  about 16 MB a node a year in the hourly worst case, the growth is accepted
+  until then.
+- **Review fixes in this revision:**
+  - the R3 delivery call site;
+  - the generated column `PostgreSQL` would refuse;
+  - the single victim list and the named conflict target;
+  - the trigger's `jsonb` pair match;
+  - the `TRUNCATE` paths;
+  - R1's read order;
+  - the rule numbering (code: 5 retired, 6 anchor);
+  - the agent's refusal text;
+  - the at-cap-and-rate-limited upgrade case;
+  - the retirement figure;
+  - the release gate;
+  - the missing tests and mutations.
