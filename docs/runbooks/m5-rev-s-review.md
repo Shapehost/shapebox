@@ -1431,7 +1431,7 @@ exists at base only.
 - **Base only: none.**
 
 **Logs** are kept on the Mac, in the condition-6 worker's scratchpad under
-`wt-49a1a075/` and `wt-3cadf7d1/`:
+`c6-logs/wt-49a1a075/` and `c6-logs/wt-3cadf7d1/`:
 `labci-c6-rest-*.log` (A), `labci-c6-iolk-*.log` (C first pass + D),
 `labci-c6-io2a-*.log` and `labci-c6-io2b-*.log` (C shards) and
 `labci-c6-rck-*.log` (the `-count=5` re-checks). Shard B's logs are #615's
