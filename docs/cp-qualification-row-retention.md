@@ -506,7 +506,9 @@ launched on that generation, and no open reboot or transition record for that
 boot. It needs its own design. Until then, `qualification_history_full` is
 the operator's signal, and the count query in
 [nodes](operator/nodes.md#control-plane-qualification-history) shows how close
-a node is.
+a node is. **Design:** [qualification anchor retention](qualification-anchor-retention.md)
+(proposal: compact anchors into an immutable body-less ledger, migration
+`0070`, and prune retired rows after 7 days).
 
 ## Open questions for the reviewer
 
