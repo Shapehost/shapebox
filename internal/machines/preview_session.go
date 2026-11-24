@@ -263,6 +263,10 @@ func (s *Store) AttachPreviewAdmitted(ctx context.Context, token, host string, a
 		if e != nil {
 			return out, e
 		}
+		if release == nil {
+			// Contract breach: a nil release would panic on a later failure.
+			return out, errors.New("preview admit returned no release")
+		}
 		defer func() {
 			if err != nil {
 				release()

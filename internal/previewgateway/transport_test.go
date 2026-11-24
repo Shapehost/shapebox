@@ -163,6 +163,11 @@ func testBrokerTransport(t *testing.T, revokeDuringOpen bool) {
 	if e != nil || kind != websocket.MessageText || string(body) != "echo" {
 		t.Fatal("websocket mismatch", e)
 	}
+	// The handed-off stream keeps its slot until finish: an open WebSocket is
+	// one stream in the pool (the attach must not release it on return).
+	if slots, users, projects := g.slots.InUse(); slots != 1 || users != 1 || projects != 1 {
+		t.Fatal("open stream holds no slot", slots, users, projects)
+	}
 }
 func TestAggregateBudgetAndCloseJoin(t *testing.T) {
 	a, b := net.Pipe()
