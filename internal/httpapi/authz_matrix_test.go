@@ -126,17 +126,6 @@ var authzIdempotentActions = []string{
 	"snapshot.publish.cancel",
 }
 
-// authzReuseKey returns q with its idempotency key replaced by
-// authzReusedKey, for a mutation whose body carries the matrix key.
-func authzReuseKey(q authzRequest) (authzRequest, bool) {
-	const key = `"key":"authz-matrix"`
-	if !strings.Contains(q.body, key) {
-		return q, false
-	}
-	q.body = strings.Replace(q.body, key, `"key":"`+authzReusedKey+`"`, 1)
-	return q, true
-}
-
 // Every idempotent action named in internal/machines is seeded under
 // authzReusedKey, so no route's key-reuse probe is silently a fresh-key probe.
 func TestAuthzIdempotentActionsComplete(t *testing.T) {

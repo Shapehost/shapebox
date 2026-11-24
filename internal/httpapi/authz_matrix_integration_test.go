@@ -484,6 +484,17 @@ func (f *authzFixture) do(t *testing.T, q authzRequest) authzResult {
 	return authzResult{w.Code, strings.TrimSpace(w.Body.String())}
 }
 
+// authzReuseKey returns q with its idempotency key replaced by
+// authzReusedKey, for a mutation whose body carries the matrix key.
+func authzReuseKey(q authzRequest) (authzRequest, bool) {
+	const key = `"key":"authz-matrix"`
+	if !strings.Contains(q.body, key) {
+		return q, false
+	}
+	q.body = strings.Replace(q.body, key, `"key":"`+authzReusedKey+`"`, 1)
+	return q, true
+}
+
 // authzValues are path/body placeholder substitutions for one variant.
 type authzValues struct{ project, machine, id, op string }
 
