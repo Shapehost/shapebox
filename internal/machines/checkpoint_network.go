@@ -47,7 +47,9 @@ func checkpointNetworkSource(ctx context.Context, tx *sql.Tx, c Command) error {
 		return err
 	}
 	var evidence hostruntime.Evidence
-	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.Passed() {
+	// A session never retries an allow probe; only the node's qualification
+	// receipt (checkpointNetworkQualified) may carry a retry record.
+	if json.Unmarshal(raw, &evidence) != nil || !evidence.NetworkRebind || !evidence.Network.Passed() || evidence.Network.AllowRetry != nil {
 		return ErrNoCapacity
 	}
 	return nil

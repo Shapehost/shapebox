@@ -62,6 +62,16 @@ type PersistentNetwork struct {
 	staged                                                          bool
 	namespaceIdentity                                               func() (ObjectIdentity, error)
 	namespaceTableOwned, tapOwned, namespaceUncertain, tapUncertain bool
+	// allowRetry enables the bounded allow-probe retry. Only the
+	// qualification lane's network sets it, and only when the smoke profile
+	// opts in (newProfilePersistentNetwork); sessions and checkpoint resume
+	// keep single-shot probes.
+	allowRetry bool
+	// probeExec and probeSleep replace the guest exec and the retry pause
+	// in tests; nil means poolProbeExec (guestExec for restore-network) and
+	// sleepContext.
+	probeExec  func(context.Context, string, string, []string) ([]byte, error)
+	probeSleep func(context.Context, time.Duration) error
 }
 
 func NewPersistentNetwork(workspace, id, namespace string) (*PersistentNetwork, error) {
@@ -111,6 +121,7 @@ func newProfilePersistentNetwork(p Profile, id, namespace string) (*PersistentNe
 	if e = n.SetLimits(limits); e != nil {
 		return nil, e
 	}
+	n.allowRetry = allowRetryEnabled(p)
 	return n, nil
 }
 
@@ -1202,9 +1213,13 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 		limits := n.claim.Limits
 		result.Limits = &limits
 	}
+	exec, restore := poolProbeExec, guestExec
+	if n.probeExec != nil {
+		exec, restore = n.probeExec, n.probeExec
+	}
 	call := func(id string, args ...string) error {
 		result.FailedStage = id
-		_, e := poolProbeExec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
+		_, e := exec(ctx, vsock, id, append([]string{"/bin/busybox"}, args...))
 		return e
 	}
 	result.FailedStage = "gateway-mac-observation"
@@ -1223,21 +1238,29 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	defer func() {
 		restoreCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		_, e := guestExec(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
+		_, e := restore(restoreCtx, vsock, "restore-network", []string{"/bin/busybox", "sh", "-c", configure + "; /bin/busybox sysctl -q -w net.ipv6.conf.eth0.disable_ipv6=1"})
 		if e != nil {
 			result.FailedStage = "restore-network"
 			err = errors.Join(err, e)
 		}
 	}()
-	for _, probe := range []struct {
-		id     string
-		args   []string
-		passed *bool
-	}{{"dns-allow", []string{"nslookup", "example.com", "1.1.1.1"}, &result.DNS}, {"http-allow", []string{"wget", "-T", "2", "-q", "-O", "/dev/null", "http://example.com"}, &result.HTTP}, {"tcp443-allow", []string{"nc", "-w", "1", "1.1.1.1", "443"}, &result.TCP443}} {
-		if e := call(probe.id, probe.args...); e != nil {
-			return result, e
-		}
-		*probe.passed = true
+	// The allow probes, in order. Only they may retry, and only on an
+	// opted-in qualification network (network_allow_probe.go).
+	sleep := n.probeSleep
+	if sleep == nil {
+		sleep = sleepContext
+	}
+	if e := runAllowProbes(ctx, result, n.claim.ID, n.allowRetry, allowProbeSeams{
+		exec: func(c context.Context, stage string) error {
+			_, e := exec(c, vsock, stage, append([]string{"/bin/busybox"}, poolAllowProbeArgs[stage]...))
+			return e
+		},
+		counters: n.allowProbeCounters,
+		now:      time.Now,
+		sleep:    sleep,
+		report:   allowProbeRetryReport(ctx),
+	}); e != nil {
+		return result, e
 	}
 	negative := func(id, counter string, args ...string) error {
 		before, e := n.net.counters(ctx)
@@ -1300,6 +1323,36 @@ func (n *PersistentNetwork) Probe(ctx context.Context, vsock string) (result *Ne
 	result.Counters["inter_vm_drops"] = interVM
 	result.FailedStage = ""
 	return result, nil
+}
+
+var poolAllowProbeArgs = map[string][]string{
+	"dns-allow":    {"nslookup", "example.com", "1.1.1.1"},
+	"http-allow":   {"wget", "-T", "2", "-q", "-O", "/dev/null", "http://example.com"},
+	"tcp443-allow": {"nc", "-w", "1", "1.1.1.1", "443"},
+}
+
+// allowProbeCounters reads every named counter of both claim tables named
+// acpn_<id12>: the VM-namespace table ("ns/") and the host-namespace table
+// ("host/"). The retry precondition compares the full map.
+func (n *PersistentNetwork) allowProbeCounters(ctx context.Context) (map[string]uint64, error) {
+	out := map[string]uint64{}
+	for _, table := range []struct {
+		prefix string
+		read   func(context.Context, string, string, ...string) ([]byte, error)
+	}{{"ns/", n.net.ns}, {"host/", n.net.run}} {
+		data, e := table.read(ctx, "", "/usr/sbin/nft", "-j", "list", "table", "inet", n.net.table)
+		if e != nil {
+			return nil, e
+		}
+		counters, e := parseNetworkCounters(data)
+		if e != nil {
+			return nil, e
+		}
+		for name, value := range counters {
+			out[table.prefix+name] = value
+		}
+	}
+	return out, nil
 }
 
 // Pin the known namespace TAP destination so a spoof test sends an IP packet
@@ -1369,7 +1422,13 @@ func poolProbeResultError(response guestprotocol.Response) error {
 		return fmt.Errorf("network guest result missing (response_error=%s)", poolDiagnosticText([]byte(response.Error), 256))
 	}
 	if e.ExitCode != 0 || e.TimedOut || e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
-		return fmt.Errorf("network guest execution failed (exit=%d, timed_out=%t, canceled=%t, truncated=%t, stderr=%s)", e.ExitCode, e.TimedOut, e.Canceled, e.Truncated, poolDiagnosticText(e.Stderr, 1024))
+		failure := fmt.Errorf("network guest execution failed (exit=%d, timed_out=%t, canceled=%t, truncated=%t, stderr=%s)", e.ExitCode, e.TimedOut, e.Canceled, e.Truncated, poolDiagnosticText(e.Stderr, 1024))
+		if e.Canceled || e.Truncated || len(e.Stdout)+len(e.Stderr) > 4096 {
+			return failure
+		}
+		// Only a complete, well-formed command failure is typed: it is the
+		// one failure an allow probe may retry.
+		return &allowProbeCommandFailure{ExitCode: e.ExitCode, TimedOut: e.TimedOut, err: failure}
 	}
 	return nil
 }
