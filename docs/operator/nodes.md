@@ -277,7 +277,7 @@ malformed challenge and a malformed acceptance, are fixed only in the release
 after REV_S3. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
-is set), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
+is set; for a malformed acceptance, see the exception below), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
 still stops with exit 77 and `revoked.json` on a revocation, including one
 answered to the qualification request itself. None of these states launches
 new qualification work. A one-shot `node-agent heartbeat` logs the reason line,
@@ -420,8 +420,15 @@ minutes after it).
 The node checks the reply of the result request with the same rule it applies
 to stored progress, before it stores anything, so it is never qualified on
 such a reply: its progress keeps the challenge and the receipt without an
-acceptance, no `valid_until` is set and no new smoke runs. A released control
-plane does not send such a reply, so this line means a control-plane defect,
+acceptance, no `valid_until` is set in its state and no new smoke runs. The
+control plane's own record is separate. If the control plane itself stored the
+acceptance before it sent the bad reply, `vmctl user nodes …` can show the
+node `Ready` (given an approved artifact policy) until that acceptance's
+`valid_until`, 15 minutes after it was accepted, and the control plane may
+place machines on it in that time. A
+re-sent receipt gets the same stored acceptance back and does not extend it,
+so the node then returns to `Validating`. A released control plane does not
+send such a reply, so this line means a control-plane defect,
 or, for `reply undecodable` or `reply over 64 KiB`, something between the node
 and the control plane answering 200 itself. Investigate it there.
 
