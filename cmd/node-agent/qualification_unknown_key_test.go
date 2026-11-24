@@ -103,10 +103,18 @@ func TestRunRecoversUnknownQualificationKeyAcrossRestart(t *testing.T) {
 	pending := "Qualification awaiting explicit recovery (node-agent qualification-recover): qualification recovery pending; explicit recovery required (no challenge retained for the request key)"
 
 	// Start 1: the refused challenge.
-	base := cp.heartbeats.Load()
+	base, challenges0 := cp.heartbeats.Load(), cp.challenges.Load()
 	e, log := runStart(t, cp, func() bool { return cp.heartbeats.Load() >= base+3 }, sigterm)
 	if e != nil || !strings.Contains(log, refused) || strings.Contains(log, "node agent failed") {
 		t.Fatalf("start 1: %v\n%s", e, log)
+	}
+	// Every start-1 heartbeat is followed by its challenge request, and the
+	// last one can reach the control plane after run returned (its bytes
+	// were already sent). Let it land before start 2 counts challenges, or
+	// start 2 is blamed for it. A heartbeat whose challenge was never sent
+	// (stopped in between) ends the wait at the deadline.
+	for deadline := time.Now().Add(2 * time.Second); cp.challenges.Load()-challenges0 < cp.heartbeats.Load()-base && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
 	}
 	key := string(editQualification(t, cp, nil)["key"])
 	// The state an earlier release's unknown-key recovery left behind.
