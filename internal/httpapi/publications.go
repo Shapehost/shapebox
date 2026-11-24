@@ -186,7 +186,7 @@ func (h *Handler) publicationRequest(w http.ResponseWriter, r *http.Request, act
 }
 func isNodePublicationRoute(path string) bool {
 	switch path {
-	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
+	case "/v1/nodes/publication-restores/abort-get", "/v1/nodes/publication-restores/abort-drain", "/v1/nodes/publication-restores/abort-authorize", "/v1/nodes/publication-restores/abort-complete", "/v1/nodes/publication-restores/authorize", "/v1/nodes/publications/next", "/v1/nodes/publications/authorize", "/v1/nodes/publications/complete", "/v1/nodes/publications/released", "/v1/nodes/publications/cancellation-next", "/v1/nodes/publications/cancellation-get", "/v1/nodes/publications/drained", "/v1/nodes/publications/cancellation-released", "/v1/nodes/publications/cancellation-refused", "/v1/nodes/publications/journal-retire", "/v1/nodes/publications/collection-next", "/v1/nodes/publications/collection-page", "/v1/nodes/publications/collection-progress", "/v1/nodes/publications/collection-complete":
 		return true
 	}
 	return false
@@ -318,6 +318,31 @@ func (h *Handler) nodePublicationRequest(w http.ResponseWriter, r *http.Request)
 			machineError(w, e)
 		} else {
 			writeJSON(w, 200, map[string]any{"completion": v, "replayed": replay})
+		}
+	case "/v1/nodes/publications/cancellation-refused":
+		// A typed refusal of a handed-out cancellation the node could not
+		// journal. It is recorded for operators and grants nothing.
+		var in machines.PublicationCancellationRefusalRequest
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, e := h.machines.RefusePublicationCancellation(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"refusal": v})
+		}
+	case "/v1/nodes/publications/journal-retire":
+		// The node frees its journal record only after this confirmation.
+		var in machines.PublicationJournalRetirementRequest
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RetirePublicationJournal(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"retirement": v, "replayed": replay})
 		}
 	case "/v1/nodes/publications/collection-next":
 		// Backend is the destination identity the node is configured with. It

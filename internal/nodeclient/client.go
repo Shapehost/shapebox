@@ -93,37 +93,44 @@ type Client struct {
 	publicationMu             sync.Mutex
 	publicationBackend        publicationBackendSettings
 	publicationMultipartSweep time.Time // guarded by publicationMu
-	publicationRuntime        PublicationRuntime
-	checkpointMu              sync.Mutex
-	checkpointRuntime         CheckpointRuntime
-	snapshotMu                sync.Mutex
-	runtimeSnapshot           RuntimeSnapshot
-	runtimeSnapshotLookup     RuntimeSnapshotLookup
-	desktopHelpers            DesktopHelpers
-	previewHelpers            PreviewHelpers
-	fileStreamHelpers         FileStreamHelpers
-	runtimePTY                RuntimePTY
-	runtimePTYDiscovery       RuntimePTYDiscovery
-	fileMu                    sync.Mutex
-	runtimeFile               RuntimeFile
-	execMu                    sync.Mutex
-	execJobMu                 sync.Mutex
-	runtimeExecJob            RuntimeExecJob
-	runtimeExecRetirement     RuntimeExecRetirement
-	runtimeExec               RuntimeExec
-	lifecycleCursor           string
-	lifecyclePriorityCursor   string
-	runtimeAuthorizedStop     RuntimeAuthorizedStop
-	runtimeLookup             RuntimeLookup
-	runtimeDelete             RuntimeDelete
-	runtimeStart              RuntimeStart
-	runtimeInspect            RuntimeOperation
-	runtimeStop               RuntimeOperation
-	generationProbe           GenerationProbe
-	qualificationSmoke        QualificationSmoke
-	qualificationLookup       QualificationLookup
-	qualificationFence        QualificationFence
-	helperProbe               HelperProbe
+	// publicationRetireRefused remembers, per publication, when the control
+	// plane last refused to retire its journal record (guarded by
+	// publicationMu). It only spaces out retries; it is never authority.
+	publicationRetireRefused map[string]time.Time
+	// publicationJournalFault is a test seam called at each durable boundary
+	// of journal retirement; nil in production.
+	publicationJournalFault func(point, publicationID string) error
+	publicationRuntime      PublicationRuntime
+	checkpointMu            sync.Mutex
+	checkpointRuntime       CheckpointRuntime
+	snapshotMu              sync.Mutex
+	runtimeSnapshot         RuntimeSnapshot
+	runtimeSnapshotLookup   RuntimeSnapshotLookup
+	desktopHelpers          DesktopHelpers
+	previewHelpers          PreviewHelpers
+	fileStreamHelpers       FileStreamHelpers
+	runtimePTY              RuntimePTY
+	runtimePTYDiscovery     RuntimePTYDiscovery
+	fileMu                  sync.Mutex
+	runtimeFile             RuntimeFile
+	execMu                  sync.Mutex
+	execJobMu               sync.Mutex
+	runtimeExecJob          RuntimeExecJob
+	runtimeExecRetirement   RuntimeExecRetirement
+	runtimeExec             RuntimeExec
+	lifecycleCursor         string
+	lifecyclePriorityCursor string
+	runtimeAuthorizedStop   RuntimeAuthorizedStop
+	runtimeLookup           RuntimeLookup
+	runtimeDelete           RuntimeDelete
+	runtimeStart            RuntimeStart
+	runtimeInspect          RuntimeOperation
+	runtimeStop             RuntimeOperation
+	generationProbe         GenerationProbe
+	qualificationSmoke      QualificationSmoke
+	qualificationLookup     QualificationLookup
+	qualificationFence      QualificationFence
+	helperProbe             HelperProbe
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,

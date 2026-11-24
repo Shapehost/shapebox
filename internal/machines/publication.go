@@ -55,6 +55,9 @@ type SnapshotPublication struct {
 	CreatedAt             time.Time                      `json:"created_at"`
 	CanceledAt            *time.Time                     `json:"canceled_at,omitempty"`
 	CancelOperationID     string                         `json:"cancel_operation_id,omitempty"`
+	// CancellationRefusal is set by GetPublication while the node refuses to
+	// journal this publication's cancellation (for example node_journal_full).
+	CancellationRefusal *PublicationCancellationRefusal `json:"cancellation_refusal,omitempty"`
 }
 
 const publicationColumns = `id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,created_at,canceled_at,COALESCE(cancel_operation_id,''),manifest_version,manifest_format,encoder_profile`
@@ -170,6 +173,11 @@ func (s *Store) GetPublication(ctx context.Context, actor, project, id string) (
 	}
 	if e != nil {
 		return empty, e
+	}
+	if p.State == "canceling" {
+		if p.CancellationRefusal, e = publicationCancellationRefusal(ctx, tx, p.ID); e != nil {
+			return empty, e
+		}
 	}
 	return p, tx.Commit()
 }

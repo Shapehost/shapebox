@@ -63,6 +63,48 @@ func fillPublicationJournal(t *testing.T, c *Client) {
 	}
 }
 
+// unshrinkableJournal answers the retention requests of a full journal whose
+// records the control plane will not retire (for example: it has no settled
+// outcome for them), so the journal stays full. It reports whether it served.
+func unshrinkableJournal(w http.ResponseWriter, r *http.Request) bool {
+	switch r.URL.Path {
+	case "/v1/nodes/publications/journal-retire":
+		http.Error(w, "unsettled", 409)
+	case "/v1/nodes/publications/cancellation-refused":
+		var in machines.PublicationCancellationRefusalRequest
+		if json.NewDecoder(r.Body).Decode(&in) != nil {
+			http.Error(w, "bad", 400)
+			return true
+		}
+		now := time.Now().UTC()
+		json.NewEncoder(w).Encode(map[string]any{"refusal": machines.PublicationCancellationRefusal{PublicationID: in.Cancellation.Command.PublicationID, CancelOperationID: in.Cancellation.CancelOperationID, Reason: in.Reason, JournalRecords: in.JournalRecords, Refusals: 1, FirstRefusedAt: now, LastRefusedAt: now}})
+	default:
+		return false
+	}
+	return true
+}
+
+// onlyRetirementRefused accepts a poll whose only failure is the typed
+// retirement refusal of unshrinkableJournal.
+func onlyRetirementRefused(e error) bool {
+	if e == nil {
+		return true
+	}
+	if !errors.Is(e, errPublicationRetirementRefused) {
+		return false
+	}
+	joined, ok := e.(interface{ Unwrap() []error })
+	if !ok {
+		return true
+	}
+	for _, part := range joined.Unwrap() {
+		if part != nil && !onlyRetirementRefused(part) {
+			return false
+		}
+	}
+	return true
+}
+
 // fullJournalCollection publishes one target into a test backend and returns
 // the control-plane collection that deletes it.
 func fullJournalCollection(t *testing.T) (*collectingTestBackend, machines.PublicationBackend, machines.PublicationCollection) {
@@ -95,7 +137,7 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 	var completed []machines.PublicationCollectionResult
 	var nexts atomic.Int32
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cp.serve(w, r) {
+		if cp.serve(w, r) || unshrinkableJournal(w, r) {
 			return
 		}
 		switch r.URL.Path {
@@ -131,7 +173,7 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 		t.Fatal(e)
 	}
 	fillPublicationJournal(t, c)
-	if e := c.ReconcilePublications(context.Background()); e != nil {
+	if e := c.ReconcilePublications(context.Background()); !onlyRetirementRefused(e) {
 		t.Fatal("collection with a full journal", e)
 	}
 	mu.Lock()
@@ -147,7 +189,7 @@ func TestPublicationCollectionRunsWhenJournalIsFull(t *testing.T) {
 	cp.mu.Lock()
 	cp.collection = nil
 	cp.mu.Unlock()
-	if e := c.ReconcilePublications(context.Background()); e != nil {
+	if e := c.ReconcilePublications(context.Background()); !onlyRetirementRefused(e) {
 		t.Fatal(e)
 	}
 	if backend.multipart.Load() != 1 {
@@ -171,7 +213,7 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
 	var completed atomic.Int32
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cp.serve(w, r) {
+		if cp.serve(w, r) || unshrinkableJournal(w, r) {
 			return
 		}
 		switch r.URL.Path {
@@ -224,7 +266,7 @@ func TestPublicationFullJournalRefusalKeepsCollectionError(t *testing.T) {
 	command.PublicationID, command.OperationID = strings.Repeat("9", 32), strings.Repeat("8", 32)
 	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
 	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if cp.serve(w, r) {
+		if cp.serve(w, r) || unshrinkableJournal(w, r) {
 			return
 		}
 		if r.URL.Path == "/v1/nodes/publications/cancellation-next" {
