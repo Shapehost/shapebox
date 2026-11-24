@@ -186,6 +186,72 @@ rotates immediately. The old identity overlaps for at most five minutes and is
 retired on acknowledgement. Node ID, generation, assignments and holds are
 preserved. An agent outside the overlap or expiry window fails closed.
 
+## Control-plane qualification history
+
+Each qualification renewal is one `node_qualifications` row, about 100 a day
+per node. Up to `REV_S3` nothing removes them, and at 1,024 rows the control
+plane refuses every new challenge, so a node stays `Validating` for good about
+10.3 days after its first challenge
+([design](../cp-qualification-row-retention.md)).
+
+From the release after `REV_S3` (migration `0069`), every new challenge first
+prunes the node's superseded rows, in the same transaction and under the same
+node lock (`internal/enrollment/qualification_retention.go`). A row is removed
+only if all of these hold:
+- it is not the node's current qualification (`nodes.qualification_id`);
+- it is not among the node's 40 newest rows (the node holds only its newest
+  request key, and `observe-qualification.sh` reads the newest 40);
+- it is settled: accepted, or unaccepted and expired;
+- its newest timestamp is more than 24 h old;
+- it is not retired;
+- it is not the newest accepted row of its generation and `host_generation`.
+  Restart, reboot ownership, transition preparation and the multi-generation
+  generation set therefore read the same answer as before.
+
+One challenge removes at most 64 rows, oldest first, so the node lock (which
+admission takes with `SKIP LOCKED`) is held briefly. In steady state a node
+keeps about 100–140 rows. After an upgrade, a node with a long history loses
+64 rows per challenge until it reaches that level; a node already at 1,024 rows
+qualifies again at its next challenge.
+
+Each removed row moves into `node_qualification_tombstones`, with every field
+except the receipt body. The database refuses a row removed without its exact
+tombstone, any change to a tombstone (`TRUNCATE` included) and any new or
+renamed row with a tombstoned key or ID. It also keeps the keep-rules that
+protect a reader, whatever code path deletes: it refuses to remove a retired
+row, an unsettled row or one under 24 h old, and the newest accepted row of a
+generation and `host_generation`. A pruned key is refused like an expired one (409 `unavailable`, or 409
+`conflict` for an earlier epoch), so it never gets a new challenge. Its status
+reply (`/v1/nodes/qualification/status`) is `found: false` with the tombstone
+under `pruned`, not a plain absence.
+
+Two limits remain, each with its own 409 code:
+- `qualification_history_full`: the node has 1,024 live rows. Pruning keeps a
+  node far below this; reaching it needs hundreds of generation anchors or
+  retired rows.
+- `qualification_rate_limited`: the node was issued 256 challenges in the last
+  24 h. Normal renewal issues about 100. A node that requalifies on every loop
+  (for example a sustained `linux_smoke_current=false`) reaches it in a few
+  hours and then waits for the window.
+
+Both are ordinary refusals for the agent: it logs `qualification challenge
+refused by control plane (HTTP 409)` and repeats the same key at each
+heartbeat. The code is only in the control plane's reply. To see the node's
+history:
+
+```sql
+SELECT count(*) AS live, count(*) FILTER (WHERE issued_at > now() - interval '24 hours') AS last_24h FROM node_qualifications WHERE node_id = '<node>';
+SELECT count(*) AS pruned, max(removed_at) AS last_prune FROM node_qualification_tombstones WHERE node_id = '<node>';
+```
+
+**The node agent's own archive.** The node-side archive retention of the same
+release prunes the agent's `qualification-history` too, and a full history is
+a deferral, not an exit ([a full node-local qualification
+history](#a-full-node-local-qualification-history)). Run both sides from the
+same release. Nodes on `REV_S3` keep the node-age limits in the
+[M5 runbook](../runbooks/m5-lab02-installed-transition.md#rev_s3-time-bound)
+and the [soak runbook](../runbooks/soak.md).
+
 ## Qualification awaiting explicit recovery
 
 `node-agent run` renews the node's Linux qualification about every 15 minutes.
@@ -316,9 +382,13 @@ This covers every 4xx except 401, 403 and 429. 429 and 5xx stay retryable, and
 401 and 403 (identity) stay fatal. The control plane's answers
 (`internal/enrollment/qualification.go`) are:
 - 409 `unavailable`: the node's last heartbeat is stale or reported no
-  generation; the request key's challenge expired or was retired; another
-  unexpired challenge is pending for this epoch; the node already has 1,024
-  challenges; or the result is outside the challenge's time bounds.
+  generation; the request key's challenge expired, was retired or was pruned;
+  another unexpired challenge is pending for this epoch; up to `REV_S3`, the
+  node already has 1,024 challenges; or the result is outside the challenge's
+  time bounds.
+- 409 `qualification_history_full` and `qualification_rate_limited` (from the
+  release after `REV_S3`): see
+  [Control-plane qualification history](#control-plane-qualification-history).
 - 409 `conflict`: the generation or epoch changed, or a different receipt was
   already accepted for this challenge.
 - 400 `invalid_request`: for a result, the control plane does not accept the
@@ -334,7 +404,8 @@ and the node then waits in the expired-challenge state above, so
 `qualification-recover` retires it.
 
 For a challenge that keeps being refused, first check whether the control plane
-has a `node_qualifications` row for this node with the agent's request key.
+has a `node_qualifications` row for this node with the agent's request key
+(from the release after `REV_S3`, also look in `node_qualification_tombstones`).
 The key is `.qualification.key` in the agent's `identity.json`. That file also
 holds the node's private key, so print only this field, for example with
 `jq -r .qualification.key`.
@@ -342,8 +413,10 @@ holds the node's private key, so print only this field, for example with
   then expired or was retired. Stop the unit and run `qualification-recover` as
   above. It retires that challenge, and the next start qualifies with a new
   key.
-- **No row exists.** Causes are the 1,024-challenge cap, a stale heartbeat,
-  another pending challenge or a generation conflict. Fix the control-plane
+- **No row exists.** Causes are the 1,024-challenge cap (from the release after
+  `REV_S3`, `qualification_history_full`), the daily challenge rate
+  (`qualification_rate_limited`), a stale heartbeat, another pending challenge
+  or a generation conflict. Fix the control-plane
   cause, for example with retention below the cap. The next heartbeat then
   gets a challenge for the same key, and the agent goes on by itself.
   Recovery has nothing to retire here. From the release after REV_S3, if you
@@ -379,8 +452,14 @@ holds the node's private key, so print only this field, for example with
   retained for the request key)`. Stop the unit, run `qualification-recover`
   once (it gives the result above), and start the unit.
 - **No row exists, but `.qualification.challenge` is set.** The control plane
-  issued that challenge and never deletes these rows, so this means a
-  different or restored control-plane database. From the release after
+  issued that challenge. Up to `REV_S3` it never deletes these rows, so this
+  means a different or restored control-plane database. From the release
+  after `REV_S3`, first look for the key in `node_qualification_tombstones`:
+  a tombstone means the control plane pruned that settled challenge, and the
+  node's state directory was restored or rolled back (the control plane keeps
+  a node's 40 newest rows, and a node holds only its newest key). The status
+  reply then carries `pruned`, which this agent does not read yet, so it still
+  prints the message below. From the release after
   REV_S3, recovery refuses it with `qualification recovery refused: control
   plane has no record of retained challenge <ID>; progress and recovery marker
   retained; control-plane inspection required`. It retires, archives and

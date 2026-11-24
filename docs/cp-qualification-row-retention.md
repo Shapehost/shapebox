@@ -1,10 +1,14 @@
 # CP qualification row retention (`node_qualifications` 1,024 cap)
 
-**Status:** investigation and design proposal. No code change. It answers the
-claim in #627 ("This should be verified and tracked separately"). Read at
+**Status:** investigation and design proposal (#628). It answers the claim
+in #627 ("This should be verified and tracked separately"). Read at
 `0996befc` (`codex/network-retention-integration`). Where `REV_S3`
-`3cadf7d1` differs, this doc says so. No lab access and no PG run was used.
-Everything below comes from reading the code.
+`3cadf7d1` differs, this doc says so. No lab access and no PG run was used for
+§1–§6. Everything there comes from reading the code. **A.1 (the control-plane
+part) is implemented for the release after `REV_S3`**, migration `0069`; see
+[Implementation of A.1](#implementation-of-a1) (#632). A.2 (the node-side
+archive) is implemented too, in [Implementation of A.2](#implementation-of-a2)
+(#633). The two ship in the same release (§3).
 
 **Line numbers at `REV_S3`.** `internal/enrollment/qualification.go`,
 `internal/httpapi/nodes.go` and `migrations/` are the same at `3cadf7d1`.
@@ -388,6 +392,121 @@ the tombstone insert, not a scan of the whole history.
 - A.1 and A.2 **must ship together** (§3).
 - They must land before M7-04's soak or any install meant to run longer than
   about 9 days.
+
+## Implementation of A.1
+
+Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
+(no re-freeze). Source: `internal/enrollment/qualification_retention.go`,
+`Challenge` in `internal/enrollment/qualification.go`, migration
+`migrations/0069_qualification_row_retention.sql`.
+
+- **Where.** `Challenge` runs the prune after the idempotent key lookup and
+  the tombstone lookup, before the count, in its own transaction under
+  `lockIdentity`'s `nodes` row lock. One statement selects at most 64 victims
+  oldest first (`ORDER BY issued_at, id LIMIT 64`), deletes them and inserts
+  their tombstones. Every refusal after it (pending, cap, rate) rolls the prune
+  back with the transaction, so the prune commits only with the new row.
+- **Rules** as in A.1, with these details:
+  - rule 2: the boundary is the node's 41st newest row by `(issued_at, id)`,
+    read through a new `(node_id, issued_at, id)` index; with 40 rows or fewer
+    nothing is pruned;
+  - rule 4: the newest of `expires_at`, `accepted_at` and `valid_until` (rule 6
+    excludes retired rows, so `retired_at` is never the newest);
+  - rule 5: a row is kept unless a newer accepted row of the node has the same
+    `generation_sha256` and an equal `receipt->'host_generation'`, newer in
+    `restart_generation.go`'s order (`accepted_at DESC, id`). The newest row of
+    each pair never has a newer one. The subquery reads the snapshot before the
+    delete, so removing several rows of one pair keeps its newest;
+  - rule 3 is implied by rule 4 (an unexpired row's `expires_at` is in the
+    future), and rule 1 by rule 5 in normal operation (acceptance always moves
+    the current pointer to the newest accepted row). Both are kept explicitly:
+    rule 1 because a current row that is not an anchor would otherwise fail
+    the challenge through the `nodes` FK.
+- **Tombstones.** `node_qualification_tombstones` holds every column except
+  `receipt` (and `retirement_key`, always null for a pruned row), plus
+  `removed_at`, with `UNIQUE(node_id, request_key)` and `UNIQUE(node_id, id)`.
+  The database adds three guards: a new row, or a row renamed by `UPDATE`,
+  with a tombstoned key or ID is refused (`node_qualification_key_tombstoned`);
+  a deleted row must have its exact tombstone at commit, must not be retired,
+  must be more than 24 h past its newest timestamp (so settled) and must not
+  be an anchor (deferred constraint trigger
+  `node_qualification_tombstone_required`; review of #632: the keep-rules a
+  reader depends on hold for every code path, not only for `Challenge`'s
+  statement); tombstones are immutable, `TRUNCATE` included
+  (`node_qualification_tombstone_immutable`). Rule 2 (the 40 newest) is kept
+  only by `Challenge`: it protects diagnosis, not a reader's answer, and the
+  current row is kept by the `nodes` FK. The table is node scoped and is
+  classified as reboot-fence exempt.
+- **Replay and status.** A tombstoned key answers like an expired one:
+  `ErrUnavailable`, or `ErrConflict` when its epoch or generation is not the
+  current one. `QualificationStatus` answers `found: false` with the tombstone
+  under `pruned`. `RetireQualification` and `AcceptQualification` of a pruned
+  challenge answer `ErrUnavailable`, as before for a missing row (an accept
+  replay of a pruned challenge was already refused as expired).
+- **Node side.** An agent without A.2 (`REV_S3` included) decodes status
+  replies without `DisallowUnknownFields`, so it reads `pruned` as a plain
+  `found: false`: key-only progress takes the unknown-key path, and a retained
+  challenge the record-missing refusal (progress and marker kept), whose
+  message names another or restored database. Both 409 codes are an ordinary
+  deferred refusal for it. A node holds a pruned key only with a restored or
+  rolled-back state directory, since the CP keeps the 40 newest rows. The A.2
+  agent reads `pruned` and both codes typed
+  ([Implementation of A.2](#implementation-of-a2)). `internal/nodeclient`
+  keeps a test of the older plain decoding.
+- **Limits.** `count >= 1024` live rows answers 409
+  `qualification_history_full` (`ErrQualificationHistoryFull`). 256 challenges
+  in a rolling 24 h answer 409 `qualification_rate_limited`
+  (`ErrQualificationRateLimited`). The rate counts live rows only: a row issued
+  within 24 h cannot have been pruned, because its `expires_at` is later still.
+  Order: pending (`unavailable`), cap, rate. A replay of an issued key is
+  answered before all three.
+- **Readers.** Restart (`restart_generation.go:26`), reboot ownership
+  (`reboot_ownership.go:49`), transition preparation
+  (`checkpoint_transition_preparation.go:140`), the multi-generation
+  `DISTINCT` set, recovery status, `observe-qualification.sh:591` (40 newest)
+  and `:593` (pending) are checked in PG against a ledger of every issued
+  challenge (below). Every other reader joins only the current row. G8
+  (`m5_continuity.py`) reads no CP row. `observe-terminal.sh:81` reads the rows
+  issued within a window and is run during that window; a window older than
+  24 h and outside the 40 newest now shows fewer rows. Backup and restore are
+  generic over tables, and `pg_restore` creates the triggers after the data.
+- **Migration number.** `0069` was the next free number at `459a5eef`.
+  [The deleted-owner registration design](reboot-deleted-owner-registration.md#34-migration-one-next-free-number-0069-at-this-base)
+  planned its migration as `0069` too, without a reservation. Whichever merges
+  second renumbers. Here that means renaming the file, its `//go:embed` line
+  and plan entry in `migrations/migrate.go` (version and `SHA256` constant), and
+  the `[:68]` prefix in `migrations/qualification_retention_integration_test.go`.
+- **Tests.** PG (`-tags integration`): an 11.5-day virtual history of 1,150
+  challenges through generations A→B→A→C, unaccepted expiries and a
+  retirement, checking every keep-rule and reader every 100 renewals, then
+  replaying all 1,046 pruned keys (refused, no new row) and reading their
+  status; the upgrade case (1,024 old rows: 64 pruned in 75 ms on the lab
+  host, oldest first, a legacy `host_generation` kept as its own anchor);
+  atomicity with an injected `INSERT` failure and with a pending refusal;
+  8 concurrent challenges with distinct keys and with one key; admission's
+  `FOR UPDATE SKIP LOCKED` skipping the node while a challenge holds or waits
+  for the lock, and locking it between challenges; both typed limits; the
+  database guards; the current-row rule; a version-68 upgrade with 1,100 rows
+  that changes nothing. Mutations: 19 of 20 killed (each rule, the batch
+  bound and order, the tombstone lookup and its epoch check, the prune itself
+  and its place before the count, both typed limits and the rate window, the
+  status tombstone, the HTTP code, two database guards). The survivor removes
+  rule 3, which rule 4 implies.
+
+**Residual (review of #632): anchors are never pruned.** The host generation
+includes `boot_id` and the delegated cgroup's `cgroup_inode`, so every host
+reboot and every helper unit restart starts a new generation. Its first
+accepted row is a new anchor, kept forever. At 1,024 live rows the node is
+refused with `qualification_history_full` for good. Anchors and retired rows
+are never pruned, so there is no product path out except re-enrolling. That
+takes years at normal restart rates (a few anchors a week), but only about
+40 days for a helper that restarts every hour and requalifies each time. A
+later change should retire anchors that no reader can still need: no machine
+launched on that generation, and no open reboot or transition record for that
+boot. It needs its own design. Until then, `qualification_history_full` is
+the operator's signal, and the count query in
+[nodes](operator/nodes.md#control-plane-qualification-history) shows how close
+a node is.
 
 ## Open questions for the reviewer
 

@@ -144,6 +144,19 @@ in-place rollback exists.
 Development Compose is not an upgrade path. Its initializer refuses existing
 volumes ([Compose](../control-plane-compose.md)).
 
+Migration `0069` (qualification row retention, the release after `REV_S3`)
+adds the `node_qualification_tombstones` table, two indexes on
+`node_qualifications` and four triggers. It
+removes and rewrites nothing: each node's first challenges afterwards prune its
+old rows, 64 per challenge, so a node at the old 1,024-row cap qualifies again
+at its next challenge
+([nodes](nodes.md#control-plane-qualification-history)). An older control
+plane cannot start against the upgraded database (as for every migration), and
+a restore of an older backup brings the pruned rows back without their
+tombstones. Install it together with the node-side archive retention of the
+same release (see "Qualification history retention ships as one release on
+both sides" above).
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
