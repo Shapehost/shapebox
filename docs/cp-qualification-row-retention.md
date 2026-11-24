@@ -528,6 +528,11 @@ fatally. A record that differs in any other way is still the collision.
   - the new record is absent or byte-exact;
   - progress is unchanged;
   - the next start completes the renewal and leaves no staged file.
+- **Completion crash matrix (review, #633):** the 11 operations that
+  complete a half-written `REV_S3` record (5 prunes, the directory fsync, and
+  the staged write, fsync, `rename` and directory fsync), stopped the same
+  way: 44 cases. The key's record is always either the original prefix or
+  the whole record, never anything else, and the next start completes it.
 - **Long run:** 1,150 renewals, one every 867.5 s simulated (11.5 days):
   - two generation changes, a 5-cycle refused stretch and 3 restarts;
   - the node never leaves the heartbeat path;
@@ -561,3 +566,17 @@ fatally. A record that differs in any other way is still the collision.
   Five of them (the keep-newest rule, the directory fsync, in-place publish,
   no staged fsync, staged leftovers) are killed first by the crash matrix's
   exact operation trace.
+- **Review (#633):** 15 further mutations, all killed. Three survived the
+  author's tests and now have tests: removing a staging-prefixed entry that is
+  not this agent's staged file (a symlink, a `0644` file, a directory, a
+  FIFO); removing a `0600` entry with a record's name that is not a regular
+  file (a FIFO, a directory); and accepting a tombstone with no issue time.
+  Key-only progress now meets 9 invalid or contradicting replies (each
+  tombstone field alone, `found: true` with `pruned`, `pruned` with
+  `retired_at`), and none archives or clears anything. Skipping the staged
+  fsync of a completion is killed by the completion matrix on its content
+  check, not only by the trace. The whole-`run` test aged its 1,024 records
+  one by one while the agent heartbeated every 20 ms, so an archive could run
+  on a partly aged history and prune fewer than 64 (3 of 15 `-race` runs
+  failed). It now ages them while the fake control plane holds every request
+  (30 of 30 pass).

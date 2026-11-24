@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -279,21 +280,67 @@ func TestQualificationHistoryPruneKeepRules(t *testing.T) {
 		if e := os.Symlink(filepath.Join(dir, "notes.txt"), filepath.Join(dir, historyKey(104)+".json")); e != nil {
 			t.Fatal(e)
 		}
+		// A 0600 entry with a record's name that is not a regular file.
+		if e := syscall.Mkfifo(filepath.Join(dir, historyKey(105)+".json"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Mkdir(filepath.Join(dir, historyKey(106)+".json"), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Chmod(filepath.Join(dir, historyKey(106)+".json"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		// Entries with the staging prefix that are not this agent's staged
+		// files: a symlink, a 0644 file, an empty directory and a 0600 FIFO.
+		// They are kept and counted like any foreign entry.
+		if e := os.Symlink(filepath.Join(dir, "notes.txt"), filepath.Join(dir, qualificationArchiveStaging+"link")); e != nil {
+			t.Fatal(e)
+		}
+		writeHistoryRecord(t, dir, qualificationArchiveStaging+"wide", record, old)
+		if e := os.Chmod(filepath.Join(dir, qualificationArchiveStaging+"wide"), 0644); e != nil {
+			t.Fatal(e)
+		}
+		if e := os.Mkdir(filepath.Join(dir, qualificationArchiveStaging+"dir"), 0700); e != nil {
+			t.Fatal(e)
+		}
+		if e := syscall.Mkfifo(filepath.Join(dir, qualificationArchiveStaging+"fifo"), 0600); e != nil {
+			t.Fatal(e)
+		}
+		foreignStaged := []string{"link", "wide", "dir", "fifo"}
 		writeHistoryRecord(t, dir, qualificationArchiveStaging+"0011223344556677", record, now)
 		writeHistoryRecord(t, dir, qualificationArchiveStaging+"8899aabbccddeeff", nil, old)
 		count, e := pruneQualificationHistory(dir, now, "", "")
 		if e != nil {
 			t.Fatal(e)
 		}
-		left := historyFiles(t, dir)
+		entries, e := os.ReadDir(dir)
+		if e != nil {
+			t.Fatal(e)
+		}
+		left := map[string]bool{}
+		for _, entry := range entries {
+			left[entry.Name()] = true
+		}
+		for _, n := range foreignStaged {
+			if !left[qualificationArchiveStaging+n] {
+				t.Fatal("foreign staged entry removed", n)
+			}
+			delete(left, qualificationArchiveStaging+n)
+		}
 		for name := range left {
 			if strings.HasPrefix(name, qualificationArchiveStaging) {
 				t.Fatal("staged file kept", name)
 			}
 		}
-		// 20 young records and 6 foreign entries, all kept and counted.
-		if count != 26 || len(left) != 26 {
-			t.Fatal("foreign entries", count, len(left))
+		for _, i := range []int{105, 106} {
+			if !left[historyKey(i)+".json"] {
+				t.Fatal("non-regular entry removed", i)
+			}
+		}
+		// 20 young records, 8 foreign entries and 4 foreign staged
+		// entries, all kept and counted.
+		if count != 32 || len(entries) != 32 {
+			t.Fatal("foreign entries", count, len(entries))
 		}
 	})
 }

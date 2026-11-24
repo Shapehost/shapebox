@@ -228,19 +228,42 @@ func TestRecoveryOfPrunedKeyOnlyProgress(t *testing.T) {
 	if p := c.state.Qualification; p == nil || p.Key == key || p.Accepted == nil {
 		t.Fatal("not qualified with a new key")
 	}
-	// An invalid tombstone keeps the unknown-key progress and its marker.
+	// An invalid or contradicting reply keeps the unknown-key progress and
+	// its marker, and archives and clears nothing: key-only progress has no
+	// challenge to compare the tombstone with, so each field is checked on
+	// its own before anything changes (#629's rule).
 	f2, c2, key2 := newUnknownKeyFixture(t)
 	defer func() { c2.Close() }()
-	f2.cp.mu.Lock()
-	f2.cp.statusBody = prunedBody(strings.Repeat("8", 32), 0, f2.g.SHA256, time.Now())
-	f2.cp.mu.Unlock()
-	if e := c2.RecoverQualification(context.Background()); !QualificationStatusInvalid(e) || !strings.Contains(e.Error(), statusPrunedInvalid) {
-		t.Fatal("invalid tombstone", e)
-	}
-	if p := c2.state.Qualification; p == nil || p.Key != key2 || p.RetirementKey == "" {
-		t.Fatal("progress changed")
-	}
-	if _, e := os.Stat(filepath.Join(f2.cfg.StateDirectory, "qualification-history")); !os.IsNotExist(e) {
-		t.Fatal("archived", e)
+	id, at := strings.Repeat("8", 32), time.Now().Add(-49*time.Hour)
+	for name, c3 := range map[string]struct {
+		body    string
+		invalid string
+	}{
+		"epoch 0":             {body: prunedBody(id, 0, f2.g.SHA256, at), invalid: statusPrunedInvalid},
+		"other generation":    {body: prunedBody(id, 1, strings.Repeat("f", 64), at), invalid: statusPrunedInvalid},
+		"invalid challenge":   {body: prunedBody("XYZ", 1, f2.g.SHA256, at), invalid: statusPrunedInvalid},
+		"upper-case ID":       {body: prunedBody(strings.ToUpper(strings.Repeat("ab", 16)), 1, f2.g.SHA256, at), invalid: statusPrunedInvalid},
+		"zero issue time":     {body: `{"found":false,"pruned":{"challenge_id":"` + id + `","epoch":1,"generation_sha256":"` + f2.g.SHA256 + `","issued_at":"0001-01-01T00:00:00Z"}}`, invalid: statusPrunedInvalid},
+		"missing issue time":  {body: `{"found":false,"pruned":{"challenge_id":"` + id + `","epoch":1,"generation_sha256":"` + f2.g.SHA256 + `"}}`, invalid: statusPrunedInvalid},
+		"empty tombstone":     {body: `{"found":false,"pruned":{}}`, invalid: statusPrunedInvalid},
+		"found and pruned":    {body: strings.Replace(prunedBody(id, 1, f2.g.SHA256, at), `"found":false`, `"found":true`, 1)},
+		"pruned with retired": {body: strings.Replace(prunedBody(id, 1, f2.g.SHA256, at), `"found":false`, `"found":false,"retired_at":"`+at.UTC().Format(time.RFC3339Nano)+`"`, 1)},
+	} {
+		f2.cp.mu.Lock()
+		f2.cp.statusBody = c3.body
+		f2.cp.mu.Unlock()
+		e := c2.RecoverQualification(context.Background())
+		if QualificationKeyPruned(e) || QualificationKeyUnknown(e) || (c3.invalid != "" && (!QualificationStatusInvalid(e) || !strings.Contains(e.Error(), c3.invalid))) || (c3.invalid == "" && !errors.Is(e, errInvalidQualificationStatus)) {
+			t.Fatal(name, e)
+		}
+		if p := c2.state.Qualification; p == nil || p.Key != key2 || p.RetirementKey == "" {
+			t.Fatal(name, "progress changed")
+		}
+		if b := readStateFile(t, f2.cfg); !strings.Contains(string(b), key2) {
+			t.Fatal(name, "progress not persisted")
+		}
+		if _, e := os.Stat(filepath.Join(f2.cfg.StateDirectory, "qualification-history")); !os.IsNotExist(e) {
+			t.Fatal(name, "archived", e)
+		}
 	}
 }

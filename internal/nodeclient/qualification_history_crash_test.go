@@ -287,3 +287,137 @@ func stateQualification(t *testing.T, stateDirectory string) []byte {
 	}
 	return s["qualification"]
 }
+
+// TestQualificationHistoryCompletionCrashMatrix stops the completion of a
+// record a REV_S3 agent left incomplete (5 records pruned, then the whole
+// record staged, fsynced and renamed over the prefix, and the directory
+// fsynced) at every operation, before and after it ran, as a process death
+// and as a power loss. Every case leaves each old record unchanged or gone
+// and the key's record either the original prefix or the whole record, never
+// anything else, with progress unchanged; the next start then completes it
+// byte for byte and qualifies, with no staged file left.
+func TestQualificationHistoryCompletionCrashMatrix(t *testing.T) {
+	f := newHistoryFixture(t)
+	node, g := f.cp.node, f.g
+	// 20 records over 24 h old; with the young prefix among the newest 16,
+	// 5 are prunable.
+	old := fillHistory(t, f.cfg, node, g.SHA256, 20, 25*time.Hour)
+	dir := historyDir(f.cfg)
+	p := f.c.state.Qualification
+	want := expectedArchive(t, node, p, "accepted_renewal")
+	prefix := append([]byte(nil), want[:len(want)/2]...)
+	writeHistoryRecord(t, dir, p.Key+".json", prefix, time.Now().Add(-time.Minute))
+	f.c.Close()
+	f.c = nil
+	baseQualification := stateQualification(t, f.cfg.StateDirectory)
+	base := f.cfg.StateDirectory
+
+	open := func(cfg Config) *Client {
+		return qualificationTestClient(t, cfg, func() hostruntime.GenerationObservation { return g }, func(_ context.Context, _, id string) (hostruntime.Receipt, error) {
+			f.cp.mu.Lock()
+			defer f.cp.mu.Unlock()
+			return testQualificationReceipt(f.cp.issued[len(f.cp.issued)-1], g), nil
+		}, nil)
+	}
+	fresh := func(name string) Config {
+		cfg := f.cfg
+		cfg.StateDirectory = filepath.Join(t.TempDir(), name)
+		copyStateDirectory(t, base, cfg.StateDirectory)
+		return cfg
+	}
+	t.Cleanup(func() { qualificationArchiveHook = nil })
+
+	var kinds []string
+	cfg := fresh("trace")
+	c := open(cfg)
+	qualificationArchiveHook = func(op qualificationArchiveOp) error {
+		if !op.Done {
+			kinds = append(kinds, op.Kind)
+		}
+		return nil
+	}
+	if e := c.Heartbeat(context.Background()); e != nil {
+		t.Fatal("trace", e)
+	}
+	qualificationArchiveHook = nil
+	c.Close()
+	if got := strings.Join(kinds, ","); got != strings.Repeat("unlink,", 5)+"dirfsync,create,write,fsync,rename,dirfsync" {
+		t.Fatal("operations", got)
+	}
+
+	cases := 0
+	for i := range kinds {
+		for _, after := range []bool{false, true} {
+			for _, power := range []bool{false, true} {
+				label := fmt.Sprintf("op %d %s after=%v power=%v", i, kinds[i], after, power)
+				cfg := fresh(fmt.Sprintf("case-%d-%v-%v", i, after, power))
+				dir := historyDir(cfg)
+				model := &powerLossModel{dir: dir, saved: map[string][]byte{}, times: map[string]time.Time{}, unsynced: map[string]bool{}, aliases: map[string]string{}}
+				c := open(cfg)
+				n := -1
+				qualificationArchiveHook = func(op qualificationArchiveOp) error {
+					model.observe(op)
+					if !op.Done {
+						n++
+					}
+					if n == i && op.Done == after {
+						return errArchiveCrash
+					}
+					return nil
+				}
+				e := c.Heartbeat(context.Background())
+				qualificationArchiveHook = nil
+				if !errors.Is(e, errArchiveCrash) {
+					t.Fatal(label, "crash not reached", e)
+				}
+				c.Close()
+				if power {
+					model.lose()
+				}
+				for name, b := range historyFiles(t, dir) {
+					switch {
+					case strings.HasPrefix(name, qualificationArchiveStaging):
+					case name == p.Key+".json":
+						if !bytes.Equal(b, want) && !bytes.Equal(b, prefix) {
+							t.Fatal(label, "key record neither prefix nor whole")
+						}
+					default:
+						o, ok := old[strings.TrimSuffix(name, ".json")]
+						if !ok || !bytes.Equal(b, o) {
+							t.Fatal(label, "record changed", name)
+						}
+					}
+				}
+				if _, ok := historyFiles(t, dir)[p.Key+".json"]; !ok {
+					t.Fatal(label, "key record lost")
+				}
+				if q := stateQualification(t, cfg.StateDirectory); !bytes.Equal(q, baseQualification) {
+					t.Fatal(label, "progress changed")
+				}
+				c = open(cfg)
+				if e := c.Heartbeat(context.Background()); e != nil {
+					t.Fatal(label, "restart", e)
+				}
+				q := c.state.Qualification
+				c.Close()
+				files := historyFiles(t, dir)
+				if !bytes.Equal(files[p.Key+".json"], want) || q == nil || q.Key == p.Key || q.Accepted == nil {
+					t.Fatal(label, "not completed")
+				}
+				for name := range files {
+					if strings.HasPrefix(name, qualificationArchiveStaging) {
+						t.Fatal(label, "staged file left")
+					}
+				}
+				// The 15 newest old records and the completed one.
+				if len(files) != 16 {
+					t.Fatal(label, "count", len(files))
+				}
+				cases++
+			}
+		}
+	}
+	if cases != 4*len(kinds) {
+		t.Fatal("cases", cases)
+	}
+}

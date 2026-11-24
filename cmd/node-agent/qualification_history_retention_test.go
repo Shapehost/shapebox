@@ -103,13 +103,21 @@ func TestRunSurvivesFullQualificationHistory(t *testing.T) {
 		if k := string(editQualification(t, cp, nil)["key"]); k != key {
 			t.Error("progress changed while the archive was refused")
 		}
-		// A day later the oldest records are prunable.
+		// A day later the oldest records are prunable. The records are aged
+		// while the control plane holds every request (its handler takes
+		// cp.mu), so no archive runs on a partly aged history: it would prune
+		// only the records aged so far, fewer than 64, and still succeed. An
+		// archive already past its heartbeat ends (refused, full) well
+		// within the settle time, and the next heartbeat then blocks.
+		cp.mu.Lock()
+		time.Sleep(500 * time.Millisecond)
 		entries, _ := os.ReadDir(history)
 		for _, entry := range entries {
 			info, _ := entry.Info()
 			at := info.ModTime().Add(-24 * time.Hour)
 			os.Chtimes(filepath.Join(history, entry.Name()), at, at)
 		}
+		cp.mu.Unlock()
 		wait("challenge on the new generation", func() bool { return cp.challenges.Load() > full })
 		sigterm()
 	})
