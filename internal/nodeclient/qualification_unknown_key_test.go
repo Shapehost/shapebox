@@ -170,8 +170,9 @@ func TestUnknownKeyRecoveryLetsGenerationChangeArchive(t *testing.T) {
 	}
 }
 
-// A control plane without a row for a challenge it issued (it never deletes
-// rows, so another or restored database): absence proves nothing about the
+// A control plane without a row or tombstone for a challenge it issued
+// (another or restored database; a pruned key answers with its tombstone,
+// TestRecoveryOfPrunedHeldChallenge): absence proves nothing about the
 // retained attempt. Recovery refuses with the typed record-missing error,
 // sends no retirement, and keeps progress and its marker; the heartbeat then
 // names the retained condition (here the failed smoke) behind the marker.

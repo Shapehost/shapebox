@@ -35,6 +35,19 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `vmctl user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
   [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
   never with a `never_launched` terminal request.
+- **Qualification history retention ships as one release on both sides.** The
+  release after REV_S3 adds control-plane row retention (A.1, migration
+  `0069`) and node-agent archive retention (A.2,
+  [design](../cp-qualification-row-retention.md) §6). Install both together:
+  with A.1 alone, a node still exits at its 1,025th local
+  `qualification-history` archive, about 10 days after its first challenge.
+  With A.2 alone (an older control plane), the agent behaves exactly as before
+  against it (it never sees the typed codes or `pruned`), except that its own
+  archive no longer fills, so the node then stays up but goes `Validating` for
+  good at the control plane's old 1,024-row cap. A node agent that replaces a
+  REV_S3 agent with a full or nearly full archive needs no operator step: its
+  next renewal, generation change or `qualification-recover` prunes 64 old
+  records first ([nodes](nodes.md#a-full-node-local-qualification-history)).
 
 ## Suspended RAM checkpoints restrict host changes
 
@@ -149,6 +162,10 @@ volumes ([Compose](../control-plane-compose.md)).
   completes the prune. In the helper's service journal, a
   `qualification_retention_incomplete` event with `"prune":"history"` after
   the last renewal means the prune has not completed yet.
+- Node agents with qualification history retention: an older agent run again
+  on the same state reads the pruned history without trouble (it only counts
+  entries), but it refuses its archive again at 1,024 records. A staged
+  `.staging-*` file a crash left counts as one entry for it.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

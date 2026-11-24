@@ -1,18 +1,13 @@
 package nodeclient
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
-	"github.com/ccycv/agents-cloud/internal/hostruntime"
-	"io"
-	"os"
-	"path/filepath"
-	"syscall"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 type QualificationFence func(context.Context, string, string) (hostruntime.FenceReceipt, error)
@@ -80,14 +75,19 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 	}
 	v := c.qualificationViewLocked(p)
 	c.mu.Unlock()
-	var status qualificationStatus
+	var reply qualificationStatusReply
 	// Status is read-only, so an unread reply leaves nothing to undo: the
 	// marker is kept and the same recovery may simply be run again.
-	if e := c.post(ctx, "/v1/nodes/qualification/status", map[string]string{"key": v.progress.Key}, &status, true); e != nil {
+	if e := c.post(ctx, "/v1/nodes/qualification/status", map[string]string{"key": v.progress.Key}, &reply, true); e != nil {
 		return oversizedRetry("qualification status", e)
 	}
+	status := reply.qualificationStatus
 	if !status.Found {
-		return c.recoverUnknownQualificationKey(p, &v, status)
+		return c.recoverUnknownQualificationKey(p, &v, status, reply.Pruned)
+	}
+	if reply.Pruned != nil {
+		// A row and its tombstone at once: the reply contradicts itself.
+		return &qualificationStatusInvalid{stage: "status", reason: statusFoundAndPruned}
 	}
 	// Refuse a status reply that cannot be retained, or that contradicts the
 	// retained attempt, before any of it is copied into progress. Before,
@@ -258,6 +258,9 @@ const (
 	statusRetiredOtherKey        = "retired by a different recovery"
 	statusRetirementKeyOnly      = "retirement key without retirement time"
 	statusRetirementTime         = "invalid retirement time"
+	statusFoundAndPruned         = "found and pruned at once"
+	statusPrunedInvalid          = "invalid pruned record"
+	statusPrunedOther            = "pruned record names another challenge than the retained one"
 	retirementMissing            = "not retired by this recovery"
 	retirementLostAcceptance     = "acceptance lost"
 )
@@ -387,10 +390,13 @@ func QualificationKeyUnknown(err error) bool {
 // qualificationRecordMissing is a recovery refusal: the control plane has no
 // qualification for the request key, but progress retains a challenge it
 // issued for that key (and possibly a started smoke, receipt or acceptance).
-// The control plane never deletes qualification rows, so this means another
-// or restored control-plane database, and absence proves nothing about the
-// retained attempt. Progress and the recovery marker are kept unchanged; the
-// heartbeat reports recovery pending with the retained condition.
+// The control plane removes a row only into a tombstone (row retention,
+// docs/cp-qualification-row-retention.md §6 A.1), and it reports a
+// tombstoned key as pruned (qualificationChallengePruned). An absence with no
+// tombstone therefore means another or restored control-plane database, and
+// absence proves nothing about the retained attempt. Progress and the recovery
+// marker are kept unchanged; the heartbeat reports recovery pending with the
+// retained condition.
 type qualificationRecordMissing struct{ challenge string }
 
 func (e *qualificationRecordMissing) Error() string {
@@ -404,15 +410,88 @@ func QualificationRecordMissing(err error) bool {
 	return errors.As(err, &m)
 }
 
+// qualificationPruned is the tombstone a control plane with row retention
+// (A.1) returns under "pruned", with found false, for a request key whose
+// challenge it pruned: the challenge was issued and settled (accepted, or
+// unaccepted and expired), more than 24 h old, and outside the node's 40
+// newest rows. It can be neither retired nor accepted, and its key is never
+// issued again. Only the fields recovery checks are decoded; the rest of the
+// tombstone is never kept or logged.
+type qualificationPruned struct {
+	ChallengeID      string    `json:"challenge_id"`
+	Epoch            int64     `json:"epoch"`
+	GenerationSHA256 string    `json:"generation_sha256"`
+	IssuedAt         time.Time `json:"issued_at"`
+}
+
+// qualificationStatusReply is the status reply: the status, and the
+// tombstone of a pruned key. An older control plane never sends "pruned".
+type qualificationStatusReply struct {
+	qualificationStatus
+	Pruned *qualificationPruned `json:"pruned,omitempty"`
+}
+
+// qualificationChallengePruned is a recovery refusal: the control plane
+// pruned the challenge progress retains, so only its tombstone is left. The
+// control plane keeps a node's 40 newest rows and the node holds only its
+// newest key, so a node can hold a pruned challenge only after its state
+// directory was restored or rolled back. The control plane can neither retire
+// nor accept the challenge, and recovery does not decide for the retained
+// attempt (a started smoke, a receipt or an acceptance) on the tombstone
+// alone. Progress and the recovery marker are kept unchanged; the heartbeat
+// reports recovery pending with the retained condition. Before A.2 this was
+// reported as qualificationRecordMissing, "another or restored control-plane
+// database", which was wrong for a pruned key.
+type qualificationChallengePruned struct{ challenge string }
+
+func (e *qualificationChallengePruned) Error() string {
+	return "qualification recovery refused: control plane pruned retained challenge " + e.challenge + " (settled over 24 h ago; only its tombstone remains, it cannot be retired); this node state was restored or rolled back; progress and recovery marker retained; state directory inspection required"
+}
+
+// QualificationChallengePruned reports whether err is (or wraps) the refusal
+// to recover a retained challenge the control plane pruned.
+func QualificationChallengePruned(err error) bool {
+	var m *qualificationChallengePruned
+	return errors.As(err, &m)
+}
+
+// errQualificationKeyPruned is the typed end of recovery for key-only
+// progress whose key the control plane pruned: it issued a challenge for the
+// key that the node never retained (its reply was refused or lost), and that
+// challenge has since been settled and pruned. The key is never issued again
+// (the control plane refuses a tombstoned key like an expired one), so keeping
+// it, as for errQualificationKeyUnknown, would repeat a refused challenge
+// forever. No smoke can have run for it: progress ties a started smoke to a
+// retained challenge. Recovery archives the key-only progress as
+// control_plane_pruned and clears it, so the next heartbeat qualifies with a
+// new key.
+var errQualificationKeyPruned = &qualificationKeyPruned{}
+
+type qualificationKeyPruned struct{}
+
+func (e *qualificationKeyPruned) Error() string {
+	return "qualification recovery: control plane pruned the request key's challenge, which this node never retained; the key is never issued again; progress archived as control_plane_pruned and cleared; the next heartbeat qualifies with a new key"
+}
+
+// QualificationKeyPruned reports whether err is (or wraps) the end of a
+// recovery whose key-only progress named a pruned challenge.
+func QualificationKeyPruned(err error) bool {
+	var u *qualificationKeyPruned
+	return errors.As(err, &u)
+}
+
 // errInvalidQualificationStatus is a status reply that is neither a found
 // challenge nor a plain absence. Progress and the marker are kept.
 var errInvalidQualificationStatus = errors.New("invalid qualification status reply; progress retained")
 
 // recoverUnknownQualificationKey ends recovery for a status reply without a
-// row (status.Found is false).
-func (c *Client) recoverUnknownQualificationKey(p *qualificationProgress, v *qualificationView, status qualificationStatus) error {
+// row (status.Found is false); pruned is its tombstone, if any.
+func (c *Client) recoverUnknownQualificationKey(p *qualificationProgress, v *qualificationView, status qualificationStatus, pruned *qualificationPruned) error {
 	if status.Challenge != nil || status.Accepted != nil || status.RetiredAt != nil || status.RetirementKey != "" {
 		return errInvalidQualificationStatus
+	}
+	if pruned != nil {
+		return c.recoverPrunedQualificationKey(p, v, *pruned)
 	}
 	if q := v.progress.Challenge; q != nil {
 		return &qualificationRecordMissing{challenge: q.ID}
@@ -424,6 +503,38 @@ func (c *Client) recoverUnknownQualificationKey(p *qualificationProgress, v *qua
 		return e
 	}
 	return errQualificationKeyUnknown
+}
+
+// recoverPrunedQualificationKey ends recovery for a pruned key (A.1).
+func (c *Client) recoverPrunedQualificationKey(p *qualificationProgress, v *qualificationView, t qualificationPruned) error {
+	if !qualificationHex32.MatchString(t.ChallengeID) || t.Epoch < 1 || t.GenerationSHA256 != v.progress.Generation || t.IssuedAt.IsZero() {
+		return &qualificationStatusInvalid{stage: "status", reason: statusPrunedInvalid}
+	}
+	if q := v.progress.Challenge; q != nil {
+		if t.ChallengeID != q.ID || t.Epoch != q.Epoch || !t.IssuedAt.Equal(q.IssuedAt) {
+			return &qualificationStatusInvalid{stage: "status", reason: statusPrunedOther}
+		}
+		return &qualificationChallengePruned{challenge: q.ID}
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
+		return errStateChanged
+	}
+	// Key-only progress (validation ties every other field to a challenge).
+	if p.Challenge != nil || p.Started || p.Receipt != nil || p.Accepted != nil || p.Fence != nil || p.Retirement != nil {
+		return errInvalidQualificationStatus
+	}
+	if e := c.archiveQualification(p, "control_plane_pruned"); e != nil {
+		return e
+	}
+	c.state.Qualification = nil
+	c.qualificationEpoch++
+	if e := c.save(); e != nil {
+		c.state.Qualification = p
+		return e
+	}
+	return errQualificationKeyPruned
 }
 
 // recoveryPending is errQualificationRecoveryPending with the condition of the
@@ -460,123 +571,6 @@ func retainedQualificationCondition(p *qualificationProgress, generation string,
 		return "retained receipt not accepted"
 	}
 	return "challenge retained, smoke not started"
-}
-
-type qualificationArchive struct {
-	Version  int                    `json:"version"`
-	NodeID   string                 `json:"node_id"`
-	Reason   string                 `json:"reason"`
-	Progress *qualificationProgress `json:"progress"`
-	// OtherGenerationReceipt is the clean receipt of the archived operation
-	// that names another host generation than its progress (see
-	// otherGenerationReceipt); omitted otherwise.
-	OtherGenerationReceipt *hostruntime.Receipt `json:"other_generation_receipt,omitempty"`
-}
-
-// Exclusive immutable history precedes clearing progress. A prior identical
-// record is replayable; any incomplete or different record blocks advancement.
-func (c *Client) archiveQualification(p *qualificationProgress, reason string) error {
-	return c.archiveQualificationWith(p, reason, nil)
-}
-
-// archiveQualificationWith archives p with, when set, the clean receipt the
-// helper journaled for p's operation on another host generation: evidence
-// that the operation finished and was cleaned up, which progress itself
-// cannot hold. Without it the record is byte-identical to archiveQualification's.
-func (c *Client) archiveQualificationWith(p *qualificationProgress, reason string, otherGeneration *hostruntime.Receipt) error {
-	if !qualificationHex32.MatchString(p.Key) {
-		return errors.New("invalid archive identity")
-	}
-	data, e := json.Marshal(qualificationArchive{Version: 1, NodeID: c.state.NodeID, Reason: reason, Progress: p, OtherGenerationReceipt: otherGeneration})
-	if e != nil {
-		return e
-	}
-	if len(data) > 65536 {
-		return errors.New("qualification archive exceeds bound")
-	}
-	dir := filepath.Join(c.cfg.StateDirectory, "qualification-history")
-	created := false
-	if e = os.Mkdir(dir, 0700); e == nil {
-		created = true
-	} else if !os.IsExist(e) {
-		return e
-	}
-	st, e := os.Lstat(dir)
-	if e != nil {
-		return e
-	}
-	owner, ok := st.Sys().(*syscall.Stat_t)
-	if !st.IsDir() || st.Mode()&os.ModeSymlink != 0 || st.Mode().Perm() != 0700 || !ok || owner.Uid != uint32(os.Geteuid()) {
-		return errors.New("unsafe qualification history directory")
-	}
-	if created {
-		if e = syncQualificationDir(c.cfg.StateDirectory); e != nil {
-			return e
-		}
-	}
-	entries, e := os.ReadDir(dir)
-	if e != nil {
-		return e
-	}
-	if len(entries) > 1024 {
-		return errors.New("qualification history retention required")
-	}
-	name := filepath.Join(dir, p.Key+".json")
-	if _, e := os.Lstat(name); os.IsNotExist(e) && len(entries) >= 1024 {
-		return errors.New("qualification history retention required")
-	}
-	fd, e := syscall.Open(name, syscall.O_WRONLY|syscall.O_CREAT|syscall.O_EXCL|syscall.O_NOFOLLOW, 0600)
-	if os.IsExist(e) {
-		fd, e = syscall.Open(name, syscall.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
-		if e != nil {
-			return e
-		}
-		f := os.NewFile(uintptr(fd), name)
-		defer f.Close()
-		st, e := f.Stat()
-		if e != nil {
-			return e
-		}
-		owner, ok := st.Sys().(*syscall.Stat_t)
-		if !st.Mode().IsRegular() || st.Mode().Perm() != 0600 || !ok || owner.Uid != uint32(os.Geteuid()) || st.Size() > 65536 {
-			return errors.New("unsafe qualification history record")
-		}
-		existing, e := io.ReadAll(io.LimitReader(f, 65537))
-		if e != nil {
-			return e
-		}
-		if !bytes.Equal(existing, data) {
-			return errors.New("qualification history collision; retained for inspection")
-		}
-		if e = f.Sync(); e != nil {
-			return e
-		}
-		return syncQualificationDir(dir)
-	}
-	if e != nil {
-		return e
-	}
-	f := os.NewFile(uintptr(fd), name)
-	if _, e = f.Write(data); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		return e
-	}
-	if e = f.Close(); e != nil {
-		return e
-	}
-	return syncQualificationDir(dir)
-}
-func syncQualificationDir(path string) error {
-	f, e := os.Open(path)
-	if e != nil {
-		return e
-	}
-	defer f.Close()
-	return f.Sync()
 }
 
 func sameQualificationChallenge(a, b qualificationChallenge) bool {

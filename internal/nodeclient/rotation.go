@@ -21,7 +21,9 @@ type RequestError struct {
 	Status    int
 	Retryable bool
 	// Reason is a typed control-plane refusal reason that node logic acts on;
-	// only reasons a caller recognizes are kept (checkpointPost).
+	// only reasons a caller recognizes are kept (checkpointPost, and the
+	// node's constant text for the typed qualification refusals,
+	// qualificationRefusalReason).
 	Reason string
 }
 
