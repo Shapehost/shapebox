@@ -33,7 +33,7 @@ alone cannot be audited once the node archives are pruned too, and a pruned
 request key changes replay semantics.
 
 **Implementation.** A.1 (the control-plane side) is PR #632. A.2 (the node
-side) is described in [Implementation of A.2](#implementation-of-a2). They
+side, PR #633) is described in [Implementation of A.2](#implementation-of-a2). They
 must ship in the same release (§3).
 
 ## Verdict
