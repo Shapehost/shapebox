@@ -216,7 +216,8 @@ type Broker struct {
 	// pairs bounds pending data pairings (Reserve to Consume or cleanup)
 	// globally and per user and project; opens holds, per node, the project
 	// shares of that node connection's NodeCalls in-flight calls taken by
-	// pending opens (SEC-60). A node's pool exists only while it holds a
+	// pending opens, at most NodeOpens in all (SEC-60). A node's pool
+	// exists only while it holds a
 	// reservation, so at most PendingCapacity pools exist.
 	pairs  *streamlimit.Pool
 	opens  map[string]*streamlimit.Pool
@@ -231,14 +232,27 @@ type Broker struct {
 // calls on a shared node (SEC-60).
 const NodeCalls = 4
 
+// NodeOpens bounds the opens pending on one node connection, whatever their
+// projects: one of its NodeCalls in-flight calls always stays free, so
+// pending opens (of any number of projects whose guests never accept the
+// port) never refuse the renewals and closes of streams already open on that
+// node. A refused renewal ends its stream.
+const NodeOpens = NodeCalls - 1
+
+// CallSlots bounds the calls one broker has in flight on all node
+// connections together.
+const CallSlots = 16
+
 // PendingCapacity bounds the data pairings one broker keeps pending, from
 // Reserve until the node's data hello consumes the nonce or the caller cleans
-// up. Every pairing becomes one of the process's DataCapacity data
-// connections, so the table never needs more. It is shared per user and per
-// project (the stream shares): with the default shares one user holds at most
-// 4 and one project at most 8 pending pairings, so a tenant whose guest never
-// accepts the opened port cannot take the table from other tenants (SEC-60).
-const PendingCapacity = DataCapacity
+// up. Every pending pairing holds one of the CallSlots for its open, so the
+// table is half of them: the other half stays free for the renewals and
+// closes of open streams on every node, however many tenants stall their
+// opens. It is shared per user and per project (the stream shares): with the
+// default shares one user holds at most 2 and one project at most 4 pending
+// pairings, so a tenant whose guest never accepts the opened port cannot take
+// the table from other tenants (SEC-60).
+const PendingCapacity = CallSlots / 2
 
 const maxOwners = 1024
 
@@ -298,7 +312,7 @@ func New(ctx context.Context) *Broker { return NewShared(ctx, streamlimit.Defaul
 // and per project by shares. It panics on invalid shares (validated at
 // configuration load).
 func NewShared(ctx context.Context, shares streamlimit.Shares) *Broker {
-	return &Broker{ctx: ctx, peers: map[string]*peer{}, draining: map[string][]*peer{}, owners: map[string]*peer{}, lost: noderelay.Lost{}, data: map[string]*Data{}, slots: make(chan struct{}, 16), pairs: streamlimit.New(PendingCapacity, shares), opens: map[string]*streamlimit.Pool{}, shares: shares}
+	return &Broker{ctx: ctx, peers: map[string]*peer{}, draining: map[string][]*peer{}, owners: map[string]*peer{}, lost: noderelay.Lost{}, data: map[string]*Data{}, slots: make(chan struct{}, CallSlots), pairs: streamlimit.New(PendingCapacity, shares), opens: map[string]*streamlimit.Pool{}, shares: shares}
 }
 func random(n int) string {
 	b := make([]byte, n)
@@ -602,7 +616,7 @@ type Pairing struct {
 // Reserve takes one pending-pairing slot for an open to node by user and
 // project, or reports the bound that refused it: the process table (global,
 // project, then user) and the node's project share of its in-flight calls
-// (project, then global). Callers pass authenticated identifiers only; a
+// (project, then NodeOpens). Callers pass authenticated identifiers only; a
 // reservation for an empty node is never prepared.
 func (b *Broker) Reserve(node, user, project string) (*Pairing, streamlimit.Scope, bool) {
 	pending, scope, ok := b.pairs.Acquire(user, project)
@@ -615,7 +629,16 @@ func (b *Broker) Reserve(node, user, project string) (*Pairing, streamlimit.Scop
 		pool = streamlimit.New(NodeCalls, b.shares)
 		b.opens[node] = pool
 	}
+	// The project share is checked first (of NodeCalls, so a project's
+	// refusal depends on its own opens only), then NodeOpens: one call of
+	// the connection stays free for renewals and closes.
 	open, scope, ok := pool.AcquireProject(project)
+	if ok {
+		if n, _, _ := pool.InUse(); n > NodeOpens {
+			open()
+			open, scope, ok = nil, streamlimit.ScopeGlobal, false
+		}
+	}
 	if !ok {
 		b.dropIdleLocked(node, pool)
 	}

@@ -19,11 +19,11 @@ import (
 func sec60Node(i int) string { return fmt.Sprint("node-", i) }
 
 // SEC-60: the process's pending-pairing table is shared per user and per
-// project (default shares: a user 4, a project 8 of 16), so one tenant cannot
+// project (default shares: a user 2, a project 4 of 8), so one tenant cannot
 // take it from another.
 func TestReservePendingTableFairShares(t *testing.T) {
 	b := New(context.Background())
-	if PendingCapacity != DataCapacity {
+	if PendingCapacity != 8 || 2*PendingCapacity > CallSlots || PendingCapacity > DataCapacity {
 		t.Fatal("pending capacity", PendingCapacity)
 	}
 	var held []*Pairing
@@ -37,7 +37,7 @@ func TestReservePendingTableFairShares(t *testing.T) {
 	// Distinct nodes isolate the process table from the per-node shares.
 	node := 0
 	next := func() int { node++; return node }
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 2; i++ {
 		if _, scope, ok := take(next(), "user-a", "project-a"); !ok {
 			t.Fatal("user share", i, scope)
 		}
@@ -45,7 +45,7 @@ func TestReservePendingTableFairShares(t *testing.T) {
 	if _, scope, ok := take(next(), "user-a", "project-b"); ok || scope != streamlimit.ScopeUser {
 		t.Fatal("one user took more than its share across projects", scope)
 	}
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 2; i++ {
 		if _, scope, ok := take(next(), "user-b", "project-a"); !ok {
 			t.Fatal("second user", i, scope)
 		}
@@ -54,8 +54,8 @@ func TestReservePendingTableFairShares(t *testing.T) {
 		t.Fatal("one project took more than its share", scope)
 	}
 	// The other tenant still has half of the table.
-	for i := 0; i < 8; i++ {
-		user := fmt.Sprint("user-x", i/4)
+	for i := 0; i < 4; i++ {
+		user := fmt.Sprint("user-x", i/2)
 		if _, scope, ok := take(next(), user, "project-x"); !ok {
 			t.Fatal("other tenant starved", i, scope)
 		}
@@ -63,7 +63,7 @@ func TestReservePendingTableFairShares(t *testing.T) {
 	if _, scope, ok := take(next(), "user-z", "project-z"); ok || scope != streamlimit.ScopeGlobal {
 		t.Fatal("table bound", scope)
 	}
-	if b.Pending() != 16 {
+	if b.Pending() != 8 {
 		t.Fatal("pending", b.Pending())
 	}
 	for _, p := range held {
@@ -76,8 +76,9 @@ func TestReservePendingTableFairShares(t *testing.T) {
 }
 
 // SEC-60: pending opens take at most a project share (2 of NodeCalls) of one
-// node connection's in-flight calls, so a tenant whose guest never accepts
-// the port cannot refuse other tenants' calls on a shared node.
+// node connection's in-flight calls, and NodeOpens (3) in all, so a tenant
+// whose guest never accepts the port cannot refuse other tenants' calls on a
+// shared node.
 func TestReserveNodeProjectShare(t *testing.T) {
 	b := New(context.Background())
 	var held []*Pairing
@@ -105,12 +106,16 @@ func TestReserveNodeProjectShare(t *testing.T) {
 		t.Fatal("node share leaked across nodes", scope)
 	}
 	held = append(held, p)
-	if p, scope, ok = b.Reserve("node-a", "user-c", "project-c"); !ok {
-		t.Fatal("fourth call", scope)
-	}
-	held = append(held, p)
-	if _, scope, ok = b.Reserve("node-a", "user-d", "project-d"); ok || scope != streamlimit.ScopeGlobal {
+	// The node's fourth call stays free for renewals and closes.
+	if _, scope, ok = b.Reserve("node-a", "user-c", "project-c"); ok || scope != streamlimit.ScopeGlobal {
 		t.Fatal("node bound", scope)
+	}
+	// A project at its share is refused for its share, not the node bound.
+	if _, scope, ok = b.Reserve("node-a", "user-9", "project-a"); ok || scope != streamlimit.ScopeProject {
+		t.Fatal("project scope on a full node", scope)
+	}
+	if b.Pending() != 4 {
+		t.Fatal("refused node reservations kept pending slots", b.Pending())
 	}
 	if p, _, ok = b.Reserve("", "user-d", "project-d"); !ok {
 		t.Fatal("empty node")

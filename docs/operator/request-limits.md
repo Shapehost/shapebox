@@ -126,8 +126,8 @@ tenant's usage.
 | File stream | control plane | 8 | 2 | 4 | `429 {"error":"file_stream_capacity","scope":...}` |
 | Preview gateway (proxied streams) | control plane | 32 | 8 | **8** (the project share of the 16 preview data connections) | `429 {"error":"preview_capacity","scope":...}` |
 | Preview management | control plane | 16 | 4 | not applied (the project is authorized later, inside the store) | `429 {"error":"preview_capacity","scope":...}` |
-| Preview pending data pairings (an open until the node's data hello) | control plane | 16 | 4 | 8 | `429 {"error":"preview_capacity","scope":...}` |
-| Preview pending opens per node relay connection (of its 4 in-flight calls) | control plane, per node | 4 | — | 2 | `429 {"error":"preview_capacity","scope":"project"\|"global"}` |
+| Preview pending data pairings (an open until the node's data hello; half of the relay's 16 in-flight calls) | control plane | 8 | 2 | 4 | `429 {"error":"preview_capacity","scope":...}` |
+| Preview pending opens per node relay connection (of its 4 in-flight calls; one stays free) | control plane, per node | 3 | — | 2 | `429 {"error":"preview_capacity","scope":"project"\|"global"}` |
 | Node relay control / data connections (desktop, file stream, preview) | control plane | 64 / 16 | — | via the browser pool that feeds them (below) | `429` with the pool code and `scope:"node"\|"global"` |
 | Desktop relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
 | File-stream relay streams | node, per relay connection | 2 | — | 1 | browser stream closed `4429 capacity` (project share) or `4503 node_unavailable` (any other refusal) |
@@ -154,9 +154,13 @@ attach until the node's data hello (at most the node's 8 s open timer). The
 gateway reserves it, together with the stream slot, inside the attach
 transaction after the preview session is authenticated and before the
 attachment row is inserted, so a refusal leaves no attachment. The reservation
-is shared per user and project of the process's 16 pending pairings and, per
-node relay connection, per project of its 4 in-flight calls: a tenant whose
-guest never accepts the opened port cannot refuse other tenants' attaches. One
+is shared per user and project of the process's 8 pending pairings and, per
+node relay connection, per project of its 4 in-flight calls (at most 3 pending
+opens in all): a tenant whose guest never accepts the opened port cannot refuse
+other tenants' attaches. Pending opens never hold more than half of the
+process's 16 in-flight relay calls, nor more than 3 of a node connection's 4,
+so the renewals and closes of streams already open (a refused renewal ends its
+stream) always find a free call, however many tenants stall their opens. One
 project therefore opens at most 2 streams at a time on one node; a burst above
 that is refused with `429` and `Retry-After: 2`. A relay call refused before
 it was written to the node deletes its attachment, so only attachments that

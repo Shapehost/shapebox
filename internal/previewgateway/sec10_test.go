@@ -129,8 +129,8 @@ func TestGatewayAttachmentMustMatchAdmittedOwner(t *testing.T) {
 		if w.Code != 409 || w.Body.String() != "preview unavailable\n" || f.created != 1 || f.released != 1 || reached {
 			t.Fatal("mismatched owner", owner, w.Code, f.created, f.released, reached)
 		}
-		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
-			t.Fatal("slot leaked", owner, slots, users, projects)
+		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 || g.broker.Pending() != 0 {
+			t.Fatal("slot leaked", owner, slots, users, projects, g.broker.Pending())
 		}
 	}
 }

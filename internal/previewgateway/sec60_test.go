@@ -46,7 +46,7 @@ func TestGatewayPairingShareRefusalCreatesNoAttachment(t *testing.T) {
 	g, f, host := testGateway(t)
 	f.a = sec60Attachment("user-a", sec60ProjectA, "node-a", strings.Repeat("c", 32))
 	var held []*previewrelay.Pairing
-	for i := 0; i < 4; i++ {
+	for i := 0; i < 2; i++ {
 		p, scope, ok := g.broker.Reserve(fmt.Sprint("node-", i), "user-a", fmt.Sprint("project-", i))
 		if !ok {
 			t.Fatal("setup", i, scope)
@@ -61,7 +61,7 @@ func TestGatewayPairingShareRefusalCreatesNoAttachment(t *testing.T) {
 	if f.attached != sec10Refusals || f.created != 0 || f.released != 0 || f.discarded != 0 {
 		t.Fatal("pairing refusals consumed attachments", f.attached, f.created, f.released, f.discarded)
 	}
-	if slots, _, _ := g.slots.InUse(); slots != 0 || g.broker.Pending() != 4 {
+	if slots, _, _ := g.slots.InUse(); slots != 0 || g.broker.Pending() != 2 {
 		t.Fatal("refusal held capacity", slots, g.broker.Pending())
 	}
 	for _, p := range held {
