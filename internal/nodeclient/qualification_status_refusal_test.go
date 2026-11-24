@@ -319,7 +319,7 @@ func TestQualificationStatusInvalidClass(t *testing.T) {
 }
 
 // An acceptance the status reply reports is committed with the rest of the
-// reply, and a retirement acknowledgement that then drops it is refused
+// reply, and a retirement acknowledgement that then drops it (null) is refused
 // ("acceptance lost") instead of archiving the attempt without its accepted
 // result. With both replies carrying it, recovery archives it unchanged.
 func TestRecoveryKeepsStatusAcceptanceThroughRetirement(t *testing.T) {
@@ -332,7 +332,10 @@ func TestRecoveryKeepsStatusAcceptanceThroughRetirement(t *testing.T) {
 	accepted := map[string]any{"challenge_id": q.ID, "epoch": q.Epoch, "generation_sha256": q.GenerationSHA256, "receipt_sha256": receiptDigest(r), "accepted_at": now, "valid_until": now.Add(15 * time.Minute), "scope": "linux_smoke_only", "ready": false}
 	dropOnRetire := true
 	f.cp.mangleStatus = func(path string, m map[string]any) {
+		// The acknowledgement is decoded into a copy of the status reply,
+		// so only an explicit null drops the acceptance there.
 		if path == "/v1/nodes/qualification/retire" && dropOnRetire {
+			m["accepted"] = nil
 			return
 		}
 		m["accepted"] = accepted
