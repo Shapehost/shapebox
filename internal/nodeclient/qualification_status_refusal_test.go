@@ -128,7 +128,9 @@ func TestRecoveryRefusesStatusBeforeCopying(t *testing.T) {
 		heals  bool
 	}{
 		{"key only, retired by another recovery", baseKeyOnly, retired(strings.Repeat("8", 32)), statusRetiredOtherKey, true},
-		{"key only, retirement key without time", baseKeyOnly, func(_ qualificationChallenge, _ hostruntime.Receipt, m map[string]any) { m["retirement_key"] = strings.Repeat("8", 32) }, statusRetirementKeyOnly, true},
+		{"key only, retirement key without time", baseKeyOnly, func(_ qualificationChallenge, _ hostruntime.Receipt, m map[string]any) {
+			m["retirement_key"] = strings.Repeat("8", 32)
+		}, statusRetirementKeyOnly, true},
 		{"key only, challenge ID", baseKeyOnly, editChallenge("id", "Not-A-Challenge-ID"), "challenge " + malformedID, true},
 		{"key only, challenge node", baseKeyOnly, editChallenge("node_id", strings.Repeat("f", 32)), "challenge " + malformedNode, true},
 		{"key only, challenge epoch", baseKeyOnly, editChallenge("epoch", 0), "challenge " + malformedEpoch, true},
