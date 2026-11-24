@@ -62,6 +62,21 @@ func otherProjectPublication(t *testing.T, s *Store, db *sql.DB, ctx context.Con
 	return p
 }
 
+// publicationProject lets the fixture operator run machines and publications
+// in an existing project.
+func publicationProject(t *testing.T, s *Store, db *sql.DB, ctx context.Context, project string) {
+	t.Helper()
+	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'operator','operator')`, project); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureQuota(ctx, "admin", project, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", project, PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
+		t.Fatal(e)
+	}
+}
+
 type tombstoneSnapshot struct {
 	reason  sql.NullString
 	next    time.Time
@@ -86,18 +101,20 @@ func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.
 	s, db, ctx, cert, _, p, backendA := publicationRestoreFixture(t)
 	backendB := backendA
 	backendB.ConfigSHA256 = strings.Repeat("b", 64)
-	const other = "foreign-project"
-	if _, e := db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'operator','operator')`, other); e != nil {
+	// backendC differs from A only in scope.
+	backendC := backendA
+	backendC.Scope = "independent_unqualified"
+	// Each destination identity gets its own project, so no project-level
+	// fence (foreign_backend, collection_active) defers the later tombstones.
+	const other, third = "foreign-project", "scope-project"
+	if _, e := db.ExecContext(ctx, `INSERT INTO projects(id,name) VALUES($1,'Scope')`, third); e != nil {
 		t.Fatal(e)
 	}
-	if e := s.ConfigureQuota(ctx, "admin", other, Quota{Pool: "lab", Machines: 20, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
-		t.Fatal(e)
-	}
-	if e := s.ConfigurePublicationQuota(ctx, "admin", other, PublicationQuota{RemoteMiB: 2048, PendingLimit: 8}); e != nil {
-		t.Fatal(e)
+	for _, project := range []string{other, third} {
+		publicationProject(t, s, db, ctx, project)
 	}
 	q := otherProjectPublication(t, s, db, ctx, cert, other, "other-a", backendB, strings.Repeat("7", 64))
-	q2 := otherProjectPublication(t, s, db, ctx, cert, other, "other-b", backendB, strings.Repeat("8", 64))
+	q2 := otherProjectPublication(t, s, db, ctx, cert, third, "other-b", backendC, strings.Repeat("8", 64))
 	for _, tomb := range []struct{ project, id, key string }{{"project", p.ID, "delete-p"}, {other, q.ID, "delete-q"}} {
 		if _, _, e := s.TombstonePublication(ctx, "operator", tomb.project, tomb.id, tomb.key, time.Hour); e != nil {
 			t.Fatal(e)
@@ -135,14 +152,14 @@ func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.
 		t.Fatal("matching identity", started, e)
 	}
 	expireLease(t, db, ctx, p.ID)
-	// A started collection sorts first and ignores next_check_at; with the
-	// other identity it must not starve q2 either.
-	if _, _, e = s.TombstonePublication(ctx, "operator", other, q2.ID, "delete-q2", time.Hour); e != nil {
+	// A started collection sorts first and ignores next_check_at; with an
+	// identity that differs only in scope it must not starve q2 either.
+	if _, _, e = s.TombstonePublication(ctx, "operator", third, q2.ID, "delete-q2", time.Hour); e != nil {
 		t.Fatal(e)
 	}
 	expireGrace(t, db, ctx, q2.ID)
 	startedBefore := tombstoneState(t, db, ctx, p.ID)
-	c2, e := s.NextPublicationCollectionFor(ctx, cert, backendB, &backendB)
+	c2, e := s.NextPublicationCollectionFor(ctx, cert, backendC, &backendC)
 	if e != nil || c2 == nil || c2.PublicationID != q2.ID {
 		t.Fatal("collection starved behind a started identity-mismatched collection", c2, e)
 	}
@@ -159,5 +176,60 @@ func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.
 	}
 	if done, _, e := s.CompletePublicationCollection(ctx, cert, completedReport(*resumed)); e != nil || done.CollectedAt == nil || remoteHeld(t, db, ctx, p.ID) {
 		t.Fatal("completion", done, e)
+	}
+}
+
+// A collector that reports no identity is selected only for tombstones of
+// its own source publications. A tombstone reassigned to it from another
+// source node is skipped, and does not starve its own.
+func TestPublicationCollectionUnreportedReassignmentDoesNotStarveCollector(t *testing.T) {
+	s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
+	certB := reassignmentFixture(t, db, ctx)
+	// node-b gets the fleet-owner qualification profile node-a has, and
+	// capacity; node-a is briefly unschedulable so the next machine lands on
+	// node-b.
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64))) WHERE node_id='node-b'`); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '1 hour' WHERE id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	r := otherProjectPublication(t, s, db, ctx, certB, "project", "on-b", backend, strings.Repeat("7", 64))
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id='node-a'`); e != nil {
+		t.Fatal(e)
+	}
+	for _, id := range []string{p.ID, r.ID} {
+		if _, _, e := s.TombstonePublication(ctx, "operator", "project", id, "delete-"+id, time.Hour); e != nil {
+			t.Fatal(e)
+		}
+		expireGrace(t, db, ctx, id)
+	}
+	if _, _, e := s.ReassignPublicationCollection(ctx, "admin", "project", p.ID, "to-b", "node-b", CollectionSourceDeclaredLost, backend); e != nil {
+		t.Fatal(e)
+	}
+	if p1, r1 := tombstoneState(t, db, ctx, p.ID), tombstoneState(t, db, ctx, r.ID); !p1.next.Before(r1.next) {
+		t.Fatal("fixture order", p1.next, r1.next)
+	}
+	before := tombstoneState(t, db, ctx, p.ID)
+	c, e := s.NextPublicationCollectionFor(ctx, certB, backend, nil)
+	if e != nil || c == nil || c.PublicationID != r.ID || c.NodeID != "node-b" {
+		t.Fatal("own collection starved behind an unproven reassigned tombstone", c, e)
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != before {
+		t.Fatalf("skipped tombstone changed: %+v -> %+v", before, after)
+	}
+	if _, _, e = s.CompletePublicationCollection(ctx, certB, completedReport(*c)); e != nil {
+		t.Fatal(e)
+	}
+	if next, e := s.NextPublicationCollectionFor(ctx, certB, backend, nil); e != nil || next != nil {
+		t.Fatal("unproven reassigned collector handed work", next, e)
+	}
+	// Reporting the identity proves reach; the reassigned tombstone is collected.
+	moved, e := s.NextPublicationCollectionFor(ctx, certB, backend, &backend)
+	if e != nil || moved == nil || moved.PublicationID != p.ID {
+		t.Fatal("reported identity", moved, e)
 	}
 }
