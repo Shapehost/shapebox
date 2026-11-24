@@ -216,8 +216,11 @@ qualifies again at its next challenge.
 
 Each removed row moves into `node_qualification_tombstones`, with every field
 except the receipt body. The database refuses a row removed without its exact
-tombstone, any change to a tombstone and any new row with a tombstoned key or
-ID. A pruned key is refused like an expired one (409 `unavailable`, or 409
+tombstone, any change to a tombstone (`TRUNCATE` included) and any new or
+renamed row with a tombstoned key or ID. It also keeps the keep-rules that
+protect a reader, whatever code path deletes: it refuses to remove a retired
+row, an unsettled row or one under 24 h old, and the newest accepted row of a
+generation and `host_generation`. A pruned key is refused like an expired one (409 `unavailable`, or 409
 `conflict` for an earlier epoch), so it never gets a new challenge. Its status
 reply (`/v1/nodes/qualification/status`) is `found: false` with the tombstone
 under `pruned`, not a plain absence.

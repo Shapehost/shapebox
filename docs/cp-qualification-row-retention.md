@@ -424,11 +424,17 @@ Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
 - **Tombstones.** `node_qualification_tombstones` holds every column except
   `receipt` (and `retirement_key`, always null for a pruned row), plus
   `removed_at`, with `UNIQUE(node_id, request_key)` and `UNIQUE(node_id, id)`.
-  The database adds three guards: a new row with a tombstoned key or ID is
-  refused (`node_qualification_key_tombstoned`); a deleted row must have its
-  exact tombstone at commit and must not be retired (deferred constraint
-  trigger `node_qualification_tombstone_required`); tombstones are immutable
-  (`node_qualification_tombstone_immutable`). The table is node scoped and is
+  The database adds three guards: a new row, or a row renamed by `UPDATE`,
+  with a tombstoned key or ID is refused (`node_qualification_key_tombstoned`);
+  a deleted row must have its exact tombstone at commit, must not be retired,
+  must be more than 24 h past its newest timestamp (so settled) and must not
+  be an anchor (deferred constraint trigger
+  `node_qualification_tombstone_required`; review of #632: the keep-rules a
+  reader depends on hold for every code path, not only for `Challenge`'s
+  statement); tombstones are immutable, `TRUNCATE` included
+  (`node_qualification_tombstone_immutable`). Rule 2 (the 40 newest) is kept
+  only by `Challenge`: it protects diagnosis, not a reader's answer, and the
+  current row is kept by the `nodes` FK. The table is node scoped and is
   classified as reboot-fence exempt.
 - **Replay and status.** A tombstoned key answers like an expired one:
   `ErrUnavailable`, or `ErrConflict` when its epoch or generation is not the
@@ -483,6 +489,21 @@ Branch `codex/cp-qualification-row-retention`, for the release after `REV_S3`
   and its place before the count, both typed limits and the rate window, the
   status tombstone, the HTTP code, two database guards). The survivor removes
   rule 3, which rule 4 implies.
+
+**Residual (review of #632): anchors are never pruned.** The host generation
+includes `boot_id` and the delegated cgroup's `cgroup_inode`, so every host
+reboot and every helper unit restart starts a new generation. Its first
+accepted row is a new anchor, kept forever. At 1,024 live rows the node is
+refused with `qualification_history_full` for good. Anchors and retired rows
+are never pruned, so there is no product path out except re-enrolling. That
+takes years at normal restart rates (a few anchors a week), but only about
+40 days for a helper that restarts every hour and requalifies each time. A
+later change should retire anchors that no reader can still need: no machine
+launched on that generation, and no open reboot or transition record for that
+boot. It needs its own design. Until then, `qualification_history_full` is
+the operator's signal, and the count query in
+[nodes](operator/nodes.md#control-plane-qualification-history) shows how close
+a node is.
 
 ## Open questions for the reviewer
 

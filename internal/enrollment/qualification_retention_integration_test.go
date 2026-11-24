@@ -879,6 +879,46 @@ func TestQualificationTombstoneDatabaseGuards(t *testing.T) {
 	if e = tx.Commit(); !constraintError(e, "node_qualification_tombstone_required") {
 		t.Fatal("mismatched tombstone accepted", e)
 	}
+	// The keep-rules hold in the database for any code path: a move with an
+	// exact tombstone is refused for an anchor (ids[99], the newest accepted
+	// row of the pair) and for an unsettled row under 24 h (the new
+	// challenge), and allowed for a superseded old row (ids[80], rolled back).
+	pending := ""
+	if e = db.QueryRowContext(ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND accepted_at IS NULL`, r.node).Scan(&pending); e != nil {
+		t.Fatal(e)
+	}
+	move := func(id string) error {
+		tx, e := db.BeginTx(ctx, nil)
+		if e != nil {
+			t.Fatal(e)
+		}
+		defer tx.Rollback()
+		if _, e = tx.ExecContext(ctx, `WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until FROM d`, id); e != nil {
+			t.Fatal(e)
+		}
+		_, e = tx.ExecContext(ctx, `SET CONSTRAINTS node_qualification_tombstone_required IMMEDIATE`)
+		return e
+	}
+	if e = move(ids[99]); !constraintError(e, "node_qualification_tombstone_required") {
+		t.Fatal("anchor removed", e)
+	}
+	if e = move(pending); !constraintError(e, "node_qualification_tombstone_required") {
+		t.Fatal("pending row removed", e)
+	}
+	if e = move(ids[80]); e != nil {
+		t.Fatal("superseded row with its exact tombstone refused", e)
+	}
+	// No live row is renamed to a tombstoned key or ID, and the tombstones
+	// cannot be truncated.
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET request_key=$2 WHERE id=$1`, ids[80], key); !constraintError(e, "node_qualification_key_tombstoned") {
+		t.Fatal("live row renamed to a tombstoned key", e)
+	}
+	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET id=$2 WHERE id=$1`, ids[81], ids[1]); !constraintError(e, "node_qualification_key_tombstoned") {
+		t.Fatal("live row renamed to a tombstoned id", e)
+	}
+	if _, e = db.ExecContext(ctx, `TRUNCATE node_qualification_tombstones`); !constraintError(e, "node_qualification_tombstone_immutable") {
+		t.Fatal("tombstones truncated", e)
+	}
 	if live, tomb := counts(t, ctx, db, r.node); live != 41 || tomb != 60 {
 		t.Fatal("guards changed rows", live, tomb)
 	}
@@ -899,5 +939,36 @@ func TestQualificationPruneKeepsCurrentRowExplicitly(t *testing.T) {
 	tombs := r.tombstones()
 	if len(tombs) != 59 || tombs[ids[10]] || !tombs[ids[9]] || !tombs[ids[59]] {
 		t.Fatalf("current row: %d tombstones, current pruned %v", len(tombs), tombs[ids[10]])
+	}
+}
+
+// TestQualificationPruneAnchorTieBreak (rule 5, review of #632): two accepted
+// rows of one pair with the same accepted_at, both old and outside the 40
+// newest. machines/restart_generation.go reads the first by (accepted_at
+// DESC, id), so the smaller ID is the anchor and stays; the other is pruned.
+// The 0069 trigger uses the same order, so a prune with the opposite order
+// fails at commit.
+func TestQualificationPruneAnchorTieBreak(t *testing.T) {
+	r := newRetentionNode(t)
+	ctx, db := r.ctx, r.db
+	old := retentionGeneration("fedcba98-7654-3210-fedc-ba9876543210")
+	oldDigest := retentionDigest(old)
+	tied := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, oldDigest, hostGenerationJSON(t, old), 2, "tie", 10*24*time.Hour)
+	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 60, "tie-newer")
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications q SET accepted_at=l.accepted_at,valid_until=l.valid_until FROM node_qualifications l WHERE q.id=$1 AND l.id=$2`, tied[0], tied[1]); e != nil {
+		t.Fatal(e)
+	}
+	keep, drop := tied[0], tied[1]
+	if drop < keep {
+		keep, drop = drop, keep
+	}
+	r.challenge()
+	tombs := r.tombstones()
+	if tombs[keep] || !tombs[drop] {
+		t.Fatalf("tie: anchor %s pruned=%v, other %s pruned=%v", keep, tombs[keep], drop, tombs[drop])
+	}
+	var id string
+	if e := db.QueryRowContext(ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL ORDER BY accepted_at DESC,id LIMIT 1`, r.node, oldDigest).Scan(&id); e != nil || id != keep {
+		t.Fatal("restart reader after prune", id, e)
 	}
 }
