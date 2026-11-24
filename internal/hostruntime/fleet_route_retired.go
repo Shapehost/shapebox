@@ -87,7 +87,7 @@ func (f *PersistentFleet) retiredRoute(entries map[string]fleetEntry, owner, id 
 	}
 	// T1 (both names present): the copy must be the live route's bytes.
 	if _, live := entries[id]; live {
-		current, err := readJournalFile(filepath.Join(f.dir, id+".json"), false)
+		current, err := readJournalMode(filepath.Join(f.dir, id+".json"), true)
 		if err != nil || !bytes.Equal(current, raw) {
 			return zero, nil, false, ErrRecoveryRequired
 		}
