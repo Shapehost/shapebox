@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **59** · medium: **252** · low: **270**
-- Status: open: **179** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **317**
+- Status: open: **177** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **319**
 - Category: security: **131** · reliability: **229** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **137**. Found by review and not yet fixed: **12**.
+- Found by review and fixed: **139**. Found by review and not yet fixed: **10**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -100,14 +100,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 16 | 2 | 4 | 14 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
-| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 22 | 7 | 5 | 20 |
+| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 20 | 7 | 5 | 22 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 29 | 7 | 2 | 61 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 15 | 3 | 3 | 14 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **592** | **11** | **59** | **252** | **270** | **179** | **46** | **50** | **317** |
+| **Total** | **592** | **11** | **59** | **252** | **270** | **177** | **46** | **50** | **319** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -162,7 +162,8 @@ and node revocation acceptance ([INS-17](#ins-17)); the publication collection l
 the collection receipt bound, read-only readiness and key-less backups
 ([CKP-13](#ckp-13), [OPS-07](#ops-07), [OPS-15](#ops-15)) by [#591](https://github.com/ccycv/agents-cloud/pull/591);
 the preview attachment quota consumed by refused retries ([SEC-10](#sec-10)) by [#631](https://github.com/ccycv/agents-cloud/pull/631);
-the attachments consumed by refusals after the row and the cross-tenant pending pairings ([SEC-60](#sec-60)) by [#634](https://github.com/ccycv/agents-cloud/pull/634).
+the attachments consumed by refusals after the row and the cross-tenant pending pairings ([SEC-60](#sec-60)) by [#634](https://github.com/ccycv/agents-cloud/pull/634);
+the publication collection starvation with a full node journal and behind an identity-mismatched tombstone ([SNP-05](#snp-05), [SNP-09](#snp-09)) by [#637](https://github.com/ccycv/agents-cloud/pull/637).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
@@ -175,8 +176,6 @@ the attachments consumed by refusals after the row and the cross-tenant pending 
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
 | [SEC-59](#sec-59) | Smoke deny probes share drop counters; a stray drop can satisfy one | open | low |
-| [SNP-05](#snp-05) | Collection never runs once node publication journal is full | open | medium |
-| [SNP-09](#snp-09) | Identity-mismatched due tombstone starves later collections on node | open | medium |
 | [TST-021](#tst-021) | Observer root-refusal tests break when run as root | open | low |
 
 ## Human-only decisions blocking closure
@@ -325,8 +324,8 @@ Still open:
 
 ## Findings fixed during review
 
-**137** register entries were found by a review pass and fixed before or at
-merge. Another 12 review-found entries are still open (listed
+**139** register entries were found by a review pass and fixed before or at
+merge. Another 10 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -370,6 +369,9 @@ or authority defects caught in review:
 | [SEC-57](#sec-57) | Collection-reassign answered unknown or foreign publication 409 instead of 403 | [#610](https://github.com/ccycv/agents-cloud/pull/610) | low |
 | [SEC-58](#sec-58) | Keyed project mutations read the idempotency record before the ownership check | [#622](https://github.com/ccycv/agents-cloud/pull/622) | low |
 | [SEC-10](#sec-10) | Capacity-refused preview retries consumed durable attachment quota | [#631](https://github.com/ccycv/agents-cloud/pull/631) | medium |
+| [SEC-60](#sec-60) | Preview attaches refused after the attachment row still consumed retained attachments; one tenant could hold every pending pairing | [#634](https://github.com/ccycv/agents-cloud/pull/634) | medium |
+| [SNP-05](#snp-05) | Collection never ran once the node publication journal was full | [#637](https://github.com/ccycv/agents-cloud/pull/637) | medium |
+| [SNP-09](#snp-09) | Identity-mismatched due tombstone starved later collections on the node | [#637](https://github.com/ccycv/agents-cloud/pull/637) | medium |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
 | [REL-15](#rel-15) | Release build accepted packaged files through linked parent directory | [#367](https://github.com/ccycv/agents-cloud/pull/367) 8dd50a60 | medium |
 | [REL-16](#rel-16) | Operator docs claims inaccurate (apply refusal, metrics listener) | [#354](https://github.com/ccycv/agents-cloud/pull/354) | low |
@@ -745,11 +747,11 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 |---|---|---|---|---|---|---|
 | <a name="snp-02"></a>**SNP-02** | Independent object-store provider (P0-11) unqualified for retention/GC — Duplicates known-gaps rows KG:70; node-lost state (KG:72) and >1M chunk sweep bound (KG:74) also listed at T:474. Status: slices recorded needs-lab-evidence/open. | reliability | high — Listing consistency, versioning, object lock, real CA untested; GC deletes data | open | `docs/implementation-tracker.md:474`; `docs/prerequisites.md:40`; `docs/implementation-tracker.md:547`; `docs/reports/m4-collection-followups-2026-11-17.md:163-164`; `docs/reports/m4-remote-retention-gc-2026-11-17.md:144-146`; `docs/reports/m4-snapshot-publication-engine-2026-11-13.md:51`; `docs/reports/m4-publication-managed-restore-2026-11-14.md:27`; `docs/reports/m4-managed-snapshot-publication-2026-11-13.md:3`; `docs/reports/m3-authenticated-guest-exec-2026-11-13.md:23`; `docs/reports/m3-desktop-integration-2026-11-14.md:300`; `docs/reports/m3-desktop-integration-2026-11-14.md:588`; `docs/reports/m3-private-preview-gateway-2026-11-14.md:77`; `docs/reports/m3-file-stream-transport-2026-11-14.md:89`; `docs/reports/m3-file-stream-ui-2026-11-14.md:155`; `docs/reports/m3-file-stream-integrity-2026-11-14.md:57`; `docs/reports/m3-file-stream-retention-2026-11-14.md:64`; `docs/reports/m3-file-stream-faults-2026-11-14.md:76`; `docs/reports/m0-baseline-and-compatibility-2026-11-17.md:330`; `docs/reports/fresh-m0-lab-02-2026-11-16.md:86-88`; `docs/reports/m1-publication-service-credentials-2026-11-14.md:31`; `docs/reports/m2-dead-owner-recovery-2026-11-13.md:21`; `docs/runbooks/disaster-recovery.md:216-221`; `docs/runbooks/disaster-recovery.md:260-261`; `docs/runbooks/milestone-execution-order.md:203`; `docs/runbooks/milestone-execution-order.md:208-210`; [#345](https://github.com/ccycv/agents-cloud/pull/345) body (Remaining); [#365](https://github.com/ccycv/agents-cloud/pull/365) body (Remaining M4 gaps) | human decision D-05; qualify chosen provider; live lab acceptance |
 | <a name="snp-04"></a>**SNP-04** | No second-host restore with source unavailable — Duplicates known-gaps row KG:73. Status: slices recorded needs-lab-evidence/open. | reliability | high — Durability of snapshots against host loss unproven; tenant data at risk on host failure | open | `docs/implementation-tracker.md:472`; `docs/implementation-tracker.md:477`; `docs/implementation-tracker.md:372`; `docs/implementation-tracker.md:579`; `docs/reports/m4-collection-followups-2026-11-17.md:162`; `docs/reports/m4-remote-retention-gc-2026-11-17.md:141`; `docs/reports/m4-publication-managed-restore-2026-11-14.md:17`; `docs/reports/m4-local-paired-snapshots-2026-11-13.md:80`; `docs/reports/m4-publication-worker-crash-2026-11-13.md:37` | second host (D-01) and independent object store (D-05) |
-| <a name="snp-05"></a>**SNP-05** | Collection never runs once node publication journal is full — Codex finding. | reliability | medium — Tombstoned publications keep remote objects and quota charges indefinitely | open · review | [#345](https://github.com/ccycv/agents-cloud/pull/345) review comment (publication.go:331); `internal/nodeclient/publication.go:317-331` | Run collection/multipart maintenance despite full inbox |
+| <a name="snp-05"></a>**SNP-05** | Collection never runs once node publication journal is full — Codex finding. Status: fixed in source by [#637](https://github.com/ccycv/agents-cloud/pull/637): with 1,024 journal records `ReconcilePublications` requests no new export but runs `collectPublication` (and so the multipart sweep); a cancellation for an unjournaled command that the full journal must refuse (`errPublicationInboxFull`, nothing journaled, helper not consulted) no longer stops collection either. Collection writes no node journal; every durable step stays CP-fenced. 7 nodeclient mutations killed. No migration. | reliability | medium — Tombstoned publications keep remote objects and quota charges indefinitely | fixed ([#637](https://github.com/ccycv/agents-cloud/pull/637)) · review | [#345](https://github.com/ccycv/agents-cloud/pull/345) review comment (publication.go:331); `internal/nodeclient/publication.go:317-331` | Run collection/multipart maintenance despite full inbox |
 | <a name="snp-06"></a>**SNP-06** | Collector credentials holders not recorded; reassigned collector trusted by self-reported identity | security | medium — Admin-only path; identity is mTLS-verified | open | `docs/operator/known-gaps.md:71` | Record credential holders |
 | <a name="snp-07"></a>**SNP-07** | Compressed-publication rollout not qualified | operability | medium — Open original-plan gate | open | `docs/reports/m3-desktop-integration-2026-11-14.md:301`; `docs/reports/m3-desktop-integration-2026-11-14.md:589`; `docs/reports/m3-file-stream-transport-2026-11-14.md:90`; `docs/reports/m3-file-stream-faults-2026-11-14.md:76` | qualify managed compressed publication |
 | <a name="snp-08"></a>**SNP-08** | Fairness/backoff across multiple pending publication jobs unqualified | reliability | medium — One global export lease/transfer slot; multi-tenant starvation untested | open | `docs/reports/m4-managed-snapshot-publication-2026-11-13.md:44`; `docs/reports/m4-snapshot-export-helper-2026-11-13.md:7`; `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:13` | fairness/backoff qualification |
-| <a name="snp-09"></a>**SNP-09** | Identity-mismatched due tombstone starves later collections on node — Codex finding. | reliability | medium — LIMIT 1 query reselects same tombstone; others never collected | open · review | [#365](https://github.com/ccycv/agents-cloud/pull/365) review comment (publication_retention.go:537); `internal/machines/publication_retention.go:535`; `internal/machines/publication_retention.go:562-566` | Defer mismatched tombstones (advance next_check_at) |
+| <a name="snp-09"></a>**SNP-09** | Identity-mismatched due tombstone starves later collections on node — Codex finding. Status: fixed in source by [#637](https://github.com/ccycv/agents-cloud/pull/637): the hand-out selection (`handOutPublicationCollection`) selects only tombstones the request can be handed: with a reported identity, publication backend ID, config digest and scope must all match; with none, the node must be the source collector. A skipped tombstone is not written (no deferral, so no new reason, no migration and no reboot-fence interaction), and started mismatched collections, which ignore `next_check_at`, no longer starve the node either. The locked re-check is unchanged. Lab-host PostgreSQL 16 runner; 7 store mutations killed. The single-page (pre-paging node) path keeps the same shape for multi-page plans; see the PR. | reliability | medium — LIMIT 1 query reselects same tombstone; others never collected | fixed ([#637](https://github.com/ccycv/agents-cloud/pull/637)) · review | [#365](https://github.com/ccycv/agents-cloud/pull/365) review comment (publication_retention.go:537); `internal/machines/publication_retention.go:535`; `internal/machines/publication_retention.go:562-566` | Defer mismatched tombstones (advance next_check_at) |
 | <a name="snp-10"></a>**SNP-10** | Independent-host and broader fork gates open | reliability | medium — Same-project local fork only | open | `docs/implementation-tracker.md:473` | independent-host fork acceptance |
 | <a name="snp-11"></a>**SNP-11** | Interrupted capture/restore not automatically repaired; charge retained | reliability | medium — Partial clone or malformed journal fails closed, needs manual repair | open | `docs/reports/m4-local-paired-snapshots-2026-11-13.md:41`; `docs/reports/m4-local-paired-snapshots-2026-11-13.md:80`; `docs/reports/m5-checkpoint-cold-recovery-2026-11-15.md:49` | interrupted-operation repair work |
 | <a name="snp-12"></a>**SNP-12** | Managed v2 compressed publication lacks process-memory enforcement — Fresh v2 admission/dispatch/restore hard-denied; no enable flag. | reliability | medium — Feature hard-disabled; 40 MiB staging reservation charges disk not heap/RSS | open | `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:11-13`; `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:46`; `docs/reports/m4-compressed-local-storage-2026-11-14.md:49-57`; `docs/reports/m4-compressed-local-storage-2026-11-14.md:66-70`; `docs/reports/m4-generation-measurement-2026-11-14.md:136-138`; `docs/reports/m4-generation-measurement-2026-11-14.md:153-154` | memory policy/enforcement + compatibility qualification before enabling v2 |
