@@ -571,7 +571,7 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		if verifiedRevocation(response, body, identity, node) {
 			return c.recordRevocation(node, certPEM, path)
 		}
-		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500, Reason: qualificationRefusalReason(response.StatusCode, body)}
 	}
 	if err = json.Unmarshal(body, output); err != nil {
 		return errInvalidControlPlaneResponse

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -91,6 +92,11 @@ type renewalCP struct {
 	// requests counts every request by path.
 	oversize map[string]int
 	requests map[string]int
+	// hexIDs issues challenge n with the ID fmt.Sprintf("%032x", n), so a
+	// long run gets distinct, valid IDs; refuseBody, when set, is the body
+	// of a refused challenge (default {"error":"unavailable"}).
+	hexIDs     bool
+	refuseBody string
 	// rotations holds the certificate issued per rotation key, so a
 	// repeated rotation request gets the same identity (as the real
 	// control plane's rotation receipt does).
@@ -178,6 +184,10 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			if cp.refuseChallenge != 0 {
 				w.Header().Set("Content-Type", "application/json")
 				w.WriteHeader(cp.refuseChallenge)
+				if cp.refuseBody != "" {
+					w.Write([]byte(cp.refuseBody))
+					return
+				}
 				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
@@ -199,6 +209,9 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				}
 			}
 			id := strings.Repeat(string(rune('1'+len(cp.issued))), 32)
+			if cp.hexIDs {
+				id = fmt.Sprintf("%032x", len(cp.issued)+1)
+			}
 			q := qualificationChallenge{ID: id, NodeID: cp.node, Epoch: 1, GenerationSHA256: cp.g.SHA256, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}
 			cp.keys, cp.issued = append(cp.keys, input["key"]), append(cp.issued, q)
 			reply(q)

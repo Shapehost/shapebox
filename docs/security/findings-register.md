@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **58** · medium: **252** · low: **270**
-- Status: open: **180** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **315**
-- Category: security: **131** · reliability: **228** · operability: **93** · test-infra: **139**
+- Severity (proposed): blocker: **11** · high: **59** · medium: **252** · low: **270**
+- Status: open: **181** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **315**
+- Category: security: **131** · reliability: **229** · operability: **93** · test-infra: **139**
 - Found by review and fixed: **136**. Found by review and not yet fixed: **13**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
@@ -103,11 +103,11 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 22 | 7 | 5 | 20 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 29 | 7 | 2 | 61 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
-| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 34 | 3 | 7 | 17 | 7 | 15 | 3 | 3 | 13 |
+| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 16 | 3 | 3 | 13 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **591** | **11** | **58** | **252** | **270** | **180** | **46** | **50** | **315** |
+| **Total** | **592** | **11** | **59** | **252** | **270** | **181** | **46** | **50** | **315** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -958,6 +958,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ops-32"></a>**OPS-32** | No drain-only cordon; installer ignored maintenance plan — Tracker credits #368 (draining/cordoned modes, installer preflight); known-gaps rows KG:43 and KG:44 still list these gaps — possibly stale. | operability | medium — Upgrade could replace runtime under suspended checkpoints | fixed ([#368](https://github.com/ccycv/agents-cloud/pull/368)) | `docs/implementation-tracker.md:573`; `docs/implementation-tracker.md:515`; `docs/implementation-tracker.md:490`; `docs/implementation-tracker.md:583` | installed drain/upgrade drill |
 | <a name="ops-33"></a>**OPS-33** | Recovery output guard bypassable via symlink in git checkout | security | medium — Backup output could be written into checkout via symlink (slices proposed medium/low) | fixed ([#332](https://github.com/ccycv/agents-cloud/pull/332)) · review | `docs/implementation-tracker.md:567`; [#332](https://github.com/ccycv/agents-cloud/pull/332) commit d0ca8899 | none |
 | <a name="ops-34"></a>**OPS-34** | Maintenance plan failed for never-heartbeated node; misclassified checkpoints — Inferred review fix. | operability | low — Plan scan error and wrong choices for resume_retryable/explicit recovery states | fixed ([#334](https://github.com/ccycv/agents-cloud/pull/334) bc93e959) · review | [#334](https://github.com/ccycv/agents-cloud/pull/334) commit 71df0188 | None |
+| <a name="ops-35"></a>**OPS-35** | Qualification history has lifetime caps: 1,024 CP `node_qualifications` rows and 1,024 node-local `qualification-history` archives per node, never pruned — confirmed by [#628](https://github.com/ccycv/agents-cloud/pull/628) (claim from #627). The CP cap leaves the node `Validating` for good about 10.3 days after its first challenge; the node-local cap makes `node-agent run` exit (crash loop, then certificate expiry). Progress: control-plane retention (design A.1: bounded prune in `Challenge`, body-less tombstones, typed `qualification_history_full` and `qualification_rate_limited`, migration 0069) is [#632](https://github.com/ccycv/agents-cloud/pull/632); node-side archive retention (A.2: 24 h / 16 newest prune with atomic publish, full history and both typed CP refusals deferred, typed `pruned` recovery) is [#633](https://github.com/ccycv/agents-cloud/pull/633). Fixed only when both are merged; they must ship together. | reliability | high — Every node fails about 10 days after enrollment; M5 and the M7-04 soak carry a node-age bound until both parts ship | open | `docs/cp-qualification-row-retention.md`; `internal/nodeclient/qualification_history.go`; `docs/operator/nodes.md#a-full-node-local-qualification-history` | merge A.1 (#632) and A.2 (#633), then lift the runbook node-age bounds |
 
 ### LAB — Lab runs and one-run lab tooling
 

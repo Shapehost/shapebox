@@ -32,6 +32,10 @@ corrected in review: the node-local cap can come first, the digest chain
 alone cannot be audited once the node archives are pruned too, and a pruned
 request key changes replay semantics.
 
+**Implementation.** A.1 (the control-plane side) is PR #632. A.2 (the node
+side, PR #633) is described in [Implementation of A.2](#implementation-of-a2). They
+must ship in the same release (§3).
+
 ## Verdict
 
 | Claim (#627) | Verdict |
@@ -395,3 +399,184 @@ the tombstone insert, not a scan of the whole history.
   prune, so all three stores keep the same window? Review (#628): share the
   24 h; the CP keep-count should be at least the observe scripts' `LIMIT 40`,
   while the node and helper can keep #557's 16.
+
+## Implementation of A.2
+
+The node side of §6, for the release after `REV_S3`, together with A.1.
+It codes against A.1's wire format at #632 head `efb9244a`. It stays compatible
+with an older control plane, which never sends the new codes or `pruned`.
+
+### Archive retention (`internal/nodeclient/qualification_history.go`)
+
+Before each new record, `archiveQualificationWith` prunes. It removes at most
+64 records, oldest first, and a record goes only if **all** of these hold:
+- its modification time is more than 24 h old;
+- it is not among the 16 newest records (by modification time, then name);
+- it is not the key being archived, so an identical replay still succeeds;
+- it is not the current progress's key.
+
+Only a regular `0600` file of the agent's user with a record's name
+(`<32 hex>.json`) is removed. Any other entry is kept and counted.
+
+The prune runs before the replay check as well, so an archive interrupted
+after its link is completed by the replay, which also removes its staged file.
+Retired attempts are pruned like any other record: the CP keeps retired rows
+(A.1 rule 6), with their receipt bodies.
+
+Keep-rules against §4's needs:
+- **restart:** the replay of the record being archived is never pruned, and
+  progress is cleared only after the archive returns;
+- **recovery:** `qualification-recover` and the lab smoke
+  (`service_split_smoke.py`) read the record written just before. It is the
+  newest;
+- **`generation_changed` abandonment (#629):** its archive is an ordinary
+  record, written whole;
+- **audit and operator tooling:** no product reader joins older records, and
+  the CP tombstones are the durable record (§6).
+
+**The cap is now a typed deferral.** The cap stays at 1,024 records.
+`qualificationHistoryFull` is in `qualificationHeartbeatError`'s deferred
+class, so `run` keeps heartbeating, and progress is kept unchanged. The next
+heartbeat repeats the same archive, which succeeds once records reach 24 h.
+`run` logs a constant line. The cap is met only when more than 1,024 attempts
+were archived within 24 h; the CP rate limit allows 256 challenges a day.
+
+The archives `qualification-recover` writes (`explicit_retirement`,
+`control_plane_pruned`) have 64 records of headroom above the cap. Recovery is
+therefore not refused by a history the automatic path filled. By the time the
+archive is written, the CP has already retired or pruned the attempt.
+
+**Crash safety.** A new record is published like this:
+1. it is staged as `.staging-<random>` (`O_EXCL`, `O_NOFOLLOW`, `0600`),
+   written and fsynced;
+2. it is linked to `<key>.json` (link refuses an existing name), and the
+   staged name is unlinked;
+3. the directory is fsynced.
+
+The prune's removals are fsynced (directory) before the new record is staged.
+A crash at any step leaves each old record either unchanged or gone, and the
+new record either absent or complete. Progress is still installed, so the
+next start writes the same bytes. A staged file left by a crash is removed by
+the next archive.
+
+A record that `REV_S3`'s in-place writer left incomplete is a strict prefix of
+the same bytes, including an empty file. It is completed by a staged write and
+a `rename` over it. Every later archive used to refuse it as a collision,
+fatally. A record that differs in any other way is still the collision.
+
+### Typed control-plane answers
+
+- **409 `qualification_history_full` and `qualification_rate_limited`.**
+  `postBounded` recognizes these exact codes, and only on a 409
+  (`qualificationRefusalReason`). It keeps the node's own constant text, never
+  the reply body. `qualificationRefused` already defers a non-retryable 4xx,
+  and now names the reason:
+
+  ```
+  qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; it frees space as settled rows age past 24 h)
+  qualification challenge refused by control plane (HTTP 409, control-plane qualification challenge rate limit; it clears as the 24-h window rolls)
+  ```
+
+  The same key is repeated at each heartbeat, as before. Any other body keeps
+  the untyped message.
+- **`pruned` in the status reply.** The reply is decoded into
+  `qualificationStatusReply` (status plus tombstone). The tombstone is never
+  persisted: `p.Retirement` stays a plain `qualificationStatus`. A reply that
+  is `found: true` and also `pruned` is refused as invalid.
+  - **Held challenge.** The tombstone must name the same challenge ID, epoch,
+    issue time and generation, or it is the typed invalid status. The node
+    then reports `qualificationChallengePruned`: "control plane pruned
+    retained challenge <ID> … this node state was restored or rolled back …
+    state directory inspection required". It no longer says "another or
+    restored control-plane database", the wording A.1 flagged. Nothing is
+    retired, archived or launched, and the marker is kept.
+  - **Key-only progress.** The CP issued a challenge for the key that the
+    node never retained, and it will never issue it again. Keeping the key,
+    as the unknown-key end does, would repeat a refused challenge forever.
+    Recovery archives the key-only progress as `control_plane_pruned`,
+    clears it, and ends with the typed `qualificationKeyPruned`. No smoke can
+    have run, because a started smoke needs a retained challenge.
+
+  Without a tombstone, absence is unchanged: unknown key, or record missing.
+
+### Tests
+
+`go test -race -count=1 ./cmd/node-agent ./internal/nodeclient/...` (Go
+1.27.3, macOS; no Linux-only path is involved, so no lab run).
+- **Unit:**
+  - each keep-rule alone;
+  - the batch bound, oldest first;
+  - name order at equal times;
+  - foreign, unsafe and staged entries;
+  - the refusal-code parser.
+- **Full history:** typed deferral, progress unchanged, no CP request, the
+  same after a restart, then healing once the records reach 24 h.
+- **`REV_S3` upgrade with 1,024 and 1,023 records** (10.3 days at the M-B
+  cadence):
+  - renewals;
+  - a generation change of key-only progress (§3's second fatal path);
+  - `qualification-recover` with 1,024 young records;
+  - prefixes a `REV_S3` crash left (0, 1, 100 bytes, half), and a
+    non-prefix collision.
+- **Crash matrix:** the 23 operations of one archive. That is 2 staged
+  leftovers, 14 prunes, the directory fsync, and the staged write, link and
+  directory fsync. Each operation is stopped before and after it runs, both as
+  a process death and as a power loss. The power loss undoes every namespace
+  change since the last directory fsync, and truncates data that was written
+  but not fsynced. 92 cases. Each case checks:
+  - every record is unchanged or gone;
+  - the new record is absent or byte-exact;
+  - progress is unchanged;
+  - the next start completes the renewal and leaves no staged file.
+- **Completion crash matrix (review, #633):** the 11 operations that
+  complete a half-written `REV_S3` record (5 prunes, the directory fsync, and
+  the staged write, fsync, `rename` and directory fsync), stopped the same
+  way: 44 cases. The key's record is always either the original prefix or
+  the whole record, never anything else, and the next start completes it.
+- **Long run:** 1,150 renewals, one every 867.5 s simulated (11.5 days):
+  - two generation changes, a 5-cycle refused stretch and 3 restarts;
+  - the node never leaves the heartbeat path;
+  - at most 120 records at any time;
+  - every record under 24 h old or among the 16 newest is kept;
+  - every record older than 24 h + 2 cycles is gone.
+- **Whole `node-agent run`:** a full history and a typed
+  `qualification_history_full` refusal. Then a generation change archives
+  key-only progress into the full history:
+  - both deferrals are logged with constant text, and no CP text is logged;
+  - nothing new is requested while full;
+  - after a simulated day, the archive prunes 64 records and the node asks
+    for its challenge on the new generation;
+  - SIGTERM exits 0.
+- **Typed answers:**
+  - the two codes, and untyped and unknown bodies, through the heartbeat;
+  - a pruned held challenge, with 7 malformed or contradicting tombstones;
+  - pruned key-only progress, then a fresh qualification;
+  - an invalid tombstone.
+- **Mutations: 22 of 22 killed:**
+  - each keep-rule;
+  - the batch bound and its order;
+  - the directory fsync after removals;
+  - publishing in place, no staged fsync, staged leftovers kept, prefix
+    completion off, and pruning after the replay check;
+  - the deferral, the reserve and the cap's off-by-one;
+  - the code parser's status check, and the reason dropped;
+  - the pruned held, key-only, match and found+pruned rules;
+  - `run`'s log line.
+
+  Five of them (the keep-newest rule, the directory fsync, in-place publish,
+  no staged fsync, staged leftovers) are killed first by the crash matrix's
+  exact operation trace.
+- **Review (#633):** 15 further mutations, all killed. Three survived the
+  author's tests and now have tests: removing a staging-prefixed entry that is
+  not this agent's staged file (a symlink, a `0644` file, a directory, a
+  FIFO); removing a `0600` entry with a record's name that is not a regular
+  file (a FIFO, a directory); and accepting a tombstone with no issue time.
+  Key-only progress now meets 9 invalid or contradicting replies (each
+  tombstone field alone, `found: true` with `pruned`, `pruned` with
+  `retired_at`), and none archives or clears anything. Skipping the staged
+  fsync of a completion is killed by the completion matrix on its content
+  check, not only by the trace. The whole-`run` test aged its 1,024 records
+  one by one while the agent heartbeated every 20 ms, so an archive could run
+  on a partly aged history and prune fewer than 64 (3 of 15 `-race` runs
+  failed). It now ages them while the fake control plane holds every request
+  (30 of 30 pass).
