@@ -34,9 +34,24 @@ func HeartbeatAccepted(err error) bool {
 // meets it again unchanged. The service therefore keeps heartbeating (the
 // control plane withholds readiness, and revocation still stops it) instead of
 // exiting into a crash loop that ends at the unit's start limit.
-type qualificationRecoveryRequired struct{ reason string }
+//
+// detail, when set, names the condition of the retained progress behind the
+// reason (recoveryPending): a recovery marker must not hide why recovery was
+// needed. Is matches on reason alone, so errors.Is(err, sentinel) holds for
+// every detail of that sentinel.
+type qualificationRecoveryRequired struct{ reason, detail string }
 
-func (e *qualificationRecoveryRequired) Error() string { return e.reason }
+func (e *qualificationRecoveryRequired) Error() string {
+	if e.detail == "" {
+		return e.reason
+	}
+	return e.reason + " (" + e.detail + ")"
+}
+
+func (e *qualificationRecoveryRequired) Is(target error) bool {
+	t, ok := target.(*qualificationRecoveryRequired)
+	return ok && t.detail == "" && t.reason == e.reason
+}
 
 // QualificationRecoveryRequired reports whether err is (or wraps) retained
 // qualification progress that waits for explicit recovery.
@@ -46,10 +61,10 @@ func QualificationRecoveryRequired(err error) bool {
 }
 
 var (
-	errQualificationExpired          = &qualificationRecoveryRequired{"qualification challenge expired; retained progress requires recovery"}
-	errQualificationSmokeFailed      = &qualificationRecoveryRequired{"qualification smoke failed; retained receipt requires recovery"}
-	errQualificationRecoveryPending  = &qualificationRecoveryRequired{"qualification recovery pending; explicit recovery required"}
-	errQualificationPreviousUnsolved = &qualificationRecoveryRequired{"unresolved qualification on previous generation; recovery required"}
+	errQualificationExpired          = &qualificationRecoveryRequired{reason: "qualification challenge expired; retained progress requires recovery"}
+	errQualificationSmokeFailed      = &qualificationRecoveryRequired{reason: "qualification smoke failed; retained receipt requires recovery"}
+	errQualificationRecoveryPending  = &qualificationRecoveryRequired{reason: "qualification recovery pending; explicit recovery required"}
+	errQualificationPreviousUnsolved = &qualificationRecoveryRequired{reason: "unresolved qualification on previous generation; recovery required"}
 )
 
 // qualificationRefused is a non-retryable control-plane refusal of the
@@ -519,7 +534,7 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 	}
 	p := c.state.Qualification
 	if p != nil && p.RetirementKey != "" {
-		return nil, false, errQualificationRecoveryPending
+		return nil, false, recoveryPending(p, generation, time.Now())
 	}
 	if p != nil {
 		if p.Generation != generation {

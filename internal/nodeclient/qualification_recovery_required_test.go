@@ -77,6 +77,12 @@ type renewalCP struct {
 	// mangleAcceptance, when set, edits the JSON form of the acceptance on
 	// the wire.
 	mangleAcceptance func(map[string]any)
+	// retires counts retirement requests; refuseStatus answers the status
+	// request with this status, and statusBody, when set, replaces the
+	// status reply of an unknown key with this raw body.
+	retires      int
+	refuseStatus int
+	statusBody   string
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -188,6 +194,14 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 			json.NewDecoder(r.Body).Decode(&input)
 			if r.URL.Path == "/v1/nodes/qualification/status" {
 				cp.statuses++
+				if cp.refuseStatus != 0 {
+					w.Header().Set("Content-Type", "application/json")
+					w.WriteHeader(cp.refuseStatus)
+					w.Write([]byte(`{"error":"unavailable"}`))
+					return
+				}
+			} else {
+				cp.retires++
 			}
 			for i, k := range cp.keys {
 				if k != input["key"] {
@@ -209,6 +223,18 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 					status.RetiredAt, status.RetirementKey = &at, rk
 				}
 				json.NewEncoder(w).Encode(status)
+				return
+			}
+			if cp.statusBody != "" && r.URL.Path == "/v1/nodes/qualification/status" {
+				w.Header().Set("Content-Type", "application/json")
+				w.Write([]byte(cp.statusBody))
+				return
+			}
+			if r.URL.Path == "/v1/nodes/qualification/retire" {
+				// The real control plane: no row for the key.
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(409)
+				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
 			json.NewEncoder(w).Encode(qualificationStatus{})
@@ -528,8 +554,13 @@ func TestQualificationRecoveryRequiredClass(t *testing.T) {
 		if c.state.Qualification != p || string(before) != string(after) {
 			t.Fatal(tc.name, "retained progress changed")
 		}
-		if e.(*QualificationDeferred).Unwrap().Error() != tc.want.Error() {
-			t.Fatal(tc.name, "message changed")
+		want := tc.want.Error()
+		if tc.want == errQualificationRecoveryPending {
+			// The marker names the retained condition it waits on.
+			want += " (started smoke has no retained receipt)"
+		}
+		if e.(*QualificationDeferred).Unwrap().Error() != want {
+			t.Fatal(tc.name, "message changed", e.(*QualificationDeferred).Unwrap())
 		}
 	}
 	// The messages are what operators and the lab journal observer match.

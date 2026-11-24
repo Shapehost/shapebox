@@ -84,8 +84,11 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 	if e := c.post(ctx, "/v1/nodes/qualification/status", map[string]string{"key": v.progress.Key}, &status, true); e != nil {
 		return e
 	}
-	if !status.Found || status.Challenge == nil {
-		return errors.New("qualification challenge absence is unresolved; progress retained")
+	if !status.Found {
+		return c.recoverUnknownQualificationKey(p, &v, status)
+	}
+	if status.Challenge == nil {
+		return errInvalidQualificationStatus
 	}
 	q := status.Challenge
 	if q.NodeID != v.node || q.GenerationSHA256 != v.progress.Generation {
@@ -210,6 +213,108 @@ func (c *Client) RecoverQualification(ctx context.Context) error {
 		return e
 	}
 	return nil
+}
+
+// errQualificationKeyUnknown is the typed end of recovery for progress that
+// holds only a request key the control plane has no qualification for (the
+// 1,024-challenge cap, a stale heartbeat, another pending challenge or a
+// generation conflict refused it before a row existed). Nothing was issued, so
+// nothing is retired or archived. Recovery clears its own retirement marker,
+// which it set before asking, and keeps the key: the automatic path then
+// repeats the same idempotent challenge request, so the original refusal is
+// reported again and a challenge issued later for the key, even one delayed
+// from an earlier request, is the one the node runs. The marker is safe to
+// clear because no retirement was ever sent with it: retirement needs a
+// committed challenge, and key-only progress has none. Before this, recovery
+// stopped with "absence is unresolved" and kept the marker, so every later
+// heartbeat reported recovery pending without asking for the challenge again,
+// and no later recovery or generation change cleared it.
+var errQualificationKeyUnknown = &qualificationKeyUnknown{}
+
+type qualificationKeyUnknown struct{}
+
+func (e *qualificationKeyUnknown) Error() string {
+	return "qualification recovery: control plane has no qualification for the request key; nothing retired, recovery marker cleared; the next heartbeat repeats the challenge request for the same key"
+}
+
+// QualificationKeyUnknown reports whether err is (or wraps) the end of a
+// recovery whose request key the control plane does not know.
+func QualificationKeyUnknown(err error) bool {
+	var u *qualificationKeyUnknown
+	return errors.As(err, &u)
+}
+
+// qualificationRecordMissing is a recovery refusal: the control plane has no
+// qualification for the request key, but progress retains a challenge it
+// issued for that key (and possibly a started smoke, receipt or acceptance).
+// The control plane never deletes qualification rows, so this means another
+// or restored control-plane database, and absence proves nothing about the
+// retained attempt. Progress and the recovery marker are kept unchanged; the
+// heartbeat reports recovery pending with the retained condition.
+type qualificationRecordMissing struct{ challenge string }
+
+func (e *qualificationRecordMissing) Error() string {
+	return "qualification recovery refused: control plane has no record of retained challenge " + e.challenge + "; progress and recovery marker retained; control-plane inspection required"
+}
+
+// QualificationRecordMissing reports whether err is (or wraps) the refusal
+// to recover a retained challenge the control plane has no record of.
+func QualificationRecordMissing(err error) bool {
+	var m *qualificationRecordMissing
+	return errors.As(err, &m)
+}
+
+// errInvalidQualificationStatus is a status reply that is neither a found
+// challenge nor a plain absence. Progress and the marker are kept.
+var errInvalidQualificationStatus = errors.New("invalid qualification status reply; progress retained")
+
+// recoverUnknownQualificationKey ends recovery for a status reply without a
+// row (status.Found is false).
+func (c *Client) recoverUnknownQualificationKey(p *qualificationProgress, v *qualificationView, status qualificationStatus) error {
+	if status.Challenge != nil || status.Accepted != nil || status.RetiredAt != nil || status.RetirementKey != "" {
+		return errInvalidQualificationStatus
+	}
+	if q := v.progress.Challenge; q != nil {
+		return &qualificationRecordMissing{challenge: q.ID}
+	}
+	// Validation ties started, receipt, fence and acceptance to a challenge,
+	// and refuses a retirement acknowledgement without the marker, so the
+	// commit refuses any other key-only progress unchanged.
+	if e := c.commitQualification(p, v, func() { p.RetirementKey = "" }); e != nil {
+		return e
+	}
+	return errQualificationKeyUnknown
+}
+
+// recoveryPending is errQualificationRecoveryPending with the condition of the
+// retained progress, in the order qualify itself reports it, so that the
+// recovery marker does not hide why recovery was needed. It is derived from
+// durable progress, so a restart reports the same detail.
+func recoveryPending(p *qualificationProgress, generation string, now time.Time) error {
+	return &qualificationRecoveryRequired{reason: errQualificationRecoveryPending.reason, detail: retainedQualificationCondition(p, generation, now)}
+}
+
+func retainedQualificationCondition(p *qualificationProgress, generation string, now time.Time) string {
+	q := p.Challenge
+	switch {
+	case q == nil:
+		return "no challenge retained for the request key"
+	case p.Generation != generation && p.Started && p.Receipt == nil:
+		return errQualificationPreviousUnsolved.reason
+	case !now.Before(q.ExpiresAt):
+		return errQualificationExpired.reason
+	case p.Started && p.Receipt == nil && p.Fence != nil:
+		return "started smoke fenced as absent"
+	case p.Started && p.Receipt == nil:
+		return "started smoke has no retained receipt"
+	case p.Receipt != nil && !p.Receipt.ValidQualificationEvidence():
+		return errQualificationSmokeFailed.reason
+	case p.Accepted != nil:
+		return "accepted qualification retained"
+	case p.Receipt != nil:
+		return "retained receipt not accepted"
+	}
+	return "challenge retained, smoke not started"
 }
 
 type qualificationArchive struct {

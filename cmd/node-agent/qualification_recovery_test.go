@@ -37,6 +37,8 @@ type renewalAgentCP struct {
 	heartbeats atomic.Int64
 	challenges atomic.Int64
 	results    atomic.Int64
+	statuses   atomic.Int64
+	retires    atomic.Int64
 	mu         sync.Mutex
 	challenge  map[string]any
 	revoked    bool
@@ -114,6 +116,15 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 				return
 			}
 			w.WriteHeader(409)
+		case "/v1/nodes/qualification/status":
+			// No row for any request key (the challenge is only refused or
+			// answered here, never recorded).
+			cp.statuses.Add(1)
+			w.Write([]byte(`{"found":false}`))
+		case "/v1/nodes/qualification/retire":
+			cp.retires.Add(1)
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"unavailable"}`))
 		default:
 			w.WriteHeader(404)
 		}
