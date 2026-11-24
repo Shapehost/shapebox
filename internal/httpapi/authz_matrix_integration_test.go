@@ -400,6 +400,17 @@ func (f *authzFixture) seedRecords(t *testing.T, store *machines.Store, owner au
 	}
 	exec(`INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) SELECT $2,project_id,machine_id,requester_user_id,'fixture-android',request_sha256,node_id,start_operation_id,assignment_id,$3,issued_at,expires_at,private_until,$4,request_window_unix FROM machine_execs WHERE id=$1`, f.resources["exec"], android.ExecID, hash, string(encoded))
 	f.resources["android"] = android.ExecID
+
+	// Every project the matrix probes from already used authzReusedKey for
+	// every idempotent action, with a request no matrix body produces. A
+	// refusal for an unknown or foreign id under that key must still be the
+	// unknown answer, not the changed-request 409 the stored record would
+	// give (SEC-58): ownership is checked before the idempotency record.
+	for _, project := range []string{f.projectA, f.projectB, f.home, f.bare} {
+		for _, action := range authzIdempotentActions {
+			exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state,status) VALUES($1,$2,$3,$4,decode(repeat('b',64),'hex'),'{}','failed')`, authzHex(t), project, action, authzReusedKey)
+		}
+	}
 }
 
 // authzRequest is one synthetic HTTP request against the dispatcher.
@@ -788,9 +799,13 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 					if name == "cross-real" && !scoped {
 						continue
 					}
-					got := f.do(t, f.request(route, byName[name], a.s.token))
+					q := f.request(route, byName[name], a.s.token)
+					got := f.do(t, q)
 					results[name] = got
 					check(a.name, name, got)
+					if reused, ok := authzReuseKey(q); ok {
+						check(a.name, name+" reused-key", f.do(t, reused))
+					}
 				}
 				if route.PreAuthInput != "" {
 					var first authzResult
