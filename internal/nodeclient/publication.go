@@ -296,8 +296,10 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		return e
 	}
 	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); errors.Is(err, errPublicationInboxFull) {
-		// The cancellation stays with the control plane until a record frees.
-		// Collection uses no journal record and must not starve behind it.
+		// The cancellation stays with the control plane, still canceling, which
+		// fences collection in its project. Journal records are never freed
+		// (SNP-33), so this repeats every poll. Collection uses no journal record
+		// and must not starve behind it.
 		return errors.Join(err, c.collectPublication(ctx, node, settings))
 	} else if err != nil || handled {
 		return err

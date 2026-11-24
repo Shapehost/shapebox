@@ -255,3 +255,67 @@ func TestPublicationCollectionUnreportedReassignmentDoesNotStarveCollector(t *te
 		t.Fatal("reported identity", moved, e)
 	}
 }
+
+// A reported identity no publication can carry gets no work and no error,
+// as the locked re-check answers it, even with bytes PostgreSQL text refuses.
+// The due tombstone is unchanged and a valid report still collects it.
+func TestPublicationCollectionInvalidReportedIdentityGetsNoWork(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-p", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, p.ID)
+	before := tombstoneState(t, db, ctx, p.ID)
+	nul := backend
+	nul.ID = backend.ID[:1] + "\x00" + backend.ID[1:]
+	upper := backend
+	upper.ConfigSHA256 = strings.ToUpper(backend.ConfigSHA256)
+	scope := backend
+	scope.Scope = "remote"
+	for name, bad := range map[string]PublicationBackend{"nul id": nul, "upper config": upper, "unknown scope": scope, "empty": {}} {
+		if c, e := s.NextPublicationCollectionFor(ctx, cert, backend, &bad); e != nil || c != nil {
+			t.Fatal(name, c, e)
+		}
+		if page, e := s.NextPublicationCollectionPage(ctx, cert, backend, &bad); e != nil || page != nil {
+			t.Fatal(name, "paged", page, e)
+		}
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != before {
+		t.Fatalf("tombstone changed: %+v -> %+v", before, after)
+	}
+	if c, e := s.NextPublicationCollectionFor(ctx, cert, backend, &backend); e != nil || c == nil || c.PublicationID != p.ID {
+		t.Fatal("valid identity", c, e)
+	}
+}
+
+// A revoked (undone) tombstone that is past its grace and due before a live
+// one is never selected: under LIMIT 1 it would end every request with no
+// work, as an identity mismatch did (SNP-09).
+func TestPublicationCollectionRevokedTombstoneDoesNotStarveCollector(t *testing.T) {
+	s, db, ctx, cert, _, p, backend := publicationRestoreFixture(t)
+	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal(e)
+	}
+	q := otherProjectPublication(t, s, db, ctx, cert, "project", "second", backend, strings.Repeat("7", 64))
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", p.ID, "delete-p", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := s.RevokePublicationTombstone(ctx, "operator", "project", p.ID, "undo-p"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := db.ExecContext(ctx, `UPDATE snapshot_publication_tombstones SET grace_until=tombstoned_at,next_check_at=tombstoned_at WHERE publication_id=$1 AND revoked_at IS NOT NULL`, p.ID); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := s.TombstonePublication(ctx, "operator", "project", q.ID, "delete-q", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, q.ID)
+	var first string
+	if e := db.QueryRowContext(ctx, `SELECT publication_id FROM snapshot_publication_tombstones WHERE collector_node_id='node-a' AND collected_at IS NULL ORDER BY next_check_at,publication_id LIMIT 1`).Scan(&first); e != nil || first != p.ID {
+		t.Fatal("fixture order", first, e)
+	}
+	c, e := s.NextPublicationCollectionFor(ctx, cert, backend, &backend)
+	if e != nil || c == nil || c.PublicationID != q.ID {
+		t.Fatal("collection starved behind a revoked tombstone", c, e)
+	}
+}

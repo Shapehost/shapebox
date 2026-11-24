@@ -238,9 +238,16 @@ func (s *Store) handOutPublicationCollection(ctx context.Context, leaf *x509.Cer
 		reportedID, reportedConfig, reportedScope = reported.ID, reported.ConfigSHA256, reported.Scope
 	}
 	var publication string
-	e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
+	if reported != nil && !reported.valid() {
+		// The publication columns' CHECK constraints are exactly valid(), so no
+		// tombstone matches. The node-supplied values never reach SQL: a NUL
+		// byte there is an error, not "no work" as the locked re-check answers.
+		e = sql.ErrNoRows
+	} else {
+		e = tx.QueryRowContext(ctx, `SELECT t.publication_id FROM snapshot_publication_tombstones t JOIN snapshot_publications p ON p.id=t.publication_id WHERE t.collector_node_id=$1 AND t.revoked_at IS NULL AND t.collected_at IS NULL AND t.grace_until<=clock_timestamp() AND (t.collection_started_at IS NOT NULL OR t.next_check_at<=clock_timestamp())
  AND CASE WHEN $2::text IS NULL THEN t.collector_node_id=t.node_id ELSE p.backend_id=$2::text AND p.backend_config_sha256=$3::text AND p.backend_scope=$4::text END
  ORDER BY t.collection_started_at NULLS LAST,t.next_check_at,t.publication_id LIMIT 1`, node, reportedID, reportedConfig, reportedScope).Scan(&publication)
+	}
 	if errors.Is(e, sql.ErrNoRows) || !backend.Enabled || !backend.valid() {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return nil, nil, e

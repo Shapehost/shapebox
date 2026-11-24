@@ -138,7 +138,11 @@ read, so the answer is the same for another project's real id and a random one.
 After the move, the previous collector can no longer fetch or complete the
 collection. The new collector must report the same destination identity (backend
 ID, configuration digest and scope) when it asks for work; otherwise it gets
-none and nothing is recorded. Configure the target node's publication backend
+no work for that publication and nothing is recorded. The node's other
+collections are still handed out. A node that reports no identity is handed
+only collections of its own source publications. Such a tombstone shows in
+`publication-retention` as uncollected past grace with no `deferred_reason`.
+No metric or alert flags it. Configure the target node's publication backend
 file for the same destination before you reassign. The plan, its reference
 fences, and the single remote-charge release are the same as for the original
 collector. Each move is recorded in `snapshot_publication_collection_assignments`

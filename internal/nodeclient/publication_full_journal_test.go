@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -200,7 +201,7 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 	}
 	fillPublicationJournal(t, c)
 	e := c.ReconcilePublications(context.Background())
-	if e == nil || !strings.Contains(e.Error(), "inbox full") {
+	if !errors.Is(e, errPublicationInboxFull) {
 		t.Fatal("unrecordable cancellation accepted", e)
 	}
 	if completed.Load() != 1 {
@@ -211,5 +212,41 @@ func TestPublicationCollectionRunsWhenFullJournalRefusesCancellation(t *testing.
 	}
 	if _, e := os.Stat(filepath.Join(c.cfg.StateDirectory, "publications", command.PublicationID+".json")); !os.IsNotExist(e) {
 		t.Fatal("cancellation journaled past the bound", e)
+	}
+}
+
+// With the cancellation refused, a collection failure is still reported next
+// to the refusal rather than lost.
+func TestPublicationFullJournalRefusalKeepsCollectionError(t *testing.T) {
+	_, identity, collection := fullJournalCollection(t)
+	cp := &fakeCollectionCP{t: t, collection: &collection}
+	command := nodePublicationCommand()
+	command.PublicationID, command.OperationID = strings.Repeat("9", 32), strings.Repeat("8", 32)
+	cancellation := machines.PublicationCancellation{Command: command, CancelOperationID: strings.Repeat("7", 32), RequestedAt: time.Now().UTC()}
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if cp.serve(w, r) {
+			return
+		}
+		if r.URL.Path == "/v1/nodes/publications/cancellation-next" {
+			json.NewEncoder(w).Encode(map[string]any{"cancellation": cancellation})
+			return
+		}
+		t.Error("unexpected path", r.URL.Path)
+		http.Error(w, "missing", 404)
+	}))
+	c := open()
+	defer c.Close()
+	c.mu.Lock()
+	c.cfg.PublicationReconciliation = true
+	c.mu.Unlock()
+	if e := c.SetPublicationBackend(identity, func(context.Context) (snapshotpublication.Backend, func(), error) {
+		return nil, nil, errors.New("backend down")
+	}); e != nil {
+		t.Fatal(e)
+	}
+	fillPublicationJournal(t, c)
+	e := c.ReconcilePublications(context.Background())
+	if !errors.Is(e, errPublicationInboxFull) || !strings.Contains(e.Error(), "collection retained") {
+		t.Fatal("refusal or collection error lost", e)
 	}
 }
