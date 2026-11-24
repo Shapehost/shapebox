@@ -99,6 +99,9 @@ func tombstoneState(t *testing.T, db *sql.DB, ctx context.Context, publication s
 // records nothing and releases nothing.
 func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.T) {
 	s, db, ctx, cert, _, p, backendA := publicationRestoreFixture(t)
+	if e := s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 10, MemoryMiB: 10000, DiskMiB: 10000}); e != nil {
+		t.Fatal(e)
+	}
 	backendB := backendA
 	backendB.ConfigSHA256 = strings.Repeat("b", 64)
 	// backendC differs from A only in scope.
@@ -167,6 +170,25 @@ func TestPublicationCollectionIdentityMismatchDoesNotStarveCollector(t *testing.
 		t.Fatalf("started tombstone changed: %+v -> %+v", startedBefore, after)
 	}
 	if _, _, e = s.CompletePublicationCollection(ctx, cert, completedReport(*c2)); e != nil {
+		t.Fatal(e)
+	}
+	// And with one that differs only in backend ID. q is collected, so its
+	// identity no longer fences other's new publication.
+	backendD := backendA
+	backendD.ID = "lab-store-d"
+	q3 := otherProjectPublication(t, s, db, ctx, cert, other, "other-c", backendD, strings.Repeat("9", 64))
+	if _, _, e = s.TombstonePublication(ctx, "operator", other, q3.ID, "delete-q3", time.Hour); e != nil {
+		t.Fatal(e)
+	}
+	expireGrace(t, db, ctx, q3.ID)
+	c3, e := s.NextPublicationCollectionFor(ctx, cert, backendD, &backendD)
+	if e != nil || c3 == nil || c3.PublicationID != q3.ID {
+		t.Fatal("collection starved behind a started collection of another backend ID", c3, e)
+	}
+	if after := tombstoneState(t, db, ctx, p.ID); after != startedBefore {
+		t.Fatalf("started tombstone changed: %+v -> %+v", startedBefore, after)
+	}
+	if _, _, e = s.CompletePublicationCollection(ctx, cert, completedReport(*c3)); e != nil {
 		t.Fatal(e)
 	}
 	// The started collection resumes with its own identity and plan.
