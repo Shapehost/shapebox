@@ -74,7 +74,93 @@ const authzNoCheckpointRecord = "the fixture holds no such checkpoint record; ab
 const (
 	authzKey   = `{"key":"authz-matrix"}`
 	authzEmpty = `{}`
+	// authzReusedKey is an idempotency key every probed project already used
+	// for every action in authzIdempotentActions, with another request.
+	authzReusedKey = "authz-matrix-reused"
 )
+
+// authzIdempotentActions are the operation actions whose idempotency record a
+// project route reads (internal/machines). TestAuthzIdempotentActionsComplete
+// keeps the list equal to the sources.
+var authzIdempotentActions = []string{
+	"machine.checkpoint-transition",
+	"machine.checkpoint-transition-ambiguous",
+	"machine.checkpoint-transition-ambiguous-disposal",
+	"machine.checkpoint-transition-cancel",
+	"machine.checkpoint-transition-cleanup",
+	"machine.checkpoint-transition-collect",
+	"machine.checkpoint-transition-disposal",
+	"machine.checkpoint-transition-predecessor-disposal",
+	"machine.checkpoint-transition-terminal",
+	"machine.checkpoint.abort",
+	"machine.checkpoint.cancel",
+	"machine.checkpoint.cold-dispose",
+	"machine.checkpoint.cold-recover",
+	"machine.checkpoint.cold-recover-contained",
+	"machine.checkpoint.cold-recover-uncertain",
+	"machine.checkpoint.collect",
+	"machine.checkpoint.delete",
+	"machine.checkpoint.ordinary-cleanup-repair",
+	"machine.checkpoint.ordinary-disposal-repair",
+	"machine.checkpoint.ordinary-resume-cleanup",
+	"machine.checkpoint.ordinary-resume-dispose",
+	"machine.checkpoint.ordinary-resume-recovery",
+	"machine.checkpoint.ordinary-resume-recovery-repair",
+	"machine.checkpoint.resume-dispose",
+	"machine.checkpoint.resume-retire",
+	"machine.create",
+	"machine.delete",
+	"machine.restore",
+	"machine.restore.abort",
+	"machine.restore.publication",
+	"machine.resume",
+	"machine.start",
+	"machine.stop",
+	"machine.suspend",
+	"snapshot.create",
+	"snapshot.delete",
+	"snapshot.publication.collection.reassign",
+	"snapshot.publication.delete",
+	"snapshot.publication.delete.revoke",
+	"snapshot.publish",
+	"snapshot.publish.cancel",
+}
+
+// Every idempotent action named in internal/machines is seeded under
+// authzReusedKey, so no route's key-reuse probe is silently a fresh-key probe.
+func TestAuthzIdempotentActionsComplete(t *testing.T) {
+	files, err := filepath.Glob("../machines/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	literal := regexp.MustCompile(`action='([a-z0-9._-]+)' AND idempotency_key`)
+	helper := regexp.MustCompile(`(?:publication|snapshot)Request\(ctx, tx, project, "([a-z0-9._-]+)"`)
+	found := map[string]bool{}
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, re := range []*regexp.Regexp{literal, helper} {
+			for _, m := range re.FindAllSubmatch(src, -1) {
+				found[string(m[1])] = true
+			}
+		}
+	}
+	var want []string
+	for action := range found {
+		want = append(want, action)
+	}
+	sort.Strings(want)
+	got := append([]string(nil), authzIdempotentActions...)
+	sort.Strings(got)
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Fatalf("authzIdempotentActions = %v, sources name %v", got, want)
+	}
+}
 
 // authzMachine prefixes a project machine sub-route.
 func authzMachine(suffix string) string { return "/v1/projects/{project}/machines/{machine}/" + suffix }

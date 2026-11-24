@@ -61,3 +61,34 @@ func bodyRecordOwned(ctx context.Context, tx *sql.Tx, query, id, machine, projec
 	}
 	return nil
 }
+
+// machineInProject, checkpointInProject and snapshotInProject refuse an id
+// that is unknown or belongs to another project exactly like an unknown id
+// (ErrUnauthorized). Project-scoped mutations call them after the membership
+// check and before the idempotency record, so reusing a key cannot turn that
+// refusal into a changed-request 409 (SEC-58). They take no row lock and keep
+// each method's lock order. Machine, checkpoint and snapshot rows are never
+// deleted and never change project, so an idempotent replay of a request that
+// named an own record always passes.
+func machineInProject(ctx context.Context, tx *sql.Tx, project, machine string) error {
+	return recordInProject(ctx, tx, `SELECT EXISTS(SELECT 1 FROM machines WHERE id=$1 AND project_id=$2)`, machine, project)
+}
+
+func checkpointInProject(ctx context.Context, tx *sql.Tx, project, checkpoint string) error {
+	return recordInProject(ctx, tx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoints WHERE id=$1 AND project_id=$2)`, checkpoint, project)
+}
+
+func snapshotInProject(ctx context.Context, tx *sql.Tx, project, snapshot string) error {
+	return recordInProject(ctx, tx, `SELECT EXISTS(SELECT 1 FROM disk_snapshots WHERE id=$1 AND project_id=$2)`, snapshot, project)
+}
+
+func recordInProject(ctx context.Context, tx *sql.Tx, query, id, project string) error {
+	var found bool
+	if e := tx.QueryRowContext(ctx, query, id, project).Scan(&found); e != nil {
+		return e
+	}
+	if !found {
+		return ErrUnauthorized
+	}
+	return nil
+}

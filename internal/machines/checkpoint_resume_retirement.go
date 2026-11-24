@@ -41,6 +41,9 @@ func (s *Store) RetireCheckpointResume(ctx context.Context, actor, project, mach
 		ProvenanceSHA256 string               `json:"historical_provenance_sha256"`
 	}{machine, expected, helperSHA256, provenanceSHA256})
 	hash := sha256.Sum256(raw)
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return zero, false, e
+	}
 	if _, e = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "checkpoint-resume-retire:"+project+":"+key); e != nil {
 		return zero, false, e
 	}

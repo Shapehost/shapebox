@@ -68,6 +68,9 @@ func (s *Store) requestTransitionAmbiguousDisposal(ctx context.Context, actor, p
 	}
 	raw, _ := json.Marshal(struct{ Machine, Terminal string }{machine, terminalID})
 	hash := sha256.Sum256(raw)
+	if err = machineInProject(ctx, tx, project, machine); err != nil {
+		return zero, false, err
+	}
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1,0))`, "transition-ambiguous-disposal:"+project+":"+key); err != nil {
 		return zero, false, err
 	}
