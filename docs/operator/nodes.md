@@ -222,7 +222,7 @@ evidence, live or compacted, so compaction never changes its answer.
 
 One challenge removes at most 64 rows, oldest first, so the node lock (which
 admission takes with `SKIP LOCKED`) is held briefly. In steady state a node
-keeps about 100–170 live rows, whatever its restart rate. After an upgrade, a
+keeps about 100–170 live rows at normal to hourly restart rates, and at most about 300 at the daily rate limit (a crash loop). After an upgrade, a
 node with a long history loses 64 rows per challenge until it reaches that
 level; a node already at 1,024 rows qualifies again at its next challenge. If
 that node is also at the daily rate limit (a crash loop that just ended), each

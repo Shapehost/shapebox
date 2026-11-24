@@ -24,8 +24,11 @@ import (
 //     joined through nodes.qualification_id (the current row is never a
 //     prune victim);
 //   - a ledger-aware historical reader: the same literal reads
-//     node_qualification_anchors;
-//   - an entry of qualificationReaderAllowlist, which says why it needs no
+//     node_qualification_anchors in a FROM or JOIN clause (a constant
+//     concatenation of literals is one literal; a SQL comment does not
+//     count);
+//   - the one literal of an entry of qualificationReaderAllowlist (a second
+//     literal matching the same entry fails), which says why it needs no
 //     ledger (keyed by request key or challenge ID, a write, the prune
 //     itself, or a live-first read whose ledger read follows it).
 
@@ -45,6 +48,7 @@ var qualificationReaderAllowlist = []qualificationReaderAllowed{
 	{file: "internal/enrollment/qualification_recovery.go", contains: "WHERE node_id=$1 AND request_key=$2 FOR UPDATE", reason: "recovery status and retirement by request key (R5)"},
 	{file: "internal/enrollment/qualification_recovery.go", contains: "UPDATE node_qualifications SET retired_at=", reason: "retirement write"},
 	{file: "internal/enrollment/qualification_retention.go", contains: "WITH boundary AS (SELECT issued_at,id FROM node_qualifications", reason: "the prune's victim select"},
+	{file: "internal/enrollment/qualification_retention.go", contains: "INSERT INTO node_qualification_anchors(", reason: "the prune's ledger copy of its victims (statement 1)"},
 	{file: "internal/enrollment/qualification_retention.go", contains: "WITH removed AS (DELETE FROM node_qualifications", reason: "the prune's move into tombstones, after the ledger copy"},
 	{file: "internal/machines/qualification_anchors.go", contains: "ORDER BY accepted_at DESC,id LIMIT 1", reason: "restart's live read (R1); its ledger read follows it", requires: "FROM node_qualification_anchors WHERE node_id=$1 AND generation_sha256=$2 ORDER BY accepted_at DESC,challenge_id LIMIT 1"},
 	{file: "scripts/lab/m5_lab02/observe-qualification.sh", contains: "ORDER BY q.issued_at DESC LIMIT 40", reason: "lab observation of the 40 newest rows (R6), never pruned"},
@@ -53,6 +57,10 @@ var qualificationReaderAllowlist = []qualificationReaderAllowed{
 	{file: "scripts/lab/test_m3_lab02_operator_helpers.py", contains: "self.assertIn(", reason: "test of observe-terminal.sh's text"},
 }
 
+// ledgerRead is a read of the ledger in a FROM or JOIN clause; a mention in a
+// SQL comment does not count.
+var ledgerRead = regexp.MustCompile(`(?i)\b(?:FROM|JOIN)\s+node_qualification_anchors\b`)
+var sqlLineComment = regexp.MustCompile(`--[^\n]*`)
 var currentQualificationJoin = regexp.MustCompile(`\b(?:ON|AND)\s+(?:q\.id\s*=\s*n\.qualification_id|n\.qualification_id\s*=\s*q\.id)\b`)
 var qualificationTableName = regexp.MustCompile(`\bnode_qualifications\b`)
 
@@ -62,13 +70,13 @@ var qualificationTableName = regexp.MustCompile(`\bnode_qualifications\b`)
 // matches anything (so a stale entry cannot hide a new reader later).
 func qualificationReaderViolations(files map[string][]byte) []string {
 	var out []string
-	used := make([]bool, len(qualificationReaderAllowlist))
+	used := make([]int, len(qualificationReaderAllowlist))
 	classify := func(file, text string, line int) {
 		n := len(qualificationTableName.FindAllString(text, -1))
 		if n == 0 {
 			return
 		}
-		if strings.Contains(text, "node_qualification_anchors") {
+		if ledgerRead.MatchString(sqlLineComment.ReplaceAllString(text, "")) {
 			return
 		}
 		if len(currentQualificationJoin.FindAllString(text, -1)) >= n {
@@ -76,7 +84,10 @@ func qualificationReaderViolations(files map[string][]byte) []string {
 		}
 		for i, a := range qualificationReaderAllowlist {
 			if a.file == file && strings.Contains(text, a.contains) && (a.requires == "" || strings.Contains(string(files[file]), a.requires)) {
-				used[i] = true
+				used[i]++
+				if used[i] > 1 {
+					out = append(out, file+":"+strconv.Itoa(line)+": allowlist entry matches a second literal ("+a.reason+"): "+firstLine(text))
+				}
 				return
 			}
 		}
@@ -97,6 +108,14 @@ func qualificationReaderViolations(files map[string][]byte) []string {
 				continue
 			}
 			ast.Inspect(f, func(n ast.Node) bool {
+				// A constant concatenation of string literals is one SQL
+				// text, so a table name split across literals is still seen.
+				if b, ok := n.(*ast.BinaryExpr); ok && b.Op == token.ADD {
+					if text, ok := constantString(b); ok {
+						classify(name, text, fset.Position(b.Pos()).Line)
+						return false
+					}
+				}
 				lit, ok := n.(*ast.BasicLit)
 				if !ok || lit.Kind != token.STRING {
 					return true
@@ -115,13 +134,39 @@ func qualificationReaderViolations(files map[string][]byte) []string {
 		}
 	}
 	for i, a := range qualificationReaderAllowlist {
-		if !used[i] {
+		if used[i] == 0 {
 			if _, ok := files[a.file]; ok {
 				out = append(out, a.file+": stale allowlist entry ("+a.reason+"): "+a.contains)
 			}
 		}
 	}
 	return out
+}
+
+// constantString folds a + b + ... of string literals (in parentheses or
+// not); ok is false if any operand is not a string literal.
+func constantString(x ast.Expr) (string, bool) {
+	switch v := x.(type) {
+	case *ast.ParenExpr:
+		return constantString(v.X)
+	case *ast.BasicLit:
+		if v.Kind != token.STRING {
+			return "", false
+		}
+		s, e := strconv.Unquote(v.Value)
+		return s, e == nil
+	case *ast.BinaryExpr:
+		if v.Op != token.ADD {
+			return "", false
+		}
+		l, ok := constantString(v.X)
+		if !ok {
+			return "", false
+		}
+		r, ok := constantString(v.Y)
+		return l + r, ok
+	}
+	return "", false
 }
 
 func firstLine(s string) string {
@@ -167,7 +212,9 @@ func repositoryQualificationSources(t *testing.T) map[string][]byte {
 		if e != nil {
 			return e
 		}
-		if qualificationTableName.Match(body) {
+		// A Go file is scanned whenever it names "qualifications": its table
+		// name may be split across concatenated literals.
+		if qualificationTableName.Match(body) || code && strings.Contains(string(body), "qualifications") {
 			files[rel] = body
 		}
 		return nil
@@ -219,6 +266,9 @@ func TestHistoricalQualificationReaderGuardCatchesPlantedReaders(t *testing.T) {
 		"allowlisted_elsewhere": {"internal/machines/planted.go", src(`SELECT id FROM node_qualifications WHERE node_id=$1 AND request_key=$2`), false},
 		"ledger_union":          {"internal/machines/planted.go", src(`SELECT generation_sha256 FROM node_qualifications WHERE node_id=$1 UNION SELECT generation_sha256 FROM node_qualification_anchors WHERE node_id=$1`), true},
 		"current_row":           {"internal/machines/planted.go", src(`SELECT q.receipt FROM nodes n JOIN node_qualifications q ON q.id=n.qualification_id WHERE n.id=$1`), true},
+		"ledger_named_in_comment": {"internal/machines/planted.go", src(`SELECT 1 FROM node_qualifications WHERE generation_sha256=$1 -- node_qualification_anchors`), false},
+		"split_literal":           {"internal/machines/planted.go", []byte("package machines\n\nconst q = \"SELECT 1 FROM node_\" + (\"qualifications WHERE generation_sha256=$1\")\n"), false},
+		"split_literal_ledger":    {"internal/machines/planted.go", []byte("package machines\n\nconst q = \"SELECT 1 FROM node_qualifications WHERE node_id=$1 \" + \"UNION SELECT 1 FROM node_qualification_anchors WHERE node_id=$1\"\n"), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			files := map[string][]byte{}
@@ -247,6 +297,15 @@ func TestHistoricalQualificationReaderGuardCatchesPlantedReaders(t *testing.T) {
 	if v := qualificationReaderViolations(files); len(v) == 0 {
 		t.Fatal("pair reader without its ledger branch passed")
 	}
+	// A second literal in an allowlisted file that contains the entry's
+	// text fails: each entry classifies exactly one literal.
+	files["internal/machines/qualification_anchors.go"] = []byte(anchors)
+	qualification := string(files["internal/enrollment/qualification.go"])
+	files["internal/enrollment/qualification.go"] = []byte(qualification + "\nconst planted = `SELECT generation_sha256 FROM node_qualifications WHERE node_id=$1 AND request_key=$2 OR accepted_at IS NOT NULL`\n")
+	if v := qualificationReaderViolations(files); len(v) == 0 {
+		t.Fatal("second literal matching an allowlist entry passed")
+	}
+	files["internal/enrollment/qualification.go"] = []byte(qualification)
 	// A stale allowlist entry fails.
 	files["internal/machines/qualification_anchors.go"] = []byte(anchors)
 	files["scripts/lab/m5_lab02/observe-qualification.sh"] = []byte("# no reader left\n")

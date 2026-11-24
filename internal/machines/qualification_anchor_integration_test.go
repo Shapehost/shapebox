@@ -439,3 +439,94 @@ func TestQualificationAnchorHourlySixtyDays(t *testing.T) {
 		t.Fatalf("simulation shape: retired %d boots %d ledger %d max live %d", len(retired), len(a.boots), ledger, maxLive)
 	}
 }
+
+// TestHistoricalQualificationReadersAreNodeScoped: a generation compacted
+// into another node's ledger answers none of node-a's historical readers
+// (R1's ledger path, the R2/R3 pair reader, the R4 set), and answers node-b's.
+func TestHistoricalQualificationReadersAreNodeScoped(t *testing.T) {
+	_, db, ctx, _ := admissionFixture(t)
+	prior := restartReceiptFixture(t)
+	prior.HostGeneration.CgroupInode = 424242
+	prior.OperationID = strings.Repeat("c", 32)
+	raw, digest := sealRestartReceipt(t, &prior)
+	hg, e := json.Marshal(prior.HostGeneration)
+	if e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range []string{
+		`INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,capabilities) VALUES('node-b','lab','node-b-serial',decode(repeat('cd',32),'hex'),clock_timestamp(),clock_timestamp()+interval '1 hour',7,'{"os":"linux"}')`,
+		`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,'node-b',$1,1,$2,clock_timestamp()-interval '3 days',clock_timestamp()-interval '3 days'+interval '5 minutes',$3,$4::jsonb,clock_timestamp()-interval '3 days'+interval '16 seconds',clock_timestamp()-interval '3 days'+interval '15 minutes')`,
+	} {
+		args := []any{}
+		if strings.Contains(q, "$1") {
+			args = []any{prior.OperationID, prior.GenerationSHA256, digest, string(raw)}
+		}
+		if _, e = db.ExecContext(ctx, q, args...); e != nil {
+			t.Fatal(e)
+		}
+	}
+	compactQualificationForTest(t, ctx, db, prior.OperationID, 0)
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	g := *prior.HostGeneration
+	for node, want := range map[string]bool{"node-a": false, "node-b": true} {
+		got, e := restartPriorGeneration(ctx, tx, node, prior.GenerationSHA256)
+		if want != (e == nil) || (want && !reflect.DeepEqual(got, g)) || (!want && !errors.Is(e, ErrNoCapacity)) {
+			t.Fatal("R1 ledger path", node, e)
+		}
+		pair, e := acceptedQualificationPair(ctx, tx, node, prior.GenerationSHA256, hg)
+		if e != nil || pair != want {
+			t.Fatal("R2/R3 pair reader", node, pair, e)
+		}
+		set, e := rebootOldBootGenerations(ctx, tx, node, g.BootID, g.WorkspaceDevice, g.WorkspaceInode)
+		found := false
+		for _, x := range set {
+			found = found || x == prior.GenerationSHA256
+		}
+		if e != nil || found != want {
+			t.Fatal("R4 set", node, set, e)
+		}
+	}
+}
+
+// TestRestartPriorGenerationLiveIntegrity: restart's live path keeps its
+// receipt integrity checks (§1.2). A live prior row whose receipt hash or
+// operation ID does not bind its stored receipt is refused, not read as its
+// host_generation and not passed on to the ledger read.
+func TestRestartPriorGenerationLiveIntegrity(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		id, sum string
+		ok      bool
+	}{{"bound", "", "", true}, {"receipt_hash", "", strings.Repeat("f", 64), false}, {"operation_id", strings.Repeat("f", 32), "", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, db, ctx, _ := admissionFixture(t)
+			prior := restartReceiptFixture(t)
+			prior.HostGeneration.CgroupInode = 616161
+			prior.OperationID = strings.Repeat("e", 32)
+			raw, digest := sealRestartReceipt(t, &prior)
+			id := prior.OperationID
+			if tc.id != "" {
+				id = tc.id
+			}
+			if tc.sum != "" {
+				digest = tc.sum
+			}
+			if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,'node-a',$1,1,$2,$3,$4::jsonb,clock_timestamp()-interval '1 minute',clock_timestamp()+interval '14 minutes')`, id, prior.GenerationSHA256, digest, string(raw)); e != nil {
+				t.Fatal(e)
+			}
+			tx, e := db.BeginTx(ctx, nil)
+			if e != nil {
+				t.Fatal(e)
+			}
+			defer tx.Rollback()
+			g, e := restartPriorGeneration(ctx, tx, "node-a", prior.GenerationSHA256)
+			if tc.ok != (e == nil) || (tc.ok && !reflect.DeepEqual(g, *prior.HostGeneration)) || (!tc.ok && !errors.Is(e, ErrNoCapacity)) {
+				t.Fatal("live prior row integrity", tc.name, e)
+			}
+		})
+	}
+}

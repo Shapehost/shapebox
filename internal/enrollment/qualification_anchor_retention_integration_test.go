@@ -517,13 +517,20 @@ func TestQualificationAnchorWithoutHostGenerationStaysLive(t *testing.T) {
 	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt-'host_generation' WHERE id=ANY($1::text[])`, legacy); e != nil {
 		t.Fatal(e)
 	}
+	// Two rows of one pair whose host_generation object has no boot_id: the
+	// older is superseded and may go, the newer is the pair's anchor and
+	// stays (the ledger CHECK needs a boot_id).
+	noBoot := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, strings.Repeat("6", 64), hostGenerationJSON(t, r.gen), 2, "noboot", 70*time.Hour)
+	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation')-'boot_id') WHERE id=ANY($1::text[])`, noBoot); e != nil {
+		t.Fatal(e)
+	}
 	seedAnchors(r, 10, 1, bootID(11), "nohg-anchors", 48*time.Hour)
 	seedQualificationsEnding(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 40, "nohg-keep", time.Hour)
 	r.challenge()
 	live := r.live()
 	// Both legacy rows are anchors: a NULL pair never has a newer row.
-	if !live[legacy[0]] || !live[legacy[1]] || ledgerCount(t, ctx, db, r.node) != 10 {
-		t.Fatal("legacy rows without host_generation", live[legacy[0]], live[legacy[1]], ledgerCount(t, ctx, db, r.node))
+	if !live[legacy[0]] || !live[legacy[1]] || live[noBoot[0]] || !live[noBoot[1]] || ledgerCount(t, ctx, db, r.node) != 10 {
+		t.Fatal("legacy rows without host_generation", live[legacy[0]], live[legacy[1]], live[noBoot[0]], live[noBoot[1]], ledgerCount(t, ctx, db, r.node))
 	}
 }
 

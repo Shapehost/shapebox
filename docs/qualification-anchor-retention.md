@@ -416,6 +416,40 @@ It fails on a new historical reader that does not also read the ledger.
     through its FK. Both refuse.
   - The guard test lists each of these.
 - **`reject_tombstoned_qualification`:** unchanged.
+- **Guard scope (review of #639).** The guards are a backstop against a code
+  path that removes the wrong row, not against a writer that sets out to bypass
+  them. `migrations/qualification_anchor_bypass_integration_test.go` pins each
+  boundary on PostgreSQL 16:
+  - **Hold:** any order of the ledger insert and the delete in one
+    transaction (the ledger row must be written while its source is live),
+    deferred constraints set `IMMEDIATE` at any point, a ledger row for
+    another node, an insert-then-delete of a new accepted row in one
+    transaction (refused by the 24-h rule), `INSERT … ON CONFLICT DO UPDATE`
+    and `MERGE … DELETE`/`UPDATE` on the ledger, every `TRUNCATE … CASCADE`
+    path with either table's `TRUNCATE` trigger alone, a ledger row of the
+    same `host_generation` under another node or another generation, and a
+    DELETE that could cascade (no FK reaches the ledger or the tombstones
+    with an action).
+  - **Do not hold, by design:**
+    - a superuser's `session_replication_role = replica` skips every trigger
+      and FK. A non-superuser cannot set it (`42501`);
+    - the tables' **owner** can `ALTER TABLE … DISABLE TRIGGER` the guards
+      (not the FK triggers, which need a superuser). The control plane's
+      database role owns the tables, because it applies the migrations at
+      start (`cmd/control-plane/main.go`). A non-owner cannot (`42501`);
+    - an **UPDATE** of `node_qualifications` is not guarded, as since `0006`.
+      Un-accepting an anchor (receipt, receipt hash, `accepted_at` and
+      `valid_until` set to NULL) lets it leave as an expired unaccepted row,
+      with no ledger row. Production code updates a row only to accept a
+      pending one (`AcceptQualification`) or to retire one
+      (`RetireQualification`). A guard would have to refuse every change to an
+      accepted row's identity and receipt, and the integration fixtures
+      rewrite accepted rows in place in dozens of places, so it is left to a
+      later migration (register OPS-35).
+  - **Restore:** `pg_restore` of a full dump creates the triggers and FKs
+    after the data, as `cprecovery.Restore` does. A data-only restore into an
+    existing schema would fire the ledger's insert trigger and refuse every
+    ledger row, whose source is gone by construction.
 - **Reboot-fence classification:** add the ledger to
   `migrations/reboot_fence_completeness_integration_test.go`'s exempt list:
   "compacted generation anchors; node scoped, no machine lineage".
@@ -696,6 +730,14 @@ independent oracle ledger of every accepted pair:**
    new exempt entry.
 9. **Backup and restore:** the M7-01 local drill with a compacted node, and the
    readers answer the same after the restore.
+   *Run in the review of #639* on the lab host (PostgreSQL 16.16 source and a
+   separate 16.16 restore server, the server image's own `pg_dump` and
+   `pg_restore`, the in-memory artifact backend):
+   `TestControlPlaneDisasterRecovery` compacts one accepted generation of the
+   source's node before the backup, and after the fenced and the takeover
+   restore R1's ledger path, the R2/R3 pair reader and the R4 set return it,
+   its ledger row, digest and tombstone are present, the four ledger triggers
+   are enabled, and a ledger delete is refused. It passed.
 
 **Mutations, each to be killed:**
 
