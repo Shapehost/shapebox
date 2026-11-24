@@ -27,6 +27,9 @@ type recoveryResources struct {
 	network                                   *PersistentNetwork
 	claim                                     poolClaim
 	hostLink, hostTable                       bool
+	// tombstoned: the claim came from the owner's tenant network tombstone
+	// (released and pruned from the pool).
+	tombstoned bool
 }
 
 func (r *recoveryResources) close() {
@@ -350,27 +353,59 @@ func recoveryOnlyTable(raw []byte, expected string) error {
 	}
 	return nil
 }
+
+// recoveryNetworkClaim resolves the network claim a prepared ownership binds
+// and the exact bytes its NetworkClaimSHA256 hashes: the pool's active (or,
+// for a restore, staged) record, or, once the tenant network prune removed
+// that record (the allocation absent from the pool, or a midpoint without
+// it), the owner's tombstone (tenant_network_retention_linux.go). A tombstone
+// is a released claim: recovery then requires every kernel object absent and
+// never writes the pool again. Called with the pool lock held.
+func recoveryNetworkClaim(p Profile, prepared PersistentOwnership) (poolEntry, []byte, bool, error) {
+	entries, present, _, e := readPoolRecordBytes(p.networkWorkspace)
+	if e != nil {
+		return poolEntry{}, nil, false, e
+	}
+	id := prepared.OperationID
+	entry, ok := entries[id]
+	suffix := ".active.json"
+	if ok && entry.Staged {
+		suffix = ".staged.json"
+	}
+	named := false
+	for _, kind := range present[id] {
+		named = named || kind == suffix
+	}
+	if !ok || (entry.Released && !named) {
+		raw, claim, e := readTenantNetworkTombstone(p.Workspace, id)
+		if e != nil {
+			return poolEntry{}, nil, false, ErrRecoveryRequired
+		}
+		if ok && claim != entry.Claim {
+			return poolEntry{}, nil, false, ErrRecoveryRequired
+		}
+		return poolEntry{Claim: claim, Active: true, Released: true}, raw, true, nil
+	}
+	if (!entry.Active && !entry.Staged) || !entry.Claim.valid() {
+		return poolEntry{}, nil, false, ErrRecoveryRequired
+	}
+	raw, e := readJournalMode(filepath.Join(p.networkWorkspace, "persistent-network", id+suffix), true)
+	if e != nil {
+		return poolEntry{}, nil, false, e
+	}
+	return entry, raw, false, nil
+}
+
 func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepared PersistentOwnership) error {
-	entries, e := readPool(p.networkWorkspace)
+	entry, raw, tombstoned, e := recoveryNetworkClaim(p, prepared)
 	if e != nil {
 		return e
-	}
-	entry, ok := entries[prepared.OperationID]
-	if !ok || (!entry.Active && !entry.Staged) || !entry.Claim.valid() {
-		return ErrRecoveryRequired
 	}
 	claim := entry.Claim
 	if entry.Staged && (claim.NamespaceDevice != prepared.Namespace.Device || claim.NamespaceInode != prepared.Namespace.Inode) {
 		return ErrRecoveryRequired
 	}
-	suffix := ".active.json"
-	if entry.Staged {
-		suffix = ".staged.json"
-	}
-	raw, e := readJournalMode(filepath.Join(p.networkWorkspace, "persistent-network", prepared.OperationID+suffix), true)
-	if e != nil {
-		return e
-	}
+	r.tombstoned = tombstoned
 	sum := sha256.Sum256(raw)
 	if hex.EncodeToString(sum[:]) != prepared.NetworkClaimSHA256 || claim.Owner != recoveryOwner(prepared) || claim.Namespace != filepath.Base(r.nsPath) || claim.HostIfIndex < 1 || !digestPattern.MatchString(claim.HostPolicySHA256) || !digestPattern.MatchString(claim.NamespacePolicySHA256) {
 		return ErrRecoveryRequired
@@ -609,8 +644,12 @@ func drainRecoveryResources(ctx context.Context, p Profile, prepared PersistentO
 		if e = r.network.verifyGoneLocked(ctx); e != nil {
 			return e
 		}
-		if e = writePool(p.networkWorkspace, ".released.json", r.claim); e != nil {
-			return e
+		// A tombstoned allocation was released and pruned: writePool must
+		// never recreate it in the pool.
+		if !r.tombstoned {
+			if e = writePool(p.networkWorkspace, ".released.json", r.claim); e != nil {
+				return e
+			}
 		}
 	}
 	if e = ctx.Err(); e != nil {

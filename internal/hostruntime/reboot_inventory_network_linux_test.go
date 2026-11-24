@@ -179,3 +179,115 @@ func TestRebootInventoryRetainedOrdinaryNetwork(t *testing.T) {
 		inventoryOrdinaryNetworkGroup(t, 61002)
 	})
 }
+
+// A tenant network prune's states (design §3.2) in a real retained root:
+// the inventory accepts each one with the same prepared binding, binds the
+// tombstone as an owner-private network node, and an owner whose allocation
+// is only tombstoned is inside the reboot collection scope (design R15).
+func TestRebootInventoryRetainedTenantNetworkTombstone(t *testing.T) {
+	for _, state := range []string{"T0", "T1", "T2", "T3", "T4"} {
+		t.Run(state, func(t *testing.T) {
+			q, add := inventoryFixture(t)
+			id := strings.Repeat("a", 32)
+			p := add(id, id, 65536)
+			project, machine := strings.Repeat("b", 32), strings.Repeat("c", 32)
+			q.Owners = []RecoveryOwnerClaim{{id, project, machine}}
+			root := q.FleetProfile.Workspace
+			base := "fleet/" + id + "/"
+			read := func(name string, out any) {
+				raw, e := os.ReadFile(filepath.Join(root, name))
+				if e != nil {
+					t.Fatal(e)
+				}
+				if e = json.Unmarshal(raw, out); e != nil {
+					t.Fatal(e)
+				}
+			}
+			derived := q.FleetProfile
+			derived.Workspace = filepath.Join(root, "fleet", id)
+			derived.UID, derived.GID = 65536, 65536
+			derived.PersistentNetworkMode = "restricted_ipv4_egress"
+			var route fleetEntry
+			read("fleet/"+id+".json", &route)
+			route.NetworkMode = derived.PersistentNetworkMode
+			inventoryJSON(t, root, "fleet/"+id+".json", route)
+			claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 1, Owner: recoveryOwner(p), Uplink: "eth0", CreatedAt: p.PreparedAtUTC.Add(-time.Second), HostPolicySHA256: strings.Repeat("d", 64), NamespacePolicySHA256: strings.Repeat("e", 64), HostIfIndex: 12}
+			pool := map[string]poolClaim{"intent": poolBase(claim), "active": claim, "released": claim}
+			for phase, c := range pool {
+				inventoryJSON(t, root, "persistent-network/"+id+"."+phase+".json", c)
+			}
+			raw, _ := json.Marshal(claim)
+			hash := sha256.Sum256(raw)
+			p.NetworkMode = derived.PersistentNetworkMode
+			p.ProfileSHA256 = profileHash(derived)
+			p.NetworkClaimSHA256 = hex.EncodeToString(hash[:])
+			inventoryJSON(t, root, base+"persistent-ownership/"+id+".prepared.json", p)
+			var launched LaunchedOwnership
+			read(base+"persistent-ownership/"+id+".launched.json", &launched)
+			launched.PreparedSHA256, _ = p.SHA256()
+			inventoryJSON(t, root, base+"persistent-ownership/"+id+".launched.json", launched)
+			for _, phase := range []string{"intent", "started"} {
+				name := base + "persistent/" + id + "." + phase + ".json"
+				var status PersistentStatus
+				read(name, &status)
+				status.NetworkMode = derived.PersistentNetworkMode
+				status.ProfileSHA256 = p.ProfileSHA256
+				if phase == "started" {
+					status.Evidence.Network = networkPassedFixture()
+				}
+				inventoryJSON(t, root, name, status)
+			}
+			tomb := base + tenantNetworkReleasedFamily + "/" + id + ".json"
+			if state != "T0" {
+				if e := os.Mkdir(filepath.Join(root, base, tenantNetworkReleasedFamily), 0700); e != nil {
+					t.Fatal(e)
+				}
+				inventoryJSON(t, root, tomb, claim)
+			}
+			remove := map[string][]string{"T2": {"intent"}, "T3": {"intent", "active"}, "T4": {"intent", "active", "released"}}[state]
+			for _, phase := range remove {
+				if e := os.Remove(filepath.Join(root, "persistent-network", id+"."+phase+".json")); e != nil {
+					t.Fatal(e)
+				}
+			}
+			for _, name := range []string{"fleet", "fleet/" + id, "persistent-network"} {
+				if e := os.Chown(filepath.Join(root, name), 0, 0); e != nil {
+					t.Fatal(e)
+				}
+			}
+			q.Root.Components[len(q.Root.Components)-1] = inventoryComponent(t, root)
+			g, e := InspectRecoveryInventory(context.Background(), q)
+			if e != nil {
+				t.Fatal(e)
+			}
+			pooled, tombstones := 0, 0
+			for _, n := range g.Nodes {
+				if n.Kind == "network" && strings.HasPrefix(n.Path, "persistent-network/") {
+					pooled++
+				}
+				if n.Path == tomb {
+					if n.Kind != "network" || n.OwnerOperationID != id {
+						t.Fatalf("tombstone node %+v", n)
+					}
+					tombstones++
+				}
+			}
+			if pooled != 3-len(remove) || tombstones != map[bool]int{true: 0, false: 1}[state == "T0"] {
+				t.Fatalf("network nodes: pool %d tombstone %d", pooled, tombstones)
+			}
+			// Only an owner with no shared-directory node is collectable.
+			if got := RebootCollectionOwnerSubgraphSHA256(g, project, machine); (got != "") != (state == "T4") {
+				t.Fatalf("collection scope %q in %s", got, state)
+			}
+			// A tombstone that differs from the bound claim refuses.
+			if state != "T0" {
+				changed := claim
+				changed.HostIfIndex++
+				inventoryJSON(t, root, tomb, changed)
+				if _, e = InspectRecoveryInventory(context.Background(), q); e == nil {
+					t.Fatal("substituted tombstone accepted")
+				}
+			}
+		})
+	}
+}
