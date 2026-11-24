@@ -119,19 +119,19 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 }
 
 // A slot taken after authentication is returned when the attach fails or
-// panics before the stream is handed to the proxy.
+// panics before the stream is handed to the proxy (here: the open never
+// reaches a node and the attachment is discarded).
 func TestGatewaySlotReleasedWhenAttachFailsAfterSlot(t *testing.T) {
 	for _, panics := range []bool{false, true} {
 		g, f, host := testGateway(t)
 		f.a = machines.PreviewAttachment{Identity: guestpreview.Identity{Runtime: guestpreview.Runtime{ProjectID: "project-a"}, AttachmentID: "attachment"}, UserID: "user-a"}
-		f.authorize = func() error {
+		f.discard = func() {
 			if slots, _, _ := g.slots.InUse(); slots != 1 {
-				t.Error("authorized attach holds no slot", slots)
+				t.Error("failed attach holds no slot", slots)
 			}
 			if panics {
 				panic("store failure")
 			}
-			return machines.ErrUnauthorized
 		}
 		w := httptest.NewRecorder()
 		func() {
@@ -142,11 +142,14 @@ func TestGatewaySlotReleasedWhenAttachFailsAfterSlot(t *testing.T) {
 			}()
 			g.ServeHTTP(w, poolRequest(host))
 		}()
-		if !panics && (w.Code != 409 || f.released != 1) {
-			t.Fatal("failed attach", w.Code, f.released)
+		if !panics && (w.Code != 409 || f.discarded != 1 || f.released != 0) {
+			t.Fatal("failed attach", w.Code, f.discarded, f.released)
 		}
 		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
 			t.Fatal("slot leaked", panics, slots, users, projects)
+		}
+		if n := g.broker.Pending(); n != 0 {
+			t.Fatal("pairing leaked", panics, n)
 		}
 	}
 }

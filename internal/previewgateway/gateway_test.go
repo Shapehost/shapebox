@@ -7,6 +7,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"net/http"
 	"net/http/httptest"
@@ -24,10 +25,15 @@ type fakeAuthority struct {
 	// commit fails the attachment after admit succeeded (the store's insert or
 	// commit failing); the store then runs admit's release itself.
 	commit func() error
+	// discard runs inside DiscardPreviewAttachment (tests may panic in it).
+	discard func()
 	// admitAs overrides the owner the store passes to admit.
 	admitAs                      *[2]string
 	mu                           sync.Mutex
 	consumed, attached, released int
+	// discarded counts attachments deleted because their open never reached
+	// a node; authorized counts AuthorizePreviewRequest calls.
+	discarded, authorized int
 	// created counts durable attachment rows (admit succeeded and committed).
 	created int
 	host    string
@@ -64,7 +70,7 @@ func (f *fakeAuthority) AttachPreviewAdmitted(_ context.Context, token, _ string
 	if f.admitAs != nil {
 		user, project = f.admitAs[0], f.admitAs[1]
 	}
-	release, e := admit(user, project)
+	release, e := admit(user, project, f.a.Identity.NodeID)
 	if e != nil {
 		return machines.PreviewAttachment{}, e
 	}
@@ -91,6 +97,9 @@ func (f *fakeAuthority) RenewPreviewAttachment(context.Context, string, string, 
 	return f.a, nil
 }
 func (f *fakeAuthority) AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error) {
+	f.mu.Lock()
+	f.authorized++
+	f.mu.Unlock()
 	if f.authorize != nil {
 		if e := f.authorize(); e != nil {
 			return executiongrant.Grant{}, e
@@ -104,6 +113,15 @@ func (f *fakeAuthority) ReleasePreviewAttachment(context.Context, string, string
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeAuthority) DiscardPreviewAttachment(context.Context, string, string, string) error {
+	if f.discard != nil {
+		f.discard()
+	}
+	f.mu.Lock()
+	f.discarded++
+	f.mu.Unlock()
+	return nil
+}
 func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	t.Helper()
 	p, e := previeworigin.New("https://control.test", "https://preview.test")
@@ -112,7 +130,7 @@ func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	f := &fakeAuthority{}
-	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: newSlots(streamlimit.DefaultShares())}, f, host
+	return &Gateway{ctx: context.Background(), policy: p, store: f, broker: previewrelay.New(context.Background()), slots: newSlots(streamlimit.DefaultShares())}, f, host
 }
 func TestBootstrapStrictCookieLandingNoURLSecret(t *testing.T) {
 	g, f, host := testGateway(t)

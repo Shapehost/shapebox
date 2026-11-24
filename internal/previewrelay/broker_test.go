@@ -84,7 +84,7 @@ func TestDataNonceExactScopeOneUseAndCleanup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	b := New(ctx)
-	nonce, d, cleanup, e := b.Prepare(ctx, "node-a", strings.Repeat("a", 32), strings.Repeat("b", 64))
+	nonce, d, cleanup, e := testPrepare(t, b, ctx, "node-a", strings.Repeat("a", 32), strings.Repeat("b", 64))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -231,7 +231,7 @@ func TestRequestCanonicalPurposeAndExactAck(t *testing.T) {
 }
 func TestLatePairDeliveryAfterCleanupIsClosed(t *testing.T) {
 	b := New(context.Background())
-	_, d, cleanup, e := b.Prepare(context.Background(), "node-a", strings.Repeat("a", 32), strings.Repeat("b", 64))
+	_, d, cleanup, e := testPrepare(t, b, context.Background(), "node-a", strings.Repeat("a", 32), strings.Repeat("b", 64))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -244,4 +244,14 @@ func TestLatePairDeliveryAfterCleanupIsClosed(t *testing.T) {
 	if _, e = z.Write([]byte{1}); e == nil {
 		t.Fatal("late connection leaked")
 	}
+}
+
+// testPrepare reserves a pairing for an anonymous owner and prepares it.
+func testPrepare(t *testing.T, b *Broker, ctx context.Context, node, attachment, hash string) (string, *Data, func(), error) {
+	t.Helper()
+	p, scope, ok := b.Reserve(node, "user", "project")
+	if !ok {
+		t.Fatal("reserve refused", scope)
+	}
+	return p.Prepare(ctx, node, attachment, hash)
 }

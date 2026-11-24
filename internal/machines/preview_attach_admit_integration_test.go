@@ -56,7 +56,7 @@ func TestPreviewAttachAdmitRefusalRetainsNoAttachment(t *testing.T) {
 	}
 	var admitted atomic.Int32
 	refused := errors.New("capacity refused")
-	refuse := func(user, project string) (func(), error) {
+	refuse := func(user, project, _ string) (func(), error) {
 		admitted.Add(1)
 		if user != p.User.ID || project != execProject {
 			t.Error("admit owner", user, project)
@@ -86,7 +86,7 @@ func TestPreviewAttachAdmitRefusalRetainsNoAttachment(t *testing.T) {
 	// A transaction that does not commit after admit returns admit's release.
 	var released atomic.Int32
 	cancelled, cancel := context.WithCancel(ctx)
-	_, e := s.AttachPreviewAdmitted(cancelled, session.Token, host, func(string, string) (func(), error) {
+	_, e := s.AttachPreviewAdmitted(cancelled, session.Token, host, func(string, string, string) (func(), error) {
 		cancel()
 		return func() { released.Add(1) }, nil
 	})
@@ -97,7 +97,7 @@ func TestPreviewAttachAdmitRefusalRetainsNoAttachment(t *testing.T) {
 	// release with the caller, and the live bound refuses the fifth before
 	// admit is asked.
 	admitted.Store(0)
-	keep := func(user, project string) (func(), error) {
+	keep := func(user, project, _ string) (func(), error) {
 		admitted.Add(1)
 		if user != p.User.ID || project != execProject {
 			t.Error("admit owner", user, project)
@@ -155,7 +155,7 @@ func TestPreviewAttachRetainedBoundCheckedBeforeAdmit(t *testing.T) {
 		t.Fatal(e)
 	}
 	called := false
-	if _, e = s.AttachPreviewAdmitted(ctx, session.Token, host, func(string, string) (func(), error) { called = true; return func() {}, nil }); !errors.Is(e, ErrQuotaExceeded) || called {
+	if _, e = s.AttachPreviewAdmitted(ctx, session.Token, host, func(string, string, string) (func(), error) { called = true; return func() {}, nil }); !errors.Is(e, ErrQuotaExceeded) || called {
 		t.Fatal("retained bound", e, called)
 	}
 }
@@ -202,7 +202,7 @@ func TestPreviewAttachAdmittedConcurrentLiveBound(t *testing.T) {
 	p := terminalTestPrincipal(t, db, ctx, "operator")
 	sessions := previewAdmitSessions(t, s, ctx, cert, p, start.MachineID, []string{"race-a", "race-b"}, 6)
 	var admitted, released atomic.Int32
-	admit := func(user, project string) (func(), error) {
+	admit := func(user, project, _ string) (func(), error) {
 		admitted.Add(1)
 		return func() { released.Add(1) }, nil
 	}
@@ -258,7 +258,7 @@ func TestPreviewAttachAdmittedCommitFailureReleasesOnce(t *testing.T) {
 		}
 	}
 	var admitted, released atomic.Int32
-	admit := func(string, string) (func(), error) {
+	admit := func(string, string, string) (func(), error) {
 		admitted.Add(1)
 		return func() { released.Add(1) }, nil
 	}
@@ -282,7 +282,7 @@ func TestPreviewAttachAdmittedCommitFailureReleasesOnce(t *testing.T) {
 		t.Fatal(e)
 	}
 	// An admit that breaks its contract (no release) is refused, not inserted.
-	if _, e := s.AttachPreviewAdmitted(ctx, session.Token, session.ExpectedHost, func(string, string) (func(), error) { return nil, nil }); e == nil || retained() != 0 {
+	if _, e := s.AttachPreviewAdmitted(ctx, session.Token, session.ExpectedHost, func(string, string, string) (func(), error) { return nil, nil }); e == nil || retained() != 0 {
 		t.Fatal("nil release admitted", e, retained())
 	}
 	if _, e := s.AttachPreviewAdmitted(ctx, session.Token, session.ExpectedHost, admit); e != nil {

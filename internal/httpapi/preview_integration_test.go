@@ -241,7 +241,11 @@ func TestPreviewDataExactAcknowledgementAndCancellation(t *testing.T) {
 	defer server.Close()
 	f.handler.host = strings.TrimPrefix(server.URL, "http://")
 	attachment, hash := strings.Repeat("b", 32), strings.Repeat("c", 64)
-	nonce, entry, cleanup, e := broker.Prepare(ctx, "node-a", attachment, hash)
+	pairing, _, ok := broker.Reserve("node-a", "user", "project")
+	if !ok {
+		t.Fatal("pairing refused")
+	}
+	nonce, entry, cleanup, e := pairing.Prepare(ctx, "node-a", attachment, hash)
 	if e != nil {
 		t.Fatal(e)
 	}

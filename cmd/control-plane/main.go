@@ -196,7 +196,7 @@ func run() error {
 		if e != nil {
 			return errors.New("invalid preview origin policy")
 		}
-		previewBroker := previewrelay.New(relayCtx)
+		previewBroker := previewrelay.NewShared(relayCtx, cfg.StreamShares())
 		if e = httpapi.EnablePreviewRelay(handler, previewBroker, relayCtx, &policy); e != nil {
 			return e
 		}
