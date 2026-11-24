@@ -569,10 +569,15 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
 	}
 	if err = json.Unmarshal(body, output); err != nil {
-		return errors.New("invalid control-plane response")
+		return errInvalidControlPlaneResponse
 	}
 	return nil
 }
+
+// errInvalidControlPlaneResponse is a 200 reply that does not decode into the
+// expected response.
+var errInvalidControlPlaneResponse = errors.New("invalid control-plane response")
+
 func (c *Client) Enroll(ctx context.Context) error {
 	c.identityMu.Lock()
 	defer c.identityMu.Unlock()

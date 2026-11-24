@@ -68,6 +68,9 @@ type renewalCP struct {
 	// revokeQualification answers only the qualification requests with the
 	// typed revocation (the heartbeat itself is still accepted).
 	revokeQualification bool
+	// mangleChallenge, when set, edits the JSON form of the issued challenge
+	// on the wire; the stored challenge for the key stays well formed.
+	mangleChallenge func(map[string]any)
 }
 
 func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP, Config) {
@@ -125,16 +128,27 @@ func newRenewalCP(t *testing.T, g hostruntime.GenerationObservation) (*renewalCP
 				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}
+			reply := func(q qualificationChallenge) {
+				if cp.mangleChallenge == nil {
+					json.NewEncoder(w).Encode(q)
+					return
+				}
+				var m map[string]any
+				b, _ := json.Marshal(q)
+				json.Unmarshal(b, &m)
+				cp.mangleChallenge(m)
+				json.NewEncoder(w).Encode(m)
+			}
 			for i, k := range cp.keys {
 				if k == input["key"] {
-					json.NewEncoder(w).Encode(cp.issued[i])
+					reply(cp.issued[i])
 					return
 				}
 			}
 			id := strings.Repeat(string(rune('1'+len(cp.issued))), 32)
 			q := qualificationChallenge{ID: id, NodeID: cp.node, Epoch: 1, GenerationSHA256: cp.g.SHA256, IssuedAt: time.Now().UTC(), ExpiresAt: time.Now().UTC().Add(5 * time.Minute)}
 			cp.keys, cp.issued = append(cp.keys, input["key"]), append(cp.issued, q)
-			json.NewEncoder(w).Encode(q)
+			reply(q)
 		case "/v1/nodes/qualification/result":
 			var receipt hostruntime.Receipt
 			json.NewDecoder(r.Body).Decode(&receipt)

@@ -137,8 +137,63 @@ func unusableReceipt(p qualificationProgress, r hostruntime.Receipt) *qualificat
 	return nil
 }
 
+// qualificationMalformedChallenge is a challenge reply that cannot be retained
+// as progress: it does not decode, or it fails the challenge rule of
+// validateQualification (another node or host generation, an invalid ID or
+// epoch, or an invalid validity window). It is refused before the commit and
+// never stored, so persisted progress keeps only its request key and nothing
+// runs: no smoke is started without a retained challenge. The challenge is
+// idempotent for the key, so the automatic path repeats the same request at
+// the next heartbeat, like qualificationRefused: a corrected control plane
+// heals with no operator step, a generation change archives the key-only
+// progress and starts fresh, and otherwise the node stays Validating. Before
+// this check, the reply was installed in memory and then refused by
+// validation: the heartbeat was fatal, a later save of any other state could
+// persist the malformed challenge (Open then refused the state on every
+// start), and a restart received the same reply for the same key.
+type qualificationMalformedChallenge struct{ reason string }
+
+func (e *qualificationMalformedChallenge) Error() string {
+	return "qualification challenge from control plane not retained: " + e.reason
+}
+
+// QualificationChallengeMalformed reports whether err is (or wraps) a
+// challenge reply that could not be retained.
+func QualificationChallengeMalformed(err error) bool {
+	var m *qualificationMalformedChallenge
+	return errors.As(err, &m)
+}
+
+const (
+	malformedUndecodable = "reply undecodable"
+	malformedID          = "invalid challenge ID"
+	malformedNode        = "names another node"
+	malformedEpoch       = "invalid epoch"
+	malformedGeneration  = "names another host generation"
+	malformedWindow      = "invalid validity window"
+)
+
+// challengeDefect is the challenge rule of validateQualification, which uses
+// it for persisted progress: "" when q may be retained for node and
+// generation, otherwise the first defect.
+func challengeDefect(q qualificationChallenge, node, generation string) string {
+	switch {
+	case !qualificationHex32.MatchString(q.ID):
+		return malformedID
+	case q.NodeID != node:
+		return malformedNode
+	case q.Epoch < 1:
+		return malformedEpoch
+	case q.GenerationSHA256 != generation:
+		return malformedGeneration
+	case q.IssuedAt.IsZero() || !q.ExpiresAt.After(q.IssuedAt) || q.ExpiresAt.Sub(q.IssuedAt) > 6*time.Minute:
+		return malformedWindow
+	}
+	return ""
+}
+
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) {
+	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
@@ -217,7 +272,7 @@ func (c *Client) validateQualification() error {
 		}
 		return nil
 	}
-	if !qualificationHex32.MatchString(q.ID) || q.NodeID != c.state.NodeID || q.Epoch < 1 || q.GenerationSHA256 != p.Generation || q.IssuedAt.IsZero() || !q.ExpiresAt.After(q.IssuedAt) || q.ExpiresAt.Sub(q.IssuedAt) > 6*time.Minute {
+	if challengeDefect(*q, c.state.NodeID, p.Generation) != "" {
 		return bad
 	}
 	if p.Fence != nil {
@@ -261,20 +316,28 @@ func (c *Client) qualificationViewLocked(p *qualificationProgress) qualification
 // commitQualification applies the result of unlocked work to p under mu, then
 // validates and saves, exactly as the former locked sequence did. It applies
 // nothing and returns errStateChanged if p is no longer the installed progress,
-// another commit happened since v was taken, or the node identity changed. On
-// success v is refreshed.
+// another commit happened since v was taken, or the node identity changed. If
+// the applied progress fails validation, p is restored and nothing is
+// committed: invalid progress left in memory would make every later heartbeat
+// fatal, and the next save of any other state would persist it, so that Open
+// refused the state on every start. Callers check what they apply before the
+// commit (unusableReceipt, challengeDefect), so this is a backstop. On success
+// v is refreshed.
 func (c *Client) commitQualification(p *qualificationProgress, v *qualificationView, apply func()) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
 		return errStateChanged
 	}
+	// apply only replaces fields of p, so the shallow copy restores it.
+	before := *p
 	apply()
-	c.qualificationEpoch++
-	*v = c.qualificationViewLocked(p)
 	if e := c.validateQualification(); e != nil {
+		*p = before
 		return e
 	}
+	c.qualificationEpoch++
+	*v = c.qualificationViewLocked(p)
 	return c.save()
 }
 
@@ -304,7 +367,15 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	if v.progress.Challenge == nil {
 		var q qualificationChallenge
 		if e := c.post(ctx, "/v1/nodes/qualification/challenge", map[string]string{"key": v.progress.Key, "generation_sha256": generation}, &q, true); e != nil {
+			if errors.Is(e, errInvalidControlPlaneResponse) {
+				return &qualificationMalformedChallenge{reason: malformedUndecodable}
+			}
 			return qualificationRefusal("challenge", e)
+		}
+		// Refuse a reply that cannot be retained before the commit, which
+		// would fail validation only after installing it in memory.
+		if d := challengeDefect(q, v.node, v.progress.Generation); d != "" {
+			return &qualificationMalformedChallenge{reason: d}
 		}
 		if e := c.commitQualification(p, &v, func() { p.Challenge = &q }); e != nil {
 			return e

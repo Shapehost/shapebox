@@ -71,6 +71,11 @@ brief that the code rules out are marked.
 H1 is fixed by PR #596. H2, and H3 together with a smoke reply without verified
 cleanup, are fixed by its follow-up: the agent stays up and logs a typed reason
 ([operator page](operator/nodes.md#other-qualification-states-that-keep-the-agent-up)).
+A malformed challenge reply from the control plane, a residual of that
+follow-up, had the same effect: `qualify` installed the reply in memory before
+validation refused it. It is fixed in the release after REV_S3, not in REV_S3:
+the reply is checked before it is stored and is refused with a typed reason
+that keeps the agent up.
 Line references in this section are to the code before those fixes.
 
 The start limit is `StartLimitBurst=5` in 300 s with `RestartSec=10s`

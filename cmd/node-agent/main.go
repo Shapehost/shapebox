@@ -587,6 +587,11 @@ func run(args []string) error {
 		if nodeclient.QualificationReceiptUnusable(err) {
 			fmt.Fprintln(os.Stderr, "Qualification blocked; not Ready, no further smoke for this challenge:", errors.Unwrap(err))
 		}
+		// A challenge reply that could not be retained is never stored; the
+		// next heartbeat repeats the same idempotent request.
+		if nodeclient.QualificationChallengeMalformed(err) {
+			fmt.Fprintln(os.Stderr, "Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
+		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil
 		}

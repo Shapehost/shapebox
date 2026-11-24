@@ -271,14 +271,15 @@ expired-challenge state.
 
 ### Other qualification states that keep the agent up
 
-Two more qualification outcomes used to make `node-agent run` exit 1 at every
-start until systemd's start limit stopped the unit. They now keep the agent
+Three more qualification outcomes used to make `node-agent run` exit 1 at
+every start until systemd's start limit stopped the unit. The third, a
+malformed challenge, is fixed only in the release after REV_S3. They now keep the agent
 running in the same way: it heartbeats every 30 s, runs lifecycle
 reconciliation, stays `Validating` (nothing is accepted, so no `valid_until`
 is set), raises `agents_cloud_node_heartbeats_total{result="degraded"}`, and
 still stops with exit 77 and `revoked.json` on a revocation, including one
-answered to the qualification request itself. Neither state launches new
-qualification work. A one-shot `node-agent heartbeat` logs the reason line,
+answered to the qualification request itself. None of these states launches
+new qualification work. A one-shot `node-agent heartbeat` logs the reason line,
 then exits 1 with `node agent failed: heartbeat accepted; qualification
 unavailable`.
 
@@ -365,13 +366,43 @@ There is no agent-side way forward from this state:
 
 Inspect the host, then follow the host's teardown or reinstall procedure.
 
-**Releases before this change** exit 1 in both states, at every restart, until
+**The control plane sent a challenge the node cannot retain** (from the
+release after REV_S3). The first log line above is followed by:
+
+```
+Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat: qualification challenge from control plane not retained: <reason>
+```
+
+The reason is one of `reply undecodable`, `invalid challenge ID`, `names
+another node`, `invalid epoch`, `names another host generation` or `invalid
+validity window` (issue time missing, expiry not after issue, or more than six
+minutes after it). The node checks the reply with the same rule it applies to
+stored progress, before it stores anything, so it never accepts such a
+challenge: its progress keeps only the request key, and no smoke runs. A
+released control plane does not send such a reply, so this line means a
+control-plane defect. Investigate it there.
+
+The agent repeats the same request key at each heartbeat and after a restart,
+as for a refused challenge. When the control plane answers correctly, the agent
+goes on with the same key by itself. A host generation change archives the
+key-only progress as `generation_changed` and starts afresh. Fix the control
+plane rather than running `qualification-recover`. Recovery reads the challenge
+again, from the status request. If that copy is malformed too, recovery refuses
+it and leaves its retirement marker, and the agent then reports
+`qualification recovery pending; explicit recovery required` and no longer asks
+for the challenge.
+
+**Releases before these changes** exit 1 in these states, at every restart, until
 the start limit:
 - for a refusal, with `node agent failed: control-plane request failed`;
 - for an unusable receipt, with `node agent failed: invalid persisted
   qualification progress` on the same generation. After a generation change,
   a release with [PR #596](https://github.com/ccycv/agents-cloud/pull/596)
-  reports the previous-generation reason and stays up.
+  reports the previous-generation reason and stays up;
+- for a malformed challenge (REV_S3 too), with `node agent failed: invalid
+  persisted qualification progress`. If the same process saved any other state
+  after that, the malformed challenge is stored, and every later start fails
+  with the same message while it opens the state, before its first heartbeat.
 
 ## Expired-certificate recovery
 

@@ -171,3 +171,30 @@ func TestRunKeepsHeartbeatingWithUnverifiedCleanupReceipt(t *testing.T) {
 		t.Fatal("unverified receipt rerun or submitted", smokes.Load(), cp.challenges.Load(), cp.results.Load())
 	}
 }
+
+// A malformed challenge reply (here one naming another node). It used to be
+// installed in memory before validation refused it, so `run` exited at once,
+// a later save could persist it (Open then failed on every start), and each
+// restart received the same reply for the same key. Now it is never retained:
+// the agent stays up with the node not Ready, repeats the same request at
+// each heartbeat and across the restart, runs no smoke, and a revocation
+// still stops it.
+func TestRunKeepsHeartbeatingWithMalformedQualificationChallenge(t *testing.T) {
+	g := renewalTestGeneration()
+	cp := newRenewalAgentCP(t, g.SHA256)
+	now := time.Now().UTC()
+	cp.challenge = map[string]any{"id": strings.Repeat("1", 32), "node_id": strings.Repeat("f", 32), "epoch": 1, "generation_sha256": g.SHA256, "issued_at": now, "expires_at": now.Add(5 * time.Minute)}
+	smokes := setRenewalHelpers(t, g, func(id string) hostruntime.Receipt {
+		t.Error("smoke without a retained challenge")
+		return hostruntime.Receipt{}
+	})
+	want := "Qualification challenge malformed; not Ready, repeating the same request at the next heartbeat: qualification challenge from control plane not retained: names another node"
+	runTwoStartsUntilRevoked(t, cp, want, nil)
+	if smokes.Load() != 0 || cp.challenges.Load() < 5 || cp.results.Load() != 0 {
+		t.Fatal("unexpected qualification work", smokes.Load(), cp.challenges.Load(), cp.results.Load())
+	}
+	raw, e := os.ReadFile(filepath.Join(cp.state, "identity.json"))
+	if e != nil || bytes.Contains(raw, []byte(`"challenge"`)) {
+		t.Fatal("malformed challenge persisted", e)
+	}
+}
