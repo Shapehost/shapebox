@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 )
 
@@ -139,6 +141,80 @@ func TestPublicationRestoreNodeLockDoesNotFakeNoCapacity(t *testing.T) {
 	}
 }
 
+// restoreNetworkFixture makes the publication's template network-qualified
+// (restricted_ipv4_egress) and sets node-a's accepted network proof.
+func restoreNetworkFixture(t *testing.T, db *sql.DB, ctx context.Context, snap Snapshot, proof *hostruntime.NetworkEvidence) {
+	t.Helper()
+	if _, e := db.ExecContext(ctx, `UPDATE machine_templates SET network_mode='restricted_ipv4_egress' WHERE id=$1`, snap.TemplateID); e != nil {
+		t.Fatal(e)
+	}
+	raw, _ := json.Marshal(proof)
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{evidence,network}',$2::jsonb)`, Args: []any{string(raw)}})
+}
+
+// A network-qualified restore on a node with a full network proof whose row
+// is locked waits the lock out and is admitted: the unlocked hint applies the
+// network rule no more strictly than the locked path (#662 review).
+func TestPublicationRestoreNetworkQualifiedNodeLockIsWaitedOut(t *testing.T) {
+	s, db, ctx, _, snap, p, backend := publicationRestoreFixture(t)
+	restoreNetworkFixture(t, db, ctx, snap, fullNetworkProof())
+	tx := holdRow(t, db, ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, "node-a")
+	done := make(chan restoreOutcome, 1)
+	go func() {
+		m, _, e := s.RestorePublication(ctx, "operator", "project", p.ID, "network", backend)
+		done <- restoreOutcome{m, e}
+	}()
+	select {
+	case got := <-done:
+		t.Fatal("network-qualified restore did not wait out the held lock", got.m.NodeID, got.e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if e := tx.Rollback(); e != nil {
+		t.Fatal(e)
+	}
+	got := <-done
+	if got.e != nil || got.m.NodeID != "node-a" {
+		t.Fatal("network-qualified restore after lock release", got.m.NodeID, got.e)
+	}
+	var mode string
+	if e := db.QueryRowContext(ctx, `SELECT payload->'template'->>'network_mode' FROM outbox_events WHERE operation_id=$1`, got.m.OperationID).Scan(&mode); e != nil || mode != "restricted_ipv4_egress" {
+		t.Fatal("restore command network mode", mode, e)
+	}
+}
+
+// Every skipped node is re-checked, not only the first: node-a is locked and
+// genuinely full, node-b is locked and free. The restore must wait for node-b
+// instead of refusing on node-a's exhaustion (#662 review).
+func TestPublicationRestoreRechecksEverySkippedNode(t *testing.T) {
+	s, db, ctx, _, snap, p, backend := publicationRestoreFixture(t)
+	addRestoreTarget(t, s, db, ctx, snap, "node-b", "b1")
+	u := nodeUsage(t, db, ctx, "node-a")
+	if _, e := db.ExecContext(ctx, `UPDATE node_capacities SET memory_mib=$1 WHERE node_id='node-a'`, u.MemoryMiB+767); e != nil {
+		t.Fatal(e)
+	}
+	a := holdRow(t, db, ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, "node-a")
+	b := holdRow(t, db, ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, "node-b")
+	done := make(chan restoreOutcome, 1)
+	go func() {
+		m, _, e := s.RestorePublication(ctx, "operator", "project", p.ID, "second-node", backend)
+		done <- restoreOutcome{m, e}
+	}()
+	select {
+	case got := <-done:
+		t.Fatal("restore refused although a later skipped node fits", got.m.NodeID, got.e)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if e := b.Rollback(); e != nil {
+		t.Fatal(e)
+	}
+	got := <-done
+	if got.e != nil || got.m.NodeID != "node-b" {
+		t.Fatal("restore after node-b release", got.m.NodeID, got.e)
+	}
+	a.Rollback()
+	assertCapacityInvariant(t, db, ctx)
+}
+
 // A node lock that is never released yields the caller's context error, or
 // no_capacity once the retry budget is spent, and never a partial admission.
 func TestPublicationRestoreContendedPlacementIsBounded(t *testing.T) {
@@ -176,12 +252,23 @@ func TestPublicationRestoreGenuineNoCapacityIsNotRetried(t *testing.T) {
 	previous := restorePlacementBudget
 	restorePlacementBudget = 30 * time.Second
 	defer func() { restorePlacementBudget = previous }()
-	for _, kind := range []string{"stage-disk", "memory", "import", "not-ready", "artifacts", "maintenance"} {
+	for _, kind := range []string{"stage-disk", "memory", "import", "not-ready", "artifacts", "maintenance", "network", "resource-pin"} {
 		for _, locked := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%s/locked=%v", kind, locked), func(t *testing.T) {
-				s, db, ctx, _, _, p, backend := publicationRestoreFixture(t)
+				s, db, ctx, _, snap, p, backend := publicationRestoreFixture(t)
 				var q string
 				switch kind {
+				case "network":
+					// A network-qualified template on a node whose network
+					// proof is incomplete (#662 review: the hint must apply
+					// the network rule, not only the locked path).
+					proof := fullNetworkProof()
+					proof.MetadataDenied = false
+					restoreNetworkFixture(t, db, ctx, snap, proof)
+				case "resource-pin":
+					// A pinned resource policy without a qualified envelope
+					// fails qualifiedRuntimeProfile.
+					q = `UPDATE node_capacities SET resource_policy_sha256=repeat('c',64) WHERE node_id='node-a'`
 				case "stage-disk":
 					// The machine disk fits; the 40 MiB staging hold does not.
 					u := nodeUsage(t, db, ctx, "node-a")
