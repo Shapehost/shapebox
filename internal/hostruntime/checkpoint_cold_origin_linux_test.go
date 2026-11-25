@@ -65,7 +65,11 @@ func coldOriginManagerFixture(t *testing.T) (Profile, *CheckpointColdOrigin) {
 			t.Fatal(e)
 		}
 	}
-	store, e := openTestOwnedCheckpointStore(filepath.Join(sourcePath, "checkpoint-artifacts"))
+	owner := f.managers[source.Source.DiskOwnerOperationID]
+	if owner == nil || owner.p.Workspace != sourcePath {
+		t.Fatal("cold origin source manager fixture")
+	}
+	store, e := owner.openTestOwnedCheckpointStore() // borrows the source manager's owner lock
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -73,7 +77,7 @@ func coldOriginManagerFixture(t *testing.T) (Profile, *CheckpointColdOrigin) {
 		t.Fatal(e)
 	}
 	_, e = store.Collect(context.Background(), source.CheckpointID, source.SHA256())
-	store.Close() // release the fixture's owner lock before the managers run
+	store.Close()
 	if e != nil {
 		t.Fatal(e)
 	}

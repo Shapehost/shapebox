@@ -272,7 +272,7 @@ func newMultiGenerationRoot(t *testing.T) multiGenerationRoot {
 	if !successor.ValidFor(next) {
 		t.Fatal("invalid successor")
 	}
-	ownedStore, e := openTestOwnedCheckpointStore(filepath.Join(workspace, "checkpoint-artifacts"))
+	ownedStore, e := m.openTestOwnedCheckpointStore() // borrows the runtime manager's owner lock
 	if e != nil {
 		t.Fatal(e)
 	}

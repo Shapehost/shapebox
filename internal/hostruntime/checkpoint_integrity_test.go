@@ -33,7 +33,7 @@ func integrityManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortC
 		files[i] = f
 		defer f.Close()
 	}
-	store, e := openTestOwnedCheckpointStore(root)
+	store, e := m.openTestOwnedCheckpointStore() // the fixture manager holds the owner lock
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -43,7 +43,7 @@ func integrityManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortC
 	// Establish the source-exited phase through the real Store transition.
 	// The prior synthetic ownership journal is never adopted by publication.
 	_, e = store.RecordSourceExit(context.Background(), id, c.Resume.ManifestSHA256, c.Refusal.SourceExit)
-	store.Close() // release the fixture's owner lock before the manager runs
+	store.Close()
 	if e != nil {
 		t.Fatal(e)
 	}
