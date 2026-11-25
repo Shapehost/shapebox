@@ -47,17 +47,35 @@ func PredecessorDisposal() hostruntime.TransitionPredecessorDisposalCommand {
 }
 
 func AmbiguousDisposal() hostruntime.TransitionAmbiguousDisposalCommand {
-	terminal := Terminal()
-	c0 := terminal.Resume
+	_, _, disposal := ambiguous(Terminal().OperationID)
+	return disposal
+}
+
+// ResumeExecution is the authorized execution of the fixture resume command:
+// its preparation request and the node's preparation of it.
+func ResumeExecution() hostruntime.TransitionResumeExecution {
+	c0 := Terminal().Resume
 	q := hostruntime.TransitionResumePreparationRequest{Version: 1, Command: c0, IssuedAt: c0.IssuedAt, ExpiresAt: c0.IssuedAt.Add(time.Minute)}
 	p0 := hostruntime.TransitionResumePreparation{Version: 1, CommandSHA256: c0.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("1", 32), SourceProvenanceSHA256: c0.Evidence.Source.ProvenanceSHA256, TargetProvenanceSHA256: c0.Evidence.Target.ProvenanceSHA256, CurrentRootSHA256: generationHash(c0.Evidence.Target.Root), CurrentLaneSHA256: generationHash(c0.Evidence.Target.Qualification), PayloadInventorySHA256: strings.Repeat("2", 64), PreparedAt: q.IssuedAt, ExpiresAt: q.ExpiresAt}
 	execution := hostruntime.TransitionResumeExecution{Version: 1, Request: q, Preparation: p0}
+	if !execution.Valid() {
+		panic("invalid resume execution")
+	}
+	return execution
+}
+
+// ambiguous builds the fixture ambiguous retirement under the given operation
+// identifier (AmbiguousDisposal uses the terminal fixture's), its execution and
+// the disposal of its copy.
+func ambiguous(operation string) (hostruntime.TransitionAmbiguousExecution, hostruntime.TransitionAmbiguousResult, hostruntime.TransitionAmbiguousDisposalCommand) {
+	terminal := Terminal()
+	execution := ResumeExecution()
 	at := execution.Preparation.PreparedAt.Add(time.Second)
 	p := hostruntime.PersistentOwnership{Version: 1, Scope: "persistent_linux_ownership", OperationID: terminal.Resume.Identity.OperationID, CommandSHA256: terminal.Resume.SHA256(), ProfileSHA256: terminal.Resume.ProfileSHA256, RuntimeProfileSHA256: terminal.Resume.Manifest.Resources.SHA256(), NetworkMode: terminal.Resume.Manifest.Source.NetworkMode, RuntimeUID: 61001, RuntimeGID: 61001, BootID: terminal.Resume.CurrentCompatibility.HostBootID, Helper: hostruntime.ProcessIdentity{PID: 999, StartTicks: 2}, Work: hostruntime.ObjectIdentity{Device: 1, Inode: 2}, Jail: hostruntime.ObjectIdentity{Device: 1, Inode: 3}, RootDisk: hostruntime.ObjectIdentity{Device: 1, Inode: 4}, DataDisk: hostruntime.ObjectIdentity{Device: 1, Inode: 5}, Cgroup: hostruntime.ObjectIdentity{Device: 1, Inode: 6}, Namespace: hostruntime.ObjectIdentity{Device: 1, Inode: 7}, RootSize: 4096, DataSize: 4096, PreparedAtUTC: at}
 	if p.NetworkMode == "restricted_ipv4_egress" {
 		p.NetworkClaimSHA256 = strings.Repeat("8", 64)
 	}
-	c := hostruntime.TransitionAmbiguousCommand{Version: 1, OperationID: terminal.OperationID, Execution: execution, ExecutionGrantSHA256: strings.Repeat("9", 64), ExecutionGrantExpiresAt: at.Add(time.Second), ExpectedOwnership: terminal.ExpectedOwnership, Prepared: p, IssuedAt: at.Add(2 * time.Second)}
+	c := hostruntime.TransitionAmbiguousCommand{Version: 1, OperationID: operation, Execution: execution, ExecutionGrantSHA256: strings.Repeat("9", 64), ExecutionGrantExpiresAt: at.Add(time.Second), ExpectedOwnership: terminal.ExpectedOwnership, Prepared: p, IssuedAt: at.Add(2 * time.Second)}
 	if !c.Valid() {
 		panic("invalid ambiguous command")
 	}
@@ -77,7 +95,7 @@ func AmbiguousDisposal() hostruntime.TransitionAmbiguousDisposalCommand {
 	if !disposal.Valid() {
 		panic("ambiguous disposal command")
 	}
-	return disposal
+	return executionRecovery, result, disposal
 }
 
 func generationHash(g any) string {

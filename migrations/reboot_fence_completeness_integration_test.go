@@ -71,6 +71,10 @@ var rebootFenceExemptTables = map[string]string{
 	// Certificate recovery cancellations (INS-08) audit administrator
 	// cancellation of a node's recovery ticket: node scoped.
 	"node_certificate_recovery_cancellations": "cancelled node certificate recovery tickets; node scoped, no machine lineage",
+	// Resume failure causes (0074, CKP-12) are a node's typed diagnostic of
+	// its own failed attempt. The only writer goes through checkpointNode,
+	// which already refuses a reboot-fenced machine.
+	"checkpoint_resume_failures": "typed diagnostic cause of a failed resume attempt; evidence only, grants and changes nothing",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,
