@@ -105,6 +105,15 @@ func TestExecAdmissionReplayAndPrivateIsolation(t *testing.T) {
 		t.Fatal(command, e)
 	}
 	hash, _ := command.SHA256()
+	// Another node's valid certificate naming this pending exec gets the
+	// unknown-exec answer and no grant (SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AuthorizeExec(ctx, other, r.ID, hash); !errors.Is(e, ErrConflict) {
+		t.Fatal("other node's pending exec", e)
+	}
+	if _, e = s.AuthorizeExec(ctx, other, strings.Repeat("e", 32), hash); !errors.Is(e, ErrConflict) {
+		t.Fatal("unknown exec", e)
+	}
 	grant, e := s.AuthorizeExec(ctx, cert, r.ID, hash)
 	if e != nil {
 		t.Fatal(e)

@@ -173,6 +173,12 @@ func run(args []string) error {
 		return *r.Receipt, r.Found, nil
 	})
 	client.SetQualificationFence(localhelper.Fence)
+	client.SetQualificationAllowRetryObserver(func(e nodeclient.QualificationAllowRetry) {
+		if e.Result == "accepted" {
+			fmt.Fprintf(os.Stderr, "Qualification accepted after allow-probe retry: stage=%s first_exit=%d first_timed_out=%t\n", e.Stage, e.FirstExitCode, e.FirstTimedOut)
+		}
+		observability.allowRetry(e)
+	})
 	if overrideQualificationHelpers != nil {
 		overrideQualificationHelpers(client)
 	}

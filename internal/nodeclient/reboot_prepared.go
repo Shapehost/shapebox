@@ -20,7 +20,7 @@ func (c *Client) ExecutePreparedRebootRetirement(ctx context.Context, operation 
 		return empty, errors.New("recovery helper unavailable")
 	}
 	var authority hostruntime.RebootRetirementExecution
-	if e := c.postBounded(ctx, "/v1/nodes/recovery/prepare-authorize", map[string]string{"operation_id": operation}, &authority, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e := c.postReboot(ctx, "/v1/nodes/recovery/prepare-authorize", map[string]string{"operation_id": operation}, &authority); e != nil {
 		return empty, e
 	}
 	// Step 2 gate (design §7): typed refusal of version 3 authority.
@@ -42,7 +42,7 @@ func (c *Client) ExecutePreparedRebootRetirement(ctx context.Context, operation 
 	finalCtx, cancel := context.WithDeadline(ctx, prepared.ExpiresAt)
 	defer cancel()
 	var final hostruntime.RebootRetirementExecution
-	if e = c.postBounded(finalCtx, "/v1/nodes/recovery/prepared-authorize", prepared, &final, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e = c.postReboot(finalCtx, "/v1/nodes/recovery/prepared-authorize", prepared, &final); e != nil {
 		return empty, e
 	}
 	if !final.Command.ValidFor(final.Graph) || final.Command.SHA256For(final.Graph) != authority.Command.SHA256For(authority.Graph) || !prepared.ValidFor(final.Command, final.Graph) || final.Grant.Payload.Scope != executiongrant.RebootPreparedRetirementScope {
@@ -59,10 +59,10 @@ func (c *Client) ExecutePreparedRebootRetirement(ctx context.Context, operation 
 		State string `json:"state"`
 	}
 	// Completion carries existing immutable evidence, no new execution authority.
-	if e = c.postBounded(ctx, "/v1/nodes/recovery/complete", struct {
+	if e = c.postReboot(ctx, "/v1/nodes/recovery/complete", struct {
 		OperationID string                             `json:"operation_id"`
 		Result      hostruntime.RebootRetirementResult `json:"result"`
-	}{operation, result}, &out, true, 2*hostruntime.MaxRebootContractBytes, 65536); e != nil {
+	}{operation, result}, &out); e != nil {
 		return empty, e
 	}
 	if out.State != "compute_retired_storage_held" {

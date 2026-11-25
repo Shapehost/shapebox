@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"errors"
+	"fmt"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
@@ -135,6 +136,7 @@ type Client struct {
 	qualificationSmoke      QualificationSmoke
 	qualificationLookup     QualificationLookup
 	qualificationFence      QualificationFence
+	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
@@ -543,8 +545,11 @@ func (c *Client) post(ctx context.Context, path string, input, output any, ident
 }
 func (c *Client) postBounded(ctx context.Context, path string, input, output any, identity bool, requestLimit, responseLimit int) error {
 	data, err := json.Marshal(input)
-	if err != nil || len(data) > requestLimit {
+	if err != nil {
 		return errors.New("invalid request size")
+	}
+	if len(data) > requestLimit {
+		return &RequestTooLargeError{Path: path, Size: len(data), Limit: requestLimit}
 	}
 	// Snapshot the identity under mu, then release it for the network call.
 	// A caller still holding mu deadlocks here, by design.
@@ -589,6 +594,19 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		return errInvalidControlPlaneResponse
 	}
 	return nil
+}
+
+// RequestTooLargeError is a request body the client refused to send because
+// it is over the route's control-plane ingress bound (CKP-19). Nothing was
+// sent, so the control plane applied nothing. It is not retryable: the same
+// input encodes to the same size.
+type RequestTooLargeError struct {
+	Path        string
+	Size, Limit int
+}
+
+func (e *RequestTooLargeError) Error() string {
+	return fmt.Sprintf("control-plane %s request of %d bytes is over its %d-byte bound; not sent", e.Path, e.Size, e.Limit)
 }
 
 // errInvalidControlPlaneResponse is a 200 reply that does not decode into the

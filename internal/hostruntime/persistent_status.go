@@ -44,6 +44,14 @@ func (s PersistentStatus) ValidObservation() bool {
 
 // Persistent networking additionally proves inter-slot isolation and IPv4 MAC
 // enforcement; unsolicited IPv6 traffic cannot satisfy the MAC probe.
+// Sessions and checkpoint resume never retry an allow probe, so their
+// evidence refuses a retry record.
 func persistentNetworkPassed(n *NetworkEvidence) bool {
+	return qualificationNetworkPassed(n) && n.AllowRetry == nil
+}
+
+// qualificationNetworkPassed is the pool network proof of the qualification
+// lane's smoke, whose network alone may carry a consistent retry record.
+func qualificationNetworkPassed(n *NetworkEvidence) bool {
 	return n.Passed() && n.Counters["inter_vm_drops"] > 0 && n.Counters["mac_spoof_ipv4_drops"] > 0
 }

@@ -48,11 +48,14 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
-	verify := func(c hostruntime.CheckpointResumeRetirementCommand, g executiongrant.Grant, scope, hash string) error {
+	verifyAt := func(c hostruntime.CheckpointResumeRetirementCommand, g executiongrant.Grant, scope, hash string, at time.Time) error {
 		if c.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, at)
+	}
+	verify := func(c hostruntime.CheckpointResumeRetirementCommand, g executiongrant.Grant, scope, hash string) error {
+		return verifyAt(c, g, scope, hash, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -123,10 +126,11 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			return
 		}
 		q := in.Execution
-		authority := func() error {
-			return verify(q.Command, in.Grant, executiongrant.CheckpointResumeRetirementScope, q.SHA256())
+		entered := time.Now().UTC()
+		authorityAt := func(at time.Time) error {
+			return verifyAt(q.Command, in.Grant, executiongrant.CheckpointResumeRetirementScope, q.SHA256(), at)
 		}
-		if authority() != nil || !time.Now().Before(q.Preparation.ExpiresAt) {
+		if authorityAt(entered) != nil || !entered.Before(q.Preparation.ExpiresAt) {
 			http.Error(w, "invalid retirement authority", 403)
 			return
 		}
@@ -140,7 +144,17 @@ func (h *runtimeHandler) serveCheckpointResumeRetirement(w http.ResponseWriter, 
 			ctx = h.transitionContext(ctx)
 		}
 		result, e := manager.RetireCheckpointResume(ctx, q)
-		if e != nil || !q.AcceptsResult(result) || authority() != nil {
+		// CKP-18: a returned receipt is already durable. Bind it to the grant
+		// at its own completion time, inside the execution window, not at the
+		// time this response is built.
+		// A replayed existing receipt ran under an earlier grant; nothing ran
+		// under this one, whose authority was decided at entry.
+		replay := q.Preparation.ExistingResultSHA256 != ""
+		at := result.CompletedAt
+		if replay {
+			at = entered
+		}
+		if e != nil || !q.AcceptsResult(result) || !replay && !receiptWithinGrant(in.Grant, result.CompletedAt, until) || authorityAt(at) != nil {
 			http.Error(w, "retirement unavailable", 409)
 			return
 		}

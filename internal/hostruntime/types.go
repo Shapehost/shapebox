@@ -25,6 +25,13 @@ type Profile struct {
 	networkWorkspace       string
 	qualificationNetwork   bool
 
+	// QualificationAllowProbeRetry opts the qualification lane's renewal
+	// smoke into the bounded allow-probe retry
+	// (docs/renewal-smoke-probe-retry.md). It requires the restricted
+	// network. Unset, every receipt is byte-identical to REV_S3's; set, a
+	// helper older than this field refuses the profile (strict LoadProfile).
+	QualificationAllowProbeRetry bool `json:"qualification_allow_probe_retry,omitempty"`
+
 	RestrictedNetwork bool     `json:"restricted_network,omitempty"`
 	Version           int      `json:"version"`
 	Workspace         string   `json:"workspace"`
@@ -53,10 +60,37 @@ type NetworkEvidence struct {
 	// Limits reports the per-guest limits applied to this network (no
 	// secrets). Absent in evidence recorded before guest limits existed.
 	Limits *runtimeprofile.NetworkLimits `json:"limits,omitempty"`
+	// AllowRetry records the one allow-probe retry of this smoke. It is
+	// absent when no probe was retried, so such receipts are byte-identical
+	// to before. Only the qualification lane's renewal smoke writes it;
+	// session and checkpoint evidence refuses it.
+	AllowRetry *AllowProbeRetry `json:"allow_retry,omitempty"`
+}
+
+// AllowProbeRetry is the record of one allow-probe retry: the stage, the
+// pause, both claim tables' counter snapshots (keys "ns/<counter>" and
+// "host/<counter>") and both attempts, in order. A verifier recomputes the
+// retry's counter precondition from the snapshots.
+type AllowProbeRetry struct {
+	Stage            string              `json:"stage"`
+	BackoffMS        int64               `json:"backoff_ms"`
+	CountersBaseline map[string]uint64   `json:"counters_baseline"`
+	CountersAtRetry  map[string]uint64   `json:"counters_at_retry"`
+	Attempts         []AllowProbeAttempt `json:"attempts"`
+}
+
+// AllowProbeAttempt is one allow-probe attempt as the host saw it. An
+// attempt that returned no command result (a transport failure) is recorded
+// with ExitCode -1, TimedOut false and Passed false.
+type AllowProbeAttempt struct {
+	ExitCode   int   `json:"exit_code"`
+	TimedOut   bool  `json:"timed_out"`
+	DurationMS int64 `json:"duration_ms"`
+	Passed     bool  `json:"passed"`
 }
 
 func (n *NetworkEvidence) Passed() bool {
-	return n != nil && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0
+	return n != nil && n.Mode == "restricted_ipv4_egress" && n.DNS && n.HTTP && n.PrivateDenied && n.MetadataDenied && n.GatewayDenied && n.OtherPortDenied && n.SpoofedIPDenied && n.SpoofedMACDenied && n.IPv6Denied && n.TCP443 && n.FailedStage == "" && n.Counters["private_drops"] >= 2 && n.Counters["host_drops"] > 0 && n.Counters["other_drops"] > 0 && n.Counters["ip_spoof_drops"] > 0 && n.Counters["mac_spoof_drops"] > 0 && n.Counters["ipv6_drops"] > 0 && n.allowRetryConsistent()
 }
 
 type StorageEvidence struct {

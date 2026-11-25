@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"time"
 )
@@ -96,9 +97,16 @@ func (c *Client) flushColdLaunchRecoveryCheckpoint(ctx context.Context, s checkp
 		}
 		disposed, e := r.ColdLaunchRecovery(ctx, socket, q, authority.Grant)
 		if e != nil {
-			return e
-		}
-		if !disposed.ValidFor(q) {
+			// CKP-18/CKP-100: a refused, late or lost response does not decide
+			// the outcome. One lookup in this delivery adopts the durable
+			// receipt of exactly this command; without one the execution
+			// stays uncertain and nothing more runs in this delivery.
+			if disposed, e = lookupAfterLostResponse(e, func() (hostruntime.CheckpointColdLaunchRecoveryResult, bool, error) {
+				return r.ColdLaunchRecoveryLookup(ctx, socket, q)
+			}, func(v hostruntime.CheckpointColdLaunchRecoveryResult) bool { return v.ValidFor(q) }); e != nil {
+				return e
+			}
+		} else if !disposed.ValidFor(q) {
 			return errors.New("invalid cold launch recovery result")
 		}
 		s.ColdLaunchRecoveryResult = &disposed

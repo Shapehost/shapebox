@@ -1,8 +1,9 @@
 # Fleet route retention (design)
 
-**Status:** design only. This document changes no code, wire format or
-on-disk layout. The implementation is a separate reviewed PR, which lands
-after tenant network pool retention (#592,
+**Status:** release N (readers, root history budget and the durable steps
+with no caller) is implemented; see [§10](#10-implementation-status). Release
+N+1 (the prune) is not. The design text below is unchanged except §10. The
+prune lands after tenant network pool retention (#592,
 [tenant-network-pool-retention.md](tenant-network-pool-retention.md)). It
 follows the structure of that design and of qualification history retention
 (#557, #577, [qualification-history-retention.md](qualification-history-retention.md)).
@@ -650,3 +651,56 @@ like #592 §3.6's per-caller recovery table.
    budget must refuse before the inventory bound, and the refusal must be
    reported, not hidden.
 8. Operator docs: rollback limit, and the occupancy fields.
+
+## 10. Implementation status
+
+**Release N** (for the release after REV_S3; not in REV_S3):
+
+- Witness reader `retiredRoute` and its two checks
+  (`fleet_route_retired.go`), at W1-W8, R3 and R5. A retired copy anywhere
+  refuses an owner-creating writer, and refuses W3-W6 and R3. W2 replays the
+  owner's own records when the retired copy is the exact restart, and fails
+  closed otherwise. R6 refuses an owner with any retired route.
+- Inventory: the `retired-routes` family, one Route node per operation (T1
+  `route-copy` with an edge to its live twin, T2 copy as the Route node),
+  `routePath` for every route edge, canonical bytes, and refusal of a
+  retired restricted route that still has pool records
+  (`reboot_inventory_retired_routes_linux.go`). Graph validation accepts the
+  retired path for non-owner routes only, refuses a second Route node for one
+  operation, and binds each `route-copy` to its twin. Collection renames only
+  live routes; a retired route moves with its owner directory.
+- Drain verifier (R18): a retired copy passes only the live-route rule plus
+  the owner binding.
+- Root history budget: a new launch is refused with `ErrRootHistoryBudget`
+  (wraps `ErrBusy`) once the root holds 14,745 entries (90% of 16,384).
+  `FleetRouteOccupancy` reports live routes, owners, retired routes, fleet
+  entries, root entries, the budget and refusals. Edges are projected by the
+  entry count. `TestRebootInventoryRetiredRouteStates` checks edges <= entries
+  on its fixtures. The walk lists at most budget + 1 names per directory. A
+  missing root fails closed, but a subdirectory that an owner's disposal
+  removes during the walk counts as empty, so a concurrent cleanup never
+  fails another owner's launch. The budget does not project the 8 MiB
+  canonical graph bound (CKP-19); release N+1's long-run test must measure
+  it, since a T2 node's path is 48 bytes longer than a live route's.
+- The steps of §3.1 (`retireFleetRoutes`, `fleet_route_retire_linux.go`)
+  ship with no product caller (`TestFleetRouteRetirementHasNoProductCaller`
+  refuses any reference to a step, call or function value, outside the step
+  that runs it). A victim whose live route is absent must already hold its
+  exact copy (a T2 replay); otherwise the call refuses before step 1, so a
+  route removed by another path is never resurrected as a retired copy.
+  They have `fleet-route-retire` rows in the power-loss, I/O-error and
+  process-death matrices, so release N's readers are pinned against every
+  state the release N+1 writer can leave.
+- Source-scan guards (§3.6) in `fleet_route_witness_scan_test.go`.
+
+**Deferred:**
+
+- The R20 observer line: `scripts/lab/m5_lab02/observe-runtime.sh` is a pinned
+  M5 payload (G5). Release N retires nothing, so the count would always be
+  zero. It lands with release N+1 and a pins update.
+- The #592 interplay. The tombstone edge must use `routePath`, and the
+  restricted-owner matrix fixture needs #592's T0-T4.
+- Wiring `FleetRouteOccupancy` into the helper's journal report, together
+  with release N+1's `fleet_route` retention report.
+- Everything in release N+1 (§9 items 6-8).
+

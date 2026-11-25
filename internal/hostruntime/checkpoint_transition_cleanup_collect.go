@@ -163,7 +163,13 @@ func (m *PersistentManager) CollectTransitionCheckpoint(ctx context.Context, c T
 	if err = checkpointRemoveRuntime(m.p, id); err != nil {
 		return z, err
 	}
-	z = TransitionCollectResult{Version: 1, Command: c, Collection: collection, CompletedAt: time.Now().UTC(), ArtifactsRemoved: true, BackingRemoved: true}
+	// CKP-18: the execution deadline is decided once, against the
+	// completion stamp, before the durable receipt.
+	completed, err := receiptCompletionTime(ctx, time.Time{})
+	if err != nil {
+		return z, err
+	}
+	z = TransitionCollectResult{Version: 1, Command: c, Collection: collection, CompletedAt: completed, ArtifactsRemoved: true, BackingRemoved: true}
 	if !z.ValidFor(c) {
 		return z, ErrRecoveryRequired
 	}

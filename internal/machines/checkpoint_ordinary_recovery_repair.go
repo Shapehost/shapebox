@@ -48,6 +48,7 @@ func readOrdinaryRecoveryRepair(ctx context.Context, tx *sql.Tx, id string) (out
 func ordinaryRepairNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id string) (p OrdinaryResumeRecoveryRepairOperation, o OrdinaryResumeRecoveryOperation, r CheckpointOperation, err error) {
 	p, err = readOrdinaryRecoveryRepair(ctx, tx, id)
 	if err != nil {
+		err = nodeRecord(err)
 		return
 	}
 	o, r, err = ordinaryRecoveryNode(ctx, tx, leaf, p.Command.Command.OperationID)

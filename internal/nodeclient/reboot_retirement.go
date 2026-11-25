@@ -10,6 +10,33 @@ import (
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
+// rebootBounds are this client's request and reply byte bounds for each node
+// reboot route (CKP-19). Every request bound is within the control plane's
+// node reboot ingress (httpapi rebootBodyLimit, hostruntime.
+// MaxRebootCompletionBytes), so an over-bound body is refused here, typed, and
+// never sent. A reply carrying a command and its graph is bounded by
+// MaxRebootAuthorityBytes; a collection receipt by the helper's own bound.
+var rebootBounds = map[string]struct{ request, reply int }{
+	"/v1/nodes/recovery/confirm":              {16384, 65536},
+	"/v1/nodes/recovery/authorize":            {16384, hostruntime.MaxRebootAuthorityBytes},
+	"/v1/nodes/recovery/prepare-authorize":    {16384, hostruntime.MaxRebootAuthorityBytes},
+	"/v1/nodes/recovery/prepared-authorize":   {16384, hostruntime.MaxRebootAuthorityBytes},
+	"/v1/nodes/recovery/receipt":              {16384, hostruntime.MaxRebootAuthorityBytes},
+	"/v1/nodes/recovery/complete":             {hostruntime.MaxRebootCompletionBytes, 65536},
+	"/v1/nodes/recovery/collection/authorize": {65536, hostruntime.MaxRebootAuthorityBytes},
+	"/v1/nodes/recovery/collection/complete":  {hostruntime.MaxRebootCompletionBytes, 65536},
+	"/v1/nodes/recovery/collection/receipt":   {16384, hostruntime.MaxRebootCollectionResultBytes},
+}
+
+// postReboot posts to a node reboot route with that route's bounds.
+func (c *Client) postReboot(ctx context.Context, path string, input, output any) error {
+	b, ok := rebootBounds[path]
+	if !ok {
+		return errors.New("unknown recovery route")
+	}
+	return c.postBounded(ctx, path, input, output, true, b.request, b.reply)
+}
+
 func (c *Client) ConfirmRebootRoot(ctx context.Context, id, hash string, observe func(context.Context, string) (hostruntime.GenerationObservation, error)) error {
 	c.mu.Lock()
 	socket, node := c.cfg.HelperSocket, c.state.NodeID
@@ -32,7 +59,7 @@ func (c *Client) ConfirmRebootRoot(ctx context.Context, id, hash string, observe
 		SHA256         string                            `json:"registration_sha256"`
 		Current        hostruntime.GenerationObservation `json:"current_generation"`
 	}{id, hash, observed}
-	if e = c.post(ctx, "/v1/nodes/recovery/confirm", input, &out, true); e != nil {
+	if e = c.postReboot(ctx, "/v1/nodes/recovery/confirm", input, &out); e != nil {
 		return e
 	}
 	if out.State != "node_confirmed" {
@@ -53,7 +80,7 @@ func (c *Client) ExecuteRebootRetirement(ctx context.Context, operation string, 
 		return empty, errors.New("recovery helper unavailable")
 	}
 	var authority hostruntime.RebootRetirementExecution
-	if e := c.postBounded(ctx, "/v1/nodes/recovery/authorize", map[string]string{"operation_id": operation}, &authority, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e := c.postReboot(ctx, "/v1/nodes/recovery/authorize", map[string]string{"operation_id": operation}, &authority); e != nil {
 		return empty, e
 	}
 	// Step 2 gate (design §7): typed refusal of version 3 authority.
@@ -73,10 +100,10 @@ func (c *Client) ExecuteRebootRetirement(ctx context.Context, operation string, 
 	var out struct {
 		State string `json:"state"`
 	}
-	if e = c.postBounded(ctx, "/v1/nodes/recovery/complete", struct {
+	if e = c.postReboot(ctx, "/v1/nodes/recovery/complete", struct {
 		OperationID string                             `json:"operation_id"`
 		Result      hostruntime.RebootRetirementResult `json:"result"`
-	}{operation, result}, &out, true, 2*hostruntime.MaxRebootContractBytes, 65536); e != nil {
+	}{operation, result}, &out); e != nil {
 		return empty, e
 	}
 	if out.State != "compute_retired_storage_held" {
@@ -96,7 +123,7 @@ func (c *Client) RebootRetirementReceipt(ctx context.Context, operation string) 
 		return out, errors.New("recovery node identity unavailable")
 	}
 	var raw json.RawMessage
-	if e := c.postBounded(ctx, "/v1/nodes/recovery/receipt", map[string]string{"operation_id": operation}, &raw, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e := c.postReboot(ctx, "/v1/nodes/recovery/receipt", map[string]string{"operation_id": operation}, &raw); e != nil {
 		return hostruntime.RebootRetirementReceipt{}, e
 	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))

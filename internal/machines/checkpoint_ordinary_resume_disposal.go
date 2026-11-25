@@ -57,7 +57,7 @@ func readOrdinaryResumeDisposal(ctx context.Context, tx *sql.Tx, operation strin
 func ordinaryDisposalNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (OrdinaryResumeDisposalOperation, CheckpointOperation, error) {
 	o, err := readOrdinaryResumeDisposal(ctx, tx, operation)
 	if err != nil {
-		return o, CheckpointOperation{}, err
+		return o, CheckpointOperation{}, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, o.CheckpointID)
 	return o, cp, err
