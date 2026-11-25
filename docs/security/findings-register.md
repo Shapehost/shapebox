@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **59** · medium: **252** · low: **270**
-- Status: open: **177** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **319**
+- Status: open: **175** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **321**
 - Category: security: **131** · reliability: **229** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **139**. Found by review and not yet fixed: **10**.
+- Found by review and fixed: **141**. Found by review and not yet fixed: **8**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -104,10 +104,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 29 | 7 | 2 | 61 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 15 | 3 | 3 | 14 |
-| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 20 | 5 | 4 | 26 |
-| [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 24 | 0 | 0 | 109 |
+| [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
+| [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **592** | **11** | **59** | **252** | **270** | **177** | **46** | **50** | **319** |
+| **Total** | **592** | **11** | **59** | **252** | **270** | **175** | **46** | **50** | **321** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -170,13 +170,11 @@ the publication collection starvation with a full node journal and behind an ide
 | [CKP-99](#ckp-99) | Deleted owners block reboot registration (no CP deleted-owner class) | open | medium |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
-| [LAB-15](#lab-15) | M3 install runbook enrollment step lacks --request/--output | open | low |
 | [OPS-11](#ops-11) | Maintenance plan offers only wait for transition_running checkpoints | open | medium |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
 | [SEC-59](#sec-59) | Smoke deny probes share drop counters; a stray drop can satisfy one | open | low |
-| [TST-021](#tst-021) | Observer root-refusal tests break when run as root | open | low |
 
 ## Human-only decisions blocking closure
 
@@ -324,8 +322,8 @@ Still open:
 
 ## Findings fixed during review
 
-**139** register entries were found by a review pass and fixed before or at
-merge. Another 10 review-found entries are still open (listed
+**141** register entries were found by a review pass and fixed before or at
+merge. Another 8 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -982,7 +980,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="lab-12"></a>**LAB-12** | Guest sshd effective configuration not verified on lab hosts | security | low — sshd -T not credited on fresh lab; route-account checks ran only in a container | open | `docs/reports/fresh-m0-lab-02-2026-11-16.md:26-30`; `docs/runbooks/m3-loopback-origin.md:11`; `docs/runbooks/m3-loopback-origin.md:71-74`; `docs/runbooks/m3-lab02-installation.md:171-182` | Verify effective sshd config on lab02 |
 | <a name="lab-13"></a>**LAB-13** | lab02 tool directory holds world-writable (0666) public key | security | low — Writable key file on lab host until teardown | open | [#385](https://github.com/ccycv/agents-cloud/pull/385) body; [#385](https://github.com/ccycv/agents-cloud/pull/385) review comment | Remove in step-4 teardown |
 | <a name="lab-14"></a>**LAB-14** | Local object-store fixture stopped after reboot (disabled at boot) | operability | low — Lab prerequisite silently absent after reboot | open | `docs/reports/m4-snapshot-publication-engine-2026-11-13.md:17`; `docs/reports/m5-checkpoint-resume-ack-recovery-2026-11-15.md:46`; `docs/reports/lab02-reboot-149-2026-11-17.md:25-28` | verify/start fixture after every lab reboot |
-| <a name="lab-15"></a>**LAB-15** | M3 install runbook enrollment step lacks --request/--output — Codex finding. | operability | low — Step as written produces no ticket | open · review | [#378](https://github.com/ccycv/agents-cloud/pull/378) review comment; `docs/runbooks/m3-lab02-installation.md:109` | Add required flags |
+| <a name="lab-15"></a>**LAB-15** | M3 install runbook enrollment step lacks --request/--output — Codex finding. Status: fixed in [#648](https://github.com/ccycv/agents-cloud/pull/648): step 5 now gives `vmctl user enrollment-ticket --pool lab --request <NAME> --ttl-seconds 600 --output <OPERATOR-DIR>/node.ticket` with the connection flags (`cmd/vmctl/user_onboarding.go` refuses a ticket without `--request` and `--output`). The other runbooks that issue a ticket already had both flags. The frozen copies under `internal/m3teardown/testdata/` and the 11-19 report keep the old text by design. | operability | low — Step as written produces no ticket | fixed ([#648](https://github.com/ccycv/agents-cloud/pull/648)) · review | [#378](https://github.com/ccycv/agents-cloud/pull/378) review comment; `docs/runbooks/m3-lab02-installation.md:124` | None |
 | <a name="lab-16"></a>**LAB-16** | Shared lab parent drifts; unchanged-parent evidence not provable — Recovery actions themselves did not mutate parent configuration. | operability | low — Unrelated containers/firewall changes during runs prevent attributing parent changes | open | `docs/reports/retained-13345-retirement-2026-11-16.md:58-62`; `docs/reports/retained-d03-peer-cleanup-2026-11-17.md:115-121`; `docs/reports/network-upload-failure-2026-11-15.md:7` | isolate lab parent or snapshot unrelated workloads |
 | <a name="lab-17"></a>**LAB-17** | Storage reflink unverified at installer preflight | operability | low — Preflight finding recorded | open | `docs/reports/m3-lab02-install-2026-11-18.md:44` | verify reflink support |
 | <a name="lab-18"></a>**LAB-18** | upload.py creates uploaded files world-writable (0666) | security | low — Inside root 0700 dir; lab tooling only | open | `docs/reports/m3-lab02-install-2026-11-18.md:56`; `docs/reports/m3-lab02-install-2026-11-18.md:118` | set restrictive mode in upload.py |
@@ -1044,7 +1042,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="tst-018"></a>**TST-018** | Native macOS test runs not all-pass (socket path, Linux-only test) | test-infra | low — Platform-specific test failures; Linux passes recorded separately | open | `docs/reports/m3-desktop-integration-2026-11-14.md:44`; `docs/reports/m3-desktop-integration-2026-11-14.md:481`; `docs/reports/m5-managed-checkpoint-2026-11-14.md:51` | fix Mac TMPDIR socket length test |
 | <a name="tst-019"></a>**TST-019** | No PG lifecycle test of imported v2 restore followed by abort | test-infra | low — v2 disabled; abort coverage is legacy-only | open | `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:30`; `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:46` | v2 abort lifecycle acceptance before enablement |
 | <a name="tst-020"></a>**TST-020** | Node-agent command test selection matched no tests | test-infra | low — No behavior qualification for node-agent command | open | `docs/reports/m3-private-preview-gateway-2026-11-14.md:33` | add or fix selector |
-| <a name="tst-021"></a>**TST-021** | Observer root-refusal tests break when run as root — Codex finding. | test-infra | low — Tests write files instead of asserting refusal under root | open · review | [#358](https://github.com/ccycv/agents-cloud/pull/358) review comment; `scripts/lab/test_observe_network_d03_absence.py:330` | Patch is_root to False in refusal assertions |
+| <a name="tst-021"></a>**TST-021** | Observer root-refusal tests break when run as root — Codex finding. Status: fixed in [#648](https://github.com/ccycv/agents-cloud/pull/648): the refusal assertions in `test_observe_network_d03_absence.py` and `test_observe_network_d03_endpoint.py` patch `is_root` to `False`. No other `scripts/lab/test_*.py` asserts a root refusal through the real euid (the shell payload tests use a fake `id` or accept the hostname refusal; the M5 ones skip under root). As root in a Linux container (with a `0700` `TMPDIR`): before, the absence test failed (`ValueError not raised`; the observer wrote its file) and the endpoint test refused for a later evidence check; after, all 21 pass. Residual: as root these observer tests also need a private `TMPDIR`, because the observers refuse an output directory under a world-writable ancestor such as `/tmp`. | test-infra | low — Tests write files instead of asserting refusal under root | fixed ([#648](https://github.com/ccycv/agents-cloud/pull/648)) · review | [#358](https://github.com/ccycv/agents-cloud/pull/358) review comment; `scripts/lab/test_observe_network_d03_absence.py:330`; `scripts/lab/test_observe_network_d03_endpoint.py:157` | None |
 | <a name="tst-022"></a>**TST-022** | Oversized SSH file delivery to lab hits argument-size limit — Caused allocation-recovery live run to use unpatched cleanup harness. | test-infra | low — Delivery fails before write; chunked delivery workaround | open | `docs/reports/m4-generation-measurement-2026-11-14.md:57-62`; `docs/reports/m4-import-allocation-recovery-2026-11-14.md:60` | use chunked delivery |
 | <a name="tst-023"></a>**TST-023** | Platform-independent Python test fails with KeyError 'shape' | test-infra | low — Test passes empty provenance since cf7bf46c | open | `docs/reports/stale-pr-triage-2026-11-17.md:68-76` | Fix or classify during candidate review |
 | <a name="tst-024"></a>**TST-024** | PostgreSQL test fixture crashed into recovery mode (57P03), cause unknown — Replacement fixture with retained container passed. | test-infra | low — Fixture crash; no product regression or OOM established | open | `docs/reports/m4-compressed-dispatch-foundation-2026-11-14.md:38-40` | none unless it recurs |
