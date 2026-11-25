@@ -93,6 +93,12 @@ func read(ctx context.Context, c *websocket.Conn, v any) error {
 	if e != nil {
 		return e
 	}
+	return decode(kind, b, v)
+}
+
+// decode is the strict message decoder behind read, separate from the socket
+// so that it can be fuzzed (SEC-14).
+func decode(kind websocket.MessageType, b []byte, v any) error {
 	if kind != websocket.MessageText || len(b) > MaxMessageBytes {
 		return ErrInvalid
 	}
