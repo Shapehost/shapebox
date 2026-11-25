@@ -7,18 +7,21 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 )
 
-// treeDigest maps every entry under dir to its type, mode, owner and content
-// digest, so a test can prove a live tree was not touched.
+// treeDigest maps every entry under dir to its type, mode, owner, inode and
+// content digest, so a test can prove a live tree was not touched (not even
+// replaced by an identical copy).
 func treeDigest(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	out := map[string]string{}
@@ -31,7 +34,11 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 		if err != nil {
 			return err
 		}
-		entry := info.Mode().String()
+		st, ok := info.Sys().(*syscall.Stat_t)
+		if !ok {
+			return errors.New("no stat")
+		}
+		entry := fmt.Sprintf("%s %d:%d ino=%d", info.Mode().String(), st.Uid, st.Gid, st.Ino)
 		if info.Mode().IsRegular() {
 			raw, err := os.ReadFile(path)
 			if err != nil {

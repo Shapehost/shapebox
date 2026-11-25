@@ -267,3 +267,9 @@ grant was issued.
 A copy retained across a later transition is disposed by transition predecessor
 disposal. On a reboot-fenced machine, reboot storage collection releases it.
 Neither needs a new operator action.
+
+Two states stay outside this disposal (review of #670). A retirement that is
+admitted but never completes has no cancel, so its attempt's copy stays charged
+until installation teardown (register CKP-103). A copy on a revoked node cannot
+be disposed after the revoke, because no receipt can be delivered; do the typed
+teardown before revoking (register CKP-104).

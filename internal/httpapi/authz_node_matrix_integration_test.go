@@ -54,6 +54,8 @@ type authzNodeMatrix struct {
 	// file commands (exec and file receipts).
 	execCommand guestexec.Command
 	fileCommand guestfile.Command
+	// snapshotManifest is the fixture snapshot's manifest (restore aborts).
+	snapshotManifest hostruntime.SnapshotManifest
 }
 
 // authzLeaf returns a self-signed leaf; the matrix presents it as a
