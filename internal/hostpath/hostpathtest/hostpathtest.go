@@ -82,7 +82,13 @@ type Layout struct {
 // NewLayout creates the layout below t.TempDir().
 func NewLayout(t testing.TB) *Layout {
 	t.Helper()
-	base := t.TempDir()
+	return NewLayoutAt(t, t.TempDir())
+}
+
+// NewLayoutAt creates the layout in base, an existing empty directory (for
+// an entry point that requires its root below a protected namespace).
+func NewLayoutAt(t testing.TB, base string) *Layout {
+	t.Helper()
 	l := &Layout{Base: base, Root: filepath.Join(base, "root"), Outside: filepath.Join(base, "outside")}
 	for _, d := range []string{l.Root, l.Outside, filepath.Join(l.Outside, "dir"), filepath.Join(l.Outside, ValidID)} {
 		if err := os.MkdirAll(d, 0o700); err != nil {
@@ -119,6 +125,29 @@ func (l *Layout) Check(t testing.TB, label string) {
 	after := Snapshot(t, l.Base)
 	if d := Diff(l.before, after); d != "" {
 		t.Errorf("%s: tree changed: %s", label, d)
+	}
+	l.Arm(t)
+}
+
+// CheckOutside is Check for an entry point that legitimately creates files
+// below Root: it fails the test only if the sentinel tree (Outside) changed
+// or was touched since Arm, and re-arms.
+func (l *Layout) CheckOutside(t testing.TB, label string) {
+	t.Helper()
+	if events := l.watch.drain(t); len(events) > 0 {
+		t.Errorf("%s: sentinel directory touched: %s", label, strings.Join(events, ", "))
+	}
+	outside := func(m map[string]string) map[string]string {
+		out := map[string]string{}
+		for p, v := range m {
+			if p == "outside" || strings.HasPrefix(p, "outside"+string(filepath.Separator)) {
+				out[p] = v
+			}
+		}
+		return out
+	}
+	if d := Diff(outside(l.before), outside(Snapshot(t, l.Base))); d != "" {
+		t.Errorf("%s: sentinel tree changed: %s", label, d)
 	}
 	l.Arm(t)
 }
