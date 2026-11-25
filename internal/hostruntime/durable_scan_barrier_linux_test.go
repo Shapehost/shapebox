@@ -12,6 +12,7 @@ import (
 	"go/types"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -127,6 +128,7 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 	before := map[string]bool{"readCheckpointAccountingProjectionBound": true}
 	fset := token.NewFileSet()
 	checked := 0
+	declared := map[string]bool{}
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -137,6 +139,9 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 		}
 		for _, decl := range f.Decls {
 			fn, ok := decl.(*ast.FuncDecl)
+			if ok && fn.Recv == nil {
+				declared[fn.Name.Name] = true
+			}
 			if !ok || fn.Body == nil || helpers[fn.Name.Name] {
 				continue
 			}
@@ -177,6 +182,27 @@ func TestJournalScanReadersBarrierTheirDirectory(t *testing.T) {
 				}
 			}
 		}
+	}
+	// Every name in the tables must still be a package function: a renamed
+	// reader or barrier would otherwise drop out of the scan silently.
+	var stale []string
+	for _, table := range []map[string]bool{helpers, before} {
+		for n := range table {
+			if !declared[n] {
+				stale = append(stale, n)
+			}
+		}
+	}
+	for r, b := range readers {
+		for _, n := range []string{r, b} {
+			if !declared[n] {
+				stale = append(stale, n)
+			}
+		}
+	}
+	sort.Strings(stale)
+	for _, n := range stale {
+		t.Errorf("guard table names function %s, which no longer exists (table is stale)", n)
 	}
 	if checked < 12 {
 		t.Fatalf("checked only %d scan functions; run from the package directory", checked)
