@@ -154,7 +154,8 @@ class EndpointMainTests(unittest.TestCase):
     def test_requires_root_and_writes_one_exclusive_private_file(self):
         with tempfile.TemporaryDirectory() as d:
             root = Path(d).resolve(); out = root / 'out'; out.mkdir(mode=0o700); host = fixture(root / 'endpoint')
-            with self.assertRaises(RuntimeError): observer.main(['--output', str(out / 'endpoint.json')], host)
+            with patch.object(observer, 'is_root', return_value=False), self.assertRaises(RuntimeError):  # refusal even when the runner is root
+                observer.main(['--output', str(out / 'endpoint.json')], host)
             self.assertEqual(list(out.iterdir()), [])
             quiet = io.StringIO()
             with patch.object(observer, 'is_root', return_value=True), read_only_checks(), contextlib.redirect_stdout(quiet), \
