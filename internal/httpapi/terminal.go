@@ -150,12 +150,18 @@ func terminalRead(ctx context.Context, c *websocket.Conn, value any) error {
 	if e != nil {
 		return e
 	}
+	return terminalDecode(typ, b, value)
+}
+
+// terminalDecode is the strict browser frame decoder behind terminalRead,
+// separate from the socket so that it can be fuzzed (SEC-14).
+func terminalDecode(typ websocket.MessageType, b []byte, value any) error {
 	if typ != websocket.MessageText {
 		return errors.New("text required")
 	}
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
-	if e = d.Decode(value); e != nil {
+	if e := d.Decode(value); e != nil {
 		return e
 	}
 	if d.Decode(&struct{}{}) != io.EOF {

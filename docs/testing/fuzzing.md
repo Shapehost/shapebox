@@ -1,0 +1,113 @@
+# Parser fuzzing
+
+Native Go fuzz targets (`func FuzzXxx(f *testing.F)`) for the host-side
+parsers that read bytes from a less-trusted side: the guest over vsock, the
+browser or node over the relay WebSockets, the node agent over the helper
+socket, and the node over its mTLS routes. They were added for
+[SEC-14](../security/findings-register.md#sec-14). The inventory, with the
+trust boundary of each parser and the parsers not yet covered, is in the
+register row.
+
+Each target checks the parser's own invariants, not only that it does not
+panic:
+
+- **Bounded allocation.** A declared length above the limit is refused after
+  the header, with nothing read or allocated for it. Targets measure
+  `runtime.MemStats.TotalAlloc` around one call and count bytes consumed.
+- **Round trip.** An accepted value re-encodes and decodes to the same value.
+  For the canonical decoders (reboot recovery graph, checkpoint manifest), the
+  accepted bytes are exactly the canonical encoding.
+- **Strictness.** An accepted message is refused with an extra unknown member
+  or a trailing JSON value. Decoders that claim to refuse duplicate keys
+  (snapshot export manifest, canonical graph and manifest) refuse an injected
+  duplicate, including a case-folded one (`encoding/json` matches member
+  names case-insensitively).
+- **Semantic bounds.** Validators accept only results bound to their request:
+  PTY output only on reads and within `max_bytes`, cursor arithmetic exact,
+  writer leases only from open, file bytes matching their digest, exec-job
+  tails within `tail_bytes`, RFB rectangles inside the signed geometry, and
+  view-mode RFB never forwarding input.
+- **No goroutine leak.** `FuzzRelay` runs the whole desktop relay over
+  `net.Pipe` and checks that no relay or helper goroutine remains after
+  `Relay` returns. It inspects stacks instead of `runtime.NumGoroutine`,
+  which races with the fuzz framework's own per-input goroutines.
+
+## Targets
+
+| Package | Target | Parser | Boundary |
+|---|---|---|---|
+| `internal/guestprotocol` | `FuzzReadFrame` | `ReadFrame` (u32 length + strict JSON, 64 KiB) | guest → host vsock |
+| `internal/guestpty` | `FuzzResultValidateFor` | `Result.ValidateFor` (PTY output, cursors, leases) | guest → host vsock |
+| `internal/guestfile` | `FuzzResultValidateFor` | `Result.ValidateFor` (file get/put results) | guest → host vsock |
+| `internal/guestexecjob` | `FuzzObservationValidateFor` | `Observation.ValidateFor` (exec-job tails and counters) | guest → node → CP |
+| `internal/guestfilestream` | `FuzzReadMetadata` | `ReadMetadata` (u32 length + strict JSON, 16 KiB, fresh destination) | guest ↔ host ↔ gateway ↔ client |
+| `internal/guestfilestream` | `FuzzReceivePayload` | `ReceivePayload` (u64 offset + u32 length chunk frames) | guest ↔ host ↔ gateway ↔ client |
+| `internal/guestdesktopbridge` | `FuzzReadFrame` | `ReadFrame` (u32 length + strict JSON, 16 KiB) | guest → host vsock |
+| `internal/guestpreviewbridge` | `FuzzReadFrame` | `ReadFrame` (u32 length + strict JSON, 16 KiB) | guest → host vsock |
+| `internal/desktoprfb` | `FuzzServerStream` | `copyServer` (RFB server messages) | guest → browser |
+| `internal/desktoprfb` | `FuzzClientStream` | `copyClient` (RFB client messages) | browser → guest |
+| `internal/desktoprfb` | `FuzzHandshake` | `handshakePolicy` (RFB 3.8 handshake, ServerInit name length) | guest and browser |
+| `internal/desktoprfb` | `FuzzRelay` | `Relay` (whole relay; lifecycle and goroutines) | guest and browser |
+| `internal/terminalrelay` | `FuzzResponse` | `decode` + `Response.ValidateFor` | node → CP WebSocket |
+| `internal/desktoprelay` | `FuzzDecodeJSON` | `decodeJSON` (behind `ReadJSON`) | node ↔ CP WebSocket |
+| `internal/filestreamrelay` | `FuzzDecodeJSON` | `decodeJSON` (behind `ReadJSON`, warm-cleanup bound) | node ↔ CP WebSocket |
+| `internal/previewrelay` | `FuzzDecodeJSON` | `decodeJSON` (behind `ReadJSON`, fresh destination) | node ↔ CP WebSocket |
+| `internal/httpapi` | `FuzzTerminalFrame` | `terminalDecode` + `terminalFrame.request` | browser → CP WebSocket |
+| `internal/httpapi` | `FuzzNodeDecode` | `decode` (16 KiB node-route bodies) + pure validators | node → CP mTLS |
+| `internal/hostruntime` | `FuzzDecodeRecoveryGraph` | `DecodeRecoveryGraph` (canonical, 8 MiB) | node → helper and CP |
+| `internal/checkpoint` | `FuzzDecodeManifest` | `DecodeManifest` (canonical, 64 KiB) | node and storage → helper |
+| `internal/snapshotexport` | `FuzzDecode` | `Decode` (duplicate keys, depth, 32 MiB) | bucket → node and CP |
+| `internal/localhelper` | `FuzzPublicationRestoreWrite` | publication restore write framing (u32 metadata length + chunk) | node agent → helper socket |
+
+The relay and browser decoders were split from their socket reads
+(`decodeJSON`, `decode`, `terminalDecode`) so they can be fuzzed without a
+WebSocket. Behaviour is unchanged.
+
+## Running
+
+Fuzzing builds instrumented binaries and runs one target per `go test`
+invocation. Run on the lab host, never on the Mac's Colima VM. Use a private
+`GOCACHE`: the fuzz corpus cache lives in `$GOCACHE/fuzz`.
+
+Seed corpora only (fast, part of the ordinary unit tests):
+
+```sh
+go test -run '^Fuzz' ./internal/...
+```
+
+One target for a bounded time:
+
+```sh
+export GOCACHE=/root/f14-gocache
+go test -run '^$' -fuzz '^FuzzReadFrame$' -fuzztime 5m -parallel 2 ./internal/guestprotocol
+```
+
+`hostruntime` needs a private temporary directory:
+
+```sh
+chmod 755 /tmp && mkdir -m 700 /tmp/w && export TMPDIR=/tmp/w
+go test -run '^$' -fuzz '^FuzzDecodeRecoveryGraph$' -fuzztime 5m -parallel 2 ./internal/hostruntime
+```
+
+Run at most four targets at once with `-parallel 2` in an 8-CPU container.
+The status line can show `0/sec` for several seconds while the coordinator
+minimizes a new input. That is normal; judge a run by its final `execs`.
+
+## Crashers
+
+A failing input is written to `testdata/fuzz/<Target>/<hash>` in the package
+and is then replayed by every ordinary `go test` of that package. Triage each
+one:
+
+1. Replay it: `go test -run '<Target>/<hash>' -count=100 ./internal/<pkg>`.
+2. If the parser is wrong, make a minimal product fix, keep the corpus file as
+   the regression test and add a `fixed` row to the
+   [findings register](../security/findings-register.md). If the fix needs a
+   security-design decision, leave the row open and say so.
+3. If the target's invariant is wrong (a harness false positive), fix the
+   target, delete the corpus file and record the reason in the PR.
+
+## Not yet covered
+
+The SEC-14 row lists the host-side parsers without a target. Add them in the
+same style when they change.
