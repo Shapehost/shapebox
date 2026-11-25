@@ -51,8 +51,10 @@ func (c *Client) bindQualificationProvenance(ctx context.Context, p *qualificati
 		return errors.New("qualification provenance receipt changed")
 	}
 	var authorization machines.QualificationProvenanceAuthorization
+	// The authorization is read-only on the control plane (a short-lived
+	// signed grant), so an unread reply is repeated at the next heartbeat.
 	if e = c.post(ctx, "/v1/nodes/qualification/provenance-authorize", capture, &authorization, true); e != nil {
-		return e
+		return oversizedRetry("qualification provenance authorization", e)
 	}
 	a, g := authorization.Acceptance, authorization.Grant
 	if !a.ValidFor(*capture) || a.NodeID != v.node || a.Epoch != q.Accepted.Epoch || !a.AcceptedAt.Equal(q.Accepted.AcceptedAt) || !a.ValidUntil.Equal(q.Accepted.ValidUntil) || g.Payload.Scope != executiongrant.QualificationProvenanceAcceptScope || g.Payload.CommandSHA256 != a.SHA256() || g.Payload.NodeID != a.NodeID || g.Payload.NodeGenerationSHA256 != a.GenerationSHA256 || g.Payload.OperationID != a.ChallengeID {

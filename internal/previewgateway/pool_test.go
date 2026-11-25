@@ -65,7 +65,7 @@ func TestGatewayUnauthenticatedRequestsNeverHoldSlots(t *testing.T) {
 }
 
 // One user or one project cannot occupy the gateway pool; the refusal is a
-// typed 429, releases the just-created attachment and holds no slot.
+// typed 429, creates no attachment (SEC-10) and holds no slot.
 func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 	for _, c := range []struct {
 		scope         streamlimit.Scope
@@ -96,8 +96,8 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 			if w.Code != 429 || json.Unmarshal(w.Body.Bytes(), &body) != nil || body.Error != "preview_capacity" || body.Scope != string(c.scope) || w.Header().Get("Retry-After") == "" {
 				t.Fatal("refusal", w.Code, w.Body.String())
 			}
-			if f.attached != 1 || f.released != 1 {
-				t.Fatal("refused attachment not released", f.attached, f.released)
+			if f.attached != 1 || f.created != 0 || f.released != 0 {
+				t.Fatal("refused request created an attachment", f.attached, f.created, f.released)
 			}
 			if slots, _, _ := g.slots.InUse(); slots != c.hold {
 				t.Fatal("refusal changed pool occupancy", slots)
@@ -119,19 +119,19 @@ func TestGatewayPerPrincipalSharesRefuseTyped(t *testing.T) {
 }
 
 // A slot taken after authentication is returned when the attach fails or
-// panics before the stream is handed to the proxy.
+// panics before the stream is handed to the proxy (here: the open never
+// reaches a node and the attachment is discarded).
 func TestGatewaySlotReleasedWhenAttachFailsAfterSlot(t *testing.T) {
 	for _, panics := range []bool{false, true} {
 		g, f, host := testGateway(t)
 		f.a = machines.PreviewAttachment{Identity: guestpreview.Identity{Runtime: guestpreview.Runtime{ProjectID: "project-a"}, AttachmentID: "attachment"}, UserID: "user-a"}
-		f.authorize = func() error {
+		f.discard = func() {
 			if slots, _, _ := g.slots.InUse(); slots != 1 {
-				t.Error("authorized attach holds no slot", slots)
+				t.Error("failed attach holds no slot", slots)
 			}
 			if panics {
 				panic("store failure")
 			}
-			return machines.ErrUnauthorized
 		}
 		w := httptest.NewRecorder()
 		func() {
@@ -142,11 +142,14 @@ func TestGatewaySlotReleasedWhenAttachFailsAfterSlot(t *testing.T) {
 			}()
 			g.ServeHTTP(w, poolRequest(host))
 		}()
-		if !panics && (w.Code != 409 || f.released != 1) {
-			t.Fatal("failed attach", w.Code, f.released)
+		if !panics && (w.Code != 409 || f.discarded != 1 || f.released != 0) {
+			t.Fatal("failed attach", w.Code, f.discarded, f.released)
 		}
 		if slots, users, projects := g.slots.InUse(); slots != 0 || users != 0 || projects != 0 {
 			t.Fatal("slot leaked", panics, slots, users, projects)
+		}
+		if n := g.broker.Pending(); n != 0 {
+			t.Fatal("pairing leaked", panics, n)
 		}
 	}
 }

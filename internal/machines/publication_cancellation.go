@@ -154,8 +154,11 @@ func (s *Store) NextPublicationCancellation(ctx context.Context, leaf *x509.Cert
 	}
 	// Discovery has no row locks. Re-authentication and quota-first locks are taken
 	// by Get; an empty queue must still reject retired node credentials.
+	// A cancellation the node refused (typically: its journal was full) is
+	// handed out only after every unrefused one, least recently refused first,
+	// so a recordable cancellation never waits behind an unrecordable one.
 	var id, hash string
-	e = tx.QueryRowContext(ctx, `SELECT p.id,d.command_sha256 FROM snapshot_publications p JOIN snapshot_publication_dispatch d ON d.publication_id=p.id WHERE p.node_id=$1 AND p.state='canceling' ORDER BY p.created_at,p.id LIMIT 1`, node).Scan(&id, &hash)
+	e = tx.QueryRowContext(ctx, `SELECT p.id,d.command_sha256 FROM snapshot_publications p JOIN snapshot_publication_dispatch d ON d.publication_id=p.id LEFT JOIN snapshot_publication_cancellation_refusals r ON r.publication_id=p.id AND r.cancel_operation_id=p.cancel_operation_id WHERE p.node_id=$1 AND p.state='canceling' ORDER BY r.last_refused_at NULLS FIRST,p.created_at,p.id LIMIT 1`, node).Scan(&id, &hash)
 	if errors.Is(e, sql.ErrNoRows) {
 		if e = authenticate(ctx, tx, leaf, node); e != nil {
 			return z, false, e

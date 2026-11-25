@@ -584,6 +584,14 @@ func run(args []string) error {
 		if nodeclient.QualificationRefused(err) {
 			fmt.Fprintln(os.Stderr, "Qualification refused by control plane; not Ready, repeating the same request at the next heartbeat:", errors.Unwrap(err))
 		}
+		// A full node-local qualification history (nothing prunable yet)
+		// keeps progress; the next heartbeat repeats the same archive. It
+		// used to be a plain error: `run` exited, every restart met the same
+		// directory, and the certificate expired once the start limit
+		// stopped the unit.
+		if nodeclient.QualificationHistoryFull(err) {
+			fmt.Fprintln(os.Stderr, "Qualification history full; not Ready, repeating the archive at the next heartbeat:", errors.Unwrap(err))
+		}
 		if nodeclient.QualificationReceiptUnusable(err) {
 			fmt.Fprintln(os.Stderr, "Qualification blocked; not Ready, no further smoke for this challenge:", errors.Unwrap(err))
 		}
@@ -596,6 +604,18 @@ func run(args []string) error {
 		// acceptance: the next heartbeat re-sends the same retained receipt.
 		if nodeclient.QualificationAcceptanceMalformed(err) {
 			fmt.Fprintln(os.Stderr, "Qualification acceptance malformed; not Ready, re-sending the same receipt at the next heartbeat:", errors.Unwrap(err))
+		}
+		// An attempt whose smoke ran on another host generation is archived
+		// as generation_changed; the next heartbeat qualifies afresh.
+		if nodeclient.QualificationAbandoned(err) {
+			fmt.Fprintln(os.Stderr, "Qualification attempt abandoned after host generation change; not Ready, re-qualifying at the next heartbeat:", errors.Unwrap(err))
+		}
+		// A 200 reply over the response bound to a request whose repetition
+		// is safe was not read; the same request is repeated (with bounded
+		// backoff, or at the next heartbeat when the heartbeat itself was
+		// accepted).
+		if o := nodeclient.OversizedReply(err); o != nil {
+			fmt.Fprintln(os.Stderr, "Control-plane reply not read; repeating the same request:", o)
 		}
 		if args[0] == "run" && nodeclient.HeartbeatAccepted(err) {
 			err = nil

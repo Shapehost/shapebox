@@ -55,6 +55,19 @@ var rebootFenceExemptTables = map[string]string{
 	// Transition cancellations (0068) resolve the canceled attempt's machine
 	// like the generic history fence.
 	"checkpoint_transition_cancellations": "cancellation of an admitted, never-authorized transition attempt; own reboot fence trigger",
+	// Qualification tombstones (0069) are body-less records of pruned
+	// node_qualifications rows: node scoped, like the rows they replace.
+	"node_qualification_tombstones": "pruned node qualification challenges; node scoped, no machine lineage",
+	// Publication journal retention (0070). A retirement confirms an already
+	// settled outcome so the node can free its journal record; it changes no
+	// outcome, hold or charge, and the receipts it binds (0022/0023) are not
+	// fenced either. Tombstones and collection stay fenced as before.
+	"snapshot_publication_journal_retirements":   "node journal retirement of a settled publication; changes no outcome, hold or charge",
+	"snapshot_publication_cancellation_refusals": "typed node refusal of a cancellation; evidence only, grants and changes nothing",
+	"snapshot_publication_collector_reports":     "destination identity a collector last reported; node scoped, no machine lineage",
+	// Qualification anchors (0071) are the body-less ledger of compacted
+	// generation anchors: node scoped, like the tombstones they point to.
+	"node_qualification_anchors": "compacted generation anchors; node scoped, no machine lineage",
 }
 
 // seedRebootFenceHistory writes one complete 0048-0059 lineage for machine m,

@@ -79,13 +79,69 @@ var (
 // new is launched: a refused challenge has
 // no operation ID to run, and a refused result keeps its receipt. A restart
 // meets the same refusal, so exiting would only crash-loop the unit.
+//
+// reason, when set, is the node's constant text for a typed control-plane
+// refusal it recognizes (qualificationRefusalReason): the history backstop
+// and the daily challenge rate of a control plane with row retention
+// (docs/cp-qualification-row-retention.md §6 A.1). Both are lasting but
+// self-healing: the control plane prunes settled rows and the rate window
+// rolls, so the same key's challenge is issued later with no operator step.
 type qualificationRefused struct {
 	stage  string // "challenge" or "result"
 	status int
+	reason string
 }
 
 func (e *qualificationRefused) Error() string {
+	if e.reason != "" {
+		return fmt.Sprintf("qualification %s refused by control plane (HTTP %d, %s)", e.stage, e.status, e.reason)
+	}
 	return fmt.Sprintf("qualification %s refused by control plane (HTTP %d)", e.stage, e.status)
+}
+
+// The typed 409 codes of a control plane with qualification row retention
+// (A.1), and the node's constant text for each. No other control-plane text
+// is ever kept or logged.
+const (
+	cpQualificationHistoryFull = "qualification_history_full"
+	cpQualificationRateLimited = "qualification_rate_limited"
+
+	refusalQualificationHistoryFull = "control-plane qualification history full; see the operator guide, control-plane qualification history"
+	refusalQualificationRateLimited = "control-plane qualification challenge rate limit; it clears as the 24-h window rolls"
+)
+
+// qualificationRefusalReason recognizes the typed 409 answers of A.1 in a
+// refusal body: the node's constant text for an exact known code, otherwise
+// "". An older control plane answers neither (its cap is the shared
+// "unavailable"), so its refusals keep their untyped message.
+func qualificationRefusalReason(status int, body []byte) string {
+	if status != 409 {
+		return ""
+	}
+	var answer struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(body, &answer) != nil {
+		return ""
+	}
+	switch answer.Error {
+	case cpQualificationHistoryFull:
+		return refusalQualificationHistoryFull
+	case cpQualificationRateLimited:
+		return refusalQualificationRateLimited
+	}
+	return ""
+}
+
+// QualificationRefusalReason returns the node's constant text for a typed
+// control-plane refusal of qualification (the history backstop or the
+// challenge rate), or "" for any other error.
+func QualificationRefusalReason(err error) string {
+	var r *qualificationRefused
+	if errors.As(err, &r) {
+		return r.reason
+	}
+	return ""
 }
 
 // QualificationRefused reports whether err is (or wraps) a control-plane
@@ -103,7 +159,11 @@ func qualificationRefusal(stage string, err error) error {
 	if !errors.As(err, &r) || r.Retryable || r.Status < 400 || r.Status > 499 || r.Status == 401 || r.Status == 403 {
 		return err
 	}
-	return &qualificationRefused{stage: stage, status: r.Status}
+	reason := ""
+	if r.Reason == refusalQualificationHistoryFull || r.Reason == refusalQualificationRateLimited {
+		reason = r.Reason
+	}
+	return &qualificationRefused{stage: stage, status: r.Status, reason: reason}
 }
 
 // qualificationUnusableReceipt is a smoke reply that cannot be retained as
@@ -142,14 +202,60 @@ const (
 // unusableReceipt applies the receipt rule of validateQualification before the
 // receipt is committed: committing it would fail validation and leave the
 // in-memory progress invalid, which made every later heartbeat fatal.
+//
+// Unverified cleanup is reported before a generation mismatch: it is the
+// condition that needs host inspection. A clean receipt that differs only in
+// its host generation is otherGenerationReceipt, which callers handle first.
 func unusableReceipt(p qualificationProgress, r hostruntime.Receipt) *qualificationUnusableReceipt {
 	switch {
-	case r.OperationID != p.Challenge.ID || r.GenerationSHA256 != p.Generation:
+	case r.OperationID != p.Challenge.ID:
 		return &qualificationUnusableReceipt{challenge: p.Challenge.ID, reason: unusableMismatch}
 	case !r.Evidence.CleanupVerified:
 		return &qualificationUnusableReceipt{challenge: p.Challenge.ID, reason: unusableCleanupUnverified}
+	case r.GenerationSHA256 != p.Generation:
+		return &qualificationUnusableReceipt{challenge: p.Challenge.ID, reason: unusableMismatch}
 	}
 	return nil
+}
+
+// otherGenerationReceipt reports a clean receipt (cleanup verified) for the
+// attempt's own operation that names another host generation than the
+// attempt: the host generation changed between the node's probe and the
+// helper's start of the smoke, so the helper ran and journaled the operation
+// under the new generation. Such a receipt can never qualify the attempt, and
+// persisted progress cannot hold it, but it proves that the helper finished
+// the operation and cleaned it up.
+func otherGenerationReceipt(p qualificationProgress, r hostruntime.Receipt) bool {
+	return p.Challenge != nil && r.OperationID == p.Challenge.ID && r.Evidence.CleanupVerified && r.GenerationSHA256 != p.Generation && qualificationHex64.MatchString(r.GenerationSHA256)
+}
+
+// qualificationAbandoned is the typed end of an attempt whose smoke ran on
+// another host generation: otherGenerationReceipt, from the smoke reply or,
+// after a restart or a lost reply, from the helper's read-only history once
+// the node reports the new generation. Like any attempt superseded by a
+// generation change, the attempt is archived as generation_changed (with that
+// receipt, in other_generation_receipt) and its progress is cleared, so the
+// next heartbeat qualifies afresh with a new key on the current generation.
+// Nothing is submitted, retired or run for the abandoned challenge; the
+// control plane's challenge names the old generation and simply expires.
+// The same applies when that history holds the attempt's own clean receipt
+// for its own generation (a lost smoke reply followed by a generation change):
+// the receipt is retained first, exactly as the smoke reply would have been,
+// and archived with the attempt. Before, the other-generation receipt was
+// refused as unusable, the started attempt then waited as
+// errQualificationPreviousUnsolved on every later heartbeat, and explicit
+// recovery refused the same receipt, so the node stayed Validating for good.
+type qualificationAbandoned struct{ challenge string }
+
+func (e *qualificationAbandoned) Error() string {
+	return "qualification attempt " + e.challenge + " abandoned after a host generation change; archived as generation_changed, the next heartbeat qualifies afresh"
+}
+
+// QualificationAbandoned reports whether err is (or wraps) the end of an
+// attempt abandoned after a host generation change.
+func QualificationAbandoned(err error) bool {
+	var a *qualificationAbandoned
+	return errors.As(err, &a)
 }
 
 // qualificationMalformedChallenge is a challenge reply that cannot be retained
@@ -261,6 +367,12 @@ const (
 // shared reasons (host generation, validity window) use the challenge's
 // wording; the acceptance window is at most 16 minutes.
 func acceptanceDefect(a qualificationAccepted, q qualificationChallenge, generation string, r hostruntime.Receipt) string {
+	return acceptanceDefectDigest(a, q, generation, receiptDigest(r))
+}
+
+// acceptanceDefectDigest is acceptanceDefect for the receipt with digest
+// receipt.
+func acceptanceDefectDigest(a qualificationAccepted, q qualificationChallenge, generation, receipt string) string {
 	switch {
 	case a.ChallengeID != q.ID:
 		return malformedAcceptanceChallenge
@@ -268,7 +380,7 @@ func acceptanceDefect(a qualificationAccepted, q qualificationChallenge, generat
 		return malformedAcceptanceEpoch
 	case a.GenerationSHA256 != generation:
 		return malformedGeneration
-	case a.ReceiptSHA256 != receiptDigest(r):
+	case a.ReceiptSHA256 != receipt || !qualificationHex64.MatchString(receipt):
 		return malformedAcceptanceReceipt
 	case a.Scope != "linux_smoke_only":
 		return malformedAcceptanceScope
@@ -281,7 +393,7 @@ func acceptanceDefect(a qualificationAccepted, q qualificationChallenge, generat
 }
 
 func qualificationHeartbeatError(err error) error {
-	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) || QualificationAcceptanceMalformed(err) {
+	if Retryable(err) || QualificationRecoveryRequired(err) || QualificationRefused(err) || QualificationHistoryFull(err) || QualificationReceiptUnusable(err) || QualificationChallengeMalformed(err) || QualificationAcceptanceMalformed(err) || QualificationAbandoned(err) {
 		return &QualificationDeferred{cause: err}
 	}
 	return err
@@ -443,10 +555,13 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	c.mu.Lock()
 	p, bindOnly, err := c.prepareQualificationLocked(generation, current)
 	var v qualificationView
-	if err == nil {
+	if p != nil {
 		v = c.qualificationViewLocked(p)
 	}
 	c.mu.Unlock()
+	if err == errQualificationPreviousUnsolved && p != nil {
+		return c.resolvePreviousGeneration(ctx, p, &v)
+	}
 	if err != nil {
 		return err
 	}
@@ -490,6 +605,9 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		r, e := v.smoke(ctx, v.socket, v.progress.Challenge.ID)
 		if e != nil {
 			return &RequestError{Retryable: true}
+		}
+		if otherGenerationReceipt(v.progress, r) {
+			return c.abandonQualification(p, &v, &r)
 		}
 		if u := unusableReceipt(v.progress, r); u != nil {
 			c.qualificationUnusable = u
@@ -539,7 +657,8 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 	if p != nil {
 		if p.Generation != generation {
 			if p.Started && p.Receipt == nil {
-				return nil, false, errQualificationPreviousUnsolved
+				// qualify asks the helper's history before it reports this.
+				return p, false, errQualificationPreviousUnsolved
 			}
 			if e := c.archiveQualification(p, "generation_changed"); e != nil {
 				return nil, false, e
@@ -580,4 +699,56 @@ func (c *Client) prepareQualificationLocked(generation string, current bool) (*q
 		}
 	}
 	return p, false, nil
+}
+
+// resolvePreviousGeneration handles a started attempt without a receipt on a
+// previous host generation. Only a clean receipt for the attempt's operation,
+// read from the helper's history (read-only; no launch, fence or journal
+// change), ends it: the attempt is archived as generation_changed and the
+// next heartbeat qualifies afresh. Without such a receipt (no lookup hook, a
+// helper error, no record, unverified cleanup, another operation) the attempt
+// is ambiguous and still waits as errQualificationPreviousUnsolved for
+// explicit recovery, which fences a missing operation. The lookup is repeated
+// at each heartbeat, so a transient helper error does not leave it stuck.
+func (c *Client) resolvePreviousGeneration(ctx context.Context, p *qualificationProgress, v *qualificationView) error {
+	if v.lookup == nil || v.progress.Challenge == nil {
+		return errQualificationPreviousUnsolved
+	}
+	r, found, e := v.lookup(ctx, v.socket, v.progress.Challenge.ID)
+	if e != nil || !found {
+		return errQualificationPreviousUnsolved
+	}
+	if otherGenerationReceipt(v.progress, r) {
+		return c.abandonQualification(p, v, &r)
+	}
+	if unusableReceipt(v.progress, r) != nil {
+		return errQualificationPreviousUnsolved
+	}
+	// The attempt's own clean receipt, whose reply was lost: retain it as
+	// the smoke reply would have been, then archive it with the attempt.
+	if e := c.commitQualification(p, v, func() { p.Receipt = &r }); e != nil {
+		return e
+	}
+	return c.abandonQualification(p, v, nil)
+}
+
+// abandonQualification archives the installed attempt p as
+// generation_changed, with otherGeneration when set, and clears progress,
+// under mu and only if p is still the installed progress at v's epoch.
+func (c *Client) abandonQualification(p *qualificationProgress, v *qualificationView, otherGeneration *hostruntime.Receipt) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.state.Qualification != p || c.qualificationEpoch != v.epoch || c.state.NodeID != v.node {
+		return errStateChanged
+	}
+	if e := c.archiveQualificationWith(p, "generation_changed", otherGeneration); e != nil {
+		return e
+	}
+	c.state.Qualification = nil
+	c.qualificationEpoch++
+	if e := c.save(); e != nil {
+		c.state.Qualification = p
+		return e
+	}
+	return &qualificationAbandoned{challenge: p.Challenge.ID}
 }

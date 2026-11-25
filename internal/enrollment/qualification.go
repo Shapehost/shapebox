@@ -86,14 +86,38 @@ func (s *Store) Challenge(ctx context.Context, leaf *x509.Certificate, key, gene
 	if !errors.Is(e, sql.ErrNoRows) {
 		return q, e
 	}
-	var count int
-	var pending bool
-	e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(epoch=$2 AND accepted_at IS NULL AND retired_at IS NULL AND expires_at>clock_timestamp()),false) FROM node_qualifications WHERE node_id=$1`, node, epoch).Scan(&count, &pending)
+	// A pruned key answers like an expired one: it is never issued again
+	// (migration 0069 also refuses it in the database).
+	tomb, e := readQualificationTombstone(ctx, tx, node, key)
 	if e != nil {
 		return q, e
 	}
-	if count >= 1024 || pending {
+	if tomb != nil {
+		if tomb.Epoch != epoch || tomb.GenerationSHA256 != generation {
+			return q, ErrConflict
+		}
 		return q, ErrUnavailable
+	}
+	// The prune commits only with the new row: every refusal below rolls it
+	// back with the transaction. The daily rate counts live rows only: a row
+	// issued within 24 h is never pruned (its expires_at is later still).
+	if _, _, e = pruneQualifications(ctx, tx, node); e != nil {
+		return q, e
+	}
+	var count, recent int
+	var pending bool
+	e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(bool_or(epoch=$2 AND accepted_at IS NULL AND retired_at IS NULL AND expires_at>clock_timestamp()),false),count(*) FILTER (WHERE issued_at>clock_timestamp()-interval '24 hours') FROM node_qualifications WHERE node_id=$1`, node, epoch).Scan(&count, &pending, &recent)
+	if e != nil {
+		return q, e
+	}
+	if pending {
+		return q, ErrUnavailable
+	}
+	if count >= QualificationHistoryCap {
+		return q, ErrQualificationHistoryFull
+	}
+	if recent >= QualificationDailyChallenges {
+		return q, ErrQualificationRateLimited
 	}
 	q.ID, e = randomID()
 	if e != nil {

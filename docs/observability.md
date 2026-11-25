@@ -88,6 +88,8 @@ read-only.
 | `agents_cloud_storage_holds` | gauge | `kind` (machine, snapshot, publication_staging, restore_staging, checkpoint, cold_source, resume_copy): unreleased holds |
 | `agents_cloud_storage_holds_disk_mib` | gauge | `kind`: disk MiB held by those holds |
 | `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
+| `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
+| `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
@@ -106,6 +108,22 @@ How to read some of these:
   `agents_cloud_capacity_reserved{resource="disk_mib"}`; this is covered by an
   integration test. After a drain, a hold kind that stays above its pre-load
   value is a leak.
+- **Stranded tombstones** are derived when the snapshot is taken from each
+  collector's last collection request
+  (`snapshot_publication_collector_reports`), with the same expression
+  `publication-retention` shows as `stranded_reason`. Any non-zero value
+  needs an operator: a revoked collector or one reporting another
+  destination identity never collects on its own; reassign the collection
+  ([publications](operator/publications.md#stranded-tombstones)).
+  `collector_not_reporting` means no collection request for an hour, which
+  includes a node that is down or whose publication worker is off.
+- **Refused cancellations** are the typed `node_journal_full` refusals a
+  node reported for a cancellation it could not journal. The publication
+  stays `canceling` and keeps its holds. A value that stays non-zero means the
+  node's journal cannot shrink
+  ([publications](operator/publications.md#node-publication-journal-retention)).
+  There are no alert rules in the repository ([OPS-04](security/findings-register.md#ops-04));
+  both gauges are meant to alert on `> 0` for longer than a collection run.
 - **Snapshot, checkpoint and restore durations and outcomes** are the
   `total` step of the corresponding `op_class` (`snapshot_create`, `suspend`,
   `resume`, `restore`, `publication`). The `outcome` label carries
@@ -156,6 +174,7 @@ override. If the listener stops later, node work continues.
 | `agents_cloud_node_heartbeat_duration_seconds` | histogram | — |
 | `agents_cloud_node_worker_errors_total` | counter | `worker` (publication, publication_restore, snapshot, checkpoint, resume_disposal, exec, exec_job, file, file_stream_relay, preview_relay, desktop_relay, terminal_relay, lifecycle_reconcile, runtime_reconcile) |
 | `agents_cloud_node_command_inbox_records` | gauge | `record` (command, receipt); counted from file names only, never opened |
+| `agents_cloud_node_publication_journal_records` | gauge | `record` (journal: publication journal records; retire_refused: records whose retirement the control plane refused within the last hour), as of the last publication poll; absent before it. A `retire_refused` above 0 for more than an hour, or `journal` near 1,024, needs an operator ([journal retention](operator/publications.md#node-publication-journal-retention)) |
 | `agents_cloud_node_certificate_expiry_seconds` | gauge | seconds until the node certificate expires (NaN until first read) |
 | `agents_cloud_node_certificate_not_after_timestamp_seconds` | gauge | — |
 | `agents_cloud_build_info` | gauge | `component="node-agent"`, … |

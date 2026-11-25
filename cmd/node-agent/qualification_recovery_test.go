@@ -42,11 +42,17 @@ type renewalAgentCP struct {
 	mu         sync.Mutex
 	challenge  map[string]any
 	revoked    bool
-	// refuseChallenge, when set, answers the challenge with this status.
+	// refuseChallenge, when set, answers the challenge with this status, and
+	// refuseBody, when set, with this body instead of {"error":"unavailable"}.
 	refuseChallenge int
+	refuseBody      string
 	// acceptance, when set, answers the result with 200 and this body
 	// instead of 409.
 	acceptance map[string]any
+	// oversize answers the named path with this status and a
+	// revocation-shaped body padded past the 64 KiB response bound (the
+	// heartbeat is still counted).
+	oversize map[string]int
 }
 
 func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
@@ -89,6 +95,14 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			w.Write([]byte(`{"error":"node_revoked","node_id":"` + agentTestNode + `"}`))
 			return
 		}
+		if status, ok := cp.oversize[r.URL.Path]; ok {
+			if r.URL.Path == "/v1/nodes/heartbeat" {
+				cp.heartbeats.Add(1)
+			}
+			w.WriteHeader(status)
+			w.Write([]byte(`{"error":"node_revoked","node_id":"` + agentTestNode + `","pad":"` + strings.Repeat("x", 70000) + `"}`))
+			return
+		}
 		switch r.URL.Path {
 		case "/v1/nodes/heartbeat":
 			cp.heartbeats.Add(1)
@@ -101,6 +115,10 @@ func newRenewalAgentCP(t *testing.T, generation string) *renewalAgentCP {
 			cp.challenges.Add(1)
 			if cp.refuseChallenge != 0 {
 				w.WriteHeader(cp.refuseChallenge)
+				if cp.refuseBody != "" {
+					w.Write([]byte(cp.refuseBody))
+					return
+				}
 				w.Write([]byte(`{"error":"unavailable"}`))
 				return
 			}

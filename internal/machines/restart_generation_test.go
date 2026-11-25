@@ -110,3 +110,101 @@ func TestRestartQualificationRequiresStrictCompleteHashBoundReceipt(t *testing.T
 		t.Fatal("incomplete receipt accepted")
 	}
 }
+
+// TestRestartPriorGenerationOneRule (docs/qualification-anchor-retention.md
+// §1.2, §5 item 4): a prior generation's stored host_generation, live or
+// compacted, is honoured only if it decodes strictly, hashes to the recorded
+// generation and passes today's host-generation predicate. The prior
+// receipt's smoke evidence is not re-checked, so a receipt that fails today's
+// smoke predicate still passes its integrity checks.
+func TestRestartPriorGenerationOneRule(t *testing.T) {
+	r := restartReceiptFixture(t)
+	g := *r.HostGeneration
+	raw, e := json.Marshal(g)
+	if e != nil {
+		t.Fatal(e)
+	}
+	got, e := restartPriorHostGeneration(raw, r.GenerationSHA256)
+	if e != nil || got.SHA256() != r.GenerationSHA256 {
+		t.Fatal("valid prior generation refused", e)
+	}
+	seal := func(g hostruntime.HostGeneration) ([]byte, string) {
+		b, e := json.Marshal(g)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return b, g.SHA256()
+	}
+	for name, tc := range map[string]func() ([]byte, string){
+		"hash_mismatch": func() ([]byte, string) { return raw, strings.Repeat("f", 64) },
+		"unknown_field": func() ([]byte, string) {
+			return []byte(strings.Replace(string(raw), `"version":1`, `"unexpected":1,"version":1`, 1)), r.GenerationSHA256
+		},
+		"trailing_value": func() ([]byte, string) { return append(append([]byte{}, raw...), []byte("{}")...), r.GenerationSHA256 },
+		"empty":          func() ([]byte, string) { return nil, r.GenerationSHA256 },
+		"null":           func() ([]byte, string) { return []byte("null"), r.GenerationSHA256 },
+		"oversized": func() ([]byte, string) {
+			return append(append([]byte{}, raw...), []byte(strings.Repeat(" ", 65536))...), r.GenerationSHA256
+		},
+		"no_preflight_digest": func() ([]byte, string) {
+			bad := g
+			bad.PreflightPolicySHA256 = ""
+			return seal(bad)
+		},
+		"no_artifacts": func() ([]byte, string) {
+			bad := g
+			bad.Artifacts = nil
+			return seal(bad)
+		},
+		"not_amd64": func() ([]byte, string) {
+			bad := g
+			bad.Architecture = "arm64"
+			return seal(bad)
+		},
+		"invalid_generation": func() ([]byte, string) {
+			bad := g
+			bad.BootID = "not-a-boot-id"
+			return seal(bad)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b, generation := tc()
+			if _, e := restartPriorHostGeneration(b, generation); e == nil {
+				t.Fatal("prior generation accepted")
+			}
+		})
+	}
+	// Integrity of a live receipt: strict decode, operation ID, generation and
+	// receipt hash. No smoke predicate.
+	receipt, digest := sealRestartReceipt(t, &r)
+	if e := restartReceiptIntegrity(receipt, digest, r.GenerationSHA256, r.OperationID); e != nil {
+		t.Fatal(e)
+	}
+	smoke := r
+	smoke.Evidence.CleanupVerified = false
+	smoke.Evidence.SeccompMode = 0
+	smokeRaw, smokeDigest := sealRestartReceipt(t, &smoke)
+	if smoke.ValidQualificationEvidence() {
+		t.Fatal("fixture still passes the smoke predicate")
+	}
+	if e := restartReceiptIntegrity(smokeRaw, smokeDigest, smoke.GenerationSHA256, smoke.OperationID); e != nil {
+		t.Fatal("integrity applied the smoke predicate", e)
+	}
+	for name, tc := range map[string]struct {
+		raw                    []byte
+		digest, generation, id string
+	}{
+		"digest":        {receipt, strings.Repeat("f", 64), r.GenerationSHA256, r.OperationID},
+		"generation":    {receipt, digest, strings.Repeat("f", 64), r.OperationID},
+		"operation":     {receipt, digest, r.GenerationSHA256, strings.Repeat("b", 32)},
+		"unknown_field": {[]byte(strings.Replace(string(receipt), `"version":2`, `"unexpected":1,"version":2`, 1)), digest, r.GenerationSHA256, r.OperationID},
+		"trailing":      {append(append([]byte{}, receipt...), []byte("{}")...), digest, r.GenerationSHA256, r.OperationID},
+		"empty":         {nil, digest, r.GenerationSHA256, r.OperationID},
+	} {
+		t.Run("integrity_"+name, func(t *testing.T) {
+			if e := restartReceiptIntegrity(tc.raw, tc.digest, tc.generation, tc.id); e == nil {
+				t.Fatal("receipt integrity accepted")
+			}
+		})
+	}
+}
