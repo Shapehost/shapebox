@@ -118,6 +118,12 @@ each run with a fixed key, so the same input takes the same path however long
 the run is and in every worker process. A grant signed once at setup would
 expire after its lifetime and differ per worker.
 
+`FuzzDecodeManifest` and `FuzzDecodeRecoveryGraph` minimize their large
+canonical inputs slowly as well: in a 60-second run with the default budget
+they can spend the whole minute on the first new input (7 executions in the
+#660 review). With `-fuzzminimizetime 100x` they reach about 2.8 million and
+0.7 million executions per minute.
+
 ## Crashers
 
 A failing input is written to `testdata/fuzz/<Target>/<hash>` in the package
