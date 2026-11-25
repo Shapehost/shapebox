@@ -65,7 +65,7 @@ func treeDigest(t *testing.T, dir string) map[string]string {
 // leaves the retry's copy, its claimed ownership and the retirement history
 // intact. The resulting root is still an acceptable reboot inventory.
 func TestRetainedRetiredCopyDisposalWhileRetryRuns(t *testing.T) {
-	for _, boundary := range []string{"none", "lost_response", "intent_published", "after_unlink_partial-memory.bin", "objects_absent", "receipt_published"} {
+	for _, boundary := range []string{"none", "lost_response", "intent_published", "after_unlink_partial-memory.bin", "objects_absent", "completion_stamped", "receipt_published"} {
 		t.Run(boundary, func(t *testing.T) {
 			ctx := context.Background()
 			f := newRetiredResumeInventory(t, false, false)
