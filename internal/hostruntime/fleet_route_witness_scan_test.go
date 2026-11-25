@@ -30,7 +30,7 @@ var fleetRouteIndexSites = map[string]string{
 	"fleet.go StartProfile id":                                                                                           "W", // W1
 	"fleet.go RestartProfile s.OperationID":                                                                              "W", // W2
 	"fleet_checkpoint.go resume want.OperationID":                                                                        "W", // W3
-	"checkpoint_cold_manager.go ColdRecoverCheckpoint id":                                                                "W", // W4
+	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt id":                                                         "W", // W4
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume want.OperationID":                                     "W", // W5
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim target.OperationID":                            "W", // W6
 	"persistent_snapshot_restore.go RestoreSnapshot s.OperationID":                                                       "W", // W7
@@ -44,9 +44,9 @@ var fleetRouteIndexSites = map[string]string{
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet id":                                             "C",
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet source.DiskOwnerOperationID":                    "C",
 	"checkpoint_abort_manager.go checkpointPrelaunchManager c.Manifest.Source.StartOperationID":                      "C",
-	"checkpoint_cold_contained_manager.go recoverCheckpointColdContained id":                                         "C",
-	"checkpoint_cold_disposal_manager.go disposeCheckpointCold id":                                                   "C",
-	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunch id":                                               "C",
+	"checkpoint_cold_contained_manager.go recoverCheckpointColdContainedReceipt id":                                  "C",
+	"checkpoint_cold_disposal_manager.go disposeCheckpointColdReceipt id":                                            "C",
+	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunchReceipt id":                                        "C",
 	"checkpoint_cold_manager.go LookupCheckpointColdRecovery c.Identity.OperationID":                                 "C",
 	"checkpoint_recovery_probe_manager.go ProbeCheckpointRecovery c.Identity.OperationID":                            "C",
 	"checkpoint_transition_evidence.go assembleTransitionEvidenceObserved q.Manifest.Source.StartOperationID":        "C",
@@ -59,9 +59,15 @@ var fleetRouteIndexSites = map[string]string{
 	"persistent_snapshot_store.go Snapshot c.SourceStartOperationID":                                                 "C",
 	"publication_import.go publicationImportManager s.Restore.OperationID":                                           "C",
 	"publication_import_abort.go AbortPublicationRestore a.Spec.Restore.OperationID":                                 "C",
-	"fleet_resources.go sumFleetResources owner":                                                                     "acct",
-	"fleet_route_retired.go retiredRoute owner":                                                                      "self",
-	"fleet_route_retired.go retiredRoute id":                                                                         "self",
+	// The tenant prune's D2 and its owner checks: a pool ID without a live
+	// restricted route, or a tenant whose route names another owner, is
+	// kept (fails closed). K8 retires a restricted route only at T4, after
+	// its pool records are gone (fleet-route-retention.md §5).
+	"tenant_network_retention_linux.go pruneTenantNetworkHistoryLocked id":  "C",
+	"tenant_network_retention_linux.go pruneTenantNetworkHistoryLocked tid": "C",
+	"fleet_resources.go sumFleetResources owner":                            "acct",
+	"fleet_route_retired.go retiredRoute owner":                             "self",
+	"fleet_route_retired.go retiredRoute id":                                "self",
 }
 
 // fleetRouteWriters are the only functions that create a live route (§1.1).
@@ -73,7 +79,7 @@ var fleetRouteWriters = map[string]struct {
 	"fleet.go StartProfile":                                                {"W1", true},
 	"fleet.go RestartProfile":                                              {"W2", true},
 	"fleet_checkpoint.go resume":                                           {"W3", true},
-	"checkpoint_cold_manager.go ColdRecoverCheckpoint":                     {"W4", true},
+	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt":              {"W4", true},
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume":        {"W5", true},
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim": {"W6", false},
 	"persistent_snapshot_restore.go RestoreSnapshot":                       {"W7", true},
@@ -274,9 +280,6 @@ func TestRebootRoutePathLiteralsAreListed(t *testing.T) {
 	allowed := map[string]int{
 		// The live route record loop and the owner route's own hash.
 		"reboot_inventory_linux.go inspectRecoveryInventoryPinned": 2,
-		// K8: a retired restricted route with pool records is refused before
-		// the network inventory runs, so its pool edges name live routes.
-		"reboot_inventory_network_linux.go inspectRetainedNetwork": 1,
 		// routePath's default and the T1 twin and its edge.
 		"reboot_inventory_retired_routes_linux.go routePath":            1,
 		"reboot_inventory_retired_routes_linux.go consumeRetiredRoutes": 2,

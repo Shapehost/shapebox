@@ -91,7 +91,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 						if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
 							return err
 						}
-						s.edge("command_parent", name, "fleet/"+id+".json")
+						s.edge("command_parent", name, s.routePath(id))
 						if phase != "intent" && hasIntent {
 							s.edge("command_parent", name, base+"/"+id+".intent.json")
 						}
@@ -147,7 +147,7 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 			if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
 				return err
 			}
-			s.edge("command_parent", name, "fleet/"+id+".json")
+			s.edge("command_parent", name, s.routePath(id))
 			if phase != "intent" {
 				s.edge("command_parent", name, base+"/"+id+".intent.json")
 			}
@@ -168,7 +168,9 @@ func (s *recoveryInventorySnapshot) inspectRetainedNetwork(owner RecoveryOwnerPr
 		if err := s.consume(name, "network", owner.OwnerOperationID, nil); err != nil {
 			return err
 		}
-		s.edge("command_parent", name, "fleet/"+id+".json")
+		// The Route node: a tombstoned (T4) route may be retired
+		// (fleet-route-retention.md §5, K8), so the edge names its real path.
+		s.edge("command_parent", name, s.routePath(id))
 		s.edge("command_parent", "fleet/"+owner.OwnerOperationID+"/persistent-ownership/"+id+".prepared.json", name)
 	}
 	for id, p := range prepared {

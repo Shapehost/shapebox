@@ -274,8 +274,10 @@ record.
   - At `:119-121`, a restricted prepared ownership is satisfied by pool
     records **or** a tombstone.
   - Pool records and a tombstone together (T1–T3) must agree byte for byte.
-  - Edges: `command_parent` from the tombstone to `fleet/<id>.json`, and
-    from the prepared ownership to the tombstone.
+  - Edges: `command_parent` from the tombstone to the route node,
+    `routePath(id)` (`fleet/<id>.json`, or the owner's retired copy once
+    fleet route retention retires a T4 route; fleet-route-retention.md §5),
+    and from the prepared ownership to the tombstone.
 - **R14/R15 graph and collection.** The tombstone is an ordinary
   owner-private node under `fleet/O/`, so collection removes it with the
   owner. An owner with only tombstones, and no pool nodes, is no longer
