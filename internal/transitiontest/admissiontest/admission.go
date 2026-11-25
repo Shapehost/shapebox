@@ -85,6 +85,21 @@ func TransitionCommand() machines.Command {
 	return c
 }
 
+// ResumeCommand is the v5 machine command carrying the ordinary resume r
+// (such as transitiontest.OrdinaryResume), with r bound to the command's
+// preimage as the CP issues it. The bound resume is *CheckpointResume.
+func ResumeCommand(r hostruntime.ResumeCommand) machines.Command {
+	m := r.Manifest
+	s, shape, i := m.Source, m.Resources, r.Identity
+	artifacts, _ := json.Marshal(hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: s.FirecrackerSHA256, Jailer: s.JailerSHA256, Kernel: s.KernelSHA256, RootFS: s.RootFSSHA256, DataDisk: s.DataDiskSHA256, Initrd: s.InitrdSHA256})
+	c := machines.Command{Version: 5, Action: "machine.resume", MachineID: s.MachineID, NodeID: s.NodeID, OperationID: i.OperationID, AssignmentID: i.AssignmentID, Epoch: i.AssignmentEpoch, Generation: i.MachineGeneration, NodeGeneration: i.NodeGenerationSHA256, PreviousOperationID: s.StartOperationID, PreviousCommandSHA256: s.StartCommandSHA256, DiskOwnerOperationID: s.DiskOwnerOperationID, Artifacts: artifacts, ReservedVCPUs: shape.VCPUs, ReservedMemoryMiB: shape.MemoryMiB + shape.OverheadMiB, ReservedDiskMiB: shape.DiskBudgetMiB(), Template: machines.TemplateSpec{Name: "resume", Pool: "lab", ArtifactPolicyID: s.ArtifactPolicyID, VCPUs: shape.VCPUs, MemoryMiB: shape.MemoryMiB, OverheadMiB: shape.OverheadMiB, DiskMiB: shape.DiskMiB, SnapshotMiB: shape.SnapshotMiB, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256()}, CheckpointResume: &r}
+	r.MachineCommandSHA256 = c.MachineCommandPreimageSHA256()
+	if !c.Valid() || c.SHA256() == "" {
+		panic("invalid resume command fixture")
+	}
+	return c
+}
+
 // ResumeDisposal is a valid disposal of the fixture's completed retirement.
 func ResumeDisposal() hostruntime.CheckpointResumeDisposalCommand {
 	_, r := transitiontest.Resume()

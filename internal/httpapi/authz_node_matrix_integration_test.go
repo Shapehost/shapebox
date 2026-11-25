@@ -16,7 +16,11 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestfile"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 // authzNodeValues are the {id} and {sha} of one resource variant.
@@ -26,7 +30,8 @@ type authzNodeValues struct{ id, sha string }
 // certificates and victim records of the cross-node matrix (SEC-05). The
 // fixture's node-a is the victim: every fixture record (machines, start
 // operations, the suspending checkpoint, snapshot, publication, exec, exec
-// job, file) is bound to it. node-x is an enrolled, qualified, Ready node
+// job, file) is bound to it, and so are the family records seedTransitions
+// and seedStates add (SEC-63). node-x is an enrolled, qualified, Ready node
 // with a valid certificate and no work: the compromised node.
 type authzNodeMatrix struct {
 	f        *authzFixture
@@ -40,6 +45,17 @@ type authzNodeMatrix struct {
 	overlap  *x509.Certificate // the victim's predecessor after its overlap ended
 	forged   *x509.Certificate // the victim's serial under another key
 	seq      int
+	// observation is the seeded transition's pending ownership challenge.
+	observation hostruntime.TransitionOwnershipObservationRequest
+	// receiptGhost is the other node's answer to each receipt row sent
+	// before the victim's records of that row exist (SEC-63).
+	receiptGhost map[string]authzResult
+	// execCommand and fileCommand are the victim's fixture guest exec and
+	// file commands (exec and file receipts).
+	execCommand guestexec.Command
+	fileCommand guestfile.Command
+	// snapshotManifest is the fixture snapshot's manifest (restore aborts).
+	snapshotManifest hostruntime.SnapshotManifest
 }
 
 // authzLeaf returns a self-signed leaf; the matrix presents it as a
@@ -92,20 +108,12 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	x.victim = map[string]authzNodeValues{
 		"start":         {start, sha},
 		"checkpoint":    {f.resources["checkpoint"], hash()},
-		"checkpoint-op": {checkpointOp, hash()},
-		"snapshot":      {snapshotOp, hash()},
 		"publication":   {f.resources["publication"], hash()},
 		"exec":          {f.resources["exec"], execSHA},
 		"exec-job":      {f.resources["exec-job"], jobSHA},
 		"file":          {f.resources["file"], fileSHA},
 		"qualification": {strings.Repeat("a", 32), hash()},
 		"unseeded":      {authzHex(t), hash()},
-	}
-	for name := range authzNodeResources {
-		if _, ok := x.victim[name]; !ok {
-			t.Fatal("no victim value for resource", name)
-		}
-		x.ghost[name] = authzNodeValues{authzHex(t), hash()}
 	}
 	x.markers = []string{"node-a", f.fingerprint, f.projectA, f.machine, checkpointMachine, start, checkpointOp, snapshotOp, f.resources["snapshot"]}
 	for _, k := range []string{"checkpoint", "publication", "exec", "android", "exec-job", "file"} {
@@ -139,6 +147,25 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 			t.Fatal("victim predecessor certificate", c.status, e)
 		}
 	}
+
+	// A fixed receipt (every one but authzNodeVariantReceipts) names the
+	// transition fixtures' identifiers, so its unknown-record probe is the
+	// same body sent before seedTransitions and seedStates create them.
+	x.observation = transitiontest.Observation(time.Now().UTC())
+	x.receiptGhost = map[string]authzResult{}
+	for _, r := range authzNodeRoutes {
+		if r.Receipt != "" && !authzNodeVariantReceipts[r.Receipt] {
+			x.receiptGhost[r.Path] = f.do(t, x.request(t, r, x.attacker, false))
+		}
+	}
+	x.seedTransitions(t)
+	x.seedStates(t)
+	for name := range authzNodeResources {
+		if _, ok := x.victim[name]; !ok {
+			t.Fatal("no victim value for resource", name)
+		}
+		x.ghost[name] = authzNodeValues{authzHex(t), hash()}
+	}
 	return x
 }
 
@@ -162,7 +189,11 @@ func (x *authzNodeMatrix) body(t *testing.T, r authzNodeRoute, v authzNodeValues
 	stopped := terminalRuntimeReport(command, "stopped", true)
 	stop := machines.StopResult{StopOperationID: authzHex(t), CommandSHA256: command.SHA256(), Status: stopped.Status}
 	x.seq++
-	return strings.NewReplacer(
+	receipt := ""
+	if r.Receipt != "" {
+		receipt = x.receipt(t, r.Receipt, v)
+	}
+	return strings.NewReplacer("{receipt}", receipt,
 		"{id}", v.id, "{sha}", v.sha, "{key}", authzHex(t), "{seq}", strconv.Itoa(1000+x.seq), "{gen}", strings.Repeat("d", 64),
 		"{observation}", marshal(observation), "{stop}", marshal(stop),
 	).Replace(r.Body)
@@ -240,6 +271,9 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			}
 			real := f.do(t, x.request(t, r, x.attacker, false))
 			ghost := f.do(t, x.request(t, r, x.attacker, true))
+			if r.Receipt != "" && !authzNodeVariantReceipts[r.Receipt] {
+				ghost = x.receiptGhost[r.Path]
+			}
 			counts["cross-node"] += 2
 			attackerReal[r.Path] = real
 			switch {

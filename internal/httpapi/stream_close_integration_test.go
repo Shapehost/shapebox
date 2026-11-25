@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"encoding/json"
@@ -421,6 +422,22 @@ func TestTerminalGatewayTypedCloseReasons(t *testing.T) {
 	t.Run("invalid_message", func(t *testing.T) {
 		id, _ := c.readyTerminal(t, c.owner, "invalid")
 		wantClose(t, c.streamClosed(t, c.terminalAttach(id), terminalProtocol, c.token, []byte(`{"ticket":"x","extra":1}`)), closeInvalidMessage)
+	})
+	t.Run("read_limit_refuses_before_decode", func(t *testing.T) {
+		// The browser socket's 8 KiB read limit refuses a larger frame while
+		// reading it, before terminalDecode buffers and parses it (SEC-14); a
+		// frame at the limit still reaches the ticket check.
+		id, _ := c.readyTerminal(t, c.owner, "read-limit")
+		frame := func(size int) []byte {
+			b := ticketMessage(strings.Repeat("A", 43))
+			return append(b, bytes.Repeat([]byte(" "), size-len(b))...)
+		}
+		if got := c.streamClosed(t, c.terminalAttach(id), terminalProtocol, c.token, frame(8192)); got.Code != closeUnauthorized.Code || got.Reason != closeUnauthorized.Reason {
+			t.Fatalf("frame at the limit: close %d %q", got.Code, got.Reason)
+		}
+		if got := c.streamClosed(t, c.terminalAttach(id), terminalProtocol, c.token, frame(8193)); got.Code != websocket.StatusMessageTooBig {
+			t.Fatalf("frame above the limit: close %d %q, want the read limit", got.Code, got.Reason)
+		}
 	})
 	t.Run("unauthorized_is_one_reason_for_garbage_foreign_and_other_terminal_tickets", func(t *testing.T) {
 		id, own := c.readyTerminal(t, c.owner, "target")

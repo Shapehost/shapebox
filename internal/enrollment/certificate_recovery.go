@@ -135,16 +135,9 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
-	if len(request) > 16384 {
-		return out, ErrInvalid
-	}
-	b, rest := pem.Decode(request)
-	if b == nil || b.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
-		return out, ErrInvalid
-	}
-	csr, e := x509.ParseCertificateRequest(b.Bytes)
-	if e != nil || csr.CheckSignature() != nil {
-		return out, ErrInvalid
+	csr, e := parseCSR(request)
+	if e != nil {
+		return out, e
 	}
 	ch := sha256.Sum256(csr.Raw)
 	tx, e := s.db.BeginTx(ctx, nil)
