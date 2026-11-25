@@ -161,7 +161,7 @@ func (h *runtimeHandler) serveOrdinaryResumeCleanup(w http.ResponseWriter, r *ht
 		// at its own completion time, not at the time this response is built;
 		// otherwise a cleanup finished inside the grant is reported as refused
 		// when the grant expires while the receipt is being published.
-		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || verifyAt(q.Command, in.Grant, executiongrant.OrdinaryResumeCleanupScope, q.SHA256(), q.Preparation.Repair.OperationID, result.CompletedAt) != nil {
+		if e != nil || !q.AcceptsResult(result) || !receiptWithinGrant(in.Grant, result.CompletedAt, until) || verifyAt(q.Command, in.Grant, executiongrant.OrdinaryResumeCleanupScope, q.SHA256(), q.Preparation.Repair.OperationID, result.CompletedAt) != nil {
 			http.Error(w, "ordinary cleanup unavailable", 409)
 			return
 		}

@@ -152,9 +152,15 @@ func TestTransitionDisposalDeliveryRecovery(t *testing.T) {
 				}
 				return
 			}
-			if mode == "lost_helper_reply" || mode == "lost_completion_reply" {
+			if mode == "lost_helper_reply" {
+				// CKP-100: one lookup in the same delivery adopts the durable
+				// receipt, so a lost helper reply completes without redelivery.
+				if err != nil || lookupCalls != 2 || completions != 1 {
+					t.Fatal("durable receipt not adopted after lost helper reply", err, lookupCalls, completions)
+				}
+			} else if mode == "lost_completion_reply" {
 				if err == nil {
-					t.Fatal("lost helper reply hidden")
+					t.Fatal("lost completion reply hidden")
 				}
 				client.Close()
 				client = open()

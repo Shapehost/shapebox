@@ -106,7 +106,12 @@ func TestTransitionCleanupDeliveryRecovery(t *testing.T) {
 				}
 				return
 			}
-			if mode == "lost_helper" || mode == "lost_completion" {
+			if mode == "lost_helper" && (e != nil || completions != 1) {
+				// CKP-100: one lookup in the same delivery adopts the durable
+				// receipt, so a lost helper reply completes without redelivery.
+				t.Fatal("durable receipt not adopted after lost helper reply", e, completions)
+			}
+			if mode == "lost_completion" {
 				if e == nil {
 					t.Fatal("failure hidden")
 				}
