@@ -24,12 +24,21 @@ var nodeWorkerKinds = []string{
 
 var heartbeatResults = []string{"success", "degraded", "failure"}
 
+// The allow-probe retry series are closed enumerations too: the three allow
+// stages (any other stage in a failed receipt counts as "invalid") and the
+// two results.
+var (
+	allowRetryStages  = []string{"dns-allow", "http-allow", "tcp443-allow", "invalid"}
+	allowRetryResults = []string{"accepted", "failed"}
+)
+
 const nodeSeriesCap = 512
 
 type nodeMetrics struct {
 	registry         *metrics.Registry
 	heartbeats       *metrics.CounterVec
 	heartbeatLatency *metrics.Histogram
+	allowRetries     *metrics.CounterVec
 	workerErrors     *metrics.CounterVec
 	inbox            *metrics.GaugeVec
 	journal          *metrics.GaugeVec
@@ -75,6 +84,14 @@ func newNodeMetrics() (*nodeMetrics, error) {
 		return nil, err
 	}
 	m.heartbeatLatency = latency.With()
+	if m.allowRetries, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_qualification_allow_retries_total", Help: "Qualification receipts whose smoke retried one allow probe, by stage and result (accepted by the control plane, or retained as a clean failure).", Labels: []string{"stage", "result"}, MaxSeries: len(allowRetryStages) * len(allowRetryResults)}); err != nil {
+		return nil, err
+	}
+	for _, stage := range allowRetryStages {
+		for _, result := range allowRetryResults {
+			m.allowRetries.With(stage, result).Add(0)
+		}
+	}
 	if m.workerErrors, err = r.NewCounter(metrics.Opts{Name: "agents_cloud_node_worker_errors_total", Help: "Incomplete worker or reconciliation iterations by worker kind.", Labels: []string{"worker"}, MaxSeries: len(nodeWorkerKinds)}); err != nil {
 		return nil, err
 	}
@@ -116,6 +133,20 @@ func (m *nodeMetrics) heartbeat(ctx context.Context, start time.Time, err error)
 	}
 	m.heartbeats.With(result).Inc()
 	m.heartbeatLatency.Observe(time.Since(start).Seconds())
+}
+
+// allowRetry counts one retried qualification receipt.
+func (m *nodeMetrics) allowRetry(e nodeclient.QualificationAllowRetry) {
+	if m == nil || (e.Result != "accepted" && e.Result != "failed") {
+		return
+	}
+	stage := "invalid"
+	for _, known := range allowRetryStages[:3] {
+		if e.Stage == known {
+			stage = known
+		}
+	}
+	m.allowRetries.With(stage, e.Result).Inc()
 }
 
 func (m *nodeMetrics) workerError(kind string) {

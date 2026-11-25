@@ -122,9 +122,15 @@ func helperRequest(ctx context.Context, socketPath string, expectedUID uint32, t
 	if err != nil || len(b) > limit {
 		return errors.New("helper response exceeds bound or was interrupted")
 	}
+	return decodeHelperResponse(b, result)
+}
+
+// decodeHelperResponse is the node's one strict decoder for every helper
+// reply: unknown fields and trailing data are refused.
+func decodeHelperResponse(b []byte, result any) error {
 	decoder := json.NewDecoder(bytes.NewReader(b))
 	decoder.DisallowUnknownFields()
-	if err = decoder.Decode(result); err != nil {
+	if err := decoder.Decode(result); err != nil {
 		return errors.New("invalid helper response")
 	}
 	if decoder.Decode(&struct{}{}) != io.EOF {
