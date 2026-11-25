@@ -48,7 +48,7 @@ func TestTypedControlPlaneRefusalsDefer(t *testing.T) {
 	for _, c := range []struct {
 		body, want string
 	}{
-		{`{"error":"qualification_history_full"}`, "qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; it frees space as settled rows age past 24 h)"},
+		{`{"error":"qualification_history_full"}`, "qualification challenge refused by control plane (HTTP 409, control-plane qualification history full; see the operator guide, control-plane qualification history)"},
 		{`{"error":"qualification_rate_limited"}`, "qualification challenge refused by control plane (HTTP 409, control-plane qualification challenge rate limit; it clears as the 24-h window rolls)"},
 		{`{"error":"unavailable"}`, "qualification challenge refused by control plane (HTTP 409)"},
 		{`{"error":"cp-secret-text-should-not-leak"}`, "qualification challenge refused by control plane (HTTP 409)"},

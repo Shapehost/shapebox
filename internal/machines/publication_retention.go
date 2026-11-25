@@ -52,6 +52,11 @@ type PublicationTombstone struct {
 	CollectionLease     *time.Time                   `json:"collection_lease_until,omitempty"`
 	CollectedAt         *time.Time                   `json:"collected_at,omitempty"`
 	Collection          *PublicationCollectionResult `json:"collection,omitempty"`
+	// StrandedReason says why a due tombstone is not handed out although it
+	// records no deferred_reason (one of PublicationStrandedReasons). It is
+	// derived when read from the collector's last collection request; it is
+	// set only by GetPublicationTombstone and is never stored.
+	StrandedReason string `json:"stranded_reason,omitempty"`
 }
 
 // PublicationCollection is node work. It names objects only through publication
@@ -393,6 +398,11 @@ func (s *Store) GetPublicationTombstone(ctx context.Context, actor, project, pub
 	if e != nil {
 		return empty, e
 	}
+	var reason sql.NullString
+	if e = tx.QueryRowContext(ctx, `SELECT `+tombstoneStrandedReason+` FROM snapshot_publication_tombstones t`+tombstoneStrandedJoinSQL+` WHERE t.operation_id=$1`, t.OperationID).Scan(&reason); e != nil {
+		return empty, e
+	}
+	t.StrandedReason = reason.String
 	return &t, tx.Commit()
 }
 

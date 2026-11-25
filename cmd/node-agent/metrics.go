@@ -41,6 +41,7 @@ type nodeMetrics struct {
 	allowRetries     *metrics.CounterVec
 	workerErrors     *metrics.CounterVec
 	inbox            *metrics.GaugeVec
+	journal          *metrics.GaugeVec
 	notAfter         atomic.Int64 // unix seconds; 0 when unknown
 	now              func() time.Time
 
@@ -98,6 +99,9 @@ func newNodeMetrics() (*nodeMetrics, error) {
 		m.workerErrors.With(kind).Add(0)
 	}
 	if m.inbox, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_command_inbox_records", Help: "Durable command-inbox records by kind.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+		return nil, err
+	}
+	if m.journal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_journal_records", Help: "Publication journal records (journal), and those whose retirement the control plane refused within the last hour (retire_refused), as of the last publication poll.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
 		return nil, err
 	}
 	if err = r.NewGaugeFunc("agents_cloud_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {
@@ -165,6 +169,7 @@ func (m *nodeMetrics) onWorkerError(kind string, report func()) func() {
 type nodeObservationSource interface {
 	CertificateNotAfter() (time.Time, error)
 	CommandInboxRecords() (int, int, error)
+	PublicationJournalRecords() (int, int, bool)
 }
 
 // observe refreshes local values between loop iterations; failures keep the
@@ -178,6 +183,9 @@ func (m *nodeMetrics) observe(source nodeObservationSource) {
 	}
 	if commands, receipts, err := source.CommandInboxRecords(); err == nil {
 		m.inbox.Replace([]metrics.Sample{{Labels: []string{"command"}, Value: float64(commands)}, {Labels: []string{"receipt"}, Value: float64(receipts)}})
+	}
+	if records, refused, ok := source.PublicationJournalRecords(); ok {
+		m.journal.Replace([]metrics.Sample{{Labels: []string{"journal"}, Value: float64(records)}, {Labels: []string{"retire_refused"}, Value: float64(refused)}})
 	}
 	m.observeFilesystems()
 	m.observeCgroup()

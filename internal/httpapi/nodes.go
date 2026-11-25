@@ -474,6 +474,12 @@ func nodeError(w http.ResponseWriter, err error) {
 		failure(w, 403, "unauthorized")
 	case errors.Is(err, enrollment.ErrUnavailable):
 		failure(w, 409, "unavailable")
+	case errors.Is(err, enrollment.ErrQualificationHistoryFull):
+		// Typed, never the shared "unavailable" body: a non-retryable 4xx
+		// the node agent defers on, which the operator can tell apart.
+		failure(w, 409, "qualification_history_full")
+	case errors.Is(err, enrollment.ErrQualificationRateLimited):
+		failure(w, 409, "qualification_rate_limited")
 	case errors.Is(err, enrollment.ErrStaleSequence):
 		failure(w, 409, "stale_sequence")
 	case errors.Is(err, enrollment.ErrConflict):

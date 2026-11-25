@@ -404,11 +404,18 @@ Notes on the query:
   absent. A qualification that was retired (`migrations/0008_qualification_retirement.sql:1`)
   or has expired can still carry incarnations, so it must be in the set. That is the
   proposed default for Q3.
-- **Rows are never deleted.** Each challenge is its own row (`migrations/0006_node_qualification.sql:5-22`),
-  and the only writes to an existing row are its acceptance and its retirement
-  (`internal/enrollment/qualification.go:165`, `internal/enrollment/qualification_recovery.go:100`).
-  So the set of accepted rows only grows. Today no production code path deletes one. A
-  source-scan guard (step 3b) must keep it that way.
+- **The set of accepted pairs only grows.** Each challenge is its own row
+  (`migrations/0006_node_qualification.sql:5-22`), and the only writes to an existing row
+  are its acceptance and its retirement. Since migrations `0069` and `0071` (the release
+  after `REV_S3`), old rows are pruned, but an accepted row that is the newest of its
+  `(generation_sha256, host_generation)` pair leaves only into the append-only
+  `node_qualification_anchors` ledger, in the same transaction, and the database refuses
+  any other removal ([anchor retention](../qualification-anchor-retention.md) §2.5). So the
+  query above must read live rows **and** the ledger (`UNION` with the same boot and
+  workspace filters on `host_generation`); `rebootOldBootGenerations`
+  (`internal/machines/qualification_anchors.go`) is that reader. The source-scan guard
+  `TestHistoricalQualificationReadersReadTheLedger` fails on a new historical reader of
+  `node_qualifications` that skips the ledger.
 - **The node cannot add a member by itself.** A node can claim a generation it never
   qualified only by getting a qualification accepted: the challenge, the receipt check and
   `accepted_at` are all CP-side. The node also cannot omit a member, because set equality

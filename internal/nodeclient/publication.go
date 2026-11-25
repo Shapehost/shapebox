@@ -6,7 +6,6 @@ import (
 	"io"
 	"regexp"
 	goruntime "runtime"
-	"sort"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
@@ -295,27 +294,41 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	if e != nil {
 		return e
 	}
-	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); err != nil || handled {
-		return err
-	}
-	ids := make([]string, 0, len(records))
-	for id := range records {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, resultFirst := range []bool{true, false} {
-		for _, id := range ids {
-			s := records[id]
-			if s.Command.NodeID != node {
-				return errors.New("publication node identity changed")
-			}
-			if s.Released == nil && s.CancelReleased == nil && (s.Result != nil) == resultFirst {
-				return c.flushPublication(ctx, s, settings, runtime, socket)
-			}
+	// Retirement runs first, so a full journal of settled records frees space
+	// before a cancellation it could not otherwise record is refused. Its
+	// failure never blocks the rest of the poll.
+	retired := c.retirePublications(ctx, records)
+	if handled, err := c.nextPublicationCancellation(ctx, records, node, runtime, socket); errors.Is(err, errPublicationInboxFull) {
+		// The cancellation stays with the control plane, still canceling, which
+		// fences collection in its project. The node reports the typed refusal,
+		// and the control plane then hands out its other cancellations first.
+		// The node's own unfinished records and collection use no new journal
+		// record and must not starve behind it.
+		var full *publicationInboxFullError
+		refusal := error(nil)
+		if errors.As(err, &full) {
+			refusal = c.refusePublicationCancellation(ctx, full.cancellation, len(records))
 		}
+		if flushed, flushErr := c.flushNextPublication(ctx, records, node, settings, runtime, socket); flushed {
+			return errors.Join(err, refusal, retired, flushErr)
+		}
+		return errors.Join(err, refusal, retired, c.collectPublication(ctx, node, settings))
+	} else if err != nil || handled {
+		return errors.Join(retired, err)
 	}
+	if flushed, err := c.flushNextPublication(ctx, records, node, settings, runtime, socket); flushed {
+		return errors.Join(retired, err)
+	}
+	return errors.Join(retired, c.admitPublication(ctx, records, node, settings, runtime, socket))
+}
+
+// admitPublication runs when no journaled record has work left: it journals
+// and starts at most one new export, or runs collection when there is none.
+func (c *Client) admitPublication(ctx context.Context, records map[string]publicationState, node string, settings publicationBackendSettings, runtime PublicationRuntime, socket string) error {
 	if len(records) >= publicationInboxLimit {
-		return nil
+		// No further export identity can be journaled. Collection and the
+		// multipart sweep use no journal record, so they still run.
+		return c.collectPublication(ctx, node, settings)
 	}
 	if !settings.Identity.Enabled || settings.Open == nil {
 		return nil
@@ -323,7 +336,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 	var reply struct {
 		Command *hostruntime.ExportCommand `json:"command"`
 	}
-	if e = c.publicationPost(ctx, "next", struct{}{}, &reply); e != nil {
+	if e := c.publicationPost(ctx, "next", struct{}{}, &reply); e != nil {
 		return e
 	}
 	if reply.Command == nil {
@@ -346,7 +359,7 @@ func (c *Client) ReconcilePublications(ctx context.Context) error {
 		}
 	}
 	s := publicationState{Version: 1, Command: command, CommandSHA256: command.SHA256()}
-	if e = c.savePublication(s); e != nil {
+	if e := c.savePublication(s); e != nil {
 		return e
 	}
 	return c.flushPublication(ctx, s, settings, runtime, socket)
