@@ -184,8 +184,23 @@ plane with `0069` alone never frees anchors, and a node that collects about
 without the other. A restore of a version-69 backup brings back the compacted
 anchor rows without their ledger rows.
 
-Migration `0072` (certificate recovery ticket cancellation, register INS-08;
-number provisional until the next release's migrations are merged) adds a
+Migration `0072` (qualification update guard, the same release as `0071`;
+[design](../qualification-anchor-retention.md) §2.5) adds one `BEFORE UPDATE`
+trigger, `node_qualification_update_guard`, on `node_qualifications`. It adds
+no row and changes no row. From then on the database refuses every UPDATE of a
+qualification row except the control plane's own two: accepting a pending
+row and retiring a row, each at the current time. Clearing or rewriting an
+accepted row's receipt, generation or times, moving a challenge window,
+back-dating a retirement or clearing one all fail with SQLSTATE `23514`
+and constraint `node_qualification_update_guard`. An anchor can therefore no
+longer leave the table except into the ledger, whatever statement is used.
+No supported operator procedure updates these rows. A hand-written repair
+that needs to must go through a reviewed migration; the table owner (the
+control plane's role) can still disable the trigger, as for the other
+qualification guards. As with every migration, an older control plane refuses
+to start against the version-72 schema (see "Rollback limits").
+
+Migration `0073` (certificate recovery ticket cancellation, register INS-08) adds a
 nullable `cancelled_at` column with an exclusivity CHECK and a finality
 trigger on `node_certificate_recoveries`, and the empty
 `node_certificate_recovery_cancellations` audit table. It changes no row and

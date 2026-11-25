@@ -11,7 +11,7 @@ import (
 // certificateRecoveryCancellationVersion is this migration's number. If
 // another migration takes it first, renumber the file, its embed, its plan
 // entry, the SHA256 constants and this constant.
-const certificateRecoveryCancellationVersion = 72
+const certificateRecoveryCancellationVersion = 73
 
 // TestCertificateRecoveryCancellationUpgrade applies the INS-08 migration to a
 // database at the previous version holding a pending and a consumed recovery
