@@ -68,6 +68,10 @@ func (f *PersistentFleet) PrepareTransitionResume(ctx context.Context, q Transit
 
 // The observer is helper-owned; only package tests substitute host observation.
 func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q TransitionResumePreparationRequest, publicKey string, observe qualificationProvenanceObserver) (out TransitionResumePreparation, failure error) {
+	// CKP-12: name the failed step with a fixed stage; the error and its
+	// errors.Is behavior are unchanged.
+	stage := "transition_validation"
+	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	if ctx.Err() != nil || !q.ValidAt(time.Now().UTC()) || observe == nil || publicKey == "" {
 		return out, ErrInvalid
 	}
@@ -77,6 +81,7 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 	work, cancel := context.WithDeadline(context.WithoutCancel(ctx), q.ExpiresAt)
 	stopRequest := context.AfterFunc(ctx, cancel)
 	defer stopRequest()
+	stage = "transition_route"
 	f.mu.Lock()
 	entries, err := f.entries()
 	source := q.Command.Manifest.Source
@@ -98,6 +103,7 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 		cancel()
 		return out, ErrRecoveryRequired
 	}
+	stage = "fleet_activity"
 	call, done, err := f.beginRecoveryObservationLocked(work, entry.Owner)
 	if err != nil {
 		f.mu.Unlock()
@@ -116,6 +122,7 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 		p.networkWorkspace = f.p.Workspace
 		m = &PersistentManager{ctx: f.ctx, p: p}
 	}
+	stage = "transition_provenance"
 	provenance, err := f.resolveTransitionProvenanceLocked(call, q.Command, publicKey, observe)
 	root, lane := f.p, f.qualification.profile
 	f.mu.Unlock()
@@ -132,9 +139,11 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 			s.closeLocked()
 		}
 	}()
+	stage = "manager_ownership"
 	if m.closed || (m.session != nil && !m.retainedExitedSourceLocked(q.Command.Manifest, q.Command.ManifestSHA256)) || q.Command.ProfileSHA256 != profileHash(m.p) {
 		return out, ErrRecoveryRequired
 	}
+	stage = "manager_fence"
 	if m.lock == nil {
 		m.lock, err = persistentProfileLock(m.p)
 		if err != nil {
@@ -142,9 +151,11 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 		}
 		s.borrowedLock = true
 	}
+	stage = "transition_source_fence"
 	if err = transitionLaunchSourceFence(call, m.p, q.Command, false); err != nil {
 		return out, err
 	}
+	stage = "transition_absence"
 	if err = transitionNeverAbsent(m.p.Workspace, q.Command.Identity.OperationID); err != nil {
 		return out, err
 	}
@@ -154,13 +165,16 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 	if err = transitionNeverNetworkAbsent(call, m.p, q.Command); err != nil {
 		return out, err
 	}
+	stage = "transition_payload"
 	s.payload, err = pinTransitionPayload(call, m.p.Workspace, q.Command.Manifest)
 	if err != nil {
 		return out, err
 	}
+	stage = "transition_provenance"
 	if err = s.provenance.revalidate(call, root, lane, q.Command, observe); err != nil {
 		return out, err
 	}
+	stage = "transition_session"
 	now := time.Now().UTC()
 	if !q.ValidAt(now) || call.Err() != nil {
 		return out, ErrRecoveryRequired
@@ -191,6 +205,10 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 // ExecuteTransitionResume consumes one retained preparation. Durable interrupted
 // claims are recovery-only; retrying this API never starts a second child.
 func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a TransitionExecutionAuthorization) (out TransitionResumeResult, failure error) {
+	// CKP-12: name the failed step with a fixed stage. The launch core and
+	// the runtime boot tag their own steps; the first tag in the chain wins.
+	stage := "transition_session"
+	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	e := a.Execution
 	c := e.Request.Command
 	f.mu.Lock()
@@ -211,30 +229,16 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	defer stop()
 	m := s.manager
 	verify := func(claimed bool) error {
-		if call.Err() != nil {
-			return call.Err()
-		}
-		if !a.ValidAt(s.publicKey, time.Now().UTC()) {
-			return ErrRecoveryRequired
-		}
-		if err := s.provenance.revalidate(call, s.rootProfile, s.laneProfile, c, s.observe); err != nil {
-			return err
-		}
-		if err := s.payload.Revalidate(call); err != nil {
-			return err
-		}
-		if err := transitionLaunchSourceFence(call, m.p, c, claimed); err != nil {
-			return err
-		}
-		if !a.ValidAt(s.publicKey, time.Now().UTC()) {
-			return ErrRecoveryRequired
-		}
-		return nil
+		return transitionLaunchVerify(call, func() bool { return a.ValidAt(s.publicKey, time.Now().UTC()) },
+			func() error { return s.provenance.revalidate(call, s.rootProfile, s.laneProfile, c, s.observe) },
+			func() error { return s.payload.Revalidate(call) },
+			func() error { return transitionLaunchSourceFence(call, m.p, c, claimed) })
 	}
 	if err := verify(false); err != nil {
 		return out, err
 	}
 	// Reserve the complete target budget before any durable checkpoint claim.
+	stage = "fleet_entries"
 	f.mu.Lock()
 	entries, err := f.entries()
 	want := s.entry
@@ -242,12 +246,13 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	want.CommandSHA256 = c.SHA256()
 	want.RestoreManifestSHA256 = ""
 	if _, exists := entries[want.OperationID]; exists {
-		err = ErrRecoveryRequired
+		stage, err = "transition_route", ErrRecoveryRequired
 	} else if err == nil && f.refuseRetiredRouteReuse(entries, want.OperationID) != nil {
 		// W5: a retired transition route is never routed again.
-		err = ErrRecoveryRequired
+		stage, err = "transition_route", ErrRecoveryRequired
 	}
 	if err == nil && !f.closed {
+		stage = "fleet_capacity"
 		_, _, usage, usageErr := f.resourceUsage(entries)
 		err = usageErr
 		if err == nil {
@@ -264,13 +269,16 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 		err = ErrRecoveryRequired
 	}
 	if err == nil {
+		stage = "fleet_runtime"
 		err = f.acquireRuntime()
 	}
 	if err == nil {
+		stage = "fleet_capacity"
 		err = f.rootHistoryAdmission()
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if err == nil {
+		stage = "transition_journal"
 		err = writeExclusive(dir, c.Identity.OperationID+".transition-execution.json", a)
 	}
 	if err == nil {
@@ -296,7 +304,35 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	})
 }
 
+// transitionLaunchVerify is the launch's re-validation, run before the
+// claim, after it and in the boot's before-spawn guard. It tags each refusal
+// with its transition stage (CKP-12), so a refusal from inside the boot still
+// names the transition step; the error and errors.Is are unchanged.
+func transitionLaunchVerify(call context.Context, authorized func() bool, provenance, payload, fence func() error) error {
+	if call.Err() != nil {
+		return checkpointResumeFailure("transition_session", call.Err())
+	}
+	if !authorized() {
+		return checkpointResumeFailure("transition_authority", ErrRecoveryRequired)
+	}
+	if err := provenance(); err != nil {
+		return checkpointResumeFailure("transition_provenance", err)
+	}
+	if err := payload(); err != nil {
+		return checkpointResumeFailure("transition_payload", err)
+	}
+	if err := fence(); err != nil {
+		return checkpointResumeFailure("transition_source_fence", err)
+	}
+	if !authorized() {
+		return checkpointResumeFailure("transition_authority", ErrRecoveryRequired)
+	}
+	return nil
+}
+
 func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, a TransitionExecutionAuthorization, payload *transitionPayloadPins, verify func(bool) error, start func(context.Context, Profile, TransitionResumeCommand, *transitionPayloadPins, func(context.Context) error) (persistentBackend, error)) (out TransitionResumeResult, failure error) {
+	stage := "manager_receipt"
+	defer func() { failure = checkpointResumeFailure(stage, failure) }()
 	e := a.Execution
 	c := e.Request.Command
 	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
@@ -311,14 +347,17 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	// As checkpoint cleanup does, drop the retained exited source session of a
 	// same-helper suspend before the claim: no claim coexists with a session.
 	// If the launch stops earlier, the never-launched terminal accepts it.
+	stage = "manager_source"
 	if err := m.releaseRetainedExitedSourceLocked(c.Manifest, c.ManifestSHA256); err != nil {
 		return out, err
 	}
+	stage = "manager_open"
 	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return out, err
 	}
 	defer store.Close()
+	stage = "manager_claim"
 	_, fresh, err := store.ClaimTransitionResume(call, c.Manifest.CheckpointID, c.ManifestSHA256, c.Proof, c.ResumeIdentity(), c.CurrentCompatibility)
 	if err != nil {
 		return out, err
@@ -326,12 +365,14 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if !fresh {
 		return out, ErrRecoveryRequired
 	}
+	stage = "manager_intent"
 	if err = writeExclusive(dir, c.Identity.OperationID+".transition-resume-intent.json", c); err != nil {
 		return out, err
 	}
 	if err = verify(true); err != nil {
 		return out, err
 	}
+	stage = "backend_start"
 	status := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: c.Identity.OperationID, CommandSHA256: c.SHA256(), ProfileSHA256: profileHash(m.p), NetworkMode: c.Manifest.Source.NetworkMode, RuntimeProfile: cloneRuntimeProfile(&c.Manifest.Resources), RuntimeProfileSHA256: c.Manifest.Resources.SHA256(), State: "resuming", StartedAt: time.Now().UTC()}
 	backend, err := start(call, m.p, c, payload, func(context.Context) error { return verify(true) })
 	if backend != nil {
@@ -363,18 +404,22 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if err != nil {
 		return out, err
 	}
+	stage = "backend_contract"
 	runtime, ok := backend.(persistentCheckpointBackend)
 	if !ok {
 		return out, ErrRecoveryRequired
 	}
+	stage = "manager_inspect"
 	evidence, err := backend.Inspect(call)
 	if err != nil {
 		return out, err
 	}
+	stage = "runtime_identity"
 	identity, err := runtime.CheckpointRuntimeIdentity(call)
 	if err != nil {
 		return out, err
 	}
+	stage = "result_validation"
 	status.State = "running"
 	status.Evidence = evidence
 	status.GuestBootID = evidence.GuestBootID
@@ -382,6 +427,7 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if !out.ValidForExecution(e) {
 		return TransitionResumeResult{}, ErrRecoveryRequired
 	}
+	stage = "resume_receipt"
 	if _, err = store.RecordTransitionRunning(call, c.Manifest.CheckpointID, c.ManifestSHA256, c.ResumeIdentity(), identity); err != nil {
 		return TransitionResumeResult{}, err
 	}

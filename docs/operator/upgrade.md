@@ -285,6 +285,16 @@ report when an older control plane refuses the unrouted path
 upgraded database. The helper's node-local guest console tail lives in
 `/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
 
+Transition resume causes (CKP-12 remainder) need no migration: a transition
+attempt is a `checkpoint_resume_attempts` row, so its cause is stored in the
+same table, with the optional report fields `attempt_kind` and `phase`.
+Helpers, nodes and control planes of either version still interoperate: an
+older helper sends no cause header on a transition refusal (the node logs
+`cause=unavailable`), an older node ignores the header, and a newer node's
+transition report is refused by a #663 control plane (`400`, strict decoding)
+or a REV_S3 one (`403 invalid_origin`) and dropped. Ordinary reports are
+unchanged.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
