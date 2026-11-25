@@ -22,7 +22,8 @@ const resumeFailureReportTimeout = 5 * time.Second
 // The journal event has fixed fields only (opaque IDs, digest, the cause's
 // enums, errno and host-only message); a helper that sent no cause (REV_S3)
 // logs cause=unavailable. Only a valid cause is sent to the CP; a CP without
-// the route (REV_S3) answers 404 and the report is dropped.
+// the route (REV_S3) refuses it (403 invalid_origin) and the report is
+// dropped.
 func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command machines.Command, err error) {
 	if command.CheckpointResume == nil {
 		return
@@ -54,15 +55,26 @@ func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command mach
 	var reply struct {
 		Recorded bool `json:"recorded"`
 	}
-	outcome := "recorded"
+	outcome, status := "recorded", 0
 	if e := c.post(ctx, "/v1/nodes/checkpoints/resume-failure", report, &reply, true); e != nil {
 		outcome = "not_recorded"
-		var status *RequestError
-		if errors.As(e, &status) && status.Status == 404 {
-			outcome = "unsupported"
+		var refused *RequestError
+		if errors.As(e, &refused) {
+			status = refused.Status
+			if status == 404 {
+				outcome = "unsupported"
+			}
 		}
 	} else if !reply.Recorded {
 		outcome = "not_recorded"
+	}
+	// A REV_S3 control plane does not route the path: its browser router
+	// answers 403 invalid_origin (a node request carries no Origin), logged
+	// as not_recorded with status 403. The status tells it apart from a
+	// refusal of this route (403 unauthorized, 409 conflict).
+	if status != 0 {
+		slog.Info("checkpoint_resume_failure_report", "operation_id", command.OperationID, "outcome", outcome, "status", status)
+		return
 	}
 	slog.Info("checkpoint_resume_failure_report", "operation_id", command.OperationID, "outcome", outcome)
 }

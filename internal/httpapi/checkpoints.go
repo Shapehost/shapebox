@@ -274,6 +274,9 @@ func (h *Handler) nodeCheckpointRequest(w http.ResponseWriter, r *http.Request) 
 	if r.URL.Path == "/v1/nodes/checkpoints/resume-failure" {
 		// CKP-12: diagnostic cause of the node's own failed resume attempt.
 		// Recorded only; the answer carries no checkpoint or tenant state.
+		// A valid report encodes to well under 1 KiB (the table CHECK is
+		// 2 KiB); refuse anything larger before decoding.
+		r.Body = http.MaxBytesReader(w, r.Body, 4096)
 		var in machines.CheckpointResumeFailureReport
 		if !decodeFile(w, r, &in) {
 			return true

@@ -277,10 +277,13 @@ Migration `0074` (resume failure causes, register CKP-12) adds the empty
 ordinary resume attempt, written only by the attempt's own node through
 `/v1/nodes/checkpoints/resume-failure`
 ([checkpoint resume diagnostics](../runbooks/checkpoint-resume-diagnostics.md)).
-It changes no row and no lifecycle state. Nodes and helpers of either version
-work with either control plane: an older node never reports, and a newer node
-drops its report when an older control plane answers `404`. An older control
-plane cannot start against the upgraded database.
+It changes no row and no lifecycle state. Causes older than 30 days are
+deleted as new reports arrive. Nodes and helpers of either version work with
+either control plane: an older node never reports, and a newer node drops its
+report when an older control plane refuses the unrouted path
+(`403 invalid_origin`). An older control plane cannot start against the
+upgraded database. The helper's node-local guest console tail lives in
+`/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
 
 ## Rollback limits
 

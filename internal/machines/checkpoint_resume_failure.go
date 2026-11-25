@@ -14,6 +14,15 @@ import (
 
 var resumeFailureDigest = regexp.MustCompile(`^[0-9a-f]{64}$`)
 
+// Retention of checkpoint_resume_failures: causes older than 30 days are
+// deleted, at most checkpointResumeFailurePruneBatch per accepted report.
+// The table therefore holds at most the reports of the last 30 days plus
+// expired rows that later reports have not yet drained.
+const (
+	checkpointResumeFailureRetention  = "720 hours"
+	checkpointResumeFailurePruneBatch = 64
+)
+
 // CheckpointResumeFailureReport is a node's report of the helper's typed cause
 // for one failed ordinary resume attempt (CKP-12). It is diagnostic evidence
 // only: recording it changes no checkpoint, machine, operation, hold or
@@ -42,9 +51,10 @@ type CheckpointResumeFailure struct {
 // RecordCheckpointResumeFailure stores the latest typed failure cause of the
 // node's own resume attempt in checkpoint_resume_failures. The attempt must belong to the authenticated
 // node and checkpoint, carry exactly this resume command and have no resume
-// receipt: a completed resume keeps no failure. A later report of the same
-// attempt replaces the earlier one (a redelivery can fail at another stage);
-// an identical report is a replay.
+// receipt: a completed resume accepts no new failure. A later report of the
+// same attempt replaces the earlier one (a redelivery can fail at another
+// stage); an identical report is a replay. Every accepted report also prunes
+// a bounded batch of expired causes (checkpointResumeFailureRetention).
 func (s *Store) RecordCheckpointResumeFailure(ctx context.Context, leaf *x509.Certificate, input CheckpointResumeFailureReport) (bool, error) {
 	if !input.Valid() {
 		return false, ErrInvalid
@@ -74,6 +84,14 @@ func (s *Store) RecordCheckpointResumeFailure(ctx context.Context, leaf *x509.Ce
 	}
 	if completed {
 		return false, ErrConflict
+	}
+	// Retention: an accepted report first deletes a bounded batch of causes
+	// recorded more than checkpointResumeFailureRetention ago, oldest first,
+	// so expired rows drain faster than reports add them. SKIP LOCKED keeps
+	// concurrent reports from waiting on (or deadlocking over) each other's
+	// batch; a skipped row goes with a later report.
+	if _, e = tx.ExecContext(ctx, `DELETE FROM checkpoint_resume_failures WHERE operation_id IN (SELECT operation_id FROM checkpoint_resume_failures WHERE recorded_at<clock_timestamp()-$1::interval ORDER BY recorded_at,operation_id LIMIT $2 FOR UPDATE SKIP LOCKED)`, checkpointResumeFailureRetention, checkpointResumeFailurePruneBatch); e != nil {
+		return false, e
 	}
 	var old sql.NullString
 	if e = tx.QueryRowContext(ctx, `SELECT report::text FROM checkpoint_resume_failures WHERE operation_id=$1 FOR UPDATE`, input.OperationID).Scan(&old); e != nil && !errors.Is(e, sql.ErrNoRows) {

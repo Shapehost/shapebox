@@ -61,13 +61,20 @@ resume delivery: `checkpoint_id`, `operation_id`, `command_sha256` and either
 sent none (a REV_S3 helper, or a transport failure). It then posts a valid
 cause once to `/v1/nodes/checkpoints/resume-failure` (5-second bound) and logs
 `checkpoint_resume_failure_report` with `outcome` `recorded`, `not_recorded` or
-`unsupported` (a REV_S3 control plane answers `404`). The delivery fails with
-the original error either way; nothing is retried.
+`unsupported` (`404`), plus the HTTP `status` of a refusal. A REV_S3 control
+plane does not route the path: its browser router refuses the Origin-less POST
+with `403 invalid_origin`, logged as `not_recorded` with `status` 403 (this
+control plane's own refusal of the route is `403 unauthorized` or
+`409 conflict`). The delivery fails with the original error either way; nothing
+is retried.
 
 The control plane accepts a report only for the authenticated node's own
 attempt of that checkpoint, with the exact resume-command digest and no resume
-receipt. It keeps the latest report per attempt in `checkpoint_resume_failures`
-(migration 0074, at most 2 KiB); an identical report is a replay. The record
+receipt. The request body is bounded to 4 KiB. It keeps the latest report per
+attempt in `checkpoint_resume_failures` (migration 0074, at most 2 KiB); an
+identical report is a replay. Causes are kept for 30 days: every accepted
+report first deletes up to 64 causes recorded more than 30 days earlier, oldest
+first. The per-node request budget bounds the report rate. The record
 changes no checkpoint, machine, operation, hold or reservation state and is not
 part of any tenant response. Operators read it with SQL, for example
 `SELECT report, recorded_at FROM checkpoint_resume_failures WHERE operation_id='<resume operation>'`.
@@ -99,6 +106,16 @@ enumerate each owner directory exactly and would refuse an unknown file there.
 Tails of deleted owners remain until the bounds prune them; remove
 `/var/lib/agents-cloud-helper/console/<owner>` by hand when an owner's data must
 go sooner.
+
+No installation teardown tool removes `/var/lib/agents-cloud-helper`
+(`m3teardown`, its M5 r4 form, `d03teardown`, and `serviceinstall` neither
+create nor inventory it). The teardowns keep `/var/lib` as a preserved listing
+compared by kind, inode, owner and mode only, so a directory present when the
+plan is taken is left unchanged and never refuses the teardown. One first
+created between plan and apply (the first guest started after the plan) is
+refused as an unexpected new path; take the plan again. Remove
+`/var/lib/agents-cloud-helper` by hand after a teardown when the node's guest
+console data must go.
 
 ## After a failure
 

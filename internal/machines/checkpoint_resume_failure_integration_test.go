@@ -71,6 +71,30 @@ func TestCheckpointResumeFailureCauseRecord(t *testing.T) {
 	if got, _, _ = s.CheckpointResumeFailureCause(ctx, current.OperationID); got.Report != later {
 		t.Fatal("later report not kept", got.Report)
 	}
+	// Retention (#663 review): an accepted report first prunes causes older
+	// than 30 days. A 29-day-old identical cause is still a replay; a
+	// 31-day-old one is deleted and the report is recorded afresh.
+	age := func(days int) float64 {
+		t.Helper()
+		if days > 0 {
+			if _, e := db.ExecContext(ctx, `UPDATE checkpoint_resume_failures SET recorded_at=clock_timestamp()-make_interval(days=>$2) WHERE operation_id=$1`, current.OperationID, days); e != nil {
+				t.Fatal(e)
+			}
+		}
+		var d float64
+		if e := db.QueryRowContext(ctx, `SELECT extract(epoch FROM clock_timestamp()-recorded_at)/86400 FROM checkpoint_resume_failures WHERE operation_id=$1`, current.OperationID).Scan(&d); e != nil {
+			t.Fatal(e)
+		}
+		return d
+	}
+	age(29)
+	if replay, e = s.RecordCheckpointResumeFailure(ctx, cert, later); e != nil || !replay || age(0) < 28 {
+		t.Fatal("unexpired cause pruned", replay, e)
+	}
+	age(31)
+	if replay, e = s.RecordCheckpointResumeFailure(ctx, cert, later); e != nil || replay || age(0) > 1 {
+		t.Fatal("expired cause kept", replay, e)
+	}
 	if snapshot() != before {
 		t.Fatal("diagnostic changed lifecycle state")
 	}
