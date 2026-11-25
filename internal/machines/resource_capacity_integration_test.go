@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -29,9 +30,7 @@ func installResourceEvidence(t *testing.T, db *sql.DB, ctx context.Context, node
 	r.NodeExecutableSHA256 = g.Artifacts.Helper
 	g.HelperSHA256 = g.Artifacts.Helper
 	raw, hash := resourceGenerationBytes(g)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb),generation_sha256=$3 WHERE node_id=$1`, node, string(raw), hash); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, node, qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation}',$2::jsonb)`, Generation: `$3`, Args: []any{string(raw), hash}})
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, node, hash); e != nil {
 		t.Fatal(e)
 	}
@@ -70,9 +69,7 @@ func TestResourceCapacityPinPreservationAndCeilings(t *testing.T) {
 		t.Fatal("empty pin", e)
 	}
 	c.ResourcePolicySHA256 = nil
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{host_generation,resource_envelope}'`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `q.receipt #- '{host_generation,resource_envelope}'`})
 	if e := s.ConfigureCapacity(ctx, "admin", "node-a", c); !errors.Is(e, ErrNoCapacity) {
 		t.Fatal("missing evidence pin downgrade", e)
 	}
@@ -124,9 +121,8 @@ func TestResourceCapacityFreshAdmissionAndConcurrentAccounting(t *testing.T) {
 	if e := s.ConfigureCapacity(ctx, "admin", "node-a", c); !errors.Is(e, ErrConflict) {
 		t.Fatal("usage floor", e)
 	}
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET valid_until=clock_timestamp()-interval '1 second',accepted_at=clock_timestamp()-interval '2 seconds'`); e != nil {
-		t.Fatal(e)
-	}
+	// The node's newest qualification has expired.
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{AcceptedAt: `clock_timestamp()-interval '2 seconds'`, ValidUntil: `clock_timestamp()-interval '1 second'`})
 	if _, _, e := s.Create(ctx, "operator", "project", "stale", template.ID); !errors.Is(e, ErrNoCapacity) {
 		t.Fatal("stale qualification", e)
 	}
@@ -206,9 +202,8 @@ func TestResourceCapacityPublicationAdmissionAndCleanupAfterDrift(t *testing.T) 
 	if e = s.ConfigureCapacity(ctx, "admin", "node-a", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096, ResourcePolicySHA256: &pin}); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{host_generation,resource_envelope}'`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `q.receipt #- '{host_generation,resource_envelope}'`})
+
 	if _, e = s.AuthorizePublication(ctx, cert, p.ID, c.SHA256(), executiongrant.SnapshotExportReadScope, b); !errors.Is(e, ErrNoCapacity) {
 		t.Fatal("fresh read ignored envelope loss", e)
 	}

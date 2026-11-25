@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -38,9 +39,8 @@ func TestRestrictedNetworkQualificationAndCommandBinding(t *testing.T) {
 	setProof := func(proof *hostruntime.NetworkEvidence) {
 		t.Helper()
 		raw, _ := json.Marshal(proof)
-		if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{evidence,network}',$1::jsonb)`, string(raw)); e != nil {
-			t.Fatal(e)
-		}
+		requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{evidence,network}',$2::jsonb)`, Args: []any{string(raw)}})
+
 	}
 	proof := fullNetworkProof()
 	proof.MetadataDenied = false

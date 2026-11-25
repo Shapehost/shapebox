@@ -96,7 +96,7 @@ func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 		return out
 	}
 	before := snapshot()
-	if e = Apply(ctx, db); e != nil {
+	if e = apply(ctx, db, migrationPlan()[:71]); e != nil {
 		t.Fatal("apply 0071", e)
 	}
 	if after := snapshot(); after != before {
@@ -107,11 +107,11 @@ func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualification_tombstones WHERE retirement_key IS NOT NULL),(SELECT attgenerated::text FROM pg_attribute WHERE attrelid='node_qualification_anchors'::regclass AND attname='host_generation_digest'),(SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=71)`).Scan(&ledger, &keyed, &generated, &version, &checksum); e != nil {
 		t.Fatal(e)
 	}
-	if ledger != 0 || keyed != 0 || generated != "" || version != "71" || checksum != SHA256 {
+	if ledger != 0 || keyed != 0 || generated != "" || version != "71" || checksum != Version71SHA256 {
 		t.Fatal("upgraded schema", ledger, keyed, generated, version, checksum)
 	}
 	plan := migrationPlan()
-	if last := plan[len(plan)-1]; last.version != 71 || last.name != "qualification_anchor_retention" || last.checksum != SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != SHA256 || plan[68].checksum != Version69SHA256 || plan[69].checksum != Version70SHA256 || Version != 71 {
+	if last := plan[70]; last.version != 71 || last.name != "qualification_anchor_retention" || last.checksum != Version71SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != Version71SHA256 || plan[68].checksum != Version69SHA256 || plan[69].checksum != Version70SHA256 {
 		t.Fatal("plan entry or SHA256 constant does not match 0071")
 	}
 	if e = Apply(ctx, db); e != nil {
@@ -191,6 +191,13 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 		return fmt.Sprintf(ledgerInsert, generation, hg, receipt, accepted, digest)
 	}
 	exact := ledger("generation_sha256", "receipt->'host_generation'", "receipt_sha256", "accepted_at", "NULL")
+	// retired inserts name, a retired anchor of its own pair (id(4)'s row
+	// under a new generation), retired days ago. It is built retired: 0072
+	// refuses a back-dated retirement by UPDATE.
+	rid := func(name string) string { return fmt.Sprintf("%x", md5sum(name)) }
+	retired := func(name string, days int) func(*sql.Tx) error {
+		return exec(fmt.Sprintf(`INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until,retired_at,retirement_key) SELECT md5('%[1]s'),node_id,md5('%[1]s-key'),epoch,encode(sha256(convert_to('%[1]s','UTF8')),'hex'),issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until,clock_timestamp()-interval '%[2]d days',repeat('1',32) FROM node_qualifications WHERE id=$1`, name, days), id(4))
+	}
 	for name, tc := range map[string]struct {
 		stmts      []func(*sql.Tx) error
 		constraint string
@@ -212,19 +219,19 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 			exec(`INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until FROM node_qualifications WHERE id=$1`, id(3)),
 		}, "node_qualification_anchor_removed"},
 		"retired_under_7_days": {[]func(*sql.Tx) error{
-			exec(`UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '6 days',retirement_key=repeat('1',32) WHERE id=$1`, id(4)),
-			exec(compactLedgerSQL, id(4)),
-			exec(compactTombstoneSQL, id(4)),
+			retired("retired6", 6),
+			exec(compactLedgerSQL, rid("retired6")),
+			exec(compactTombstoneSQL, rid("retired6")),
 		}, "node_qualification_tombstone_required"},
 		"retired_tombstone_without_key": {[]func(*sql.Tx) error{
-			exec(`UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '8 days',retirement_key=repeat('1',32) WHERE id=$1`, id(4)),
-			exec(compactLedgerSQL, id(4)),
-			exec(`WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at FROM d`, id(4)),
+			retired("retired8", 8),
+			exec(compactLedgerSQL, rid("retired8")),
+			exec(`WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at FROM d`, rid("retired8")),
 		}, "node_qualification_tombstone_retirement_pair"},
 		"retired_tombstone_other_key": {[]func(*sql.Tx) error{
-			exec(`UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '8 days',retirement_key=repeat('1',32) WHERE id=$1`, id(4)),
-			exec(compactLedgerSQL, id(4)),
-			exec(`WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,repeat('2',32) FROM d`, id(4)),
+			retired("retired8", 8),
+			exec(compactLedgerSQL, rid("retired8")),
+			exec(`WITH d AS (DELETE FROM node_qualifications WHERE id=$1 RETURNING *) INSERT INTO node_qualification_tombstones(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,retirement_key) SELECT id,node_id,request_key,epoch,generation_sha256,receipt_sha256,issued_at,expires_at,accepted_at,valid_until,retired_at,repeat('2',32) FROM d`, rid("retired8")),
 		}, "node_qualification_tombstone_required"},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -239,9 +246,9 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 	// -> A): the delete trigger matches the pair by jsonb equality, never by
 	// digest or challenge ID.
 	if e := inTx(
-		exec(`UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '8 days',retirement_key=repeat('1',32) WHERE id=$1`, id(5)),
-		exec(compactLedgerSQL, id(5)),
-		exec(compactTombstoneSQL, id(5)),
+		retired("retired8", 8),
+		exec(compactLedgerSQL, rid("retired8")),
+		exec(compactTombstoneSQL, rid("retired8")),
 	); e != nil {
 		t.Fatal("retired anchor over 7 days old refused", e)
 	}
@@ -289,7 +296,7 @@ func TestQualificationAnchorLedgerGuards(t *testing.T) {
 		}
 	}
 	var ledgerRows, live int
-	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualifications)`).Scan(&ledgerRows, &live); e != nil || ledgerRows != 2 || live != 101-2 {
+	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualifications)`).Scan(&ledgerRows, &live); e != nil || ledgerRows != 2 || live != 101-1 {
 		t.Fatal("guards changed rows", ledgerRows, live, e)
 	}
 }

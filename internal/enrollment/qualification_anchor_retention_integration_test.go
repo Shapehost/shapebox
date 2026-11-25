@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -51,6 +52,12 @@ func newAnchorNode(t *testing.T, d time.Duration) *retentionNode {
 // pair. It returns their IDs oldest first.
 func seedAnchors(r *retentionNode, n int, base uint64, boot, tag string, ago time.Duration) []string {
 	r.t.Helper()
+	return seedAnchorsEvery(r, n, base, boot, tag, ago, 867*time.Second)
+}
+
+// seedAnchorsEvery is seedAnchors with rows issued every apart.
+func seedAnchorsEvery(r *retentionNode, n int, base uint64, boot, tag string, ago, every time.Duration) []string {
+	r.t.Helper()
 	ids := make([]string, n)
 	gens := make([]string, n)
 	hgs := make([]string, n)
@@ -62,8 +69,9 @@ func seedAnchors(r *retentionNode, n int, base uint64, boot, tag string, ago tim
 	}
 	rows, e := r.db.QueryContext(r.ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until)
  SELECT x.id,$1,md5(x.id||'key'),$2,x.g,t,t+interval '5 minutes',encode(sha256(convert_to(x.id,'UTF8')),'hex'),jsonb_build_object('host_generation',x.hg::jsonb),t+interval '16 seconds',t+interval '15 minutes 16 seconds'
- FROM unnest($3::text[],$4::text[],$5::text[]) WITH ORDINALITY x(id,g,hg,i), LATERAL (SELECT clock_timestamp()-$6::double precision*interval '1 second'-($7-x.i)*interval '867 seconds' AS t) tt
- RETURNING generation_sha256||'|'||(receipt->'host_generation')::text`, r.node, r.epoch, ids, gens, hgs, ago.Seconds(), n)
+ FROM unnest($3::text[],$4::text[],$5::text[]) WITH ORDINALITY x(id,g,hg,i), LATERAL (SELECT clock_timestamp()-$6::double precision*interval '1 second'-($7-x.i)*$8::double precision*interval '1 second' AS t) tt
+ RETURNING generation_sha256||'|'||(receipt->'host_generation')::text`, r.node, r.epoch, ids, gens, hgs, ago.Seconds(), n, every.Seconds())
+
 	if e != nil {
 		r.t.Fatal(e)
 	}
@@ -237,12 +245,9 @@ func TestQualificationAnchorFullAndRateLimitedHeals(t *testing.T) {
 	r := newAnchorNode(t, 5*time.Minute)
 	ctx, db := r.ctx, r.db
 	seedAnchors(r, 1024-QualificationDailyChallenges, 1, bootID(2), "full-old", 26*time.Hour+256*867*time.Second)
-	// 256 anchors of the crash loop, all within the last 24 h.
-	for i, id := range seedAnchors(r, QualificationDailyChallenges, 5000, bootID(2), "full-loop", time.Minute) {
-		if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=clock_timestamp()-$2::double precision*interval '1 second',expires_at=clock_timestamp()-$2::double precision*interval '1 second'+interval '5 minutes',accepted_at=clock_timestamp()-$2::double precision*interval '1 second'+interval '16 seconds',valid_until=clock_timestamp()-$2::double precision*interval '1 second'+interval '15 minutes 16 seconds' WHERE id=$1`, id, float64(QualificationDailyChallenges-i)*330+60); e != nil {
-			t.Fatal(e)
-		}
-	}
+	// 256 anchors of the crash loop, all within the last 24 h: one every
+	// 330 s, the newest 390 s ago.
+	seedAnchorsEvery(r, QualificationDailyChallenges, 5000, bootID(2), "full-loop", 390*time.Second, 330*time.Second)
 	if live, _ := counts(t, ctx, db, r.node); live != 1024 {
 		t.Fatal("seed", live)
 	}
@@ -296,8 +301,9 @@ func TestQualificationAnchorPruneSharesOneVictimList(t *testing.T) {
 				return e
 			}
 		case "anchors":
-			// young[0] crosses the 24-h boundary now.
-			_, e := tx.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=issued_at-interval '2 hours',expires_at=expires_at-interval '2 hours',accepted_at=accepted_at-interval '2 hours',valid_until=valid_until-interval '2 hours' WHERE id=$1`, young[0])
+			// young[0] crosses the 24-h boundary now: two hours pass for
+			// it inside the prune's transaction.
+			_, e := qualificationtest.Age(ctx, tx, 2*time.Hour, `id=$2`, young[0])
 			return e
 		}
 		return nil
@@ -396,15 +402,9 @@ func TestQualificationAnchorABAConflict(t *testing.T) {
 	aDigest := retentionDigest(a)
 	first := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, aDigest, aJSON, 1, "aba-first", 5*24*time.Hour)
 	seedAnchors(r, 1, 50, bootID(5), "aba-b", 4*24*time.Hour)
-	second := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, aDigest, aJSON, 1, "aba-second", 3*24*time.Hour)
 	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 40, "aba-keep")
-	// The first A row is superseded by the second, so only the second is
-	// A's anchor today; compact the first by hand as an earlier release
-	// would have, once the second did not exist: here, by making it the
-	// anchor (the second is not yet accepted).
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET accepted_at=NULL,valid_until=NULL,receipt=NULL,receipt_sha256=NULL WHERE id=$1`, second[0]); e != nil {
-		t.Fatal(e)
-	}
+	// Compact the first A row by hand, as an earlier challenge did while it
+	// was A's anchor, before the second A row existed.
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
 		t.Fatal(e)
@@ -418,10 +418,8 @@ func TestQualificationAnchorABAConflict(t *testing.T) {
 	if e = tx.Commit(); e != nil {
 		t.Fatal("first compaction", e)
 	}
-	// Now the second A row is accepted (A again, after B).
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET accepted_at=issued_at+interval '16 seconds',valid_until=issued_at+interval '15 minutes 16 seconds',receipt=jsonb_build_object('host_generation',$2::jsonb),receipt_sha256=repeat('9',64) WHERE id=$1`, second[0], aJSON); e != nil {
-		t.Fatal(e)
-	}
+	// Then the second A row (A again, after B), accepted three days ago.
+	second := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, aDigest, aJSON, 1, "aba-second", 3*24*time.Hour)
 	r.challenge()
 	tombs := r.tombstones()
 	if !tombs[second[0]] {
@@ -513,17 +511,12 @@ func TestQualificationAnchorRetiredAcceptedCompacted(t *testing.T) {
 func TestQualificationAnchorWithoutHostGenerationStaysLive(t *testing.T) {
 	r := newAnchorNode(t, 3*time.Minute)
 	ctx, db := r.ctx, r.db
-	legacy := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, strings.Repeat("7", 64), hostGenerationJSON(t, r.gen), 2, "nohg", 72*time.Hour)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt-'host_generation' WHERE id=ANY($1::text[])`, legacy); e != nil {
-		t.Fatal(e)
-	}
+	legacy := seedQualificationRows(t, ctx, db, r.node, r.epoch, strings.Repeat("7", 64), hostGenerationJSON(t, r.gen), 2, "nohg", 72*time.Hour, qualificationSeed{receipt: `jsonb_build_object('host_generation',$4::jsonb)-'host_generation'`})
 	// Two rows of one pair whose host_generation object has no boot_id: the
 	// older is superseded and may go, the newer is the pair's anchor and
 	// stays (the ledger CHECK needs a boot_id).
-	noBoot := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, strings.Repeat("6", 64), hostGenerationJSON(t, r.gen), 2, "noboot", 70*time.Hour)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation')-'boot_id') WHERE id=ANY($1::text[])`, noBoot); e != nil {
-		t.Fatal(e)
-	}
+	noBoot := seedQualificationRows(t, ctx, db, r.node, r.epoch, strings.Repeat("6", 64), hostGenerationJSON(t, r.gen), 2, "noboot", 70*time.Hour, qualificationSeed{receipt: `jsonb_build_object('host_generation',$4::jsonb-'boot_id')`})
+
 	seedAnchors(r, 10, 1, bootID(11), "nohg-anchors", 48*time.Hour)
 	seedQualificationsEnding(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 40, "nohg-keep", time.Hour)
 	r.challenge()

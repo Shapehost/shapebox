@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -210,9 +211,8 @@ func TestPublicationCollectionUnreportedReassignmentDoesNotStarveCollector(t *te
 	// node-b gets the fleet-owner qualification profile node-a has, and
 	// capacity; node-a is briefly unschedulable so the next machine lands on
 	// node-b.
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64))) WHERE node_id='node-b'`); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-b", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,profile_sha256}',to_jsonb(repeat('7',64)))`})
+
 	if e := s.ConfigureCapacity(ctx, "admin", "node-b", Capacity{VCPUs: 4, MemoryMiB: 4096, DiskMiB: 4096}); e != nil {
 		t.Fatal(e)
 	}
