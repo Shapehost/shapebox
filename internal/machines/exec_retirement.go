@@ -88,9 +88,18 @@ func (s *Store) NextExecRetirement(ctx context.Context, leaf *x509.Certificate) 
 	if !errors.Is(e, sql.ErrNoRows) {
 		return nil, e
 	}
+	// A node whose last heartbeat carried no generation (an older agent, or
+	// auto-qualification without a complete profile) has a NULL
+	// reported_generation. No source command can match it, so there is
+	// nothing to retire; scanning the NULL into a string answered 503, and
+	// the node agent's ReconcileExec stopped there before it delivered any
+	// saved guest exec result (#661 review).
 	var generation string
-	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1`, node).Scan(&generation); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT COALESCE(reported_generation,'') FROM nodes WHERE id=$1`, node).Scan(&generation); e != nil {
 		return nil, e
+	}
+	if generation == "" {
+		return nil, tx.Commit()
 	}
 	floor := execidentity.Floor(time.Now(), 0)
 	rows, e := tx.QueryContext(ctx, `SELECT id,command_sha256,start_operation_id,request_window_unix,expires_at,result_sha256,status,project_id,machine_id,completion FROM machine_execs WHERE node_id=$1 AND request_window_unix>0 AND request_window_unix<=$2 AND private_until<=clock_timestamp() AND completion IS NOT NULL AND status='completed' AND helper_retirement_eligible AND EXISTS(SELECT 1 FROM machines m WHERE m.id=machine_execs.machine_id AND m.node_id=machine_execs.node_id AND m.desired_state='running' AND m.observed_state='running') ORDER BY id LIMIT 1024`, node, floor)
@@ -211,6 +220,17 @@ func (s *Store) execRetirementTx(ctx context.Context, leaf *x509.Certificate, c 
 		// SEC-61 rule): authenticate refuses that one below.
 		return fail(nodeRecord(e))
 	}
+	// Unlocked pre-check (the checkpointNode rule of the SEC-05 review): a
+	// certificate that is not the named node's current identity is refused
+	// before the project's guest-exec lock and the node's retirement lock, so
+	// another node or a never-enrolled certificate naming a real retirement
+	// never holds them (SEC-64 residual, #661 review). It refuses a subset of
+	// what authenticate refuses below; authenticate still locks and re-checks.
+	if resolved, err := resolveNode(ctx, tx, leaf); err != nil {
+		return fail(err)
+	} else if resolved != c.NodeID {
+		return fail(ErrUnauthorized)
+	}
 	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
 		return fail(e)
 	}
@@ -242,8 +262,9 @@ func (s *Store) AuthorizeExecRetirement(ctx context.Context, leaf *x509.Certific
 	if s.signer == nil || r.Receipt != nil {
 		return zero, ErrConflict
 	}
+	// A NULL generation matches no command (#661 review): a conflict, not 503.
 	var generation string
-	if e = tx.QueryRowContext(ctx, `SELECT reported_generation FROM nodes WHERE id=$1`, c.NodeID).Scan(&generation); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT COALESCE(reported_generation,'') FROM nodes WHERE id=$1`, c.NodeID).Scan(&generation); e != nil {
 		return zero, e
 	}
 	if generation != c.NodeGenerationSHA256 {
