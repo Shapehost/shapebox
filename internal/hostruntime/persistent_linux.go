@@ -283,6 +283,9 @@ func startPersistentSessionGuardedBoot(ctx context.Context, p Profile, id, comma
 	}
 
 	stage = "runtime_spawn"
+	// CKP-12: keep a durable, bounded, escaped console tail of this runtime.
+	// Set before the spawn, so no copy goroutine observes the field change.
+	s.serial.tail = openConsoleTail(p.Workspace, id)
 	e = startGuardedPersistentCommand(ctx, s.command, beforeSpawn)
 	cgFile.Close()
 	if e != nil {
