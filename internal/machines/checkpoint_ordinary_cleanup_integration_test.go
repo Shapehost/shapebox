@@ -20,7 +20,15 @@ func TestOrdinaryResumeCleanupExplicitRepair(t *testing.T) { testOrdinarySourceC
 func TestOrdinaryResumeCleanupEarlierTerminalSupersedesRepair(t *testing.T) {
 	testOrdinarySourceCleanup(t, "earlier")
 }
+
+// CKP-18: a receipt completed inside its grant is decided by that receipt even
+// when it reaches the CP after the grant expired; replay returns the recorded
+// result and a later, different receipt cannot replace it.
+func TestOrdinaryResumeCleanupLateReceiptAfterGrantExpiry(t *testing.T) {
+	testOrdinarySourceCleanup(t, "late")
+}
 func testOrdinarySourceCleanup(t *testing.T, mode string) {
+	repairing := mode == "repair" || mode == "earlier"
 	s, db, _, cert, start, _ := execStoreFixture(t)
 	ctx := ordinaryDrainContext(t)
 	prior := warmCleanupCycle(t, s, ctx, cert, start, "predecessor")
@@ -34,7 +42,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	}
 	var retiredID string
 	var retiredRelease []byte
-	if mode == "" {
+	if !repairing {
 		target := priorResult.Command.Manifest.CheckpointID
 		next, nextReceipt := collectionResumeAttempt(t, s, ctx, cert, prior, "retained-predecessor", &priorResult)
 		if _, _, e := s.CompleteResume(ctx, cert, nextReceipt); e != nil {
@@ -213,15 +221,32 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	cx.HelperSHA256 = cleanup.Command.HelperSHA256
 	cx.ObservedAt = cq.IssuedAt
 	cp := hostruntime.OrdinaryResumeCleanupPreparation{Version: 1, CommandSHA256: cleanup.Command.SHA256(), RequestSHA256: cq.SHA256(), SessionID: strings.Repeat("bc", 16), PlanSHA256: strings.Repeat("d", 64), RemainingInventorySHA256: strings.Repeat("e", 64), Executor: cx, Amounts: cleanup.Amounts, PreparedAt: cq.IssuedAt, ExpiresAt: cq.ExpiresAt}
+	if mode == "late" {
+		// A short preparation bounds the single execution grant, so the
+		// receipt below is delivered after that grant expired.
+		var dbNow time.Time
+		if err = db.QueryRowContext(ctx, `SELECT clock_timestamp()`).Scan(&dbNow); err != nil {
+			t.Fatal(err)
+		}
+		cp.ExpiresAt = dbNow.UTC().Add(1500 * time.Millisecond)
+	}
 	ce := hostruntime.OrdinaryResumeCleanupExecution{Command: cleanup.Command, Preparation: cp}
 	cg, err := s.AuthorizeOrdinaryResumeCleanup(ctx, cert, ce)
 	if err != nil {
 		t.Fatal("cleanup authorize", err)
 	}
 	cr := hostruntime.OrdinaryResumeCleanupResult{Version: 1, Command: cleanup.Command, Preparation: cp, ExecutionSHA256: ce.SHA256(), PlanSHA256: cp.PlanSHA256, ChainSHA256: cleanup.Command.ChainSHA256, CheckpointArtifactsRemoved: true, SourceCopiesRemoved: true, OriginalOwnerRemoved: true, Removed: cleanup.Amounts, CompletedAt: cg.Payload.IssuedAt}
+	if mode == "late" {
+		if !cg.Payload.ExpiresAt.Equal(cp.ExpiresAt) {
+			t.Fatal("late fixture grant not bounded by preparation", cg.Payload.ExpiresAt, cp.ExpiresAt)
+		}
+		// Completed 1 ns before the grant expired, like the 24.8 ms margin in
+		// the retained d03 report.
+		cr.CompletedAt = cg.Payload.ExpiresAt.Add(-time.Nanosecond)
+	}
 	var repair OrdinaryCleanupRepairOperation
 	var repairedExecution hostruntime.OrdinaryResumeCleanupExecution
-	if mode != "" {
+	if repairing {
 		repair, _, err = s.RepairOrdinaryResumeCleanup(ctx, "admin", execProject, current.MachineID, "cleanup-repair", OrdinaryCleanupRepairAdmission{CleanupOperationID: cleanup.Command.OperationID, PriorExecutionSHA256: ce.SHA256()})
 		if err != nil {
 			t.Fatal("cleanup repair admission", err)
@@ -262,7 +287,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	if _, err = db.ExecContext(ctx, `DELETE FROM project_memberships WHERE project_id=$1 AND user_id='admin'`, execProject); err != nil {
 		t.Fatal(err)
 	}
-	if mode == "" {
+	if !repairing {
 		_, err = s.AuthorizeOrdinaryResumeCleanup(ctx, cert, ce)
 	} else {
 		_, err = s.AuthorizeOrdinaryCleanupRepair(ctx, cert, repairedExecution)
@@ -271,11 +296,44 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 		t.Fatal("revoked new cleanup", err)
 	}
 
+	if mode == "late" {
+		for {
+			var expired bool
+			if err = db.QueryRowContext(ctx, `SELECT clock_timestamp() > $1`, cg.Payload.ExpiresAt).Scan(&expired); err != nil {
+				t.Fatal(err)
+			}
+			if expired {
+				break
+			}
+			time.Sleep(50 * time.Millisecond)
+		}
+		atDeadline := cr
+		atDeadline.CompletedAt = cg.Payload.ExpiresAt
+		if _, _, err = s.CompleteOrdinaryResumeCleanup(ctx, cert, atDeadline); err == nil {
+			t.Fatal("receipt stamped at grant expiry accepted")
+		}
+	}
+
 	if _, replayed, err = s.CompleteOrdinaryResumeCleanup(ctx, cert, cr); err != nil || replayed {
 		t.Fatal("cleanup receipt after revocation", err)
 	}
 	if _, replayed, err = s.CompleteOrdinaryResumeCleanup(ctx, cert, cr); err != nil || !replayed {
 		t.Fatal("cleanup lost ack", err)
+	}
+	if mode == "late" {
+		late := cr
+		late.CompletedAt = cg.Payload.IssuedAt
+		if got, _, e := s.CompleteOrdinaryResumeCleanup(ctx, cert, late); !errors.Is(e, ErrConflict) || got.SHA256() == late.SHA256() {
+			t.Fatal("late different receipt replaced durable result", e)
+		}
+		var stored []byte
+		if err = db.QueryRowContext(ctx, `SELECT result FROM checkpoint_ordinary_resume_cleanups WHERE operation_id=$1`, cleanup.Command.OperationID).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		var recorded hostruntime.OrdinaryResumeCleanupResult
+		if err = json.Unmarshal(stored, &recorded); err != nil || recorded.SHA256() != cr.SHA256() {
+			t.Fatal("durable cleanup result changed", err)
+		}
 	}
 	if err = db.QueryRowContext(ctx, `SELECT released_at IS NOT NULL AND compute_released_at IS NOT NULL AND disk_released_at IS NOT NULL FROM machine_reservations WHERE machine_id=$1`, current.MachineID).Scan(&released); err != nil || !released {
 		t.Fatal("machine exact final release", err)
@@ -294,7 +352,7 @@ func testOrdinarySourceCleanup(t *testing.T, mode string) {
 	if err = db.QueryRowContext(ctx, `SELECT desired_state,observed_state FROM machines WHERE id=$1`, current.MachineID).Scan(&desired, &observed); err != nil || desired != "deleted" || observed != "deleted" {
 		t.Fatal("cleanup final state", desired, observed, err)
 	}
-	if mode != "" {
+	if repairing {
 		var outcome, status string
 		if err = db.QueryRowContext(ctx, `SELECT r.outcome,o.status FROM checkpoint_ordinary_cleanup_repairs r JOIN operations o ON o.id=r.repair_id WHERE r.repair_id=$1`, repair.Repair.OperationID).Scan(&outcome, &status); err != nil {
 			t.Fatal(err)

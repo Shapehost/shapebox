@@ -92,36 +92,40 @@ func (c *Client) flushOrdinaryResumeCleanup(ctx context.Context, s checkpointSta
 		return errors.New("ordinary cleanup helper unavailable")
 	}
 	save := func() error { return c.saveCheckpoint(s) }
-	if state.Result == nil {
+	// adopt records the helper's durable receipt. The receipt, not the order
+	// in which a response or deadline arrives, decides the cleanup outcome, and
+	// it must match an execution this journal recorded.
+	adopt := func() (bool, error) {
 		if runtime.OrdinaryResumeCleanupLookup == nil {
-			return errors.New("ordinary cleanup lookup unavailable")
+			return false, errors.New("ordinary cleanup lookup unavailable")
 		}
 		result, found, err := runtime.OrdinaryResumeCleanupLookup(ctx, socket, q)
-		if err != nil {
-			return err
+		if err != nil || !found {
+			return false, err
 		}
-		if found {
-			if state.ExecutionIntent || len(state.PriorPreparations) > 0 {
-				accepted := state.ExecutionIntent && (hostruntime.OrdinaryResumeCleanupExecution{Command: q, Preparation: *state.Preparation}).AcceptsResult(result)
-				for _, p := range state.PriorPreparations {
-					prior := hostruntime.OrdinaryResumeCleanupExecution{Command: q, Preparation: p}
-					accepted = accepted || prior.AcceptsResult(result)
-				}
-				if !accepted && !state.SelectedRepair.IsZero() {
-					accepted = result.ExecutionSHA256 == state.SelectedRepair.PriorExecutionSHA256 && result.ValidFor(q)
-				}
-				if !accepted {
-					return errors.New("lookup differs from recorded cleanup execution history")
-				}
+		if state.ExecutionIntent || len(state.PriorPreparations) > 0 {
+			accepted := state.ExecutionIntent && (hostruntime.OrdinaryResumeCleanupExecution{Command: q, Preparation: *state.Preparation}).AcceptsResult(result)
+			for _, p := range state.PriorPreparations {
+				prior := hostruntime.OrdinaryResumeCleanupExecution{Command: q, Preparation: p}
+				accepted = accepted || prior.AcceptsResult(result)
 			}
-			if !result.ValidFor(q) || state.RemoteResultSHA256 != "" && result.SHA256() != state.RemoteResultSHA256 {
-				return errors.New("invalid ordinary cleanup lookup")
+			if !accepted && !state.SelectedRepair.IsZero() {
+				accepted = result.ExecutionSHA256 == state.SelectedRepair.PriorExecutionSHA256 && result.ValidFor(q)
 			}
-			s.Intent = true
-			state.Result = &result
-			if err = save(); err != nil {
-				return err
+			if !accepted {
+				return false, errors.New("lookup differs from recorded cleanup execution history")
 			}
+		}
+		if !result.ValidFor(q) || state.RemoteResultSHA256 != "" && result.SHA256() != state.RemoteResultSHA256 {
+			return false, errors.New("invalid ordinary cleanup lookup")
+		}
+		s.Intent = true
+		state.Result = &result
+		return true, save()
+	}
+	if state.Result == nil {
+		if _, err := adopt(); err != nil {
+			return err
 		}
 	}
 	authority := func(g executiongrant.Grant, scope, hash string, limit time.Duration) bool {
@@ -188,14 +192,25 @@ func (c *Client) flushOrdinaryResumeCleanup(ctx context.Context, s checkpointSta
 		}
 		result, err := runtime.OrdinaryResumeCleanupExecute(ctx, socket, execution, response.Grant)
 		if err != nil {
-			return err
-		}
-		if !execution.AcceptsResult(result) || result.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
-			return errors.New("invalid ordinary cleanup execution receipt")
-		}
-		state.Result = &result
-		if err = save(); err != nil {
-			return err
+			// CKP-18: a refused, late or lost response does not decide the
+			// outcome. The helper serializes lookup after execution, so one
+			// lookup now returns the durable receipt if the cleanup committed.
+			// Without one the intent stays uncertain and is never re-executed.
+			found, lookupErr := adopt()
+			if lookupErr != nil {
+				return errors.Join(err, lookupErr)
+			}
+			if !found {
+				return err
+			}
+		} else {
+			if !execution.AcceptsResult(result) || result.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
+				return errors.New("invalid ordinary cleanup execution receipt")
+			}
+			state.Result = &result
+			if err = save(); err != nil {
+				return err
+			}
 		}
 	}
 	var ack struct {
