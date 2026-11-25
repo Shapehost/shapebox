@@ -172,6 +172,12 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	exec(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) SELECT $1,id,project_id,machine_id,node_id,$3,'{}' FROM machine_checkpoints WHERE id=$2`, retirement.Resume.Identity.OperationID, checkpoint, issuer)
 	exec(`INSERT INTO checkpoint_resume_retirements(operation_id,resume_operation_id,checkpoint_id,issuer_id,command) VALUES($1,$2,$3,$4,$5)`, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, marshal(retirement))
 	exec(`INSERT INTO checkpoint_resume_disposals(operation_id,retirement_operation_id,resume_operation_id,checkpoint_id,issuer_id,reservation_kind,copy_disk_mib,command) VALUES($1,$2,$3,$4,$5,'attempt_additional',$6,$7)`, resumeDisposal.OperationID, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, resumeDisposal.CopyBudgetMiB(), marshal(resumeDisposal))
+	// A completed cold recovery of the checkpoint. Its command and receipt
+	// are placeholders: every cold route binds the checkpoint's node before
+	// it parses them, so the victim is refused after that binding.
+	cold := authzHex(t)
+	op(cold, "checkpoint.cold-recovery")
+	exec(`INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,receipt,source_disk_mib) SELECT $1,id,project_id,machine_id,node_id,$3,'{}','{}',256 FROM machine_checkpoints WHERE id=$2`, cold, checkpoint, issuer)
 	exec(`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES($1,$2,$3,$4)`, x.observation.ChallengeID, resumeOp, issuer, marshal(x.observation))
 
 	hash := func() string { return authzHex(t) + authzHex(t) }
@@ -188,6 +194,7 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"transition-observation":          x.observation.ChallengeID,
 		"resume-retirement":               retirement.OperationID,
 		"resume-disposal":                 resumeDisposal.OperationID,
+		"cold":                            cold,
 	} {
 		x.victim[name] = authzNodeValues{id, hash()}
 	}

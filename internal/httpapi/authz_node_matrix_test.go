@@ -112,6 +112,7 @@ var authzNodeResources = map[string]string{
 	"transition-observation":          "the transition's pending ownership observation challenge",
 	"resume-retirement":               "that checkpoint's ordinary resume retirement",
 	"resume-disposal":                 "the pending disposal of that retirement's copy",
+	"cold":                            "a completed cold recovery of that checkpoint (placeholder command and receipt, refused after the node binding)",
 
 	// Records in the state the route accepts (SEC-63).
 	"snapshot-delete": "a deleting snapshot's pending delete operation and command hash",
@@ -210,8 +211,8 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/publications/collection-page", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","attempt":1,"index":0}`, Resource: "publication", Reach: reachUnseeded},
 	{Path: "/v1/nodes/publications/collection-progress", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","attempt":1,"progress":{}}`, Resource: "publication", Reach: reachReceipt},
 	{Path: "/v1/nodes/publications/collection-complete", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","report":{}}`, Resource: "publication", Reach: reachReceipt},
-	{Path: "/v1/nodes/publication-restores/authorize", Body: `{"operation_id":"{id}","command_sha256":"{sha}","scope":"linux_publication_restore_begin"}`, Resource: "unseeded", Reach: reachUnseeded},
-	{Path: "/v1/nodes/publication-restores/abort-get", Body: bodyOp, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/publication-restores/authorize", Body: `{"operation_id":"{id}","command_sha256":"{sha}","scope":"linux_publication_restore_begin"}`, Resource: "start"},
+	{Path: "/v1/nodes/publication-restores/abort-get", Body: bodyOp, Resource: "start"},
 	{Path: "/v1/nodes/publication-restores/abort-drain", Body: `{"abort":{}}`, Resource: "unseeded", Reach: reachReceipt},
 	{Path: "/v1/nodes/publication-restores/abort-authorize", Body: `{"abort":{}}`, Resource: "unseeded", Reach: reachReceipt},
 	{Path: "/v1/nodes/publication-restores/abort-complete", Body: `{"receipt":{}}`, Resource: "unseeded", Reach: reachReceipt},
@@ -247,13 +248,13 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},
 	// Cold recovery (checkpoint_cold.go).
 	{Path: "/v1/nodes/checkpoints/cold-next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/checkpoints/cold-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-authorize", Body: bodyOp, Resource: "cold"},
 	{Path: "/v1/nodes/checkpoints/cold-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/cold-disposal-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-disposal-authorize", Body: bodyOp, Resource: "cold"},
 	{Path: "/v1/nodes/checkpoints/cold-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/cold-launch-recovery-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-launch-recovery-authorize", Body: bodyOp, Resource: "cold"},
 	{Path: "/v1/nodes/checkpoints/cold-launch-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-authorize", Body: bodyOp, Resource: "cold"},
 	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	// Resume disposal and retirement.
 	{Path: "/v1/nodes/checkpoints/resume-disposal-next", Body: authzEmpty},
