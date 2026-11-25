@@ -42,10 +42,11 @@ type authzNodeRoute struct {
 	// Receipt names the host execution or receipt the body carries
 	// (authzNodeReceipts); Body is then "{receipt}". The receipt is valid
 	// for the command it embeds, so the store's self-consistency check
-	// passes and the request reaches the record lookup. It names the
-	// victim's records by the fixed identifiers of internal/transitiontest,
-	// so its unknown-record probe is the same body sent before the fixture
-	// seeds those records (SEC-63).
+	// passes and the request reaches the record lookup. A receipt built from
+	// the variant's {id} (exec, file) is probed like any row; one that names
+	// the victim's records by the fixed identifiers of internal/transitiontest
+	// is probed unknown with the same body sent before the fixture seeds
+	// those records (SEC-63).
 	Receipt string
 }
 
@@ -140,6 +141,8 @@ var authzNodeReceipts = map[string]string{
 	"resume-retirement-result":                  "the resume retirement's receipt",
 	"resume-disposal-execution":                 "the retirement copy disposal's execution",
 	"resume-disposal-result":                    "the retirement copy disposal's receipt",
+	"exec-result":                               "the victim exec's command and a completed result",
+	"file-result":                               "the victim file's command and a completed result",
 }
 
 var authzNodeRoutes = []authzNodeRoute{
@@ -151,7 +154,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/commands/authorize-stop", Body: bodyOp, Resource: "start"},
 	{Path: "/v1/nodes/commands/stopped", Body: `{stop}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/authorize-delete", Body: bodyOp, Resource: "start"},
-	{Path: "/v1/nodes/commands/deleted", Body: `{"receipt":{}}`, Resource: "start", Reach: reachReceipt},
+	{Path: "/v1/nodes/commands/deleted", Body: `{"receipt":{"version":1,"scope":"persistent_linux_delete","original_operation_id":"{id}","command_sha256":"{sha}","delete_operation_id":"{key}","profile_sha256":"{gen}","deleted_at":"2026-01-01T00:00:00Z","runtime_stopped":true,"disks_removed":true}}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/observe", Body: `{observation}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/lifecycle-priority", Body: `{"after":""}`, Reach: reachIdle},
 	// Heartbeat, rotation and qualification (nodes.go, qualification_provenance.go).
@@ -177,7 +180,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	// Guest exec, exec jobs and files.
 	{Path: "/v1/nodes/exec/next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec-pending"},
-	{Path: "/v1/nodes/exec/complete", Body: `{"command":{},"result":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec/complete", Body: `{receipt}`, Resource: "exec", Receipt: "exec-result"},
 	{Path: "/v1/nodes/exec/retirement-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/exec/retirement-authorize", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
 	{Path: "/v1/nodes/exec/retirement-complete", Body: `{"command":{},"receipt":{}}`, Resource: "exec", Reach: reachReceipt},
@@ -187,7 +190,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/exec-jobs/report", Body: `{"job_id":"{id}","command_sha256":"{sha}","observation":{}}`, Resource: "exec-job"},
 	{Path: "/v1/nodes/files/next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/files/authorize", Body: `{"file_id":"{id}","command_sha256":"{sha}"}`, Resource: "file"},
-	{Path: "/v1/nodes/files/complete", Body: `{"command":{},"result":{}}`, Resource: "file", Reach: reachReceipt},
+	{Path: "/v1/nodes/files/complete", Body: `{receipt}`, Resource: "file", Receipt: "file-result"},
 	// Snapshots.
 	{Path: "/v1/nodes/snapshots/next", Body: authzEmpty},
 	{Path: "/v1/nodes/snapshots/authorize", Body: bodyOp, Resource: "snapshot-delete"},

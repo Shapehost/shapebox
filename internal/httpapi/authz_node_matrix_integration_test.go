@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
@@ -47,6 +49,10 @@ type authzNodeMatrix struct {
 	// receiptGhost is the other node's answer to each receipt row sent
 	// before the victim's records of that row exist (SEC-63).
 	receiptGhost map[string]authzResult
+	// execCommand and fileCommand are the victim's fixture guest exec and
+	// file commands (exec and file receipts).
+	execCommand guestexec.Command
+	fileCommand guestfile.Command
 }
 
 // authzLeaf returns a self-signed leaf; the matrix presents it as a
@@ -146,7 +152,7 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	x.observation = transitiontest.Observation(time.Now().UTC())
 	x.receiptGhost = map[string]authzResult{}
 	for _, r := range authzNodeRoutes {
-		if r.Receipt != "" {
+		if r.Receipt != "" && !authzNodeVariantReceipts[r.Receipt] {
 			x.receiptGhost[r.Path] = f.do(t, x.request(t, r, x.attacker, false))
 		}
 	}
@@ -183,7 +189,7 @@ func (x *authzNodeMatrix) body(t *testing.T, r authzNodeRoute, v authzNodeValues
 	x.seq++
 	receipt := ""
 	if r.Receipt != "" {
-		receipt = x.receipt(t, r.Receipt)
+		receipt = x.receipt(t, r.Receipt, v)
 	}
 	return strings.NewReplacer("{receipt}", receipt,
 		"{id}", v.id, "{sha}", v.sha, "{key}", authzHex(t), "{seq}", strconv.Itoa(1000+x.seq), "{gen}", strings.Repeat("d", 64),
@@ -263,7 +269,7 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			}
 			real := f.do(t, x.request(t, r, x.attacker, false))
 			ghost := f.do(t, x.request(t, r, x.attacker, true))
-			if r.Receipt != "" {
+			if r.Receipt != "" && !authzNodeVariantReceipts[r.Receipt] {
 				ghost = x.receiptGhost[r.Path]
 			}
 			counts["cross-node"] += 2

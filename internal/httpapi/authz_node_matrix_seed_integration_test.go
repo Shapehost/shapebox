@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
 	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
@@ -17,53 +18,76 @@ import (
 // valid for the command it embeds (internal/transitiontest), so the store's
 // self-consistency check passes and the request reaches the lookup of the
 // record that command names (SEC-63).
-var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix) any{
-	"transition-resume-execution":   func(*authzNodeMatrix) any { return transitiontest.ResumeExecution() },
-	"transition-resume-result":      func(*authzNodeMatrix) any { return transitiontest.ResumeResult() },
-	"transition-terminal-execution": func(*authzNodeMatrix) any { return transitiontest.TerminalExecution() },
-	"transition-terminal-result":    func(*authzNodeMatrix) any { return transitiontest.TerminalResult() },
-	"transition-disposal-execution": func(*authzNodeMatrix) any { return transitiontest.DisposalExecution() },
-	"transition-disposal-result":    func(*authzNodeMatrix) any { return transitiontest.DisposalResult() },
-	"transition-ambiguous-execution": func(*authzNodeMatrix) any {
+var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeValues) any{
+	"transition-resume-execution":   func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeExecution() },
+	"transition-resume-result":      func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeResult() },
+	"transition-terminal-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.TerminalExecution() },
+	"transition-terminal-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.TerminalResult() },
+	"transition-disposal-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.DisposalExecution() },
+	"transition-disposal-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.DisposalResult() },
+	"transition-ambiguous-execution": func(*authzNodeMatrix, authzNodeValues) any {
 		e, _, _ := transitiontest.Ambiguous()
 		return e
 	},
-	"transition-ambiguous-result": func(*authzNodeMatrix) any {
+	"transition-ambiguous-result": func(*authzNodeMatrix, authzNodeValues) any {
 		_, r, _ := transitiontest.Ambiguous()
 		return r
 	},
-	"transition-ambiguous-disposal-execution":   func(*authzNodeMatrix) any { return transitiontest.AmbiguousDisposalExecution() },
-	"transition-ambiguous-disposal-result":      func(*authzNodeMatrix) any { return transitiontest.AmbiguousDisposalResult() },
-	"transition-predecessor-disposal-execution": func(*authzNodeMatrix) any { return transitiontest.PredecessorDisposalExecution() },
-	"transition-predecessor-disposal-result":    func(*authzNodeMatrix) any { return transitiontest.PredecessorDisposalResult() },
-	"transition-cleanup-result": func(*authzNodeMatrix) any {
+	"transition-ambiguous-disposal-execution":   func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.AmbiguousDisposalExecution() },
+	"transition-ambiguous-disposal-result":      func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.AmbiguousDisposalResult() },
+	"transition-predecessor-disposal-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.PredecessorDisposalExecution() },
+	"transition-predecessor-disposal-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.PredecessorDisposalResult() },
+	"transition-cleanup-result": func(*authzNodeMatrix, authzNodeValues) any {
 		_, r := transitiontest.TransitionCleanup()
 		return r
 	},
-	"transition-collect-result": func(*authzNodeMatrix) any {
+	"transition-collect-result": func(*authzNodeMatrix, authzNodeValues) any {
 		_, r := transitiontest.Collect()
 		return r
 	},
-	"transition-observation-result": func(x *authzNodeMatrix) any {
+	"transition-observation-result": func(x *authzNodeMatrix, _ authzNodeValues) any {
 		return transitiontest.ObservationResult(x.observation, x.f.signer, x.observation.IssuedAt.Add(time.Second))
 	},
-	"resume-retirement-execution": func(*authzNodeMatrix) any { return transitiontest.ResumeRetirementExecution() },
-	"resume-retirement-result":    func(*authzNodeMatrix) any { return transitiontest.ResumeRetirementResult() },
-	"resume-disposal-execution": func(*authzNodeMatrix) any {
+	"resume-retirement-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementExecution() },
+	"resume-retirement-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementResult() },
+	"resume-disposal-execution": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.ResumeDisposalExecution(admissiontest.ResumeDisposal())
 	},
-	"resume-disposal-result": func(*authzNodeMatrix) any {
+	"resume-disposal-result": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.ResumeDisposalResult(admissiontest.ResumeDisposal())
+	},
+	// The victim's guest exec and file commands under the variant's
+	// identifier, with a completed result.
+	"exec-result": func(x *authzNodeMatrix, v authzNodeValues) any {
+		c := x.execCommand
+		c.ExecID = v.id
+		hash, _ := c.SHA256()
+		code := 0
+		at := c.IssuedAt.Add(time.Second)
+		return map[string]any{"command": c, "result": guestexec.Result{Version: 1, ExecID: c.ExecID, CommandSHA256: hash, Status: "completed", ExitCode: &code, StartedAt: at, CompletedAt: at}}
+	},
+	"file-result": func(x *authzNodeMatrix, v authzNodeValues) any {
+		c := x.fileCommand
+		c.FileID = v.id
+		hash, _ := c.SHA256()
+		data := []byte("matrix")
+		at := c.IssuedAt.Add(time.Second)
+		return map[string]any{"command": c, "result": guestfile.Result{Version: 1, FileID: c.FileID, CommandSHA256: hash, Status: "completed", Size: len(data), ContentSHA256: guestfile.ContentHash(data), Data: data, StartedAt: at, CompletedAt: at}}
 	},
 }
 
-func (x *authzNodeMatrix) receipt(t *testing.T, name string) string {
+// authzNodeVariantReceipts are built per variant from {id}, so their unknown
+// probe is the receipt under a fresh identifier. Every other receipt names
+// the fixtures' fixed identifiers and is probed before they are seeded.
+var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true}
+
+func (x *authzNodeMatrix) receipt(t *testing.T, name string, v authzNodeValues) string {
 	t.Helper()
 	build, ok := authzNodeReceiptBuilders[name]
 	if !ok {
 		t.Fatal("no builder for receipt", name)
 	}
-	raw, e := json.Marshal(build(x))
+	raw, e := json.Marshal(build(x, v))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -230,6 +254,11 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	var c guestexec.Command
 	if e := json.Unmarshal(rawExec, &c); e != nil {
 		t.Fatal(e)
+	}
+	x.execCommand = c
+	var rawFile []byte
+	if e := db.QueryRowContext(ctx, `SELECT command_private FROM machine_files WHERE id=$1 AND node_id='node-a'`, f.resources["file"]).Scan(&rawFile); e != nil || json.Unmarshal(rawFile, &x.fileCommand) != nil {
+		t.Fatal("fixture file command", e)
 	}
 	shift := time.Since(c.IssuedAt)
 	c.ExecID, c.IssuedAt, c.ExpiresAt = authzHex(t), c.IssuedAt.Add(shift), c.ExpiresAt.Add(shift)
