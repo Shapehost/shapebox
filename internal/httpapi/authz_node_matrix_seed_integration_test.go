@@ -4,12 +4,14 @@ package httpapi
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/guestexec"
 	"github.com/ccycv/agents-cloud/internal/guestfile"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
 	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
 )
@@ -99,6 +101,12 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 	"ordinary-cleanup-repair-execution": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.OrdinaryCleanupRepairExecution(authzOrdinaryResume())
 	},
+	// A guest exec helper retirement of the victim's start operation under
+	// the variant's owner operation, with its receipt.
+	"exec-retirement": func(x *authzNodeMatrix, v authzNodeValues) any {
+		c, r := authzExecRetirement(x.command.NodeGeneration, v.id)
+		return map[string]any{"command": c, "receipt": r}
+	},
 	// The victim's guest exec and file commands under the variant's
 	// identifier, with a completed result.
 	"exec-result": func(x *authzNodeMatrix, v authzNodeValues) any {
@@ -122,7 +130,16 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 // authzNodeVariantReceipts are built per variant from {id}, so their unknown
 // probe is the receipt under a fresh identifier. Every other receipt names
 // the fixtures' fixed identifiers and is probed before they are seeded.
-var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true}
+var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true}
+
+// authzExecRetirement is a one-entry exec helper retirement of the owner
+// operation on the victim node and its receipt.
+func authzExecRetirement(generation, owner string) (guestexec.RetirementCommand, guestexec.RetirementReceipt) {
+	window := int64(1767225600)
+	c := guestexec.RetirementCommand{Version: 1, RetirementID: strings.Repeat("e1", 16), OwnerOperationID: owner, NodeID: "node-a", NodeGenerationSHA256: generation, Sequence: 1, RejectThroughUnix: window, Entries: []guestexec.RetirementEntry{{ExecID: strings.Repeat("e2", 16), CommandSHA256: strings.Repeat("a", 64), StartOperationID: owner, RequestWindowUnix: window - 60, ExpiresAt: time.Unix(window, 0).UTC(), ResultSHA256: strings.Repeat("b", 64), Status: "completed"}}}
+	hash, _ := c.SHA256()
+	return c, guestexec.RetirementReceipt{RetiredCount: 1, Version: 1, RetirementID: c.RetirementID, CommandSHA256: hash, OwnerOperationID: owner, Sequence: 1, RejectThroughUnix: window, CompletedAt: time.Unix(window, 0).UTC()}
+}
 
 // authzOrdinaryResume is the fixtures' ordinary resume bound to its machine
 // command, as the CP issues it.
@@ -354,5 +371,16 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	}
 	exec(`INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) SELECT $2,project_id,machine_id,requester_user_id,'matrix-pending-exec',request_sha256,node_id,start_operation_id,assignment_id,$3,$4,$5,$5::timestamptz+interval '15 minutes',$6,request_window_unix FROM machine_execs WHERE id=$1`, f.resources["exec"], c.ExecID, hash, c.IssuedAt, c.ExpiresAt, string(encoded))
 	x.victim["exec-pending"] = authzNodeValues{c.ExecID, hash}
+
+	// An acknowledged exec helper retirement of the victim's start operation
+	// (acknowledged, so it holds no lifecycle authority over the machine).
+	start := x.victim["start"].id
+	retirement, receipt := authzExecRetirement(x.command.NodeGeneration, start)
+	if retirement.Validate() != nil || receipt.ValidateFor(retirement) != nil {
+		t.Fatal("exec retirement fixture")
+	}
+	completions := []machines.ExecCompletion{{ExecID: retirement.Entries[0].ExecID, CommandSHA256: retirement.Entries[0].CommandSHA256, ResultSHA256: retirement.Entries[0].ResultSHA256, ReceivedAt: time.Unix(retirement.RejectThroughUnix, 0).UTC()}}
+	exec(`INSERT INTO exec_helper_retirements(owner_operation_id,node_id,project_id,machine_id,sequence,command,completions,receipt,acknowledged) VALUES($1,'node-a',$2,$3,1,$4,$5,$6,true)`, start, f.projectA, f.machine, marshal(retirement), marshal(completions), marshal(receipt))
+	x.victim["exec-retirement"] = authzNodeValues{start, x.victim["start"].sha}
 	x.markers = append(x.markers, snapshot, remove.OperationID, c.ExecID)
 }

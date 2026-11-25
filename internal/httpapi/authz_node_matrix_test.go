@@ -123,6 +123,7 @@ var authzNodeResources = map[string]string{
 	// Records in the state the route accepts (SEC-63).
 	"snapshot-delete": "a deleting snapshot's pending delete operation and command hash",
 	"exec-pending":    "a pending guest exec inside its window and its command hash",
+	"exec-retirement": "an acknowledged exec helper retirement of the start operation",
 }
 
 // authzNodeReceipts are the receipts a row can carry. Each is built by the
@@ -160,6 +161,7 @@ var authzNodeReceipts = map[string]string{
 	"ordinary-recovery-repair-result":           "the recovery repair's receipt",
 	"ordinary-disposal-repair-execution":        "the disposal executed under its repair",
 	"ordinary-cleanup-repair-execution":         "the cleanup executed under its repair",
+	"exec-retirement":                           "a helper retirement command of the variant's owner operation and its receipt",
 	"exec-result":                               "the victim exec's command and a completed result",
 	"file-result":                               "the victim file's command and a completed result",
 }
@@ -201,9 +203,9 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec-pending"},
 	{Path: "/v1/nodes/exec/complete", Body: `{receipt}`, Resource: "exec", Receipt: "exec-result"},
 	{Path: "/v1/nodes/exec/retirement-next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/exec/retirement-authorize", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
-	{Path: "/v1/nodes/exec/retirement-complete", Body: `{"command":{},"receipt":{}}`, Resource: "exec", Reach: reachReceipt},
-	{Path: "/v1/nodes/exec/retirement-ack", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec/retirement-authorize", Body: `{receipt}`, Resource: "exec-retirement", Receipt: "exec-retirement"},
+	{Path: "/v1/nodes/exec/retirement-complete", Body: `{receipt}`, Resource: "exec-retirement", Receipt: "exec-retirement"},
+	{Path: "/v1/nodes/exec/retirement-ack", Body: `{receipt}`, Resource: "exec-retirement", Receipt: "exec-retirement"},
 	{Path: "/v1/nodes/exec-jobs/next", Body: authzEmpty},
 	{Path: "/v1/nodes/exec-jobs/authorize", Body: `{"job_id":"{id}","command_sha256":"{sha}","action":"start"}`, Resource: "exec-job"},
 	{Path: "/v1/nodes/exec-jobs/report", Body: `{"job_id":"{id}","command_sha256":"{sha}","observation":{}}`, Resource: "exec-job"},

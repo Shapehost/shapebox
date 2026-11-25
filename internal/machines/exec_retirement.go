@@ -207,7 +207,9 @@ func (s *Store) execRetirementTx(ctx context.Context, leaf *x509.Certificate, c 
 	fail := func(err error) (*sql.Tx, ExecRetirement, error) { tx.Rollback(); return nil, r, err }
 	var project string
 	if e = tx.QueryRowContext(ctx, `SELECT project_id FROM exec_helper_retirements WHERE owner_operation_id=$1 AND node_id=$2`, c.OwnerOperationID, c.NodeID).Scan(&project); e != nil {
-		return fail(e)
+		// An unknown retirement answers like another node's (SEC-64, the
+		// SEC-61 rule): authenticate refuses that one below.
+		return fail(nodeRecord(e))
 	}
 	if e = execLock(ctx, tx, "guest-exec-project:"+project); e != nil {
 		return fail(e)
