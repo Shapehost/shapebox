@@ -74,7 +74,32 @@ func TestDrainVerifierAcceptsEveryFleetRouteRetirementMidpoint(t *testing.T) {
 			case "T2", "not_terminal":
 				write(copyPath, route)
 			case "foreign_owner":
-				route["owner"] = strings.Repeat("c", 32)
+				// The foreign owner is a drained owner that holds the same
+				// terminal, so only the directory's owner binding refuses.
+				foreign := strings.Repeat("c", 32)
+				if e = os.MkdirAll(filepath.Join(fleet, foreign, "persistent"), 0700); e != nil {
+					t.Fatal(e)
+				}
+				for _, id := range []string{foreign, op} {
+					raw, e := os.ReadFile(filepath.Join(persistent, id+".stopped.json"))
+					if id == foreign {
+						raw, e = os.ReadFile(filepath.Join(persistent, owner+".stopped.json"))
+						var s hostruntime.PersistentStatus
+						if e == nil {
+							e = json.Unmarshal(raw, &s)
+						}
+						s.OperationID = foreign
+						raw, _ = json.Marshal(s)
+					}
+					if e != nil {
+						t.Fatal(e)
+					}
+					if e = os.WriteFile(filepath.Join(fleet, foreign, "persistent", id+".stopped.json"), raw, 0600); e != nil {
+						t.Fatal(e)
+					}
+				}
+				write(filepath.Join(fleet, foreign+".json"), map[string]any{"version": 1, "owner": foreign, "operation_id": foreign, "command_sha256": sha})
+				route["owner"] = foreign
 				write(copyPath, route)
 			case "renamed":
 				write(filepath.Join(retired, strings.Repeat("e", 32)+".json"), route)

@@ -77,7 +77,9 @@ func retireFleetRoutes(ctx context.Context, fleetDir string, victims []fleetRout
 	}
 	defer unix.Close(fleetfd)
 	// Every live route still holds the bytes it was selected with: nothing
-	// is copied from a route that changed.
+	// is copied from a route that changed. A victim without its live route
+	// is a replay after step 2 and must already have its copy: a route that
+	// vanished by any other path is never resurrected as a retired copy.
 	for _, v := range victims {
 		raw, present, err := readRouteAt(fleetfd, v.OperationID+".json")
 		if err != nil {
@@ -85,6 +87,11 @@ func retireFleetRoutes(ctx context.Context, fleetDir string, victims []fleetRout
 		}
 		if present && !bytes.Equal(raw, v.Raw) {
 			return ErrRecoveryRequired
+		}
+		if !present {
+			if err = retiredCopyPresent(fleetfd, v); err != nil {
+				return err
+			}
 		}
 	}
 	if err = ctx.Err(); err != nil {
@@ -163,6 +170,35 @@ func retireFleetRouteCopies(fleetfd int, owner string, victims []fleetRouteVicti
 		}
 	}
 	return durableSyncDir(dirfd, "fleet-route-retire:"+owner+"/"+fleetRetiredRouteFamily)
+}
+
+// retiredCopyPresent requires v's retired copy to exist with v's exact bytes
+// (T2 replay). It never creates the directory.
+func retiredCopyPresent(fleetfd int, v fleetRouteVictim) error {
+	ownerfd, err := unix.Openat(fleetfd, v.Owner, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return ErrRecoveryRequired
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(ownerfd)
+	dirfd, err := unix.Openat(ownerfd, fleetRetiredRouteFamily, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if err == unix.ENOENT {
+		return ErrRecoveryRequired
+	}
+	if err != nil {
+		return err
+	}
+	defer unix.Close(dirfd)
+	existing, present, err := readRouteAt(dirfd, v.OperationID+".json")
+	if err != nil {
+		return err
+	}
+	if !present || !bytes.Equal(existing, v.Raw) {
+		return ErrRecoveryRequired
+	}
+	return nil
 }
 
 // linkRetiredRouteCopy publishes exactly raw under name: no partial copy is

@@ -236,7 +236,7 @@ func TestRetainedPeerRefusesOnlyARetiredRoute(t *testing.T) {
 // by the witness reader, and so by a class A writer, which writes nothing.
 func TestFleetRetiredRouteDamageFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	for _, kind := range []string{"bytes-differ-T1", "owner-route-copy", "foreign-owner", "renamed", "mode", "directory-mode", "not-a-route", "foreign-uid", "runtime-identity", "network-mode"} {
+	for _, kind := range []string{"bytes-differ-T1", "owner-route-copy", "foreign-owner", "renamed", "mode", "directory-mode", "directory-uid", "not-a-route", "foreign-uid", "runtime-identity", "network-mode"} {
 		t.Run(kind, func(t *testing.T) {
 			x := newFleetRetentionFixture(t)
 			f := x.f
@@ -283,6 +283,10 @@ func TestFleetRetiredRouteDamageFailsClosed(t *testing.T) {
 				}
 			case "directory-mode":
 				if err := os.Chmod(filepath.Dir(copyPath), 0755); err != nil {
+					t.Fatal(err)
+				}
+			case "directory-uid":
+				if err := os.Chown(filepath.Dir(copyPath), 12345, 12345); err != nil {
 					t.Fatal(err)
 				}
 			case "not-a-route":
@@ -421,6 +425,33 @@ func TestRetireFleetRoutesRefusesChangedOrInvalidVictims(t *testing.T) {
 	if _, err := os.Lstat(filepath.Join(f.dir, x.a, fleetRetiredRouteFamily)); !os.IsNotExist(err) {
 		t.Fatal("canceled retirement wrote", err)
 	}
+	// A victim whose live route vanished without a copy (not a T2 replay)
+	// is never resurrected as a retired copy, with or without the
+	// directory, and the other victims are left untouched.
+	gone := x.victims(t, x.a2)
+	both := append(append([]fleetRouteVictim(nil), v...), gone...)
+	if err := os.Remove(filepath.Join(f.dir, x.a2+".json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, withDir := range []bool{false, true} {
+		if withDir {
+			if err := os.Mkdir(filepath.Join(f.dir, x.a, fleetRetiredRouteFamily), 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := retireFleetRoutes(ctx, f.dir, both); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("vanished route retired", withDir, err)
+		}
+		if _, err := os.Lstat(fleetRetiredRoutePath(f.dir, x.a, x.a2)); !os.IsNotExist(err) {
+			t.Fatal("vanished route resurrected as a copy", err)
+		}
+		if _, err := os.Lstat(fleetRetiredRoutePath(f.dir, x.a, x.a1)); !os.IsNotExist(err) {
+			t.Fatal("refused retirement copied another victim", err)
+		}
+		if !fleetRouteExists(t, f, x.a1) {
+			t.Fatal("refused retirement unlinked another victim")
+		}
+	}
 }
 
 // TestRetireFleetRoutesCopiesExactBytes: the copy is the live route's bytes,
@@ -464,6 +495,8 @@ func TestRootHistoryBudgetRefusesNewLaunches(t *testing.T) {
 	if err := f.rootHistoryAdmission(); err != nil {
 		t.Fatal("empty root refused", err)
 	}
+	replay := fleetTestRoute(t, f, strings.Repeat("8", 32), strings.Repeat("8", 32))
+	fleetTestTerminal(t, f.managers[replay.Owner], replay, true)
 	// The budget is 90% of the inventory's 16,384-entry bound
 	// (docs/fleet-route-retention.md §8 item 4).
 	if rootHistoryBudget != 14745 {
@@ -504,6 +537,11 @@ func TestRootHistoryBudgetRefusesNewLaunches(t *testing.T) {
 	}
 	if fleetRouteExists(t, f, id) {
 		t.Fatal("refused start wrote a route")
+	}
+	// A replay of an existing route is not a new launch: at the budget it
+	// still returns the owner's record.
+	if got, err := f.StartProfile(ctx, replay.OperationID, replay.CommandSHA256, replay.NetworkMode, replay.RuntimeProfile); err != nil || got.State != "stopped" {
+		t.Fatal("replay refused at the root history budget", got.State, err)
 	}
 	occupancy, err := f.FleetRouteOccupancy()
 	if err != nil || occupancy.BudgetRefusals != 1 || occupancy.RootEntries < rootHistoryBudget || occupancy.RootBudget != rootHistoryBudget {
@@ -692,5 +730,83 @@ func TestFleetRouteRetireReportsEveryOperation(t *testing.T) {
 	}
 	if strings.Join(ops, "\n") != strings.Join(want, "\n") {
 		t.Fatalf("seam sequence\n%s\nwant\n%s", strings.Join(ops, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// TestCheckpointPrelaunchRetiredAliasBindsLikeLive pins R5: a retired warm
+// alias of the resume operation binds the prelaunch check exactly as a live
+// alias does, so a copy that is not this command's alias is a conflict.
+func TestCheckpointPrelaunchRetiredAliasBindsLikeLive(t *testing.T) {
+	ctx := context.Background()
+	x := newFleetRetentionFixture(t)
+	f := x.f
+	resume := strings.Repeat("7", 32)
+	var c ResumeCommand
+	c.Manifest.Source.StartOperationID = x.a
+	c.Manifest.Source.StartCommandSHA256 = x.routes[x.a].CommandSHA256
+	c.Manifest.Source.DiskOwnerOperationID = x.a
+	c.Identity.OperationID = resume
+	// Without any alias the check passes the witness.
+	if _, done, _, err := f.checkpointPrelaunchManager(ctx, c); errors.Is(err, ErrProfileConflict) {
+		t.Fatal("prelaunch without an alias conflicted", err)
+	} else if done != nil {
+		done()
+	}
+	alias := x.routes[x.a]
+	alias.OperationID = resume
+	alias.CommandSHA256 = strings.Repeat("9", 64)
+	if c.SHA256() == alias.CommandSHA256 {
+		t.Fatal("fixture alias is the command's own")
+	}
+	raw, err := json.Marshal(alias)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = os.Mkdir(filepath.Join(f.dir, x.a, fleetRetiredRouteFamily), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(fleetRetiredRoutePath(f.dir, x.a, resume), raw, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, done, _, err := f.checkpointPrelaunchManager(ctx, c); !errors.Is(err, ErrProfileConflict) {
+		if done != nil {
+			done()
+		}
+		t.Fatal("retired alias of another command accepted", err)
+	}
+	if fleetRouteExists(t, f, resume) {
+		t.Fatal("prelaunch routed a retired alias")
+	}
+}
+
+// TestRetiredRestrictedRouteWithPoolRecordsRefuses pins K8 in the inventory:
+// a retired restricted route is accepted only once the shared pool holds no
+// record of it; an isolated route has no pool records to check.
+func TestRetiredRestrictedRouteWithPoolRecordsRefuses(t *testing.T) {
+	owner, id, base := strings.Repeat("a", 32), strings.Repeat("b", 32), strings.Repeat("c", 64)
+	for _, tc := range []struct {
+		mode string
+		pool bool
+		ok   bool
+	}{{"restricted_ipv4_egress", false, true}, {"restricted_ipv4_egress", true, false}, {"isolated_no_nic", true, true}} {
+		route := fleetEntry{Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("d", 64), ProfileSHA256: base, RuntimeUID: 200000, RuntimeGID: 300000, NetworkMode: tc.mode}
+		raw, err := json.Marshal(route)
+		if err != nil {
+			t.Fatal(err)
+		}
+		name := "fleet/" + owner + "/" + fleetRetiredRouteFamily + "/" + id + ".json"
+		s := &recoveryInventorySnapshot{files: map[string]*recoveryInventoryFile{name: {node: RecoveryGraphNode{Path: name, Mode: 0600}, raw: raw}}}
+		if tc.pool {
+			pool := "persistent-network/" + id + ".active.json"
+			s.files[pool] = &recoveryInventoryFile{node: RecoveryGraphNode{Path: pool, Mode: 0600}, raw: []byte("{}")}
+		}
+		routes := map[string]RecoveryFleetRoute{}
+		err = s.consumeRetiredRoutes(map[string]RecoveryOwnerClaim{owner: {OwnerOperationID: owner}}, base, routes)
+		if (err == nil) != tc.ok {
+			t.Fatalf("%s pool=%v: %v", tc.mode, tc.pool, err)
+		}
+		if tc.ok && (s.routePath(id) != name || routes[id].OperationID != id) {
+			t.Fatal("retired route is not the Route node", s.routePath(id))
+		}
 	}
 }

@@ -676,9 +676,18 @@ like #592 §3.6's per-caller recovery table.
   `FleetRouteOccupancy` reports live routes, owners, retired routes, fleet
   entries, root entries, the budget and refusals. Edges are projected by the
   entry count. `TestRebootInventoryRetiredRouteStates` checks edges <= entries
-  on its fixtures.
+  on its fixtures. The walk lists at most budget + 1 names per directory. A
+  missing root fails closed, but a subdirectory that an owner's disposal
+  removes during the walk counts as empty, so a concurrent cleanup never
+  fails another owner's launch. The budget does not project the 8 MiB
+  canonical graph bound (CKP-19); release N+1's long-run test must measure
+  it, since a T2 node's path is 48 bytes longer than a live route's.
 - The steps of §3.1 (`retireFleetRoutes`, `fleet_route_retire_linux.go`)
-  ship with no product caller (`TestFleetRouteRetirementHasNoProductCaller`).
+  ship with no product caller (`TestFleetRouteRetirementHasNoProductCaller`
+  refuses any reference to a step, call or function value, outside the step
+  that runs it). A victim whose live route is absent must already hold its
+  exact copy (a T2 replay); otherwise the call refuses before step 1, so a
+  route removed by another path is never resurrected as a retired copy.
   They have `fleet-route-retire` rows in the power-loss, I/O-error and
   process-death matrices, so release N's readers are pinned against every
   state the release N+1 writer can leave.

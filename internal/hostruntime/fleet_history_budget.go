@@ -1,6 +1,9 @@
 package hostruntime
 
 import (
+	"errors"
+	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 )
@@ -38,12 +41,29 @@ type fleetRouteRetentionState struct {
 
 // rootHistoryEntries counts every name below root, as the reboot inventory
 // walks it: directories and every other object, never following a symlink.
-// It stops once the count passes limit.
+// It stops once the count passes limit, and never lists more names of one
+// directory than that.
+//
+// The walk runs under f.mu while owner managers keep working: a disposal or
+// cleanup may remove a subdirectory between its listing and its walk. A
+// subdirectory that no longer exists holds no entries, so it counts as
+// listed; any other error, and a missing root, fails closed.
 func rootHistoryEntries(root string, limit int) (int, error) {
 	count := 0
 	var walk func(dir string) error
 	walk = func(dir string) error {
-		names, err := os.ReadDir(dir)
+		d, err := os.Open(dir)
+		if err != nil {
+			if dir != root && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
+			return err
+		}
+		names, err := d.ReadDir(limit - count + 1)
+		d.Close()
+		if err == io.EOF {
+			err = nil
+		}
 		if err != nil {
 			return err
 		}

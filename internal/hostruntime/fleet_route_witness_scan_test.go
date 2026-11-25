@@ -329,13 +329,68 @@ func TestRebootRoutePathLiteralsAreListed(t *testing.T) {
 // (docs/fleet-route-retention.md §6). The steps are reachable only from tests
 // until the next release adds victim selection and the renewal pass.
 func TestFleetRouteRetirementHasNoProductCaller(t *testing.T) {
+	// Each step may be named only by the step that runs it; any other
+	// reference, a call or a function value, in any non-test file (also in
+	// fleet_route_retire_linux.go itself) is a product path to it.
+	steps := map[string]string{
+		"retireFleetRoutes":      "",
+		"retireFleetRouteCopies": "retireFleetRoutes",
+		"linkRetiredRouteCopy":   "retireFleetRouteCopies",
+	}
+	declared := map[string]bool{}
 	for _, h := range hostruntimeFuncs(t) {
-		calls := scanCalls(h.fn)
-		if h.file == "fleet_route_retire_linux.go" {
+		if _, ok := steps[h.fn.Name.Name]; ok && h.fn.Recv == nil {
+			if h.file != "fleet_route_retire_linux.go" {
+				t.Errorf("retirement step %s declared in %s", h.fn.Name.Name, h.file)
+			}
+			declared[h.fn.Name.Name] = true
+		}
+		ast.Inspect(h.fn.Body, func(n ast.Node) bool {
+			var name string
+			switch v := n.(type) {
+			case *ast.Ident:
+				name = v.Name
+			case *ast.SelectorExpr:
+				name = v.Sel.Name
+			default:
+				return true
+			}
+			if caller, ok := steps[name]; ok && (caller == "" || h.fn.Name.Name != caller || h.fn.Recv != nil) {
+				t.Errorf("%s %s references the route retirement step %s: release N retires nothing", h.file, h.fn.Name.Name, name)
+			}
+			return true
+		})
+	}
+	for name := range steps {
+		if !declared[name] {
+			t.Errorf("retirement step %s not found (guard is stale)", name)
+		}
+	}
+	// Package-level declarations (var hooks, tables) cannot hold a step.
+	fset := token.NewFileSet()
+	files, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
 			continue
 		}
-		if calls["retireFleetRoutes"] || calls["retireFleetRouteCopies"] || calls["linkRetiredRouteCopy"] {
-			t.Errorf("%s %s calls the route retirement steps: release N retires nothing", h.file, h.fn.Name.Name)
+		f, err := parser.ParseFile(fset, file, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range f.Decls {
+			if g, ok := d.(*ast.GenDecl); ok {
+				ast.Inspect(g, func(n ast.Node) bool {
+					if id, ok := n.(*ast.Ident); ok {
+						if _, step := steps[id.Name]; step {
+							t.Errorf("%s: package-level reference to the route retirement step %s", file, id.Name)
+						}
+					}
+					return true
+				})
+			}
 		}
 	}
 }
