@@ -524,6 +524,19 @@ func TestTenantNetworkPruneRelocatesThenRemovesDeadAllocations(t *testing.T) {
 		if pruned, err := tenantNetworkTombstoned(x.root, id); err != nil || !pruned {
 			t.Fatalf("%s: setup guard does not see the tombstone: %v %v", id, pruned, err)
 		}
+		// Setup itself refuses the ID at its guard, before any kernel call.
+		n, err := NewPersistentNetwork(x.root, id, "ac-persistent-"+id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		calls := 0
+		n.net.executor = func(context.Context, string, string, ...string) ([]byte, error) {
+			calls++
+			return nil, errors.New("no kernel in this test")
+		}
+		if err = n.Setup(context.Background(), 1000); !errors.Is(err, ErrRecoveryRequired) || !strings.Contains(err.Error(), "pruned-allocation") || calls != 0 {
+			t.Fatalf("%s: setup of a pruned allocation: %v (%d kernel calls)", id, err, calls)
+		}
 	}
 	o := result.Occupancy
 	want := TenantNetworkKept{Newest: 16 + 2, Restore: 1, Recent: 1, NoTerminal: 1, ByteMismatch: 1, BaseShaped: 1, OwnerFenced: 1}
@@ -647,6 +660,23 @@ func TestTenantNetworkPruneRefusesEachMissingEvidence(t *testing.T) {
 		// D4: an owner checkpoint activity.
 		"checkpoint_activity": {func(t *testing.T, c *tenantPruneCase) {
 			c.x.f.checkpointActivities = map[string]*fleetCheckpointActivity{c.x.owner[c.victims[1]]: {}}
+		}, nil},
+		// D4: a paired snapshot of the owner's disks that is not ready yet
+		// (the rule snapshotOwnerPending applies).
+		"snapshot_pending": {func(t *testing.T, c *tenantPruneCase) {
+			r := snapshotTestRecord()
+			r.Command.DiskOwnerOperationID = c.x.owner[c.victims[1]]
+			r.Manifest.Command = r.Command
+			if !r.valid() {
+				t.Fatal("snapshot fixture")
+			}
+			dir := filepath.Join(c.x.root, "paired-snapshots")
+			if err := os.Mkdir(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeExclusive(dir, r.Command.SnapshotID+".intent.json", r); err != nil {
+				t.Fatal(err)
+			}
 		}, nil},
 	}
 	for name, tc := range cases {

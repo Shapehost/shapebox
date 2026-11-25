@@ -54,6 +54,20 @@ func TestTenantNetworkVictimsKeepRules(t *testing.T) {
 	if len(victims) != 3 || victims[0] != fmt.Sprintf("%032d", 1) {
 		t.Fatalf("tie victims %v", victims)
 	}
+	// The 24-hour floor at its boundary: a stop exactly 24 hours old is old
+	// enough; one a nanosecond younger, or 13 hours old, is kept (recent).
+	c = []tenantNetworkCandidate{}
+	for i := 0; i < tenantNetworkRetainNode; i++ {
+		c = append(c, tenantCandidate(300+i, "A", now.Add(-time.Duration(i)*time.Minute), old))
+	}
+	c = append(c,
+		tenantCandidate(400, "A", old, now.Add(-tenantNetworkMinAge)),
+		tenantCandidate(401, "A", old.Add(-time.Minute), now.Add(-tenantNetworkMinAge+time.Nanosecond)),
+		tenantCandidate(402, "A", old.Add(-2*time.Minute), now.Add(-13*time.Hour)))
+	victims, kept = tenantNetworkVictims(c, now, tenantNetworkBatch)
+	if fmt.Sprint(victims) != fmt.Sprint([]string{fmt.Sprintf("%032d", 400)}) || kept[tenantKeptRecent] != 2 || kept[tenantKeptNewest] != tenantNetworkRetainNode {
+		t.Fatalf("floor victims %v kept %v", victims, kept)
+	}
 }
 
 // The design's long run (§7.5): 3,000 restricted launches across 10 owners
