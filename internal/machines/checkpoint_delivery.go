@@ -21,6 +21,17 @@ func checkpointNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id 
 	if e := tx.QueryRowContext(ctx, `SELECT project_id,node_id,machine_id FROM machine_checkpoints WHERE id=$1`, id).Scan(&project, &node, &machine); e != nil {
 		return empty, nodeRecord(e)
 	}
+	// Unlocked pre-check: a certificate that is not this record's current
+	// node identity is refused before the project quota row lock, so a
+	// foreign or non-authenticating certificate naming a real checkpoint
+	// never holds another project's lock (SEC-05 review). It refuses a
+	// subset of what authenticate refuses below; authenticate still locks
+	// and re-checks.
+	if resolved, e := resolveNode(ctx, tx, leaf); e != nil {
+		return empty, e
+	} else if resolved != node {
+		return empty, ErrUnauthorized
+	}
 	var pool string
 	if e := tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&pool); e != nil {
 		return empty, e
