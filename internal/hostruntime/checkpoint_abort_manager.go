@@ -171,10 +171,19 @@ func (m *PersistentManager) LookupCheckpointAbort(ctx context.Context, c Checkpo
 func (m *PersistentManager) AbortCheckpoint(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, error) {
 	return m.abortCheckpoint(ctx, c, CurrentCheckpointCompatibility)
 }
+
+// AbortCheckpointReceipt is AbortCheckpoint with its replay marker (CKP-100).
+func (m *PersistentManager) AbortCheckpointReceipt(ctx context.Context, c CheckpointAbortCommand) (ExecutedReceipt[CheckpointAbortResult], error) {
+	return m.abortCheckpointReceipt(ctx, c, CurrentCheckpointCompatibility, nil)
+}
 func (m *PersistentManager) abortCheckpoint(ctx context.Context, c CheckpointAbortCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointAbortResult, error) {
+	out, err := m.abortCheckpointReceipt(ctx, c, observe, nil)
+	return out.Result, err
+}
+func (m *PersistentManager) abortCheckpointReceipt(ctx context.Context, c CheckpointAbortCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error), hook func(string) error) (ExecutedReceipt[CheckpointAbortResult], error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var z CheckpointAbortResult
+	var z ExecutedReceipt[CheckpointAbortResult]
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
@@ -189,7 +198,9 @@ func (m *PersistentManager) abortCheckpoint(ctx context.Context, c CheckpointAbo
 		if !old.ValidFor(c) {
 			return z, ErrProfileConflict
 		}
-		return old, nil
+		// CKP-100: this call ran nothing; the receipt is this helper's own
+		// durable abort for the same command.
+		return replayedReceipt(old), nil
 	}
 	if old, ok := g.aborts[c.Resume.Identity.OperationID]; ok && old.SHA256() != c.SHA256() {
 		return z, ErrProfileConflict
@@ -221,17 +232,30 @@ func (m *PersistentManager) abortCheckpoint(ctx context.Context, c CheckpointAbo
 			return z, err
 		}
 	}
-	if err = ctx.Err(); err != nil {
+	if err = receiptHook(hook, "before_completion_time"); err != nil {
 		return z, err
 	}
-	z = CheckpointAbortResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), SourceExit: s.SourceExit, OwnershipRevision: 1, CompletedAt: time.Now().UTC()}
-	if !z.ValidFor(c) {
-		return CheckpointAbortResult{}, ErrRecoveryRequired
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt. No deadline or cancellation may turn the
+	// published receipt into a reported failure.
+	completed, err := receiptCompletionTime(ctx, time.Time{})
+	if err != nil {
+		return z, err
 	}
-	if err = writeExclusive(dir, c.Resume.Identity.OperationID+".aborted.json", z); err != nil {
-		return CheckpointAbortResult{}, err
+	r := CheckpointAbortResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), SourceExit: s.SourceExit, OwnershipRevision: 1, CompletedAt: completed}
+	if !r.ValidFor(c) {
+		return z, ErrRecoveryRequired
 	}
-	return z, nil
+	if err = receiptHook(hook, "completion_stamped"); err != nil {
+		return z, err
+	}
+	if err = writeExclusive(dir, c.Resume.Identity.OperationID+".aborted.json", r); err != nil {
+		return z, err
+	}
+	if err = receiptHook(hook, "receipt_published"); err != nil {
+		return z, err
+	}
+	return freshReceipt(r), nil
 }
 
 func (f *PersistentFleet) checkpointPrelaunchManager(ctx context.Context, c ResumeCommand) (*PersistentManager, func(), context.Context, error) {
@@ -302,7 +326,16 @@ func (f *PersistentFleet) ProbeCheckpointResumeRefusal(ctx context.Context, q Ch
 	return m.ProbeCheckpointResumeRefusal(call, q)
 }
 func (f *PersistentFleet) AbortCheckpoint(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, error) {
-	var z CheckpointAbortResult
+	out, err := f.abortCheckpointReceipt(ctx, c, nil)
+	return out.Result, err
+}
+
+// AbortCheckpointReceipt is AbortCheckpoint with its replay marker (CKP-100).
+func (f *PersistentFleet) AbortCheckpointReceipt(ctx context.Context, c CheckpointAbortCommand) (ExecutedReceipt[CheckpointAbortResult], error) {
+	return f.abortCheckpointReceipt(ctx, c, nil)
+}
+func (f *PersistentFleet) abortCheckpointReceipt(ctx context.Context, c CheckpointAbortCommand, hook func(string) error) (ExecutedReceipt[CheckpointAbortResult], error) {
+	var z ExecutedReceipt[CheckpointAbortResult]
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
@@ -312,7 +345,7 @@ func (f *PersistentFleet) AbortCheckpoint(ctx context.Context, c CheckpointAbort
 	}
 	defer done()
 	defer m.releasePrelaunchBorrowedLock(f)
-	return m.AbortCheckpoint(call, c)
+	return m.abortCheckpointReceipt(call, c, CurrentCheckpointCompatibility, hook)
 }
 func (f *PersistentFleet) LookupCheckpointAbort(ctx context.Context, c CheckpointAbortCommand) (CheckpointAbortResult, bool, error) {
 	var z CheckpointAbortResult

@@ -20,6 +20,11 @@ type coldHelperFake struct {
 	calls int
 }
 
+// ColdRecoverCheckpointReceipt serves the handler; this fake's receipts are always fresh.
+func (f *coldHelperFake) ColdRecoverCheckpointReceipt(ctx context.Context, c hostruntime.CheckpointColdRecoveryCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdRecoveryResult], error) {
+	r, e := f.ColdRecoverCheckpoint(ctx, c)
+	return hostruntime.ExecutedReceipt[hostruntime.CheckpointColdRecoveryResult]{Result: r}, e
+}
 func (f *coldHelperFake) ColdRecoverCheckpoint(context.Context, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, error) {
 	f.calls++
 	return hostruntime.CheckpointColdRecoveryResult{}, hostruntime.ErrRecoveryRequired

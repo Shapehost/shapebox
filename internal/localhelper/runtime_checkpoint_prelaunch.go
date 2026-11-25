@@ -14,7 +14,7 @@ import (
 
 type runtimeCheckpointPrelaunch interface {
 	ProbeCheckpointResumeRefusal(context.Context, hostruntime.CheckpointResumeRefusalProbe) (hostruntime.CheckpointResumeRefusalResult, error)
-	AbortCheckpoint(context.Context, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, error)
+	AbortCheckpointReceipt(context.Context, hostruntime.CheckpointAbortCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointAbortResult], error)
 	LookupCheckpointAbort(context.Context, hostruntime.CheckpointAbortCommand) (hostruntime.CheckpointAbortResult, bool, error)
 }
 type checkpointRefusalRequest struct {
@@ -43,8 +43,11 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
+	verifyAt := func(g executiongrant.Grant, scope, hash, node, gen, op string, at time.Time) bool {
+		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, node, gen, op, at) == nil
+	}
 	verify := func(g executiongrant.Grant, scope, hash, node, gen, op string) bool {
-		return node == h.trust.NodeID && executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, node, gen, op, time.Now().UTC()) == nil
+		return verifyAt(g, scope, hash, node, gen, op, time.Now().UTC())
 	}
 	if r.URL.Path == checkpointPrefix+"refusal-probe" {
 		var in checkpointRefusalRequest
@@ -92,22 +95,28 @@ func (h *runtimeHandler) serveCheckpointPrelaunch(w http.ResponseWriter, r *http
 		json.NewEncoder(w).Encode(reply)
 		return
 	}
-	authorized := func() bool {
-		return verify(in.Grant, executiongrant.CheckpointAbortScope, c.SHA256(), c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID)
+	authorizedAt := func(at time.Time) bool {
+		return verifyAt(in.Grant, executiongrant.CheckpointAbortScope, c.SHA256(), c.Resume.Manifest.Source.NodeID, c.Resume.Identity.NodeGenerationSHA256, c.OperationID, at)
 	}
-	if !authorized() {
+	entered := time.Now().UTC()
+	if !authorizedAt(entered) {
 		http.Error(w, "invalid abort authority", 403)
 		return
 	}
-	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
+	until := in.Grant.Payload.ExpiresAt
+	ctx, cancel := context.WithDeadline(r.Context(), until)
 	defer cancel()
-	out, e := manager.AbortCheckpoint(ctx, c)
-	if e != nil || !out.ValidFor(c) || !authorized() {
+	out, e := manager.AbortCheckpointReceipt(ctx, c)
+	// CKP-18/CKP-100: a returned receipt is already durable. A fresh one binds
+	// the grant at its own completion time, inside the grant; a replay of this
+	// helper's own receipt for the command binds at entry.
+	at, ok := executedReceiptAt(out, in.Grant, out.Result.CompletedAt, entered, until)
+	if e != nil || !out.Result.ValidFor(c) || !ok || !authorizedAt(at) {
 		http.Error(w, "abort unavailable", 409)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
+	json.NewEncoder(w).Encode(out.Result)
 }
 func RuntimeCheckpointRefusalProbe(ctx context.Context, socket string, q hostruntime.CheckpointResumeRefusalProbe, g executiongrant.Grant) (hostruntime.CheckpointResumeRefusalResult, error) {
 	var out hostruntime.CheckpointResumeRefusalResult
