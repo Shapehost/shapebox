@@ -38,7 +38,7 @@ func TestTransitionDeadExecutorRecordsExactExitAndReplays(t *testing.T) {
 	if err != nil || !e.AcceptsResult(result) || calls != 3 {
 		t.Fatal("terminal", err, calls)
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

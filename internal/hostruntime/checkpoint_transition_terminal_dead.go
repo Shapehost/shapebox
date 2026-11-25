@@ -111,7 +111,7 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 	if err = ctx.Err(); err != nil {
 		return zero, err
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return zero, err
 	}

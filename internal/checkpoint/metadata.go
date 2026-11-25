@@ -10,7 +10,7 @@ import (
 // establish availability of artifact payloads. A successful result is never
 // restore authority or readiness evidence: Verify/ClaimResume still verify all
 // artifact bytes. Missing/corrupt payloads do not erase a durable resume claim.
-func (s *Store) ReadOwnershipMetadata(ctx context.Context, id, pin string) (Manifest, Ownership, error) {
+func (s *Reader) ReadOwnershipMetadata(ctx context.Context, id, pin string) (Manifest, Ownership, error) {
 	var manifest Manifest
 	var ownership Ownership
 	err := s.withLocked(ctx, func(root int) error {

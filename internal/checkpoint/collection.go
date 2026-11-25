@@ -183,7 +183,7 @@ func sameCollectionOwnership(a, b Ownership) bool {
 	y, _ := json.Marshal(b)
 	return bytes.Equal(x, y)
 }
-func (s *Store) ReadCollectionMetadata(ctx context.Context, id, pin string) (CollectionReceipt, bool, error) {
+func (s *Reader) ReadCollectionMetadata(ctx context.Context, id, pin string) (CollectionReceipt, bool, error) {
 	var r CollectionReceipt
 	var ok bool
 	e := s.withLocked(ctx, func(root int) error { var e error; r, ok, e = readCollectionLocked(root, id, pin); return e })
@@ -230,7 +230,7 @@ func (s *Store) collectWithIntegrity(ctx context.Context, id, pin string, integr
 }
 func (s *Store) collectWithIntegrityAndDisposals(ctx context.Context, id, pin string, integrity *DiskRecoveryEvidence, refs []ResumeRetirementDisposalReference, hook func(string) error) (CollectionReceipt, error) {
 	var result CollectionReceipt
-	e := s.withLocked(ctx, func(root int) error {
+	e := s.withOwned(ctx, func(root int) error {
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) {
 			return ErrInvalid
 		}

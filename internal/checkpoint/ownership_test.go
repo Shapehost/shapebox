@@ -54,7 +54,7 @@ func TestOwnershipSingleUseAndMemoryPin(t *testing.T) {
 	if _, e := s.Retire(ctx, m.CheckpointID, pin); !errors.Is(e, ErrBusy) {
 		t.Fatal("claimed memory released", e)
 	}
-	other, e := Open(root)
+	other, e := Open(root, testOwner())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -107,7 +107,7 @@ func TestOwnershipConcurrentStoresOneSuccessor(t *testing.T) {
 	if _, e := s.RecordSourceExit(ctx, m.CheckpointID, pin, sourceProof(m)); e != nil {
 		t.Fatal(e)
 	}
-	other, e := Open(root)
+	other, e := Open(root, testOwner())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -153,7 +153,7 @@ func TestOwnershipProcessChild(t *testing.T) {
 	if !filepath.IsAbs(root) || !strings.HasPrefix(filepath.Base(root), ".checkpoint-test-") {
 		t.Fatal("invalid owned fixture")
 	}
-	s, e := Open(root)
+	s, e := Open(root, testOwner())
 	if e != nil {
 		t.Fatal(e)
 	}

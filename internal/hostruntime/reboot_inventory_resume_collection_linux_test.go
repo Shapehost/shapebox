@@ -156,7 +156,7 @@ func TestRebootInventoryRefusesRetiredOwnershipWithoutCollection(t *testing.T) {
 	var resumed ResumeResult
 	readInventoryRecord(t, filepath.Join(f.base(), "persistent-checkpoints", retry.Identity.OperationID+".resumed.json"), &resumed)
 	m := retry.Manifest
-	store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+	store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

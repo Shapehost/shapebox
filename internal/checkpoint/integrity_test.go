@@ -154,7 +154,7 @@ func TestDamagedCollectionAllBoundariesReplay(t *testing.T) {
 				t.Fatal("premature", e)
 			}
 			s.Close()
-			reopened, e := Open(root)
+			reopened, e := Open(root, testOwner())
 			if e != nil {
 				t.Fatal(e)
 			}

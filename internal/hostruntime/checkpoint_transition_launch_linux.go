@@ -301,7 +301,7 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 	if err := m.releaseRetainedExitedSourceLocked(c.Manifest, c.ManifestSHA256); err != nil {
 		return out, err
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return out, err
 	}

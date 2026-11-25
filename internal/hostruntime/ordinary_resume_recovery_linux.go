@@ -154,7 +154,7 @@ func (s *ordinaryResumeRecoverySession) metadata(ctx context.Context) error {
 	if _, err := os.Lstat(filepath.Join(s.manager.p.Workspace, "checkpoint-deletions")); !os.IsNotExist(err) {
 		return ErrRecoveryRequired
 	}
-	store, err := checkpoint.Open(filepath.Join(s.manager.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(s.manager.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return err
 	}

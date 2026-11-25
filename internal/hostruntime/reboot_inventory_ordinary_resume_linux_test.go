@@ -144,7 +144,7 @@ func newOrdinaryResumeInventory(t *testing.T, o ordinaryInventoryOptions) ordina
 		out.terminal.Command.Resume = resume
 		return out
 	}
-	store, e := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -494,7 +494,7 @@ func TestRebootInventoryRefusesTamperedOrdinaryRecovery(t *testing.T) {
 		"retained-copy-removed": {"", remove("persistent-disks/" + strings.Repeat("f", 32))},
 		"ownership-running": {"ordinary terminal ownership differs", func(t *testing.T, f ordinaryResumeInventory) {
 			m := f.terminal.Command.Resume.Manifest
-			store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+			store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 			if e != nil {
 				t.Fatal(e)
 			}

@@ -298,7 +298,7 @@ func (f *PersistentFleet) prepareCheckpointResumeRetirement(ctx context.Context,
 		return z, re
 	}
 	stage = "artifact_store"
-	s.store, e = checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	s.store, e = m.openOwnedCheckpointStore()
 	if e != nil {
 		return z, e
 	}

@@ -212,7 +212,7 @@ func inspectDiskRecoveryLocked(ctx context.Context, root int, id, pin string) (M
 }
 
 // InspectDiskRecovery never infers corruption from failed I/O or changed metadata.
-func (s *Store) InspectDiskRecovery(ctx context.Context, id, pin string) (m Manifest, evidence DiskRecoveryEvidence, err error) {
+func (s *Reader) InspectDiskRecovery(ctx context.Context, id, pin string) (m Manifest, evidence DiskRecoveryEvidence, err error) {
 	err = s.withLocked(ctx, func(root int) error {
 		var e error
 		m, evidence, e = inspectDiskRecoveryLocked(ctx, root, id, pin)
@@ -230,7 +230,7 @@ func verifyDiskRecoveryLocked(ctx context.Context, root int, id, pin string, evi
 	}
 	return m, nil
 }
-func (s *Store) VerifyDiskRecovery(ctx context.Context, id, pin string, evidence DiskRecoveryEvidence) (m Manifest, err error) {
+func (s *Reader) VerifyDiskRecovery(ctx context.Context, id, pin string, evidence DiskRecoveryEvidence) (m Manifest, err error) {
 	err = s.withLocked(ctx, func(root int) error {
 		var e error
 		m, e = verifyDiskRecoveryLocked(ctx, root, id, pin, evidence)
@@ -238,7 +238,7 @@ func (s *Store) VerifyDiskRecovery(ctx context.Context, id, pin string, evidence
 	})
 	return
 }
-func (s *Store) OwnershipDiskRecovery(ctx context.Context, id, pin string, evidence DiskRecoveryEvidence) (o Ownership, err error) {
+func (s *Reader) OwnershipDiskRecovery(ctx context.Context, id, pin string, evidence DiskRecoveryEvidence) (o Ownership, err error) {
 	err = s.withLocked(ctx, func(root int) error {
 		m, e := verifyDiskRecoveryLocked(ctx, root, id, pin, evidence)
 		if e != nil {
@@ -259,7 +259,7 @@ func (s *Store) OwnershipDiskRecovery(ctx context.Context, id, pin string, evide
 
 // ReadPublicationMetadata validates retained publication provenance, not payload readiness.
 // Missing legacy provenance is reported false and is never backfilled.
-func (s *Store) ReadPublicationMetadata(ctx context.Context, id, pin string) (found bool, err error) {
+func (s *Reader) ReadPublicationMetadata(ctx context.Context, id, pin string) (found bool, err error) {
 	err = s.withLocked(ctx, func(root int) error {
 		p, ok, e := readProvenance(root, id, pin)
 		if e != nil {
@@ -294,7 +294,7 @@ func (s *Store) ReadPublicationMetadata(ctx context.Context, id, pin string) (fo
 	return
 }
 func (s *Store) RetireDamaged(ctx context.Context, id, pin string, evidence DiskRecoveryEvidence) (out Ownership, err error) {
-	err = s.withLocked(ctx, func(root int) error {
+	err = s.withOwned(ctx, func(root int) error {
 		if _, o, found, e := collectionOwnershipMetadata(root, id, pin); e != nil {
 			return e
 		} else if found {

@@ -27,7 +27,7 @@ func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 	t.Helper()
 	parent := os.Getenv("AGENTS_CHECKPOINT_TEST_PARENT")
 	if parent != "" {
-		checked, err := Open(parent)
+		checked, err := Open(parent, testOwner())
 		if err != nil {
 			t.Fatalf("unsafe checkpoint test parent: %v", err)
 		}
@@ -46,7 +46,7 @@ func storeFixture(t *testing.T) (*Store, string, Manifest, Sources) {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { os.RemoveAll(root) })
-	s, e := Open(root)
+	s, e := Open(root, testOwner())
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -147,13 +147,13 @@ func TestStorePartialCollisionAndUnsafePaths(t *testing.T) {
 	if e := os.Chmod(root, 0755); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := Open(root); e == nil {
+	if _, e := Open(root, testOwner()); e == nil {
 		t.Fatal("public root accepted")
 	}
 }
 func TestStoreCrossHandleLockCancellation(t *testing.T) {
 	s, root, _, _ := storeFixture(t)
-	second, e := Open(root)
+	second, e := Open(root, testOwner())
 	if e != nil {
 		t.Fatal(e)
 	}

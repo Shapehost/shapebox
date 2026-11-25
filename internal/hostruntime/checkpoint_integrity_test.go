@@ -33,7 +33,7 @@ func integrityManagerFixture(t *testing.T) (*PersistentManager, CheckpointAbortC
 		files[i] = f
 		defer f.Close()
 	}
-	store, e := checkpoint.Open(root)
+	store, e := openTestOwnedCheckpointStore(root)
 	if e != nil {
 		t.Fatal(e)
 	}

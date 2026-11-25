@@ -43,20 +43,54 @@ func boundaryFault(name string) {
 const manifestFileName = "manifest.json"
 
 type Sources struct{ Root, Data, Memory, State io.Reader }
-type Store struct {
-	rootPath string
-	fd       int
-	gate     chan struct{}
-	closeMu  sync.Mutex
-	closed   bool
+
+// Reader is a checkpoint store handle with only the read and verification
+// methods. It serves accounting and recovery discovery that may run without the
+// owner workspace lock. OpenReader returns it.
+type Reader struct {
+	rootPath  string
+	fd        int
+	parentDev uint64
+	parentIno uint64
+	gate      chan struct{}
+	closeMu   sync.Mutex
+	closed    bool
 }
 
-func Open(root string) (*Store, error) {
+// Store is a checkpoint store handle bound to the owner workspace lock. Every
+// method that changes durable store state is defined on Store, not Reader, so
+// code that does not hold an OwnerLock cannot compile a mutation (CKP-16).
+type Store struct {
+	*Reader
+	owner OwnerLock
+}
+
+// Open opens the store at root for mutation. owner must prove the exclusive
+// owner lock on root's parent directory (the owner workspace).
+func Open(root string, owner OwnerLock) (*Store, error) {
+	r, e := OpenReader(root)
+	if e != nil {
+		return nil, e
+	}
+	if e = owner.verify(r.parentDev, r.parentIno); e != nil {
+		r.Close()
+		return nil, e
+	}
+	return &Store{Reader: r, owner: owner}, nil
+}
+
+// OpenReader opens the store at root for reading only.
+func OpenReader(root string) (*Reader, error) {
 	if !filepath.IsAbs(root) || filepath.Clean(root) != root {
 		return nil, ErrStore
 	}
 	fd, e := unix.Open("/", unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
 	if e != nil {
+		return nil, e
+	}
+	var parent, st unix.Stat_t
+	if e = unix.Fstat(fd, &st); e != nil {
+		unix.Close(fd)
 		return nil, e
 	}
 	parts := strings.Split(strings.TrimPrefix(root, "/"), "/")
@@ -65,13 +99,13 @@ func Open(root string) (*Store, error) {
 			unix.Close(fd)
 			return nil, ErrStore
 		}
+		parent = st
 		next, e := unix.Openat(fd, part, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		unix.Close(fd)
 		if e != nil {
 			return nil, e
 		}
 		fd = next
-		var st unix.Stat_t
 		if unix.Fstat(fd, &st) != nil || st.Uid != 0 && st.Uid != uint32(os.Geteuid()) || st.Mode&0022 != 0 {
 			unix.Close(fd)
 			return nil, ErrStore
@@ -81,9 +115,9 @@ func Open(root string) (*Store, error) {
 		unix.Close(fd)
 		return nil, e
 	}
-	return &Store{rootPath: root, fd: fd, gate: make(chan struct{}, 1)}, nil
+	return &Reader{rootPath: root, fd: fd, parentDev: uint64(parent.Dev), parentIno: uint64(parent.Ino), gate: make(chan struct{}, 1)}, nil
 }
-func (s *Store) Close() error {
+func (s *Reader) Close() error {
 	s.gate <- struct{}{}
 	defer func() { <-s.gate }()
 	s.closeMu.Lock()
@@ -94,7 +128,18 @@ func (s *Store) Close() error {
 	s.closed = true
 	return unix.Close(s.fd)
 }
-func (s *Store) withLocked(ctx context.Context, fn func(int) error) error {
+
+// withOwned is withLocked for mutations: it re-proves the owner lock after the
+// store lock is taken and before fn runs.
+func (s *Store) withOwned(ctx context.Context, fn func(int) error) error {
+	return s.Reader.withLocked(ctx, func(root int) error {
+		if e := s.owner.verify(s.parentDev, s.parentIno); e != nil {
+			return e
+		}
+		return fn(root)
+	})
+}
+func (s *Reader) withLocked(ctx context.Context, fn func(int) error) error {
 	if ctx == nil {
 		return ErrStore
 	}
@@ -363,7 +408,7 @@ func (r ctxReader) Read(b []byte) (int, error) {
 	}
 	return r.r.Read(b)
 }
-func (s *Store) Verify(ctx context.Context, id, pin string) (m Manifest, err error) {
+func (s *Reader) Verify(ctx context.Context, id, pin string) (m Manifest, err error) {
 	err = s.withLocked(ctx, func(fd int) error { var e error; m, e = verifyLocked(ctx, fd, id, pin); return e })
 	return
 }
@@ -373,7 +418,7 @@ func (s *Store) Publish(ctx context.Context, m Manifest, src Sources) (out Manif
 		return out, e
 	}
 	pin := m.SHA256()
-	err = s.withLocked(ctx, func(root int) error {
+	err = s.withOwned(ctx, func(root int) error {
 		existing, e := verifyLocked(ctx, root, m.CheckpointID, pin)
 		if e == nil {
 			// The publish rename may be visible without its directory fsync

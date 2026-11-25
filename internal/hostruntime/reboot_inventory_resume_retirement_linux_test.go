@@ -78,7 +78,7 @@ func newRetiredResumeInventoryConfigured(t *testing.T, configure func(*RecoveryI
 	}
 	sum := sha256.Sum256(helperBytes)
 	f := &PersistentFleet{ctx: context.Background(), p: q.FleetProfile, dir: filepath.Join(root, "fleet"), limits: q.FleetLimits, managers: map[string]*PersistentManager{}}
-	store, e := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -468,7 +468,7 @@ func (f retiredResumeInventory) launchAfterRetirement(t *testing.T, version int,
 	owner := f.q.Owners[0].OwnerOperationID
 	base := "fleet/" + owner + "/"
 	m := f.retired.Command.Resume.Manifest
-	store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+	store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

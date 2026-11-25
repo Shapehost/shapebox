@@ -112,7 +112,7 @@ func writeTransitionSuccessorAs(t *testing.T, m *PersistentManager, r Transition
 	if err := os.WriteFile(filepath.Join(m.p.Workspace, "checkpoint-artifacts", manifest.CheckpointID+".ownership.json"), append(raw, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openTestOwnedCheckpointStore()
 	if err != nil {
 		t.Fatal(err)
 	}

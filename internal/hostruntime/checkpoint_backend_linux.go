@@ -391,7 +391,7 @@ func startCheckpointPersistentSession(ctx context.Context, p Profile, id, comman
 	if e = checkpointSpace(p, false); e != nil {
 		return nil, e
 	}
-	store, e := checkpoint.Open(artifactRoot)
+	store, e := checkpoint.OpenReader(artifactRoot)
 	if e != nil {
 		return nil, e
 	}

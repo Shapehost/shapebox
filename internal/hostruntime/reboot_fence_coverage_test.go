@@ -30,9 +30,11 @@ var nonOwnerLockSites = map[string]string{
 	"internal/hostruntime/reboot_collection_linux.go:collectRegisteredRoot":                        "recovery collection: configured recovery state directory; requires an existing root fence",
 	"internal/hostruntime/reboot_collection_linux.go:advanceRebootCollection":                      "recovery collection: exclusive lock on a registered root of a fenced, retired or a cleaned ordinary owner; never an ordinary owner writer",
 	// Outside hostruntime. Only the checkpoint store lives inside an owner
-	// workspace; hostruntime opens it from managers that already hold the
-	// owner lock (not proven by this scan).
-	"internal/checkpoint/store.go:Store.withLocked":         "nested checkpoint-artifacts store lock inside an owner workspace",
+	// workspace. Its lock serializes store handles; it is not the owner lock.
+	// Every store mutation additionally requires a checkpoint.OwnerLock that
+	// the kernel proves is the held owner workspace lock (CKP-16; see
+	// TestCheckpointStoreOwnerLockSources).
+	"internal/checkpoint/store.go:Reader.withLocked":        "nested checkpoint-artifacts store lock inside an owner workspace; mutations also prove the owner lock",
 	"internal/androidorientation/store_linux.go:Store.lock": "Android orientation state file",
 	"internal/androidruntime/startup_linux.go:Run":          "Android runtime startup lock file",
 	"internal/d03teardown/platform_unix.go:lockFile":        "d03 teardown tool state file",

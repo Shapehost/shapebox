@@ -65,7 +65,7 @@ func coldOriginManagerFixture(t *testing.T) (Profile, *CheckpointColdOrigin) {
 			t.Fatal(e)
 		}
 	}
-	store, e := checkpoint.Open(filepath.Join(sourcePath, "checkpoint-artifacts"))
+	store, e := openTestOwnedCheckpointStore(filepath.Join(sourcePath, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

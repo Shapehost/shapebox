@@ -58,7 +58,7 @@ func checkpointPreclaimProof(ctx context.Context, p Profile, c ResumeCommand, g 
 	if _, err := os.Lstat(filepath.Join(p.Workspace, "checkpoint-deletions")); !os.IsNotExist(err) {
 		return zero, ErrRecoveryRequired
 	}
-	store, err := checkpoint.Open(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return zero, err
 	}
@@ -121,7 +121,7 @@ func (m *PersistentManager) probeCheckpointResumeRefusal(ctx context.Context, q 
 	// Inspection cannot authorize a claim. If strict disk recovery inspection
 	// fails, the ordinary full verification below must still succeed.
 	var integrity *checkpoint.DiskRecoveryEvidence
-	store, inspectErr := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, inspectErr := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if inspectErr != nil {
 		return z, inspectErr
 	}

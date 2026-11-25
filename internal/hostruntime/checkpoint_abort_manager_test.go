@@ -127,7 +127,7 @@ func TestCheckpointAbortRefusesClaimCorruptionAndCancellation(t *testing.T) {
 				return v, nil
 			}
 			if kind == "claim" {
-				store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+				store, e := m.openTestOwnedCheckpointStore()
 				if e != nil {
 					t.Fatal(e)
 				}

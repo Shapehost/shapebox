@@ -101,7 +101,7 @@ func TestResumeDisposalExactCopyAndReplayBoundaries(t *testing.T) {
 			if err != nil || string(raw) != "other allocation" {
 				t.Fatal("sibling altered", err)
 			}
-			store, err := checkpoint.Open(filepath.Join(root, "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(root, "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -209,7 +209,7 @@ func TestResumeDisposalThenTerminalSourceCleanup(t *testing.T) {
 	if !complete || !sameDisposalReferences(refs, command.ResumeDisposals) {
 		t.Fatal("collected history lost disposal proofs")
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

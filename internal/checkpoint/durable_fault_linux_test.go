@@ -149,7 +149,7 @@ func (sc *dfScenario) freshBase() (string, *dfRecorder) {
 // run executes the step under the recorder. With retry, it repeats the step on
 // the same handle with injection disabled.
 func (sc *dfScenario) run(dir string, rec *dfRecorder, retry bool) (err, retryErr error) {
-	s, e := Open(dir)
+	s, e := Open(dir, testOwner())
 	if e != nil {
 		sc.t.Fatal(e)
 	}
@@ -242,7 +242,7 @@ func (sc *dfScenario) check(c dfCrash) (err error) {
 	if _, err = sc.model.materialize(c.img, c.root, dir); err != nil {
 		return fmt.Errorf("materialise: %w", err)
 	}
-	s, err := Open(dir)
+	s, err := Open(dir, testOwner())
 	if err != nil {
 		return fmt.Errorf("reopen: %w", err)
 	}
