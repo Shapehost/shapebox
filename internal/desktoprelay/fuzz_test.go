@@ -69,6 +69,12 @@ func FuzzDecodeJSON(f *testing.F) {
 		}
 	}
 	f.Add([]byte(`{"id":"x","ok":true,"unknown":1}`), uint8(0), true)
+	// Valid messages at and one byte above the bound: seed replay then
+	// catches a weakened size check without a long fuzzing run.
+	for target := uint8(0); target < 3; target++ {
+		f.Add(append([]byte("{}"), bytes.Repeat([]byte(" "), MaxControl-2)...), target, true)
+		f.Add(append([]byte("{}"), bytes.Repeat([]byte(" "), MaxControl+1-2)...), target, true)
+	}
 	f.Add([]byte(`{"nonce":"n"} {}`), uint8(1), true)
 	f.Add([]byte(`{"id":"`+strings.Repeat("a", 32)+`"}`), uint8(0), false)
 	f.Fuzz(func(t *testing.T, raw []byte, target uint8, text bool) {

@@ -70,6 +70,9 @@ func FuzzResponse(f *testing.F) {
 		f.Add(raw, uint8(i), true)
 	}
 	f.Add([]byte(`{"version":1,"id":"`+strings.Repeat("f", 32)+`","error_code":"busy","x":1}`), uint8(0), true)
+	// A valid message one byte above the bound: seed replay then catches a
+	// weakened size check without a long fuzzing run.
+	f.Add(append([]byte("{}"), bytes.Repeat([]byte(" "), MaxMessageBytes+1-2)...), uint8(0), true)
 	f.Fuzz(func(t *testing.T, raw []byte, which uint8, text bool) {
 		kind := websocket.MessageText
 		if !text {

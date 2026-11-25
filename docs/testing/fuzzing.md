@@ -3,7 +3,9 @@
 Native Go fuzz targets (`func FuzzXxx(f *testing.F)`) for the host-side
 parsers that read bytes from a less-trusted side: the guest over vsock, the
 browser or node over the relay WebSockets, the node agent over the helper
-socket, and the node over its mTLS routes. They were added for
+socket, the node over its mTLS routes, and any client of the enrollment and
+certificate-recovery redeem routes, whose certificate request is parsed
+before the token is looked up. They were added for
 [SEC-14](../security/findings-register.md#sec-14). The inventory, with the
 trust boundary of each parser and the parsers not yet covered, is in the
 register row.
@@ -54,6 +56,7 @@ panic:
 | `internal/previewrelay` | `FuzzDecodeJSON` | `decodeJSON` (behind `ReadJSON`, fresh destination) | node ↔ CP WebSocket |
 | `internal/httpapi` | `FuzzTerminalFrame` | `terminalDecode` + `terminalFrame.request` | browser → CP WebSocket |
 | `internal/httpapi` | `FuzzNodeDecode` | `decode` (16 KiB node-route bodies) + pure validators | node → CP mTLS |
+| `internal/enrollment` | `FuzzParseCSR` | `parseCSR` (one PEM CSR block, x509 parse, signature check, 16 KiB) | any client → CP redeem, before the token lookup |
 | `internal/hostruntime` | `FuzzDecodeRecoveryGraph` | `DecodeRecoveryGraph` (canonical, 8 MiB) | node → helper and CP |
 | `internal/checkpoint` | `FuzzDecodeManifest` | `DecodeManifest` (canonical, 64 KiB) | node and storage → helper |
 | `internal/snapshotexport` | `FuzzDecode` | `Decode` (duplicate keys, depth, 32 MiB) | bucket → node and CP |
@@ -61,7 +64,15 @@ panic:
 
 The relay and browser decoders were split from their socket reads
 (`decodeJSON`, `decode`, `terminalDecode`) so they can be fuzzed without a
-WebSocket. Behaviour is unchanged.
+WebSocket. Behaviour is unchanged. The socket read limit stays in front of
+each decoder, so an oversized message is refused while it is read, before it
+is buffered whole; `TestReadJSONControlBound` (desktop, file-stream and
+preview relays), `TestReadMessageBound` (terminal relay) and the
+`read_limit_refuses_before_decode` case of `TestTerminalGatewayTypedCloseReasons`
+(browser terminal, 8 KiB, PostgreSQL integration) pin each limit at the socket.
+The relay seed corpora include valid messages at and one byte above each bound,
+so seed replay alone catches a weakened size check. The redeem certificate
+request parse was extracted the same way (`enrollment.parseCSR`).
 
 ## Running
 
