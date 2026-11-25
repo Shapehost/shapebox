@@ -31,6 +31,9 @@ func TestTransitionSuccessorCollectionRemovesOnlyConsumedEdge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The collection takes the owner lock itself when the manager does not
+	// hold it (CKP-16); the replay below runs with the lock already held.
+	m.releaseLock()
 	result, err := m.CollectTransitionCheckpoint(context.Background(), c)
 	if err != nil || !result.ValidFor(c) {
 		t.Fatal("collection", err)

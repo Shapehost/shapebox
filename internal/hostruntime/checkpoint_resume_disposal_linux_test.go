@@ -193,6 +193,9 @@ func TestResumeDisposalThenTerminalSourceCleanup(t *testing.T) {
 		}
 	}
 	command := CheckpointCleanupCommand{Version: 2, OperationID: strings.Repeat("c", 32), MachineID: source.MachineID, NodeID: source.NodeID, NodeGenerationSHA256: source.NodeGenerationSHA256, StartOperationID: source.StartOperationID, StartCommandSHA256: source.StartCommandSHA256, DiskOwnerOperationID: source.DiskOwnerOperationID, ProfileSHA256: source.ProfileSHA256, Checkpoints: []CheckpointPin{{CheckpointID: manifest.CheckpointID, ManifestSHA256: manifest.SHA256()}}, ResumeDisposals: []checkpoint.ResumeRetirementDisposalReference{d.StoreDisposal()}}
+	// A manager that no longer holds its owner lock (stopped or restarted)
+	// takes it before the cleanup mutates the store (CKP-16).
+	m.releaseLock()
 	result, err := m.CleanupCheckpoint(context.Background(), command)
 	if err != nil || !result.ValidFor(command) {
 		t.Fatal("source cleanup", err)

@@ -213,6 +213,11 @@ func TestTransitionPreparationRetainsProtectedPinsWithoutClaim(t *testing.T) {
 		t.Fatal("missing prepared session")
 	}
 	defer func() { session.mu.Lock(); session.closeLocked(); session.mu.Unlock() }()
+	// The session retains exclusive local ownership: the owner lock it took is
+	// held until close (CKP-16).
+	if _, err := checkpoint.ProveOwnerLock(session.manager.lock); err != nil || !session.borrowedLock {
+		t.Fatal("prepared session does not hold the owner lock", err, session.borrowedLock)
+	}
 	cancel()
 	if session.context.Err() != nil || session.context.Value(resourceEnvelopeKey{}) == nil {
 		t.Fatal("request cancellation lost retained trusted context")

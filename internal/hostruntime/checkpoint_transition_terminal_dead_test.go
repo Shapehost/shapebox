@@ -61,7 +61,7 @@ func TestTransitionDeadExecutorRecordsExactExitAndReplays(t *testing.T) {
 	}
 }
 func TestTransitionDeadExecutorRefusesBeforeMutation(t *testing.T) {
-	for _, kind := range []string{"wrong-inventory", "resource-refused", "cancellation", "shutdown"} {
+	for _, kind := range []string{"wrong-inventory", "resource-refused", "cancellation", "shutdown", "no-owner-lock"} {
 		t.Run(kind, func(t *testing.T) {
 			m, e := transitionDeadExecutionFixture(t)
 			ctx, cancel := context.WithCancel(context.Background())
@@ -76,6 +76,9 @@ func TestTransitionDeadExecutorRefusesBeforeMutation(t *testing.T) {
 				}
 			case "cancellation":
 				check = func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error { cancel(); return nil }
+			case "no-owner-lock":
+				// A preparation that failed to take the owner lock (CKP-16).
+				m.releaseLock()
 			case "shutdown":
 				dir, err := checkpointDirectory(m.p.Workspace, "persistent-shutdown")
 				if err != nil {
