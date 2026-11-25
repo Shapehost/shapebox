@@ -61,6 +61,9 @@ func testTransitionCollection(t *testing.T, running bool) {
 	if _, _, err = s.completeTransitionResume(ctx, cert, launched); err != nil {
 		t.Fatal("launch completion", err)
 	}
+	// OPS-11: a live transitioned runtime is offered ordinary same-host
+	// suspension or stop, never collection.
+	expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, "", true, false, []string{ChoiceSuspendSameHost, ChoiceStop, ChoiceWait})
 
 	tx, err := db.BeginTx(ctx, nil)
 	if err != nil {
@@ -111,6 +114,25 @@ func testTransitionCollection(t *testing.T, running bool) {
 	if _, _, err = s.CompleteSuspend(ctx, cert, sr); err != nil {
 		t.Fatal("successor receipt", err)
 	}
+	// The successor receipt records the transitioned runtime's exit, so
+	// collection is offered, and only before any stop.
+	// A suspension keeps the transition as the machine's current operation.
+	expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, TransitionExitSuccessorSuspend, true, true, []string{ChoiceTransitionCollect, ChoiceWait})
+	// Plan and admission agree on a refused precondition: with the node
+	// generation drifted, collection is neither offered nor admitted.
+	if _, err = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=repeat('e',64) WHERE id=$1`, c.NodeID); err != nil {
+		t.Fatal(err)
+	}
+	expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, TransitionExitSuccessorSuspend, true, false, []string{ChoiceTransitionCleanup, ChoiceWait})
+	if _, _, err = s.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect-drift"); err == nil {
+		t.Fatal("collection admitted on a drifted node generation")
+	}
+	if _, err = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, c.NodeID, c.NodeGeneration); err != nil {
+		t.Fatal(err)
+	}
+	if !running {
+		expectTransitionCollectParity(t, s, db, ctx, c.NodeID, c.MachineID, r.CheckpointID, successor.ID)
+	}
 
 	var ordinaryResume *hostruntime.ResumeResult
 	currentOperation := c.OperationID
@@ -149,6 +171,7 @@ func testTransitionCollection(t *testing.T, running bool) {
 		}
 		ordinaryResume = &rr
 		currentOperation = current.OperationID
+		expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, TransitionExitSuccessorSuspend, false, true, []string{ChoiceTransitionCollect, ChoiceWait})
 	}
 	collect, _, err := s.requestTransitionCollect(ctx, "admin", execProject, r.CheckpointID, "collect")
 	if err != nil {
@@ -178,6 +201,7 @@ func testTransitionCollection(t *testing.T, running bool) {
 	if _, replay, err := s.completeTransitionCollect(ctx, cert, result); err != nil || !replay {
 		t.Fatal("collection replay", err)
 	}
+	expectNoTransitionPlan(t, s, ctx, c.NodeID, c.MachineID)
 	var kept bool
 	if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$1 AND released_at IS NOT NULL) AND EXISTS(SELECT 1 FROM machine_checkpoint_reservations WHERE checkpoint_id=$2 AND released_at IS NULL) AND EXISTS(SELECT 1 FROM machine_reservations WHERE machine_id=$3 AND released_at IS NULL AND disk_released_at IS NULL)`, r.CheckpointID, successor.ID, c.MachineID).Scan(&kept); err != nil || !kept {
 		t.Fatal("successor allocation released", err)
