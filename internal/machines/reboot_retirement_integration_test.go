@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"sort"
 	"strings"
 	"testing"
@@ -35,9 +36,8 @@ func rebootCPFixture(t *testing.T, secondOwner ...bool) (*Store, *sql.DB, contex
 	old := hostruntime.HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdee", MachineIDHash: strings.Repeat("a", 64), Architecture: "amd64", Kernel: "6.8", CPUIdentitySHA256: strings.Repeat("b", 64), HelperSHA256: artifacts.Helper, ProfileSHA256: rebootTestHash(profile), WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 3, Artifacts: &artifacts, PreflightPolicySHA256: strings.Repeat("f", 64)}
 	oldRaw, _ := json.Marshal(old)
 	oldHash := rebootTestHash(old)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb) WHERE node_id='node-a'`, oldHash, string(oldRaw)); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Generation: `$2`, Receipt: `jsonb_set(q.receipt,'{host_generation}',$3::jsonb)`, Args: []any{oldHash, string(oldRaw)}})
+
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, oldHash); e != nil {
 		t.Fatal(e)
 	}
