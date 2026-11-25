@@ -30,7 +30,7 @@ var fleetRouteIndexSites = map[string]string{
 	"fleet.go StartProfile id":                                                                                           "W", // W1
 	"fleet.go RestartProfile s.OperationID":                                                                              "W", // W2
 	"fleet_checkpoint.go resume want.OperationID":                                                                        "W", // W3
-	"checkpoint_cold_manager.go ColdRecoverCheckpoint id":                                                                "W", // W4
+	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt id":                                                         "W", // W4
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume want.OperationID":                                     "W", // W5
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim target.OperationID":                            "W", // W6
 	"persistent_snapshot_restore.go RestoreSnapshot s.OperationID":                                                       "W", // W7
@@ -44,9 +44,9 @@ var fleetRouteIndexSites = map[string]string{
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet id":                                             "C",
 	"cgroup_contained_startup_linux.go retainedContainedStartupFleet source.DiskOwnerOperationID":                    "C",
 	"checkpoint_abort_manager.go checkpointPrelaunchManager c.Manifest.Source.StartOperationID":                      "C",
-	"checkpoint_cold_contained_manager.go recoverCheckpointColdContained id":                                         "C",
-	"checkpoint_cold_disposal_manager.go disposeCheckpointCold id":                                                   "C",
-	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunch id":                                               "C",
+	"checkpoint_cold_contained_manager.go recoverCheckpointColdContainedReceipt id":                                  "C",
+	"checkpoint_cold_disposal_manager.go disposeCheckpointColdReceipt id":                                            "C",
+	"checkpoint_cold_launch_manager.go recoverCheckpointColdLaunchReceipt id":                                        "C",
 	"checkpoint_cold_manager.go LookupCheckpointColdRecovery c.Identity.OperationID":                                 "C",
 	"checkpoint_recovery_probe_manager.go ProbeCheckpointRecovery c.Identity.OperationID":                            "C",
 	"checkpoint_transition_evidence.go assembleTransitionEvidenceObserved q.Manifest.Source.StartOperationID":        "C",
@@ -73,7 +73,7 @@ var fleetRouteWriters = map[string]struct {
 	"fleet.go StartProfile":                                                {"W1", true},
 	"fleet.go RestartProfile":                                              {"W2", true},
 	"fleet_checkpoint.go resume":                                           {"W3", true},
-	"checkpoint_cold_manager.go ColdRecoverCheckpoint":                     {"W4", true},
+	"checkpoint_cold_manager.go coldRecoverCheckpointReceipt":              {"W4", true},
 	"checkpoint_transition_launch_linux.go ExecuteTransitionResume":        {"W5", true},
 	"checkpoint_transition_repair_linux.go publishTransitionTerminalClaim": {"W6", false},
 	"persistent_snapshot_restore.go RestoreSnapshot":                       {"W7", true},
