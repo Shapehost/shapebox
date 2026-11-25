@@ -96,7 +96,8 @@ func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 		return out
 	}
 	before := snapshot()
-	if e = Apply(ctx, db); e != nil {
+	plan := migrationPlan()
+	if e = apply(ctx, db, plan[:71]); e != nil {
 		t.Fatal("apply 0071", e)
 	}
 	if after := snapshot(); after != before {
@@ -107,11 +108,10 @@ func TestQualificationAnchorUpgradeFrom70(t *testing.T) {
 	if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualification_anchors),(SELECT count(*) FROM node_qualification_tombstones WHERE retirement_key IS NOT NULL),(SELECT attgenerated::text FROM pg_attribute WHERE attrelid='node_qualification_anchors'::regclass AND attname='host_generation_digest'),(SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=71)`).Scan(&ledger, &keyed, &generated, &version, &checksum); e != nil {
 		t.Fatal(e)
 	}
-	if ledger != 0 || keyed != 0 || generated != "" || version != "71" || checksum != SHA256 {
+	if ledger != 0 || keyed != 0 || generated != "" || version != "71" || checksum != Version71SHA256 {
 		t.Fatal("upgraded schema", ledger, keyed, generated, version, checksum)
 	}
-	plan := migrationPlan()
-	if last := plan[len(plan)-1]; last.version != 71 || last.name != "qualification_anchor_retention" || last.checksum != SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != SHA256 || plan[68].checksum != Version69SHA256 || plan[69].checksum != Version70SHA256 || Version != 71 {
+	if last := plan[70]; last.version != 71 || last.name != "qualification_anchor_retention" || last.checksum != Version71SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationAnchorRetentionSQL))) != Version71SHA256 || plan[68].checksum != Version69SHA256 || plan[69].checksum != Version70SHA256 || Version < 71 {
 		t.Fatal("plan entry or SHA256 constant does not match 0071")
 	}
 	if e = Apply(ctx, db); e != nil {

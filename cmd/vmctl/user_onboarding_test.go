@@ -86,6 +86,11 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		{"enrollment-ticket-cancel", "--reason", "withdrawn"},
 		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "--node", "n1"},
 		{"enrollment-ticket-cancel", "--ticket", "t", "--reason", "withdrawn", "extra"},
+		{"certificate-recovery-cancel", "--ticket", "0123456789abcdef0123456789abcdef", "--reason", "withdrawn"},
+		{"certificate-recovery-cancel", "--node", "0123456789abcdef0123456789abcdef", "--reason", "withdrawn"},
+		{"certificate-recovery-cancel", "--node", "0123456789abcdef0123456789abcdef", "--ticket", "0123456789abcdef0123456789abcdef"},
+		{"certificate-recovery-cancel", "--node", "n1", "--ticket", "t", "--reason", "withdrawn", "--confirm", "n1"},
+		{"certificate-recovery-cancel", "--node", "n1", "--ticket", "t", "--reason", "withdrawn", "extra"},
 	} {
 		var output bytes.Buffer
 		e := userCommandInput(args, strings.NewReader(""), &output)
