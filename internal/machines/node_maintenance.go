@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
 // MaxMaintenancePlanMachines bounds one plan. A node holding more is refused
@@ -72,6 +73,26 @@ const (
 	RefuseTransitionUncollected = "transition_checkpoint_uncollected"
 )
 
+// Node-level choices while the CKP-22 host-stack guard refuses RAM-checkpoint
+// resumes. Each names an existing explicit operation or operator procedure
+// (docs/runbooks/host-stack-upgrades.md); the plan performs none of them and
+// nothing deletes or alters a checkpoint automatically.
+const (
+	// Reinstall or boot back into the sanctioned kernel, microcode and
+	// Firecracker/jailer. The node clears the guard by itself on its next
+	// heartbeat, and the held suspended machines resume normally.
+	HostStackChoiceRestore = "restore_sanctioned_host_stack"
+	// Cordon the node and stop its running machines (ordinary stop or
+	// same-host suspend); running machines are not affected by the guard.
+	HostStackChoiceDrain = "drain_node"
+	// Explicit checkpoint recovery (cold restart from the checkpoint's
+	// disks) or deletion of each affected machine. It discards the RAM state.
+	HostStackChoiceColdRestart = "cold_restart_affected_machines"
+	// After the node is drained (upgrade preflight allowed), record the new
+	// stack as sanctioned: vmctl node host-stack-sanction (root, on the host).
+	HostStackChoiceRequalify = "requalify_host_stack"
+)
+
 // Upgrade-only reasons that are not per-machine refusals.
 const (
 	UpgradeNodeNotCordoned     = "node_not_cordoned"
@@ -79,6 +100,41 @@ const (
 	UpgradeHeartbeatNotCurrent = "node_heartbeat_not_current"
 	UpgradeRuntimeNotDrained   = "runtime_not_drained"
 )
+
+// NodeMaintenanceHostStack is the node's last reported CKP-22 host-stack
+// guard state (heartbeat capability host_stack). It carries digests and the
+// names of the changed fields only.
+type NodeMaintenanceHostStack struct {
+	State          string   `json:"state"`
+	BaselineSHA256 string   `json:"baseline_sha256,omitempty"`
+	CurrentSHA256  string   `json:"current_sha256,omitempty"`
+	ChangedFields  []string `json:"changed_fields"`
+	// ResumeRefusal is the typed reason every RAM-checkpoint resume on this
+	// node is refused with (host_stack_changed or host_stack_unverified), or
+	// empty when resumes stay admissible.
+	ResumeRefusal string `json:"resume_refusal,omitempty"`
+	// AffectedMachines are the machines whose suspended RAM checkpoint is
+	// held by the guard.
+	AffectedMachines []string `json:"affected_machines"`
+	Choices          []string `json:"choices"`
+}
+
+func maintenanceHostStack(raw []byte) *NodeMaintenanceHostStack {
+	if raw == nil {
+		return nil
+	}
+	h := &NodeMaintenanceHostStack{}
+	s, e := hoststack.ParseStatus(raw)
+	if e != nil {
+		// Validated at heartbeat; anything else is never reported as
+		// sanctioned.
+		s = hoststack.Status{Version: 1, State: hoststack.StateUnverified}
+	}
+	h.State, h.BaselineSHA256, h.CurrentSHA256 = s.State, s.BaselineSHA256, s.CurrentSHA256
+	h.ChangedFields = append([]string{}, s.ChangedFields...)
+	h.ResumeRefusal = s.RefusalReason()
+	return h
+}
 
 type NodeMaintenanceCheckpoint struct {
 	ID                         string                    `json:"id"`
@@ -170,11 +226,13 @@ type NodeMaintenancePlan struct {
 	HeartbeatCurrent          bool                             `json:"heartbeat_current"`
 	LastHeartbeat             *time.Time                       `json:"last_heartbeat,omitempty"`
 	ReportedGenerationSHA256  string                           `json:"reported_generation_sha256,omitempty"`
-	Machines                  []NodeMaintenanceMachine         `json:"machines"`
-	RuntimeDrained            bool                             `json:"runtime_drained"`
-	RetainedDisks             int                              `json:"retained_disks"`
-	Upgrade                   NodeUpgradePreflight             `json:"upgrade"`
-	GeneratedAt               time.Time                        `json:"generated_at"`
+	// HostStack is absent when the node does not report the guard.
+	HostStack      *NodeMaintenanceHostStack `json:"host_stack,omitempty"`
+	Machines       []NodeMaintenanceMachine  `json:"machines"`
+	RuntimeDrained bool                      `json:"runtime_drained"`
+	RetainedDisks  int                       `json:"retained_disks"`
+	Upgrade        NodeUpgradePreflight      `json:"upgrade"`
+	GeneratedAt    time.Time                 `json:"generated_at"`
 }
 
 // Checkpoint states with no remaining runtime, artifact hold or mid-flight
@@ -206,7 +264,8 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 	var heartbeat sql.NullTime
 	var generation sql.NullString
 	var cordoned, drain sql.NullBool
-	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &plan.GeneratedAt)
+	var hostStack []byte
+	e = tx.QueryRowContext(ctx, `SELECT n.id,n.pool,v.state,n.last_heartbeat_at,n.reported_generation,COALESCE(n.last_heartbeat_at>clock_timestamp()-interval '2 minutes' AND n.revoked_at IS NULL,false),c.maintenance,c.drain_only,n.capabilities->'host_stack',clock_timestamp() FROM nodes n JOIN node_inventory v ON v.id=n.id LEFT JOIN node_capacities c ON c.node_id=n.id WHERE n.id=$1`, node).Scan(&plan.NodeID, &plan.Pool, &plan.InventoryState, &heartbeat, &generation, &plan.HeartbeatCurrent, &cordoned, &drain, &hostStack, &plan.GeneratedAt)
 	if errors.Is(e, sql.ErrNoRows) {
 		return plan, ErrInvalid
 	} else if e != nil {
@@ -218,6 +277,7 @@ func (s *Store) NodeMaintenancePlan(ctx context.Context, actor, node string) (No
 		plan.LastHeartbeat = &t
 	}
 	plan.ReportedGenerationSHA256 = generation.String
+	plan.HostStack = maintenanceHostStack(hostStack)
 	// A node without a capacity row cannot receive work, so it is cordoned.
 	plan.Cordoned = !cordoned.Valid || cordoned.Bool
 	plan.MaintenanceMode = NodeModeCordoned
@@ -295,6 +355,11 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 	plan.RetainedDisks = 0
 	reasons := map[string]bool{}
 	plan.Upgrade = NodeUpgradePreflight{Blockers: []string{}, Reasons: []string{}}
+	stackRefusal := ""
+	if plan.HostStack != nil {
+		stackRefusal = plan.HostStack.ResumeRefusal
+		plan.HostStack.AffectedMachines, plan.HostStack.Choices = []string{}, []string{}
+	}
 	for i := range plan.Machines {
 		m := &plan.Machines[i]
 		m.Choices, m.Refusals = []string{}, []string{}
@@ -307,9 +372,20 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		case active && !explicit && m.ObservedState == "suspended" && (m.Checkpoint.State == "suspended" || m.Checkpoint.State == "resume_retryable"):
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseRAMCheckpointRelocation)
+			if stackRefusal != "" {
+				// CKP-22: no resume is admitted on this stack. Restoring the
+				// sanctioned stack (wait) makes it resumable again.
+				m.Refusals = append(m.Refusals, stackRefusal)
+				plan.HostStack.AffectedMachines = append(plan.HostStack.AffectedMachines, m.MachineID)
+			}
 			if m.Checkpoint.Stranded {
 				m.Refusals = append(m.Refusals, RefuseCheckpointIncompatible)
 				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete)
+				if stackRefusal != "" {
+					m.Choices = append(m.Choices, ChoiceWait)
+				}
+			} else if stackRefusal != "" {
+				m.Choices = append(m.Choices, ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait)
 			} else {
 				if plan.Cordoned && plan.MaintenanceMode != NodeModeDraining {
 					m.Refusals = append(m.Refusals, RefuseResumeWhileCordoned)
@@ -325,6 +401,12 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		case active:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
 			m.Refusals = append(m.Refusals, RefuseCheckpointInProgress)
+			if stackRefusal != "" && m.Checkpoint.State == "resuming" {
+				// An admitted resume gets no launch authority (and no
+				// refusal probe) until the sanctioned stack is restored.
+				m.Refusals = append(m.Refusals, stackRefusal)
+				plan.HostStack.AffectedMachines = append(plan.HostStack.AffectedMachines, m.MachineID)
+			}
 			m.Choices = append(m.Choices, ChoiceWait)
 		case m.ObservedState == "running" && m.RuntimeCurrent:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
@@ -374,6 +456,13 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 		// Without a current heartbeat the plan cannot rule out runtimes the
 		// CP does not know about.
 		reasons[UpgradeHeartbeatNotCurrent] = true
+	}
+	if stackRefusal != "" {
+		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRestore, HostStackChoiceDrain)
+		if len(plan.HostStack.AffectedMachines) > 0 {
+			plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceColdRestart)
+		}
+		plan.HostStack.Choices = append(plan.HostStack.Choices, HostStackChoiceRequalify)
 	}
 	for r := range reasons {
 		plan.Upgrade.Reasons = append(plan.Upgrade.Reasons, r)

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"io"
 	"os"
@@ -779,7 +780,11 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 		return c.flushColdCheckpoint(ctx, s)
 	}
 	defer func() {
-		if resultErr != nil && s.Phase == "resume" && ctx.Err() == nil {
+		// CKP-22: a host-stack refusal is not evidence about the checkpoint.
+		// Probing would record the machine resume_refused and foreclose a
+		// resume after the sanctioned stack is restored.
+		var stack *hoststack.Refusal
+		if resultErr != nil && s.Phase == "resume" && ctx.Err() == nil && !errors.As(resultErr, &stack) {
 			resultErr = errors.Join(resultErr, c.observeFailedCheckpointRefusal(ctx, *s.Resume))
 		}
 	}()

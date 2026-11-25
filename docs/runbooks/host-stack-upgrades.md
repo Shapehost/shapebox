@@ -1,0 +1,137 @@
+# Host package upgrades and the host-stack guard (CKP-22)
+
+A suspended RAM checkpoint can only be resumed on the host stack that captured
+it. Its manifest binds the architecture, host identity, kernel, CPU model and
+flags with every processor's microcode revision, and the Firecracker/jailer
+binaries (`checkpoint.Compatibility`). The installer refuses to install a new
+runtime stack over a workspace that still holds such a checkpoint (M5-06).
+But kernel, microcode and Firecracker packages can also change outside the
+installer: unattended upgrades, a late microcode load, or an operator's
+`apt upgrade`. This runbook covers doing those upgrades safely and recovering
+after one was done without the procedure.
+
+## What the guard does
+
+- **Baseline.** `vmctl node host-stack-sanction` (root, on the node host)
+  records the host stack that the installed qualification profile observes now
+  as the sanctioned baseline. The file is
+  `$DATA/service-agent/host-stack-baseline.json`, owned by the node agent
+  account with mode `0400`. Only this command writes it.
+- **Detection.** On every heartbeat, including the first one after a start,
+  the node agent derives the current stack from the helper's verified
+  generation observation. It uses the same fields the checkpoint binding uses:
+  architecture, machine ID hash, kernel release and version, the CPU identity
+  digest (which includes the microcode revision of every processor), and the
+  pinned Firecracker/jailer hashes. It then compares that stack with the
+  baseline and reports one of four states in the optional heartbeat capability
+  `host_stack`:
+
+  | state | meaning | RAM-checkpoint resume |
+  |---|---|---|
+  | `unbaselined` | no baseline was ever sanctioned (fresh install, REV_S3) | admitted |
+  | `sanctioned` | the stack equals the baseline | admitted |
+  | `changed` | the stack differs; `changed_fields` names which | refused `host_stack_changed` |
+  | `unverified` | the stack could not be observed and verified, or the baseline is unreadable or unsafe | refused `host_stack_unverified` |
+
+  A replaced pinned Firecracker or jailer binary fails the helper's artifact
+  verification. It therefore shows as `unverified`, not as a changed field.
+  A reboot is not a stack change: it strands RAM checkpoints through the boot
+  binding and has its own recovery contract.
+- **Refusal.** While the state is `changed` or `unverified`:
+  - the CP refuses resume admission, resume authorization, transition-resume
+    admission and the prelaunch refusal probe with HTTP 409
+    `{"error":"conflict","reason":"host_stack_changed"}` (or
+    `host_stack_unverified`);
+  - the node agent itself refuses a resume before it asks for authority.
+
+  Nothing durable changes: the machine stays `suspended`, and an admitted
+  resume stays `resuming`. No refusal observation is recorded, so restoring
+  the sanctioned stack makes the checkpoint resumable again.
+- **Visibility.** `vmctl user node-maintenance-plan --node N` shows
+  `host_stack` with the state, the digests, the changed fields,
+  `resume_refusal`, the `affected_machines` and the node-level `choices`. Each
+  held machine carries the refusal reason.
+- **Never automatic.** The guard does not delete, move, alter or cold-start
+  any checkpoint. Every way out is an existing explicit operation.
+
+The guard runs only on installations with automatic qualification, because
+that is where the helper's generation observation comes from. A node that does
+not report `host_stack` is not refused by the guard. For such a node, the
+existing generation binding and the helper's exact compatibility check still
+refuse incompatible resumes. A REV_S3 CP stores the new capability unread,
+and a REV_S3 node does not send it.
+
+## Arming a node
+
+After `vmctl node service-apply` (or on an existing installation), run once,
+as root on the node host:
+
+```sh
+vmctl node host-stack-sanction --plan /path/to/applied-plan.json
+```
+
+The command:
+
+1. takes the installer lock;
+2. checks that the installed qualification profile equals the plan's pin;
+3. verifies the pinned Firecracker/jailer files;
+4. observes the stack.
+
+With no baseline it writes one (`"status":"armed"`). If the baseline already
+equals the observed stack, it writes nothing (`"status":"unchanged"`). Arming
+needs no drain. A checkpoint captured on another stack is refused anyway by
+the generation binding and the helper's compatibility check.
+
+## Doing a host package upgrade safely
+
+1. Read the plan: `vmctl user node-maintenance-plan --node N`.
+2. Drain the node:
+   - `vmctl user node-maintenance-set --node N --from active --to draining`;
+   - resume-then-stop or stop every machine (the plan's choices);
+   - then `--from draining --to cordoned`.
+
+   Continue only when `upgrade.allowed` is `true`. No RAM checkpoint may
+   depend on the host.
+3. Upgrade the packages (kernel, microcode, Firecracker/jailer), then reboot
+   if needed.
+4. Wait for the node to heartbeat. The plan now shows `host_stack.state`
+   `changed` (or `unverified` until the helper verifies again) with the
+   expected `changed_fields`.
+5. Re-qualify: run `vmctl node host-stack-sanction --plan …` as root. Because
+   the baseline changes, it first runs the installer's upgrade preflight on the
+   runtime workspace. It refuses (`upgrade refused: …`) while any suspended RAM
+   checkpoint or undrained state remains. On success it reports
+   `"status":"replaced"` with the previous digest and the changed fields.
+6. Wait for the next heartbeat (`host_stack.state` `sanctioned`). Then
+   uncordon with `node-capacity-set` as usual. The node re-qualifies its
+   generation automatically.
+
+A Firecracker/jailer change is a release change: the pins come from the
+installed profile, so it goes through the installer, not only this procedure.
+
+## Recovering after an unsanctioned upgrade
+
+The plan shows `host_stack.state` `changed` or `unverified` and lists the
+held machines. Running machines are not affected. Choose one of these:
+
+- `restore_sanctioned_host_stack` keeps every RAM checkpoint. Boot back into
+  the sanctioned kernel, or reinstall the sanctioned packages. On the next
+  heartbeat the state returns to `sanctioned`, and the held machines resume
+  normally (`resume_same_host_then_stop` becomes available again). This is the
+  only choice that keeps RAM state. A late-loaded microcode revision cannot be
+  unloaded without a reboot, and a reboot strands RAM checkpoints anyway (see
+  the reboot recovery contract).
+- `drain_node` stops or suspends running machines as in step 2 above. New
+  suspensions on the changed stack are held by the guard too.
+- `cold_restart_affected_machines` handles each affected machine with its
+  explicit checkpoint recovery (the cold restart from the checkpoint's disks,
+  `explicit_checkpoint_recovery`), or deletes it. This discards the RAM state.
+  Admission rechecks every precondition.
+- `requalify_host_stack` applies once the node is drained and
+  `upgrade.allowed` is `true`. Run `vmctl node host-stack-sanction` to accept
+  the new stack, as in step 5 above. It is refused while a RAM checkpoint
+  remains.
+
+No new destructive operation is introduced. The recovery choices are the
+existing typed operations, with their own safety rules. Re-qualification only
+writes the baseline, and only after the installer's own drain check.

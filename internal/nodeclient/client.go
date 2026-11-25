@@ -14,8 +14,8 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
-	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"math"
@@ -136,7 +136,7 @@ type Client struct {
 	generationProbe         GenerationProbe
 	// hostStack is the last CKP-22 host-stack evaluation (nil before the
 	// first heartbeat). It is read lock-free by the resume gate.
-	hostStack atomic.Pointer[hoststack.Status]
+	hostStack               atomic.Pointer[hoststack.Status]
 	qualificationSmoke      QualificationSmoke
 	qualificationLookup     QualificationLookup
 	qualificationFence      QualificationFence

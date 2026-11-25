@@ -1,0 +1,261 @@
+package hoststack
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+)
+
+func testStack() Stack {
+	return Stack{Version: 1, Architecture: "amd64", HostIDSHA256: strings.Repeat("a", 64), Kernel: "6.8.0-1 #1 SMP", CPUFingerprintSHA256: strings.Repeat("b", 64), FirecrackerSHA256: strings.Repeat("c", 64), JailerSHA256: strings.Repeat("d", 64)}
+}
+
+func TestStackValidityDigestAndChangedFields(t *testing.T) {
+	s := testStack()
+	if !s.Valid() {
+		t.Fatal("valid stack refused")
+	}
+	for name, edit := range map[string]func(*Stack){
+		"version":     func(s *Stack) { s.Version = 2 },
+		"arch":        func(s *Stack) { s.Architecture = "riscv64" },
+		"host":        func(s *Stack) { s.HostIDSHA256 = "x" },
+		"kernel":      func(s *Stack) { s.Kernel = "" },
+		"kernel-ws":   func(s *Stack) { s.Kernel = " 6.8" },
+		"kernel-ctl":  func(s *Stack) { s.Kernel = "6.8\n" },
+		"kernel-long": func(s *Stack) { s.Kernel = strings.Repeat("k", 513) },
+		"cpu":         func(s *Stack) { s.CPUFingerprintSHA256 = strings.Repeat("B", 64) },
+		"firecracker": func(s *Stack) { s.FirecrackerSHA256 = "" },
+		"jailer":      func(s *Stack) { s.JailerSHA256 = strings.Repeat("d", 63) },
+	} {
+		bad := testStack()
+		edit(&bad)
+		if bad.Valid() {
+			t.Fatal("invalid stack accepted", name)
+		}
+	}
+	// The digest is domain separated and covers every field.
+	plain, _ := json.Marshal(s)
+	if len(s.SHA256()) != 64 || s.SHA256() == strings.Repeat("0", 64) || strings.Contains(string(plain), s.SHA256()) {
+		t.Fatal("digest form")
+	}
+	edits := map[string]func(*Stack){
+		FieldArchitecture: func(s *Stack) { s.Architecture = "arm64" },
+		FieldHostID:       func(s *Stack) { s.HostIDSHA256 = strings.Repeat("1", 64) },
+		FieldKernel:       func(s *Stack) { s.Kernel = "6.9.0" },
+		FieldCPU:          func(s *Stack) { s.CPUFingerprintSHA256 = strings.Repeat("2", 64) },
+		FieldFirecracker:  func(s *Stack) { s.FirecrackerSHA256 = strings.Repeat("3", 64) },
+		FieldJailer:       func(s *Stack) { s.JailerSHA256 = strings.Repeat("4", 64) },
+	}
+	all := testStack()
+	for field, edit := range edits {
+		o := testStack()
+		edit(&o)
+		edit(&all)
+		if o.SHA256() == s.SHA256() {
+			t.Fatal("digest ignores", field)
+		}
+		if got := s.ChangedFields(o); !slices.Equal(got, []string{field}) {
+			t.Fatal("changed fields", field, got)
+		}
+	}
+	if got := s.ChangedFields(all); !slices.Equal(got, allFields) || !slices.IsSorted(got) {
+		t.Fatal("all changed fields", got)
+	}
+	if got := s.ChangedFields(s); got == nil || len(got) != 0 {
+		t.Fatal("unchanged stack reported changes", got)
+	}
+}
+
+func TestEvaluateStates(t *testing.T) {
+	s := testStack()
+	b, e := NewBaseline(s, time.Date(2026, 11, 25, 10, 0, 0, 500, time.FixedZone("x", 3600)))
+	if e != nil {
+		t.Fatal(e)
+	}
+	if b.SanctionedAt.Location() != time.UTC || b.SanctionedAt.Nanosecond() != 0 {
+		t.Fatal("baseline time not normalized", b.SanctionedAt)
+	}
+	changed := s
+	changed.Kernel = "6.9.0"
+	invalid := s
+	invalid.Version = 0
+	forged := b
+	forged.StackSHA256 = strings.Repeat("f", 64)
+	for name, c := range map[string]struct {
+		baseline *Baseline
+		err      error
+		current  *Stack
+		state    string
+		reason   string
+		fields   []string
+		current_ bool
+	}{
+		"unbaselined":             {nil, nil, &s, StateUnbaselined, "", nil, true},
+		"unbaselined-unobserved":  {nil, nil, nil, StateUnbaselined, "", nil, false},
+		"sanctioned":              {&b, nil, &s, StateSanctioned, "", nil, true},
+		"changed":                 {&b, nil, &changed, StateChanged, ReasonChanged, []string{FieldKernel}, true},
+		"unobserved":              {&b, nil, nil, StateUnverified, ReasonUnverified, nil, false},
+		"invalid-observation":     {&b, nil, &invalid, StateUnverified, ReasonUnverified, nil, false},
+		"unreadable-baseline":     {nil, errors.New("unsafe"), &s, StateUnverified, ReasonUnverified, nil, true},
+		"forged-baseline":         {&forged, nil, &s, StateUnverified, ReasonUnverified, nil, true},
+		"unreadable-and-observed": {&b, errors.New("io"), &s, StateUnverified, ReasonUnverified, nil, true},
+	} {
+		st := Evaluate(c.baseline, c.err, c.current)
+		if st.State != c.state || st.RefusalReason() != c.reason || !slices.Equal(st.ChangedFields, c.fields) || (st.CurrentSHA256 != "") != c.current_ {
+			t.Fatal(name, st)
+		}
+		if !st.Valid() {
+			t.Fatal("evaluation produced an invalid status", name, st)
+		}
+		raw, _ := json.Marshal(st)
+		back, e := ParseStatus(raw)
+		if e != nil || back.State != st.State || !slices.Equal(back.ChangedFields, st.ChangedFields) {
+			t.Fatal("status round trip", name, string(raw), e)
+		}
+	}
+}
+
+func TestParseStatusIsStrict(t *testing.T) {
+	h1, h2 := strings.Repeat("1", 64), strings.Repeat("2", 64)
+	for _, raw := range []string{
+		`{"version":1,"state":"unbaselined"}`,
+		`{"version":1,"state":"unbaselined","current_sha256":"` + h1 + `"}`,
+		`{"version":1,"state":"sanctioned","baseline_sha256":"` + h1 + `","current_sha256":"` + h1 + `"}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `","changed_fields":["cpu","kernel"]}`,
+		`{"version":1,"state":"unverified"}`,
+		`{"version":1,"state":"unverified","baseline_sha256":"` + h1 + `"}`,
+	} {
+		if _, e := ParseStatus([]byte(raw)); e != nil {
+			t.Fatal("valid status refused", raw, e)
+		}
+	}
+	for _, raw := range []string{
+		``, `null`, `[]`, `"changed"`,
+		`{"version":2,"state":"unbaselined"}`,
+		`{"version":1,"state":"other"}`,
+		`{"version":1,"state":"unbaselined","extra":1}`,
+		`{"version":1,"state":"unbaselined"} {}`,
+		`{"version":1,"state":"unbaselined","baseline_sha256":"` + h1 + `"}`,
+		`{"version":1,"state":"sanctioned","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `"}`,
+		`{"version":1,"state":"sanctioned","baseline_sha256":"` + h1 + `","current_sha256":"` + h1 + `","changed_fields":["cpu"]}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h1 + `","changed_fields":["cpu"]}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `"}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `","changed_fields":["kernel","cpu"]}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `","changed_fields":["cpu","cpu"]}`,
+		`{"version":1,"state":"changed","baseline_sha256":"` + h1 + `","current_sha256":"` + h2 + `","changed_fields":["boot_id"]}`,
+		`{"version":1,"state":"changed","baseline_sha256":"X","current_sha256":"` + h2 + `","changed_fields":["cpu"]}`,
+		`{"version":1,"state":"unverified","changed_fields":["cpu"]}`,
+	} {
+		if _, e := ParseStatus([]byte(raw)); e == nil {
+			t.Fatal("invalid status accepted", raw)
+		}
+	}
+}
+
+func TestBaselineFileRules(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, BaselineFileName)
+	uid, gid := os.Getuid(), os.Getgid()
+	if b, e := ReadBaseline(path, uid); b != nil || e != nil {
+		t.Fatal("missing baseline", b, e)
+	}
+	b, e := NewBaseline(testStack(), time.Now())
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = WriteBaseline(path, Baseline{}, uid, gid); e == nil {
+		t.Fatal("invalid baseline written")
+	}
+	if e = WriteBaseline(path, b, uid, gid); e != nil {
+		t.Fatal(e)
+	}
+	info, e := os.Lstat(path)
+	if e != nil || info.Mode().Perm() != BaselineMode {
+		t.Fatal("baseline mode", info.Mode(), e)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 1 {
+		t.Fatal("temporary file left behind", entries)
+	}
+	got, e := ReadBaseline(path, uid)
+	if e != nil || got == nil || got.StackSHA256 != b.StackSHA256 || !got.SanctionedAt.Equal(b.SanctionedAt) {
+		t.Fatal("read back", got, e)
+	}
+	// Wrong owner and group/other access are unsafe, never "no baseline".
+	if _, e = ReadBaseline(path, uid+1); !errors.Is(e, ErrUnsafeBaseline) {
+		t.Fatal("foreign owner accepted", e)
+	}
+	for _, mode := range []os.FileMode{0440, 0404, 0600 | 0020} {
+		if e = os.Chmod(path, mode); e != nil {
+			t.Fatal(e)
+		}
+		if _, e = ReadBaseline(path, uid); !errors.Is(e, ErrUnsafeBaseline) {
+			t.Fatal("open mode accepted", mode, e)
+		}
+	}
+	if e = os.Chmod(path, 0600); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReadBaseline(path, uid); e != nil {
+		t.Fatal("owner-writable baseline refused", e)
+	}
+	link := filepath.Join(dir, "link.json")
+	if e = os.Symlink(path, link); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = ReadBaseline(link, uid); !errors.Is(e, ErrUnsafeBaseline) {
+		t.Fatal("symlink followed", e)
+	}
+	if _, e = ReadBaseline(dir, uid); !errors.Is(e, ErrUnsafeBaseline) {
+		t.Fatal("directory accepted", e)
+	}
+	raw, _ := json.Marshal(b)
+	write := func(content []byte) {
+		t.Helper()
+		if e := os.WriteFile(path, content, 0600); e != nil {
+			t.Fatal(e)
+		}
+	}
+	var m map[string]any
+	json.Unmarshal(raw, &m)
+	m["extra"] = true
+	extra, _ := json.Marshal(m)
+	forged := b
+	forged.Stack.Kernel = "other"
+	forgedRaw, _ := json.Marshal(forged)
+	wrongSource := b
+	wrongSource.Source = "node-agent"
+	wrongSourceRaw, _ := json.Marshal(wrongSource)
+	for name, content := range map[string][]byte{
+		"unknown-field": extra,
+		"trailing":      append(append([]byte{}, raw...), []byte(" {}")...),
+		"forged-digest": forgedRaw,
+		"wrong-source":  wrongSourceRaw,
+		"oversize":      append(append([]byte{}, raw...), []byte(strings.Repeat(" ", maxBaselineBytes))...),
+		"empty":         {},
+	} {
+		write(content)
+		if got, e := ReadBaseline(path, uid); e == nil || got != nil {
+			t.Fatal("bad baseline accepted", name)
+		}
+	}
+	write(raw)
+	if _, e = ReadBaseline(path, uid); e != nil {
+		t.Fatal("restored baseline", e)
+	}
+}
+
+func TestRefusalReasonDefaultsToUnverified(t *testing.T) {
+	for state, want := range map[string]string{StateUnbaselined: "", StateSanctioned: "", StateChanged: ReasonChanged, StateUnverified: ReasonUnverified, "": ReasonUnverified, "other": ReasonUnverified} {
+		if got := (Status{Version: 1, State: state}).RefusalReason(); got != want {
+			t.Fatal(state, got)
+		}
+	}
+	if e := (&Refusal{Reason: ReasonChanged}); !strings.Contains(e.Error(), ReasonChanged) {
+		t.Fatal(e.Error())
+	}
+}

@@ -159,20 +159,29 @@ func (b Baseline) Valid() bool {
 const maxBaselineBytes = 4096
 
 // ErrUnsafeBaseline means a baseline path exists but is not a regular,
-// non-symlink file that only its owner can write.
+// non-symlink file owned by the expected account and closed to every other
+// account.
 var ErrUnsafeBaseline = errors.New("unsafe host stack baseline file")
 
+// BaselineMode is the baseline's mode: read-only for its owner (the node
+// agent account), closed to everyone else. The node state directory admits
+// only owner-only entries, so the teardown inventory accepts it unchanged.
+const BaselineMode os.FileMode = 0400
+
 // ReadBaseline returns nil and no error when no baseline exists. Any other
-// failure (unsafe file, oversize, unknown field, invalid content) is an error,
-// which arms the guard as unverified rather than disarming it.
-func ReadBaseline(path string) (*Baseline, error) {
+// failure (unsafe file, wrong owner, oversize, unknown field, invalid content)
+// is an error, which arms the guard as unverified rather than disarming it.
+func ReadBaseline(path string, owner int) (*Baseline, error) {
 	info, e := os.Lstat(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return nil, nil
 	} else if e != nil {
 		return nil, e
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0022 != 0 {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+		return nil, ErrUnsafeBaseline
+	}
+	if st, ok := info.Sys().(*syscall.Stat_t); !ok || int64(st.Uid) != int64(owner) {
 		return nil, ErrUnsafeBaseline
 	}
 	f, e := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
@@ -180,6 +189,10 @@ func ReadBaseline(path string) (*Baseline, error) {
 		return nil, e
 	}
 	defer f.Close()
+	// The opened file must be the inspected one.
+	if opened, e := f.Stat(); e != nil || !os.SameFile(info, opened) {
+		return nil, ErrUnsafeBaseline
+	}
 	raw, e := io.ReadAll(io.LimitReader(f, maxBaselineBytes+1))
 	if e != nil {
 		return nil, e
@@ -197,9 +210,10 @@ func ReadBaseline(path string) (*Baseline, error) {
 	return &b, nil
 }
 
-// WriteBaseline replaces path atomically with b (mode 0644: the unprivileged
-// node agent reads it; only its owner may write it).
-func WriteBaseline(path string, b Baseline) error {
+// WriteBaseline replaces path atomically with b, owned by uid:gid with
+// BaselineMode. Only the root sanction command calls it; the node agent only
+// reads the result.
+func WriteBaseline(path string, b Baseline, uid, gid int) error {
 	if !b.Valid() {
 		return errors.New("invalid host stack baseline")
 	}
@@ -216,7 +230,10 @@ func WriteBaseline(path string, b Baseline) error {
 	tmp := f.Name()
 	defer os.Remove(tmp)
 	if _, e = f.Write(raw); e == nil {
-		e = f.Chmod(0644)
+		e = f.Chown(uid, gid)
+	}
+	if e == nil {
+		e = f.Chmod(BaselineMode)
 	}
 	if e == nil {
 		e = f.Sync()

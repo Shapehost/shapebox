@@ -1,15 +1,17 @@
 package nodeclient
 
 import (
+	"os"
 	"path/filepath"
 
-	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
 // CKP-22 host-stack guard, node side. The baseline is written only by the
 // root sanction command (vmctl node host-stack-sanction) into this agent's
-// state directory; the agent only reads it. The guard is armed only with
+// state directory, owned by the agent account with mode 0400; the agent only
+// reads it. The guard is armed only with
 // automatic qualification, whose helper generation observation is the
 // verified source of the current stack.
 
@@ -27,7 +29,7 @@ func (c *Client) evaluateHostStack(observed *hostruntime.GenerationObservation) 
 			current = &s
 		}
 	}
-	baseline, err := hoststack.ReadBaseline(c.hostStackBaselinePath())
+	baseline, err := hoststack.ReadBaseline(c.hostStackBaselinePath(), os.Getuid())
 	status := hoststack.Evaluate(baseline, err, current)
 	c.hostStack.Store(&status)
 	return status
@@ -36,7 +38,9 @@ func (c *Client) evaluateHostStack(observed *hostruntime.GenerationObservation) 
 // hostStackResumeGate refuses a new RAM-checkpoint resume while the host
 // stack is not the sanctioned one. Before the first heartbeat has evaluated
 // the stack, an existing (or unreadable) baseline refuses as unverified. The
-// gate only declines to start: it writes nothing and alters no checkpoint.
+// gate only declines to start: it writes nothing and alters no checkpoint,
+// and its refusal is never turned into a prelaunch refusal observation
+// (which would record the machine resume_refused).
 func (c *Client) hostStackResumeGate() error {
 	if !c.cfg.AutoQualification {
 		return nil
@@ -47,7 +51,7 @@ func (c *Client) hostStackResumeGate() error {
 		}
 		return nil
 	}
-	if b, err := hoststack.ReadBaseline(c.hostStackBaselinePath()); err != nil || b != nil {
+	if b, err := hoststack.ReadBaseline(c.hostStackBaselinePath(), os.Getuid()); err != nil || b != nil {
 		return &hoststack.Refusal{Reason: hoststack.ReasonUnverified}
 	}
 	return nil
