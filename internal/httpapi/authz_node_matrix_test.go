@@ -56,13 +56,19 @@ const (
 
 	// reachReceipt: the body is a host receipt or execution that the store
 	// validates for self-consistency before it resolves the certificate,
-	// and the matrix sends a minimal shape that every caller gets 400 for.
-	// The node binding of these methods is exercised by their feature
-	// integration tests (docs/security/findings-register.md SEC-05 residual).
+	// and the matrix has no valid one yet: it sends a minimal shape that
+	// every caller gets 400 for. The rows left (SEC-63 remainder) need host
+	// evidence that internal/transitiontest does not build: the launched
+	// ordinary resume receipt (suspend, discovery, collect, cleanup and
+	// resume completion, the recovery probe, every cold completion), the
+	// publication export, cancellation and collection receipts, the
+	// publication restore abort, the qualification evidence and the reboot
+	// retirement and collection graphs. Their node binding is exercised by
+	// the feature integration tests.
 	reachReceipt = "receipt: validated before the node identity is resolved; minimal body"
-	// reachUnseeded: the fixture holds no record of this family (transition,
-	// ordinary-resume, cold recovery, reboot retirement, publication restore,
-	// collection), so {id} is unknown for the victim too.
+	// reachUnseeded: the fixture holds no record of this family (reboot
+	// retirement and collection, publication collection), so {id} is
+	// unknown for the victim too.
 	reachUnseeded = "unseeded: the fixture holds no victim record of this family"
 	// reachIdle: certificate-scoped route with no pending victim work of
 	// this family in the fixture, so the victim's answer names nothing either.
@@ -75,13 +81,9 @@ const (
 	// reachOwnState: certificate-scoped route answering the caller's own
 	// state with the same shape for every node; the leak check alone applies.
 	reachOwnState = "own-state: answers the caller's own state"
-	// reachState: the victim's record is real but not in a state the route
-	// accepts, and the route answers that state like an unknown record, so
-	// the victim's answer equals the other node's.
-	reachState = "state: the victim's record is past the state this route accepts"
 )
 
-var authzNodeReachReasons = []string{reachReceipt, reachUnseeded, reachIdle, reachSocket, reachToken, reachOwnState, reachState}
+var authzNodeReachReasons = []string{reachReceipt, reachUnseeded, reachIdle, reachSocket, reachToken, reachOwnState}
 
 // authzNodeResources are the victim records a row can name. Each is a real
 // row of the victim node in the integration fixture, except "unseeded",
@@ -89,8 +91,6 @@ var authzNodeReachReasons = []string{reachReceipt, reachUnseeded, reachIdle, rea
 var authzNodeResources = map[string]string{
 	"start":         "the running machine's start operation and command hash",
 	"checkpoint":    "the suspending checkpoint of the second machine",
-	"checkpoint-op": "that checkpoint's suspend operation",
-	"snapshot":      "the ready snapshot's create operation",
 	"publication":   "the pending publication",
 	"exec":          "the guest exec and its command hash",
 	"exec-job":      "the guest exec job and its command hash",
@@ -390,6 +390,25 @@ func TestAuthzNodeMatrixCoversEveryNodeRoute(t *testing.T) {
 			if !json.Valid([]byte(probe)) {
 				t.Errorf("%s: body is not JSON after substitution: %s", r.Path, probe)
 			}
+		}
+	}
+	used := map[string]bool{}
+	for _, r := range authzNodeRoutes {
+		used["resource "+r.Resource], used["receipt "+r.Receipt], used["reach "+r.Reach] = true, true, true
+	}
+	for name := range authzNodeResources {
+		if !used["resource "+name] {
+			t.Errorf("resource %q names no row; drop it", name)
+		}
+	}
+	for name := range authzNodeReceipts {
+		if !used["receipt "+name] {
+			t.Errorf("receipt %q names no row; drop it", name)
+		}
+	}
+	for _, reason := range authzNodeReachReasons {
+		if !used["reach "+reason] {
+			t.Errorf("reach reason %q names no row; drop it (SEC-63)", reason)
 		}
 	}
 	for _, p := range authzNodePaths(t) {

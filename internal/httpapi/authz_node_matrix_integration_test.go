@@ -105,8 +105,6 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	x.victim = map[string]authzNodeValues{
 		"start":         {start, sha},
 		"checkpoint":    {f.resources["checkpoint"], hash()},
-		"checkpoint-op": {checkpointOp, hash()},
-		"snapshot":      {snapshotOp, hash()},
 		"publication":   {f.resources["publication"], hash()},
 		"exec":          {f.resources["exec"], execSHA},
 		"exec-job":      {f.resources["exec-job"], jobSHA},
