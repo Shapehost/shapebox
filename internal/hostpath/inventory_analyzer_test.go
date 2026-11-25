@@ -147,6 +147,14 @@ type analysis struct {
 	safeFunc   map[string]bool         // validator functions (FullName)
 	validated  map[string]string       // field key → validator that is applied to it somewhere
 
+	// #655 review: writes the assignment index cannot see.
+	addrField map[string]bool             // field key → its address is taken (&x.F): writes through the pointer are not followed
+	decoded   map[string]bool             // field key → an exported field of a type passed to a JSON decoder (tag or not)
+	convFrom  map[string][]*types.Var     // field key → same-position fields of struct values converted to its type
+	escapes   map[string]bool             // FullName → the function is used as a value other than a call argument: its callers are not all known
+	callbacks map[string][]callSite       // FullName → calls that pass the function as an argument (followed through the callee's parameter)
+	pkgWrites map[*types.Var][]fieldWrite // package-level variable → assignments inside functions
+
 	tables inventoryTables
 
 	used     map[string]bool // table entries that matched
@@ -268,6 +276,7 @@ func newAnalysis(root string, t inventoryTables, patterns []string) (*analysis, 
 		field: map[*types.Var]string{}, write: map[string][]fieldWrite{}, safeRegexp: map[string]bool{},
 		rangeOf: map[*types.Var]ast.Expr{}, ifaceCalls: map[string][]ifaceCall{}, fieldCalls: map[string][]callSite{},
 		safeFunc: map[string]bool{}, validated: map[string]string{}, tables: t, used: map[string]bool{}, memo: map[string][]leaf{}, visiting: map[string]bool{},
+		addrField: map[string]bool{}, decoded: map[string]bool{}, convFrom: map[string][]*types.Var{}, escapes: map[string]bool{}, callbacks: map[string][]callSite{}, pkgWrites: map[*types.Var][]fieldWrite{},
 	}
 	lookup := func(path string) (io.ReadCloser, error) {
 		f, ok := exports[path]
@@ -465,6 +474,7 @@ func (a *analysis) index() {
 			}
 		}
 	}
+	a.indexHiddenWrites()
 	// Validator functions: a function with one string parameter whose body is
 	// `return <accepted validator>(param)` (possibly negated or combined with
 	// &&), for example guestfile.ValidName or guestexecjob.ValidID.
@@ -495,16 +505,18 @@ func (a *analysis) index() {
 	for k := range a.tables.reviewedValidators {
 		a.safeFunc[k] = true
 	}
-	// Record fields with an accepted validator applied somewhere.
+	// Record fields with an accepted validator applied somewhere, whose
+	// verdict decides a refusal there (#655 review: an inverted or discarded
+	// verdict does not count).
 	for _, p := range a.pkgs {
 		for _, f := range p.Files {
-			ast.Inspect(f, func(n ast.Node) bool {
+			inspectStack(f, func(n ast.Node, stack []ast.Node) bool {
 				c, ok := n.(*ast.CallExpr)
 				if !ok {
 					return true
 				}
 				via := a.validatorName(p, c)
-				if via == "" {
+				if via == "" || !a.checked(p.Info, calledFunc(p.Info, c), stack) {
 					return true
 				}
 				mark := func(e ast.Expr) {
@@ -573,8 +585,13 @@ func (a *analysis) propagateEquality() {
 			case *ast.BinaryExpr:
 				switch x.Op {
 				case token.LAND, token.LOR:
-					walk(x.X, pol)
-					walk(x.Y, pol)
+					// In a refusing condition each operand of || alone
+					// forces the refusal, an operand of && does not; in a
+					// bool return it is the other way round (#655 review).
+					if (x.Op == token.LOR) == (pol < 0) {
+						walk(x.X, pol)
+						walk(x.Y, pol)
+					}
 				case token.EQL, token.NEQ:
 					if (x.Op == token.EQL) != (pol > 0) {
 						return
@@ -625,13 +642,21 @@ func (a *analysis) propagateEquality() {
 				}
 			}
 			if v := rootVar(e.c.pkg.Info, e.other); via == "" && v != nil {
-				r, seen := local[v]
-				if !seen {
-					r = a.validatedInFunc(e.c, v)
-					local[v] = r
+				// The compared expression itself must be what the validator
+				// checked: parts[0] is not validated by a check of parts[1]
+				// (#655 review).
+				r := ""
+				if id, ok := ast.Unparen(e.other).(*ast.Ident); ok && e.c.pkg.Info.Uses[id] == v {
+					seen := false
+					if r, seen = local[v]; !seen {
+						r = a.validatedInFunc(e.c, v)
+						local[v] = r
+					}
+				} else {
+					r = a.validatedExprInFunc(e.c, e.other)
 				}
 				if r != "" {
-					via = "equal to validated " + v.Name() + " (" + r + ")"
+					via = "equal to validated " + types.ExprString(e.other) + " (" + r + ")"
 				}
 			}
 			if via != "" {
@@ -803,6 +828,10 @@ func (a *analysis) origins(c ctx, e ast.Expr) []leaf {
 	case *ast.StarExpr:
 		return a.origins(c, x.X)
 	case *ast.UnaryExpr:
+		if x.Op == token.ARROW {
+			// A value received from a channel: the sends are not followed.
+			return []leaf{{Cat: catU, Kind: "unresolved", Detail: "channel receive " + types.ExprString(x.X)}}
+		}
 		return a.origins(c, x.X)
 	case *ast.BinaryExpr:
 		return append(a.origins(c, x.X), a.origins(c, x.Y)...)
@@ -821,7 +850,7 @@ func (a *analysis) origins(c ctx, e ast.Expr) []leaf {
 			return a.fieldOrigins(sel.Obj().(*types.Var))
 		}
 		if v, ok := info.Uses[x.Sel].(*types.Var); ok && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
-			return []leaf{{Cat: catA, Kind: "pkgvar", Detail: short(v.Pkg().Path()) + "." + v.Name()}}
+			return a.pkgVarOrigins(v)
 		}
 	case *ast.CallExpr:
 		return a.callOrigins(c, x)
@@ -860,7 +889,7 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 		return []leaf{{Cat: catU, Kind: "unresolved", Detail: "ident " + x.Name}}
 	}
 	if v.Pkg() != nil && v.Parent() == v.Pkg().Scope() {
-		return []leaf{{Cat: catA, Kind: "pkgvar", Detail: short(v.Pkg().Path()) + "." + v.Name()}}
+		return a.pkgVarOrigins(v)
 	}
 	if c.fn == nil || c.fn.decl.Body == nil {
 		return []leaf{{Cat: catU, Kind: "unresolved", Detail: "no function for " + x.Name}}
@@ -894,7 +923,7 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 		return out
 	}
 	found := false
-	ast.Inspect(c.fn.decl.Body, func(n ast.Node) bool {
+	inspectStack(c.fn.decl.Body, func(n ast.Node, stack []ast.Node) bool {
 		switch n := n.(type) {
 		case *ast.AssignStmt:
 			for i, l := range n.Lhs {
@@ -943,7 +972,15 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 				found = true
 				if i == 0 {
 					if t := c.pkg.Info.Types[n.X].Type; t != nil {
-						if _, ok := t.Underlying().(*types.Map); !ok {
+						switch t.Underlying().(type) {
+						case *types.Chan:
+							// The sends are not followed (#655 review).
+							out = append(out, leaf{Cat: catU, Kind: "unresolved", Detail: "channel receive " + types.ExprString(n.X)})
+							continue
+						case *types.Map, *types.Signature:
+							// Map keys and iterator values are followed
+							// below (#655 review).
+						default:
 							out = append(out, leaf{Cat: catB, Kind: "numeric"})
 							continue
 						}
@@ -968,6 +1005,12 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 					}
 				}
 				out = append(out, a.origins(c, n.X)...)
+			}
+		case *ast.UnaryExpr:
+			// &v: writes through the pointer are not followed (#655 review).
+			if id, ok := ast.Unparen(n.X).(*ast.Ident); ok && n.Op == token.AND && c.pkg.Info.Uses[id] == v && stringish(v.Type()) {
+				found = true
+				out = append(out, a.addressOrigins(c, v, stack))
 			}
 		case *ast.FuncLit:
 			i := 0
@@ -1003,9 +1046,8 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 	return out
 }
 
-// validatedInFunc returns the validator applied to v (or to an expression
-// derived from v such as name[:32] or strings.TrimSuffix(name, ".json")) in
-// v's function.
+// validatedInFunc returns the validator whose checked verdict covers v (or v
+// with a constant affix trimmed, see isValidatedForm) in v's function.
 func (a *analysis) validatedInFunc(c ctx, v *types.Var) string {
 	return a.validatedInFuncDepth(c, v, 0)
 }
@@ -1015,14 +1057,17 @@ func (a *analysis) validatedInFuncDepth(c ctx, v *types.Var, depth int) string {
 		return ""
 	}
 	via := ""
-	ast.Inspect(c.fn.decl.Body, func(n ast.Node) bool {
+	inspectStack(c.fn.decl, func(n ast.Node, stack []ast.Node) bool {
 		call, ok := n.(*ast.CallExpr)
 		if !ok || via != "" {
 			return via == ""
 		}
 		if name := a.validatorName(c.pkg, call); name != "" {
+			if !a.checked(c.pkg.Info, calledFunc(c.pkg.Info, call), stack) {
+				return true
+			}
 			for _, arg := range call.Args {
-				if isVarForm(c.pkg.Info, arg, v) {
+				if isValidatedForm(c.pkg.Info, arg, v) {
 					via = name
 				}
 			}
@@ -1038,6 +1083,11 @@ func (a *analysis) validatedInFuncDepth(c ctx, v *types.Var, depth int) string {
 			return true
 		}
 		sig := f.obj.Type().(*types.Signature)
+		// A helper that returns a verdict must have it checked here; one
+		// without results refuses by panicking or exiting.
+		if sig.Results().Len() > 0 && !a.checked(c.pkg.Info, fn, stack) {
+			return true
+		}
 		for j, arg := range call.Args {
 			if id, ok := ast.Unparen(arg).(*ast.Ident); ok && c.pkg.Info.Uses[id] == v && j < sig.Params().Len() {
 				if r := a.validatedInFuncDepth(ctx{f.pkg, f}, sig.Params().At(j), depth+1); r != "" {
@@ -1050,28 +1100,56 @@ func (a *analysis) validatedInFuncDepth(c ctx, v *types.Var, depth int) string {
 	return via
 }
 
-// isVarForm reports whether e is v itself, v[i], v[i:j], or a pass-through
-// function (strings.TrimSuffix and the like) applied to such a form.
-func isVarForm(info *types.Info, e ast.Expr, v *types.Var) bool {
+// isValidatedForm reports whether a validator applied to e validates v: e is
+// v itself, a conversion of it, or v with a constant prefix or suffix trimmed
+// (strings.TrimSuffix(name, ".json")). A slice, an index or a split of v is
+// not: validating name[:32] or strings.Split(name, "/")[0] says nothing
+// about the rest of name (#655 review).
+func isValidatedForm(info *types.Info, e ast.Expr, v *types.Var) bool {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
 		return info.Uses[x] == v
-	case *ast.IndexExpr:
-		return isVarForm(info, x.X, v)
-	case *ast.SliceExpr:
-		return isVarForm(info, x.X, v)
 	case *ast.CallExpr:
-		if fn := calledFunc(info, x); fn != nil && passThrough[fn.Origin().FullName()] && len(x.Args) > 0 {
-			return isVarForm(info, x.Args[0], v)
-		}
 		if tv := info.Types[x.Fun]; tv.IsType() && len(x.Args) == 1 {
-			return isVarForm(info, x.Args[0], v)
+			return isValidatedForm(info, x.Args[0], v)
+		}
+		if fn := calledFunc(info, x); fn != nil && len(x.Args) == 2 {
+			switch fn.Origin().FullName() {
+			case "strings.TrimSuffix", "strings.TrimPrefix":
+				return info.Types[x.Args[1]].Value != nil && isValidatedForm(info, x.Args[0], v)
+			}
 		}
 	}
 	return false
 }
 
-// rootVar returns the local variable e is a form of (see isVarForm).
+// validatedExprInFunc returns the validator whose checked verdict covers
+// exactly the expression e in c's function.
+func (a *analysis) validatedExprInFunc(c ctx, e ast.Expr) string {
+	if c.fn == nil || c.fn.decl.Body == nil {
+		return ""
+	}
+	want, root := types.ExprString(ast.Unparen(e)), rootVar(c.pkg.Info, e)
+	via := ""
+	inspectStack(c.fn.decl, func(n ast.Node, stack []ast.Node) bool {
+		call, ok := n.(*ast.CallExpr)
+		if !ok || via != "" {
+			return via == ""
+		}
+		if name := a.validatorName(c.pkg, call); name != "" && a.checked(c.pkg.Info, calledFunc(c.pkg.Info, call), stack) {
+			for _, arg := range call.Args {
+				if types.ExprString(ast.Unparen(arg)) == want && rootVar(c.pkg.Info, arg) == root {
+					via = name
+				}
+			}
+		}
+		return true
+	})
+	return via
+}
+
+// rootVar returns the local variable e is derived from (v, v[i], v[i:j] or a
+// pass-through function of v).
 func rootVar(info *types.Info, e ast.Expr) *types.Var {
 	switch x := ast.Unparen(e).(type) {
 	case *ast.Ident:
@@ -1241,20 +1319,25 @@ func (a *analysis) paramOrigins(fn *funcInfo, i int, sig *types.Signature) []lea
 	if sig.Recv() != nil {
 		// Calls through an interface the receiver type implements.
 		// Types from export data and from source are different objects, so
-		// match the interface method by name and signature spelling (an
-		// over-approximation: every implementation gets every caller).
+		// match the interface method by name and signature spelling without
+		// parameter names (an over-approximation: every implementation gets
+		// every caller; #655 review: with names, an interface spelling its
+		// results differently from the method never matched).
 		for _, ic := range a.ifaceCalls[fn.obj.Name()] {
 			for m := 0; m < ic.iface.NumMethods(); m++ {
-				if im := ic.iface.Method(m); im.Name() == fn.obj.Name() && types.TypeString(types.NewSignatureType(nil, nil, nil, im.Type().(*types.Signature).Params(), im.Type().(*types.Signature).Results(), im.Type().(*types.Signature).Variadic()), nil) == types.TypeString(types.NewSignatureType(nil, nil, nil, sig.Params(), sig.Results(), sig.Variadic()), nil) {
+				if im := ic.iface.Method(m); im.Name() == fn.obj.Name() && sigSpelling(im.Type().(*types.Signature)) == sigSpelling(sig) {
 					sites = append(sites, ic.site)
 				}
 			}
 		}
 	}
-	if len(sites) == 0 {
+	through, unfollowed := a.callbackOrigins(fn, i)
+	if len(sites) == 0 && len(through) == 0 || a.escapes[funcKey(fn.obj)] || unfollowed {
 		// An entry point (called through a function value or from outside the
 		// analyzed code): the parameter is less trusted and must be validated
-		// in the function itself.
+		// in the function itself. A function also used as a value (a method
+		// value or a callback) is one too, whatever its static callers pass
+		// (#655 review).
 		v := sig.Params().At(i)
 		if b, ok := v.Type().Underlying().(*types.Basic); ok && b.Info()&(types.IsInteger|types.IsBoolean) != 0 {
 			return []leaf{{Cat: catB, Kind: "numeric"}}
@@ -1265,7 +1348,7 @@ func (a *analysis) paramOrigins(fn *funcInfo, i int, sig *types.Signature) []lea
 		}
 		return []leaf{l}
 	}
-	var raw []leaf
+	raw := through
 	for _, s := range sites {
 		start := len(raw)
 		raw = append(raw, a.siteOrigins(s, i, sig)...)
@@ -1315,6 +1398,9 @@ func (a *analysis) tupleOrigins(c ctx, e ast.Expr, i int) []leaf {
 		}
 		if ix, ok := ast.Unparen(e).(*ast.IndexExpr); ok && i == 0 {
 			return a.origins(c, ix.X)
+		}
+		if u, ok := ast.Unparen(e).(*ast.UnaryExpr); ok && u.Op == token.ARROW && i == 0 {
+			return a.origins(c, u)
 		}
 		return []leaf{{Cat: catB, Kind: "numeric"}} // comma-ok boolean
 	}
@@ -1376,7 +1462,13 @@ func (a *analysis) resultOrigins(c ctx, x *ast.CallExpr, i int) []leaf {
 					out = append(out, a.origins(c, arg)...)
 				}
 				return out
-			case "make", "new", "len", "cap":
+			case "new":
+				// *p = v writes through the pointer are not followed.
+				if len(x.Args) == 1 && stringish(c.pkg.Info.Types[x.Args[0]].Type) {
+					return []leaf{{Cat: catU, Kind: "unresolved", Detail: "new(" + types.ExprString(x.Args[0]) + ")"}}
+				}
+				return nil
+			case "make", "len", "cap":
 				return nil
 			}
 		}
@@ -1414,14 +1506,14 @@ func (a *analysis) resultOrigins(c ctx, x *ast.CallExpr, i int) []leaf {
 		}
 		if c.fn != nil && c.fn.decl.Body != nil {
 			want := types.ExprString(x)
-			ast.Inspect(c.fn.decl.Body, func(n ast.Node) bool {
+			inspectStack(c.fn.decl, func(n ast.Node, stack []ast.Node) bool {
 				call, ok := n.(*ast.CallExpr)
 				if !ok || l.Validated {
 					return !l.Validated
 				}
-				if via := a.validatorName(c.pkg, call); via != "" {
+				if via := a.validatorName(c.pkg, call); via != "" && a.checked(c.pkg.Info, calledFunc(c.pkg.Info, call), stack) {
 					for _, arg := range call.Args {
-						if strings.Contains(types.ExprString(arg), want) {
+						if types.ExprString(ast.Unparen(arg)) == want {
 							l.Validated, l.Via = true, via
 						}
 					}
@@ -1510,7 +1602,7 @@ func (a *analysis) fieldOrigins(v *types.Var) []leaf {
 	if untrusted {
 		a.used["untrustedFields "+k] = true
 	}
-	if untrusted || a.hasJSONTag(v) {
+	if untrusted || a.hasJSONTag(v) || a.decoded[k] {
 		l := leaf{Cat: catC, Kind: "field", Detail: k}
 		if via, ok := a.validated[k]; ok {
 			l.Validated, l.Via = true, via
@@ -1536,7 +1628,13 @@ func (a *analysis) fieldOrigins(v *types.Var) []leaf {
 	for _, w := range a.write[k] {
 		out = append(out, a.origins(ctx{w.pkg, w.fn}, w.expr)...)
 	}
-	if len(a.write[k]) == 0 {
+	for _, src := range a.convFrom[k] {
+		out = append(out, a.fieldOrigins(src)...)
+	}
+	if a.addrField[k] {
+		out = append(out, leaf{Cat: catU, Kind: "unresolved", Detail: "address of field " + k + " taken"})
+	}
+	if len(a.write[k]) == 0 && len(a.convFrom[k]) == 0 && !a.addrField[k] {
 		out = []leaf{{Cat: catU, Kind: "unresolved", Detail: "field " + k + " is never assigned"}}
 	}
 	a.remember(key, before, out)
@@ -1665,4 +1763,702 @@ func dedupe(ls []leaf) []leaf {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].String() < out[j].String() })
 	return out
+}
+
+// --- writes the assignment index cannot see (#655 review) ------------------
+
+// decodeFuncs are the decoders whose destination argument receives bytes from
+// the wire or from disk; every exported field of the destination's type is
+// decoded by name whether or not it has a json tag.
+var decodeFuncs = map[string]int{
+	"encoding/json.Unmarshal": 1, "(*encoding/json.Decoder).Decode": 0,
+}
+
+// indexHiddenWrites records what the assignment index misses: a field whose
+// address is taken (writes through the pointer), types filled by a JSON
+// decoder, struct conversions (T2(t1) copies t1's fields into T2's), functions
+// used as values (a method value or callback has callers that are not static
+// call sites) and assignments to package-level variables.
+func (a *analysis) indexHiddenWrites() {
+	for _, p := range a.pkgs {
+		for _, f := range p.Files {
+			called := map[*ast.Ident]bool{}
+			ast.Inspect(f, func(n ast.Node) bool {
+				if c, ok := n.(*ast.CallExpr); ok {
+					switch x := ast.Unparen(c.Fun).(type) {
+					case *ast.Ident:
+						called[x] = true
+					case *ast.SelectorExpr:
+						called[x.Sel] = true
+					case *ast.IndexExpr:
+						if id, ok := x.X.(*ast.Ident); ok {
+							called[id] = true
+						} else if s, ok := x.X.(*ast.SelectorExpr); ok {
+							called[s.Sel] = true
+						}
+					case *ast.IndexListExpr:
+						if id, ok := x.X.(*ast.Ident); ok {
+							called[id] = true
+						} else if s, ok := x.X.(*ast.SelectorExpr); ok {
+							called[s.Sel] = true
+						}
+					}
+				}
+				return true
+			})
+			for _, d := range f.Decls {
+				var fi *funcInfo
+				if fd, ok := d.(*ast.FuncDecl); ok {
+					fi = a.funcs[funcKey(p.Info.Defs[fd.Name].(*types.Func))]
+				}
+				inspectStack(d, func(n ast.Node, stack []ast.Node) bool {
+					switch n := n.(type) {
+					case *ast.Ident:
+						if fn, ok := p.Info.Uses[n].(*types.Func); ok && !called[n] {
+							if _, mine := a.funcs[funcKey(fn)]; mine {
+								// f or x.M passed as an argument is followed
+								// through the callee; any other use is not.
+								value, at := ast.Node(n), len(stack)-2
+								if at >= 0 {
+									if s, ok := stack[at].(*ast.SelectorExpr); ok && s.Sel == n {
+										value, at = s, at-1
+									}
+								}
+								arg := false
+								if at >= 0 {
+									if call, ok := stack[at].(*ast.CallExpr); ok && call.Fun != value {
+										a.callbacks[funcKey(fn)] = append(a.callbacks[funcKey(fn)], callSite{pkg: p, call: call, caller: fi})
+										arg = true
+									}
+								}
+								if !arg {
+									a.escapes[funcKey(fn)] = true
+								}
+							}
+						}
+					case *ast.UnaryExpr:
+						if n.Op == token.AND {
+							if s, ok := ast.Unparen(n.X).(*ast.SelectorExpr); ok {
+								if sel := p.Info.Selections[s]; sel != nil && sel.Kind() == types.FieldVal && stringish(sel.Obj().Type()) {
+									a.addrField[a.fieldKey(sel.Obj().(*types.Var))] = true
+								}
+							}
+						}
+					case *ast.CallExpr:
+						if tv := p.Info.Types[n.Fun]; tv.IsType() && len(n.Args) == 1 {
+							a.indexConversion(tv.Type, p.Info.Types[n.Args[0]].Type)
+						}
+						if fn := calledFunc(p.Info, n); fn != nil {
+							if i, ok := decodeFuncs[fn.Origin().FullName()]; ok && i < len(n.Args) {
+								a.markDecoded(p.Info.Types[n.Args[i]].Type, map[types.Type]bool{})
+							}
+						}
+					case *ast.AssignStmt:
+						if fi == nil || len(n.Lhs) != len(n.Rhs) {
+							break
+						}
+						for i, l := range n.Lhs {
+							if id, ok := ast.Unparen(l).(*ast.Ident); ok {
+								if v, ok := p.Info.Uses[id].(*types.Var); ok && v.Pkg() != nil && v.Parent() == v.Pkg().Scope() && stringish(v.Type()) {
+									a.pkgWrites[v] = append(a.pkgWrites[v], fieldWrite{p, n.Rhs[i], fi})
+								}
+							}
+						}
+					}
+					return true
+				})
+			}
+		}
+	}
+}
+
+func structOf(t types.Type) *types.Struct {
+	if t == nil {
+		return nil
+	}
+	if pt, ok := t.Underlying().(*types.Pointer); ok {
+		t = pt.Elem()
+	}
+	st, _ := t.Underlying().(*types.Struct)
+	return st
+}
+
+func (a *analysis) indexConversion(to, from types.Type) {
+	dst, src := structOf(to), structOf(from)
+	if dst == nil || src == nil || dst == src || dst.NumFields() != src.NumFields() {
+		return
+	}
+	for i := 0; i < dst.NumFields(); i++ {
+		k := a.fieldKey(dst.Field(i))
+		if a.fieldKey(src.Field(i)) != k {
+			a.convFrom[k] = append(a.convFrom[k], src.Field(i))
+		}
+	}
+}
+
+func (a *analysis) markDecoded(t types.Type, seen map[types.Type]bool) {
+	if t == nil || seen[t] {
+		return
+	}
+	seen[t] = true
+	switch u := t.Underlying().(type) {
+	case *types.Pointer:
+		a.markDecoded(u.Elem(), seen)
+	case *types.Slice:
+		a.markDecoded(u.Elem(), seen)
+	case *types.Array:
+		a.markDecoded(u.Elem(), seen)
+	case *types.Map:
+		a.markDecoded(u.Elem(), seen)
+	case *types.Struct:
+		for i := 0; i < u.NumFields(); i++ {
+			f := u.Field(i)
+			if !f.Exported() && !f.Embedded() {
+				continue
+			}
+			if tag, ok := reflect.StructTag(u.Tag(i)).Lookup("json"); ok && tag == "-" {
+				continue
+			}
+			a.decoded[a.fieldKey(f)] = true
+			a.markDecoded(f.Type(), seen)
+		}
+	}
+}
+
+// pkgVarOrigins: a package-level variable is compile-time layout (category
+// a) plus whatever functions assign to it.
+func (a *analysis) pkgVarOrigins(v *types.Var) []leaf {
+	out := []leaf{{Cat: catA, Kind: "pkgvar", Detail: short(v.Pkg().Path()) + "." + v.Name()}}
+	key := fmt.Sprintf("pkgvar %s %d", v.Name(), v.Pos())
+	if r, ok := a.memo[key]; ok {
+		return r
+	}
+	if a.visiting[key] {
+		a.cut++
+		return out
+	}
+	a.visiting[key] = true
+	defer delete(a.visiting, key)
+	before := a.cut
+	for _, w := range a.pkgWrites[v] {
+		out = append(out, a.origins(ctx{w.pkg, w.fn}, w.expr)...)
+	}
+	a.remember(key, before, out)
+	return out
+}
+
+// --- validator verdicts (#655 review) ---------------------------------------
+
+// verdict is what a validator call (or an expression over it) evaluates to
+// when the value it checks is invalid.
+type verdict int
+
+const (
+	vFalse  verdict = iota // a bool validator: false
+	vTrue                  // a derived bool: true
+	vNonNil                // an error validator: a non-nil error
+	vNil                   // FindStringSubmatch: a nil slice
+	vZero                  // len of a nil slice: 0
+)
+
+// inspectStack is ast.Inspect with the chain of enclosing nodes (outermost
+// first, n itself last).
+func inspectStack(root ast.Node, f func(n ast.Node, stack []ast.Node) bool) {
+	var stack []ast.Node
+	ast.Inspect(root, func(n ast.Node) bool {
+		if n == nil {
+			stack = stack[:len(stack)-1]
+			return true
+		}
+		stack = append(stack, n)
+		if !f(n, stack) {
+			stack = stack[:len(stack)-1]
+			return false
+		}
+		return true
+	})
+}
+
+// enclosingBody returns the innermost function body in stack and its type.
+func enclosingBody(stack []ast.Node) (ast.Node, *ast.FuncType) {
+	for i := len(stack) - 1; i >= 0; i-- {
+		switch f := stack[i].(type) {
+		case *ast.FuncLit:
+			return f.Body, f.Type
+		case *ast.FuncDecl:
+			return f.Body, f.Type
+		}
+	}
+	return nil, nil
+}
+
+// checked reports whether the verdict of the validator call at the top of
+// stack decides a refusal: an invalid value forces an if or tagless-switch
+// case condition true, a bool return false or an error return non-nil,
+// possibly through !, &&, ||, == / != nil, len(m) comparisons and variables
+// the verdict is stored in. A discarded, inverted, or merely logged verdict
+// does not count, nor does a conjunction in a refusing condition (the
+// refusal also depends on the other operand).
+func (a *analysis) checked(info *types.Info, fn *types.Func, stack []ast.Node) bool {
+	sig, ok := fn.Type().(*types.Signature)
+	if !ok || sig.Results().Len() == 0 {
+		return false
+	}
+	v, idx := vFalse, 0
+	last := sig.Results().At(sig.Results().Len() - 1).Type()
+	switch {
+	case types.Identical(last, types.Universe.Lookup("error").Type()):
+		v, idx = vNonNil, sig.Results().Len()-1
+	case fn.Name() == "FindStringSubmatch":
+		v = vNil
+	}
+	return a.forces(info, stack, v, idx, 0)
+}
+
+func (a *analysis) forces(info *types.Info, stack []ast.Node, v verdict, idx, depth int) bool {
+	if depth > 3 {
+		return false
+	}
+	for i := len(stack) - 2; i >= 0; i-- {
+		cur, parent := stack[i+1], stack[i]
+		switch p := parent.(type) {
+		case *ast.ParenExpr:
+			continue
+		case *ast.UnaryExpr:
+			if p.Op != token.NOT || (v != vTrue && v != vFalse) {
+				return false
+			}
+			v = vTrue + vFalse - v
+			continue
+		case *ast.BinaryExpr:
+			other := p.Y
+			if p.Y == cur {
+				other = p.X
+			}
+			switch {
+			case p.Op == token.LAND && v == vFalse, p.Op == token.LOR && v == vTrue:
+				continue
+			case (p.Op == token.EQL || p.Op == token.NEQ) && (v == vNil || v == vNonNil) && info.Types[other].IsNil():
+				// nil == nil and non-nil != nil are true.
+				if (p.Op == token.EQL) == (v == vNil) {
+					v = vTrue
+				} else {
+					v = vFalse
+				}
+				continue
+			case (p.Op == token.EQL || p.Op == token.NEQ) && (v == vTrue || v == vFalse || v == vZero) && info.Types[other].Value != nil:
+				x := constant.MakeBool(v == vTrue)
+				if v == vZero {
+					x = constant.MakeInt64(0)
+				}
+				l, r := x, info.Types[other].Value
+				if p.Y == cur {
+					l, r = r, l
+				}
+				if l.Kind() != r.Kind() {
+					return false
+				}
+				if constant.Compare(l, p.Op, r) {
+					v = vTrue
+				} else {
+					v = vFalse
+				}
+				continue
+			case (p.Op == token.LSS || p.Op == token.LEQ || p.Op == token.GTR || p.Op == token.GEQ) && v == vZero && info.Types[other].Value != nil:
+				l, r := constant.MakeInt64(0), info.Types[other].Value
+				if p.Y == cur {
+					l, r = r, l
+				}
+				if r.Kind() != constant.Int || l.Kind() != constant.Int {
+					return false
+				}
+				if constant.Compare(l, p.Op, r) {
+					v = vTrue
+				} else {
+					v = vFalse
+				}
+				continue
+			}
+			return false
+		case *ast.CallExpr:
+			if id, ok := ast.Unparen(p.Fun).(*ast.Ident); ok && v == vNil && len(p.Args) == 1 {
+				if b, ok := info.Uses[id].(*types.Builtin); ok && b.Name() == "len" {
+					v = vZero
+					continue
+				}
+			}
+			return false
+		case *ast.IfStmt:
+			return p.Cond == cur && v == vTrue
+		case *ast.CaseClause:
+			if v != vTrue || i == 0 {
+				return false
+			}
+			sw, ok := stack[i-1].(*ast.BlockStmt)
+			if !ok || i < 2 {
+				return false
+			}
+			s, ok := stack[i-2].(*ast.SwitchStmt)
+			return ok && s.Tag == nil && sw == s.Body
+		case *ast.ReturnStmt:
+			_, ft := enclosingBody(stack[:i+1])
+			if ft == nil || ft.Results == nil {
+				return false
+			}
+			var results []types.Type
+			for _, f := range ft.Results.List {
+				t := info.Types[f.Type].Type
+				for n := max(1, len(f.Names)); n > 0; n-- {
+					results = append(results, t)
+				}
+			}
+			if len(p.Results) == 1 && len(results) > 1 && p.Results[0] == cur && i+2 == len(stack) && idx < len(results) {
+				// return f(...) of a call with the same results: the
+				// verdict is returned at its own position.
+				if types.Identical(results[idx], types.Universe.Lookup("error").Type()) {
+					return v == vNonNil
+				}
+				if b, ok := results[idx].Underlying().(*types.Basic); ok && b.Kind() == types.Bool {
+					return v == vFalse
+				}
+				return false
+			}
+			for j, r := range p.Results {
+				if r != cur || j >= len(results) || len(p.Results) != len(results) {
+					continue
+				}
+				if b, ok := results[j].Underlying().(*types.Basic); ok && b.Kind() == types.Bool {
+					return v == vFalse
+				}
+				// An error verdict returned to the caller (the caller's check
+				// is the caller's site, not proven here).
+				return v == vNonNil && types.Identical(results[j], types.Universe.Lookup("error").Type())
+			}
+			return false
+		case *ast.AssignStmt, *ast.ValueSpec:
+			var lhs []ast.Expr
+			var rhs []ast.Expr
+			if as, ok := p.(*ast.AssignStmt); ok {
+				lhs, rhs = as.Lhs, as.Rhs
+			} else {
+				vs := p.(*ast.ValueSpec)
+				for _, n := range vs.Names {
+					lhs = append(lhs, n)
+				}
+				rhs = vs.Values
+			}
+			target := -1
+			for j, r := range rhs {
+				if r == cur {
+					target = j
+				}
+			}
+			if target < 0 {
+				return false
+			}
+			if len(rhs) == 1 && len(lhs) > 1 && i+2 == len(stack) {
+				target = idx // the verdict's position in the call's results
+			} else if len(rhs) == 1 && len(lhs) > 1 {
+				return false
+			}
+			if target >= len(lhs) {
+				return false
+			}
+			id, ok := lhs[target].(*ast.Ident)
+			if !ok || id.Name == "_" {
+				return false
+			}
+			obj := info.Defs[id]
+			if obj == nil {
+				obj = info.Uses[id]
+			}
+			body, _ := enclosingBody(stack[:i+1])
+			if obj == nil || body == nil {
+				return false
+			}
+			found := false
+			inspectStack(body, func(n ast.Node, st []ast.Node) bool {
+				if found {
+					return false
+				}
+				if u, ok := n.(*ast.Ident); ok && u != id && info.Uses[u] == obj && a.forces(info, st, v, 0, depth+1) {
+					found = true
+				}
+				return true
+			})
+			return found
+		default:
+			return false
+		}
+	}
+	return false
+}
+
+// addressOrigins is the origin of a local variable whose address is taken
+// (the top of stack is the &v expression): the root operator's flag (category
+// a), an out-parameter in a configuration package (category a), or otherwise
+// a value some callee writes, which is less trusted unless the function
+// validates the variable.
+func (a *analysis) addressOrigins(c ctx, v *types.Var, stack []ast.Node) leaf {
+	if len(stack) >= 2 {
+		if call, ok := stack[len(stack)-2].(*ast.CallExpr); ok {
+			if fn := calledFunc(c.pkg.Info, call); fn != nil {
+				if why, ok := configSources[fn.Origin().FullName()]; ok {
+					return leaf{Cat: catA, Kind: "config", Detail: why}
+				}
+			}
+		}
+	}
+	pkg := short(c.pkg.Path)
+	if _, ok := a.tables.configPackages[pkg]; ok {
+		a.used["configPackages "+pkg] = true
+		return leaf{Cat: catA, Kind: "config", Detail: "out-parameter " + v.Name() + " in " + pkg}
+	}
+	l := leaf{Cat: catC, Kind: "outparam", Detail: "address of " + v.Name() + " taken in " + funcKey(c.fn.obj)}
+	if via := a.validatedInFunc(c, v); via != "" {
+		l.Validated, l.Via = true, via
+	}
+	return l
+}
+
+// callbackOrigins follows a function passed as an argument (a callback or a
+// method value) to the calls the callee makes through that parameter, also
+// when the callee passes the parameter on to another module function, and
+// returns the origins of argument i there. unfollowed is set when a callee
+// cannot be followed: not module code, a variadic parameter, or a parameter
+// that is stored or used other than called or passed on.
+func (a *analysis) callbackOrigins(fn *funcInfo, i int) (out []leaf, unfollowed bool) {
+	type hop struct {
+		t *funcInfo
+		j int
+	}
+	var work []hop
+	seen := map[string]bool{}
+	push := func(info *types.Info, call *ast.CallExpr, j int) bool {
+		callee := calledFunc(info, call)
+		if callee == nil || j < 0 {
+			return false
+		}
+		var targets []*funcInfo
+		if t, ok := a.funcs[funcKey(callee)]; ok {
+			targets = append(targets, t)
+		} else if sig, ok := callee.Type().(*types.Signature); ok && sig.Recv() != nil {
+			if _, isIface := sig.Recv().Type().Underlying().(*types.Interface); isIface {
+				// Every module method of that name and signature spelling.
+				want := sigSpelling(sig)
+				for _, t := range a.funcs {
+					ts := t.obj.Type().(*types.Signature)
+					if t.obj.Name() == callee.Name() && ts.Recv() != nil && sigSpelling(ts) == want {
+						targets = append(targets, t)
+					}
+				}
+			}
+		}
+		for _, t := range targets {
+			if k := fmt.Sprintf("%s %d", funcKey(t.obj), j); !seen[k] {
+				seen[k] = true
+				work = append(work, hop{t, j})
+			}
+		}
+		return len(targets) > 0
+	}
+	for _, s := range a.callbacks[funcKey(fn.obj)] {
+		j := -1
+		for k, arg := range s.call.Args {
+			if refersTo(s.pkg.Info, arg, fn.obj) {
+				j = k
+			}
+		}
+		if !push(s.pkg.Info, s.call, j) {
+			return nil, true
+		}
+	}
+	for len(work) > 0 {
+		h := work[0]
+		work = work[1:]
+		ts := h.t.obj.Type().(*types.Signature)
+		if h.t.decl.Body == nil || h.j >= ts.Params().Len() || ts.Variadic() && h.j == ts.Params().Len()-1 {
+			return nil, true
+		}
+		param := ts.Params().At(h.j)
+		bad := false
+		inspectStack(h.t.decl.Body, func(n ast.Node, stack []ast.Node) bool {
+			id, ok := n.(*ast.Ident)
+			if !ok || h.t.pkg.Info.Uses[id] != param || bad {
+				return !bad
+			}
+			call, ok := stack[len(stack)-2].(*ast.CallExpr)
+			switch {
+			case !ok:
+				bad = true
+			case ast.Unparen(call.Fun) == id:
+				if i < len(call.Args) {
+					out = append(out, a.origins(ctx{h.t.pkg, h.t}, call.Args[i])...)
+				}
+			default:
+				j := -1
+				for k, arg := range call.Args {
+					if ast.Unparen(arg) == id {
+						j = k
+					}
+				}
+				bad = !push(h.t.pkg.Info, call, j)
+			}
+			return true
+		})
+		if bad {
+			return nil, true
+		}
+	}
+	return out, false
+}
+
+// refersTo reports whether e is fn itself or a method value of fn.
+func refersTo(info *types.Info, e ast.Expr, fn *types.Func) bool {
+	switch x := ast.Unparen(e).(type) {
+	case *ast.Ident:
+		f, _ := info.Uses[x].(*types.Func)
+		return f != nil && funcKey(f) == funcKey(fn)
+	case *ast.SelectorExpr:
+		f, _ := info.Uses[x.Sel].(*types.Func)
+		return f != nil && funcKey(f) == funcKey(fn)
+	}
+	return false
+}
+
+// sigSpelling spells a signature without receiver and parameter names, so an
+// interface method from export data matches its implementations in source.
+func sigSpelling(sig *types.Signature) string {
+	strip := func(t *types.Tuple) *types.Tuple {
+		vs := make([]*types.Var, t.Len())
+		for i := range vs {
+			vs[i] = types.NewParam(token.NoPos, nil, "", t.At(i).Type())
+		}
+		return types.NewTuple(vs...)
+	}
+	return types.TypeString(types.NewSignatureType(nil, nil, nil, strip(sig.Params()), strip(sig.Results()), sig.Variadic()), nil)
+}
+
+// fsSinks are the filesystem calls whose path arguments (indexes) are
+// checked for path text built without filepath.Join.
+var fsSinks = map[string][]int{
+	"os.Open": {0}, "os.OpenFile": {0}, "os.Create": {0}, "os.ReadFile": {0}, "os.WriteFile": {0},
+	"os.Remove": {0}, "os.RemoveAll": {0}, "os.Rename": {0, 1}, "os.Mkdir": {0}, "os.MkdirAll": {0},
+	"os.Lstat": {0}, "os.Stat": {0}, "os.Readlink": {0}, "os.Symlink": {0, 1}, "os.Link": {0, 1},
+	"os.Chmod": {0}, "os.Chown": {0}, "os.Lchown": {0}, "os.Truncate": {0}, "os.ReadDir": {0},
+	"os.Chtimes": {0}, "os.DirFS": {0}, "os.CopyFS": {0}, "os.MkdirTemp": {0, 1}, "os.CreateTemp": {0, 1},
+	"golang.org/x/sys/unix.Open": {0}, "golang.org/x/sys/unix.Openat": {1}, "golang.org/x/sys/unix.Openat2": {1},
+	"golang.org/x/sys/unix.Mkdir": {0}, "golang.org/x/sys/unix.Mkdirat": {1}, "golang.org/x/sys/unix.Unlink": {0},
+	"golang.org/x/sys/unix.Unlinkat": {1}, "golang.org/x/sys/unix.Rmdir": {0}, "golang.org/x/sys/unix.Rename": {0, 1},
+	"golang.org/x/sys/unix.Renameat": {1, 3}, "golang.org/x/sys/unix.Renameat2": {1, 3}, "golang.org/x/sys/unix.Stat": {0},
+	"golang.org/x/sys/unix.Lstat": {0}, "golang.org/x/sys/unix.Fstatat": {1}, "golang.org/x/sys/unix.Statx": {1},
+	"golang.org/x/sys/unix.Readlink": {0}, "golang.org/x/sys/unix.Readlinkat": {1}, "golang.org/x/sys/unix.Symlink": {0, 1},
+	"golang.org/x/sys/unix.Symlinkat": {0, 2}, "golang.org/x/sys/unix.Link": {0, 1}, "golang.org/x/sys/unix.Linkat": {1, 3},
+	"golang.org/x/sys/unix.Chmod": {0}, "golang.org/x/sys/unix.Fchmodat": {1}, "golang.org/x/sys/unix.Chown": {0},
+	"golang.org/x/sys/unix.Lchown": {0}, "golang.org/x/sys/unix.Fchownat": {1}, "golang.org/x/sys/unix.Mknod": {0},
+	"golang.org/x/sys/unix.Mknodat": {1}, "golang.org/x/sys/unix.Truncate": {0}, "golang.org/x/sys/unix.Access": {0},
+	"golang.org/x/sys/unix.Faccessat": {1}, "golang.org/x/sys/unix.Mount": {0, 1}, "golang.org/x/sys/unix.Unmount": {0},
+	"golang.org/x/sys/unix.Chdir": {0}, "golang.org/x/sys/unix.Chroot": {0}, "golang.org/x/sys/unix.Utimes": {0},
+	"golang.org/x/sys/unix.UtimesNanoAt": {1}, "golang.org/x/sys/unix.Statfs": {0}, "golang.org/x/sys/unix.Getxattr": {0},
+	"golang.org/x/sys/unix.Lgetxattr": {0}, "golang.org/x/sys/unix.Setxattr": {0}, "golang.org/x/sys/unix.Lsetxattr": {0},
+}
+
+// concatSites returns every filesystem call (fsSinks) whose path argument is
+// text built with + or fmt.Sprintf around a "/" literal instead of
+// filepath.Join, directly or through a local variable assigned in the same
+// function, with the origins of that argument (#655 review).
+func (a *analysis) concatSites() []joinSite {
+	var out []joinSite
+	built := func(info *types.Info, e ast.Expr) bool {
+		switch x := ast.Unparen(e).(type) {
+		case *ast.BinaryExpr:
+			if x.Op != token.ADD {
+				return false
+			}
+			for _, o := range flattenAdd(x) {
+				if tv := info.Types[o]; tv.Value != nil && tv.Value.Kind() == constant.String && strings.Contains(constant.StringVal(tv.Value), "/") {
+					return true
+				}
+			}
+		case *ast.CallExpr:
+			if fn := calledFunc(info, x); fn != nil && fn.Origin().FullName() == "fmt.Sprintf" && len(x.Args) > 1 {
+				if tv := info.Types[x.Args[0]]; tv.Value != nil && strings.Contains(constant.StringVal(tv.Value), "/") {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	for _, p := range a.pkgs {
+		for _, f := range p.Files {
+			for _, d := range f.Decls {
+				fd, ok := d.(*ast.FuncDecl)
+				if !ok || fd.Body == nil {
+					continue
+				}
+				fi := a.funcs[funcKey(p.Info.Defs[fd.Name].(*types.Func))]
+				ast.Inspect(fd.Body, func(n ast.Node) bool {
+					call, ok := n.(*ast.CallExpr)
+					if !ok {
+						return true
+					}
+					fn := calledFunc(p.Info, call)
+					if fn == nil {
+						return true
+					}
+					for _, i := range fsSinks[fn.Origin().FullName()] {
+						if i >= len(call.Args) {
+							continue
+						}
+						arg := call.Args[i]
+						hit := built(p.Info, arg)
+						if id, ok := ast.Unparen(arg).(*ast.Ident); ok && !hit {
+							v, _ := p.Info.Uses[id].(*types.Var)
+							ast.Inspect(fd.Body, func(m ast.Node) bool {
+								if as, ok := m.(*ast.AssignStmt); ok && len(as.Lhs) == len(as.Rhs) {
+									for k, l := range as.Lhs {
+										if lid, ok := l.(*ast.Ident); ok && v != nil && (p.Info.Defs[lid] == v || p.Info.Uses[lid] == v) && built(p.Info, as.Rhs[k]) {
+											hit = true
+										}
+									}
+								}
+								return !hit
+							})
+						}
+						if !hit {
+							continue
+						}
+						pos := a.fset.Position(call.Pos())
+						rel, _ := filepath.Rel(a.root, pos.Filename)
+						s := joinSite{Pos: pos, Rel: filepath.ToSlash(rel), Func: funcKey(fi.obj), Call: fn.Origin().FullName(), Args: []string{types.ExprString(arg)}}
+						s.Leaves = dedupe(a.origins(ctx{p, fi}, arg))
+						out = append(out, s)
+					}
+					return true
+				})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Rel != out[j].Rel {
+			return out[i].Rel < out[j].Rel
+		}
+		return out[i].Pos.Offset < out[j].Pos.Offset
+	})
+	return out
+}
+
+func isString(t types.Type) bool {
+	b, ok := t.(*types.Basic)
+	if t != nil && !ok {
+		b, ok = t.Underlying().(*types.Basic)
+	}
+	return ok && b.Info()&types.IsString != 0
+}
+
+func flattenAdd(e ast.Expr) []ast.Expr {
+	if b, ok := ast.Unparen(e).(*ast.BinaryExpr); ok && b.Op == token.ADD {
+		return append(flattenAdd(b.X), flattenAdd(b.Y)...)
+	}
+	return []ast.Expr{e}
 }

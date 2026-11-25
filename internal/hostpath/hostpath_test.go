@@ -87,7 +87,7 @@ func TestJoinStaysBelowRoot(t *testing.T) {
 }
 
 func TestSafePattern(t *testing.T) {
-	for _, ok := range []string{`^[0-9a-f]{32}$`, `^[a-f0-9]{64}$`, `^([0-9a-f]{32})\.json$`, `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, `^(?:intent|result)-[0-9]{1,10}$`, `^(?i)[0-9a-f]{32}$`} {
+	for _, ok := range []string{`^[0-9a-f]{32}$`, `^[a-f0-9]{64}$`, `^([0-9a-f]{32})\.json$`, `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, `^(?:intent|result)-[0-9]{1,10}$`, `^(?i)[0-9a-f]{32}$`, `\A[0-9a-f]{32}\z`, `^(?i:[0-9a-f]){32}$`, `^[a-z]{1,8}\b[0-9]?$`} {
 		if err := hostpath.SafePattern(regexp.MustCompile(ok)); err != nil {
 			t.Errorf("SafePattern(%s) = %v", ok, err)
 		}
@@ -108,11 +108,49 @@ func TestSafePattern(t *testing.T) {
 		`^(?i)k{1,100}$`,         // folds to the Kelvin sign U+212A (#655 review)
 		`^(?i)xs{1,8}$`,          // folds to the long s U+017F
 		`^(?i)[0-9]{1,8}k$`,      // a folded literal after a class
+		// #655 review: adversarial forms.
+		`^(?i)[k]{1,8}$`,                // a folded class (the parser adds U+212A)
+		`^(?i:s)[0-9]{1,8}$`,            // a folded group
+		`^\pL{1,8}$`,                    // a Unicode class
+		`^[\p{Greek}a-z]{1,8}$`,         // a Unicode script in a class
+		`^[[:print:]]{1,8}$`,            // space
+		`^(?:a|/){1,8}$`,                // a separator in an alternation
+		`^(?:a|\.){1,2}$`,               // matches ".." through an alternation
+		`^(?:|[a-z]{1,8})$`,             // an empty alternative matches ""
+		`^\x00?[a-z]{1,8}$`,             // NUL
+		`^(?m)[a-z]{1,8}$`,              // line anchors: "a\n.." matches
+		`^[a-z]{1,8}(?m:$)`,             // an end-of-line anchor
+		`^[a-z]{1,8}$|^/$`,              // top-level alternation
+		`^(?s:.){1,8}$`,                 // any character, newline included
+		`^[a-z]{1,8}\b.?$`,              // any character after a boundary
+		`^(?i)\x{01C5}$`,                // titlecase fold orbit (U+01C4..U+01C6)
+		`^[a-z]{1,8}(?:\x{2024}){0,1}$`, // one-dot leader U+2024
 	} {
 		if err := hostpath.SafePattern(regexp.MustCompile(bad)); err == nil {
 			t.Errorf("SafePattern(%s) = nil, want refusal", bad)
 		}
 	}
+}
+
+// FuzzSafePatternMatchesOnlyComponents checks the SafePattern proof against
+// the regexp engine: whatever an accepted pattern matches is a safe
+// Component (#655 review).
+func FuzzSafePatternMatchesOnlyComponents(f *testing.F) {
+	inputs := []string{"", ".", "..", "/", "\\", "\x00", "k", "K", "\u212a", "s", "\u017f", "a\n..", "..\n", "a b", "\u2215", "\u2024", "\u01c5", strings.Repeat("a", 256)}
+	for _, p := range []string{`^[0-9a-f]{32}$`, `^(?i)k{1,100}$`, `^(?i)[a-z]{1,8}$`, `^(?:a|\.){1,2}$`, `^(?m)[a-z]{1,8}$`, `^\pL{1,8}$`, `^[^/]{1,8}$`, `^(?i)[0-9a-f]{32}$`, `^(?:intent|result)-[0-9]{1,10}$`, `\A[a-z.]{2,3}\z`} {
+		for _, in := range inputs {
+			f.Add(p, in)
+		}
+	}
+	f.Fuzz(func(t *testing.T, pattern, input string) {
+		re, err := regexp.Compile(pattern)
+		if err != nil || hostpath.SafePattern(re) != nil || !re.MatchString(input) {
+			return
+		}
+		if err := hostpath.Component(input); err != nil {
+			t.Fatalf("SafePattern accepted %q, which matches %q: %v", pattern, input, err)
+		}
+	})
 }
 
 func FuzzJoinStaysBelowRoot(f *testing.F) {

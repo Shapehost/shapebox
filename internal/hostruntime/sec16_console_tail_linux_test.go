@@ -206,3 +206,26 @@ func TestSEC16ConsoleTailDoesNotFollowPlantedLinks(t *testing.T) {
 		})
 	}
 }
+
+// TestSEC16ConsoleTailRefusesPlantedParentLink plants a symlink to a sentinel
+// directory as a parent of the diagnostics root. The tail is refused before
+// anything is created through the link (#655 review: the parent check used to
+// run after MkdirAll and mkdir, which left directories at the link target).
+func TestSEC16ConsoleTailRefusesPlantedParentLink(t *testing.T) {
+	for _, below := range []string{"console", filepath.Join("missing", "console")} {
+		t.Run(below, func(t *testing.T) {
+			l := hostpathtest.NewLayout(t)
+			defer l.Close()
+			link := filepath.Join(l.Root, "parent")
+			sec16RelLink(t, filepath.Join(l.Outside, "dir"), link)
+			old := consoleDiagnosticsRoot
+			consoleDiagnosticsRoot = filepath.Join(link, below)
+			t.Cleanup(func() { consoleDiagnosticsRoot = old })
+			l.Arm(t)
+			if tail := openConsoleTail(fleetWorkspace(tailOwner), tailRuntime); tail != nil {
+				t.Errorf("openConsoleTail below a planted parent link = %s, want refusal", tail.path)
+			}
+			l.Check(t, "parent link "+below)
+		})
+	}
+}

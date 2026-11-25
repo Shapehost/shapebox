@@ -2,10 +2,11 @@
 
 This is the inventory behind [SEC-16](findings-register.md#sec-16): every
 `path/filepath.Join` and `path.Join` call in `internal/` and `cmd/` (non-test
-files, `GOOS=linux`), classified by where each argument comes from. It is
-produced by the source analysis in `internal/hostpath` and enforced by
-`TestHostPathInventoryGuard`; this page is a summary of the run at the commit
-that added it. Regenerate the full per-site table with:
+files, `GOOS=linux`), and every filesystem path built without Join (see
+[below](#paths-built-without-join)), classified by where each argument comes
+from. It is produced by the source analysis in `internal/hostpath` and
+enforced by `TestHostPathInventoryGuard`; this page is a summary of the run at
+the #655 review head. Regenerate the full per-site table with:
 
 ```sh
 HOSTPATH_INVENTORY=/tmp/host-path-inventory.tsv go test -count=1 -run TestHostPathInventoryDump ./internal/hostpath
@@ -57,7 +58,7 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/hostruntime` | 638 | 195 | 5 | 438 | 0 |
 | `internal/nodeclient` | 86 | 51 | 2 | 33 | 0 |
 | `internal/serviceinstall` | 45 | 10 | 0 | 35 | 0 |
-| `internal/releasebuild` | 22 | 13 | 6 | 1 | 2 |
+| `internal/releasebuild` | 22 | 12 | 6 | 2 | 2 |
 | `cmd/vmctl` | 20 | 1 | 19 | 0 | 0 |
 | `internal/m3teardown` | 18 | 3 | 0 | 15 | 0 |
 | `internal/installer` | 16 | 14 | 2 | 0 | 0 |
@@ -75,17 +76,38 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/diagnostics` | 1 | 1 | 0 | 0 | 0 |
 | `internal/localhelper` | 1 | 1 | 0 | 0 | 0 |
 | `internal/release` | 1 | 0 | 0 | 1 | 0 |
-| **Total** | **915** | **324** | **44** | **545** | **2** |
+| **Total** | **915** | **323** | **44** | **546** | **2** |
 
 The two unresolved sites are in the release build tool (`releasebuild.readLicenseFiles` and
 `releasebuild.moduleComponent`): module cache paths built from the
-repository's own `go.mod` with `escapeModule`. Two (c) sites keep
+repository's own `go.mod` with `escapeModule`. Three (c) sites keep
 unvalidated leaves by review: `hostpath.Join` (the central validator checks
-its own arguments) and `hostruntime.fleetRetiredRoutePath`, which has no
+its own arguments), `hostruntime.fleetRetiredRoutePath`, which has no
 product caller yet (only the fleet route retention tests call it; the product
-reader `retiredRoute` checks owner and id before its own join). All four are
-listed in `reviewedSites` with the exact leaves reviewed, so a change at the
-site (a new caller, a new argument) fails the guard again.
+reader `retiredRoute` checks owner and id before its own join), and
+`releasebuild.vendoredComponents` (the release build tool joins keys of the
+repository's own vendor `manifest.json`, each of which must be a file
+`listFiles` found in that directory first). All five are listed in
+`reviewedSites` with the exact leaves reviewed, so a change at the site (a new
+caller, a new argument) fails the guard again.
+
+`vendoredComponents` was category (a) before the #655 review: its
+`var manifest map[string]vendorEntry` is filled only through
+`strictJSON(raw, &manifest)`, and a variable with no assignment had no origin,
+which counted as a constant. That is the one product site the review's
+soundness fixes (below) moved.
+
+## Paths built without Join
+
+The guard also covers path text that reaches a filesystem call without
+`filepath.Join`: every path argument of the `os` and `golang.org/x/sys/unix`
+calls in `fsSinks` (open, create, read, write, remove, rename, mkdir, stat,
+readlink, link, chmod, chown, mount and their `*at` forms) that is built with
+`+` or `fmt.Sprintf` around a `/` literal, directly or through a local
+variable assigned in the same function. At this commit there are 57 such
+sites (10 (a), 31 (b), 16 (c), all validated); the dump lists them after the
+join sites. Concatenations that do not reach a listed call (map keys, prefix
+comparisons, URLs, CIDRs) are not checked.
 
 ## Category (c) values and their proof
 
@@ -95,19 +117,15 @@ by the readdir contract.
 
 | Category (c) value | Leaves | Proof |
 |---|---:|---|
-| `parameter components of hostpath.Join` | 1 | the central validator itself (reviewed site) |
-| `parameter fleetDir of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
-| `parameter id of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
-| `parameter owner of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
-| `parameter root of hostpath.Join` | 1 | the central validator itself (reviewed site) |
+| `address of manifest taken in releasebuild.vendoredComponents` | 1 | release build tool: a key of the repository's own vendor `manifest.json` that must be a file `listFiles` found in that directory (reviewed site, leaves pinned) |
 | `checkpoint.Manifest.CheckpointID` | 31 | regexp checkpoint.identifier |
 | `checkpoint.ResumeIdentity.OperationID` | 173 | regexp checkpoint.ownerID |
 | `checkpoint.Source.DiskOwnerOperationID` | 121 | regexp checkpoint.identifier |
 | `checkpoint.Source.StartOperationID` | 21 | regexp checkpoint.identifier |
 | `checkpoint.Source.SuspendOperationID` | 5 | regexp checkpoint.identifier |
-| `closure parameter id in localhelper.Serve` | 2 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).runQualification in (*hostruntime.PersistentFleet).RunQualification |
+| `closure parameter id in localhelper.Serve` | 12 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).runQualification in (*hostruntime.PersistentFleet).RunQualification |
 | `closure parameter id in localhelper.Serve` | 2 | regexp hostruntime.operationPattern in hostruntime.Fence |
-| `closure parameter id in localhelper.Serve` | 2 | regexp hostruntime.operationPattern in hostruntime.RunWithPolicy |
+| `closure parameter id in localhelper.Serve` | 12 | regexp hostruntime.operationPattern in hostruntime.RunWithPolicy |
 | `guestexec.Command.ExecID` | 3 | regexp guestexec.idPattern |
 | `guestexec.RetirementEntry.ExecID` | 8 | regexp guestexec.idPattern |
 | `guestexecjob.Command.JobID` | 2 | regexp guestexecjob.idPattern |
@@ -129,7 +147,7 @@ by the readdir contract.
 | `hostruntime.RecoveryRequest.OperationID` | 7 | regexp hostruntime.operationPattern |
 | `hostruntime.RecoveryRootComponent.Path` | 9 | hostruntime.rebootPath |
 | `hostruntime.RecoveryRuntimeContext.OperationID` | 3 | regexp hostruntime.operationPattern |
-| `hostruntime.RecoveryRuntimeContext.OwnerOperationID` | 3 | equal to hostruntime.RecoveryGraphNode.OwnerOperationID (regexp hostruntime.operationPattern) |
+| `hostruntime.RecoveryRuntimeContext.OwnerOperationID` | 3 | equal to hostruntime.RecoveryGraphNode.OwnerOperationID (equal to hostruntime.fleetEntry.Owner (regexp hostruntime.operationPattern)) |
 | `hostruntime.RestartSpec.CommandSHA256` | 5 | regexp hostruntime.digestPattern |
 | `hostruntime.RestartSpec.OperationID` | 27 | regexp hostruntime.operationPattern |
 | `hostruntime.RestartSpec.PreviousCommandSHA256` | 5 | regexp hostruntime.digestPattern |
@@ -139,16 +157,17 @@ by the readdir contract.
 | `hostruntime.SnapshotCommand.SnapshotID` | 10 | regexp hostruntime.operationPattern |
 | `hostruntime.SnapshotCommand.SourceStartOperationID` | 4 | regexp hostruntime.operationPattern |
 | `hostruntime.SnapshotRestoreSpec.OperationID` | 25 | regexp hostruntime.operationPattern |
+| `hostruntime.SuspendCommand.CheckpointID` | 2 | regexp hostruntime.operationPattern |
 | `hostruntime.TransitionCleanupCommand.DiskOwnerOperationID` | 4 | regexp hostruntime.operationPattern |
 | `hostruntime.fleetEntry.OperationID` | 7 | regexp hostruntime.operationPattern |
 | `hostruntime.fleetEntry.Owner` | 127 | regexp hostruntime.operationPattern |
-| `hostruntime.guestExecIntent.ExecID` | 6 | equal to validated parts (regexp hostruntime.operationPattern) |
+| `hostruntime.guestExecIntent.ExecID` | 6 | equal to validated parts[0] (regexp hostruntime.operationPattern) |
 | `hostruntime.guestFileIntent.FileID` | 5 | regexp hostruntime.operationPattern |
 | `hostruntime.ordinaryCleanupShard.ID` | 3 | regexp hostruntime.operationPattern |
 | `hostruntime.poolClaim.ID` | 3 | regexp hostruntime.operationPattern |
 | `hostruntime.poolClaim.Namespace` | 1 | reviewed |
 | `hostruntime.resumeRetirementObject.Name` | 2 | reviewed |
-| `machines.Command.OperationID` | 4 | regexp machines.commandID |
+| `machines.Command.OperationID` | 34 | regexp machines.commandID |
 | `machines.RuntimeObservation.OperationID` | 1 | regexp machines.commandID |
 | `nodeclient.checkpointState.Phase` | 2 | reviewed |
 | `nodeclient.checkpointState.SHA256` | 2 | equal to validated hash (regexp nodeclient.qualificationHex64) |
@@ -157,15 +176,13 @@ by the readdir contract.
 | `nodeclient.fileState.ID` | 1 | regexp nodeclient.qualificationHex32 |
 | `nodeclient.qualificationProgress.Key` | 2 | regexp nodeclient.qualificationHex32 |
 | `nodeclient.stopState.OperationID` | 1 | equal to machines.Command.OperationID (regexp machines.commandID) |
-| `parameter id of (*hostruntime.PersistentFleet).Delete` | 10 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).lookup |
-| `parameter id of (*hostruntime.PersistentFleet).DeleteRetainedStopped` | 13 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
+| `parameter components of hostpath.Join` | 1 | the central validator itself (reviewed site) |
+| `parameter fleetDir of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
 | `parameter id of (*hostruntime.PersistentFleet).FenceQualification` | 3 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).fenceQualification |
-| `parameter id of (*hostruntime.PersistentFleet).LookupRetainedStopped` | 6 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
-| `parameter id of (*hostruntime.PersistentFleet).Start` | 17 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).StartProfile in (*hostruntime.PersistentFleet).StartNetwork |
-| `parameter id of (*hostruntime.PersistentFleet).StopAuthorized` | 4 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).lookup |
-| `parameter id of (*hostruntime.persistentSession).CaptureCheckpoint` | 2 | regexp hostruntime.operationPattern |
-| `parameter id of (hostruntime.LinuxRunner).Run` | 10 | regexp hostruntime.operationPattern in hostruntime.validPoolIdentity in hostruntime.NewPersistentNetwork in hostruntime.newProfilePersistentNetwork |
-| `parameter id of hostruntime.Run` | 2 | regexp hostruntime.operationPattern |
+| `parameter id of hostruntime.Run` | 12 | regexp hostruntime.operationPattern |
+| `parameter id of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
+| `parameter owner of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
+| `parameter root of hostpath.Join` | 1 | the central validator itself (reviewed site) |
 | `release.Entry.Path` | 2 | release.validPath |
 | `serviceinstall.<anon:forwarding_runtime_linux.go:336>.Owner` | 127 | regexp serviceinstall.regexpOperation |
 | `serviceinstall.<anon:forwarding_runtime_linux.go:337>.OperationID` | 1 | regexp serviceinstall.regexpOperation |
@@ -184,7 +201,7 @@ by the readdir contract.
 | `TestSEC16InspectionEntryPointsRefuseHostileComponents` | `Fence` and `Lookup` over an inspection-valid profile (root-owned workspace below `/run`), which the minimal fixture above refuses first | `ErrInvalid` for each hostile component with nothing touched; a well-formed control id reaches the workspace (`Lookup` answers `ErrNotFound`, `Fence` succeeds) |
 | `TestSEC16HostileComponentsRefusedByCommandValidators` | 15 helper command fixtures (suspend, resume, manifest, collect, cold recovery, ordinary cleanup/disposal/recovery, resume disposal, transition collect/resume/predecessor/terminal, snapshot, export) | every hostile component in every (c) field, nested included, is refused by `Valid` |
 | `TestSEC16HostileFleetRecordRefused` | `Inspect`, `Stop`, `LookupRetainedStopped`, `Delete` over a planted fleet record whose owner is hostile | `ErrRecoveryRequired`; nothing touched |
-| `TestSEC16ConsoleTailRefusesHostileRuntimeIDs`, `TestSEC16ConsoleTailRefusesHostileOwners`, `TestSEC16ConsoleTailDoesNotFollowPlantedLinks` | `openConsoleTail`, the guest console tail's only entry point (CKP-12, [#663](https://github.com/ccycv/agents-cloud/pull/663): `<consoleDiagnosticsRoot>/<owner>/<runtime>.log`), with the diagnostics root moved below the temporary root | every hostile runtime id refused with nothing created; a hostile owner element is refused, falls back to the non-fleet `base` tail, or (`//<id>`, `./<id>`, which clean to the valid owner's own workspace) uses that owner's tail, never another directory; symlinks to the sentinels planted at the root, the owner directory, the tail file, the rotated half and every runtime and owner name the pruning enumerates are refused, replaced or skipped, and a link planted at the live tail name disables the tail; no sentinel created, changed, deleted, opened or read |
+| `TestSEC16ConsoleTailRefusesHostileRuntimeIDs`, `TestSEC16ConsoleTailRefusesHostileOwners`, `TestSEC16ConsoleTailDoesNotFollowPlantedLinks`, `TestSEC16ConsoleTailRefusesPlantedParentLink` | `openConsoleTail`, the guest console tail's only entry point (CKP-12, [#663](https://github.com/ccycv/agents-cloud/pull/663): `<consoleDiagnosticsRoot>/<owner>/<runtime>.log`), with the diagnostics root moved below the temporary root | every hostile runtime id refused with nothing created; a hostile owner element is refused, falls back to the non-fleet `base` tail, or (`//<id>`, `./<id>`, which clean to the valid owner's own workspace) uses that owner's tail, never another directory; symlinks to the sentinels planted at the root, the owner directory, the tail file, the rotated half and every runtime and owner name the pruning enumerates are refused, replaced or skipped, and a link planted at the live tail name disables the tail; a symlink planted as a parent of the diagnostics root (with the root's own directory present or missing) is refused before anything is created through it ([SEC-69](findings-register.md#sec-69)); no sentinel created, changed, deleted, opened or read |
 | `guestexec`, `guestfile`, `guestexecjob`, `machines` `TestSEC16HostileComponentsRefused` | the command validators | every hostile identifier refused |
 | `internal/release` `TestSEC16HostileEntryPathsRefusedByExtract` | `Extract` with a trusted-key-signed manifest naming a hostile path | `ErrInvalid`; nothing created beside the destination |
 
@@ -195,6 +212,35 @@ What is not exercised at run time is listed in [SEC-65](findings-register.md#sec
 - It is flow-insensitive for fields: a field validated by one function counts
   as validated everywhere. The runtime suites check that the entry points call
   the validator.
+- A validator counts only where its verdict decides a refusal (#655 review):
+  an invalid value must force an `if` or tagless `switch` case condition true,
+  a bool return false or an error return non-nil, through `!`, `&&`, `||`,
+  `== nil`/`!= nil`, `len(m)` comparisons and variables the verdict is stored
+  in. An inverted, discarded or logged verdict, a conjunction in a refusing
+  condition (`strict && !re.MatchString(x)`) and a check of a slice or split
+  of the value (`name[:32]`, `strings.Split(name, "/")[0]`) do not validate
+  it; trimming a constant prefix or suffix does. Whether the caller of a
+  `Valid() bool` or an error-returning validator acts on it is not checked
+  (the runtime suites do).
+- Writes the assignment index cannot see are not trusted (#655 review): a
+  value received from a channel and `new(string)` are unresolved; a local
+  whose address is taken is a less-trusted out-parameter unless the function
+  validates it (a root operator flag such as `flag.StringVar(&dir, ...)` is
+  configuration, as is an out-parameter in a configuration package); a field
+  whose address is taken is unresolved; every exported field of a type passed
+  to `encoding/json.Unmarshal` or `(*json.Decoder).Decode` is less trusted,
+  tagged or not; a struct conversion `T2(t1)` carries `t1`'s field origins
+  into `T2`; an assignment to a package-level variable inside a function is
+  an origin of that variable.
+- A function used as a value (a method value, a function stored in a
+  variable or field) is an entry point whose parameters must be validated in
+  the function itself, whatever its static callers pass. A function passed as
+  a call argument is followed to the calls the callee makes through that
+  parameter, also when the callee passes it on and through interface
+  methods; a parameter that is stored or used otherwise is an entry point.
+- Not modelled: `copy` into a slice, `reflect`, `unsafe`, writes through a
+  pointer parameter of a module function into the caller's struct fields
+  other than through `&x.F`, and decoders other than `encoding/json`.
 - `hostruntime.Profile` is a configuration type, but the fleet derives
   per-owner copies whose `Workspace` is `filepath.Join(<fleet dir>, owner)`
   with a validated owner; that join is a (c) site with its proof. A value
@@ -203,8 +249,8 @@ What is not exercised at run time is listed in [SEC-65](findings-register.md#sec
   `openConsoleTail` checks it with `operationPattern` itself, and the console
   tail suites above exercise it with the hostile set.
 - It analyzes `GOOS=linux` files only (the host is Linux); darwin-only files are not scanned.
-- Exported struct fields without a `json` tag that `encoding/json` would still
-  decode by name are treated as host values; the code base tags every decoded
-  field it was checked against.
-- Interface calls are matched by method name and signature spelling, which
-  over-approximates callers.
+- Interface calls are matched by method name and signature spelling without
+  parameter names, which over-approximates callers. (Before the #655 review
+  the spelling included names, so an interface that named its results
+  differently from the method never matched and the method looked like an
+  entry point.)

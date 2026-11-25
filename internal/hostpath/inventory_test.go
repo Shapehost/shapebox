@@ -57,6 +57,8 @@ var tables = inventoryTables{
 			[]string{"?:unresolved:call (*strings.Builder).String"}},
 		"releasebuild.moduleComponent|path/filepath.Join": {"release build tool: GOMODCACHE path for a module of the repository's own go.mod, escaped by escapeModule; the directory's h1 sum must match go.sum",
 			[]string{"?:unresolved:call (*strings.Builder).String"}},
+		"releasebuild.vendoredComponents|path/filepath.Join": {"release build tool: names are keys of the repository's own internal/httpapi/vendor/manifest.json, and each must be a file listFiles found in that directory (present[name]) before the join; the content must match the manifest's SHA-256",
+			[]string{"c:outparam:address of manifest taken in releasebuild.vendoredComponents[UNVALIDATED]"}},
 		"hostruntime.fleetRetiredRoutePath|path/filepath.Join": {"no product caller (fleet route retention tests only); the product reader retiredRoute checks owner and id with operationPattern before its own join",
 			[]string{"c:entry:parameter fleetDir of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter id of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter owner of hostruntime.fleetRetiredRoutePath[UNVALIDATED]"}},
 	},
@@ -102,15 +104,17 @@ func TestHostPathInventoryDump(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(out, []byte(formatInventory(a.joinSites())), 0o644); err != nil {
+	text := formatInventory(a.joinSites()) + "# path text built without Join that reaches a filesystem call\n" + formatInventory(a.concatSites())
+	if err := os.WriteFile(out, []byte(text), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // TestHostPathInventoryGuard is the SEC-16 source guard: every
-// path/filepath.Join and path.Join argument in internal/ and cmd/ (GOOS=linux)
-// must trace to category (a) or (b), or to a category (c) value that an
-// accepted validator checks. A new join of a record field, entry parameter or
+// path/filepath.Join and path.Join argument in internal/ and cmd/ (GOOS=linux),
+// and every path argument of a filesystem call built with + or fmt.Sprintf
+// around "/", must trace to category (a) or (b), or to a category (c) value
+// that an accepted validator checks. A new join of a record field, entry parameter or
 // file-derived value that no validator covers fails here.
 func TestHostPathInventoryGuard(t *testing.T) {
 	a, err := loadAnalysis(repoRoot(t), tables)
@@ -121,7 +125,23 @@ func TestHostPathInventoryGuard(t *testing.T) {
 	if len(sites) < 800 {
 		t.Fatalf("found %d join sites; the loader lost packages", len(sites))
 	}
-	var bad []string
+	// Path text built with + or fmt.Sprintf around "/" that reaches a
+	// filesystem call is held to the same rule (#655 review).
+	concat := a.concatSites()
+	if len(concat) < 40 {
+		t.Fatalf("found %d concatenated filesystem paths; the sink table lost calls", len(concat))
+	}
+	sites = append(sites, concat...)
+	for _, p := range guardProblems(a, tables, sites) {
+		t.Error(p)
+	}
+}
+
+// guardProblems applies the guard to sites: every unvalidated (c) or
+// unresolved leaf outside a reviewed site, a reviewed site whose leaves
+// changed, a table entry without a reason and a stale table entry.
+func guardProblems(a *analysis, tables inventoryTables, sites []joinSite) []string {
+	var out []string
 	for _, s := range sites {
 		var leaves, plain []string
 		for _, l := range s.Leaves {
@@ -139,16 +159,12 @@ func TestHostPathInventoryGuard(t *testing.T) {
 			want := append([]string(nil), r.leaves...)
 			sort.Strings(want)
 			sort.Strings(plain)
-			if strings.Join(want, "\n") == strings.Join(plain, "\n") {
-				continue
+			if strings.Join(want, "\n") != strings.Join(plain, "\n") {
+				out = append(out, fmt.Sprintf("reviewed site %s changed: leaves %q, reviewed %q", key, plain, want))
 			}
-			t.Errorf("reviewed site %s changed: leaves %q, reviewed %q", key, plain, want)
 			continue
 		}
-		bad = append(bad, fmt.Sprintf("%s:%d %s %s(%s): %s", s.Rel, s.Pos.Line, s.Func, s.Call, strings.Join(s.Args, ", "), strings.Join(leaves, " | ")))
-	}
-	for _, b := range bad {
-		t.Errorf("unvalidated host path component: %s", b)
+		out = append(out, fmt.Sprintf("unvalidated host path component: %s:%d %s %s(%s): %s", s.Rel, s.Pos.Line, s.Func, s.Call, strings.Join(s.Args, ", "), strings.Join(leaves, " | ")))
 	}
 	reviewed := map[string]string{}
 	for k, r := range tables.reviewedSites {
@@ -162,13 +178,15 @@ func TestHostPathInventoryGuard(t *testing.T) {
 	} {
 		for k, why := range m {
 			if strings.TrimSpace(why) == "" {
-				t.Errorf("%s entry %q has no reason", name, k)
+				out = append(out, fmt.Sprintf("%s entry %q has no reason", name, k))
 			}
 			if !a.used[name+" "+k] {
-				t.Errorf("stale %s entry %q: it matches no join site", name, k)
+				out = append(out, fmt.Sprintf("stale %s entry %q: it matches no join site", name, k))
 			}
 		}
 	}
+	sort.Strings(out)
+	return out
 }
 
 // TestHostPathGuardFlagsFixture shows the guard refuses what it must: an
@@ -176,17 +194,32 @@ func TestHostPathInventoryGuard(t *testing.T) {
 // or "..", an unvalidated entry parameter, a link target, a field passed
 // through a helper and a field assigned to a helper's parameter after the
 // call; and accepts validated fields, equality to a validated field, a
-// checked parameter, readdir names and constants.
+// checked parameter, readdir names and constants. The #655 review cases add
+// values that cross a channel, an address-taken variable or field, a struct
+// conversion, an untagged decoded field, a method value, a callback, a
+// generic helper, a closure, a written package variable, an inverted,
+// discarded or wrong-polarity verdict, a prefix or split validation, and
+// paths built with + or fmt.Sprintf; and accept checked error, variable,
+// switch and submatch verdicts, a validated decoded variable, a constant
+// callback and a validated concatenation.
 func TestHostPathGuardFlagsFixture(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "internal", "hostpath", "testdata", "guardfixture")
-	fixtureTables := inventoryTables{configTypes: map[string]string{"hostpath/testdata/guardfixture.Config": "fixture configuration"}}
+	// The table checks themselves: a stale entry, an entry without a reason
+	// and a reviewed site whose leaves differ from the reviewed ones must be
+	// reported (#655 review).
+	fixtureTables := inventoryTables{
+		configTypes:    map[string]string{"hostpath/testdata/guardfixture.Config": "fixture configuration"},
+		reviewedFields: map[string]string{"hostpath/testdata/guardfixture.Command.Gone": "stale on purpose", "hostpath/testdata/guardfixture.Command.Unused": " "},
+		reviewedSites: map[string]reviewedSite{"hostpath/testdata/guardfixture.BadLinkTarget|path/filepath.Join": {"pinned to a different leaf on purpose",
+			[]string{"c:readlink:os.Readlink[UNVALIDATED]", "c:entry:parameter x of nothing[UNVALIDATED]"}}},
+	}
 	a, err := loadAnalysis(root, fixtureTables, "./...")
 	if err != nil {
 		t.Fatal(err)
 	}
 	flagged := map[string]bool{}
 	all := map[string]bool{}
-	for _, s := range a.joinSites() {
+	for _, s := range append(a.joinSites(), a.concatSites()...) {
 		name := s.Func[strings.LastIndex(s.Func, ".")+1:]
 		all[name] = true
 		for _, l := range s.Leaves {
@@ -201,7 +234,22 @@ func TestHostPathGuardFlagsFixture(t *testing.T) {
 			t.Errorf("%s: flagged=%v, want %v", name, flagged[name], bad)
 		}
 	}
-	if len(all) != 13 {
-		t.Errorf("fixture join functions = %d, want 13: %v", len(all), all)
+	var tableProblems []string
+	for _, p := range guardProblems(a, fixtureTables, append(a.joinSites(), a.concatSites()...)) {
+		if !strings.HasPrefix(p, "unvalidated host path component: ") {
+			tableProblems = append(tableProblems, p)
+		}
+	}
+	wantProblems := []string{
+		`reviewed site hostpath/testdata/guardfixture.BadLinkTarget|path/filepath.Join changed: leaves ["c:readlink:os.Readlink[UNVALIDATED]"], reviewed ["c:entry:parameter x of nothing[UNVALIDATED]" "c:readlink:os.Readlink[UNVALIDATED]"]`,
+		`reviewedFields entry "hostpath/testdata/guardfixture.Command.Unused" has no reason`,
+		`stale reviewedFields entry "hostpath/testdata/guardfixture.Command.Gone": it matches no join site`,
+		`stale reviewedFields entry "hostpath/testdata/guardfixture.Command.Unused": it matches no join site`,
+	}
+	if strings.Join(tableProblems, "\n") != strings.Join(wantProblems, "\n") {
+		t.Errorf("table problems:\n%s\nwant:\n%s", strings.Join(tableProblems, "\n"), strings.Join(wantProblems, "\n"))
+	}
+	if len(all) != 44 {
+		t.Errorf("fixture join functions = %d, want 44: %v", len(all), all)
 	}
 }
