@@ -7,12 +7,26 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"math/big"
 	"strings"
 	"testing"
 	"time"
 )
+
+// crossNodeCert enrolls node-sec05, a qualified Ready node in the fixture's
+// pool with no work, and returns its valid certificate: another node naming
+// the fixture node's records (SEC-05).
+func crossNodeCert(t *testing.T, db *sql.DB, ctx context.Context) *x509.Certificate {
+	t.Helper()
+	var manifest []byte
+	if e := db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&manifest); e != nil {
+		t.Fatal(e)
+	}
+	addQualifiedNode(t, db, ctx, "node-sec05", strings.Repeat("7", 32), "77", string(manifest))
+	return deliveryCert(t, db, ctx, "node-sec05")
+}
 
 // TestCheckpointNodeRefusesForeignCertificateBeforeQuotaLock pins the lock
 // order of checkpointNode (SEC-05 review): a certificate that is not the
@@ -24,12 +38,7 @@ import (
 func TestCheckpointNodeRefusesForeignCertificateBeforeQuotaLock(t *testing.T) {
 	f := newRebootCollectionCP(t, true, false)
 	ctx := f.ctx
-	var artifacts []byte
-	if e := f.db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies LIMIT 1`).Scan(&artifacts); e != nil {
-		t.Fatal(e)
-	}
-	addQualifiedNode(t, f.db, ctx, "node-b", strings.Repeat("b", 32), "bb", string(artifacts))
-	other := deliveryCert(t, f.db, ctx, "node-b")
+	other := crossNodeCert(t, f.db, ctx)
 	pub, key, e := ed25519.GenerateKey(rand.Reader)
 	if e != nil {
 		t.Fatal(e)
