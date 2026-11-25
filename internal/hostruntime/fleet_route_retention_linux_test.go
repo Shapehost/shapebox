@@ -9,6 +9,7 @@ package hostruntime
 // refuses new launches before the reboot inventory bound.
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -235,7 +236,7 @@ func TestRetainedPeerRefusesOnlyARetiredRoute(t *testing.T) {
 // by the witness reader, and so by a class A writer, which writes nothing.
 func TestFleetRetiredRouteDamageFailsClosed(t *testing.T) {
 	ctx := context.Background()
-	for _, kind := range []string{"bytes-differ-T1", "owner-route-copy", "foreign-owner", "renamed", "mode", "directory-mode", "not-a-route", "foreign-uid"} {
+	for _, kind := range []string{"bytes-differ-T1", "owner-route-copy", "foreign-owner", "renamed", "mode", "directory-mode", "not-a-route", "foreign-uid", "runtime-identity", "network-mode"} {
 		t.Run(kind, func(t *testing.T) {
 			x := newFleetRetentionFixture(t)
 			f := x.f
@@ -292,6 +293,21 @@ func TestFleetRetiredRouteDamageFailsClosed(t *testing.T) {
 				if err := os.Chown(copyPath, 12345, 12345); err != nil {
 					t.Fatal(err)
 				}
+			case "runtime-identity":
+				// A valid route record whose runtime identity is not the
+				// owner route's.
+				v := x.routes[id]
+				v.RuntimeUID++
+				v.RuntimeGID++
+				write(copyPath, v)
+			case "network-mode":
+				v := x.routes[id]
+				if v.NetworkMode == "isolated_no_nic" {
+					v.NetworkMode = "restricted_ipv4_egress"
+				} else {
+					v.NetworkMode = "isolated_no_nic"
+				}
+				write(copyPath, v)
 			}
 			entries, err := f.entries()
 			if err != nil {
@@ -311,6 +327,62 @@ func TestFleetRetiredRouteDamageFailsClosed(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestRetireFleetRoutesRechecksBytesAtEveryStep: an existing copy that is
+// not the victim's bytes is never accepted as a replay, and a live route that
+// changes after its copy was linked is never unlinked (§3.1).
+func TestRetireFleetRoutesRechecksBytesAtEveryStep(t *testing.T) {
+	ctx := context.Background()
+	t.Run("existing-copy-differs", func(t *testing.T) {
+		x := newFleetRetentionFixture(t)
+		f := x.f
+		v := x.victims(t, x.a1)
+		dir := filepath.Join(f.dir, x.a, fleetRetiredRouteFamily)
+		if err := os.Mkdir(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		other := append([]byte(nil), v[0].Raw...)
+		other[len(other)-2] ^= 1
+		copyPath := fleetRetiredRoutePath(f.dir, x.a, x.a1)
+		if err := os.WriteFile(copyPath, other, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := retireFleetRoutes(ctx, f.dir, v); !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("differing copy accepted as a replay", err)
+		}
+		if !fleetRouteExists(t, f, x.a1) {
+			t.Fatal("refused retirement unlinked the live route")
+		}
+		if raw, err := os.ReadFile(copyPath); err != nil || !bytes.Equal(raw, other) {
+			t.Fatal("refused retirement changed the copy", err)
+		}
+	})
+	t.Run("live-route-changes-after-copy", func(t *testing.T) {
+		x := newFleetRetentionFixture(t)
+		f := x.f
+		v := x.victims(t, x.a1)
+		live := filepath.Join(f.dir, x.a1+".json")
+		changed := append([]byte(nil), v[0].Raw...)
+		changed[len(changed)-2] ^= 1
+		if durableHook != nil {
+			t.Fatal("hook installed")
+		}
+		durableHook = func(op durableOp) error {
+			if op.Done && op.Kind == "dirfsync" && op.Label == "fleet-route-retire:"+x.a+"/"+fleetRetiredRouteFamily {
+				return os.WriteFile(live, changed, 0600)
+			}
+			return nil
+		}
+		err := retireFleetRoutes(ctx, f.dir, v)
+		durableHook = nil
+		if !errors.Is(err, ErrRecoveryRequired) {
+			t.Fatal("changed live route unlinked", err)
+		}
+		if raw, err := os.ReadFile(live); err != nil || !bytes.Equal(raw, changed) {
+			t.Fatal("changed live route removed", err)
+		}
+	})
 }
 
 // TestRetireFleetRoutesRefusesChangedOrInvalidVictims: the steps copy only the
@@ -392,18 +464,38 @@ func TestRootHistoryBudgetRefusesNewLaunches(t *testing.T) {
 	if err := f.rootHistoryAdmission(); err != nil {
 		t.Fatal("empty root refused", err)
 	}
+	// The budget is 90% of the inventory's 16,384-entry bound
+	// (docs/fleet-route-retention.md §8 item 4).
+	if rootHistoryBudget != 14745 {
+		t.Fatal("root history budget", rootHistoryBudget)
+	}
+	base, err := rootHistoryEntries(f.p.Workspace, MaxRebootGraphNodes)
+	if err != nil || base < 1 || base >= rootHistoryBudget-1 {
+		t.Fatal("base history count", base, err)
+	}
+	// One entry short of the budget (the filler directory is one entry):
+	// still admitted. The next entry reaches it.
 	filler := filepath.Join(f.p.Workspace, "history-filler")
-	if err := os.Mkdir(filler, 0700); err != nil {
+	if err = os.Mkdir(filler, 0700); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < rootHistoryBudget; i++ {
-		if err := os.WriteFile(filepath.Join(filler, fmt.Sprintf("%05d", i)), nil, 0600); err != nil {
+	for i := 0; i < rootHistoryBudget-base-2; i++ {
+		if err = os.WriteFile(filepath.Join(filler, fmt.Sprintf("%05d", i)), nil, 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	n, err := rootHistoryEntries(f.p.Workspace, MaxRebootGraphNodes)
-	if err != nil || n < rootHistoryBudget {
-		t.Fatal("history count", n, err)
+	if err != nil || n != rootHistoryBudget-1 {
+		t.Fatal("history count below the budget", n, err)
+	}
+	if err = f.rootHistoryAdmission(); err != nil {
+		t.Fatal("root one entry under the budget refused", err)
+	}
+	if err = os.WriteFile(filepath.Join(filler, "last"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if n, err = rootHistoryEntries(f.p.Workspace, MaxRebootGraphNodes); err != nil || n != rootHistoryBudget {
+		t.Fatal("history count at the budget", n, err)
 	}
 	id := strings.Repeat("7", 32)
 	_, err = f.StartProfile(ctx, id, strings.Repeat("a", 64), "isolated_no_nic", nil)
@@ -422,6 +514,14 @@ func TestRootHistoryBudgetRefusesNewLaunches(t *testing.T) {
 	}
 	if err = f.rootHistoryAdmission(); err != nil {
 		t.Fatal("root under budget refused", err)
+	}
+	// An unreadable root fails closed: it is never an empty one.
+	workspace := f.p.Workspace
+	f.p.Workspace = filepath.Join(t.TempDir(), "missing")
+	err = f.rootHistoryAdmission()
+	f.p.Workspace = workspace
+	if err == nil {
+		t.Fatal("unreadable root admitted")
 	}
 }
 

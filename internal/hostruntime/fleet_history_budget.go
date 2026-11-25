@@ -21,8 +21,8 @@ import (
 // edge per regular file of the lifecycle families on average (route to
 // owner, preparation to route, launch to preparation, one per lineage,
 // shutdown and network phase), and entries also count directories, which
-// have no edges. TestRootHistoryBudgetBoundsInventoryEdges checks this on
-// the inventory fixtures.
+// have no edges. TestRebootInventoryRetiredRouteStates checks this on the
+// inventory fixtures.
 //
 // A repair route (W6) and every replay of an existing route are not new
 // launches: they are never refused by the budget.
