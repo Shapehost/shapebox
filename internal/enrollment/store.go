@@ -137,21 +137,32 @@ func (s *Store) Issue(ctx context.Context, actor, pool, key string, ttl time.Dur
 	}
 	return t, nil
 }
+
+// parseCSR parses and verifies the certificate request of a redeem. Both
+// redeem routes call it before the token is looked up, so its input comes
+// from any client that reaches the route (SEC-14, FuzzParseCSR).
+func parseCSR(csrPEM []byte) (*x509.CertificateRequest, error) {
+	if len(csrPEM) > 16384 {
+		return nil, ErrInvalid
+	}
+	block, rest := pem.Decode(csrPEM)
+	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, ErrInvalid
+	}
+	csr, err := x509.ParseCertificateRequest(block.Bytes)
+	if err != nil || csr.CheckSignature() != nil {
+		return nil, ErrInvalid
+	}
+	return csr, nil
+}
 func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity, error) {
 	hash, err := tokenHash(raw)
 	if err != nil {
 		return Identity{}, err
 	}
-	if len(csrPEM) > 16384 {
-		return Identity{}, ErrInvalid
-	}
-	block, rest := pem.Decode(csrPEM)
-	if block == nil || block.Type != "CERTIFICATE REQUEST" || len(bytes.TrimSpace(rest)) != 0 {
-		return Identity{}, ErrInvalid
-	}
-	csr, err := x509.ParseCertificateRequest(block.Bytes)
-	if err != nil || csr.CheckSignature() != nil {
-		return Identity{}, ErrInvalid
+	csr, err := parseCSR(csrPEM)
+	if err != nil {
+		return Identity{}, err
 	}
 	csrHash := sha256.Sum256(csr.Raw)
 	tx, err := s.db.BeginTx(ctx, nil)

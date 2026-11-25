@@ -255,7 +255,7 @@ func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage Persis
 		return PersistentNetworkActivation{}, e
 	}
 	if e = n.verifyRestoreKernel(ctx, true); e != nil {
-		return PersistentNetworkActivation{}, e
+		return PersistentNetworkActivation{}, withHostDetail("restore activation kernel verification", e)
 	}
 	if e = writePool(n.workspace, ".active.json", n.claim); e != nil {
 		return PersistentNetworkActivation{}, e
@@ -268,11 +268,11 @@ func (n *PersistentNetwork) ActivateForRestore(ctx context.Context, stage Persis
 // ACK. Route creation must follow link-up on real Linux; setup never calls this.
 func (n *PersistentNetwork) openRestoreGate(ctx context.Context) error {
 	if _, err := n.net.run(ctx, "", "/usr/sbin/ip", "link", "set", n.net.outer, "up"); err != nil {
-		return err
+		return withHostDetail("restore gate link up", err)
 	}
 	a := persistentPoolAddresses(n.claim.Slot)
 	_, err := n.net.run(ctx, "", "/usr/sbin/ip", "route", "add", a.GuestSubnet, "via", a.PeerIP, "dev", n.net.outer)
-	return err
+	return withHostDetail("restore gate guest route", err)
 }
 
 // Close only the pinned owned gate, then remove only its exact guest route.

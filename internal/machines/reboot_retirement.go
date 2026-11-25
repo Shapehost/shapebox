@@ -145,13 +145,23 @@ func (s *Store) ConfirmRebootRoot(ctx context.Context, leaf *x509.Certificate, i
 		return e
 	}
 	defer tx.Rollback()
+	// Bind the node before the registration is loaded: an unknown
+	// registration answers like another node's (SEC-67, the SEC-61 rule),
+	// and another node never reaches the stored version gate or the decode.
+	var node string
+	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM node_recovery_registrations WHERE id=$1`, id).Scan(&node); e != nil {
+		return nodeRecord(e)
+	}
+	if e = authenticate(ctx, tx, leaf, node); e != nil {
+		return e
+	}
 	in, _, e := loadRebootRegistration(ctx, tx, id)
 	if e != nil {
 		return e
 	}
 	r := in.Registration
-	if e = authenticate(ctx, tx, leaf, r.NodeID); e != nil {
-		return e
+	if r.NodeID != node {
+		return ErrUnauthorized
 	}
 	if registrationHash != r.SHA256() || current.SHA256 != r.CurrentGenerationSHA256 || !time.Now().UTC().Before(r.ExpiresAt) {
 		return ErrConflict
@@ -332,6 +342,20 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 		return out, e
 	}
 	defer tx.Rollback()
+	// Unlocked pre-check: a certificate that is not the retirement's current
+	// node identity is refused before the retirement row lock and the graph
+	// decode, so another node naming a real retirement never holds that lock
+	// (SEC-67, the SEC-05 review shape). It refuses a subset of what
+	// authenticate refuses below; authenticate still locks and re-checks.
+	var node string
+	if e = tx.QueryRowContext(ctx, `SELECT node_id FROM machine_reboot_retirements WHERE operation_id=$1 AND superseded_at IS NULL`, operation).Scan(&node); e != nil {
+		return out, nodeRecord(e)
+	}
+	if resolved, e := resolveNode(ctx, tx, leaf); e != nil {
+		return out, e
+	} else if resolved != node {
+		return out, ErrUnauthorized
+	}
 	var raw []byte
 	var registrationID string
 	if e = tx.QueryRowContext(ctx, `SELECT command,registration_id FROM machine_reboot_retirements WHERE operation_id=$1 AND superseded_at IS NULL FOR UPDATE`, operation).Scan(&raw, &registrationID); e != nil {

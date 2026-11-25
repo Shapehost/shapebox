@@ -88,6 +88,12 @@ func ReadJSON(ctx context.Context, c *websocket.Conn, v any) error {
 	if e != nil {
 		return e
 	}
+	return decodeJSON(kind, b, v)
+}
+
+// decodeJSON is the strict control decoder behind ReadJSON, separate from the
+// socket so that it can be fuzzed (SEC-14).
+func decodeJSON(kind websocket.MessageType, b []byte, v any) error {
 	if kind != websocket.MessageText || len(b) > MaxControl {
 		return ErrUnavailable
 	}
