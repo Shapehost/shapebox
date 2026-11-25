@@ -308,3 +308,35 @@ func TestAllowProbeCountersReadsBothClaimTables(t *testing.T) {
 		t.Fatal("host table without other_drops accepted")
 	}
 }
+
+// The qualification lane hands the installed retry-event sink to the smoke
+// it runs (the probe reads it from the run context); without one, nothing.
+func TestRunQualificationPassesProbeRetryReport(t *testing.T) {
+	f, _ := historyFleet(t)
+	var events []AllowProbeRetryEvent
+	if err := f.SetQualificationProbeRetryReport(func(e AllowProbeRetryEvent) { events = append(events, e) }); err != nil {
+		t.Fatal(err)
+	}
+	policy := func(context.Context, string) (string, error) { return strings.Repeat("a", 64), nil }
+	stop := errors.New("stop")
+	reached := 0
+	execute := func(ctx context.Context, _ Profile, id string, _ PolicyObserver) (Receipt, error) {
+		if report := allowProbeRetryReport(ctx); report != nil {
+			reached++
+			report(AllowProbeRetryEvent{OperationID: id, Outcome: "not_needed"})
+		}
+		return Receipt{}, stop
+	}
+	if _, err := f.runQualification(context.Background(), retentionID(700), policy, execute); !errors.Is(err, stop) {
+		t.Fatal(err)
+	}
+	if reached != 1 || len(events) != 1 || events[0].OperationID != retentionID(700) {
+		t.Fatal("sink not passed to the smoke", reached, events)
+	}
+	if err := f.SetQualificationProbeRetryReport(nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.runQualification(context.Background(), retentionID(701), policy, execute); !errors.Is(err, stop) || reached != 1 {
+		t.Fatal("sink after removal", err, reached)
+	}
+}
