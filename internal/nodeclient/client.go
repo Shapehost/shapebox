@@ -14,6 +14,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
@@ -133,6 +134,9 @@ type Client struct {
 	runtimeInspect          RuntimeOperation
 	runtimeStop             RuntimeOperation
 	generationProbe         GenerationProbe
+	// hostStack is the last CKP-22 host-stack evaluation (nil before the
+	// first heartbeat). It is read lock-free by the resume gate.
+	hostStack atomic.Pointer[hoststack.Status]
 	qualificationSmoke      QualificationSmoke
 	qualificationLookup     QualificationLookup
 	qualificationFence      QualificationFence
@@ -769,6 +773,7 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 	}
 	var generation string
 	var generationErr error
+	var observed *hostruntime.GenerationObservation
 	if c.cfg.AutoQualification {
 		if generationProbe == nil || smoke == nil || caps["helper_observation"].(helperObservation).PreflightStatus != "PreflightPassed" {
 			generationErr = errors.New("qualification helper unavailable")
@@ -780,8 +785,13 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 				generation = g.SHA256
 				caps["host_generation_sha256"] = generation
 				copyRuntimeProfiles(caps, g)
+				observed = &g
 			}
 		}
+		// CKP-22: every heartbeat re-evaluates the host stack against the
+		// sanctioned baseline. A failed generation probe is an unverified
+		// stack, never a sanctioned one.
+		caps["host_stack"] = c.evaluateHostStack(observed)
 	}
 	var result struct {
 		LinuxSmokeCurrent bool   `json:"linux_smoke_current"`

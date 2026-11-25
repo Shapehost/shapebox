@@ -16,6 +16,8 @@ import (
 	"errors"
 	"strings"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
 var ErrUnauthorized = errors.New("enrollment unauthorized")
@@ -273,6 +275,13 @@ func (s *Store) Heartbeat(ctx context.Context, leaf *x509.Certificate, seq int64
 			return Node{}, ErrInvalid
 		}
 		generation = &g
+	}
+	// CKP-22: the optional host-stack guard report must be well formed, so the
+	// resume gate and the maintenance plan read only typed states.
+	if raw, ok := object["host_stack"]; ok {
+		if _, e := hoststack.ParseStatus(raw); e != nil {
+			return Node{}, ErrInvalid
+		}
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

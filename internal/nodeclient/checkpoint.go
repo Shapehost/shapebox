@@ -878,6 +878,13 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 		}
 	}
 	if s.result() == nil {
+		// CKP-22: no new RAM-checkpoint resume on an unsanctioned host stack.
+		// Refused before authority is requested, so nothing durable changes.
+		if s.Phase == "resume" {
+			if e := c.hostStackResumeGate(); e != nil {
+				return e
+			}
+		}
 		var auth struct {
 			Grant executiongrant.Grant `json:"grant"`
 		}
