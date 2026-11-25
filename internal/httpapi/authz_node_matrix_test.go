@@ -179,7 +179,11 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/commands/observe", Body: `{observation}`, Resource: "start"},
 	{Path: "/v1/nodes/commands/lifecycle-priority", Body: `{"after":""}`, Reach: reachIdle},
 	// Heartbeat, rotation and qualification (nodes.go, qualification_provenance.go).
-	{Path: "/v1/nodes/heartbeat", Body: `{"sequence":{seq},"capabilities":{}}`},
+	// The heartbeat reports the generation both nodes already hold ({gen}): a
+	// heartbeat without one clears reported_generation and the qualification,
+	// and every later victim probe would then answer a de-qualified node's
+	// refusal instead of reaching its record (#661 review).
+	{Path: "/v1/nodes/heartbeat", Body: `{"sequence":{seq},"capabilities":{"host_generation_sha256":"{gen}"}}`},
 	{Path: "/v1/nodes/rotate", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
 	{Path: "/v1/nodes/rotate/ack", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
 	{Path: "/v1/nodes/qualification/status", Body: `{"key":"{id}"}`, Resource: "qualification", NotFound: `200 {"found":false}`},
@@ -199,7 +203,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/desktop-relay", Reach: reachSocket},
 	{Path: "/v1/nodes/desktop-data", Reach: reachSocket},
 	// Guest exec, exec jobs and files.
-	{Path: "/v1/nodes/exec/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/exec/next", Body: authzEmpty},
 	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec-pending"},
 	{Path: "/v1/nodes/exec/complete", Body: `{receipt}`, Resource: "exec", Receipt: "exec-result"},
 	{Path: "/v1/nodes/exec/retirement-next", Body: authzEmpty, Reach: reachIdle},
@@ -209,7 +213,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/exec-jobs/next", Body: authzEmpty},
 	{Path: "/v1/nodes/exec-jobs/authorize", Body: `{"job_id":"{id}","command_sha256":"{sha}","action":"start"}`, Resource: "exec-job"},
 	{Path: "/v1/nodes/exec-jobs/report", Body: `{"job_id":"{id}","command_sha256":"{sha}","observation":{}}`, Resource: "exec-job"},
-	{Path: "/v1/nodes/files/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/files/next", Body: authzEmpty},
 	{Path: "/v1/nodes/files/authorize", Body: `{"file_id":"{id}","command_sha256":"{sha}"}`, Resource: "file"},
 	{Path: "/v1/nodes/files/complete", Body: `{receipt}`, Resource: "file", Receipt: "file-result"},
 	// Snapshots.
@@ -217,7 +221,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/snapshots/authorize", Body: bodyOp, Resource: "snapshot-delete"},
 	{Path: "/v1/nodes/snapshots/complete", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","snapshot_id":"{key}","state":"ready","manifest_sha256":"{gen}"}`, Resource: "snapshot-delete"},
 	// Publications and publication restores.
-	{Path: "/v1/nodes/publications/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/publications/next", Body: authzEmpty},
 	{Path: "/v1/nodes/publications/authorize", Body: `{"publication_id":"{id}","command_sha256":"{sha}","scope":"linux_snapshot_export_begin"}`, Resource: "publication"},
 	{Path: "/v1/nodes/publications/complete", Body: `{"command":{},"manifest_sha256":"{sha}"}`, Resource: "publication", Reach: reachReceipt},
 	{Path: "/v1/nodes/publications/released", Body: authzEmpty, Resource: "publication", Reach: reachReceipt},
