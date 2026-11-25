@@ -101,7 +101,10 @@ func (f *PersistentFleet) publishTransitionTerminalClaim(ctx context.Context, s 
 			if !sameFleetEntry(old, target) {
 				err = ErrProfileConflict
 			}
-		} else {
+		} else if err = f.refuseRetiredRouteReuse(entries, target.OperationID); err == nil {
+			// W6: a retired repair route is never routed again. A repair
+			// is not a new launch, so the root history budget does not
+			// apply (docs/fleet-route-retention.md §7).
 			err = writeExclusive(f.dir, target.OperationID+".json", target)
 		}
 	}

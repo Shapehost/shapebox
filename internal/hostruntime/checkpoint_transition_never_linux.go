@@ -168,6 +168,10 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 				f.mu.Lock()
 				entries, entryErr := f.entries()
 				_, exists := entries[q.Command.Resume.Identity.OperationID]
+				if entryErr == nil && !exists {
+					// R3: a retired route is never "never routed".
+					entryErr = f.refuseRetiredRouteReuse(entries, q.Command.Resume.Identity.OperationID)
+				}
 				f.mu.Unlock()
 				if entryErr != nil || exists {
 					return z, ErrRecoveryRequired
