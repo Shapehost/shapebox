@@ -39,18 +39,23 @@ func (f *ordinaryCleanupLateFake) ExecuteOrdinaryResumeCleanup(ctx context.Conte
 }
 
 func TestOrdinaryCleanupHelperDecidesByReceiptNotResponseTime(t *testing.T) {
-	for _, kind := range []string{"stamped_inside_grant", "stamped_at_grant_expiry", "stamped_before_grant", "executor_refused", "foreign_trust", "trust_rotated_during_execution"} {
+	for _, kind := range []string{"stamped_inside_grant", "stamped_at_grant_expiry", "stamped_before_grant", "executor_refused", "foreign_trust", "trust_rotated_during_execution", "stamped_after_preparation_expiry"} {
 		t.Run(kind, func(t *testing.T) {
 			c := ordinaryCleanupHelperCommand()
 			now := time.Now().UTC()
+			// The grant starts after preparation (within the 5 s issue skew), so
+			// only the grant's own issue bound refuses a receipt stamped before it.
+			issued := now.Add(100 * time.Millisecond)
+			expires := issued.Add(300 * time.Millisecond)
 			q := hostruntime.OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: now, ExpiresAt: now.Add(20 * time.Second)}
+			if kind == "stamped_after_preparation_expiry" {
+				// The preparation ends before the grant, so the execution
+				// window is the preparation's, not the grant's.
+				q.ExpiresAt = expires.Add(-100 * time.Millisecond)
+			}
 			x := hostruntime.OrdinaryResumeCleanupExecution{Command: c, Preparation: ordinaryCleanupHelperPreparation(q)}
 			key, _ := executiongrant.GenerateKey()
 			signer, _ := executiongrant.NewSigner(key)
-			// The grant starts after preparation (within the 5 s issue skew), so
-			// only the grant's own issue bound refuses a receipt stamped before it.
-			issued := time.Now().UTC().Add(100 * time.Millisecond)
-			expires := issued.Add(300 * time.Millisecond)
 			grant, err := signer.SignCheckpoint(executiongrant.OrdinaryResumeCleanupScope, x.SHA256(), c.Disposal.Command.Recovery.Command.Resume.Manifest.Source.NodeID, c.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, c.OperationID, issued, expires)
 			if err != nil {
 				t.Fatal(err)
@@ -62,6 +67,8 @@ func TestOrdinaryCleanupHelperDecidesByReceiptNotResponseTime(t *testing.T) {
 					return grant.Payload.ExpiresAt
 				case "stamped_before_grant":
 					return grant.Payload.IssuedAt.Add(-time.Nanosecond)
+				case "stamped_after_preparation_expiry":
+					return x.Preparation.ExpiresAt
 				}
 				return grant.Payload.ExpiresAt.Add(-time.Nanosecond)
 			}

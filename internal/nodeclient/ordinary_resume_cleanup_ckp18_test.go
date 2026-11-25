@@ -113,6 +113,11 @@ func TestOrdinaryCleanupLostResponseOrderings(t *testing.T) {
 				return records["ordinary-resume-cleanup-"+q.SHA256()].OrdinaryResumeCleanup
 			}
 			err := client.DeliverOrdinaryResumeCleanup(context.Background(), q.OperationID, q.SHA256())
+			// Exactly one lookup follows the refused or lost response (the
+			// other is the start-of-flush lookup), whatever it returns.
+			if lookups != 2 {
+				t.Fatal("lookups after lost response", lookups)
+			}
 			switch mode {
 			case "lost_after_receipt", "deadline_between_receipt_and_response":
 				if err != nil || len(acked) != 1 || durable == nil || !sameCheckpointJSON(acked[0], durable) || executes != 1 || lookups != 2 {

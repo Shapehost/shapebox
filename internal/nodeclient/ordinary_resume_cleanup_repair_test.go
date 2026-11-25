@@ -13,7 +13,7 @@ import (
 )
 
 func TestOrdinaryCleanupExplicitRepairPreservesPriorIntents(t *testing.T) {
-	for _, mode := range []string{"partial", "undelivered", "lost_repair_reply", "prior_result_wins", "wrong_repair_operation", "skip_repair2"} {
+	for _, mode := range []string{"partial", "undelivered", "lost_repair_reply", "prior_result_wins", "wrong_repair_operation", "skip_repair2", "foreign_repair_reply"} {
 		t.Run(mode, func(t *testing.T) {
 			q := ordinaryCleanupNodeFixture(t)
 			key, _ := executiongrant.GenerateKey()
@@ -146,6 +146,15 @@ func TestOrdinaryCleanupExplicitRepairPreservesPriorIntents(t *testing.T) {
 					}
 					result := ordinaryCleanupNodeResult(e)
 					durable = &result
+					if mode == "foreign_repair_reply" {
+						// The lookup after the lost reply returns a receipt for
+						// neither the repair nor its recorded prior execution.
+						other := e.Preparation
+						other.SessionID = strings.Repeat("9", 32)
+						foreign := ordinaryCleanupNodeResult(hostruntime.OrdinaryResumeCleanupExecution{Command: q, Preparation: other})
+						durable = &foreign
+						return hostruntime.OrdinaryResumeCleanupResult{}, errors.New("lost repair reply")
+					}
 					if mode == "lost_repair_reply" {
 						return hostruntime.OrdinaryResumeCleanupResult{}, errors.New("lost repair reply")
 					}
@@ -193,6 +202,19 @@ func TestOrdinaryCleanupExplicitRepairPreservesPriorIntents(t *testing.T) {
 			if mode == "wrong_repair_operation" {
 				if err == nil || executes != 1 {
 					t.Fatal("wrong repair grant executed", err)
+				}
+				return
+			}
+			if mode == "foreign_repair_reply" {
+				// CKP-18: the same-delivery lookup adopts only the repair's own
+				// receipt or its recorded prior execution, never another one.
+				records, e := client.readCheckpoints()
+				if e != nil {
+					t.Fatal(e)
+				}
+				state := records["ordinary-resume-cleanup-"+q.SHA256()].OrdinaryResumeCleanup
+				if err == nil || acks != 0 || executes != 2 || state == nil || !state.ExecutionIntent || state.Result != nil {
+					t.Fatal("foreign receipt adopted after lost repair reply", err, acks, executes)
 				}
 				return
 			}
