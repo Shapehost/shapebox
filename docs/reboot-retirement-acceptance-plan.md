@@ -18,7 +18,7 @@ No further blocking finding was identified in these inspected paths. This source
 
 ## Timing and transport gates
 
-The graph contract permits at most 16,384 nodes and edges, 1,024 owners and 8 MiB canonical contract bytes. Registration/graph transport is capped at 16 MiB. Measure the actual encoded envelope against these limits; node count alone does not establish fit.
+The graph contract permits at most 16,384 nodes and edges, 1,024 owners and 8 MiB canonical contract bytes. Registration/graph transport is capped at 16 MiB canonical; the ingress, reply and helper bounds are listed under "Wire bounds" in [checkpoint-reboot-retirement.md](checkpoint-reboot-retirement.md) (CKP-19). Measure the actual encoded envelope against these limits; node count alone does not establish fit.
 
 A registration lasts at most 15 minutes. Node confirmation must be less than 30 seconds old at admission. Each retirement grant lasts at most 30 seconds, additionally bounded by registration expiry. The helper request deadline is the signed expiry, its client timeout is 35 seconds, and the node CLI's entire authorize/helper/complete sequence has a 40-second context. The helper checks authority before inventory, again while locks are held, and again before result publication. Read-only inventory must finish with sufficient measured headroom for generation observation, transport and durable publication. If it cannot, stop before admission and change/review the design; do not bypass expiry or infer completion from a timeout.
 
