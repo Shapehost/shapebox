@@ -495,9 +495,21 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = CheckpointResumeRetirementResult{Version: 1, Command: e.Command, FenceSHA256: e.Command.FenceSHA256(), Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
-		if !z.ValidFor(e.Command) || ctx.Err() != nil {
+		// CKP-18: the deadline is decided once, against the completion
+		// stamp, before the durable receipt. Neither the receipt nor the
+		// ownership commit that completes it may then fail on the deadline.
+		completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+		if err != nil {
+			return CheckpointResumeRetirementResult{}, err
+		}
+		z = CheckpointResumeRetirementResult{Version: 1, Command: e.Command, FenceSHA256: e.Command.FenceSHA256(), Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed}
+		if !z.ValidFor(e.Command) {
 			return CheckpointResumeRetirementResult{}, ErrRecoveryRequired
+		}
+		if hook != nil {
+			if err := hook("completion_stamped"); err != nil {
+				return CheckpointResumeRetirementResult{}, err
+			}
 		}
 		if err := retirementWriteExact(s.root, dir, id+".resume-retired.json", z); err != nil {
 			return CheckpointResumeRetirementResult{}, err
@@ -508,7 +520,9 @@ func (f *PersistentFleet) retireCheckpointResume(ctx context.Context, e Checkpoi
 			return CheckpointResumeRetirementResult{}, err
 		}
 	}
-	if _, err := s.prepared.Commit(ctx, z.StoreRetirement()); err != nil {
+	commit, cancel := afterReceiptContext(ctx)
+	defer cancel()
+	if _, err := s.prepared.Commit(commit, z.StoreRetirement()); err != nil {
 		return CheckpointResumeRetirementResult{}, err
 	}
 	if hook != nil {

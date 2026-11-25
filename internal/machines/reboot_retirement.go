@@ -335,7 +335,7 @@ func (s *Store) authorizeReboot(ctx context.Context, leaf *x509.Certificate, ope
 	var raw []byte
 	var registrationID string
 	if e = tx.QueryRowContext(ctx, `SELECT command,registration_id FROM machine_reboot_retirements WHERE operation_id=$1 AND superseded_at IS NULL FOR UPDATE`, operation).Scan(&raw, &registrationID); e != nil {
-		return out, e
+		return out, nodeRecord(e)
 	}
 	in, _, e := loadRebootRegistration(ctx, tx, registrationID)
 	if e != nil {
@@ -403,7 +403,7 @@ func (s *Store) CompleteRebootRetirement(ctx context.Context, leaf *x509.Certifi
 	defer tx.Rollback()
 	var node, project, machine, registrationID string
 	if e = tx.QueryRowContext(ctx, `SELECT node_id,project_id,machine_id,registration_id FROM machine_reboot_retirements WHERE operation_id=$1`, operation).Scan(&node, &project, &machine, &registrationID); e != nil {
-		return e
+		return nodeRecord(e)
 	}
 	if e = authenticate(ctx, tx, leaf, node); e != nil {
 		return e

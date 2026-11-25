@@ -151,6 +151,21 @@ func (f *PersistentFleet) SetQualificationRetentionReport(report func(Qualificat
 	return nil
 }
 
+// SetQualificationProbeRetryReport installs the hook that receives every
+// allow-probe retry decision of an opted-in renewal smoke
+// (AllowProbeRetryEvent). It runs inside the smoke, so it must not block. A
+// refused retry leaves no record in the receipt: this event is its only
+// evidence.
+func (f *PersistentFleet) SetQualificationProbeRetryReport(report func(AllowProbeRetryEvent)) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.closed || f.qualification == nil {
+		return ErrInvalid
+	}
+	f.qualification.probeRetryReport = report
+	return nil
+}
+
 // QualificationRetention returns both prunes' outcome counters.
 func (f *PersistentFleet) QualificationRetention() (QualificationRetentionSnapshot, error) {
 	f.mu.Lock()

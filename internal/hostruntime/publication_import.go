@@ -137,6 +137,13 @@ func (f *PersistentFleet) beginPublicationRestore(ctx context.Context, s Publica
 		if uid >= f.limits.UIDBase+1024 {
 			return z, ErrBusy
 		}
+		// W8 (docs/fleet-route-retention.md §3.3, §7).
+		if e = f.refuseRetiredRouteReuse(entries, s.Restore.OperationID); e != nil {
+			return z, e
+		}
+		if e = f.rootHistoryAdmission(); e != nil {
+			return z, e
+		}
 		v = fleetEntry{Version: 1, Owner: s.Restore.OperationID, OperationID: s.Restore.OperationID, CommandSHA256: s.Restore.CommandSHA256, ProfileSHA256: profileHash(f.p), RuntimeUID: uid, RuntimeGID: f.limits.GIDBase + uid - f.limits.UIDBase, NetworkMode: s.Restore.NetworkMode, RuntimeProfile: cloneRuntimeProfile(s.Restore.RuntimeProfile), RuntimeProfileSHA256: profileRuntimeHash(s.Restore.RuntimeProfile), RestoreManifestSHA256: s.Restore.ManifestSHA256}
 		if e = publicationAdmissionWrite(f.dir, s.Restore.OperationID+".json", v); e != nil {
 			return z, e

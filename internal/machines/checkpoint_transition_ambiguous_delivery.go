@@ -13,7 +13,7 @@ import (
 func transitionAmbiguousNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id string) (CheckpointOperation, TransitionAmbiguousOperation, error) {
 	op, err := readTransitionAmbiguous(ctx, tx, id)
 	if err != nil {
-		return CheckpointOperation{}, op, err
+		return CheckpointOperation{}, op, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, op.CheckpointID)
 	if err != nil {

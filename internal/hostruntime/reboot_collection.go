@@ -247,7 +247,8 @@ func RebootCollectionOwnerSubgraphSHA256(g RecoveryGraph, project, machine strin
 		// collectable. Shared-directory records (persistent-network) and
 		// any other context stay held: refuse rather than half-collect.
 		if n.Kind == "fleet" {
-			if n.Path != "fleet/"+n.Route.OperationID+".json" {
+			// A retired route node moves with its owner directory.
+			if !validRouteNodePath(n.Path, n.OwnerOperationID, n.Route.OperationID) {
 				return ""
 			}
 		} else if !strings.HasPrefix(n.Path, "fleet/"+n.OwnerOperationID+"/") {
@@ -694,4 +695,24 @@ func (c RebootCollectionCommand) CurrentGenerationAllowed(current GenerationObse
 // retired machine. It is recovery-only and never opens an ordinary manager.
 func CollectRegisteredRoot(ctx context.Context, p RebootRecoveryPolicy, in RebootCollectionExecution, observe func(context.Context) (GenerationObservation, error)) (RebootCollectionResult, error) {
 	return collectRegisteredRoot(ctx, p, in, observe, "/proc", nil)
+}
+
+// collectionLiveRouteOperations lists the selected operations whose Route
+// node is the live fleet/<op>.json. A retired route node
+// (docs/fleet-route-retention.md R16) sits under its owner directory and
+// moves with it: it is never a top of its own.
+func collectionLiveRouteOperations(g RecoveryGraph, operations []string) []string {
+	live := map[string]bool{}
+	for _, n := range g.Nodes {
+		if n.Route != nil && n.Path == liveRouteNodePath(n.Route.OperationID) {
+			live[n.Route.OperationID] = true
+		}
+	}
+	var out []string
+	for _, id := range operations {
+		if live[id] {
+			out = append(out, id)
+		}
+	}
+	return out
 }

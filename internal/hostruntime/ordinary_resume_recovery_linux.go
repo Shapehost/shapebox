@@ -465,15 +465,25 @@ func (f *PersistentFleet) executeOrdinaryResumeRecoveryBound(ctx context.Context
 			return out, ErrRecoveryRequired
 		}
 	}
-	if err = ctx.Err(); err != nil {
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt. No deadline or cancellation may turn the
+	// published receipt into a reported failure; only crash injection may
+	// interrupt after the stamp.
+	completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+	if err != nil {
 		return out, err
 	}
 	out = OrdinaryResumeRecoveryResult{Version: 1, Command: e.Command, Preparation: e.Preparation, ExecutionSHA256: e.SHA256(), FenceSHA256: e.Command.FenceSHA256(), ProcessInventorySHA256: snapshotHash(struct{ Before, After string }{before, after}), ResourceInventorySHA256: snapshotHash(struct {
 		Inventory string
 		Drained   bool
-	}{snapshotHash(s.inventory), true}), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: time.Now().UTC()}
+	}{snapshotHash(s.inventory), true}), OriginalExecutorsAbsent: true, ResourcesDrained: true, PayloadPreserved: true, CompletedAt: completed}
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeRecoveryResult{}, ErrRecoveryRequired
+	}
+	if hook != nil {
+		if err = hook("completion_stamped"); err != nil {
+			return OrdinaryResumeRecoveryResult{}, err
+		}
 	}
 	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", name+".ordinary-terminal.json", out, "ordinary-resume-recovery"); err != nil {
 		return OrdinaryResumeRecoveryResult{}, err

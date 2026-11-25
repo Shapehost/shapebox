@@ -136,6 +136,7 @@ type Client struct {
 	qualificationSmoke      QualificationSmoke
 	qualificationLookup     QualificationLookup
 	qualificationFence      QualificationFence
+	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while

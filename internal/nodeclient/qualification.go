@@ -442,6 +442,47 @@ func (c *Client) SetQualificationHelpers(g GenerationProbe, s QualificationSmoke
 	c.generationProbe = g
 	c.qualificationSmoke = s
 }
+
+// QualificationAllowRetry reports a receipt whose smoke retried one allow
+// probe (docs/renewal-smoke-probe-retry.md): Result is "accepted" when the
+// control plane accepted it, "failed" when the retained receipt is a clean
+// failure. The fields come from the receipt's own record.
+type QualificationAllowRetry struct {
+	Stage         string
+	Result        string
+	FirstExitCode int
+	FirstTimedOut bool
+}
+
+// QualificationAllowRetryObserver receives each retried receipt once: when
+// it is retained as failed, or when its acceptance is committed. It is
+// called without locks held and must not block.
+type QualificationAllowRetryObserver func(QualificationAllowRetry)
+
+func (c *Client) SetQualificationAllowRetryObserver(o QualificationAllowRetryObserver) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.qualificationAllowRetry = o
+}
+
+func (c *Client) observeAllowRetry(r *hostruntime.Receipt, result string) {
+	if r == nil || r.Evidence.Network == nil || r.Evidence.Network.AllowRetry == nil {
+		return
+	}
+	c.mu.Lock()
+	o := c.qualificationAllowRetry
+	c.mu.Unlock()
+	if o == nil {
+		return
+	}
+	record := r.Evidence.Network.AllowRetry
+	event := QualificationAllowRetry{Stage: record.Stage, Result: result}
+	if len(record.Attempts) > 0 {
+		event.FirstExitCode, event.FirstTimedOut = record.Attempts[0].ExitCode, record.Attempts[0].TimedOut
+	}
+	o(event)
+}
+
 func receiptDigest(r hostruntime.Receipt) string {
 	b, _ := json.Marshal(r)
 	h := sha256.Sum256(b)
@@ -617,6 +658,9 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 		if e := c.commitQualification(p, &v, func() { p.Receipt = &r }); e != nil {
 			return e
 		}
+		if !r.ValidQualificationEvidence() {
+			c.observeAllowRetry(&r, "failed")
+		}
 	}
 	if !v.progress.Receipt.ValidQualificationEvidence() {
 		return errQualificationSmokeFailed
@@ -639,6 +683,7 @@ func (c *Client) qualify(ctx context.Context, generation string, current bool) e
 	if e := c.commitQualification(p, &v, func() { p.Accepted = &a }); e != nil {
 		return e
 	}
+	c.observeAllowRetry(v.progress.Receipt, "accepted")
 	return c.bindQualificationProvenance(ctx, p)
 }
 

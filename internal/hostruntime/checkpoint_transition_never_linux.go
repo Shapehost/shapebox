@@ -168,6 +168,10 @@ func (f *PersistentFleet) prepareTransitionNeverTerminalAuthority(ctx context.Co
 				f.mu.Lock()
 				entries, entryErr := f.entries()
 				_, exists := entries[q.Command.Resume.Identity.OperationID]
+				if entryErr == nil && !exists {
+					// R3: a retired route is never "never routed".
+					entryErr = f.refuseRetiredRouteReuse(entries, q.Command.Resume.Identity.OperationID)
+				}
 				f.mu.Unlock()
 				if entryErr != nil || exists {
 					return z, ErrRecoveryRequired
@@ -497,9 +501,21 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = TransitionTerminalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
-		if !z.ValidFor(e.Command) || ctx.Err() != nil {
+		// CKP-18: the deadline is decided once, against the completion
+		// stamp, before the durable receipt. Neither the receipt nor the
+		// ownership commit that completes it may then fail on the deadline.
+		completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+		if err != nil {
+			return TransitionTerminalResult{}, err
+		}
+		z = TransitionTerminalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed}
+		if !z.ValidFor(e.Command) {
 			return TransitionTerminalResult{}, ErrRecoveryRequired
+		}
+		if hook != nil {
+			if err := hook("completion_stamped"); err != nil {
+				return TransitionTerminalResult{}, err
+			}
 		}
 		if err := retirementWriteExact(s.root, dir, id+".transition-terminal.json", z); err != nil {
 			return TransitionTerminalResult{}, err
@@ -510,7 +526,9 @@ func (f *PersistentFleet) executeTransitionNeverTerminal(ctx context.Context, e 
 			return TransitionTerminalResult{}, err
 		}
 	}
-	if _, err := s.store.RecordTransitionUnlaunchedRetirement(ctx, e.Command.Resume.Manifest.CheckpointID, e.Command.Resume.ManifestSHA256, e.Command.Resume.ResumeIdentity(), z.StoreRetirement()); err != nil {
+	commit, cancel := afterReceiptContext(ctx)
+	defer cancel()
+	if _, err := s.store.RecordTransitionUnlaunchedRetirement(commit, e.Command.Resume.Manifest.CheckpointID, e.Command.Resume.ManifestSHA256, e.Command.Resume.ResumeIdentity(), z.StoreRetirement()); err != nil {
 		return TransitionTerminalResult{}, err
 	}
 	if hook != nil {

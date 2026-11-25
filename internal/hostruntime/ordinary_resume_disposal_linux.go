@@ -425,15 +425,30 @@ func (f *PersistentFleet) executeOrdinaryResumeDisposal(ctx context.Context, e O
 	if err = ordinaryDisposalAbsent(ctx, s.manager.p, e.Command); err != nil {
 		return out, err
 	}
-	out = ordinaryDisposalResultFor(e, time.Now().UTC())
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt. No deadline or cancellation may turn the
+	// published receipt into a reported failure; only crash injection may
+	// interrupt after the stamp.
+	completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+	if err != nil {
+		return OrdinaryResumeDisposalResult{}, err
+	}
+	out = ordinaryDisposalResultFor(e, completed)
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeDisposalResult{}, ErrRecoveryRequired
+	}
+	if hook != nil {
+		if err = hook("completion_stamped"); err != nil {
+			return OrdinaryResumeDisposalResult{}, err
+		}
 	}
 	if err = retirementWriteExactFrom(s.root, "persistent-checkpoints", id+".ordinary-disposed.json", out, "ordinary-resume-disposals"); err != nil {
 		return OrdinaryResumeDisposalResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
-		return OrdinaryResumeDisposalResult{}, err
+	if hook != nil {
+		if err = hook("receipt_published"); err != nil {
+			return OrdinaryResumeDisposalResult{}, err
+		}
 	}
 	return out, nil
 }

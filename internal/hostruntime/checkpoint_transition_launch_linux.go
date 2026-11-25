@@ -91,6 +91,13 @@ func (f *PersistentFleet) prepareTransitionResumeObserved(ctx context.Context, q
 		cancel()
 		return out, ErrRecoveryRequired
 	}
+	// R3 (docs/fleet-route-retention.md §3.3): a retired transition route
+	// is never "not yet routed".
+	if f.refuseRetiredRouteReuse(entries, q.Command.Identity.OperationID) != nil {
+		f.mu.Unlock()
+		cancel()
+		return out, ErrRecoveryRequired
+	}
 	call, done, err := f.beginRecoveryObservationLocked(work, entry.Owner)
 	if err != nil {
 		f.mu.Unlock()
@@ -236,6 +243,9 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	want.RestoreManifestSHA256 = ""
 	if _, exists := entries[want.OperationID]; exists {
 		err = ErrRecoveryRequired
+	} else if err == nil && f.refuseRetiredRouteReuse(entries, want.OperationID) != nil {
+		// W5: a retired transition route is never routed again.
+		err = ErrRecoveryRequired
 	}
 	if err == nil && !f.closed {
 		_, _, usage, usageErr := f.resourceUsage(entries)
@@ -255,6 +265,9 @@ func (f *PersistentFleet) ExecuteTransitionResume(ctx context.Context, a Transit
 	}
 	if err == nil {
 		err = f.acquireRuntime()
+	}
+	if err == nil {
+		err = f.rootHistoryAdmission()
 	}
 	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
 	if err == nil {
