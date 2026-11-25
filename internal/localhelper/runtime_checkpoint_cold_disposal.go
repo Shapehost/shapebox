@@ -12,7 +12,7 @@ import (
 )
 
 type checkpointColdDisposer interface {
-	DisposeCheckpointCold(context.Context, hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, error)
+	DisposeCheckpointColdReceipt(context.Context, hostruntime.CheckpointColdDisposalCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdDisposalResult], error)
 	LookupCheckpointColdDisposal(context.Context, hostruntime.CheckpointColdDisposalCommand) (hostruntime.CheckpointColdDisposalResult, bool, error)
 }
 type checkpointColdDisposalRequest struct {
@@ -62,22 +62,28 @@ func (h *runtimeHandler) serveCheckpointColdDisposal(w http.ResponseWriter, r *h
 		return
 	}
 	// Cleanup authority deliberately does not require current launch qualification.
-	verify := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointColdDisposalScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+	verifyAt := func(at time.Time) error {
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointColdDisposalScope, c.SHA256(), node, c.Cold.Identity.NodeGenerationSHA256, c.OperationID, at)
 	}
-	if verify() != nil {
+	entered := time.Now().UTC()
+	if verifyAt(entered) != nil {
 		http.Error(w, "invalid disposal authority", 403)
 		return
 	}
-	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
+	until := in.Grant.Payload.ExpiresAt
+	ctx, cancel := context.WithDeadline(r.Context(), until)
 	defer cancel()
-	result, e := manager.DisposeCheckpointCold(ctx, c)
-	if e != nil || !result.ValidFor(c) || verify() != nil {
+	result, e := manager.DisposeCheckpointColdReceipt(ctx, c)
+	// CKP-18/CKP-100: a returned receipt is already durable. A fresh one binds
+	// the grant at its own completion time, inside the grant; a replay of this
+	// helper's own receipt for the command binds at entry.
+	at, ok := executedReceiptAt(result, in.Grant, result.Result.CompletedAt, entered, until)
+	if e != nil || !result.Result.ValidFor(c) || !ok || verifyAt(at) != nil {
 		http.Error(w, "disposal unavailable", 409)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(result)
+	json.NewEncoder(w).Encode(result.Result)
 }
 func DisposeCheckpointCold(ctx context.Context, socket string, c hostruntime.CheckpointColdDisposalCommand, g executiongrant.Grant) (hostruntime.CheckpointColdDisposalResult, error) {
 	var z hostruntime.CheckpointColdDisposalResult

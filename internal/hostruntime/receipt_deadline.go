@@ -38,3 +38,39 @@ func receiptCompletionTime(ctx context.Context, expires time.Time) (time.Time, e
 func afterReceiptContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), receiptCommitAllowance)
 }
+
+// ExecutedReceipt is a durable receipt returned by an executor that decides
+// replay inside its own execute call, with no separate preparation: the cold
+// recovery, cold disposal, cold launch recovery, cold contained recovery and
+// prelaunch abort executors (CKP-100). ExistingResultSHA256 is the replay
+// marker, as in a preparation's ExistingResultSHA256. The executor sets it
+// only when, under the locks of the same call, it returns a receipt it read
+// from its own disk for the same command instead of one stamped in this call.
+// It is never decoded from a request and never encoded into a response.
+// Empty means fresh.
+type ExecutedReceipt[R any] struct {
+	Result               R
+	ExistingResultSHA256 string
+}
+
+// Replayed reports whether the marker names exactly the returned receipt.
+func (o ExecutedReceipt[R]) Replayed() bool {
+	return o.ExistingResultSHA256 != "" && o.ExistingResultSHA256 == snapshotHash(o.Result)
+}
+
+func freshReceipt[R any](r R) ExecutedReceipt[R] { return ExecutedReceipt[R]{Result: r} }
+
+// replayedReceipt marks r, a receipt the executor read from its own disk for
+// the command it was called with, as a replay.
+func replayedReceipt[R any](r R) ExecutedReceipt[R] {
+	return ExecutedReceipt[R]{Result: r, ExistingResultSHA256: snapshotHash(r)}
+}
+
+// receiptHook runs an optional crash-injection hook; tests use it to place a
+// deadline at an exact executor boundary.
+func receiptHook(hook func(string) error, stage string) error {
+	if hook == nil {
+		return nil
+	}
+	return hook(stage)
+}

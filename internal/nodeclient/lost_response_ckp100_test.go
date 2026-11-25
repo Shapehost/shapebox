@@ -99,6 +99,9 @@ type ckp100NodeFamily[R any] struct {
 	flush        func(*Client, checkpointState) error
 	journal      func(checkpointState) *R
 	sha          func(R) string
+	// extra serves CP traffic of the family's flow outside the shared
+	// authorize and complete paths, such as a lifecycle acknowledgement.
+	extra func(path string) (reply any, ok bool)
 	// uncertainGate: the family refuses to execute again while a prior
 	// execution is uncertain, so a redelivery never adopts a foreign receipt
 	// and never re-executes. The transition families re-prepare the same
@@ -147,6 +150,12 @@ func runCKP100Node[R any](t *testing.T, f ckp100NodeFamily[R]) {
 					acks++
 					json.NewEncoder(w).Encode(f.ack(body))
 				default:
+					if f.extra != nil {
+						if reply, ok := f.extra(r.URL.Path); ok {
+							json.NewEncoder(w).Encode(reply)
+							return
+						}
+					}
 					t.Error("unrelated traffic", r.URL.Path)
 					http.Error(w, "forbidden", 403)
 				}

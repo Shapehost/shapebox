@@ -43,9 +43,13 @@ func readColdResult(p Profile, c CheckpointColdRecoveryCommand) (CheckpointColdR
 }
 
 func (m *PersistentManager) coldRecoverCheckpoint(ctx context.Context, c CheckpointColdRecoveryCommand, sourceRoot string) (CheckpointColdRecoveryResult, error) {
+	out, e := m.coldRecoverCheckpointReceipt(ctx, c, sourceRoot, nil)
+	return out.Result, e
+}
+func (m *PersistentManager) coldRecoverCheckpointReceipt(ctx context.Context, c CheckpointColdRecoveryCommand, sourceRoot string, hook func(string) error) (ExecutedReceipt[CheckpointColdRecoveryResult], error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	var z CheckpointColdRecoveryResult
+	var z ExecutedReceipt[CheckpointColdRecoveryResult]
 	if !c.Valid() || m.closed || m.session != nil || ctx.Err() != nil || (m.ctx != nil && m.ctx.Err() != nil) {
 		return z, ErrRecoveryRequired
 	}
@@ -60,8 +64,10 @@ func (m *PersistentManager) coldRecoverCheckpoint(ctx context.Context, c Checkpo
 			m.releaseLock()
 		}
 	}()
-	if old, ok, e := readColdResult(m.p, c); e != nil || ok {
-		return old, e
+	if old, ok, e := readColdResult(m.p, c); e != nil {
+		return z, e
+	} else if ok {
+		return replayedReceipt(old), nil
 	}
 	dir := filepath.Join(m.p.Workspace, "checkpoint-cold-recovery")
 	if _, e = os.Lstat(dir); !os.IsNotExist(e) {
@@ -142,21 +148,43 @@ func (m *PersistentManager) coldRecoverCheckpoint(ctx context.Context, c Checkpo
 	status.GuestBootID = evidence.GuestBootID
 	status.Evidence = evidence
 	m.active = status
-	z = CheckpointColdRecoveryResult{Version: 1, Command: c, Status: status, Runtime: runtime, CurrentCompatibility: current, CompletedAt: time.Now().UTC(), ProcessStateLost: true}
-	if !z.ValidFor(c) {
-		return CheckpointColdRecoveryResult{}, ErrRecoveryRequired
+	if e = receiptHook(hook, "before_completion_time"); e != nil {
+		return z, e
+	}
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt; no context check follows the stamp.
+	completed, e := receiptCompletionTime(ctx, time.Time{})
+	if e != nil {
+		return z, e
+	}
+	r := CheckpointColdRecoveryResult{Version: 1, Command: c, Status: status, Runtime: runtime, CurrentCompatibility: current, CompletedAt: completed, ProcessStateLost: true}
+	if !r.ValidFor(c) {
+		return z, ErrRecoveryRequired
+	}
+	if e = receiptHook(hook, "completion_stamped"); e != nil {
+		return z, e
 	}
 	if e = writeExclusive(persistent, c.Identity.OperationID+".started.json", status); e != nil {
-		return CheckpointColdRecoveryResult{}, e
+		return z, e
 	}
-	if e = writeExclusive(dir, "completed.json", z); e != nil {
-		return CheckpointColdRecoveryResult{}, e
+	if e = writeExclusive(dir, "completed.json", r); e != nil {
+		return z, e
 	}
-	return z, nil
+	return freshReceipt(r), nil
 }
 
 func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c CheckpointColdRecoveryCommand) (CheckpointColdRecoveryResult, error) {
-	var z CheckpointColdRecoveryResult
+	out, e := f.coldRecoverCheckpointReceipt(ctx, c, nil)
+	return out.Result, e
+}
+
+// ColdRecoverCheckpointReceipt is ColdRecoverCheckpoint with its replay
+// marker (CKP-100).
+func (f *PersistentFleet) ColdRecoverCheckpointReceipt(ctx context.Context, c CheckpointColdRecoveryCommand) (ExecutedReceipt[CheckpointColdRecoveryResult], error) {
+	return f.coldRecoverCheckpointReceipt(ctx, c, nil)
+}
+func (f *PersistentFleet) coldRecoverCheckpointReceipt(ctx context.Context, c CheckpointColdRecoveryCommand, hook func(string) error) (ExecutedReceipt[CheckpointColdRecoveryResult], error) {
+	var z ExecutedReceipt[CheckpointColdRecoveryResult]
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
@@ -202,7 +230,9 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 			if e = f.ensureColdSourceReceipt(ctx, c, old, true); e != nil {
 				return z, e
 			}
-			return old, nil
+			// CKP-100: nothing launched in this call; the receipt is this
+			// helper's own durable result for the same command.
+			return replayedReceipt(old), nil
 		}
 		return z, ErrRecoveryRequired
 	}
@@ -283,11 +313,14 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 	if e != nil {
 		return z, e
 	}
-	result, e := m.coldRecoverCheckpoint(ctx, c, filepath.Join(old.p.Workspace, "checkpoint-artifacts"))
+	result, e := m.coldRecoverCheckpointReceipt(ctx, c, filepath.Join(old.p.Workspace, "checkpoint-artifacts"), hook)
 	if e != nil {
 		return z, e
 	}
-	if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", result); e != nil {
+	if e = writeExclusive(filepath.Join(old.p.Workspace, "persistent-checkpoints"), c.Abort.Command.Resume.Identity.OperationID+".cold-completed.json", result.Result); e != nil {
+		return z, e
+	}
+	if e = receiptHook(hook, "receipt_published"); e != nil {
 		return z, e
 	}
 	return result, nil
