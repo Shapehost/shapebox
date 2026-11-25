@@ -169,6 +169,7 @@ func TestRebootInventoryRefusesRetiredOwnershipWithoutCollection(t *testing.T) {
 	if _, e = store.RetireAfterResumeDisposals(ctx, m.CheckpointID, m.SHA256(), []checkpoint.ResumeRetirementDisposalReference{f.disposed.StoreDisposal()}); e != nil {
 		t.Fatal("retire after disposals", e)
 	}
+	store.Close() // release the fixture's owner lock before the inventory reads
 	_, e = InspectRecoveryInventory(context.Background(), f.q)
 	requireInventoryRefusal(t, e, "retirement after resume disposals without exact collection")
 }

@@ -288,7 +288,9 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	if err = result.ValidateFor(rc); err != nil {
 		t.Fatal("resume result fixture", err)
 	}
-	if _, err = store.RecordResumeRunning(ctx, id, pin, rc.ResumeIdentity(), runtime); err != nil {
+	_, err = store.RecordResumeRunning(ctx, id, pin, rc.ResumeIdentity(), runtime)
+	store.Close() // release a fixture-taken owner lock before the fleet runs
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = writeExclusive(dir, rc.Identity.OperationID+".resumed.json", result); err != nil {

@@ -69,11 +69,12 @@ func coldOriginManagerFixture(t *testing.T) (Profile, *CheckpointColdOrigin) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	defer store.Close()
 	if _, e = store.Retire(context.Background(), source.CheckpointID, source.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = store.Collect(context.Background(), source.CheckpointID, source.SHA256()); e != nil {
+	_, e = store.Collect(context.Background(), source.CheckpointID, source.SHA256())
+	store.Close() // release the fixture's owner lock before the managers run
+	if e != nil {
 		t.Fatal(e)
 	}
 	for _, n := range []string{"checkpoint-captures", "persistent-disks"} {
