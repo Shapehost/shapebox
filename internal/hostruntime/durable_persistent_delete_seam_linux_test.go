@@ -35,6 +35,8 @@ func TestPersistentDeleteAndCaptureDirectoryMutateOnlyThroughTheSeam(t *testing.
 		"qualification_provenance_retention.go": {"pruneQualificationProvenance"},
 		// Journal and pool history retention (removals and their barriers).
 		"qualification_history_retention_linux.go": {"pruneQualificationHistory"},
+		// Fleet route retirement steps (fleet-route-retention.md §3.1).
+		"fleet_route_retire_linux.go": {"retireFleetRoutes", "retireFleetRouteCopies", "linkRetiredRouteCopy"},
 	}
 	fset := token.NewFileSet()
 	for file, names := range guarded {

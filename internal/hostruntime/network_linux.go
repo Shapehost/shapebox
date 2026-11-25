@@ -264,6 +264,12 @@ func (n *smokeNetwork) counters(ctx context.Context) (map[string]uint64, error) 
 	if e != nil {
 		return nil, e
 	}
+	return parseNetworkCounters(data)
+}
+
+// parseNetworkCounters returns every named counter of one listed table. The
+// three guest-egress drop counters are required.
+func parseNetworkCounters(data []byte) (map[string]uint64, error) {
 	var rules struct {
 		Objects []struct {
 			Counter *struct {

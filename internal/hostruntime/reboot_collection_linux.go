@@ -574,8 +574,8 @@ func planRebootCollection(ctx context.Context, rootfd int, c RebootCollectionCom
 			return nil, e
 		}
 	}
-	for _, id := range operations {
-		if e = walk(fleetfd, id+".json", "fleet/"+id+".json", ObjectIdentity{}); e != nil {
+	for _, id := range collectionLiveRouteOperations(g, operations) {
+		if e = walk(fleetfd, id+".json", liveRouteNodePath(id), ObjectIdentity{}); e != nil {
 			return nil, e
 		}
 	}
@@ -684,13 +684,15 @@ type rebootCollectionTop struct {
 	quarantine string // name in the quarantine directory
 }
 
-func rebootCollectionTops(c RebootCollectionCommand) []rebootCollectionTop {
+func rebootCollectionTops(c RebootCollectionCommand, g RecoveryGraph) []rebootCollectionTop {
 	var tops []rebootCollectionTop
 	for _, id := range c.SelectedOwnerIDs {
 		tops = append(tops, rebootCollectionTop{"fleet/" + id, id, "owner-" + id})
 	}
-	for _, id := range c.SelectedOperationIDs {
-		tops = append(tops, rebootCollectionTop{"fleet/" + id + ".json", id + ".json", "route-" + id + ".json"})
+	// SelectedOperationIDs keeps naming every graph route (B14). Only a
+	// live route is renamed on its own; a retired one is inside its owner.
+	for _, id := range collectionLiveRouteOperations(g, c.SelectedOperationIDs) {
+		tops = append(tops, rebootCollectionTop{liveRouteNodePath(id), id + ".json", "route-" + id + ".json"})
 	}
 	return tops
 }
@@ -702,7 +704,7 @@ func advanceRebootCollection(ctx context.Context, in RebootCollectionExecution, 
 	for _, r := range intent.Resources {
 		planned[r.Path] = r
 	}
-	tops := rebootCollectionTops(c)
+	tops := rebootCollectionTops(c, g)
 	byQuarantine := map[string]rebootCollectionTop{}
 	for _, top := range tops {
 		if _, ok := planned[top.original]; !ok {

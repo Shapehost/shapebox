@@ -311,7 +311,16 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 			}
 			return nil
 		}
-		if filepath.Base(filepath.Dir(path)) == "fleet" && strings.HasSuffix(d.Name(), ".json") {
+		// A route is fleet/<op>.json, or its retired copy
+		// fleet/<owner>/retired-routes/<op>.json (docs/fleet-route-retention.md
+		// R18): the copy passes the same terminal rule as a live route, and is
+		// bound to its directory's owner and never an owner route.
+		fleetDir, retiredOwner := filepath.Dir(path), ""
+		if filepath.Base(filepath.Dir(path)) == hostruntime.FleetRetiredRouteFamily && filepath.Base(filepath.Dir(filepath.Dir(filepath.Dir(path)))) == "fleet" {
+			retiredOwner = filepath.Base(filepath.Dir(filepath.Dir(path)))
+			fleetDir = filepath.Dir(filepath.Dir(filepath.Dir(path)))
+		}
+		if (filepath.Base(filepath.Dir(path)) == "fleet" || retiredOwner != "") && strings.HasSuffix(d.Name(), ".json") {
 			if e := rootPath(path, false); e != nil {
 				return e
 			}
@@ -331,7 +340,10 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 			if json.Unmarshal(b, &route) != nil || !regexpOperation.MatchString(route.Owner) || !regexpOperation.MatchString(route.OperationID) {
 				return ErrRecoveryRequired
 			}
-			if history, e := checkpointHistory(filepath.Join(filepath.Dir(path), route.Owner)); e != nil {
+			if retiredOwner != "" && (route.Owner != retiredOwner || route.OperationID == retiredOwner || strings.TrimSuffix(d.Name(), ".json") != route.OperationID) {
+				return ErrRecoveryRequired
+			}
+			if history, e := checkpointHistory(filepath.Join(fleetDir, route.Owner)); e != nil {
 				return e
 			} else if history != nil {
 				op, ok := history.Operations[route.OperationID]
@@ -353,7 +365,7 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 				}
 				return nil
 			}
-			ownerPath := filepath.Join(filepath.Dir(path), route.Owner)
+			ownerPath := filepath.Join(fleetDir, route.Owner)
 			if _, e := os.Lstat(filepath.Join(ownerPath, "checkpoint-cold-contained-recovery", "receipt.json")); e == nil {
 				result, e := hostruntime.VerifyRecoveredCheckpointColdContainedHistory(ctx, ownerPath)
 				if e != nil || route.Owner != route.OperationID || route.OperationID != result.Command.Cold.Identity.OperationID || route.CommandSHA256 != result.ColdCommandSHA256 || strings.TrimSuffix(d.Name(), ".json") != route.OperationID {
@@ -382,7 +394,7 @@ func drainedWorkspaceWalk(ctx context.Context, workspace string, skip, seen map[
 			} else if !os.IsNotExist(e) {
 				return e
 			}
-			terminal := filepath.Join(filepath.Dir(path), route.Owner, "persistent", route.OperationID+".stopped.json")
+			terminal := filepath.Join(fleetDir, route.Owner, "persistent", route.OperationID+".stopped.json")
 			if e = rootPath(terminal, false); e != nil {
 				return e
 			}

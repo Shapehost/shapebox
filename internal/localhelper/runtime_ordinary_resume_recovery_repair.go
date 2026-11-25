@@ -48,11 +48,14 @@ func (h *runtimeHandler) serveOrdinaryResumeRecoveryRepair(w http.ResponseWriter
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
-	verify := func(c hostruntime.OrdinaryResumeRecoveryRepairCommand, g executiongrant.Grant, scope, hash string) error {
+	verifyAt := func(c hostruntime.OrdinaryResumeRecoveryRepairCommand, g executiongrant.Grant, scope, hash string, at time.Time) error {
 		if c.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Command.Resume.Identity.NodeGenerationSHA256, c.RepairID, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Command.Resume.Identity.NodeGenerationSHA256, c.RepairID, at)
+	}
+	verify := func(c hostruntime.OrdinaryResumeRecoveryRepairCommand, g executiongrant.Grant, scope, hash string) error {
+		return verifyAt(c, g, scope, hash, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -111,10 +114,11 @@ func (h *runtimeHandler) serveOrdinaryResumeRecoveryRepair(w http.ResponseWriter
 			return
 		}
 		q := in.Execution
-		authority := func() error {
-			return verify(q.Repair, in.Grant, executiongrant.OrdinaryResumeRecoveryRepairScope, q.SHA256())
+		entered := time.Now().UTC()
+		authorityAt := func(at time.Time) error {
+			return verifyAt(q.Repair, in.Grant, executiongrant.OrdinaryResumeRecoveryRepairScope, q.SHA256(), at)
 		}
-		if authority() != nil || !time.Now().Before(q.Preparation.Preparation.ExpiresAt) {
+		if authorityAt(entered) != nil || !entered.Before(q.Preparation.Preparation.ExpiresAt) {
 			http.Error(w, "invalid ordinary recovery authority", 403)
 			return
 		}
@@ -128,7 +132,10 @@ func (h *runtimeHandler) serveOrdinaryResumeRecoveryRepair(w http.ResponseWriter
 			ctx = h.transitionContext(ctx)
 		}
 		result, e := manager.ExecuteOrdinaryResumeRecoveryRepair(ctx, q)
-		if e != nil || !q.AcceptsResult(result) || result.Recovery.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.Recovery.CompletedAt.Before(until) || authority() != nil {
+		// CKP-18: a returned receipt is already durable. Bind it to the grant
+		// at its own completion time, inside the execution window, not at the
+		// time this response is built.
+		if e != nil || !q.AcceptsResult(result) || !receiptWithinGrant(in.Grant, result.Recovery.CompletedAt, until) || authorityAt(result.Recovery.CompletedAt) != nil {
 			http.Error(w, "ordinary recovery unavailable", 409)
 			return
 		}

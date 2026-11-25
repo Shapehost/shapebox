@@ -414,9 +414,21 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 	if s.existing != nil {
 		z = *s.existing
 	} else {
-		z = TransitionAmbiguousResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Absence: absence, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: time.Now().UTC()}
-		if !z.ValidFor(e.Command) || ctx.Err() != nil {
+		// CKP-18: the deadline is decided once, against the completion
+		// stamp, before the durable receipt. Neither the receipt nor the
+		// ownership commit that completes it may then fail on the deadline.
+		completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+		if err != nil {
+			return TransitionAmbiguousResult{}, err
+		}
+		z = TransitionAmbiguousResult{Version: 1, Command: e.Command, Preparation: e.Preparation, Absence: absence, QuarantineSHA256: snapshotHash(s.plan), RetainedDiskMiB: s.plan.RetainedDiskMiB, CompletedAt: completed}
+		if !z.ValidFor(e.Command) {
 			return TransitionAmbiguousResult{}, ErrRecoveryRequired
+		}
+		if hook != nil {
+			if err := hook("completion_stamped"); err != nil {
+				return TransitionAmbiguousResult{}, err
+			}
 		}
 		if err := retirementWriteExact(s.root, dir, id+".transition-ambiguous.json", z); err != nil {
 			return TransitionAmbiguousResult{}, err
@@ -427,7 +439,9 @@ func (f *PersistentFleet) executeTransitionAmbiguous(ctx context.Context, e Tran
 			return TransitionAmbiguousResult{}, err
 		}
 	}
-	if _, err := s.store.RecordTransitionAmbiguousRetirement(ctx, e.Command.Execution.Request.Command.Manifest.CheckpointID, e.Command.Execution.Request.Command.ManifestSHA256, e.Command.Execution.Request.Command.ResumeIdentity(), z.StoreRetirement()); err != nil {
+	commit, cancel := afterReceiptContext(ctx)
+	defer cancel()
+	if _, err := s.store.RecordTransitionAmbiguousRetirement(commit, e.Command.Execution.Request.Command.Manifest.CheckpointID, e.Command.Execution.Request.Command.ManifestSHA256, e.Command.Execution.Request.Command.ResumeIdentity(), z.StoreRetirement()); err != nil {
 		return TransitionAmbiguousResult{}, err
 	}
 	if hook != nil {

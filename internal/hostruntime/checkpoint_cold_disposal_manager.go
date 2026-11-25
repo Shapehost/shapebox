@@ -95,8 +95,18 @@ func validateColdTargetMetadata(p Profile, c CheckpointColdRecoveryCommand) erro
 func (f *PersistentFleet) DisposeCheckpointCold(ctx context.Context, c CheckpointColdDisposalCommand) (CheckpointColdDisposalResult, error) {
 	return f.disposeCheckpointCold(ctx, c, CurrentCheckpointCompatibility)
 }
+
+// DisposeCheckpointColdReceipt is DisposeCheckpointCold with its replay
+// marker (CKP-100).
+func (f *PersistentFleet) DisposeCheckpointColdReceipt(ctx context.Context, c CheckpointColdDisposalCommand) (ExecutedReceipt[CheckpointColdDisposalResult], error) {
+	return f.disposeCheckpointColdReceipt(ctx, c, CurrentCheckpointCompatibility, nil)
+}
 func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c CheckpointColdDisposalCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error)) (CheckpointColdDisposalResult, error) {
-	var z CheckpointColdDisposalResult
+	out, e := f.disposeCheckpointColdReceipt(ctx, c, observe, nil)
+	return out.Result, e
+}
+func (f *PersistentFleet) disposeCheckpointColdReceipt(ctx context.Context, c CheckpointColdDisposalCommand, observe func(context.Context, Profile) (checkpoint.Compatibility, error), hook func(string) error) (ExecutedReceipt[CheckpointColdDisposalResult], error) {
+	var z ExecutedReceipt[CheckpointColdDisposalResult]
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
@@ -205,7 +215,8 @@ func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c Checkpoin
 		if e = verifyColdDisposedTarget(old.p.Workspace, result); e != nil {
 			return z, e
 		}
-		return result, nil
+		// CKP-100: this helper's own published receipt for the same command.
+		return replayedReceipt(result), nil
 	}
 	// Remove only this attempt's pending projections for source validation. Every
 	// unrelated graph fact remains checked by the established preclaim proof.
@@ -257,41 +268,56 @@ func (f *PersistentFleet) disposeCheckpointCold(ctx context.Context, c Checkpoin
 	if e = coldTargetAbsent(targetPath, id); e != nil {
 		return z, e
 	}
-	if e = ctx.Err(); e != nil {
+	if e = receiptHook(hook, "before_completion_time"); e != nil {
 		return z, e
 	}
-	z = CheckpointColdDisposalResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetAllocated: allocated, NoLaunchVerified: true, ArtifactsRemoved: true, CompletedAt: time.Now().UTC()}
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt; no context check follows the stamp.
+	completed, e := receiptCompletionTime(ctx, time.Time{})
+	if e != nil {
+		return z, e
+	}
+	r := CheckpointColdDisposalResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetAllocated: allocated, NoLaunchVerified: true, ArtifactsRemoved: true, CompletedAt: completed}
 	if allocated {
-		z.TargetProfileSHA256 = profileHash(p)
+		r.TargetProfileSHA256 = profileHash(p)
 	}
-	if !z.ValidFor(c) {
-		return CheckpointColdDisposalResult{}, ErrRecoveryRequired
+	if !r.ValidFor(c) {
+		return z, ErrRecoveryRequired
 	}
+	if e = receiptHook(hook, "completion_stamped"); e != nil {
+		return z, e
+	}
+	out := freshReceipt(r)
 	if allocated {
 		if e = os.Mkdir(p.Workspace, 0700); e != nil && !os.IsExist(e) {
-			return CheckpointColdDisposalResult{}, e
+			return z, e
 		}
 		dir, err := checkpointDirectory(p.Workspace, "checkpoint-cold-disposal")
 		if err != nil {
-			return CheckpointColdDisposalResult{}, err
+			return z, err
 		}
 		raw, err := readCheckpointCleanupFile(filepath.Join(dir, "receipt.json"))
 		if err == nil {
 			var prior CheckpointColdDisposalResult
 			if decode(raw, &prior) != nil || !prior.ValidFor(c) || !prior.TargetAllocated || prior.TargetProfileSHA256 != profileHash(p) {
-				return CheckpointColdDisposalResult{}, ErrRecoveryRequired
+				return z, ErrRecoveryRequired
 			}
-			z = prior
+			// CKP-100: the target receipt of an earlier call for this command
+			// is published unchanged, so it is a replay.
+			out = replayedReceipt(prior)
 		} else if !os.IsNotExist(err) {
-			return CheckpointColdDisposalResult{}, err
-		} else if e = writeExclusive(dir, "receipt.json", z); e != nil {
-			return CheckpointColdDisposalResult{}, e
+			return z, err
+		} else if e = writeExclusive(dir, "receipt.json", r); e != nil {
+			return z, e
 		}
 	}
-	if e = writeExclusive(sourceDir, id+".cold-disposed.json", z); e != nil {
-		return CheckpointColdDisposalResult{}, e
+	if e = writeExclusive(sourceDir, id+".cold-disposed.json", out.Result); e != nil {
+		return z, e
 	}
-	return z, nil
+	if e = receiptHook(hook, "receipt_published"); e != nil {
+		return z, e
+	}
+	return out, nil
 }
 func (f *PersistentFleet) LookupCheckpointColdDisposal(ctx context.Context, c CheckpointColdDisposalCommand) (CheckpointColdDisposalResult, bool, error) {
 	var z CheckpointColdDisposalResult

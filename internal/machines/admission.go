@@ -37,9 +37,21 @@ func (s *Store) Create(ctx context.Context, actor, project, key, templateID stri
 	if !text(actor, 128) || !text(project, 128) || !text(key, 256) || !text(templateID, 128) {
 		return Machine{}, false, ErrInvalid
 	}
-	deadline := time.Now().Add(createPlacementBudget)
+	return retryContendedPlacement(ctx, createPlacementBudget, func() (Machine, bool, error) {
+		return s.createOnce(ctx, actor, project, key, templateID)
+	})
+}
+
+// retryContendedPlacement runs one whole admission transaction per attempt.
+// An attempt that returns errPlacementContended has rolled back and released
+// every lock; it is retried after a short jittered pause. Any other result,
+// including a genuine ErrNoCapacity, is returned unchanged. Retrying stops at
+// the caller's context (ctx.Err()) or once budget has elapsed (ErrNoCapacity),
+// so contention can delay an admission but never overcommit or wait forever.
+func retryContendedPlacement(ctx context.Context, budget time.Duration, once func() (Machine, bool, error)) (Machine, bool, error) {
+	deadline := time.Now().Add(budget)
 	for attempt := 1; ; attempt++ {
-		m, replayed, e := s.createOnce(ctx, actor, project, key, templateID)
+		m, replayed, e := once()
 		if !errors.Is(e, errPlacementContended) {
 			return m, replayed, e
 		}
