@@ -285,7 +285,9 @@ func (s *Store) CompleteCheckpointCleanup(ctx context.Context, leaf *x509.Certif
 	defer tx.Rollback()
 	var id string
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM machine_checkpoints WHERE cleanup_operation_id=$1`, input.Command.OperationID).Scan(&id); e != nil {
-		return empty, false, e
+		// An unknown cleanup gets the answer another node's gets from
+		// checkpointNode, not 503 (SEC-66, the SEC-61 rule).
+		return empty, false, nodeRecord(e)
 	}
 	r, e := checkpointNode(ctx, tx, leaf, id)
 	if e != nil {

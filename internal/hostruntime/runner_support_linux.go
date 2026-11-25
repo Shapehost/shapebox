@@ -22,6 +22,9 @@ type serialBound struct {
 	mu       sync.Mutex
 	size     int
 	exceeded bool
+	// tail, when set, keeps a durable escaped tail of the accepted bytes
+	// (console_tail_linux.go). It never changes what Write accepts.
+	tail *consoleTail
 }
 
 func (b *serialBound) Write(p []byte) (int, error) {
@@ -32,7 +35,20 @@ func (b *serialBound) Write(p []byte) (int, error) {
 		return 0, errors.New("serial limit exceeded")
 	}
 	b.size += len(p)
+	b.tail.write(p)
 	return len(p), nil
+}
+
+// boundedCommandFailure keeps the historical fixed error text and records
+// only the program's base name and exit status (CKP-12); the command's
+// arguments and output are never retained.
+func boundedCommandFailure(text, binary string, err error) error {
+	exit := -1
+	var status *exec.ExitError
+	if errors.As(err, &status) {
+		exit = status.ExitCode()
+	}
+	return &hostCommandError{text: text, program: filepath.Base(binary), exit: exit}
 }
 func (b *serialBound) over() bool { b.mu.Lock(); defer b.mu.Unlock(); return b.exceeded }
 func fixedCommand(ctx context.Context, args ...string) error {
@@ -45,7 +61,7 @@ func fixedCommand(ctx context.Context, args ...string) error {
 	cmd.Stdout = &output
 	cmd.Stderr = &output
 	if err := cmd.Run(); err != nil {
-		return errors.New("network namespace command failed")
+		return boundedCommandFailure("network namespace command failed", "/usr/sbin/ip", err)
 	}
 	return nil
 }

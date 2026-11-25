@@ -48,7 +48,7 @@ func (f *publicationImportFake) StartPublicationRestore(context.Context, hostrun
 	return hostruntime.PersistentStatus{}, hostruntime.ErrRecoveryRequired
 }
 
-func publicationImportFixture(t *testing.T) (machines.Command, hostruntime.GenerationObservation) {
+func publicationImportFixture(t testing.TB) (machines.Command, hostruntime.GenerationObservation) {
 	t.Helper()
 	g := runtimeObservation()
 	g.Generation.Artifacts.Initrd = strings.Repeat("9", 64)
