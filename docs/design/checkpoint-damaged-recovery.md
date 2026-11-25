@@ -84,19 +84,19 @@ the strict `Retire`/`Collect` for every checkpoint that has no abort
 
 ### 1.2 Damage classes
 
-The class names (D1–D8) are new and used only in this design.
+The class names (D1–D9) are new and used only in this design.
 
 | Class | Trigger (code evidence) | Recovered today? |
 |---|---|---|
 | **D1** same-inode memory/state digest mismatch | Memory or state digest differs, while the original inode, size, mode, owner, link count and mtime are stable (`integrity.go:159-200`, `ValidFor` `:30-43`) | **Yes**, but only at a pre-claim resume. A delete, historical collection, transition or reboot that finds it is held (D8). |
 | **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `store.go:336-338`) | No |
-| **D3** missing, extra or replaced entry | The directory does not have exactly five entries, has an unknown name, or the directory identity differs from provenance (`integrity.go:141-157`; `store.go:307-316`) | No |
-| **D4** substituted inode or changed metadata | Stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
+| **D3** missing or extra entry | The directory does not have exactly five entries, or has an unknown name (`integrity.go:145-157`; `store.go:307-316`) | No |
+| **D4** substituted inode or directory, or changed metadata | The directory identity differs from provenance (`integrity.go:141-144`: a replaced directory is a substitution signal, not a missing entry). Or a file's stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
 | **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `store.go:326-335`). It cannot be told apart from a transient fault | No |
 | **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`) | No |
 | **D7** invalid provenance record | `.provenance.json` exists but does not validate or bind the pin (`integrity.go:95-97`) | No |
-| **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:366-391`). (b) Historical collection: strict `Collect`. (c) Transition drain refuses an integrity receipt (`internal/hostruntime/checkpoint_transition_drain.go:156-159`). (d) After a reboot, see D9 | No, for any of D1–D7 |
-| **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:267`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-93`, `:103-105`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:935`, `:941`, `:948`, `:1072-1076`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
+| **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:366-391`). (b) Historical collection: strict `Collect`. (c) Transition cleanup: strict `RetireTransition`/`CollectTransition` (`internal/checkpoint/ownership_transition_lifecycle.go:135`, `internal/checkpoint/collection_transition.go:122`) or strict `Retire`/`Collect` for an ordinary pin, and the drain post-condition refuses an integrity-marked receipt (`internal/hostruntime/checkpoint_transition_drain.go:156-159`). (d) After a reboot, see D9. In (b) and (c) the checkpoint is **superseded**: a successor already resumed from it, so its ownership is `resume_exited` or `retired`, not `source_exited` (`Retire` accepts `source_exited` or `resume_exited`, `internal/checkpoint/ownership.go:401-410`) | No, for any of D1–D7 |
+| **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:267`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-93`, `:103-105`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:935`, `:941`, `:948`, `:1072-1076`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`, used by `internal/hostruntime/reboot_inventory_collections_linux.go:91`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`). For an owner that completed the accepted D1 recovery, the abort records `<resume>.abort-intent.json`/`.aborted.json` refuse first, as `unsupported checkpoint phase` (`reboot_inventory_linux.go:642`; [reboot-inventory-reader.md](../reboot-inventory-reader.md) rows `persistent-checkpoints` and "Cold recovery"), so the receipt refusal is the second of at least two ([CKP-102](../security/findings-register.md#ckp-102)) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
 
 **Out of scope, with pointers.**
 
@@ -190,9 +190,15 @@ fresh operation ID. The executor:
 
 1. re-runs the diagnosis under the lifecycle lock;
 2. requires the same class and the same per-object observations, except `ObservedAt`;
-3. requires ownership `source_exited` revision 1 (or `resume_retryable` with no current
-   `Resume`), no resume claim, and no launch marker (`checkpointUnlaunchedAbsent`, as in
-   `checkpoint_abort_manager.go:55`);
+3. for the triggers `resume_preclaim`, `cleanup` and `reboot_inventory` of a checkpoint
+   that is the machine's **current** checkpoint: requires ownership `source_exited`
+   revision 1 (or `resume_retryable` with no current `Resume`), no resume claim, and no
+   launch marker (`checkpointUnlaunchedAbsent`, as in `checkpoint_abort_manager.go:55`).
+   For `historical_collect` and `transition_drain`, where the checkpoint is superseded:
+   requires the CP-accepted successor receipt the collection already binds, and exactly
+   the ownership phase the strict collector expects (`resume_exited` or `retired`). Such
+   a fence is marked `superseded` and authorizes collection or disposal only, never a
+   Resume or a cold restart;
 4. publishes `persistent-checkpoints/<resume-op>.damage-fenced.json`.
 
 From then on, every Resume, cold recovery, transition admission and qualification that
@@ -227,6 +233,13 @@ Two candidates exist, tried in this order:
    (when root and data are readable). With provenance, the identity must also equal the
    provenance inode. Without it (D6), content alone authenticates.
 
+The clone follows the existing cold recovery exactly: the source is hashed through the
+pinned FD, reflinked from that same FD, and the **copy** is re-hashed and must equal the
+manifest digest before it is sealed (`internal/hostruntime/checkpoint_cold_linux.go:66`,
+`:96`, `:111-117`). Authentication therefore binds the bytes the fresh owner boots, not
+the candidate path, and a write to the candidate after the hash cannot reach the new
+owner.
+
 This is the same trust root the existing cold recovery uses, a signed manifest digest, but
 applied to a named candidate instead of only the checkpoint copy. A content match proves
 the bytes are exactly the crash-consistent disks captured at suspend. It proves nothing
@@ -238,7 +251,7 @@ about the RAM, which is lost in every class.
 
 | Option | Meaning | Used for |
 |---|---|---|
-| Cold restart from the last good disk | The existing cold recovery ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md)), driven by the damage fence instead of an abort, and sourced from the authentic pair of §2.3. A fresh owner, assignment and workspace; generation + 1; RAM and processes lost; crash-consistent disks; the tenant gives an explicit acknowledgment | Default for the tenant's machine whenever an authentic pair exists |
+| Cold restart from the last good disk | The existing cold recovery ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md)), driven by the damage fence instead of an abort, and sourced from the authentic pair of §2.3. A fresh owner, assignment and workspace; generation + 1; RAM and processes lost; crash-consistent disks; the tenant gives an explicit acknowledgment The option offered first whenever an authentic pair exists and the fenced checkpoint is the machine's current checkpoint. It is never started automatically, and never offered for a superseded checkpoint (D8(b), D8(c)), where it would roll the machine back to older disks |
 | Re-capture | A fresh checkpoint of the original runtime | **Rejected for every class.** Every held class is found after the source exit (ownership `source_exited`), so the RAM it would capture no longer exists. After a cold restart the tenant can suspend the new incarnation normally, but only once lifecycle parity for v6 cold-recovered machines lands ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md): "CP rejects subsequent Start and Suspend") |
 | Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**: whether reset is offered at all) | Only when no authentic pair exists |
 | Operator disposal | A platform operator removes held bytes that no typed tenant path can prove, using a plan and an apply (§5) | Tamper-signal classes and legacy checkpoints, after the tenant's choice |
@@ -251,7 +264,8 @@ the held **bytes and holds** are released.
 | Class | Machine | Bytes and holds | Why |
 |---|---|---|---|
 | D1, found at a pre-claim resume | Unchanged: existing abort and cold recovery | Unchanged: `CollectDamaged` | Already accepted. Kept byte-for-byte |
-| D1, found by D8 triggers | Cold restart from the checkpoint pair, via the damage fence | Typed damaged collection (§3.3) carrying the fence instead of an abort | Same evidence as today, but reachable from delete, historical collection and transition. Removes the only reason D1 is held outside resume |
+| D1, found by a checkpoint delete (D8(a)) | Cold restart from the checkpoint pair, via the damage fence, only if the tenant chooses it instead of finishing the delete | Typed damaged collection (§3.3) carrying the fence instead of an abort | Same evidence as today, but reachable from delete. The checkpoint is still the machine's current state |
+| Any class found by historical collection or transition (D8(b), D8(c)) | **None.** The machine already runs on, or was suspended from, a successor; the damaged checkpoint is superseded. Cold restart from it is refused | As the member's class (typed, or operator for D4, D6 and D7) with a `superseded` fence | Restarting from a superseded checkpoint would resurrect older disks next to the successor's state |
 | D2 disk or manifest mismatch | **Cold restart from the source owner's pair** if it `matches`. Otherwise **checkpoint lost** | Typed damaged collection, removing only provenance-bound inodes | The source pair is a separate, sealed object. A content match proves it is exactly the captured disk, so no disk data is lost. A damaged checkpoint disk with a good source disk is the most likely real-world case (bit rot in one copy) |
 | D3 missing or extra entry | Cold restart from the first authentic pair (§2.3). Otherwise checkpoint lost | Typed damaged collection for provenance-bound survivors. An extra entry (`foreign`) is never removed by the typed path: the checkpoint escalates to operator disposal for that name only | Missing bytes cannot be harmful, and content proves what survives. A foreign name is unexplained and needs a human |
 | D4 substituted inode or changed metadata | Cold restart **only from the source owner's pair** (never from the checkpoint directory). Otherwise checkpoint lost | **Operator disposal**, with the plan bound to the currently observed inodes. Plus a security event (**HUMAN**: incident process) | A changed identity under the store's `0700` directory means something other than the store wrote there. The tenant's data path does not depend on that directory, but deleting it should be a human decision, after any forensic hold |
@@ -289,6 +303,12 @@ Scope rule: as today, damage authority covers exactly the checkpoint named by th
 Every other graph member keeps strict verification
 (`docs/reports/m5-checkpoint-integrity-recovery-2026-11-15.md:10`).
 
+Typed damaged collection is admitted only when the §5.1 item 4 busy set is empty, and
+never while a cold restart that names this checkpoint, or a disk pair inside it, lacks its
+receipt. It is reached only from a tenant action (§4.1) or from the existing collect or
+cleanup command that the fence binds; nothing in this design starts it on expiry,
+timeout or retry exhaustion.
+
 Holds are released by the existing receipt paths only: cleanup, collection, cold
 disposal, and the resume-disposal and copy-release accounting. There is no new release
 path for typed collection.
@@ -303,6 +323,15 @@ path for typed collection.
   diagnosis taken under the registration's helper session. Its bytes are excluded from
   any typed release unless the per-class path proves them. Every other refusal reason at
   `reboot_inventory_linux.go:935-948` stays.
+- S6a alone does not make an integrity-recovered owner registrable. Its abort records,
+  and any damage fence, are refused as `unsupported checkpoint phase`
+  (`reboot_inventory_linux.go:642`), and the cold-recovered target's
+  `checkpoint-cold-recovery` family is not in `inventorySupportedFamily`
+  (`reboot_inventory_linux.go:456-464`). S6a therefore also needs typed inventory
+  adapters for the abort and fence closures, or it waits for the cold-recovery adapters
+  that [reboot-inventory-reader.md](../reboot-inventory-reader.md) lists as pending
+  ([CKP-07](../security/findings-register.md#ckp-07),
+  [CKP-102](../security/findings-register.md#ckp-102)).
 - **S6b**, old-boot cold recovery. This needs its own execution authorization and
   disk-retention contract, as `checkpoint-reboot-retirement.md` §Commands already
   requires ("A planned future cold recovery would need its own execution authorization
@@ -316,7 +345,7 @@ path for typed collection.
 |---|---|---|
 | Node (automatic) | `refusal-probe` failure → `damage-probe` → `damage-observed` | An actual failed helper inspection, as today |
 | Project writer | `checkpoint-damage-fence` (`vmctl checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
-| Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete; the diagnosis shows the named source is authentic |
+| Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete and not `superseded`; the fenced checkpoint is the machine's current checkpoint; the diagnosis shows the named source is authentic |
 | Project writer | `checkpoint-delete` | Fence complete. Runs the typed damaged collection, or stops at `awaiting_operator_disposal` for D4, D6 and D7 |
 | Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**: offered at all?) | `checkpoint_lost` |
 | Platform operator | `checkpoint-damage-dispose plan` / `apply` (§5) | §5.1 |
@@ -333,6 +362,14 @@ extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`
   for an operator. The machine is billed **HUMAN**-defined (proposed: it is not charged
   to the tenant's quota once the tenant's own data path is closed. The operator's hold is
   charged to a platform account instead. This needs the accounting split in S5).
+  Machine delete stays refused while a checkpoint hold remains, as today
+  (`internal/machines/deletion.go:93-97`), so no
+  `machine_deletions` receipt can complete before the operator's disposal receipt. That
+  keeps either answer to [CKP-38](../security/findings-register.md#ckp-38) (still pending,
+  [reboot-deleted-owner-registration.md](../reboot-deleted-owner-registration.md) §4)
+  truthful: a deletion receipt never stands for storage that an operator still holds.
+  The S5 accounting split must keep this true: moving the charge to a platform account
+  must not release the `machine_checkpoint_reservations` row that this check reads.
 
 A REV_S3 web UI and CLI show unknown states through the default branch with no actions
 (`internal/httpapi/assets.go:110`), which fails closed.
@@ -370,8 +407,9 @@ and teardown tools (plan hash → receipt hash).
    intact, D1, D2 or D5 checkpoint: those have typed tenant paths.
 3. The tenant's machine has left the checkpoint. Either a cold recovery receipt exists
    whose source pair is **not** inside the disposal set, or a tenant delete has been
-   admitted and reached `awaiting_operator_disposal`. An operator never removes the last
-   authentic disk pair of a machine the tenant has not released.
+   admitted and reached `awaiting_operator_disposal`, or the fence is `superseded`
+   (D8(b), D8(c)) and the successor's resume receipt is accepted. An operator never
+   removes the last authentic disk pair of a machine the tenant has not released.
 4. **No live reference** to this checkpoint, its owner or its disks:
    - no `checkpoint_resume_attempts` without a receipt;
    - no pending cold recovery, launch recovery or contained recovery row;
@@ -473,6 +511,10 @@ outside the owner root, no grant secrets and no CKP-12 messages.
 
 ## 6. Open questions for the human owner
 
+Q3, Q5, Q6 and Q8 are **security-design decisions**: they set who may destroy evidence,
+what a tamper signal triggers, and which bytes may boot a tenant's machine. Q1, Q2, Q4
+and Q7 are product, retention and accounting decisions.
+
 1. **Tenant visibility of data loss.** Should the tenant always see `checkpoint_damaged`
    and `checkpoint_lost` with a class-level reason (proposed), or a generic
    `recovery_required` without a reason? Should a tenant be told when an operator
@@ -491,8 +533,11 @@ outside the owner root, no grant secrets and no CKP-12 messages.
    - (d) Retention of diagnoses, plans and receipts (proposed: for the life of the
      machine row, and at least 1 year).
    - (e) D5 persistence (proposed: 3 diagnoses at least 10 minutes apart).
-5. **Security process.** Should D4 or D7 (a substituted inode or invalid provenance) open
-   a security incident and put the node into maintenance mode until reviewed?
+5. **Security process.** Should D4 or D7 (a substituted inode or directory, or invalid
+   provenance) open a security incident and put the node into maintenance mode until
+   reviewed? Until that review, may the tenant still cold-restart from the source owner's
+   pair (proposed: yes, because the source pair is authenticated by content and is outside
+   the suspect directory), or must the tenant wait for the security process?
 6. **Old-boot cold recovery (S6b).** May an authentic disk pair from a pre-reboot
    checkpoint boot a fresh owner on the new boot? This relaxes the same-boot binding of
    cold recovery. It needs a security review against the
@@ -503,7 +548,11 @@ outside the owner root, no grant secrets and no CKP-12 messages.
    (§2.3) sufficient authentication for the source owner's disks, given that their only
    other binding is the sealed inode identity from launch time? The alternative is to
    require an additional disk-seal digest at source exit, which needs a new on-disk
-   record and so applies only to new checkpoints.
+   record and so applies only to new checkpoints. The same question covers the
+   checkpoint-copy candidate without provenance (D6 legacy, §2.3 item 2): content alone
+   then authenticates it. That neither adopts nor backfills provenance, which
+   [checkpoint-integrity-recovery.md](../checkpoint-integrity-recovery.md) forbids, but it
+   does let a pre-`40888a01` checkpoint copy boot a fresh owner.
 
 ## 7. Rollout
 
@@ -535,11 +584,16 @@ its own.
   `omitempty`. A REV_S3 strict decoder refuses them, so an old helper refuses the command
   and the case stays held. That is fail-closed and needs no special path. This is pinned
   with `internal/revs3frozen` tests, as the renewal-smoke design did.
-- New node routes on a REV_S3 CP get 404 or 403 `invalid_origin`, which the node logs as
-  `unsupported` and drops, the CKP-12 pattern
-  (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
+- New node routes on a REV_S3 CP get 404 (logged `unsupported`) or 403 `invalid_origin`
+  (logged `not_recorded` with status 403), and the node drops the report, the CKP-12
+  pattern (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
 - The new on-disk fence and intent names make a REV_S3 projection refuse
-  (`checkpoint_projection.go:369-370`), which is fail-closed on downgrade.
+  (`checkpoint_projection.go:369-370`), which is fail-closed on downgrade. The projection
+  reads every name in `persistent-checkpoints/` (`:118`), and no existing suffix matches
+  `.damage-fenced.json`. This holds only for records in that directory, so the operator
+  disposal intent, tombstones and receipt must also live there under new suffixes. Any
+  record placed elsewhere must show its own REV_S3 refusal in S5's tests. A REV_S3 reboot
+  inventory refuses them too (`reboot_inventory_linux.go:642`).
 - The new observed states are unknown strings to REV_S3 UIs and CLIs, which offer no
   actions for them (§4.2).
 
@@ -639,4 +693,10 @@ killed by a named test. At least these:
   and waits for the security review.
 - [reboot-deleted-owner-registration.md](../reboot-deleted-owner-registration.md)
   (CKP-99) and [CKP-20](../security/findings-register.md#ckp-20): separate paths. The
-  operator disposal here does not cover retired-attempt quarantine copies.
+  operator disposal here does not cover retired-attempt quarantine copies. Under that
+  design's decision B, a deleted owner with any checkpoint history, damaged or not,
+  stays refused as `deleted_owner_history`; S6a does not change that. CKP-38 is
+  addressed in §4.2.
+- [multi-generation-reboot-contract.md](multi-generation-reboot-contract.md) §3: a cold
+  restart from S3 is a cold recovery for that contract's Q4 (`generation_straddle_untyped`
+  when it lands on a newer helper generation). It adds no new straddle class.
