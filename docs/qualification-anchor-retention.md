@@ -480,10 +480,12 @@ It fails on a new historical reader that does not also read the ledger.
     subtest each): un-accepting (also followed by the removal), a changed
     receipt body, host generation, receipt hash, `accepted_at` (back or
     forward), `valid_until`, generation, node, request key, ID or epoch, a
-    moved challenge window on an accepted, current or pending row, a
-    back-dated or future acceptance, acceptance of a retired row, accept and
-    retire together, a back-dated or future retirement (also followed by the
-    removal), un-retiring, a changed retirement key, and the same through
+    moved challenge window or `issued_at` alone on an accepted, current or
+    pending row, a partial acceptance (refused by the guard before `0006`'s
+    CHECK), a back-dated or future acceptance (also by one second), acceptance
+    of a retired row, accept and retire together, a back-dated or future
+    retirement (also by one second, and followed by the removal), un-retiring,
+    a changed retirement key, and the same through
     `INSERT … ON CONFLICT DO UPDATE`, `MERGE … UPDATE`, `UPDATE … FROM` and a
     whole-table UPDATE; a second acceptance or retirement of a row the
     product's own statements just accepted or retired is refused too.
@@ -498,6 +500,16 @@ It fails on a new historical reader that does not also read the ledger.
       on;
     - an UPDATE of `node_qualifications` was not guarded until `0072`
       (above). That gap is closed.
+    - `0072` bounds *when* an acceptance or retirement is stamped (between
+      the transaction's start and the trigger's clock read), so a back-date
+      is bounded by how long the writer's transaction has been open. It does
+      not pin the acceptance's `valid_until` to the product's 15 minutes
+      (only `0006`'s `valid_until > accepted_at`): that value is set once and
+      never rewritten, but a writer with UPDATE rights could choose it. The
+      prune reads it only inside `GREATEST(expires_at, accepted_at,
+      valid_until, retired_at)`, so a later value keeps a row longer, never
+      shorter; the same writer could set `nodes.qualification_valid_until`
+      directly, which no qualification guard covers.
   - **Restore:** `pg_restore` of a full dump creates the triggers and FKs
     after the data, as `cprecovery.Restore` does. A data-only restore into an
     existing schema would fire the ledger's insert trigger and refuse every
@@ -512,10 +524,9 @@ this migration is `0071`, renumbered in the review of #639: the file name,
 its `//go:embed`, its plan entry (`Version70SHA256` is #640's), the version
 prefix of its integration tests and these docs. The deleted-owner
 registration design (#601, §3.4) planned "the next free number" too, which is
-now `0073`, because the UPDATE guard took `0072`. The multi-generation
-step-7 migration and any recovery-ticket
-
-schema are unnumbered.
+now the next one after `0073`: the UPDATE guard took `0072`, and `0073` is
+reserved for the expired-certificate ticket fix. The multi-generation step-7
+migration and any other recovery-ticket schema are unnumbered.
 
 ### 2.6 Phase 2 (deferred): pruning ledger rows of closed boots
 
