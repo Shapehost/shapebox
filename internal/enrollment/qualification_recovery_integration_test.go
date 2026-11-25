@@ -27,9 +27,11 @@ func TestQualificationStatusRetirementPreservesAcceptedHistory(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=clock_timestamp()-interval '10 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1`, q.ID); e != nil {
-		t.Fatal(e)
-	}
+	// Six minutes pass: the challenge window has closed.
+	ageQualifications(t, ctx, db, 6*time.Minute, `id=$2`, q.ID)
+	accepted.AcceptedAt = accepted.AcceptedAt.Add(-6 * time.Minute)
+	accepted.ValidUntil = accepted.ValidUntil.Add(-6 * time.Minute)
+
 	if _, e = s.Heartbeat(ctx, cert, 2, qualificationCaps(strings.Repeat("f", 64))); e != nil {
 		t.Fatal(e)
 	}

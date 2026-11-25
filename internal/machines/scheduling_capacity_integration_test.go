@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -190,18 +191,21 @@ func TestSchedulingExcludesIneligibleNodes(t *testing.T) {
 		"node-3-revoked":          `UPDATE nodes SET state='Revoked',revoked_at=clock_timestamp() WHERE id=$1`,
 		"node-4-stale-heartbeat":  `UPDATE nodes SET last_heartbeat_at=clock_timestamp()-interval '3 minutes' WHERE id=$1`,
 		"node-5-other-pool":       `UPDATE nodes SET pool='other' WHERE id=$1`,
-		"node-6-wrong-artifacts":  `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation,artifacts,helper}',to_jsonb(repeat('0',64))) WHERE node_id=$1`,
+		"node-6-wrong-artifacts":  "requalify",
 		"node-7-wrong-generation": `UPDATE nodes SET reported_generation=repeat('7',64) WHERE id=$1`,
 	}
 	i := 0
 	for id, q := range breakers {
 		f.node(t, id, fmt.Sprintf("c%d", i), 8)
 		i++
-		if q != "" {
+		if q == "requalify" {
+			requalify(t, f.ctx, f.db, id, qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation,artifacts,helper}',to_jsonb(repeat('0',64)))`})
+		} else if q != "" {
 			if _, e := f.db.ExecContext(f.ctx, q, id); e != nil {
 				t.Fatal(id, e)
 			}
 		}
+
 	}
 	if e := f.s.ConfigureCapacity(f.ctx, "admin", "node-0-cordoned", Capacity{VCPUs: 64, MemoryMiB: 8 * slotMiB, DiskMiB: 8 * slotMiB, Maintenance: true}); e != nil {
 		t.Fatal(e)

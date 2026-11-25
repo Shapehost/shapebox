@@ -217,6 +217,13 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 		t.Fatal("ticket", e)
 	}
 	f.resources["ticket"] = ticket.ID
+	// An outstanding certificate recovery ticket of the fixture node for the
+	// administrator cancellation route (INS-08). The row is a fixture: the
+	// node's certificate is not expired, so the store would not issue one.
+	f.resources["recovery"] = strings.Repeat("7", 32)
+	if _, e = db.ExecContext(ctx, `INSERT INTO node_certificate_recoveries(id,node_id,issuer_user_id,request_key,prior_fingerprint,csr_sha256,token_hash,ttl_seconds,expires_at) VALUES($1,'node-a',$2,'authz-matrix-recovery',decode($3,'hex'),decode(repeat('01',32),'hex'),decode(repeat('02',32),'hex'),300,clock_timestamp()+interval '5 minutes')`, f.resources["recovery"], f.admin.id, f.fingerprint); e != nil {
+		t.Fatal("recovery", e)
+	}
 	policy, e := previeworigin.New(authzOrigin, authzPreviewBase)
 	if e != nil {
 		t.Fatal(e)
