@@ -131,6 +131,15 @@ func TestSnapshotCaptureLocksQuotaReplayAndDeletion(t *testing.T) {
 			t.Fatal("snapshot metadata role", actor, e)
 		}
 	}
+	// Another node's valid certificate naming this pending capture gets the
+	// unknown-operation answer and no grant (SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AuthorizeSnapshot(ctx, other, r.CreateOperationID, r.Command.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("other node's pending capture", e)
+	}
+	if _, e = s.AuthorizeSnapshot(ctx, other, strings.Repeat("e", 32), r.Command.SHA256()); !errors.Is(e, ErrConflict) {
+		t.Fatal("unknown capture", e)
+	}
 	grant, e := s.AuthorizeSnapshot(ctx, cert, r.CreateOperationID, r.Command.SHA256())
 	if e != nil {
 		t.Fatal("authorize", e)

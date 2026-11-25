@@ -5,7 +5,6 @@ package httpapi
 import (
 	"crypto/tls"
 	"crypto/x509"
-	"database/sql"
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
@@ -150,7 +149,9 @@ func TestTransitionRecoveryHTTPAuthorityAndReplay(t *testing.T) {
 
 // A real completion route must decode the full receipt before consulting its
 // durable authority ledger. This intentionally absent operation must reach the
-// store's not-found boundary, rather than fail JSON decoding at 64 KiB.
+// store's not-found boundary, rather than fail JSON decoding at 64 KiB. The
+// boundary answers an unknown operation like another node's (SEC-61): 403,
+// where a decoding failure would be 400.
 func TestTransitionCollectLargeReceiptHTTPBoundary(t *testing.T) {
 	f, cert, _, _, _, _ := transitionHTTPFixture(t)
 	f.handler.secure = true
@@ -167,10 +168,10 @@ func TestTransitionCollectLargeReceiptHTTPBoundary(t *testing.T) {
 	w := httptest.NewRecorder()
 	f.handler.ServeHTTP(w, r)
 	_, _, lookupErr := f.handler.machines.CompleteCheckpointTransitionCollect(f.ctx, cert, result)
-	if !errors.Is(lookupErr, sql.ErrNoRows) {
+	if !errors.Is(lookupErr, machines.ErrUnauthorized) {
 		t.Fatalf("expected absent durable operation: %v", lookupErr)
 	}
-	if w.Code != 503 {
+	if w.Code != 403 {
 		t.Fatalf("large receipt did not reach durable lookup: %d %s", w.Code, w.Body.String())
 	}
 }

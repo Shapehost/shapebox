@@ -252,6 +252,19 @@ func TestCheckpointTransitionPreparationAuthorityAndNoAdmission(t *testing.T) {
 	if _, _, e = s.PrepareCheckpointTransition(ctx, "admin", execProject, c.MachineID, "prepare", p.PolicyID, artifact, changed); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed key", e)
 	}
+	// Another node's valid certificate naming this preparation gets exactly
+	// the unknown-identifier refusal, and accepts nothing (SEC-61, SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, other, r.ID, ev.SHA256()); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("other node's preparation", e)
+	}
+	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, other, strings.Repeat("e", 32), ev.SHA256()); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("unknown preparation", e)
+	}
+	var acceptances int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_transition_preparation_acceptances WHERE preparation_id=$1`, r.ID).Scan(&acceptances); e != nil || acceptances != 0 {
+		t.Fatal("another node's refusal accepted the preparation", acceptances, e)
+	}
 	accepted, e := s.AcceptCheckpointTransitionPreparation(ctx, cert, r.ID, ev.SHA256())
 	if e != nil || accepted.AcceptedAt == nil {
 		t.Fatal("accept", e)
