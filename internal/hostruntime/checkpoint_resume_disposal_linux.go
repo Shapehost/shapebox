@@ -409,15 +409,30 @@ func (f *PersistentFleet) disposeCheckpointResume(ctx context.Context, e Checkpo
 	if err = boundary("objects_absent"); err != nil {
 		return z, err
 	}
-	z = CheckpointResumeDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: time.Now().UTC()}
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt. No deadline or cancellation may turn the
+	// published receipt into a reported failure; only crash injection may
+	// interrupt after the stamp.
+	completed, err := receiptCompletionTime(ctx, e.Preparation.ExpiresAt)
+	if err != nil {
+		return CheckpointResumeDisposalResult{}, err
+	}
+	z = CheckpointResumeDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: completed}
 	if !z.ValidFor(e.Command) {
 		return CheckpointResumeDisposalResult{}, ErrRecoveryRequired
+	}
+	if hook != nil {
+		if err = hook("completion_stamped"); err != nil {
+			return CheckpointResumeDisposalResult{}, err
+		}
 	}
 	if err = retirementWriteExact(s.root, "persistent-checkpoints", id+".resume-disposed.json", z); err != nil {
 		return CheckpointResumeDisposalResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
-		return CheckpointResumeDisposalResult{}, err
+	if hook != nil {
+		if err = hook("receipt_published"); err != nil {
+			return CheckpointResumeDisposalResult{}, err
+		}
 	}
 	return z, nil
 }

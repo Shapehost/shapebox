@@ -146,9 +146,7 @@ func (r *retentionNode) renew(expire bool) *retentionEntry {
 }
 func (r *retentionNode) age(d time.Duration) {
 	r.t.Helper()
-	if _, e := r.db.ExecContext(r.ctx, `UPDATE node_qualifications SET issued_at=issued_at-$2::double precision*interval '1 second',expires_at=expires_at-$2::double precision*interval '1 second',accepted_at=accepted_at-$2::double precision*interval '1 second',valid_until=valid_until-$2::double precision*interval '1 second',retired_at=retired_at-$2::double precision*interval '1 second' WHERE node_id=$1`, r.node, d.Seconds()); e != nil {
-		r.t.Fatal(e)
-	}
+	ageQualifications(r.t, r.ctx, r.db, d, `node_id=$2`, r.node)
 }
 func (r *retentionNode) ids(query string) map[string]bool {
 	r.t.Helper()
@@ -429,10 +427,33 @@ func seedQualifications(t *testing.T, ctx context.Context, db *sql.DB, node stri
 }
 func seedQualificationsEnding(t *testing.T, ctx context.Context, db *sql.DB, node string, epoch int64, generation, hostGeneration string, n int, tag string, ago time.Duration) []string {
 	t.Helper()
-	rows, e := db.QueryContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until)
- SELECT md5($1||$6||'id'||i),$1,md5($1||$6||'key'||i),$2,$3,t,t+interval '5 minutes',encode(sha256(convert_to($1||$6||i,'UTF8')),'hex'),jsonb_build_object('host_generation',$4::jsonb),t+interval '16 seconds',t+interval '15 minutes 16 seconds'
- FROM generate_series(1,$5) i, LATERAL (SELECT clock_timestamp()-$7::double precision*interval '1 second'-($5-i)*interval '867 seconds' AS t) x
- RETURNING id,issued_at`, node, epoch, generation, hostGeneration, n, tag, ago.Seconds())
+	return seedQualificationRows(t, ctx, db, node, epoch, generation, hostGeneration, n, tag, ago, qualificationSeed{})
+}
+
+// qualificationSeed builds seeded rows in their final state: 0072 refuses
+// rewriting an accepted row, or back-dating a retirement, by UPDATE.
+type qualificationSeed struct {
+	// receipt is a SQL expression over $4 (the host_generation JSON); the
+	// default is jsonb_build_object('host_generation',$4::jsonb).
+	receipt string
+	// retiredAgo > 0 builds every row retired that long ago, each with its
+	// own retirement key (md5 of its ID).
+	retiredAgo time.Duration
+	// tied accepts every row at one instant (valid for the same 15 min).
+	tied bool
+}
+
+func seedQualificationRows(t *testing.T, ctx context.Context, db *sql.DB, node string, epoch int64, generation, hostGeneration string, n int, tag string, ago time.Duration, seed qualificationSeed) []string {
+	t.Helper()
+	receipt := seed.receipt
+	if receipt == "" {
+		receipt = `jsonb_build_object('host_generation',$4::jsonb)`
+	}
+	rows, e := db.QueryContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until,retired_at,retirement_key)
+ SELECT md5($1||$6||'id'||i),$1,md5($1||$6||'key'||i),$2,$3,t,t+interval '5 minutes',encode(sha256(convert_to($1||$6||i,'UTF8')),'hex'),`+receipt+`,a+interval '16 seconds',a+interval '15 minutes 16 seconds',r,CASE WHEN r IS NOT NULL THEN md5(md5($1||$6||'id'||i)) END
+ FROM generate_series(1,$5) i, LATERAL (SELECT clock_timestamp()-$7::double precision*interval '1 second'-($5-i)*interval '867 seconds' AS t) x,
+ LATERAL (SELECT CASE WHEN $9 THEN now()-$7::double precision*interval '1 second' ELSE x.t END AS a,CASE WHEN $8::double precision>0 THEN clock_timestamp()-$8::double precision*interval '1 second' END AS r) y
+ RETURNING id,issued_at`, node, epoch, generation, hostGeneration, n, tag, ago.Seconds(), seed.retiredAgo.Seconds(), seed.tied)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -776,9 +797,9 @@ func TestQualificationPruneHoldsNodeLockAdmissionSkips(t *testing.T) {
 		}
 	}()
 	for i := 2; i < 8; i++ {
-		if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET expires_at=clock_timestamp()-interval '1 second',issued_at=clock_timestamp()-interval '6 minutes' WHERE node_id=$1 AND accepted_at IS NULL`, r.node); e != nil {
-			t.Fatal(e)
-		}
+		// Six minutes pass: the last challenge's window closes.
+		ageQualifications(t, ctx, db, 6*time.Minute, `node_id=$2 AND accepted_at IS NULL`, r.node)
+
 		if _, e = db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
 			t.Fatal(e)
 		}
@@ -813,10 +834,7 @@ func TestQualificationHistoryFullAndRateLimitAreTyped(t *testing.T) {
 	r := newRetentionNode(t)
 	ctx, db := r.ctx, r.db
 	// 1,024 rows retired two days ago: recovery evidence, kept for 7 days.
-	ids := seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationHistoryCap, "full")
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=clock_timestamp()-interval '2 days',retirement_key=md5(id) WHERE node_id=$1`, r.node); e != nil {
-		t.Fatal(e)
-	}
+	ids := seedQualificationRows(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationHistoryCap, "full", 48*time.Hour, qualificationSeed{retiredAgo: 48 * time.Hour})
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
 		t.Fatal(e)
 	}
@@ -839,13 +857,21 @@ func TestQualificationHistoryFullAndRateLimitAreTyped(t *testing.T) {
 	if e = tx.Commit(); !constraintError(e, "node_qualification_tombstone_required") {
 		t.Fatal("retired row removed", e)
 	}
-	// Free the cap (un-retire all but 40), then exhaust the daily rate.
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=NULL,retirement_key=NULL WHERE node_id=$1`, r.node); e != nil {
+	// The daily rate, on a node at the cap whose rows are not retired and
+	// whose newest 255 were issued within the last 24 h (0072 refuses
+	// un-retiring or moving the rows above, so this is a second node).
+	r = newRetentionNode(t)
+	ctx, db = r.ctx, r.db
+	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationHistoryCap-(QualificationDailyChallenges-1), "rate-old")
+	if _, e = db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until)
+ SELECT md5($1||'rate-recent-id'||i),$1,md5($1||'rate-recent-key'||i),$2,$3,clock_timestamp()-interval '30 minutes',clock_timestamp()-interval '25 minutes',encode(sha256(convert_to($1||'rate-recent'||i,'UTF8')),'hex'),jsonb_build_object('host_generation',$4::jsonb),clock_timestamp()-interval '29 minutes',clock_timestamp()-interval '14 minutes'
+ FROM generate_series(1,$5) i`, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), QualificationDailyChallenges-1); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=clock_timestamp()-interval '30 minutes',expires_at=clock_timestamp()-interval '25 minutes',accepted_at=clock_timestamp()-interval '29 minutes',valid_until=clock_timestamp()-interval '14 minutes' WHERE id IN (SELECT id FROM node_qualifications WHERE node_id=$1 ORDER BY issued_at DESC LIMIT $2)`, r.node, QualificationDailyChallenges-1); e != nil {
+	if _, e = db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id=$1`, r.node); e != nil {
 		t.Fatal(e)
 	}
+
 	q, key := r.challenge() // the 256th within 24 h
 	if _, e = r.s.AcceptQualification(ctx, r.cert, retentionReceipt(q, r.gen)); e != nil {
 		t.Fatal(e)
@@ -997,11 +1023,9 @@ func TestQualificationPruneAnchorTieBreak(t *testing.T) {
 	ctx, db := r.ctx, r.db
 	old := retentionGeneration("fedcba98-7654-3210-fedc-ba9876543210")
 	oldDigest := retentionDigest(old)
-	tied := seedQualificationsEnding(t, ctx, db, r.node, r.epoch, oldDigest, hostGenerationJSON(t, old), 2, "tie", 10*24*time.Hour)
+	tied := seedQualificationRows(t, ctx, db, r.node, r.epoch, oldDigest, hostGenerationJSON(t, old), 2, "tie", 10*24*time.Hour, qualificationSeed{tied: true})
 	seedQualifications(t, ctx, db, r.node, r.epoch, r.digest, hostGenerationJSON(t, r.gen), 60, "tie-newer")
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications q SET accepted_at=l.accepted_at,valid_until=l.valid_until FROM node_qualifications l WHERE q.id=$1 AND l.id=$2`, tied[0], tied[1]); e != nil {
-		t.Fatal(e)
-	}
+
 	keep, drop := tied[0], tied[1]
 	if drop < keep {
 		keep, drop = drop, keep

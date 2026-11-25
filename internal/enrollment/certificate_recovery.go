@@ -168,8 +168,8 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		return out, e
 	}
 	var prior, want, cert, ca, newfp []byte
-	var consumed, expired bool
-	e = tx.QueryRowContext(ctx, `SELECT prior_fingerprint,csr_sha256,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),certificate_pem,ca_pem,new_fingerprint FROM node_certificate_recoveries WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&prior, &want, &consumed, &expired, &cert, &ca, &newfp)
+	var consumed, expired, cancelled bool
+	e = tx.QueryRowContext(ctx, `SELECT prior_fingerprint,csr_sha256,consumed_at IS NOT NULL,expires_at<=clock_timestamp(),cancelled_at IS NOT NULL,certificate_pem,ca_pem,new_fingerprint FROM node_certificate_recoveries WHERE token_hash=$1 FOR UPDATE`, hash).Scan(&prior, &want, &consumed, &expired, &cancelled, &cert, &ca, &newfp)
 	if e != nil {
 		return out, e
 	}
@@ -190,7 +190,9 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		}
 		return Identity{node, pool, cert, ca, until}, tx.Commit()
 	}
-	if expired {
+	// A cancelled ticket (CancelCertificateRecovery) is refused exactly like
+	// an expired one; the database keeps it from ever being consumed.
+	if expired || cancelled {
 		return out, ErrUnauthorized
 	}
 	if !bytes.Equal(fp, prior) {
@@ -242,7 +244,7 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 		return out, e
 	}
 	var consumedID string
-	e = tx.QueryRowContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1 AND consumed_at IS NULL AND expires_at>clock_timestamp() RETURNING id`, hash, cert, ca, nf[:]).Scan(&consumedID)
+	e = tx.QueryRowContext(ctx, `UPDATE node_certificate_recoveries SET consumed_at=clock_timestamp(),certificate_pem=$2,ca_pem=$3,new_fingerprint=$4 WHERE token_hash=$1 AND consumed_at IS NULL AND cancelled_at IS NULL AND expires_at>clock_timestamp() RETURNING id`, hash, cert, ca, nf[:]).Scan(&consumedID)
 	if errors.Is(e, sql.ErrNoRows) {
 		return out, ErrUnauthorized
 	}

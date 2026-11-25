@@ -178,9 +178,16 @@ func (c *Client) flushOrdinaryRecoveryRepair(ctx context.Context, s checkpointSt
 		}
 		result, err := runtime.OrdinaryRecoveryRepairExecute(ctx, socket, execution, response.Grant)
 		if err != nil {
-			return err
-		}
-		if !execution.AcceptsResult(result) || result.Recovery.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.Recovery.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
+			// CKP-18: a refused, late or lost response does not decide the
+			// outcome. One lookup in this delivery adopts the durable receipt of
+			// exactly this execution; without one the execution stays uncertain
+			// and nothing more runs in this delivery.
+			if result, err = lookupAfterLostResponse(err, func() (hostruntime.OrdinaryResumeRecoveryRepairResult, bool, error) {
+				return runtime.OrdinaryRecoveryRepairLookup(ctx, socket, q)
+			}, execution.AcceptsResult); err != nil {
+				return err
+			}
+		} else if !execution.AcceptsResult(result) || result.Recovery.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.Recovery.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
 			return errors.New("invalid repair execution receipt")
 		}
 		r.Result = &result

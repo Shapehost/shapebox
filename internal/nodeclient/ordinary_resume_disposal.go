@@ -182,9 +182,16 @@ func (c *Client) flushOrdinaryResumeDisposal(ctx context.Context, s checkpointSt
 		}
 		result, err := runtime.OrdinaryResumeDisposalExecute(ctx, socket, execution, response.Grant)
 		if err != nil {
-			return err
-		}
-		if !execution.AcceptsResult(result) || result.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
+			// CKP-18: a refused, late or lost response does not decide the
+			// outcome. One lookup in this delivery adopts the durable receipt of
+			// exactly this execution; without one the execution stays uncertain
+			// and nothing more runs in this delivery.
+			if result, err = lookupAfterLostResponse(err, func() (hostruntime.OrdinaryResumeDisposalResult, bool, error) {
+				return runtime.OrdinaryResumeDisposalLookup(ctx, socket, q)
+			}, execution.AcceptsResult); err != nil {
+				return err
+			}
+		} else if !execution.AcceptsResult(result) || result.CompletedAt.Before(response.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(response.Grant.Payload.ExpiresAt) {
 			return errors.New("invalid ordinary disposal execution receipt")
 		}
 		state.Result = &result

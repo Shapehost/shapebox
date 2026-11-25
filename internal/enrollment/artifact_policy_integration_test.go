@@ -4,6 +4,7 @@ package enrollment
 
 import (
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -71,7 +72,9 @@ func TestArtifactPolicyReadinessAndDemotion(t *testing.T) {
 			case "revocation":
 				e = s.Revoke(ctx, "admin", identity.NodeID)
 			case "legacy":
-				_, e = db.ExecContext(ctx, "UPDATE node_qualifications SET receipt=receipt #- '{host_generation,artifacts}'")
+				// A historical receipt accepted before artifact binding.
+				requalify(t, ctx, db, identity.NodeID, qualificationtest.Requalification{Receipt: `q.receipt #- '{host_generation,artifacts}'`})
+
 			}
 			if e != nil {
 				t.Fatal(e)

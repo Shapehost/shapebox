@@ -289,9 +289,13 @@ func (s *Store) AcceptCheckpointTransitionPreparation(ctx context.Context, leaf 
 	}
 	r, e := readTransitionPreparation(ctx, tx, id)
 	if e != nil {
-		return zero, e
+		return zero, nodeRecord(e)
 	}
-	if r.Evidence.NodeID != node || r.Evidence.SHA256() != hash {
+	// Another node's preparation answers like an unknown one (SEC-61).
+	if r.Evidence.NodeID != node {
+		return zero, ErrUnauthorized
+	}
+	if r.Evidence.SHA256() != hash {
 		return zero, ErrConflict
 	}
 	if e = transitionPreparationFresh(ctx, tx, r); e != nil {

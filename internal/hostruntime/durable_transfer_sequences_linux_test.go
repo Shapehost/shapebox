@@ -615,4 +615,5 @@ var hjSequences = []hjSequence{
 	{"chain2-cleanup-direct", hjTwoLink("cleanup-direct")},
 	{"qualification-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationPrune(t); return fx }},
 	{"qualification-history-prune", func(t *testing.T) *hjFixture { fx, _ := hjQualificationHistoryPrune(t); return fx }},
+	{"fleet-route-retire", func(t *testing.T) *hjFixture { fx, _ := hjFleetRouteRetire(t); return fx }},
 }

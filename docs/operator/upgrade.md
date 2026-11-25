@@ -128,11 +128,45 @@ non-terminal checkpoint, the explicit choices that exist (for example
   `runtime_ambiguous_requires_verified_fencing`.
 - Stopped machines do not block an upgrade, but their disks stay on the host
   (`retained_disks`).
+- A machine that holds a `transition_running` checkpoint (a helper transition
+  resume launched on this node) has a `transition` object and the refusal
+  `transition_checkpoint_uncollected`. It blocks the drain and the upgrade
+  until the transition is collected or cleaned up. Both routes require the
+  node's current generation, so a host change first would strand the capture
+  and private copy. From the release after `REV_S3`, the plan offers the next
+  explicit step instead of only `wait`:
+
+  | `transition` facts | Choices | Next step |
+  |---|---|---|
+  | No `exit_proof`, `current`, machine running with a current observation | `suspend_same_host`, `stop`, `wait` | Suspend on the same host to record the exit in a successor checkpoint, then collect. A stop needs the ownership observation, then cleanup, which deletes the machine. Suspend is refused while the node is draining or cordoned, so suspend before you cordon. |
+  | No `exit_proof`, `current`, machine stopped | `transition_ownership_observation`, `wait` | `vmctl user checkpoint-transition-ownership-observation`. It is a read-only host observation. An accepted one is the exit record cleanup needs. |
+  | `exit_proof` set and `collectable: true` (collection admission's check, which itself requires the successor receipt naming the transitioned runtime; an accepted ownership observation can follow it) | `transition_collect`, `wait` | `vmctl user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
+  | `exit_proof` set, not collectable, machine stopped, suspended or still on the transition's operation | `transition_cleanup`, `wait` | `vmctl user checkpoint-transition-cleanup`. It **deletes the machine** and releases everything the transition held. |
+  | `exit_proof` set, a later runtime running | `stop`, `wait` | Stop it, then clean up. |
+  | Anything else: no exit record for a transition the machine no longer runs, more than one transition (`count` > 1), a later checkpoint operation in flight, an explicit recovery state, or an ambiguous runtime | `explicit_checkpoint_recovery` or `operator_verified_fencing`, `wait` | The plan fails closed. Resolve it with the typed recovery routes ([transition launch](../checkpoint-transition-launch.md)). |
+
+  `exit_proof` names an accepted typed record and nothing else:
+  `successor_suspend` (the successor's suspend receipt records the exit of the
+  exact transitioned runtime), `ownership_observation` (an accepted protected
+  observation) or `terminal_recovery`. Neither a stop request, the observed
+  state nor heartbeat silence counts. `collectable` is computed, whenever an
+  exit record exists, by the same check that collection admission runs, from
+  the plan's snapshot, and collection is offered ahead of cleanup whenever it
+  holds. The plan
+  never offers collection or cleanup while the transitioned runtime may still
+  run. All three commands take `--project` and a protected `--input-file`
+  containing `{}`. Collection and observation take `--checkpoint`, cleanup
+  takes `--machine`, and collection and cleanup take an admission key
+  (`--request`). Each command only admits the operation. The node then delivers
+  it (`node-agent checkpoint-transition-deliver`,
+  [transition launch](../checkpoint-transition-launch.md)), and admission
+  rechecks every precondition. Ordinary `delete` is never offered here: it is
+  refused while the transition holds its checkpoint reservation.
 
 `upgrade.allowed` is true only when no machine blocks, the node is cordoned and
 its heartbeat is current (within two minutes and not revoked). Otherwise
-`upgrade.reasons` lists why. A node with more than 1,000 machines is refused
-rather than summarised.
+`upgrade.reasons` lists why. A node with more than 1,000 machines, or more than
+2,000 `transition_running` checkpoints, is refused rather than summarised.
 
 The plan is advisory. **No installer path consults it**, and nothing stops a host
 change when `allowed` is false ([known gaps](known-gaps.md#upgrade-and-maintenance)).
@@ -212,6 +246,32 @@ plane with `0069` alone never frees anchors, and a node that collects about
 without the other. A restore of a version-69 backup brings back the compacted
 anchor rows without their ledger rows.
 
+Migration `0072` (qualification update guard, the same release as `0071`;
+[design](../qualification-anchor-retention.md) §2.5) adds one `BEFORE UPDATE`
+trigger, `node_qualification_update_guard`, on `node_qualifications`. It adds
+no row and changes no row. From then on the database refuses every UPDATE of a
+qualification row except the control plane's own two: accepting a pending
+row and retiring a row, each at the current time. Clearing or rewriting an
+accepted row's receipt, generation or times, moving a challenge window,
+back-dating a retirement or clearing one all fail with SQLSTATE `23514`
+and constraint `node_qualification_update_guard`. An anchor can therefore no
+longer leave the table except into the ledger, whatever statement is used.
+No supported operator procedure updates these rows. A hand-written repair
+that needs to must go through a reviewed migration; the table owner (the
+control plane's role) can still disable the trigger, as for the other
+qualification guards. As with every migration, an older control plane refuses
+to start against the version-72 schema (see "Rollback limits").
+
+Migration `0073` (certificate recovery ticket cancellation, register INS-08) adds a
+nullable `cancelled_at` column with an exclusivity CHECK and a finality
+trigger on `node_certificate_recoveries`, and the empty
+`node_certificate_recovery_cancellations` audit table. It changes no row and
+cancels nothing: outstanding tickets stay redeemable until they expire or are
+cancelled ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). An
+older control plane cannot start against the upgraded database. A restore of an
+older backup brings cancelled tickets back uncancelled; a fenced restore
+expires every outstanding ticket anyway.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
@@ -278,6 +338,22 @@ anchor rows without their ledger rows.
     upgraded first.
   Receipts of smokes that did not retry are byte-identical, so none of this
   applies to them.
+- **Fleet route retention, release N (readers and root history budget).**
+  This helper reads retired fleet routes
+  (`fleet/<owner>/retired-routes/<op>.json`,
+  [design](../fleet-route-retention.md#6-upgrade-and-downgrade)) and retires
+  none, so rolling it back changes nothing on disk. It adds one admission
+  refusal: a new launch (start, restart, warm or transition resume, cold
+  recovery, snapshot restore, publication import) is refused as busy once the
+  helper root holds 14,745 entries (90% of the reboot inventory's 16,384),
+  before a reboot registration of the root would fail. Replays of existing
+  operations and transition repairs are not refused.
+  **Order for the next release, which retires routes:** upgrade the control
+  plane to a release with this graph validator first. An older control plane
+  refuses a registration whose graph has a retired route node. Rolling a node
+  back past this release after any route was retired breaks reboot
+  registration of its root (the older inventory refuses `retired-routes`), and
+  the older start and restart writers no longer see retired operations.
 - Control plane: see above. A restore, not a rollback.
 - Releases: an older signed release still verifies if you name it explicitly.
   Nothing prevents you from installing it fresh, and nothing makes it safe

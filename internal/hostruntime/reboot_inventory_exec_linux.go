@@ -43,7 +43,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExec(owner RecoveryOwnerProfile,
 				return inventoryFailure("guest exec intent binding")
 			}
 			intents[in.ExecID] = in
-			s.edge("command_parent", name, "fleet/"+in.StartOperationID+".json")
+			s.edge("command_parent", name, s.routePath(in.StartOperationID))
 		}
 	}
 	for id, phases := range records {
@@ -116,7 +116,7 @@ func (s *recoveryInventorySnapshot) inspectGuestExecJobs(owner RecoveryOwnerProf
 		if in.Version != 1 || in.JobID != match[1] || !digestPattern.MatchString(in.CommandSHA256) || !guestEpochPattern.MatchString(in.AgentEpoch) || !checkpointTime(in.StartedAt) || !checkpointTime(in.RetainUntil) || !in.RetainUntil.After(in.StartedAt) || !ok || route.Owner != owner.OwnerOperationID || !has || p.OperationID != in.StartOperationID {
 			return inventoryFailure("guest exec job intent binding")
 		}
-		s.edge("command_parent", name, "fleet/"+in.StartOperationID+".json")
+		s.edge("command_parent", name, s.routePath(in.StartOperationID))
 	}
 	return nil
 }

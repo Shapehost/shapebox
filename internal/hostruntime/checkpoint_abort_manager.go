@@ -245,14 +245,18 @@ func (f *PersistentFleet) checkpointPrelaunchManager(ctx context.Context, c Resu
 	if !ok || source.CommandSHA256 != c.Manifest.Source.StartCommandSHA256 || source.Owner != c.Manifest.Source.DiskOwnerOperationID {
 		return nil, nil, nil, ErrProfileConflict
 	}
+	want := source
+	want.OperationID = c.Identity.OperationID
+	want.CommandSHA256 = c.SHA256()
+	want.RestoreManifestSHA256 = ""
 	if alias, exists := entries[c.Identity.OperationID]; exists {
-		want := source
-		want.OperationID = c.Identity.OperationID
-		want.CommandSHA256 = c.SHA256()
-		want.RestoreManifestSHA256 = ""
 		if !sameFleetEntry(alias, want) {
 			return nil, nil, nil, ErrProfileConflict
 		}
+	} else if _, err := f.retiredRouteReplay(entries, source.Owner, want); err != nil {
+		// R5 (docs/fleet-route-retention.md §3.3): a retired alias binds
+		// like a live one.
+		return nil, nil, nil, err
 	}
 	m := f.managers[source.Owner]
 	if m == nil {

@@ -31,6 +31,11 @@ func (f *PersistentFleet) retainedPeer(ctx context.Context, id, hash string) (*P
 			return nil, nil, nil, ErrRecoveryRequired
 		}
 	}
+	// R6 (docs/fleet-route-retention.md §3.3): a retired route is still a
+	// route of this owner, so the owner is aliased.
+	if err = retiredRoutesAbsent(filepath.Join(f.dir, id)); err != nil {
+		return nil, nil, nil, err
+	}
 	if f.managers[id] != nil {
 		return nil, nil, nil, ErrBusy
 	}

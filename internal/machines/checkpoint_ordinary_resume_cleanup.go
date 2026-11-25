@@ -57,7 +57,7 @@ func readOrdinaryResumeCleanup(ctx context.Context, tx *sql.Tx, operation string
 func ordinaryCleanupNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (OrdinaryResumeCleanupOperation, CheckpointOperation, error) {
 	o, err := readOrdinaryResumeCleanup(ctx, tx, operation)
 	if err != nil {
-		return o, CheckpointOperation{}, err
+		return o, CheckpointOperation{}, nodeRecord(err)
 	}
 	cp, err := checkpointNode(ctx, tx, leaf, o.CheckpointID)
 	return o, cp, err

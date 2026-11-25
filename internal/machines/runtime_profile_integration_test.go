@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"strings"
 	"testing"
@@ -144,9 +145,7 @@ func TestCandidateRequiresMatchingQualifiedBase(t *testing.T) {
 		t.Fatal("hint promoted candidate", e)
 	}
 	raw, _ := json.Marshal(shape)
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation') || jsonb_build_object('runtime_profile',$1::jsonb,'runtime_profile_sha256',$2::text)) WHERE id=(SELECT qualification_id FROM nodes WHERE id='node-a')`, string(raw), shape.SHA256()); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation}',(q.receipt->'host_generation') || jsonb_build_object('runtime_profile',$2::jsonb,'runtime_profile_sha256',$3::text))`, Args: []any{string(raw), shape.SHA256()}})
 	catalog, e := s.DiscoverTemplates(ctx, "operator", "project")
 	if e != nil {
 		t.Fatal(e)
@@ -196,9 +195,8 @@ func TestExplicitLegacyBaseRejectsOmittedCommandProfile(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=jsonb_set(receipt,'{host_generation}',(receipt->'host_generation') || jsonb_build_object('runtime_profile',$1::jsonb,'runtime_profile_sha256',$2::text)) WHERE id=(SELECT qualification_id FROM nodes WHERE id='node-a')`, string(raw), shape.SHA256()); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Receipt: `jsonb_set(q.receipt,'{host_generation}',(q.receipt->'host_generation') || jsonb_build_object('runtime_profile',$2::jsonb,'runtime_profile_sha256',$3::text))`, Args: []any{string(raw), shape.SHA256()}})
+
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET capabilities=jsonb_build_object('runtime_profiles',jsonb_build_array($1::text),'runtime_profiles_generation_sha256',reported_generation) WHERE id='node-a'`, shape.SHA256()); e != nil {
 		t.Fatal(e)
 	}

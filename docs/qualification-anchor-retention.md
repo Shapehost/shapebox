@@ -1,7 +1,8 @@
 # Qualification anchor retention (residual of #632)
 
 **Status:** implemented in the release after `REV_S3`, together with #632
-and #633 (migration `0071`; `internal/enrollment/qualification_retention.go`,
+and #633 (migration `0071`, and its UPDATE guard `0072` (§2.5);
+`internal/enrollment/qualification_retention.go`,
 `internal/machines/qualification_anchors.go`). The design below was read at `6ab00915`
 (`codex/network-retention-integration`, which contains #632 `f65dd189` and
 #633 `1c12f362`). No lab access and no PG run was used. Everything here comes
@@ -416,6 +417,52 @@ It fails on a new historical reader that does not also read the ledger.
     through its FK. Both refuse.
   - The guard test lists each of these.
 - **`reject_tombstoned_qualification`:** unchanged.
+- **UPDATE guard (migration `0072`, OPS-35; the gap the review of #639
+  found).** Until `0072` an UPDATE of `node_qualifications` was not guarded,
+  as since `0006`. Un-accepting an anchor let it leave as an expired
+  unaccepted row with no ledger row, rewriting its receipt or generation moved
+  it to another pair, and moving its timestamps back passed the 24-h and 7-day
+  rules early. `0072` adds `node_qualification_update_guard`, a `BEFORE UPDATE`
+  row trigger (`guard_qualification_update()`), which refuses with that
+  constraint name every UPDATE except the product's two:
+  - **accept** (`AcceptQualification`, `enrollment/qualification.go`): a
+    pending, unretired row gets `receipt`, `receipt_sha256`, `accepted_at`
+    and `valid_until`. `accepted_at` must lie between the current
+    statement's start (`statement_timestamp()`, or the transaction's start if
+    that is later) and the trigger's clock read, as `clock_timestamp()` does,
+    so it is never back-dated, even by a long-open transaction;
+  - **retire** (`RetireQualification`, `enrollment/qualification_recovery.go`):
+    an unretired row, accepted or pending, gets `retired_at` (in the same
+    window) and `retirement_key`;
+  - an UPDATE that changes no column.
+
+  Every other column (`id`, `node_id`, `request_key`, `epoch`,
+  `generation_sha256`, `issued_at`, `expires_at`, and any column a later
+  migration adds: the trigger compares the whole row) never changes. An
+  accepted row's receipt, receipt hash, `accepted_at` and `valid_until` never
+  change, a retirement is never changed or cleared, and the two transitions
+  are separate statements. `0069`'s `node_qualification_key_tombstoned`
+  still fires first on a rename (row triggers fire in name order) and keeps
+  its own refusal. `0072` adds no row and changes no row. These are the only
+  two product UPDATEs of the table (`git grep` of `internal/`, `cmd/`,
+  `scripts/` and the migrations at `ef8ff3a7`); the source-scan guard
+  (`machines/qualification_readers_test.go`) allowlists each one.
+  - **Fixtures.** The integration suites rewrote accepted rows in place in
+    about 60 places. They now build rows the product's way through
+    `internal/qualificationtest`, a package that builds only with the
+    `integration` tag (a product import fails the build). `Requalify` gives a
+    node a new current qualification as its next accepted challenge would (a
+    new accepted row, then the `nodes` pointer: INSERT only). Seeds insert
+    rows already accepted, retired or legacy-shaped. `Age` is the one fixture
+    pattern that needs the guard off: the product reads only
+    `clock_timestamp()`, so a retention simulation cannot wait days. It shifts
+    every timestamp of the chosen rows by one amount, with the owner's
+    `ALTER TABLE … DISABLE TRIGGER node_qualification_update_guard` inside
+    its own transaction (or a test hook's), and checks the guard is enabled
+    again. The guard has no test switch. The restart case that un-accepted
+    the prior generation's row is replaced by a newer pending challenge of
+    that generation (`historical_pending`): an admitted generation can no
+    longer lose its accepted row, live or compacted.
 - **Guard scope (review of #639).** The guards are a backstop against a code
   path that removes the wrong row, not against a writer that sets out to bypass
   them. `migrations/qualification_anchor_bypass_integration_test.go` pins each
@@ -429,23 +476,42 @@ It fails on a new historical reader that does not also read the ledger.
     path with either table's `TRUNCATE` trigger alone, a ledger row of the
     same `host_generation` under another node or another generation, and a
     DELETE that could cascade (no FK reaches the ledger or the tombstones
-    with an action).
+    with an action). Since `0072`, also every UPDATE the product does not
+    make (`migrations/qualification_update_guard_integration_test.go`, one
+    subtest each): un-accepting (also followed by the removal), a changed
+    receipt body, host generation, receipt hash, `accepted_at` (back or
+    forward), `valid_until`, generation, node, request key, ID or epoch, a
+    moved challenge window or `issued_at` alone on an accepted, current or
+    pending row, a partial acceptance (refused by the guard before `0006`'s
+    CHECK), a back-dated or future acceptance (also by one second), acceptance
+    of a retired row, accept and retire together, a back-dated or future
+    retirement (also by one second, and followed by the removal), un-retiring,
+    a changed retirement key, and the same through
+    `INSERT … ON CONFLICT DO UPDATE`, `MERGE … UPDATE`, `UPDATE … FROM` and a
+    whole-table UPDATE; a second acceptance or retirement of a row the
+    product's own statements just accepted or retired is refused too.
   - **Do not hold, by design:**
     - a superuser's `session_replication_role = replica` skips every trigger
       and FK. A non-superuser cannot set it (`42501`);
     - the tables' **owner** can `ALTER TABLE … DISABLE TRIGGER` the guards
       (not the FK triggers, which need a superuser). The control plane's
       database role owns the tables, because it applies the migrations at
-      start (`cmd/control-plane/main.go`). A non-owner cannot (`42501`);
-    - an **UPDATE** of `node_qualifications` is not guarded, as since `0006`.
-      Un-accepting an anchor (receipt, receipt hash, `accepted_at` and
-      `valid_until` set to NULL) lets it leave as an expired unaccepted row,
-      with no ledger row. Production code updates a row only to accept a
-      pending one (`AcceptQualification`) or to retire one
-      (`RetireQualification`). A guard would have to refuse every change to an
-      accepted row's identity and receipt, and the integration fixtures
-      rewrite accepted rows in place in dozens of places, so it is left to a
-      later migration (register OPS-35).
+      start (`cmd/control-plane/main.go`). A non-owner cannot (`42501`). The
+      same holds for `0072`'s update guard, which the fixtures' `Age` relies
+      on;
+    - an UPDATE of `node_qualifications` was not guarded until `0072`
+      (above). That gap is closed.
+    - `0072` bounds *when* an acceptance or retirement is stamped (between
+      the current statement's start and the trigger's clock read), so a
+      back-date is bounded by how long the writer's one UPDATE statement has
+      been running, not by its transaction's age. It does
+      not pin the acceptance's `valid_until` to the product's 15 minutes
+      (only `0006`'s `valid_until > accepted_at`): that value is set once and
+      never rewritten, but a writer with UPDATE rights could choose it. The
+      prune reads it only inside `GREATEST(expires_at, accepted_at,
+      valid_until, retired_at)`, so a later value keeps a row longer, never
+      shorter; the same writer could set `nodes.qualification_valid_until`
+      directly, which no qualification guard covers.
   - **Restore:** `pg_restore` of a full dump creates the triggers and FKs
     after the data, as `cprecovery.Restore` does. A data-only restore into an
     existing schema would fire the ledger's insert trigger and refuse every
@@ -460,8 +526,9 @@ this migration is `0071`, renumbered in the review of #639: the file name,
 its `//go:embed`, its plan entry (`Version70SHA256` is #640's), the version
 prefix of its integration tests and these docs. The deleted-owner
 registration design (#601, §3.4) planned "the next free number" too, which is
-now `0072`. The multi-generation step-7 migration and any recovery-ticket
-schema are unnumbered.
+now the next one after `0073`: the UPDATE guard took `0072`, and `0073` is
+reserved for the expired-certificate ticket fix. The multi-generation step-7
+migration and any other recovery-ticket schema are unnumbered.
 
 ### 2.6 Phase 2 (deferred): pruning ledger rows of closed boots
 
@@ -535,8 +602,11 @@ ledger size matters.
 - the replaced deferred delete trigger;
 - the ledger insert and immutability triggers.
 
-It moves no row and changes no existing row. A version-69 database upgraded
-to 70 answers every reader the same until the first challenge compacts.
+It moves no row and changes no existing row. A version-70 database upgraded
+to 71 answers every reader the same until the first challenge compacts.
+A second migration, `0072`, closes the UPDATE gap the review of #639 found
+(§2.5, "UPDATE guard"). It adds one trigger and changes no row.
+
 
 Go changes in the same release:
 

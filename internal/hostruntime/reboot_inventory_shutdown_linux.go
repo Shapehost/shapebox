@@ -126,7 +126,7 @@ func (s *recoveryInventorySnapshot) inspectShutdownHistory(owner RecoveryOwnerPr
 			if record.Version != 1 || record.Phase != phase || !reflect.DeepEqual(record.Evidence, expected) {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalShutdownRecord, Path: name}
 			}
-			s.edge("command_parent", name, "fleet/"+id+".json")
+			s.edge("command_parent", name, s.routePath(id))
 		}
 	}
 	return nil

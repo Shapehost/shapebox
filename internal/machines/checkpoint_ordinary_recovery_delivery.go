@@ -16,7 +16,7 @@ import (
 func ordinaryRecoveryNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation string) (OrdinaryResumeRecoveryOperation, CheckpointOperation, error) {
 	o, err := readOrdinaryResumeRecovery(ctx, tx, operation)
 	if err != nil {
-		return o, CheckpointOperation{}, err
+		return o, CheckpointOperation{}, nodeRecord(err)
 	}
 	r, err := checkpointNode(ctx, tx, leaf, o.CheckpointID)
 	return o, r, err

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -78,9 +79,8 @@ func testCheckpointColdRecovery(t *testing.T, lifecycle bool, integrity ...bool)
 	hostBytes, _ = json.Marshal(host)
 	digest := sha256.Sum256(hostBytes)
 	newGeneration := hex.EncodeToString(digest[:])
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$2,receipt=jsonb_set(receipt,'{host_generation}',$3::jsonb) WHERE node_id=$1`, current.NodeID, newGeneration, string(hostBytes)); e != nil {
-		t.Fatal(e)
-	}
+	requalify(t, ctx, db, current.NodeID, qualificationtest.Requalification{Generation: `$2`, Receipt: `jsonb_set(q.receipt,'{host_generation}',$3::jsonb)`, Args: []any{newGeneration, string(hostBytes)}})
+
 	if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, current.NodeID, newGeneration); e != nil {
 		t.Fatal(e)
 	}

@@ -47,6 +47,10 @@ type recoveryInventorySnapshot struct {
 	// prune left (journal intent already removed; see
 	// qualification_history_retention.go).
 	qualificationRetiring map[string]bool
+	// routePaths names the one Route node of each operation whose route is
+	// retired (T2): fleet/<owner>/retired-routes/<op>.json. Every other
+	// route node is fleet/<op>.json (reboot_inventory_retired_routes_linux.go).
+	routePaths map[string]string
 }
 
 func (s *recoveryInventorySnapshot) close() {
@@ -316,6 +320,10 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		file.node.Route = &copyRoute
 		routes[id] = route
 	}
+	// Retired routes join the union: one Route node per operation.
+	if e := snapshot.consumeRetiredRoutes(claims, graph.baseProfileHash(), routes); e != nil {
+		return empty, e
+	}
 	for id, claim := range claims {
 		route, ok := routes[id]
 		if !ok || route.Owner != id {
@@ -447,7 +455,7 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily,
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, fleetRetiredRouteFamily,
 		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily,
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
@@ -774,7 +782,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if _, retired := history.retired[id]; retired {
 			// Bound by inspectResumeRetirements: a never-launched warm alias
 			// has no runtime preparation to link.
-			s.edge("command_parent", "fleet/"+route.OperationID+".json", "fleet/"+route.Owner+".json")
+			s.edge("command_parent", s.routePath(route.OperationID), s.routePath(route.Owner))
 			continue
 		}
 		if command, ok := resumes[id]; ok && ordinary.terminals[id].Command.Version != 0 {
@@ -800,9 +808,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 		}
 		if route.OperationID != route.Owner {
-			s.edge("command_parent", "fleet/"+route.OperationID+".json", "fleet/"+route.Owner+".json")
+			s.edge("command_parent", s.routePath(route.OperationID), s.routePath(route.Owner))
 		}
-		s.edge("command_parent", base+"persistent-ownership/"+id+".prepared.json", "fleet/"+id+".json")
+		s.edge("command_parent", base+"persistent-ownership/"+id+".prepared.json", s.routePath(id))
 		s.edge("command_parent", base+"persistent-ownership/"+id+".launched.json", base+"persistent-ownership/"+id+".prepared.json")
 		if _, ok := prepared[id]; !ok {
 			return inventoryFailure("missing runtime preparation")
@@ -858,7 +866,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			if suffix == ".successor.json" || suffix == ".retired.json" {
 				recordPathID = previousID
 			}
-			s.edge("command_parent", base+"persistent-lineage/"+recordPathID+suffix, "fleet/"+id+".json")
+			s.edge("command_parent", base+"persistent-lineage/"+recordPathID+suffix, s.routePath(id))
 		}
 		route, ok := routes[id]
 		previous, exists := routes[initial.Spec.PreviousOperationID]
@@ -889,7 +897,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if !exists || !inventoryRuntimeMatches(result.SourceExit.Runtime, sourcePrepared, sourceLaunch) {
 			return inventoryFailure("source exit runtime identity")
 		}
-		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspend-intent.json", "fleet/"+command.Source.StartOperationID+".json")
+		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspend-intent.json", s.routePath(command.Source.StartOperationID))
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspended.json", base+"persistent-checkpoints/"+id+".suspend-intent.json")
 		m := result.Manifest
 		if collection, ok := collected[m.CheckpointID]; ok {

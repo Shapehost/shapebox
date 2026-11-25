@@ -179,3 +179,96 @@ func TestLostEnrollmentReplyNamesTicketForCancellation(t *testing.T) {
 		t.Fatal("lost reply does not name the ticket", e)
 	}
 }
+
+func TestCancelCertificateRecoveryUsesAdministratorAPI(t *testing.T) {
+	type call struct{ method, path, body string }
+	var calls []call
+	node, ticket := strings.Repeat("a", 32), strings.Repeat("b", 32)
+	answer := map[string]any{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		body, _ := io.ReadAll(r.Body)
+		calls = append(calls, call{r.Method, r.URL.Path, string(body)})
+		if r.Header.Get("X-CSRF-Token") != "secret-csrf" || r.Header.Get("Content-Type") != "application/json" {
+			t.Error("mutation without CSRF/JSON")
+		}
+		if strings.Split(r.URL.Path, "/")[5] == strings.Repeat("e", 32) {
+			w.WriteHeader(409)
+			w.Write([]byte(`{"error":"recovery_redeemed"}`))
+			return
+		}
+		json.NewEncoder(w).Encode(answer)
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	answer = map[string]any{"recovery_id": ticket, "node_id": node, "reason": "withdrawn", "ticket_state": "pending", "replayed": false}
+	raw, e := c.CancelCertificateRecovery(context.Background(), node, ticket, "withdrawn")
+	if e != nil || !strings.Contains(string(raw), `"ticket_state":"pending"`) {
+		t.Fatal(string(raw), e)
+	}
+	if len(calls) != 1 || calls[0] != (call{"POST", "/v1/nodes/" + node + "/certificate-recoveries/" + ticket + "/cancel", `{"reason":"withdrawn"}`}) {
+		t.Fatalf("unexpected calls %+v", calls)
+	}
+	if _, e = c.CancelCertificateRecovery(context.Background(), node, strings.Repeat("e", 32), "withdrawn"); e == nil || !strings.Contains(e.Error(), "recovery_redeemed") {
+		t.Fatal("typed refusal not surfaced", e)
+	}
+	// A response for another ticket, node, reason or an untyped state is refused.
+	for _, bad := range []map[string]any{
+		{"recovery_id": strings.Repeat("c", 32), "node_id": node, "reason": "withdrawn", "ticket_state": "pending"},
+		{"recovery_id": ticket, "node_id": strings.Repeat("c", 32), "reason": "withdrawn", "ticket_state": "pending"},
+		{"recovery_id": ticket, "node_id": node, "reason": "compromised", "ticket_state": "pending"},
+		{"recovery_id": ticket, "node_id": node, "reason": "withdrawn", "ticket_state": "consumed"},
+	} {
+		answer = bad
+		if _, e = c.CancelCertificateRecovery(context.Background(), node, ticket, "withdrawn"); e == nil {
+			t.Fatal("mismatched cancellation response accepted", bad)
+		}
+	}
+	for _, bad := range []func() error{
+		func() error {
+			_, e := c.CancelCertificateRecovery(context.Background(), "../x", ticket, "withdrawn")
+			return e
+		},
+		func() error {
+			_, e := c.CancelCertificateRecovery(context.Background(), node, "x/../y", "withdrawn")
+			return e
+		},
+		func() error {
+			_, e := c.CancelCertificateRecovery(context.Background(), node, ticket, "because")
+			return e
+		},
+	} {
+		before := len(calls)
+		if bad() == nil || len(calls) != before {
+			t.Fatal("invalid administrator request sent")
+		}
+	}
+}
+
+func TestLostCertificateRecoveryReplyNamesTicketForCancellation(t *testing.T) {
+	node, ticket := strings.Repeat("1", 32), strings.Repeat("c", 32)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/v1/login" {
+			loginResponse(w)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"id": ticket, "node_id": node, "expires_at": time.Now().Add(time.Minute), "token": "", "token_available": false})
+	}))
+	defer server.Close()
+	c := openTest(t, server.URL, privateDir(t))
+	defer c.Close()
+	if e := c.Login(context.Background(), "admin@example.test", "password"); e != nil {
+		t.Fatal(e)
+	}
+	_, e := c.IssueCertificateRecovery(context.Background(), "lost", node, strings.Repeat("2", 64), strings.Repeat("3", 64), 60, filepath.Join(privateDir(t), "ticket.json"))
+	if e == nil || !strings.Contains(e.Error(), ticket) || !strings.Contains(e.Error(), "certificate-recovery-cancel --node "+node) {
+		t.Fatal("lost reply does not name the ticket", e)
+	}
+}
