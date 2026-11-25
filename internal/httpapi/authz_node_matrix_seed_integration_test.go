@@ -125,12 +125,95 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		at := c.IssuedAt.Add(time.Second)
 		return map[string]any{"command": c, "result": guestfile.Result{Version: 1, FileID: c.FileID, CommandSHA256: hash, Status: "completed", Size: len(data), ContentSHA256: guestfile.ContentHash(data), Data: data, StartedAt: at, CompletedAt: at}}
 	},
+	// The ordinary lifecycle and cold recovery of the transition's
+	// checkpoint (SEC-63). Each names the fixture checkpoint or the seeded
+	// cold recovery by its fixed identifier.
+	"suspend-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.Suspend()
+		return r
+	},
+	"discovery-result": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.Discovery() },
+	"collect-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.CheckpointCollect()
+		return r
+	},
+	"cleanup-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.CheckpointCleanup()
+		return r
+	},
+	"resume-result": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.Launched(authzOrdinaryResume()) },
+	"recovery-observation": func(*authzNodeMatrix, authzNodeValues) any {
+		return transitiontest.RecoveryObservation(authzOrdinaryResume())
+	},
+	"cold-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.Cold(authzOrdinaryResume())
+		return r
+	},
+	"cold-disposal-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.ColdDisposal(authzOrdinaryResume())
+		return r
+	},
+	"cold-launch-recovery-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.ColdLaunchRecovery(authzOrdinaryResume())
+		return r
+	},
+	"cold-contained-recovery-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.ColdContainedRecovery(authzOrdinaryResume())
+		return r
+	},
+	// Export requests of the variant's publication on the victim node.
+	"publication-result": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		r := machines.PublicationResult{Command: transitiontest.Export(v.id, "node-a"), ManifestSHA256: strings.Repeat("a", 64)}
+		if !r.Valid() {
+			panic("invalid publication result")
+		}
+		return r
+	},
+	"publication-release": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return transitiontest.ExportReleased(transitiontest.Export(v.id, "node-a"), "verified")
+	},
+	"publication-drain": func(_ *authzNodeMatrix, v authzNodeValues) any { return authzCancellation(v.id) },
+	"publication-cancellation-release": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		c := authzCancellation(v.id)
+		return map[string]any{"cancellation": c, "receipt": transitiontest.ExportReleased(c.Command, "canceled")}
+	},
+	"publication-cancellation-refusal": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return machines.PublicationCancellationRefusalRequest{Cancellation: authzCancellation(v.id), Reason: machines.PublicationCancellationRefusalReasons[0]}
+	},
+	"publication-journal-retirement": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		c := transitiontest.Export(v.id, "node-a")
+		return machines.PublicationJournalRetirementRequest{PublicationID: v.id, CommandSHA256: c.SHA256(), Outcome: "released", Receipt: transitiontest.ExportReleased(c, "verified")}
+	},
+	// An abort of the variant's restore operation and command hash (the
+	// victim's start operation: a v4 restore is what the route accepts).
+	"restore-abort": func(x *authzNodeMatrix, v authzNodeValues) any {
+		a, _ := transitiontest.RestoreAbort(x.snapshotManifest, x.f.machine, v.id, v.sha, authzRestoreAbortAt)
+		return map[string]any{"abort": a}
+	},
+	"restore-abort-result": func(x *authzNodeMatrix, v authzNodeValues) any {
+		_, r := transitiontest.RestoreAbort(x.snapshotManifest, x.f.machine, v.id, v.sha, authzRestoreAbortAt)
+		return map[string]any{"receipt": r}
+	},
+}
+
+// authzRestoreAbortAt is the request time of every restore-abort receipt.
+var authzRestoreAbortAt = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+
+// authzCancellation is a cancellation of the export of publication on the
+// victim node, valid for that export.
+func authzCancellation(publication string) machines.PublicationCancellation {
+	c := transitiontest.Export(publication, "node-a")
+	v := machines.PublicationCancellation{Command: c, CancelOperationID: strings.Repeat("e5", 16), RequestedAt: authzRestoreAbortAt}
+	if !v.ValidFor(c) {
+		panic("invalid publication cancellation")
+	}
+	return v
 }
 
 // authzNodeVariantReceipts are built per variant from {id}, so their unknown
 // probe is the receipt under a fresh identifier. Every other receipt names
 // the fixtures' fixed identifiers and is probed before they are seeded.
-var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true}
+var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true, "publication-result": true, "publication-release": true, "publication-drain": true, "publication-cancellation-release": true, "publication-cancellation-refusal": true, "publication-journal-retirement": true, "restore-abort": true, "restore-abort-result": true}
 
 // authzExecRetirement is a one-entry exec helper retirement of the owner
 // operation on the victim node and its receipt.
@@ -202,6 +285,10 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	op(resumeOp, "machine.checkpoint-transition")
 	command := marshal(admissiontest.TransitionCommand())
 	exec(`INSERT INTO machine_checkpoints(id,project_id,machine_id,node_id,issuer_id,source_operation_id,suspend_operation_id,state,discovery,discovery_expires_at,discovery_result,suspend_command,suspend_receipt,resume_issuer_id,resume_operation_id,resume_command) SELECT $2,project_id,machine_id,node_id,issuer_id,source_operation_id,$3,'retired',discovery,discovery_expires_at,'{}','{}','{}',$6,$4,$5 FROM machine_checkpoints WHERE id=$1 AND node_id='node-a'`, f.resources["checkpoint"], checkpoint, suspend, resumeOp, command, issuer)
+	// Its source cleanup under the lifecycle fixture's operation; the command
+	// is a placeholder, so cleanup-complete is refused after the node binding.
+	op(transitiontest.CheckpointCleanupOperationID, "checkpoint.cleanup")
+	exec(`UPDATE machine_checkpoints SET cleanup_operation_id=$2,cleanup_command='{}' WHERE id=$1`, checkpoint, transitiontest.CheckpointCleanupOperationID)
 	exec(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) SELECT $1,id,project_id,machine_id,node_id,$4,$2 FROM machine_checkpoints WHERE id=$3`, resumeOp, command, checkpoint, issuer)
 	policy := resume.Policy
 	exec(`INSERT INTO checkpoint_transition_policies(id,issuer_id,request_key,pool,policy,policy_sha256) VALUES($1,$2,$1,'lab',$3,$4)`, policy.PolicyID, issuer, marshal(policy), policy.SHA256())
@@ -261,7 +348,7 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	// A completed cold recovery of the checkpoint. Its command and receipt
 	// are placeholders: every cold route binds the checkpoint's node before
 	// it parses them, so the victim is refused after that binding.
-	cold := authzHex(t)
+	cold := transitiontest.ColdOperationID
 	op(cold, "checkpoint.cold-recovery")
 	exec(`INSERT INTO machine_checkpoint_cold_recoveries(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command,receipt,source_disk_mib) SELECT $1,id,project_id,machine_id,node_id,$3,'{}','{}',256 FROM machine_checkpoints WHERE id=$2`, cold, checkpoint, issuer)
 	exec(`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES($1,$2,$3,$4)`, x.observation.ChallengeID, resumeOp, issuer, marshal(x.observation))
@@ -281,6 +368,8 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"resume-retirement":               retirement.OperationID,
 		"resume-disposal":                 resumeDisposal.OperationID,
 		"cold":                            cold,
+		"transition-checkpoint":           checkpoint,
+		"checkpoint-cleanup":              transitiontest.CheckpointCleanupOperationID,
 		"ordinary-recovery":               recovery.OperationID,
 		"ordinary-disposal":               disposalCommand.OperationID,
 		"ordinary-cleanup":                cleanupCommand.OperationID,
@@ -328,7 +417,7 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	}
 	var create hostruntime.SnapshotCommand
 	var manifest hostruntime.SnapshotManifest
-	if json.Unmarshal(rawCommand, &create) != nil || json.Unmarshal(rawManifest, &manifest) != nil {
+	if json.Unmarshal(rawCommand, &create) != nil || json.Unmarshal(rawManifest, &manifest) != nil || json.Unmarshal(rawManifest, &x.snapshotManifest) != nil {
 		t.Fatal("fixture snapshot")
 	}
 	snapshot := authzHex(t)
@@ -382,5 +471,15 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	completions := []machines.ExecCompletion{{ExecID: retirement.Entries[0].ExecID, CommandSHA256: retirement.Entries[0].CommandSHA256, ResultSHA256: retirement.Entries[0].ResultSHA256, ReceivedAt: time.Unix(retirement.RejectThroughUnix, 0).UTC()}}
 	exec(`INSERT INTO exec_helper_retirements(owner_operation_id,node_id,project_id,machine_id,sequence,command,completions,receipt,acknowledged) VALUES($1,'node-a',$2,$3,1,$4,$5,$6,true)`, start, f.projectA, f.machine, marshal(retirement), marshal(completions), marshal(receipt))
 	x.victim["exec-retirement"] = authzNodeValues{start, x.victim["start"].sha}
-	x.markers = append(x.markers, snapshot, remove.OperationID, c.ExecID)
+
+	// A released copy of the fixture publication with a dispatch (placeholder
+	// command, so every export request is refused after the node binding)
+	// and a live tombstone the victim collects. Its grace period has not
+	// ended, so no collection is handed out.
+	publication, publish, tombstone := authzHex(t), op("snapshot.publish"), op("snapshot.publication-tombstone")
+	exec(`INSERT INTO snapshot_publications(id,operation_id,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,state,dispatch_started_at,issuer_user_id) SELECT $2,$3,project_id,snapshot_id,node_id,backend_id,backend_config_sha256,backend_scope,source_manifest_sha256,source_spec,remote_mib,staging_mib,'released',clock_timestamp(),issuer_user_id FROM snapshot_publications WHERE id=$1 AND node_id='node-a'`, f.resources["publication"], publication, publish)
+	exec(`INSERT INTO snapshot_publication_dispatch(publication_id,command,command_sha256) VALUES($1,'{}',repeat('a',64))`, publication)
+	exec(`INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) SELECT $2,id,project_id,node_id,node_id,issuer_user_id,clock_timestamp(),clock_timestamp()+interval '1 day',clock_timestamp()+interval '1 day' FROM snapshot_publications WHERE id=$1`, publication, tombstone)
+	x.victim["publication-tombstoned"] = authzNodeValues{publication, authzHex(t) + authzHex(t)}
+	x.markers = append(x.markers, snapshot, remove.OperationID, c.ExecID, publication, publish, tombstone)
 }
