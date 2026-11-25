@@ -70,18 +70,22 @@ func (h *runtimeHandler) serveTransitionCollect(w http.ResponseWriter, r *http.R
 	}
 	x := in.Execution
 	c := x.Command
-	authority := func() error {
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionCollectScope, x.SHA256(), c.Resume.Command.Manifest.Source.NodeID, c.Resume.Command.Identity.NodeGenerationSHA256, c.OperationID, time.Now().UTC())
+	authorityAt := func(at time.Time) error {
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionCollectScope, x.SHA256(), c.Resume.Command.Manifest.Source.NodeID, c.Resume.Command.Identity.NodeGenerationSHA256, c.OperationID, at)
 	}
 	now := time.Now().UTC()
-	if !node(c) || authority() != nil || now.Before(x.IssuedAt) || !now.Before(x.ExpiresAt) || x.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+	if !node(c) || authorityAt(now) != nil || now.Before(x.IssuedAt) || !now.Before(x.ExpiresAt) || x.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
 		http.Error(w, "invalid transition authority", 403)
 		return
 	}
 	ctx, cancel := context.WithDeadline(r.Context(), x.ExpiresAt)
 	defer cancel()
 	result, e := m.CollectTransitionCheckpoint(ctx, c)
-	if e != nil || !x.AcceptsResult(result) || authority() != nil {
+	// CKP-18: a returned receipt is already durable. Bind it to the grant at
+	// its own completion time, inside the execution window (AcceptsResult
+	// bounds it by the execution's own issue and expiry), not at the time
+	// this response is built.
+	if e != nil || !x.AcceptsResult(result) || !receiptWithinGrant(in.Grant, result.CompletedAt, x.ExpiresAt) || authorityAt(result.CompletedAt) != nil {
 		http.Error(w, "transition execution unavailable; use exact receipt lookup", 409)
 		return
 	}

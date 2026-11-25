@@ -294,11 +294,8 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 	if err = boundary("before_completion_time"); err != nil {
 		return out, err
 	}
-	completed := time.Now().UTC()
-	if deadline, ok := work.Deadline(); !ok || !completed.Before(deadline) {
-		return OrdinaryResumeCleanupResult{}, ErrRecoveryRequired
-	}
-	if err = work.Err(); err != nil {
+	completed, err := receiptCompletionTime(work, e.Preparation.ExpiresAt)
+	if err != nil {
 		return OrdinaryResumeCleanupResult{}, err
 	}
 	out = ordinaryCleanupResultFor(e, completed)

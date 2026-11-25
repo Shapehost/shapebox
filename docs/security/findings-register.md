@@ -88,10 +88,10 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **59** · medium: **253** · low: **272**
-- Status: open: **171** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **328**
-- Category: security: **134** · reliability: **229** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **142**. Found by review and not yet fixed: **7**.
+- Severity (proposed): blocker: **11** · high: **59** · medium: **254** · low: **272**
+- Status: open: **171** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **329**
+- Category: security: **134** · reliability: **230** · operability: **93** · test-infra: **139**
+- Found by review and fixed: **143**. Found by review and not yet fixed: **7**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -101,13 +101,13 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 20 | 7 | 5 | 22 |
-| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 27 | 7 | 2 | 63 |
+| [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 100 | 0 | 21 | 58 | 21 | 27 | 7 | 2 | 64 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 14 | 3 | 3 | 15 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **595** | **11** | **59** | **253** | **272** | **171** | **46** | **50** | **328** |
+| **Total** | **596** | **11** | **59** | **254** | **272** | **171** | **46** | **50** | **329** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -803,7 +803,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### CKP — M5 checkpoints, recovery and reboot retirement
 
-99 findings.
+100 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -906,6 +906,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ckp-97"></a>**CKP-97** | Warm cleanup contract draft required increasing assignment epoch | reliability | low — Would reject valid resumes; fixed pre-commit | fixed (359a323) · review | `docs/reports/m5-warm-file-cleanup-2026-11-15.md:11` | none |
 | <a name="ckp-98"></a>**CKP-98** | Reboot inventory refused every authorized-stop history as `unsupported_family` — `persistent-shutdown` (written by every `StopAuthorized` since 11-13) was never listed in `inventorySupportedFamily`, although the reader claimed to accept completed stops; an omission, not a decision. Status: fixed in source by [#598](https://github.com/ccycv/agents-cloud/pull/598) (merge only after REV_S3 is frozen): accepted only as the exact closure of a completed authorized stop, typed refusals otherwise, plus a `persistent-*` source-scan guard. | reliability | medium — Every root with an owner the CP stopped while running could not be reboot-registered; fail-closed | fixed ([#598](https://github.com/ccycv/agents-cloud/pull/598)) · review | [#595](https://github.com/ccycv/agents-cloud/pull/595) review (`docs/fleet-route-retention.md` §7); `internal/hostruntime/reboot_inventory_linux.go:448`; `internal/hostruntime/reboot_inventory_shutdown_linux.go:64`; `docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md` | installed reboot acceptance with a stopped owner |
 | <a name="ckp-99"></a>**CKP-99** | Deleted owners block reboot registration — `persistent-deletions` stays refused (typed `deleted_owner_history` since 11-23): a completed delete releases the reservation, and the CP has no registration class for a deleted owner (`rebootCleanedOwner` requires an ordinary cleanup), nor a storage-only collection for it. | reliability | medium — Any root with a deleted machine stays held until reboot collection exists for it; fail-closed | open · review | [#595](https://github.com/ccycv/agents-cloud/pull/595) review; `internal/hostruntime/reboot_inventory_linux.go:103`; `internal/machines/reboot_ownership.go:121`; `docs/reports/reboot-inventory-shutdown-deletions-2026-11-23.md` (deleted-owner class sketch, `disk_released_at` decision with [CKP-38](#ckp-38)) | design + review of a deleted-owner CP class, host closure and collection variant |
+| <a name="ckp-100"></a>**CKP-100** | Sibling helper handlers re-check the grant at response time after a durable receipt — The [#654](https://github.com/ccycv/agents-cloud/pull/654) review found that the ordinary recovery, recovery repair and ambiguous-disposal handlers still re-verified the execution grant at `time.Now()` after the executor returned. A grep found the same post-execution check in nine more handlers: ordinary disposal, resume disposal, resume retirement, transition ambiguous, transition disposal, predecessor disposal, transition terminal, transition collect and transition cleanup. A receipt completed inside its grant was reported as 409 when the grant expired while the response was built, and the node recovered only on redelivery. Status: fixed in source by [#656](https://github.com/ccycv/agents-cloud/pull/656) with the CKP-18 pattern. Executor: each of the twelve stamps its completion with one deadline check before the durable receipt (`receiptCompletionTime`); no context check follows the stamp, and the ownership or exit commit that completes a retirement receipt runs without the execution deadline, bounded by a 30 s local allowance. Handler: the grant is re-verified at the receipt's `CompletedAt`, which must satisfy `IssuedAt ≤ CompletedAt < until` (until = earlier of grant and preparation, or execution, expiry); a replayed existing receipt (`ExistingResultSHA256`) is re-verified at the request's entry time, since nothing ran under the new grant. Entry is still refused at now. Node: after a refused, late or lost execute response the node runs exactly one lookup in the same delivery (`lookupAfterLostResponse`) and adopts only a receipt the sent execution accepts; otherwise the intent stays uncertain and nothing more runs in that delivery. Also pins the ordinary-cleanup `RemoteResultSHA256` check that #654 left untested. Deterministic tests per family (helper 91 cases, node 60, executor 30 on real fixtures, lab host) cover a response lost before or after the receipt, the deadline between them, replay after the deadline, a foreign receipt and a receipt stamped at the preparation expiry, with exactly one lookup asserted; 19 mutants, 19 killed. No migration, no on-disk format or lock-order change. Residual: the cold recovery, cold disposal, cold launch and cold contained handlers and the prelaunch abort handler still re-check at now after execution. They have no preparation window and can replay a receipt stamped under an earlier grant, so they need a replay marker before the receipt time can bind; their nodes already look up first on redelivery. The transition families still re-prepare the same command on a later delivery by design; only one delivery is bounded to one execution. | reliability | medium — Durable receipt reported refused; fail-closed, recovered only by redelivery | fixed ([#656](https://github.com/ccycv/agents-cloud/pull/656)) · review | [#654](https://github.com/ccycv/agents-cloud/pull/654) review (follow-ups); `internal/localhelper/receipt_authority.go`; `internal/hostruntime/receipt_deadline.go`; `internal/nodeclient/lost_response.go` | Residual: cold and prelaunch-abort handlers (replay marker needed) |
 
 ### AND — M6 Android
 

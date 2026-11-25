@@ -147,9 +147,16 @@ func (c *Client) flushTransitionTerminal(ctx context.Context, s checkpointState)
 		}
 		result, err := runtime.TransitionTerminalExecute(ctx, socket, execution, response.Grant)
 		if err != nil {
-			return err
-		}
-		if !execution.AcceptsResult(result) {
+			// CKP-18: a refused, late or lost response does not decide the
+			// outcome. One lookup in this delivery adopts the durable receipt of
+			// exactly this execution; without one the execution stays uncertain
+			// and nothing more runs in this delivery.
+			if result, err = lookupAfterLostResponse(err, func() (hostruntime.TransitionTerminalResult, bool, error) {
+				return runtime.TransitionTerminalLookup(ctx, socket, q)
+			}, execution.AcceptsResult); err != nil {
+				return err
+			}
+		} else if !execution.AcceptsResult(result) {
 			return errors.New("invalid transition recovery execution receipt")
 		}
 		state.Result = &result
