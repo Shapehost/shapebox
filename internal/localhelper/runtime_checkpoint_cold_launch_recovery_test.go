@@ -19,6 +19,11 @@ type coldLaunchRecovererFake struct {
 	bad   bool
 }
 
+// RecoverCheckpointColdLaunchReceipt serves the handler; this fake's receipts are always fresh.
+func (f *coldLaunchRecovererFake) RecoverCheckpointColdLaunchReceipt(ctx context.Context, c hostruntime.CheckpointColdLaunchRecoveryCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdLaunchRecoveryResult], error) {
+	r, e := f.RecoverCheckpointColdLaunch(ctx, c)
+	return hostruntime.ExecutedReceipt[hostruntime.CheckpointColdLaunchRecoveryResult]{Result: r}, e
+}
 func (f *coldLaunchRecovererFake) RecoverCheckpointColdLaunch(_ context.Context, c hostruntime.CheckpointColdLaunchRecoveryCommand) (hostruntime.CheckpointColdLaunchRecoveryResult, error) {
 	f.calls++
 	r := hostruntime.CheckpointColdLaunchRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetProfileSHA256: strings.Repeat("a", 64), PreparedSHA256: strings.Repeat("b", 64), LaunchedSHA256: strings.Repeat("c", 64), HostBootID: c.Cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID, Helper: hostruntime.ProcessIdentity{PID: 1, StartTicks: 1}, Process: hostruntime.ProcessIdentity{PID: 2, StartTicks: 2}, ExecutorsExited: true, ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: time.Now().UTC()}

@@ -354,7 +354,7 @@ for each:
 
 | Reason | Cause |
 | --- | --- |
-| `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. |
+| `qualification smoke failed; retained receipt requires recovery` | The smoke completed with verified cleanup but failed. A short loss of the guest's internet egress is enough: the network probe needs `nslookup example.com 1.1.1.1`, `wget http://example.com` and `nc 1.1.1.1 443` to succeed. The helper returns this clean failed receipt and writes no qualification capture for it. With the allow-probe retry opt-in, one such blip is retried once ([a retried allow probe](#a-retried-allow-probe)); read the helper's `qualification_probe_retry` event before recovering an allow-stage failure. |
 | `qualification challenge expired; retained progress requires recovery` | The challenge expired, five minutes after issue, before its result was accepted. This takes precedence over the failed-smoke reason. |
 | `qualification recovery pending; explicit recovery required (<condition>)` | A `qualification-recover` started but did not finish. From the release after REV_S3, `<condition>` names what the retained progress waits on, so the marker no longer hides it. It is one of the other reasons in this table, or `no challenge retained for the request key`, `started smoke has no retained receipt`, `started smoke fenced as absent`, `retained receipt not accepted`, `accepted qualification retained` or `challenge retained, smoke not started`. Earlier releases log the reason without the condition. |
 | `unresolved qualification on previous generation; recovery required` | The host generation changed while a started smoke had no receipt. From the release after REV_S3, the agent first reads the helper's history for that operation (read-only) at each heartbeat. A clean receipt there ends the attempt by itself ([generation change during a smoke](#other-qualification-states-that-keep-the-agent-up)). This reason remains only when the helper has no record, the lookup fails, or cleanup was not verified. |
@@ -389,6 +389,10 @@ exclusive state-directory lock.
    real fault, such as a broken guest network, broken storage or a cgroup
    mismatch, makes the next renewal fail the same way. Fix it before you
    recover.
+   When `failed_stage` is `dns-allow`, `http-allow` or `tcp443-allow` on an
+   opted-in install, also read the helper's `qualification_probe_retry` event
+   for that operation ID: a `counters_changed` refusal means inspect the host
+   before you recover ([a retried allow probe](#a-retried-allow-probe)).
 2. Stop the node unit.
 3. Run `node-agent qualification-recover --config FILE` under the unit's own
    service credentials and sandbox. Do not copy credentials or run a second
@@ -421,6 +425,77 @@ after the challenge. Only the expired-challenge reason was already non-fatal.
 The challenge expires five minutes after issue. After that, the expiry check
 runs before the receipt check, so a `systemctl reset-failed` and `start` of such a release stays up, in the
 expired-challenge state.
+
+### A retried allow probe
+
+From the release after REV_S3, a smoke profile with
+`"qualification_allow_probe_retry": true`
+([upgrade](upgrade.md#node-services), [design](../renewal-smoke-probe-retry.md))
+lets the renewal smoke retry **one** failed allow probe (`dns-allow`,
+`http-allow` or `tcp443-allow`) **once**, after a fixed 1 s pause, in the same
+microVM and operation. A single short loss of the guest's internet egress then
+no longer needs `qualification-recover`. The helper retries only when all of
+these hold:
+
+- the first attempt returned a command failure (an exit status or the guest's
+  own timeout) within 3,500 ms; a guest-connection, transport or malformed
+  reply, a cancelled or truncated command, or a slower result is final;
+- no other allow probe was retried in this smoke;
+- at least 30 s are left on the smoke's 90 s deadline;
+- every drop counter of the claim's two `acpn_<id12>` tables (the VM
+  namespace's and the host's) is unchanged between a read after
+  `net-config` and a read after the pause: the same keys and values. A missing
+  key, a decrease, a failed read or a read slower than 500 ms counts as a
+  change.
+
+Deny probes and configuration steps never retry. Sessions and checkpoint
+resume never retry either.
+
+**A retried acceptance** looks like an ordinary one, plus:
+
+- the receipt's `evidence.network.allow_retry` record: the stage, the pause
+  (`backoff_ms: 1000`), both counter snapshots (`counters_baseline`,
+  `counters_at_retry`, keys `ns/<counter>` and `host/<counter>`) and both
+  attempts (`exit_code`, `timed_out`, `duration_ms`, `passed`). It is kept in
+  the helper journal, the node's progress and history, and the control
+  plane's `node_qualifications.receipt`;
+- one node-agent line:
+  `Qualification accepted after allow-probe retry: stage=dns-allow first_exit=1 first_timed_out=false`;
+- `agents_cloud_node_qualification_allow_retries_total{stage,result}` rises
+  (`result` is `accepted`, or `failed` when the retried receipt was retained
+  as a clean failure).
+
+A per-node rate of retried acceptances is the signal of flaky egress.
+
+**The helper's `qualification_probe_retry` event.** The helper logs one JSON
+line per retry decision to its service journal
+(`journalctl -u agents-cloud-helper.service | grep qualification_probe_retry`):
+
+```
+{"version":1,"event":"qualification_probe_retry","operation_id":"<challenge id>","stage":"dns-allow","outcome":"refused","refusal":"counters_changed","changed_counters":["ns/other_drops"],"first_exit_code":1,"first_duration_ms":3012}
+```
+
+`outcome` is `passed`, `failed` (the retry ran and failed), `refused` or
+`not_needed` (no allow probe failed; `changed_counters` then lists the
+counters that moved across the allow probes, normally none). `refusal` is
+`transport`, `slow_attempt`, `budget_spent`, `deadline`, `canceled` or
+`counters_changed` (with `counters_unavailable: true` when a read failed).
+The event carries counter names, never values or guest output.
+
+**Read this event before you recover an allow-stage failure.** A refused
+retry leaves **no** record in the receipt: its failed receipt is
+byte-identical to one without the opt-in. The event is the only evidence of
+why. A `counters_changed` refusal means the claim's own firewall dropped
+traffic during probes that should send only allowed traffic: a policy fault
+or unexplained guest traffic, not an internet blip. **Inspect the host first**
+(the helper's network policy, the guest image, what the counters named), and
+run `qualification-recover` only once you know the cause. The stray-drop
+residual this retry makes more likely is
+[SEC-59](../security/findings-register.md#sec-59).
+
+These still need explicit recovery, as before: two allow failures in one
+smoke, an outage longer than about 4.5 s, any refused retry, and any
+non-network failure.
 
 ### Other qualification states that keep the agent up
 

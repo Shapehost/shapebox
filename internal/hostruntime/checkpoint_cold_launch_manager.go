@@ -96,8 +96,18 @@ func coldLaunchOwnershipBound(workspace, profile string, c CheckpointColdRecover
 func (f *PersistentFleet) RecoverCheckpointColdLaunch(ctx context.Context, c CheckpointColdLaunchRecoveryCommand) (CheckpointColdLaunchRecoveryResult, error) {
 	return f.recoverCheckpointColdLaunch(ctx, c, validatePersistentRecoveryResources, recoverPersistentResources)
 }
+
+// RecoverCheckpointColdLaunchReceipt is RecoverCheckpointColdLaunch with its
+// replay marker (CKP-100).
+func (f *PersistentFleet) RecoverCheckpointColdLaunchReceipt(ctx context.Context, c CheckpointColdLaunchRecoveryCommand) (ExecutedReceipt[CheckpointColdLaunchRecoveryResult], error) {
+	return f.recoverCheckpointColdLaunchReceipt(ctx, c, validatePersistentRecoveryResources, recoverPersistentResources, nil)
+}
 func (f *PersistentFleet) recoverCheckpointColdLaunch(ctx context.Context, c CheckpointColdLaunchRecoveryCommand, validate, drain persistentRecoveryProof) (CheckpointColdLaunchRecoveryResult, error) {
-	var z CheckpointColdLaunchRecoveryResult
+	out, e := f.recoverCheckpointColdLaunchReceipt(ctx, c, validate, drain, nil)
+	return out.Result, e
+}
+func (f *PersistentFleet) recoverCheckpointColdLaunchReceipt(ctx context.Context, c CheckpointColdLaunchRecoveryCommand, validate, drain persistentRecoveryProof, hook func(string) error) (ExecutedReceipt[CheckpointColdLaunchRecoveryResult], error) {
+	var z ExecutedReceipt[CheckpointColdLaunchRecoveryResult]
 	if !c.Valid() {
 		return z, ErrInvalid
 	}
@@ -178,7 +188,8 @@ func (f *PersistentFleet) recoverCheckpointColdLaunch(ctx context.Context, c Che
 		if !prior.ValidFor(c) {
 			return z, ErrRecoveryRequired
 		}
-		return prior, verifyColdLaunchRecoveredTarget(old.p.Workspace, prior)
+		// CKP-100: this helper's own published receipt for the same command.
+		return replayedReceipt(prior), verifyColdLaunchRecoveredTarget(old.p.Workspace, prior)
 	}
 	prepared, launched, e := coldLaunchOwnership(p, c.Cold)
 	if e != nil {
@@ -240,39 +251,51 @@ func (f *PersistentFleet) recoverCheckpointColdLaunch(ctx context.Context, c Che
 	if e = persistentDeletedAbsent(p.Workspace, id); e != nil {
 		return z, e
 	}
-	if e = ctx.Err(); e != nil {
+	if e = receiptHook(hook, "before_completion_time"); e != nil {
+		return z, e
+	}
+	// CKP-18: the deadline is decided once, against the completion stamp,
+	// before the durable receipt; no context check follows the stamp.
+	stamped, e := receiptCompletionTime(ctx, time.Time{})
+	if e != nil {
 		return z, e
 	}
 	hash, _ := prepared.SHA256()
-	z = CheckpointColdLaunchRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetProfileSHA256: profileHash(p), PreparedSHA256: hash, LaunchedSHA256: snapshotHash(launched), HostBootID: prepared.BootID, Helper: prepared.Helper, Process: launched.Process, ExecutorsExited: true, ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: time.Now().UTC()}
+	r := CheckpointColdLaunchRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetProfileSHA256: profileHash(p), PreparedSHA256: hash, LaunchedSHA256: snapshotHash(launched), HostBootID: prepared.BootID, Helper: prepared.Helper, Process: launched.Process, ExecutorsExited: true, ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: stamped}
+	out := freshReceipt(r)
 	raw, e = readCheckpointCleanupFile(filepath.Join(dir, "receipt.json"))
 	if e == nil {
 		var prior CheckpointColdLaunchRecoveryResult
 		if decode(raw, &prior) != nil || !prior.ValidFor(c) {
-			return CheckpointColdLaunchRecoveryResult{}, ErrRecoveryRequired
+			return z, ErrRecoveryRequired
 		}
 		normalized := prior
-		normalized.CompletedAt = z.CompletedAt
-		if snapshotHash(normalized) != snapshotHash(z) || prior.CompletedAt.Before(proof.DrainedAt) {
-			return CheckpointColdLaunchRecoveryResult{}, ErrRecoveryRequired
+		normalized.CompletedAt = r.CompletedAt
+		if snapshotHash(normalized) != snapshotHash(r) || prior.CompletedAt.Before(proof.DrainedAt) {
+			return z, ErrRecoveryRequired
 		}
-		z = prior
+		// CKP-100: the target receipt of an earlier call for this command
+		// is published unchanged, so it is a replay.
+		out = replayedReceipt(prior)
 	} else if !os.IsNotExist(e) {
-		return CheckpointColdLaunchRecoveryResult{}, e
+		return z, e
 	}
-	if !z.ValidFor(c) {
-		return CheckpointColdLaunchRecoveryResult{}, ErrRecoveryRequired
+	if !out.Result.ValidFor(c) {
+		return z, ErrRecoveryRequired
 	}
-	if e = writeColdRecoveryExact(dir, "receipt.json", z); e != nil {
-		return CheckpointColdLaunchRecoveryResult{}, e
+	if e = receiptHook(hook, "completion_stamped"); e != nil {
+		return z, e
 	}
-	if e = ctx.Err(); e != nil {
-		return CheckpointColdLaunchRecoveryResult{}, e
+	if e = writeColdRecoveryExact(dir, "receipt.json", out.Result); e != nil {
+		return z, e
 	}
-	if e = writeColdRecoveryExact(filepath.Join(old.p.Workspace, "persistent-checkpoints"), id+".cold-launch-recovered.json", z); e != nil {
-		return CheckpointColdLaunchRecoveryResult{}, e
+	if e = writeColdRecoveryExact(filepath.Join(old.p.Workspace, "persistent-checkpoints"), id+".cold-launch-recovered.json", out.Result); e != nil {
+		return z, e
 	}
-	return z, nil
+	if e = receiptHook(hook, "receipt_published"); e != nil {
+		return z, e
+	}
+	return out, nil
 }
 
 func verifyColdLaunchRecoveredTarget(sourceWorkspace string, r CheckpointColdLaunchRecoveryResult) error {

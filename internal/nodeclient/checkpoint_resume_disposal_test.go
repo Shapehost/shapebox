@@ -144,22 +144,11 @@ func TestResumeDisposalDeliveryRecovery(t *testing.T) {
 				return
 			}
 			if mode == "lost_helper_reply" {
-				if err == nil {
-					t.Fatal("lost helper reply hidden")
+				// CKP-100: one lookup in the same delivery adopts the durable
+				// receipt, so a lost helper reply completes without redelivery.
+				if err != nil || lookupCalls != 2 || completions != 1 {
+					t.Fatal("durable receipt not adopted after lost helper reply", err, lookupCalls, completions)
 				}
-				client.Close()
-				client = open()
-				client.cfg.HelperSocket = "/fixture"
-				client.SetCheckpointRuntime(CheckpointRuntime{ResumeDisposalLookup: lookup})
-				records, readErr := client.readCheckpoints()
-				if readErr != nil {
-					t.Fatal(readErr)
-				}
-				pending := records[s.key()]
-				if !pending.Intent || pending.ResumeDisposal.Result != nil {
-					t.Fatal("uncertain mutation not journaled")
-				}
-				err = client.flushResumeDisposal(context.Background(), pending)
 			}
 			defer client.Close()
 			if err != nil {

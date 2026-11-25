@@ -193,8 +193,13 @@ func TestOrdinaryRecoveryDurableSelectedDelivery(t *testing.T) {
 			}
 			client.SetCheckpointRuntime(runtime)
 			err := client.DeliverOrdinaryResumeRecovery(context.Background(), q.OperationID, q.SHA256())
-			if err == nil {
-				t.Fatal("expected first refusal/lost response")
+			// CKP-100: a lost helper response whose receipt is durable is
+			// reconciled by one lookup in the same delivery, not by redelivery.
+			if (err == nil) != (mode == "lost_helper_response") {
+				t.Fatal("first delivery", err)
+			}
+			if mode == "lost_helper_response" && (lookups != 2 || acks != 1) {
+				t.Fatal("lost helper response not reconciled by one lookup", lookups, acks)
 			}
 			if mode == "prepare_retry" {
 				records, e := client.readCheckpoints()

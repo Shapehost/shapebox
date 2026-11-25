@@ -17,6 +17,12 @@ type checkpointColdDisks struct {
 
 // Only the authenticated disk pair is materialized. No memory/state pathname is
 // passed to the ordinary boot backend and no snapshot load API is used.
+// checkpointColdDiskClone reflinks one authenticated source disk into a cold
+// target. It is always unix.IoctlFileClone in the product; tests whose
+// workspace has no reflink (tmpfs, ext4) substitute a byte copy to prepare
+// cold fixtures (docs/testing/hostruntime-test-environment.md).
+var checkpointColdDiskClone = unix.IoctlFileClone
+
 func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointColdRecoveryCommand, sourceRoot string) (checkpointColdDisks, error) {
 	var out checkpointColdDisks
 	if err := ctx.Err(); err != nil {
@@ -87,7 +93,7 @@ func prepareCheckpointColdDisks(ctx context.Context, p Profile, c CheckpointCold
 			f.Close()
 			return out, e
 		}
-		e = unix.IoctlFileClone(fd, int(src.Fd()))
+		e = checkpointColdDiskClone(fd, int(src.Fd()))
 		src.Close()
 		if e == nil {
 			e = f.Chown(int(p.UID), int(p.GID))

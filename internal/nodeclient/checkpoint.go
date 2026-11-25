@@ -907,7 +907,17 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 			}
 			v, e := r.Abort(ctx, socket, *s.Abort, auth.Grant)
 			if e != nil {
-				return e
+				// CKP-18/CKP-100: a refused, late or lost response does not
+				// decide the outcome. One lookup in this delivery adopts the
+				// durable abort of exactly this command; without one the abort
+				// stays uncertain and nothing more runs in this delivery.
+				if v, e = lookupAfterLostResponse(e, func() (hostruntime.CheckpointAbortResult, bool, error) {
+					return r.AbortLookup(ctx, socket, *s.Abort)
+				}, func(v hostruntime.CheckpointAbortResult) bool { return v.ValidFor(*s.Abort) }); e != nil {
+					return e
+				}
+			} else if !v.ValidFor(*s.Abort) {
+				return errors.New("invalid checkpoint abort receipt")
 			}
 			s.AbortResult = &v
 		case "collect":
@@ -953,6 +963,9 @@ func (c *Client) flushCheckpoint(ctx context.Context, s checkpointState) (result
 			}
 			v, e := r.Resume(ctx, socket, *s.Resume, auth.Grant)
 			if e != nil {
+				// CKP-12: journal and report the typed cause; the delivery
+				// still fails with the original error and nothing retries.
+				c.reportCheckpointResumeFailure(ctx, *s.Resume, e)
 				return e
 			}
 			s.ResumeResult = &v

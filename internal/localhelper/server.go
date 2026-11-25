@@ -110,6 +110,9 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					if e = manager.SetQualificationRetentionReport(logQualificationRetention); e != nil {
 						return e
 					}
+					if e = manager.SetQualificationProbeRetryReport(logQualificationProbeRetry); e != nil {
+						return e
+					}
 					smoke = func(ctx context.Context, id string) (hostruntime.Receipt, error) {
 						return manager.RunQualification(resourceContext(ctx, c), id, policy)
 					}

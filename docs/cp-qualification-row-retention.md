@@ -343,7 +343,7 @@ the set cannot change during the prune. A reader's statement sees the
 table either before or after the delete, and both give the same answer.
 
 The same `nodes` row lock is also taken by machine paths (admission's
-`FOR UPDATE SKIP LOCKED` at `internal/machines/admission.go:212`, the
+`FOR UPDATE SKIP LOCKED` at `internal/machines/admission.go:224`, the
 checkpoint cancel, cleanup and recovery paths). A long prune would make
 admission skip the node and delay those paths, so the 64-row bound matters.
 Use a bounded `DELETE … WHERE id IN (SELECT … LIMIT 64) RETURNING *` into

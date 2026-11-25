@@ -100,3 +100,68 @@ func TestTransitionDeadExecutorRefusesBeforeMutation(t *testing.T) {
 		})
 	}
 }
+
+// CKP-100 (review): the dead-exit executor has no crash hooks, so its injected
+// drain proofs mark the points around the completion stamp. Cancellation in
+// the drain before the stamp leaves no receipt; cancellation after the
+// receipt (in the second drain) does not turn the durable receipt into a
+// failure, and the exit record still completes under the local allowance.
+func TestTransitionDeadExecutorDecidesCancellationAtCompletionStamp(t *testing.T) {
+	for _, mode := range []string{"before_stamp", "after_receipt"} {
+		t.Run(mode, func(t *testing.T) {
+			m, e := transitionDeadExecutionFixture(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			check := func(context.Context, Profile, PersistentOwnership, LaunchedOwnership) error { return nil }
+			drains := 0
+			drain := func(c context.Context, _ Profile, _ PersistentOwnership, _ LaunchedOwnership) error {
+				drains++
+				if mode == "before_stamp" && drains == 1 {
+					cancel()
+				}
+				if mode == "after_receipt" && drains == 2 {
+					cancel()
+					if c.Err() != nil {
+						return c.Err()
+					}
+					deadline, ok := c.Deadline()
+					if left := time.Until(deadline); !ok || left > receiptCommitAllowance || left < receiptCommitAllowance-10*time.Second {
+						t.Error("post-receipt drain bound", deadline, ok)
+					}
+				}
+				return nil
+			}
+			result, err := m.executeTransitionDeadLocked(ctx, e, check, drain)
+			receipt := filepath.Join(m.p.Workspace, "persistent-checkpoints", e.Command.Resume.Identity.OperationID+".transition-terminal.json")
+			exited := filepath.Join(m.p.Workspace, "persistent-checkpoints", e.Command.Resume.Identity.OperationID+".resume-exited.json")
+			if mode == "before_stamp" {
+				if err == nil || drains != 1 {
+					t.Fatal("cancellation before the stamp accepted", err, drains)
+				}
+				for _, path := range []string{receipt, exited} {
+					if _, err := os.Stat(path); !os.IsNotExist(err) {
+						t.Fatal("refusal published receipt", path)
+					}
+				}
+				return
+			}
+			if err != nil || !e.AcceptsResult(result) || drains != 2 {
+				t.Fatal("durable receipt reported failed after cancellation", err, drains)
+			}
+			for _, path := range []string{receipt, exited} {
+				if _, err := os.Stat(path); err != nil {
+					t.Fatal("receipt or exit record missing", path, err)
+				}
+			}
+			store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer store.Close()
+			owner, found, err := store.LookupTransitionOwnership(context.Background(), e.Command.Resume.Manifest.CheckpointID, e.Command.Resume.ManifestSHA256)
+			if err != nil || !found || owner.Phase != "transition_exited" || owner.ResumeExit == nil || *owner.ResumeExit != *result.Exit {
+				t.Fatal("exit not recorded after cancellation", err, found)
+			}
+		})
+	}
+}

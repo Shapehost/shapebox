@@ -43,7 +43,7 @@ func networkCommand(ctx context.Context, input string, binary string, args ...st
 		cmd.Stdin = strings.NewReader(input)
 	}
 	if e := cmd.Run(); e != nil {
-		return nil, errors.New("bounded network command failed")
+		return nil, boundedCommandFailure("bounded network command failed", binary, e)
 	}
 	return out.Bytes(), nil
 }
@@ -264,6 +264,12 @@ func (n *smokeNetwork) counters(ctx context.Context) (map[string]uint64, error) 
 	if e != nil {
 		return nil, e
 	}
+	return parseNetworkCounters(data)
+}
+
+// parseNetworkCounters returns every named counter of one listed table. The
+// three guest-egress drop counters are required.
+func parseNetworkCounters(data []byte) (map[string]uint64, error) {
 	var rules struct {
 		Objects []struct {
 			Counter *struct {
