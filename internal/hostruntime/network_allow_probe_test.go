@@ -601,6 +601,14 @@ func TestAllowRetryConsistencyRule(t *testing.T) {
 	if n.allowRetryConsistent() {
 		t.Fatal("failed attempt 2 with another failed_stage accepted")
 	}
+	// A record never names a deny or configuration stage, even in the
+	// failing form whose failed_stage is that stage.
+	for _, stage := range []string{"private-deny", "metadata-deny", "gateway-deny", "port-deny", "inter-vm-deny", "spoof-ip-deny", "ipv6-deny", "spoof-mac-deny", "net-config", "spoof-ip-config", "ipv6-config", "restore-ip", "restore-network"} {
+		n.AllowRetry.Stage, n.FailedStage = stage, stage
+		if n.allowRetryConsistent() {
+			t.Fatal("retry record for", stage, "accepted")
+		}
+	}
 	// T6: attempt 2 passed and a later stage failed.
 	n = validRetryNetwork()
 	n.HTTP, n.TCP443, n.FailedStage, n.Counters = false, false, "http-allow", nil
