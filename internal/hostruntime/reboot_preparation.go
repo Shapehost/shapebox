@@ -84,7 +84,7 @@ func (m *RebootPreparationManager) Prepare(ctx context.Context, in RebootRetirem
 	}
 	// Freeze slices supplied by callers before handing ownership to the worker.
 	raw, e := json.Marshal(in)
-	if e != nil || len(raw) > 2*MaxRebootContractBytes {
+	if e != nil || len(raw) > MaxRebootAuthorityBytes {
 		return empty, ErrInvalid
 	}
 	var frozen RebootRetirementExecution

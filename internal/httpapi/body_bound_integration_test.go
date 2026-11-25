@@ -9,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -43,13 +42,16 @@ func (b *whitespaceBody) Close() error { return nil }
 const largestHandlerBodyBound = 1 << 20
 
 // bodyBoundFor returns the MaxBytesReader limit a route is allowed to consume.
-// Reboot-retirement routes deliberately accept up to rebootBodyLimit (8 MiB)
-// so a registration near hostruntime.MaxRebootContractBytes can be decoded;
-// every other handler stays within largestHandlerBodyBound.
+// The administrator registration accepts up to rebootRegistrationBodyLimit
+// (two 8 MiB contract artifacts and their envelope, CKP-19) and the node reboot
+// routes up to rebootBodyLimit (8 MiB); every other handler, including the
+// identifier-only project reboot admissions, stays within
+// largestHandlerBodyBound.
 func bodyBoundFor(path string) int64 {
-	p := strings.Split(strings.TrimPrefix(path, "/v1/projects/"), "/")
-	if path == "/v1/recovery/roots" || isNodeRebootRoute(path) ||
-		(strings.HasPrefix(path, "/v1/projects/") && len(p) == 4 && p[1] == "machines" && p[3] == "reboot-retire") {
+	if path == "/v1/recovery/roots" {
+		return rebootRegistrationBodyLimit
+	}
+	if isNodeRebootRoute(path) {
 		return rebootBodyLimit
 	}
 	return largestHandlerBodyBound

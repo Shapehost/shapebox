@@ -22,11 +22,29 @@ func resolveNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate) (strin
 	}
 	sum := sha256.Sum256(parsed.Raw)
 	var node string
-	e = tx.QueryRowContext(ctx, `SELECT node_id FROM node_certificates WHERE fingerprint=$1 AND serial=$2`, sum[:], parsed.SerialNumber.String()).Scan(&node)
+	// The same predicate as enrollment.lockIdentity, without its row lock:
+	// a revoked node, a retired or expired certificate and an ended rotation
+	// overlap are refused here, before any record is read, so they get the
+	// never-enrolled answer instead of a record's state (SEC-62). Callers
+	// still call authenticate, which locks and re-checks, before any grant
+	// or write.
+	e = tx.QueryRowContext(ctx, `SELECT c.node_id FROM node_certificates c JOIN nodes n ON n.id=c.node_id WHERE c.fingerprint=$1 AND c.serial=$2 AND n.state='Validating' AND n.revoked_at IS NULL AND c.not_before<=clock_timestamp() AND c.not_after>clock_timestamp() AND (c.status='active' OR (c.status='overlap' AND c.overlap_until>clock_timestamp()))`, sum[:], parsed.SerialNumber.String()).Scan(&node)
 	if errors.Is(e, sql.ErrNoRows) {
 		return "", ErrUnauthorized
 	}
 	return node, e
+}
+
+// nodeRecord maps a node-route lookup by identifier that found no row to
+// ErrUnauthorized, the answer a record bound to another node gets from
+// authenticate. An unknown identifier and another node's identifier are then
+// indistinguishable (SEC-61, the SEC-56/57/58 rule on node routes), as
+// loadCommand and disposalNode already answer.
+func nodeRecord(e error) error {
+	if errors.Is(e, sql.ErrNoRows) {
+		return ErrUnauthorized
+	}
+	return e
 }
 func authenticate(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, node string) error {
 	id, e := enrollment.LockIdentity(ctx, tx, leaf)

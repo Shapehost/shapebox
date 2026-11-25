@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -10,35 +11,84 @@ import (
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
 
-// rebootBodyLimit is the repository-wide request body ceiling. The gateway
-// already enforces it, so a registration whose canonical graph approaches
-// hostruntime.MaxRebootContractBytes is refused at ingress and stays held.
+// Reboot ingress bounds (CKP-19). Each equals the bound its senders enforce
+// (hostruntime's reboot wire bounds, userclient), which
+// TestRebootIngressMatchesWireBounds pins. A body over its bound is refused
+// 413 request_too_large, before it is read when its declared length is over.
+
+// rebootBodyLimit bounds the node reboot routes. Only the completions carry
+// a contract artifact: a collection receipt, which
+// hostruntime.MaxRebootCollectionResourceBytes sizes to fit with its envelope
+// (hostruntime.MaxRebootCompletionBytes). The others carry identifiers and
+// small observations.
 const rebootBodyLimit = 8 << 20
 
-// rebootCollectionBodyLimit bounds the project collection and administrator
-// repair requests, which carry only identifiers, never a graph or receipt.
+// rebootRegistrationBodyLimit bounds the administrator registration: the
+// canonical registration and graph, two contract artifacts of at most 8 MiB
+// each (hostruntime.MaxRebootRegistrationBytes), plus
+// hostruntime.MaxRebootEnvelopeBytes for an encoding that is not compact. The
+// store refuses a canonical encoding over MaxRebootRegistrationBytes. It is the
+// only body above the 8 MiB guard (TestEveryRequestBodyReadIsBounded), and it
+// is read only after the session's platform administrator check, so no other
+// caller can make the control plane buffer it.
+const rebootRegistrationBodyLimit = 16<<20 + 64<<10
+
+// rebootCollectionBodyLimit bounds the project retirement and collection
+// admissions and the administrator repair request, which carry only
+// identifiers, never a graph or receipt (userclient.RebootIdentifierRequestBytes).
 const rebootCollectionBodyLimit = 16 << 10
 
 func decodeReboot(w http.ResponseWriter, r *http.Request, out any) bool {
+	if r.ContentLength > rebootBodyLimit {
+		rebootBodyTooLarge(w, rebootBodyLimit)
+		return false
+	}
 	r.Body = http.MaxBytesReader(w, r.Body, rebootBodyLimit)
-	return decodeRebootBody(w, r.Body, out)
+	return decodeRebootBody(w, r.Body, rebootBodyLimit, out)
+}
+
+func decodeRebootRegistration(w http.ResponseWriter, r *http.Request, out any) bool {
+	if r.ContentLength > rebootRegistrationBodyLimit {
+		rebootBodyTooLarge(w, rebootRegistrationBodyLimit)
+		return false
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, rebootRegistrationBodyLimit)
+	return decodeRebootBody(w, r.Body, rebootRegistrationBodyLimit, out)
 }
 
 func decodeRebootCollection(w http.ResponseWriter, r *http.Request, out any) bool {
-	r.Body = http.MaxBytesReader(w, r.Body, rebootCollectionBodyLimit)
-	return decodeRebootBody(w, r.Body, out)
-}
-
-func decodeRebootBody(w http.ResponseWriter, body io.Reader, out any) bool {
-	d := json.NewDecoder(body)
-	d.DisallowUnknownFields()
-	if d.Decode(out) != nil || d.Decode(&struct{}{}) != io.EOF {
-		failure(w, 400, "invalid_request")
+	if r.ContentLength > rebootCollectionBodyLimit {
+		rebootBodyTooLarge(w, rebootCollectionBodyLimit)
 		return false
 	}
-	return true
+	r.Body = http.MaxBytesReader(w, r.Body, rebootCollectionBodyLimit)
+	return decodeRebootBody(w, r.Body, rebootCollectionBodyLimit, out)
 }
-func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
+
+func decodeRebootBody(w http.ResponseWriter, body io.Reader, limit int64, out any) bool {
+	d := json.NewDecoder(body)
+	d.DisallowUnknownFields()
+	e := d.Decode(out)
+	if e == nil {
+		if e = d.Decode(&struct{}{}); e == io.EOF {
+			return true
+		}
+	}
+	var over *http.MaxBytesError
+	if errors.As(e, &over) {
+		rebootBodyTooLarge(w, limit)
+	} else {
+		failure(w, 400, "invalid_request")
+	}
+	return false
+}
+
+// rebootBodyTooLarge is the typed refusal of a body over its route's bound.
+func rebootBodyTooLarge(w http.ResponseWriter, limit int64) {
+	writeJSON(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "request_too_large", "limit_bytes": limit})
+}
+
+func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor string, platformAdmin bool) bool {
 	admin := r.URL.Path == "/v1/recovery/roots"
 	repair := r.URL.Path == "/v1/recovery/collections/repair"
 	p := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/projects/"), "/")
@@ -57,8 +107,15 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 		return true
 	}
 	if admin {
+		// Authorize before reading the body: only a platform administrator's
+		// registration is buffered up to rebootRegistrationBodyLimit. The store
+		// re-checks the actor inside its transaction.
+		if !platformAdmin {
+			failure(w, 403, "unauthorized")
+			return true
+		}
 		var in machines.RebootRegistration
-		if !decodeReboot(w, r, &in) {
+		if !decodeRebootRegistration(w, r, &in) {
 			return true
 		}
 		if e := h.machines.RegisterRebootRoot(r.Context(), actor, in); e != nil {
@@ -106,7 +163,7 @@ func (h *Handler) rebootRequest(w http.ResponseWriter, r *http.Request, actor st
 		Key            string `json:"key"`
 		Acknowledged   bool   `json:"process_state_loss_acknowledged"`
 	}
-	if !decodeReboot(w, r, &in) {
+	if !decodeRebootCollection(w, r, &in) {
 		return true
 	}
 	c, e := h.machines.AdmitRebootRetirement(r.Context(), actor, p[0], p[2], in.RegistrationID, in.Key, in.Acknowledged)
