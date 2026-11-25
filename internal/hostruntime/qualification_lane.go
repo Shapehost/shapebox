@@ -31,6 +31,9 @@ type qualificationLane struct {
 	residue  func(context.Context, Profile) error
 	// retention counts the retention prunes' outcomes (guarded by f.mu).
 	retention qualificationRetentionState
+	// probeRetryReport receives the smoke's allow-probe retry decisions
+	// (guarded by f.mu); nil drops them.
+	probeRetryReport func(AllowProbeRetryEvent)
 }
 
 func laneJournalClean(ctx context.Context, p Profile) error {
@@ -229,6 +232,7 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 		events = append(events, lane.retention.record(retentionHistory, nil, true))
 	}
 	report := lane.retention.report
+	probeRetryReport := lane.probeRetryReport
 	lane.done = make(chan struct{})
 	done := lane.done
 	p := lane.profile
@@ -238,7 +242,7 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 			report(*event)
 		}
 	}
-	runCtx, cancel := context.WithCancel(ctx)
+	runCtx, cancel := context.WithCancel(withAllowProbeRetryReport(ctx, probeRetryReport))
 	stop := context.AfterFunc(f.ctx, cancel)
 	var receipt Receipt
 	runErr := lane.clean(runCtx)

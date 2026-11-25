@@ -328,7 +328,7 @@ func (LinuxRunner) Run(parent context.Context, p Profile, id string) (evidence E
 	if network != nil || poolNetwork != nil {
 		if poolNetwork != nil {
 			evidence.Network, err = poolNetwork.Probe(ctx, vsock)
-			if err == nil && !persistentNetworkPassed(evidence.Network) {
+			if err == nil && !qualificationNetworkPassed(evidence.Network) {
 				err = ErrRecoveryRequired
 			}
 		} else {
