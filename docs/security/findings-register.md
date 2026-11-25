@@ -89,9 +89,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **59** · medium: **252** · low: **270**
-- Status: open: **174** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **322**
+- Status: open: **173** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **323**
 - Category: security: **131** · reliability: **229** · operability: **93** · test-infra: **139**
-- Found by review and fixed: **141**. Found by review and not yet fixed: **8**.
+- Found by review and fixed: **142**. Found by review and not yet fixed: **7**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -103,11 +103,11 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 20 | 7 | 5 | 22 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 99 | 0 | 21 | 57 | 21 | 29 | 7 | 2 | 61 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
-| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 15 | 3 | 3 | 14 |
+| [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 14 | 3 | 3 | 15 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **592** | **11** | **59** | **252** | **270** | **174** | **46** | **50** | **322** |
+| **Total** | **592** | **11** | **59** | **252** | **270** | **173** | **46** | **50** | **323** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -163,14 +163,14 @@ the collection receipt bound, read-only readiness and key-less backups
 ([CKP-13](#ckp-13), [OPS-07](#ops-07), [OPS-15](#ops-15)) by [#591](https://github.com/ccycv/agents-cloud/pull/591);
 the preview attachment quota consumed by refused retries ([SEC-10](#sec-10)) by [#631](https://github.com/ccycv/agents-cloud/pull/631);
 the attachments consumed by refusals after the row and the cross-tenant pending pairings ([SEC-60](#sec-60)) by [#634](https://github.com/ccycv/agents-cloud/pull/634);
-the publication collection starvation with a full node journal and behind an identity-mismatched tombstone ([SNP-05](#snp-05), [SNP-09](#snp-09)) by [#637](https://github.com/ccycv/agents-cloud/pull/637).
+the publication collection starvation with a full node journal and behind an identity-mismatched tombstone ([SNP-05](#snp-05), [SNP-09](#snp-09)) by [#637](https://github.com/ccycv/agents-cloud/pull/637);
+the maintenance plan's wait-only assessment of `transition_running` checkpoints ([OPS-11](#ops-11)) by [#649](https://github.com/ccycv/agents-cloud/pull/649).
 
 | ID | Defect | Status | Severity (proposed) |
 |---|---|---|---|
 | [CKP-99](#ckp-99) | Deleted owners block reboot registration (no CP deleted-owner class) | open | medium |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
-| [OPS-11](#ops-11) | Maintenance plan offers only wait for transition_running checkpoints | open | medium |
 | [SEC-35](#sec-35) | F2: input validated before membership check | accepted-risk-proposed | low |
 | [SEC-36](#sec-36) | F3: attach routes answer 403 for invalid session | accepted-risk-proposed | low |
 | [SEC-37](#sec-37) | F4: recovery/transition routes require admin and write membership | accepted-risk-proposed | low |
@@ -322,8 +322,8 @@ Still open:
 
 ## Findings fixed during review
 
-**141** register entries were found by a review pass and fixed before or at
-merge. Another 8 review-found entries are still open (listed
+**142** register entries were found by a review pass and fixed before or at
+merge. Another 7 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -934,7 +934,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ops-08"></a>**OPS-08** | Desktop runtime sizing is provisional, not measured | operability | medium — 2 vCPU/2 GiB/6 GiB disk are experimental, not proven sufficient | open | `docs/reports/m3-desktop-integration-2026-11-14.md:118` | measure capacity before production default |
 | <a name="ops-09"></a>**OPS-09** | DR restore requires superuser; managed non-superuser role untested | operability | medium — Managed PostgreSQL may not grant superuser | open | `docs/reports/m7-disaster-recovery-local-drill-2026-11-17.md:112`; `docs/runbooks/disaster-recovery.md:262-266`; `docs/runbooks/retained-schema-backup.md:59-61` | restore via non-superuser managed role |
 | <a name="ops-10"></a>**OPS-10** | Helper-side instrumentation gaps: VMM-exit hook, readiness, fds | operability | medium — Unexpected VMM deaths and helper leaks invisible except cgroup counters | open | `docs/observability.md:190`; `docs/observability.md:194`; `docs/observability.md:357`; `docs/implementation-tracker.md:517` | helper exit hook, guest readiness stages, relay byte and fd metrics; real-node cgroup/fs metric checks |
-| <a name="ops-11"></a>**OPS-11** | Maintenance plan offers only wait for transition_running checkpoints — Codex finding; transition_running not handled at head. | operability | medium — Completed transitions need explicit collection; plan blocks drain/upgrade indefinitely | open · review | [#334](https://github.com/ccycv/agents-cloud/pull/334) review comment (node_maintenance.go:237); `internal/machines/node_maintenance.go:136`; `internal/machines/node_maintenance.go:270-273` | Expose explicit transition collect/cleanup action in the plan |
+| <a name="ops-11"></a>**OPS-11** | Maintenance plan offers only wait for transition_running checkpoints — Codex finding; transition_running not handled at head. Fixed by [#649](https://github.com/ccycv/agents-cloud/pull/649) (release after `REV_S3`, no migration): the plan reads each machine's `transition_running` checkpoint, takes exit proof only from the accepted typed records final cleanup consumes, and takes collectability from the collection admission check (now the shared `transitionCollectEligible`). It offers `transition_collect`, `transition_ownership_observation`, `transition_cleanup` or ordinary suspend/stop when those preconditions hold, and fails closed to wait, verified fencing or explicit recovery otherwise. Every case blocks drain and upgrade with `transition_checkpoint_uncollected`. 16/16 mutants killed. Review: collection is now offered whenever admissible, also after an accepted ownership observation follows the successor suspension (before, the plan offered the machine-deleting cleanup there); busy/held parity cases added (13/14 review mutants killed, the survivor equivalent). | operability | medium — Completed transitions need explicit collection; plan blocked drain/upgrade indefinitely | fixed ([#649](https://github.com/ccycv/agents-cloud/pull/649)) · review | [#334](https://github.com/ccycv/agents-cloud/pull/334) review comment (node_maintenance.go:237); `internal/machines/node_maintenance.go` (`maintenanceTransitions`, `assessTransition`); `internal/machines/checkpoint_transition_collect.go` (`transitionCollectEligible`); `docs/operator/upgrade.md#maintenance-plan` | More than one `transition_running` checkpoint per machine fails closed to explicit recovery; `suspend_same_host` is still offered on a draining/cordoned node where suspend admission refuses (pre-existing); installed drain/upgrade drills not run |
 | <a name="ops-12"></a>**OPS-12** | No outbox dispatcher; outbox backlog grows unbounded | reliability | medium — Table grows indefinitely in shipped binaries | open | `docs/observability.md:99` | ship dispatcher or retention |
 | <a name="ops-13"></a>**OPS-13** | No product log retention or shipping | operability | medium — Incident forensics depend on host defaults | open | `docs/operator/known-gaps.md:82` | Ship log config |
 | <a name="ops-14"></a>**OPS-14** | Unindexed operations scans; no operation-history retention | reliability | medium — Background scan cost grows with table size | open | `docs/observability.md:95`; `docs/observability.md:136`; `docs/observability.md:366` | add index/retention policy |
