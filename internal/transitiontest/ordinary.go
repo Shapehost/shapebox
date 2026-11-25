@@ -53,7 +53,13 @@ func OrdinaryRecovery(r hostruntime.ResumeCommand) (hostruntime.OrdinaryResumeRe
 	if !c.Valid() {
 		panic("invalid ordinary recovery command")
 	}
-	at := c.NotBefore.Add(time.Second)
+	_, e, result := ordinaryRecoveryAt(c, c.NotBefore.Add(time.Second))
+	return c, e, result
+}
+
+// ordinaryRecoveryAt is the node's preparation of recovery c at, its
+// execution and receipt.
+func ordinaryRecoveryAt(c hostruntime.OrdinaryResumeRecoveryCommand, at time.Time) (hostruntime.OrdinaryResumeRecoveryPreparationRequest, hostruntime.OrdinaryResumeRecoveryExecution, hostruntime.OrdinaryResumeRecoveryResult) {
 	q := hostruntime.OrdinaryResumeRecoveryPreparationRequest{Version: 1, Command: c, IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
 	prep := hostruntime.OrdinaryResumeRecoveryPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("4", 32), InventorySHA256: strings.Repeat("5", 64), SourceEvidenceSHA256: strings.Repeat("6", 64), Executor: hostruntime.OrdinaryResumeRecoveryExecutor{Version: 1, HostBootID: c.Prepared.BootID, Process: hostruntime.ProcessIdentity{PID: 125, StartTicks: 46}, Executable: hostruntime.ObjectIdentity{Device: 1, Inode: 10}, HelperSHA256: c.RecoveryHelperSHA256, ObservedAt: at}, PreparedAt: at, ExpiresAt: q.ExpiresAt}
 	e := hostruntime.OrdinaryResumeRecoveryExecution{Command: c, Preparation: prep}
@@ -61,7 +67,26 @@ func OrdinaryRecovery(r hostruntime.ResumeCommand) (hostruntime.OrdinaryResumeRe
 	if !e.Valid() || !result.ValidFor(c) {
 		panic("invalid ordinary recovery receipt")
 	}
-	return c, e, result
+	return q, e, result
+}
+
+// OrdinaryRecoveryRepairID is the first repair of the ordinary recovery.
+var OrdinaryRecoveryRepairID = strings.Repeat("0e", 16)
+
+// OrdinaryRecoveryRepair is the first repair of r's recovery: its command,
+// the node's execution of it and the receipt.
+func OrdinaryRecoveryRepair(r hostruntime.ResumeCommand) (hostruntime.OrdinaryResumeRecoveryRepairCommand, hostruntime.OrdinaryResumeRecoveryRepairExecution, hostruntime.OrdinaryResumeRecoveryRepairResult) {
+	c, prior, _ := OrdinaryRecovery(r)
+	issued := c.NotBefore.Add(time.Minute)
+	repair := hostruntime.OrdinaryResumeRecoveryRepairCommand{Sequence: 1, Version: 1, RepairID: OrdinaryRecoveryRepairID, Command: c, PriorExecutionSHA256: prior.SHA256(), IssuedAt: issued, NotBefore: issued.Add(hostruntime.OrdinaryResumeRecoveryGrantDrain)}
+	q, e, recovered := ordinaryRecoveryAt(c, repair.NotBefore.Add(time.Second))
+	request := hostruntime.OrdinaryResumeRecoveryRepairPreparationRequest{Version: 1, Repair: repair, Request: q}
+	x := hostruntime.OrdinaryResumeRecoveryRepairExecution{Repair: repair, Preparation: hostruntime.OrdinaryResumeRecoveryRepairPreparation{Version: 1, RepairSHA256: repair.SHA256(), RequestSHA256: request.SHA256(), Preparation: e.Preparation}}
+	result := hostruntime.OrdinaryResumeRecoveryRepairResult{Version: 1, Execution: x, Recovery: recovered}
+	if !repair.Valid() || !x.Valid() || !result.ValidFor(repair) {
+		panic("invalid ordinary recovery repair")
+	}
+	return repair, x, result
 }
 
 // OrdinaryDisposal is the disposal of the recovered copy of r: its command,
@@ -72,17 +97,39 @@ func OrdinaryDisposal(r hostruntime.ResumeCommand) (hostruntime.OrdinaryResumeDi
 	if !c.Valid() {
 		panic("invalid ordinary disposal command")
 	}
-	at := c.IssuedAt.Add(time.Second)
-	q := hostruntime.OrdinaryResumeDisposalPreparationRequest{Version: 1, Command: c, IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
-	x := recovery.Preparation.Executor
-	x.HelperSHA256, x.ObservedAt = c.HelperSHA256, at
-	prep := hostruntime.OrdinaryResumeDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("4", 32), InventorySHA256: strings.Repeat("5", 64), QuarantineSHA256: strings.Repeat("6", 64), Executor: x, RootBytes: rc.Prepared.RootSize, DataBytes: rc.Prepared.DataSize, PreparedAt: at, ExpiresAt: q.ExpiresAt}
-	e := hostruntime.OrdinaryResumeDisposalExecution{Command: c, Preparation: prep}
+	e := ordinaryDisposalExecution(c, hostruntime.OrdinaryResumeDisposalRepair{})
+	prep, at := e.Preparation, e.Preparation.PreparedAt
 	result := hostruntime.OrdinaryResumeDisposalResult{Version: 1, Command: c, Preparation: prep, ExecutionSHA256: e.SHA256(), TerminalFenceSHA256: recovery.FenceSHA256, QuarantineSHA256: prep.QuarantineSHA256, ObjectsRemoved: true, SourcePayloadPreserved: true, CheckpointPayloadPreserved: true, RemovedRootBytes: prep.RootBytes, RemovedDataBytes: prep.DataBytes, ReleasedCopyDiskMiB: c.CopyBudgetMiB(), CompletedAt: at.Add(time.Second)}
 	if !e.Valid() || !result.ValidFor(c) {
 		panic("invalid ordinary disposal receipt")
 	}
 	return c, e, result
+}
+
+func ordinaryDisposalExecution(c hostruntime.OrdinaryResumeDisposalCommand, repair hostruntime.OrdinaryResumeDisposalRepair) hostruntime.OrdinaryResumeDisposalExecution {
+	at := c.IssuedAt.Add(time.Second)
+	q := hostruntime.OrdinaryResumeDisposalPreparationRequest{Version: 1, Command: c, IssuedAt: at, ExpiresAt: at.Add(time.Minute), Repair: repair}
+	x := c.Recovery.Preparation.Executor
+	x.HelperSHA256, x.ObservedAt = c.HelperSHA256, at
+	h := c.Recovery.Command.Prepared
+	e := hostruntime.OrdinaryResumeDisposalExecution{Command: c, Preparation: hostruntime.OrdinaryResumeDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("4", 32), InventorySHA256: strings.Repeat("5", 64), QuarantineSHA256: strings.Repeat("6", 64), Executor: x, RootBytes: h.RootSize, DataBytes: h.DataSize, PreparedAt: at, ExpiresAt: q.ExpiresAt, Repair: repair}}
+	if !e.Valid() {
+		panic("invalid ordinary disposal execution")
+	}
+	return e
+}
+
+// Repair identifiers of the ordinary disposal and cleanup.
+var (
+	OrdinaryDisposalRepairID = strings.Repeat("1d", 16)
+	OrdinaryCleanupRepairID  = strings.Repeat("1b", 16)
+)
+
+// OrdinaryDisposalRepairExecution is the disposal of r's recovered copy
+// executed under its first repair.
+func OrdinaryDisposalRepairExecution(r hostruntime.ResumeCommand) hostruntime.OrdinaryResumeDisposalExecution {
+	c, prior, _ := OrdinaryDisposal(r)
+	return ordinaryDisposalExecution(c, hostruntime.OrdinaryResumeDisposalRepair{Generation: 1, OperationID: OrdinaryDisposalRepairID, PriorExecutionSHA256: prior.SHA256()})
 }
 
 // OrdinaryCleanup is the source cleanup after that disposal: its command,
@@ -96,15 +143,30 @@ func OrdinaryCleanup(r hostruntime.ResumeCommand) (hostruntime.OrdinaryResumeCle
 	}
 	h := d.Recovery.Command.Prepared
 	amounts := hostruntime.OrdinaryResumeCleanupAmounts{CheckpointCount: len(c.Checkpoints), CheckpointBytes: 4096, SourceCopyCount: len(c.Checkpoints) - 1, OriginalRootBytes: h.RootSize, OriginalDataBytes: h.DataSize}
-	at := c.IssuedAt.Add(time.Second)
-	q := hostruntime.OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: at, ExpiresAt: at.Add(time.Minute)}
-	x := disposal.Preparation.Executor
-	x.HelperSHA256, x.ObservedAt = c.HelperSHA256, at
-	prep := hostruntime.OrdinaryResumeCleanupPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("4", 32), PlanSHA256: strings.Repeat("5", 64), RemainingInventorySHA256: strings.Repeat("6", 64), Executor: x, Amounts: amounts, PreparedAt: at, ExpiresAt: q.ExpiresAt}
-	e := hostruntime.OrdinaryResumeCleanupExecution{Command: c, Preparation: prep}
+	e := ordinaryCleanupExecution(c, amounts, hostruntime.OrdinaryResumeCleanupRepair{})
+	prep, at := e.Preparation, e.Preparation.PreparedAt
 	result := hostruntime.OrdinaryResumeCleanupResult{Version: 1, Command: c, Preparation: prep, ExecutionSHA256: e.SHA256(), PlanSHA256: prep.PlanSHA256, ChainSHA256: c.ChainSHA256, CheckpointArtifactsRemoved: true, SourceCopiesRemoved: true, OriginalOwnerRemoved: true, Removed: amounts, CompletedAt: at.Add(time.Second)}
 	if !amounts.ValidFor(c) || !e.Valid() || !result.ValidFor(c) {
 		panic("invalid ordinary cleanup receipt")
 	}
 	return c, amounts, e, result
+}
+
+func ordinaryCleanupExecution(c hostruntime.OrdinaryResumeCleanupCommand, amounts hostruntime.OrdinaryResumeCleanupAmounts, repair hostruntime.OrdinaryResumeCleanupRepair) hostruntime.OrdinaryResumeCleanupExecution {
+	at := c.IssuedAt.Add(time.Second)
+	q := hostruntime.OrdinaryResumeCleanupPreparationRequest{Version: 1, Command: c, IssuedAt: at, ExpiresAt: at.Add(time.Minute), Repair: repair}
+	x := c.Disposal.Preparation.Executor
+	x.HelperSHA256, x.ObservedAt = c.HelperSHA256, at
+	e := hostruntime.OrdinaryResumeCleanupExecution{Command: c, Preparation: hostruntime.OrdinaryResumeCleanupPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: q.SHA256(), SessionID: strings.Repeat("4", 32), PlanSHA256: strings.Repeat("5", 64), RemainingInventorySHA256: strings.Repeat("6", 64), Executor: x, Amounts: amounts, PreparedAt: at, ExpiresAt: q.ExpiresAt, Repair: repair}}
+	if !e.Valid() {
+		panic("invalid ordinary cleanup execution")
+	}
+	return e
+}
+
+// OrdinaryCleanupRepairExecution is the source cleanup after r's disposal
+// executed under its first repair.
+func OrdinaryCleanupRepairExecution(r hostruntime.ResumeCommand) hostruntime.OrdinaryResumeCleanupExecution {
+	c, amounts, prior, _ := OrdinaryCleanup(r)
+	return ordinaryCleanupExecution(c, amounts, hostruntime.OrdinaryResumeCleanupRepair{Generation: 1, OperationID: OrdinaryCleanupRepairID, PriorExecutionSHA256: prior.SHA256()})
 }

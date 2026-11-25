@@ -85,6 +85,20 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		_, _, _, r := transitiontest.OrdinaryCleanup(authzOrdinaryResume())
 		return r
 	},
+	"ordinary-recovery-repair-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		_, e, _ := transitiontest.OrdinaryRecoveryRepair(authzOrdinaryResume())
+		return e
+	},
+	"ordinary-recovery-repair-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, _, r := transitiontest.OrdinaryRecoveryRepair(authzOrdinaryResume())
+		return r
+	},
+	"ordinary-disposal-repair-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		return transitiontest.OrdinaryDisposalRepairExecution(authzOrdinaryResume())
+	},
+	"ordinary-cleanup-repair-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		return transitiontest.OrdinaryCleanupRepairExecution(authzOrdinaryResume())
+	},
 	// The victim's guest exec and file commands under the variant's
 	// identifier, with a completed result.
 	"exec-result": func(x *authzNodeMatrix, v authzNodeValues) any {
@@ -211,15 +225,21 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	// disposal of its recovered copy and the pending source cleanup (each
 	// store reader requires its predecessor's receipt).
 	ordinary := authzOrdinaryResume()
-	recovery, _, recovered := transitiontest.OrdinaryRecovery(ordinary)
-	disposalCommand, _, disposed := transitiontest.OrdinaryDisposal(ordinary)
-	cleanupCommand, amounts, _, _ := transitiontest.OrdinaryCleanup(ordinary)
-	for _, id := range []string{recovery.OperationID, disposalCommand.OperationID, cleanupCommand.OperationID} {
+	recovery, recoveryExecution, recovered := transitiontest.OrdinaryRecovery(ordinary)
+	disposalCommand, disposalExecution, disposed := transitiontest.OrdinaryDisposal(ordinary)
+	cleanupCommand, amounts, cleanupExecution, _ := transitiontest.OrdinaryCleanup(ordinary)
+	recoveryRepair, _, _ := transitiontest.OrdinaryRecoveryRepair(ordinary)
+	for _, id := range []string{recovery.OperationID, disposalCommand.OperationID, cleanupCommand.OperationID, recoveryRepair.RepairID, transitiontest.OrdinaryDisposalRepairID, transitiontest.OrdinaryCleanupRepairID} {
 		op(id, "checkpoint.ordinary-resume")
 	}
 	exec(`INSERT INTO checkpoint_ordinary_resume_recoveries(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,command,result) VALUES($1,$2,$3,$4,$5,$6,$7)`, recovery.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, recovery.SHA256(), marshal(recovery), marshal(recovered))
 	exec(`INSERT INTO checkpoint_ordinary_resume_disposals(operation_id,recovery_operation_id,resume_operation_id,checkpoint_id,issuer_id,copy_disk_mib,command,result,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())`, disposalCommand.OperationID, recovery.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, disposalCommand.CopyBudgetMiB(), marshal(disposalCommand), marshal(disposed))
 	exec(`INSERT INTO checkpoint_ordinary_resume_cleanups(operation_id,disposal_operation_id,resume_operation_id,checkpoint_id,issuer_id,amounts,command) VALUES($1,$2,$3,$4,$5,$6,$7)`, cleanupCommand.OperationID, disposalCommand.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, marshal(amounts), marshal(cleanupCommand))
+
+	// The first repair of each: pending, after the original execution.
+	exec(`INSERT INTO checkpoint_ordinary_recovery_repairs(repair_id,recovery_operation_id,sequence,issuer_id,prior_execution_sha256,command_sha256,command) VALUES($1,$2,1,$3,$4,$5,$6)`, recoveryRepair.RepairID, recovery.OperationID, issuer, recoveryExecution.SHA256(), recoveryRepair.SHA256(), marshal(recoveryRepair))
+	exec(`INSERT INTO checkpoint_ordinary_disposal_repairs(repair_id,disposal_operation_id,generation,issuer_id,prior_execution_sha256,command_sha256) VALUES($1,$2,1,$3,$4,$5)`, transitiontest.OrdinaryDisposalRepairID, disposalCommand.OperationID, issuer, disposalExecution.SHA256(), disposalCommand.SHA256())
+	exec(`INSERT INTO checkpoint_ordinary_cleanup_repairs(repair_id,cleanup_operation_id,generation,issuer_id,prior_execution_sha256,command_sha256) VALUES($1,$2,1,$3,$4,$5)`, transitiontest.OrdinaryCleanupRepairID, cleanupCommand.OperationID, issuer, cleanupExecution.SHA256(), cleanupCommand.SHA256())
 
 	// A completed cold recovery of the checkpoint. Its command and receipt
 	// are placeholders: every cold route binds the checkpoint's node before
@@ -247,6 +267,9 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"ordinary-recovery":               recovery.OperationID,
 		"ordinary-disposal":               disposalCommand.OperationID,
 		"ordinary-cleanup":                cleanupCommand.OperationID,
+		"ordinary-recovery-repair":        recoveryRepair.RepairID,
+		"ordinary-disposal-repair":        transitiontest.OrdinaryDisposalRepairID,
+		"ordinary-cleanup-repair":         transitiontest.OrdinaryCleanupRepairID,
 	} {
 		x.victim[name] = authzNodeValues{id, hash()}
 	}
