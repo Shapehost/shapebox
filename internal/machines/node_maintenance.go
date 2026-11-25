@@ -82,8 +82,9 @@ const (
 	// Firecracker/jailer. The node clears the guard by itself on its next
 	// heartbeat, and the held suspended machines resume normally.
 	HostStackChoiceRestore = "restore_sanctioned_host_stack"
-	// Cordon the node and stop its running machines (ordinary stop or
-	// same-host suspend); running machines are not affected by the guard.
+	// Cordon the node and stop its running machines. Suspension is refused
+	// while the guard refuses resumes (a new RAM checkpoint would be held
+	// too); running machines keep running.
 	HostStackChoiceDrain = "drain_node"
 	// Explicit checkpoint recovery (cold restart from the checkpoint's
 	// disks) or deletion of each affected machine. It discards the RAM state.
@@ -410,7 +411,12 @@ func assessNodeMaintenance(plan *NodeMaintenancePlan) {
 			m.Choices = append(m.Choices, ChoiceWait)
 		case m.ObservedState == "running" && m.RuntimeCurrent:
 			m.BlocksRuntimeDrain, m.BlocksUpgrade = true, true
-			m.Choices = append(m.Choices, ChoiceStop, ChoiceSuspendSameHost, ChoiceWait)
+			if stackRefusal != "" {
+				// CKP-22: suspension is refused on an unsanctioned stack.
+				m.Choices = append(m.Choices, ChoiceStop, ChoiceWait)
+			} else {
+				m.Choices = append(m.Choices, ChoiceStop, ChoiceSuspendSameHost, ChoiceWait)
+			}
 		case m.ObservedState == "running" || m.ObservedState == "pending" || m.ObservedState == "resuming":
 			// No current observation: the runtime may still execute on a
 			// partitioned host. Only fresh node evidence or verified

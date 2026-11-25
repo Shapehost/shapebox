@@ -42,7 +42,12 @@ after one was done without the procedure.
     admission and the prelaunch refusal probe with HTTP 409
     `{"error":"conflict","reason":"host_stack_changed"}` (or
     `host_stack_unverified`);
-  - the node agent itself refuses a resume before it asks for authority.
+  - the node agent itself refuses a resume before it asks for authority;
+  - the CP refuses a new suspension (user or idle) with the same 409, because
+    a RAM checkpoint captured on an unsanctioned stack would be held too and
+    would block the drain that re-qualification needs. Idle and max-runtime
+    suspension is deferred until the stack is sanctioned again; stop stays
+    available.
 
   Nothing durable changes: the machine stays `suspended`, and an admitted
   resume stays `resuming`. No refusal observation is recorded, so restoring
@@ -77,10 +82,17 @@ The command:
 3. verifies the pinned Firecracker/jailer files;
 4. observes the stack.
 
-With no baseline it writes one (`"status":"armed"`). If the baseline already
-equals the observed stack, it writes nothing (`"status":"unchanged"`). Arming
-needs no drain. A checkpoint captured on another stack is refused anyway by
-the generation binding and the helper's compatibility check.
+If the baseline already equals the observed stack, it writes nothing
+(`"status":"unchanged"`) and needs no drain. Every write, including the first
+one (`"status":"armed"`), first runs the installer's upgrade preflight on the
+runtime workspace and is refused while any suspended RAM checkpoint or
+undrained state remains. Before a baseline exists nothing records which stack
+captured a checkpoint: one captured before an unrecorded out-of-band change
+would be blessed by the new baseline, and its resume would then end
+`resume_refused` exactly as without the guard. Arm right after
+`service-apply`, while the node is still drained for the install, or drain it
+first (steps 1–2 below). The stack is observed again after the preflight and
+must be unchanged, or nothing is written.
 
 ## Doing a host package upgrade safely
 
@@ -121,12 +133,18 @@ held machines. Running machines are not affected. Choose one of these:
   only choice that keeps RAM state. A late-loaded microcode revision cannot be
   unloaded without a reboot, and a reboot strands RAM checkpoints anyway (see
   the reboot recovery contract).
-- `drain_node` stops or suspends running machines as in step 2 above. New
-  suspensions on the changed stack are held by the guard too.
+- `drain_node` stops running machines as in step 2 above. Suspension is
+  refused while the guard holds (a new RAM checkpoint on the changed stack
+  would be held too), so the plan offers only `stop` for running machines.
 - `cold_restart_affected_machines` handles each affected machine with its
   explicit checkpoint recovery (the cold restart from the checkpoint's disks,
   `explicit_checkpoint_recovery`), or deletes it. This discards the RAM state.
   Admission rechecks every precondition.
+  A machine whose resume was already admitted (`resuming`, plan choice
+  `wait`) gets no launch authority and no refusal probe while the guard
+  holds. Restoring the stack lets it continue. Otherwise its claimed attempt
+  is fenced with the existing `vmctl user checkpoint-resume-retire` before
+  any recovery. That path has not yet been exercised on a held node.
 - `requalify_host_stack` applies once the node is drained and
   `upgrade.allowed` is `true`. Run `vmctl node host-stack-sanction` to accept
   the new stack, as in step 5 above. It is refused while a RAM checkpoint

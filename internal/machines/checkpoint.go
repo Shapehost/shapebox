@@ -130,6 +130,14 @@ func (s *Store) suspendTx(ctx context.Context, tx *sql.Tx, actor, project, machi
 	if e != nil {
 		return empty, false, e
 	}
+	// CKP-22: no new RAM checkpoint on an unsanctioned host stack. It would
+	// be held by the guard at resume, and it would also block the drain that
+	// re-qualifying the stack requires, so only a restore of the old stack
+	// (where it is incompatible) or a cold restart could follow. Stop stays
+	// available.
+	if e = hostStackResumeAdmissible(ctx, tx, c.NodeID); e != nil {
+		return empty, false, e
+	}
 	if e = checkpointNetworkSource(ctx, tx, c); e != nil {
 		return empty, false, e
 	}

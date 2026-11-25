@@ -86,9 +86,12 @@ func (s *Store) reconcileIdleMachine(ctx context.Context, project, machine strin
 	if reason == "" {
 		return tx.Commit()
 	}
-	if _, _, e = s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID); errors.Is(e, ErrExecJobActive) {
+	var stack *HostStackRefusal
+	if _, _, e = s.suspendTx(ctx, tx, actor, project, machine, "idle-suspend:"+m.CurrentOperationID); errors.Is(e, ErrExecJobActive) || errors.As(e, &stack) {
 		// A running guest exec job defers idle and max-runtime suspension
-		// until it ends; its own runtime is bounded. Keep the scan rotation.
+		// until it ends; its own runtime is bounded. An unsanctioned host
+		// stack (CKP-22) defers it until the stack is restored or
+		// re-qualified. Keep the scan rotation.
 		return tx.Commit()
 	} else if e != nil {
 		return e

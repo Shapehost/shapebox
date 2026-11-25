@@ -70,8 +70,10 @@ func TestNodeMaintenanceHostStackAssessment(t *testing.T) {
 		expect("retryable", []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, reason})
 		expect("stranded", []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, reason, RefuseCheckpointIncompatible})
 		expect("resuming", []string{ChoiceWait}, []string{RefuseCheckpointInProgress, reason})
+		// A running machine keeps running but is not offered a suspension:
+		// a new RAM checkpoint on this stack would be held too.
+		expect("running", []string{ChoiceStop, ChoiceWait}, []string{})
 		// Other machines are not affected by the guard.
-		expect("running", []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}, []string{})
 		expect("discovering", []string{ChoiceWait}, []string{RefuseCheckpointInProgress})
 		expect("refused", []string{ChoiceExplicitRecovery, ChoiceWait}, []string{RefuseRAMCheckpointRelocation, RefuseRecoveryPending})
 		expect("stopped", []string{ChoiceSnapshotPublishRestore, ChoiceDelete, ChoiceWait}, []string{})

@@ -101,8 +101,36 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 	if sm.Checkpoint == nil || sm.Checkpoint.Stranded || !slices.Equal(sm.Refusals, []string{RefuseRAMCheckpointRelocation, hoststack.ReasonChanged}) || !slices.Equal(sm.Choices, []string{ChoiceExplicitRecovery, ChoiceDelete, ChoiceWait}) {
 		t.Fatal("held machine", sm)
 	}
-	if rm := planMachine(t, p, running.MachineID); !slices.Equal(rm.Choices, []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}) || len(rm.Refusals) != 0 {
-		t.Fatal("running machine affected", rm)
+	// A running machine keeps running; it may be stopped but not suspended,
+	// since a new RAM checkpoint on this stack would be held too.
+	if rm := planMachine(t, p, running.MachineID); !slices.Equal(rm.Choices, []string{ChoiceStop, ChoiceWait}) || len(rm.Refusals) != 0 {
+		t.Fatal("running machine choices", rm)
+	}
+	suspendRefused := func(step, reason string) {
+		t.Helper()
+		_, _, e := s.Suspend(ctx, "operator", execProject, running.MachineID, "suspend-"+step)
+		expectHostStackRefusal(t, e, reason)
+		var checkpoints, ops int
+		var desired, observed string
+		if e = db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM machine_checkpoints WHERE machine_id=$1),(SELECT count(*) FROM operations WHERE action='machine.suspend' AND idempotency_key=$2),m.desired_state,m.observed_state FROM machines m WHERE m.id=$1`, running.MachineID, "suspend-"+step).Scan(&checkpoints, &ops, &desired, &observed); e != nil || checkpoints != 0 || ops != 0 || desired != "running" || observed != "running" {
+			t.Fatal(step, "refused suspension changed state", checkpoints, ops, desired, observed, e)
+		}
+	}
+	suspendRefused("changed", hoststack.ReasonChanged)
+	// Idle suspension is deferred, not failed: the bounded page continues.
+	pr := terminalTestPrincipal(t, db, ctx, "operator")
+	if _, e = s.SetIdlePolicy(ctx, pr, execProject, running.MachineID, IdlePolicy{1, 60, 0}); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = db.ExecContext(ctx, `WITH interval_update AS (UPDATE machine_running_intervals SET accepted_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1) UPDATE machine_idle_policies SET last_activity_at=clock_timestamp()-interval '90 seconds' WHERE machine_id=$1`, running.MachineID); e != nil {
+		t.Fatal(e)
+	}
+	if e = s.ReconcileIdle(ctx); e != nil {
+		t.Fatal("idle reconcile failed on a held stack", e)
+	}
+	var idleCheckpoints int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM machine_checkpoints WHERE machine_id=$1`, running.MachineID).Scan(&idleCheckpoints); e != nil || idleCheckpoints != 0 {
+		t.Fatal("idle suspension on an unsanctioned stack", idleCheckpoints, e)
 	}
 	// The plan's JSON names the condition for operators.
 	raw, _ := json.Marshal(p)
@@ -116,6 +144,7 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 	_, _, e = s.Resume(ctx, "operator", execProject, c.MachineID, "resume-unverified")
 	expectHostStackRefusal(t, e, hoststack.ReasonUnverified)
 	unchanged("unverified")
+	suspendRefused("unverified", hoststack.ReasonUnverified)
 
 	// Restoring the sanctioned stack: the same machine resumes normally.
 	if e = hostStackHeartbeat(t, db, ctx, cert, sanctioned); e != nil {
@@ -123,6 +152,9 @@ func TestHostStackGuardRefusesResumeAndShowsInMaintenancePlan(t *testing.T) {
 	}
 	if p, e = s.NodeMaintenancePlan(ctx, "admin", "node-a"); e != nil || p.HostStack == nil || p.HostStack.ResumeRefusal != "" || len(p.HostStack.Choices) != 0 || !slices.Equal(planMachine(t, p, c.MachineID).Choices, []string{ChoiceResumeSameHostThenStop, ChoiceWait}) {
 		t.Fatal("sanctioned plan", p.HostStack, e)
+	}
+	if rm := planMachine(t, p, running.MachineID); !slices.Equal(rm.Choices, []string{ChoiceStop, ChoiceSuspendSameHost, ChoiceWait}) {
+		t.Fatal("sanctioned running machine choices", rm)
 	}
 	r, _, e := s.Resume(ctx, "operator", execProject, c.MachineID, "resume-sanctioned")
 	if e != nil {

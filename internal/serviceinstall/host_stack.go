@@ -19,14 +19,19 @@ import (
 // baseline the node agent compares every heartbeat against. It is the only
 // writer of the baseline.
 //
-// Arming a node that has no baseline, or confirming an unchanged one, needs
-// no drain: the generation binding and the helper's exact compatibility check
-// still refuse any checkpoint that does not match the stack. Replacing a
-// baseline (the stack changed, or the baseline is unreadable) runs the
+// Confirming an unchanged baseline writes nothing and needs no drain. Every
+// write (first arming, a changed stack, or an unreadable baseline) runs the
 // installer's own upgrade preflight first: it is refused while the runtime
 // workspace still holds a suspended RAM checkpoint or any undrained state, so
-// re-qualification never declares a stack sanctioned under a checkpoint that
-// was captured on another one. Nothing here deletes or alters a checkpoint.
+// the command never declares a stack sanctioned under a checkpoint that was
+// captured on another one. First arming is no exception: a checkpoint
+// captured on stack A before an unrecorded change to B would otherwise be
+// blessed by a B baseline, and its resume would again end in the generation
+// refusal and the refusal probe (resume_refused) the guard exists to avoid.
+// The stack is observed again after the drain check and must be unchanged;
+// a checkpoint captured after that check is captured on the recorded stack
+// (on a replacement the guard already refuses new suspensions). Nothing here
+// deletes or alters a checkpoint.
 
 // HostStackSanction is the command's receipt.
 type HostStackSanction struct {
@@ -87,10 +92,16 @@ func sanctionHostStack(ctx context.Context, path string, owner int, now time.Tim
 		r.SanctionedAt = existing.SanctionedAt
 		return r, nil
 	}
-	if status == sanctionReplaced {
-		if e = drained(ctx); e != nil {
-			return r, fmt.Errorf("host stack re-qualification refused: %w", e)
-		}
+	if e = drained(ctx); e != nil {
+		return r, fmt.Errorf("host stack sanction refused: %w", e)
+	}
+	// The stack the drain check covered is the one recorded.
+	again, e := observe(ctx)
+	if e != nil {
+		return r, fmt.Errorf("host stack observation: %w", e)
+	}
+	if again != current {
+		return r, errors.New("host stack changed during the sanction; nothing written")
 	}
 	b, e := hoststack.NewBaseline(current, now)
 	if e != nil {
