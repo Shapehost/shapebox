@@ -200,6 +200,16 @@ control plane's role) can still disable the trigger, as for the other
 qualification guards. As with every migration, an older control plane refuses
 to start against the version-72 schema (see "Rollback limits").
 
+Migration `0073` (certificate recovery ticket cancellation, register INS-08) adds a
+nullable `cancelled_at` column with an exclusivity CHECK and a finality
+trigger on `node_certificate_recoveries`, and the empty
+`node_certificate_recovery_cancellations` audit table. It changes no row and
+cancels nothing: outstanding tickets stay redeemable until they expire or are
+cancelled ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). An
+older control plane cannot start against the upgraded database. A restore of an
+older backup brings cancelled tickets back uncancelled; a fenced restore
+expires every outstanding ticket anyway.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

@@ -39,18 +39,18 @@ func TestQualificationUpdateGuardUpgradeFrom71(t *testing.T) {
 		return out
 	}
 	before := snapshot()
-	if e := Apply(ctx, db); e != nil {
+	plan := migrationPlan()
+	if e := apply(ctx, db, plan[:72]); e != nil {
 		t.Fatal("apply 0072", e)
 	}
 	if after := snapshot(); after != before {
 		t.Fatal("upgrade changed qualification rows")
 	}
 	var version, checksum string
-	if e := db.QueryRowContext(ctx, `SELECT (SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=72)`).Scan(&version, &checksum); e != nil || version != "72" || checksum != SHA256 {
+	if e := db.QueryRowContext(ctx, `SELECT (SELECT max(version)::text FROM schema_migrations),(SELECT sha256 FROM schema_migrations WHERE version=72)`).Scan(&version, &checksum); e != nil || version != "72" || checksum != Version72SHA256 {
 		t.Fatal("upgraded schema", version, checksum, e)
 	}
-	plan := migrationPlan()
-	if last := plan[len(plan)-1]; last.version != 72 || last.name != "qualification_update_guard" || last.checksum != SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationUpdateGuardSQL))) != SHA256 || plan[70].checksum != Version71SHA256 || Version != 72 {
+	if last := plan[71]; last.version != 72 || last.name != "qualification_update_guard" || last.checksum != Version72SHA256 || fmt.Sprintf("%x", sha256.Sum256([]byte(qualificationUpdateGuardSQL))) != Version72SHA256 || plan[70].checksum != Version71SHA256 || Version < 72 {
 		t.Fatal("plan entry or SHA256 constant does not match 0072")
 	}
 	if e := Apply(ctx, db); e != nil {
