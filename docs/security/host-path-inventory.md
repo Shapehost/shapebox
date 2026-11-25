@@ -186,7 +186,7 @@ by the readdir contract.
 | `guestexec`, `guestfile`, `guestexecjob`, `machines` `TestSEC16HostileComponentsRefused` | the command validators | every hostile identifier refused |
 | `internal/release` `TestSEC16HostileEntryPathsRefusedByExtract` | `Extract` with a trusted-key-signed manifest naming a hostile path | `ErrInvalid`; nothing created beside the destination |
 
-What is not exercised at run time is listed in [SEC-64](findings-register.md#sec-64).
+What is not exercised at run time is listed in [SEC-65](findings-register.md#sec-65).
 
 ## Limits of the analysis
 
