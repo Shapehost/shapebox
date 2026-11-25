@@ -24,7 +24,7 @@ func (h *runtimeHandler) serveRebootPrepared(w http.ResponseWriter, r *http.Requ
 		http.Error(w, "invalid recovery request", 400)
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, 2*hostruntime.MaxRebootContractBytes)
+	r.Body = http.MaxBytesReader(w, r.Body, hostruntime.MaxRebootAuthorityBytes)
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	var out any
@@ -62,7 +62,7 @@ func RuntimePrepareReboot(ctx context.Context, socket string, in hostruntime.Reb
 		return out, e
 	}
 	raw, e := json.Marshal(in)
-	if e != nil || len(raw) > 2*hostruntime.MaxRebootContractBytes {
+	if e != nil || len(raw) > hostruntime.MaxRebootAuthorityBytes {
 		return out, hostruntime.ErrInvalid
 	}
 	e = helperRequest(ctx, socket, 0, 125*time.Second, http.MethodPost, rebootPreparePath, bytes.NewReader(raw), &out)

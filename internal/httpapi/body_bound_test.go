@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
 // M7-03 request-body exhaustion guard. Every handler function in the control
@@ -21,12 +23,19 @@ import (
 // TestOversizedBodiesNeverReadPastBound proves the limits at runtime.
 const maxRequestBodyBound = 8 << 20
 
+// rebootRegistrationBodyBound is the one exception to maxRequestBodyBound
+// (CKP-19): the administrator reboot registration carries two 8 MiB contract
+// artifacts plus their envelope, and its handler reads it only after the
+// platform administrator check. Only decodeRebootRegistration may use it.
+const rebootRegistrationBodyBound = 2*hostruntime.MaxRebootContractBytes + hostruntime.MaxRebootEnvelopeBytes
+
 func TestEveryRequestBodyReadIsBounded(t *testing.T) {
 	type use struct {
 		file, fn string
 		limit    int64
 	}
 	var bounded []use
+	registrationExceptions := 0
 	for _, dir := range []string{".", filepath.Join("..", "previewgateway")} {
 		fset := token.NewFileSet()
 		entries, e := os.ReadDir(dir)
@@ -132,7 +141,11 @@ func TestEveryRequestBodyReadIsBounded(t *testing.T) {
 						return true
 					}
 					limit, ok := eval(call.Args[2])
-					if !ok || limit <= 0 || limit > maxRequestBodyBound {
+					exception := filepath.Base(fset.Position(fn.Pos()).Filename) == "reboot_retirement.go" && fn.Name.Name == "decodeRebootRegistration" && limit == rebootRegistrationBodyBound
+					if exception {
+						registrationExceptions++
+					}
+					if !ok || limit <= 0 || (limit > maxRequestBodyBound && !exception) {
 						t.Errorf("%s: MaxBytesReader limit is not a constant within %d bytes", where, maxRequestBodyBound)
 					}
 					if _, seen := wrapped[req.Name]; !seen {
@@ -188,6 +201,9 @@ func TestEveryRequestBodyReadIsBounded(t *testing.T) {
 				})
 			}
 		}
+	}
+	if registrationExceptions != 1 {
+		t.Fatalf("the reboot registration body bound exception is used %d times, want exactly once in decodeRebootRegistration", registrationExceptions)
 	}
 	sort.Slice(bounded, func(i, j int) bool { return bounded[i].file+bounded[i].fn < bounded[j].file+bounded[j].fn })
 	if len(bounded) < 5 {
