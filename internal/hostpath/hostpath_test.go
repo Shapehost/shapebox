@@ -87,7 +87,7 @@ func TestJoinStaysBelowRoot(t *testing.T) {
 }
 
 func TestSafePattern(t *testing.T) {
-	for _, ok := range []string{`^[0-9a-f]{32}$`, `^[a-f0-9]{64}$`, `^([0-9a-f]{32})\.json$`, `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, `^(?:intent|result)-[0-9]{1,10}$`} {
+	for _, ok := range []string{`^[0-9a-f]{32}$`, `^[a-f0-9]{64}$`, `^([0-9a-f]{32})\.json$`, `^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`, `^(?:intent|result)-[0-9]{1,10}$`, `^(?i)[0-9a-f]{32}$`} {
 		if err := hostpath.SafePattern(regexp.MustCompile(ok)); err != nil {
 			t.Errorf("SafePattern(%s) = %v", ok, err)
 		}
@@ -105,6 +105,9 @@ func TestSafePattern(t *testing.T) {
 		`^[a-z\\]{1,8}$`,         // backslash
 		`^[a-z]{1,200}x{1,100}$`, // longer than NAME_MAX
 		`^(?i)[a-z ]{1,8}$`,      // space
+		`^(?i)k{1,100}$`,         // folds to the Kelvin sign U+212A (#655 review)
+		`^(?i)xs{1,8}$`,          // folds to the long s U+017F
+		`^(?i)[0-9]{1,8}k$`,      // a folded literal after a class
 	} {
 		if err := hostpath.SafePattern(regexp.MustCompile(bad)); err == nil {
 			t.Errorf("SafePattern(%s) = nil, want refusal", bad)

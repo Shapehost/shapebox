@@ -173,9 +173,10 @@ func TestHostPathInventoryGuard(t *testing.T) {
 
 // TestHostPathGuardFlagsFixture shows the guard refuses what it must: an
 // unvalidated record field, a field checked only by a regexp that admits '/'
-// or "..", an unvalidated entry parameter, a link target and a field passed
-// through a helper; and accepts validated fields, equality to a validated
-// field, a checked parameter, readdir names and constants.
+// or "..", an unvalidated entry parameter, a link target, a field passed
+// through a helper and a field assigned to a helper's parameter after the
+// call; and accepts validated fields, equality to a validated field, a
+// checked parameter, readdir names and constants.
 func TestHostPathGuardFlagsFixture(t *testing.T) {
 	root := filepath.Join(repoRoot(t), "internal", "hostpath", "testdata", "guardfixture")
 	fixtureTables := inventoryTables{configTypes: map[string]string{"hostpath/testdata/guardfixture.Config": "fixture configuration"}}
@@ -200,7 +201,7 @@ func TestHostPathGuardFlagsFixture(t *testing.T) {
 			t.Errorf("%s: flagged=%v, want %v", name, flagged[name], bad)
 		}
 	}
-	if len(all) != 11 {
-		t.Errorf("fixture join functions = %d, want 11: %v", len(all), all)
+	if len(all) != 13 {
+		t.Errorf("fixture join functions = %d, want 13: %v", len(all), all)
 	}
 }

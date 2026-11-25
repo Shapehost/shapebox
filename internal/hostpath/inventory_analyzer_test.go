@@ -876,17 +876,19 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 	a.visiting[key] = true
 	defer delete(a.visiting, key)
 	before := a.cut
-	var out []leaf
-	// Parameters of the declared function: follow every static call site.
+	var out, paramLeaves []leaf
+	// Parameters of the declared function: follow every static call site,
+	// and (below) every assignment to the parameter inside the function, so
+	// `name = c.Name` after the call is not lost (#655 review).
 	sig := c.fn.obj.Type().(*types.Signature)
+	isParam := false
 	for i := 0; i < sig.Params().Len(); i++ {
 		if sig.Params().At(i) == v {
-			out = a.paramOrigins(c.fn, i, sig)
-			a.remember(key, before, out)
-			return out
+			paramLeaves, isParam = a.paramOrigins(c.fn, i, sig), true
+			break
 		}
 	}
-	if sig.Recv() == v {
+	if !isParam && sig.Recv() == v {
 		out = []leaf{{Cat: catU, Kind: "unresolved", Detail: "receiver " + v.Name()}}
 		a.remember(key, before, out)
 		return out
@@ -984,7 +986,7 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 		}
 		return true
 	})
-	if !found {
+	if !found && !isParam {
 		out = []leaf{{Cat: catU, Kind: "unresolved", Detail: "no assignment to " + v.Name()}}
 	}
 	// A directory entry name is validated when the function applies an
@@ -996,6 +998,7 @@ func (a *analysis) identOrigins(c ctx, x *ast.Ident) []leaf {
 			}
 		}
 	}
+	out = append(paramLeaves, out...)
 	a.remember(key, before, out)
 	return out
 }

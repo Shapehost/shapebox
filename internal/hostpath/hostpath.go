@@ -29,6 +29,7 @@ import (
 	"regexp"
 	"regexp/syntax"
 	"strings"
+	"unicode"
 )
 
 // MaxComponentBytes is NAME_MAX on Linux.
@@ -163,7 +164,13 @@ func maxLength(r *syntax.Regexp) (int, error) {
 	case syntax.OpLiteral:
 		n := 0
 		for _, c := range r.Rune {
-			n += len(string(c))
+			w := 0
+			for _, f := range literalRunes(c, r.Flags) {
+				if l := len(string(f)); l > w {
+					w = l
+				}
+			}
+			n += w
 		}
 		return n, nil
 	case syntax.OpCharClass, syntax.OpAnyChar, syntax.OpAnyCharNotNL:
@@ -204,6 +211,19 @@ func maxLength(r *syntax.Regexp) (int, error) {
 	return 0, fmt.Errorf("pattern has an unbounded or unsupported operator %v", r.Op)
 }
 
+// literalRunes is every rune a literal rune c matches: c itself and, for a
+// case-insensitive literal, its whole Unicode simple case-folding orbit
+// (regexp folds "k" to the Kelvin sign U+212A, not only to "K").
+func literalRunes(c rune, flags syntax.Flags) []rune {
+	out := []rune{c}
+	if flags&syntax.FoldCase != 0 {
+		for f := unicode.SimpleFold(c); f != c; f = unicode.SimpleFold(f) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 func safeRunes(r *syntax.Regexp) error {
 	bad := func(c rune) bool { return c < 0x21 || c > 0x7e || c == '/' || c == '\\' }
 	switch r.Op {
@@ -211,8 +231,10 @@ func safeRunes(r *syntax.Regexp) error {
 		return errors.New("pattern matches any character")
 	case syntax.OpLiteral:
 		for _, c := range r.Rune {
-			if bad(c) || r.Flags&syntax.FoldCase != 0 && (bad(c|0x20) || bad(c&^0x20)) {
-				return fmt.Errorf("pattern can match %q", c)
+			for _, f := range literalRunes(c, r.Flags) {
+				if bad(f) {
+					return fmt.Errorf("pattern can match %q", f)
+				}
 			}
 		}
 	case syntax.OpCharClass:

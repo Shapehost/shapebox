@@ -70,3 +70,19 @@ func goodHelper(dir, name string) string { return filepath.Join(dir, name) }
 func ThroughGoodHelper(cfg Config, c Command) string { return goodHelper(cfg.Root, c.ID) }
 
 func GoodConstant(cfg Config) string { return filepath.Join(cfg.Root, "state", "journal.json") }
+
+// A parameter reassigned inside the function keeps both origins: the call
+// site's constant and the assigned field (#655 review).
+func badReassigned(name string, c Command) string {
+	name = c.Name
+	return filepath.Join("/owned", name)
+}
+
+func ThroughBadReassigned(c Command) string { return badReassigned("safe", c) }
+
+func goodReassigned(name string, c Command) string {
+	name = c.ID
+	return filepath.Join("/owned", name)
+}
+
+func ThroughGoodReassigned(c Command) string { return goodReassigned("safe", c) }
