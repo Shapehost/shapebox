@@ -1,0 +1,642 @@
+# Damaged checkpoint recovery and operator disposal (design, CKP-10)
+
+Status: **Proposed.** Design only: this PR changes no code, migration, wire format or
+on-disk format. Several decisions belong to the human owner; §6 lists them, and every
+section that depends on one says so with **HUMAN**.
+
+Base: `codex/network-retention-integration` at `3a9bf087`. Every `path:line` citation is
+against that commit.
+
+Finding: [CKP-10](../security/findings-register.md#ckp-10), "Damaged checkpoints beyond
+same-inode corruption have no recovery path" (medium). Source:
+`docs/reports/m5-checkpoint-integrity-recovery-2026-11-15.md:21` and `:53`.
+
+## Summary
+
+Today exactly one damage class can be recovered: the memory or state file has a different
+digest, but it is still the original published inode, the root and data disks are intact,
+and the problem is found by a resume before it claims the checkpoint. That path runs a
+signed diagnosis, then an explicit abort, then a disk-only cold boot, then a typed damaged
+collection ([checkpoint-integrity-recovery.md](../checkpoint-integrity-recovery.md)).
+
+Everything else fails closed and stays held forever. That includes missing files,
+substituted inodes, changed metadata, read errors, damaged disks, checkpoints without
+publication provenance ("legacy"), any checkpoint after a host reboot, and damage found
+anywhere other than a pre-claim resume. Nothing is deleted, but the tenant's machine is
+stuck: every action is unavailable, and its compute, disk and checkpoint reservations are
+never released.
+
+This design proposes:
+
+1. **One read-only diagnosis** (§2.1). Under the lifecycle lock it classifies every
+   publication object and the source owner's retained disk pair. It produces a typed,
+   signed diagnosis that authorizes nothing by itself.
+2. **Per-class recovery** (§3). The tenant's main recovery is a **cold restart from an
+   authenticated disk pair**. The disks are authenticated by content: their SHA-256 must
+   equal the CP-pinned manifest's root and data digests. They can come from the source
+   owner's retained disks, which are a separate copy, or from the checkpoint copy. If no
+   authentic disk pair exists, the machine enters a tenant-visible **checkpoint lost**
+   state. From there the tenant can delete it or, if the human owner allows it, reset it.
+   **Re-capture** is rejected for every class: the RAM it would capture died when the
+   source exited.
+3. **Two disposal paths for the held bytes** (§3.3).
+   - Typed damaged collection, which extends the existing integrity collection to the
+     disk, missing and read-error classes and to delete, historical collection and
+     transition discovery.
+   - A new **operator disposal** for the classes that look like tampering (substituted
+     inode, invalid provenance) and for legacy checkpoints. It is a plan and then an
+     apply, bound to a digest, with a durable receipt.
+
+   A durable receipt decides every outcome, and nothing is removed while any live
+   attempt, transition, recovery or qualification refers to the checkpoint.
+4. **Reboot parity** (§3.4). The reboot inventory accepts a typed damaged member and an
+   integrity-marked collection receipt instead of refusing the whole owner. Old-boot cold
+   recovery is a separate, later slice that needs a human security review.
+
+## 1. Inventory of held classes
+
+### 1.1 Where damage is detected today
+
+The store has two verifiers:
+
+- `verifyLocked` (`internal/checkpoint/store.go:289-344`) is the ordinary, strict one.
+  Its callers are `Verify` (`store.go:366`), `ClaimResume`
+  (`internal/checkpoint/ownership.go:263`), `Retire` (`ownership.go:390`) and `Collect`
+  without integrity evidence (`internal/checkpoint/collection.go:254-260`). It reports
+  every problem as `ErrStore` or an I/O error, without a class.
+- `inspectDiskRecoveryLocked` (`internal/checkpoint/integrity.go:126-212`) is the
+  integrity inspector. It returns evidence only for the same-inode memory or state case,
+  and `ErrRecoveryRequired` for every other problem: "never infers corruption from failed
+  I/O or changed metadata" (`integrity.go:214`).
+
+A resume refusal probe first runs the integrity inspector. If that fails, it falls back to
+strict `Verify` through `checkpointPreclaimProof`, which then fails as well
+(`internal/hostruntime/checkpoint_abort_manager.go:121-136`, `:66-77`). In that case no
+refusal observation is produced. The node only sends refusal evidence after it has seen an
+actual failed helper inspection (`internal/nodeclient/checkpoint_refusal_probe.go:19-21`,
+`:69-75`). Without an observation, the CP cannot admit an abort
+(`internal/machines/checkpoint_prelaunch.go:202`).
+
+Integrity authority reaches cleanup **only through an abort**
+(`internal/hostruntime/checkpoint_integrity.go:7-15`). The cleanup executor therefore uses
+the strict `Retire`/`Collect` for every checkpoint that has no abort
+(`internal/hostruntime/checkpoint_cleanup_manager.go:366-391`).
+
+### 1.2 Damage classes
+
+The class names (D1–D8) are new and used only in this design.
+
+| Class | Trigger (code evidence) | Recovered today? |
+|---|---|---|
+| **D1** same-inode memory/state digest mismatch | Memory or state digest differs, while the original inode, size, mode, owner, link count and mtime are stable (`integrity.go:159-200`, `ValidFor` `:30-43`) | **Yes**, but only at a pre-claim resume. A delete, historical collection, transition or reboot that finds it is held (D8). |
+| **D2** disk or manifest digest mismatch | Root, data or manifest bytes differ from the manifest (`integrity.go:201-203`; `store.go:336-338`) | No |
+| **D3** missing, extra or replaced entry | The directory does not have exactly five entries, has an unknown name, or the directory identity differs from provenance (`integrity.go:141-157`; `store.go:307-316`) | No |
+| **D4** substituted inode or changed metadata | Stat differs from provenance: device, inode, size, mode, UID/GID or link count (`integrity.go:165-169`). Or mtime/size changed during the read, or the name now points to another inode (`:178-184`) | No |
+| **D5** read failure | `openStoreFile` or `io.CopyBuffer` returns an error such as EIO (`integrity.go:160-163`, `:175-177`; `store.go:326-335`). It cannot be told apart from a transient fault | No |
+| **D6** legacy, no publication provenance | `.provenance.json` is absent (`integrity.go:129-135`). Provenance is published only from store `40888a01` on, and is never backfilled (`integrity.go:260-261`) | No |
+| **D7** invalid provenance record | `.provenance.json` exists but does not validate or bind the pin (`integrity.go:95-97`) | No |
+| **D8** discovery outside a pre-claim resume | (a) Checkpoint delete: strict `Retire`/`Collect`, because there is no abort (`checkpoint_cleanup_manager.go:366-391`). (b) Historical collection: strict `Collect`. (c) Transition drain refuses an integrity receipt (`internal/hostruntime/checkpoint_transition_drain.go:156-159`). (d) After a reboot, see D9 | No, for any of D1–D7 |
+| **D9** old boot | Any checkpoint after a host reboot, intact or not. `ClaimResume` requires `current == m.Compatibility`, which includes `HostBootID` (`ownership.go:267`). The refusal probe requires the same host, boot and architecture (`internal/hostruntime/checkpoint_prelaunch.go:92-93`, `:103-105`). The reboot inventory refuses missing provenance, missing files, differing provenance and content mismatch (`internal/hostruntime/reboot_inventory_linux.go:935`, `:941`, `:948`, `:1072-1076`), and refuses an integrity-marked collection receipt (`internal/checkpoint/collection_snapshot.go:14`, `:31`; `internal/hostruntime/reboot_inventory_ordinary_cleanup_linux.go:424`) | Intact: reboot retirement plus collection with `--acknowledge-storage-loss` ([checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) §Commands, `AdmitRebootCollection`). Damaged: no. The whole owner's registration is refused |
+
+**Out of scope, with pointers.**
+
+- Uncertain launch: [CKP-25](../security/findings-register.md#ckp-25),
+  [checkpoint-cold-launch-recovery.md](../checkpoint-cold-launch-recovery.md) and
+  [checkpoint-cold-contained-recovery.md](../checkpoint-cold-contained-recovery.md).
+- Damage after a claim: dead-resume and ordinary-resume recovery.
+- Retired-attempt quarantine copies: [CKP-20](../security/findings-register.md#ckp-20).
+
+This design must not weaken any of them.
+
+### 1.3 What a held case retains
+
+| Layer | Retained (evidence) |
+|---|---|
+| Host files | The checkpoint directory `checkpoint-artifacts/<id>/` with its five objects, `.ownership.json` and `.provenance.json` (when present). The byte copy in `checkpoint-captures/<id>/`, which Publish copies from and only cleanup removes (`internal/hostruntime/checkpoint_backend_linux.go:136-148`; `internal/hostruntime/checkpoint_cleanup_files_linux.go:206-208`). The source owner's writable disks under `persistent-disks/<start-op>/`, whose device and inode are sealed in the persistent ownership record (`internal/hostruntime/persistent_ownership.go:48-49`; checked at capture, `checkpoint_backend_linux.go:206`). The node's durable resume intent. Quarantine copies of retired attempts, if any (CKP-20) |
+| CP rows | `machine_checkpoints` row in state `resuming` (or `cleaning`/`collecting` for D8). `checkpoint_resume_attempts` row without a receipt. `machine_reservations` with compute and disk unreleased, which `checkpointPrelaunchCurrent` requires (`internal/machines/checkpoint_prelaunch.go:31-37`). `machine_checkpoint_reservations` with the three-copy budget. Retry-copy holds, if any. The latest `checkpoint_resume_failures` cause (30-day retention, `internal/machines/checkpoint_resume_failure.go:15-24`) |
+| Reservations | None is released. Expiry never releases ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md) §Remaining gates) |
+
+### 1.4 What the tenant and the operator see today
+
+- **Tenant.** The machine shows desired `running` and observed `resuming`, which the CP
+  only allows while it waits (`internal/machines/checkpoint_prelaunch.go:27`). The web UI
+  falls through to "Waiting for a current running observation or confirmed clean stop.
+  Lifecycle actions are unavailable while state is pending or uncertain."
+  (`internal/httpapi/assets.go:110`). Delete is refused: `DeleteCheckpointMachine` accepts
+  only `stopped`, `suspended`, `resume_refused`, `recovery_required` or a cold row, and
+  refuses a checkpoint that is `resuming`, `cleaning` or `collecting`
+  (`internal/machines/checkpoint_cleanup.go:89-93`, `:119`). For D8(a), the tenant asked
+  for a delete and sees it never finish.
+- **Operator.** The node journal and the CP hold the typed CKP-12 cause, for example
+  stage `manager_store`, class `recovery_required`. It is "diagnostic evidence only … not
+  shown to tenants" (`internal/hostruntime/failure_cause.go:20-33`;
+  `internal/machines/checkpoint_resume_failure.go:26-31`). It names a stage and a class,
+  not which object is damaged or why. No operator action exists.
+
+## 2. Shared mechanisms
+
+### 2.1 Read-only damage diagnosis
+
+**`CheckpointDamageProbe` v1** (new) mirrors `CheckpointResumeRefusalProbe`
+(`internal/hostruntime/checkpoint_prelaunch.go:18-24`):
+
+- a CP-persisted challenge with a 30-second window and a domain-separated hash;
+- a new read-only grant scope, `linux_checkpoint_damage_probe`, bound to the node, the
+  generation and the checkpoint pin;
+- the probe names its **trigger**: `resume_preclaim`, `cleanup`, `historical_collect`,
+  `transition_drain` or `reboot_inventory`.
+
+Under the helper lifecycle lock, with the same lock order as claim, the helper produces
+**`CheckpointDamageDiagnosis` v1**:
+
+- **Per object.** For each of the five publication objects, plus `.provenance.json` and
+  `.ownership.json`, one `ObjectObservation`:
+  - `{name, state, expected, observed, errno}`, where `state` is one of `intact`,
+    `digest_mismatch`, `missing`, `substituted`, `metadata_changed`, `unreadable`
+    or `foreign`;
+  - `expected` comes from provenance when present, and otherwise from the manifest
+    (size and digest only);
+  - `observed` is `{device, inode, size, mode, uid, gid, links, mtime}` plus a content
+    digest after a complete bounded read with stable stats before and after, as
+    `integrity.go:164-184` already does.
+- **Directory.** The directory identity, and any extra names (bounded, at most 16, with
+  names hashed rather than echoed).
+- **Source disk pair.** For the source owner's `root.ext4` and `data.ext4`: device and
+  inode compared with the sealed `RootDisk`/`DataDisk` of the persistent ownership; a
+  regular file with one link and the owner UID and mode; and a full SHA-256 compared with
+  `manifest.Artifacts.Root`/`.Data`. Status is `matches`, `differs`, `missing` or
+  `unreadable`.
+- **Capture copy.** The same observation for `checkpoint-captures/<id>/`, recorded only.
+  It never serves as a recovery source, because no provenance binds its inodes.
+- **Context.** The ownership phase and revision, the source exit, the current
+  compatibility and `ObservedAt`.
+- **Class.** `Class`, derived deterministically from the observations by one function, in
+  this priority order: D7 > D4 > D6 > D3 > D5 > D2 > D1. Tampering signals win.
+
+The diagnosis can never authorize a claim, a launch, a removal or a release. It may run
+again: it is not single-use, and each run gets a new challenge. **A D5 is diagnosed at
+least twice** (proposed: 3 diagnoses at least 10 minutes apart, **HUMAN** for the
+numbers). It is classed as persistent only if every diagnosis reports `unreadable` for
+the same object and the same errno class. Until then the machine stays held.
+
+The CP stores each accepted diagnosis in `checkpoint_damage_diagnoses`, bounded at 64 KiB
+like the prelaunch DTOs (`checkpoint_prelaunch.go:14`). A diagnosis must match the
+current checkpoint pin, node and generation. It changes no hold.
+
+### 2.2 Damage fence (the abort equivalent)
+
+**`CheckpointDamageFenceCommand` v1** (new) embeds the latest accepted diagnosis and a
+fresh operation ID. The executor:
+
+1. re-runs the diagnosis under the lifecycle lock;
+2. requires the same class and the same per-object observations, except `ObservedAt`;
+3. requires ownership `source_exited` revision 1 (or `resume_retryable` with no current
+   `Resume`), no resume claim, and no launch marker (`checkpointUnlaunchedAbsent`, as in
+   `checkpoint_abort_manager.go:55`);
+4. publishes `persistent-checkpoints/<resume-op>.damage-fenced.json`.
+
+From then on, every Resume, cold recovery, transition admission and qualification that
+names this checkpoint refuses.
+
+The fence is a new file name in `persistent-checkpoints/`. A REV_S3 helper's projection
+reader refuses unknown names (`internal/hostruntime/checkpoint_projection.go:369-370`), so
+a downgraded helper fails closed instead of ignoring the fence. The CP moves the row to
+state `damage_fenced` and the machine to observed `checkpoint_damaged` (§4.2).
+
+For triggers other than `resume_preclaim`, the fence also binds the triggering operation,
+and the existing cleanup or collect command then carries the fence instead of an abort
+(§3.3).
+
+### 2.3 Authentic disk pair
+
+A disk pair is **authentic** only when both disks meet all of these conditions:
+
+- the disk is a regular file with link count 1, the expected owner and mode, and
+  `size == manifest.Artifacts.<disk>.Bytes`;
+- its full SHA-256, read under a pinned FD with stable stats before and after, equals the
+  manifest's digest;
+- the manifest itself equals the CP-pinned `ManifestSHA256`.
+
+Two candidates exist, tried in this order:
+
+1. **The source owner's retained pair.** Its identity must also equal the sealed
+   ownership identity. It is preferred because it is an independent object from the
+   damaged checkpoint directory.
+2. **The checkpoint copy's root and data.** Only for D1, D2 (when only memory, state or
+   the manifest file differs), D3 (when root and data are present and intact) and D5
+   (when root and data are readable). With provenance, the identity must also equal the
+   provenance inode. Without it (D6), content alone authenticates.
+
+This is the same trust root the existing cold recovery uses, a signed manifest digest, but
+applied to a named candidate instead of only the checkpoint copy. A content match proves
+the bytes are exactly the crash-consistent disks captured at suspend. It proves nothing
+about the RAM, which is lost in every class.
+
+## 3. Recovery per class
+
+### 3.1 The options
+
+| Option | Meaning | Used for |
+|---|---|---|
+| Cold restart from the last good disk | The existing cold recovery ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md)), driven by the damage fence instead of an abort, and sourced from the authentic pair of §2.3. A fresh owner, assignment and workspace; generation + 1; RAM and processes lost; crash-consistent disks; the tenant gives an explicit acknowledgment | Default for the tenant's machine whenever an authentic pair exists |
+| Re-capture | A fresh checkpoint of the original runtime | **Rejected for every class.** Every held class is found after the source exit (ownership `source_exited`), so the RAM it would capture no longer exists. After a cold restart the tenant can suspend the new incarnation normally, but only once lifecycle parity for v6 cold-recovered machines lands ([checkpoint-cold-recovery.md](../checkpoint-cold-recovery.md): "CP rejects subsequent Start and Suspend") |
+| Checkpoint lost with machine reset | Tenant-visible `checkpoint_lost`. The tenant either deletes the machine, or resets it to fresh template disks with an explicit acknowledgment that disk data is lost (**HUMAN**: whether reset is offered at all) | Only when no authentic pair exists |
+| Operator disposal | A platform operator removes held bytes that no typed tenant path can prove, using a plan and an apply (§5) | Tamper-signal classes and legacy checkpoints, after the tenant's choice |
+
+### 3.2 Choice per class
+
+Each class has two independent answers: what happens to the tenant's **machine**, and how
+the held **bytes and holds** are released.
+
+| Class | Machine | Bytes and holds | Why |
+|---|---|---|---|
+| D1, found at a pre-claim resume | Unchanged: existing abort and cold recovery | Unchanged: `CollectDamaged` | Already accepted. Kept byte-for-byte |
+| D1, found by D8 triggers | Cold restart from the checkpoint pair, via the damage fence | Typed damaged collection (§3.3) carrying the fence instead of an abort | Same evidence as today, but reachable from delete, historical collection and transition. Removes the only reason D1 is held outside resume |
+| D2 disk or manifest mismatch | **Cold restart from the source owner's pair** if it `matches`. Otherwise **checkpoint lost** | Typed damaged collection, removing only provenance-bound inodes | The source pair is a separate, sealed object. A content match proves it is exactly the captured disk, so no disk data is lost. A damaged checkpoint disk with a good source disk is the most likely real-world case (bit rot in one copy) |
+| D3 missing or extra entry | Cold restart from the first authentic pair (§2.3). Otherwise checkpoint lost | Typed damaged collection for provenance-bound survivors. An extra entry (`foreign`) is never removed by the typed path: the checkpoint escalates to operator disposal for that name only | Missing bytes cannot be harmful, and content proves what survives. A foreign name is unexplained and needs a human |
+| D4 substituted inode or changed metadata | Cold restart **only from the source owner's pair** (never from the checkpoint directory). Otherwise checkpoint lost | **Operator disposal**, with the plan bound to the currently observed inodes. Plus a security event (**HUMAN**: incident process) | A changed identity under the store's `0700` directory means something other than the store wrote there. The tenant's data path does not depend on that directory, but deleting it should be a human decision, after any forensic hold |
+| D5 persistent read failure | Cold restart from an authentic pair, once D5 is persistent (§2.1). Otherwise held | Typed damaged collection. An unreadable object is removed only by name and inode under a durable intent, never by its content | A media error cannot be resolved by retrying forever. Deleting an unreadable file is safe if its identity is bound, but its content can never be verified, so the receipt marks it `unverified_removed` |
+| D6 legacy, no provenance | Cold restart from an authentic pair (content authenticates). Otherwise checkpoint lost | **Operator disposal** | The typed collector relies on publication inodes to prove what it removes, and provenance is never backfilled (`integrity.go:260-261`). An operator-attested plan of the current inodes is the only honest substitute. These checkpoints predate `40888a01` and are expected only on lab roots |
+| D7 invalid provenance | As D4 | As D4 | A corrupt provenance record is either media damage or tampering, and cannot be told apart. Treat it as the stronger signal |
+| D9 old boot, intact | Interim: unchanged (reboot retirement plus collection, storage lost). Later slice S6b: **cold restart from the authentic pair on the new boot**. The pair is authenticated by content. The old-boot fence comes from reboot retirement | Reboot storage collection (0063) | The disks survive a reboot, so throwing them away is unnecessary data loss. Relaxing the same-boot rule is a security decision (**HUMAN**) and must fit the [multi-generation contract](multi-generation-reboot-contract.md) |
+| D9 old boot, damaged member (D1–D7) | As the member's class, after reboot retirement | The reboot inventory accepts a typed `damaged_checkpoint` node bound to a fresh diagnosis (S6a), plus the D1 integrity receipt. Collection then proceeds per class (typed, or operator for D4, D6 and D7) | Today one damaged checkpoint blocks registration of its whole owner, including the tenant's intact data disk |
+
+### 3.3 Typed damaged collection (extension of the existing path)
+
+`collectWithIntegrityAndDisposals` (`internal/checkpoint/collection.go:231`) gets a second
+evidence form, **`DamageEvidence`**. The current `Integrity *DiskRecoveryEvidence` v1
+stays unchanged: `sameIntegrity`, the receipt bytes and `ValidFor` are untouched.
+`DamageEvidence` binds the diagnosis hash, the fence hash and, per object, the identity
+that may be removed:
+
+- A provenance-bound object is removed only when its identity matches provenance.
+- A `missing` object is accepted as absent only under the already-durable collection
+  intent. This is the rule from the quarantine disposal: "Missing recorded objects are
+  accepted only under that exact already-durable disposal intent"
+  ([checkpoint-quarantine-disposal-design.md](../checkpoint-quarantine-disposal-design.md)
+  §Durable mutation).
+- An `unreadable` object is removed by its identity only, and the receipt marks it.
+- `foreign` and `substituted` objects are never removed here. Their presence refuses
+  typed collection and routes the checkpoint to operator disposal.
+
+The receipt is a **distinct integrity-marked collection receipt**, as for D1. It never
+claims the original hashes still match (`checkpoint-integrity-recovery.md`, "must not
+claim all original execution hashes still match").
+
+`CheckpointCleanupCommand` and `CheckpointCollectCommand` get an optional `DamageFence`
+binding, used where `Abort` supplies integrity today (`checkpoint_integrity.go:7-15`).
+Scope rule: as today, damage authority covers exactly the checkpoint named by the fence.
+Every other graph member keeps strict verification
+(`docs/reports/m5-checkpoint-integrity-recovery-2026-11-15.md:10`).
+
+Holds are released by the existing receipt paths only: cleanup, collection, cold
+disposal, and the resume-disposal and copy-release accounting. There is no new release
+path for typed collection.
+
+### 3.4 Reboot inventory parity (D9)
+
+- **S6a.** `ValidateCollectionSnapshot` (`internal/checkpoint/collection_snapshot.go:14`,
+  `:31`) and the ordinary-cleanup binder
+  (`reboot_inventory_ordinary_cleanup_linux.go:424`) accept an integrity-marked or
+  damage-marked receipt, but only when it equals the receipt the CP accepted. A damaged
+  un-collected member becomes a typed `damaged_checkpoint` graph node, bound to a fresh
+  diagnosis taken under the registration's helper session. Its bytes are excluded from
+  any typed release unless the per-class path proves them. Every other refusal reason at
+  `reboot_inventory_linux.go:935-948` stays.
+- **S6b**, old-boot cold recovery. This needs its own execution authorization and
+  disk-retention contract, as `checkpoint-reboot-retirement.md` §Commands already
+  requires ("A planned future cold recovery would need its own execution authorization
+  and disk-retention contract"). It is not designed in detail here. See the §6 questions.
+
+## 4. Tenant and operator surface
+
+### 4.1 Actions
+
+| Actor | Action (proposed name) | Precondition |
+|---|---|---|
+| Node (automatic) | `refusal-probe` failure → `damage-probe` → `damage-observed` | An actual failed helper inspection, as today |
+| Project writer | `checkpoint-damage-fence` (`vmctl checkpoint-damage-fence`) | Accepted diagnosis; machine `resuming` or a stuck D8 operation |
+| Project writer | `checkpoint-cold-recover --source=owner-disks\|checkpoint-disks --acknowledge-process-loss` | Fence complete; the diagnosis shows the named source is authentic |
+| Project writer | `checkpoint-delete` | Fence complete. Runs the typed damaged collection, or stops at `awaiting_operator_disposal` for D4, D6 and D7 |
+| Project writer | `checkpoint-reset --acknowledge-disk-loss` (**HUMAN**: offered at all?) | `checkpoint_lost` |
+| Platform operator | `checkpoint-damage-dispose plan` / `apply` (§5) | §5.1 |
+
+### 4.2 States
+
+These are additive values of `machines.observed_state`. Today the CHECK constraint is
+extended per migration, for example `migrations/0037_checkpoint_prelaunch.sql:3`.
+
+- `checkpoint_damaged`: fenced. The UI shows a class-level reason and the cold-recover
+  and delete actions.
+- `checkpoint_lost`: no authentic pair exists. Delete, and optionally reset, are offered.
+- `awaiting_operator_disposal`: the tenant has deleted or recovered, but the bytes wait
+  for an operator. The machine is billed **HUMAN**-defined (proposed: it is not charged
+  to the tenant's quota once the tenant's own data path is closed. The operator's hold is
+  charged to a platform account instead. This needs the accounting split in S5).
+
+A REV_S3 web UI and CLI show unknown states through the default branch with no actions
+(`internal/httpapi/assets.go:110`), which fails closed.
+
+### 4.3 Tenant notification
+
+- A `machine.checkpoint_damaged` operation event in the tenant's project.
+- Its class-level reason is one of `artifact_damaged`, `artifact_missing`,
+  `artifact_unreadable`, `legacy_checkpoint`, `integrity_suspect` or
+  `old_boot_checkpoint`. It never carries host paths, inode numbers, errno text or the
+  CKP-12 message.
+- It says whether disk data is preserved (an authentic pair exists) or lost.
+- When an operator applies a disposal that touches the tenant's checkpoint, a second
+  event `machine.checkpoint_disposed` carries the receipt hash and time.
+
+**HUMAN** decides whether data loss is visible to the tenant at all. The proposed
+default is yes, always, and §6 Q1 states the alternative.
+
+## 5. Safety rules for the new destructive operator action
+
+Operator disposal is the only new action that deletes bytes no typed tenant path can
+prove. It follows the product's grant and receipt pattern: CP admission, a signed
+short-lived grant, a helper executor, and a durable receipt before any release. It does
+not follow the lab purge scripts. Its plan and apply shape matches the reviewed M5 purge
+and teardown tools (plan hash → receipt hash).
+
+### 5.1 Preconditions (all rechecked at plan, at grant and under the helper lock at apply)
+
+1. The actor is a platform administrator (the existing `admin()` check,
+   `internal/machines/checkpoint_transition_preparation.go:40`) with a bounded reason
+   text. They hold no membership of the tenant project for this action: it is an
+   operator path, and it shows up in the cross-node and cross-project matrix as such.
+2. The checkpoint row is `damage_fenced` with an accepted fence receipt, and its class is
+   D4, D6 or D7, or it is a D3 with a `foreign` name. An operator plan cannot target an
+   intact, D1, D2 or D5 checkpoint: those have typed tenant paths.
+3. The tenant's machine has left the checkpoint. Either a cold recovery receipt exists
+   whose source pair is **not** inside the disposal set, or a tenant delete has been
+   admitted and reached `awaiting_operator_disposal`. An operator never removes the last
+   authentic disk pair of a machine the tenant has not released.
+4. **No live reference** to this checkpoint, its owner or its disks:
+   - no `checkpoint_resume_attempts` without a receipt;
+   - no pending cold recovery, launch recovery or contained recovery row;
+   - no transition row in a non-terminal state;
+   - no qualification run or lane bound to the owner generation;
+   - no ordinary-resume recovery or repair;
+   - no unreleased snapshot-restore or publication-restore reference (the CKP-49 lesson);
+   - no file transfer;
+   - no reboot registration, retirement or collection in flight.
+
+   These are the same busy sets the reboot collection uses (`rebootCollectionBusy`, `internal/machines/reboot_collection.go:153`), plus
+   the damage-specific ones.
+5. The node is current and qualified, and its helper session matches. There is no
+   maintenance mode that forbids mutation.
+
+### 5.2 Two steps: plan, then apply, bound to a digest
+
+**Plan** (read-only; scope `linux_checkpoint_damage_dispose_plan`):
+
+- The helper inventories, under the lifecycle lock, exactly the objects the diagnosis
+  named: device, inode, size, mode, UID/GID, links, mtime and ctime, plus the content
+  digest, or `unreadable` with an errno class.
+- It returns `CheckpointOperatorDisposalPlan` v1: the objects to remove, the objects
+  explicitly retained (manifest copy, ownership journal, receipts, and the source pair if
+  it is still a candidate), the CP holds it would release, and `PlanSHA256`
+  (domain-separated).
+- The plan expires after a short window (proposed 15 minutes, **HUMAN**). The CP stores
+  it immutably.
+
+**Approve** (**HUMAN**: whether this is required): a second platform administrator,
+different from the planner, approves the exact `PlanSHA256`. With a one-person rule, the
+planner's own apply is the approval.
+
+**Apply** (scope `linux_checkpoint_damage_dispose`, at most 30 s as the other mutation
+grants):
+
+1. The command names `PlanSHA256`.
+2. The helper re-inventories and requires byte-identical observations. Any change refuses
+   and needs a new plan.
+3. It publishes and fsyncs an immutable disposal intent binding the plan before the first
+   unlink.
+4. It removes leaves before parents, by pinned parent FD and identity, never recursively
+   and never by pattern. It writes a tombstone per removal.
+5. Replay after a crash uses the intent and tombstones, never inference from absence. This
+   is the rule from [checkpoint-quarantine-disposal-design.md](../checkpoint-quarantine-disposal-design.md).
+6. It publishes the receipt after the parent fsync.
+
+A lost response is handled by exactly one lookup in the same delivery (the CKP-100
+pattern, `internal/nodeclient/lost_response.go`). The CP checks the grant at the
+receipt's `CompletedAt`.
+
+### 5.3 Audit evidence
+
+The CP keeps immutable rows: diagnosis, fence command and receipt, plan, approvals
+(actor, time, reason), every grant issued (at most 16 per disposal, as in the resume
+disposal), and the receipt. All of them stay queryable by operators for the retention
+period (**HUMAN**).
+
+The receipt binds:
+
+- the plan hash;
+- per object, the prior identity and digest (or `unverified_removed`), plus its tombstone;
+- the retained set;
+- the released hold IDs and amounts;
+- the completion time.
+
+The evidence contains hashes and identities only. It contains no tenant bytes, no paths
+outside the owner root, no grant secrets and no CKP-12 messages.
+
+### 5.4 Never deleted automatically
+
+- Nothing is removed on expiry, timeout, retry exhaustion, reboot or a missing receipt.
+  Diagnosis and fencing never remove anything.
+- The source owner's disk pair and the checkpoint copy's root and data stay until the
+  tenant has chosen cold restart, delete or reset. An authentic pair is never deleted
+  while the machine could still use it.
+- The operator path never removes anything not named in an applied plan. That includes
+  names, inodes or objects that appeared after the plan.
+- Other checkpoints, owners, attempts and quarantine copies are not removed (CKP-20 keeps
+  its own path), and neither are the manifest, ownership journal, provenance,
+  `.damage-fenced.json` and every receipt. These records are the history successors are
+  authenticated against.
+- D4 and D7 bytes are moved to a root-only forensic hold instead of being unlinked, if
+  the human owner sets a forensic retention (§6 Q4). They are unlinked only by a second
+  plan and apply after that period.
+
+### 5.5 Rollback limits
+
+- Diagnosis, fence and plan are free to abandon. A fence is permanent for that resume
+  attempt, as an abort is today, but it removes nothing.
+- A cold restart cannot be undone into a warm resume. The original checkpoint stays
+  retained and charged until its collection or disposal.
+- An unlink cannot be rolled back. The apply is the point of no return, and a partial
+  apply can only continue forward under the same intent.
+- CP rows are never rewritten. A wrong release is corrected by a new compensating
+  record, never by editing a receipt.
+- A downgrade to REV_S3 after a fence or intent is written makes the helper's projection
+  refuse (§2.2). Recovery then needs the newer helper.
+
+## 6. Open questions for the human owner
+
+1. **Tenant visibility of data loss.** Should the tenant always see `checkpoint_damaged`
+   and `checkpoint_lost` with a class-level reason (proposed), or a generic
+   `recovery_required` without a reason? Should a tenant be told when an operator
+   disposes of their checkpoint bytes (proposed: yes, with the receipt hash)?
+2. **Reset.** Should `checkpoint-reset` (fresh template disks, disk data lost) be offered
+   at all, or is delete the only exit from `checkpoint_lost`?
+3. **Two-person rule.** Does operator disposal need a second, distinct platform
+   administrator to approve the exact plan hash (proposed: yes for D4 and D7, no for D6
+   legacy), or is one person enough for every class?
+4. **Retention periods.**
+   - (a) Minimum time a fenced damaged checkpoint is kept before typed collection or
+     disposal may run (proposed: none for typed, 7 days for operator).
+   - (b) Forensic hold for D4 and D7 bytes (proposed: 30 days, then a second
+     plan and apply).
+   - (c) Plan expiry (proposed: 15 minutes).
+   - (d) Retention of diagnoses, plans and receipts (proposed: for the life of the
+     machine row, and at least 1 year).
+   - (e) D5 persistence (proposed: 3 diagnoses at least 10 minutes apart).
+5. **Security process.** Should D4 or D7 (a substituted inode or invalid provenance) open
+   a security incident and put the node into maintenance mode until reviewed?
+6. **Old-boot cold recovery (S6b).** May an authentic disk pair from a pre-reboot
+   checkpoint boot a fresh owner on the new boot? This relaxes the same-boot binding of
+   cold recovery. It needs a security review against the
+   [multi-generation contract](multi-generation-reboot-contract.md) §9.
+7. **Quota while awaiting an operator.** Is a checkpoint in
+   `awaiting_operator_disposal` charged to the tenant's quota or to a platform account?
+8. **Source owner pair as a recovery source.** Is a content match against the manifest
+   (§2.3) sufficient authentication for the source owner's disks, given that their only
+   other binding is the sealed inode identity from launch time? The alternative is to
+   require an additional disk-seal digest at source exit, which needs a new on-disk
+   record and so applies only to new checkpoints.
+
+## 7. Rollout
+
+### 7.1 Migrations
+
+One migration, at the **next free number at implementation time**. That number is `0075`
+at this base, but CKP-20 and CKP-22 PRs in flight may claim it; the implementer must
+re-check `migrations/` immediately before merge, as #437 and #601 did. It adds:
+
+- `checkpoint_damage_diagnoses`: append-only, bounded JSON, keyed by challenge;
+- `checkpoint_damage_fences`: one per resume attempt or triggering operation, with
+  command and receipt;
+- `checkpoint_operator_disposals`, `checkpoint_operator_disposal_approvals`,
+  `checkpoint_operator_disposal_grants` and `checkpoint_operator_disposal_receipts`;
+- additive values for `machines.observed_state` (`checkpoint_damaged`, `checkpoint_lost`,
+  `awaiting_operator_disposal`) and `machine_checkpoints.state` (`damage_fenced`);
+- update-guard triggers that keep receipts and plans immutable, matching
+  0049, 0063 and 0067.
+
+The S6a reboot changes and the reset (S7) may need a second migration. Each slice states
+its own.
+
+### 7.2 Wire and on-disk compatibility (REV_S3)
+
+- Every new DTO is a new type. `DiskRecoveryEvidence` v1,
+  `CheckpointResumeRefusalResult`, `CheckpointAbortCommand` and `CollectionReceipt` v1
+  bytes stay unchanged.
+- New fields on existing commands (`DamageFence` on cleanup and collect) are optional and
+  `omitempty`. A REV_S3 strict decoder refuses them, so an old helper refuses the command
+  and the case stays held. That is fail-closed and needs no special path. This is pinned
+  with `internal/revs3frozen` tests, as the renewal-smoke design did.
+- New node routes on a REV_S3 CP get 404 or 403 `invalid_origin`, which the node logs as
+  `unsupported` and drops, the CKP-12 pattern
+  (`internal/nodeclient/checkpoint_resume_failure.go:59-81`). Nothing advances.
+- The new on-disk fence and intent names make a REV_S3 projection refuse
+  (`checkpoint_projection.go:369-370`), which is fail-closed on downgrade.
+- The new observed states are unknown strings to REV_S3 UIs and CLIs, which offer no
+  actions for them (§4.2).
+
+### 7.3 Slices
+
+Each slice is its own PR with an independent review. Steps S3 and later need the §6
+decisions they depend on.
+
+| Slice | Content | Depends on (§6) |
+|---|---|---|
+| S0 | Test-only damage injector on a real store (per class: flip byte, unlink, replace inode, chmod/chown, link, EIO via a device-mapper or FUSE error target on lab root, delete provenance, corrupt provenance), plus the class-derivation function and DTOs that refuse everything new | none |
+| S1 | Read-only diagnosis: helper probe, node delivery, CP record, operator read. No state change | none |
+| S2 | Damage fence (host and CP), states `checkpoint_damaged` and `checkpoint_lost`, tenant event | Q1 |
+| S3 | Cold restart from an authentic pair (source owner pair, then checkpoint pair), driven by the fence | Q8 |
+| S4 | Typed damaged collection for D1 (D8 triggers), D2, D3 and D5, through cleanup and collect, plus transition-drain acceptance | Q4a, Q4e |
+| S5 | Operator disposal: plan, approve and apply, forensic hold, accounting split | Q3, Q4, Q5, Q7 |
+| S6a | Reboot inventory: accept integrity-marked or damage-marked receipts and the typed `damaged_checkpoint` node | none beyond S4/S5 |
+| S6b | Old-boot cold recovery | Q6 (security review) |
+| S7 | `checkpoint-reset` | Q2 |
+
+### 7.4 Test plan per slice
+
+Every slice runs real PostgreSQL tests on the lab host and Linux-root store and executor
+tests in the guarded lab-host Docker runner. Native macOS skips earn no credit.
+
+**Fault matrix.** The rows are class × discovery trigger × boundary.
+
+- **Classes:** D1–D7, plus intact as the control, and D9 for S6.
+- **Triggers:** resume pre-claim, cleanup, historical collect, transition drain and
+  reboot inventory.
+- **Crash or race boundaries:**
+  - before the fence;
+  - after the fence before the CP receipt;
+  - for cold restart: after the clone intent, and after the clone but before launch;
+  - for collection and disposal: after the intent before the first unlink, between
+    unlinks, after the last unlink before the receipt, after the receipt before CP
+    completion, and a lost response (exactly one lookup);
+  - grant expiry between receipt and response;
+  - a concurrent ordinary Resume, cold recovery, delete, second diagnosis, and reboot
+    registration;
+  - damage that changes between plan and apply (refuse, new plan).
+
+Every row asserts:
+
+- no claim or launch from a damaged directory;
+- no removal outside the bound set;
+- holds released exactly once, and only at the terminal receipt;
+- a replay equals the original receipt;
+- REV_S3-shaped requests are refused.
+
+S0 generates the corpus; each later slice states which rows it turns from "held" into
+"recovered" and keeps the rest asserting "held".
+
+**Cross-node and cross-project authz matrix.** Extend
+`internal/httpapi/authz_node_matrix_integration_test.go` and `authz_matrix_integration_test.go`
+with every new route. Requirements:
+
+- Node B cannot probe, fence, plan or apply for node A's checkpoint, even with a valid
+  certificate and a guessed operation ID.
+- A project writer in project Y cannot act on project X.
+- A project writer cannot reach operator plan, approve or apply.
+- A platform administrator cannot approve their own plan when the two-person rule is on.
+- A stale, expired or wrong-scope grant is refused at the helper.
+- A node-supplied replay marker is refused (the CKP-100 rule).
+
+The matrix must reach every new route through real records, not stubs (the #590 lesson).
+
+**Mutation.** Each slice names its mutants, and an independent reviewer must see each one
+killed by a named test. At least these:
+
+- the class priority order;
+- `matches` vs `differs` on the source pair;
+- identity vs content in the authentic-pair check;
+- fence presence in Resume, cold recovery and transition admission;
+- the missing-object-only-under-intent rule;
+- foreign-name refusal in typed collection;
+- plan re-inventory equality;
+- the approver ≠ planner check;
+- the live-reference busy set (each member removed singly);
+- exactly-once release;
+- the receipt grant check at `CompletedAt`;
+- the REV_S3 projection refusal on the new file names.
+
+## 8. Relation to existing designs
+
+- [checkpoint-integrity-recovery.md](../checkpoint-integrity-recovery.md): D1 at a
+  pre-claim resume is kept byte-for-byte. This design widens the triggers and classes
+  without a generic skip-verification switch, which that document forbids.
+- [checkpoint-quarantine-disposal-design.md](../checkpoint-quarantine-disposal-design.md)
+  and [checkpoint-cold-disposal.md](../checkpoint-cold-disposal.md): the same rules apply.
+  The durable intent comes before the first unlink, removal is by identity, missing
+  objects are accepted only under the intent, and only the terminal receipt releases
+  anything.
+- [checkpoint-reboot-retirement.md](../checkpoint-reboot-retirement.md) and
+  [multi-generation-reboot-contract.md](multi-generation-reboot-contract.md): S6a only
+  widens what the inventory accepts, bound to receipts. S6b is a new execution authority
+  and waits for the security review.
+- [reboot-deleted-owner-registration.md](../reboot-deleted-owner-registration.md)
+  (CKP-99) and [CKP-20](../security/findings-register.md#ckp-20): separate paths. The
+  operator disposal here does not cover retired-attempt quarantine copies.
