@@ -337,7 +337,8 @@ func (h *Handler) machineRequest(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor string) bool {
 	path := r.URL.Path
 	ticketCancel := strings.HasPrefix(path, "/v1/node-enrollments/") && strings.HasSuffix(path, "/cancel")
-	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !ticketCancel && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
+	recoveryCancel := isRecoveryCancelPath(path)
+	if path != "/v1/node-enrollments" && path != "/v1/nodes" && !ticketCancel && !recoveryCancel && !(strings.HasPrefix(path, "/v1/nodes/") && (strings.HasSuffix(path, "/revoke") || strings.HasSuffix(path, "/certificate-recovery"))) {
 		return false
 	}
 	if h.enrollment == nil {
@@ -393,6 +394,21 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			response["reserved_node_id"] = ticket.ReservedNodeID
 		}
 		writeJSON(w, 200, response)
+	case recoveryCancel && r.Method == http.MethodPost:
+		// /v1/nodes/{node}/certificate-recoveries/{id}/cancel (INS-08).
+		parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+		var input struct {
+			Reason string `json:"reason"`
+		}
+		if !decode(w, r, &input) {
+			return true
+		}
+		cancelled, err := h.enrollment.CancelCertificateRecovery(r.Context(), actor, parts[0], parts[2], input.Reason)
+		if err != nil {
+			nodeError(w, err)
+			return true
+		}
+		writeJSON(w, 200, cancelled)
 	case ticketCancel && r.Method == http.MethodPost:
 		parts := strings.Split(strings.TrimPrefix(path, "/v1/node-enrollments/"), "/")
 		if len(parts) != 2 || parts[0] == "" || parts[1] != "cancel" {
@@ -459,6 +475,18 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 	}
 	return true
 }
+
+// isRecoveryCancelPath reports whether path is
+// /v1/nodes/{node}/certificate-recoveries/{id}/cancel with non-empty segments.
+// The identifiers are validated by the store, after the administrator check.
+func isRecoveryCancelPath(path string) bool {
+	if !strings.HasPrefix(path, "/v1/nodes/") {
+		return false
+	}
+	parts := strings.Split(strings.TrimPrefix(path, "/v1/nodes/"), "/")
+	return len(parts) == 4 && parts[0] != "" && parts[1] == "certificate-recoveries" && parts[2] != "" && parts[3] == "cancel"
+}
+
 func nodeError(w http.ResponseWriter, err error) {
 	var revoked *enrollment.RevokedError
 	switch {
@@ -480,6 +508,9 @@ func nodeError(w http.ResponseWriter, err error) {
 		failure(w, 409, "qualification_history_full")
 	case errors.Is(err, enrollment.ErrQualificationRateLimited):
 		failure(w, 409, "qualification_rate_limited")
+	case errors.Is(err, enrollment.ErrRecoveryRedeemed):
+		// Typed: cancellation cannot undo a redemption; revoke the node.
+		failure(w, 409, "recovery_redeemed")
 	case errors.Is(err, enrollment.ErrStaleSequence):
 		failure(w, 409, "stale_sequence")
 	case errors.Is(err, enrollment.ErrConflict):

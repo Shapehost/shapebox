@@ -107,3 +107,35 @@ func (c *Client) CancelEnrollment(ctx context.Context, ticket, reason string) (j
 	}
 	return raw, nil
 }
+
+// CancelCertificateRecovery cancels an unconsumed expired-certificate recovery
+// ticket of node. Repeating it with the same reason returns the original audit
+// record with "replayed":true. ticket_state is "pending" or "expired".
+func (c *Client) CancelCertificateRecovery(ctx context.Context, node, ticket, reason string) (json.RawMessage, error) {
+	if !recoveryNode.MatchString(node) {
+		return nil, errors.New("invalid node ID")
+	}
+	if !recoveryNode.MatchString(ticket) {
+		return nil, errors.New("invalid certificate recovery ticket ID")
+	}
+	switch reason {
+	case "issuance_reply_lost", "withdrawn", "compromised":
+	default:
+		return nil, errors.New("reason must be issuance_reply_lost, withdrawn or compromised")
+	}
+	body, _ := json.Marshal(map[string]string{"reason": reason})
+	raw, _, e := c.request(ctx, "/v1/nodes/"+node+"/certificate-recoveries/"+ticket+"/cancel", "POST", body, true)
+	if e != nil {
+		return nil, e
+	}
+	var record struct {
+		RecoveryID  string `json:"recovery_id"`
+		NodeID      string `json:"node_id"`
+		Reason      string `json:"reason"`
+		TicketState string `json:"ticket_state"`
+	}
+	if json.Unmarshal(raw, &record) != nil || record.RecoveryID != ticket || record.NodeID != node || record.Reason != reason || (record.TicketState != "pending" && record.TicketState != "expired") {
+		return nil, errors.New("invalid cancellation response")
+	}
+	return raw, nil
+}

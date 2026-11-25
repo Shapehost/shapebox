@@ -9,8 +9,8 @@ Status: DRAFT. Source: [node enrollment](../node-enrollment-setup.md),
 Every command below that takes `--origin --ca-file --state-dir` uses an
 authenticated administrator CLI profile (`vmctl user login`). Most mutations take
 a stable `--request NAME`. Keep it so you can replay the same request exactly.
-`node-revoke` and `enrollment-ticket-cancel` are idempotent on the server and take
-no `--request`.
+`node-revoke`, `enrollment-ticket-cancel` and `certificate-recovery-cancel` are
+idempotent on the server and take no `--request`.
 
 ## Enrollment
 
@@ -58,8 +58,42 @@ same reason returns the original record with `"replayed": true`. A different
 reason is a `409 conflict`, and so is cancelling a ticket that was already
 redeemed: revoke the node instead. An unknown ticket is `409 unavailable`.
 Expired, unredeemed tickets can still be cancelled for the record. There is no
-un-cancel. Expired-certificate recovery tickets cannot be cancelled
-([known gaps](known-gaps.md#install)).
+un-cancel. Expired-certificate recovery tickets have their own cancel
+([below](#cancelling-a-certificate-recovery-ticket)).
+
+### Cancelling a certificate recovery ticket
+
+```sh
+vmctl user certificate-recovery-cancel --origin ORIGIN --ca-file CA --state-dir PROFILE \
+  --node NODE_ID --ticket TICKET_ID --reason issuance_reply_lost|withdrawn|compromised
+```
+
+An outstanding [expired-certificate recovery](../node-certificate-recovery.md)
+ticket can be cancelled by any platform administrator
+(`POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` with
+`{"reason":…}`, exact Origin and CSRF). Use it when the issuance reply was lost
+(`vmctl user certificate-recovery-ticket` then names the ticket), when the
+recovery is abandoned, or when the ticket file may have leaked. The historical
+recovery server accepts the same call.
+
+- A cancelled ticket can never be redeemed. The node's redemption answers
+  `403 unauthorized`, as for an expired ticket, and the CA never signs for it.
+  Cancellation and redemption lock the node row and then the ticket row, and
+  the database keeps them exclusive, so exactly one wins a race. Issue a fresh
+  ticket (new `--request`) to recover the node afterwards.
+- The node and ticket must match. An unknown node, an unknown or malformed
+  ticket ID and another node's ticket all answer the same `403 unauthorized`,
+  so the call tells nothing about tickets of other nodes.
+- The response is the audit record
+  (`node_certificate_recovery_cancellations`: ticket, node, administrator,
+  reason, time, never the token or its hash). `ticket_state` is `pending` (the
+  ticket was live) or `expired` (it was already unusable; cancelled for the
+  record). Repeating the call with the same reason returns the original record
+  with `"replayed": true`. A different reason is `409 conflict`.
+- A redeemed ticket is `409 recovery_redeemed`: the replacement certificate is
+  already installed. Revoke the node if it must not be trusted.
+- A revoked node's outstanding tickets can still be cancelled for the record.
+  There is no un-cancel.
 
 ### Inventory
 

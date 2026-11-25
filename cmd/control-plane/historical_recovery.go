@@ -86,6 +86,11 @@ func historicalRecoveryAllowed(r *http.Request) bool {
 	if len(parts) == 5 && parts[0] == "" && parts[1] == "v1" && parts[2] == "nodes" && recoveryObjectID.MatchString(parts[3]) && parts[4] == "certificate-recovery" {
 		return r.Method == http.MethodPost
 	}
+	// Cancelling a recovery ticket this server issued (INS-08) only removes
+	// authority.
+	if len(parts) == 7 && parts[0] == "" && parts[1] == "v1" && parts[2] == "nodes" && recoveryObjectID.MatchString(parts[3]) && parts[4] == "certificate-recoveries" && recoveryObjectID.MatchString(parts[5]) && parts[6] == "cancel" {
+		return r.Method == http.MethodPost
+	}
 	if len(parts) < 5 || parts[0] != "" || parts[1] != "v1" || parts[2] != "projects" || !recoveryProjectID.MatchString(parts[3]) {
 		return false
 	}
