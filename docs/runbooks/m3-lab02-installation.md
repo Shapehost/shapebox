@@ -121,7 +121,11 @@ document's public key is re-derived from the CP execution key with
    - the foreign user and its owner on a second project.
 
    Generate passwords locally into `0600` files.
-5. Issue `vmctl user enrollment-ticket --pool lab --ttl-seconds 600`. Upload the
+5. Issue the ticket into a new `0600` file in the operator directory, with the
+   administrator connection flags (`--origin`, `--ca-file`, `--state-dir`):
+   `vmctl user enrollment-ticket --pool lab --request <NAME> --ttl-seconds 600 --output <OPERATOR-DIR>/node.ticket`.
+   `--request` and `--output` are required; without them the command refuses and
+   writes no ticket. Keep `reserved_node_id` from standard output. Upload the
    ticket to a new root `0600` file and run `node-prepare` (no boot enablement).
    Then run `vmctl node service-plan --config /etc/agents-cloud-input/services.json --output /etc/agents-cloud-input/service-plan.json`.
    Review the plan and confirm `enable_service: false`, then run

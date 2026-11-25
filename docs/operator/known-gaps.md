@@ -33,7 +33,6 @@ record.
 | --- | --- |
 | The shipped control-plane unit (`share/systemd/agents-cloud-control-plane.service`) is installed by hand: no command copies the binary, configuration or unit, and no installer journal or replay covers them. The unit has only static checks: source tests, plus `systemd-analyze verify` (no warnings) and `systemd-analyze security` (exposure 1.4) with Debian 13's systemd, not Ubuntu 24.04's. It has not been started on an installed host. | `packaging/systemd/`, [install](install.md#control-plane-service-unit) |
 | The node `agents-cloud` account (UID/GID 61002) must be provisioned by hand. The installer only verifies it. The control-plane `agents-cloud-cp` account has a shipped `sysusers.d` file, but nothing applies it. | `internal/serviceinstall/account.go`, `packaging/sysusers.d/` |
-| Expired-certificate recovery tickets cannot be cancelled (enrollment tickets can). They expire after at most 600 seconds. | `internal/enrollment/certificate_recovery.go` |
 | Fresh persistent-install workflow qualification is pending, and native amd64 runtime is unqualified. | [linux-user-workflow](../runbooks/linux-user-workflow.md), tracker M1-03 |
 
 ## Upgrade and maintenance
@@ -99,3 +98,4 @@ with unit and PostgreSQL tests, not installed-host evidence.
 | Enrollment tickets could not be cancelled. | `vmctl user enrollment-ticket-cancel`, `POST /v1/node-enrollments/{id}/cancel` ([nodes](nodes.md#cancelling-a-ticket)). |
 | Node inventory failed above 1,000 nodes. | Cursor pagination: `GET /v1/nodes?limit=N&after=ID`, and `vmctl user nodes` follows it ([nodes](nodes.md#inventory)). |
 | Node revocation had no `vmctl` subcommand. | `vmctl user node-revoke --node ID --confirm ID` ([nodes](nodes.md#revocation)). |
+| Expired-certificate recovery tickets could not be cancelled (register INS-08). | `vmctl user certificate-recovery-cancel`, `POST /v1/nodes/{node}/certificate-recoveries/{id}/cancel` ([nodes](nodes.md#cancelling-a-certificate-recovery-ticket)). |

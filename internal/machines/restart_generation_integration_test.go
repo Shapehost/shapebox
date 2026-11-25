@@ -5,6 +5,7 @@ package machines
 import (
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"testing"
 	"time"
@@ -20,9 +21,12 @@ import (
 // re-check of the prior receipt's smoke evidence (prior_smoke_fails is
 // allowed on both), and a prior generation that differs in more than the
 // delegated cgroup inode (boot, helper, artifacts, preflight policy, ...) is
-// refused on both.
+// refused on both. historical_pending adds a newer pending challenge of the
+// prior generation, which restart must not read. (Until 0072 this case
+// un-accepted the prior row by UPDATE; an admitted generation can no longer
+// lose its accepted row, live or compacted.)
 func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
-	for _, kind := range []string{"inode_only", "prior_smoke_fails", "boot", "helper", "profile", "artifacts", "policy", "workspace", "device", "historical_unaccepted", "current_not_ready", "stop_incomplete"} {
+	for _, kind := range []string{"inode_only", "prior_smoke_fails", "boot", "helper", "profile", "artifacts", "policy", "workspace", "device", "historical_pending", "current_not_ready", "stop_incomplete"} {
 		for _, compacted := range []bool{false, true} {
 			kind, compacted := kind, compacted
 			mode := "live"
@@ -40,6 +44,9 @@ func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
 					t.Fatal(e)
 				}
 				prior := restartReceiptFixture(t)
+				// The prior generation is the node's next accepted challenge,
+				// whose receipt names it.
+				prior.OperationID = strings.Repeat("c", 32)
 				var manifest []byte
 				if e = db.QueryRowContext(ctx, `SELECT manifest FROM node_artifact_policies WHERE id=$1`, policy).Scan(&manifest); e != nil {
 					t.Fatal(e)
@@ -54,25 +61,21 @@ func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
 				if !prior.ValidQualificationEvidence() {
 					t.Fatal("invalid original qualification")
 				}
-				if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=$2::jsonb,receipt_sha256=$3 WHERE node_id='node-a'`, prior.GenerationSHA256, string(oldRaw), oldDigest); e != nil {
-					t.Fatal(e)
-				}
-				if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, prior.GenerationSHA256); e != nil {
-					t.Fatal(e)
-				}
+				storedRaw, storedDigest := oldRaw, oldDigest
 				if kind == "prior_smoke_fails" {
 					// The stored prior receipt fails today's smoke predicate;
 					// its host generation still passes.
 					failing := prior
 					failing.Evidence.CleanupVerified = false
 					failing.Evidence.SeccompMode = 0
-					failingRaw, failingDigest := sealRestartReceipt(t, &failing)
+					storedRaw, storedDigest = sealRestartReceipt(t, &failing)
 					if failing.ValidQualificationEvidence() || !failing.HostGeneration.ValidQualificationGeneration() {
 						t.Fatal("smoke-failing prior fixture")
 					}
-					if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=$1::jsonb,receipt_sha256=$2 WHERE node_id='node-a'`, string(failingRaw), failingDigest); e != nil {
-						t.Fatal(e)
-					}
+				}
+				requalify(t, ctx, db, "node-a", qualificationtest.Requalification{ID: prior.OperationID, Generation: `$2`, Receipt: `$3::jsonb`, ReceiptSHA256: `$4`, Args: []any{prior.GenerationSHA256, string(storedRaw), storedDigest}})
+				if _, e = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, prior.GenerationSHA256); e != nil {
+					t.Fatal(e)
 				}
 				template := admissionTemplate(t, s, ctx, policy)
 				machine, _, e := s.Create(ctx, "operator", "project", "initial", template.ID)
@@ -132,7 +135,10 @@ func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
 				}
 				// The old receipt is intentionally expired and retired; only the current
 				// receipt grants Ready. Historical evidence cannot renew old authority.
-				if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET accepted_at=clock_timestamp()-interval '2 minutes',valid_until=clock_timestamp()-interval '1 minute',retired_at=clock_timestamp(),retirement_key=repeat('e',32) WHERE node_id='node-a'`); e != nil {
+				// 16 minutes pass (the 15-minute validity ends a minute ago),
+				// then the old rows are retired as RetireQualification does.
+				ageQualifications(t, ctx, db, 16*time.Minute, `node_id='node-a'`)
+				if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET retired_at=clock_timestamp(),retirement_key=repeat('e',32) WHERE node_id='node-a'`); e != nil {
 					t.Fatal(e)
 				}
 				if _, e = db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,'node-a',$1,2,$2,$3,$4::jsonb,clock_timestamp(),clock_timestamp()+interval '15 minutes')`, next.OperationID, next.GenerationSHA256, nextDigest, string(nextRaw)); e != nil {
@@ -141,8 +147,10 @@ func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
 				if _, e = db.ExecContext(ctx, `UPDATE nodes SET qualification_id=$1,qualification_epoch=2,reported_generation=$2,qualification_valid_until=clock_timestamp()+interval '15 minutes' WHERE id='node-a'`, next.OperationID, next.GenerationSHA256); e != nil {
 					t.Fatal(e)
 				}
-				if kind == "historical_unaccepted" {
-					if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET accepted_at=NULL,valid_until=NULL,receipt=NULL,receipt_sha256=NULL WHERE id=$1`, prior.OperationID); e != nil {
+				if kind == "historical_pending" {
+					// A newer challenge of the prior generation, never
+					// accepted: it sorts first in accepted_at DESC.
+					if _, e = db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256) VALUES(repeat('d',32),'node-a',repeat('d',32),1,$1)`, prior.GenerationSHA256); e != nil {
 						t.Fatal(e)
 					}
 				}
@@ -155,7 +163,8 @@ func TestColdRestartAfterOnlyDelegatedCgroupInodeReplacement(t *testing.T) {
 					compactQualificationForTest(t, ctx, db, prior.OperationID, 8*24*time.Hour)
 				}
 				restarted, replay, e := s.Start(ctx, "operator", "project", machine.ID, "requalified-start")
-				if kind != "inode_only" && kind != "prior_smoke_fails" {
+				if kind != "inode_only" && kind != "prior_smoke_fails" && kind != "historical_pending" {
+
 					expected := ErrNoCapacity
 					if kind == "stop_incomplete" {
 						expected = ErrConflict

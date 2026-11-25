@@ -27,7 +27,7 @@ func (s *Store) AuthorizeCheckpointTransitionOwnershipObservation(ctx context.Co
 	defer tx.Rollback()
 	var checkpointID string
 	if e = tx.QueryRowContext(ctx, `SELECT a.checkpoint_id FROM checkpoint_transition_owner_observations o JOIN checkpoint_resume_attempts a ON a.operation_id=o.resume_operation_id WHERE o.challenge_id=$1`, challenge).Scan(&checkpointID); e != nil {
-		return q, grant, e
+		return q, grant, nodeRecord(e)
 	}
 	cp, e := checkpointNode(ctx, tx, leaf, checkpointID)
 	if e != nil {

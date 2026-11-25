@@ -29,9 +29,7 @@ import (
 func compactQualificationForTest(t *testing.T, ctx context.Context, db *sql.DB, id string, age time.Duration) {
 	t.Helper()
 	if age > 0 {
-		if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=issued_at-$2::double precision*interval '1 second',expires_at=expires_at-$2::double precision*interval '1 second',accepted_at=accepted_at-$2::double precision*interval '1 second',valid_until=valid_until-$2::double precision*interval '1 second',retired_at=retired_at-$2::double precision*interval '1 second' WHERE id=$1`, id, age.Seconds()); e != nil {
-			t.Fatal(e)
-		}
+		ageQualifications(t, ctx, db, age, `id=$2`, id)
 	}
 	tx, e := db.BeginTx(ctx, nil)
 	if e != nil {
@@ -69,9 +67,10 @@ func TestRestartPriorGenerationReadOrder(t *testing.T) {
 			s, db, ctx, _ := admissionFixture(t)
 			_ = s
 			prior := restartReceiptFixture(t)
-			prior.OperationID = strings.Repeat("a", 32)
+			prior.OperationID = strings.Repeat("c", 32)
 			raw, digest := sealRestartReceipt(t, &prior)
-			if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=$2::jsonb,receipt_sha256=$3,issued_at=issued_at-interval '3 days',expires_at=expires_at-interval '3 days',accepted_at=accepted_at-interval '3 days',valid_until=valid_until-interval '3 days' WHERE id=$4`, prior.GenerationSHA256, string(raw), digest, prior.OperationID); e != nil {
+			// The prior generation's row, accepted three days ago.
+			if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until) VALUES($4,'node-a',$4,1,$1,clock_timestamp()-interval '3 days',clock_timestamp()-interval '3 days'+interval '5 minutes',$3,$2::jsonb,clock_timestamp()-interval '3 days'+interval '16 seconds',clock_timestamp()-interval '3 days'+interval '15 minutes 16 seconds')`, prior.GenerationSHA256, string(raw), digest, prior.OperationID); e != nil {
 				t.Fatal(e)
 			}
 			// A current row so the prior one may leave.
@@ -126,7 +125,10 @@ func TestTransitionDeliveryAfterSourceCompaction(t *testing.T) {
 	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, cert, prep.ID, ev.SHA256()); e != nil {
 		t.Fatal(e)
 	}
-	source := strings.Repeat("a", 32)
+	var source string
+	if e = db.QueryRowContext(ctx, `SELECT id FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2 AND accepted_at IS NOT NULL`, ev.NodeID, ev.SourceNodeGenerationSHA256).Scan(&source); e != nil {
+		t.Fatal("source qualification", e)
+	}
 	compactQualificationForTest(t, ctx, db, source, 2*24*time.Hour)
 	var ledger bool
 	sourceRaw, _ := json.Marshal(ev.Source.Qualification)
@@ -261,9 +263,7 @@ func (a *anchorSimulation) renew() {
 
 func (a *anchorSimulation) age(d time.Duration) {
 	a.t.Helper()
-	if _, e := a.db.ExecContext(a.ctx, `UPDATE node_qualifications SET issued_at=issued_at-$1::double precision*interval '1 second',expires_at=expires_at-$1::double precision*interval '1 second',accepted_at=accepted_at-$1::double precision*interval '1 second',valid_until=valid_until-$1::double precision*interval '1 second',retired_at=retired_at-$1::double precision*interval '1 second' WHERE node_id='node-a' AND id<>repeat('a',32)`, d.Seconds()); e != nil {
-		a.t.Fatal(e)
-	}
+	ageQualifications(a.t, a.ctx, a.db, d, `node_id='node-a' AND id<>repeat('a',32)`)
 }
 
 // check runs every historical reader against the oracle, right after an

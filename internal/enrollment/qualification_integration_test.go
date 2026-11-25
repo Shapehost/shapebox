@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"strings"
 	"sync"
 	"testing"
@@ -189,9 +190,8 @@ func TestQualificationRejectsIncompleteAndWrongNode(t *testing.T) {
 	if _, e = s.AcceptQualification(ctx, otherCert, qualificationReceipt(q)); !errors.Is(e, ErrUnavailable) {
 		t.Fatal("cross-node receipt", e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET issued_at=clock_timestamp()-interval '6 minutes',expires_at=clock_timestamp()-interval '1 minute' WHERE id=$1`, q.ID); e != nil {
-		t.Fatal(e)
-	}
+	// Six minutes pass: the pending challenge has expired.
+	ageQualifications(t, ctx, db, 6*time.Minute, `id=$2`, q.ID)
 	if _, e = s.AcceptQualification(ctx, cert, qualificationReceipt(q)); !errors.Is(e, ErrUnavailable) {
 		t.Fatal("expired challenge accepted", e)
 	}
@@ -258,9 +258,8 @@ func TestLegacyQualificationIsNotCurrentAfterPolicyUpgrade(t *testing.T) {
 	if _, e = s.AcceptQualification(ctx, cert, qualificationReceipt(q)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{host_generation,preflight_policy_sha256}' WHERE id=$1`, q.ID); e != nil {
-		t.Fatal(e)
-	}
+	// A historical receipt accepted before the preflight policy binding.
+	requalify(t, ctx, db, identity.NodeID, qualificationtest.Requalification{Receipt: `q.receipt #- '{host_generation,preflight_policy_sha256}'`})
 	nodes, e := s.List(ctx, "admin")
 	if e != nil || nodes[0].LinuxSmokeCurrent {
 		t.Fatal("historical unbound receipt remained current", e)
@@ -290,9 +289,9 @@ func TestUnqualifiedStorageCannotRemainCurrent(t *testing.T) {
 	if _, e = s.AcceptQualification(ctx, cert, qualificationReceipt(q)); e != nil {
 		t.Fatal(e)
 	}
-	if _, e = db.ExecContext(ctx, `UPDATE node_qualifications SET receipt=receipt #- '{evidence,storage}' WHERE id=$1`, q.ID); e != nil {
-		t.Fatal(e)
-	}
+	// A historical receipt accepted before storage evidence was required.
+	requalify(t, ctx, db, identity.NodeID, qualificationtest.Requalification{Receipt: `q.receipt #- '{evidence,storage}'`})
+
 	nodes, e := s.List(ctx, "admin")
 	if e != nil || nodes[0].LinuxSmokeCurrent {
 		t.Fatal("legacy storage remained current", e)

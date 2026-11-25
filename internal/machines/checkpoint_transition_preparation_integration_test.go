@@ -13,6 +13,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/qualificationtest"
 	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 	"github.com/ccycv/agents-cloud/internal/runtimeprofile"
 	"strings"
@@ -105,9 +106,8 @@ func newTransitionSource(t *testing.T, largeFleet bool) transitionSource {
 	g := hostruntime.HostGeneration{Version: 1, BootID: "01234567-89ab-cdef-0123-456789abcdee", MachineIDHash: h, Architecture: "amd64", Kernel: "6.8", CPUIdentitySHA256: h, HelperSHA256: strings.Repeat("1", 64), ProfileSHA256: h, WorkspaceDevice: 1, WorkspaceInode: 2, FilesystemType: 1, CgroupDevice: 1, CgroupInode: 3, PreflightPolicySHA256: h, RuntimeProfile: &shape, RuntimeProfileSHA256: shape.SHA256(), ResourceEnvelope: &envelope, Artifacts: &hostruntime.RuntimeArtifacts{Architecture: "amd64", Helper: strings.Repeat("1", 64), Firecracker: strings.Repeat("2", 64), Jailer: strings.Repeat("3", 64), Kernel: strings.Repeat("4", 64), RootFS: strings.Repeat("5", 64), DataDisk: strings.Repeat("6", 64)}}
 	sourceRaw, _ := json.Marshal(g)
 	sourceSHA := transitionTestHash(g)
-	if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=$1,receipt=jsonb_set(receipt,'{host_generation}',$2::jsonb) WHERE node_id='node-a'`, sourceSHA, string(sourceRaw)); e != nil {
-		t.Fatal("bind source qualification preimage", e)
-	}
+	requalify(t, ctx, db, "node-a", qualificationtest.Requalification{Generation: `$2`, Receipt: `jsonb_set(q.receipt,'{host_generation}',$3::jsonb)`, Args: []any{sourceSHA, string(sourceRaw)}})
+
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$1 WHERE id='node-a'`, sourceSHA); e != nil {
 		t.Fatal("bind reported source generation", e)
 	}
@@ -251,6 +251,19 @@ func TestCheckpointTransitionPreparationAuthorityAndNoAdmission(t *testing.T) {
 	changed.Target.ProvenanceSHA256 = strings.Repeat("a", 64)
 	if _, _, e = s.PrepareCheckpointTransition(ctx, "admin", execProject, c.MachineID, "prepare", p.PolicyID, artifact, changed); !errors.Is(e, ErrConflict) {
 		t.Fatal("changed key", e)
+	}
+	// Another node's valid certificate naming this preparation gets exactly
+	// the unknown-identifier refusal, and accepts nothing (SEC-61, SEC-05).
+	other := crossNodeCert(t, db, ctx)
+	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, other, r.ID, ev.SHA256()); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("other node's preparation", e)
+	}
+	if _, e = s.AcceptCheckpointTransitionPreparation(ctx, other, strings.Repeat("e", 32), ev.SHA256()); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("unknown preparation", e)
+	}
+	var acceptances int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM checkpoint_transition_preparation_acceptances WHERE preparation_id=$1`, r.ID).Scan(&acceptances); e != nil || acceptances != 0 {
+		t.Fatal("another node's refusal accepted the preparation", acceptances, e)
 	}
 	accepted, e := s.AcceptCheckpointTransitionPreparation(ctx, cert, r.ID, ev.SHA256())
 	if e != nil || accepted.AcceptedAt == nil {

@@ -18,8 +18,8 @@ import (
 // CASCADE path, the ledger's own trigger included. They do not hold against
 // a superuser's session_replication_role=replica, against the tables' owner
 // (ALTER TABLE ... DISABLE TRIGGER; the control plane's role owns them because
-// it applies the migrations), or against an UPDATE of node_qualifications,
-// which no migration guards: those subtests pin the documented boundary.
+// it applies the migrations): those subtests pin the documented boundary.
+// Since 0072 an UPDATE that un-accepts an anchor is refused too.
 func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 	db, ctx := testDatabase(t)
 	if e := Apply(ctx, db); e != nil {
@@ -99,12 +99,13 @@ func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 		if e := run(ledger(10), tombstone(10)); e != nil {
 			t.Fatal("legitimate compaction", e)
 		}
-		// id(11) gets a jsonb-equal copy of id(10)'s pair, so its ledger
-		// insert conflicts with id(10)'s row on the primary key.
-		if _, e := db.ExecContext(ctx, `UPDATE node_qualifications SET generation_sha256=(SELECT generation_sha256 FROM node_qualification_anchors WHERE challenge_id=$1),receipt=jsonb_set(receipt,'{host_generation}',(SELECT host_generation FROM node_qualification_anchors WHERE challenge_id=$1)) WHERE id=$2`, id(10), id(11)); e != nil {
+		// A new accepted row, built from id(11) with a jsonb-equal copy of
+		// id(10)'s pair, so its ledger insert conflicts with id(10)'s row on
+		// the primary key (0072 refuses moving id(11) itself to that pair).
+		if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until) SELECT md5('pair10'),q.node_id,md5('pair10-key'),q.epoch,a.generation_sha256,q.issued_at,q.expires_at,q.receipt_sha256,jsonb_set(q.receipt,'{host_generation}',a.host_generation),q.accepted_at,q.valid_until FROM node_qualifications q JOIN node_qualification_anchors a ON a.challenge_id=$1 WHERE q.id=$2`, id(10), id(11)); e != nil {
 			t.Fatal(e)
 		}
-		e := run(ledger(11) + ` ON CONFLICT (node_id,generation_sha256,host_generation_digest) DO UPDATE SET challenge_id=EXCLUDED.challenge_id,receipt_sha256=EXCLUDED.receipt_sha256`)
+		e := run(`INSERT INTO node_qualification_anchors(node_id,generation_sha256,host_generation,challenge_id,receipt_sha256,accepted_at) SELECT node_id,generation_sha256,receipt->'host_generation',id,receipt_sha256,accepted_at FROM node_qualifications WHERE id=md5('pair10') ON CONFLICT (node_id,generation_sha256,host_generation_digest) DO UPDATE SET challenge_id=EXCLUDED.challenge_id,receipt_sha256=EXCLUDED.receipt_sha256`)
 		want(t, e, "node_qualification_anchor_immutable")
 		e = run(`MERGE INTO node_qualification_anchors a USING (SELECT 'existing' AS node_id) s ON a.node_id=s.node_id WHEN MATCHED THEN DELETE`)
 		want(t, e, "node_qualification_anchor_immutable")
@@ -146,15 +147,13 @@ func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 		want(t, run(tombstone(40)), "node_qualification_tombstone_required")
 		want(t, run(tombstone(41)), "node_qualification_tombstone_required")
 	})
-	t.Run("unguarded_update_of_node_qualifications", func(t *testing.T) {
-		// Documented boundary (pre-existing since 0006): an UPDATE that
-		// un-accepts an anchor lets it leave as an expired unaccepted row,
-		// with no ledger row. Production code updates a row only to accept
-		// a pending one or to retire one.
+	t.Run("unaccept_then_remove", func(t *testing.T) {
+		// Open until 0072 (OPS-35): an UPDATE that un-accepted an anchor let
+		// it leave as an expired unaccepted row, with no ledger row. The
+		// update guard refuses the UPDATE; every other forbidden UPDATE is in
+		// qualification_update_guard_integration_test.go.
 		e := run(fmt.Sprintf(`UPDATE node_qualifications SET receipt=NULL,receipt_sha256=NULL,accepted_at=NULL,valid_until=NULL WHERE id='%s'`, id(20)), tombstone(20))
-		if e != nil {
-			t.Fatal("documented UPDATE boundary changed; update docs/qualification-anchor-retention.md §2.5", e)
-		}
+		want(t, e, "node_qualification_update_guard")
 	})
 	if !superuser {
 		t.Log("test role is not a superuser: session_replication_role and owner checks skipped")
@@ -203,12 +202,17 @@ func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 		}
 	})
 	t.Run("disable_trigger_needs_owner", func(t *testing.T) {
-		for _, table := range []string{"node_qualifications DISABLE TRIGGER node_qualification_tombstone_required", "node_qualification_anchors DISABLE TRIGGER node_qualification_anchor_immutable", "node_qualification_anchors DISABLE TRIGGER node_qualification_anchor_source", "node_qualification_tombstones DISABLE TRIGGER node_qualification_tombstone_truncate"} {
+		for _, table := range []string{"node_qualifications DISABLE TRIGGER node_qualification_tombstone_required", "node_qualification_anchors DISABLE TRIGGER node_qualification_anchor_immutable", "node_qualification_anchors DISABLE TRIGGER node_qualification_anchor_source", "node_qualification_tombstones DISABLE TRIGGER node_qualification_tombstone_truncate", "node_qualifications DISABLE TRIGGER node_qualification_update_guard"} {
 			denied(t, asRole(false, `ALTER TABLE `+table))
 		}
 		// The owner may disable the guards (documented boundary), but not the
 		// FK triggers: those need a superuser.
 		if e := asRole(true, `ALTER TABLE node_qualifications DISABLE TRIGGER node_qualification_tombstone_required`, fmt.Sprintf(`DELETE FROM node_qualifications WHERE id='%s'`, id(31))); e != nil {
+			t.Fatal("documented owner boundary changed", e)
+		}
+		// So may the 0072 update guard; the integration fixtures' clock
+		// shift (internal/qualificationtest) relies on this, and nothing else.
+		if e := asRole(true, `ALTER TABLE node_qualifications DISABLE TRIGGER node_qualification_update_guard`, fmt.Sprintf(`UPDATE node_qualifications SET receipt=NULL,receipt_sha256=NULL,accepted_at=NULL,valid_until=NULL WHERE id='%s'`, id(32))); e != nil {
 			t.Fatal("documented owner boundary changed", e)
 		}
 		denied(t, asRole(true, `ALTER TABLE node_qualification_anchors DISABLE TRIGGER ALL`))
@@ -230,7 +234,7 @@ func TestQualificationAnchorGuardBypassAttempts(t *testing.T) {
 		}
 	})
 	var live, ledgerRows int
-	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualifications),(SELECT count(*) FROM node_qualification_anchors)`).Scan(&live, &ledgerRows); e != nil || live != 101-2 || ledgerRows != 3 {
+	if e := db.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualifications),(SELECT count(*) FROM node_qualification_anchors)`).Scan(&live, &ledgerRows); e != nil || live != 101 || ledgerRows != 3 {
 		t.Fatal("bypass attempts changed rows", live, ledgerRows, e)
 	}
 }

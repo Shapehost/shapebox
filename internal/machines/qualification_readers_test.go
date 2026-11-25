@@ -64,6 +64,10 @@ var sqlLineComment = regexp.MustCompile(`--[^\n]*`)
 var currentQualificationJoin = regexp.MustCompile(`\b(?:ON|AND)\s+(?:q\.id\s*=\s*n\.qualification_id|n\.qualification_id\s*=\s*q\.id)\b`)
 var qualificationTableName = regexp.MustCompile(`\bnode_qualifications\b`)
 
+// integrationOnly is a Go file whose build constraint is exactly the
+// integration tag.
+var integrationOnly = regexp.MustCompile(`\A(?://[^\n]*\n|\s)*//go:build integration\n`)
+
 // qualificationReaderViolations classifies every node_qualifications
 // reference in files (repository-relative path -> content). It returns one
 // line per unclassified reference, and one per allowlist entry that no longer
@@ -212,6 +216,11 @@ func repositoryQualificationSources(t *testing.T) map[string][]byte {
 		if e != nil {
 			return e
 		}
+		// A Go file that builds only with the integration tag is test code
+		// (internal/qualificationtest): no product binary can link it.
+		if code && integrationOnly.Match(body) {
+			return nil
+		}
 		// A Go file is scanned whenever it names "qualifications": its table
 		// name may be split across concatenated literals.
 		if qualificationTableName.Match(body) || code && strings.Contains(string(body), "qualifications") {
@@ -234,6 +243,12 @@ func TestHistoricalQualificationReadersReadTheLedger(t *testing.T) {
 	}
 	if v := qualificationReaderViolations(files); len(v) != 0 {
 		t.Fatalf("unclassified node_qualifications readers:\n%s", strings.Join(v, "\n"))
+	}
+	// The integration fixtures' helper is skipped only because it cannot be
+	// built into a product binary.
+	helper, e := os.ReadFile(filepath.Join("..", "qualificationtest", "qualificationtest.go"))
+	if e != nil || !integrationOnly.Match(helper) || files["internal/qualificationtest/qualificationtest.go"] != nil {
+		t.Fatal("internal/qualificationtest must build only with the integration tag", e)
 	}
 	// The ledger is classified for the reboot fence like the tombstones.
 	fence, e := os.ReadFile(filepath.Join("..", "..", "migrations", "reboot_fence_completeness_integration_test.go"))
