@@ -89,9 +89,23 @@ chmod 755 /tmp && mkdir -m 700 /tmp/w && export TMPDIR=/tmp/w
 go test -run '^$' -fuzz '^FuzzDecodeRecoveryGraph$' -fuzztime 5m -parallel 2 ./internal/hostruntime
 ```
 
+The helper target needs a smaller minimization budget (see below):
+
+```sh
+go test -run '^$' -fuzz '^FuzzPublicationRestoreWrite$' -fuzztime 5m -fuzzminimizetime 100x -parallel 2 ./internal/localhelper
+```
+
 Run at most four targets at once with `-parallel 2` in an 8-CPU container.
 The status line can show `0/sec` for several seconds while the coordinator
 minimizes a new input. That is normal; judge a run by its final `execs`.
+
+`FuzzPublicationRestoreWrite` takes inputs of about 8 KiB. With the default
+minimization budget (60 s per new input) it spends the whole run minimizing:
+about 1,200 executions in 5 minutes. Pass `-fuzzminimizetime 100x` (about 3
+million executions in 5 minutes). The target re-signs a placeholder grant on
+each run with a fixed key, so the same input takes the same path however long
+the run is and in every worker process. A grant signed once at setup would
+expire after its lifetime and differ per worker.
 
 ## Crashers
 
