@@ -1,0 +1,68 @@
+package nodeclient
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/machines"
+)
+
+// resumeFailureReportTimeout bounds the best-effort CP report of a failed
+// resume, so a slow CP never delays the delivery's own error path.
+const resumeFailureReportTimeout = 5 * time.Second
+
+// reportCheckpointResumeFailure carries the helper's typed cause of a failed
+// ordinary resume (CKP-12) into the node journal and the CP record. It never
+// changes the delivery's outcome: the caller returns the original error
+// either way, and nothing here retries, recovers or acknowledges anything.
+//
+// The journal event has fixed fields only (opaque IDs, digest, the cause's
+// enums, errno and host-only message); a helper that sent no cause (REV_S3)
+// logs cause=unavailable. Only a valid cause is sent to the CP; a CP without
+// the route (REV_S3) answers 404 and the report is dropped.
+func (c *Client) reportCheckpointResumeFailure(ctx context.Context, command machines.Command, err error) {
+	if command.CheckpointResume == nil {
+		return
+	}
+	resume := command.CheckpointResume
+	cause, ok := hostruntime.FailureCauseOf(err)
+	attrs := []any{"checkpoint_id", resume.Manifest.CheckpointID, "operation_id", command.OperationID, "command_sha256", resume.SHA256()}
+	if !ok {
+		slog.Info("checkpoint_resume_failure_cause", append(attrs, "cause", "unavailable")...)
+		return
+	}
+	attrs = append(attrs, "cause", "helper", "stage", cause.Stage, "class", cause.Class)
+	if cause.Probe != "" {
+		attrs = append(attrs, "probe", cause.Probe)
+	}
+	if cause.Errno != 0 {
+		attrs = append(attrs, "errno", cause.Errno, "errno_name", cause.ErrnoName)
+	}
+	if cause.Message != "" {
+		attrs = append(attrs, "message", cause.Message)
+	}
+	slog.Info("checkpoint_resume_failure_cause", attrs...)
+	report := machines.CheckpointResumeFailureReport{Version: 1, CheckpointID: resume.Manifest.CheckpointID, OperationID: command.OperationID, CommandSHA256: resume.SHA256(), Cause: cause}
+	if !report.Valid() {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), resumeFailureReportTimeout)
+	defer cancel()
+	var reply struct {
+		Recorded bool `json:"recorded"`
+	}
+	outcome := "recorded"
+	if e := c.post(ctx, "/v1/nodes/checkpoints/resume-failure", report, &reply, true); e != nil {
+		outcome = "not_recorded"
+		var status *RequestError
+		if errors.As(e, &status) && status.Status == 404 {
+			outcome = "unsupported"
+		}
+	} else if !reply.Recorded {
+		outcome = "not_recorded"
+	}
+	slog.Info("checkpoint_resume_failure_report", "operation_id", command.OperationID, "outcome", outcome)
+}

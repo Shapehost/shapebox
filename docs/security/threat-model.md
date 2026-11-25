@@ -145,6 +145,7 @@ tested only in a narrow form; **U** unmitigated or untested (also listed in §5)
 | S | Guest claims identity/authority | M | Guest identity claims are never authoritative; host/gateway owns authorization (`internal/guestprotocol/README.md`) |
 | T/D | Malformed or oversized guest responses | P | Length-prefixed frames ≤ 64 KiB, unknown fields rejected, bounded output (16 KiB exec), connection limits. Host-side parsers are not fuzzed |
 | I | Guest reads other tenants via vsock | M (design) | Host CID 2 only; per-VM vsock device. Not adversarially tested |
+| T/I | Guest console bytes interpreted on the host or shown to the wrong audience | M (source + local tests) | CKP-12: the jailed Firecracker stdout/stderr (guest serial console) is kept only as a node-local, root-only tail (`/var/lib/agents-cloud-helper/console`, 0700/0600, `O_NOFOLLOW`, 32 KiB × 2 per runtime, bounded runtimes and owners) with every non-printable byte escaped as `\xNN`; it is never parsed and never enters a helper response, journal event, failure cause or the control plane. Typed resume failure causes carry only fixed enums, errno and host-authored text (`internal/hostruntime/failure_cause.go`) and are kept out of tenant responses ([checkpoint resume diagnostics](../runbooks/checkpoint-resume-diagnostics.md)). Residual: tails of deleted owners stay on the node until pruned |
 
 ### B7 Guest network
 

@@ -187,6 +187,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
 	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-failure", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},

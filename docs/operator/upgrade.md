@@ -272,6 +272,16 @@ older control plane cannot start against the upgraded database. A restore of an
 older backup brings cancelled tickets back uncancelled; a fenced restore
 expires every outstanding ticket anyway.
 
+Migration `0074` (resume failure causes, register CKP-12) adds the empty
+`checkpoint_resume_failures` table: one bounded diagnostic cause per failed
+ordinary resume attempt, written only by the attempt's own node through
+`/v1/nodes/checkpoints/resume-failure`
+([checkpoint resume diagnostics](../runbooks/checkpoint-resume-diagnostics.md)).
+It changes no row and no lifecycle state. Nodes and helpers of either version
+work with either control plane: an older node never reports, and a newer node
+drops its report when an older control plane answers `404`. An older control
+plane cannot start against the upgraded database.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
