@@ -187,6 +187,13 @@ func (s *Store) admitExec(ctx context.Context, actor, project, machine, key stri
 			return empty, false, e
 		}
 	}
+	// SEC-58: an unknown or foreign machine is refused like an unknown id
+	// (403) before the idempotency record, so a reused key cannot turn the
+	// refusal into a changed-request 409. Machine rows are never deleted or
+	// moved, so a replay always passes.
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	if e = idleLock(ctx, tx, machine); e != nil {
 		return empty, false, e
 	}

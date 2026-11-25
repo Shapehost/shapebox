@@ -31,11 +31,12 @@ var errUnavailable = errors.New("preview unavailable")
 
 type authority interface {
 	ConsumePreviewTicket(context.Context, string, string) (machines.PreviewSession, error)
-	AttachPreview(context.Context, string, string) (machines.PreviewAttachment, error)
+	AttachPreviewAdmitted(context.Context, string, string, machines.PreviewAdmit) (machines.PreviewAttachment, error)
 	CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error)
 	RenewPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error)
 	AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error)
 	ReleasePreviewAttachment(context.Context, string, string, string) error
+	DiscardPreviewAttachment(context.Context, string, string, string) error
 }
 type Gateway struct {
 	ctx    context.Context
@@ -43,8 +44,8 @@ type Gateway struct {
 	store  authority
 	broker *previewrelay.Broker
 	// slots bounds proxied preview streams globally, per user and per project
-	// (newSlots). It is taken only after AttachPreview authenticated the
-	// preview session.
+	// (newSlots). It is taken only after AttachPreviewAdmitted authenticated
+	// the preview session, and before the attachment row exists (SEC-10).
 	slots *streamlimit.Pool
 	// limits charges every request before any authority or relay work
 	// (limits.go). Nil only in unit-test literals.

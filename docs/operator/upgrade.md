@@ -35,6 +35,19 @@ Source: `internal/serviceinstall/apply.go`, `internal/serviceinstall/replay.go`,
   `vmctl user checkpoint-transition-cancel` (explicit `acknowledge_closed_unrun`;
   [execution](../checkpoint-transition-execution.md#cancelling-an-admission-that-was-never-launched)),
   never with a `never_launched` terminal request.
+- **Qualification history retention ships as one release on both sides.** The
+  release after REV_S3 adds control-plane row retention (A.1, migrations
+  `0069` and `0070`) and node-agent archive retention (A.2,
+  [design](../cp-qualification-row-retention.md) §6). Install both together:
+  with A.1 alone, a node still exits at its 1,025th local
+  `qualification-history` archive, about 10 days after its first challenge.
+  With A.2 alone (an older control plane), the agent behaves exactly as before
+  against it (it never sees the typed codes or `pruned`), except that its own
+  archive no longer fills, so the node then stays up but goes `Validating` for
+  good at the control plane's old 1,024-row cap. A node agent that replaces a
+  REV_S3 agent with a full or nearly full archive needs no operator step: its
+  next renewal, generation change or `qualification-recover` prunes 64 old
+  records first ([nodes](nodes.md#a-full-node-local-qualification-history)).
 
 ## Suspended RAM checkpoints restrict host changes
 
@@ -131,6 +144,46 @@ in-place rollback exists.
 Development Compose is not an upgrade path. Its initializer refuses existing
 volumes ([Compose](../control-plane-compose.md)).
 
+Migration `0069` (qualification row retention, the release after `REV_S3`)
+adds the `node_qualification_tombstones` table, two indexes on
+`node_qualifications` and four triggers. It
+removes and rewrites nothing: each node's first challenges afterwards prune its
+old rows, 64 per challenge, so a node at the old 1,024-row cap qualifies again
+at its next challenge
+([nodes](nodes.md#control-plane-qualification-history)). An older control
+plane cannot start against the upgraded database (as for every migration), and
+a restore of an older backup brings the pruned rows back without their
+tombstones. Install it together with the node-side archive retention of the
+same release (see "Qualification history retention ships as one release on
+both sides" above).
+
+Migration `0070` (publication journal retention, the release after `REV_S3`)
+adds three empty tables (`snapshot_publication_journal_retirements`,
+`snapshot_publication_cancellation_refusals`,
+`snapshot_publication_collector_reports`), one index and five triggers. It
+changes no row. Nodes of the same release retire their old terminal journal
+records over their next polls, 64 per poll, down to 512
+([publications](publications.md#node-publication-journal-retention)). A node
+agent of an older release never calls the new endpoints. A newer node against
+an older control plane gets `404` for each retirement and keeps every record,
+as before.
+
+Migration `0071` (qualification anchor retention, the same release as `0069`;
+[design](../qualification-anchor-retention.md)) adds the
+`node_qualification_anchors` ledger, a `retirement_key` column on the
+tombstones, a replaced delete trigger and three ledger triggers. It also moves
+no row and changes no existing row, and an upgraded database answers every
+reader the same until a node's next challenge. From then on a challenge also
+compacts the node's generation anchors older than a day into the ledger and
+removes retired rows older than 7 days, so a node already at 1,024 live rows
+qualifies again in place; if it is also at the daily rate limit, it does so
+once the 24-h window rolls. `0071` is a release gate for `0069`: a control
+plane with `0069` alone never frees anchors, and a node that collects about
+1,024 anchors and retired rows stays `Validating` for good
+([nodes](nodes.md#control-plane-qualification-history)). Do not install one
+without the other. A restore of a version-69 backup brings back the compacted
+anchor rows without their ledger rows.
+
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its
@@ -149,6 +202,10 @@ volumes ([Compose](../control-plane-compose.md)).
   completes the prune. In the helper's service journal, a
   `qualification_retention_incomplete` event with `"prune":"history"` after
   the last renewal means the prune has not completed yet.
+- Node agents with qualification history retention: an older agent run again
+  on the same state reads the pruned history without trouble (it only counts
+  entries), but it refuses its archive again at 1,024 records. A staged
+  `.staging-*` file a crash left counts as one entry for it.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

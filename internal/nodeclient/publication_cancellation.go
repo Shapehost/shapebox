@@ -213,6 +213,10 @@ func (c *Client) flushPublicationCancellation(ctx context.Context, s publication
 	return c.savePublication(s)
 }
 
+// errPublicationInboxFull refuses a cancellation for a command the node has
+// not journaled when the journal holds publicationInboxLimit identities.
+var errPublicationInboxFull = errors.New("publication cancellation inbox full")
+
 // Cancellation discovery precedes ordinary queue/backend admission, including
 // recovery of a dispatched command whose node journal was lost before Begin.
 func (c *Client) nextPublicationCancellation(ctx context.Context, records map[string]publicationState, node string, runtime PublicationRuntime, socket string) (bool, error) {
@@ -237,7 +241,7 @@ func (c *Client) nextPublicationCancellation(ctx context.Context, records map[st
 		}
 	} else {
 		if len(records) >= publicationInboxLimit {
-			return false, errors.New("publication cancellation inbox full")
+			return false, &publicationInboxFullError{*cancellation}
 		}
 		for _, old := range records {
 			if old.Command.OperationID == command.OperationID {

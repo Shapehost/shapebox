@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"net"
 	"regexp"
@@ -52,6 +53,11 @@ type PreviewAttachment struct {
 	// UserID is the route's issuing user; the gateway charges its per-user
 	// stream share. It is set only by AttachPreview and never serialized.
 	UserID string `json:"-"`
+	// OpenGrant authorizes the node to open exactly this attachment. It is
+	// signed inside the attach transaction (after the reboot fence check), so
+	// no authorization refusal can follow the insert (SEC-60). It is set only
+	// by AttachPreview and never serialized.
+	OpenGrant executiongrant.Grant `json:"-"`
 }
 
 func previewTokenHash(token, purpose string) ([]byte, error) {
@@ -220,8 +226,34 @@ func previewSessionAuthority(ctx context.Context, tx *sql.Tx, token, host string
 func previewIdentity(r PreviewRoute, attachment string) guestpreview.Identity {
 	return guestpreview.Identity{Runtime: r.Discovery.Runtime, Target: r.Discovery.Target, Epochs: r.Result.Epochs, RouteID: r.ID, AttachmentID: attachment}
 }
+
+// PreviewAdmit charges and reserves the caller's capacity for one attachment
+// of the authenticated route owner (user, project) on the route's node. It
+// must not block. A
+// non-nil error refuses the attachment: AttachPreviewAdmitted returns it
+// unchanged and inserts nothing. On success the returned release (non-nil)
+// belongs to the caller once the attachment commits; on any later failure
+// AttachPreviewAdmitted runs it.
+type PreviewAdmit func(user, project, node string) (release func(), err error)
+
 func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewAttachment, error) {
+	return s.AttachPreviewAdmitted(ctx, token, host, nil)
+}
+
+// AttachPreviewAdmitted creates one attachment for the browser session and
+// signs its open grant. Every refusal that can happen before the node is
+// contacted is decided inside this transaction before the row is inserted, so
+// a refused request never consumes the route's retained attachments: the
+// authorization checks the open grant needs (signer, reboot fence, a lease
+// that is still valid) with authentication and the attachment bounds, then
+// the admit decision (gateway request rate, stream capacity and the relay's
+// pending-pairing reservation; SEC-10, SEC-60). Requests that fail
+// authentication never reach admit.
+func (s *Store) AttachPreviewAdmitted(ctx context.Context, token, host string, admit PreviewAdmit) (_ PreviewAttachment, err error) {
 	var out PreviewAttachment
+	if s.signer == nil {
+		return out, ErrNoCapacity
+	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return out, e
@@ -239,10 +271,10 @@ func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewA
 	if live >= 4 || retained >= 1024 {
 		return out, ErrQuotaExceeded
 	}
-	attachment, e := id()
-	if e != nil {
-		return out, e
-	}
+	// The open grant's checks, formerly a separate AuthorizePreviewRequest
+	// after the commit, are decided here, before admit and the insert. The
+	// reboot fence was already applied, under the machine lock, by
+	// previewSessionAuthority (previewLoad, execRuntime, rebootUnfenced).
 	now, until, e := previewLeaseWindow(ctx, tx, r)
 	if e != nil {
 		return out, e
@@ -250,13 +282,42 @@ func (s *Store) AttachPreview(ctx context.Context, token, host string) (PreviewA
 	if sessionExpiry.Before(until) {
 		until = sessionExpiry
 	}
+	if !until.After(now) {
+		return out, ErrConflict
+	}
+	if admit != nil {
+		release, e := admit(r.UserID, r.Discovery.Runtime.ProjectID, r.Discovery.Runtime.NodeID)
+		if e != nil {
+			return out, e
+		}
+		if release == nil {
+			// Contract breach: a nil release would panic on a later failure.
+			return out, errors.New("preview admit returned no release")
+		}
+		defer func() {
+			if err != nil {
+				release()
+			}
+		}()
+	}
+	attachment, e := id()
+	if e != nil {
+		return out, e
+	}
 	identity := previewIdentity(r, attachment)
 	raw, _ := json.Marshal(identity)
 	_, e = tx.ExecContext(ctx, `INSERT INTO preview_attachments(id,preview_id,session_id,identity,created_at,leased_at,expires_at) VALUES($1,$2,$3,$4,$5,$5,$6)`, attachment, r.ID, sid, string(raw), now, until)
 	if e != nil {
 		return out, e
 	}
-	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID}, tx.Commit()
+	// Signed under the same machine lock as the fence check: a fence
+	// committed after this attach is the same window as one committed after
+	// the former separate authorization.
+	g, e := s.signer.SignPreviewOpen(guestpreview.Open{Version: 1, Identity: identity, ExpiresAt: until}, now)
+	if e != nil {
+		return out, e
+	}
+	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID, OpenGrant: g}, tx.Commit()
 }
 func (s *Store) CheckPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
 	return s.previewAttachment(ctx, token, host, attachment, false)
@@ -309,6 +370,27 @@ func (s *Store) previewAttachment(ctx context.Context, token, host, attachment s
 		out.ExpiresAt = until
 	}
 	return out, tx.Commit()
+}
+
+// DiscardPreviewAttachment deletes this browser session's attachment whose
+// open request never reached a node (the relay refused it before writing; see
+// previewrelay.Unsent). Nothing on any node refers to the attachment, so it
+// needs no retained row and does not count toward the route's retained bound
+// (SEC-60). A request that may have been written must be released instead.
+func (s *Store) DiscardPreviewAttachment(ctx context.Context, token, host, attachment string) error {
+	hash, e := previewTokenHash(token, "session")
+	if e != nil || !validPreviewHost(host) || !commandID.MatchString(attachment) {
+		return ErrInvalid
+	}
+	result, e := s.db.ExecContext(ctx, `DELETE FROM preview_attachments a USING preview_browser_sessions b,preview_routes r WHERE a.id=$1 AND a.session_id=b.id AND b.token_hash=$2 AND b.preview_id=r.id AND r.expected_host=$3`, attachment, hash, host)
+	if e != nil {
+		return e
+	}
+	n, _ := result.RowsAffected()
+	if n != 1 {
+		return ErrUnauthorized
+	}
+	return nil
 }
 
 // Release closes only this browser session's attachment and grants no fresh work.

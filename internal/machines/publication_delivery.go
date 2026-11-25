@@ -42,6 +42,13 @@ func (v PublicationCompletion) ValidFor(c hostruntime.ExportCommand) bool {
 // snapshot -> publication locks, matching admission/cancellation. Fresh authority
 // first takes the same membership locks as user admission.
 func publicationLock(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id string, fresh bool) (SnapshotPublication, error) {
+	return publicationLockFor(ctx, tx, leaf, id, fresh, false)
+}
+
+// publicationLockFor takes the shared lock order. A publication whose node
+// journal record is retired is refused (ErrConflict) unless allowRetired: the
+// node has freed the record, so no node export request for it is valid.
+func publicationLockFor(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id string, fresh, allowRetired bool) (SnapshotPublication, error) {
 	var z SnapshotPublication
 	node, e := resolveNode(ctx, tx, leaf)
 	if e != nil {
@@ -76,7 +83,18 @@ func publicationLock(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM disk_snapshots WHERE id=$1 FOR UPDATE`, snapshot).Scan(&locked); e != nil {
 		return z, e
 	}
-	return scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node))
+	p, e := scanPublication(tx.QueryRowContext(ctx, `SELECT `+publicationColumns+` FROM snapshot_publications WHERE id=$1 AND node_id=$2 FOR UPDATE`, id, node))
+	if e != nil || allowRetired {
+		return p, e
+	}
+	retired, e := publicationRetired(ctx, tx, p.ID)
+	if e != nil {
+		return z, e
+	}
+	if retired {
+		return z, ErrConflict
+	}
+	return p, nil
 }
 func publicationCommand(ctx context.Context, tx *sql.Tx, p SnapshotPublication) (hostruntime.ExportCommand, error) {
 	var z hostruntime.ExportCommand

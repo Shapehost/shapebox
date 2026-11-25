@@ -194,8 +194,8 @@ func TestGatewayRecognizedSessionsSurviveAnonymousFlood(t *testing.T) {
 }
 
 // An anonymous admission that authenticates is charged to its user once and
-// learned; a drained user bucket refuses it typed after releasing the new
-// attachment, without a slot; a failed authentication forgets the hint.
+// learned; a drained user bucket refuses it typed before any attachment is
+// created (SEC-10), without a slot; a failed authentication forgets the hint.
 func TestGatewayAnonymousAdmissionChargesUserOnceAndLearns(t *testing.T) {
 	l := smallPreviewLimits()
 	l.AnonymousGlobal = ratelimit.Rate{Burst: 100, PerSecond: 1}
@@ -215,9 +215,10 @@ func TestGatewayAnonymousAdmissionChargesUserOnceAndLearns(t *testing.T) {
 		serveGateway(g, previewRequest(host, "192.0.2.1:1", fmt.Sprint("secret-cookie-x", i)))
 	}
 	_, _, released := f.counts()
+	created := f.created
 	wantLimited(t, serveGateway(g, previewRequest(host, "192.0.2.1:1", "secret-cookie-b")), scopeUser)
-	if _, _, now := f.counts(); now != released+1 {
-		t.Fatal("refused attachment not released")
+	if _, _, now := f.counts(); now != released || f.created != created {
+		t.Fatal("rate-limited request created an attachment", f.created-created, now-released)
 	}
 	if in, _, _ := g.slots.InUse(); in != 0 {
 		t.Fatal("slots held", in)

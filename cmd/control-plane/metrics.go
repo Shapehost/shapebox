@@ -58,6 +58,8 @@ type controlPlaneMetrics struct {
 	holds             *metrics.GaugeVec
 	holdDisk          *metrics.GaugeVec
 	sessions          *metrics.GaugeVec
+	strandedTombs     *metrics.GaugeVec
+	refusedCancels    *metrics.GaugeVec
 	steps             *metrics.HistogramVec
 
 	stepMu     sync.Mutex
@@ -136,6 +138,12 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.sessions, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_sessions_active", Help: "Unexpired, unrevoked interactive sessions by kind.", Labels: []string{"kind"}, MaxSeries: len(machines.SessionKinds) + 1}); err != nil {
 		return nil, err
 	}
+	if m.strandedTombs, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_tombstones_stranded", Help: "Live, uncollected publication tombstones past grace that the collection hand-out will not give their collector, by derived reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationStrandedReasons) + 1}); err != nil {
+		return nil, err
+	}
+	if m.refusedCancels, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_publication_cancellations_refused", Help: "Canceling publications whose node refused to journal the cancellation, by typed reason.", Labels: []string{"reason"}, MaxSeries: len(machines.PublicationCancellationRefusalReasons) + 1}); err != nil {
+		return nil, err
+	}
 	if m.steps, err = r.NewHistogram(metrics.Opts{Name: "agents_cloud_operation_step_duration_seconds", Help: "Operation step durations from recorded transitions (queue, progress, execute, direct, total) by bounded class and outcome.", Labels: []string{"op_class", "step", "outcome"}, MaxSeries: len(machines.OperationClasses) * 11}, stepBuckets); err != nil {
 		return nil, err
 	}
@@ -188,6 +196,8 @@ func (m *controlPlaneMetrics) apply(s machines.ObservabilityCounts, now time.Tim
 	states(m.checkpointStates, s.Checkpoints)
 	states(m.snapshotStates, s.Snapshots)
 	states(m.sessions, s.Sessions)
+	states(m.strandedTombs, s.PublicationTombstonesStranded)
+	states(m.refusedCancels, s.PublicationCancellationsRefused)
 	holds := make([]metrics.Sample, 0, len(s.Holds))
 	disk := make([]metrics.Sample, 0, len(s.Holds))
 	for _, h := range s.Holds {

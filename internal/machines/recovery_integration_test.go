@@ -23,6 +23,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -312,6 +313,68 @@ func seedRecoverySource(t *testing.T, dir string) recoverySource {
 	return recoverySource{dir: dir, db: db, ctx: ctx, schema: schema, cfg: cfg, caCert: caCert, backend: backend, mem: mem, pubBackend: pubBackend}
 }
 
+// compactedRecoveryAnchor is §5 item 9 of
+// docs/qualification-anchor-retention.md: one accepted generation of the
+// source's node, compacted into the anchor ledger before the backup.
+type compactedRecoveryAnchor struct {
+	node, generation string
+	host             hostruntime.HostGeneration
+	hostRaw          []byte
+}
+
+func seedCompactedRecoveryAnchor(t *testing.T, ctx context.Context, db *sql.DB) compactedRecoveryAnchor {
+	t.Helper()
+	var a compactedRecoveryAnchor
+	if err := db.QueryRowContext(ctx, `SELECT id FROM nodes ORDER BY id LIMIT 1`).Scan(&a.node); err != nil {
+		t.Fatal(err)
+	}
+	prior := restartReceiptFixture(t)
+	prior.HostGeneration.CgroupInode = 515151
+	prior.OperationID = strings.Repeat("d", 32)
+	raw, digest := sealRestartReceipt(t, &prior)
+	if _, err := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,issued_at,expires_at,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,$2,$1,1,$3,clock_timestamp()-interval '3 days',clock_timestamp()-interval '3 days'+interval '5 minutes',$4,$5::jsonb,clock_timestamp()-interval '3 days'+interval '16 seconds',clock_timestamp()-interval '3 days'+interval '15 minutes')`, prior.OperationID, a.node, prior.GenerationSHA256, digest, string(raw)); err != nil {
+		t.Fatal(err)
+	}
+	compactQualificationForTest(t, ctx, db, prior.OperationID, 0)
+	a.generation, a.host = prior.GenerationSHA256, *prior.HostGeneration
+	a.hostRaw, _ = json.Marshal(prior.HostGeneration)
+	a.check(t, ctx, db)
+	return a
+}
+
+// check reads the compacted generation through every historical reader
+// (R1's ledger path, the R2/R3 pair reader, the R4 set) and checks that the
+// ledger row, its digest and tombstone, and the ledger guards are present.
+func (a compactedRecoveryAnchor) check(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if g, err := restartPriorGeneration(ctx, tx, a.node, a.generation); err != nil || !reflect.DeepEqual(g, a.host) {
+		t.Fatal("restart's ledger read of the compacted generation", err)
+	}
+	if pair, err := acceptedQualificationPair(ctx, tx, a.node, a.generation, a.hostRaw); err != nil || !pair {
+		t.Fatal("pair reader of the compacted generation", pair, err)
+	}
+	set, err := rebootOldBootGenerations(ctx, tx, a.node, a.host.BootID, a.host.WorkspaceDevice, a.host.WorkspaceInode)
+	found := false
+	for _, g := range set {
+		found = found || g == a.generation
+	}
+	if err != nil || !found {
+		t.Fatal("v3 set of the compacted generation", set, err)
+	}
+	var live, ledger, guards int
+	if err = tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM node_qualifications WHERE node_id=$1 AND generation_sha256=$2),(SELECT count(*) FROM node_qualification_anchors a JOIN node_qualification_tombstones t ON t.node_id=a.node_id AND t.id=a.challenge_id WHERE a.node_id=$1 AND a.generation_sha256=$2 AND a.host_generation_digest=encode(sha256(convert_to(a.host_generation::text,'UTF8')),'hex')),(SELECT count(*) FROM pg_trigger WHERE tgrelid='node_qualification_anchors'::regclass AND NOT tgisinternal AND tgenabled='O')`, a.node, a.generation).Scan(&live, &ledger, &guards); err != nil || live != 0 || ledger != 1 || guards != 4 {
+		t.Fatal("compacted generation's rows and guards", live, ledger, guards, err)
+	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM node_qualification_anchors`); err == nil || !strings.Contains(err.Error(), "immutable") {
+		t.Fatal("ledger delete accepted", err)
+	}
+}
+
 // TestControlPlaneDisasterRecovery takes a consistent backup with a wrapped
 // key export, then exercises refusals and fenced and takeover restores into
 // separate fresh databases.
@@ -323,6 +386,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 	src := seedRecoverySource(t, recoveryDir(t))
 	db, ctx, schema, srcCfg, caCert, backend, mem, pubBackend := src.db, src.ctx, src.schema, src.cfg, src.caCert, src.backend, src.mem, src.pubBackend
 	var err error
+	anchor := seedCompactedRecoveryAnchor(t, ctx, db)
 
 	out := recoveryDir(t)
 	// OPS-15: a key-less installation's backup could never be restored, so it
@@ -435,6 +499,7 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("receipt", receipt)
 		}
 		tdb := openTarget(t, target.dsn)
+		anchor.check(t, ctx, tdb)
 		var active, sessions, bootstrap int
 		if err = tdb.QueryRow(`SELECT (SELECT count(*) FROM nodes WHERE state<>'Revoked')+(SELECT count(*) FROM node_certificates WHERE status<>'retired'),(SELECT count(*) FROM auth_sessions WHERE revoked_at IS NULL),(SELECT count(*) FROM auth_bootstrap WHERE consumed_at IS NULL AND expires_at>clock_timestamp())`).Scan(&active, &sessions, &bootstrap); err != nil || active != 0 || sessions != 0 || bootstrap != 0 {
 			t.Fatal("fencing incomplete", active, sessions, bootstrap, err)
@@ -511,9 +576,11 @@ func TestControlPlaneDisasterRecovery(t *testing.T) {
 			t.Fatal("takeover", err)
 		}
 		var active int
-		if err = openTarget(t, target.dsn).QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
+		tdb := openTarget(t, target.dsn)
+		if err = tdb.QueryRow(`SELECT count(*) FROM nodes WHERE state<>'Revoked'`).Scan(&active); err != nil || active < 1 {
 			t.Fatal("takeover revoked node identities", err)
 		}
+		anchor.check(t, ctx, tdb)
 	})
 }
 

@@ -22,19 +22,19 @@ import (
 // relay work. Two classes share no bucket:
 //
 //   - Recognized: exactly one preview cookie whose digest is in the hint set,
-//     i.e. the same session authenticated (bootstrap or AttachPreview) within
+//     i.e. the same session authenticated (bootstrap or AttachPreviewAdmitted) within
 //     hintTTL on this process. Charged to its session, its user (across all of
 //     the user's preview sessions), its client address, then the global
 //     ceiling.
 //   - Anonymous: everything else (bootstrap, no cookie, forged or unknown
 //     cookie, a session not seen since restart). Charged to its client address
 //     in a separate set, then to the anonymous global ceiling. When
-//     AttachPreview authenticates such a request, its user is charged once and
+//     AttachPreviewAdmitted authenticates such a request, its user is charged once and
 //     the hint is learned.
 //
 // A distributed flood of forged cookies or bootstrap tickets can exhaust only
 // the anonymous ceiling: recognized preview sessions keep service. Hints only
-// classify; every request is still authenticated by AttachPreview, a failed
+// classify; every request is still authenticated by AttachPreviewAdmitted, a failed
 // authentication forgets the hint and an evicted hint only demotes a session.
 // The client address is always the direct TCP peer: forwarding headers are
 // never trusted on the preview listener (they are stripped before proxying).
@@ -177,7 +177,7 @@ func (l *limiter) admit(r *http.Request, bootstrap bool) (admission, string, tim
 	return a, scope, wait, ok
 }
 
-// admitPrincipal runs after AttachPreview authenticated token for user. An
+// admitPrincipal runs after AttachPreviewAdmitted authenticated token for user. An
 // anonymous admission is charged to the user now; either way the hint is
 // (re)learned so the session's next request is recognized.
 func (l *limiter) admitPrincipal(a admission, token, user string) (time.Duration, bool) {

@@ -162,6 +162,9 @@ func (s *Store) CreateSnapshot(ctx context.Context, actor, project, machine, key
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	if e = machineInProject(ctx, tx, project, machine); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := snapshotRequest(ctx, tx, project, "snapshot.create", key, machine)
 	if e != nil {
 		return empty, false, e

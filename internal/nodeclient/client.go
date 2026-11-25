@@ -93,37 +93,49 @@ type Client struct {
 	publicationMu             sync.Mutex
 	publicationBackend        publicationBackendSettings
 	publicationMultipartSweep time.Time // guarded by publicationMu
-	publicationRuntime        PublicationRuntime
-	checkpointMu              sync.Mutex
-	checkpointRuntime         CheckpointRuntime
-	snapshotMu                sync.Mutex
-	runtimeSnapshot           RuntimeSnapshot
-	runtimeSnapshotLookup     RuntimeSnapshotLookup
-	desktopHelpers            DesktopHelpers
-	previewHelpers            PreviewHelpers
-	fileStreamHelpers         FileStreamHelpers
-	runtimePTY                RuntimePTY
-	runtimePTYDiscovery       RuntimePTYDiscovery
-	fileMu                    sync.Mutex
-	runtimeFile               RuntimeFile
-	execMu                    sync.Mutex
-	execJobMu                 sync.Mutex
-	runtimeExecJob            RuntimeExecJob
-	runtimeExecRetirement     RuntimeExecRetirement
-	runtimeExec               RuntimeExec
-	lifecycleCursor           string
-	lifecyclePriorityCursor   string
-	runtimeAuthorizedStop     RuntimeAuthorizedStop
-	runtimeLookup             RuntimeLookup
-	runtimeDelete             RuntimeDelete
-	runtimeStart              RuntimeStart
-	runtimeInspect            RuntimeOperation
-	runtimeStop               RuntimeOperation
-	generationProbe           GenerationProbe
-	qualificationSmoke        QualificationSmoke
-	qualificationLookup       QualificationLookup
-	qualificationFence        QualificationFence
-	helperProbe               HelperProbe
+	// publicationRetireRefused remembers, per publication, when the control
+	// plane last refused to retire its journal record (guarded by
+	// publicationMu). It only spaces out retries; it is never authority.
+	publicationRetireRefused map[string]time.Time
+	// publicationJournalObserved is the journal size and the number of
+	// records whose retirement the control plane refused within the retry
+	// interval, as of the last publication poll (nil before it). It is read
+	// lock-free by metrics, because publicationMu is held for a whole export.
+	publicationJournalObserved atomic.Pointer[publicationJournalObservation]
+	// publicationJournalFault is a test seam called at each durable boundary
+	// of journal retirement; nil in production.
+	publicationJournalFault func(point, publicationID string) error
+	publicationRuntime      PublicationRuntime
+	checkpointMu            sync.Mutex
+	checkpointRuntime       CheckpointRuntime
+	snapshotMu              sync.Mutex
+	runtimeSnapshot         RuntimeSnapshot
+	runtimeSnapshotLookup   RuntimeSnapshotLookup
+	desktopHelpers          DesktopHelpers
+	previewHelpers          PreviewHelpers
+	fileStreamHelpers       FileStreamHelpers
+	runtimePTY              RuntimePTY
+	runtimePTYDiscovery     RuntimePTYDiscovery
+	fileMu                  sync.Mutex
+	runtimeFile             RuntimeFile
+	execMu                  sync.Mutex
+	execJobMu               sync.Mutex
+	runtimeExecJob          RuntimeExecJob
+	runtimeExecRetirement   RuntimeExecRetirement
+	runtimeExec             RuntimeExec
+	lifecycleCursor         string
+	lifecyclePriorityCursor string
+	runtimeAuthorizedStop   RuntimeAuthorizedStop
+	runtimeLookup           RuntimeLookup
+	runtimeDelete           RuntimeDelete
+	runtimeStart            RuntimeStart
+	runtimeInspect          RuntimeOperation
+	runtimeStop             RuntimeOperation
+	generationProbe         GenerationProbe
+	qualificationSmoke      QualificationSmoke
+	qualificationLookup     QualificationLookup
+	qualificationFence      QualificationFence
+	helperProbe             HelperProbe
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,
@@ -571,7 +583,7 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 		if verifiedRevocation(response, body, identity, node) {
 			return c.recordRevocation(node, certPEM, path)
 		}
-		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500}
+		return &RequestError{Status: response.StatusCode, Retryable: response.StatusCode == 429 || response.StatusCode >= 500, Reason: qualificationRefusalReason(response.StatusCode, body)}
 	}
 	if err = json.Unmarshal(body, output); err != nil {
 		return errInvalidControlPlaneResponse
@@ -584,8 +596,44 @@ func (c *Client) postBounded(ctx context.Context, path string, input, output any
 var errInvalidControlPlaneResponse = errors.New("invalid control-plane response")
 
 // errOversizedControlPlaneResponse is a 200 reply over the response bound. Its
-// message is the bound's message for every other status.
+// message is the bound's message for every other status. It is fatal unless
+// the caller types it: oversizedRetry for a request whose repetition is safe,
+// or the qualification stages' malformed classes.
 var errOversizedControlPlaneResponse = errors.New("response exceeds bound")
+
+// oversizedReply is a 200 reply over the response bound to a request whose
+// repetition is safe: the control plane may have applied it, but its reply was
+// never read, exactly as after a lost reply (a transport error), which is
+// already retryable for every request. Retryable reports it, so `run` repeats
+// the request with bounded backoff instead of exiting into a crash loop, and a
+// one-shot command exits 1 with this typed reason. Only a 200 reply is typed:
+// an oversize refusal (any other status, including 401 and 403) keeps the
+// untyped, fatal bound error, and its body is never read, so it can never be
+// taken for a verified revocation. The request name is a constant.
+type oversizedReply struct{ request string }
+
+func (e *oversizedReply) Error() string {
+	return "control-plane " + e.request + " reply over the response bound; not read, the same request is safe to repeat"
+}
+
+// OversizedReply returns the typed oversize reply that err is or wraps, or
+// nil.
+func OversizedReply(err error) error {
+	var o *oversizedReply
+	if errors.As(err, &o) {
+		return o
+	}
+	return nil
+}
+
+// oversizedRetry types an oversize 200 reply to request as oversizedReply;
+// every other error is returned unchanged.
+func oversizedRetry(request string, err error) error {
+	if errors.Is(err, errOversizedControlPlaneResponse) {
+		return &oversizedReply{request: request}
+	}
+	return err
+}
 
 func (c *Client) Enroll(ctx context.Context) error {
 	c.identityMu.Lock()
@@ -619,8 +667,10 @@ func (c *Client) enroll(ctx context.Context) error {
 		CAPEM          string    `json:"ca_pem"`
 		ExpiresAt      time.Time `json:"expires_at"`
 	}
+	// The persisted CSR makes the redemption idempotent: the control plane
+	// returns the same identity for it while the node is unqualified.
 	if err = c.post(ctx, "/v1/node-enrollments/redeem", map[string]string{"token": strings.TrimSpace(string(ticket)), "csr_pem": string(csrPEM)}, &result, false); err != nil {
-		return err
+		return oversizedRetry("enrollment", err)
 	}
 	expectedCA, _ := pem.Decode(c.nodeCA)
 	returnedCA, _ := pem.Decode([]byte(result.CAPEM))
@@ -721,8 +771,10 @@ func (c *Client) Heartbeat(ctx context.Context) error {
 		State             string `json:"state"`
 		Sequence          int64  `json:"sequence"`
 	}
+	// Each attempt carries a new, already persisted sequence, so a heartbeat
+	// whose reply was not read is repeated like a lost one.
 	if err := c.post(ctx, "/v1/nodes/heartbeat", map[string]any{"sequence": sequence, "capabilities": caps}, &result, true); err != nil {
-		return err
+		return oversizedRetry("heartbeat", err)
 	}
 	if result.ID != node || result.Sequence != sequence || (result.State != "Validating" && result.State != "Ready") {
 		return errors.New("unexpected heartbeat acknowledgement")

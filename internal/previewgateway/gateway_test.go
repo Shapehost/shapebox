@@ -7,6 +7,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
 	"github.com/ccycv/agents-cloud/internal/machines"
 	"github.com/ccycv/agents-cloud/internal/previeworigin"
+	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/streamlimit"
 	"net/http"
 	"net/http/httptest"
@@ -17,14 +18,26 @@ import (
 )
 
 type fakeAuthority struct {
-	check                        func() error
-	attach                       func() error
-	authorize                    func() error
-	attachToken                  func(token string) error
+	check       func() error
+	attach      func() error
+	authorize   func() error
+	attachToken func(token string) error
+	// commit fails the attachment after admit succeeded (the store's insert or
+	// commit failing); the store then runs admit's release itself.
+	commit func() error
+	// discard runs inside DiscardPreviewAttachment (tests may panic in it).
+	discard func()
+	// admitAs overrides the owner the store passes to admit.
+	admitAs                      *[2]string
 	mu                           sync.Mutex
 	consumed, attached, released int
-	host                         string
-	a                            machines.PreviewAttachment
+	// discarded counts attachments deleted because their open never reached
+	// a node; authorized counts AuthorizePreviewRequest calls.
+	discarded, authorized int
+	// created counts durable attachment rows (admit succeeded and committed).
+	created int
+	host    string
+	a       machines.PreviewAttachment
 }
 
 func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host string) (machines.PreviewSession, error) {
@@ -36,7 +49,10 @@ func (f *fakeAuthority) ConsumePreviewTicket(_ context.Context, token, host stri
 	}
 	return machines.PreviewSession{Token: "secret-cookie" + strings.TrimPrefix(token, "secret-ticket"), ExpectedHost: host, ExpiresAt: time.Now().Add(time.Minute), UserID: "user-a"}, nil
 }
-func (f *fakeAuthority) AttachPreview(_ context.Context, token, _ string) (machines.PreviewAttachment, error) {
+
+// AttachPreviewAdmitted mirrors the store: authenticate (attached counts every
+// request that reached the authority), then admit, then create the row.
+func (f *fakeAuthority) AttachPreviewAdmitted(_ context.Context, token, _ string, admit machines.PreviewAdmit) (machines.PreviewAttachment, error) {
 	f.mu.Lock()
 	f.attached++
 	f.mu.Unlock()
@@ -50,6 +66,23 @@ func (f *fakeAuthority) AttachPreview(_ context.Context, token, _ string) (machi
 			return machines.PreviewAttachment{}, e
 		}
 	}
+	user, project := f.a.UserID, f.a.Identity.Runtime.ProjectID
+	if f.admitAs != nil {
+		user, project = f.admitAs[0], f.admitAs[1]
+	}
+	release, e := admit(user, project, f.a.Identity.NodeID)
+	if e != nil {
+		return machines.PreviewAttachment{}, e
+	}
+	if f.commit != nil {
+		if e := f.commit(); e != nil {
+			release()
+			return machines.PreviewAttachment{}, e
+		}
+	}
+	f.mu.Lock()
+	f.created++
+	f.mu.Unlock()
 	return f.a, nil
 }
 func (f *fakeAuthority) CheckPreviewAttachment(context.Context, string, string, string) (machines.PreviewAttachment, error) {
@@ -64,6 +97,9 @@ func (f *fakeAuthority) RenewPreviewAttachment(context.Context, string, string, 
 	return f.a, nil
 }
 func (f *fakeAuthority) AuthorizePreviewRequest(context.Context, string, string, guestpreview.Request) (executiongrant.Grant, error) {
+	f.mu.Lock()
+	f.authorized++
+	f.mu.Unlock()
 	if f.authorize != nil {
 		if e := f.authorize(); e != nil {
 			return executiongrant.Grant{}, e
@@ -77,6 +113,15 @@ func (f *fakeAuthority) ReleasePreviewAttachment(context.Context, string, string
 	f.mu.Unlock()
 	return nil
 }
+func (f *fakeAuthority) DiscardPreviewAttachment(context.Context, string, string, string) error {
+	if f.discard != nil {
+		f.discard()
+	}
+	f.mu.Lock()
+	f.discarded++
+	f.mu.Unlock()
+	return nil
+}
 func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	t.Helper()
 	p, e := previeworigin.New("https://control.test", "https://preview.test")
@@ -85,7 +130,7 @@ func testGateway(t *testing.T) (*Gateway, *fakeAuthority, string) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	f := &fakeAuthority{}
-	return &Gateway{ctx: context.Background(), policy: p, store: f, slots: newSlots(streamlimit.DefaultShares())}, f, host
+	return &Gateway{ctx: context.Background(), policy: p, store: f, broker: previewrelay.New(context.Background()), slots: newSlots(streamlimit.DefaultShares())}, f, host
 }
 func TestBootstrapStrictCookieLandingNoURLSecret(t *testing.T) {
 	g, f, host := testGateway(t)

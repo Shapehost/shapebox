@@ -62,6 +62,9 @@ func (s *Store) DeleteSnapshot(ctx context.Context, actor, project, snapshot, ke
 	if e = member(ctx, tx, actor, project, true); e != nil {
 		return empty, false, e
 	}
+	if e = snapshotInProject(ctx, tx, project, snapshot); e != nil {
+		return empty, false, e
+	}
 	old, raw, h, e := snapshotRequest(ctx, tx, project, "snapshot.delete", key, snapshot)
 	if e != nil {
 		return empty, false, e
