@@ -30,7 +30,8 @@ type authzNodeValues struct{ id, sha string }
 // certificates and victim records of the cross-node matrix (SEC-05). The
 // fixture's node-a is the victim: every fixture record (machines, start
 // operations, the suspending checkpoint, snapshot, publication, exec, exec
-// job, file) is bound to it. node-x is an enrolled, qualified, Ready node
+// job, file) is bound to it, and so are the family records seedTransitions
+// and seedStates add (SEC-63). node-x is an enrolled, qualified, Ready node
 // with a valid certificate and no work: the compromised node.
 type authzNodeMatrix struct {
 	f        *authzFixture
@@ -145,8 +146,9 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 		}
 	}
 
-	// A receipt names the transition fixtures' fixed identifiers, so its
-	// unknown-record probe is the same body sent before those records exist.
+	// A fixed receipt (every one but authzNodeVariantReceipts) names the
+	// transition fixtures' identifiers, so its unknown-record probe is the
+	// same body sent before seedTransitions and seedStates create them.
 	x.observation = transitiontest.Observation(time.Now().UTC())
 	x.receiptGhost = map[string]authzResult{}
 	for _, r := range authzNodeRoutes {
