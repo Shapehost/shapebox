@@ -14,6 +14,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"testing"
@@ -231,43 +232,54 @@ func TestTransitionResumeAuthorityRefusalCause(t *testing.T) {
 
 // Provenance: transitionStale answers only host literals, and every
 // TransitionRefusalCause in the helper passes literals (or that answer).
+// Every non-test file of the package is scanned (#668 review), so a new
+// call site elsewhere in the helper is pinned too.
 func TestTransitionRefusalCauseArgumentsAreHostLiterals(t *testing.T) {
-	fset := token.NewFileSet()
-	f, err := parser.ParseFile(fset, "runtime_checkpoint_transition_resume.go", nil, 0)
-	if err != nil {
+	files, err := filepath.Glob("*.go")
+	if err != nil || len(files) == 0 {
 		t.Fatal(err)
 	}
+	fset := token.NewFileSet()
 	literal := func(e ast.Expr) bool { l, ok := e.(*ast.BasicLit); return ok && l.Kind == token.STRING }
 	refusals, returns := 0, 0
-	ast.Inspect(f, func(n ast.Node) bool {
-		switch v := n.(type) {
-		case *ast.FuncDecl:
-			if v.Name.Name == "transitionStale" {
-				ast.Inspect(v.Body, func(n ast.Node) bool {
-					if r, ok := n.(*ast.ReturnStmt); ok {
-						returns++
-						if len(r.Results) != 1 || !literal(r.Results[0]) {
-							t.Errorf("%s: transitionStale returns a non-literal", fset.Position(r.Pos()))
+	for _, name := range files {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(fset, name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			switch v := n.(type) {
+			case *ast.FuncDecl:
+				if v.Name.Name == "transitionStale" {
+					ast.Inspect(v.Body, func(n ast.Node) bool {
+						if r, ok := n.(*ast.ReturnStmt); ok {
+							returns++
+							if len(r.Results) != 1 || !literal(r.Results[0]) {
+								t.Errorf("%s: transitionStale returns a non-literal", fset.Position(r.Pos()))
+							}
 						}
-					}
-					return true
-				})
-			}
-		case *ast.CallExpr:
-			if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TransitionRefusalCause" {
-				refusals++
-				for i, arg := range v.Args {
-					if id, ok := arg.(*ast.Ident); ok && i == 2 && id.Name == "stale" {
-						continue
-					}
-					if !literal(arg) {
-						t.Errorf("%s: TransitionRefusalCause argument %d is not a literal", fset.Position(arg.Pos()), i)
+						return true
+					})
+				}
+			case *ast.CallExpr:
+				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TransitionRefusalCause" {
+					refusals++
+					for i, arg := range v.Args {
+						if id, ok := arg.(*ast.Ident); ok && i == 2 && id.Name == "stale" {
+							continue
+						}
+						if !literal(arg) {
+							t.Errorf("%s: TransitionRefusalCause argument %d is not a literal", fset.Position(arg.Pos()), i)
+						}
 					}
 				}
 			}
-		}
-		return true
-	})
+			return true
+		})
+	}
 	if refusals < 7 || returns < 7 {
 		t.Fatal("scan found too few sites", refusals, returns)
 	}

@@ -5,6 +5,7 @@ package machines
 import (
 	"context"
 	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -68,6 +69,41 @@ func TestCheckpointTransitionFailureCauseRecord(t *testing.T) {
 			t.Fatal(name, "binding accepted", e)
 		}
 	}
+
+	// #668 review: a stored transition command whose manifest names another
+	// checkpoint never binds, even when the report carries that command's
+	// own digest. The 0048 history trigger keeps the attempt's command and
+	// checkpoint_id immutable and admission writes both from one checkpoint
+	// row, so this needs the trigger bypassed; the check stays as defense in
+	// depth.
+	var stored string
+	if e = db.QueryRowContext(ctx, `SELECT command::text FROM checkpoint_resume_attempts WHERE operation_id=$1`, c.OperationID).Scan(&stored); e != nil {
+		t.Fatal(e)
+	}
+	foreign := *c.CheckpointTransition
+	foreign.Manifest.CheckpointID = strings.Repeat("e", 32)
+	tampered := c
+	tampered.CheckpointTransition = &foreign
+	tamperedRaw, _ := json.Marshal(tampered)
+	setCommand := func(raw string) {
+		t.Helper()
+		for _, q := range []string{`ALTER TABLE checkpoint_resume_attempts DISABLE TRIGGER checkpoint_attempt_history`, `UPDATE checkpoint_resume_attempts SET command=$1 WHERE operation_id=$2`, `ALTER TABLE checkpoint_resume_attempts ENABLE TRIGGER checkpoint_attempt_history`} {
+			var args []any
+			if strings.HasPrefix(q, "UPDATE") {
+				args = []any{raw, c.OperationID}
+			}
+			if _, e := db.ExecContext(ctx, q, args...); e != nil {
+				t.Fatal(e)
+			}
+		}
+	}
+	setCommand(string(tamperedRaw))
+	mismatched := report
+	mismatched.CommandSHA256 = foreign.SHA256()
+	if _, e = s.RecordCheckpointResumeFailure(ctx, cert, mismatched); !errors.Is(e, ErrConflict) {
+		t.Fatal("stored command naming another checkpoint bound", e)
+	}
+	setCommand(stored)
 
 	// Another node gets exactly the unknown-checkpoint answer, without
 	// waiting for the project quota lock that checkpointNode takes after its
