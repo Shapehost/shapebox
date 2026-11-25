@@ -252,6 +252,30 @@ func TestAllowProbeRetryRefusedWhenCounterReadFails(t *testing.T) {
 	}
 }
 
+// A read that succeeds but lacks a key of the fixed set (or adds one) is
+// unavailable, not a match: both reads may be short in the same way, and
+// two equal partial maps must not let the probe retry.
+func TestAllowProbeRetryRefusedWhenCounterKeySetIsWrong(t *testing.T) {
+	for _, shape := range []string{"missing", "extra"} {
+		g := newAllowGuest()
+		g.results["http-allow"] = []error{commandFailure(1, false), nil}
+		partial := quietAllowCounters()
+		if shape == "missing" {
+			delete(partial, "host/other_drops")
+		} else {
+			partial["ns/unknown_drops"] = 0
+		}
+		g.counters = func(int) (map[string]uint64, error) { return cloneCounters(partial), nil }
+		n, e := g.run(t, allowCtx(t), true)
+		if e == nil || n.AllowRetry != nil || g.count("http-allow") != 1 {
+			t.Fatal(shape, e, g.execs)
+		}
+		if len(g.events) != 1 || g.events[0].Refusal != "counters_changed" || !g.events[0].CountersUnavailable {
+			t.Fatalf("%s %+v", shape, g.events)
+		}
+	}
+}
+
 // T9: a transport error, or a result that is not a well-formed command
 // failure, is final: one exec, no pause, no record.
 func TestAllowProbeRetryNeverRetriesTransportFailures(t *testing.T) {

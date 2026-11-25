@@ -765,8 +765,11 @@ it:
   read of the two claim tables is bounded to 500 ms (a context bound and a
   host-clock check). A slower or failed read counts as a change and refuses
   the retry. With attempt 1 bounded to 3,500 ms and the fixed 1 s pause, the
-  retry adds at most 5.0 s, counter reads included
-  (`TestAllowProbeRetryCounterReadBound`).
+  retry adds at most 5.0 s, its comparison read included
+  (`TestAllowProbeRetryCounterReadBound`). The baseline read before
+  `dns-allow` (≤ 0.5 s) runs on every opted-in smoke, so a retried smoke is
+  at most 5.5 s longer than a clean smoke without the opt-in. Both fit
+  inside the 30 s the retry requires to be left on the 90 s run context.
 - **Success path: two reads, not one.** Section 5.5's `not_needed` event
   reports the counters that changed across the allow probes, which needs a
   read after `tcp443-allow` as well as the baseline. Both are bounded
@@ -804,6 +807,10 @@ it:
   T27, T28 and the rollback rows; `internal/allowretryfixture` builds
   retried receipts, including the largest (T23) for the tests outside
   `hostruntime`.
-- **SEC-59 stays open.** The stray-drop residual of section 4.1 is accepted
-  for this release ([threat model](security/threat-model.md) §5 item 19).
+- **SEC-59 stays open.** This design accepts the stray-drop residual of
+  section 4.1 for this release ([threat model](security/threat-model.md) §5
+  item 19). The human confirmation that the
+  [SEC-59](security/findings-register.md#sec-59) row asks for (accept, or add
+  `icmp_error_drops`) is still open; a release does not set the opt-in until
+  it is made.
 
