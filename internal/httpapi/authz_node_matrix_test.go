@@ -267,6 +267,10 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "refusal-result"},
+	// A valid report naming the victim's checkpoint and a fresh attempt: the
+	// victim reaches the attempt lookup (409), the other node is refused at
+	// checkpointNode exactly like an unknown checkpoint (#663 review).
+	{Path: "/v1/nodes/checkpoints/resume-failure", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{key}","command_sha256":"{sha}","cause":{"version":1,"stage":"unknown","class":"unknown"}}`, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},
