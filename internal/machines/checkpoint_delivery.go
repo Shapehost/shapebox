@@ -19,7 +19,7 @@ func checkpointNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, id 
 	var empty CheckpointOperation
 	var project, node, machine string
 	if e := tx.QueryRowContext(ctx, `SELECT project_id,node_id,machine_id FROM machine_checkpoints WHERE id=$1`, id).Scan(&project, &node, &machine); e != nil {
-		return empty, e
+		return empty, nodeRecord(e)
 	}
 	var pool string
 	if e := tx.QueryRowContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, project).Scan(&pool); e != nil {

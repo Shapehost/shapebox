@@ -15,7 +15,7 @@ func coldNode(ctx context.Context, tx *sql.Tx, leaf *x509.Certificate, operation
 	var r CheckpointColdOperation
 	var checkpoint string
 	if e := tx.QueryRowContext(ctx, `SELECT checkpoint_id FROM machine_checkpoint_cold_recoveries WHERE operation_id=$1`, operation).Scan(&checkpoint); e != nil {
-		return r, e
+		return r, nodeRecord(e)
 	}
 	if _, e := checkpointNode(ctx, tx, leaf, checkpoint); e != nil {
 		return r, e

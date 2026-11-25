@@ -1,0 +1,329 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+)
+
+// authzNodeRoute is one row of the cross-node authorization matrix (SEC-05):
+// a node mTLS route probed by another node's valid certificate naming the
+// victim node's records, and by certificates that must not authenticate at
+// all (stranger, retired, ended overlap, forged serial, expired, revoked).
+// TestAuthzNodeMatrixCoversEveryNodeRoute keeps the table equal to every
+// node route literal of the dispatcher, the way
+// TestAuthzMatrixCoversEveryDispatcherRoute does for browser routes.
+type authzNodeRoute struct {
+	Path string
+	// Body is the JSON request body. Placeholders: {id} and {sha} are the
+	// Resource record's identifier and command hash (a fresh unknown pair for
+	// the ghost probe), {key} is a fresh 32-hex key, {seq} a fresh heartbeat
+	// sequence, {gen} a 64-hex generation, {observation} and {stop} a
+	// self-consistent runtime observation and stop result for {id}/{sha}.
+	// Empty only for WebSocket routes (authzNodeSockets).
+	Body string
+	// Resource names the victim record {id} refers to (authzNodeResources).
+	// Empty means the route is scoped by the certificate alone (next,
+	// heartbeat, rotation, sockets): the probe then checks that the other
+	// node's answer carries none of the victim's identifiers.
+	Resource string
+	// Reach is empty when the victim's own certificate, sending the same
+	// body, must get a different answer than the other node: the probe then
+	// provably reaches the node-bound lookup, so dropping the identity check
+	// changes the other node's answer. Otherwise it names why the matrix
+	// cannot reach that lookup (authzNodeReachReasons); a row whose reason no
+	// longer holds (the victim's answer differs) fails, so the table stays
+	// exact.
+	Reach string
+	// NotFound is the exact answer ("<status> <body>") of a route that
+	// answers an unknown identifier with a 2xx "not found" instead of a
+	// refusal; the other node's answer must equal it. Empty: a 4xx.
+	NotFound string
+}
+
+const (
+	bodyOp         = `{"operation_id":"{id}","command_sha256":"{sha}"}`
+	bodyCheckpoint = `{"checkpoint_id":"{id}","command_sha256":"{sha}"}`
+
+	// reachReceipt: the body is a host receipt or execution that the store
+	// validates for self-consistency before it resolves the certificate,
+	// and the matrix sends a minimal shape that every caller gets 400 for.
+	// The node binding of these methods is exercised by their feature
+	// integration tests (docs/security/findings-register.md SEC-05 residual).
+	reachReceipt = "receipt: validated before the node identity is resolved; minimal body"
+	// reachUnseeded: the fixture holds no record of this family (transition,
+	// ordinary-resume, cold recovery, reboot retirement, publication restore,
+	// collection), so {id} is unknown for the victim too.
+	reachUnseeded = "unseeded: the fixture holds no victim record of this family"
+	// reachIdle: certificate-scoped route with no pending victim work of
+	// this family in the fixture, so the victim's answer names nothing either.
+	reachIdle = "idle: no pending victim work of this family"
+	// reachSocket: a WebSocket route; the recorder cannot upgrade, so only
+	// the identity refusals before the upgrade are compared.
+	reachSocket = "socket: identity refusals only"
+	// reachToken: one-shot token routes ignore the client certificate.
+	reachToken = "token: authenticated by a one-shot token, not the certificate"
+	// reachOwnState: certificate-scoped route answering the caller's own
+	// state with the same shape for every node; the leak check alone applies.
+	reachOwnState = "own-state: answers the caller's own state"
+	// reachState: the victim's record is real but not in a state the route
+	// accepts, and the route answers that state like an unknown record, so
+	// the victim's answer equals the other node's.
+	reachState = "state: the victim's record is past the state this route accepts"
+)
+
+var authzNodeReachReasons = []string{reachReceipt, reachUnseeded, reachIdle, reachSocket, reachToken, reachOwnState, reachState}
+
+// authzNodeResources are the victim records a row can name. Each is a real
+// row of the victim node in the integration fixture, except "unseeded",
+// which is an unknown identifier for the victim as well.
+var authzNodeResources = map[string]string{
+	"start":         "the running machine's start operation and command hash",
+	"checkpoint":    "the suspending checkpoint of the second machine",
+	"checkpoint-op": "that checkpoint's suspend operation",
+	"snapshot":      "the ready snapshot's create operation",
+	"publication":   "the pending publication",
+	"exec":          "the guest exec and its command hash",
+	"exec-job":      "the guest exec job and its command hash",
+	"file":          "the guest file operation and its command hash",
+	"qualification": "the victim's accepted qualification key",
+	"unseeded":      "an identifier of a family the fixture does not seed",
+}
+
+var authzNodeRoutes = []authzNodeRoute{
+	// Lifecycle commands (nodes.go).
+	{Path: "/v1/nodes/commands/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/commands/ack", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/commands/authorize-start", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/commands/desired", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/commands/authorize-stop", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/commands/stopped", Body: `{stop}`, Resource: "start"},
+	{Path: "/v1/nodes/commands/authorize-delete", Body: bodyOp, Resource: "start"},
+	{Path: "/v1/nodes/commands/deleted", Body: `{"receipt":{}}`, Resource: "start", Reach: reachReceipt},
+	{Path: "/v1/nodes/commands/observe", Body: `{observation}`, Resource: "start"},
+	{Path: "/v1/nodes/commands/lifecycle-priority", Body: `{"after":""}`, Reach: reachIdle},
+	// Heartbeat, rotation and qualification (nodes.go, qualification_provenance.go).
+	{Path: "/v1/nodes/heartbeat", Body: `{"sequence":{seq},"capabilities":{}}`},
+	{Path: "/v1/nodes/rotate", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
+	{Path: "/v1/nodes/rotate/ack", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
+	{Path: "/v1/nodes/qualification/status", Body: `{"key":"{id}"}`, Resource: "qualification", NotFound: `200 {"found":false}`},
+	{Path: "/v1/nodes/qualification/retire", Body: `{"key":"{key}","retirement_key":"{key}","challenge_id":"{id}","epoch":1,"generation_sha256":"{gen}"}`, Resource: "qualification", Reach: reachState},
+	{Path: "/v1/nodes/qualification/challenge", Body: `{"key":"{key}","generation_sha256":"{gen}"}`, Reach: reachOwnState},
+	{Path: "/v1/nodes/qualification/result", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
+	{Path: "/v1/nodes/qualification/provenance-authorize", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
+	// One-shot token redemption.
+	{Path: "/v1/node-enrollments/redeem", Body: `{"token":"{key}","csr_pem":""}`, Reach: reachToken},
+	{Path: "/v1/node-certificate-recoveries/redeem", Body: `{"token":"{key}","csr_pem":""}`, Reach: reachToken},
+	// Relay sockets.
+	{Path: "/v1/nodes/terminal-relay", Reach: reachSocket},
+	{Path: "/v1/nodes/preview-relay", Reach: reachSocket},
+	{Path: "/v1/nodes/preview-data", Reach: reachSocket},
+	{Path: "/v1/nodes/file-stream-relay", Reach: reachSocket},
+	{Path: "/v1/nodes/file-stream-data", Reach: reachSocket},
+	{Path: "/v1/nodes/desktop-relay", Reach: reachSocket},
+	{Path: "/v1/nodes/desktop-data", Reach: reachSocket},
+	// Guest exec, exec jobs and files.
+	{Path: "/v1/nodes/exec/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec", Reach: reachState},
+	{Path: "/v1/nodes/exec/complete", Body: `{"command":{},"result":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec/retirement-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/exec/retirement-authorize", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec/retirement-complete", Body: `{"command":{},"receipt":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec/retirement-ack", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
+	{Path: "/v1/nodes/exec-jobs/next", Body: authzEmpty},
+	{Path: "/v1/nodes/exec-jobs/authorize", Body: `{"job_id":"{id}","command_sha256":"{sha}","action":"start"}`, Resource: "exec-job"},
+	{Path: "/v1/nodes/exec-jobs/report", Body: `{"job_id":"{id}","command_sha256":"{sha}","observation":{}}`, Resource: "exec-job"},
+	{Path: "/v1/nodes/files/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/files/authorize", Body: `{"file_id":"{id}","command_sha256":"{sha}"}`, Resource: "file"},
+	{Path: "/v1/nodes/files/complete", Body: `{"command":{},"result":{}}`, Resource: "file", Reach: reachReceipt},
+	// Snapshots.
+	{Path: "/v1/nodes/snapshots/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/snapshots/authorize", Body: bodyOp, Resource: "snapshot", Reach: reachState},
+	{Path: "/v1/nodes/snapshots/complete", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","snapshot_id":"{key}","state":"ready","manifest_sha256":"{gen}"}`, Resource: "snapshot", Reach: reachState},
+	// Publications and publication restores.
+	{Path: "/v1/nodes/publications/next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/publications/authorize", Body: `{"publication_id":"{id}","command_sha256":"{sha}","scope":"linux_snapshot_export_begin"}`, Resource: "publication"},
+	{Path: "/v1/nodes/publications/complete", Body: `{"command":{},"manifest_sha256":"{sha}"}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/released", Body: authzEmpty, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/cancellation-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/publications/cancellation-get", Body: `{"publication_id":"{id}","command_sha256":"{sha}"}`, Resource: "publication"},
+	{Path: "/v1/nodes/publications/drained", Body: authzEmpty, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/cancellation-released", Body: `{"cancellation":{},"receipt":{}}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/cancellation-refused", Body: `{"cancellation":{},"reason":"journal_full","journal_records":0}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/journal-retire", Body: `{"publication_id":"{id}","command_sha256":"{sha}","outcome":"released","receipt":{}}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/collection-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/publications/collection-page", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","attempt":1,"index":0}`, Resource: "publication", Reach: reachUnseeded},
+	{Path: "/v1/nodes/publications/collection-progress", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","attempt":1,"progress":{}}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publications/collection-complete", Body: `{"publication_id":"{id}","tombstone_operation_id":"{key}","plan_sha256":"{sha}","report":{}}`, Resource: "publication", Reach: reachReceipt},
+	{Path: "/v1/nodes/publication-restores/authorize", Body: `{"operation_id":"{id}","command_sha256":"{sha}","scope":"linux_publication_restore_begin"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/publication-restores/abort-get", Body: bodyOp, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/publication-restores/abort-drain", Body: `{"abort":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/publication-restores/abort-authorize", Body: `{"abort":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/publication-restores/abort-complete", Body: `{"receipt":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	// Reboot retirement and collection (reboot_retirement.go).
+	{Path: "/v1/nodes/recovery/prepare-authorize", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/recovery/prepared-authorize", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/recovery/authorize", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/recovery/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/recovery/receipt", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/recovery/confirm", Body: `{"registration_id":"{id}","registration_sha256":"{sha}","current_generation":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/recovery/collection/authorize", Body: `{"operation_id":"{id}","current_generation":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/recovery/collection/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/recovery/collection/receipt", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	// Checkpoints (checkpoints.go).
+	{Path: "/v1/nodes/checkpoints/next", Body: authzEmpty},
+	{Path: "/v1/nodes/checkpoints/suspend-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/suspend-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/discovery-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/discovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/discovery-cancellation", Body: `{"checkpoint_id":"{id}","discovery_sha256":"{sha}"}`, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/abort-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/abort-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/collect-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/collect-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/cleanup-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/cleanup-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	// Cold recovery (checkpoint_cold.go).
+	{Path: "/v1/nodes/checkpoints/cold-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/checkpoints/cold-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/cold-disposal-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/cold-launch-recovery-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-launch-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	// Resume disposal and retirement.
+	{Path: "/v1/nodes/checkpoints/resume-disposal-next", Body: authzEmpty, Reach: reachIdle},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	// Ordinary resume cleanup, disposal, recovery and their repairs.
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-repair-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-disposal-repair-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-next", Body: `{"repair_id":"{id}","command_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-prepare-authorize", Body: `{"repair_id":"{id}","command_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-authorize", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/ordinary-resume-recovery-repair-complete", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
+	// Installed transitions (checkpoint_transition_*.go).
+	{Path: "/v1/nodes/checkpoints/transition-resume-select", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/transition-resume-prepare-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
+	{Path: "/v1/nodes/checkpoints/transition-resume-authorization-lookup", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-resume-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-cleanup-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-cleanup-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-collect-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-collect-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-authorize", Body: `{"challenge_id":"{id}","request_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-complete", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
+}
+
+func authzNodeRouteByPath() map[string]authzNodeRoute {
+	out := make(map[string]authzNodeRoute, len(authzNodeRoutes))
+	for _, r := range authzNodeRoutes {
+		out[r.Path] = r
+	}
+	return out
+}
+
+// TestAuthzNodeMatrixCoversEveryNodeRoute fails when a node route literal of
+// the dispatcher has no cross-node row, or a row names a route that no
+// longer exists (SEC-05).
+func TestAuthzNodeMatrixCoversEveryNodeRoute(t *testing.T) {
+	rows := map[string]authzNodeRoute{}
+	reasons := map[string]bool{}
+	for _, r := range authzNodeReachReasons {
+		reasons[r] = true
+	}
+	for _, r := range authzNodeRoutes {
+		if _, dup := rows[r.Path]; dup {
+			t.Fatalf("duplicate cross-node row %s", r.Path)
+		}
+		rows[r.Path] = r
+		_, socket := authzNodeSockets[r.Path]
+		switch {
+		case !authzIsNodePath(r.Path):
+			t.Errorf("%s is not a node route", r.Path)
+		case socket != (r.Body == ""):
+			t.Errorf("%s: only WebSocket rows have no body", r.Path)
+		case socket && (r.Resource != "" || r.Reach != reachSocket):
+			t.Errorf("%s: a WebSocket row names no resource and reach %q", r.Path, reachSocket)
+		case authzNodeRedeemPaths[r.Path] != (r.Reach == reachToken):
+			t.Errorf("%s: exactly the redeem routes are token rows", r.Path)
+		case r.Reach != "" && !reasons[r.Reach]:
+			t.Errorf("%s: unknown reach reason %q", r.Path, r.Reach)
+		case r.Resource != "" && authzNodeResources[r.Resource] == "":
+			t.Errorf("%s: unknown resource %q", r.Path, r.Resource)
+		case r.Resource == "unseeded" && r.Reach == "":
+			t.Errorf("%s: an unseeded resource cannot be reached", r.Path)
+		case r.Resource == "" && strings.Contains(r.Body, "{id}"):
+			t.Errorf("%s: body names {id} but the row names no resource", r.Path)
+		case r.NotFound != "" && (r.Resource == "" || !strings.HasPrefix(r.NotFound, "200 ")):
+			t.Errorf("%s: a NotFound answer is a 200 of a resource row", r.Path)
+		case (r.Reach == reachIdle || r.Reach == reachOwnState) && r.Resource != "":
+			t.Errorf("%s: idle and own-state rows are certificate-scoped", r.Path)
+		}
+		if r.Body != "" {
+			probe := strings.NewReplacer("{id}", hex32a, "{sha}", hex64a, "{key}", hex32a, "{seq}", "2", "{gen}", hex64a, "{observation}", "{}", "{stop}", "{}").Replace(r.Body)
+			if !json.Valid([]byte(probe)) {
+				t.Errorf("%s: body is not JSON after substitution: %s", r.Path, probe)
+			}
+		}
+	}
+	for _, p := range authzNodePaths(t) {
+		if _, ok := rows[p]; !ok {
+			t.Errorf("node route %s has no cross-node row in authzNodeRoutes; add one (SEC-05)", p)
+		}
+		delete(rows, p)
+	}
+	for p := range rows {
+		t.Errorf("cross-node row %s names no dispatcher node route", p)
+	}
+	for p := range authzNodeSockets {
+		if r, ok := authzNodeRouteByPath()[p]; !ok || r.Body != "" {
+			t.Errorf("socket %s has no socket row", p)
+		}
+	}
+}
