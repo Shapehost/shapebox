@@ -4,6 +4,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/checkpoint"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -164,4 +165,32 @@ func ResumeDisposalResult(c hostruntime.CheckpointResumeDisposalCommand) hostrun
 		panic("invalid resume disposal result")
 	}
 	return r
+}
+
+// Refusal is a prelaunch refusal observation of the bound ordinary resume r
+// (OrdinaryResume): the host's CPU no longer matches the checkpoint and the
+// source runtime has exited. Abort is the abort command for that refusal and
+// its receipt.
+func Refusal(r hostruntime.ResumeCommand) hostruntime.CheckpointResumeRefusalResult {
+	at := r.IssuedAt
+	q := hostruntime.CheckpointResumeRefusalProbe{Version: 1, ChallengeID: strings.Repeat("f", 32), Resume: r, IssuedAt: at, ExpiresAt: at.Add(30 * time.Second)}
+	compat := r.CurrentCompatibility
+	compat.CPUFingerprintSHA256 = strings.Repeat("f", 64)
+	source := r.Manifest.Source
+	exit := checkpoint.ExitProof{Runtime: checkpoint.RuntimeIdentity{OperationID: source.StartOperationID, CommandSHA256: source.StartCommandSHA256, HostBootID: compat.HostBootID, PID: 100, StartTicks: 1, CgroupDevice: 1, CgroupInode: 1}, ReceiptSHA256: strings.Repeat("a", 64), ExitedAt: r.Manifest.CreatedAt}
+	refusal := hostruntime.CheckpointResumeRefusalResult{Version: 1, Probe: q, RequestSHA256: q.SHA256(), CurrentCompatibility: compat, SourceExit: exit, OwnershipRevision: 1, ObservedAt: at, Classification: hostruntime.CheckpointResumeRefusalClassification}
+	if !refusal.ValidFor(q) {
+		panic("invalid refusal observation")
+	}
+	return refusal
+}
+
+func Abort(r hostruntime.ResumeCommand) (hostruntime.CheckpointAbortCommand, hostruntime.CheckpointAbortResult) {
+	refusal := Refusal(r)
+	c := hostruntime.CheckpointAbortCommand{Version: 1, OperationID: strings.Repeat("ab", 16), Resume: refusal.Probe.Resume, Refusal: refusal, IssuedAt: refusal.ObservedAt}
+	result := hostruntime.CheckpointAbortResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), SourceExit: refusal.SourceExit, OwnershipRevision: 1, CompletedAt: c.IssuedAt}
+	if !c.Valid() || !result.ValidFor(c) {
+		panic("invalid abort fixture")
+	}
+	return c, result
 }

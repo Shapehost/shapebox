@@ -56,6 +56,35 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 	"resume-disposal-result": func(*authzNodeMatrix, authzNodeValues) any {
 		return transitiontest.ResumeDisposalResult(admissiontest.ResumeDisposal())
 	},
+	"refusal-result": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.Refusal(authzOrdinaryResume()) },
+	"abort-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, r := transitiontest.Abort(authzOrdinaryResume())
+		return r
+	},
+	"ordinary-recovery-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		_, e, _ := transitiontest.OrdinaryRecovery(authzOrdinaryResume())
+		return e
+	},
+	"ordinary-recovery-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, _, r := transitiontest.OrdinaryRecovery(authzOrdinaryResume())
+		return r
+	},
+	"ordinary-disposal-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		_, e, _ := transitiontest.OrdinaryDisposal(authzOrdinaryResume())
+		return e
+	},
+	"ordinary-disposal-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, _, r := transitiontest.OrdinaryDisposal(authzOrdinaryResume())
+		return r
+	},
+	"ordinary-cleanup-execution": func(*authzNodeMatrix, authzNodeValues) any {
+		_, _, e, _ := transitiontest.OrdinaryCleanup(authzOrdinaryResume())
+		return e
+	},
+	"ordinary-cleanup-result": func(*authzNodeMatrix, authzNodeValues) any {
+		_, _, _, r := transitiontest.OrdinaryCleanup(authzOrdinaryResume())
+		return r
+	},
 	// The victim's guest exec and file commands under the variant's
 	// identifier, with a completed result.
 	"exec-result": func(x *authzNodeMatrix, v authzNodeValues) any {
@@ -80,6 +109,12 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 // probe is the receipt under a fresh identifier. Every other receipt names
 // the fixtures' fixed identifiers and is probed before they are seeded.
 var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true}
+
+// authzOrdinaryResume is the fixtures' ordinary resume bound to its machine
+// command, as the CP issues it.
+func authzOrdinaryResume() hostruntime.ResumeCommand {
+	return *admissiontest.ResumeCommand(transitiontest.OrdinaryResume()).CheckpointResume
+}
 
 func (x *authzNodeMatrix) receipt(t *testing.T, name string, v authzNodeValues) string {
 	t.Helper()
@@ -169,9 +204,23 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	resumeDisposal := admissiontest.ResumeDisposal()
 	op(retirement.Resume.Identity.OperationID, "machine.resume")
 	op(resumeDisposal.OperationID, "checkpoint.resume-disposal")
-	exec(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) SELECT $1,id,project_id,machine_id,node_id,$3,'{}' FROM machine_checkpoints WHERE id=$2`, retirement.Resume.Identity.OperationID, checkpoint, issuer)
+	exec(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) SELECT $1,id,project_id,machine_id,node_id,$3,$4 FROM machine_checkpoints WHERE id=$2`, retirement.Resume.Identity.OperationID, checkpoint, issuer, marshal(admissiontest.ResumeCommand(transitiontest.OrdinaryResume())))
 	exec(`INSERT INTO checkpoint_resume_retirements(operation_id,resume_operation_id,checkpoint_id,issuer_id,command) VALUES($1,$2,$3,$4,$5)`, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, marshal(retirement))
 	exec(`INSERT INTO checkpoint_resume_disposals(operation_id,retirement_operation_id,resume_operation_id,checkpoint_id,issuer_id,reservation_kind,copy_disk_mib,command) VALUES($1,$2,$3,$4,$5,'attempt_additional',$6,$7)`, resumeDisposal.OperationID, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, resumeDisposal.CopyBudgetMiB(), marshal(resumeDisposal))
+	// The completed ordinary recovery of that resume attempt, the completed
+	// disposal of its recovered copy and the pending source cleanup (each
+	// store reader requires its predecessor's receipt).
+	ordinary := authzOrdinaryResume()
+	recovery, _, recovered := transitiontest.OrdinaryRecovery(ordinary)
+	disposalCommand, _, disposed := transitiontest.OrdinaryDisposal(ordinary)
+	cleanupCommand, amounts, _, _ := transitiontest.OrdinaryCleanup(ordinary)
+	for _, id := range []string{recovery.OperationID, disposalCommand.OperationID, cleanupCommand.OperationID} {
+		op(id, "checkpoint.ordinary-resume")
+	}
+	exec(`INSERT INTO checkpoint_ordinary_resume_recoveries(operation_id,resume_operation_id,checkpoint_id,issuer_id,command_sha256,command,result) VALUES($1,$2,$3,$4,$5,$6,$7)`, recovery.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, recovery.SHA256(), marshal(recovery), marshal(recovered))
+	exec(`INSERT INTO checkpoint_ordinary_resume_disposals(operation_id,recovery_operation_id,resume_operation_id,checkpoint_id,issuer_id,copy_disk_mib,command,result,completed_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8,clock_timestamp())`, disposalCommand.OperationID, recovery.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, disposalCommand.CopyBudgetMiB(), marshal(disposalCommand), marshal(disposed))
+	exec(`INSERT INTO checkpoint_ordinary_resume_cleanups(operation_id,disposal_operation_id,resume_operation_id,checkpoint_id,issuer_id,amounts,command) VALUES($1,$2,$3,$4,$5,$6,$7)`, cleanupCommand.OperationID, disposalCommand.OperationID, ordinary.Identity.OperationID, checkpoint, issuer, marshal(amounts), marshal(cleanupCommand))
+
 	// A completed cold recovery of the checkpoint. Its command and receipt
 	// are placeholders: every cold route binds the checkpoint's node before
 	// it parses them, so the victim is refused after that binding.
@@ -195,6 +244,9 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"resume-retirement":               retirement.OperationID,
 		"resume-disposal":                 resumeDisposal.OperationID,
 		"cold":                            cold,
+		"ordinary-recovery":               recovery.OperationID,
+		"ordinary-disposal":               disposalCommand.OperationID,
+		"ordinary-cleanup":                cleanupCommand.OperationID,
 	} {
 		x.victim[name] = authzNodeValues{id, hash()}
 	}
