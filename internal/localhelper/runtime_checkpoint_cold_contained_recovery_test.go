@@ -19,6 +19,11 @@ type coldContainedRecovererFake struct {
 	bad   bool
 }
 
+// RecoverCheckpointColdContainedReceipt serves the handler; this fake's receipts are always fresh.
+func (f *coldContainedRecovererFake) RecoverCheckpointColdContainedReceipt(ctx context.Context, c hostruntime.CheckpointColdContainedRecoveryCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdContainedRecoveryResult], error) {
+	r, e := f.RecoverCheckpointColdContained(ctx, c)
+	return hostruntime.ExecutedReceipt[hostruntime.CheckpointColdContainedRecoveryResult]{Result: r}, e
+}
 func (f *coldContainedRecovererFake) RecoverCheckpointColdContained(_ context.Context, c hostruntime.CheckpointColdContainedRecoveryCommand) (hostruntime.CheckpointColdContainedRecoveryResult, error) {
 	f.calls++
 	r := hostruntime.CheckpointColdContainedRecoveryResult{Version: 1, Command: c, FenceSHA256: c.FenceSHA256(), ColdCommandSHA256: c.Cold.SHA256(), TargetProfileSHA256: strings.Repeat("a", 64), PreparedSHA256: strings.Repeat("b", 64), ContainmentSHA256: strings.Repeat("c", 64), HostBootID: c.Cold.Abort.Command.Resume.Manifest.Compatibility.HostBootID, Helper: hostruntime.ProcessIdentity{PID: 1, StartTicks: 1}, Cgroup: hostruntime.ObjectIdentity{Device: 1, Inode: 2}, HelperExited: true, KillIssued: true, KillRequestedAt: c.IssuedAt, DrainedAt: time.Now().UTC(), ResourcesRemoved: true, ArtifactsRemoved: true, CompletedAt: time.Now().UTC()}

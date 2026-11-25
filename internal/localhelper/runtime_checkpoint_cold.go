@@ -12,7 +12,7 @@ import (
 )
 
 type checkpointColdRuntime interface {
-	ColdRecoverCheckpoint(context.Context, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, error)
+	ColdRecoverCheckpointReceipt(context.Context, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.ExecutedReceipt[hostruntime.CheckpointColdRecoveryResult], error)
 	LookupCheckpointColdRecovery(context.Context, hostruntime.CheckpointColdRecoveryCommand) (hostruntime.CheckpointColdRecoveryResult, bool, error)
 }
 type checkpointColdRequest struct {
@@ -64,22 +64,29 @@ func (h *runtimeHandler) serveCheckpointCold(w http.ResponseWriter, r *http.Requ
 	// currently qualified generation, while the disk/artifact pins remain exact.
 	source := c.Abort.Command.Resume.Manifest.Source
 	source.NodeGenerationSHA256 = c.Identity.NodeGenerationSHA256
-	ctx, cancel := context.WithDeadline(r.Context(), in.Grant.Payload.ExpiresAt)
+	until := in.Grant.Payload.ExpiresAt
+	ctx, cancel := context.WithDeadline(r.Context(), until)
 	defer cancel()
-	verify := func() bool {
-		return h.checkpointAuthority(ctx, in.Grant, executiongrant.CheckpointColdRecoveryScope, c.SHA256(), c.Identity.OperationID, source, c.Abort.Command.Resume.Manifest.Resources) == nil
+	entered := time.Now().UTC()
+	verifyAt := func(ctx context.Context, at time.Time) bool {
+		return h.checkpointAuthorityAt(ctx, in.Grant, executiongrant.CheckpointColdRecoveryScope, c.SHA256(), c.Identity.OperationID, source, c.Abort.Command.Resume.Manifest.Resources, at) == nil
 	}
-	if c.MachineCommandSHA256 == "" || !verify() {
+	if c.MachineCommandSHA256 == "" || !verifyAt(ctx, entered) {
 		http.Error(w, "invalid cold authority", 403)
 		return
 	}
-	out, e := manager.ColdRecoverCheckpoint(ctx, c)
-	if e != nil || !out.ValidFor(c) || !verify() {
+	out, e := manager.ColdRecoverCheckpointReceipt(ctx, c)
+	// CKP-18/CKP-100: a returned receipt is already durable. A fresh one binds
+	// the grant at its own completion time, inside the grant; a replay of this
+	// helper's own receipt for the command binds at entry. The response time,
+	// and the deadline of the execution context, decide nothing.
+	at, ok := executedReceiptAt(out, in.Grant, out.Result.CompletedAt, entered, until)
+	if e != nil || !out.Result.ValidFor(c) || !ok || !verifyAt(r.Context(), at) {
 		http.Error(w, "cold recovery unavailable", 409)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(out)
+	json.NewEncoder(w).Encode(out.Result)
 }
 func ColdRecoverCheckpoint(ctx context.Context, socket string, c hostruntime.CheckpointColdRecoveryCommand, g executiongrant.Grant) (hostruntime.CheckpointColdRecoveryResult, error) {
 	var out hostruntime.CheckpointColdRecoveryResult
