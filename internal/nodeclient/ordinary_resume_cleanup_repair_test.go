@@ -197,8 +197,10 @@ func TestOrdinaryCleanupExplicitRepairPreservesPriorIntents(t *testing.T) {
 				return
 			}
 			if mode == "lost_repair_reply" {
-				if err == nil {
-					t.Fatal("lost repair reply credited")
+				// CKP-18: the lost reply's durable repair receipt is adopted by
+				// lookup in the same delivery; a replay returns it unchanged.
+				if err != nil {
+					t.Fatal("lost repair reply not reconciled by lookup", err)
 				}
 				err = client.DeliverOrdinaryResumeCleanupRepair(context.Background(), q.OperationID, q.SHA256(), repair.OperationID)
 			}

@@ -305,11 +305,22 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 	if !e.AcceptsResult(out) {
 		return OrdinaryResumeCleanupResult{}, ErrRecoveryRequired
 	}
+	// CKP-18: the deadline is decided above, against the completion time, and
+	// never again. Every removal finished before the deadline, so a deadline or
+	// cancellation reached while the receipt is written must not turn a durable
+	// receipt into a reported failure. Only crash injection may interrupt here.
+	if hook != nil {
+		if err = hook("completion_stamped"); err != nil {
+			return OrdinaryResumeCleanupResult{}, err
+		}
+	}
 	if err = ordinaryCleanupWrite(s.root, e.Command.OperationID+".completed.json", out); err != nil {
 		return OrdinaryResumeCleanupResult{}, err
 	}
-	if err = boundary("receipt_published"); err != nil {
-		return OrdinaryResumeCleanupResult{}, err
+	if hook != nil {
+		if err = hook("receipt_published"); err != nil {
+			return OrdinaryResumeCleanupResult{}, err
+		}
 	}
 	return out, nil
 }

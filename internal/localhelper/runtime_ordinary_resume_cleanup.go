@@ -48,14 +48,17 @@ func (h *runtimeHandler) serveOrdinaryResumeCleanup(w http.ResponseWriter, r *ht
 	d := json.NewDecoder(r.Body)
 	d.DisallowUnknownFields()
 	decode := func(v any) bool { return d.Decode(v) == nil && d.Decode(new(any)) == io.EOF }
-	verify := func(c hostruntime.OrdinaryResumeCleanupCommand, g executiongrant.Grant, scope, hash, operation string) error {
+	verifyAt := func(c hostruntime.OrdinaryResumeCleanupCommand, g executiongrant.Grant, scope, hash, operation string, at time.Time) error {
 		if c.Disposal.Command.Recovery.Command.Resume.Manifest.Source.NodeID != h.trust.NodeID || !h.historicalGenerationAllowed(c.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256) {
 			return executiongrant.ErrInvalid
 		}
 		if operation == "" {
 			operation = c.OperationID
 		}
-		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, time.Now().UTC())
+		return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(g), g, scope, hash, h.trust.NodeID, c.Disposal.Command.Recovery.Command.Resume.Identity.NodeGenerationSHA256, operation, at)
+	}
+	verify := func(c hostruntime.OrdinaryResumeCleanupCommand, g executiongrant.Grant, scope, hash, operation string) error {
+		return verifyAt(c, g, scope, hash, operation, time.Now().UTC())
 	}
 	write := func(v any) { w.Header().Set("Content-Type", "application/json"); json.NewEncoder(w).Encode(v) }
 	switch r.URL.Path {
@@ -154,7 +157,11 @@ func (h *runtimeHandler) serveOrdinaryResumeCleanup(w http.ResponseWriter, r *ht
 			ctx = h.transitionContext(ctx)
 		}
 		result, e := manager.ExecuteOrdinaryResumeCleanup(ctx, q)
-		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || authority() != nil {
+		// CKP-18: a returned receipt is already durable. Bind it to the grant
+		// at its own completion time, not at the time this response is built;
+		// otherwise a cleanup finished inside the grant is reported as refused
+		// when the grant expires while the receipt is being published.
+		if e != nil || !q.AcceptsResult(result) || result.CompletedAt.Before(in.Grant.Payload.IssuedAt) || !result.CompletedAt.Before(until) || verifyAt(q.Command, in.Grant, executiongrant.OrdinaryResumeCleanupScope, q.SHA256(), q.Preparation.Repair.OperationID, result.CompletedAt) != nil {
 			http.Error(w, "ordinary cleanup unavailable", 409)
 			return
 		}
