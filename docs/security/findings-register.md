@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **59** · medium: **254** · low: **273**
-- Status: open: **171** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **330**
+- Status: open: **170** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **331**
 - Category: security: **135** · reliability: **230** · operability: **93** · test-infra: **139**
 - Found by review and fixed: **143**. Found by review and not yet fixed: **7**.
 
@@ -100,14 +100,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 15 | 2 | 4 | 15 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 16 | 0 | 2 | 11 | 3 | 2 | 3 | 3 | 8 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 78 | 1 | 2 | 40 | 35 | 15 | 12 | 14 | 37 |
-| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 20 | 7 | 5 | 22 |
+| [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 54 | 0 | 6 | 34 | 14 | 19 | 7 | 5 | 23 |
 | [CKP](#ckp--m5-checkpoints-recovery-and-reboot-retirement) M5 checkpoints, recovery and reboot retirement | 100 | 0 | 21 | 58 | 21 | 27 | 7 | 2 | 64 |
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 14 | 3 | 3 | 15 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **597** | **11** | **59** | **254** | **273** | **171** | **46** | **50** | **330** |
+| **Total** | **597** | **11** | **59** | **254** | **273** | **170** | **46** | **50** | **331** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -763,7 +763,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="snp-16"></a>**SNP-16** | Per-chunk fresh generation validation makes publication slow — fs-verity unusable on current XFS runtime; counters omit some helper I/O (generation-measurement lines 120-126). | operability | medium — ~582 s for a 3 GiB publication; ~1.1 TiB repeated hashing per transfer direction | open | `docs/reports/m4-generation-measurement-2026-11-14.md:100-102`; `docs/reports/m4-compressed-local-storage-2026-11-14.md:70-71`; `docs/reports/m4-managed-snapshot-publication-2026-11-13.md:66-68`; `docs/reports/m4-publication-worker-crash-2026-11-13.md:21-23`; `docs/reports/m4-snapshot-recovery-view-2026-11-14.md:139-144` | efficient generation validation without metadata-only cache |
 | <a name="snp-17"></a>**SNP-17** | Physical retention enforcement and retention/GC policies incomplete | operability | medium — Only one owned spool natural retention case proven | open | `docs/reports/m3-file-stream-transport-2026-11-14.md:90`; `docs/reports/m3-file-stream-transport-2026-11-14.md:220`; `docs/reports/m3-file-stream-ui-2026-11-14.md:155`; `docs/reports/m3-file-stream-faults-2026-11-14.md:72`; `docs/reports/m3-file-stream-retention-2026-11-14.md:62` | retention/GC qualification |
 | <a name="snp-18"></a>**SNP-18** | Publication credential rotation not implemented or qualified | security | medium — Object-store credentials cannot be rotated through a qualified path | open | `docs/reports/m1-publication-service-credentials-2026-11-14.md:31` | Implement and qualify rotation |
-| <a name="snp-19"></a>**SNP-19** | Publication restore keeps same SKIP LOCKED no_capacity pattern | reliability | medium — Restore can be refused as no_capacity while capacity is free, same mechanism as #323 create defect | open | [#323](https://github.com/ccycv/agents-cloud/pull/323) body (publication_restore.go not changed) | Apply the #323 retry pattern to publication_restore.go |
+| <a name="snp-19"></a>**SNP-19** | Publication restore keeps same SKIP LOCKED no_capacity pattern — Status: fixed in source by [#662](https://github.com/ccycv/agents-cloud/pull/662): placement still uses SKIP LOCKED, but a node skipped only because its row is locked (node RPC or concurrent admission) and that would fit by a latest-committed read (including the staging hold and one-import-per-node limit) makes the attempt retry the whole transaction, bounded by the caller's context and `restorePlacementBudget` (5 s); a full, importing or ineligible node is still refused at once. | reliability | medium — Restore can be refused as no_capacity while capacity is free, same mechanism as #323 create defect | fixed ([#662](https://github.com/ccycv/agents-cloud/pull/662)) | [#323](https://github.com/ccycv/agents-cloud/pull/323) body (publication_restore.go not changed); `internal/machines/publication_restore.go:24`; `internal/machines/publication_restore_capacity_integration_test.go:106` | Installed-node evidence with the M4 restore run |
 | <a name="snp-20"></a>**SNP-20** | Wider disk consistency/durability gates open; no live consistency | reliability | medium — Only clean-shutdown and local paired capture verified | open | `docs/implementation-tracker.md:461`; `docs/implementation-tracker.md:463` | wider consistency/durability tests |
 | <a name="snp-21"></a>**SNP-21** | Automatic retention and live-capture gates open — Duplicates known-gaps row KG:75. | operability | low — Manual retention only; live snapshots correctly gated off | open | `docs/implementation-tracker.md:475`; `docs/implementation-tracker.md:477` | define retention policy |
 | <a name="snp-23"></a>**SNP-23** | Managed installer cannot stage pinned CA for object storage | operability | low — Private-CA providers unsupported via managed install | open | `docs/reports/m4-remote-retention-gc-2026-11-17.md:81-86` | installer support for ca_file staging; real-CA provider test (M4-04) |

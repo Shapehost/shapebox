@@ -448,8 +448,8 @@ incarnations. The two only line up if every incarnation generation has an accept
 qualification. Today that holds by construction, not by check:
 
 - create, restore and publication restore take `n.reported_generation` only through a
-  Ready `node_inventory` join (`internal/machines/admission.go:182`,
-  `internal/machines/snapshot_restore.go:100`, `internal/machines/publication_restore.go:147`);
+  Ready `node_inventory` join (`internal/machines/admission.go:194`,
+  `internal/machines/snapshot_restore.go:100`, `internal/machines/publication_restore.go:170`);
 - restart needs an accepted qualification on both sides (`internal/machines/restart_generation.go:26`, `:33`);
 - cold recovery reads `reported_generation` directly (`internal/machines/checkpoint_cold.go:140`),
   but its eligibility check requires the node to be Ready on it (`checkpointLaunchEligible`,
