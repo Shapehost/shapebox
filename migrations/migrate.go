@@ -233,7 +233,7 @@ var qualificationUpdateGuardSQL string
 var nodeCertificateRecoveryCancellationSQL string
 
 const Version int64 = 73
-const Version72SHA256 = "b4ed29bc0c1639f3c3207e80577b502064b5ded62e2367053ccdedaff3ec1750"
+const Version72SHA256 = "7d898923ed632e8d2595f85b1f2a1844612d6928689eb212fa69936ff7d1d759"
 const Version71SHA256 = "96b1cc6e174e3241bad0c8f081dc07596e750f06f9dcd85f8f43f0956c20b99f"
 const Version70SHA256 = "573d94326b77f5fb3307c2e39b4d597c416bbff19caa6a7ffa42b1ba07eb4510"
 const Version69SHA256 = "901fd5efee3cc43becd5145a224a17de32f37c544cc7ab172e3f23975d495cd5"

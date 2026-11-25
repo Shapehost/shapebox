@@ -161,10 +161,15 @@ func TestQualificationUpdateGuardBypassAttempts(t *testing.T) {
 		"accept_one_second_late":  {set(md5id("pending6"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp()+interval '1 second',valid_until=clock_timestamp()+interval '15 minutes'`)},
 		"retire_one_second_early": {set(id(5), `retired_at=now()-interval '1 second',retirement_key=repeat('3',32)`)},
 		"retire_one_second_late":  {set(id(5), `retired_at=clock_timestamp()+interval '1 second',retirement_key=repeat('3',32)`)},
-		"accept_backdated":        {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp()-interval '2 days',valid_until=clock_timestamp()-interval '2 days'+interval '15 minutes'`)},
-		"accept_in_the_future":    {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp()+interval '1 hour',valid_until=clock_timestamp()+interval '2 hours'`)},
-		"accept_and_retire":       {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes',retired_at=clock_timestamp(),retirement_key=repeat('3',32)`)},
-		"accept_retired_pending":  {set(md5id("retired-pending"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'`)},
+		// The window opens at the statement's start, not the transaction's:
+		// a stamp of now() after an earlier statement of the same
+		// transaction is a back-date and is refused.
+		"accept_at_transaction_start": {`SELECT pg_sleep(0.05)`, set(md5id("pending6"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=now(),valid_until=clock_timestamp()+interval '15 minutes'`)},
+		"retire_at_transaction_start": {`SELECT pg_sleep(0.05)`, set(id(5), `retired_at=now(),retirement_key=repeat('3',32)`)},
+		"accept_backdated":            {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp()-interval '2 days',valid_until=clock_timestamp()-interval '2 days'+interval '15 minutes'`)},
+		"accept_in_the_future":        {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp()+interval '1 hour',valid_until=clock_timestamp()+interval '2 hours'`)},
+		"accept_and_retire":           {set(md5id("pending2"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes',retired_at=clock_timestamp(),retirement_key=repeat('3',32)`)},
+		"accept_retired_pending":      {set(md5id("retired-pending"), `receipt='{"host_generation":{"boot_id":"b"}}',receipt_sha256=repeat('0',64),accepted_at=clock_timestamp(),valid_until=clock_timestamp()+interval '15 minutes'`)},
 		// A retirement is set once, at the current time.
 		"retire_backdated":            {set(id(5), `retired_at=clock_timestamp()-interval '8 days',retirement_key=repeat('3',32)`)},
 		"retire_backdated_and_remove": {set(id(5), `retired_at=clock_timestamp()-interval '8 days',retirement_key=repeat('3',32)`), tombstone(id(5))},

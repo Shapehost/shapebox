@@ -427,9 +427,10 @@ It fails on a new historical reader that does not also read the ledger.
   constraint name every UPDATE except the product's two:
   - **accept** (`AcceptQualification`, `enrollment/qualification.go`): a
     pending, unretired row gets `receipt`, `receipt_sha256`, `accepted_at`
-    and `valid_until`. `accepted_at` must lie between the transaction's start
-    and the trigger's clock read, as `clock_timestamp()` does, so it is never
-    back-dated;
+    and `valid_until`. `accepted_at` must lie between the current
+    statement's start (`statement_timestamp()`, or the transaction's start if
+    that is later) and the trigger's clock read, as `clock_timestamp()` does,
+    so it is never back-dated, even by a long-open transaction;
   - **retire** (`RetireQualification`, `enrollment/qualification_recovery.go`):
     an unretired row, accepted or pending, gets `retired_at` (in the same
     window) and `retirement_key`;
@@ -501,8 +502,9 @@ It fails on a new historical reader that does not also read the ledger.
     - an UPDATE of `node_qualifications` was not guarded until `0072`
       (above). That gap is closed.
     - `0072` bounds *when* an acceptance or retirement is stamped (between
-      the transaction's start and the trigger's clock read), so a back-date
-      is bounded by how long the writer's transaction has been open. It does
+      the current statement's start and the trigger's clock read), so a
+      back-date is bounded by how long the writer's one UPDATE statement has
+      been running, not by its transaction's age. It does
       not pin the acceptance's `valid_until` to the product's 15 minutes
       (only `0006`'s `valid_until > accepted_at`): that value is set once and
       never rewritten, but a writer with UPDATE rights could choose it. The
