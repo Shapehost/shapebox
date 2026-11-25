@@ -220,6 +220,23 @@ func TestColdRecoveryReplayIsMarked(t *testing.T) {
 	if r, e := f.ColdRecoverCheckpoint(context.Background(), c.Cold); e != nil || snapshotHash(r) != snapshotHash(result) {
 		t.Fatal("unmarked wrapper", e)
 	}
+	// The target manager's own completed.json replay is marked too. The
+	// fleet reaches the manager only for a new target entry, so this branch
+	// is exercised directly (review of #658: its mutant was otherwise dead).
+	f.mu.Lock()
+	entries, e := f.entries()
+	var m *PersistentManager
+	if e == nil {
+		m, e = f.manager(entries[c.Cold.Identity.OperationID])
+	}
+	f.mu.Unlock()
+	if e != nil {
+		t.Fatal(e)
+	}
+	source := filepath.Join(f.dir, c.Cold.Abort.Command.Resume.Manifest.Source.DiskOwnerOperationID, "checkpoint-artifacts")
+	if out, e = m.coldRecoverCheckpointReceipt(context.Background(), c.Cold, source, nil); e != nil || snapshotHash(out.Result) != snapshotHash(result) || !out.Replayed() || out.ExistingResultSHA256 != snapshotHash(result) {
+		t.Fatal("manager replay of the target's completed receipt not marked", e, out.ExistingResultSHA256)
+	}
 }
 
 func TestExecutedReceiptMarkerNamesItsReceipt(t *testing.T) {
