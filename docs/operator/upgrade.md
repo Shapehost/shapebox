@@ -200,8 +200,6 @@ control plane's role) can still disable the trigger, as for the other
 qualification guards. As with every migration, an older control plane refuses
 to start against the version-72 schema (see "Rollback limits").
 
-
-
 ## Rollback limits
 
 - Node services: no rollback or uninstall command. A failed apply keeps its

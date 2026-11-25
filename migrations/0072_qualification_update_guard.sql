@@ -20,9 +20,10 @@
 -- column a later migration adds) never changes; an accepted row's receipt,
 -- receipt_sha256, accepted_at and valid_until never change; a retirement is
 -- never changed or cleared. The new acceptance or retirement time lies
--- between the transaction's start and the trigger's clock read, as the
--- product's clock_timestamp() does, so neither can be back-dated past a keep
--- rule. 0069's node_qualification_key_tombstoned (BEFORE INSERT OR UPDATE OF
+-- between the current statement's start (or the transaction's, if later) and
+-- the trigger's clock read, as the product's clock_timestamp() does, so
+-- neither can be back-dated past a keep rule, even by a long transaction.
+-- 0069's node_qualification_key_tombstoned (BEFORE INSERT OR UPDATE OF
 -- id,node_id,request_key) still fires first on a rename (triggers fire in
 -- name order) and keeps its own refusal. This migration adds no row and
 -- changes no existing row.
@@ -44,12 +45,12 @@ BEGIN
  -- accept: only a pending, unretired row, only once, at the current time.
  IF accepting AND (OLD.receipt IS NOT NULL OR OLD.receipt_sha256 IS NOT NULL OR OLD.accepted_at IS NOT NULL OR OLD.valid_until IS NOT NULL
      OR OLD.retired_at IS NOT NULL
-     OR NEW.accepted_at IS NULL OR NEW.accepted_at<now() OR NEW.accepted_at>clock_timestamp()) THEN
+     OR NEW.accepted_at IS NULL OR NEW.accepted_at<GREATEST(now(),statement_timestamp()) OR NEW.accepted_at>clock_timestamp()) THEN
   RAISE EXCEPTION 'qualification acceptance is set once, on a pending unretired row, at the current time' USING ERRCODE='23514',CONSTRAINT='node_qualification_update_guard';
  END IF;
  -- retire: only an unretired row, only once, at the current time.
  IF retiring AND (OLD.retired_at IS NOT NULL OR OLD.retirement_key IS NOT NULL
-     OR NEW.retired_at IS NULL OR NEW.retired_at<now() OR NEW.retired_at>clock_timestamp()) THEN
+     OR NEW.retired_at IS NULL OR NEW.retired_at<GREATEST(now(),statement_timestamp()) OR NEW.retired_at>clock_timestamp()) THEN
   RAISE EXCEPTION 'qualification retirement is set once, at the current time' USING ERRCODE='23514',CONSTRAINT='node_qualification_update_guard';
  END IF;
  RETURN NEW;
