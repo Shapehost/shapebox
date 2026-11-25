@@ -256,6 +256,15 @@ func (f *PersistentFleet) ColdRecoverCheckpoint(ctx context.Context, c Checkpoin
 	if e = f.admission(entries, id, true, &shape); e != nil {
 		return z, e
 	}
+	// W4 (docs/fleet-route-retention.md §3.3, §7): a retired id is never a
+	// new owner, and a new launch stays inside the root history budget.
+	// Both are checked before the source's durable cold claim.
+	if e = f.refuseRetiredRouteReuse(entries, id); e != nil {
+		return z, e
+	}
+	if e = f.rootHistoryAdmission(); e != nil {
+		return z, e
+	}
 	if e = f.acquireRuntime(); e != nil {
 		return z, e
 	}
