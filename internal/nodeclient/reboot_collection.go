@@ -31,7 +31,7 @@ func (c *Client) ExecuteRebootCollection(ctx context.Context, operation string, 
 		OperationID string                            `json:"operation_id"`
 		Current     hostruntime.GenerationObservation `json:"current_generation"`
 	}{operation, current}
-	if e = c.postBounded(ctx, "/v1/nodes/recovery/collection/authorize", input, &authority, true, 65536, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e = c.postReboot(ctx, "/v1/nodes/recovery/collection/authorize", input, &authority); e != nil {
 		return empty, e
 	}
 	// Step 2 gate (design §7): typed refusal of version 3 authority.
@@ -51,10 +51,10 @@ func (c *Client) ExecuteRebootCollection(ctx context.Context, operation string, 
 	var out struct {
 		State string `json:"state"`
 	}
-	if e = c.postBounded(ctx, "/v1/nodes/recovery/collection/complete", struct {
+	if e = c.postReboot(ctx, "/v1/nodes/recovery/collection/complete", struct {
 		OperationID string                             `json:"operation_id"`
 		Result      hostruntime.RebootCollectionResult `json:"result"`
-	}{operation, result}, &out, true, 2*hostruntime.MaxRebootContractBytes, 65536); e != nil {
+	}{operation, result}, &out); e != nil {
 		return empty, e
 	}
 	if out.State != "storage_collected_holds_released" {
@@ -66,7 +66,7 @@ func (c *Client) ExecuteRebootCollection(ctx context.Context, operation string, 
 // RebootCollectionReceipt retrieves committed CP evidence only.
 func (c *Client) RebootCollectionReceipt(ctx context.Context, operation string) (hostruntime.RebootCollectionResult, error) {
 	var out hostruntime.RebootCollectionResult
-	if e := c.postBounded(ctx, "/v1/nodes/recovery/collection/receipt", map[string]string{"operation_id": operation}, &out, true, 16384, 2*hostruntime.MaxRebootContractBytes); e != nil {
+	if e := c.postReboot(ctx, "/v1/nodes/recovery/collection/receipt", map[string]string{"operation_id": operation}, &out); e != nil {
 		return hostruntime.RebootCollectionResult{}, e
 	}
 	if out.Version != 1 || out.CommandSHA256 == "" {
