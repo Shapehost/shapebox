@@ -12,10 +12,14 @@ import (
 )
 
 func TestTransitionCollectionPreservesSuccessorAllocations(t *testing.T) {
-	t.Run("suspended", func(t *testing.T) { testTransitionCollection(t, false) })
-	t.Run("running", func(t *testing.T) { testTransitionCollection(t, true) })
+	t.Run("suspended", func(t *testing.T) { testTransitionCollection(t, false, false) })
+	t.Run("running", func(t *testing.T) { testTransitionCollection(t, true, false) })
+	// An accepted ownership observation after the successor suspension
+	// changes which exit record cleanup would consume, but collection stays
+	// admissible and is still the release the plan offers (#649 review).
+	t.Run("suspended observed", func(t *testing.T) { testTransitionCollection(t, false, true) })
 }
-func testTransitionCollection(t *testing.T, running bool) {
+func testTransitionCollection(t *testing.T, running, observed bool) {
 	s, db, ctx, cert, r := terminalTransitionFixture(t, false, true, true)
 	c := r.Command
 	var retirementID string
@@ -130,8 +134,28 @@ func testTransitionCollection(t *testing.T, running bool) {
 	if _, err = db.ExecContext(ctx, `UPDATE nodes SET reported_generation=$2 WHERE id=$1`, c.NodeID, c.NodeGeneration); err != nil {
 		t.Fatal(err)
 	}
-	if !running {
+	if !running && !observed {
 		expectTransitionCollectParity(t, s, db, ctx, c.NodeID, c.MachineID, r.CheckpointID, successor.ID)
+	}
+	if observed {
+		observedRequest, _, err := s.requestTransitionOwnershipObservation(ctx, "admin", execProject, r.CheckpointID)
+		if err != nil {
+			t.Fatal("observation request", err)
+		}
+		withResult := r
+		withResult.Result = &launched
+		owner := transitionExpectedOwner(withResult)
+		exit := sr.SourceExit
+		owner.ResumeExit = &exit
+		owner.Revision++
+		owner.Phase = "transition_exited"
+		observation := hostruntime.TransitionOwnershipObservationResult{Version: 1, Request: observedRequest, Ownership: owner, ExecutionGrant: g, PreparedSHA256: strings.Repeat("a", 64), LaunchedSHA256: strings.Repeat("b", 64), ExitProofSHA256: transitionTestHash(exit), ObservedAt: time.Now().UTC()}
+		if _, err = s.completeTransitionOwnershipObservation(ctx, cert, observation); err != nil {
+			t.Fatal("observation completion", err)
+		}
+		// Collection is still admissible, so the plan must not steer the
+		// operator to the cleanup that deletes the machine.
+		expectTransitionPlan(t, s, ctx, c.NodeID, c.MachineID, r.CheckpointID, TransitionExitOwnershipObservation, true, true, []string{ChoiceTransitionCollect, ChoiceWait})
 	}
 
 	var ordinaryResume *hostruntime.ResumeResult

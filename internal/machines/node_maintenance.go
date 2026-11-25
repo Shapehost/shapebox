@@ -108,7 +108,9 @@ type NodeMaintenanceTransitionCheckpoint struct {
 	// still run.
 	ExitProof string `json:"exit_proof,omitempty"`
 	// Collectable means transition collection admission's durable
-	// preconditions hold in this snapshot.
+	// preconditions hold in this snapshot (which include a successor
+	// suspend receipt naming the transitioned runtime). It is evaluated
+	// only when ExitProof is set.
 	Collectable bool `json:"collectable"`
 }
 
@@ -437,7 +439,13 @@ func maintenanceTransitions(ctx context.Context, tx *sql.Tx, node string, machin
 		if t.ExitProof, e = transitionExitProof(ctx, tx, cp); e != nil {
 			return e
 		}
-		if t.ExitProof != TransitionExitSuccessorSuspend {
+		// Collectability is evaluated for every exit record, not only when
+		// the successor receipt is the record cleanup would consume: an
+		// accepted ownership observation can follow a successor suspension,
+		// and collection (which keeps the machine) then stays admissible.
+		// Eligibility itself requires the successor receipt naming this
+		// exact runtime.
+		if t.ExitProof == "" {
 			continue
 		}
 		if _, _, e = transitionCollectEligible(ctx, tx, m.ProjectID, node, m, cp, ""); e == nil {
@@ -495,7 +503,7 @@ func assessTransition(m *NodeMaintenanceMachine) {
 		// comes first.
 		m.Refusals = append(m.Refusals, RefuseCheckpointInProgress)
 		m.Choices = append(m.Choices, ChoiceWait)
-	case t.Collectable && t.ExitProof == TransitionExitSuccessorSuspend:
+	case t.Collectable && t.ExitProof != "":
 		// Only collection keeps the machine. It needs the machine running
 		// or suspended, so it comes before any stop.
 		m.Choices = append(m.Choices, ChoiceTransitionCollect, ChoiceWait)

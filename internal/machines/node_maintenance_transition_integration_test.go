@@ -74,6 +74,11 @@ func expectTransitionCollectParity(t *testing.T, s *Store, db *sql.DB, ctx conte
 		t.Fatal(err)
 	}
 	cleanup := []string{ChoiceTransitionCleanup, ChoiceWait}
+	type statement struct {
+		q    string
+		args []any
+	}
+	busyID, busyOperation := strings.Repeat("c", 32), strings.Repeat("d", 32)
 	for i, c := range []struct {
 		name    string
 		apply   string
@@ -81,10 +86,17 @@ func expectTransitionCollectParity(t *testing.T, s *Store, db *sql.DB, ctx conte
 		proof   string
 		current bool
 		choices []string
+		undo    []statement
 	}{
-		{"machine between settled states", `UPDATE machines SET observed_state='running' WHERE id=$1`, []any{machine}, TransitionExitSuccessorSuspend, true, cleanup},
-		{"successor not bound to the current operation", `UPDATE machine_checkpoints SET discovery=jsonb_set(discovery,'{source,start_operation_id}',to_jsonb(repeat('9',32))) WHERE id=$1`, []any{successorID}, TransitionExitSuccessorSuspend, true, cleanup},
-		{"successor records another runtime's exit", `UPDATE machine_checkpoints SET suspend_receipt=jsonb_set(suspend_receipt,'{source_exit,runtime,pid}','999'::jsonb) WHERE id=$1`, []any{successorID}, "", true, []string{ChoiceExplicitRecovery, ChoiceWait}},
+		{"machine between settled states", `UPDATE machines SET observed_state='running' WHERE id=$1`, []any{machine}, TransitionExitSuccessorSuspend, true, cleanup, nil},
+		{"successor not bound to the current operation", `UPDATE machine_checkpoints SET discovery=jsonb_set(discovery,'{source,start_operation_id}',to_jsonb(repeat('9',32))) WHERE id=$1`, []any{successorID}, TransitionExitSuccessorSuspend, true, cleanup, nil},
+		{"successor records another runtime's exit", `UPDATE machine_checkpoints SET suspend_receipt=jsonb_set(suspend_receipt,'{source_exit,runtime,pid}','999'::jsonb) WHERE id=$1`, []any{successorID}, "", true, []string{ChoiceExplicitRecovery, ChoiceWait}, nil},
+		// #649 review: the busy and held preconditions of the shared helper.
+		// An older checkpoint of the machine is mid-operation (not the newest,
+		// so the plan's lateral lookup still sees the suspended successor).
+		{"another checkpoint operation in flight", `WITH o AS (INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) SELECT $2,project_id,'machine.suspend','rv649-busy',sha256('rv649-busy'::bytea),'{}'::jsonb FROM machine_checkpoints WHERE id=$1 RETURNING id)
+			INSERT INTO machine_checkpoints SELECT (jsonb_populate_record(NULL::machine_checkpoints, (to_jsonb(k) - ARRAY(SELECT column_name::text FROM information_schema.columns WHERE table_name='machine_checkpoints' AND is_nullable='YES' AND column_name NOT IN ('discovery_result','suspend_command','suspend_receipt'))) || jsonb_build_object('id',$3::text,'suspend_operation_id',(SELECT id FROM o),'state','cleaning','created_at',k.created_at-interval '1 second','source_operation_id',(SELECT source_operation_id FROM machine_checkpoints WHERE id=$4)))).* FROM machine_checkpoints k WHERE k.id=$1`, []any{successorID, busyOperation, busyID, checkpointID}, TransitionExitSuccessorSuspend, true, cleanup, []statement{{`DELETE FROM machine_checkpoints WHERE id=$1`, []any{busyID}}, {`DELETE FROM operations WHERE id=$1`, []any{busyOperation}}}},
+		{"transition capture reservation released", `UPDATE machine_checkpoint_reservations SET released_at=clock_timestamp(),release_receipt='{}'::jsonb WHERE checkpoint_id=$1`, []any{checkpointID}, TransitionExitSuccessorSuspend, true, cleanup, []statement{{`UPDATE machine_checkpoint_reservations SET released_at=NULL,release_receipt=NULL WHERE checkpoint_id=$1`, []any{checkpointID}}}},
 	} {
 		if _, err := db.ExecContext(ctx, c.apply, c.args...); err != nil {
 			t.Fatal(c.name, err)
@@ -115,6 +127,11 @@ func expectTransitionCollectParity(t *testing.T, s *Store, db *sql.DB, ctx conte
 		}
 		if _, err = db.ExecContext(ctx, `UPDATE machine_checkpoints SET suspend_receipt=$2,discovery=$3 WHERE id=$1`, successorID, string(receipt), string(discovery)); err != nil {
 			t.Fatal(err)
+		}
+		for _, u := range c.undo {
+			if _, err = db.ExecContext(ctx, u.q, u.args...); err != nil {
+				t.Fatal(c.name, "undo", err)
+			}
 		}
 	}
 	expectTransitionPlan(t, s, ctx, node, machine, checkpointID, TransitionExitSuccessorSuspend, true, true, []string{ChoiceTransitionCollect, ChoiceWait})

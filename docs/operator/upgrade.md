@@ -112,7 +112,7 @@ non-terminal checkpoint, the explicit choices that exist (for example
   |---|---|---|
   | No `exit_proof`, `current`, machine running with a current observation | `suspend_same_host`, `stop`, `wait` | Suspend on the same host to record the exit in a successor checkpoint, then collect. A stop needs the ownership observation, then cleanup, which deletes the machine. Suspend is refused while the node is draining or cordoned, so suspend before you cordon. |
   | No `exit_proof`, `current`, machine stopped | `transition_ownership_observation`, `wait` | `vmctl user checkpoint-transition-ownership-observation`. It is a read-only host observation. An accepted one is the exit record cleanup needs. |
-  | `exit_proof: successor_suspend` and `collectable: true` | `transition_collect`, `wait` | `vmctl user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
+  | `exit_proof` set and `collectable: true` (collection admission's check, which itself requires the successor receipt naming the transitioned runtime; an accepted ownership observation can follow it) | `transition_collect`, `wait` | `vmctl user checkpoint-transition-collect`. It is the only release that keeps the machine. Collect **before** you stop the machine, because collection is refused once it is stopped. |
   | `exit_proof` set, not collectable, machine stopped, suspended or still on the transition's operation | `transition_cleanup`, `wait` | `vmctl user checkpoint-transition-cleanup`. It **deletes the machine** and releases everything the transition held. |
   | `exit_proof` set, a later runtime running | `stop`, `wait` | Stop it, then clean up. |
   | Anything else: no exit record for a transition the machine no longer runs, more than one transition (`count` > 1), a later checkpoint operation in flight, an explicit recovery state, or an ambiguous runtime | `explicit_checkpoint_recovery` or `operator_verified_fencing`, `wait` | The plan fails closed. Resolve it with the typed recovery routes ([transition launch](../checkpoint-transition-launch.md)). |
@@ -121,8 +121,10 @@ non-terminal checkpoint, the explicit choices that exist (for example
   `successor_suspend` (the successor's suspend receipt records the exit of the
   exact transitioned runtime), `ownership_observation` (an accepted protected
   observation) or `terminal_recovery`. Neither a stop request, the observed
-  state nor heartbeat silence counts. `collectable` is computed by the same
-  check that collection admission runs, from the plan's snapshot. The plan
+  state nor heartbeat silence counts. `collectable` is computed, whenever an
+  exit record exists, by the same check that collection admission runs, from
+  the plan's snapshot, and collection is offered ahead of cleanup whenever it
+  holds. The plan
   never offers collection or cleanup while the transitioned runtime may still
   run. All three commands take `--project` and a protected `--input-file`
   containing `{}`. Collection and observation take `--checkpoint`, cleanup
