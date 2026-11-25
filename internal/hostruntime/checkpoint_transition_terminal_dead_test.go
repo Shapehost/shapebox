@@ -153,7 +153,7 @@ func TestTransitionDeadExecutorDecidesCancellationAtCompletionStamp(t *testing.T
 					t.Fatal("receipt or exit record missing", path, err)
 				}
 			}
-			store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}
