@@ -167,6 +167,14 @@ func TestCertificateRecoveryCancelRouteAnswersUnknownAndForeignAlike(t *testing.
 	if status, _ := call("POST", path(a.node, a.id)+"/x", withdrawn); status != 404 {
 		t.Fatal("malformed cancellation path", status)
 	}
+	// Only the exact certificate-recoveries collection cancels: a sibling
+	// segment never reaches the store (the first real cancel below must not
+	// be a replay).
+	for _, segment := range []string{"certificate-recovery", "certificate-recoveriesx", "enrollments", "x"} {
+		if status, out := call("POST", "/v1/nodes/"+a.node+"/"+segment+"/"+a.id+"/cancel", withdrawn); status == 200 {
+			t.Fatal("cancellation through another collection", segment, out)
+		}
+	}
 
 	status, out := call("POST", path(a.node, a.id), map[string]string{"reason": "issuance_reply_lost"})
 	var first map[string]any

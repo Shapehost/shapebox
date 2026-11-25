@@ -97,6 +97,10 @@ func TestUserOperatorCLIRefusesAmbiguousFlags(t *testing.T) {
 		if e == nil || strings.Contains(e.Error(), "secret") || output.Len() != 0 {
 			t.Fatal("unsafe flags accepted/leaked", args, e)
 		}
+		// Refused by flag validation itself, before any profile is opened.
+		if args[0] == "certificate-recovery-cancel" && !strings.Contains(e.Error(), "requires --node ID, --ticket ID and --reason") && e.Error() != "invalid certificate-recovery-cancel flags" {
+			t.Fatal("certificate-recovery-cancel flags not refused by validation", args, e)
+		}
 	}
 }
 
