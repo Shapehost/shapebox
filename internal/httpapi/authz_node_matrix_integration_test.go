@@ -16,7 +16,9 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 // authzNodeValues are the {id} and {sha} of one resource variant.
@@ -40,6 +42,11 @@ type authzNodeMatrix struct {
 	overlap  *x509.Certificate // the victim's predecessor after its overlap ended
 	forged   *x509.Certificate // the victim's serial under another key
 	seq      int
+	// observation is the seeded transition's pending ownership challenge.
+	observation hostruntime.TransitionOwnershipObservationRequest
+	// receiptGhost is the other node's answer to each receipt row sent
+	// before the victim's records of that row exist (SEC-63).
+	receiptGhost map[string]authzResult
 }
 
 // authzLeaf returns a self-signed leaf; the matrix presents it as a
@@ -101,12 +108,6 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 		"qualification": {strings.Repeat("a", 32), hash()},
 		"unseeded":      {authzHex(t), hash()},
 	}
-	for name := range authzNodeResources {
-		if _, ok := x.victim[name]; !ok {
-			t.Fatal("no victim value for resource", name)
-		}
-		x.ghost[name] = authzNodeValues{authzHex(t), hash()}
-	}
 	x.markers = []string{"node-a", f.fingerprint, f.projectA, f.machine, checkpointMachine, start, checkpointOp, snapshotOp, f.resources["snapshot"]}
 	for _, k := range []string{"checkpoint", "publication", "exec", "android", "exec-job", "file"} {
 		x.markers = append(x.markers, f.resources[k])
@@ -139,6 +140,23 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 			t.Fatal("victim predecessor certificate", c.status, e)
 		}
 	}
+
+	// A receipt names the transition fixtures' fixed identifiers, so its
+	// unknown-record probe is the same body sent before those records exist.
+	x.observation = transitiontest.Observation(time.Now().UTC())
+	x.receiptGhost = map[string]authzResult{}
+	for _, r := range authzNodeRoutes {
+		if r.Receipt != "" {
+			x.receiptGhost[r.Path] = f.do(t, x.request(t, r, x.attacker, false))
+		}
+	}
+	x.seedTransitions(t)
+	for name := range authzNodeResources {
+		if _, ok := x.victim[name]; !ok {
+			t.Fatal("no victim value for resource", name)
+		}
+		x.ghost[name] = authzNodeValues{authzHex(t), hash()}
+	}
 	return x
 }
 
@@ -162,7 +180,11 @@ func (x *authzNodeMatrix) body(t *testing.T, r authzNodeRoute, v authzNodeValues
 	stopped := terminalRuntimeReport(command, "stopped", true)
 	stop := machines.StopResult{StopOperationID: authzHex(t), CommandSHA256: command.SHA256(), Status: stopped.Status}
 	x.seq++
-	return strings.NewReplacer(
+	receipt := ""
+	if r.Receipt != "" {
+		receipt = x.receipt(t, r.Receipt)
+	}
+	return strings.NewReplacer("{receipt}", receipt,
 		"{id}", v.id, "{sha}", v.sha, "{key}", authzHex(t), "{seq}", strconv.Itoa(1000+x.seq), "{gen}", strings.Repeat("d", 64),
 		"{observation}", marshal(observation), "{stop}", marshal(stop),
 	).Replace(r.Body)
@@ -240,6 +262,9 @@ func TestAuthorizationMatrixCrossNode(t *testing.T) {
 			}
 			real := f.do(t, x.request(t, r, x.attacker, false))
 			ghost := f.do(t, x.request(t, r, x.attacker, true))
+			if r.Receipt != "" {
+				ghost = x.receiptGhost[r.Path]
+			}
 			counts["cross-node"] += 2
 			attackerReal[r.Path] = real
 			switch {

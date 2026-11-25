@@ -70,6 +70,7 @@ type authzFixture struct {
 	resources   map[string]string
 	nodeCert    *x509.Certificate
 	fingerprint string
+	signer      *executiongrant.Signer // the store's execution-grant signer
 	cases       int
 }
 
@@ -159,6 +160,7 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if e != nil {
 		t.Fatal(e)
 	}
+	f.signer = signer
 	store := machines.NewStoreWithSigner(db, signer)
 	if e = store.ConfigureCapacity(ctx, f.admin.id, "node-a", machines.Capacity{VCPUs: 8, MemoryMiB: 4096, DiskMiB: 8192}); e != nil {
 		t.Fatal(e)

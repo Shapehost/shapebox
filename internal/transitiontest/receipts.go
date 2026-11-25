@@ -1,0 +1,130 @@
+package transitiontest
+
+import (
+	"strings"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
+)
+
+// The node's executions and receipts for the fixture commands. Each one is
+// valid for the command it embeds, so a transport test can send it past the
+// CP's receipt self-consistency check to the record lookup behind it (the
+// cross-node authorization matrix, findings register SEC-63). None of them
+// is valid for a command the CP issued; they carry no host evidence.
+
+// AmbiguousOperationID is the ambiguous retirement's operation identifier in
+// the Ambiguous* builders below. AmbiguousDisposal keeps the terminal
+// fixture's identifier, so its golden hash is unchanged; a store that holds
+// both lifecycle records needs distinct identifiers.
+var AmbiguousOperationID = strings.Repeat("3", 32)
+
+// preparedWindow is the node preparation window of every builder below.
+func preparedWindow(at time.Time) (time.Time, time.Time) { return at, at.Add(25 * time.Second) }
+
+func TerminalExecution() hostruntime.TransitionTerminalExecution {
+	r := TerminalResult()
+	e := hostruntime.TransitionTerminalExecution{Command: r.Command, Preparation: r.Preparation}
+	if !e.Valid() {
+		panic("invalid terminal execution")
+	}
+	return e
+}
+
+func TerminalResult() hostruntime.TransitionTerminalResult {
+	r := Disposal().Retirement
+	if !r.ValidFor(r.Command) {
+		panic("invalid terminal result")
+	}
+	return r
+}
+
+func DisposalExecution() hostruntime.TransitionDisposalExecution {
+	c := Disposal()
+	from, until := preparedWindow(c.IssuedAt)
+	e := hostruntime.TransitionDisposalExecution{Command: c, Preparation: hostruntime.TransitionDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: from, ExpiresAt: until}}
+	if !e.Valid() {
+		panic("invalid disposal execution")
+	}
+	return e
+}
+
+func DisposalResult() hostruntime.TransitionDisposalResult {
+	e := DisposalExecution()
+	r := hostruntime.TransitionDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: e.Preparation.PreparedAt.Add(time.Second)}
+	if !r.ValidFor(e.Command) {
+		panic("invalid disposal result")
+	}
+	return r
+}
+
+func PredecessorDisposalExecution() hostruntime.TransitionPredecessorDisposalExecution {
+	c := PredecessorDisposal()
+	from, until := preparedWindow(c.IssuedAt)
+	e := hostruntime.TransitionPredecessorDisposalExecution{Command: c, Preparation: hostruntime.TransitionPredecessorDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: from, ExpiresAt: until}}
+	if !e.Valid() {
+		panic("invalid predecessor disposal execution")
+	}
+	return e
+}
+
+func PredecessorDisposalResult() hostruntime.TransitionPredecessorDisposalResult {
+	e := PredecessorDisposalExecution()
+	r := hostruntime.TransitionPredecessorDisposalResult{Version: 1, Command: e.Command, Preparation: e.Preparation, QuarantineSHA256: e.Command.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: e.Command.CopyBudgetMiB(), CompletedAt: e.Preparation.PreparedAt.Add(time.Second)}
+	if !r.ValidFor(e.Command) {
+		panic("invalid predecessor disposal result")
+	}
+	return r
+}
+
+// Ambiguous is the ambiguous retirement under AmbiguousOperationID: its
+// execution, receipt and the disposal command of its copy.
+func Ambiguous() (hostruntime.TransitionAmbiguousExecution, hostruntime.TransitionAmbiguousResult, hostruntime.TransitionAmbiguousDisposalCommand) {
+	return ambiguous(AmbiguousOperationID)
+}
+
+func AmbiguousDisposalExecution() hostruntime.TransitionAmbiguousDisposalExecution {
+	_, _, c := Ambiguous()
+	from, until := preparedWindow(c.IssuedAt)
+	e := hostruntime.TransitionAmbiguousDisposalExecution{Command: c, Preparation: hostruntime.TransitionAmbiguousDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: from, ExpiresAt: until}}
+	if !e.Valid() {
+		panic("invalid ambiguous disposal execution")
+	}
+	return e
+}
+
+func AmbiguousDisposalResult() hostruntime.TransitionAmbiguousDisposalResult {
+	e := AmbiguousDisposalExecution()
+	q := e.Command
+	at := e.Preparation.PreparedAt.Add(time.Second)
+	pin, _ := q.Retirement.Command.Prepared.SHA256()
+	r := hostruntime.TransitionAmbiguousDisposalResult{Drain: hostruntime.TransitionAmbiguousDrain{Version: 1, CommandSHA256: q.SHA256(), PreparedSHA256: pin, RetirementSHA256: q.Retirement.SHA256(), DrainedAt: at}, Version: 1, Command: q, Preparation: e.Preparation, QuarantineSHA256: q.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: q.CopyBudgetMiB(), CompletedAt: at}
+	if !r.ValidFor(q) {
+		panic("invalid ambiguous disposal result")
+	}
+	return r
+}
+
+// CleanupOperationID is the cleanup command's operation identifier in
+// TransitionCleanup; Cleanup keeps the terminal fixture's.
+var CleanupOperationID = strings.Repeat("6", 32)
+
+// TransitionCleanup is Cleanup under CleanupOperationID with its receipt.
+func TransitionCleanup() (hostruntime.TransitionCleanupCommand, hostruntime.TransitionCleanupResult) {
+	c := Cleanup()
+	c.OperationID = CleanupOperationID
+	r := CleanupResult(c, c.IssuedAt.Add(time.Second))
+	if !c.Valid() || !r.ValidFor(c) {
+		panic("invalid transition cleanup")
+	}
+	return c, r
+}
+
+// ResumeResult is the launched receipt of the collection fixture's resume.
+func ResumeResult() hostruntime.TransitionResumeResult {
+	c, _ := Collect()
+	if !c.Resume.ValidFor(c.Resume.Command) {
+		panic("invalid resume result")
+	}
+	return c.Resume
+}

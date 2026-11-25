@@ -39,6 +39,14 @@ type authzNodeRoute struct {
 	// answers an unknown identifier with a 2xx "not found" instead of a
 	// refusal; the other node's answer must equal it. Empty: a 4xx.
 	NotFound string
+	// Receipt names the host execution or receipt the body carries
+	// (authzNodeReceipts); Body is then "{receipt}". The receipt is valid
+	// for the command it embeds, so the store's self-consistency check
+	// passes and the request reaches the record lookup. It names the
+	// victim's records by the fixed identifiers of internal/transitiontest,
+	// so its unknown-record probe is the same body sent before the fixture
+	// seeds those records (SEC-63).
+	Receipt string
 }
 
 const (
@@ -88,6 +96,40 @@ var authzNodeResources = map[string]string{
 	"file":          "the guest file operation and its command hash",
 	"qualification": "the victim's accepted qualification key",
 	"unseeded":      "an identifier of a family the fixture does not seed",
+
+	// The installed transition of a second victim checkpoint, seeded from the
+	// internal/transitiontest fixtures (SEC-63).
+	"transition-resume":               "the transition's resume attempt (its checkpoint's resume operation)",
+	"transition-preparation":          "the transition's evidence preparation, naming the victim node",
+	"transition-terminal":             "the transition's terminal (never-launched) retirement",
+	"transition-disposal":             "the disposal of the terminal retirement's copy",
+	"transition-ambiguous":            "the transition's ambiguous retirement",
+	"transition-ambiguous-disposal":   "the disposal of the ambiguous retirement's copy",
+	"transition-predecessor-disposal": "the disposal of the transition's predecessor copy",
+	"transition-cleanup":              "the transition's cleanup",
+	"transition-collect":              "the transition's collection",
+	"transition-observation":          "the transition's pending ownership observation challenge",
+}
+
+// authzNodeReceipts are the receipts a row can carry. Each is built by the
+// integration fixture from internal/transitiontest and is valid for the
+// command it embeds; that command names the victim records above.
+var authzNodeReceipts = map[string]string{
+	"transition-resume-execution":               "the resume command's authorized execution",
+	"transition-resume-result":                  "the resume command's launched receipt",
+	"transition-terminal-execution":             "the terminal retirement's execution",
+	"transition-terminal-result":                "the terminal retirement's receipt",
+	"transition-disposal-execution":             "the terminal copy disposal's execution",
+	"transition-disposal-result":                "the terminal copy disposal's receipt",
+	"transition-ambiguous-execution":            "the ambiguous retirement's execution",
+	"transition-ambiguous-result":               "the ambiguous retirement's receipt",
+	"transition-ambiguous-disposal-execution":   "the ambiguous copy disposal's execution",
+	"transition-ambiguous-disposal-result":      "the ambiguous copy disposal's receipt",
+	"transition-predecessor-disposal-execution": "the predecessor copy disposal's execution",
+	"transition-predecessor-disposal-result":    "the predecessor copy disposal's receipt",
+	"transition-cleanup-result":                 "the cleanup receipt",
+	"transition-collect-result":                 "the collection receipt",
+	"transition-observation-result":             "the ownership observation, under a CP-signed launch grant",
 }
 
 var authzNodeRoutes = []authzNodeRoute{
@@ -185,11 +227,11 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/cleanup-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	{Path: "/v1/nodes/checkpoints/resume-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},
 	// Cold recovery (checkpoint_cold.go).
 	{Path: "/v1/nodes/checkpoints/cold-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/checkpoints/cold-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
@@ -234,30 +276,30 @@ var authzNodeRoutes = []authzNodeRoute{
 	// Installed transitions (checkpoint_transition_*.go).
 	{Path: "/v1/nodes/checkpoints/transition-resume-select", Body: bodyCheckpoint, Resource: "checkpoint"},
 	{Path: "/v1/nodes/checkpoints/transition-resume-prepare-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
-	{Path: "/v1/nodes/checkpoints/transition-resume-authorization-lookup", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-resume-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-resume-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-terminal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-terminal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-cleanup-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-cleanup-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-collect-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-collect-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-authorize", Body: `{"challenge_id":"{id}","request_sha256":"{sha}"}`, Resource: "unseeded", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-complete", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/transition-resume-authorization-lookup", Body: `{receipt}`, Resource: "transition-resume", Receipt: "transition-resume-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-resume-authorize", Body: `{receipt}`, Resource: "transition-resume", Receipt: "transition-resume-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-resume-complete", Body: `{receipt}`, Resource: "transition-resume", Receipt: "transition-resume-result"},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-prepare-authorize", Body: bodyOp, Resource: "transition-terminal"},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-authorize", Body: `{receipt}`, Resource: "transition-terminal", Receipt: "transition-terminal-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-terminal-complete", Body: `{receipt}`, Resource: "transition-terminal", Receipt: "transition-terminal-result"},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-prepare-authorize", Body: bodyOp, Resource: "transition-disposal"},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-authorize", Body: `{receipt}`, Resource: "transition-disposal", Receipt: "transition-disposal-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-disposal-complete", Body: `{receipt}`, Resource: "transition-disposal", Receipt: "transition-disposal-result"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-prepare-authorize", Body: bodyOp, Resource: "transition-ambiguous"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-authorize", Body: `{receipt}`, Resource: "transition-ambiguous", Receipt: "transition-ambiguous-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-complete", Body: `{receipt}`, Resource: "transition-ambiguous", Receipt: "transition-ambiguous-result"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-prepare-authorize", Body: bodyOp, Resource: "transition-ambiguous-disposal"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-authorize", Body: `{receipt}`, Resource: "transition-ambiguous-disposal", Receipt: "transition-ambiguous-disposal-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-ambiguous-disposal-complete", Body: `{receipt}`, Resource: "transition-ambiguous-disposal", Receipt: "transition-ambiguous-disposal-result"},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-prepare-authorize", Body: bodyOp, Resource: "transition-predecessor-disposal"},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-authorize", Body: `{receipt}`, Resource: "transition-predecessor-disposal", Receipt: "transition-predecessor-disposal-execution"},
+	{Path: "/v1/nodes/checkpoints/transition-predecessor-disposal-complete", Body: `{receipt}`, Resource: "transition-predecessor-disposal", Receipt: "transition-predecessor-disposal-result"},
+	{Path: "/v1/nodes/checkpoints/transition-cleanup-authorize", Body: bodyOp, Resource: "transition-cleanup"},
+	{Path: "/v1/nodes/checkpoints/transition-cleanup-complete", Body: `{receipt}`, Resource: "transition-cleanup", Receipt: "transition-cleanup-result"},
+	{Path: "/v1/nodes/checkpoints/transition-collect-authorize", Body: bodyOp, Resource: "transition-collect"},
+	{Path: "/v1/nodes/checkpoints/transition-collect-complete", Body: `{receipt}`, Resource: "transition-collect", Receipt: "transition-collect-result"},
+	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-authorize", Body: `{"challenge_id":"{id}","request_sha256":"{sha}"}`, Resource: "transition-observation"},
+	{Path: "/v1/nodes/checkpoints/transition-ownership-observation-complete", Body: `{receipt}`, Resource: "transition-observation", Receipt: "transition-observation-result"},
 }
 
 func authzNodeRouteByPath() map[string]authzNodeRoute {
@@ -304,9 +346,13 @@ func TestAuthzNodeMatrixCoversEveryNodeRoute(t *testing.T) {
 			t.Errorf("%s: a NotFound answer is a 200 of a resource row", r.Path)
 		case (r.Reach == reachIdle || r.Reach == reachOwnState) && r.Resource != "":
 			t.Errorf("%s: idle and own-state rows are certificate-scoped", r.Path)
+		case (r.Receipt != "") != (r.Body == "{receipt}"):
+			t.Errorf("%s: exactly the receipt rows have the body {receipt}", r.Path)
+		case r.Receipt != "" && (authzNodeReceipts[r.Receipt] == "" || r.Resource == "" || r.Resource == "unseeded" || r.Reach != ""):
+			t.Errorf("%s: a receipt row names a known receipt and a seeded resource, and is reached", r.Path)
 		}
 		if r.Body != "" {
-			probe := strings.NewReplacer("{id}", hex32a, "{sha}", hex64a, "{key}", hex32a, "{seq}", "2", "{gen}", hex64a, "{observation}", "{}", "{stop}", "{}").Replace(r.Body)
+			probe := strings.NewReplacer("{id}", hex32a, "{sha}", hex64a, "{key}", hex32a, "{seq}", "2", "{gen}", hex64a, "{observation}", "{}", "{stop}", "{}", "{receipt}", "{}").Replace(r.Body)
 			if !json.Valid([]byte(probe)) {
 				t.Errorf("%s: body is not JSON after substitution: %s", r.Path, probe)
 			}
