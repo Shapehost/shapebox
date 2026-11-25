@@ -17,12 +17,3 @@ import (
 func receiptWithinGrant(g executiongrant.Grant, completedAt, until time.Time) bool {
 	return !completedAt.Before(g.Payload.IssuedAt) && completedAt.Before(until)
 }
-
-// executionUntil returns the end of an execution window: the earlier of the
-// grant's and the preparation's expiry.
-func executionUntil(g executiongrant.Grant, preparationExpires time.Time) time.Time {
-	if preparationExpires.Before(g.Payload.ExpiresAt) {
-		return preparationExpires
-	}
-	return g.Payload.ExpiresAt
-}
