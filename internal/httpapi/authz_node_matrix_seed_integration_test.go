@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/guestexec"
+	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/transitiontest"
 	"github.com/ccycv/agents-cloud/internal/transitiontest/admissiontest"
 )
@@ -44,6 +46,14 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix) any{
 	},
 	"transition-observation-result": func(x *authzNodeMatrix) any {
 		return transitiontest.ObservationResult(x.observation, x.f.signer, x.observation.IssuedAt.Add(time.Second))
+	},
+	"resume-retirement-execution": func(*authzNodeMatrix) any { return transitiontest.ResumeRetirementExecution() },
+	"resume-retirement-result":    func(*authzNodeMatrix) any { return transitiontest.ResumeRetirementResult() },
+	"resume-disposal-execution": func(*authzNodeMatrix) any {
+		return transitiontest.ResumeDisposalExecution(admissiontest.ResumeDisposal())
+	},
+	"resume-disposal-result": func(*authzNodeMatrix) any {
+		return transitiontest.ResumeDisposalResult(admissiontest.ResumeDisposal())
 	},
 }
 
@@ -129,6 +139,15 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 	lifecycle(predecessor.OperationID, "predecessor_disposal", predecessor)
 	lifecycle(collect.OperationID, "collection", collect)
 	lifecycle(cleanup.OperationID, "cleanup", cleanup)
+	// The checkpoint's ordinary resume retirement (the transition fixture's
+	// predecessor attempt) and the pending disposal of its copy.
+	retirement := transitiontest.ResumeRetirementResult().Command
+	resumeDisposal := admissiontest.ResumeDisposal()
+	op(retirement.Resume.Identity.OperationID, "machine.resume")
+	op(resumeDisposal.OperationID, "checkpoint.resume-disposal")
+	exec(`INSERT INTO checkpoint_resume_attempts(operation_id,checkpoint_id,project_id,machine_id,node_id,issuer_id,command) SELECT $1,id,project_id,machine_id,node_id,$3,'{}' FROM machine_checkpoints WHERE id=$2`, retirement.Resume.Identity.OperationID, checkpoint, issuer)
+	exec(`INSERT INTO checkpoint_resume_retirements(operation_id,resume_operation_id,checkpoint_id,issuer_id,command) VALUES($1,$2,$3,$4,$5)`, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, marshal(retirement))
+	exec(`INSERT INTO checkpoint_resume_disposals(operation_id,retirement_operation_id,resume_operation_id,checkpoint_id,issuer_id,reservation_kind,copy_disk_mib,command) VALUES($1,$2,$3,$4,$5,'attempt_additional',$6,$7)`, resumeDisposal.OperationID, retirement.OperationID, retirement.Resume.Identity.OperationID, checkpoint, issuer, resumeDisposal.CopyBudgetMiB(), marshal(resumeDisposal))
 	exec(`INSERT INTO checkpoint_transition_owner_observations(challenge_id,resume_operation_id,issuer_id,preparation_request) VALUES($1,$2,$3,$4)`, x.observation.ChallengeID, resumeOp, issuer, marshal(x.observation))
 
 	hash := func() string { return authzHex(t) + authzHex(t) }
@@ -143,8 +162,86 @@ func (x *authzNodeMatrix) seedTransitions(t *testing.T) {
 		"transition-cleanup":              cleanup.OperationID,
 		"transition-collect":              collect.OperationID,
 		"transition-observation":          x.observation.ChallengeID,
+		"resume-retirement":               retirement.OperationID,
+		"resume-disposal":                 resumeDisposal.OperationID,
 	} {
 		x.victim[name] = authzNodeValues{id, hash()}
 	}
 	x.markers = append(x.markers, checkpoint, resumeOp, resume.PreparationID)
+}
+
+// seedStates gives the victim a record in the state each "state" row of
+// SEC-05 accepts (SEC-63): a deleting snapshot with its pending delete
+// operation, and a pending guest exec inside its window. The snapshot copies
+// the fixture snapshot's command and manifest under new identifiers; the exec
+// copies the aged fixture exec with its window restored. Both are bound to
+// the victim node; neither claims host evidence.
+func (x *authzNodeMatrix) seedStates(t *testing.T) {
+	t.Helper()
+	f := x.f
+	ctx, db := f.ctx, f.db
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := db.ExecContext(ctx, q, args...); e != nil {
+			t.Fatal("seed state: ", q, e)
+		}
+	}
+	marshal := func(v any) string {
+		raw, e := json.Marshal(v)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(raw)
+	}
+	op := func(action string) string {
+		id := authzHex(t)
+		exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,$3,$1,decode(repeat('a',64),'hex'),'{}')`, id, f.projectA, action)
+		return id
+	}
+
+	var rawCommand, rawManifest []byte
+	if e := db.QueryRowContext(ctx, `SELECT command,manifest FROM disk_snapshots WHERE id=$1 AND node_id='node-a'`, f.resources["snapshot"]).Scan(&rawCommand, &rawManifest); e != nil {
+		t.Fatal(e)
+	}
+	var create hostruntime.SnapshotCommand
+	var manifest hostruntime.SnapshotManifest
+	if json.Unmarshal(rawCommand, &create) != nil || json.Unmarshal(rawManifest, &manifest) != nil {
+		t.Fatal("fixture snapshot")
+	}
+	snapshot := authzHex(t)
+	create.SnapshotID, create.OperationID = snapshot, op("snapshot.create")
+	manifest.Command = create
+	if !manifest.Valid() {
+		t.Fatal("deleting snapshot manifest")
+	}
+	remove := create
+	remove.Action, remove.OperationID, remove.SnapshotManifestSHA256 = "delete", op("snapshot.delete"), manifest.SHA256()
+	if !remove.Valid() {
+		t.Fatal("snapshot delete command")
+	}
+	exec(`INSERT INTO disk_snapshots(id,project_id,source_machine_id,node_id,template_id,create_operation_id,state,command,manifest,manifest_sha256,ready_at) SELECT $2,project_id,source_machine_id,node_id,template_id,$3,'deleting',$4,$5,$6,ready_at FROM disk_snapshots WHERE id=$1`, f.resources["snapshot"], snapshot, create.OperationID, marshal(create), marshal(manifest), manifest.SHA256())
+	exec(`INSERT INTO snapshot_operations(operation_id,snapshot_id,node_id,action,command,command_sha256) VALUES($1,$2,'node-a','delete',$3,$4)`, remove.OperationID, snapshot, marshal(remove), remove.SHA256())
+	x.victim["snapshot-delete"] = authzNodeValues{remove.OperationID, remove.SHA256()}
+
+	var rawExec []byte
+	if e := db.QueryRowContext(ctx, `SELECT command_private FROM machine_execs WHERE id=$1 AND node_id='node-a'`, f.resources["exec"]).Scan(&rawExec); e != nil {
+		t.Fatal(e)
+	}
+	var c guestexec.Command
+	if e := json.Unmarshal(rawExec, &c); e != nil {
+		t.Fatal(e)
+	}
+	shift := time.Since(c.IssuedAt)
+	c.ExecID, c.IssuedAt, c.ExpiresAt = authzHex(t), c.IssuedAt.Add(shift), c.ExpiresAt.Add(shift)
+	encoded, e := c.Canonical()
+	if e != nil {
+		t.Fatal("pending exec command", e)
+	}
+	hash, e := c.SHA256()
+	if e != nil {
+		t.Fatal(e)
+	}
+	exec(`INSERT INTO machine_execs(id,project_id,machine_id,requester_user_id,request_key,request_sha256,node_id,start_operation_id,assignment_id,command_sha256,issued_at,expires_at,private_until,command_private,request_window_unix) SELECT $2,project_id,machine_id,requester_user_id,'matrix-pending-exec',request_sha256,node_id,start_operation_id,assignment_id,$3,$4,$5,$5::timestamptz+interval '15 minutes',$6,request_window_unix FROM machine_execs WHERE id=$1`, f.resources["exec"], c.ExecID, hash, c.IssuedAt, c.ExpiresAt, string(encoded))
+	x.victim["exec-pending"] = authzNodeValues{c.ExecID, hash}
+	x.markers = append(x.markers, snapshot, remove.OperationID, c.ExecID)
 }

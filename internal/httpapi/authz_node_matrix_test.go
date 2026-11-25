@@ -109,6 +109,12 @@ var authzNodeResources = map[string]string{
 	"transition-cleanup":              "the transition's cleanup",
 	"transition-collect":              "the transition's collection",
 	"transition-observation":          "the transition's pending ownership observation challenge",
+	"resume-retirement":               "that checkpoint's ordinary resume retirement",
+	"resume-disposal":                 "the pending disposal of that retirement's copy",
+
+	// Records in the state the route accepts (SEC-63).
+	"snapshot-delete": "a deleting snapshot's pending delete operation and command hash",
+	"exec-pending":    "a pending guest exec inside its window and its command hash",
 }
 
 // authzNodeReceipts are the receipts a row can carry. Each is built by the
@@ -130,6 +136,10 @@ var authzNodeReceipts = map[string]string{
 	"transition-cleanup-result":                 "the cleanup receipt",
 	"transition-collect-result":                 "the collection receipt",
 	"transition-observation-result":             "the ownership observation, under a CP-signed launch grant",
+	"resume-retirement-execution":               "the resume retirement's execution",
+	"resume-retirement-result":                  "the resume retirement's receipt",
+	"resume-disposal-execution":                 "the retirement copy disposal's execution",
+	"resume-disposal-result":                    "the retirement copy disposal's receipt",
 }
 
 var authzNodeRoutes = []authzNodeRoute{
@@ -149,7 +159,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/rotate", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
 	{Path: "/v1/nodes/rotate/ack", Body: `{"rotation_key":"{key}","csr_pem":""}`, Reach: reachOwnState},
 	{Path: "/v1/nodes/qualification/status", Body: `{"key":"{id}"}`, Resource: "qualification", NotFound: `200 {"found":false}`},
-	{Path: "/v1/nodes/qualification/retire", Body: `{"key":"{key}","retirement_key":"{key}","challenge_id":"{id}","epoch":1,"generation_sha256":"{gen}"}`, Resource: "qualification", Reach: reachState},
+	{Path: "/v1/nodes/qualification/retire", Body: `{"key":"{id}","retirement_key":"{key}","challenge_id":"{key}","epoch":1,"generation_sha256":"{gen}"}`, Resource: "qualification"},
 	{Path: "/v1/nodes/qualification/challenge", Body: `{"key":"{key}","generation_sha256":"{gen}"}`, Reach: reachOwnState},
 	{Path: "/v1/nodes/qualification/result", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
 	{Path: "/v1/nodes/qualification/provenance-authorize", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
@@ -166,7 +176,7 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/desktop-data", Reach: reachSocket},
 	// Guest exec, exec jobs and files.
 	{Path: "/v1/nodes/exec/next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec", Reach: reachState},
+	{Path: "/v1/nodes/exec/authorize", Body: `{"exec_id":"{id}","command_sha256":"{sha}"}`, Resource: "exec-pending"},
 	{Path: "/v1/nodes/exec/complete", Body: `{"command":{},"result":{}}`, Resource: "exec", Reach: reachReceipt},
 	{Path: "/v1/nodes/exec/retirement-next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/exec/retirement-authorize", Body: `{"command":{}}`, Resource: "exec", Reach: reachReceipt},
@@ -179,9 +189,9 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/files/authorize", Body: `{"file_id":"{id}","command_sha256":"{sha}"}`, Resource: "file"},
 	{Path: "/v1/nodes/files/complete", Body: `{"command":{},"result":{}}`, Resource: "file", Reach: reachReceipt},
 	// Snapshots.
-	{Path: "/v1/nodes/snapshots/next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/snapshots/authorize", Body: bodyOp, Resource: "snapshot", Reach: reachState},
-	{Path: "/v1/nodes/snapshots/complete", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","snapshot_id":"{key}","state":"ready","manifest_sha256":"{gen}"}`, Resource: "snapshot", Reach: reachState},
+	{Path: "/v1/nodes/snapshots/next", Body: authzEmpty},
+	{Path: "/v1/nodes/snapshots/authorize", Body: bodyOp, Resource: "snapshot-delete"},
+	{Path: "/v1/nodes/snapshots/complete", Body: `{"version":1,"operation_id":"{id}","command_sha256":"{sha}","snapshot_id":"{key}","state":"ready","manifest_sha256":"{gen}"}`, Resource: "snapshot-delete"},
 	// Publications and publication restores.
 	{Path: "/v1/nodes/publications/next", Body: authzEmpty, Reach: reachIdle},
 	{Path: "/v1/nodes/publications/authorize", Body: `{"publication_id":"{id}","command_sha256":"{sha}","scope":"linux_snapshot_export_begin"}`, Resource: "publication"},
@@ -243,13 +253,13 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
 	{Path: "/v1/nodes/checkpoints/cold-contained-recovery-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
 	// Resume disposal and retirement.
-	{Path: "/v1/nodes/checkpoints/resume-disposal-next", Body: authzEmpty, Reach: reachIdle},
-	{Path: "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
-	{Path: "/v1/nodes/checkpoints/resume-disposal-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/resume-disposal-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-next", Body: authzEmpty},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-prepare-authorize", Body: bodyOp, Resource: "resume-disposal"},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-authorize", Body: `{receipt}`, Resource: "resume-disposal", Receipt: "resume-disposal-execution"},
+	{Path: "/v1/nodes/checkpoints/resume-disposal-complete", Body: `{receipt}`, Resource: "resume-disposal", Receipt: "resume-disposal-result"},
 	{Path: "/v1/nodes/checkpoints/resume-retirement-prepare-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
-	{Path: "/v1/nodes/checkpoints/resume-retirement-authorize", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
-	{Path: "/v1/nodes/checkpoints/resume-retirement-complete", Body: authzEmpty, Resource: "checkpoint", Reach: reachReceipt},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-authorize", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "resume-retirement-execution"},
+	{Path: "/v1/nodes/checkpoints/resume-retirement-complete", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "resume-retirement-result"},
 	// Ordinary resume cleanup, disposal, recovery and their repairs.
 	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-next", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},
 	{Path: "/v1/nodes/checkpoints/ordinary-resume-cleanup-prepare-authorize", Body: bodyOp, Resource: "checkpoint-op", Reach: reachUnseeded},

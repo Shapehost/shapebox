@@ -107,7 +107,7 @@ func AmbiguousDisposalResult() hostruntime.TransitionAmbiguousDisposalResult {
 
 // CleanupOperationID is the cleanup command's operation identifier in
 // TransitionCleanup; Cleanup keeps the terminal fixture's.
-var CleanupOperationID = strings.Repeat("6", 32)
+var CleanupOperationID = strings.Repeat("0b", 16)
 
 // TransitionCleanup is Cleanup under CleanupOperationID with its receipt.
 func TransitionCleanup() (hostruntime.TransitionCleanupCommand, hostruntime.TransitionCleanupResult) {
@@ -127,4 +127,41 @@ func ResumeResult() hostruntime.TransitionResumeResult {
 		panic("invalid resume result")
 	}
 	return c.Resume
+}
+
+// ResumeRetirementExecution is the execution of the fixture's ordinary
+// resume retirement; ResumeRetirementResult is its receipt.
+func ResumeRetirementExecution() hostruntime.CheckpointResumeRetirementExecution {
+	r := ResumeRetirementResult()
+	e := hostruntime.CheckpointResumeRetirementExecution{Command: r.Command, Preparation: r.Preparation}
+	if !e.Valid() {
+		panic("invalid resume retirement execution")
+	}
+	return e
+}
+
+func ResumeRetirementResult() hostruntime.CheckpointResumeRetirementResult {
+	_, r := Resume()
+	return r
+}
+
+// ResumeDisposalExecution is the node's execution of a disposal of the
+// fixture's resume retirement (such as admissiontest.ResumeDisposal);
+// ResumeDisposalResult is its receipt.
+func ResumeDisposalExecution(c hostruntime.CheckpointResumeDisposalCommand) hostruntime.CheckpointResumeDisposalExecution {
+	from, until := preparedWindow(c.IssuedAt)
+	e := hostruntime.CheckpointResumeDisposalExecution{Command: c, Preparation: hostruntime.CheckpointResumeDisposalPreparation{Version: 1, CommandSHA256: c.SHA256(), RequestSHA256: strings.Repeat("a", 64), SessionID: strings.Repeat("d", 32), InventorySHA256: strings.Repeat("b", 64), PreparedAt: from, ExpiresAt: until}}
+	if !e.Valid() {
+		panic("invalid resume disposal execution")
+	}
+	return e
+}
+
+func ResumeDisposalResult(c hostruntime.CheckpointResumeDisposalCommand) hostruntime.CheckpointResumeDisposalResult {
+	e := ResumeDisposalExecution(c)
+	r := hostruntime.CheckpointResumeDisposalResult{Version: 1, Command: c, Preparation: e.Preparation, QuarantineSHA256: c.Retirement.QuarantineSHA256, ObjectsRemoved: true, ReleasedCopyDiskMiB: c.CopyBudgetMiB(), CompletedAt: e.Preparation.PreparedAt.Add(time.Second)}
+	if !r.ValidFor(c) {
+		panic("invalid resume disposal result")
+	}
+	return r
 }

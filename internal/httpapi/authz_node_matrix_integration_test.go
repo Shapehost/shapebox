@@ -151,6 +151,7 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 		}
 	}
 	x.seedTransitions(t)
+	x.seedStates(t)
 	for name := range authzNodeResources {
 		if _, ok := x.victim[name]; !ok {
 			t.Fatal("no victim value for resource", name)
