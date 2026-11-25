@@ -54,7 +54,7 @@ first); the runtime suites below show that the entry points do call it.
 
 | Package | Sites | (a) | (b) | (c) | unresolved |
 |---|---:|---:|---:|---:|---:|
-| `internal/hostruntime` | 625 | 194 | 5 | 426 | 0 |
+| `internal/hostruntime` | 633 | 194 | 5 | 434 | 0 |
 | `internal/nodeclient` | 86 | 51 | 2 | 33 | 0 |
 | `internal/serviceinstall` | 45 | 10 | 0 | 35 | 0 |
 | `internal/releasebuild` | 22 | 13 | 6 | 1 | 2 |
@@ -75,25 +75,33 @@ first); the runtime suites below show that the entry points do call it.
 | `internal/diagnostics` | 1 | 1 | 0 | 0 | 0 |
 | `internal/localhelper` | 1 | 1 | 0 | 0 | 0 |
 | `internal/release` | 1 | 0 | 0 | 1 | 0 |
-| **Total** | **902** | **323** | **44** | **533** | **2** |
+| **Total** | **910** | **323** | **44** | **541** | **2** |
 
 The two unresolved sites are in the release build tool (`releasebuild.readLicenseFiles` and
 `releasebuild.moduleComponent`): module cache paths built from the
-repository's own `go.mod` with `escapeModule`; they are listed in
-`reviewedSites` with that reason.
+repository's own `go.mod` with `escapeModule`. Two (c) sites keep
+unvalidated leaves by review: `hostpath.Join` (the central validator checks
+its own arguments) and `hostruntime.fleetRetiredRoutePath`, which has no
+product caller yet (only the fleet route retention tests call it; the product
+reader `retiredRoute` checks owner and id before its own join). All four are
+listed in `reviewedSites` with the exact leaves reviewed, so a change at the
+site (a new caller, a new argument) fails the guard again.
 
 ## Category (c) values and their proof
 
 "Leaves" counts every (site, origin) pair that reaches the value. Directory
-entry names (286 leaves) are omitted from this table; they are all validated
+entry names (287 leaves) are omitted from this table; they are all validated
 by the readdir contract.
 
 | Category (c) value | Leaves | Proof |
 |---|---:|---|
 | `parameter components of hostpath.Join` | 1 | the central validator itself (reviewed site) |
+| `parameter fleetDir of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
+| `parameter id of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
+| `parameter owner of hostruntime.fleetRetiredRoutePath` | 1 | no product caller (reviewed site, leaves pinned) |
 | `parameter root of hostpath.Join` | 1 | the central validator itself (reviewed site) |
 | `checkpoint.Manifest.CheckpointID` | 31 | regexp checkpoint.identifier |
-| `checkpoint.ResumeIdentity.OperationID` | 170 | regexp checkpoint.ownerID |
+| `checkpoint.ResumeIdentity.OperationID` | 172 | regexp checkpoint.ownerID |
 | `checkpoint.Source.DiskOwnerOperationID` | 121 | regexp checkpoint.identifier |
 | `checkpoint.Source.StartOperationID` | 21 | regexp checkpoint.identifier |
 | `checkpoint.Source.SuspendOperationID` | 5 | regexp checkpoint.identifier |
@@ -130,9 +138,9 @@ by the readdir contract.
 | `hostruntime.SnapshotCommand.OperationID` | 1 | regexp hostruntime.operationPattern |
 | `hostruntime.SnapshotCommand.SnapshotID` | 10 | regexp hostruntime.operationPattern |
 | `hostruntime.SnapshotCommand.SourceStartOperationID` | 4 | regexp hostruntime.operationPattern |
-| `hostruntime.SnapshotRestoreSpec.OperationID` | 22 | regexp hostruntime.operationPattern |
+| `hostruntime.SnapshotRestoreSpec.OperationID` | 24 | regexp hostruntime.operationPattern |
 | `hostruntime.TransitionCleanupCommand.DiskOwnerOperationID` | 4 | regexp hostruntime.operationPattern |
-| `hostruntime.fleetEntry.OperationID` | 3 | regexp hostruntime.operationPattern |
+| `hostruntime.fleetEntry.OperationID` | 7 | regexp hostruntime.operationPattern |
 | `hostruntime.fleetEntry.Owner` | 127 | regexp hostruntime.operationPattern |
 | `hostruntime.guestExecIntent.ExecID` | 6 | equal to validated parts (regexp hostruntime.operationPattern) |
 | `hostruntime.guestFileIntent.FileID` | 5 | regexp hostruntime.operationPattern |
@@ -150,18 +158,18 @@ by the readdir contract.
 | `nodeclient.qualificationProgress.Key` | 2 | regexp nodeclient.qualificationHex32 |
 | `nodeclient.stopState.OperationID` | 1 | equal to machines.Command.OperationID (regexp machines.commandID) |
 | `parameter id of (*hostruntime.PersistentFleet).Delete` | 10 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).lookup |
-| `parameter id of (*hostruntime.PersistentFleet).DeleteRetainedStopped` | 11 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
+| `parameter id of (*hostruntime.PersistentFleet).DeleteRetainedStopped` | 13 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
 | `parameter id of (*hostruntime.PersistentFleet).FenceQualification` | 3 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).fenceQualification |
-| `parameter id of (*hostruntime.PersistentFleet).LookupRetainedStopped` | 4 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
-| `parameter id of (*hostruntime.PersistentFleet).Start` | 14 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).StartProfile in (*hostruntime.PersistentFleet).StartNetwork |
+| `parameter id of (*hostruntime.PersistentFleet).LookupRetainedStopped` | 6 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).retainedPeer |
+| `parameter id of (*hostruntime.PersistentFleet).Start` | 16 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).StartProfile in (*hostruntime.PersistentFleet).StartNetwork |
 | `parameter id of (*hostruntime.PersistentFleet).StopAuthorized` | 4 | regexp hostruntime.operationPattern in (*hostruntime.PersistentFleet).lookup |
 | `parameter id of (*hostruntime.persistentSession).CaptureCheckpoint` | 2 | regexp hostruntime.operationPattern |
 | `parameter id of (hostruntime.LinuxRunner).Run` | 10 | regexp hostruntime.operationPattern in hostruntime.validPoolIdentity in hostruntime.NewPersistentNetwork in hostruntime.newProfilePersistentNetwork |
 | `parameter id of hostruntime.Run` | 2 | regexp hostruntime.operationPattern |
 | `release.Entry.Path` | 2 | release.validPath |
-| `serviceinstall.<anon:forwarding_runtime_linux.go:327>.Owner` | 127 | regexp serviceinstall.regexpOperation |
-| `serviceinstall.<anon:forwarding_runtime_linux.go:328>.OperationID` | 1 | regexp serviceinstall.regexpOperation |
-| `serviceinstall.<anon:forwarding_runtime_linux.go:451>.StartOperationID` | 1 | regexp serviceinstall.regexpOperation |
+| `serviceinstall.<anon:forwarding_runtime_linux.go:336>.Owner` | 127 | regexp serviceinstall.regexpOperation |
+| `serviceinstall.<anon:forwarding_runtime_linux.go:337>.OperationID` | 1 | regexp serviceinstall.regexpOperation |
+| `serviceinstall.<anon:forwarding_runtime_linux.go:463>.StartOperationID` | 1 | regexp serviceinstall.regexpOperation |
 | `serviceinstall.ForwardingSnapshot.BootID` | 10 | regexp serviceinstall.bootPattern |
 | `serviceinstall.forwardingFileIntent.StartOperationID` | 1 | regexp serviceinstall.regexpOperation |
 

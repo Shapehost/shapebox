@@ -50,10 +50,15 @@ var tables = inventoryTables{
 		"hostruntime.resumeRetirementObject.Name": "plan objects are compared whole-struct with the helper's own readdir inventory (sameRetirementObjects) and opened with Fstatat(AT_SYMLINK_NOFOLLOW) below the held root",
 		"nodeclient.checkpointState.Phase":        "checkpointState.valid accepts only its constant phase set (switch default false); saveCheckpoint calls valid first",
 	},
-	reviewedSites: map[string]string{
-		"hostpath.Join|path/filepath.Join":                 "the central validator itself: root and every component are checked before the join",
-		"releasebuild.readLicenseFiles|path/filepath.Join": "release build tool: module directory under the build host's GOMODCACHE named from the repository's own go.mod (escapeModule)",
-		"releasebuild.moduleComponent|path/filepath.Join":  "release build tool: GOMODCACHE path for a module of the repository's own go.mod, escaped by escapeModule; the directory's h1 sum must match go.sum",
+	reviewedSites: map[string]reviewedSite{
+		"hostpath.Join|path/filepath.Join": {"the central validator itself: root and every component are checked before the join",
+			[]string{"c:entry:parameter components of hostpath.Join[UNVALIDATED]", "c:entry:parameter root of hostpath.Join[UNVALIDATED]"}},
+		"releasebuild.readLicenseFiles|path/filepath.Join": {"release build tool: module directory under the build host's GOMODCACHE named from the repository's own go.mod (escapeModule)",
+			[]string{"?:unresolved:call (*strings.Builder).String"}},
+		"releasebuild.moduleComponent|path/filepath.Join": {"release build tool: GOMODCACHE path for a module of the repository's own go.mod, escaped by escapeModule; the directory's h1 sum must match go.sum",
+			[]string{"?:unresolved:call (*strings.Builder).String"}},
+		"hostruntime.fleetRetiredRoutePath|path/filepath.Join": {"no product caller (fleet route retention tests only); the product reader retiredRoute checks owner and id with operationPattern before its own join",
+			[]string{"c:entry:parameter fleetDir of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter id of hostruntime.fleetRetiredRoutePath[UNVALIDATED]", "c:entry:parameter owner of hostruntime.fleetRetiredRoutePath[UNVALIDATED]"}},
 	},
 }
 
@@ -118,18 +123,26 @@ func TestHostPathInventoryGuard(t *testing.T) {
 	}
 	var bad []string
 	for _, s := range sites {
-		var leaves []string
+		var leaves, plain []string
 		for _, l := range s.Leaves {
 			if l.Cat == catU || l.Cat == catC && !l.Validated {
 				leaves = append(leaves, l.String()+"@"+l.Trail)
+				plain = append(plain, l.String())
 			}
 		}
 		if len(leaves) == 0 {
 			continue
 		}
 		key := s.Func + "|" + s.Call
-		if _, ok := tables.reviewedSites[key]; ok {
+		if r, ok := tables.reviewedSites[key]; ok {
 			a.used["reviewedSites "+key] = true
+			want := append([]string(nil), r.leaves...)
+			sort.Strings(want)
+			sort.Strings(plain)
+			if strings.Join(want, "\n") == strings.Join(plain, "\n") {
+				continue
+			}
+			t.Errorf("reviewed site %s changed: leaves %q, reviewed %q", key, plain, want)
 			continue
 		}
 		bad = append(bad, fmt.Sprintf("%s:%d %s %s(%s): %s", s.Rel, s.Pos.Line, s.Func, s.Call, strings.Join(s.Args, ", "), strings.Join(leaves, " | ")))
@@ -137,11 +150,15 @@ func TestHostPathInventoryGuard(t *testing.T) {
 	for _, b := range bad {
 		t.Errorf("unvalidated host path component: %s", b)
 	}
+	reviewed := map[string]string{}
+	for k, r := range tables.reviewedSites {
+		reviewed[k] = r.why
+	}
 	for name, m := range map[string]map[string]string{
 		"configTypes": tables.configTypes, "configFields": tables.configFields, "hostTypes": tables.hostTypes,
 		"hostFields": tables.hostFields, "hostFuncs": tables.hostFuncs, "untrustedFields": tables.untrustedFields,
 		"configPackages": tables.configPackages, "reviewedValidators": tables.reviewedValidators,
-		"reviewedFields": tables.reviewedFields, "reviewedSites": tables.reviewedSites,
+		"reviewedFields": tables.reviewedFields, "reviewedSites": reviewed,
 	} {
 		for k, why := range m {
 			if strings.TrimSpace(why) == "" {

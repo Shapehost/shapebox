@@ -191,8 +191,15 @@ type inventoryTables struct {
 	// reviewedFields lists category (c) fields shown validated by review.
 	reviewedFields map[string]string
 	// reviewedSites lists join sites ("func|call") whose remaining unresolved
-	// or unvalidated leaves were reviewed by hand.
-	reviewedSites map[string]string
+	// or unvalidated leaves were reviewed by hand. The entry pins exactly
+	// those leaves: a site whose set changes (a new caller, a new argument)
+	// fails the guard again.
+	reviewedSites map[string]reviewedSite
+}
+
+type reviewedSite struct {
+	why    string
+	leaves []string
 }
 
 var loaded struct {
