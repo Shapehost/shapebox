@@ -47,7 +47,9 @@ var packaged = []packagedFile{
 // maxPackagedBytes bounds one packaged text file.
 const maxPackagedBytes = 64 << 10
 
-type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary string }
+// Options.Compat names a tracked, repository-relative compatibility declaration
+// (compat.go). Empty ships no share/agents-cloud/compat.json, as before slice U1.
+type Options struct{ Repository, OutputDir, Version, SigningKeyFile, GoBinary, Compat string }
 type Result struct{ Archive, Manifest, Signature, Companion string }
 type runner func(context.Context, string, []string, []string, string) ([]byte, error)
 
@@ -226,7 +228,7 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 	if e = os.Mkdir(filepath.Join(stage, "bin"), 0700); e != nil {
 		return fail("private build directory unavailable")
 	}
-	entries := make([]release.Entry, 0, len(names)+len(names)+1+len(packaged))
+	entries := make([]release.Entry, 0, len(names)+len(names)+2+len(packaged))
 	infos := make([]binaryInfo, 0, len(names))
 	for _, name := range names {
 		path := filepath.Join(stage, "bin", name)
@@ -265,6 +267,11 @@ func build(ctx context.Context, o Options, run runner) (result Result, err error
 		return Result{}, e
 	}
 	entries = append(entries, shipped...)
+	compat, e := compatFile(repo, stage, o.Compat, o.Version, head)
+	if e != nil {
+		return Result{}, e
+	}
+	entries = append(entries, compat...)
 	sort.Slice(entries, func(i, j int) bool { return entries[i].Path < entries[j].Path })
 	after, e := cleanHead(ctx, run, repo)
 	if e != nil || after != head {

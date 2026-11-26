@@ -30,6 +30,7 @@ func run() error {
 	flag.StringVar(&o.Version, "version", "", "release vSemVer")
 	flag.StringVar(&o.SigningKeyFile, "signing-key-file", "", "protected external PKCS8 PEM")
 	flag.StringVar(&o.GoBinary, "go", "go", "Go 1.27.3 executable")
+	flag.StringVar(&o.Compat, "compat", "", "tracked repository-relative compatibility declaration; empty ships no compat.json")
 	flag.Parse()
 	if flag.NArg() != 0 {
 		return fmt.Errorf("unexpected arguments")
