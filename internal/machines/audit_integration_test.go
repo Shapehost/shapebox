@@ -1,0 +1,286 @@
+//go:build integration
+
+package machines
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
+)
+
+// auditRow is one stored SEC-07 audit event.
+type auditRow struct {
+	ActorKind, ActorID, Authn, Session, Outcome, Reason, Project, TargetKind, Operation string
+	Admin                                                                               bool
+	Details                                                                             map[string]any
+}
+
+// auditEvents returns the events of action on target, in seq order.
+func auditEvents(t *testing.T, ctx context.Context, db *sql.DB, action, target string) []auditRow {
+	t.Helper()
+	rows, e := db.QueryContext(ctx, `SELECT actor_kind,actor_id,authn_method,auth_session_id,outcome,reason_code,project_id,target_kind,operation_id,platform_admin,details::text FROM audit_events WHERE action=$1 AND target_id=$2 ORDER BY seq`, action, target)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer rows.Close()
+	var out []auditRow
+	for rows.Next() {
+		var r auditRow
+		var details string
+		if e = rows.Scan(&r.ActorKind, &r.ActorID, &r.Authn, &r.Session, &r.Outcome, &r.Reason, &r.Project, &r.TargetKind, &r.Operation, &r.Admin, &details); e != nil {
+			t.Fatal(e)
+		}
+		d := json.NewDecoder(strings.NewReader(details))
+		d.UseNumber()
+		if e = d.Decode(&r.Details); e != nil {
+			t.Fatal(e)
+		}
+		out = append(out, r)
+	}
+	if e = rows.Err(); e != nil {
+		t.Fatal(e)
+	}
+	return out
+}
+
+// wantAudit requires exactly one action event on target, by a user actor,
+// in project, admitting operation (when not empty), and a verifiable chain.
+func wantAudit(t *testing.T, ctx context.Context, db *sql.DB, action, actor, project, target, operation string) auditRow {
+	t.Helper()
+	events := auditEvents(t, ctx, db, action, target)
+	if len(events) != 1 {
+		t.Fatalf("%s on %s: %d events, want 1", action, target, len(events))
+	}
+	r := events[0]
+	if r.ActorKind != "user" || r.ActorID != actor || r.Project != project || (operation != "" && r.Operation != operation) || r.TargetKind != audit.Actions[action].TargetKind {
+		t.Fatalf("%s: %+v", action, r)
+	}
+	auditChainVerifies(t, ctx, db)
+	return r
+}
+
+func auditChainVerifies(t *testing.T, ctx context.Context, db *sql.DB) {
+	t.Helper()
+	receipt, e := audit.VerifyDatabase(ctx, db, 1, true)
+	if e != nil || receipt.Result != audit.ResultPassUnanchoredTail {
+		t.Fatalf("audit chain: %+v %v", receipt, e)
+	}
+}
+
+// auditMentions reports whether any audit column contains s.
+func auditMentions(t *testing.T, ctx context.Context, db *sql.DB, s string) bool {
+	t.Helper()
+	var n int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events a WHERE strpos(to_jsonb(a)::text,$1)>0`, s).Scan(&n); e != nil {
+		t.Fatal(e)
+	}
+	return n > 0
+}
+
+func detail(r auditRow, key string) string {
+	switch v := r.Details[key].(type) {
+	case json.Number:
+		return v.String()
+	case string:
+		return v
+	case bool:
+		if v {
+			return "true"
+		}
+		return "false"
+	case nil:
+		return ""
+	}
+	return "?"
+}
+
+func auditSigner(t *testing.T, s *Store) {
+	t.Helper()
+	raw, e := executiongrant.GenerateKey()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if s.signer, e = executiongrant.NewSigner(raw); e != nil {
+		t.Fatal(e)
+	}
+}
+
+func auditCount(t *testing.T, ctx context.Context, db *sql.DB) int {
+	t.Helper()
+	var n int
+	if e := db.QueryRowContext(ctx, `SELECT count(*) FROM audit_events`).Scan(&n); e != nil {
+		t.Fatal(e)
+	}
+	return n
+}
+
+// SEC-07: quota, capacity and the machine lifecycle had no actor (design
+// §1.2, §1.3). Each admission now records its actor, project and operation;
+// refusals and idempotent replays record nothing.
+func TestAuditActorlessAdministrationAndLifecycle(t *testing.T) {
+	s, db, ctx, cert, c := observationFixture(t)
+	auditSigner(t, s)
+
+	quota := wantAudit(t, ctx, db, "quota.machine.set", "admin", "project", "project", "")
+	if !quota.Admin || detail(quota, "machines") != "20" || detail(quota, "pool_changed") != "true" || detail(quota, "previous_machines") != "" {
+		t.Fatal("first quota", quota)
+	}
+	if e := s.ConfigureQuota(ctx, "admin", "project", Quota{Pool: "lab", Machines: 30, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigureQuota(ctx, "operator", "project", Quota{Pool: "lab", Machines: 40, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("non-admin quota", e)
+	}
+	quotas := auditEvents(t, ctx, db, "quota.machine.set", "project")
+	if len(quotas) != 2 || detail(quotas[1], "machines") != "30" || detail(quotas[1], "previous_machines") != "20" || detail(quotas[1], "pool_changed") != "false" {
+		t.Fatal("quota change", quotas)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 1024, PendingLimit: 2}); e != nil {
+		t.Fatal(e)
+	}
+	if e := s.ConfigurePublicationQuota(ctx, "admin", "project", PublicationQuota{RemoteMiB: 2048, PendingLimit: 3}); e != nil {
+		t.Fatal(e)
+	}
+	pubs := auditEvents(t, ctx, db, "quota.publication.set", "project")
+	if len(pubs) != 2 || detail(pubs[0], "previous_remote_mib") != "" || detail(pubs[1], "remote_mib") != "2048" || detail(pubs[1], "previous_remote_mib") != "1024" || detail(pubs[1], "previous_pending_limit") != "2" {
+		t.Fatal("publication quota", pubs)
+	}
+
+	capacity := auditEvents(t, ctx, db, "node.capacity.set", "node-a")
+	if len(capacity) != 2 || detail(capacity[0], "previous_vcpus") != "" || detail(capacity[1], "memory_mib") != "4096" || detail(capacity[1], "previous_memory_mib") != "1536" || detail(capacity[1], "maintenance") != "false" || capacity[1].ActorID != "admin" || !capacity[1].Admin {
+		t.Fatal("capacity", capacity)
+	}
+
+	created := wantAudit(t, ctx, db, "machine.create", "operator", "project", c.MachineID, c.OperationID)
+	if created.Outcome != "accepted" || created.Admin || detail(created, "template_id") == "" || created.Authn != "none" {
+		t.Fatal("create", created)
+	}
+
+	// Stop, then start again; a replayed or refused stop records nothing.
+	if _, e := s.AuthorizeStart(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	running := runtimeReport(c, "running", true)
+	if _, _, e := s.ObserveRuntime(ctx, cert, running); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e := s.Stop(ctx, "viewer", "project", c.MachineID, "stop-key"); !errors.Is(e, ErrUnauthorized) {
+		t.Fatal("viewer stop", e)
+	}
+	stop, _, e := s.Stop(ctx, "operator", "project", c.MachineID, "stop-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	before := auditCount(t, ctx, db)
+	if _, replay, e := s.Stop(ctx, "operator", "project", c.MachineID, "stop-key"); e != nil || !replay {
+		t.Fatal("stop replay", e)
+	}
+	if auditCount(t, ctx, db) != before {
+		t.Fatal("replayed stop recorded an event")
+	}
+	wantAudit(t, ctx, db, "machine.stop", "operator", "project", c.MachineID, stop.OperationID)
+	if _, e = s.AuthorizeStop(ctx, cert, c.OperationID, c.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	stopped := running
+	stopped.ReportKey = strings.Repeat("4", 32)
+	stopped.Status.State = "stopped"
+	end := time.Now().UTC()
+	stopped.Status.StoppedAt = &end
+	stopped.Status.Evidence.CleanupVerified = true
+	stopped.ObservedAt = end
+	if _, _, e = s.ObserveRuntime(ctx, cert, stopped); e != nil {
+		t.Fatal(e)
+	}
+	if _, _, e = s.CompleteStop(ctx, cert, StopResult{StopOperationID: stop.OperationID, CommandSHA256: c.SHA256(), Status: stopped.Status}); e != nil {
+		t.Fatal(e)
+	}
+	started, _, e := s.Start(ctx, "operator", "project", c.MachineID, "start-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	wantAudit(t, ctx, db, "machine.start", "operator", "project", c.MachineID, started.CurrentOperationID)
+
+	// A running machine's delete also issues a stop; the delete event names
+	// it, and no separate machine.stop event is written for it.
+	next, e := s.NextCommand(ctx, cert)
+	if e != nil || next == nil {
+		t.Fatal(next, e)
+	}
+	if _, e = s.AckCommand(ctx, cert, next.OperationID, next.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.AuthorizeStart(ctx, cert, next.OperationID, next.SHA256()); e != nil {
+		t.Fatal(e)
+	}
+	again := runtimeReport(*next, "running", true)
+	again.ReportKey = strings.Repeat("5", 32)
+	if _, _, e = s.ObserveRuntime(ctx, cert, again); e != nil {
+		t.Fatal(e)
+	}
+	d, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	deleted := wantAudit(t, ctx, db, "machine.delete", "operator", "project", c.MachineID, d.OperationID)
+	var implied string
+	if e = db.QueryRowContext(ctx, `SELECT operation_id FROM machine_stops WHERE machine_id=$1 AND create_operation_id=$2`, c.MachineID, next.OperationID).Scan(&implied); e != nil {
+		t.Fatal(e)
+	}
+	if deleted.Outcome != "accepted" || detail(deleted, "stop_operation_id") != implied || len(auditEvents(t, ctx, db, "machine.stop", c.MachineID)) != 1 {
+		t.Fatal("delete event", deleted)
+	}
+	before = auditCount(t, ctx, db)
+	if _, replay, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key"); e != nil || !replay {
+		t.Fatal("delete replay", e)
+	}
+	if auditCount(t, ctx, db) != before {
+		t.Fatal("replayed delete recorded an event")
+	}
+}
+
+// A stopped machine's delete issues no stop, and its event names none.
+func TestAuditDeleteOfStoppedMachine(t *testing.T) {
+	s, db, ctx, _, c, _ := deletionFixture(t)
+	d, _, e := s.Delete(ctx, "operator", "project", c.MachineID, "delete-key")
+	if e != nil {
+		t.Fatal(e)
+	}
+	if ev := wantAudit(t, ctx, db, "machine.delete", "operator", "project", c.MachineID, d.OperationID); detail(ev, "stop_operation_id") != "" {
+		t.Fatal("stopped delete named a stop", ev)
+	}
+}
+
+// An audited action whose event cannot be written does not commit: with
+// the chain head held and a lock timeout set, the quota change fails with
+// audit.ErrHeadBusy and the quota is unchanged (fail closed, design Q11).
+func TestAuditHeadBusyRollsBackAction(t *testing.T) {
+	s, db, ctx, _ := admissionFixture(t)
+	holder, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer holder.Rollback()
+	if _, e = holder.ExecContext(ctx, `SELECT 1 FROM audit_chain_head FOR UPDATE`); e != nil {
+		t.Fatal(e)
+	}
+	audit.Configure(audit.Recorder{LockTimeout: 200 * time.Millisecond})
+	defer audit.Configure(audit.Recorder{})
+	if e = s.ConfigureQuota(ctx, "admin", "project", Quota{Pool: "lab", Machines: 7, VCPUs: 100, MemoryMiB: 100000, DiskMiB: 100000}); !errors.Is(e, audit.ErrHeadBusy) {
+		t.Fatal(e)
+	}
+	var machines int
+	if e = db.QueryRowContext(ctx, `SELECT machines FROM project_quotas WHERE project_id='project'`).Scan(&machines); e != nil || machines != 20 {
+		t.Fatal("quota changed without its event", machines, e)
+	}
+	if n := len(auditEvents(t, ctx, db, "quota.machine.set", "project")); n != 1 {
+		t.Fatal(n)
+	}
+}

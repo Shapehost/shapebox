@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/telemetry"
 )
 
 func goldenRow() Row {
@@ -184,6 +186,14 @@ func TestFillFromContext(t *testing.T) {
 	other := Admin("user-2", "node.revoke", OutcomeSucceeded).Target("", "n").fill(ctx)
 	if other.AuthSessionID != "" || other.AuthnMethod != AuthnNone {
 		t.Fatal("session applied to another actor", other)
+	}
+	// The request ID is the response's X-Agents-Cloud-Request value.
+	rctx, req := telemetry.NewRequest(ctx)
+	if got := validEvent().fill(rctx).RequestID; got != req.ID() || len(got) != 16 {
+		t.Fatal("request id", got)
+	}
+	if got := validEvent().Target("", "n").fill(context.Background()).RequestID; got != "" {
+		t.Fatal("request id outside a request", got)
 	}
 	n := Node("node-1", make([]byte, 32), "qualification.accept", OutcomeSucceeded).fill(ctx)
 	if n.AuthnMethod != AuthnNodeMTLS || n.AuthSessionID != "" {
