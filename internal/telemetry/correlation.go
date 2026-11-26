@@ -111,8 +111,17 @@ func Attrs(ctx context.Context) []any {
 	if r := requestFrom(ctx); r != nil {
 		out = append(out, "request_id", r.id)
 		rc, _ := r.snapshot()
-		if c.Operation == "" {
+		r.mu.Lock()
+		admitted := r.admitted
+		r.mu.Unlock()
+		// The operation a handler recorded (Annotate) is the server's own
+		// record and always wins: even a trusted caller's inbound
+		// OperationHeader cannot relabel it (SEC-70).
+		if c.Operation == "" || admitted != "" {
 			c = rc
+			if admitted != "" {
+				c.Operation = admitted
+			}
 		}
 	}
 	if c.Operation != "" {
@@ -154,6 +163,9 @@ func SetHeader(ctx context.Context, h http.Header) {
 }
 
 // FromRequest returns r's context carrying a valid inbound operation header.
+// Call it only for an authenticated agents-cloud caller (Middleware's
+// trustCaller, the helper's UID-checked socket): any other caller would choose
+// the operation_id of its own log events.
 func FromRequest(r *http.Request) context.Context {
 	ctx := r.Context()
 	if v := r.Header.Values(OperationHeader); len(v) == 1 && ValidOperation(v[0]) {

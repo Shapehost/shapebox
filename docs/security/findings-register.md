@@ -88,14 +88,14 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **62** · medium: **259** · low: **281**
-- Status: open: **172** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **344**
-- Category: security: **138** · reliability: **239** · operability: **94** · test-infra: **142**
-- Found by review and fixed: **147**. Found by review and not yet fixed: **12**.
+- Severity (proposed): blocker: **11** · high: **62** · medium: **259** · low: **282**
+- Status: open: **172** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **345**
+- Category: security: **139** · reliability: **239** · operability: **94** · test-infra: **142**
+- Found by review and fixed: **148**. Found by review and not yet fixed: **12**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 69 | 4 | 10 | 26 | 29 | 18 | 5 | 13 | 33 |
+| [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 70 | 4 | 10 | 26 | 30 | 18 | 5 | 13 | 34 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
 | [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 36 | 1 | 5 | 19 | 11 | 15 | 2 | 4 | 15 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 134 | 0 | 0 | 19 | 115 | 23 | 0 | 0 | 111 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **613** | **11** | **62** | **259** | **281** | **172** | **47** | **50** | **344** |
+| **Total** | **614** | **11** | **62** | **259** | **282** | **172** | **47** | **50** | **345** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -172,6 +172,8 @@ the maintenance plan's wait-only assessment of `transition_running` checkpoints 
 | [CKP-99](#ckp-99) | Deleted owners block reboot registration (no CP deleted-owner class) | open | medium |
 | [CKP-101](#ckp-101) | Same-inode checkpoint damage found outside a pre-claim resume is held | open | medium |
 | [CKP-102](#ckp-102) | An integrity-recovered owner cannot be reboot-registered | open (partial: [#675](https://github.com/ccycv/agents-cloud/pull/675)) | medium |
+| [CKP-103](#ckp-103) | An admitted resume retirement that never completes has no cancel | open (partial: [#674](https://github.com/ccycv/agents-cloud/pull/674)) | medium |
+| [CKP-104](#ckp-104) | Checkpoint holds on a revoked node have no release path | open | low |
 | [INS-17](#ins-17) | Persistent-install rediscovery and node revocation acceptance pending | needs-lab-evidence | high |
 | [LAB-11](#lab-11) | Driver earliest-timestamp gate omits CP observation | open | low |
 | [OPS-36](#ops-36) | The one-year node CA has no rotation; issuance stops an hour before it expires | open (partial: detection by [#696](https://github.com/ccycv/agents-cloud/pull/696)) | high |
@@ -201,7 +203,7 @@ the overall summary of external prerequisites (`docs/implementation-tracker.md:3
 | — | Multi-day soak window | No soak has run. The runbook suggests at least 72 h; the plan says only "multi-day" | M7-04, M7 exit (blocker 10) | `docs/runbooks/soak.md:233`; `firecracker-orchestrator-implementation-plan.md:568`; `docs/implementation-tracker.md:393` |
 | — | Human security review of the threat model and evidence | Not done | M7-03, M7 exit, M7-06 (blocker 1) | `docs/security/threat-model.md:3`; `docs/implementation-tracker.md:553`, `:558` |
 | — | Named sign-off per milestone exit gate | No milestone exit gate is signed off | Every milestone exit | `docs/implementation-tracker.md:393`, `:717-727` |
-| — | Acceptance of every `accepted-risk-proposed` row (49 rows) and of the F1 fix-before-beta question | Not accepted | M7-06 | `docs/security/threat-model.md:310` |
+| — | Acceptance of every `accepted-risk-proposed` row (50 rows) and of the F1 fix-before-beta question | Not accepted | M7-06 | `docs/security/threat-model.md:310` |
 | — | Alert notification channel and on-call | Rule files exist ([OPS-04](#ops-04), partial); no receiver, pager or channel is chosen | OPS-04 closure | `docs/runbooks/alerts.md` (Status) |
 | — | Span exporter and tracing backend | Trace context is in logs only ([OPS-04](#ops-04), partial); no exporter, backend or OpenTelemetry dependency is chosen, and any exporter must be optional and off by default | OPS-04 closure (tracing) | `docs/observability.md` (Trace context, Remaining work) |
 | — | Safety rules for interrupted-create cleanup: unpinned kernel objects and poisoned lifecycle records | Open. Recovery refuses both windows, so the host stays fail-closed ([LNX-18](#lnx-18), [LNX-19](#lnx-19)). No supported operator action exists: `vmctl` recovery refuses, deletion needs a terminal, and the unfinished intent refuses helper admission for every owner on the host. Decide (a) a pinned identity before the first kernel object, or a by-name removal rule under the owner lock with the dead-helper proof and no surviving helper child; (b) whether a zero-length start intent (always before any resource) may be unlinked under the owner lock | LNX-18 and LNX-19 closure | `docs/lnx-01-interrupted-create.md` (Windows that need a human decision) |
@@ -329,8 +331,8 @@ Still open:
 
 ## Findings fixed during review
 
-**142** register entries were found by a review pass and fixed before or at
-merge. Another 9 review-found entries are still open (listed
+**148** register entries were found by a review pass and fixed before or at
+merge. Another 12 review-found entries are still open (listed
 [above](#review-found-defects-that-are-still-open)). Several entries group more
 than one defect; for example, the phase-3 witness driver audit fixed 14
 output-parsing faults ([#370](https://github.com/ccycv/agents-cloud/pull/370)). So
@@ -375,6 +377,10 @@ or authority defects caught in review:
 | [SEC-58](#sec-58) | Keyed project mutations read the idempotency record before the ownership check | [#622](https://github.com/ccycv/agents-cloud/pull/622) | low |
 | [SEC-10](#sec-10) | Capacity-refused preview retries consumed durable attachment quota | [#631](https://github.com/ccycv/agents-cloud/pull/631) | medium |
 | [SEC-60](#sec-60) | Preview attaches refused after the attachment row still consumed retained attachments; one tenant could hold every pending pairing | [#634](https://github.com/ccycv/agents-cloud/pull/634) | medium |
+| [SEC-67](#sec-67) | Reboot root confirm answered unknown `503`, another node `403`; authorize locked first | [#667](https://github.com/ccycv/agents-cloud/pull/667) | low |
+| [SEC-68](#sec-68) | SEC-16 path analysis treated less-trusted values as constants or validated | [#655](https://github.com/ccycv/agents-cloud/pull/655) | low |
+| [SEC-69](#sec-69) | Console tail created directories through a planted parent symlink | [#655](https://github.com/ccycv/agents-cloud/pull/655) | low |
+| [SEC-70](#sec-70) | Any caller set the `operation_id` of its own CP log events | [#699](https://github.com/ccycv/agents-cloud/pull/699) | low |
 | [SNP-05](#snp-05) | Collection never ran once the node publication journal was full | [#637](https://github.com/ccycv/agents-cloud/pull/637) | medium |
 | [SNP-09](#snp-09) | Identity-mismatched due tombstone starved later collections on the node | [#637](https://github.com/ccycv/agents-cloud/pull/637) | medium |
 | [REL-14](#rel-14) | Symlinked packaging directory could ship unreviewed signed content | [#367](https://github.com/ccycv/agents-cloud/pull/367) | high |
@@ -412,6 +418,7 @@ or authority defects caught in review:
 | [BRW-76](#brw-76) | Separate database clock reads could exceed lifetime bound | in tested source 5cc9e14 (landed via [#93](https://github.com/ccycv/agents-cloud/pull/93) `b96b2eac`) (exact commit not stated) | low |
 | [BRW-77](#brw-77) | Terminal expiry checks used inconsistent clocks | fixed (source+local tests); PR not cited | low |
 | [BRW-78](#brw-78) | Terminal fitted geometry not sent when fit occurred disconnected | [#57](https://github.com/ccycv/agents-cloud/pull/57) | low |
+| [BRW-79](#brw-79) | Exec helper retirement routes answered `503` with no node generation | [#661](https://github.com/ccycv/agents-cloud/pull/661) | low |
 | [SNP-01](#snp-01) | Collection plan can exceed node 64 KiB response limit | [#412](https://github.com/ccycv/agents-cloud/pull/412) | high |
 | [SNP-03](#snp-03) | Large collections exceed 15-min run limit and never complete | [#412](https://github.com/ccycv/agents-cloud/pull/412) | high |
 | [SNP-38](#snp-38) | Paused collector kept deleting past its bound | [#365](https://github.com/ccycv/agents-cloud/pull/365) | high |
@@ -445,6 +452,7 @@ or authority defects caught in review:
 | [CKP-95](#ckp-95) | Recovery view showed delete for fenced publications | [#395](https://github.com/ccycv/agents-cloud/pull/395) c88a6b8a | low |
 | [CKP-97](#ckp-97) | Warm cleanup contract draft required increasing assignment epoch | 359a323 | low |
 | [CKP-98](#ckp-98) | Reboot inventory refused every authorized-stop history as `unsupported_family` | [#598](https://github.com/ccycv/agents-cloud/pull/598) | medium |
+| [CKP-100](#ckp-100) | Sibling helper handlers re-checked the grant after a durable receipt | [#656](https://github.com/ccycv/agents-cloud/pull/656)/[#658](https://github.com/ccycv/agents-cloud/pull/658) | medium |
 | [OPS-25](#ops-25) | Bootstrap token left unexpired after fenced restore | [#332](https://github.com/ccycv/agents-cloud/pull/332) | high |
 | [OPS-07](#ops-07) | /readyz ignores default_transaction_read_only | [#591](https://github.com/ccycv/agents-cloud/pull/591) | medium |
 | [OPS-27](#ops-27) | /readyz cached false 503 when client disconnected | [#334](https://github.com/ccycv/agents-cloud/pull/334) | medium |
@@ -453,6 +461,7 @@ or authority defects caught in review:
 | [OPS-33](#ops-33) | Recovery output guard bypassable via symlink in git checkout | [#332](https://github.com/ccycv/agents-cloud/pull/332) | medium |
 | [OPS-15](#ops-15) | Key-less installation backups seal but cannot be restored | [#591](https://github.com/ccycv/agents-cloud/pull/591) | low |
 | [OPS-34](#ops-34) | Maintenance plan failed for never-heartbeated node; misclassified checkpoints | [#334](https://github.com/ccycv/agents-cloud/pull/334) bc93e959 | low |
+| [OPS-11](#ops-11) | Maintenance plan offered only wait for `transition_running` checkpoints | [#649](https://github.com/ccycv/agents-cloud/pull/649) | medium |
 | [LAB-30](#lab-30) | Archived witness endpoint unit enabled with restart loop | [#377](https://github.com/ccycv/agents-cloud/pull/377) 1278222f | medium |
 | [LAB-31](#lab-31) | d03 absence observer could report false absence (9 gaps) | [#358](https://github.com/ccycv/agents-cloud/pull/358) f5db89f9 | medium |
 | [LAB-32](#lab-32) | d03 CP observer trusted unauthenticated receipts; chain not bound | [#347](https://github.com/ccycv/agents-cloud/pull/347) 2a27a737 | medium |
@@ -466,6 +475,7 @@ or authority defects caught in review:
 | [LAB-47](#lab-47) | Step-2 report overclaimed guest-agent source equivalence | [#379](https://github.com/ccycv/agents-cloud/pull/379) 9398ae7b | low |
 | [LAB-50](#lab-50) | Teardown inventory opened directories following a final symlink | [#337](https://github.com/ccycv/agents-cloud/pull/337) e4cb36cb | low |
 | [LAB-51](#lab-51) | Teardown plan omitted secret inputs from stdout; accepted directories | [#341](https://github.com/ccycv/agents-cloud/pull/341) ddb2bd5b | low |
+| [LAB-15](#lab-15) | M3 install runbook enrollment step lacked `--request`/`--output` | [#648](https://github.com/ccycv/agents-cloud/pull/648) | low |
 | [TST-001](#tst-001) | Android observer leak check matches its own command line | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
 | [TST-002](#tst-002) | Cancelled Android acceptance run can report passed=true | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
 | [TST-004](#tst-004) | Failed orientation action panics driver, skipping teardown | [#589](https://github.com/ccycv/agents-cloud/pull/589) | medium |
@@ -495,6 +505,7 @@ or authority defects caught in review:
 | [TST-117](#tst-117) | Race subset silently dropped undecodable resealed strata | [#400](https://github.com/ccycv/agents-cloud/pull/400) 6bc60f68 | low |
 | [TST-119](#tst-119) | Recovery-view browser driver swallowed cleanup errors | b3caa979 (landed via [#77](https://github.com/ccycv/agents-cloud/pull/77) `60fe27e1`) | low |
 | [TST-133](#tst-133) | Witness review: staged package manifest missed import closure files | see row | low |
+| [TST-021](#tst-021) | Observer root-refusal tests broke when run as root | [#648](https://github.com/ccycv/agents-cloud/pull/648) | low |
 
 ## Register
 
@@ -505,7 +516,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### SEC — M7-03 security: threat model, authorization, limits, guest isolation
 
-69 findings.
+70 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -578,6 +589,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="sec-64"></a>**SEC-64** | Exec helper retirement routes answered an unknown retirement `503` and another node's `403` — found by the cross-node matrix once it reached these routes ([SEC-63](#sec-63)). `execRetirementTx` (retirement authorize, complete and ack) looks up the retirement by the command's owner operation and node. It returned the raw `sql.ErrNoRows`, which the node API answers `503 temporarily_unavailable`, while another node's real retirement reached `authenticate` and got `403 unauthorized`. So a CA-verified certificate of another node could tell whether a node had a retirement for a given start operation. The identifier is a 128-bit operation id, so nothing could be enumerated. Status: fixed in source: the missing row goes through `nodeRecord` (the [SEC-61](#sec-61) rule), so both answer `403`. On the base the matrix failed the 3 routes (`403` against `503`). | security | low — Cross-node existence oracle for unguessable identifiers | fixed ([#661](https://github.com/ccycv/agents-cloud/pull/661)) | `internal/machines/exec_retirement.go` (`execRetirementTx`); `internal/httpapi/authz_node_matrix_integration_test.go` | Residual fixed in the [#661](https://github.com/ccycv/agents-cloud/pull/661) review: an unlocked `resolveNode` pre-check (the `checkpointNode` rule of the [SEC-05](#sec-05) review) now refuses another node's or a never-enrolled certificate before the project's guest-exec lock and the node's retirement lock (`TestExecRetirementRefusesForeignCertificateBeforeLocks`); `authenticate` still locks and re-checks |
 | <a name="sec-66"></a>**SEC-66** | Checkpoint cleanup completion answered an unknown cleanup `503` and another node's `403` — found by the cross-node matrix once it reached `cleanup-complete` ([SEC-63](#sec-63)). `CompleteCheckpointCleanup` finds the checkpoint by the receipt's cleanup operation before `checkpointNode` binds the node. A miss returned the raw `sql.ErrNoRows`, which the node API answers `503 temporarily_unavailable`, while a real cleanup of another node reached `checkpointNode` and got `403 unauthorized`. So any CA-verified certificate sending a self-consistent cleanup receipt could tell whether that cleanup operation existed. The identifier is a 128-bit operation id, so nothing could be enumerated. Status: fixed in source: the miss goes through `nodeRecord` (the [SEC-61](#sec-61) rule), so both answer `403`. On the base the matrix failed the route (`403` against `503`). | security | low — Cross-node existence oracle for unguessable identifiers | fixed ([#667](https://github.com/ccycv/agents-cloud/pull/667)) | `internal/machines/checkpoint_cleanup.go` (`CompleteCheckpointCleanup`); `internal/httpapi/authz_node_matrix_integration_test.go` | None |
 | <a name="sec-67"></a>**SEC-67** | Reboot root confirmation answered an unknown registration `503` and another node's `403`; reboot retirement authorize took the retirement row lock before the node check — found by the [#667](https://github.com/ccycv/agents-cloud/pull/667) review while scanning the siblings of [SEC-66](#sec-66). `ConfirmRebootRoot` (`/v1/nodes/recovery/confirm`) loaded and decoded the stored registration before `authenticate`: a miss returned the raw `sql.ErrNoRows` (`503 temporarily_unavailable`), a real registration of another node `403 unauthorized`, and a stored registration that no longer decodes, or a stored version-3 one, its typed conflict, so another node could tell those apart. `authorizeReboot` (`/v1/nodes/recovery/authorize` and `prepare-authorize`) locked the retirement row `FOR UPDATE` and decoded the registration graph (up to 16 MiB) before `authenticate`, so another node or a never-enrolled certificate naming a real retirement held that row lock before it was refused (the [SEC-05](#sec-05) review and [SEC-64](#sec-64) residual shape). Both routes are still unreached by the cross-node matrix ([SEC-63](#sec-63)), so it could not see them. Status: fixed in source: `ConfirmRebootRoot` reads the registration's `node_id` first (a miss goes through `nodeRecord`, the [SEC-61](#sec-61) rule) and authenticates before loading it, then requires the decoded registration to name the same node; `authorizeReboot` runs an unlocked `resolveNode` pre-check against the retirement's `node_id` before the row lock, and `authenticate` still locks and re-checks. Tests: `TestConfirmRebootRootAnswersUnknownLikeAnotherNode` (unknown, another node's and never-enrolled answers are all `ErrUnauthorized`; an undecodable stored registration is `ErrConflict` for its own node only) and `TestRebootAuthorizeRefusesForeignCertificateBeforeRowLock` (a third connection holds the row lock; foreign certificates are refused at once, the retirement's node waits). Three mutants (the raw miss, authenticate after the decode, the pre-check dropped) are each killed by these tests. | security | low — Cross-node existence oracle for unguessable identifiers, and a brief row lock another node could hold on a real retirement | fixed ([#667](https://github.com/ccycv/agents-cloud/pull/667)) · review | `internal/machines/reboot_retirement.go` (`ConfirmRebootRoot`, `authorizeReboot`); `internal/machines/node_binding_lock_order_integration_test.go` | None |
+| <a name="sec-70"></a>**SEC-70** | Any caller could set the `operation_id` of its own control-plane log events through `X-Agents-Cloud-Operation` — found by the [#695](https://github.com/ccycv/agents-cloud/pull/695) review ([OPS-04](#ops-04)). The CP request middleware (`telemetry.Middleware`) copied a valid inbound operation header into every request context. [#695](https://github.com/ccycv/agents-cloud/pull/695) kept it from becoming the trace ID, but a tenant or browser still chose the `operation_id` field of its `api_request` and handler events, including on the checkpoint routes, which record an operation type but no ID (`internal/httpapi/checkpoints.go:121`); a spoofed value even replaced the operation a handler recorded, because the context operation wins over the holder's. Log-correlation spoofing only: the value is 32-hex-validated and never authorizes anything. Status: fixed in source by [#699](https://github.com/ccycv/agents-cloud/pull/699). The middleware reads the header only when its trust check passes, the same check that gates `traceparent` (`nodeAuthenticated`: a client certificate verified against the node CA). The node agent is the only CP caller that sends the header (`internal/nodeclient/client.go`), so node and REV_S3 node requests are logged as before; every other caller logs only the operation a handler records. The helper hop is unchanged (UID-checked socket). The [#699](https://github.com/ccycv/agents-cloud/pull/699) review also found that a verified node's header still won over the operation a handler recorded (for example the job on `exec_job.report`), so a CA-verified node could relabel such an event; `Attrs` now always logs the handler-recorded operation (`TestHandlerRecordedOperationWinsOverTrustedHeader`, `TestCorrelateRecordedOperationWinsOverNodeHeader`). Honest nodes send no header on those routes. `TestCorrelateIgnoresOperationHeaderFromTenants` and `TestMiddlewareAcceptsOperationHeaderOnlyFromTrustedCaller` fail before the fix; mutants were killed by the author and the reviewer. Accepted residual: the trust check is TLS-only, so a revoked or never-enrolled certificate that still verifies against the node CA can label its own refused (4xx) or 5xx node events, with a 32-hex value only, as [#695](https://github.com/ccycv/agents-cloud/pull/695) accepted for `traceparent`. | security | low — A tenant can mislead incident correlation of its own CP events; no authority or data exposure | fixed ([#699](https://github.com/ccycv/agents-cloud/pull/699)) · review | `internal/telemetry/logging.go` (`Middleware`); `internal/telemetry/correlation.go` (`Attrs`); `cmd/control-plane/correlation.go` (`nodeAuthenticated`); `cmd/control-plane/correlation_test.go`; `internal/telemetry/trace_test.go` | None |
 
 ### REL — M7-05 release, supply chain and security policy
 

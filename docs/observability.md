@@ -288,14 +288,18 @@ paths, payloads, tickets and credentials are never added. The package is
   attaches each assignment's correlation (`operation_id`, `machine_id`,
   `node_id`, `generation`) to the request context.
 - **node → CP:** node API requests made on behalf of an assignment send the
-  `X-Agents-Cloud-Operation` header.
+  `X-Agents-Cloud-Operation` header. The control plane accepts it only on a
+  request whose client certificate verified against the node CA (the same
+  check as for `traceparent` below). On browser, tenant API and enrollment
+  requests it is ignored, so their events carry only the operation a handler
+  records ([SEC-70](security/findings-register.md#sec-70)).
 - **node → helper:** helper requests send the same header. The helper accepts
   it only when it is a valid 32-hex ID; anything else is ignored and never
   echoed. Helper runtime failure lines append ` operation_id=<id>`.
 - **Control plane:** every response carries `X-Agents-Cloud-Request` (a random
   per-request ID). The CP logs one `api_request` event when a handler admits
-  a lifecycle, snapshot or checkpoint operation, when a node call carrying an
-  operation header is refused (4xx), and on every 5xx. The event carries the
+  a lifecycle, snapshot or checkpoint operation, when a verified node call
+  carrying an operation header is refused (4xx), and on every 5xx. The event carries the
   request ID, the correlation fields, route class, method, status, duration
   and operation type. It never contains paths, query strings, bodies or
   cookies.
