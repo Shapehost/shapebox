@@ -59,15 +59,15 @@ func makePreviewPair(t *testing.T, key ed25519.PrivateKey, notAfter time.Time, n
 // previewEnv is a preview configuration over temporary files, the policy of
 // TestPreviewTLSRequiresRouteWildcardAndProtectedKey, and a dashboard key.
 type previewEnv struct {
-	p         config.PreviewConfig
-	policy    previeworigin.Policy
-	dashboard ed25519.PrivateKey
+	p             config.PreviewConfig
+	policy        previeworigin.Policy
+	dashboard     ed25519.PrivateKey
 	// dashboardCert is the dashboard's certificate, with that key.
 	dashboardCert *tls.Certificate
 	host          string
-	now       time.Time
-	clock     func() time.Time
-	log       *syncBuffer
+	now           time.Time
+	clock         func() time.Time
+	log           *syncBuffer
 }
 
 type syncBuffer struct {
