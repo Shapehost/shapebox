@@ -15,23 +15,26 @@ import (
 	"time"
 
 	"github.com/ccycv/agents-cloud/internal/auth"
+	"github.com/ccycv/agents-cloud/internal/authpolicy"
 	"github.com/ccycv/agents-cloud/internal/config"
+	"github.com/ccycv/agents-cloud/internal/oidclogin"
 )
 
 type oidcHTTPProvider struct {
 	subject string
+	claims  authpolicy.Claims
 	calls   int
 }
 
 func (p *oidcHTTPProvider) AuthURL(state, nonce, verifier string) string {
 	return "https://issuer.test/auth?state=" + state
 }
-func (p *oidcHTTPProvider) VerifyCode(_ context.Context, code, nonce, verifier string) (string, error) {
+func (p *oidcHTTPProvider) VerifyIdentity(_ context.Context, code, nonce, verifier string) (oidclogin.Identity, error) {
 	p.calls++
 	if code != "valid-code" || nonce == "" || verifier == "" {
-		return "", errors.New("rejected")
+		return oidclogin.Identity{}, errors.New("rejected")
 	}
-	return p.subject, nil
+	return oidclogin.Identity{Subject: p.subject, Claims: p.claims}, nil
 }
 
 func TestOIDCHTTPBrowserBindingReplayAndLocalFallback(t *testing.T) {
