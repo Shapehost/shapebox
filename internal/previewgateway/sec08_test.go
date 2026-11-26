@@ -144,7 +144,7 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	cert := previewCertificate(t, "*.preview.test")
-	config := TLSConfig(p, cert)
+	config := TLSConfig(p, StaticCertificate(cert))
 	if config.MinVersion != tls.VersionTLS13 || len(config.Certificates) != 0 || config.GetCertificate == nil || config.VerifyConnection == nil {
 		t.Fatal("unexpected preview TLS configuration")
 	}
@@ -271,7 +271,7 @@ func TestSEC08ResumedHandshakeStillNeedsRouteServerName(t *testing.T) {
 	}
 	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "key")
 	other, _ := p.RouteHost(strings.Repeat("c", 32), strings.Repeat("d", 32), "key")
-	config := TLSConfig(p, previewCertificate(t, "*.preview.test"))
+	config := TLSConfig(p, StaticCertificate(previewCertificate(t, "*.preview.test")))
 	for _, name := range []string{"", "127.0.0.1", "preview.test", "control.test", "x." + host} {
 		cache := &anySessionCache{}
 		client := func(sni string) *tls.Config {

@@ -100,7 +100,9 @@ the escalation, rather than editing the rule.
   only shows which `key_id` is loaded. Nothing measures the control plane's
   own TLS certificate (`tls_cert_file`) or the server CA nodes pin; check
   those with `openssl x509 -enddate`. The node CA is covered by
-  [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring).
+  [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring) and the preview
+  certificate by
+  [AgentsCloudPreviewCertificateExpiring](#agentscloudpreviewcertificateexpiring).
 - **Tracing backend.** Trace context is in logs only
   ([trace context](../observability.md#trace-context)): to follow one
   operation, search the control-plane, node-agent and helper journals for its
@@ -234,6 +236,65 @@ fire when a registry refused a label combination
 missing, so other alerts can stay silent. This is a bug: report it with the
 component's build info (`agents_cloud_build_info`) and a scrape of its
 `/metrics`.
+
+## Preview gateway
+
+### AgentsCloudPreviewCertificateExpiring
+
+`AgentsCloudPreviewCertificateExpiring` (warning, under 21 days) and
+`AgentsCloudPreviewCertificateExpiryCritical` (critical, under 7 days) watch
+`agents_cloud_preview_certificate_remaining_seconds`: the time left on the
+wildcard certificate the preview gateway serves
+([SEC-74](../security/findings-register.md#sec-74)). The control plane also
+logs `Warning: preview TLS certificate expires in N days` at startup under
+21 days. The gauges are NaN when the preview gateway is disabled.
+
+Why it matters: the gateway has one certificate for every route host. When it
+expires, browsers refuse every preview at once. An ACME certificate lasts
+about 90 days and is usually renewed 30 days before expiry, so 21 days left
+means a renewal did not happen or was not loaded.
+
+1. Check what is served and what is on disk:
+   `agents_cloud_preview_certificate_not_after_timestamp_seconds` against
+   `openssl x509 -noout -enddate -in PREVIEW_TLS_CERT_FILE` (the preview
+   `tls_cert_file`). If the file is newer than what is served, the reload
+   refused it: see
+   [AgentsCloudPreviewCertificateReloadFailing](#agentscloudpreviewcertificatereloadfailing).
+2. If the file is the old certificate too, renewal did not run. Check the
+   issuing system (for ACME, the DNS-01 credential and the CA's answer) and
+   renew. Write the new certificate and key at the configured paths. The
+   gateway re-reads both files every minute; no restart is needed. Within a
+   minute `agents_cloud_preview_certificate_last_reload_success_timestamp_seconds`
+   moves, the log shows `preview TLS certificate … reloaded`, and the
+   remaining time steps up.
+3. At the critical alert, renew by any means available. A restart loads the
+   files the same way and is not faster.
+
+### AgentsCloudPreviewCertificateReloadFailing
+
+`agents_cloud_preview_certificate_reload_failing` has been 1 for 15 minutes:
+the preview certificate or key on disk changed, but the pair fails a check
+that startup applies, so the gateway **still serves the previous
+certificate**. The refusal is logged once per distinct file content as
+`Warning: preview TLS reload refused, still serving <id>: <check>`;
+`agents_cloud_preview_certificate_last_reload_failure_timestamp_seconds` is
+when. A pair written in two steps (certificate, then key) is refused until
+both files match, which is why the alert waits 15 minutes.
+
+The checks, and the log text for each:
+
+| Log text | Cause | Fix |
+| --- | --- | --- |
+| `cannot read protected preview TLS key` | The key is missing, a symlink, not a regular file, readable by group or others, or not owned by the service user | Write it as a regular file, mode `0600`, owned by the service user |
+| `cannot read preview TLS certificate`, `invalid preview TLS certificate` | Missing, not a regular file (a FIFO, device or directory; a symlink to a regular file is fine), or larger than 64 KiB | Write the PEM chain at the configured path |
+| `preview TLS initialization failed` | The key does not match the certificate, or the PEM does not parse | Write the key and certificate of the same pair |
+| `preview certificate does not cover route hosts` | The certificate lacks the exact `*.<preview base>` name | Reissue with the wildcard |
+| `preview certificate also covers the dashboard site` | A name equals or covers the dashboard host or its registrable domain | Reissue for the preview base only |
+| `preview TLS key must be separate from the dashboard's` | The preview certificate uses the dashboard certificate's key | Generate a separate preview key |
+
+Once the files pass, the next minute's reload serves them and the gauge drops
+to 0. Restoring the previous files clears it too. A restart with files that
+fail these checks refuses to start, so fix the files before you restart.
 
 ## Nodes
 
