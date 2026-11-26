@@ -89,7 +89,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 ## Summary
 
 - Severity (proposed): blocker: **11** · high: **63** · medium: **265** · low: **284**
-- Status: open: **175** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **351**
+- Status: open: **174** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **352**
 - Category: security: **141** · reliability: **244** · operability: **96** · test-infra: **142**
 - Found by review and fixed: **148**. Found by review and not yet fixed: **12**.
 
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 134 | 0 | 0 | 19 | 115 | 23 | 0 | 0 | 111 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **623** | **11** | **63** | **265** | **284** | **175** | **47** | **50** | **351** |
+| **Total** | **623** | **11** | **63** | **265** | **284** | **174** | **47** | **50** | **352** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
