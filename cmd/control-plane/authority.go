@@ -1,0 +1,151 @@
+package main
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"math"
+	"sync/atomic"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/nodepki"
+)
+
+// Authority expiry (OPS-05 K0, docs/design/authority-key-rotation.md §1.1).
+// vmctl node-ca-init makes the node CA valid one year, and the issuer refuses
+// every node certificate once the CA cannot cover a whole one-hour leaf. From
+// then on enrollment, rotation and expired-certificate recovery fail and every
+// node drops off within an hour. There is no rotation yet, so these gauges and
+// the startup warning are the only notice an operator gets.
+const (
+	// nodeCAWarnRemaining is the startup-warning threshold; the alert rules
+	// use the same 60 days (AgentsCloudNodeCAExpiring).
+	nodeCAWarnRemaining = 60 * 24 * time.Hour
+	// authorityIDPrefix hex characters of a public SHA-256 identify the
+	// loaded material without exposing it.
+	authorityIDPrefix = 12
+)
+
+// authorityKinds is the closed label set of agents_cloud_authority_key_info.
+var authorityKinds = []string{"node_ca", "execution_signing"}
+
+// authorityState is the authority material the control plane loaded. Only
+// public values are kept: no key bytes.
+type authorityState struct {
+	nodeCA *nodepki.Issuer
+	// nodeCAHash is the hex SHA-256 of the CA PEM file, the value nodes pin
+	// as node_ca_sha256 in identity.json.
+	nodeCAHash string
+	// executionKeyID is the hex SHA-256 of the execution public key, the
+	// key_id every grant carries.
+	executionKeyID string
+}
+
+func newAuthorityState(issuer *nodepki.Issuer, caPEM []byte, executionKeyID string) authorityState {
+	s := authorityState{nodeCA: issuer, executionKeyID: executionKeyID}
+	if issuer != nil {
+		sum := sha256.Sum256(caPEM)
+		s.nodeCAHash = hex.EncodeToString(sum[:])
+	}
+	return s
+}
+
+func idPrefix(id string) string {
+	if len(id) > authorityIDPrefix {
+		return id[:authorityIDPrefix]
+	}
+	return id
+}
+
+// authorityMetrics reads the loaded material at scrape time, so remaining
+// validity and the cover rule follow the clock without a refresh loop.
+type authorityMetrics struct {
+	state atomic.Pointer[authorityState]
+	now   func() time.Time
+	info  *metrics.GaugeVec
+}
+
+func registerAuthorityMetrics(r *metrics.Registry, now func() time.Time) (*authorityMetrics, error) {
+	a := &authorityMetrics{now: now}
+	nodeCA := func(f func(*nodepki.Issuer, time.Time) float64) func() float64 {
+		return func() float64 {
+			s := a.state.Load()
+			if s == nil || s.nodeCA == nil {
+				return math.NaN()
+			}
+			return f(s.nodeCA, a.now())
+		}
+	}
+	// Gauge functions report NaN when no node CA is configured (or before
+	// the material is loaded), which never compares below a threshold.
+	if err := r.NewGaugeFunc("agents_cloud_node_ca_not_after_timestamp_seconds", "Unix time at which the loaded node CA certificate expires; NaN when no node CA is configured.", nodeCA(func(i *nodepki.Issuer, _ time.Time) float64 {
+		return float64(i.NotAfter().Unix())
+	})); err != nil {
+		return nil, err
+	}
+	if err := r.NewGaugeFunc("agents_cloud_node_ca_remaining_seconds", "Seconds until the loaded node CA certificate expires, negative once expired; NaN when no node CA is configured. Node certificate issuance stops one node-certificate lifetime (1 h) before 0.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
+		return i.NotAfter().Sub(now).Seconds()
+	})); err != nil {
+		return nil, err
+	}
+	if err := r.NewGaugeFunc("agents_cloud_node_ca_can_issue_node_certificate", "1 when the loaded node CA can cover a full node certificate lifetime issued now (the issuer's rule), else 0; NaN when no node CA is configured. At 0 enrollment, rotation and certificate recovery fail.", nodeCA(func(i *nodepki.Issuer, now time.Time) float64 {
+		if i.CanCover(now) {
+			return 1
+		}
+		return 0
+	})); err != nil {
+		return nil, err
+	}
+	var err error
+	if a.info, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_authority_key_info", Help: "1 for each loaded authority (node_ca, execution_signing), labeled with the first 12 hex characters of its public SHA-256 (node CA PEM file hash as nodes pin it; execution key_id). The execution signing key has no expiry.", Labels: []string{"authority", "sha256_prefix"}, MaxSeries: len(authorityKinds)}); err != nil {
+		return nil, err
+	}
+	return a, nil
+}
+
+// set replaces the loaded material and its info series. It runs at startup;
+// the control plane has no in-process reload, so a changed CA or key takes
+// effect (and is measured) on the next start.
+func (a *authorityMetrics) set(s authorityState) {
+	state := s
+	a.state.Store(&state)
+	var info []metrics.Sample
+	if s.nodeCA != nil {
+		info = append(info, metrics.Sample{Labels: []string{"node_ca", idPrefix(s.nodeCAHash)}, Value: 1})
+	}
+	if s.executionKeyID != "" {
+		info = append(info, metrics.Sample{Labels: []string{"execution_signing", idPrefix(s.executionKeyID)}, Value: 1})
+	}
+	a.info.Replace(info)
+}
+
+// authorityWarnings returns the startup warnings for the loaded material:
+// one when the node CA has under 60 days left, and a sharper one once it can
+// no longer cover a node certificate. Lines carry no key material.
+func authorityWarnings(s authorityState, now time.Time) []string {
+	if s.nodeCA == nil {
+		return nil
+	}
+	notAfter := s.nodeCA.NotAfter().UTC().Format(time.RFC3339)
+	remaining := s.nodeCA.NotAfter().Sub(now)
+	var out []string
+	if !s.nodeCA.CanCover(now) {
+		out = append(out, fmt.Sprintf("Warning: node CA %s cannot cover a node certificate (valid %s to %s): enrollment, certificate rotation and recovery fail and nodes drop off as their certificates expire; see docs/runbooks/alerts.md#agentscloudnodecacannotissue", idPrefix(s.nodeCAHash), s.nodeCA.NotBefore().UTC().Format(time.RFC3339), notAfter))
+	} else if remaining < nodeCAWarnRemaining {
+		out = append(out, fmt.Sprintf("Warning: node CA %s expires in %d days (not after %s); node certificate issuance stops one hour before; see docs/runbooks/alerts.md#agentscloudnodecaexpiring", idPrefix(s.nodeCAHash), int(remaining/(24*time.Hour)), notAfter))
+	}
+	return out
+}
+
+// reportAuthority logs the startup warnings for the loaded material and, when
+// metrics are enabled, exports it. The warnings do not depend on metrics.
+func reportAuthority(w io.Writer, m *controlPlaneMetrics, s authorityState, now time.Time) {
+	for _, line := range authorityWarnings(s, now) {
+		fmt.Fprintln(w, line)
+	}
+	if m != nil {
+		m.authority.set(s)
+	}
+}

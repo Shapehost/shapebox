@@ -98,10 +98,12 @@ func boundedLabel(v string, allowed []string) string {
 }
 
 // helperCall times one helper call, records it and logs one correlated
-// event. Error text is never logged: helper client errors are fixed strings,
-// but the event stays bounded regardless.
+// event. The call gets its own span, so the helper's records name the event's
+// span_id as their parent_span_id. Error text is never logged: helper client
+// errors are fixed strings, but the event stays bounded regardless.
 func helperCall[T any](m *nodeMetrics, ctx context.Context, call string, c telemetry.Correlation, fn func(context.Context) (T, error)) (T, time.Time, time.Duration, error) {
 	ctx = telemetry.With(ctx, c)
+	ctx = telemetry.StartSpan(ctx, telemetry.Operation(ctx))
 	start := time.Now()
 	v, err := fn(ctx)
 	d := time.Since(start)

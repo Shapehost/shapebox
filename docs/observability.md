@@ -7,14 +7,18 @@ This document covers the M7-04 work for tracker task M7-04 so far:
   readiness stages, snapshot/checkpoint outcomes and bytes, filesystem
   headroom, VMM exits and OOM kills, and session/tunnel counts.
 - Leak-oriented process metrics.
-- Operation-correlated structured logs across the CP → node → helper hops.
+- Operation-correlated structured logs across the CP → node → helper hops,
+  with an optional W3C `traceparent` header as log-based
+  [trace context](#trace-context) (no span exporter).
 - Redacted diagnostics bundles.
 - A [soak/load harness and report generator](runbooks/soak.md).
 - The [alerting minimum](#alerting-minimum): checked-in Prometheus alert
   rules with a [runbook](runbooks/alerts.md) section per alert.
+- [Grafana dashboards](#dashboards) for the control plane, the node agent and
+  helper, and scheduled backups, checked against the registered families.
 
-It does not add distributed tracing, dashboards, alert delivery to people,
-or a multi-day soak run; see [Remaining work](#remaining-work).
+It does not add a tracing backend or span exporter, alert delivery to
+people, or a multi-day soak run; see [Remaining work](#remaining-work).
 
 Everything here is **off by default**. Without the new configuration fields,
 neither binary opens an additional listener or changes behavior.
@@ -94,6 +98,10 @@ read-only.
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
 | `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
+| `agents_cloud_node_ca_not_after_timestamp_seconds` | gauge | —: Unix time at which the loaded node CA expires; NaN when no node CA is configured (OPS-05 K0) |
+| `agents_cloud_node_ca_remaining_seconds` | gauge | —: seconds until the loaded node CA expires, computed at scrape time, negative once expired; NaN without a node CA. Node certificate issuance stops one hour (one node-certificate lifetime) before 0 |
+| `agents_cloud_node_ca_can_issue_node_certificate` | gauge | —: 1 when the loaded node CA can cover a full one-hour node certificate issued now (the issuer's own rule, `nodepki.Issuer.CanCover`), else 0; NaN without a node CA. At 0 enrollment, certificate rotation and expired-certificate recovery all fail |
+| `agents_cloud_authority_key_info` | gauge | `authority` (node_ca, execution_signing), `sha256_prefix` (first 12 hex characters of a public SHA-256: the node CA PEM file hash nodes pin as `node_ca_sha256` in `identity.json`, and the execution `key_id`): 1 per loaded authority. The execution signing key is a bare Ed25519 key with no validity period, so it has no expiry gauge. Read once at startup: the control plane has no in-process reload |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
 | `agents_cloud_database_read_only` | gauge | —: 1 when the snapshot session found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails; the `/readyz` condition), else 0; 0 before the first snapshot. The snapshot itself is read-only and keeps succeeding then |
@@ -280,19 +288,75 @@ paths, payloads, tickets and credentials are never added. The package is
   attaches each assignment's correlation (`operation_id`, `machine_id`,
   `node_id`, `generation`) to the request context.
 - **node → CP:** node API requests made on behalf of an assignment send the
-  `X-Agents-Cloud-Operation` header.
+  `X-Agents-Cloud-Operation` header. The control plane accepts it only on a
+  request whose client certificate verified against the node CA (the same
+  check as for `traceparent` below). On browser, tenant API and enrollment
+  requests it is ignored, so their events carry only the operation a handler
+  records ([SEC-70](security/findings-register.md#sec-70)).
 - **node → helper:** helper requests send the same header. The helper accepts
   it only when it is a valid 32-hex ID; anything else is ignored and never
   echoed. Helper runtime failure lines append ` operation_id=<id>`.
 - **Control plane:** every response carries `X-Agents-Cloud-Request` (a random
   per-request ID). The CP logs one `api_request` event when a handler admits
-  a lifecycle, snapshot or checkpoint operation, when a node call carrying an
-  operation header is refused (4xx), and on every 5xx. The event carries the
+  a lifecycle, snapshot or checkpoint operation, when a verified node call
+  carrying an operation header is refused (4xx), and on every 5xx. The event carries the
   request ID, the correlation fields, route class, method, status, duration
   and operation type. It never contains paths, query strings, bodies or
   cookies.
 - **Node agent:** each timed helper call logs one `helper_call` event with the
   correlation, call, outcome and duration. Error text is not logged.
+
+### Trace context
+
+[OPS-04](security/findings-register.md#ops-04) tracing minimum. It names no
+vendor and exports nothing. Every hop logs `trace_id`, its own `span_id` and
+the caller's `parent_span_id`, so one call tree can be rebuilt from the
+control-plane, node-agent and helper logs (journal) alone.
+
+- **Header.** The optional W3C Trace Context header `traceparent`, version
+  `00` only: exactly 55 bytes, lowercase hex, trace ID and parent span ID
+  not all zeros, exactly one header value. Anything else (oversize,
+  uppercase, another version, a duplicate, a control character) is ignored
+  and the receiver starts a new trace. The flags sent are always `00`
+  (nothing records spans). The value is never echoed in a response, and
+  `tracestate` is not read.
+- **Who may continue a trace.** The control plane continues an inbound
+  `traceparent` only on a request whose client certificate verified against
+  the node CA, which is the server's only `ClientCAs`, so only node agents can
+  continue one. Browser, tenant API and enrollment requests always start a new
+  trace, whatever they send. The helper continues it because its socket
+  accepts only the node agent's UID. No guest-supplied value reaches a
+  header: guests have no HTTP path to these servers.
+- **CP → node.** Commands carry no new field. The node agent's span for one
+  assignment takes the CP-issued operation ID as its trace ID. When a request
+  that started its own trace admits an operation, its `api_request` event is
+  re-rooted on the operation ID the handler named (its own `span_id` is kept;
+  an inbound `X-Agents-Cloud-Operation` is never used). So the admission event
+  and every node and helper record of the operation log the operation ID as
+  `trace_id` (`TestAdmissionToAssignmentShareTrace`). Earlier handler events
+  keep the first trace ID. A trace continued from a node is never re-rooted.
+- **node → CP, node → helper.** Requests made inside an assignment send
+  `traceparent` next to `X-Agents-Cloud-Operation`. Each timed helper call
+  has its own span: the `helper_call` event's `span_id` is the
+  `parent_span_id` of the helper's records. Node requests outside an
+  assignment (heartbeats, polling) carry no trace context.
+- **Where it is logged.** Every `telemetry.Event` (`api_request`,
+  `helper_call`) adds `trace_id`, `span_id` and `parent_span_id`. The helper's
+  plain-text runtime failure lines append
+  ` operation_id=… trace_id=… span_id=… parent_span_id=…` (validated hex
+  only). Durable on-disk journals (command inbox, publication journal,
+  qualification history) are not changed; their formats are frozen for REV_S3
+  readers.
+- **REV_S3 compatibility.** The header is optional in both directions. A
+  REV_S3 helper or control plane ignores it (its only inbound reader is the
+  operation header). The added bytes fit the helper's 4096-byte header
+  limit. A REV_S3 node agent sends none and is served unchanged with a fresh
+  root span. `TestREVS3PeersInteroperate` pins both directions.
+
+OpenTelemetry is not linked in. The header is the W3C format OpenTelemetry
+propagates, so an exporter can be added later behind an option that is off
+by default. The choice of exporter and backend is left to a human
+([Remaining work](#remaining-work)).
 
 `AGENTS_CLOUD_LOG_FORMAT=json` (or `text`) switches the control plane and the
 node agent to structured slog output tagged with `component`. That also
@@ -356,8 +420,8 @@ output. See `internal/diagnostics`, `cmd/vmctl/diagnostics*_test.go`,
 [`packaging/prometheus/node-agent-alerts.yml`](../packaging/prometheus/node-agent-alerts.yml)
 (job `agents-cloud-node-agent`, scraped on the node host because the node
 listener is loopback-only). Setup, the operator action for every alert, what
-is not covered and an ad hoc query set (in place of a dashboard; the
-repository has no Grafana convention) are in the [alerts runbook](runbooks/alerts.md).
+is not covered and an ad hoc query set are in the [alerts runbook](runbooks/alerts.md);
+the [dashboards](#dashboards) chart the same families.
 
 M7-04's text does not define the minimum. It is derived from the incident
 classes the runbooks and the register name. Thresholds are starting values,
@@ -378,6 +442,9 @@ not tuned on an installed system.
 | Node revoked | [`AgentsCloudFleetNodeRevoked`](runbooks/alerts.md#agentscloudfleetnoderevoked) | `agents_cloud_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
 | Certificate expiry (M-B run 2) | [`AgentsCloudFleetNodeCertificateExpiring`](runbooks/alerts.md#agentscloudfleetnodecertificateexpiring) | `agents_cloud_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
 | | [`AgentsCloudNodeCertificateExpiring`](runbooks/alerts.md#agentscloudnodecertificateexpiring) | `agents_cloud_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
+| Node CA expiry (OPS-05 K0: the one-year CA cliff) | [`AgentsCloudNodeCAExpiring`](runbooks/alerts.md#agentscloudnodecaexpiring) | `agents_cloud_node_ca_remaining_seconds` (CP) | < 60 days for 10m | warning |
+| | `AgentsCloudNodeCAExpiryCritical` (same section) | same | < 14 days for 10m | critical |
+| | [`AgentsCloudNodeCACannotIssue`](runbooks/alerts.md#agentscloudnodecacannotissue) | `agents_cloud_node_ca_can_issue_node_certificate` (CP) | = 0 for 1m | critical |
 | Qualification failures | [`AgentsCloudFleetNodeNotReady`](runbooks/alerts.md#agentscloudfleetnodenotready) | `agents_cloud_nodes{state="Validating"}` − stale (CP) | > 0 for 30m | warning |
 | | [`AgentsCloudNodeQualificationDegraded`](runbooks/alerts.md#agentscloudnodequalificationdegraded) | `agents_cloud_node_heartbeats_total{result="degraded"}` (node) | any for 30m | warning |
 | | [`AgentsCloudNodeQualificationAllowRetryFailed`](runbooks/alerts.md#agentscloudnodequalificationallowretryfailed) | `agents_cloud_node_qualification_allow_retries_total{result="failed"}` (node) | any in 1h | warning |
@@ -427,6 +494,48 @@ the healthy or startup state (certificate NaN before the first snapshot,
 renewal sawtooth, a short restart, one transient loop failure, a counter
 reset, a revocation resolving by itself, a counter first scraped at 1).
 
+## Dashboards
+
+[OPS-04](security/findings-register.md#ops-04). Grafana dashboard JSON
+(schema version 39) is checked in under
+[`packaging/grafana/`](../packaging/grafana/):
+
+| File | Scrape job | Rows |
+| --- | --- | --- |
+| [`control-plane.json`](../packaging/grafana/control-plane.json) | `agents-cloud-control-plane` | availability, API, operations, fleet (with node CA validity and authority keys), machines and storage, process |
+| [`node-agent.json`](../packaging/grafana/node-agent.json) | `agents-cloud-node-agent` | agent, privileged helper (call latency and failures, VM readiness, VMM exits, artifacts, relays, cgroup and OOM), filesystems, process |
+| [`backup.json`](../packaging/grafana/backup.json) | any (backup textfile through node_exporter) | last run, retention, off-site copy |
+
+Every dashboard has a `datasource` variable (type Prometheus) and an
+`instance` variable. Every panel, target and variable references the data
+source as `${datasource}`. No data source UID, URL, link or `__inputs`
+export placeholder is hard-coded. The dashboard `uid`s are fixed,
+environment-independent names (`agents-cloud-…`) so file provisioning keeps
+them stable. Load them with Grafana file provisioning, or import them and
+pick the Prometheus data source. If your scrape job names differ, change
+them in both the dashboards and the rule files.
+
+**Drift check.** `TestControlPlaneDashboard`, `TestNodeAgentDashboard` and
+`TestBackupDashboard` load each file with `rulecheck.CheckDashboard` against
+the component's `metrics.Registry.Families` (backups: the textfile's
+families) and its real exposition (the same exercised state as the alert
+drift check). They fail when a panel or variable query:
+
+- names a metric, label or label value the component does not export;
+- groups by (`by`) or puts in a legend (`{{label}}`) a label no selected
+  metric has;
+- does not pin `job="<component job>"` (CP and node), or pins any job
+  (backups);
+- uses a template variable other than a defined query variable inside a
+  label value, or an interval built-in (`$__rate_interval`, `$__interval`,
+  `$__range`) inside a range;
+- calls an unknown PromQL function.
+
+They also fail on any data source other than `${datasource}`, an absolute
+URL, link or export placeholder, a duplicate panel ID or refId, or an
+unsupported panel type, and when a family the component registers has no
+panel. No installed Grafana has rendered the dashboards yet.
+
 ## Validation
 
 Unit tests cover:
@@ -448,6 +557,12 @@ Unit tests cover:
 - correlation middleware: request IDs, acceptance of only opaque inbound
   operation headers, no path/query/body/cookie disclosure, and flush/hijack
   pass-through;
+- trace context: `traceparent` validation (oversize, short, other versions,
+  uppercase, all-zero IDs, CRLF, duplicates), continuation only from
+  node-CA-verified CP callers and the helper socket, the assignment span's
+  trace ID being the operation ID, `helper_call` → helper parentage, log
+  fields, no response echo, and REV_S3 interoperation in both directions;
+- the dashboard checker (each refusal above, and every family charted);
 - soak runs against fakes: a clean run passes and drains; injected fd, hold
   and reservation leaks and failing actions fail the run; the report can be
   regenerated from the recorded files.
@@ -481,8 +596,11 @@ These parts of M7-04 are still open:
   memory-growth and GC results (plan §17). The [harness and
   runbook](runbooks/soak.md) are ready but have only been validated against
   fakes.
-- Distributed tracing (spans). Correlation is limited to logs, as described
-  above.
+- A tracing backend. [Trace context](#trace-context) is in logs only: no
+  span is recorded or exported, and node requests outside an assignment
+  carry none. Choosing an exporter and a backend (and an OpenTelemetry
+  dependency, which would be optional and off by default) is a human
+  decision.
 - Helper-side instrumentation:
   - an unexpected-VMM-exit hook;
   - guest-side terminal and desktop readiness stages;
@@ -494,8 +612,8 @@ These parts of M7-04 are still open:
   hours) needs an operator decision on the notification channel. No
   installed Prometheus has evaluated the rules yet, and their thresholds are
   untuned.
-- Dashboards (the repository has no Grafana convention; the
-  [alerts runbook](runbooks/alerts.md#query-set) has a query set).
+- [Dashboards](#dashboards) are checked against the source only. No
+  installed Grafana has rendered them against a live Prometheus.
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
 - An index or retention policy for `operations` and `operation_transitions`

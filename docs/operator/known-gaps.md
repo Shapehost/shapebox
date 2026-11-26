@@ -52,7 +52,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | Execution-key rotation is unqualified. Since [PR #368](https://github.com/ccycv/agents-cloud/pull/368) (`15f485d3`), the helper runtime trust accepts `retired_public_keys` (at most four, verification only) and picks the key named by each grant's `key_id`, so the cut-over itself needs no helper restart. Staging the retired key still needs one helper restart before the rotation, side-effecting helper operations re-verify retained records only under the current request's key (mixed-key history fails closed), no product command performs the rotation, and the rotation drill has not run on an installed node. | `internal/serviceinstall/runtime_config.go`, `internal/machines/execution_key_rotation.go`, [resilience drills](../runbooks/resilience-drills.md#m7-execution-key-rotation--cp-execution-signing-key-rotation) |
-| No node CA or execution-key rotation feature. After a fenced restore, both installations hold the same keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
+| No node CA or execution-key rotation feature ([OPS-05](../security/findings-register.md#ops-05) K2–K8). A fenced restore now gives the target fresh keys (K1); after a takeover the restored installation still holds the source's keys. | [disaster recovery](../runbooks/disaster-recovery.md#identity-fencing-and-nodes) |
 | Development TLS certificates (30 days) are not rotated, and the initializer cannot renew them. | [Compose](../control-plane-compose.md) |
 
 ## Uninstall
@@ -78,7 +78,7 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| Alert rules exist ([OPS-04](../security/findings-register.md#ops-04), partial), but nothing delivers an alert to a person: routing to a pager or channel needs an operator decision, and no installed Prometheus has evaluated the rules. No dashboards or distributed tracing. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#alerting-minimum), [alerts runbook](../runbooks/alerts.md) |
+| Alert rules exist ([OPS-04](../security/findings-register.md#ops-04), partial), but nothing delivers an alert to a person: routing to a pager or channel needs an operator decision, and no installed Prometheus has evaluated the rules. Grafana dashboards and log-based trace context (`traceparent`) exist but are checked only against the source; no installed Grafana has rendered the dashboards, and no span exporter or tracing backend is chosen. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#alerting-minimum), [alerts runbook](../runbooks/alerts.md) |
 | No product log retention or shipping configuration. | [diagnostics](diagnostics.md) |
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
 | Scheduled control-plane backups exist in source only ([OPS-03](../security/findings-register.md#ops-03), partial): a daily timer with a scratch-database restore check, optional sealing, bounded retention and alerts, never run on an installed host. There is no off-site copy (only an optional operator hook, no destination: D-05), no product retention policy (D-06) and no installed DR drill. Node-side state is not backed up; lost nodes are re-enrolled. | [scheduled backups](../runbooks/control-plane-backup-schedule.md#remaining-gates), [DR drill](../runbooks/control-plane-dr-drill.md), [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |

@@ -63,7 +63,7 @@ func TestEventAndMiddlewareAnnotations(t *testing.T) {
 		Annotate(r.Context(), Correlation{Operation: op, Machine: "m"}, "machine.create")
 		Event(r.Context(), "inner", "k", "v")
 		w.WriteHeader(http.StatusAccepted)
-	}), func(r *http.Request, req *Request, status int, _ time.Duration) {
+	}), nil, func(r *http.Request, req *Request, status int, _ time.Duration) {
 		gotStatus = status
 		gotCorr, gotType = req.Snapshot()
 	})
@@ -89,7 +89,7 @@ func TestMiddlewareKeepsHijackAndFlush(t *testing.T) {
 		if err := http.NewResponseController(w).Flush(); err == nil {
 			flushed = true
 		}
-	}), nil)
+	}), nil, nil)
 	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
 	if !flushed {
 		t.Fatal("flush not reachable through middleware")

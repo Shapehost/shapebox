@@ -73,6 +73,8 @@ type controlPlaneMetrics struct {
 	revokedHolds       *metrics.GaugeVec
 	revokedHoldDisk    *metrics.GaugeVec
 	databaseReadOnly   *metrics.Gauge
+	// Authority expiry (OPS-05 K0), read from the loaded material.
+	authority *authorityMetrics
 
 	stepMu     sync.Mutex
 	stepCursor machines.StepCursor
@@ -187,6 +189,9 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if m.databaseReadOnly, err = gauge("agents_cloud_database_read_only", "1 when the last snapshot found PostgreSQL in recovery or defaulting transactions to read-only (every mutation fails), else 0; 0 before the first snapshot."); err != nil {
+		return nil, err
+	}
+	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
 		return nil, err
 	}
 	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {
