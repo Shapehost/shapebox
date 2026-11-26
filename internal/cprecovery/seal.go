@@ -34,6 +34,10 @@ const (
 	maxHeader    = 4 << 10
 )
 
+// sealWritten runs between writing and re-reading a sealed file; tests use
+// it to damage the file the way a faulty disk would.
+var sealWritten = func(string) {}
+
 // sealOrder is the fixed member order inside a sealed backup.
 var sealOrder = []string{manifestFile, inventoryFile, artifactsFile, dumpFile}
 
@@ -233,6 +237,7 @@ func SealBackup(dir, keyPath string) (FileDigest, string, error) {
 	if err != nil {
 		return FileDigest{}, "", refuse("seal", "sealed backup could not be written")
 	}
+	sealWritten(path)
 	if _, err = OpenSealed(path, keyPath, v.ManifestSHA256, ""); err != nil {
 		return FileDigest{}, "", err
 	}

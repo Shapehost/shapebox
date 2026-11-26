@@ -112,7 +112,7 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 
 	target := conn
 	target.database = r.Database
-	if _, _, err = runTool(ctx, t.restore, []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + r.Database, filepath.Join(v.Dir, dumpFile)}, target.environment(), o.Timeout); err != nil {
+	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(r.Database, filepath.Join(v.Dir, dumpFile)), target.environment(), o.Timeout); err != nil {
 		return r, refuse("restore_check", "pg_restore into the scratch database failed")
 	}
 	scratchCfg := base.Copy()

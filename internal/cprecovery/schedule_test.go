@@ -2,6 +2,7 @@ package cprecovery
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/rand"
@@ -11,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	mrand "math/rand"
 	"os"
 	"path/filepath"
@@ -590,7 +592,9 @@ func TestOffsiteHook(t *testing.T) {
 		}
 		return p
 	}
-	ok := script("ok", `printf '%s %s %s' "$1" "$AGENTS_CLOUD_BACKUP_NAME" "$AGENTS_CLOUD_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
+	// The hook gets a minimal environment, not the job's.
+	t.Setenv("AGENTS_CLOUD_TEST_JOB_ONLY", "1")
+	ok := script("ok", `[ -z "$AGENTS_CLOUD_TEST_JOB_ONLY" ] || exit 9; printf '%s %s %s' "$1" "$AGENTS_CLOUD_BACKUP_NAME" "$AGENTS_CLOUD_BACKUP_SEALED" > `+seen+`; echo secret-destination-output`)
 	bad := script("bad", "exit 3")
 	slow := script("slow", "exec sleep 30")
 	run := func(cmd string, timeout time.Duration) OffsiteStatus {
@@ -607,6 +611,23 @@ func TestOffsiteHook(t *testing.T) {
 	}
 	if st = run(slow, 200*time.Millisecond); st.Result != "timed_out" {
 		t.Fatal(st)
+	}
+	// The hook's output reaches neither the job's stderr (the journal) nor
+	// its log.
+	loud := script("loud", "echo secret-destination-stdout; echo secret-destination-stderr >&2")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := os.Stderr
+	os.Stderr = w
+	var log bytes.Buffer
+	st = ScheduleRun{Config: ScheduleConfig{Offsite: &OffsiteHook{Command: loud, timeout: time.Minute}}, Log: &log}.offsite(context.Background(), "/backups/cp-x", "cp-x", nil)
+	os.Stderr = saved
+	w.Close()
+	leaked, _ := io.ReadAll(r)
+	if st.Result != "succeeded" || bytes.Contains(leaked, []byte("secret-destination")) || strings.Contains(log.String(), "secret-destination") {
+		t.Fatalf("hook output leaked: %q %q %+v", leaked, log.String(), st)
 	}
 	os.Chmod(ok, 0o722)
 	if st = run(ok, time.Minute); st.Result != "failed" {
@@ -690,18 +711,27 @@ func TestRunRefusesUnsafeRootAndConcurrentRuns(t *testing.T) {
 	// keeps nothing new.
 	ok := privateDir(t)
 	c.BackupRoot = ok
+	// Older verified entries a successful run's daily-1 policy would prune:
+	// a failed run must hand none of them to retention.
+	for i := 1; i <= 3; i++ {
+		at := day0.AddDate(0, 0, -i)
+		fakeEntry(t, ok, at, at, true, 1<<20)
+	}
 	metricsDir := privateDir(t)
 	c.MetricsTextfile = filepath.Join(metricsDir, "agents_cloud_backup.prom")
 	st, err := (ScheduleRun{Config: c, Now: func() time.Time { return day0 }}).Run(context.Background())
 	if err == nil || st.Success || st.FailedStage != "configuration" {
 		t.Fatal(st, err)
 	}
+	if st.Retention.Verified != 3 || len(st.Retention.Deleted) != 0 {
+		t.Fatalf("failed run pruned verified entries: %+v", st.Retention)
+	}
 	raw, err := readProtected(filepath.Join(ok, statusFile), 1<<20)
 	if err != nil || !bytes.Contains(raw, []byte(`"failed_stage": "configuration"`)) {
 		t.Fatal(string(raw), err)
 	}
 	prom, _ := os.ReadFile(c.MetricsTextfile)
-	if !bytes.Contains(prom, []byte("agents_cloud_backup_last_run_success 0\n")) || !bytes.Contains(prom, []byte("agents_cloud_backup_last_verified_snapshot_timestamp_seconds 0\n")) {
+	if !bytes.Contains(prom, []byte("agents_cloud_backup_last_run_success 0\n")) || !bytes.Contains(prom, []byte("agents_cloud_backup_last_verified_snapshot_timestamp_seconds "+strconv.FormatFloat(float64(day0.AddDate(0, 0, -1).Unix()), 'g', -1, 64)+"\n")) {
 		t.Fatal(string(prom))
 	}
 }
@@ -759,5 +789,78 @@ func TestUnreadableRecordMakesEntryForeign(t *testing.T) {
 				t.Fatal("touched entry deleted")
 			}
 		})
+	}
+}
+
+// An interrupted deletion leaves an entry that is no longer verified: the
+// record goes first.
+func TestInterruptedDeletionLeavesNoVerifiedEntry(t *testing.T) {
+	root := privateDir(t)
+	e := fakeEntry(t, root, day0, day0, true, 1<<20)
+	entries, _ := scanEntries(root)
+	if len(entries) != 1 || !entries[0].Verified {
+		t.Fatal("fixture not verified")
+	}
+	removeEntryFile = func(p string) error {
+		if filepath.Base(p) != recordFile {
+			return errors.New("interrupted")
+		}
+		return os.Remove(p)
+	}
+	defer func() { removeEntryFile = os.Remove }()
+	if err := deleteEntry(entries[0]); err == nil {
+		t.Fatal("interrupted deletion reported success")
+	}
+	after, _ := scanEntries(root)
+	if len(after) != 1 || after[0].Verified || after[0].Foreign {
+		t.Fatalf("after an interrupted deletion %+v", after)
+	}
+	if _, err := os.Stat(filepath.Join(root, e.Name, sealedFile)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Frames carry their position in the nonce: swapping, dropping or repeating
+// a frame is refused even though each frame is individually authentic.
+func TestSealFramesAreBoundToTheirPosition(t *testing.T) {
+	key := make([]byte, 32)
+	rand.Read(key)
+	aead, _ := gcmFor(key)
+	prefix := make([]byte, 7)
+	rand.Read(prefix)
+	aad := []byte("header")
+	plain := make([]byte, 3*sealFrame+17)
+	rand.Read(plain)
+	var out bytes.Buffer
+	sw := &sealWriter{w: &out, aead: aead, prefix: prefix, aad: aad}
+	sw.Write(plain)
+	if err := sw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var frames [][]byte
+	for raw := out.Bytes(); len(raw) > 0; {
+		n := 4 + int(binary.BigEndian.Uint32(raw[:4]))
+		frames, raw = append(frames, raw[:n]), raw[n:]
+	}
+	if len(frames) != 4 {
+		t.Fatal("frames", len(frames))
+	}
+	read := func(fs ...[]byte) ([]byte, error) {
+		sr := &sealReader{r: bufio.NewReader(bytes.NewReader(bytes.Join(fs, nil))), aead: aead, prefix: prefix, aad: aad}
+		return io.ReadAll(sr)
+	}
+	if got, err := read(frames...); err != nil || !bytes.Equal(got, plain) {
+		t.Fatal("round trip", err)
+	}
+	for name, fs := range map[string][][]byte{
+		"swapped":       {frames[1], frames[0], frames[2], frames[3]},
+		"repeated":      {frames[0], frames[0], frames[2], frames[3]},
+		"dropped inner": {frames[0], frames[2], frames[3]},
+		"no final":      {frames[0], frames[1], frames[2]},
+		"final early":   {frames[0], frames[3]},
+	} {
+		if _, err := read(fs...); err == nil {
+			t.Errorf("%s frames accepted", name)
+		}
 	}
 }

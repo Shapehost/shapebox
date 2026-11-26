@@ -187,6 +187,34 @@ func TestScheduledBackupCycle(t *testing.T) {
 		t.Fatal("unsealed backup does not restore", err)
 	}
 
+	// 3b. A sealed file damaged before its re-read fails the run at "seal"
+	// and the plaintext backup stays (in another root, so the steps below
+	// see only their own entries).
+	sealWritten = func(p string) {
+		f, err := os.OpenFile(p, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fi, _ := f.Stat()
+		b := []byte{0}
+		f.ReadAt(b, fi.Size()-5)
+		b[0] ^= 1
+		f.WriteAt(b, fi.Size()-5)
+		f.Close()
+	}
+	damaged := sealed
+	damaged.BackupRoot = privateDir(t)
+	std, err := run(damaged)
+	sealWritten = func(string) {}
+	if err == nil || std.Success || std.FailedStage != "seal" {
+		t.Fatalf("damaged seal run: %v %+v", err, std)
+	}
+	for _, name := range []string{manifestFile, inventoryFile, artifactsFile, dumpFile} {
+		if _, err = os.Stat(filepath.Join(damaged.BackupRoot, std.Backup, name)); err != nil {
+			t.Fatal("plaintext removed after a failed seal check:", name)
+		}
+	}
+
 	// 4. A failing run (the scratch URL names a database that does not
 	// exist): the verified entry stays, the failed attempt is kept for
 	// diagnosis, and status and textfile report the failure.
@@ -224,5 +252,47 @@ func TestScheduledBackupCycle(t *testing.T) {
 	}
 	if scratchDatabases(t, admin) != before {
 		t.Fatal("scratch database left behind")
+	}
+}
+
+// dropScratch drops only the database it is given by name and OID: a wrong
+// OID (the name was reused) or another database's name with the recorded
+// OID leaves every database in place.
+func TestDropScratchRequiresNameAndOID(t *testing.T) {
+	_, admin, _ := scheduleSource(t)
+	ctx := context.Background()
+	var random [8]byte
+	rand.Read(random[:])
+	name := "ac_backup_verify_" + hex.EncodeToString(random[:])
+	if _, err := admin.ExecContext(ctx, "CREATE DATABASE "+name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { admin.ExecContext(context.Background(), "DROP DATABASE IF EXISTS "+name) })
+	var oid, current uint32
+	var currentName string
+	if err := admin.QueryRowContext(ctx, `SELECT oid FROM pg_database WHERE datname=$1`, name).Scan(&oid); err != nil {
+		t.Fatal(err)
+	}
+	if err := admin.QueryRowContext(ctx, `SELECT oid, datname FROM pg_database WHERE datname=current_database()`).Scan(&current, &currentName); err != nil {
+		t.Fatal(err)
+	}
+	exists := func(n string) bool {
+		var ok bool
+		if err := admin.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pg_database WHERE datname=$1)`, n).Scan(&ok); err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if dropScratch(ctx, admin, name, oid+1) || !exists(name) {
+		t.Fatal("scratch database dropped under a different OID")
+	}
+	if dropScratch(ctx, admin, "template1", oid) || !exists("template1") {
+		t.Fatal("another database dropped with the scratch OID")
+	}
+	if dropScratch(ctx, admin, currentName, oid) || !exists(currentName) {
+		t.Fatal("maintenance database dropped with the scratch OID")
+	}
+	if !dropScratch(ctx, admin, name, oid) || exists(name) {
+		t.Fatal("scratch database not dropped by its own name and OID")
 	}
 }

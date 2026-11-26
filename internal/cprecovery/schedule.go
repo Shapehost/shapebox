@@ -777,6 +777,9 @@ func (s ScheduleRun) prune(includeVerified bool, current string) RetentionStatus
 	return st
 }
 
+// removeEntryFile is os.Remove; tests replace it to interrupt a deletion.
+var removeEntryFile = os.Remove
+
 // deleteEntry removes one entry: the record first, so a partly deleted entry
 // is never taken for verified, then only the known files, then the directory.
 func deleteEntry(e backupEntry) error {
@@ -786,7 +789,7 @@ func deleteEntry(e backupEntry) error {
 	}
 	sort.Slice(files, func(i, j int) bool { return files[i].name == recordFile && files[j].name != recordFile })
 	for i, f := range files {
-		if err := os.Remove(filepath.Join(e.Path, f.name)); err != nil {
+		if err := removeEntryFile(filepath.Join(e.Path, f.name)); err != nil {
 			return errors.New("entry file could not be removed")
 		}
 		if i == 0 && f.name == recordFile {
