@@ -80,6 +80,15 @@ func TestRestoredAuthorityGate(t *testing.T) {
 		t.Fatal("source keys accepted through a receipt that names them")
 	}
 
+	// OPS-05 K2: a rotated node CA set starts when the receipt's (target)
+	// CA is one member, and never with the source CA in it.
+	if _, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), other.caPEM, [][]byte{target.caPEM}, target.pub, nil); err != nil {
+		t.Fatal("rotated CA set with the receipt's CA verify-only", err)
+	}
+	if _, err := restoredAuthority(fenced(cprecovery.SourceExecutionKeyRetained), target.caPEM, [][]byte{source.caPEM}, target.pub, nil); err == nil {
+		t.Fatal("source CA accepted as verify-only")
+	}
+
 	compromised := fenced(cprecovery.SourceExecutionKeyCompromised)
 	if got, err := restoredAuthority(compromised, target.caPEM, nil, target.pub, configured); err != nil || !reflect.DeepEqual(got, configured) {
 		t.Fatal("compromised source key added to the retired keys", got, err)
