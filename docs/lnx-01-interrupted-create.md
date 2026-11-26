@@ -36,6 +36,13 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   [LNX-09](security/findings-register.md#lnx-09).
 - `interruptedStartAbsent` validates the operation id before it joins host
   paths (`persistent_recovery_linux.go:591`, `TestHostPathInventoryGuard`).
+- **Tenant network retention.** The pool prune tombstones the allocations of
+  owners with D3 evidence: a valid `persistent/X.stopped.json`. Interrupted-create
+  recovery runs its absence proof, validation and drain only while that terminal
+  is absent. An open recovery intent without a receipt keeps X out of the victim
+  set (`tenantNetworkOpenRecoveries`). The receipt-absent drain now refuses a
+  terminal explicitly (`TestCreateInterruptTerminalWithoutReceiptHoldsProofs`).
+  The three functions are classified in `tenant_network_retention_guard_test.go`.
 
 ## Step map
 
@@ -66,7 +73,7 @@ A zero-length route, intent or started record is the poisoned form that
 `writeExclusive` leaves after a failed write or data fsync. Recovery refuses it
 ([LNX-19](security/findings-register.md#lnx-19)). A zero-length ownership record
 never committed, so recovery treats it as absent
-(`persistent_recovery_interrupted.go:218`).
+(`persistent_recovery_interrupted.go:225`).
 
 ## Windows that need a human decision
 
@@ -108,7 +115,8 @@ implemented here.
 - Focused tests: `TestCreateInterruptEveryStepConverges`,
   `TestCreateInterruptEmptyJournalDirectoryIsNoHistory`,
   `TestCreateInterruptRecoveryReceiptGapRevalidates`,
-  `TestCreateInterruptReceiptCauseBindsStartProof`.
+  `TestCreateInterruptReceiptCauseBindsStartProof`,
+  `TestCreateInterruptTerminalWithoutReceiptHoldsProofs`.
   `TestCreateInterruptDriverMirrorsProductionOrder` pins the driver's order
   against the production source.
 - The control-plane reservation release is covered by the existing PostgreSQL
