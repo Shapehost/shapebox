@@ -9,6 +9,10 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"go/types"
 	"math"
 	"math/big"
 	"net"
@@ -57,11 +61,11 @@ func makePreviewPair(t *testing.T, key ed25519.PrivateKey, notAfter time.Time, n
 }
 
 // previewEnv is a preview configuration over temporary files, the policy of
-// TestPreviewTLSRequiresRouteWildcardAndProtectedKey, and a dashboard key.
+// TestPreviewTLSRequiresRouteWildcardAndProtectedKey, and a dashboard key and certificate.
 type previewEnv struct {
-	p             config.PreviewConfig
-	policy        previeworigin.Policy
-	dashboard     ed25519.PrivateKey
+	p         config.PreviewConfig
+	policy    previeworigin.Policy
+	dashboard ed25519.PrivateKey
 	// dashboardCert is the dashboard's certificate, with that key.
 	dashboardCert *tls.Certificate
 	host          string
@@ -550,5 +554,56 @@ func TestSEC74StartupWarnings(t *testing.T) {
 	reportPreviewCertificate(&out, nil, nil, at)
 	if out.Len() != 0 {
 		t.Fatal("output without the preview gateway")
+	}
+}
+
+// SEC-74: run() starts the reload loop for the preview certificate, also in
+// historical recovery mode (the second argument is false), at the fixed
+// interval. A source guard, because run() needs a whole installation.
+func TestSEC74RunStartsPreviewReload(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "main.go", nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := 0
+	ast.Inspect(f, func(n ast.Node) bool {
+		fn, ok := n.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "run" {
+			return true
+		}
+		ast.Inspect(fn.Body, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			if !ok || len(call.Args) != 3 {
+				return true
+			}
+			if id, ok := call.Fun.(*ast.Ident); !ok || id.Name != "startControlPlaneMaintenance" {
+				return true
+			}
+			if b, ok := call.Args[1].(*ast.Ident); !ok || b.Name != "false" {
+				return true
+			}
+			lit, ok := call.Args[2].(*ast.FuncLit)
+			if !ok || len(lit.Body.List) != 1 {
+				return true
+			}
+			stmt, ok := lit.Body.List[0].(*ast.ExprStmt)
+			if !ok {
+				return true
+			}
+			inner, ok := stmt.X.(*ast.CallExpr)
+			if !ok || len(inner.Args) != 2 {
+				return true
+			}
+			sel, ok := inner.Fun.(*ast.SelectorExpr)
+			interval, iok := inner.Args[1].(*ast.SelectorExpr)
+			if ok && iok && sel.Sel.Name == "Run" && types.ExprString(sel.X) == "previewCerts" && interval.Sel.Name == "CertificateReloadInterval" {
+				found++
+			}
+			return true
+		})
+		return false
+	})
+	if found != 1 {
+		t.Fatalf("run() starts the preview certificate reload %d times, want 1", found)
 	}
 }
