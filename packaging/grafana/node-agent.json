@@ -1013,6 +1013,52 @@
       }
     },
     {
+      "id": 37,
+      "type": "timeseries",
+      "title": "Publication bucket protection",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "${datasource}"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 50
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "min": -1,
+          "max": 1
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "${datasource}"
+          },
+          "expr": "agents_cloud_node_publication_bucket_protection{job=\"agents-cloud-node-agent\", instance=~\"$instance\"}",
+          "legendFormat": "{{instance}} {{control}}"
+        }
+      ],
+      "description": "1 enabled, 0 not enabled, -1 unknown; only with publication_bucket_check (SEC-04). AgentsCloudNodePublicationBucketVersioningNotEnabled / ObjectLockAbsent / ProtectionUnknown",
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
       "id": 24,
       "type": "row",
       "title": "Filesystems",

@@ -168,6 +168,41 @@ groups:
           description: "{{ $value }} records; at 1,024 the node cannot journal another publication or cancellation."
           runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
 
+      # SEC-04: exported only with publication_bucket_check or
+      # require_bucket_versioning. 1 enabled, 0 not enabled, -1 unknown.
+      - alert: AgentsCloudNodePublicationBucketVersioningNotEnabled
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="versioning"} == 0
+        for: 15m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket does not have versioning enabled"
+          description: "The provider reports versioning suspended or never enabled, so any bucket writer can delete or overwrite publications with no recoverable version."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+
+      - alert: AgentsCloudNodePublicationBucketObjectLockAbsent
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent",control="object_lock"} == 0
+        for: 15m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket has no object lock default retention"
+          description: "Object lock is off or has no default retention rule; publication objects carry no per-object retention, so nothing stops a writer from deleting versions."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+
+      - alert: AgentsCloudNodePublicationBucketProtectionUnknown
+        expr: agents_cloud_node_publication_bucket_protection{job="agents-cloud-node-agent"} == -1
+        for: 2h
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The publication bucket {{ $labels.control }} configuration is not readable"
+          description: "The node could not read the bucket's {{ $labels.control }} configuration for two hours (missing read permission, unsupported provider operation or outage)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationbucketprotection
+
       - alert: AgentsCloudNodeMetricsRefused
         expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-node-agent"}[1h]) > 0
         for: 1m
