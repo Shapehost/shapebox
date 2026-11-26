@@ -38,6 +38,9 @@ func TestCheckpointResumeFailureCauseRecord(t *testing.T) {
 		"command":    func(r *CheckpointResumeFailureReport) { r.CommandSHA256 = strings.Repeat("0", 64) },
 		"operation":  func(r *CheckpointResumeFailureReport) { r.OperationID = strings.Repeat("0", 32) },
 		"checkpoint": func(r *CheckpointResumeFailureReport) { r.CheckpointID = strings.Repeat("0", 32) },
+		// CKP-12 remainder: a transition-kind report never binds an
+		// ordinary attempt.
+		"transition kind": func(r *CheckpointResumeFailureReport) { r.AttemptKind, r.Phase = ResumeAttemptTransition, "launch" },
 	} {
 		wrong := report
 		mutate(&wrong)
