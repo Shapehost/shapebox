@@ -130,6 +130,38 @@ func TestFailureCauseDetailsAreHostLiterals(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		// #668 review: a cause message is set only by failureCauseDetails
+		// (host details of the chain) and TransitionRefusalCause (whose
+		// callers the helper scan pins to literals).
+		for _, decl := range f.Decls {
+			fn, ok := decl.(*ast.FuncDecl)
+			if !ok || fn.Body == nil {
+				continue
+			}
+			allowed := name == "failure_cause.go" && (fn.Name.Name == "failureCauseDetails" || fn.Name.Name == "TransitionRefusalCause")
+			ast.Inspect(fn.Body, func(n ast.Node) bool {
+				switch v := n.(type) {
+				case *ast.CompositeLit:
+					if id, ok := v.Type.(*ast.Ident); ok && id.Name == "FailureCause" {
+						for _, el := range v.Elts {
+							kv, ok := el.(*ast.KeyValueExpr)
+							if !ok {
+								t.Errorf("%s: positional FailureCause literal", fset.Position(v.Pos()))
+							} else if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Message" && !allowed {
+								t.Errorf("%s: FailureCause literal sets Message outside the projection", fset.Position(v.Pos()))
+							}
+						}
+					}
+				case *ast.AssignStmt:
+					for _, lhs := range v.Lhs {
+						if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Message" && !allowed {
+							t.Errorf("%s: assigns a Message field outside the cause projection", fset.Position(v.Pos()))
+						}
+					}
+				}
+				return true
+			})
+		}
 		ast.Inspect(f, func(n ast.Node) bool {
 			call, ok := n.(*ast.CallExpr)
 			if !ok || len(call.Args) == 0 {

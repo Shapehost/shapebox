@@ -241,7 +241,7 @@ func TestTransitionRefusalCauseArgumentsAreHostLiterals(t *testing.T) {
 	}
 	fset := token.NewFileSet()
 	literal := func(e ast.Expr) bool { l, ok := e.(*ast.BasicLit); return ok && l.Kind == token.STRING }
-	refusals, returns := 0, 0
+	refusals, returns, staleAssigns := 0, 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -264,6 +264,52 @@ func TestTransitionRefusalCauseArgumentsAreHostLiterals(t *testing.T) {
 						return true
 					})
 				}
+			case *ast.AssignStmt:
+				for _, lhs := range v.Lhs {
+					if sel, ok := lhs.(*ast.SelectorExpr); ok && sel.Sel.Name == "Message" {
+						t.Errorf("%s: helper code assigns a cause Message", fset.Position(v.Pos()))
+					}
+				}
+				// #668 review: the one non-literal detail, stale, comes only
+				// from transitionStale, whose returns are literals.
+				for i, lhs := range v.Lhs {
+					if id, ok := lhs.(*ast.Ident); !ok || id.Name != "stale" {
+						continue
+					}
+					staleAssigns++
+					fromStale := false
+					if len(v.Rhs) == len(v.Lhs) {
+						if call, ok := v.Rhs[i].(*ast.CallExpr); ok {
+							sel, ok := call.Fun.(*ast.SelectorExpr)
+							fromStale = ok && sel.Sel.Name == "transitionStale"
+						}
+					}
+					if !fromStale {
+						t.Errorf("%s: stale is not assigned from transitionStale", fset.Position(v.Pos()))
+					}
+				}
+			case *ast.ValueSpec:
+				for _, id := range v.Names {
+					if id.Name == "stale" {
+						t.Errorf("%s: stale is declared outside a transitionStale assignment", fset.Position(id.Pos()))
+					}
+				}
+			case *ast.CompositeLit:
+				// #668 review: helper code never builds a cause message
+				// itself; messages come only from hostruntime's projection
+				// and TransitionRefusalCause.
+				if sel, ok := v.Type.(*ast.SelectorExpr); ok && sel.Sel.Name == "FailureCause" {
+					for _, el := range v.Elts {
+						kv, ok := el.(*ast.KeyValueExpr)
+						if !ok {
+							t.Errorf("%s: positional FailureCause literal", fset.Position(v.Pos()))
+							continue
+						}
+						if key, ok := kv.Key.(*ast.Ident); ok && key.Name == "Message" {
+							t.Errorf("%s: FailureCause literal sets Message", fset.Position(v.Pos()))
+						}
+					}
+				}
 			case *ast.CallExpr:
 				if sel, ok := v.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "TransitionRefusalCause" {
 					refusals++
@@ -280,7 +326,7 @@ func TestTransitionRefusalCauseArgumentsAreHostLiterals(t *testing.T) {
 			return true
 		})
 	}
-	if refusals < 7 || returns < 7 {
-		t.Fatal("scan found too few sites", refusals, returns)
+	if refusals < 7 || returns < 7 || staleAssigns < 2 {
+		t.Fatal("scan found too few sites", refusals, returns, staleAssigns)
 	}
 }
