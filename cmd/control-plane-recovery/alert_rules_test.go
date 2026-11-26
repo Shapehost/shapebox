@@ -16,6 +16,50 @@ import (
 // disabling a backup alert (OPS-03, OPS-04). The exposition is rendered from
 // a failed run's status, which still writes every family.
 func TestBackupAlertRules(t *testing.T) {
+	families, text := backupTextfileFamilies(t)
+	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/backup-alerts.yml", families, rulecheck.Options{Component: "control-plane-backup", Job: "node", RepoRoot: "../..", Exposition: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 6 {
+		t.Fatalf("parsed %d backup alert rules, want 6", n)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	// Every gauge the job writes is alerted on or documented as context; a
+	// new gauge must be added here deliberately.
+	if got := len(families); got != 12 {
+		t.Fatalf("backup textfile has %d families, want 12", got)
+	}
+}
+
+// The backup dashboard may query only the gauges the scheduled job writes,
+// selects no job (the textfile is scraped through any node_exporter job), and
+// charts every gauge (OPS-03, OPS-04).
+func TestBackupDashboard(t *testing.T) {
+	families, text := backupTextfileFamilies(t)
+	s, problems, err := rulecheck.CheckDashboardFile("../../packaging/grafana/backup.json", families, rulecheck.DashboardOptions{Exposition: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	if s.Panels < 5 {
+		t.Fatalf("only %d panels", s.Panels)
+	}
+	for _, f := range families {
+		if !s.Families[f.Name] {
+			t.Errorf("gauge %s has no panel", f.Name)
+		}
+	}
+}
+
+// backupTextfileFamilies returns the families the scheduled job's textfile
+// carries and the textfile of a failed run, which still writes every family.
+func backupTextfileFamilies(t *testing.T) ([]metrics.FamilyInfo, []byte) {
+	t.Helper()
 	now := time.Now().UTC()
 	st := cprecovery.ScheduleStatus{StartedAt: now, FinishedAt: now.Add(time.Minute), Success: false, FailedStage: "verify_restore",
 		Offsite: cprecovery.OffsiteStatus{Configured: true, Result: "skipped"}, Retention: cprecovery.RetentionStatus{MaxBytes: 1 << 30}}
@@ -37,19 +81,5 @@ func TestBackupAlertRules(t *testing.T) {
 	if bytes.Contains(text, []byte("agents_cloud_metrics_series")) {
 		t.Fatal("textfile carries the registry's own families")
 	}
-	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/backup-alerts.yml", families, rulecheck.Options{Component: "control-plane-backup", Job: "node", RepoRoot: "../..", Exposition: text})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if n != 6 {
-		t.Fatalf("parsed %d backup alert rules, want 6", n)
-	}
-	for _, p := range problems {
-		t.Error(p)
-	}
-	// Every gauge the job writes is alerted on or documented as context; a
-	// new gauge must be added here deliberately.
-	if got := len(families); got != 12 {
-		t.Fatalf("backup textfile has %d families, want 12", got)
-	}
+	return families, text
 }
