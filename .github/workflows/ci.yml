@@ -17,8 +17,12 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request cancels its older run. Pushes and manual runs
+# get a group of their own (the run id): GitHub replaces a *pending* run in a
+# shared group even without cancel-in-progress, so a per-branch group would
+# silently drop the run of a commit pushed while another was still running.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
@@ -158,10 +162,10 @@ jobs:
             packages: ./migrations
           - suite: enrollment
             packages: ./internal/enrollment
-          # The other integration-tagged packages. Not cmd/vmctl: its CLI
-          # tests refuse a database that is not on loopback ("requires
-          # effective loopback agents_cloud_test"), and the service container
-          # is reached as postgres:5432 (docs/ci.md).
+          # The other integration-tagged packages. cmd/vmctl has its own job
+          # (postgres-vmctl): its CLI tests refuse a database that is not on
+          # a literal loopback address, and here the service container is
+          # reached as postgres:5432.
           - suite: other
             packages: >-
               ./internal/auth ./internal/operations ./internal/m3teardown
@@ -219,6 +223,64 @@ jobs:
         run: |
           read -ra pkgs <<< "$PACKAGES"
           go test -tags integration -count=1 -timeout 50m "${pkgs[@]}"
+
+  # cmd/vmctl's PostgreSQL tests require AGENTS_CLOUD_TEST_DATABASE_URL to name
+  # agents_cloud_test on a literal loopback address (guardedRecoveryTestDSN),
+  # which a container job cannot give: its 127.0.0.1 is the job container's
+  # own. So this job runs on the runner, publishes the service on the runner's
+  # loopback only, and runs the same golang image with --network host, as root
+  # without --privileged and with the same tmpfs /tmp. The guard stays as it is.
+  postgres-vmctl:
+    name: PostgreSQL 16 integration (cmd/vmctl, loopback)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16.16-trixie@sha256:dd2bf3ce2dc83a81674cf7f217fcfd8a5009a4b325dda5b843bfee82a06cff6f
+        env:
+          POSTGRES_PASSWORD: postgres # fixed test value, see the postgres job
+          POSTGRES_DB: agents_cloud_test
+          POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off
+        ports:
+          - 127.0.0.1:5432:5432
+        options: >-
+          --tmpfs /var/lib/postgresql/data:size=900m
+          --health-cmd "pg_isready -h 127.0.0.1 -U postgres -d agents_cloud_test"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ runner.temp }}/go-mod
+            ${{ runner.temp }}/go-build
+          key: go-pg-vmctl-${{ hashFiles('go.sum') }}
+          restore-keys: go-pg-vmctl-
+      - name: go test -tags integration ./cmd/vmctl (database on 127.0.0.1)
+        run: |
+          mkdir -p "$RUNNER_TEMP/go-mod" "$RUNNER_TEMP/go-build"
+          docker run --rm --network host \
+            -v "$GITHUB_WORKSPACE:/src" -w /src \
+            -v "$RUNNER_TEMP/go-mod:/go/pkg/mod" \
+            -v "$RUNNER_TEMP/go-build:/root/.cache/go-build" \
+            --tmpfs /tmp:exec,size=4g \
+            -e HOME=/root -e GOTOOLCHAIN -e GOFLAGS \
+            -e AGENTS_CLOUD_TEST_DATABASE_URL='postgres://postgres:postgres@127.0.0.1:5432/agents_cloud_test?sslmode=disable' \
+            golang:1.27.3@sha256:e519d3b0a5b285e5aa53ab9eef02bc6bbb9cb04608389b743a136a9ce75f0d1e \
+            bash -euo pipefail -c '
+              git config --global --add safe.directory /src
+              go test -tags integration -count=1 -timeout 20m -v ./cmd/vmctl 2>&1 | tee /tmp/vmctl.log
+              # The guard turns a wrong URL into a failure, but make sure the
+              # three database tests really ran instead of skipping.
+              for t in TestOIDCMappingCLIActualPostgreSQL TestLocalRecoveryCommandPostgreSQL TestDiagnosticsPostgreSQLExcludesTenantData; do
+                grep -q "^--- PASS: $t " /tmp/vmctl.log || { echo "$t did not pass"; exit 1; }
+              done'
+          # The container wrote the caches as root; let the runner user save them.
+          sudo chown -R "$(id -u):$(id -g)" "$RUNNER_TEMP/go-mod" "$RUNNER_TEMP/go-build"
 
   hostruntime-guards:
     name: hostruntime source guards

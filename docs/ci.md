@@ -13,8 +13,11 @@ acceptance, and a green run is not a review of the integration branch.
 - `push` to `main` or `codex/network-retention-integration`
 - `workflow_dispatch` (manual)
 
-A newer push to the same pull request cancels the older run. Runs on the two
-base branches are never cancelled.
+A newer push to the same pull request cancels the older run. Pushes and
+manual runs each get a concurrency group of their own (`github.run_id`), so they
+are never cancelled or replaced: GitHub replaces a *pending* run in a shared
+group even without `cancel-in-progress`, so one group per branch would drop the
+run of a commit pushed while an earlier run was still going.
 
 ## Ground rules
 
@@ -68,6 +71,7 @@ build cache. The hosted times are wall times of the whole job on
 | `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 1 min 38 s |
 | `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 5 min 11 s |
 | `postgres` (other) | `go test -tags integration` of `./internal/auth`, `./internal/operations`, `./internal/m3teardown`, `./internal/sharedlimit`, `./internal/snapshotstore`, `./internal/cprecovery`, `./cmd/control-plane` and `./scripts/lab/d03-cp-observe` | 46 s | 3 min 40 s |
+| `postgres-vmctl` | `go test -tags integration ./cmd/vmctl` against a service container published on the runner's `127.0.0.1:5432`, in the same `golang:1.27.3` image started with `docker run --network host` (below); the step also fails if any of its three database tests did not pass | — | see the PR |
 | `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (26 source-guard and refusal tests), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 2 min 33 s |
 | `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml` with Prometheus v2.55.1, in the pinned image with no network | under 1 s | 20 s |
 
@@ -79,6 +83,21 @@ caches.
 Each `postgres` job gets its own PostgreSQL 16 service container
 (`AGENTS_CLOUD_TEST_DATABASE_URL`); the tests create and drop their own random
 schemas.
+
+### Why `cmd/vmctl` has its own job
+
+`cmd/vmctl`'s database tests (`TestOIDCMappingCLIActualPostgreSQL`,
+`TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`)
+refuse any `AGENTS_CLOUD_TEST_DATABASE_URL` that does not name
+`agents_cloud_test` on a literal loopback address (`guardedRecoveryTestDSN`),
+so a mistyped URL can never point a recovery command at a real database. In a
+container job the service is reached as `postgres:5432`, and the container's
+own `127.0.0.1` has no server. `postgres-vmctl` therefore runs on the runner:
+the service is published on the runner's loopback only (`127.0.0.1:5432:5432`),
+and the tests run in the pinned `golang:1.27.3` image with `--network host`, as
+root without `--privileged` and with the same tmpfs `/tmp`. The guard is
+unchanged. The job also runs `TestLocalRecoveryDatabaseGuardRejectsOverrides`,
+which is integration-tagged and needs no database.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
 so they also run in `unit`; `lint` runs docscheck on its own so that a citation
@@ -108,7 +127,6 @@ otherwise add its name to `GUARD_PATTERN`.
 | The rest of `internal/hostruntime` | The whole package runs for more than 100 minutes, its power-loss and I/O fault matrices alone for more than 30, and its root fixtures need `--privileged` (protected namespaces owned by uid 0, `/run` locks) | Lab host or Colima, by `-run` pattern, as in [the hostruntime test environment](testing/hostruntime-test-environment.md) |
 | `internal/m3purge` `TestInventoryRefuses/nested_mount` | It mounts a tmpfs with `mount(2)`, which needs `CAP_SYS_ADMIN`; an unprivileged container gets `EPERM` (`operation not permitted`). The other four refusal cases of the same test run | A privileged container |
 | `TestControlPlaneDisasterRecovery` and `TestControlPlaneDisasterRecoveryDrillSeed` (`internal/machines`) | They need `AGENTS_CLOUD_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) |
-| `cmd/vmctl` integration tests (`TestOIDCMappingCLIActualPostgreSQL`, `TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`) | A deliberate guard (`guardedRecoveryTestDSN`) refuses any database that is not on loopback (`requires effective loopback agents_cloud_test`). A service container is reached as `postgres:5432`, so they would fail; the guard is product test code and stays as it is. `cmd/vmctl`'s unit tests run in `unit` | A PostgreSQL on loopback, as in the [development](development.md) recipe |
 | `internal/qualificationtest` with `-tags integration` | It has no test files | — |
 | `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
 | Python and Node tests under `scripts/` and `tools/` | Out of scope for this first workflow (Go and Prometheus rules only) | Lab host |
@@ -140,7 +158,7 @@ The workflow runs as soon as it is on a base branch, but nothing requires it,
 and both base branches are unprotected. These are repository settings that only
 an owner or admin can change, and whether to change them is the owner's call
 (GOV-01). The repository is private, so hosted runs use the account's Actions
-minutes: one run is ten jobs.
+minutes: one run is eleven jobs.
 
 1. Merge this workflow into `codex/network-retention-integration` (and later
    `main`), then let one run finish on each branch so that the check names
@@ -155,7 +173,8 @@ minutes: one run is ten jobs.
    - Require status checks to pass, and require branches to be up to date. Add
      the checks by their job names: `gofmt, vet, docscheck`, `unit tests`,
      `unit tests (internal/checkpoint)`, the five
-     `PostgreSQL 16 integration (…)` checks, `hostruntime source guards` and
+     `PostgreSQL 16 integration (…)` checks,
+     `PostgreSQL 16 integration (cmd/vmctl, loopback)`, `hostruntime source guards` and
      `promtool check/test rules`.
    - Block force pushes and deletions.
    - Decide who may bypass (none, or named admins), and whether the rule also
