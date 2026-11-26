@@ -34,7 +34,9 @@ Retention is whatever the journal or container runtime keeps.
 
 Metrics are plain HTTP with no authentication. **Do not expose them publicly.**
 A non-zero `agents_cloud_metrics_series_refused_total` is a bug to report.
-Dashboards and alert rules do not exist yet.
+Prometheus alert rules are in `packaging/prometheus/`, with one
+[alerts runbook](../runbooks/alerts.md) section per alert. Nothing routes
+alerts to a person yet, and there are no dashboards.
 
 ## Health
 

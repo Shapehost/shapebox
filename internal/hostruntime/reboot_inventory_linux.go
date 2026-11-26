@@ -107,6 +107,12 @@ func (s *recoveryInventorySnapshot) walk(ctx context.Context, fd int, relative s
 			if parts[2] == persistentDeletionFamily {
 				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalDeletedOwnerHistory, Path: name}
 			}
+			if parts[2] == checkpointCleanupFamily {
+				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointCleanupHistory, Path: name}
+			}
+			if inventoryColdRecoveryFamily(parts[2]) {
+				return &RecoveryInventoryRefusal{Reason: RecoveryRefusalColdRecoveryHistory, Path: name}
+			}
 			return &RecoveryInventoryRefusal{Reason: "unsupported_family", Path: name}
 		}
 		var before unix.Stat_t
@@ -265,6 +271,9 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 		return empty, e
 	}
 	if e := snapshot.refuseTransitionHistory(); e != nil {
+		return empty, e
+	}
+	if e := snapshot.refuseColdRecoveryHistory(); e != nil {
 		return empty, e
 	}
 	graph := RecoveryGraph{Version: 1, FleetProfile: q.FleetProfile, FleetLimits: q.FleetLimits, FleetDirectory: snapshot.dirs["fleet"], RootDescriptorSHA256: q.Root.SHA256(), OldProfileSHA256: profileHash(q.FleetProfile), Owners: []RecoveryOwnerProfile{}, Nodes: []RecoveryGraphNode{}, Edges: []RecoveryGraphEdge{}}
@@ -455,8 +464,8 @@ func inspectRecoveryInventoryPinned(ctx context.Context, q RecoveryInventoryRequ
 }
 func inventorySupportedFamily(name string) bool {
 	switch name {
-	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, fleetRetiredRouteFamily,
-		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily,
+	case "checkpoint-collections", "checkpoint-cleanup-files", "guest-exec", "guest-exec-jobs", "persistent", "persistent-lineage", "persistent-ownership", "persistent-checkpoints", "checkpoint-artifacts", "checkpoint-captures", "persistent-disks", persistentShutdownFamily, tenantNetworkReleasedFamily, fleetRetiredRouteFamily,
+		resumeRetirementFamily, resumeQuarantineFamily, resumeDisposalFamily, resumeRetirementRefusalFamily,
 		ordinaryRecoveryFamily, ordinaryDisposalFamily, ordinaryQuarantineFamily, ordinaryCleanupFamily:
 		return true
 	}
@@ -485,6 +494,7 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 	restarts := map[string]map[string]restartRecord{}
 	history := newInventoryResumeHistory()
 	ordinary := newInventoryOrdinaryHistory()
+	aborts := newInventoryCheckpointAborts()
 	for name := range s.files {
 		if !strings.HasPrefix(name, base) {
 			continue
@@ -573,6 +583,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			}
 			restarts[value.Spec.OperationID][suffix] = value
 		case "persistent-checkpoints":
+			if handled, e := aborts.parse(name, leaf, owner, parse); handled {
+				if e != nil {
+					return e
+				}
+				continue
+			}
 			if handled, e := ordinary.parse(leaf, owner, parse); handled {
 				if e != nil {
 					return e
@@ -656,6 +672,9 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		retiredResumes[result.Command.Resume.Command.Identity.OperationID] = true
 	}
 	if e := s.inspectResumeRetirements(q, owner, routes, resumes, suspended, history); e != nil {
+		return e
+	}
+	if e := s.inspectCheckpointAborts(q, owner, routes, aborts, suspended); e != nil {
 		return e
 	}
 	if cleaned != nil {
@@ -785,6 +804,12 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 			s.edge("command_parent", s.routePath(route.OperationID), s.routePath(route.Owner))
 			continue
 		}
+		if aborts.routed(id) {
+			// Bound by inspectCheckpointAborts: the warm alias of a resume
+			// refused and fenced before its claim never launched.
+			s.edge("command_parent", s.routePath(route.OperationID), s.routePath(route.Owner))
+			continue
+		}
 		if command, ok := resumes[id]; ok && ordinary.terminals[id].Command.Version != 0 {
 			// Bound by inspectOrdinaryResumes: the warm alias of a launched,
 			// never-acknowledged attempt with an accepted terminal receipt.
@@ -900,6 +925,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspend-intent.json", s.routePath(command.Source.StartOperationID))
 		s.edge("command_parent", base+"persistent-checkpoints/"+id+".suspended.json", base+"persistent-checkpoints/"+id+".suspend-intent.json")
 		m := result.Manifest
+		abort, aborted := aborts.forCheckpoint(m.CheckpointID)
+		_, historical := collected[m.CheckpointID]
+		if aborted && (historical || cleaned.collected(m.CheckpointID)) {
+			// An abort fences an unclaimed retained checkpoint; no
+			// collection or cleanup can follow it without checkpoint-deletions.
+			return &RecoveryInventoryRefusal{Reason: RecoveryRefusalCheckpointAbortOwnership, Path: base + "checkpoint-artifacts/" + m.CheckpointID + ".ownership.json"}
+		}
 		if collection, ok := collected[m.CheckpointID]; ok {
 			if snapshotHash(collection.Command.Target) != snapshotHash(result) {
 				return inventoryFailure("collected target differs")
@@ -959,6 +991,14 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 		if !ownership.ValidFor(m) || ownership.SourceExit == nil || *ownership.SourceExit != result.SourceExit {
 			return inventoryFailure("checkpoint ownership")
 		}
+		memory, state := m.Artifacts.Memory, m.Artifacts.State
+		if aborted {
+			// The fenced checkpoint: published memory and state are the
+			// bytes the abort observed, never repaired or adopted.
+			if memory, state, e = s.bindCheckpointAbort(base, m, ownership, abort, provenance.raw); e != nil {
+				return e
+			}
+		}
 		if e := history.bindOwnership(base, m, ownership, resumes, s, false); e != nil {
 			return e
 		}
@@ -980,10 +1020,13 @@ func (s *recoveryInventorySnapshot) validateOwner(ctx context.Context, q Recover
 				}
 			}
 		}
+		retained := map[string]checkpoint.Artifact{checkpoint.RootFileName: m.Artifacts.Root, checkpoint.DataFileName: m.Artifacts.Data, checkpoint.MemoryFileName: memory, checkpoint.StateFileName: state}
 		for name, artifact := range map[string]checkpoint.Artifact{checkpoint.RootFileName: m.Artifacts.Root, checkpoint.DataFileName: m.Artifacts.Data, checkpoint.MemoryFileName: m.Artifacts.Memory, checkpoint.StateFileName: m.Artifacts.State} {
-			if e := s.payload(base+"checkpoint-artifacts/"+m.CheckpointID+"/"+name, owner.OwnerOperationID, "artifact", artifact, 0, 0600); e != nil {
+			if e := s.payload(base+"checkpoint-artifacts/"+m.CheckpointID+"/"+name, owner.OwnerOperationID, "artifact", retained[name], 0, 0600); e != nil {
 				return e
 			}
+			// A capture copy is never the damaged published inode: it
+			// must equal the manifest.
 			capture := base + "checkpoint-captures/" + m.CheckpointID + "/" + name
 			if s.files[capture] != nil {
 				if e := s.payload(capture, owner.OwnerOperationID, "artifact", artifact, 0, 0600); e != nil {

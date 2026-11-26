@@ -138,7 +138,7 @@ func readOrdinaryTerminalCollectionLocked(root int, id, pin string) (OrdinaryTer
 	}
 	return r, true, nil
 }
-func (s *Store) ReadOrdinaryTerminalCollectionMetadata(ctx context.Context, id, pin string) (OrdinaryTerminalCollectionReceipt, bool, error) {
+func (s *Reader) ReadOrdinaryTerminalCollectionMetadata(ctx context.Context, id, pin string) (OrdinaryTerminalCollectionReceipt, bool, error) {
 	var r OrdinaryTerminalCollectionReceipt
 	found := false
 	e := s.withLocked(ctx, func(fd int) error {
@@ -154,7 +154,7 @@ func (s *Store) CollectOrdinaryTerminal(ctx context.Context, id, pin string, aut
 
 func (s *Store) collectOrdinaryTerminal(ctx context.Context, id, pin string, authority OrdinaryTerminalCollectionAuthority, hook func(string) error) (OrdinaryTerminalCollectionReceipt, error) {
 	var result OrdinaryTerminalCollectionReceipt
-	e := s.withLocked(ctx, func(root int) error {
+	e := s.withOwned(ctx, func(root int) error {
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) || !authority.Valid() || authority.TerminalAt.After(time.Now().UTC()) {
 			return ErrInvalid
 		}

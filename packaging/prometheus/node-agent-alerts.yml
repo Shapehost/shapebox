@@ -1,0 +1,180 @@
+# agents-cloud alerting minimum: node agent (OPS-04).
+#
+# The node metrics listener ("metrics_listen") is loopback-only, so scrape it
+# from the node host itself (for example a Prometheus in agent mode that
+# remote-writes to your central server) with job="agents-cloud-node-agent".
+# Fleet-wide node alerts that need no node-side scrape are in
+# control-plane-alerts.yml. Every rule links to a section of
+# docs/runbooks/alerts.md.
+#
+# Checked by TestNodeAgentAlertRules (cmd/node-agent): every metric and label
+# referenced here must be registered by the node agent.
+groups:
+  - name: agents-cloud-node-agent
+    rules:
+      - alert: AgentsCloudNodeAgentDown
+        expr: up{job="agents-cloud-node-agent"} == 0 or absent(up{job="agents-cloud-node-agent"})
+        for: 2m
+        labels:
+          severity: critical
+          component: node-agent
+        annotations:
+          summary: "Node-agent metrics are not being scraped"
+          description: "node-agent run is stopped, crash-looping, revoked (exit 77) or its loopback metrics listener is unreachable from the local scraper."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodeagentdown
+
+      - alert: AgentsCloudNodeAgentRestarting
+        expr: changes(agents_cloud_process_start_time_seconds{job="agents-cloud-node-agent"}[30m]) >= 3
+        for: 1m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "node-agent restarted {{ $value }} times in 30 minutes"
+          description: "The agent is crash-looping; systemd will stop restarting it once its start limit is hit."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodeagentrestarting
+
+      - alert: AgentsCloudNodeHeartbeatFailing
+        expr: |
+          sum by (job, instance) (rate(agents_cloud_node_heartbeats_total{result="failure"}[10m]))
+            / sum by (job, instance) (rate(agents_cloud_node_heartbeats_total[10m])) > 0.5
+        for: 5m
+        labels:
+          severity: critical
+          component: node-agent
+        annotations:
+          summary: "Most heartbeats from this node fail"
+          description: "{{ $value | humanizePercentage }} of heartbeats failed over 10 minutes; the control plane will mark the node not Ready."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodeheartbeatfailing
+
+      - alert: AgentsCloudNodeQualificationDegraded
+        expr: sum by (job, instance) (rate(agents_cloud_node_heartbeats_total{result="degraded"}[15m])) > 0
+        for: 30m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "Heartbeats are accepted while qualification is unavailable"
+          description: "The node has heartbeated without a current qualification for 30 minutes; it gets no new work."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodequalificationdegraded
+
+      - alert: AgentsCloudNodeQualificationAllowRetryFailed
+        expr: sum by (job, instance) (increase(agents_cloud_node_qualification_allow_retries_total{result="failed"}[1h])) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "A qualification smoke failed after retrying an allow probe"
+          description: "{{ $value }} qualification receipt(s) in the last hour were retained as clean failures after one allow-probe retry."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodequalificationallowretryfailed
+
+      - alert: AgentsCloudNodeCertificateExpiring
+        expr: agents_cloud_node_certificate_expiry_seconds < 600
+        for: 2m
+        labels:
+          severity: critical
+          component: node-agent
+        annotations:
+          summary: "The node certificate expires in under 10 minutes (or has expired)"
+          description: "Remaining lifetime {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so renewal is failing."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodecertificateexpiring
+
+      - alert: AgentsCloudNodeFilesystemLow
+        expr: agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes < 0.10
+        for: 10m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "Node volume {{ $labels.volume }} has under 10% free space"
+          description: "Free space is {{ $value | humanizePercentage }} of the {{ $labels.volume }} filesystem."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+
+      - alert: AgentsCloudNodeFilesystemCritical
+        expr: agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes < 0.05
+        for: 5m
+        labels:
+          severity: critical
+          component: node-agent
+        annotations:
+          summary: "Node volume {{ $labels.volume }} has under 5% free space"
+          description: "Free space is {{ $value | humanizePercentage }} of the {{ $labels.volume }} filesystem; checkpoint, snapshot and reflink writes can fail."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+
+      - alert: AgentsCloudNodeFilesystemInodesLow
+        expr: agents_cloud_node_filesystem_free_inodes < 10000
+        for: 10m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "Node volume {{ $labels.volume }} has under 10,000 free inodes"
+          description: "{{ $value }} inodes are free on the {{ $labels.volume }} filesystem."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodefilesystemlow
+
+      - alert: AgentsCloudNodeCheckpointResumeFailed
+        expr: sum by (job, instance) (increase(agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}[1h])) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "A checkpoint resume helper call failed on this node in the last hour"
+          description: "The helper refused or failed {{ $value }} resume call(s), for example `helper probe rejected`; its typed cause is in the helper and node journals."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointresumefailed
+
+      - alert: AgentsCloudNodeWorkerErrors
+        expr: sum by (job, instance, worker) (increase(agents_cloud_node_worker_errors_total[15m])) > 5
+        for: 15m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "Node worker {{ $labels.worker }} keeps failing"
+          description: "{{ $value }} incomplete {{ $labels.worker }} iterations in 15 minutes, sustained for 15 minutes."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodeworkererrors
+
+      - alert: AgentsCloudNodeOOMKill
+        expr: increase(agents_cloud_node_helper_cgroup_oom_kills_total[15m]) > 0 or increase(agents_cloud_node_host_oom_kills_total[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The kernel OOM-killed a process on this node"
+          description: "A helper, jailer or VMM in the helper cgroup, or another host process, was OOM-killed in the last 15 minutes."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodeoomkill
+
+      - alert: AgentsCloudNodePublicationJournalRetireRefused
+        expr: agents_cloud_node_publication_journal_records{record="retire_refused"} > 0
+        for: 1h
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The control plane keeps refusing to retire node publication journal records"
+          description: "{{ $value }} records stayed unretirable for an hour; the journal cannot shrink."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
+
+      - alert: AgentsCloudNodePublicationJournalNearFull
+        expr: agents_cloud_node_publication_journal_records{record="journal"} > 900
+        for: 30m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The node publication journal is near its 1,024-record limit"
+          description: "{{ $value }} records; at 1,024 the node cannot journal another publication or cancellation."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodepublicationjournal
+
+      - alert: AgentsCloudNodeMetricsRefused
+        expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-node-agent"}[1h]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: node-agent
+        annotations:
+          summary: "The node-agent metrics registry refused series"
+          description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
+          runbook_url: docs/runbooks/alerts.md#metrics-series-refused

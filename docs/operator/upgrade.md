@@ -285,6 +285,22 @@ report when an older control plane refuses the unrouted path
 upgraded database. The helper's node-local guest console tail lives in
 `/var/lib/agents-cloud-helper/console`, which no teardown tool removes.
 
+Migration `0075` (resume retirement refusal, register CKP-103) adds a nullable
+`refusal` column to `checkpoint_resume_retirements`. It replaces the
+one-retirement-per-attempt unique constraint with a unique index over rows
+that are not refused, so a corrected retirement can follow a refused one. It
+also requires one outcome per settled row and keeps refused rows immutable. It
+changes no existing row. A helper that durably refuses an admitted retirement
+before any retirement intent exists lets the control plane settle it back to
+`resuming` without releasing anything
+([resume retirement refusal](../checkpoint-resume-retirement-refusal.md)).
+Nodes, helpers and control planes of either version interoperate: older
+components never send or accept a refusal and keep the old behaviour. A newer
+node retries an unacknowledged refusal without blocking other work. An older
+control plane cannot start against the upgraded database. The frozen r4
+teardown tooling does not know refused rows or the helper's
+`checkpoint-resume-retirement-refusals` directory and fails closed on them.
+
 Transition resume causes (CKP-12 remainder) need no migration: a transition
 attempt is a `checkpoint_resume_attempts` row, so its cause is stored in the
 same table, with the optional report fields `attempt_kind` and `phase`.
@@ -317,6 +333,30 @@ unchanged.
   on the same state reads the pruned history without trouble (it only counts
   entries), but it refuses its archive again at 1,024 records. A staged
   `.staging-*` file a crash left counts as one entry for it.
+- **Tenant network pool retention is one-way for reboot registration**
+  ([design](../tenant-network-pool-retention.md#5-upgrade-and-downgrade)).
+  From this release, each qualification renewal relocates dead tenant
+  allocations out of the shared pool (`persistent-network`) into owner
+  tombstones (`fleet/<owner>/persistent-network-released/<id>.json`). Nothing
+  changes until the first prune. After any prune, an older helper:
+  - runs normally (after a completed prune the pool holds only complete sets,
+    and live sessions never read tombstones);
+  - **refuses reboot registration** of that root: its inventory refuses the
+    `persistent-network-released` family and a restricted prepared ownership
+    without a pool record. Registration then needs this release again;
+  - after an *interrupted* prune (a process death, power loss or I/O error
+    left a released record with some of its earlier records removed), refuses
+    every pool read, tenant and qualification alike, so the node blocks. Let
+    one qualification renewal finish under the newer helper first; it
+    resumes the prune. A `qualification_retention_incomplete` event with
+    `"prune":"tenant_network"` after the last renewal means a prune has not
+    completed yet;
+  - passes the service-install drain verifier (it ignores the tombstones).
+
+  Do not roll a node that may need reboot registration back below this
+  release. A `qualification_retention_pool_occupancy` event in the helper's
+  journal means the pool held at least 768 of its 1,024 allocations after a
+  renewal: launches are outpacing the 24-hour keep floor.
 - **Preflight digest version 2 (one-time break for helper transitions).** A
   helper with the self-relative preflight digest
   ([design](../m5-transition-preflight-digest.md#6-the-implemented-contract-b))

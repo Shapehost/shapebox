@@ -131,7 +131,7 @@ func sameTransitionDisposal(a, b *ResumeRetirementDisposalReference) bool {
 }
 func (s *Store) updateTransition(ctx context.Context, id, pin string, identity ResumeIdentity, update func(Manifest, *TransitionOwnership) (bool, error)) (TransitionOwnership, error) {
 	var out TransitionOwnership
-	err := s.withLocked(ctx, func(fd int) error {
+	err := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e

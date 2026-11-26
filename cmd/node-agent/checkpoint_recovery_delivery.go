@@ -35,7 +35,7 @@ func checkpointRecoveryDeliveryCommand(args []string, out io.Writer) error {
 	defer c.Close()
 	// No ordinary runtime callbacks or worker loop are installed, even when the
 	// original configuration enables all reconciliation and qualification flags.
-	c.SetCheckpointRuntime(nodeclient.CheckpointRuntime{ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement, ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal})
+	c.SetCheckpointRuntime(nodeclient.CheckpointRuntime{ResumeRetirementPrepare: localhelper.PrepareCheckpointResumeRetirement, ResumeRetirementExecute: localhelper.RetireCheckpointResume, ResumeRetirementLookup: localhelper.LookupCheckpointResumeRetirement, ResumeRetirementRefusalLookup: localhelper.LookupCheckpointResumeRetirementRefusal, ResumeDisposalPrepare: localhelper.PrepareCheckpointResumeDisposal, ResumeDisposalExecute: localhelper.DisposeCheckpointResume, ResumeDisposalLookup: localhelper.LookupCheckpointResumeDisposal})
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Minute)
 	defer cancel()
 	if e = c.DeliverHistoricalCheckpoint(ctx, *phase, *operation, *hash); e != nil {

@@ -74,7 +74,7 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 	go func() {
 		defer close(p.done)
 		sent := false
-		err := s.withLocked(work, func(root int) error {
+		err := s.withOwned(work, func(root int) error {
 			dir, e := openCheckpointDir(root, m.CheckpointID)
 			if e != nil {
 				return e
@@ -133,8 +133,14 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 				}
 			}
 			owner, ok, e := readOwnership(root, m)
-			if e != nil || !ok || !sameOwnership(owner, expected) {
+			if e != nil || !ok {
 				return ErrConflict
+			}
+			// A readable record that is not the expected one is the only
+			// typed refusal (CKP-103): the caller may durably refuse the
+			// command. It still matches ErrConflict.
+			if !sameOwnership(owner, expected) {
+				return ErrOwnershipMismatch
 			}
 			ready <- nil
 			sent = true
@@ -150,7 +156,12 @@ func (s *Store) PrepareUnlaunchedRetirement(ctx context.Context, m Manifest, exp
 					if e := action.ctx.Err(); e != nil {
 						return e
 					}
-					reopened, e := Open(s.rootPath)
+					// The commit can run long after preparation; the owner lock
+					// must still be held when the ownership record is replaced.
+					if e := s.owner.verify(s.parentDev, s.parentIno); e != nil {
+						return e
+					}
+					reopened, e := OpenReader(s.rootPath)
 					if e != nil {
 						return e
 					}

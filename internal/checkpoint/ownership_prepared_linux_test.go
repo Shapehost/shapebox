@@ -4,6 +4,7 @@ package checkpoint
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -104,4 +105,45 @@ func TestPreparedClaimRetirementCancellationUnlocks(t *testing.T) {
 	if e != nil || o.Phase != "resume_claimed" {
 		t.Fatal("cancel mutated or leaked lock", e)
 	}
+}
+
+// CKP-103: only a readable ownership record that differs from the expected
+// one is the typed ErrOwnershipMismatch; it still matches ErrConflict. A
+// missing record stays a plain ErrConflict, never a typed refusal.
+func TestPreparedRetirementOwnershipMismatchIsTyped(t *testing.T) {
+	s, root, m, src := storeFixture(t)
+	ctx := context.Background()
+	pin := m.SHA256()
+	if _, e := s.Publish(ctx, m, src); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := s.RecordSourceExit(ctx, m.CheckpointID, pin, sourceProof(m)); e != nil {
+		t.Fatal(e)
+	}
+	owner, _, e := s.ClaimResume(ctx, m.CheckpointID, pin, resumeIdentity(m), m.Compatibility)
+	if e != nil {
+		t.Fatal(e)
+	}
+	wrong := owner
+	exit := *owner.SourceExit
+	exit.ReceiptSHA256 = strings.Repeat("c", 64)
+	wrong.SourceExit = &exit
+	if _, e = s.PrepareUnlaunchedRetirement(ctx, m, wrong); !errors.Is(e, ErrOwnershipMismatch) || !errors.Is(e, ErrConflict) {
+		t.Fatalf("differing ownership: %v", e)
+	}
+	path := filepath.Join(root, m.CheckpointID, StateFileName)
+	if e = os.Rename(path, path+".moved"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.PrepareUnlaunchedRetirement(ctx, m, owner); errors.Is(e, ErrOwnershipMismatch) || e == nil {
+		t.Fatalf("missing ownership typed as a mismatch: %v", e)
+	}
+	if e = os.Rename(path+".moved", path); e != nil {
+		t.Fatal(e)
+	}
+	p, e := s.PrepareUnlaunchedRetirement(ctx, m, owner)
+	if e != nil {
+		t.Fatal("expected ownership", e)
+	}
+	p.Close()
 }

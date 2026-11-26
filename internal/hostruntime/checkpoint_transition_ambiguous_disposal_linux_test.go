@@ -76,7 +76,7 @@ func TestTransitionAmbiguousDisposalPhysicalCopyAndRepair(t *testing.T) {
 			if _, err = os.Stat(filepath.Join(m.p.Workspace, "checkpoint-transition-ambiguous-quarantine", c.Retirement.Command.Execution.Request.Command.Identity.OperationID)); !os.IsNotExist(err) {
 				t.Fatal("copy remains")
 			}
-			store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}

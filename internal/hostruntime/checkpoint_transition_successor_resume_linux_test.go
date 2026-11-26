@@ -171,7 +171,7 @@ func TestTransitionSuccessorOrdinaryResumeOnG3SizedFleet(t *testing.T) {
 			if _, err = os.Stat(filepath.Join(c.fleet.dir, c.resume.Identity.OperationID+".json")); err != nil {
 				t.Fatal("resume route", err)
 			}
-			store, err := checkpoint.Open(filepath.Join(c.m.p.Workspace, "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(c.m.p.Workspace, "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -248,7 +248,7 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	m, rc := c.m, c.resume
 	id, pin := rc.Manifest.CheckpointID, rc.ManifestSHA256
 	dir := filepath.Join(m.p.Workspace, "persistent-checkpoints")
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openTestOwnedCheckpointStore()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,9 @@ func TestTransitionSuccessorLifecycleThroughCleanup(t *testing.T) {
 	if err = result.ValidateFor(rc); err != nil {
 		t.Fatal("resume result fixture", err)
 	}
-	if _, err = store.RecordResumeRunning(ctx, id, pin, rc.ResumeIdentity(), runtime); err != nil {
+	_, err = store.RecordResumeRunning(ctx, id, pin, rc.ResumeIdentity(), runtime)
+	store.Close() // release a fixture-taken owner lock before the fleet runs
+	if err != nil {
 		t.Fatal(err)
 	}
 	if err = writeExclusive(dir, rc.Identity.OperationID+".resumed.json", result); err != nil {

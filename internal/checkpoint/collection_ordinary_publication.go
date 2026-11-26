@@ -28,7 +28,7 @@ func OrdinaryTerminalPublicationStages(id string, a OrdinaryTerminalCollectionAu
 
 // ValidateOrdinaryTerminalPublicationStage checks only the protected scratch
 // object. Typed bytes are checked against reconstructed authority on mutation.
-func (s *Store) ValidateOrdinaryTerminalPublicationStage(ctx context.Context, id string, a OrdinaryTerminalCollectionAuthority, name string) error {
+func (s *Reader) ValidateOrdinaryTerminalPublicationStage(ctx context.Context, id string, a OrdinaryTerminalCollectionAuthority, name string) error {
 	names := OrdinaryTerminalPublicationStages(id, a)
 	if len(names) != 2 || name != names[0] && name != names[1] {
 		return ErrInvalid

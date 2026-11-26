@@ -352,7 +352,7 @@ func (m *PersistentManager) executeTransitionResumeLocked(call context.Context, 
 		return out, err
 	}
 	stage = "manager_open"
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return out, err
 	}

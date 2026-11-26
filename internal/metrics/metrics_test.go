@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"regexp"
 	"strings"
 	"sync"
@@ -360,5 +361,32 @@ func TestBuildInfoBounded(t *testing.T) {
 	}
 	if boundedToken("v1 with spaces") != "unknown" || boundedToken(strings.Repeat("a", 65)) != "unknown" {
 		t.Fatal("unbounded build token")
+	}
+}
+
+func TestFamiliesListsEveryRegisteredFamily(t *testing.T) {
+	r := NewRegistry(0)
+	r.MustCounter(Opts{Name: "b_total", Help: "h", Labels: []string{"x"}})
+	r.MustGauge(Opts{Name: "a", Help: "h"})
+	r.MustHistogram(Opts{Name: "c_seconds", Help: "h", Labels: []string{"y", "z"}}, []float64{1})
+	if err := r.NewGaugeFunc("d", "h", func() float64 { return 1 }); err != nil {
+		t.Fatal(err)
+	}
+	got := r.Families()
+	want := []FamilyInfo{
+		{Name: "a", Kind: "gauge"},
+		{Name: "agents_cloud_metrics_series", Kind: "gauge"},
+		{Name: "agents_cloud_metrics_series_refused_total", Kind: "counter"},
+		{Name: "b_total", Kind: "counter", Labels: []string{"x"}},
+		{Name: "c_seconds", Kind: "histogram", Labels: []string{"y", "z"}},
+		{Name: "d", Kind: "gauge"},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("families %+v", got)
+	}
+	// The returned labels are copies.
+	got[3].Labels[0] = "mutated"
+	if r.Families()[3].Labels[0] != "x" {
+		t.Fatal("Families exposed internal label storage")
 	}
 }

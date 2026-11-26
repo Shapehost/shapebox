@@ -67,7 +67,7 @@ func TestTransitionServiceShutdownRecordsTypedExitOnly(t *testing.T) {
 	if err != nil || !handled || backend.exits != 1 || m.session != nil || m.active.State != "checkpoint_exited" {
 		t.Fatal("service shutdown", handled, err)
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

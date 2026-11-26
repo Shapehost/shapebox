@@ -198,7 +198,7 @@ func replayBarrier(fd int) error {
 	return syncDir(fd, "owner-replay-root")
 }
 
-func (s *Store) Ownership(ctx context.Context, id, pin string) (Ownership, error) {
+func (s *Reader) Ownership(ctx context.Context, id, pin string) (Ownership, error) {
 	var out Ownership
 	e := s.withLocked(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
@@ -222,7 +222,7 @@ func (s *Store) Ownership(ctx context.Context, id, pin string) (Ownership, error
 func (s *Store) RecordSourceExit(ctx context.Context, id, pin string, proof ExitProof) (Ownership, error) {
 	proof.ExitedAt = proof.ExitedAt.UTC()
 	var out Ownership
-	e := s.withLocked(ctx, func(fd int) error {
+	e := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e
@@ -259,7 +259,7 @@ func (s *Store) RecordSourceExit(ctx context.Context, id, pin string, proof Exit
 func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity ResumeIdentity, current Compatibility) (Ownership, bool, error) {
 	var out Ownership
 	fresh := false
-	e := s.withLocked(ctx, func(fd int) error {
+	e := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e
@@ -305,7 +305,7 @@ func (s *Store) ClaimResume(ctx context.Context, id, pin string, identity Resume
 
 func (s *Store) RecordResumeRunning(ctx context.Context, id, pin string, identity ResumeIdentity, runtime RuntimeIdentity) (Ownership, error) {
 	var out Ownership
-	e := s.withLocked(ctx, func(fd int) error {
+	e := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e
@@ -342,7 +342,7 @@ func (s *Store) RecordResumeRunning(ctx context.Context, id, pin string, identit
 func (s *Store) RecordResumeExit(ctx context.Context, id, pin string, identity ResumeIdentity, proof ExitProof) (Ownership, error) {
 	proof.ExitedAt = proof.ExitedAt.UTC()
 	var out Ownership
-	e := s.withLocked(ctx, func(fd int) error {
+	e := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e
@@ -386,7 +386,7 @@ func (s *Store) RecordResumeExit(ctx context.Context, id, pin string, identity R
 // deletion/GC is deliberately separate and must honor this persisted tombstone.
 func (s *Store) Retire(ctx context.Context, id, pin string) (Ownership, error) {
 	var out Ownership
-	e := s.withLocked(ctx, func(fd int) error {
+	e := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e

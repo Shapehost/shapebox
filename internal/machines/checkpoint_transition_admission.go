@@ -64,6 +64,10 @@ func (s *Store) admitCheckpointTransitionTx(ctx context.Context, tx *sql.Tx, act
 	if e = tx.QueryRowContext(ctx, `SELECT id FROM nodes WHERE id=$1 FOR UPDATE`, node).Scan(&node); e != nil {
 		return empty, false, e
 	}
+	// CKP-22: a transition resume restores a RAM checkpoint too.
+	if e = hostStackResumeAdmissible(ctx, tx, node); e != nil {
+		return empty, false, e
+	}
 	var cap Capacity
 	if e = tx.QueryRowContext(ctx, `SELECT vcpus,memory_mib,disk_mib,maintenance FROM node_capacities WHERE node_id=$1 FOR UPDATE`, node).Scan(&cap.VCPUs, &cap.MemoryMiB, &cap.DiskMiB, &cap.Maintenance); e != nil {
 		return empty, false, e
