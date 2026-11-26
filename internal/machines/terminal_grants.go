@@ -55,7 +55,7 @@ func (s *Store) TerminalDiscovery(ctx context.Context, p auth.Principal, project
 }
 func terminalGrantWindow(ctx context.Context, tx *sql.Tx, p auth.Principal, r TerminalSession, attachment bool) (time.Time, time.Time, error) {
 	var now, until time.Time
-	e := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),LEAST(s.expires_at,t.expires_at,CASE WHEN $3 THEN t.attachment_expires_at ELSE t.expires_at END) FROM auth_sessions s JOIN terminal_sessions t ON t.id=$4 WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND t.expires_at>clock_timestamp() AND (NOT $3 OR t.attachment_expires_at>clock_timestamp())`, p.SessionID, p.User.ID, attachment, r.ID).Scan(&now, &until)
+	e := tx.QueryRowContext(ctx, `SELECT clock_timestamp(),LEAST(s.expires_at,t.expires_at,CASE WHEN $3 THEN t.attachment_expires_at ELSE t.expires_at END) FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id JOIN terminal_sessions t ON t.id=$4 WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL AND t.expires_at>clock_timestamp() AND (NOT $3 OR t.attachment_expires_at>clock_timestamp())`, p.SessionID, p.User.ID, attachment, r.ID).Scan(&now, &until)
 	if errors.Is(e, sql.ErrNoRows) {
 		return now, until, ErrUnauthorized
 	}

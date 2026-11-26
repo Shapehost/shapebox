@@ -43,7 +43,7 @@ func terminalTicketPhase(r TerminalSession) bool {
 }
 func terminalAttachmentExpiry(ctx context.Context, tx *sql.Tx, p auth.Principal, r TerminalSession) (time.Time, error) {
 	var expiry time.Time
-	e := tx.QueryRowContext(ctx, `SELECT LEAST(clock_timestamp()+interval '60 seconds',expires_at,$3::timestamptz) FROM auth_sessions WHERE id=$1 AND user_id=$2 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, p.SessionID, p.User.ID, r.ExpiresAt).Scan(&expiry)
+	e := tx.QueryRowContext(ctx, `SELECT LEAST(clock_timestamp()+interval '60 seconds',s.expires_at,$3::timestamptz) FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id WHERE s.id=$1 AND s.user_id=$2 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL`, p.SessionID, p.User.ID, r.ExpiresAt).Scan(&expiry)
 	if errors.Is(e, sql.ErrNoRows) {
 		return expiry, ErrUnauthorized
 	}
