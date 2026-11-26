@@ -75,7 +75,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - Without the flag, plan, unit and helper.json bytes are unchanged, so earlier plans still validate.
    - Sizing risk (review on PR #701): with a full fleet the only headroom left in the unit is H. The helper's children (for example `mkfs.ext4`, `e2fsck` and compression) and unreclaimable kernel memory count against it. An overrun makes the kernel pick the largest process in the unit, which is normally a tenant VMM, reported as `oom_killed_ancestor`, not the helper. H must come from the installed-host drill before this is enabled outside a lab.
 
-This slice has no migration and no CP change; the INS-40 follow-up above adds migration 0076. The frozen `m5-*.md` documents and pinned hashes are untouched.
+This slice has no migration and no CP change; the INS-40 follow-up above adds migration 0077. The frozen `m5-*.md` documents and pinned hashes are untouched.
 
 ## CP visibility of a dead VMM (INS-40)
 
@@ -91,7 +91,7 @@ This follow-up implements the visibility half of option 3 below, without the sta
   - the CP requires this command digest, the node's receipt and that the operation is still the machine's current one;
   - it refuses a deleted machine, and a reboot-fenced machine (`rebootUnfenced`);
   - the same class again is a replay; another class replaces the stored one.
-- **Storage and display.** Migration 0076 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:20-27`).
+- **Storage and display.** Migration 0077 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:20-27`).
 - **Retention.** Each accepted report deletes up to 64 rows whose incarnation is no longer current or whose machine is deleted.
 - **No new authority.** `observed_state`, the operation, every reservation and the node capacity are unchanged. Nothing restarts the VM. Compute is still released only by the stop proof (`internal/machines/stop.go:285`), delete or recovery.
 

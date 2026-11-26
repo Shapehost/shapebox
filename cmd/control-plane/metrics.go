@@ -75,6 +75,8 @@ type controlPlaneMetrics struct {
 	databaseReadOnly   *metrics.Gauge
 	// Authority expiry (OPS-05 K0), read from the loaded material.
 	authority *authorityMetrics
+	// Preview certificate expiry and reload (SEC-74).
+	previewCert *previewCertMetrics
 
 	stepMu     sync.Mutex
 	stepCursor machines.StepCursor
@@ -192,6 +194,9 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 		return nil, err
 	}
 	if m.authority, err = registerAuthorityMetrics(r, time.Now); err != nil {
+		return nil, err
+	}
+	if m.previewCert, err = registerPreviewCertMetrics(r, time.Now); err != nil {
 		return nil, err
 	}
 	if m.snapshotTimestamp, err = gauge("agents_cloud_observability_snapshot_timestamp_seconds", "Unix time of the last successful PostgreSQL aggregate snapshot; 0 before the first."); err != nil {

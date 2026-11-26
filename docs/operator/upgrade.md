@@ -311,7 +311,7 @@ transition report is refused by a #663 control plane (`400`, strict decoding)
 or a REV_S3 one (`403 invalid_origin`) and dropped. Ordinary reports are
 unchanged.
 
-Migration `0076` (dead-VMM observation, register INS-40) adds the empty
+Migration `0077` (dead-VMM observation, register INS-40) adds the empty
 `machine_vmm_exits` table. It holds at most one row per reported machine
 incarnation: the helper's fixed VMM exit class (`oom_killed_own_limit`,
 `oom_killed_ancestor`, `requested_stop`, `signaled`, `exited`, `unknown`).

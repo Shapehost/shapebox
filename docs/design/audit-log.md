@@ -41,8 +41,8 @@ creates it.
   only rows covered by an exported anchor are protected: rows written after the most recent
   export can be rewritten undetected. It cannot detect an action whose event was never written because a
   compromised CP binary skipped it. §3.4 bounds both windows.
-- **Rollout.** Seven slices (§6). The first migration is `0076`, the next free number
-  today. No node-protocol change is needed, and every new HTTP route and configuration key
+- **Rollout.** Seven slices (§6). The first migration takes the next free number at its
+  implementation time (`0076` is taken by OPS-05 K2a). No node-protocol change is needed, and every new HTTP route and configuration key
   is optional. A REV_S3 node agent is unaffected.
 
 ## 1. Inventory: what exists today
@@ -157,8 +157,8 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:295-301`). By design these lines carry **no user or project ID**
-(`docs/observability.md:282-284`). They go to stdout and the container log driver, so they
+(`docs/observability.md:300-306`). By design these lines carry **no user or project ID**
+(`docs/observability.md:287-289`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
@@ -731,8 +731,8 @@ them.
 
 ## 6. Rollout
 
-Migration numbers are assigned at implementation time. `0076` is the next free number at
-`0e94fbd9`. Every slice is its own reviewed PR. None changes the node protocol. New
+Migration numbers are assigned at implementation time. `0076` was the next free number at
+`0e94fbd9`; OPS-05 K2a ([#700](https://github.com/ccycv/agents-cloud/pull/700)) has since taken it, so S1 takes the next free number when it is built. Every slice is its own reviewed PR. None changes the node protocol. New
 configuration keys (`audit_signing_key_file`, `audit_mac_key_file`, `audit_anchor`) are
 optional; with none set the CP chains unsigned and reports so. A REV_S3 node agent talks to
 a CP with any of these slices unchanged. The REV_S3 freeze is not reopened: these slices ship
@@ -740,7 +740,7 @@ in a later release.
 
 | Slice | Content | Tests |
 |---|---|---|
-| **S1** schema and library | Migration `0076`: `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `RecordAndCommit`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `RecordAndCommit` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured on local SSD and on the lab02 database volume (§4.1); `RecordAndCommit` refuses a REPEATABLE READ or SERIALIZABLE transaction and a second head acquisition; a held head makes a waiting action fail with `503` after the lock timeout and roll back; a refusal event under contention is dropped and counted; guard test fails on a call site that commits after appending |
+| **S1** schema and library | Migration `00NN` (next free number): `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `RecordAndCommit`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `RecordAndCommit` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured on local SSD and on the lab02 database volume (§4.1); `RecordAndCommit` refuses a REPEATABLE READ or SERIALIZABLE transaction and a second head acquisition; a held head makes a waiting action fail with `503` after the lock timeout and roll back; a refusal event under contention is dropped and counted; guard test fails on a call site that commits after appending |
 | **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range; (k) a database writer replaces `next_public_key` on a rotation checkpoint and signs later checkpoints with its own key: `fail` `signature_invalid`. Start-up refuses a key file readable by the database server's account |
 | **S3** authn, authz, admin and node producers | Events for §1.1, §1.2 and §1.6 (login success and refusal, logout, password, OIDC, bootstrap, provisioning with `previous_role`, quota, artifact and transition policy, maintenance, enrollment, **node revoke with actor and optional reason code**, rotation, recovery, qualification). CLI paths record `operator_cli` and refuse the action without the MAC secret | PG per producer: the event is present with exact fields iff the action committed; replay writes none; refusal throttling. **Cross-node authorization matrix:** node-route handlers that now write events (enrollment redeem, rotation, recovery redeem, qualification) are re-run under `TestAuthorizationMatrixCrossNode`, which gains an assertion that a refused cross-node call writes no `succeeded` event naming the victim; `TestAuthzNodeMatrixCoversEveryNodeRoute` is unchanged because no route is added |
 | **S4** lifecycle, guest-access, snapshot and checkpoint producers | Events for §1.3 to §1.5, including actor for machine create, stop, start, delete, the user cancels and aborts, and snapshot create, delete, restore (closes the "no actor" gap without altering `operations`); node-actor completion events for completion-audited actions (§4.1); `node.host_stack.changed` observation | PG per producer as in S3. Redaction tests: an exec with a known secret in argv and environment, and a file write with a known path, produce events in which no byte of the secret or path appears (searched across the row and side table). Browser authorization matrix unchanged (no new tenant route) |

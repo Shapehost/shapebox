@@ -11,7 +11,7 @@ import (
 )
 
 // vmmExitPruneBatch bounds the stale rows of machine_vmm_exits each accepted
-// report deletes (migration 0076).
+// report deletes (migration 0077).
 const vmmExitPruneBatch = 64
 
 // VMMExitReport is a node's report that the helper found the owned

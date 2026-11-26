@@ -8,7 +8,17 @@ and never opens it. K1 deviates from §4.3 in two places. The source execution k
 verify-only history through the receipt (the CP adds it to its retired keys at startup),
 not through an edit of the target configuration. Operator-supplied pre-generated target
 keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 (CA-expiry detection,
-[#696](https://github.com/ccycv/agents-cloud/pull/696)) is also implemented; K2–K8 are not.
+[#696](https://github.com/ccycv/agents-cloud/pull/696)) is also implemented. **K2 is in part
+implemented** (K2a, [#700](https://github.com/ccycv/agents-cloud/pull/700)): the CP-side trust set of §2.3. `node_ca_verify_cert_files` holds at
+most one verify-only CA, with no key and no default. TLS `ClientCAs` is the active and the
+verify-only CA, and only the active CA signs; the enrollment store also refuses a leaf that the
+active CA did not sign. `node_certificates.issuer_sha256` (migration 0076) is set at every
+insert, is never backfilled, and cannot be changed later. The restored-installation CA pin is
+rotation-aware: the receipt's CA must be exactly one member of the set, and after a fenced
+restore no member may be the source's CA. The rest of K2 is not built: the rotation state, the
+`node-ca-rotation` commands, the audit events and the startup refusal of a retired CA. Its
+`cutover` precondition needs K3's `node_ca_trust` report and the laggard policy (Q7). K3–K8 are
+not built either.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
 citation is against that commit.
@@ -165,7 +175,7 @@ without a restart would therefore keep the generation, the checkpoints and the q
 ### 1.5 Observability today
 
 - The CP exports the smallest remaining *leaf* lifetime over non-revoked nodes
-  (`cmd/control-plane/metrics.go:168`) and alerts below 600 s
+  (`cmd/control-plane/metrics.go:170`) and alerts below 600 s
   (`packaging/prometheus/control-plane-alerts.yml:96-97`). The node agent has the same alert
   for its own leaf (`packaging/prometheus/node-agent-alerts.yml:72-73`).
 - Nothing exports the **CA's** remaining validity or the execution key's age. The manifest
@@ -653,7 +663,7 @@ only registered metrics.
 |---|---|---|---|
 | K0 | Tests pinning §1 facts (CA lifetime, single pin, state binding, issuer cliff, trust read once). CA-remaining gauge and alert | no | — |
 | K1 | Fresh authority on fenced restore, receipt v2, `verify-key-bundle` | no | Q5 |
-| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; SEC-07 S1 also plans `0076`), rotation state, `node-ca-rotation` commands, audit events | no | SEC-07 S1 for audit (else a TODO hook) |
+| K2 | CP verify-only CA, `issuer_sha256` migration (next free number at merge; K2a took `0076`, so SEC-07 S1 takes a later one), rotation state, `node-ca-rotation` commands, audit events. **K2a built** ([#700](https://github.com/ccycv/agents-cloud/pull/700)): verify-only CA, trust set, migration 0076, rotation-aware receipt CA pin. The rest is K2b | no | SEC-07 S1 for audit (else a TODO hook); K2b `cutover` also needs K3's report and Q7 |
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3 to reach installed nodes; INS-01 amendment putting the trust set in the class (i) allowlist (§2.4); Q4 |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3; INS-01 amendment for a reload-only class (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |

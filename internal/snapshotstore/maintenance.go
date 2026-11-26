@@ -103,13 +103,18 @@ func (s *Store) Delete(ctx context.Context, key string) error {
 	return ctx.Err()
 }
 
-// MultipartCleanup is a bounded, non-secret summary of one sweep.
+// MultipartCleanup is a bounded, non-secret summary of one sweep. Listed
+// counts uploads under this installation's prefix; uploads outside it (seen
+// only by a misbehaving provider or by the unprefixed fallback listing) count
+// in SkippedOutside and are never aborted.
 type MultipartCleanup struct {
 	Listed         int  `json:"listed"`
 	Aborted        int  `json:"aborted"`
 	AlreadyAbsent  int  `json:"already_absent"`
 	SkippedRecent  int  `json:"skipped_recent"`
 	SkippedForeign int  `json:"skipped_foreign"`
+	SkippedOutside int  `json:"skipped_outside_prefix"`
+	Unprefixed     bool `json:"unprefixed_fallback"`
 	Truncated      bool `json:"truncated"`
 }
 
@@ -117,6 +122,7 @@ const (
 	MinMultipartAge       = time.Hour
 	maxMultipartPages     = 10
 	maxMultipartPerPage   = 1000
+	maxMultipartInspected = maxMultipartPages * maxMultipartPerPage
 	maxMultipartUploadID  = 1024
 	maxListingResponseLen = 4 << 20
 )
@@ -129,6 +135,16 @@ const (
 // publication engine does not itself create multipart uploads; this sweep
 // bounds orphaned uploads from interrupted or third-party tooling that wrote
 // under owned keys. Listing is bounded; Truncated reports remaining work.
+//
+// The sweep first lists by the installation prefix (S3 semantics). Some
+// providers do not implement prefix listing: MinIO treats a non-empty prefix
+// as one exact object name, so the installation prefix lists nothing (SNP-55).
+// Only when that listing completes empty does one unprefixed listing follow,
+// filtered client-side by the same ownership rule. It starts at the prefix
+// (key-marker) and stops once a key-ordered provider has passed the prefix
+// range; a provider that ignores the marker and page size (MinIO returns its
+// in-memory upload cache in one response) is bounded by maxMultipartInspected
+// and the listing response cap.
 func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Duration) (MultipartCleanup, error) {
 	var out MultipartCleanup
 	if s == nil || nilValue(s.api) || ctx == nil || minAge < MinMultipartAge || minAge > 365*24*time.Hour {
@@ -146,20 +162,52 @@ func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Dura
 		now = s.now
 	}
 	cutoff := now().Add(-minAge)
-	var keyMarker, uploadMarker *string
+	returned, e := s.sweepMultipart(ctx, api, cutoff, &out, false)
+	if e != nil || out.Truncated || returned != 0 {
+		return out, e
+	}
+	out.Unprefixed = true
+	_, e = s.sweepMultipart(ctx, api, cutoff, &out, true)
+	return out, e
+}
+
+// sweepMultipart runs one bounded listing pass and returns how many uploads
+// the provider returned in it.
+func (s *Store) sweepMultipart(ctx context.Context, api s3Maintenance, cutoff time.Time, out *MultipartCleanup, unprefixed bool) (int, error) {
+	in := &s3.ListMultipartUploadsInput{Bucket: aws.String(s.bucket), MaxUploads: aws.Int32(maxMultipartPerPage)}
+	if unprefixed {
+		// Keys sort after the marker on S3; every owned key is longer than,
+		// so after, the prefix itself.
+		in.KeyMarker = aws.String(s.prefix)
+	} else {
+		in.Prefix = aws.String(s.prefix)
+	}
+	returned := 0
 	for page := 0; ; page++ {
 		if page >= maxMultipartPages {
 			out.Truncated = true
-			return out, nil
+			return returned, nil
 		}
-		list, e := api.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(s.bucket), Prefix: aws.String(s.prefix), MaxUploads: aws.Int32(maxMultipartPerPage), KeyMarker: keyMarker, UploadIdMarker: uploadMarker})
+		list, e := api.ListMultipartUploads(ctx, in)
 		if e != nil {
-			return out, cleanError(ctx, e)
+			return returned, cleanError(ctx, e)
 		}
-		if list == nil || len(list.Uploads) > maxMultipartPerPage {
-			return out, ErrUnavailable
+		// A prefixed page over the requested size is a misbehaving provider.
+		// The unprefixed fallback expects one (MinIO ignores max-uploads) and
+		// inspects at most maxMultipartInspected uploads in total.
+		if list == nil || (!unprefixed && len(list.Uploads) > maxMultipartPerPage) {
+			return returned, ErrUnavailable
 		}
 		for _, upload := range list.Uploads {
+			if unprefixed && returned >= maxMultipartInspected {
+				out.Truncated = true
+				return returned, nil
+			}
+			returned++
+			if !strings.HasPrefix(aws.ToString(upload.Key), s.prefix) {
+				out.SkippedOutside++
+				continue
+			}
 			out.Listed++
 			if !s.ownedMultipart(upload) {
 				out.SkippedForeign++
@@ -173,7 +221,7 @@ func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Dura
 			if e != nil {
 				e = cleanError(ctx, e)
 				if !errors.Is(e, snapshotpublication.ErrNotFound) {
-					return out, e
+					return returned, e
 				}
 				out.AlreadyAbsent++
 				continue
@@ -181,13 +229,16 @@ func (s *Store) AbortStaleMultipartUploads(ctx context.Context, minAge time.Dura
 			out.Aborted++
 		}
 		if list.IsTruncated == nil || !*list.IsTruncated {
-			return out, ctx.Err()
+			return returned, ctx.Err()
 		}
 		next, nextUpload := list.NextKeyMarker, list.NextUploadIdMarker
-		if next == nil || *next == "" || (keyMarker != nil && *next == *keyMarker && aws.ToString(nextUpload) == aws.ToString(uploadMarker)) {
-			return out, ErrUnavailable // A provider that cannot advance must not loop.
+		if next == nil || *next == "" || (in.KeyMarker != nil && *next == *in.KeyMarker && aws.ToString(nextUpload) == aws.ToString(in.UploadIdMarker)) {
+			return returned, ErrUnavailable // A provider that cannot advance must not loop.
 		}
-		keyMarker, uploadMarker = next, nextUpload
+		if unprefixed && !strings.HasPrefix(*next, s.prefix) {
+			return returned, ctx.Err() // A key-ordered listing has passed the owned range.
+		}
+		in.KeyMarker, in.UploadIdMarker = next, nextUpload
 	}
 }
 

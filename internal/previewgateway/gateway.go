@@ -4,6 +4,7 @@ package previewgateway
 import (
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -79,12 +80,50 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 type busyError struct{ scope streamlimit.Scope }
 
 func (e busyError) Error() string { return "preview capacity: " + string(e.scope) }
+
+// hsts is host-only (no includeSubDomains, no preload): it pins HTTPS for the
+// one route host and says nothing about the preview base or its siblings.
+// Whether to preload the base is an operator decision (SEC-08,
+// docs/runbooks/preview-domain.md).
+const hsts = "max-age=31536000"
+
 func security(w http.ResponseWriter) {
+	w.Header().Set("Strict-Transport-Security", hsts)
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cross-Origin-Opener-Policy", "same-origin")
 }
+
+// ErrServerName refuses a TLS handshake whose server name is not a route host.
+var ErrServerName = errors.New("preview TLS server name is not a route host")
+
+// TLSConfig is the preview listener's TLS configuration. The certificate is
+// offered only to a ClientHello whose server name is exactly one route host
+// of the policy: a missing server name, an IP address, the bare preview base,
+// the dashboard host or any other name fails the handshake before any HTTP
+// request exists (SEC-08). A resumed TLS 1.3 handshake skips certificate
+// selection, so VerifyConnection checks the server name again for every
+// handshake, resumed or not. ServeHTTP checks the same binding again. Each
+// handshake takes the pair certs serves at that moment, so a reload reaches
+// new connections without a restart (SEC-74).
+func TLSConfig(p previeworigin.Policy, certs *Certificates) *tls.Config {
+	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		if !p.IsRouteHost(hello.ServerName) {
+			return nil, ErrServerName
+		}
+		if cert := certs.Current(); cert != nil {
+			return cert, nil
+		}
+		return nil, errNoCertificate
+	}, VerifyConnection: func(state tls.ConnectionState) error {
+		if !p.IsRouteHost(state.ServerName) {
+			return ErrServerName
+		}
+		return nil
+	}}
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	security(w)
 	host, err := g.policy.RequestHost(r.Host)
@@ -93,7 +132,11 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	origin, _ := g.policy.OriginForHost(host)
-	if r.TLS.ServerName != "" && r.TLS.ServerName != host {
+	// The TLS server name must be present and name exactly this route host.
+	// 421 (Misdirected Request) is also what a browser needs when it reuses
+	// an HTTP/2 connection for another route host covered by the wildcard
+	// certificate: it retries on a fresh connection with the right SNI.
+	if r.TLS.ServerName != host {
 		http.Error(w, "invalid preview host", 421)
 		return
 	}
@@ -212,6 +255,7 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	proxy.ServeHTTP(w, r)
 }
 func securityHeader(h http.Header) {
+	h.Set("Strict-Transport-Security", hsts)
 	h.Set("Cache-Control", "no-store")
 	h.Set("Referrer-Policy", "no-referrer")
 	h.Set("X-Content-Type-Options", "nosniff")
