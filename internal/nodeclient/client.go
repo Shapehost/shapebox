@@ -139,9 +139,6 @@ type Client struct {
 	lifecyclePriorityCursor string
 	runtimeAuthorizedStop   RuntimeAuthorizedStop
 	runtimeLookup           RuntimeLookup
-	// vmmExits remembers each operation's last dead-VMM report (INS-40),
-	// guarded by lifecycleMu; it only suppresses repeats.
-	vmmExits map[string]vmmExitAttempt
 	runtimeDelete           RuntimeDelete
 	runtimeStart            RuntimeStart
 	runtimeInspect          RuntimeOperation
@@ -155,6 +152,10 @@ type Client struct {
 	qualificationFence      QualificationFence
 	qualificationAllowRetry QualificationAllowRetryObserver
 	helperProbe             HelperProbe
+
+	// vmmExits remembers each operation's last dead-VMM report (INS-40),
+	// guarded by lifecycleMu; it only suppresses repeats.
+	vmmExits map[string]vmmExitAttempt
 
 	// Lock hierarchy. Acquire top to bottom and never acquire a lock while
 	// holding one listed below it. The worker locks above (publicationRestoreMu,
