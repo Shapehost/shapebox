@@ -332,7 +332,11 @@ func recoveryOnlyTable(raw []byte, expected string) error {
 	if json.Unmarshal(raw, &doc) != nil || doc.Objects == nil {
 		return ErrRecoveryRequired
 	}
-	count := 0
+	// The claim's namespace holds its inet table and, since SEC-06, the
+	// arp-family guard of the same name (guestARPPolicy); nothing else. The
+	// guard never exists without its inet table: one transaction installs and
+	// one removes both.
+	seen := map[string]bool{}
 	for _, obj := range doc.Objects {
 		for kind, data := range obj {
 			if kind == "metainfo" {
@@ -342,13 +346,13 @@ func recoveryOnlyTable(raw []byte, expected string) error {
 				return ErrRecoveryRequired
 			}
 			var table struct{ Family, Name string }
-			if json.Unmarshal(data, &table) != nil || table.Family != "inet" || table.Name != expected || expected == "" {
+			if json.Unmarshal(data, &table) != nil || (table.Family != "inet" && table.Family != "arp") || table.Name != expected || expected == "" || seen[table.Family] {
 				return ErrRecoveryRequired
 			}
-			count++
+			seen[table.Family] = true
 		}
 	}
-	if count > 1 {
+	if seen["arp"] && !seen["inet"] {
 		return ErrRecoveryRequired
 	}
 	return nil
@@ -469,6 +473,8 @@ func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepa
 		if e != nil {
 			return e
 		}
+		// policyDigest includes the ARP guard when present; recoveryOnlyTable
+		// already refused a guard without its inet table.
 		if present {
 			digest, e := n.policyDigest(ctx, true)
 			if e != nil || digest != claim.NamespacePolicySHA256 {

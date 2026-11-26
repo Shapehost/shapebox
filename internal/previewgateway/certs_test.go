@@ -69,7 +69,9 @@ func sameCert(x *tls.Certificate, y tls.Certificate) bool {
 func TestSEC74PublishedOnlyAfterCheck(t *testing.T) {
 	f, a, b := newFake(t)
 	var log bytes.Buffer
-	now := time.Unix(1_800_000_000, 0)
+	// The fake certificates are valid for an hour around the real time,
+	// and a reload refuses one outside its validity period.
+	now := time.Now()
 	c, err := NewCertificates(f.read, f.check, func() time.Time { return now }, &log)
 	if err != nil {
 		t.Fatal(err)
