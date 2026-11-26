@@ -30,13 +30,13 @@ import (
 //
 // A peer owner holds no journal; it provides a start route of another owner.
 type guestFileInventoryFixture struct {
-	q                              RecoveryInventoryRequest
-	root, owner, peer, workspace   string
-	m                              *PersistentManager
-	backend                        *fileBackendFake
-	signer                         *executiongrant.Signer
-	put, get, rejected, expired    string
-	commands                       map[string]guestfile.Command
+	q                            RecoveryInventoryRequest
+	root, owner, peer, workspace string
+	m                            *PersistentManager
+	backend                      *fileBackendFake
+	signer                       *executiongrant.Signer
+	put, get, rejected, expired  string
+	commands                     map[string]guestfile.Command
 }
 
 func newGuestFileInventoryFixture(t *testing.T) guestFileInventoryFixture {
@@ -65,6 +65,7 @@ func newGuestFileInventoryFixture(t *testing.T) guestFileInventoryFixture {
 			c := f.command(id, time.Now().UTC())
 			if id == f.get {
 				c.Action, c.Size, c.ContentSHA256, c.Data = guestfile.ActionGet, 0, "", nil
+				f.commands[id] = c
 			}
 			f.backend.incapable = id == f.rejected
 			want := map[bool]string{false: "completed", true: "rejected"}[id == f.rejected]
