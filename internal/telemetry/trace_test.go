@@ -265,3 +265,65 @@ func TestMiddlewareWithoutTraceparentUnchanged(t *testing.T) {
 		t.Fatalf("status %d op %q headers %v", rec.Code, gotOp, rec.Header())
 	}
 }
+
+// One operation, end to end: the CP request that admits it (a tenant
+// request, so it started its own trace), the node assignment that runs it,
+// the helper call and the helper's records all log the operation ID as
+// trace_id, and the span chain links node → helper.
+func TestAdmissionToAssignmentShareTrace(t *testing.T) {
+	var b bytes.Buffer
+	prior := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&b, nil)))
+	defer slog.SetDefault(prior)
+	cp := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Annotate(r.Context(), Correlation{Operation: op, Machine: "m-1"}, "machine.start")
+		w.WriteHeader(http.StatusAccepted)
+	}), func(*http.Request) bool { return false }, func(r *http.Request, _ *Request, _ int, _ time.Duration) {
+		Event(r.Context(), "api_request")
+	})
+	tenant := httptest.NewRequest(http.MethodPost, "/v1/projects/p/machines/m-1/start", nil)
+	tenant.Header.Set(TraceparentHeader, inHeader) // ignored: untrusted
+	cp.ServeHTTP(httptest.NewRecorder(), tenant)
+	var admission map[string]any
+	if err := json.Unmarshal(b.Bytes(), &admission); err != nil {
+		t.Fatal(err)
+	}
+	if admission["trace_id"] != op || admission["operation_id"] != op || admission["parent_span_id"] != nil {
+		t.Fatalf("admission event %v", admission)
+	}
+	// The node agent's assignment (commandContext) and its helper call.
+	assignment := StartSpan(WithOperation(context.Background(), op), op)
+	call := StartSpan(assignment, op)
+	h := http.Header{}
+	SetHeader(call, h)
+	r := httptest.NewRequest(http.MethodPost, "/v1/linux-runtime/start", nil)
+	r.Header = h
+	helper := SpanFrom(ContinueTrace(FromRequest(r), r.Header, true))
+	if SpanFrom(assignment).Trace != op || SpanFrom(call).Trace != op || helper.Trace != op || helper.Parent != SpanFrom(call).ID {
+		t.Fatalf("assignment %+v call %+v helper %+v", SpanFrom(assignment), SpanFrom(call), helper)
+	}
+	// A request that did not admit an operation keeps its random trace, and a
+	// continued trace is never re-rooted.
+	b.Reset()
+	noop := Middleware(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}), func(*http.Request) bool { return true }, func(r *http.Request, _ *Request, _ int, _ time.Duration) {
+		Event(r.Context(), "api_request")
+	})
+	noop.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/", nil))
+	var plain map[string]any
+	if err := json.Unmarshal(b.Bytes(), &plain); err != nil || plain["trace_id"] == op {
+		t.Fatalf("plain request %v %v", plain, err)
+	}
+	b.Reset()
+	cpTrusted := Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		Annotate(r.Context(), Correlation{Operation: op}, "checkpoint.report")
+	}), func(*http.Request) bool { return true }, func(r *http.Request, _ *Request, _ int, _ time.Duration) {
+		Event(r.Context(), "api_request")
+	})
+	node := httptest.NewRequest(http.MethodPost, "/v1/nodes/x", nil)
+	node.Header.Set(TraceparentHeader, inHeader)
+	cpTrusted.ServeHTTP(httptest.NewRecorder(), node)
+	var cont map[string]any
+	if err := json.Unmarshal(b.Bytes(), &cont); err != nil || cont["trace_id"] != inTrace || cont["parent_span_id"] != inParent {
+		t.Fatalf("continued trace re-rooted: %v %v", cont, err)
+	}
+}

@@ -130,4 +130,22 @@ func ContinueTrace(ctx context.Context, h http.Header, trusted bool) context.Con
 	return withSpan(ctx, Span{Trace: newTraceID(), ID: newSpanID()})
 }
 
+// admittedTrace returns ctx with its span re-rooted on the operation a
+// handler admitted (Annotate with an operation type), when the request
+// started its own root trace. The node agent's assignment span takes the same
+// operation ID as its trace ID, so the admission event and every node and
+// helper record of the operation share one trace_id. A trace continued from
+// an authenticated caller is kept: it already names the caller's trace.
+func admittedTrace(ctx context.Context, r *Request) context.Context {
+	s := SpanFrom(ctx)
+	if r == nil || !s.valid() || s.Parent != "" {
+		return ctx
+	}
+	c, opType := r.snapshot()
+	if opType == "" || !validTrace(c.Operation) || c.Operation == s.Trace {
+		return ctx
+	}
+	return withSpan(ctx, Span{Trace: c.Operation, ID: s.ID})
+}
+
 func (s Span) traceparent() string { return "00-" + s.Trace + "-" + s.ID + "-00" }

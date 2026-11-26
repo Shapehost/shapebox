@@ -44,7 +44,9 @@ func configureLogging(format, component string, w io.Writer) error {
 // inbound OperationHeader, starts the request's span, returns RequestHeader,
 // and calls done once the request finishes. The span continues an inbound
 // traceparent only when trustTrace reports the caller is an authenticated
-// agents-cloud component; a nil trustTrace trusts no caller.
+// agents-cloud component; a nil trustTrace trusts no caller. When the request
+// started its own trace and a handler admitted an operation, done sees the
+// span re-rooted on the operation ID (admittedTrace).
 func Middleware(next http.Handler, trustTrace func(*http.Request) bool, done func(*http.Request, *Request, int, time.Duration)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		ctx, holder := NewRequest(ContinueTrace(FromRequest(r), r.Header, trustTrace != nil && trustTrace(r)))
@@ -61,7 +63,7 @@ func Middleware(next http.Handler, trustTrace func(*http.Request) bool, done fun
 			status = http.StatusOK
 		}
 		if done != nil {
-			done(r, holder, status, time.Since(start))
+			done(r.WithContext(admittedTrace(r.Context(), holder)), holder, status, time.Since(start))
 		}
 	})
 }

@@ -49,7 +49,7 @@ func TestCorrelateLogsAdmittedOperationOnly(t *testing.T) {
 	if err := json.Unmarshal([]byte(lines[0]), &ev); err != nil {
 		t.Fatal(err)
 	}
-	if ev["msg"] != "api_request" || ev["operation_id"] != op || ev["machine_id"] != "m1" || ev["node_id"] != "node-a" || ev["generation"] != float64(3) || ev["operation_type"] != "machine.start" || ev["route_class"] != "project" || ev["status"] != float64(202) || ev["request_id"] != rec.Header().Get(telemetry.RequestHeader) {
+	if ev["msg"] != "api_request" || ev["operation_id"] != op || ev["machine_id"] != "m1" || ev["node_id"] != "node-a" || ev["generation"] != float64(3) || ev["operation_type"] != "machine.start" || ev["route_class"] != "project" || ev["status"] != float64(202) || ev["request_id"] != rec.Header().Get(telemetry.RequestHeader) || ev["trace_id"] != op {
 		t.Fatalf("unexpected event: %v", ev)
 	}
 	for _, leaked := range []string{"tenant-acme", "QUERY", "BODY", "SESSION-TOKEN", "/v1/"} {

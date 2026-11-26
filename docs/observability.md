@@ -320,9 +320,13 @@ control-plane, node-agent and helper logs (journal) alone.
   accepts only the node agent's UID. No guest-supplied value reaches a
   header: guests have no HTTP path to these servers.
 - **CP → node.** Commands carry no new field. The node agent's span for one
-  assignment takes the CP-issued operation ID as its trace ID, so the
-  `api_request` event that admitted the operation (`operation_id=<id>`) and
-  every node and helper record of that assignment share one ID.
+  assignment takes the CP-issued operation ID as its trace ID. When a request
+  that started its own trace admits an operation, its `api_request` event is
+  re-rooted on that operation ID (its own `span_id` is kept). So the admission
+  event and every node and helper record of the operation log the operation
+  ID as `trace_id` (`TestAdmissionToAssignmentShareTrace`). Events logged
+  inside the handler before admission keep the request's first trace ID. A
+  trace continued from a node is never re-rooted.
 - **node → CP, node → helper.** Requests made inside an assignment send
   `traceparent` next to `X-Agents-Cloud-Operation`. Each timed helper call
   has its own span: the `helper_call` event's `span_id` is the
