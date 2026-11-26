@@ -102,7 +102,7 @@ func TestUpgradeFactStoppedMachineAcrossHelperOrBootChange(t *testing.T) {
 						generation.Artifacts = &changed
 						raw, _ := json.Marshal(changed)
 						policyB = strings.Repeat("9", 32)
-						if _, e = db.ExecContext(ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,'admin',$1,'lab',$2,repeat('e',64))`, policyB, string(raw)); e != nil {
+						if _, e = db.ExecContext(ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,'admin',$1,'lab',$2,repeat('d',64))`, policyB, string(raw)); e != nil {
 							t.Fatal(e)
 						}
 					case "boot":
@@ -244,9 +244,12 @@ func TestUpgradeFactTransitionAdmitsOnlyResumeRetryable(t *testing.T) {
 				}
 				return
 			}
-			// The checkpoint row is selected only in resume_retryable, so any other
-			// state finds no row.
-			if !errors.Is(admitted, sql.ErrNoRows) || after != before {
+			// Admission selects the checkpoint only in resume_retryable twice: in
+			// the preparation freshness re-check (ErrConflict,
+			// checkpoint_transition_preparation.go) and in the admission select
+			// itself (sql.ErrNoRows, checkpoint_transition_admission.go). Either
+			// refusal pins the fact; both must go for this to admit.
+			if !(errors.Is(admitted, ErrConflict) || errors.Is(admitted, sql.ErrNoRows)) || after != before {
 				t.Fatal("checkpoint outside resume_retryable admitted", state, admitted, after-before)
 			}
 		})
