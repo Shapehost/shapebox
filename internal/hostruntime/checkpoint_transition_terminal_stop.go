@@ -95,7 +95,7 @@ func (m *PersistentManager) stopTransitionAuthorizedLocked(ctx context.Context, 
 		Runtime  checkpoint.RuntimeIdentity
 		ExitedAt time.Time
 	}{r.Command.ManifestSHA256, identity, exited})
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := m.openOwnedCheckpointStore()
 	if e != nil {
 		return zero, e
 	}

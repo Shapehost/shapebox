@@ -8,6 +8,37 @@ which left tenant allocations alone ("Not changed", `:274-279`).
 
 Citations are `path:line` at `f6163f95` (`codex/network-retention-integration`).
 
+**Implementation status (phase 1, for the release after REV_S3).** The prune,
+its tombstones and every reader rule (R1, R2, R11, R13–R15, R17, R20, R22)
+are implemented in `tenant_network_retention*.go`, with D3 form (a) only and
+for active-shaped (non-restore) allocations only.
+Deviations and open items, decided in the implementation PR:
+
+- D3 forms (b) and (c) are not implemented. They live in
+  `persistent-checkpoints/`, and D4's `checkpointLifecycleFence` refuses an
+  owner while that directory holds any record, so no owner with checkpoint
+  history can pass D4. Those owners are kept (`owner_fenced`) until this
+  design says which lifecycle condition replaces the fence for them.
+- Restore allocations (stage-shaped sets) are kept (`restore`). R1's rule for
+  stage-shaped midpoints would make the pool reader, and so the
+  service-install drain verifier, accept partial restore histories that it
+  refuses on purpose today (`TestForwardingDrainNetworkPhaseHistory`:
+  `missing-stage`, `missing-activation-intent`, `orphan-stage`). The reboot
+  inventory refuses staged claims in any form, so their tombstones would not
+  help registration either. `poolRetiring` accepts active-shaped midpoints
+  only, and every set the old reader accepted is read exactly as before.
+- Lock order: the pool lock (bounded wait) is taken before each owner's
+  `m.mu.TryLock` and `LOCK_NB` workspace lock. Neither owner acquisition can
+  wait, so this adds no wait-for edge, and only owners with released tenant
+  allocations are locked.
+- §3.6's R12 scan found one caller that cannot be pinned: `recoverStopped`
+  after its intent and before its receipt runs cleanup without checking for a
+  stopped record. Operations with such an open recovery are kept
+  (`recovery_open`).
+- Decision C of [reboot-deleted-owner-registration.md](reboot-deleted-owner-registration.md)
+  (no keep rules 2 and 3 for deleted owners) needs that design's delete-pair
+  reader and is left to its implementation.
+
 ## Summary
 
 - Every restricted tenant launch leaves an allocation in the shared pool
@@ -243,8 +274,10 @@ record.
   - At `:119-121`, a restricted prepared ownership is satisfied by pool
     records **or** a tombstone.
   - Pool records and a tombstone together (T1–T3) must agree byte for byte.
-  - Edges: `command_parent` from the tombstone to `fleet/<id>.json`, and
-    from the prepared ownership to the tombstone.
+  - Edges: `command_parent` from the tombstone to the route node,
+    `routePath(id)` (`fleet/<id>.json`, or the owner's retired copy once
+    fleet route retention retires a T4 route; fleet-route-retention.md §5),
+    and from the prepared ownership to the tombstone.
 - **R14/R15 graph and collection.** The tombstone is an ordinary
   owner-private node under `fleet/O/`, so collection removes it with the
   owner. An owner with only tombstones, and no pool nodes, is no longer

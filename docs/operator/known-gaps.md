@@ -78,7 +78,7 @@ record.
 
 | Gap | Evidence |
 | --- | --- |
-| No dashboards, alert rules or distributed tracing. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#remaining-work) |
+| Alert rules exist ([OPS-04](../security/findings-register.md#ops-04), partial), but nothing delivers an alert to a person: routing to a pager or channel needs an operator decision, and no installed Prometheus has evaluated the rules. No dashboards or distributed tracing. Metrics listeners are unauthenticated plain HTTP. | [observability](../observability.md#alerting-minimum), [alerts runbook](../runbooks/alerts.md) |
 | No product log retention or shipping configuration. | [diagnostics](diagnostics.md) |
 | No multi-day soak has run. | [soak](../runbooks/soak.md) |
 | No backup scheduling, retention or off-site copies, and no installed DR drill. Node-side state is not backed up. | [disaster recovery](../runbooks/disaster-recovery.md#remaining-gates) |

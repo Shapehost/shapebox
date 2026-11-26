@@ -378,7 +378,7 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	if !errors.As(err, &failure) || failure.Stage != "manager_claim" {
 		t.Fatalf("redelivered resume: %v (want manager_claim)", err)
 	}
-	store, err := checkpoint.Open(filepath.Join(x.owner, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(x.owner, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -455,7 +455,7 @@ func TestSameProcessSuspendFaultedResumeRetireDispose(t *testing.T) {
 	}
 	x.lookupSuspended(t, "after disposal", true, x.suspend.CheckpointID)
 	// The checkpoint is resumable again on this helper.
-	store, err = checkpoint.Open(filepath.Join(x.owner, "checkpoint-artifacts"))
+	store, err = checkpoint.OpenReader(filepath.Join(x.owner, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

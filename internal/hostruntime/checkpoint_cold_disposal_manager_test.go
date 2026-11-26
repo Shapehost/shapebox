@@ -79,7 +79,7 @@ func TestCheckpointColdDisposalBeforeClaimFencesLiveCommand(t *testing.T) {
 		t.Fatal("disposal allocated absent target", e)
 	}
 	source := c.Cold.Abort.Command.Resume.Manifest
-	store, e := checkpoint.Open(filepath.Join(f.dir, source.Source.DiskOwnerOperationID, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(f.dir, source.Source.DiskOwnerOperationID, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

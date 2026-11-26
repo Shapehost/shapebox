@@ -227,7 +227,7 @@ func (f *PersistentFleet) executeOrdinaryResumeCleanup(ctx context.Context, e Or
 	if err = boundary("plan_published"); err != nil {
 		return out, err
 	}
-	store, err := checkpoint.Open(filepath.Join(s.manager.p.Workspace, "checkpoint-artifacts"))
+	store, err := s.manager.openOwnedCheckpointStore()
 	if err != nil {
 		return out, err
 	}
@@ -425,7 +425,7 @@ func (f *PersistentFleet) InspectOrdinaryResumeCleanup(ctx context.Context, c Or
 	return ordinaryCleanupProgressAt(root, c)
 }
 func verifyOrdinaryCleanupCollections(ctx context.Context, p Profile, c OrdinaryResumeCleanupCommand, chain ordinaryCleanupChain) error {
-	store, err := checkpoint.Open(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return err
 	}

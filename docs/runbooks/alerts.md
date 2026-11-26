@@ -1,0 +1,523 @@
+# Alerts: the alerting minimum (OPS-04)
+
+This runbook covers the alert rules in
+[`packaging/prometheus/`](../../packaging/prometheus/): what each alert
+means, what to check and what to do. The metrics behind them are described
+in [observability](../observability.md). The alerting minimum is derived from
+the incident classes the runbooks and the findings register name
+([OPS-04](../security/findings-register.md#ops-04)).
+
+**Status:** rule files and runbook only. Nothing in the product routes an
+alert to a person. Delivery (Alertmanager receivers, a pager, a chat channel,
+on-call hours) is an operator decision that is still open. The rules have
+only been checked against the source (`TestControlPlaneAlertRules`,
+`TestNodeAgentAlertRules`) and by `promtool test rules
+packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
+Prometheus has evaluated them.
+
+## Setup
+
+1. Enable the control-plane listener (`"metrics": {"listen": "127.0.0.1:9464"}`)
+   and scrape it with `job="agents-cloud-control-plane"`. A scraper on another
+   host needs `"allow_non_loopback": true` on a protected scrape network; the
+   listener is plain HTTP without authentication.
+2. Enable the node listener (`"metrics_listen": "127.0.0.1:9465"`) on every
+   node. It is loopback-only with no override, so scrape it **on the node
+   host** with `job="agents-cloud-node-agent"`, for example with a Prometheus
+   in agent mode that remote-writes to the central server. Add the helper
+   storage roots with `metrics_filesystems` so the disk alerts see them
+   ([node agent](../observability.md#node-agent)).
+3. Load both rule files. The job names are part of the rules: `up`
+   selectors and the selectors on families every component exports
+   (`agents_cloud_process_*`, `agents_cloud_go_*`, `agents_cloud_build_info`,
+   `agents_cloud_metrics_series*`) name them. If you use other job names,
+   change them in both files.
+
+```yaml
+# prometheus.yml (central server)
+rule_files:
+  - /etc/prometheus/agents-cloud/control-plane-alerts.yml
+  - /etc/prometheus/agents-cloud/node-agent-alerts.yml
+scrape_configs:
+  - job_name: agents-cloud-control-plane
+    static_configs:
+      - targets: ["127.0.0.1:9464"]
+# On each node, a Prometheus in agent mode scrapes job_name
+# agents-cloud-node-agent at 127.0.0.1:9465 and remote-writes it here.
+```
+
+`runbook_url` annotations are repository paths
+(`docs/runbooks/alerts.md#…`). Prefix them with your repository or docs URL
+in your Alertmanager templates.
+
+Severity `critical` means a tenant-visible outage or one that is imminent
+(minutes). `warning` means work is refused or charged wrongly and needs an
+operator within the working day.
+
+Some conditions have no product remedy today and keep their alert firing
+until an operator acts outside the product (`AgentsCloudCheckpointRetirementStuck`,
+`AgentsCloudRevokedNodeHoldsCharged`, and the fleet node alerts for a node
+abandoned without a revoke). Once the evidence is recorded and the case is
+escalated, silence that alert in Alertmanager with an expiry and a link to
+the escalation, rather than editing the rule.
+
+## Not covered
+
+- **Backup and DR job failures.** Nothing in the product schedules backups
+  ([OPS-03](../security/findings-register.md#ops-03),
+  [disaster recovery](disaster-recovery.md#remaining-gates)), so there is no
+  job whose failure could be measured. Whoever schedules
+  `vmctl` backups must alert on that job's exit status.
+- **`/readyz`.** No rule probes it; Prometheus cannot without a blackbox
+  exporter. From inside the control plane, `AgentsCloudDatabaseSnapshotStale`
+  covers an unreachable database and `AgentsCloudDatabaseReadOnly` the
+  read-only condition `/readyz` also refuses.
+- **Migration drift while running.** The control plane applies migrations at
+  start and refuses to start on a schema it cannot reconcile, so drift shows
+  as `AgentsCloudControlPlaneDown`. `vmctl diagnostics --offline` does not
+  check the schema; run `vmctl diagnostics` (it reports `schema:
+  current|incomplete|drift|unknown`).
+- **Host disk outside the node volumes.** The control-plane host and any
+  path not in `metrics_filesystems` need a host exporter.
+- **Tracing.** There are no spans; correlation is through logs
+  ([log correlation](../observability.md#log-correlation)).
+- **Dashboards.** The repository has no Grafana convention; use the
+  [query set](#query-set) below.
+
+## Query set
+
+Useful ad hoc queries for an incident, in place of a dashboard:
+
+| Question | Query |
+| --- | --- |
+| Node states | `agents_cloud_nodes` |
+| Silent nodes | `agents_cloud_nodes_heartbeat_stale` |
+| Shortest certificate lifetime | `agents_cloud_nodes_certificate_min_remaining_seconds` |
+| Host-stack guard | `agents_cloud_nodes_host_stack` |
+| API 5xx ratio | `sum(rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) / sum(rate(agents_cloud_http_requests_total[5m]))` |
+| API p99 by route class | `histogram_quantile(0.99, sum by (le, route_class) (rate(agents_cloud_http_request_duration_seconds_bucket[5m])))` |
+| Operation p95 by class | `histogram_quantile(0.95, sum by (le, op_class) (rate(agents_cloud_operation_step_duration_seconds_bucket{step="total"}[30m])))` |
+| Failed operations | `agents_cloud_operations{status="failed"}` |
+| Machines needing recovery | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` |
+| Checkpoints by state | `agents_cloud_checkpoints` |
+| Holds by kind | `agents_cloud_storage_holds_disk_mib` |
+| Disk reserved / allocatable | `agents_cloud_capacity_reserved{resource="disk_mib"} / agents_cloud_capacity_allocatable{resource="disk_mib"}` |
+| Node volume free ratio | `agents_cloud_node_filesystem_free_bytes / agents_cloud_node_filesystem_size_bytes` |
+| Helper call p95 | `histogram_quantile(0.95, sum by (le, call) (rate(agents_cloud_node_helper_call_duration_seconds_bucket[30m])))` |
+| Node worker errors | `increase(agents_cloud_node_worker_errors_total[1h])` |
+
+## Before acting on any alert
+
+Follow the [incident basics](../operator/diagnostics.md#incident-basics):
+record the UTC time, take `vmctl diagnostics` and `node-agent diagnostics`
+bundles, and copy the journal ranges before you change anything. A missed
+heartbeat or a missing process is **not** evidence that a runtime stopped.
+
+## Control plane and database
+
+### AgentsCloudControlPlaneDown
+
+The control plane is not being scraped: the process is down, refused to
+start, or its metrics listener is unreachable.
+
+1. `systemctl status agents-cloud-control-plane.service` and
+   `journalctl -u agents-cloud-control-plane.service` around the start time.
+   `database initialization failed` means the database was unreachable or
+   `migrations.Apply` refused (checksum or identity drift, or a database
+   with a migration version this binary does not know); other refusals name
+   the configuration or listener.
+2. Run `vmctl diagnostics --config …` (without `--offline`) for the `schema`
+   state (`current`, `incomplete`, `drift`, `unknown`) and the database
+   category (`credential_unreadable`, `configuration_invalid`, `unavailable`).
+3. For drift after an upgrade, follow [upgrade](../operator/upgrade.md#control-plane)
+   and its [rollback limits](../operator/upgrade.md#rollback-limits). For a lost
+   database, follow [backup and restore](../operator/backup-restore.md); choose
+   `fenced` unless you have trusted evidence for `takeover`.
+
+### AgentsCloudDatabaseSnapshotStale
+
+The control plane has not completed its 30 s read-only snapshot for over
+three minutes. PostgreSQL is unreachable or too slow. (A read-only database
+still answers the read-only snapshot: that is
+[AgentsCloudDatabaseReadOnly](#agentsclouddatabasereadonly).) Every
+database-derived gauge is frozen at its last value, so the other control-plane
+alerts may be stale too.
+
+1. Check `/readyz`: `503 database_unavailable` confirms the database side
+   ([health](../operator/diagnostics.md#health)).
+2. Check PostgreSQL itself (service, disk, `pg_is_in_recovery()`, connection
+   limits). The database-outage drill describes the expected behavior
+   ([resilience drills](resilience-drills.md#m7-database-outage--postgresql-outage)):
+   retries with the same keys converge once it is back.
+3. Do not restore a backup while the database may still come back; a restore
+   is a separate, fenced decision ([disaster recovery](disaster-recovery.md)).
+
+### AgentsCloudDatabaseReadOnly
+
+The control plane's PostgreSQL session would refuse every mutation: the
+server is in recovery (a standby, or a primary that has not finished crash
+recovery), or the role or database defaults transactions to read-only
+(`default_transaction_read_only=on`). Reads, `/healthz` and the metrics
+snapshot keep working; every API mutation and node receipt fails, and
+`/readyz` answers `503`
+([OPS-07](../security/findings-register.md#ops-07)).
+
+1. Confirm with `/readyz` and, in `psql` as the control-plane role,
+   `SELECT pg_is_in_recovery(), current_setting('default_transaction_read_only');`.
+2. If the role or database was set read-only (`ALTER ROLE … SET` or
+   `ALTER DATABASE … SET default_transaction_read_only`), find who changed it
+   and reset it; new sessions pick up the change.
+3. If the server is a standby or stuck in recovery, follow the
+   database-outage drill
+   ([resilience drills](resilience-drills.md#m7-database-outage--postgresql-outage));
+   do not promote or restore without the fenced decision in
+   [disaster recovery](disaster-recovery.md).
+
+### AgentsCloudBackgroundLoopFailing
+
+A control-plane background loop (`exec_private_purge`,
+`exec_job_private_purge`, `file_private_purge`, `idle_reconcile`,
+`metrics_snapshot`) keeps failing. Errors are never logged verbatim; the
+journal shows the fixed line for the loop (for example `Metrics snapshot
+deferred`).
+
+1. If `loop="metrics_snapshot"`, treat it as
+   [AgentsCloudDatabaseSnapshotStale](#agentsclouddatabasesnapshotstale).
+2. Otherwise check the database the same way. A purge loop that keeps
+   failing leaves expired private exec or file payloads in place longer.
+
+### AgentsCloudAPIErrorRateHigh
+
+`AgentsCloudAPIErrorRateHigh` (over 5 % for 10 minutes) and
+`AgentsCloudAPIErrorRateCritical` (over 25 % for 5 minutes) use these steps.
+Every 5xx answer logs one `api_request` event with the request ID, route
+class, status and correlation fields
+([log correlation](../observability.md#log-correlation)).
+
+1. Find the route class: `sum by (route_class) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))`.
+2. Read the `api_request` events with status ≥ 500 in the control-plane
+   journal; join them to node and helper lines by operation ID.
+3. If the database is the cause, `AgentsCloudDatabaseSnapshotStale` usually
+   fires too. Otherwise keep a diagnostics bundle and the journal range for
+   the report.
+
+### Metrics series refused
+
+`AgentsCloudControlPlaneMetricsRefused` and `AgentsCloudNodeMetricsRefused`
+fire when a registry refused a label combination
+(`agents_cloud_metrics_series_refused_total`). Some metric values are then
+missing, so other alerts can stay silent. This is a bug: report it with the
+component's build info (`agents_cloud_build_info`) and a scrape of its
+`/metrics`.
+
+## Nodes
+
+### AgentsCloudFleetNodeHeartbeatStale
+
+A non-revoked node has not heartbeated for two minutes (or never has since
+enrollment). It is no longer
+`Ready` and gets no new work. Its runtimes, reservations and checkpoints are
+unchanged; absence is not evidence that anything stopped.
+
+1. Find the node: `vmctl user nodes` lists each node's `last_heartbeat` and
+   `certificate_expires_at` ([inventory](../operator/nodes.md#inventory)).
+2. On the host: `systemctl status agents-cloud-node.service` and its journal.
+   A `node_revoked` exit (77) means the node was revoked
+   ([after revocation](../operator/nodes.md#what-the-node-agent-does-after-revocation)).
+   An `untrusted issued certificate` exit means the certificate expired while
+   the agent was down: see
+   [AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring).
+   A unit in `failed` after repeated exits is a crash loop: see
+   [AgentsCloudNodeAgentRestarting](#agentscloudnodeagentrestarting).
+3. If the host is reachable and the agent is healthy, check the network path
+   to the control plane (the partition drill:
+   [resilience drills](resilience-drills.md#m7-network-partition--nodecp-partition)).
+4. Do not revoke a node to make the alert go away: revocation does not stop
+   runtimes or release holds
+   ([AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged)).
+
+### AgentsCloudFleetNodeCertificateExpiring
+
+The smallest node certificate lifetime among non-revoked nodes is under ten
+minutes, or negative. Node certificates last one hour and `node-agent run`
+renews them from 15 minutes before expiry
+([certificate rotation](../operator/nodes.md#certificate-rotation-renewal)),
+so a running, connected agent should never reach this. The usual cause is an
+agent that is down (`AgentsCloudFleetNodeHeartbeatStale` fires too).
+
+1. If the agent is running and the certificate still has minutes left, run
+   `node-agent rotate --config FILE` as the node UID and read its error.
+2. If the certificate has expired, normal mTLS refuses the node and
+   enrollment is not a fallback: follow
+   [expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery).
+3. A node you have abandoned keeps this alert firing until it is recovered or
+   revoked; decide which, after its typed workload teardown.
+
+### AgentsCloudNodeCertificateExpiring
+
+The node-side view of the same condition, from
+`agents_cloud_node_certificate_expiry_seconds` on a running agent. Renewal is
+failing although the agent runs. Follow
+[AgentsCloudFleetNodeCertificateExpiring](#agentscloudfleetnodecertificateexpiring),
+step 1 first, and look for `rotation` errors in the node journal.
+
+### AgentsCloudFleetNodeRevoked
+
+A node became `Revoked` in the last 15 minutes. Revocation is an
+administrator action or part of a fenced control-plane restore (which
+revokes every node).
+
+1. Confirm it was intended (who ran `node-revoke`, or whether a restore ran).
+   This alert resolves by itself after 15 minutes; the control-plane node
+   alerts (heartbeat, certificate, host stack) no longer count the node.
+2. Remove the node's scrape target (or stop its local scraper): the revoked
+   agent exits 77 and stays stopped, so
+   [AgentsCloudNodeAgentDown](#agentscloudnodeagentdown) fires for that host
+   until its target is gone.
+3. If its workloads were not torn down first, its checkpoint holds stay
+   charged: see [AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged).
+4. There is no un-revoke. To reuse the host, follow
+   [re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host).
+
+### AgentsCloudFleetNodeNotReady
+
+Nodes heartbeat but have been `Validating` for 30 minutes: their
+qualification is missing, expired, failed or awaiting explicit recovery, or
+their qualified artifacts have no approved policy.
+
+1. `vmctl user nodes` shows `state`, `linux_smoke_current` and
+   `artifact_policy_approved` per node.
+2. In the node journal, find the qualification reason line and follow
+   [qualification awaiting explicit recovery](../operator/nodes.md#qualification-awaiting-explicit-recovery);
+   `node-agent qualification-recover` advances retained progress.
+3. If the artifact policy is missing, approve it for the pool.
+4. A host-stack change also blocks work: see
+   [AgentsCloudFleetHostStackUnsanctioned](#agentscloudfleethoststackunsanctioned).
+
+### AgentsCloudNodeAgentDown
+
+The local scraper cannot reach `node-agent run`'s loopback listener. The
+agent is stopped, crash-looping, revoked or not configured with
+`metrics_listen`. Check the unit and journal as in
+[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale),
+step 2. If the agent runs and heartbeats but the listener stopped, the node
+logs `Metrics listener stopped; node work continues`; restart the agent at a
+quiet moment.
+
+A revoked agent stays stopped, so this alert fires for its host until you
+remove the host's scrape target (part of revoking a node on purpose, see
+[AgentsCloudFleetNodeRevoked](#agentscloudfleetnoderevoked)). The `absent()`
+half only fires when no node target reports at all: a host whose local
+scraper is down with it sends nothing, and only the control plane's
+[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+sees it.
+
+### AgentsCloudNodeAgentRestarting
+
+The agent started three or more times in 30 minutes: a crash loop. systemd
+stops restarting it once the start limit is hit, and the node then also fires
+`AgentsCloudNodeAgentDown`.
+
+1. Read the last exit line of each start in the node journal. Each start
+   logs one reason; most qualification states keep the agent up since the
+   release after REV_S3
+   ([other qualification states](../operator/nodes.md#other-qualification-states-that-keep-the-agent-up)).
+2. An expired certificate (`untrusted issued certificate`) needs
+   [expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery);
+   restarting does not help.
+3. Do not delete node state, journals or `revoked.json` to get past an exit
+   ([incident basics](../operator/diagnostics.md#incident-basics)).
+
+### AgentsCloudNodeHeartbeatFailing
+
+More than half of this node's heartbeats fail. The control plane will mark
+the node not `Ready`. Check the network path and the control plane
+(`AgentsCloudControlPlaneDown`, `AgentsCloudAPIErrorRateHigh`), then the node
+journal for the refusal (for example `node_revoked` or a TLS error).
+
+### AgentsCloudNodeQualificationDegraded
+
+Heartbeats are accepted (`result="degraded"`) but the node has no current
+qualification: it stays `Validating` and launches no new qualification work.
+Follow [AgentsCloudFleetNodeNotReady](#agentscloudfleetnodenotready), step 2.
+
+### AgentsCloudNodeQualificationAllowRetryFailed
+
+A qualification smoke failed even after one allow-probe retry; the receipt
+was retained as a clean failure. The guest network probe needs internet
+egress. Read the helper's `qualification_probe_retry` event, then follow
+[a retried allow probe](../operator/nodes.md#a-retried-allow-probe) and
+[qualification awaiting explicit recovery](../operator/nodes.md#qualification-awaiting-explicit-recovery).
+
+### AgentsCloudFleetHostStackUnsanctioned
+
+Nodes report a host stack (kernel, microcode, Firecracker or jailer pins)
+that differs from the sanctioned baseline, or one that could not be verified.
+While it lasts, RAM-checkpoint resumes and new suspensions on those nodes are
+refused with `host_stack_changed` or `host_stack_unverified`. Nothing deletes
+or alters a checkpoint.
+
+1. `vmctl user node-maintenance-plan --node ID` shows the changed fields, the
+   held machines and the choices (restore, drain, cold restart, re-qualify).
+2. Follow [recovering after an unsanctioned upgrade](host-stack-upgrades.md#recovering-after-an-unsanctioned-upgrade).
+   For planned upgrades, use [doing a host package upgrade safely](host-stack-upgrades.md#doing-a-host-package-upgrade-safely).
+
+## Checkpoints and holds
+
+### AgentsCloudCheckpointResumeFailed
+
+`AgentsCloudCheckpointResumeFailed` (control plane: typed causes recorded in
+the last hour, CKP-12) and `AgentsCloudNodeCheckpointResumeFailed` (node: a
+failed `checkpoint_resume` helper call, for example `helper probe rejected`)
+use these steps. A failed resume keeps the checkpoint and its holds; nothing
+retries it automatically.
+
+1. Read the typed cause (stage, class, errno, bounded message) in the control
+   plane's `checkpoint_resume_failures` record, the node journal's
+   `checkpoint_resume_failure_cause` event and the helper journal's
+   `checkpoint_resume_failure` event
+   ([node journal and control-plane record](checkpoint-resume-diagnostics.md#node-journal-and-control-plane-record)).
+2. Preserve the evidence, including the guest console tail
+   ([guest console tail](checkpoint-resume-diagnostics.md#guest-console-tail)),
+   before any recovery ([after a failure](checkpoint-resume-diagnostics.md#after-a-failure)).
+3. If the cause is a host-stack refusal, see
+   [AgentsCloudFleetHostStackUnsanctioned](#agentscloudfleethoststackunsanctioned).
+
+### AgentsCloudMachinesNeedRecovery
+
+Machines are `recovery_required` or `resume_refused`. They wait for an
+explicit, typed operator recovery. `resume_refused` follows a prelaunch
+refusal probe or a resume the helper refused.
+
+1. Read the machine's operation history and the resume failure cause
+   ([AgentsCloudCheckpointResumeFailed](#agentscloudcheckpointresumefailed)).
+2. Use the maintenance plan for the node
+   ([maintenance plan](../operator/upgrade.md#maintenance-plan)); it lists the
+   recovery choices the product offers for each held machine.
+
+### AgentsCloudCheckpointRetirementStuck
+
+An admitted checkpoint resume retirement has been unsettled (neither
+completed nor refused) for over an hour
+([CKP-103](../security/findings-register.md#ckp-103)). The attempt's copy
+budget and the checkpoint reservation stay charged, and a second retirement,
+collect, reboot retirement and reboot collection all refuse until it
+settles. A typed refusal (#674,
+[design](../checkpoint-resume-retirement-refusal.md)) settles it: the
+checkpoint returns to `resuming`, the retirement no longer counts here, and a
+corrected retirement can be admitted.
+
+1. Read the node and helper journals for the retirement operation. A typed
+   permanent mismatch (`historical_policy_mismatch`,
+   `expected_ownership_mismatch`, `active_session`) on a helper and node that
+   support refusal settles by itself within a delivery cycle; if it does
+   not, check that the node delivers the refusal
+   ([retirement refusal](../checkpoint-resume-retirement-refusal.md)).
+2. A retirement that already has an execution row, or whose preparation
+   fails permanently without a typed reason (missing or unaudited policy,
+   version 2 provenance capture, compatibility change, network residue),
+   still has no product exit. Do not edit the database. Record the evidence
+   and escalate: the only exit is the installation teardown (CKP-103
+   remainder); silence the alert with an expiry once escalated.
+
+### AgentsCloudRevokedNodeHoldsCharged
+
+Checkpoint reservations or retry resume copies (attempts that charged an
+additional copy) remain on revoked nodes
+([CKP-104](../security/findings-register.md#ckp-104)). A node revoked after
+its typed workload teardown has none, so revoking on purpose in the
+documented order does not fire this alert. Every checkpoint
+release needs a receipt from the node, and a revoked node can send none, so
+these holds stay charged to their projects.
+
+1. The documented order avoids this for a live node: do the typed workload
+   teardown **before** revoking
+   ([revocation](../operator/nodes.md#revocation),
+   [uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)).
+2. For a node already revoked (or one that died first), there is no
+   control-plane-only release today. Record the counts
+   (`agents_cloud_storage_holds_revoked_node_disk_mib`) and escalate; the
+   release needs a human decision (CKP-104). The alert keeps firing until the
+   holds settle (today only by installation teardown); silence it with an
+   expiry once escalated.
+
+### AgentsCloudCapacityDiskNearlyFull
+
+Over 90 % of the allocatable disk of non-revoked, non-maintenance nodes is
+reserved. Admission will soon refuse new machines, snapshots and
+checkpoints. Reserved capacity on maintenance or revoked nodes still counts,
+so reserved can exceed allocatable.
+
+1. Break it down by hold kind: `agents_cloud_storage_holds_disk_mib`. A kind
+   that only grows is a leak to investigate
+   ([observability](../observability.md#control-plane)).
+2. Check for holds that cannot drain:
+   [AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged),
+   [AgentsCloudCheckpointRetirementStuck](#agentscloudcheckpointretirementstuck).
+3. Add capacity or ask projects to delete checkpoints, snapshots and
+   machines they no longer need.
+
+### AgentsCloudNodeFilesystemLow
+
+`AgentsCloudNodeFilesystemLow` (under 10 % free), `AgentsCloudNodeFilesystemCritical`
+(under 5 %) and `AgentsCloudNodeFilesystemInodesLow` (under 10,000 inodes)
+cover the node volumes in `agents_cloud_node_filesystem_*` (`state` and the
+helper roots configured in `metrics_filesystems`, such as the XFS checkpoint
+and runtime roots). Reflink clones, checkpoints and snapshots write there; a
+full volume makes them fail.
+
+1. Identify the volume from the `volume` label.
+2. Cordon or drain the node so no new work lands on it
+   ([cordon](../operator/nodes.md#cordon)).
+3. Free space only through typed product operations (delete checkpoints,
+   snapshots, machines). Never delete files under the helper or agent state
+   directories by hand: they are inputs to typed recovery
+   ([incident basics](../operator/diagnostics.md#incident-basics)).
+
+### AgentsCloudNodeOOMKill
+
+The kernel OOM-killed a process in the helper cgroup (helper, jailer or VMM)
+or elsewhere on the host. A killed VMM ends its machine's runtime without a
+helper stop receipt.
+
+1. Compare `agents_cloud_node_helper_cgroup_memory_bytes` with the host's
+   memory and the node capacity spec; the spec may promise more memory than
+   the host has.
+2. Find the killed process in the kernel log (`journalctl -k`). Reconcile the
+   affected machines through the normal lifecycle; do not assume a runtime
+   stopped until the node reports it.
+
+### AgentsCloudNodeWorkerErrors
+
+A node worker (`publication`, `checkpoint`, `exec`, a relay, a reconciler)
+has more than five incomplete iterations per 15 minutes for 15 minutes. Read
+the node journal for that worker; errors are typed lines without payloads.
+For `worker="publication"`, also see
+[AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+
+## Publications
+
+### AgentsCloudPublicationTombstonesStranded
+
+Live, uncollected publication tombstones past grace that the collection
+hand-out will not give their collector. Follow
+[stranded tombstones](../operator/publications.md#stranded-tombstones) for the
+reason in the `reason` label: reassign the collection for a revoked or lost
+collector, or fix the collector's backend file.
+
+### AgentsCloudPublicationCancellationsRefused
+
+A node refused to journal a cancellation because its publication journal is
+full (`node_journal_full`). The publication stays `canceling` with its holds.
+Follow [a cancellation the node cannot journal](../operator/publications.md#a-cancellation-the-node-cannot-journal)
+and, on the node,
+[AgentsCloudNodePublicationJournal](#agentscloudnodepublicationjournal).
+
+### AgentsCloudNodePublicationJournal
+
+`AgentsCloudNodePublicationJournalRetireRefused` (the control plane refused
+to retire records for an hour) and `AgentsCloudNodePublicationJournalNearFull`
+(over 900 of 1,024 records) mean the node journal cannot shrink. Follow
+[node publication journal retention](../operator/publications.md#node-publication-journal-retention).
+A refusal after a control-plane backup restore usually means the restored
+database lost the publication's settled state.

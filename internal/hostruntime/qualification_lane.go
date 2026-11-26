@@ -231,6 +231,14 @@ func (f *PersistentFleet) runQualification(ctx context.Context, id string, polic
 	} else {
 		events = append(events, lane.retention.record(retentionHistory, nil, true))
 	}
+	// The tenant network prune (tenant_network_retention_linux.go) runs after
+	// the history prune released the lane and pool locks. It reads no
+	// qualification record, so it runs whatever the other prunes did.
+	pool, tenantErr := f.pruneTenantNetworkHistoryLocked(ctx)
+	events = append(events, lane.retention.record(retentionTenantNetwork, tenantErr, false), lane.retention.observePool(pool.Occupancy))
+	if pruneErr == nil {
+		pruneErr = tenantErr
+	}
 	report := lane.retention.report
 	probeRetryReport := lane.probeRetryReport
 	lane.done = make(chan struct{})
