@@ -349,7 +349,7 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("pg_restore")
-	if _, _, err = runTool(ctx, t.restore, []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + conn.database, filepath.Join(v.Dir, dumpFile)}, conn.environment(), o.Timeout); err != nil {
+	if _, _, err = runTool(ctx, t.restore, pgRestoreArgs(conn.database, filepath.Join(v.Dir, dumpFile)), conn.environment(), o.Timeout); err != nil {
 		return failed("pg_restore", "pg_restore failed")
 	}
 
@@ -412,4 +412,10 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 		return r, refuse("receipt", err.Error())
 	}
 	return r, nil
+}
+
+// pgRestoreArgs is the one pg_restore invocation, shared by Restore and the
+// restore check so the check proves what a real restore would do.
+func pgRestoreArgs(database, dump string) []string {
+	return []string{"--exit-on-error", "--single-transaction", "--no-owner", "--no-privileges", "--no-password", "--dbname=" + database, dump}
 }

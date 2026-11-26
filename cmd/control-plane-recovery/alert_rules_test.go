@@ -1,0 +1,55 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/ccycv/agents-cloud/internal/cprecovery"
+	"github.com/ccycv/agents-cloud/internal/metrics"
+	"github.com/ccycv/agents-cloud/internal/metrics/rulecheck"
+)
+
+// The backup alert rules may reference only the gauges the scheduled job
+// writes to its textfile, so a renamed gauge fails here instead of silently
+// disabling a backup alert (OPS-03, OPS-04). The exposition is rendered from
+// a failed run's status, which still writes every family.
+func TestBackupAlertRules(t *testing.T) {
+	now := time.Now().UTC()
+	st := cprecovery.ScheduleStatus{StartedAt: now, FinishedAt: now.Add(time.Minute), Success: false, FailedStage: "verify_restore",
+		Offsite: cprecovery.OffsiteStatus{Configured: true, Result: "skipped"}, Retention: cprecovery.RetentionStatus{MaxBytes: 1 << 30}}
+	r := cprecovery.BackupMetrics(st)
+	if r.Refused() != 0 {
+		t.Fatal("backup metrics refused a series")
+	}
+	text, err := cprecovery.BackupTextfile(st)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The rules may name only what the textfile carries.
+	var families []metrics.FamilyInfo
+	for _, f := range r.Families() {
+		if strings.HasPrefix(f.Name, cprecovery.BackupMetricPrefix) {
+			families = append(families, f)
+		}
+	}
+	if bytes.Contains(text, []byte("agents_cloud_metrics_series")) {
+		t.Fatal("textfile carries the registry's own families")
+	}
+	n, problems, err := rulecheck.CheckFile("../../packaging/prometheus/backup-alerts.yml", families, rulecheck.Options{Component: "control-plane-backup", Job: "node", RepoRoot: "../..", Exposition: text})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 6 {
+		t.Fatalf("parsed %d backup alert rules, want 6", n)
+	}
+	for _, p := range problems {
+		t.Error(p)
+	}
+	// Every gauge the job writes is alerted on or documented as context; a
+	// new gauge must be added here deliberately.
+	if got := len(families); got != 12 {
+		t.Fatalf("backup textfile has %d families, want 12", got)
+	}
+}

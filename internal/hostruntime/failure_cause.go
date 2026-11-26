@@ -52,7 +52,7 @@ func (c FailureCause) Valid() bool {
 	if c.Version != FailureCauseVersion {
 		return false
 	}
-	if !resumeDiagnosticStages[c.Stage] && c.Stage != "unknown" && c.Stage != "response_validation" {
+	if !resumeDiagnosticStages[c.Stage] && !transitionResumeStages[c.Stage] && c.Stage != "unknown" && c.Stage != "response_validation" {
 		return false
 	}
 	if !resumeDiagnosticClasses[c.Class] && c.Class != "invalid_result" {
@@ -93,7 +93,47 @@ func CheckpointResumeFailureCause(err error) FailureCause {
 		return FailureCause{Version: FailureCauseVersion, Stage: "response_validation", Class: "invalid_result"}
 	}
 	stage, class, probe := CheckpointResumeDiagnostic(err)
-	c := FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Probe: probe}
+	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Probe: probe})
+}
+
+// TransitionResumeFailureCause projects a failed transition resume
+// preparation or launch onto a FailureCause (CKP-12). It is
+// CheckpointResumeFailureCause with the transition-only stages also named:
+// the launch shares the ordinary runtime boot stages, and the steps before
+// the boot are tagged with transitionResumeStages. err == nil with an
+// invalid result is the helper's response_validation case.
+func TransitionResumeFailureCause(err error) FailureCause {
+	if err == nil {
+		return FailureCause{Version: FailureCauseVersion, Stage: "response_validation", Class: "invalid_result"}
+	}
+	stage, class, probe := CheckpointResumeDiagnostic(err)
+	var failure *CheckpointResumeFailure
+	if stage == "unknown" && errors.As(err, &failure) && failure != nil && transitionResumeStages[failure.Stage] {
+		stage = failure.Stage
+	}
+	return failureCauseDetails(err, FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Probe: probe})
+}
+
+// TransitionRefusalCause is the cause of a transition request the helper
+// refuses before its manager runs (stale node generation, invalid
+// authority). stage must be a transition stage, class a fixed class and
+// detail a host source constant; any other value yields an invalid cause,
+// which is never sent.
+func TransitionRefusalCause(stage, class, detail string) FailureCause {
+	c := FailureCause{Version: FailureCauseVersion, Stage: stage, Class: class, Message: detail}
+	if !transitionResumeStages[stage] || !c.Valid() {
+		return FailureCause{}
+	}
+	return c
+}
+
+// TransitionOnlyStage reports whether stage is named only by transition
+// resume causes; an ordinary resume report never carries one.
+func TransitionOnlyStage(stage string) bool { return transitionResumeStages[stage] }
+
+// failureCauseDetails adds the errno and the host-authored message details
+// found in err's chain to c.
+func failureCauseDetails(err error, c FailureCause) FailureCause {
 	var details []string
 	add := func(d string) {
 		if d == "" || len(d) > MaxFailureCauseMessage || !failureMessagePattern.MatchString(d) {

@@ -143,6 +143,7 @@ var authzNodeReceipts = map[string]string{
 	"transition-cleanup-result":                 "the cleanup receipt",
 	"transition-collect-result":                 "the collection receipt",
 	"transition-observation-result":             "the ownership observation, under a CP-signed launch grant",
+	"transition-resume-failure":                 "a typed failure report of the transition's own resume attempt",
 	"resume-retirement-execution":               "the resume retirement's execution",
 	"resume-retirement-result":                  "the resume retirement's receipt",
 	"resume-retirement-refusal":                 "a helper refusal of the resume retirement",
@@ -291,10 +292,13 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/checkpoints/resume-complete", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "resume-result"},
 	{Path: "/v1/nodes/checkpoints/refusal-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/refusal-observed", Body: `{receipt}`, Resource: "resume-retirement", Receipt: "refusal-result"},
-	// A valid report naming the victim's checkpoint and a fresh attempt: the
-	// victim reaches the attempt lookup (409), the other node is refused at
-	// checkpointNode exactly like an unknown checkpoint (#663 review).
-	{Path: "/v1/nodes/checkpoints/resume-failure", Body: `{"version":1,"checkpoint_id":"{id}","operation_id":"{key}","command_sha256":"{sha}","cause":{"version":1,"stage":"unknown","class":"unknown"}}`, Resource: "checkpoint"},
+	// A valid transition report of the victim transition's own resume
+	// attempt (CKP-12 remainder): the victim's node records it (200), the
+	// other node is refused at checkpointNode exactly like the same report
+	// sent before the fixture seeds the checkpoint (403). The ordinary
+	// report takes the same checkpointNode binding first
+	// (TestCheckpointResumeFailureCauseRecord covers it on PostgreSQL).
+	{Path: "/v1/nodes/checkpoints/resume-failure", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "transition-resume-failure"},
 	{Path: "/v1/nodes/checkpoints/recovery-probe", Body: bodyOp, Resource: "transition-resume"},
 	{Path: "/v1/nodes/checkpoints/recovery-observed", Body: `{receipt}`, Resource: "transition-checkpoint", Receipt: "recovery-observation"},
 	{Path: "/v1/nodes/checkpoints/transition-preparation-accept", Body: `{"preparation_id":"{id}","evidence_sha256":"{sha}"}`, Resource: "transition-preparation"},

@@ -39,6 +39,8 @@ type packagedFile struct{ Source, Path string }
 // ordinary signed-manifest entries; installing them is an explicit operator step.
 var packaged = []packagedFile{
 	{"packaging/systemd/agents-cloud-control-plane.service", "share/systemd/agents-cloud-control-plane.service"},
+	{"packaging/systemd/agents-cloud-control-plane-backup.service", "share/systemd/agents-cloud-control-plane-backup.service"},
+	{"packaging/systemd/agents-cloud-control-plane-backup.timer", "share/systemd/agents-cloud-control-plane-backup.timer"},
 	{"packaging/sysusers.d/agents-cloud-control-plane.conf", "share/sysusers.d/agents-cloud-control-plane.conf"},
 }
 
