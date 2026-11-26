@@ -133,8 +133,13 @@ func TestBuildRefusesInvalidCompatDeclaration(t *testing.T) {
 	for name, path := range map[string]string{"absolute": "/etc/compat.json", "parent": "../compat.json", "unclean": "release//compat.json", "missing": "release/absent.json"} {
 		t.Run("path_"+name, func(t *testing.T) {
 			o, run := compatOptions(t, fixtureDeclaration)
-			if name == "parent" {
+			// Each refused path names a readable, valid declaration, so the refusal
+			// is the path rule and not a missing file.
+			switch name {
+			case "parent":
 				writeTree(t, filepath.Dir(o.Repository), map[string]string{"compat.json": fixtureDeclaration})
+			case "absolute":
+				writeTree(t, o.Repository, map[string]string{"etc/compat.json": fixtureDeclaration})
 			}
 			o.Compat = path
 			if _, e := build(context.Background(), o, run); e == nil {

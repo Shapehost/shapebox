@@ -34,6 +34,14 @@ import (
 // generation, and the grant carries the create command's generation. A template keeps
 // naming its one policy, so after the helper change template A places nothing and a
 // template naming B is needed.
+//
+// Mutation found each refusal held by more than one predicate. After a boot change the
+// restart is refused only by the whole-struct generation rule (restart_generation.go),
+// and the snapshot by two generation-bound selects (snapshot.go: snapshotNodeReady and
+// the qualified-profile read). After a helper change the restart is refused by the
+// template policy's artifact equality in three places (restart.go, the runtime-profile
+// capability read, and so before the generation rule is reached) as well as by the
+// generation rule; any one of the four alone keeps the refusal.
 func TestUpgradeFactStoppedMachineAcrossHelperOrBootChange(t *testing.T) {
 	for _, kind := range []string{"same", "helper", "boot"} {
 		for _, action := range []string{"start", "snapshot", "delete", "create"} {
