@@ -20,7 +20,7 @@ import (
 func storeCollectTransition(t *testing.T, m *PersistentManager, r TransitionResumeResult, refs []checkpoint.ResumeRetirementDisposalReference) checkpoint.TransitionOwnership {
 	t.Helper()
 	ctx := context.Background()
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openTestOwnedCheckpointStore()
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -113,7 +113,7 @@ func (m *PersistentManager) executeTransitionDeadLocked(ctx context.Context, e T
 	if err = drain(commit, m.p, prepared, launched); err != nil {
 		return zero, err
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return zero, err
 	}

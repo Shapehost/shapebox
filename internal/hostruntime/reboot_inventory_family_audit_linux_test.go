@@ -25,6 +25,7 @@ var rebootInventoryOwnerFamilyAudit = map[string]string{
 	"persistent-checkpoints":        "",
 	"persistent-disks":              "",
 	persistentShutdownFamily:        "",
+	tenantNetworkReleasedFamily:     "",
 	persistentRecoveryFamily:        "",
 	"checkpoint-artifacts":          "",
 	"checkpoint-captures":           "",

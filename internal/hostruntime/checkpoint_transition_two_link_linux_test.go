@@ -176,7 +176,7 @@ func TestTwoTransitionChainProjectionSettlesOnlyWithBothSuccessors(t *testing.T)
 		if stage := resumeStage(err); stage != "backend_start" {
 			t.Fatalf("second successor resume stopped at %s: %v", stage, err)
 		}
-		store, err := checkpoint.Open(filepath.Join(c.m.p.Workspace, "checkpoint-artifacts"))
+		store, err := checkpoint.OpenReader(filepath.Join(c.m.p.Workspace, "checkpoint-artifacts"))
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -85,7 +85,7 @@ func readTransitionCollectionLocked(root int, id, pin string) (TransitionCollect
 	}
 	return r, true, nil
 }
-func (s *Store) ReadTransitionCollectionMetadata(ctx context.Context, id, pin string) (TransitionCollectionReceipt, bool, error) {
+func (s *Reader) ReadTransitionCollectionMetadata(ctx context.Context, id, pin string) (TransitionCollectionReceipt, bool, error) {
 	var r TransitionCollectionReceipt
 	found := false
 	e := s.withLocked(ctx, func(fd int) error { var e error; r, found, e = readTransitionCollectionLocked(fd, id, pin); return e })
@@ -97,7 +97,7 @@ func (s *Store) CollectTransition(ctx context.Context, id, pin, ownerSHA string)
 
 func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string, hook func(string) error) (TransitionCollectionReceipt, error) {
 	var result TransitionCollectionReceipt
-	e := s.withLocked(ctx, func(root int) error {
+	e := s.withOwned(ctx, func(root int) error {
 		if !storeID.MatchString(id) || !storeHash.MatchString(pin) || !storeHash.MatchString(ownerSHA) {
 			return ErrInvalid
 		}
@@ -272,7 +272,7 @@ func (s *Store) collectTransition(ctx context.Context, id, pin, ownerSHA string,
 
 // ReadTransitionOwnershipMetadata preserves accounting/fencing discovery during
 // partial collection or damaged payloads. It is never restore readiness proof.
-func (s *Store) ReadTransitionOwnershipMetadata(ctx context.Context, id, pin string) (Manifest, TransitionOwnership, error) {
+func (s *Reader) ReadTransitionOwnershipMetadata(ctx context.Context, id, pin string) (Manifest, TransitionOwnership, error) {
 	var m Manifest
 	var o TransitionOwnership
 	err := s.withLocked(ctx, func(root int) error {

@@ -58,7 +58,7 @@ func inventoryCollectConsumed(t *testing.T, q RecoveryInventoryRequest, target S
 	if wait := time.Until(successor.CompletedAt); wait > 0 {
 		time.Sleep(wait + time.Millisecond)
 	}
-	store, e := checkpoint.Open(filepath.Join(root, base, "checkpoint-artifacts"))
+	store, e := openTestOwnedCheckpointStore(filepath.Join(root, base, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

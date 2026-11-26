@@ -61,7 +61,7 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 		if decode(raw, &old) != nil || old.ValidateFor(c) != nil {
 			return zero, ErrProfileConflict
 		}
-		store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+		store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 		if err != nil {
 			return zero, err
 		}
@@ -163,11 +163,11 @@ func (m *PersistentManager) suspend(ctx context.Context, c SuspendCommand, obser
 	if !network.Equal(c.Network) {
 		return zero, ErrProfileConflict
 	}
-	artifactRoot, err := checkpointDirectory(m.p.Workspace, "checkpoint-artifacts")
+	_, err = checkpointDirectory(m.p.Workspace, "checkpoint-artifacts")
 	if err != nil {
 		return zero, err
 	}
-	store, err := checkpoint.Open(artifactRoot)
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return zero, err
 	}
@@ -335,7 +335,7 @@ func (m *PersistentManager) resume(ctx context.Context, c ResumeCommand, observe
 	}
 	stage = "manager_store"
 	artifactRoot := filepath.Join(m.p.Workspace, "checkpoint-artifacts")
-	store, err := checkpoint.Open(artifactRoot)
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return zero, err
 	}

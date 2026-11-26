@@ -77,7 +77,7 @@ func (m *PersistentManager) CleanupTransitionCheckpoint(ctx context.Context, c T
 	} else if err = writeExclusive(dir, "intent.json", c); err != nil {
 		return z, err
 	}
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := m.openOwnedCheckpointStore()
 	if e != nil {
 		return z, e
 	}

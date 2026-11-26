@@ -45,7 +45,7 @@ func TestTransitionFullCleanupCollectsAndReplaysExactLineage(t *testing.T) {
 	if err != nil || snapshotHash(replay) != snapshotHash(result) {
 		t.Fatal("cleanup replay", err)
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestTransitionFullCleanupRefusesChangedScopeBeforeDeletion(t *testing.T) {
 	if _, err := m.CleanupTransitionCheckpoint(context.Background(), c); err == nil {
 		t.Fatal("historical authority accepted for current cleanup")
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		t.Fatal(err)
 	}

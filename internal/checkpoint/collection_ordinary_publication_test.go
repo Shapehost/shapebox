@@ -29,7 +29,7 @@ func TestOrdinaryTerminalPublicationProcessDeath(t *testing.T) {
 		if json.Unmarshal(raw, &fixture) != nil {
 			t.Fatal("fixture")
 		}
-		s, err := Open(fixture.Root)
+		s, err := Open(fixture.Root, testOwner())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -71,7 +71,7 @@ func TestOrdinaryTerminalPublicationProcessDeath(t *testing.T) {
 						t.Fatal("staged receipt", err)
 					}
 				}
-				s, err = Open(root)
+				s, err = Open(root, testOwner())
 				if err != nil {
 					t.Fatal(err)
 				}

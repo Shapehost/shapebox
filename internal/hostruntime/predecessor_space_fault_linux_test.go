@@ -431,7 +431,7 @@ func TestG4FleetResumeUnderOwnerQuotaIsClaimedNeverLaunched(t *testing.T) {
 		t.Fatalf("faulted resume: stage %q, calls %d: %v", stageOf(e), calls, e)
 	}
 	// Claimed, never launched: the ownership claim and the intent, nothing else.
-	store, e := checkpoint.Open(filepath.Join(owner, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(owner, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}

@@ -107,7 +107,7 @@ func newMultiGenerationRoot(t *testing.T) multiGenerationRoot {
 	workspace := filepath.Join(root, "fleet", owner)
 	retired := f.retired
 	manifest := retired.Command.Resume.Manifest
-	store, e := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, e := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -272,12 +272,12 @@ func newMultiGenerationRoot(t *testing.T) multiGenerationRoot {
 	if !successor.ValidFor(next) {
 		t.Fatal("invalid successor")
 	}
-	store, e = checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	ownedStore, e := m.openTestOwnedCheckpointStore() // borrows the runtime manager's owner lock
 	if e != nil {
 		t.Fatal(e)
 	}
-	owned, e := store.RecordTransitionExit(ctx, manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), exit)
-	store.Close()
+	owned, e := ownedStore.RecordTransitionExit(ctx, manifest.CheckpointID, r.Command.ManifestSHA256, r.Command.ResumeIdentity(), exit)
+	ownedStore.Close()
 	if e != nil {
 		t.Fatal("record transition exit", e)
 	}

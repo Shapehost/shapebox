@@ -192,7 +192,7 @@ COUNTER
 	if suspended.SourceExit.Runtime != sourceIdentity {
 		t.Fatal("source exit identity mismatch")
 	}
-	store, err := checkpoint.Open(filepath.Join(work, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(work, "checkpoint-artifacts"))
 	if err != nil {
 		fail(err)
 	}
