@@ -200,7 +200,7 @@ func run() error {
 		return errors.New("invalid HTTP configuration")
 	}
 	var previewServer *http.Server
-	var previewCert tls.Certificate
+	var previewPolicy previeworigin.Policy
 	if *previewEnabled {
 		if cfg.Preview == nil || executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
 			return errors.New("preview requires explicit isolated TLS configuration and node authority")
@@ -217,12 +217,9 @@ func run() error {
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
-		cert, e := loadPreviewTLS(*cfg.Preview, policy)
-		if e != nil {
-			return e
-		}
-		previewCert = cert
-		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: previewgateway.TLSConfig(policy, cert)}
+		previewPolicy = policy
+		// TLSConfig is set once the dashboard certificate is loaded.
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384}
 	}
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
@@ -242,6 +239,7 @@ func run() error {
 		server.TLSConfig.ClientAuth = tls.VerifyClientCertIfGiven
 	}
 	// Load certificates before opening a listener; never downgrade TLS on error.
+	var dashboardCert *tls.Certificate
 	if !cfg.DevLoopback {
 		key, err := config.ReadSecret(cfg.TLSKeyFile)
 		if err != nil {
@@ -261,12 +259,16 @@ func run() error {
 			return errors.New("TLS initialization failed")
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
-		if previewServer != nil {
-			if err := previewKeySeparate(previewCert, cert); err != nil {
-				return err
-			}
-		}
+		dashboardCert = &cert
 	}
+	var previewCerts *previewgateway.Certificates
+	if previewServer != nil {
+		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardCert, time.Now, os.Stderr); err != nil {
+			return err
+		}
+		previewServer.TLSConfig = previewgateway.TLSConfig(previewPolicy, previewCerts)
+	}
+	reportPreviewCertificate(os.Stderr, observability, previewCerts, time.Now())
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
 		return errors.New("listener initialization failed")
@@ -301,6 +303,12 @@ func run() error {
 		maintainExecPrivacy(ctx, machineStore, observability.observeLoop)
 	})
 	defer stopMaintenance()
+	if previewCerts != nil {
+		// The preview certificate is re-read every minute (SEC-74), also in
+		// historical recovery mode: it changes no state.
+		stopReload := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { previewCerts.Run(ctx, previewgateway.CertificateReloadInterval) })
+		defer stopReload()
+	}
 	if observability != nil {
 		// Read-only aggregate refresh also runs in historical recovery mode.
 		stopRefresh := startControlPlaneMaintenance(stopCtx, false, func(ctx context.Context) { observability.refresh(ctx, machineStore) })
@@ -430,21 +438,56 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, nodeVerif
 }
 
 // Both TLS configurations are loaded before either listener is opened.
-func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy) (tls.Certificate, error) {
-	var empty tls.Certificate
+// loadPreviewTLS is the startup load; the reload (SEC-74) runs the same
+// readPreviewTLS and checkPreviewTLS, so a renewed pair passes every check a
+// startup would apply.
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate) (tls.Certificate, error) {
+	raw, key, e := readPreviewTLS(p)
+	if e != nil {
+		return tls.Certificate{}, e
+	}
+	return checkPreviewTLS(p, policy, dashboard, raw, key)
+}
+
+// newPreviewCertificates loads the preview pair and reloads it through the
+// same read and check as startup (SEC-74).
+func newPreviewCertificates(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, now func() time.Time, log io.Writer) (*previewgateway.Certificates, error) {
+	return previewgateway.NewCertificates(func() ([]byte, []byte, error) { return readPreviewTLS(p) }, func(certPEM, key []byte) (tls.Certificate, error) {
+		return checkPreviewTLS(p, policy, dashboard, certPEM, key)
+	}, now, log)
+}
+
+// readPreviewTLS reads the protected key and the bounded certificate file.
+func readPreviewTLS(p config.PreviewConfig) (certPEM, key []byte, err error) {
 	key, e := config.ReadSecret(p.TLSKeyFile)
 	if e != nil {
-		return empty, errors.New("cannot read protected preview TLS key")
+		return nil, nil, errors.New("cannot read protected preview TLS key")
 	}
-	f, e := os.Open(p.TLSCertFile)
+	// O_NONBLOCK and a regular-file check on the opened descriptor: a FIFO
+	// or device at the path must not block the read. At startup that hung
+	// before the listener opened; on reload it would wedge the reload loop
+	// silently, with reload_failing still 0, and hold up shutdown (SEC-74).
+	f, e := os.OpenFile(p.TLSCertFile, os.O_RDONLY|syscall.O_NONBLOCK, 0)
 	if e != nil {
-		return empty, errors.New("cannot read preview TLS certificate")
+		return nil, nil, errors.New("cannot read preview TLS certificate")
 	}
 	defer f.Close()
+	if st, e := f.Stat(); e != nil || !st.Mode().IsRegular() {
+		return nil, nil, errors.New("cannot read preview TLS certificate")
+	}
 	raw, e := io.ReadAll(io.LimitReader(f, 65537))
 	if e != nil || len(raw) > 65536 {
-		return empty, errors.New("invalid preview TLS certificate")
+		return nil, nil, errors.New("invalid preview TLS certificate")
 	}
+	return raw, key, nil
+}
+
+// checkPreviewTLS applies every preview certificate check: the key matches
+// the certificate, the certificate carries the route wildcard, it does not
+// reach the dashboard's site, and its key is not the dashboard's (SEC-08).
+// dashboard is the dashboard's certificate, nil when none.
+func checkPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboard *tls.Certificate, raw, key []byte) (tls.Certificate, error) {
+	var empty tls.Certificate
 	cert, e := tls.X509KeyPair(raw, key)
 	if e != nil {
 		return empty, errors.New("preview TLS initialization failed")
@@ -471,6 +514,14 @@ func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy) (tls.Ce
 	if policy.CheckCertificateNames(leaf.DNSNames, leaf.VerifyHostname) != nil {
 		return empty, errors.New("preview certificate also covers the dashboard site")
 	}
+	// Configuration refuses the dashboard's key path; the files behind the
+	// preview paths can change on reload, so the key itself must differ too.
+	if dashboard != nil {
+		if e := previewKeySeparate(cert, *dashboard); e != nil {
+			return empty, e
+		}
+	}
+	cert.Leaf = leaf
 	return cert, nil
 }
 
