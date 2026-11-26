@@ -156,9 +156,6 @@ func run() error {
 		executionKeyID = executionSigner.KeyID()
 	}
 	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID)
-	for _, w := range authorityWarnings(authority, time.Now()) {
-		fmt.Fprintln(os.Stderr, w)
-	}
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	defer cancelRelay()
 	var broker *terminalrelay.Broker
@@ -228,9 +225,9 @@ func run() error {
 		if observability, err = newControlPlaneMetrics(); err != nil {
 			return errors.New("metrics initialization failed")
 		}
-		observability.authority.set(authority)
 		handler = observability.http.Wrap(handler)
 	}
+	reportAuthority(os.Stderr, observability, authority, time.Now())
 	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {

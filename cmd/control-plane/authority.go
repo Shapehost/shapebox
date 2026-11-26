@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"io"
 	"math"
 	"sync/atomic"
 	"time"
@@ -136,4 +137,15 @@ func authorityWarnings(s authorityState, now time.Time) []string {
 		out = append(out, fmt.Sprintf("Warning: node CA %s expires in %d days (not after %s); node certificate issuance stops one hour before; see docs/runbooks/alerts.md#agentscloudnodecaexpiring", idPrefix(s.nodeCAHash), int(remaining/(24*time.Hour)), notAfter))
 	}
 	return out
+}
+
+// reportAuthority logs the startup warnings for the loaded material and, when
+// metrics are enabled, exports it. The warnings do not depend on metrics.
+func reportAuthority(w io.Writer, m *controlPlaneMetrics, s authorityState, now time.Time) {
+	for _, line := range authorityWarnings(s, now) {
+		fmt.Fprintln(w, line)
+	}
+	if m != nil {
+		m.authority.set(s)
+	}
 }
