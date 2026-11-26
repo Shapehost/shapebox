@@ -50,6 +50,9 @@ func (f abortedCheckpointInventory) checkpointFile(name string) string {
 // resume compatibility for the integrity refusal.
 func newAbortedCheckpointInventory(t *testing.T, damage string, routed bool) abortedCheckpointInventory {
 	t.Helper()
+	// A refusal probe binds the control-plane machine command digest.
+	inventoryFixtureMachineCommandSHA256 = strings.Repeat("9", 64)
+	t.Cleanup(func() { inventoryFixtureMachineCommandSHA256 = "" })
 	q, _, claimed, _, _ := inventoryCheckpointFixtureClaim(t, nil, false, false)
 	resume := claimed.Command
 	root := q.FleetProfile.Workspace
@@ -139,7 +142,7 @@ func inventoryTree(t *testing.T, root string) map[string]inventoryTreeEntry {
 	return out
 }
 
-func requireInventoryRefusal(t *testing.T, q RecoveryInventoryRequest, reason string) {
+func requireAbortInventoryRefusal(t *testing.T, q RecoveryInventoryRequest, reason string) {
 	t.Helper()
 	_, e := InspectRecoveryInventory(context.Background(), q)
 	var refusal *RecoveryInventoryRefusal
@@ -412,7 +415,7 @@ func TestRebootInventoryRefusesTamperedCheckpointAbort(t *testing.T) {
 				t.Fatal("unmodified fixture refused", e)
 			}
 			c.change(t, f)
-			requireInventoryRefusal(t, f.q, c.reason)
+			requireAbortInventoryRefusal(t, f.q, c.reason)
 		})
 	}
 }
@@ -458,7 +461,7 @@ func TestRebootInventoryRefusesColdRecoveryAndFenceUnderQ6(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			before := inventoryTree(t, f.q.Root.AllowedParent.Path)
 			c.write(t, f)
-			requireInventoryRefusal(t, f.q, c.reason)
+			requireAbortInventoryRefusal(t, f.q, c.reason)
 			// Restore the exact accepted root for the next case.
 			for path := range inventoryTree(t, f.q.Root.AllowedParent.Path) {
 				if _, ok := before[path]; !ok {
