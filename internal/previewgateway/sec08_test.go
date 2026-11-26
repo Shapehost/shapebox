@@ -153,9 +153,15 @@ func TestSEC08TLSConfigRefusesNonRouteServerNames(t *testing.T) {
 		t.Fatal("route host handshake failed", serverErr, clientErr)
 	}
 	for _, name := range []string{"", "127.0.0.1", "preview.test", "control.test", "x." + host, strings.Repeat("f", 31) + ".preview.test", "guest.invalid"} {
-		serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13})
-		if clientErr == nil || !errors.Is(serverErr, ErrServerName) {
-			t.Fatalf("server name %q: server %v client %v", name, serverErr, clientErr)
+		// The certificate itself is never sent: certificate selection
+		// refuses, not only the later connection check.
+		presented := false
+		serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: name, InsecureSkipVerify: true, MinVersion: tls.VersionTLS13, VerifyPeerCertificate: func([][]byte, [][]*x509.Certificate) error {
+			presented = true
+			return nil
+		}})
+		if clientErr == nil || !errors.Is(serverErr, ErrServerName) || presented {
+			t.Fatalf("server name %q: server %v client %v presented %v", name, serverErr, clientErr, presented)
 		}
 	}
 	if serverErr, clientErr := handshake(t, config, &tls.Config{ServerName: host, InsecureSkipVerify: true, MaxVersion: tls.VersionTLS12}); serverErr == nil || clientErr == nil {

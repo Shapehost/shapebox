@@ -28,6 +28,11 @@ func TestSEC08PublicSuffixBaseAndNesting(t *testing.T) {
 	if got, e := p.RequestHost(host); e != nil || got != host {
 		t.Fatal(got, e)
 	}
+	// Nesting is by whole labels: a base that merely ends in the dashboard's
+	// letters is a different site.
+	if _, e := New("https://console.example.com", "https://ample.com"); e != nil {
+		t.Fatal("unrelated base with a shared ending refused", e)
+	}
 	plain, e := New("https://console.control.test", "https://apps.preview.test")
 	if e != nil || plain.BaseIsPublicSuffix() || (Policy{}).BaseIsPublicSuffix() {
 		t.Fatal("ordinary base reported as public suffix", e)
@@ -82,6 +87,7 @@ func TestSEC08CertificateNamesStayOutOfDashboardSite(t *testing.T) {
 	for _, names := range [][]string{
 		{"*.apps.preview.test", "console.control.test"},
 		{"*.apps.preview.test", "CONSOLE.control.test."},
+		{"*.apps.preview.test", "OTHER.CONTROL.TEST"},
 		{"*.control.test"},
 		{"other.control.test"},
 		{"control.test"},
@@ -119,6 +125,11 @@ func TestSEC08CertificateNamesStayOutOfDashboardSite(t *testing.T) {
 		}
 		if q.CheckCertificateNames([]string{"*." + base, "other." + parent}, never) == nil {
 			t.Fatal("dashboard sibling accepted", base)
+		}
+		// A public-suffix base under the dashboard host itself is its own
+		// site, so only the nesting rule refuses it.
+		if _, e := New("https://"+parent, "https://"+base); !errors.Is(e, ErrInvalid) {
+			t.Fatal("public-suffix base under the dashboard host accepted", base)
 		}
 		return
 	}
