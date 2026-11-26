@@ -9,24 +9,26 @@ evaluation_interval: 30s
 tests:
   # Healthy: a daily run that succeeds, a fresh snapshot, storage under its
   # bound, no off-site hook. Nothing fires just before the next run is due.
-  - interval: 1h
+  # Series are sampled every minute: a gap longer than the 5m lookback would
+  # reset every "for" hold.
+  - interval: 1m
     input_series:
       - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x23 86400x23'
+        values: '0x1439 86400x1439'
       - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x23 86400x23'
+        values: '0x1439 86400x1439'
       - series: 'agents_cloud_backup_last_run_success{job="node",instance="cp"}'
-        values: '1x47'
+        values: '1x2879'
       - series: 'agents_cloud_backup_retention_incomplete{job="node",instance="cp"}'
-        values: '0x47'
+        values: '0x2879'
       - series: 'agents_cloud_backup_stored_bytes{job="node",instance="cp"}'
-        values: '5000000000x47'
+        values: '5000000000x2879'
       - series: 'agents_cloud_backup_max_stored_bytes{job="node",instance="cp"}'
-        values: '10000000000x47'
+        values: '10000000000x2879'
       - series: 'agents_cloud_backup_offsite_configured{job="node",instance="cp"}'
-        values: '0x47'
+        values: '0x2879'
       - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x47'
+        values: '0x2879'
     alert_rule_test:
       - eval_time: 47h
         alertname: AgentsCloudBackupStatusMissing
@@ -92,12 +94,12 @@ tests:
 
   # The timer stopped after the run at time 0: no new run and no newer
   # snapshot. Quiet at 26 h, firing at 27 h.
-  - interval: 1h
+  - interval: 1m
     input_series:
       - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x30'
+        values: '0x1800'
       - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x30'
+        values: '0x1800'
     alert_rule_test:
       - eval_time: 26h
         alertname: AgentsCloudBackupNotRunning
@@ -132,12 +134,12 @@ tests:
 
   # Runs keep happening but every one fails: the run is fresh, the newest
   # verified snapshot is not, so only Stale (and Failed) fire.
-  - interval: 1h
+  - interval: 1m
     input_series:
       - series: 'agents_cloud_backup_last_run_timestamp_seconds{job="node",instance="cp"}'
-        values: '0+3600x30'
+        values: '0+60x1800'
       - series: 'agents_cloud_backup_last_verified_snapshot_timestamp_seconds{job="node",instance="cp"}'
-        values: '0x30'
+        values: '0x1800'
     alert_rule_test:
       - eval_time: 27h
         alertname: AgentsCloudBackupNotRunning
@@ -198,16 +200,16 @@ tests:
 
   # Off-site: quiet when no hook is configured, firing when one is and it
   # has never succeeded.
-  - interval: 1h
+  - interval: 1m
     input_series:
       - series: 'agents_cloud_backup_offsite_configured{job="node",instance="none"}'
-        values: '0x30'
+        values: '0x1800'
       - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="none"}'
-        values: '0x30'
+        values: '0x1800'
       - series: 'agents_cloud_backup_offsite_configured{job="node",instance="hook"}'
-        values: '1x30'
+        values: '1x1800'
       - series: 'agents_cloud_backup_offsite_last_success_timestamp_seconds{job="node",instance="hook"}'
-        values: '0x30'
+        values: '0x1800'
     alert_rule_test:
       - eval_time: 26h
         alertname: AgentsCloudBackupOffsiteStale

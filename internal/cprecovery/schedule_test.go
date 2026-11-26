@@ -1,10 +1,13 @@
 package cprecovery
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/binary"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -155,6 +158,11 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 		if strings.Join(names(actions), ",") != strings.Join(want, ",") || !st.OverBound {
 			t.Fatal(names(actions), st)
 		}
+		run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 2}}}
+		got := run.prune(false)
+		if len(got.Deleted) != 1 || got.Deleted[0].Reason != "failed_attempt_cap" || got.Verified != 4 {
+			t.Fatalf("failed-run prune %+v", got)
+		}
 	})
 	// Property: for random policies and entry sets the plan never names the
 	// newest verified entry or a foreign one, and never deletes a verified
@@ -263,6 +271,111 @@ func TestDamagedRecordIsNotVerified(t *testing.T) {
 	entries, _ := scanEntries(root)
 	if len(entries) != 1 || entries[0].Verified || entries[0].Foreign {
 		t.Fatalf("%+v", entries)
+	}
+}
+
+func TestRecordMustDescribeItsEntry(t *testing.T) {
+	cases := map[string]func(*BackupRecord){
+		"other entry's record": func(r *BackupRecord) { r.Name = "cp-20000101T000000Z" },
+		"wrong format":         func(r *BackupRecord) { r.Format = "agents-cloud-control-plane-backup-verification-v0" },
+		"no snapshot":          func(r *BackupRecord) { r.SnapshotAt = time.Time{} },
+		"no files":             func(r *BackupRecord) { r.Files = map[string]FileDigest{} },
+		"unlisted file":        func(r *BackupRecord) { r.Files = map[string]FileDigest{manifestFile: {Bytes: 1}} },
+	}
+	t.Run("extra backup file beside the record", func(t *testing.T) {
+		root := privateDir(t)
+		e := fakeEntry(t, root, day0, day0, true, 1<<20)
+		writeSecret(t, filepath.Join(root, e.Name, dumpFile), []byte("PGDMP left behind"))
+		if entries, _ := scanEntries(root); len(entries) != 1 || entries[0].Verified {
+			t.Fatal("entry with an unlisted backup file taken for verified")
+		}
+	})
+	for name, damage := range cases {
+		t.Run(name, func(t *testing.T) {
+			root := privateDir(t)
+			e := fakeEntry(t, root, day0, day0, true, 1<<20)
+			p := filepath.Join(root, e.Name, recordFile)
+			raw, _ := os.ReadFile(p)
+			var r BackupRecord
+			json.Unmarshal(raw, &r)
+			damage(&r)
+			os.Remove(p)
+			if err := createPrivateJSON(p, r); err != nil {
+				t.Fatal(err)
+			}
+			entries, _ := scanEntries(root)
+			if len(entries) != 1 || entries[0].Verified {
+				t.Fatalf("%s: entry taken for verified", name)
+			}
+		})
+	}
+}
+
+// sealMembers seals arbitrary tar members with key, bypassing SealBackup's
+// own checks, to prove OpenSealed checks them independently.
+func sealMembers(t *testing.T, keyPath string, members [][2]string) string {
+	t.Helper()
+	key, keyID, err := readWrappingKey(keyPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	aead, _ := gcmFor(key)
+	prefix := make([]byte, 7)
+	rand.Read(prefix)
+	header, _ := json.Marshal(sealHeader{Format: sealedFormat, Cipher: sealedCipher, KeyID: keyID, NoncePrefix: hex.EncodeToString(prefix), CreatedAt: day0})
+	aad := sha256.Sum256(header)
+	var out bytes.Buffer
+	out.Write(append(header, '\n'))
+	sw := &sealWriter{w: &out, aead: aead, prefix: prefix, aad: aad[:]}
+	tw := tar.NewWriter(sw)
+	for _, m := range members {
+		tw.WriteHeader(&tar.Header{Name: m[0], Mode: 0o600, Size: int64(len(m[1])), Typeflag: tar.TypeReg, Format: tar.FormatUSTAR})
+		tw.Write([]byte(m[1]))
+	}
+	tw.Close()
+	sw.Close()
+	p := filepath.Join(privateDir(t), sealedFile)
+	writeSecret(t, p, out.Bytes())
+	return p
+}
+
+func TestOpenSealedChecksMembersAgainstManifest(t *testing.T) {
+	key := filepath.Join(privateDir(t), "backup.key")
+	if err := GenerateWrappingKey(key); err != nil {
+		t.Fatal(err)
+	}
+	dir, _ := bigBackup(t, 4096)
+	files := map[string]string{}
+	for _, n := range sealOrder {
+		raw, _ := os.ReadFile(filepath.Join(dir, n))
+		files[n] = string(raw)
+	}
+	in := func(dump string, order ...string) [][2]string {
+		var m [][2]string
+		for _, n := range order {
+			v := files[n]
+			if n == dumpFile {
+				v = dump
+			}
+			m = append(m, [2]string{n, v})
+		}
+		return m
+	}
+	good := sealMembers(t, key, in(files[dumpFile], sealOrder...))
+	if _, err := OpenSealed(good, key, "", ""); err != nil {
+		t.Fatal("hand-sealed good backup refused", err)
+	}
+	cases := map[string][][2]string{
+		"dump differs from manifest": in(strings.Repeat("x", 4096), sealOrder...),
+		"members reordered":          in(files[dumpFile], inventoryFile, manifestFile, artifactsFile, dumpFile),
+		"member missing":             in(files[dumpFile], manifestFile, inventoryFile, artifactsFile),
+		"extra member":               append(in(files[dumpFile], sealOrder...), [2]string{"extra", "x"}),
+		"renamed member":             append(in(files[dumpFile], manifestFile, inventoryFile, artifactsFile), [2]string{"../" + dumpFile, files[dumpFile]}),
+	}
+	for name, members := range cases {
+		if _, err := OpenSealed(sealMembers(t, key, members), key, "", ""); err == nil || !errors.Is(err, ErrRefused) {
+			t.Error(name, "accepted", err)
+		}
 	}
 }
 
