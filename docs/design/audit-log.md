@@ -801,7 +801,7 @@ operational.
 
 ## 8. Implementation status
 
-Built by [#TBD](https://github.com/ccycv/agents-cloud/pull/TBD) (base
+Built by [#715](https://github.com/ccycv/agents-cloud/pull/715) (base
 `codex/network-retention-integration`). These parts need no answer to §7:
 
 - **Schema** (`migrations/0077_audit_events.sql`). It adds the `audit_events` table with the
