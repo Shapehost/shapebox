@@ -96,7 +96,7 @@ read-only.
 | `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
 | `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
 | `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
-| `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements without a result |
+| `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements not yet settled: neither completed (`result`) nor refused (`refusal`, CKP-103 since migration 0075) |
 | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
 | `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and retry resume copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |

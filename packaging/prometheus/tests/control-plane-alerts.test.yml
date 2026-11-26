@@ -112,8 +112,8 @@ tests:
               job: agents-cloud-control-plane
               instance: cp
             exp_annotations:
-              summary: "A checkpoint resume retirement has had no result for over an hour"
-              description: "The oldest admitted retirement is 1h 6m 10s old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
+              summary: "A checkpoint resume retirement has been unsettled for over an hour"
+              description: "The oldest admitted retirement that is neither completed nor refused is 1h 6m 10s old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
               runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck"
   - interval: 30s
     input_series:

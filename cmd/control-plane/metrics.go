@@ -173,10 +173,10 @@ func newControlPlaneMetrics() (*controlPlaneMetrics, error) {
 	if m.resumeFailures, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_checkpoint_resume_failures_recent", Help: "Typed checkpoint resume failure causes recorded within the last hour, by cause class.", Labels: []string{"class"}, MaxSeries: len(machines.ResumeFailureClasses) + 1}); err != nil {
 		return nil, err
 	}
-	if m.retirementsPending, err = gauge("agents_cloud_checkpoint_resume_retirements_pending", "Admitted checkpoint resume retirements without a result."); err != nil {
+	if m.retirementsPending, err = gauge("agents_cloud_checkpoint_resume_retirements_pending", "Admitted checkpoint resume retirements not yet settled (neither completed nor refused)."); err != nil {
 		return nil, err
 	}
-	if m.retirementOldest, err = gauge("agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement without a result; 0 when none."); err != nil {
+	if m.retirementOldest, err = gauge("agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds", "Age of the oldest admitted checkpoint resume retirement not yet settled; 0 when none."); err != nil {
 		return nil, err
 	}
 	if m.revokedHolds, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_storage_holds_revoked_node", Help: "Unreleased checkpoint holds on revoked nodes, by kind; no node receipt can release them.", Labels: []string{"kind"}, MaxSeries: len(machines.RevokedNodeHoldKinds)}); err != nil {

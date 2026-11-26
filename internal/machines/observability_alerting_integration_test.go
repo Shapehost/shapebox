@@ -119,6 +119,15 @@ func TestObservabilityAlertingAggregates(t *testing.T) {
 			t.Fatalf("holds counted on a live node: %+v", got.HoldsRevokedNode)
 		}
 	}
+	// A typed refusal (CKP-103, migration 0075) settles the retirement
+	// without a result; it is no longer pending.
+	if _, e := db.ExecContext(ctx, `UPDATE checkpoint_resume_retirements SET refusal='{"version":1}',completed_at=clock_timestamp() WHERE operation_id=repeat('8',32)`); e != nil {
+		t.Fatal(e)
+	}
+	got = snap()
+	if got.CheckpointResumeRetirementsPending != 0 || got.CheckpointResumeRetirementOldestPendingSeconds != 0 {
+		t.Fatalf("refused retirement still pending %d/%f", got.CheckpointResumeRetirementsPending, got.CheckpointResumeRetirementOldestPendingSeconds)
+	}
 
 	// A first attempt charges no copy of its own (its target copy is in the
 	// checkpoint reservation) and gets no release row, so it is not a hold.

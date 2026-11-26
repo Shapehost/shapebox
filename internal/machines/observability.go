@@ -136,7 +136,8 @@ type ObservabilityCounts struct {
 	// (CKP-12) recorded within ResumeFailureRecentWindow, by cause class.
 	CheckpointResumeFailuresRecent []StateCount `json:"checkpoint_resume_failures_recent"`
 	// CheckpointResumeRetirementsPending counts admitted resume retirements
-	// without a result (CKP-103), and the age of the oldest one (0 if none).
+	// that are not settled, neither completed (result) nor refused (refusal,
+	// migration 0075), and the age of the oldest one (0 if none) (CKP-103).
 	CheckpointResumeRetirementsPending             int64   `json:"checkpoint_resume_retirements_pending"`
 	CheckpointResumeRetirementOldestPendingSeconds float64 `json:"checkpoint_resume_retirement_oldest_pending_seconds"`
 	// HoldsRevokedNode counts unreleased checkpoint holds on revoked nodes
@@ -539,7 +540,7 @@ func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts
 	if out.CheckpointResumeFailuresRecent, e = countStates(ctx, tx, `SELECT COALESCE(report->'cause'->>'class',''),count(*) FROM checkpoint_resume_failures WHERE recorded_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, ResumeFailureClasses); e != nil {
 		return e
 	}
-	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(o.created_at)),0)::float8 FROM checkpoint_resume_retirements r JOIN operations o ON o.id=r.operation_id WHERE r.result IS NULL`).Scan(&out.CheckpointResumeRetirementsPending, &out.CheckpointResumeRetirementOldestPendingSeconds); e != nil {
+	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(o.created_at)),0)::float8 FROM checkpoint_resume_retirements r JOIN operations o ON o.id=r.operation_id WHERE r.result IS NULL AND r.refusal IS NULL`).Scan(&out.CheckpointResumeRetirementsPending, &out.CheckpointResumeRetirementOldestPendingSeconds); e != nil {
 		return e
 	}
 	for _, h := range revokedNodeHoldQueries {

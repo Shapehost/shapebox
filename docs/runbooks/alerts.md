@@ -373,18 +373,28 @@ refusal probe or a resume the helper refused.
 
 ### AgentsCloudCheckpointRetirementStuck
 
-An admitted checkpoint resume retirement has had no result for over an hour
-([CKP-103](../security/findings-register.md#ckp-103)). The helper usually
-refused its preparation permanently (wrong expected ownership, revision or
-digests). The attempt's copy budget and the checkpoint reservation stay
-charged, and a second retirement, collect, reboot retirement and reboot
-collection all refuse until it settles.
+An admitted checkpoint resume retirement has been unsettled (neither
+completed nor refused) for over an hour
+([CKP-103](../security/findings-register.md#ckp-103)). The attempt's copy
+budget and the checkpoint reservation stay charged, and a second retirement,
+collect, reboot retirement and reboot collection all refuse until it
+settles. A typed refusal (#674,
+[design](../checkpoint-resume-retirement-refusal.md)) settles it: the
+checkpoint returns to `resuming`, the retirement no longer counts here, and a
+corrected retirement can be admitted.
 
-1. Read the node and helper journals for the retirement operation's refusal.
-2. There is no product cancel for an unsettled retirement today. Do not edit
-   the database. Record the evidence and escalate: the only exit is the
-   installation teardown, and a typed cancel needs a design decision
-   (CKP-103).
+1. Read the node and helper journals for the retirement operation. A typed
+   permanent mismatch (`historical_policy_mismatch`,
+   `expected_ownership_mismatch`, `active_session`) on a helper and node that
+   support refusal settles by itself within a delivery cycle; if it does
+   not, check that the node delivers the refusal
+   ([retirement refusal](../checkpoint-resume-retirement-refusal.md)).
+2. A retirement that already has an execution row, or whose preparation
+   fails permanently without a typed reason (missing or unaudited policy,
+   version 2 provenance capture, compatibility change, network residue),
+   still has no product exit. Do not edit the database. Record the evidence
+   and escalate: the only exit is the installation teardown (CKP-103
+   remainder); silence the alert with an expiry once escalated.
 
 ### AgentsCloudRevokedNodeHoldsCharged
 
