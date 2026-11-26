@@ -213,6 +213,9 @@ func inspectHealthy(ctx context.Context, p Plan, journal string) (Result, error)
 	if e := verifyNodeMemory(ctx, p, r.Node.MainPID); e != nil {
 		return r, e
 	}
+	if e := verifyHelperMemory(ctx, p, r.Helper.MainPID); e != nil {
+		return r, e
+	}
 	r.Status = "SplitServicesRunning"
 	return r, nil
 }
