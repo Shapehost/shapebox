@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -158,4 +159,48 @@ func TestRebootRetirementCompleteRefusesForeignCertificateBeforeLocks(t *testing
 			return s.CompleteRebootRetirement(c, x, command.OperationID, hostruntime.RebootRetirementResult{})
 		},
 	})
+}
+
+// TestRebootCollectionCompleteRefusesForeignCertificateBeforeLocks pins the
+// lock order of CompleteRebootCollection, which takes the same project quota
+// and node row locks as CompleteRebootRetirement and which the cross-node
+// matrix cannot observe either: another node, or a never-enrolled
+// certificate, naming a real authorized collection is refused before the
+// project quota row lock, which a third connection holds. The collection's
+// own node waits for that lock and, once it is released, completes.
+func TestRebootCollectionCompleteRefusesForeignCertificateBeforeLocks(t *testing.T) {
+	f := newRebootCollectionCP(t, false, false)
+	ctx, machine := f.ctx, f.start.MachineID
+	f.retire(t, machine, true)
+	next := f.fresh(t, strings.Repeat("c", 32), f.input.Graph, 10*time.Minute)
+	command, e := f.s.AdmitRebootCollection(ctx, "operator", execProject, machine, next.Registration.RegistrationID, "collect", true)
+	if e != nil {
+		t.Fatal("admit collection", e)
+	}
+	current := f.input.Registration.CurrentGeneration
+	if _, e = f.s.AuthorizeRebootCollection(ctx, f.cert, command.OperationID, rebootObservation(current)); e != nil {
+		t.Fatal("authorize collection", e)
+	}
+	receipt := collectionReceipt(command, next.Graph, current)
+	other := crossNodeCert(t, f.db, ctx)
+	hold, e := f.db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer hold.Rollback()
+	if _, e = hold.ExecContext(ctx, `SELECT 1 FROM project_quotas WHERE project_id=$1 FOR UPDATE`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	complete := func(c context.Context, x *x509.Certificate) error {
+		return f.s.CompleteRebootCollection(c, x, command.OperationID, receipt)
+	}
+	requireRefusedBeforeLock(t, ctx, "the project quota row lock", f.cert, other, map[string]func(context.Context, *x509.Certificate) error{
+		"collection/complete": complete,
+	})
+	if e = hold.Rollback(); e != nil {
+		t.Fatal(e)
+	}
+	if e = complete(ctx, f.cert); e != nil {
+		t.Fatal("own node after the lock was released:", e)
+	}
 }
