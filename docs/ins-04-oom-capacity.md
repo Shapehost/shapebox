@@ -22,7 +22,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 2. **systemd.** The helper unit's cgroup sees the same `oom_kill`. With an implicit `OOMPolicy`, the effective policy is the host's `DefaultOOMPolicy=`, which is `stop` by default. Newer systemd defaults units with `Delegate=` to `continue`, so the result depends on the host's systemd version. With `stop`, systemd stops the whole helper unit. With no `KillMode`, that kills every other tenant's VMM (`internal/serviceinstall/node_upgrade_facts_test.go:10-20`). This is [INS-37](security/findings-register.md#ins-37). This slice adds an opt-in fix, covered below. On an installed host this needs the drill.
 3. **Helper.** If the helper survives, the session still holds the dead pidfd. `Inspect` sees it readable and fails closed (`internal/hostruntime/persistent_linux.go:449-455`, `internal/hostruntime/persistent_linux.go:467-471`). Lookup and inspect return 409 (`internal/localhelper/runtime.go:342-345`, `internal/localhelper/runtime.go:363-367`). Before this slice, nothing recorded *why* the VMM was gone: a dead VMM and an OOM kill gave the same `ErrRecoveryRequired` ([INS-39](security/findings-register.md#ins-39)).
 4. **Surviving records.** The leaf cgroup and its `memory.events` survive until `Stop` removes the leaf (`internal/hostruntime/persistent_linux.go:548`). The `.started.json`, ownership and disk records survive too. No stopped record exists yet.
-5. **Node and CP.** The node's report pass gets the 409 and records a failure. It sends no report (`internal/nodeclient/runtime_reports.go:240-246`). The CP therefore keeps the last `running` observation, and the machine's compute and disk reservations stay held. Capacity is pinned, not leaked: there is no over-admission. The machine is misreported as running, though, until someone stops or deletes it ([INS-40](security/findings-register.md#ins-40)).
+5. **Node and CP.** The node's report pass gets the 409 and records a failure. It sends no runtime observation (`internal/nodeclient/runtime_reports.go:240-249`). The CP therefore keeps the last `running` observation, and the machine's compute and disk reservations stay held. Capacity is pinned, not leaked: there is no over-admission. Since INS-40 the node also reports the 409's class once, and the machine list shows it as `vmm_exit` next to `running` (see [CP visibility](#cp-visibility-of-a-dead-vmm-ins-40) below). The reservations stay held until someone stops or deletes the machine ([INS-40](security/findings-register.md#ins-40)).
 6. **Restart.** Nothing restarts the VM, and nothing silently relaunches it. A CP stop reaches `stopLocked` (`internal/hostruntime/persistent.go:319-356`). The session observes the exit, cleans up, and writes an ordinary `.stopped.json`. The CP then releases compute on the stopped proof (`internal/machines/stop.go:285`). Disks stay retained.
 
 ## (b) The helper itself is OOM-killed
@@ -75,7 +75,27 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - Without the flag, plan, unit and helper.json bytes are unchanged, so earlier plans still validate.
    - Sizing risk (review on PR #701): with a full fleet the only headroom left in the unit is H. The helper's children (for example `mkfs.ext4`, `e2fsck` and compression) and unreclaimable kernel memory count against it. An overrun makes the kernel pick the largest process in the unit, which is normally a tenant VMM, reported as `oom_killed_ancestor`, not the helper. H must come from the installed-host drill before this is enabled outside a lab.
 
-No migration and no CP change. The frozen `m5-*.md` documents and pinned hashes are untouched.
+This slice has no migration and no CP change; the INS-40 follow-up above adds migration 0076. The frozen `m5-*.md` documents and pinned hashes are untouched.
+
+## CP visibility of a dead VMM (INS-40)
+
+This follow-up implements the visibility half of option 3 below, without the state change or the release.
+
+- **Node.** When a runtime lookup in the report pass fails with a valid class from the optional header, the node sends `{version, operation_id, command_sha256, class}` to the optional `/v1/nodes/commands/vmm-exit` route (`internal/nodeclient/vmm_exit.go:48-104`). The lookup failure still fails the pass.
+  - It journals `persistent_vmm_exit_observed` once per operation and class, and sends that report once.
+  - Every non-retryable answer is logged once (`persistent_vmm_exit_report` with outcome and status) and never retried. That includes a REV_S3 control plane's `403 invalid_origin` for the unrouted path, a `404`, a `400` and a `409`.
+  - A transport error, `429` or `5xx` is retried no sooner than every 10 minutes.
+  - The memory of what was sent is per process and drops operations that leave the command inbox. After a node restart the CP answers the report as a replay.
+- **What is sent.** Only identifiers, the command digest and the fixed enum. Neither the helper's error text nor anything from the guest is sent.
+- **CP binding** (`internal/machines/vmm_exit.go:61-127`). `loadCommand` reads the operation from the node's own incarnations without a lock. Another node, a never-enrolled certificate or an unknown operation therefore gets the same `403 unauthorized` before the identity lock or any machine lock. Then:
+  - the CP requires this command digest, the node's receipt and that the operation is still the machine's current one;
+  - it refuses a deleted machine, and a reboot-fenced machine (`rebootUnfenced`);
+  - the same class again is a replay; another class replaces the stored one.
+- **Storage and display.** Migration 0076 adds `machine_vmm_exits`: the operation, machine, node, class and times. A CHECK restricts the class to the fixed enum. The tenant machine list shows `vmm_exit {class, reported_at}` while that incarnation is current (`internal/machines/admission.go:20-27`).
+- **Retention.** Each accepted report deletes up to 64 rows whose incarnation is no longer current or whose machine is deleted.
+- **No new authority.** `observed_state`, the operation, every reservation and the node capacity are unchanged. Nothing restarts the VM. Compute is still released only by the stop proof (`internal/machines/stop.go:285`), delete or recovery.
+
+Releasing compute, or a `runtime_lost` observed state, on this report alone is left to a human. While no stop proof exists, the helper still holds the VM's leaf cgroup, disks and network claims, and they are released only by `Stop` or `RecoverStopped`. If the CP released compute on the report alone, it could admit a new runtime that the helper's fleet still charges.
 
 ## Options for a human (not decided here)
 
@@ -88,10 +108,11 @@ No migration and no CP change. The frozen `m5-*.md` documents and pinned hashes 
    - automatic cold restart from retained disks after `oom_killed_own_limit`, with a bounded count per window;
    - automatic restart only after `oom_killed_ancestor`, because the guest was not at fault.
 
-   Each option needs a CP-visible cause first (option 3), and a policy for repeated kills.
-3. **CP visibility of the cause** ([INS-40](security/findings-register.md#ins-40)). Today the cause reaches the helper journal and the optional header. Options:
-   - an optional `exit_class` in the node's runtime observation, plus a CP `runtime_lost` observed state that releases compute on a later stopped proof (wire change, version-gated, needs a migration number);
-   - keep it in journals only and let operators act.
+   The CP-visible class now exists (INS-40, above). Each option still needs a policy for repeated kills, and it needs the dead VM's helper resources released first.
+3. **CP visibility of the cause** ([INS-40](security/findings-register.md#ins-40)). Since INS-40 the CP records the class and shows it as `vmm_exit` (above). What remains open is whether it may go further. Options:
+   - a CP `runtime_lost` observed state, still releasing compute only on a later stopped proof;
+   - releasing compute on the report itself, which first needs a helper-side release of the dead VM's leaf, disks and claims;
+   - keep today's evidence-only `vmm_exit` and let operators stop the machine.
 4. **Existing installations' helper unit.** `OOMPolicy=continue` is only opt-in, because changing the default unit would invalidate every existing plan. The choice is between rendering it by default in the next upgrade slice and documenting a drop-in.
 5. **Helper supervisor bound.** Whether the helper should write `memory.max = H` on its own `supervisor` leaf, inside its delegation, so that a helper leak is killed in its own leaf rather than competing with tenants. This trades a helper self-kill, which ends every VMM, against tenant OOMs.
 6. **System reserve at `system.slice`.** The fence charges H and N there but not S. S currently stands for kernel and other non-cgroup memory. Exclusive reservation against other services (for example `MemoryLow`/`MemoryMin` on the helper unit) is a product decision.
