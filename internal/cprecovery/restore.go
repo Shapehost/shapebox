@@ -82,7 +82,9 @@ func VerifyBackup(dir string) (VerifiedBackup, error) {
 	if err != nil {
 		return v, refuse("verify_backup", "manifest missing or unprotected; backup is incomplete")
 	}
-	if err = strictJSON(raw, &v.Manifest); err != nil || v.Manifest.Format != backupFormat || !schemaPattern.MatchString(v.Manifest.Source.Schema) {
+	// The CA key identity is checked as LoadReceipt checks it, so a fenced
+	// restore cannot complete into a receipt the control plane refuses.
+	if err = strictJSON(raw, &v.Manifest); err != nil || v.Manifest.Format != backupFormat || !schemaPattern.MatchString(v.Manifest.Source.Schema) || !v.Manifest.Keys.spkiWellFormed() {
 		return v, refuse("verify_backup", "manifest is malformed")
 	}
 	v.ManifestSHA256 = sha256Hex(raw)
@@ -390,6 +392,10 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	if err != nil {
 		return r, refuse("target_configuration", err.Error())
 	}
+	restoreVersion, err := restoreTool(ctx, "target_configuration", t, v)
+	if err != nil {
+		return r, err
+	}
 
 	clock.begin("keys")
 	var material keyMaterial
@@ -426,6 +432,13 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 		return r, refuse("target_preflight", err.Error())
 	}
 	defer db.Close()
+	server, err := serverVersion(ctx, db)
+	if err != nil {
+		return r, refuse("target_preflight", err.Error())
+	}
+	if err = checkRestoreServer("target_preflight", restoreVersion, server); err != nil {
+		return r, err
+	}
 	if err = targetPreflight(ctx, db, v); err != nil {
 		return r, refuse("target_preflight", err.Error())
 	}

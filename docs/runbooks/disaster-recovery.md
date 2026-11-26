@@ -56,9 +56,23 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be at least the server's major version and live
-in a real (non-symlink) directory owned by root or the operator that is not
-group/world writable.
+PostgreSQL client tools must live in a real (non-symlink) directory owned by
+root or the operator that is not group/world writable, and use the server's
+major version. Every command checks the majors before it writes anything
+([`internal/cprecovery/pgversion.go`](../../internal/cprecovery/pgversion.go)):
+
+| Command | Rule | Why (measured: PG 16.16 server, pgdg 16.16 and 17.12 tools) |
+|---|---|---|
+| `backup` | `pg_dump` major ≥ source server major | `pg_dump` refuses a newer server. A newer `pg_dump` dumps an older server, but its archive (format 1.16 from 17) is unreadable by an older `pg_restore` |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major ≥ the major of the `pg_dump` that wrote the backup (`pg_dump_version` in the manifest) | `pg_restore` 16 refuses a 17 archive ("unsupported version (1.16) in file header") |
+
+So use the source server's major for backups: a backup written by a newer
+`pg_dump` restores only into a server of at least that major. A refusal names
+both versions, for example `restore_check: pg_restore 17.12 (major 17) does not
+match the target server 16.16 (major 16); use PostgreSQL 16 client tools`.
+Manifests written before `pg_dump_version` was recorded have it empty; for
+those, restore first asks `pg_restore --list` to read the archive.
 
 ```sh
 # Once per key-custody rotation, by the custodian:
@@ -189,7 +203,7 @@ identities and `source_keys` the source's (from `manifest.json`), with
 `source_execution_key` set to `retained` or `compromised`. The gate refuses a
 v2 receipt whose target keys share a key with `source_keys`, and refuses to
 start when the loaded CA certificate or execution key is the source's, even
-mixed with a target key. With `retained`, the control plane adds the source
+mixed with a target key. When `source_keys` records `node_ca_spki_sha256` (backups from this release on), any CA certificate for the source CA's key is refused too, active or verify-only; an older receipt compares the certificate hash only. The field is hashed from the parsed public key, and a release without it refuses such manifests, bundles and receipts as malformed, so roll back only to a release that has it. With `retained`, the control plane adds the source
 execution public key to `execution_retired_public_keys` itself (verify-only:
 retained records signed by the source still verify for inspection and
 cleanup; no new execution is authorized under it). With `compromised`, it is

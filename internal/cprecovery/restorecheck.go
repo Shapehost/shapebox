@@ -62,6 +62,10 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	if err != nil {
 		return r, refuse("restore_check", err.Error())
 	}
+	restoreVersion, err := restoreTool(ctx, "restore_check", t, v)
+	if err != nil {
+		return r, err
+	}
 	d := v.Inventory.Database
 	if !localeValue.MatchString(d.Encoding) || !localeValue.MatchString(d.Collation) || !localeValue.MatchString(d.Ctype) {
 		return r, refuse("restore_check", "backup encoding or collation is not a plain locale name")
@@ -84,6 +88,13 @@ func VerifyRestore(ctx context.Context, o RestoreCheckOptions) (r RestoreCheck, 
 	admin := stdlib.OpenDB(*base.Copy())
 	admin.SetMaxOpenConns(1)
 	defer admin.Close()
+	server, err := serverVersion(ctx, admin)
+	if err != nil {
+		return r, refuse("restore_check", "scratch "+err.Error())
+	}
+	if err = checkRestoreServer("restore_check", restoreVersion, server); err != nil {
+		return r, err
+	}
 
 	var random [16]byte
 	if _, err = rand.Read(random[:]); err != nil {
