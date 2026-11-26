@@ -18,6 +18,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/publicationconfig"
 	"github.com/ccycv/agents-cloud/internal/serviceinstall"
 	"github.com/ccycv/agents-cloud/internal/snapshotpublication"
+	"github.com/ccycv/agents-cloud/internal/snapshotstore"
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"io"
 	"os"
@@ -424,6 +425,28 @@ func run(args []string) error {
 	}
 	if args[0] == "rotate" {
 		return client.Rotate(ctx)
+	}
+	if args[0] == "run" && (cfg.PublicationBucketCheck || cfg.RequireBucketVersioning) {
+		// SEC-04: report (and optionally require) bucket versioning and object
+		// lock before any publication worker can write or delete.
+		read := func(ctx context.Context) (snapshotstore.BucketProtection, error) {
+			_, store, err := publicationconfig.Load(cfg.PublicationBackendFile)
+			if err != nil {
+				return snapshotstore.BucketProtection{}, err
+			}
+			defer store.Close()
+			return store.BucketProtection(ctx)
+		}
+		if _, e := checkBucketProtection(ctx, read, cfg.RequireBucketVersioning, observability); e != nil {
+			return e
+		}
+		checkCtx, cancelCheck := context.WithCancel(ctx)
+		checkDone := make(chan struct{})
+		go func() {
+			defer close(checkDone)
+			runBucketProtectionChecks(checkCtx, read, cfg.RequireBucketVersioning, observability, bucketCheckInterval)
+		}()
+		defer func() { cancelCheck(); <-checkDone }()
 	}
 	if args[0] == "run" && cfg.PublicationReconciliation {
 		workerCtx, cancelWorker := context.WithCancel(ctx)
