@@ -119,6 +119,12 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 	if !strings.Contains(out, "agents_cloud_observability_snapshot_timestamp_seconds 0") {
 		t.Fatal("timestamp must stay zero before first success")
 	}
+	// Before a snapshot the certificate gauge is unknown, never 0 (which an
+	// expiry alert would read as an expired certificate).
+	if !strings.Contains(out, "agents_cloud_nodes_certificate_min_remaining_seconds NaN\n") || !strings.Contains(out, "agents_cloud_nodes_heartbeat_stale 0\n") {
+		t.Fatalf("alerting gauges before the first snapshot:\n%s", out)
+	}
+	certRemaining := -30.5
 	m.refreshOnce(context.Background(), fakeSource{counts: machines.ObservabilityCounts{
 		Operations:  []machines.OperationCount{{Type: "machine.create", Status: "pending", Count: 3}, {Type: "other", Status: "failed", Count: 1}},
 		Nodes:       []machines.NodeStateCount{{State: "Ready", Count: 2}, {State: "Validating", Count: 1}, {State: "Revoked", Count: 0}},
@@ -129,6 +135,14 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		Snapshots:   []machines.StateCount{{State: "ready", Count: 3}},
 		Holds:       []machines.HoldCount{{Kind: "checkpoint", Count: 2, DiskMiB: 2048}},
 		Sessions:    []machines.StateCount{{State: "desktop", Count: 1}},
+		// Alerting-minimum aggregates (OPS-04).
+		NodesHeartbeatStale:                            1,
+		NodesCertificateMinRemainingSeconds:            &certRemaining,
+		NodesHostStack:                                 []machines.StateCount{{State: "sanctioned", Count: 1}, {State: "changed", Count: 1}},
+		CheckpointResumeFailuresRecent:                 []machines.StateCount{{State: "busy", Count: 2}},
+		CheckpointResumeRetirementsPending:             1,
+		CheckpointResumeRetirementOldestPendingSeconds: 4000,
+		HoldsRevokedNode:                               []machines.HoldCount{{Kind: "checkpoint", Count: 1, DiskMiB: 512}, {Kind: "resume_copy", Count: 0}},
 	}, steps: []machines.StepSample{{Class: "create", Step: "queue", Outcome: "running", Seconds: 0.2}, {Class: "create", Step: "total", Outcome: "succeeded", Seconds: 42}}})
 	out = scrape(t, m)
 	for _, want := range []string{
@@ -152,6 +166,15 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 		`agents_cloud_operation_step_duration_seconds_count{op_class="create",step="queue",outcome="running"} 1`,
 		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="60"} 1`,
 		`agents_cloud_operation_step_duration_seconds_bucket{op_class="create",step="total",outcome="succeeded",le="30"} 0`,
+		`agents_cloud_nodes_heartbeat_stale 1`,
+		`agents_cloud_nodes_certificate_min_remaining_seconds -30.5`,
+		`agents_cloud_nodes_host_stack{state="changed"} 1`,
+		`agents_cloud_checkpoint_resume_failures_recent{class="busy"} 2`,
+		`agents_cloud_checkpoint_resume_retirements_pending 1`,
+		`agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds 4000`,
+		`agents_cloud_storage_holds_revoked_node{kind="checkpoint"} 1`,
+		`agents_cloud_storage_holds_revoked_node_disk_mib{kind="checkpoint"} 512`,
+		`agents_cloud_storage_holds_revoked_node{kind="resume_copy"} 0`,
 		`agents_cloud_go_goroutines `,
 		`agents_cloud_process_open_fds `,
 	} {
@@ -167,6 +190,11 @@ func TestControlPlaneMetricsSnapshotAndLoops(t *testing.T) {
 	out = scrape(t, m)
 	if strings.Contains(out, `type="machine.create"`) || !strings.Contains(out, `agents_cloud_operations{type="machine.stop",status="running"} 1`) {
 		t.Fatalf("stale operation series retained:\n%s", out)
+	}
+	// A snapshot without non-revoked nodes makes the certificate gauge
+	// unknown again and drops the replaced families.
+	if !strings.Contains(out, "agents_cloud_nodes_certificate_min_remaining_seconds NaN\n") || strings.Contains(out, `agents_cloud_nodes_host_stack{`) || strings.Contains(out, `agents_cloud_storage_holds_revoked_node{`) {
+		t.Fatalf("alerting gauges not replaced:\n%s", out)
 	}
 	var nilMetrics *controlPlaneMetrics
 	nilMetrics.observeLoop("idle_reconcile", time.Now(), true)
@@ -229,7 +257,13 @@ func TestControlPlaneSeriesWithinCap(t *testing.T) {
 		}
 		return out
 	}
-	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds)}, time.Now())
+	var revoked []machines.HoldCount
+	for _, k := range machines.RevokedNodeHoldKinds {
+		revoked = append(revoked, machines.HoldCount{Kind: k, Count: 1, DiskMiB: 1})
+	}
+	m.apply(machines.ObservabilityCounts{Operations: ops, Holds: holds, Machines: states(machines.MachineStates), Checkpoints: states(machines.CheckpointStates), Snapshots: states(machines.SnapshotStates), Sessions: states(machines.SessionKinds),
+		NodesHostStack: states(machines.HostStackStates), CheckpointResumeFailuresRecent: states(machines.ResumeFailureClasses), HoldsRevokedNode: revoked,
+		PublicationTombstonesStranded: states(machines.PublicationStrandedReasons), PublicationCancellationsRefused: states(machines.PublicationCancellationRefusalReasons)}, time.Now())
 	var steps []machines.StepSample
 	for _, c := range machines.OperationClasses {
 		for _, st := range []string{"queue", "progress"} {

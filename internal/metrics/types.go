@@ -54,6 +54,10 @@ func (r *Registry) MustCounter(o Opts) *CounterVec {
 // With returns the counter for the label values, or nil when refused.
 func (c *CounterVec) With(values ...string) *Counter { return c.with(values) }
 
+func (c *CounterVec) info() FamilyInfo {
+	return FamilyInfo{Name: c.opts.Name, Kind: "counter", Labels: append([]string(nil), c.opts.Labels...)}
+}
+
 func (c *CounterVec) write(b *bytes.Buffer) {
 	writeHeader(b, c.opts.Name, c.opts.Help, "counter")
 	for _, e := range c.sorted() {
@@ -149,6 +153,10 @@ func (g *GaugeVec) Replace(samples []Sample) int {
 	return refused
 }
 
+func (g *GaugeVec) info() FamilyInfo {
+	return FamilyInfo{Name: g.opts.Name, Kind: "gauge", Labels: append([]string(nil), g.opts.Labels...)}
+}
+
 func (g *GaugeVec) write(b *bytes.Buffer) {
 	writeHeader(b, g.opts.Name, g.opts.Help, "gauge")
 	for _, e := range g.sorted() {
@@ -227,6 +235,10 @@ func (r *Registry) MustHistogram(o Opts, buckets []float64) *HistogramVec {
 
 // With returns the histogram for the label values, or nil when refused.
 func (h *HistogramVec) With(values ...string) *Histogram { return h.with(values) }
+
+func (h *HistogramVec) info() FamilyInfo {
+	return FamilyInfo{Name: h.opts.Name, Kind: "histogram", Labels: append([]string(nil), h.opts.Labels...)}
+}
 
 func (h *HistogramVec) write(b *bytes.Buffer) {
 	name := h.opts.Name
