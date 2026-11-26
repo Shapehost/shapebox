@@ -3,6 +3,7 @@ package main
 import (
 	"crypto/ed25519"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -67,5 +68,37 @@ func TestPreviewTLSRequiresRouteWildcardAndProtectedKey(t *testing.T) {
 	os.Chmod(p.TLSKeyFile, 0644)
 	if _, e = loadPreviewTLS(p, policy); e == nil {
 		t.Fatal("publickeyfileaccepted")
+	}
+}
+
+// SEC-08/SEC-72: the preview certificate's key must not be the dashboard's,
+// whatever file it was read from.
+func TestSEC08PreviewKeyIsNotTheDashboardKey(t *testing.T) {
+	certificate := func(key ed25519.PrivateKey, dns string) tls.Certificate {
+		t.Helper()
+		template := &x509.Certificate{SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: dns}, DNSNames: []string{dns}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+		der, e := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+	}
+	_, dashboardKey, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	_, previewKey, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	dashboard := certificate(dashboardKey, "console.control.test")
+	if e := previewKeySeparate(certificate(previewKey, "*.apps.preview.test"), dashboard); e != nil {
+		t.Fatal("separate preview key refused", e)
+	}
+	if previewKeySeparate(certificate(dashboardKey, "*.apps.preview.test"), dashboard) == nil {
+		t.Fatal("dashboard key accepted for preview")
+	}
+	if previewKeySeparate(tls.Certificate{}, dashboard) == nil {
+		t.Fatal("empty preview certificate accepted")
 	}
 }

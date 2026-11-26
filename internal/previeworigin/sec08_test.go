@@ -124,3 +124,32 @@ func TestSEC08CertificateNamesStayOutOfDashboardSite(t *testing.T) {
 	}
 	t.Fatal("no multi-label private public suffix found in the compiled list")
 }
+
+// SEC-08: whatever the host or server name, IsRouteHost and RequestHost
+// accept only the exact lowercase "<32 hex>.<base>" form (with the configured
+// port for RequestHost), and the certificate check never panics.
+func FuzzSEC08RouteHostNormalization(f *testing.F) {
+	p, e := New("https://console.control.test", "https://apps.preview.test:8443")
+	if e != nil {
+		f.Fatal(e)
+	}
+	host, _ := p.RouteHost(strings.Repeat("a", 32), strings.Repeat("b", 32), "k")
+	for _, s := range []string{host, host + ":8443", strings.ToUpper(host), host + ".", host + ".:8443", "x." + host, "[::1]:8443", "apps.preview.test", "xn--" + host, host + ":08443", host + "\x00", " " + host, host + ":8443:8443"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		suffix := ".apps.preview.test"
+		if p.IsRouteHost(name) {
+			label := strings.TrimSuffix(name, suffix)
+			if len(name) != 32+len(suffix) || !strings.HasSuffix(name, suffix) || strings.Trim(label, "0123456789abcdef") != "" {
+				t.Fatalf("IsRouteHost accepted %q", name)
+			}
+		}
+		if got, e := p.RequestHost(name); e == nil {
+			if name != got+":8443" || !p.IsRouteHost(got) {
+				t.Fatalf("RequestHost(%q) = %q", name, got)
+			}
+		}
+		_ = p.CheckCertificateNames([]string{name}, nil)
+	})
+}

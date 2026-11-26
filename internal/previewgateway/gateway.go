@@ -102,13 +102,20 @@ var ErrServerName = errors.New("preview TLS server name is not a route host")
 // offered only to a ClientHello whose server name is exactly one route host
 // of the policy: a missing server name, an IP address, the bare preview base,
 // the dashboard host or any other name fails the handshake before any HTTP
-// request exists (SEC-08). ServeHTTP checks the same binding again.
+// request exists (SEC-08). A resumed TLS 1.3 handshake skips certificate
+// selection, so VerifyConnection checks the server name again for every
+// handshake, resumed or not. ServeHTTP checks the same binding again.
 func TLSConfig(p previeworigin.Policy, cert tls.Certificate) *tls.Config {
 	return &tls.Config{MinVersion: tls.VersionTLS13, GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 		if !p.IsRouteHost(hello.ServerName) {
 			return nil, ErrServerName
 		}
 		return &cert, nil
+	}, VerifyConnection: func(state tls.ConnectionState) error {
+		if !p.IsRouteHost(state.ServerName) {
+			return ErrServerName
+		}
+		return nil
 	}}
 }
 
