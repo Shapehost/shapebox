@@ -14,7 +14,13 @@ import (
 
 // checkpointResumeEligible admits and delivers an ordinary same-host resume.
 // A draining node permits it: the checkpoint is already bound to this host.
+// The CKP-22 host-stack guard comes first, so an out-of-band host change is
+// refused with its typed reason rather than the generation mismatch it also
+// causes.
 func checkpointResumeEligible(ctx context.Context, tx *sql.Tx, c Command) error {
+	if e := hostStackResumeAdmissible(ctx, tx, c.NodeID); e != nil {
+		return e
+	}
 	return checkpointLaunchEligible(ctx, tx, c, true)
 }
 
