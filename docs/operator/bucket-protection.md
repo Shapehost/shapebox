@@ -34,7 +34,7 @@ credential must be allowed to delete.
 | --- | --- | --- |
 | `PutObject` with `If-None-Match: *` (never overwrites) | chunk, then manifest last | `internal/snapshotstore/s3.go:238`; callers `internal/snapshotpublication/engine.go:86`, `:107`, `versioned.go:54`, `:85` |
 | `DeleteObject` (one exact key, absence is success) | unreferenced chunks, then the target manifest last | `internal/snapshotstore/maintenance.go:96`; callers `internal/snapshotpublication/collect.go:299`, `:320`, `sweep.go:289`, `:325` |
-| `AbortMultipartUpload` (owned keys, older than one hour) | stale multipart uploads; every node, hourly, when it has no collection | `internal/snapshotstore/maintenance.go:172`; caller `internal/nodeclient/publication_collection.go:246` |
+| `AbortMultipartUpload` (owned keys, older than one hour) | stale multipart uploads; every node, hourly, when it has no collection | `internal/snapshotstore/maintenance.go:220`; caller `internal/nodeclient/publication_collection.go:246` |
 
 The product itself never overwrites an object. The only deletions are
 collections, which the control plane plans and pins.
@@ -134,8 +134,13 @@ chosen provider.
 
 `s3:ListBucketMultipartUploads` does not support the `s3:prefix` condition key
 (AWS service authorization reference), so it is granted on the bucket without
-one. The sweep itself lists only the destination prefix and aborts only
-uploads whose keys have the publication shape under it.
+one. The sweep lists by the destination prefix and, on a provider whose prefix
+listing comes back empty, once without a prefix (see
+[stale multipart sweep](#stale-multipart-sweep)). Either way it aborts only
+uploads whose keys have the publication shape under the destination prefix.
+The grant already allowed an unprefixed listing, so the fallback needs no
+extra permission. It can show the sweeping node the key names of other
+prefixes' in-flight uploads in the same bucket.
 
 **This needs a product change before it can be deployed.** The control plane
 must hand collections only to nodes that hold the collector credential (there
@@ -243,6 +248,31 @@ and lifecycle expiration is performed by the provider, not by a principal.
   ]
 }
 ```
+
+## Stale multipart sweep
+
+Every node aborts multipart uploads older than one hour whose keys are under
+the destination prefix and have the publication shape
+(`internal/snapshotstore/maintenance.go:148`). The product never makes
+multipart uploads itself, so this only reclaims space left by interrupted
+third-party tooling. A key under a look-alike prefix (`PREFIXd/...`, `PREFIX`
+without its slash, a sibling installation) is never aborted.
+
+The sweep first lists by the destination prefix, as S3 specifies. If that
+listing completes with no uploads, it lists once without a prefix. That
+listing starts at the prefix (`key-marker`) and stops when a key-ordered
+listing passes it, inspects at most 10,000 uploads, and filters every key by
+the same ownership rule (SNP-55).
+
+Provider behaviour differs:
+
+| Provider | Multipart listing | Effect on the sweep |
+|---|---|---|
+| AWS S3, SeaweedFS | Prefix listing works | The prefix listing finds owned uploads. The fallback runs only when there are none and reads one page past the prefix |
+| MinIO (checked on RELEASE.2025-09-07) | A non-empty prefix is one exact object name. No prefix returns the answering node's in-memory cache of uploads started since its last restart, in one response | The fallback finds uploads started since the last restart on the answering node. Older ones are left to MinIO's own cleanup, `api stale_uploads_expiry` (default 24 h, checked every `stale_uploads_cleanup_interval`, default 6 h). Keep that enabled |
+
+On any other provider, check during qualification (D-05) which of these it
+does, using `TestContractMultipartCleanupOwnedOnlyOnRealS3`.
 
 ## Remaining (SEC-04)
 
