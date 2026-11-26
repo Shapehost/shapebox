@@ -41,6 +41,8 @@ vmctl auth oidc bind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer http
 vmctl auth oidc unbind --config /ABSOLUTE/PRIVATE/control-plane.json --issuer https://identity.example.test --subject EXACT_PROVIDER_SUBJECT
 ```
 
+Optional MFA claim requirements (`acr`/`amr`), a stricter platform-administrator requirement, local password-session refusal and `max_auth_age` step-up are configured separately; see [authentication policy](operator/authentication-policy.md). Without that block, OIDC behaves as described here.
+
 OIDC login issues the existing12-hour local session. Local logout does not log out the provider; already issued local sessions are not automatically revoked by an IdP-side disable operation. Explicit unbind revokes affected local sessions. These instructions are not a claim of production provisioning.
 
 ## Acceptance checklist and remaining coverage
