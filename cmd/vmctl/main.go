@@ -24,6 +24,9 @@ func run(args []string, out io.Writer) error {
 	if len(args) > 0 && args[0] == "diagnostics" {
 		return diagnosticsCommand(args[1:], out)
 	}
+	if len(args) > 0 && args[0] == "audit" {
+		return auditCommand(args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "release" {
 		return releaseCommand(args[1:], out)
 	}
@@ -124,6 +127,10 @@ func commandFailure(err error, out io.Writer) int {
 	if errors.As(err, &pending) {
 		fmt.Fprintln(out, `{"error":"exec_retirement_pending","admission_status":"not_admitted","retryable":true}`)
 		return 75
+	}
+	if errors.Is(err, errAuditVerifyFailed) {
+		fmt.Fprintln(out, err)
+		return 4
 	}
 	fmt.Fprintln(out, err)
 	return 1
