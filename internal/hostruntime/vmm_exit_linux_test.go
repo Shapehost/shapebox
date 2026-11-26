@@ -3,12 +3,15 @@
 package hostruntime
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"golang.org/x/sys/unix"
 )
 
 // The session reads its own leaf's memory.events, combines it with the
@@ -72,5 +75,35 @@ func TestPersistentSessionClassifiesVMMExit(t *testing.T) {
 	write(2, 1)
 	if class := s.vmmExit(); class != VMMExitOOMOwnLimit {
 		t.Fatal("OOM evidence lost after reap", class)
+	}
+}
+
+// Inspect answers an exited owner (readable pidfd) with the typed class,
+// still as ErrRecoveryRequired, before touching the API socket.
+func TestPersistentSessionInspectClassifiesExitedOwner(t *testing.T) {
+	leaf := t.TempDir()
+	if e := os.WriteFile(filepath.Join(leaf, "memory.events"), []byte(fmt.Sprintf(kernelMemoryEvents, 1, 1)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	cmd := exec.Command("/bin/sh", "-c", "exit 0")
+	if e := cmd.Start(); e != nil {
+		t.Fatal(e)
+	}
+	pidfd, e := unix.PidfdOpen(cmd.Process.Pid, 0)
+	if e != nil {
+		_ = cmd.Wait()
+		t.Skip("pidfd_open unavailable", e)
+	}
+	defer unix.Close(pidfd)
+	if e = cmd.Wait(); e != nil {
+		t.Fatal(e)
+	}
+	s := &persistentSession{id: "0123456789abcdef0123456789abcdef", cg: leaf, pidfd: pidfd, jailfd: -1}
+	_, e = s.Inspect(context.Background())
+	if !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("exited owner did not fail closed", e)
+	}
+	if class, ok := VMMExitClassOf(e); !ok || class != VMMExitOOMOwnLimit {
+		t.Fatal("exited owner not classified", class, ok)
 	}
 }

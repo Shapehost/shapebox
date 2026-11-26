@@ -93,7 +93,8 @@ func (f *PersistentFleet) ReserveAncestorMemory(helperBytes, nodeBytes uint64) e
 // parseAncestorLimit accepts exactly one memory.max line: "max" or a
 // canonical decimal byte count.
 func parseAncestorLimit(raw string) (uint64, bool) {
-	if !strings.HasSuffix(raw, "\n") || strings.Count(raw, "\n") != 1 {
+	// resourceLimit rejects any further newline or space.
+	if !strings.HasSuffix(raw, "\n") {
 		return 0, false
 	}
 	return resourceLimit(strings.TrimSuffix(raw, "\n"))
