@@ -71,7 +71,7 @@ func TestOrdinaryTerminalCollectionReplay(t *testing.T) {
 				t.Fatal("substituted authority")
 			}
 			s.Close()
-			s, err = Open(root)
+			s, err = Open(root, testOwner())
 			if err != nil {
 				t.Fatal(err)
 			}

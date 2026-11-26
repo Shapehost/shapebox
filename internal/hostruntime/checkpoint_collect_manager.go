@@ -57,7 +57,7 @@ func readCheckpointCollected(ctx context.Context, p Profile, c CheckpointCollect
 	if err != nil || decode(raw, &prior) != nil || prior.SHA256() != c.SHA256() {
 		return r, false, ErrRecoveryRequired
 	}
-	store, err := checkpoint.Open(filepath.Join(p.Workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(p.Workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return r, false, err
 	}
@@ -126,7 +126,7 @@ func (m *PersistentManager) CollectCheckpoint(ctx context.Context, c CheckpointC
 	} else if err = writeExclusive(dir, filepath.Base(intent), c); err != nil {
 		return z, err
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return z, err
 	}

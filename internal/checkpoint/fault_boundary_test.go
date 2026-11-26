@@ -92,7 +92,7 @@ func TestCheckpointFaultChild(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &spec); err != nil {
 		t.Fatal(err)
 	}
-	s, err := Open(spec.Root)
+	s, err := Open(spec.Root, testOwner())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -229,7 +229,7 @@ func TestCheckpointProcessDeathAtEveryDurableBoundary(t *testing.T) {
 
 			runFaultChild(t, faultChildSpec{Root: root, Manifest: m, Step: c.step, Boundary: c.boundary})
 
-			s2, err := Open(root)
+			s2, err := Open(root, testOwner())
 			if err != nil {
 				t.Fatal(err)
 			}

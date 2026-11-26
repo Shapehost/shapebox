@@ -156,7 +156,7 @@ func TestRebootInventoryRefusesRetiredOwnershipWithoutCollection(t *testing.T) {
 	var resumed ResumeResult
 	readInventoryRecord(t, filepath.Join(f.base(), "persistent-checkpoints", retry.Identity.OperationID+".resumed.json"), &resumed)
 	m := retry.Manifest
-	store, e := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+	store, e := openTestOwnedCheckpointStore(filepath.Join(f.base(), "checkpoint-artifacts"))
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -169,6 +169,7 @@ func TestRebootInventoryRefusesRetiredOwnershipWithoutCollection(t *testing.T) {
 	if _, e = store.RetireAfterResumeDisposals(ctx, m.CheckpointID, m.SHA256(), []checkpoint.ResumeRetirementDisposalReference{f.disposed.StoreDisposal()}); e != nil {
 		t.Fatal("retire after disposals", e)
 	}
+	store.Close() // release the fixture's owner lock before the inventory reads
 	_, e = InspectRecoveryInventory(context.Background(), f.q)
 	requireInventoryRefusal(t, e, "retirement after resume disposals without exact collection")
 }

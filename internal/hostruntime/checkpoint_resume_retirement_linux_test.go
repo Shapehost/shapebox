@@ -33,7 +33,7 @@ func claimedRetirementFleetFixture(t *testing.T) (*PersistentFleet, CheckpointRe
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	ownerID := strings.Repeat("a", 32)
 	m, abort := prelaunchManagerFixture(t, filepath.Join(dir, ownerID), "fleet-runtime-identity")
-	store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, e := m.openTestOwnedCheckpointStore()
 	if e != nil {
 		t.Fatal(e)
 	}

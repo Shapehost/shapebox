@@ -138,7 +138,7 @@ func (m *PersistentManager) recoverCheckpointExit(ctx context.Context, c Checkpo
 	if err = ctx.Err(); err != nil {
 		return err
 	}
-	store, err := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+	store, err := m.openOwnedCheckpointStore()
 	if err != nil {
 		return err
 	}

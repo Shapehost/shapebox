@@ -126,7 +126,7 @@ func VerifyTransitionCleanedCheckpointHistory(ctx context.Context, workspace str
 // those pins' metadata: a payload (pinned or not), staging directory or
 // unrelated record means the store is not terminal.
 func transitionCleanedStoreTerminal(ctx context.Context, workspace string, c TransitionCleanupCommand, g checkpointProjection) error {
-	store, err := checkpoint.Open(filepath.Join(workspace, "checkpoint-artifacts"))
+	store, err := checkpoint.OpenReader(filepath.Join(workspace, "checkpoint-artifacts"))
 	if err != nil {
 		return err
 	}

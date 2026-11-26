@@ -127,12 +127,13 @@ func TestCheckpointAbortRefusesClaimCorruptionAndCancellation(t *testing.T) {
 				return v, nil
 			}
 			if kind == "claim" {
-				store, e := checkpoint.Open(filepath.Join(m.p.Workspace, "checkpoint-artifacts"))
+				store, e := m.openTestOwnedCheckpointStore()
 				if e != nil {
 					t.Fatal(e)
 				}
-				defer store.Close()
-				if _, _, e = store.ClaimResume(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256, c.Resume.ResumeIdentity(), c.Resume.CurrentCompatibility); e != nil {
+				_, _, e = store.ClaimResume(ctx, c.Resume.Manifest.CheckpointID, c.Resume.ManifestSHA256, c.Resume.ResumeIdentity(), c.Resume.CurrentCompatibility)
+				store.Close() // release a fixture-taken owner lock before the manager runs
+				if e != nil {
 					t.Fatal(e)
 				}
 			}

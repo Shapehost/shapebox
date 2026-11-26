@@ -344,7 +344,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 		files[i] = f
 		defer f.Close()
 	}
-	publication, e := checkpoint.Open(artifactRoot)
+	publication, e := openTestOwnedCheckpointStore(artifactRoot)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -374,7 +374,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 			t.Fatal("source route fixture")
 		}
 		inventoryJSON(t, root, "fleet/"+resumeID+".json", warmResumeRoute(sourceRoute, resume))
-		store, e := checkpoint.Open(artifactRoot)
+		store, e := openTestOwnedCheckpointStore(artifactRoot)
 		if e != nil {
 			t.Fatal(e)
 		}
@@ -426,7 +426,7 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 		t.Fatal("invalid resumed fixture")
 	}
 	resumeIdentity := resume.ResumeIdentity()
-	ownershipStore, e := checkpoint.Open(artifactRoot)
+	ownershipStore, e := openTestOwnedCheckpointStore(artifactRoot)
 	if e != nil {
 		t.Fatal("open warm ownership", e)
 	}

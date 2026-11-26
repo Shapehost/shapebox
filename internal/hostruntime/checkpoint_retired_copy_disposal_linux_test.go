@@ -78,7 +78,7 @@ func TestRetainedRetiredCopyDisposalWhileRetryRuns(t *testing.T) {
 			live := filepath.Join(f.base(), "persistent-disks", retry.Identity.OperationID)
 			liveBefore := treeDigest(t, live)
 			m := f.retired.Command.Resume.Manifest
-			store, err := checkpoint.Open(filepath.Join(f.base(), "checkpoint-artifacts"))
+			store, err := checkpoint.OpenReader(filepath.Join(f.base(), "checkpoint-artifacts"))
 			if err != nil {
 				t.Fatal(err)
 			}

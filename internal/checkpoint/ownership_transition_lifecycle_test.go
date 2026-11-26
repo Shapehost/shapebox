@@ -183,7 +183,7 @@ func TestTransitionCollectionProcessCrashReplay(t *testing.T) {
 		if json.Unmarshal([]byte(raw), &in) != nil {
 			os.Exit(71)
 		}
-		s, e := Open(in.Root)
+		s, e := Open(in.Root, testOwner())
 		if e != nil {
 			os.Exit(72)
 		}
@@ -207,7 +207,7 @@ func TestTransitionCollectionProcessCrashReplay(t *testing.T) {
 			if !errors.As(e, &ex) || ex.ExitCode() != 77 {
 				t.Fatalf("wrong crash %v %s", e, output)
 			}
-			s, e = Open(root)
+			s, e = Open(root, testOwner())
 			if e != nil {
 				t.Fatal(e)
 			}

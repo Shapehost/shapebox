@@ -256,7 +256,7 @@ func TestCheckpointManagerShutdownFencesBeforeTrustingStore(t *testing.T) {
 				}
 				// Confirm that parent protection is valid, so the failure below concerns
 				// checkpoint content rather than an unrelated unsafe temporary ancestor.
-				store, e := checkpoint.Open(root)
+				store, e := checkpoint.OpenReader(root)
 				if e != nil {
 					t.Fatal(e)
 				}

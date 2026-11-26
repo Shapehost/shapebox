@@ -49,7 +49,7 @@ func TestCollectionAllBoundariesReplay(t *testing.T) {
 				t.Fatal("lost holds metadata", e)
 			}
 			s.Close()
-			s, e = Open(root)
+			s, e = Open(root, testOwner())
 			if e != nil {
 				t.Fatal(e)
 			}

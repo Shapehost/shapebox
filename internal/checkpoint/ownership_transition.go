@@ -204,7 +204,7 @@ func (s *Store) ClaimTransitionResume(ctx context.Context, id, pin string, proof
 func (s *Store) claimTransitionResume(ctx context.Context, id, pin string, proof ResumeTransitionProof, identity ResumeIdentity, current Compatibility, hook func(string) error) (TransitionOwnership, bool, error) {
 	var out TransitionOwnership
 	fresh := false
-	err := s.withLocked(ctx, func(fd int) error {
+	err := s.withOwned(ctx, func(fd int) error {
 		m, e := verifyLocked(ctx, fd, id, pin)
 		if e != nil {
 			return e
@@ -255,7 +255,7 @@ func (s *Store) claimTransitionResume(ctx context.Context, id, pin string, proof
 // (ClaimTransitionResume, RecordTransition*, RetireTransition, the collectors),
 // which make the record durable before reporting success. Ordinary consumers
 // continue to fail closed on version 3.
-func (s *Store) LookupTransitionOwnership(ctx context.Context, id, pin string) (TransitionOwnership, bool, error) {
+func (s *Reader) LookupTransitionOwnership(ctx context.Context, id, pin string) (TransitionOwnership, bool, error) {
 	var out TransitionOwnership
 	found := false
 	err := s.withLocked(ctx, func(fd int) error {
