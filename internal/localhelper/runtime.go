@@ -340,6 +340,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 			if e != nil && !errors.Is(e, hostruntime.ErrNotFound) {
+				setVMMExit(w, e)
 				http.Error(w, "runtime ownership uncertain", 409)
 				return
 			}
@@ -361,6 +362,7 @@ func (h *runtimeHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if e != nil {
 		log.Printf("local runtime %s failed%s: %v", r.URL.Path, telemetry.LogSuffix(r.Context()), e)
+		setVMMExit(w, e)
 		http.Error(w, "runtime unavailable; inspect owned journal", 409)
 		return
 	}
