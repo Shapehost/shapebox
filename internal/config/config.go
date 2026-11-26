@@ -17,14 +17,17 @@ import (
 )
 
 type Config struct {
-	OIDC                     *OIDCConfig          `json:"oidc,omitempty"`
-	Preview                  *PreviewConfig       `json:"preview,omitempty"`
-	Metrics                  *MetricsConfig       `json:"metrics,omitempty"`
-	Streams                  *StreamSharesConfig  `json:"stream_shares,omitempty"`
-	Limits                   *RequestLimitsConfig `json:"request_limits,omitempty"`
-	PublicationBackendID     string               `json:"publication_backend_id,omitempty"`
-	PublicationBackendSHA256 string               `json:"publication_backend_sha256,omitempty"`
-	PublicationBackendScope  string               `json:"publication_backend_scope,omitempty"`
+	OIDC *OIDCConfig `json:"oidc,omitempty"`
+	// AuthenticationPolicy is the optional MFA/step-up policy (INS-02);
+	// nil keeps authentication unchanged.
+	AuthenticationPolicy     *AuthenticationPolicyConfig `json:"authentication_policy,omitempty"`
+	Preview                  *PreviewConfig              `json:"preview,omitempty"`
+	Metrics                  *MetricsConfig              `json:"metrics,omitempty"`
+	Streams                  *StreamSharesConfig         `json:"stream_shares,omitempty"`
+	Limits                   *RequestLimitsConfig        `json:"request_limits,omitempty"`
+	PublicationBackendID     string                      `json:"publication_backend_id,omitempty"`
+	PublicationBackendSHA256 string                      `json:"publication_backend_sha256,omitempty"`
+	PublicationBackendScope  string                      `json:"publication_backend_scope,omitempty"`
 	// PublicationRetentionGraceSeconds delays remote collection after a tombstone.
 	// Zero selects the default; explicit values must stay within store bounds.
 	PublicationRetentionGraceSeconds int64 `json:"publication_retention_grace_seconds,omitempty"`
@@ -88,6 +91,9 @@ func Load(path string) (Config, error) {
 }
 func (c Config) Validate() error {
 	if e := c.validateOIDC(); e != nil {
+		return e
+	}
+	if e := c.validateAuthenticationPolicy(); e != nil {
 		return e
 	}
 	if e := c.validatePreview(); e != nil {

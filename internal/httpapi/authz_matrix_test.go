@@ -186,6 +186,7 @@ var authzRoutes = []authzRoute{
 	// Platform administration (provisioning.go).
 	{Method: "GET", Path: "/v1/admin/users", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/users", Class: authzAdmin, Body: `{"key":"11111111111111111111111111111111","spec":{"email":"matrix-created@example.test"},"password":"long matrix created password"}`},
+	{Method: "POST", Path: "/v1/admin/users/{user}/disable", Class: authzAdmin, Body: `{"key":"77777777777777777777777777777777","spec":{}}`},
 	{Method: "GET", Path: "/v1/admin/projects", Class: authzAdmin},
 	{Method: "POST", Path: "/v1/admin/projects", Class: authzAdmin, Body: `{"key":"22222222222222222222222222222222","spec":{"name":"Matrix","owner_id":"{user}"}}`},
 	{Method: "GET", Path: "/v1/admin/projects/{project}/members", Class: authzAdmin},
