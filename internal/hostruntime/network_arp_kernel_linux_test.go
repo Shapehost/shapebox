@@ -54,9 +54,41 @@ func (k *kernelLab) expectARPGuard(t *testing.T, g1, g2 poolAddresses) {
 	if k.arpCounter("V1", "arp_malformed_drops") <= malformed {
 		t.Fatal("non-request/reply ARP operation not counted")
 	}
+	// Valid ARP fields in a frame from another MAC: dropped on the Ethernet
+	// source alone.
+	spoof = k.arpCounter("V1", "arp_spoof_drops")
+	k.sendARPFrom(t, "G1", g2.MAC, 1, g1.MAC, g1.GuestIP, g1.Gateway)
+	if k.arpCounter("V1", "arp_spoof_drops") <= spoof {
+		t.Fatal("ARP from a forged Ethernet source not counted")
+	}
+	// An address-conflict probe (sender 0.0.0.0) for the gateway gets no
+	// reply and is counted; the guest's own DAD would only see silence.
+	spoof = k.arpCounter("V1", "arp_spoof_drops")
+	k.sendARP(t, "G1", 1, g1.MAC, "0.0.0.0", g1.Gateway)
+	if k.arpCounter("V1", "arp_spoof_drops") <= spoof {
+		t.Fatal("ARP probe from 0.0.0.0 not counted")
+	}
+	// Gratuitous ARP (request and reply) for the guest's own address and MAC
+	// still passes, and so does a plain reply.
+	k.run("V1", "ip", "neigh", "flush", "dev", "tap0")
+	spoof, malformed = k.arpCounter("V1", "arp_spoof_drops"), k.arpCounter("V1", "arp_malformed_drops")
+	for _, op := range []uint16{1, 2} {
+		k.sendARP(t, "G1", op, g1.MAC, g1.GuestIP, g1.GuestIP)
+	}
+	k.sendARP(t, "G1", 2, g1.MAC, g1.GuestIP, g1.Gateway)
+	if k.arpCounter("V1", "arp_spoof_drops") != spoof || k.arpCounter("V1", "arp_malformed_drops") != malformed {
+		t.Fatal("gratuitous ARP or reply for the guest's own address counted as hostile")
+	}
 }
 
 func (k *kernelLab) sendARP(t *testing.T, ns string, op uint16, sha, spa, tpa string) {
+	t.Helper()
+	k.sendARPFrom(t, ns, "", op, sha, spa, tpa)
+}
+
+// sendARPFrom writes one broadcast ARP frame on ns's eth0. An empty source is
+// the link's own MAC.
+func (k *kernelLab) sendARPFrom(t *testing.T, ns, source string, op uint16, sha, spa, tpa string) {
 	t.Helper()
 	sender, e := net.ParseMAC(sha)
 	if e != nil {
@@ -78,6 +110,13 @@ func (k *kernelLab) sendARP(t *testing.T, ns string, op uint16, sha, spa, tpa st
 		frame := make([]byte, 42)
 		copy(frame[0:6], []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff})
 		copy(frame[6:12], ifi.HardwareAddr)
+		if source != "" {
+			src, e := net.ParseMAC(source)
+			if e != nil {
+				return e
+			}
+			copy(frame[6:12], src)
+		}
 		binary.BigEndian.PutUint16(frame[12:], unix.ETH_P_ARP)
 		binary.BigEndian.PutUint16(frame[14:], 1) // Ethernet
 		binary.BigEndian.PutUint16(frame[16:], unix.ETH_P_IP)

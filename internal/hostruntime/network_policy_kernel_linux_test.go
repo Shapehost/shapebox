@@ -120,7 +120,11 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	// (poolGatewayNeighbor): a guest using a forged source can no longer
 	// resolve the gateway, and the checks below concern the forged IPv4
 	// packet itself.
-	k.run("G1", "ip", "neigh", "replace", g1.Gateway, "lladdr", k.linkMAC("V1", "tap0"), "dev", "eth0", "nud", "permanent")
+	gatewayMAC := k.linkMAC("V1", "tap0")
+	pinGateway := func() {
+		k.run("G1", "ip", "neigh", "replace", g1.Gateway, "lladdr", gatewayMAC, "dev", "eth0", "nud", "permanent")
+	}
+	pinGateway()
 
 	// Source IP spoofing: G1 claims tenant 2's address and the host's address.
 	for _, spoof := range []string{g2.GuestIP, g1.HostIP} {
@@ -133,8 +137,11 @@ func TestPoolPolicyKernelHostileGuest(t *testing.T) {
 	}
 
 	// MAC spoofing with the correct IPv4 address (tenant 2's MAC).
+	// A MAC change flushes every neighbour of the link, permanent ones
+	// included (neigh_changeaddr), so the gateway is pinned again after it, as
+	// poolSpoofMACConfiguration and smokeSpoofMACConfiguration do.
 	k.run("G1", "ip", "link", "set", "eth0", "address", g2.MAC)
-	k.run("G1", "ip", "neigh", "flush", "dev", "eth0")
+	pinGateway()
 	k.expect(t, "G1", "tcp", "", "93.184.216.34:443", false)
 	k.run("G1", "ip", "link", "set", "eth0", "address", g1.MAC)
 	k.run("V1", "ip", "neigh", "flush", "dev", "tap0")
