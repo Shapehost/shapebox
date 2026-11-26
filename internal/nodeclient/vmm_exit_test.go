@@ -35,6 +35,8 @@ type vmmExitCP struct {
 	status  int
 	body    string
 	unknown []string
+	// notRecorded makes a 200 answer {"recorded":false}.
+	notRecorded bool
 }
 
 func (s *vmmExitCP) reports() [][]byte {
@@ -62,7 +64,7 @@ func vmmExitClient(t *testing.T, command machines.Command, lookup *error, cp *vm
 			http.Error(w, cp.body, cp.status)
 			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{"recorded": true, "replayed": len(cp.bodies) > 1})
+		json.NewEncoder(w).Encode(map[string]any{"recorded": !cp.notRecorded, "replayed": len(cp.bodies) > 1})
 	}))
 	c := open()
 	t.Cleanup(func() { c.Close() })
@@ -249,6 +251,34 @@ func TestReconcileRuntimesVMMExitRetryIsSpaced(t *testing.T) {
 	if !strings.Contains(logs.String(), `"outcome":"recorded"`) {
 		t.Fatal(logs.String())
 	}
+	// #713 review: the class is journaled once, however often it is sent.
+	if n := strings.Count(logs.String(), `"msg":"persistent_vmm_exit_observed"`); n != 1 {
+		t.Fatalf("observation journaled %d times", n)
+	}
+}
+
+// #713 review: a 200 that does not say recorded is final too, and logged
+// as not recorded, without a status.
+func TestReconcileRuntimesVMMExitUnrecordedAnswerIsFinal(t *testing.T) {
+	command := testAssignedCommand()
+	lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitExited})
+	cp := &vmmExitCP{status: 200, notRecorded: true}
+	c := vmmExitClient(t, command, &lookup, cp)
+	logs := captureSlog(t)
+	c.ReconcileRuntimes(context.Background())
+	c.lifecycleMu.Lock()
+	a := c.vmmExits[command.OperationID]
+	a.at = a.at.Add(-2 * vmmExitRetryInterval)
+	c.vmmExits[command.OperationID] = a
+	c.lifecycleMu.Unlock()
+	c.ReconcileRuntimes(context.Background())
+	if n := len(cp.reports()); n != 1 {
+		t.Fatalf("reports %d, want one", n)
+	}
+	out := logs.String()
+	if !strings.Contains(out, `"outcome":"not_recorded"}`) || strings.Contains(out, `"outcome":"recorded"`) {
+		t.Fatal(out)
+	}
 }
 
 func TestPruneVMMExitsForgetsRemovedOperations(t *testing.T) {
@@ -332,5 +362,57 @@ func TestReconcileLifecycleReportsClassifiedVMMExitOnce(t *testing.T) {
 	}
 	if n := strings.Count(logs.String(), `"msg":"persistent_vmm_exit_report"`); n != 1 {
 		t.Fatalf("report outcome logged %d times", n)
+	}
+}
+
+// #713 review: a 429 is retried like a 5xx, and neither is resent before
+// the ten-minute floor, however often the pass runs.
+func TestReconcileRuntimesVMMExitRetryFloor(t *testing.T) {
+	command := testAssignedCommand()
+	for _, status := range []int{429, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitExited})
+			cp := &vmmExitCP{status: status, body: `{"error":"busy"}`}
+			c := vmmExitClient(t, command, &lookup, cp)
+			age := func(d time.Duration) {
+				c.lifecycleMu.Lock()
+				a := c.vmmExits[command.OperationID]
+				a.at = a.at.Add(-d)
+				c.vmmExits[command.OperationID] = a
+				c.lifecycleMu.Unlock()
+			}
+			c.ReconcileRuntimes(context.Background())
+			age(9 * time.Minute)
+			c.ReconcileRuntimes(context.Background())
+			if n := len(cp.reports()); n != 1 {
+				t.Fatalf("resent before ten minutes: %d", n)
+			}
+			age(time.Minute + time.Second)
+			c.ReconcileRuntimes(context.Background())
+			if n := len(cp.reports()); n != 2 {
+				t.Fatalf("%d answer not retried after ten minutes: %d", status, n)
+			}
+		})
+	}
+}
+
+// #713 review: the report pass, like lifecycle reconciliation, drops the
+// record of an operation that left the command inbox.
+func TestReconcileRuntimesPrunesVMMExitRecord(t *testing.T) {
+	command := testAssignedCommand()
+	lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitExited})
+	c := vmmExitClient(t, command, &lookup, &vmmExitCP{status: 200})
+	stale := strings.Repeat("f", 32)
+	c.lifecycleMu.Lock()
+	c.vmmExits = map[string]vmmExitAttempt{stale: {class: hostruntime.VMMExitExited, done: true}}
+	c.lifecycleMu.Unlock()
+	c.ReconcileRuntimes(context.Background())
+	c.lifecycleMu.Lock()
+	defer c.lifecycleMu.Unlock()
+	if _, kept := c.vmmExits[stale]; kept {
+		t.Fatal("report pass kept a record of an operation outside the inbox")
+	}
+	if _, ok := c.vmmExits[command.OperationID]; !ok {
+		t.Fatal("current operation's record dropped")
 	}
 }

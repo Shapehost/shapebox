@@ -72,11 +72,17 @@ func TestRecordVMMExitShowsClassAndKeepsCapacity(t *testing.T) {
 	if replay, e = s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMOwnLimit)); e != nil || !replay {
 		t.Fatal("identical report is not a replay", replay, e)
 	}
+	first := m.VMMExit.ReportedAt
+	if m = vmmExitListed(t, s, ctx, c.MachineID); m.VMMExit == nil || !m.VMMExit.ReportedAt.Equal(first) {
+		t.Fatal("replay moved reported_at", m.VMMExit, first)
+	}
 	if replay, e = s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitOOMAncestor)); e != nil || replay {
 		t.Fatal("class change", replay, e)
 	}
-	if m = vmmExitListed(t, s, ctx, c.MachineID); m.VMMExit == nil || m.VMMExit.Class != hostruntime.VMMExitOOMAncestor {
-		t.Fatal("class not replaced", m.VMMExit)
+	// #713 review: reported_at is the time of the class now shown, not of
+	// the first report.
+	if m = vmmExitListed(t, s, ctx, c.MachineID); m.VMMExit == nil || m.VMMExit.Class != hostruntime.VMMExitOOMAncestor || !m.VMMExit.ReportedAt.After(first) {
+		t.Fatal("class not replaced, or reported_at not its time", m.VMMExit, first)
 	}
 	if after := vmmExitHoldings(t, db, ctx, c.MachineID); after != before {
 		t.Fatalf("report changed machine state or capacity\nbefore %s\n after %s", before, after)
@@ -189,6 +195,25 @@ func TestRecordVMMExitBindsCurrentIncarnation(t *testing.T) {
 	}
 	if _, e = s.RecordVMMExit(ctx, cert, vmmExitReport(*second, hostruntime.VMMExitExited)); !errors.Is(e, ErrConflict) {
 		t.Fatal("deleted machine", e)
+	}
+	// #713 review: the deleted machine's row is drained by the next
+	// accepted report, here the first machine back on its incarnation.
+	if tx, e = db.BeginTx(ctx, nil); e != nil {
+		t.Fatal(e)
+	}
+	for _, q := range []string{`SET LOCAL session_replication_role=replica`, `UPDATE machines SET current_operation_id='` + c.OperationID + `' WHERE id='` + c.MachineID + `'`} {
+		if _, e = tx.ExecContext(ctx, q); e != nil {
+			t.Fatal(e, q)
+		}
+	}
+	if e = tx.Commit(); e != nil {
+		t.Fatal(e)
+	}
+	if _, e = s.RecordVMMExit(ctx, cert, vmmExitReport(c, hostruntime.VMMExitExited)); e != nil {
+		t.Fatal(e)
+	}
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE operation_id=$1),count(*) FILTER (WHERE operation_id=$2) FROM machine_vmm_exits`, second.OperationID, c.OperationID).Scan(&stale, &kept); e != nil || stale != 0 || kept != 1 {
+		t.Fatal("deleted machine's row retained", stale, kept, e)
 	}
 }
 
