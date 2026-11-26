@@ -88,9 +88,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **59** · medium: **257** · low: **280**
-- Status: open: **169** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **342**
-- Category: security: **138** · reliability: **234** · operability: **94** · test-infra: **141**
+- Severity (proposed): blocker: **11** · high: **59** · medium: **257** · low: **281**
+- Status: open: **169** · needs-lab-evidence: **46** · accepted-risk-proposed: **50** · fixed: **343**
+- Category: security: **138** · reliability: **234** · operability: **94** · test-infra: **142**
 - Found by review and fixed: **147**. Found by review and not yet fixed: **11**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
@@ -105,9 +105,9 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [AND](#and--m6-android) M6 Android | 7 | 0 | 3 | 2 | 2 | 2 | 2 | 1 | 2 |
 | [OPS](#ops--m7-010204-disaster-recovery-resilience-observability-soak-capacity) M7-01/02/04 disaster recovery, resilience, observability, soak, capacity | 35 | 3 | 8 | 17 | 7 | 14 | 3 | 3 | 15 |
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
-| [TST](#tst--test-infrastructure) Test infrastructure | 133 | 0 | 0 | 19 | 114 | 23 | 0 | 0 | 110 |
+| [TST](#tst--test-infrastructure) Test infrastructure | 134 | 0 | 0 | 19 | 115 | 23 | 0 | 0 | 111 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **607** | **11** | **59** | **257** | **280** | **169** | **46** | **50** | **342** |
+| **Total** | **608** | **11** | **59** | **257** | **281** | **169** | **46** | **50** | **343** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -1042,7 +1042,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 
 ### TST — Test infrastructure
 
-133 findings.
+134 findings.
 
 | ID | Finding | Category | Severity (proposal unless marked) — rationale | Status | Evidence | Owner / next action |
 |---|---|---|---|---|---|---|
@@ -1179,6 +1179,7 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="tst-131"></a>**TST-131** | Unsynced reset test executable returned zeroed after reboot | test-infra | low — Fixture setup defect; no recovery credit | fixed (harness (explicit sync, readiness persistence)) | `docs/reports/m4-import-allocation-recovery-2026-11-14.md:52` | none |
 | <a name="tst-132"></a>**TST-132** | Witness controller rejected non-overlapping clock intervals | test-infra | low — Acceptance failed despite guest success; per-gate window correction prepared | fixed (fixed (source+local tests)) | `docs/implementation-tracker.md:99` | none |
 | <a name="tst-133"></a>**TST-133** | Witness review: staged package manifest missed import closure files — Package manifest expanded (14 files in phase 2b). | test-infra | low — Six-file manifest omitted four imported modules and two pin files | fixed · review | `docs/reports/failed-d03-witness-retirement-plan-2026-11-17.md:42-45`; `docs/reports/failed-d03-witness-retirement-phase2b-2026-11-17.md:48-53` | none |
+| <a name="tst-134"></a>**TST-134** | Owner-lock guard exempts `persistentProfileLock`; no test pinned its reboot recovery fence | test-infra | low — Coverage gap only: product code applies the fence, but removing `recoveryAdmissionFence` from the wrapper passed the static guard and every behavioural fence test, since entry points also fence on their own | fixed ([#689](https://github.com/ccycv/agents-cloud/pull/689) mutant C; `TestPersistentProfileLockAppliesRebootRecoveryFence` kills it) | `internal/hostruntime/reboot_retirement_authority.go:161-171`; `internal/hostruntime/reboot_fence_coverage_test.go:185`; `internal/hostruntime/persistent_profile_lock_fence_linux_test.go:18` | None |
 
 ### GOV — Process, governance and decisions
 
