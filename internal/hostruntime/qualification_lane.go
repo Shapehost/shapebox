@@ -134,6 +134,7 @@ func (f *PersistentFleet) qualificationCapacity(active, retained int64) error {
 	return f.qualificationResourceCapacity(active*768, retained*768)
 }
 func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64) error {
+	tenantMiB, qualificationMiB := memoryMiB, int64(0)
 	if f.qualification != nil {
 		if f.qualification.blocked {
 			return ErrRecoveryRequired
@@ -147,10 +148,12 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 				return e
 			}
 		}
-		memoryMiB += f.qualification.reserve.MemoryMiB
+		qualificationMiB = f.qualification.reserve.MemoryMiB
+		memoryMiB += qualificationMiB
 		diskMiB += f.qualification.reserve.DiskMiB
 	}
-	if e := f.ancestorCapacity(memoryMiB); e != nil {
+	// Qualification runtimes live in the smoke parent, not under persistent.
+	if e := f.ancestorCapacity(tenantMiB, qualificationMiB); e != nil {
 		return e
 	}
 	check := fleetHostResourceCapacity

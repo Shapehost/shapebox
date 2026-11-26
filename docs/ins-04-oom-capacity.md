@@ -42,12 +42,14 @@ Line references are to this branch. Quantities follow [resource envelope](resour
 
 ## What this slice changes
 
-1. **Ancestor fence at every fresh admission** (`internal/hostruntime/ancestor_capacity.go:40-51`). The helper re-reads `memory.max` of the `persistent` parent, the helper unit and `system.slice` (`internal/hostruntime/ancestor_capacity_linux.go:13-33`) before the host check in `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:153-155`). Every fresh start, restart, checkpoint resume, snapshot restore and transition launch goes through that function. The admitted memory, including the qualification reserve, must satisfy:
-   - persistent ≥ admitted
-   - helper ≥ H + admitted
-   - system.slice ≥ H + N + admitted
+1. **Ancestor fence at every fresh admission** (`internal/hostruntime/ancestor_capacity.go:43-55`). The helper re-reads `memory.max` of the `persistent` and `smoke` parents, the helper unit and `system.slice` (`internal/hostruntime/ancestor_capacity_linux.go:14-34`) before the host check in `qualificationResourceCapacity` (`internal/hostruntime/qualification_lane.go:155-158`). Every fresh start, restart, checkpoint resume, snapshot restore and transition launch goes through that function. With tenant memory T' (the admitted persistent runtimes) and the qualification reserve Q' (only when the lane is enabled; its runtimes live under `smoke`), it requires:
+   - persistent ≥ T'
+   - smoke ≥ Q'
+   - helper ≥ H + T' + Q'
+   - system.slice ≥ H + N + T' + Q'
 
-   H and N come from the installed policy (`internal/localhelper/server.go:94-100`). Legacy installations use H = N = 0. A shortfall returns `ErrBusy` joined with `ErrAncestorCapacity`. A read failure refuses. The fence runs only on the explicit delegated cgroup root (`internal/hostruntime/ancestor_capacity.go:55-60`). It never writes a limit. Historical stop, drain, recovery and release are not gated.
+   This matches the envelope, which allows `persistent` to equal T alone. A review on PR #701 caught the first version charging Q' to `persistent` as well.
+   H and N come from the installed policy (`internal/localhelper/server.go:94-100`). Legacy installations use H = N = 0. A shortfall returns `ErrBusy` joined with `ErrAncestorCapacity`. A read failure refuses. The fence runs only on the explicit delegated cgroup root (`internal/hostruntime/ancestor_capacity.go:59-64`). It never writes a limit. Historical stop, drain, recovery and release are not gated.
 2. **Typed VMM exit class** (`internal/hostruntime/vmm_exit.go:14-29`). When the owner is gone, the session reads its own leaf's `memory.events`, combines it with the reaped status, and applies one fixed rule (`internal/hostruntime/vmm_exit.go:96-111`):
 
    | Evidence | Class |
