@@ -1028,6 +1028,21 @@ restore. RAM checkpoints never move. No live migration exists.
 
 - Node issuer: `vmctl node-ca-init --directory NEW_DIR` creates `ca.pem` and
   `ca-key.pem`. Only `ca.pem` goes to nodes.
+- Verify-only node CA (OPS-05 K2, [design](../design/authority-key-rotation.md)
+  §2.3): the optional control-plane field `node_ca_verify_cert_files` lists at
+  most one more CA certificate, as a clean absolute path, with no key. Node
+  client certificates that chain to it pass TLS. The control plane never signs
+  with it: `node_ca_cert_file` and `node_ca_key_file` stay the only issuer,
+  and every certificate the control plane records names the CA that signed it
+  (`node_certificates.issuer_sha256`, migration 0076, never backfilled). The
+  database check of each certificate is unchanged. Startup refuses a
+  verify-only CA equal to the active CA or sharing its key, one with the
+  execution signing key, and a non-CA certificate. An empty list (the
+  default) keeps one trusted CA. This is only the control-plane half of a
+  rotation. Nodes still pin one CA ([REV_S3 nodes cannot rotate](../design/authority-key-rotation.md#73-compatibility-with-rev_s3-nodes)),
+  and no product command runs a rotation. On a restored installation, the
+  recovery receipt's CA must be either the active CA or the verify-only CA
+  (`cprecovery.Receipt.CheckKeySet`).
 - Execution signing key: the control plane signs runtime grants with
   `execution_signing_key_file`. Each node's runtime trust document pins one
   current public key and, since

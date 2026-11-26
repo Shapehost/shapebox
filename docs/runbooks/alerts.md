@@ -372,7 +372,10 @@ copies the CA, so a restored installation has the same expiry date.
    is the start of the SHA-256 of that file, the value each node pins as
    `node_ca_sha256` in its `identity.json`.
 2. **There is no supported CA rotation or renewal procedure today.** Rotation
-   is the open part of OPS-05 (design slices K2 and K3). Re-signing the CA
+   is the open part of OPS-05. The control plane can trust a second,
+   verify-only CA (`node_ca_verify_cert_files`, the first part of design slice
+   K2), but nodes still pin exactly one CA until slice K3 reaches them, and
+   no command runs a rotation. Re-signing the CA
    with the same key and a later date does not help. Each node pins the
    SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
    its agent with `node state trust mismatch`
@@ -396,13 +399,27 @@ copies the CA, so a restored installation has the same expiry date.
       when it sees the revocation.
    2. A new issuer (`vmctl node-ca-init --directory NEW_DIR`,
       [trust inputs](../operator/nodes.md#control-plane-trust-inputs)),
-      configured as `node_ca_cert_file` and `node_ca_key_file` and loaded by a
-      control-plane restart. Every node still on the old CA is then refused.
-      On a **restored installation** this step does not work: the recovery
-      receipt, which must stay configured, pins the restored CA, and the
-      control plane refuses to start with another one
-      (`internal/cprecovery/receipt.go:121-126`). No path exists for that
-      case.
+      configured as `node_ca_cert_file` and `node_ca_key_file`, with the old
+      `ca.pem` moved to `node_ca_verify_cert_files` (OPS-05 K2), and loaded by
+      a control-plane restart. The control plane then issues under the new CA
+      only. A node still on the old CA keeps authenticating with its current
+      certificate, because the old CA is still verified, until its next
+      rotation. That rotation is due 15 minutes before the certificate
+      expires (`internal/nodeclient/rotation.go:287`) and returns the new CA,
+      which the node refuses (`issuer pin mismatch`). The same rotation has
+      already moved the old certificate into its five-minute overlap
+      (`internal/enrollment/rotation.go:194`), so the node drops off about
+      five minutes later, about ten minutes before its certificate would
+      have expired. Each node therefore keeps working for between about five
+      and about fifty minutes after the switch, depending on its certificate's
+      age; a teardown or revocation that needs the node must finish inside
+      that window, and the window does not reach the certificate's expiry. On a **restored
+      installation** the old CA must stay listed: the recovery receipt, which
+      must stay configured, names it, and the control plane starts only if
+      the receipt's CA is the active or the verify-only CA
+      (`internal/cprecovery/receipt_ca_set.go`). Before K2 no path existed
+      for that case. An expired verify-only CA is accepted and verifies
+      nothing.
    3. For each host, a full teardown, a fresh ticket and a fresh install
       whose service plan carries the **new** `ca.pem`
       ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).

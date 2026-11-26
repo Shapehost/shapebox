@@ -109,6 +109,8 @@ func run() error {
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
 	var nodeIssuer *nodepki.Issuer
+	var nodeTrust *nodepki.TrustSet
+	var nodeVerifyOnlyPEMs [][]byte
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -127,11 +129,11 @@ func run() error {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
 		nodeIssuer = issuer
-		nodeStore = enrollment.NewStore(db, issuer)
-		nodeRoots = x509.NewCertPool()
-		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
-			return errors.New("invalid node trust root")
+		if nodeTrust, nodeVerifyOnlyPEMs, err = loadNodeCATrust(issuer, cfg.NodeCAVerifyCertFiles); err != nil {
+			return err
 		}
+		nodeStore = enrollment.NewStore(db, nodeTrust.Issuer())
+		nodeRoots = nodeTrust.Pool()
 	}
 	var executionSigner *executiongrant.Signer
 	if cfg.ExecutionSigningKeyFile != "" {
@@ -139,7 +141,7 @@ func run() error {
 		if err != nil {
 			return errors.New("invalid protected execution signing key")
 		}
-		if executionSigner.PublicKey() == nodeSigningPublic {
+		if executionSigner.PublicKey() == nodeSigningPublic || verifyOnlyCASharesKey(nodeTrust, executionSigner.PublicKey()) {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
@@ -147,7 +149,7 @@ func run() error {
 	if executionSigner != nil {
 		signerPublic = executionSigner.PublicKey()
 	}
-	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, signerPublic, cfg.ExecutionRetiredPublicKeys)
+	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic, cfg.ExecutionRetiredPublicKeys)
 	if err != nil {
 		return err
 	}
@@ -418,11 +420,11 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 // returns the verification-only execution keys to load: after a fenced
 // restore the source execution key is added, unless the restore was made
 // because of its compromise, when listing it refuses startup.
-func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPublic string, configured []string) ([]string, error) {
+func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, nodeVerifyOnlyPEMs [][]byte, signerPublic string, configured []string) ([]string, error) {
 	if restored == nil {
 		return configured, nil
 	}
-	if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
+	if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
 		return nil, errors.New("restored installation keys are missing, do not match the restored metadata, or are the source installation's keys")
 	}
 	retired, err := restored.ExecutionRetiredKeys(configured)
