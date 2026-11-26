@@ -29,9 +29,6 @@ base branches are never cancelled.
   `prom/prometheus:v2.55.1`.
 - `GOTOOLCHAIN=local`, so the pinned Go 1.27.3 in the image is the compiler
   (see [development](development.md)), and `GOFLAGS=-mod=readonly`.
-  `-buildvcs=false` is set because the checkout belongs to the runner user, not
-  the container's root, so `git` would refuse VCS stamping ("dubious
-  ownership"); no test needs the stamp.
 - Go modules and the build cache are cached per job with `actions/cache`, keyed
   on `go.sum`. A cache entry is written once per `go.sum` and job; later runs
   restore it and rebuild what changed.
@@ -44,19 +41,44 @@ Every Go job runs inside `golang:1.27.3` as root, without `--privileged`, with
 The PostgreSQL jobs use a `postgres:16.16-trixie` service container on a
 tmpfs data directory, as the runner's `LABCI_PG=1` does.
 
+Three differences between a GitHub container job and the lab runner had to be
+closed in the workflow. Each one failed the first hosted runs while the same
+commands passed on the lab host:
+
+| Difference | What failed | What the workflow does |
+| --- | --- | --- |
+| GitHub sets `HOME=/github/home`, a bind mount owned by the runner's uid 1001 | Every checkpoint store fixture under `$HOME` (`checkpoint store requires exact protected artifacts`, `smoke recovery required`); hostruntime's `TestMain` names `HOME` as the unmet precondition | `HOME=/root` in every Go job, which is root's own `0700` directory, as on the lab host |
+| The checkout belongs to uid 1001, not the container's root, so `git` calls it "dubious ownership" (the lab runner copies a tarball without `.git`, so nothing is stamped there) | `TestHostPathInventoryGuard`: its analyzer runs `go list -export` with `GOFLAGS` cleared, and VCS stamping fails (`error obtaining VCS status: exit status 128`) | `git config --global --add safe.directory "$GITHUB_WORKSPACE"` after checkout |
+| Service containers take no command line, so the runner's `-c max_wal_size=96MB -c fsync=off` cannot be passed | The enrollment suite: the default 1 GB of WAL filled the 900 MB tmpfs, PostgreSQL PANICked (`could not write to file "pg_wal/…": No space left on device`) and every later test got `the database system is in recovery mode` | `POSTGRES_INITDB_ARGS: -c max_wal_size=96MB -c fsync=off` (`initdb -c`, PostgreSQL 16 and later, writes them to `postgresql.conf`); the health check uses TCP (`pg_isready -h 127.0.0.1`) so the entrypoint's socket-only init server does not count as ready |
+
 ## Jobs
 
-The jobs run in parallel. Times are from the lab host (8 CPUs per container);
-expect roughly two to three times as long on a 2-vCPU hosted runner.
+The jobs run in parallel. The lab times below are from the lab-host runner
+with `GOMAXPROCS=2` and `-p 2`, close to a 2-vCPU hosted runner, with a warm
+build cache. The hosted times are wall times of the whole job on
+`ubuntu-24.04`, including container start, checkout, cache restore and the build.
 
-| Job | Commands | Lab time |
-| --- | --- | --- |
-| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go test ./internal/docscheck` | TODO |
-| `unit` | `go test` of every package except `internal/hostruntime` and `internal/checkpoint`, with one skip (below) | TODO |
-| `checkpoint` | `go test ./internal/checkpoint` (its own job because it is the slowest package after hostruntime) | TODO |
-| `postgres` (4 jobs) | `go test -tags integration` of `./internal/machines`, `./internal/httpapi`, `./migrations` and `./internal/enrollment`, each against its own PostgreSQL 16 service (`AGENTS_CLOUD_TEST_DATABASE_URL`) | TODO |
-| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (26 source-guard and refusal tests), then `TestHostPathInventoryGuard` in `internal/hostpath` | TODO |
-| `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml` with Prometheus v2.55.1, in the pinned image with no network | TODO |
+| Job | Commands | Lab (test time) | Hosted (job) |
+| --- | --- | --- | --- |
+| `lint` | `gofmt -l .` (must print nothing), `go vet ./...`, `go vet -tags integration ./...`, `go test ./internal/docscheck` | 17 s | 2 min 37 s |
+| `unit` | `go test` of every package except `internal/hostruntime` and `internal/checkpoint`, with one skip (below) | 178 s | 7 min 31 s |
+| `checkpoint` | `go test ./internal/checkpoint`; its own job because it is the slowest package after hostruntime (`TestCheckpointIOErrorInjectionAtEveryDurableBoundary` alone took 557 s) | 767 s | 20 min 55 s |
+| `postgres` (machines) | `go test -tags integration ./internal/machines` | 770 s | 19 min 30 s |
+| `postgres` (httpapi) | `go test -tags integration ./internal/httpapi` | 139 s | 3 min 23 s |
+| `postgres` (migrations) | `go test -tags integration ./migrations` | 19 s | 1 min 38 s |
+| `postgres` (enrollment) | `go test -tags integration ./internal/enrollment` | 120 s | 5 min 11 s |
+| `postgres` (other) | `go test -tags integration` of `./internal/auth`, `./internal/operations`, `./internal/m3teardown`, `./internal/sharedlimit`, `./internal/snapshotstore`, `./internal/cprecovery`, `./cmd/control-plane` and `./scripts/lab/d03-cp-observe` | 46 s | 3 min 40 s |
+| `hostruntime-guards` | `go test -run "$GUARD_PATTERN" ./internal/hostruntime` (26 source-guard and refusal tests), then `TestHostPathInventoryGuard` in `internal/hostpath` | 3 s + 11 s | 2 min 33 s |
+| `promtool` | `promtool check rules packaging/prometheus/*.yml` and `promtool test rules packaging/prometheus/tests/*.test.yml` with Prometheus v2.55.1, in the pinned image with no network | under 1 s | 20 s |
+
+The hosted column is the first green run, [45863691188](https://github.com/ccycv/agents-cloud/actions/runs/45863691188)
+on `2fa0747a`, with cold caches: about 21 minutes of wall time, set by
+`checkpoint` and `postgres` (machines). Later runs restore the module and build
+caches.
+
+Each `postgres` job gets its own PostgreSQL 16 service container
+(`AGENTS_CLOUD_TEST_DATABASE_URL`); the tests create and drop their own random
+schemas.
 
 `internal/docscheck` and `internal/metrics/rulecheck` are ordinary unit tests,
 so they also run in `unit`; `lint` runs docscheck on its own so that a citation
@@ -86,8 +108,9 @@ otherwise add its name to `GUARD_PATTERN`.
 | The rest of `internal/hostruntime` | The whole package runs for more than 100 minutes, its power-loss and I/O fault matrices alone for more than 30, and its root fixtures need `--privileged` (protected namespaces owned by uid 0, `/run` locks) | Lab host or Colima, by `-run` pattern, as in [the hostruntime test environment](testing/hostruntime-test-environment.md) |
 | `internal/m3purge` `TestInventoryRefuses/nested_mount` | It mounts a tmpfs with `mount(2)`, which needs `CAP_SYS_ADMIN`; an unprivileged container gets `EPERM` (`operation not permitted`). The other four refusal cases of the same test run | A privileged container |
 | `TestControlPlaneDisasterRecovery` and `TestControlPlaneDisasterRecoveryDrillSeed` (`internal/machines`) | They need `AGENTS_CLOUD_TEST_POSTGRES_BIN` (PostgreSQL client tools, which the Go image does not have) and a second server in `AGENTS_CLOUD_TEST_RESTORE_DATABASE_URL`; unset, they skip | The local DR drill (`scripts/lab/control_plane_dr_drill.sh`) |
-| Integration-tagged packages other than the four above (`internal/auth`, `internal/operations`, `internal/m3teardown`, `internal/sharedlimit`, `internal/snapshotstore`, `internal/cprecovery`, `internal/qualificationtest`, `cmd/control-plane`, `cmd/vmctl`, `scripts/lab/d03-cp-observe`) | TODO | TODO |
-| `-race` | Doubles or triples the PostgreSQL suites' time on a 2-vCPU runner | Lab host, as in [development](development.md) |
+| `cmd/vmctl` integration tests (`TestOIDCMappingCLIActualPostgreSQL`, `TestLocalRecoveryCommandPostgreSQL`, `TestDiagnosticsPostgreSQLExcludesTenantData`) | A deliberate guard (`guardedRecoveryTestDSN`) refuses any database that is not on loopback (`requires effective loopback agents_cloud_test`). A service container is reached as `postgres:5432`, so they would fail; the guard is product test code and stays as it is. `cmd/vmctl`'s unit tests run in `unit` | A PostgreSQL on loopback, as in the [development](development.md) recipe |
+| `internal/qualificationtest` with `-tags integration` | It has no test files | — |
+| `-race` | Not measured for this workflow; the race detector slows the already longest jobs (`checkpoint`, machines) several times over on a 2-vCPU runner. A later scheduled job could add it | Lab host, as in [development](development.md) |
 | Python and Node tests under `scripts/` and `tools/` | Out of scope for this first workflow (Go and Prometheus rules only) | Lab host |
 | KVM, Firecracker, guest images, installed hosts, Android | Not available on hosted runners | Lab |
 
@@ -101,14 +124,14 @@ skipped test is not evidence.
 Run the job's `run:` lines in the same image, from a worktree root:
 
 ```sh
-labci-run.sh ci-unit 'export GOTOOLCHAIN=local GOFLAGS="-mod=readonly -buildvcs=false"; go test -count=1 -skip "^TestInventoryRefuses$/^nested_mount$" $(go list ./... | grep -vE "/internal/(hostruntime|checkpoint)$")'
+labci-run.sh ci-unit 'export GOTOOLCHAIN=local GOFLAGS=-mod=readonly; go test -count=1 -skip "^TestInventoryRefuses$/^nested_mount$" $(go list ./... | grep -vE "/internal/(hostruntime|checkpoint)$")'
 LABCI_PG=1 labci-run.sh ci-pg 'export GOTOOLCHAIN=local; go test -tags integration -count=1 ./internal/machines'
 ```
 
 `actionlint` checks the workflow file:
 
 ```sh
-docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.7 -color
+docker run --rm -v "$PWD:/repo" -w /repo rhysd/actionlint:1.7.12 -color .github/workflows/ci.yml
 ```
 
 ## Enabling required checks and branch protection (human step)
@@ -126,10 +149,12 @@ minutes: one run is ten jobs.
    Add classic protection rule), targeting `main` and
    `codex/network-retention-integration`:
    - Require a pull request before merging, with at least one approval, and
-     dismiss stale approvals on new commits.
+     dismiss stale approvals on new commits. GitHub does not let an author
+     approve their own pull request, so with one maintainer this needs a
+     second reviewer account or a recorded bypass; decide which.
    - Require status checks to pass, and require branches to be up to date. Add
      the checks by their job names: `gofmt, vet, docscheck`, `unit tests`,
-     `unit tests (internal/checkpoint)`, the four
+     `unit tests (internal/checkpoint)`, the five
      `PostgreSQL 16 integration (…)` checks, `hostruntime source guards` and
      `promtool check/test rules`.
    - Block force pushes and deletions.
