@@ -4,8 +4,8 @@ Status: **Proposed.** Design only. This PR changes no code, migration, wire form
 on-disk format. Several decisions belong to the human owner. §7 lists them, and every
 section that depends on one marks it **HUMAN**.
 
-Base: `codex/network-retention-integration` at `0feaee16`. Every `path:line` citation is
-against that commit.
+Base: `codex/network-retention-integration` at `e478fe03` (after #676). Every `path:line`
+citation is against that commit.
 
 Finding: [SEC-07](../security/findings-register.md#sec-07), "No tamper-evident audit log"
 (high). Sources: `docs/security/threat-model.md:120` (B3 node row: "Repudiation of node
@@ -25,7 +25,8 @@ creates it.
   Several of those rows are mutable or pruned. Some record no actor at all, and none is
   protected against an edit by the database role. In the §1 inventory, nine groups of
   actions leave no durable record of who acted. These include node revoke, machine
-  create/stop/delete, snapshot create/delete, failed logins and host-stack disarm. Eight more
+  create/stop/start/delete, snapshot create/delete, quota changes, failed logins and
+  host-stack disarm. Eight more
   are recorded only until a prune, overwrite or delete removes the record.
 - **Proposal.** Add one append-only table, `audit_events`. Each event is written **in the
   same transaction** as the action it records, through one `internal/audit` package. Rows
@@ -84,16 +85,21 @@ stop application bugs, not the role that owns the table.
 | Admin inventory read | `internal/httpapi/provisioning.go:36`, `auth/provisioning.go:261` | none | — | **none**: reads are not recorded (the plan does not require it; §2.5) |
 | User disable | — | not implemented: `auth_users.disabled_at` is read but never written by product code | — | n/a; reserve `user.disable` |
 | Publication quota change | `internal/machines/publication.go:126` | upsert in place (`:152`) | — | **none**: no actor, previous value lost |
+| Machine quota change | `internal/machines/store.go:150` (`ConfigureQuota`) | `project_quotas` upsert in place (`:181`) | — | **none**: no actor, previous value lost |
+| Node capacity change | `internal/machines/store.go:88` (`ConfigureCapacity`) | `node_capacities` upsert in place (`:139`); a maintenance transition with actor only when the mode changes (`:144`) | admin, only for a mode change | **none** for the capacity values and resource-policy pin: no actor, previous value lost |
+| Template registration | `internal/machines/store.go:216` (`RegisterTemplate`) | `machine_templates.issuer_user_id` (insert `:261`) | admin | durable, not chained |
+| Publication collection reassign | `internal/machines/publication_collection_reassign.go:60` | `snapshot_publication_collection_assignments.requested_by` (`migrations/0059_publication_collection_followups.sql:24`) | admin | durable, not chained |
 | Artifact policy create and revoke | `internal/enrollment/artifact_policy.go`; revoke at `:135` | `node_artifact_policies.issuer_user_id` (`migrations/0007_node_artifact_policy.sql:3`); `revoked_at` | creator only | the revoker is not recorded |
 | Checkpoint transition policy create and revoke | `migrations/0050_checkpoint_transition_preparation.sql:2`, `:13` | insert-only tables with `issuer_id`, immutability triggers (`:12`, `:18`) | admin | durable; a model for the rest, but not chained |
-| Node maintenance and drain mode | `internal/machines/node_maintenance.go:262` and siblings | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
+| Node maintenance and drain mode | `internal/machines/node_maintenance_mode.go:72` (`SetNodeMaintenanceMode`); the plan read is `node_maintenance.go:262` | `node_maintenance_transitions` with `actor_id` and `source` (`migrations/0061_node_drain_mode.sql:12`, `:18`) | admin | durable |
 
 ### 1.3 Machine lifecycle and guest access: exec, terminal, files, desktop, preview
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
 | Machine create | `internal/machines/admission.go:263`, `:267` | `operations` row `machine.create` (desired state is only the template ID, `:80-82`) and `machines` row | **none** | The `operations` table has no actor column (`migrations/0001_operations.sql:3-14`). Who created a machine is not recorded |
-| Machine stop, restart, delete | `internal/machines/deletion.go:120`, `:135`, `:150`; `restart.go:167` | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
+| Machine stop, start, delete | stop `internal/machines/stop.go:43` (operation `machine.stop`, `:108`); start `restart.go:13` (`Start`, operation `machine.start`, `:167`; there is no separate restart action); delete `deletion.go:48` (operation `machine.delete`, `:120`; a running machine also gets a `machine.stop` at `:135`; `machine_deletions` at `:150`) | `operations`, `machine_stops`, `machine_deletions` | **none** | as above |
+| User cancels and aborts | checkpoint discovery cancel `internal/machines/checkpoint_cancel.go:16` (operation `machine.checkpoint.cancel`, `:113`); resume abort `checkpoint_prelaunch.go:147` (`machine.checkpoint.abort`, `:224`); checkpoint machine delete `checkpoint_cleanup.go:17` (`machine.checkpoint.delete`, `:228`); publication-restore abort `publication_restore_abort.go:133` (`machine.restore.abort`, `:213`); exec job cancel `guest_exec_job.go:269` (state update) | `operations` rows; `machine_exec_jobs.cancel_requested_at` | **none** | as for machine create: the `operations` row has no actor |
 | Exec (one-shot) | `internal/machines/guest_exec.go:283` | `machine_execs` with `requester_user_id`, `command_sha256` and private command and result columns (`migrations/0016_guest_exec.sql:2-10`) | user | **pruned** by exec retention (`internal/machines/exec_retirement.go:314`; `docs/exec-request-retention.md`) |
 | Exec job (long-running) | `internal/machines/guest_exec_job.go:230` | `machine_exec_jobs.requester_user_id` (`migrations/0066_guest_exec_jobs.sql:8`) | user | state |
 | Terminal session open | `internal/machines/terminal_session.go:217` | `terminal_sessions` with `user_id` and `auth_session_id` (`migrations/0019_terminal_sessions.sql:8`) | user and session | state (phase updated at `:257`, `:296`, `:317`) |
@@ -124,7 +130,8 @@ stop application bugs, not the role that owns the table.
 
 | Action | Entry point | Record today | Actor | Gap |
 |---|---|---|---|---|
-| Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline |
+| Checkpoint disposal, repair, retirement, cold recovery (CP routes) | for example `internal/machines/checkpoint_ordinary_disposal_repair.go:71` (admin check `:85`, insert `:192`), `checkpoint_cold_disposal.go:16`, `checkpoint_resume_retirement.go:20` | per-family tables with `issuer_id` and preserve or immutable triggers (`migrations/0049_checkpoint_resume_disposal.sql:26-27`, `0054_checkpoint_ordinary_resume_disposal.sql:25-26`) | admin | durable per family, but in about 20 differently shaped tables, so there is no single timeline. Transition cancel (`checkpoint_transition_cancel.go:152`, admin) is in this group |
+| Resume retirement refusal settle (CKP-103, node receipt) | `POST /v1/nodes/checkpoints/resume-retirement-refuse` (`internal/httpapi/checkpoint_resume_retirement.go:77`); `internal/machines/checkpoint_resume_retirement_refusal.go:33` | `checkpoint_resume_retirements.refusal`, immutable once set (`migrations/0075_checkpoint_resume_retirement_refusal.sql:12`, preserve function `:31`); the checkpoint returns to `resuming` | node | durable, not chained. A node-actor completion event (§4.1) |
 | Host-stack sanction | root `vmctl node host-stack-sanction` on the host; `internal/hoststack/hoststack.go:214` | host-local baseline file with `source` and `sanctioned_at` (`hoststack.go:143`, `:147`) | **none** | CP-invisible; the baseline is overwritten on the next sanction |
 | Host-stack disarm | `vmctl node host-stack-sanction --disarm`; `hoststack.go:258` (`RemoveBaseline`) | none: the file is unlinked | **none** | **none**. The CP sees only the resulting guard state (`internal/machines/node_maintenance.go:95-101`) |
 | r4 / M-x teardown abandon | lab tool `internal/m3teardown/m5_abandon.go` | plan, receipt and journal files written by the tool | operator, out of band | lab tooling, not a product path; out of scope except as an import (§2.5) |
@@ -150,16 +157,18 @@ stop application bugs, not the role that owns the table.
 Every CP response carries a request ID, `X-Agents-Cloud-Request`
 (`internal/telemetry/correlation.go:25`). The CP logs one `api_request` event for admitted
 lifecycle, snapshot and checkpoint operations, for refused node calls and for every 5xx
-(`docs/observability.md:262-268`). By design these lines carry **no user or project ID**
-(`docs/observability.md:249-251`). They go to stdout and the container log driver, so they
+(`docs/observability.md:287-293`). By design these lines carry **no user or project ID**
+(`docs/observability.md:274-276`). They go to stdout and the container log driver, so they
 are neither durable nor tamper-evident. The request ID is the correlation key the audit
 event reuses (§2.1).
 
 ### 1.8 Gap summary
 
-- **No durable actor (9 groups):** failed login, bootstrap issue and renew, publication quota
-  change, artifact policy revoke, machine create/stop/restart/delete, snapshot
-  create/delete/restore, publication create, node revoke, host-stack sanction and disarm.
+- **No durable actor (9 groups):** failed login, bootstrap issue and renew, quota and
+  capacity changes (publication quota, machine quota, node capacity values), artifact policy
+  revoke, machine create/stop/start/delete with the user cancels and aborts of §1.3,
+  snapshot create/delete/restore, publication create, node revoke, host-stack sanction and
+  disarm.
   OIDC bind and unbind and local recovery name the target user, not the operator.
 - **Record lost later (8):** sessions (pruned at login), logout (pruned), tickets (pruned),
   terminal attach (overwritten), preview attach (deleted at detach), exec rows (retention),
@@ -176,7 +185,7 @@ in §3.
 
 | Field | Type | Meaning |
 |---|---|---|
-| `seq` | `bigint` | Chain position, gap-free, assigned under the chain head lock (§4.1). Primary key |
+| `seq` | `bigint` | Chain position, gap-free, assigned under the chain head lock (or by the sealer fallback, §4.1). Primary key |
 | `event_id` | `text`, 32 hex | Random ID, the external reference |
 | `schema` | `smallint` | Event schema version, `1` |
 | `occurred_at` | `timestamptz` | `clock_timestamp()` inside the action's transaction |
@@ -213,10 +222,12 @@ for the first release, keyed to §1:
   `auth.oidc.unbind`, `auth.bootstrap.issue`, `auth.bootstrap.renew`, `auth.bootstrap.redeem`,
   `auth.session.revoke_all` (password change and unbind revoke every session).
 - **authz and admin:** `user.create`, `project.create`, `member.set`, `member.remove`,
-  `quota.publication.set`, `artifact_policy.create`, `artifact_policy.revoke`,
-  `transition_policy.create`, `transition_policy.revoke`, `node.maintenance.set`.
-- **lifecycle:** `machine.create`, `machine.stop`, `machine.restart`, `machine.delete`,
-  `machine.suspend`, `machine.resume`.
+  `quota.publication.set`, `quota.machine.set`, `node.capacity.set`, `template.register`,
+  `artifact_policy.create`, `artifact_policy.revoke`, `transition_policy.create`,
+  `transition_policy.revoke`, `node.maintenance.set`, `publication.collection.reassign`.
+- **lifecycle:** `machine.create`, `machine.stop`, `machine.start`, `machine.delete`,
+  `machine.suspend`, `machine.resume`, `checkpoint.discovery.cancel`,
+  `checkpoint.resume.abort`, `checkpoint.machine.delete`, `publication.restore.abort`.
 - **guest access:** `exec.start`, `exec_job.start`, `exec_job.cancel`, `terminal.open`,
   `terminal.attach`, `terminal.close`, `desktop.create`, `desktop.attach`, `desktop.revoke`,
   `file.read`, `file.write`, `file_stream.start`, `preview.create`, `preview.revoke`,
@@ -227,7 +238,9 @@ for the first release, keyed to §1:
   `publication.tombstone_revoke`, `snapshot.download` (reserved).
 - **checkpoint operator:** one action per CP operator route family (`checkpoint.dispose`,
   `checkpoint.repair`, `checkpoint.retire`, `checkpoint.cold_recover`,
-  `checkpoint.transition.*`, `reboot.*`), with the family in `details.family`.
+  `checkpoint.transition.*`, `reboot.*`), with the family in `details.family`. Node-receipt
+  settlements that change what an operator may do next, such as the CKP-103 refusal settle
+  (`checkpoint.retire.refused`), are node-actor completion events (§4.1).
 - **nodes:** `enrollment.ticket.issue`, `enrollment.ticket.cancel`, `enrollment.redeem`,
   `node.revoke`, `certificate.rotate`, `certificate.recovery.issue`,
   `certificate.recovery.redeem`, `certificate.recovery.cancel`,
@@ -265,6 +278,10 @@ action, and the encoder refuses unknown keys.
 4. **No unbounded identifiers from unauthenticated input.** A failed login records
    `actor_kind=anonymous` and a commitment to the normalized email, not the email, so an
    attacker cannot write chosen strings into the chain.
+5. **Commitments are salted.** Every commitment, including `source.client_commitment`, is
+   computed with a random per-entry salt that lives only in the side-table row (§4.4). An
+   unsalted keyed hash of an email or IP address would stay a stable pseudonym after
+   erasure: anyone holding `k_commit` could test a guessed value against it.
 
 ### 2.4 Versioning and canonical encoding
 
@@ -310,7 +327,20 @@ HKDF from the audit MAC secret, `audit_mac_key_file`, a host file that is never 
 the database. A SQL-only attacker (A1 below) cannot produce a valid `row_mac`, so every row
 is protected from the moment it is written, not only from the next checkpoint. The
 verifier needs the same secret to check MACs. Without it, the verifier checks only hashes
-and signatures, and its receipt says so (`mac: unchecked`).
+and signatures, and its receipt says so (`mac: unchecked`). Without the MAC check, A1 can
+rewrite and re-hash every row after the last exported anchor, exactly as A2 can.
+
+The MAC helps only while the database cannot read the secret. The CP's database role
+cannot read a file on the CP host through SQL. A PostgreSQL **superuser** can, however, run
+OS commands and read files as the database server's OS account (`COPY … FROM PROGRAM`,
+`pg_read_file`, `pg_read_server_files`). The Compose database user is a superuser (§1). So
+A1 is "database write access plus code execution as the database server's OS account". The
+MAC defends against A1 only if no key file is readable from that account. That means the
+key file is not mounted into the database container, and on a shared host it is owned by
+the CP account with mode `0600`. Slice S2 checks this at CP start-up: it refuses to load a
+key file that the database server's account can read (same host) or that sits under the
+database data directory. §3.5 ("Database role") proposes taking superuser away from the CP
+role.
 
 A **checkpoint** is a row in `audit_checkpoints(seq, row_hash, event_count, created_at,
 key_id, signature)`. It signs
@@ -326,7 +356,9 @@ The attacker classes are:
 
 - **A1:** database write access without the CP host's key files. Examples: SQL injection, a
   leaked database URL, a database superuser on a separate database host, or a tampered
-  backup that is later restored;
+  backup that is later restored. Because the CP role is a superuser today, A1 includes
+  code execution as the database server's OS account. §3.1 sets the key-file rule that
+  keeps A1 away from the keys;
 - **A2:** CP host root. That means database write access plus every key file on the host:
   the MAC secret and, under custody option (i) in §3.5, the checkpoint key;
 - **A3:** an operator acting within their authority.
@@ -380,7 +412,14 @@ anchor target.
 1. **Rows written after the last exported anchor**, rewritten by A2 with the key. The window
    is the export interval plus export lag, 5 minutes as proposed. The verifier reports the
    unanchored tail as `unanchored_events` with its `seq` range, so an operator sees the
-   window rather than assuming it is zero.
+   window rather than assuming it is zero. **A1 can truncate the unanchored tail too.** It
+   needs no key: it deletes the rows and resets `audit_chain_head` to the last remaining
+   row, and the CP then keeps chaining from there. Rows before the cut keep valid MACs, so
+   the cut is invisible to the chain. Two partial guards come with S2. Each CP process
+   refuses to append, and raises an alert, when the head it reads is below the highest `seq`
+   it has written or exported. The anchor exporter also keeps its last exported `seq` in a
+   host file and refuses to go backwards. Neither guard survives the loss of the CP host, so
+   the window is still the export interval.
 2. **Omitted events.** If the CP binary is compromised, the chain faithfully records what
    the binary chose to write. Release signing (REL-02) and binary provenance are the
    control here. The chain is not.
@@ -420,12 +459,33 @@ anchor target.
   `key_id` and its public key, followed by checkpoints signed by the new key. The verifier
   follows the chain of keys from the pinned first key. Revocation of a compromised key is a
   manual operator step: re-pin the verifier at a known-good anchor and start a new epoch.
+  **Old events are never re-signed or re-MACed.** They stay verifiable under the key that
+  covered them. The verifier therefore keeps every retired public key for the retention
+  period, and the operator keeps every retired MAC secret.
+- **MAC secret rotation.** A rotation checkpoint names the new MAC secret by `mac_key_id`, a
+  fingerprint of the secret's HKDF output, never the secret. Every row after that checkpoint
+  is MACed under the new secret, and `k_commit` changes with it. The verifier accepts several
+  `--mac-key-file` values and picks one per range by the rotation checkpoints. After a
+  suspected MAC-secret compromise, rows from the leak onward are protected only by anchors
+  exported before it. The operator rotates the secret and treats the unanchored range as
+  untrusted.
+- **Database role.** The CP role is the PostgreSQL superuser in Compose and owns every
+  table (§1). S1 adds the option of a split. A separate migration role owns the `audit_*`
+  tables, and the CP runtime role gets only `INSERT` on `audit_events` and
+  `audit_checkpoints`, `SELECT`, and `UPDATE` on `audit_chain_head`. The S1 triggers are
+  then a real control against SQL injection through the CP: the CP's own credential can
+  neither change nor delete audit rows. Taking superuser away from the CP role also removes
+  the file-read and command paths of §3.1. **HUMAN** (Q12). It changes the installer and the
+  migration runner (`docs/operator/install.md:61`), so it is its own slice.
 - **Disaster recovery.** A restored installation must **not** continue the source chain with
   the source key, because that is the same shared-authority problem as OPS-05. On restore,
   the CP starts a new **epoch**: the first row of the new chain has `prev_hash` set to the
   last verified anchor of the source and `details.restored_from` set to the backup manifest
   digest, and it is signed by a fresh key and MACed with a fresh secret. The source chain stays verifiable from its own
-  anchors. The key bundle export (`docs/runbooks/disaster-recovery.md:31`) includes the
+  anchors. A backup is older than the source's newest anchors, so the restored database
+  lacks the source rows written after the backup. The verifier ends the source epoch at the
+  backup's last checkpoint. It reports any later source anchors as `lost_with_source`, a
+  separate result from tamper, and names their `seq` range. The key bundle export (`docs/runbooks/disaster-recovery.md:31`) includes the
   audit key only if the human decides that continuing the source chain is wanted (Q1b).
 
 ### 3.6 Verifier tool and operator procedure
@@ -448,7 +508,7 @@ The verifier:
   `pass_unanchored_tail`), `first_seq`, `last_seq`, `last_anchored_seq`, `key_ids`, `mac`
   (`checked` or `unchecked`), and the first failure with `seq` and `kind`
   (`hash_mismatch`, `mac_mismatch`, `commitment_mismatch`, `seq_gap`, `signature_invalid`,
-  `anchor_mismatch`, `anchor_missing`, `schema_unknown`);
+  `anchor_mismatch`, `anchor_missing`, `schema_unknown`), plus the non-failure `lost_with_source` range of a restored epoch (§3.5);
 - exits `0` on pass (including `pass_unanchored_tail`, which the receipt distinguishes), `4`
   on verification failure and `1` on usage or I/O error.
 
@@ -473,18 +533,58 @@ matching event exists. This catches a code path that forgot its event (§3.4 ite
 
 ### 4.1 Same-transaction append
 
-`audit.Record(ctx, tx *sql.Tx, ev audit.Event) error` is called inside the action's
-transaction, **as the last statement before `Commit`**:
+The append runs inside the action's transaction, **as the last statement before
+`Commit`**, through `audit.RecordAndCommit` (rules below). For each event:
 
 1. Validate `ev` against the registry and encode it canonically.
-2. `SELECT seq, row_hash FROM audit_chain_head FOR UPDATE`.
+2. `SELECT seq, row_hash FROM audit_chain_head FOR UPDATE` (first event only; later events chain from the previous one).
 3. `INSERT INTO audit_events (seq = head+1, …, prev_hash = head.row_hash, row_hash = …)`.
-4. `UPDATE audit_chain_head`.
+4. `UPDATE audit_chain_head` (once, after the last event), then `COMMIT`.
 
 If the action's transaction rolls back, the event rolls back, and the reverse also holds.
 The head lock is taken last and released at commit, so it never waits on another lock while
 held. Lock order is therefore always "action locks, then head", which cannot deadlock with
-other audited transactions.
+other audited transactions. Code must enforce that ordering, not just document it, so S1
+adds these rules:
+
+- **Record and commit are one call.** The API is
+  `audit.RecordAndCommit(ctx, tx, events ...audit.Event) error`. It appends every event of
+  the action under one head acquisition and then commits, so no caller can run another
+  statement, take another lock, or make a network call while it holds the head. An action
+  with two events, such as `member.set` plus `auth.session.revoke_all`, passes both in that
+  one call. A second acquisition in the same transaction is refused. A guard test
+  (§2.2) fails when an audited call site appends and then commits the transaction itself.
+- **READ COMMITTED only.** Under `REPEATABLE READ` or `SERIALIZABLE`, `SELECT … FOR UPDATE`
+  on a head row that another transaction changed fails with `40001`. Every audited action
+  would then fail under concurrency. `RecordAndCommit` refuses a transaction that is not
+  READ COMMITTED (it reads `transaction_isolation`). Today the only writing
+  `REPEATABLE READ` transaction is the fenced DR restore (`internal/cprecovery/restore.go:362`).
+  It writes its epoch row in a separate READ COMMITTED transaction after the restore commits.
+- **Bounded wait.** The head is taken with `SET LOCAL lock_timeout = '2s'`. On timeout the
+  action fails with a retryable `503` and its effects roll back, so the design is fail
+  closed (**HUMAN** Q11). A wedged head therefore costs each waiting action at most 2 seconds
+  of its own locks, not an unbounded convoy. Refusal events (§4.2) take the head with
+  `NOWAIT`. On contention they are dropped and counted, so unauthenticated traffic never
+  queues ahead of lifecycle transactions.
+- **Autocommit actions get a transaction.** A few actions are one autocommit statement
+  today, for example logout (`internal/auth/auth.go:372`) and preview detach
+  (`internal/machines/preview_session.go:385`). S3 and S4 wrap each one in a transaction.
+- **CLI writers need the MAC secret.** `vmctl` paths that write directly to the database
+  (bootstrap, OIDC bind, local recovery, user provisioning) call the same `RecordAndCommit`.
+  They therefore need `audit_mac_key_file`, and they run where that file is readable. When
+  the secret is missing, a CLI refuses the action. It never writes an un-MACed row.
+
+**Actions that complete on a node receipt** have no single CP transaction. Machine
+create, stop, delete, snapshot, publication and checkpoint actions are admitted in a user
+transaction and finish when a node posts a receipt, in a later transaction. They record two
+events, linked by `operation_id`:
+
+- the admission, `outcome=accepted`, with the user actor, in the admission transaction;
+- for registry actions marked completion-audited, the terminal outcome, `succeeded` or
+  `failed`, with the node actor and certificate fingerprint, in the receipt transaction.
+
+Each event is still atomic with the state change it describes. Host-local actions with no
+CP transaction at all (§2.5) are only observations.
 
 Idempotent replays, where an existing operation receipt is returned
 (`internal/auth/provisioning.go:132-142`), record **no** new event. The original event
@@ -496,11 +596,32 @@ about 200–1,000 audited commits per second per installation. Audited actions a
 or node-rate. The busiest are attaches and ticket redeems, already limited per principal
 (`docs/operator/request-limits.md`). Slice S1 measures p99 added latency, with a budget of
 ≤ 2 ms at 50 concurrent writers on the lab host, and the head lock wait under the
-authorization-matrix load. If the budget fails, the fallback is a **sealer**: rows are
-inserted with a sequence value and no hash, in the action's transaction, so atomicity is
-kept, and a single CP job chains them in `seq` order once no lower `seq` is in flight
-(checked through `pg_snapshot_xmin`). The sealer adds seconds of unsealed exposure, and the
-verifier reports those rows as unsealed.
+authorization-matrix load. That budget holds only when commits are fast. On a slow disk
+(a qcow2 or network volume with 20–50 ms fsync), the head caps all audited commits at
+20–50 per second per installation, and every waiting transaction keeps its action locks
+while it waits. S1 measures this on the lab02 database volume, not only on a local SSD.
+
+If the budget fails, the fallback is a **sealer**, which removes the global lock from
+action transactions:
+
+- the action's transaction inserts its row with an `id` from a PostgreSQL sequence and no
+  hash, so atomicity is kept and no shared row is locked;
+- a single CP job, holding an advisory lock so only one sealer runs, chains the committed
+  rows afterwards;
+- sequence values leave gaps when a transaction rolls back, and they commit out of order.
+  The chain position is therefore a separate `seq` that the sealer assigns, contiguous and
+  in seal order, not the sequence value;
+- before each pass the sealer reads the sequence's high-water mark and the current
+  snapshot. It waits until `pg_snapshot_xmin` of a new snapshot passes that snapshot's
+  `xmax`, so every transaction that could hold a lower sequence value has finished. It then
+  seals every row at or below the high-water mark in sequence order. A missing value is a
+  rolled-back transaction, not a deletion;
+- the verifier checks contiguity on `seq`, not on the sequence value.
+
+The sealer adds seconds of unsealed exposure, and the verifier reports those rows as
+unsealed. A per-partition chain, for example one per project, would also remove the global
+lock. It is not proposed, because a deletion would then show only within its partition,
+and cross-partition order would need checkpoints over every partition head.
 
 ### 4.2 Refusals and failures
 
@@ -544,10 +665,11 @@ them.
 
 - The hashed row holds **no direct personal data**: user, project and node IDs are opaque
   random IDs, and strings are replaced by commitments (§2.3).
-- The side table `audit_event_subjects(event_seq, field, value, expires_at)` holds plain
+- The side table `audit_event_subjects(event_seq, field, salt, value, expires_at)` holds plain
   values that an investigation may need: the client IP, the email at `user.create` or at a
   failed login, the OIDC issuer and subject. Each value is bound into the hashed row as
-  `commitment = HMAC-SHA-256(k_commit, field || 0x00 || value)`.
+  `commitment = HMAC-SHA-256(k_commit, field || 0x00 || salt || value)`, where `salt` is 16
+  random bytes per entry, stored only in the side-table row.
   - `k_commit` is derived by HKDF from the same `audit_mac_key_file` secret as `k_row`
     (§3.1), with a different label. It is kept on the host, never in the database. This
     differs from the request-limit secret, which is stored in a table
@@ -555,8 +677,13 @@ them.
   - The verifier checks each side-table value against its commitment when the value is
     present, and accepts its absence.
 - **Erasure.** Deleting a user's side-table rows, or letting them expire, leaves the chain
-  intact and verifiable. What remains is pseudonymous: an opaque user ID whose `auth_users`
-  row may itself be deleted. The product has no user-erasure path today (§1.2). When one is
+  intact and verifiable. This is how erasure and tamper evidence fit together: the chain
+  hashes only the commitment, and erasure deletes the value and its salt. Without the salt
+  the commitment cannot be tested against a guessed email or address, even by a holder of
+  `k_commit`. What remains is pseudonymous: an opaque user ID whose `auth_users`
+  row may itself be deleted. Linking failed logins for one email is possible only while
+  the side-table rows exist. The §4.2 suppression key uses an unsalted in-memory digest that
+  is never stored. The product has no user-erasure path today (§1.2). When one is
   added, it deletes the side-table rows for that user. The chain needs no change.
 - **Tenant data deletion** (project or machine deletion) does not delete audit events. The
   events reference IDs only, and the security-logging purpose survives the tenant's data.
@@ -595,7 +722,7 @@ them.
 ## 6. Rollout
 
 Migration numbers are assigned at implementation time. `0076` is the next free number at
-`0feaee16`. Every slice is its own reviewed PR. None changes the node protocol. New
+`e478fe03`. Every slice is its own reviewed PR. None changes the node protocol. New
 configuration keys (`audit_signing_key_file`, `audit_mac_key_file`, `audit_anchor`) are
 optional; with none set the CP chains unsigned and reports so. A REV_S3 node agent talks to
 a CP with any of these slices unchanged. The REV_S3 freeze is not reopened: these slices ship
@@ -603,10 +730,10 @@ in a later release.
 
 | Slice | Content | Tests |
 |---|---|---|
-| **S1** schema and library | Migration `0076`: `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `Record`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `Record` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured (§4.1) |
-| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role |
-| **S3** authn, authz, admin and node producers | Events for §1.1, §1.2 and §1.6 (login success and refusal, logout, password, OIDC, bootstrap, provisioning with `previous_role`, quota, artifact and transition policy, maintenance, enrollment, **node revoke with actor and optional reason code**, rotation, recovery, qualification). CLI paths record `operator_cli` | PG per producer: the event is present with exact fields iff the action committed; replay writes none; refusal throttling. **Cross-node authorization matrix:** node-route handlers that now write events (enrollment redeem, rotation, recovery redeem, qualification) are re-run under `TestAuthorizationMatrixCrossNode`, which gains an assertion that a refused cross-node call writes no `succeeded` event naming the victim; `TestAuthzNodeMatrixCoversEveryNodeRoute` is unchanged because no route is added |
-| **S4** lifecycle, guest-access, snapshot and checkpoint producers | Events for §1.3 to §1.5, including actor for machine create, stop, delete and snapshot create, delete, restore (closes the "no actor" gap without altering `operations`); `node.host_stack.changed` observation | PG per producer as in S3. Redaction tests: an exec with a known secret in argv and environment, and a file write with a known path, produce events in which no byte of the secret or path appears (searched across the row and side table). Browser authorization matrix unchanged (no new tenant route) |
+| **S1** schema and library | Migration `0076`: `audit_events` (partitioned), `audit_chain_head`, `audit_checkpoints`, `audit_event_subjects`; `BEFORE UPDATE OR DELETE` row triggers and a `BEFORE TRUNCATE` statement trigger that refuse on `audit_events` and `audit_checkpoints` (for application bugs; §1 explains why this is not the tamper control). `internal/audit`: registry, canonical encoder, `RecordAndCommit`. No producers yet. Registry guard test (§2.2), initially allowlisting every existing site as "pending S3/S4" | Unit: golden canonical vectors; JCS edge cases; unknown key and over-length refusals; hash domain separation. Fuzz: the canonical decoder. PG: concurrent `RecordAndCommit` from 50 goroutines gives a contiguous `seq` and a valid chain; rollback leaves no row and no head advance; triggers refuse UPDATE, DELETE and TRUNCATE; latency budget measured on local SSD and on the lab02 database volume (§4.1); `RecordAndCommit` refuses a REPEATABLE READ or SERIALIZABLE transaction and a second head acquisition; a held head makes a waiting action fail with `503` after the lock timeout and roll back; a refusal event under contention is dropped and counted; guard test fails on a call site that commits after appending |
+| **S2** checkpoints, anchors, verifier | Checkpoint job, Ed25519 signing, key rotation checkpoint, anchor exporter (file and S3-compatible put-only), `vmctl audit verify`, `checkpoint`, `export`; runbook | **Tamper-detection test** (PG): build a chain of 1,000 events with checkpoints and anchors, then as the database owner (a) edit one `details` byte, (b) delete a middle row, (c) swap two rows' `seq`, (d) truncate the tail below the last anchor, (e) truncate the tail above the last anchor, (f) rewrite and re-hash the whole chain without the keys, (g) rewrite, re-MAC and re-sign it with both keys, (h) edit and re-hash one row after the newest checkpoint without the MAC secret. Expect `fail` with the right `kind` for (a) through (d), (f) and (h, `mac_mismatch`); for (e), `pass_unanchored_tail` showing the shortened range; for (g), `fail` `anchor_mismatch` for anchored rows and nothing for the unanchored tail (the documented A2 window). Unit: receipt golden output; exit codes; refusal of a read-write role. PG: (i) A1 deletes the unanchored tail and resets `audit_chain_head`; the CP refuses to append and alerts; (j) a MAC-secret rotation checkpoint, then verify with both secrets passes and with only the new one fails `mac_mismatch` on the old range. Start-up refuses a key file readable by the database server's account |
+| **S3** authn, authz, admin and node producers | Events for §1.1, §1.2 and §1.6 (login success and refusal, logout, password, OIDC, bootstrap, provisioning with `previous_role`, quota, artifact and transition policy, maintenance, enrollment, **node revoke with actor and optional reason code**, rotation, recovery, qualification). CLI paths record `operator_cli` and refuse the action without the MAC secret | PG per producer: the event is present with exact fields iff the action committed; replay writes none; refusal throttling. **Cross-node authorization matrix:** node-route handlers that now write events (enrollment redeem, rotation, recovery redeem, qualification) are re-run under `TestAuthorizationMatrixCrossNode`, which gains an assertion that a refused cross-node call writes no `succeeded` event naming the victim; `TestAuthzNodeMatrixCoversEveryNodeRoute` is unchanged because no route is added |
+| **S4** lifecycle, guest-access, snapshot and checkpoint producers | Events for §1.3 to §1.5, including actor for machine create, stop, start, delete, the user cancels and aborts, and snapshot create, delete, restore (closes the "no actor" gap without altering `operations`); node-actor completion events for completion-audited actions (§4.1); `node.host_stack.changed` observation | PG per producer as in S3. Redaction tests: an exec with a known secret in argv and environment, and a file write with a known path, produce events in which no byte of the secret or path appears (searched across the row and side table). Browser authorization matrix unchanged (no new tenant route) |
 | **S5** read API and export | `POST /v1/admin/audit-events/query`; optional tenant route (if Q5 = yes); `audit.read` and `audit.export` events | Browser authorization matrix rows for both routes (viewer, member, foreign owner, revoked session, non-admin); pagination stability under concurrent appends; export round-trip verifies offline |
 | **S6** retention and subjects | Partition management, `audit.prune`, side-table expiry, capacity line | PG: prune keeps the chain verifiable from the boundary checkpoint; prune refuses with a failed last export; side-table expiry keeps `pass`; a tampered side-table value gives `fail` `commitment_mismatch` |
 | **S7** (optional) external sink | Outbox-style shipper from `audit_events` in `seq` order to the chosen sink, at-least-once, dedupe by `seq` | Shipper crash and restart produces no gap and no reorder in the sink; verifier `--anchor-url` against the sink copy |
@@ -621,8 +748,10 @@ operational.
 
 1. **[security design] Checkpoint key custody (D-04).** Where does the audit signing key
    live for beta: (i) a host file, (ii) a separate signer, or (iii) KMS or HSM? Who holds the
-   pinned public key off-host? The proposal is (i) plus a mandatory anchor target for beta,
-   and (ii) or (iii) for production. Must never equal the release key (REL-02).
+   pinned public key off-host? Who holds copies of the MAC secret (`audit_mac_key_file`),
+   which every full verification needs and which can forge MACs? The proposal is (i) plus a
+   mandatory anchor target for beta, and (ii) or (iii) for production. Must never equal the
+   release key (REL-02).
    - **1b.** After a DR restore, does the new installation start a new epoch with a new key
      (proposed), or continue the source chain with the source key in the wrapped bundle?
 2. **[security design] External anchor target and sink.** Which off-host anchor target for
@@ -651,3 +780,11 @@ operational.
    sign receipts and import them into the chain (not proposed here)?
 10. **Two-person approval.** Is it required for any action, such as node revoke or `member.set
     owner`? It is out of scope here; the audit log records but does not prevent.
+11. **[security design] Fail closed or open.** When the audit event cannot be written (head
+    lock timeout, MAC secret missing, encoder refusal), does the action fail (proposed, §4.1)
+    or proceed unaudited? Failing closed makes audit availability part of lifecycle
+    availability.
+12. **[security design] Database role split.** Should the CP stop running as the PostgreSQL
+    superuser and table owner, with a separate migration role owning `audit_*` and the CP
+    granted append-only privileges (§3.5)? Without it, A1 through the CP's own credential can
+    run code as the database server's OS account, and the S1 triggers stop only bugs.
