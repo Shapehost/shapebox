@@ -65,7 +65,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - **Inspect** returns `VMMExitError`, which unwraps to `ErrRecoveryRequired`, so every caller still fails closed.
    - **Stop** classifies the exit once the process is reaped, before it removes the leaf (`internal/hostruntime/persistent_linux.go:499-502`).
    - The helper journals one `persistent_vmm_exit` event per new class, with the counters (`internal/localhelper/vmm_exit.go:35-51`).
-   - Lookup and inspect 409s add the optional `X-Agents-Cloud-VMM-Exit` header. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:27-34`).
+   - A runtime 409 whose error carries a class adds the optional `X-Agents-Cloud-VMM-Exit` header. That covers lookup and inspect, and also, for example, a start whose admission inspected the same owner's exited VMM. The node-side `HelperRejection` decodes it (`internal/localhelper/rejection.go:27-34`).
 
    Status, body, error text and every wire struct are unchanged. REV_S3 nodes ignore the header, and REV_S3 helpers never send it. A class never authorizes a restart, an adoption or a release.
 3. **Opt-in helper unit bound** `helper_memory_limit` (requires `resource_envelope`). It renders `MemoryMax = H + R` and `OOMPolicy=continue` on the helper unit (`internal/serviceinstall/units.go:81-83`, `internal/serviceinstall/units.go:95-109`). Replay reads back the systemd properties and the kernel `memory.max` (`internal/serviceinstall/memory.go:249-297`).
@@ -73,6 +73,7 @@ Line references are to this branch. Quantities follow [resource envelope](resour
    - Bounding the whole delegated tree in the kernel turns an ancestor overflow into an OOM inside the helper unit, instead of a host-wide one.
    - With `continue`, one VMM's OOM kill no longer stops the unit.
    - Without the flag, plan, unit and helper.json bytes are unchanged, so earlier plans still validate.
+   - Sizing risk (review on PR #701): with a full fleet the only headroom left in the unit is H. The helper's children (for example `mkfs.ext4`, `e2fsck` and compression) and unreclaimable kernel memory count against it. An overrun makes the kernel pick the largest process in the unit, which is normally a tenant VMM, reported as `oom_killed_ancestor`, not the helper. H must come from the installed-host drill before this is enabled outside a lab.
 
 No migration and no CP change. The frozen `m5-*.md` documents and pinned hashes are untouched.
 
