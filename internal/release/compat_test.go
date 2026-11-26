@@ -46,24 +46,24 @@ func TestCompatCanonicalGoldenBytes(t *testing.T) {
 func TestCompatStrictReaderRefuses(t *testing.T) {
 	m := Manifest{Version: "v1.2.3", SourceCommit: strings.Repeat("a", 40)}
 	byteCases := map[string]string{
-		"missing_helper_start":  strings.Replace(compatGolden, `"helper_start_writes_state":false,`, ``, 1),
-		"null_helper_start":     strings.Replace(compatGolden, `"helper_start_writes_state":false`, `"helper_start_writes_state":null`, 1),
-		"null_transition_from":  strings.Replace(compatGolden, `"transition_from":["1111111111111111111111111111111111111111111111111111111111111111","2222222222222222222222222222222222222222222222222222222222222222"]`, `"transition_from":null`, 1),
-		"missing_floor":         strings.Replace(compatGolden, `"node_rollback_floor":"v1.2.0",`, ``, 1),
-		"unknown_field":         strings.Replace(compatGolden, `{"version":1,`, `{"version":1,"extra":1,`, 1),
-		"duplicate_field":       strings.Replace(compatGolden, `{"version":1,`, `{"version":1,"version":1,`, 1),
-		"reordered":             strings.Replace(compatGolden, `{"version":1,"release":"v1.2.3",`, `{"release":"v1.2.3","version":1,`, 1),
-		"whitespace":            strings.Replace(compatGolden, `"version":1`, `"version": 1`, 1),
-		"no_newline":            strings.TrimSuffix(compatGolden, "\n"),
-		"trailing":              compatGolden + "{}",
-		"string_bool":           strings.Replace(compatGolden, `"helper_start_writes_state":false`, `"helper_start_writes_state":"false"`, 1),
-		"empty":                 "",
-		"oversize":              compatGolden + strings.Repeat(" ", MaxCompatBytes),
-		"release_mismatch":      strings.Replace(compatGolden, `"release":"v1.2.3"`, `"release":"v1.2.4"`, 1),
-		"commit_mismatch":       strings.Replace(compatGolden, `"source_commit":"aaaa`, `"source_commit":"bbbb`, 1),
-		"escaped_snapshot":      strings.Replace(compatGolden, `"snapshot_format":"fc-1.16"`, `"snapshot_format":"fc\u002d1.16"`, 1),
-		"upper_key":             strings.Replace(compatGolden, `{"version":1,`, `{"VERSION":1,`, 1),
-		"float_schema":          strings.Replace(compatGolden, `"cp_min_schema_version":75`, `"cp_min_schema_version":75.0`, 1),
+		"missing_helper_start": strings.Replace(compatGolden, `"helper_start_writes_state":false,`, ``, 1),
+		"null_helper_start":    strings.Replace(compatGolden, `"helper_start_writes_state":false`, `"helper_start_writes_state":null`, 1),
+		"null_transition_from": strings.Replace(compatGolden, `"transition_from":["1111111111111111111111111111111111111111111111111111111111111111","2222222222222222222222222222222222222222222222222222222222222222"]`, `"transition_from":null`, 1),
+		"missing_floor":        strings.Replace(compatGolden, `"node_rollback_floor":"v1.2.0",`, ``, 1),
+		"unknown_field":        strings.Replace(compatGolden, `{"version":1,`, `{"version":1,"extra":1,`, 1),
+		"duplicate_field":      strings.Replace(compatGolden, `{"version":1,`, `{"version":1,"version":1,`, 1),
+		"reordered":            strings.Replace(compatGolden, `{"version":1,"release":"v1.2.3",`, `{"release":"v1.2.3","version":1,`, 1),
+		"whitespace":           strings.Replace(compatGolden, `"version":1`, `"version": 1`, 1),
+		"no_newline":           strings.TrimSuffix(compatGolden, "\n"),
+		"trailing":             compatGolden + "{}",
+		"string_bool":          strings.Replace(compatGolden, `"helper_start_writes_state":false`, `"helper_start_writes_state":"false"`, 1),
+		"empty":                "",
+		"oversize":             compatGolden + strings.Repeat(" ", MaxCompatBytes),
+		"release_mismatch":     strings.Replace(compatGolden, `"release":"v1.2.3"`, `"release":"v1.2.4"`, 1),
+		"commit_mismatch":      strings.Replace(compatGolden, `"source_commit":"aaaa`, `"source_commit":"bbbb`, 1),
+		"escaped_snapshot":     strings.Replace(compatGolden, `"snapshot_format":"fc-1.16"`, `"snapshot_format":"fc\u002d1.16"`, 1),
+		"upper_key":            strings.Replace(compatGolden, `{"version":1,`, `{"VERSION":1,`, 1),
+		"float_schema":         strings.Replace(compatGolden, `"cp_min_schema_version":75`, `"cp_min_schema_version":75.0`, 1),
 	}
 	for name, raw := range byteCases {
 		t.Run(name, func(t *testing.T) {
@@ -111,13 +111,19 @@ func TestCompatStrictReaderRefuses(t *testing.T) {
 	}
 	// Edge values that are valid.
 	for name, change := range map[string]func(*Compat){
-		"floor_equals_release":  func(c *Compat) { c.NodeRollbackFloor = c.Release },
-		"floor_prerelease":      func(c *Compat) { c.NodeRollbackFloor = "v1.2.3-rc.1" },
-		"preflight_1":           func(c *Compat) { c.PreflightDigestVersion = 1 },
-		"schema_1":              func(c *Compat) { c.CPMinSchemaVersion = 1 },
-		"schema_9999":           func(c *Compat) { c.CPMinSchemaVersion = 9999 },
-		"writes_state":          func(c *Compat) { c.HelperStartWritesState = true },
-		"transition_max":        func(c *Compat) { c.TransitionFrom = nil; for i := 0; i < MaxTransitionFrom; i++ { c.TransitionFrom = append(c.TransitionFrom, digest([]byte{byte(i)})) }; sort.Strings(c.TransitionFrom) },
+		"floor_equals_release": func(c *Compat) { c.NodeRollbackFloor = c.Release },
+		"floor_prerelease":     func(c *Compat) { c.NodeRollbackFloor = "v1.2.3-rc.1" },
+		"preflight_1":          func(c *Compat) { c.PreflightDigestVersion = 1 },
+		"schema_1":             func(c *Compat) { c.CPMinSchemaVersion = 1 },
+		"schema_9999":          func(c *Compat) { c.CPMinSchemaVersion = 9999 },
+		"writes_state":         func(c *Compat) { c.HelperStartWritesState = true },
+		"transition_max": func(c *Compat) {
+			c.TransitionFrom = nil
+			for i := 0; i < MaxTransitionFrom; i++ {
+				c.TransitionFrom = append(c.TransitionFrom, digest([]byte{byte(i)}))
+			}
+			sort.Strings(c.TransitionFrom)
+		},
 		"snapshot_single_digit": func(c *Compat) { c.SnapshotFormat = "1" },
 	} {
 		t.Run("valid_"+name, func(t *testing.T) {
