@@ -80,6 +80,7 @@ func New(ctx context.Context, p previeworigin.Policy, s *machines.Store, b *prev
 type busyError struct{ scope streamlimit.Scope }
 
 func (e busyError) Error() string { return "preview capacity: " + string(e.scope) }
+
 // hsts is host-only (no includeSubDomains, no preload): it pins HTTPS for the
 // one route host and says nothing about the preview base or its siblings.
 // Whether to preload the base is an operator decision (SEC-08,
