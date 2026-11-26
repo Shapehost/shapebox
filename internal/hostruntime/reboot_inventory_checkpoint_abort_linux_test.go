@@ -428,6 +428,44 @@ func TestRebootInventoryRefusesTamperedCheckpointAbort(t *testing.T) {
 			var route fleetEntry
 			rewriteInventoryJSON(t, filepath.Join(f.q.FleetProfile.Workspace, "fleet", f.id()+".json"), &route, func() { route.CommandSHA256 = strings.Repeat("6", 64) })
 		}},
+		// #675 review: an abort executed on another (stale) boot of the same
+		// node, forged consistently through manifest, resume, refusal and
+		// source exit, binds no retained suspended checkpoint of this boot.
+		{"consistent-stale-boot", "", RecoveryRefusalCheckpointAbortBinding, func(t *testing.T, f abortedCheckpointInventory) {
+			forgeAbort(t, f, false, func(c *CheckpointAbortCommand) {
+				boot := []byte(c.Resume.Manifest.Compatibility.HostBootID)
+				if boot[len(boot)-1] == '0' {
+					boot[len(boot)-1] = '1'
+				} else {
+					boot[len(boot)-1] = '0'
+				}
+				stale := string(boot)
+				c.Resume.Manifest.Compatibility.HostBootID = stale
+				c.Resume.ManifestSHA256 = c.Resume.Manifest.SHA256()
+				c.Resume.CurrentCompatibility.HostBootID = stale
+				c.Refusal.CurrentCompatibility.HostBootID = stale
+				c.Refusal.SourceExit.Runtime.HostBootID = stale
+			})
+		}},
+		// The abort operation is mutation authority, never a runtime: a
+		// fleet route under its ID is refused even when it copies the alias.
+		{"abort-operation-routed", checkpoint.MemoryFileName, RecoveryRefusalCheckpointAbortRoute, func(t *testing.T, f abortedCheckpointInventory) {
+			var route fleetEntry
+			fleetDir := filepath.Join(f.q.FleetProfile.Workspace, "fleet")
+			raw, e := os.ReadFile(filepath.Join(fleetDir, f.id()+".json"))
+			if e != nil || decode(raw, &route) != nil {
+				t.Fatal("alias route", e)
+			}
+			route.OperationID = f.abort.Command.OperationID
+			inventoryJSON(t, f.q.FleetProfile.Workspace, "fleet/"+route.OperationID+".json", route)
+		}},
+		// A receipt is bound to its file name: the exact receipt under
+		// another resume's name is not that resume's abort.
+		{"receipt-renamed", checkpoint.MemoryFileName, RecoveryRefusalCheckpointAbortRecord, func(t *testing.T, f abortedCheckpointInventory) {
+			if e := os.Rename(receiptFile(f), filepath.Join(f.base(), "persistent-checkpoints", strings.Repeat("6", 32)+".aborted.json")); e != nil {
+				t.Fatal(e)
+			}
+		}},
 		{"unknown-phase", checkpoint.MemoryFileName, "unsupported checkpoint phase", func(t *testing.T, f abortedCheckpointInventory) {
 			inventoryJSON(t, f.base(), "persistent-checkpoints/"+f.id()+".abort-extra.json", f.abort)
 		}},
