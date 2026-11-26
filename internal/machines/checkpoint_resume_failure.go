@@ -29,17 +29,39 @@ const (
 // reservation state, authorizes nothing, and is never part of a tenant
 // response. The cause holds host-only enums, an errno and a bounded host
 // message (hostruntime.FailureCause); guest console bytes stay on the node.
+//
+// AttemptKind and Phase are optional additions: empty names an ordinary
+// resume attempt (the #663 report, byte-identical); ResumeAttemptTransition
+// names a transition resume attempt, whose Phase is "prepare" or "launch"
+// and whose CommandSHA256 is the transition command's digest. A transition
+// attempt is also a checkpoint_resume_attempts row, so both kinds share the
+// table.
 type CheckpointResumeFailureReport struct {
 	Version       int                      `json:"version"`
 	CheckpointID  string                   `json:"checkpoint_id"`
 	OperationID   string                   `json:"operation_id"`
 	CommandSHA256 string                   `json:"command_sha256"`
+	AttemptKind   string                   `json:"attempt_kind,omitempty"`
+	Phase         string                   `json:"phase,omitempty"`
 	Cause         hostruntime.FailureCause `json:"cause"`
 }
 
-// Valid checks the report's shape before any identity or database work.
+// ResumeAttemptTransition is the AttemptKind of a transition resume report.
+const ResumeAttemptTransition = "transition"
+
+// Valid checks the report's shape before any identity or database work. An
+// ordinary report has no phase and never names a transition-only stage.
 func (r CheckpointResumeFailureReport) Valid() bool {
-	return r.Version == 1 && commandID.MatchString(r.CheckpointID) && commandID.MatchString(r.OperationID) && resumeFailureDigest.MatchString(r.CommandSHA256) && r.Cause.Valid()
+	if r.Version != 1 || !commandID.MatchString(r.CheckpointID) || !commandID.MatchString(r.OperationID) || !resumeFailureDigest.MatchString(r.CommandSHA256) || !r.Cause.Valid() {
+		return false
+	}
+	switch r.AttemptKind {
+	case "":
+		return r.Phase == "" && !hostruntime.TransitionOnlyStage(r.Cause.Stage)
+	case ResumeAttemptTransition:
+		return r.Phase == "prepare" || r.Phase == "launch"
+	}
+	return false
 }
 
 // CheckpointResumeFailure is the recorded cause of one resume attempt.
@@ -55,6 +77,13 @@ type CheckpointResumeFailure struct {
 // same attempt replaces the earlier one (a redelivery can fail at another
 // stage); an identical report is a replay. Every accepted report also prunes
 // a bounded batch of expired causes (checkpointResumeFailureRetention).
+//
+// A transition report (AttemptKind ResumeAttemptTransition) binds the same
+// way to the node's own transition attempt: the stored command must be a
+// transition command with this digest and checkpoint, and the attempt must
+// have no launch receipt (checkpoint_transition_attempts.result). The node
+// binding is checkpointNode's, which refuses another node before it takes
+// any lock, with the answer an unknown checkpoint gets.
 func (s *Store) RecordCheckpointResumeFailure(ctx context.Context, leaf *x509.Certificate, input CheckpointResumeFailureReport) (bool, error) {
 	if !input.Valid() {
 		return false, ErrInvalid
@@ -79,7 +108,30 @@ func (s *Store) RecordCheckpointResumeFailure(ctx context.Context, leaf *x509.Ce
 		return false, e
 	}
 	var command Command
-	if json.Unmarshal(raw, &command) != nil || command.OperationID != input.OperationID || command.CheckpointResume == nil || command.CheckpointResume.SHA256() != input.CommandSHA256 || command.CheckpointResume.Manifest.CheckpointID != input.CheckpointID {
+	if json.Unmarshal(raw, &command) != nil || command.OperationID != input.OperationID {
+		return false, ErrConflict
+	}
+	switch input.AttemptKind {
+	case "":
+		if command.CheckpointResume == nil || command.CheckpointTransition != nil || command.CheckpointResume.SHA256() != input.CommandSHA256 || command.CheckpointResume.Manifest.CheckpointID != input.CheckpointID {
+			return false, ErrConflict
+		}
+	case ResumeAttemptTransition:
+		if command.CheckpointTransition == nil || command.CheckpointResume != nil || command.CheckpointTransition.SHA256() != input.CommandSHA256 || command.CheckpointTransition.Manifest.CheckpointID != input.CheckpointID {
+			return false, ErrConflict
+		}
+		// A transition records its launch receipt on its own attempt row;
+		// FOR SHARE orders this report against that completion.
+		var launched bool
+		e = tx.QueryRowContext(ctx, `SELECT result IS NOT NULL FROM checkpoint_transition_attempts WHERE operation_id=$1 FOR SHARE`, input.OperationID).Scan(&launched)
+		if errors.Is(e, sql.ErrNoRows) {
+			return false, ErrConflict
+		}
+		if e != nil {
+			return false, e
+		}
+		completed = completed || launched
+	default:
 		return false, ErrConflict
 	}
 	if completed {

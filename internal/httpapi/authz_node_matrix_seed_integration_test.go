@@ -50,6 +50,14 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 	"transition-observation-result": func(x *authzNodeMatrix, _ authzNodeValues) any {
 		return transitiontest.ObservationResult(x.observation, x.f.signer, x.observation.IssuedAt.Add(time.Second))
 	},
+	// CKP-12: a typed failure report of the seeded transition's own
+	// resume attempt (the stored command's digest), which the victim's
+	// node records.
+	"transition-resume-failure": func(*authzNodeMatrix, authzNodeValues) any {
+		c := admissiontest.TransitionCommand()
+		q := c.CheckpointTransition
+		return machines.CheckpointResumeFailureReport{Version: 1, CheckpointID: q.Manifest.CheckpointID, OperationID: c.OperationID, CommandSHA256: q.SHA256(), AttemptKind: machines.ResumeAttemptTransition, Phase: "launch", Cause: hostruntime.FailureCause{Version: 1, Stage: "transition_provenance", Class: "unknown", Message: "root host generation changed"}}
+	},
 	"resume-retirement-execution": func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementExecution() },
 	"resume-retirement-result":    func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementResult() },
 	"resume-retirement-refusal":   func(*authzNodeMatrix, authzNodeValues) any { return transitiontest.ResumeRetirementRefusal() },

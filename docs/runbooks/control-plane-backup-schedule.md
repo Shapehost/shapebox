@@ -1,0 +1,283 @@
+# Scheduled control-plane backups: configure, verify, restore (OPS-03)
+
+This runbook covers the scheduled job that backs up the control-plane
+metadata database: `control-plane-recovery scheduled-backup`, run daily by
+`agents-cloud-control-plane-backup.timer`. It builds on the
+[disaster-recovery runbook](disaster-recovery.md), which stays authoritative
+for the backup format, key export and the fenced restore.
+
+**Status:** source implementation, tested against PostgreSQL 16 in a
+container (`TestScheduledBackupCycle`) and with retention, sealing and alert
+unit tests. No installed host has run the timer, and no
+[installed DR drill](control-plane-dr-drill.md) has used one of its backups.
+The off-site destination (D-05) and the retention policy (D-06) are
+operator decisions this product does not make: the job ships with **no**
+retention defaults and **no** off-site destination.
+
+## What is and is not backed up
+
+| State | Where it lives | Backed up by | Notes |
+|---|---|---|---|
+| Control-plane metadata (users, projects, nodes, machines, operations, publications) | PostgreSQL, the schema the database URL selects | This scheduled job (`backup` + restore check), or a manual `control-plane-recovery backup` | Consistent `REPEATABLE READ` snapshot (`internal/cprecovery/backup.go`) |
+| Node enrollment CA certificate and key, execution signing key | Files named by `node_ca_*_file`, `execution_signing_key_file` | `control-plane-recovery export-keys`, by the key custodian, once per custody rotation | **Not scheduled on purpose**: the bundle is useless without the wrapping key, and keeping the wrapping key on the host would defeat separate custody (D-04). Every scheduled backup records the keys' public identity, so a restore refuses a bundle that does not match |
+| Remote publications (snapshot artifacts) | The publication object store | Referenced by `artifacts.json`, not copied | Durability of the store itself is D-05 |
+| Dashboard and preview TLS keys, OIDC client secret, database credentials | Installation secret files | Not backed up | Reissued for a restored installation ([what a complete backup consists of](disaster-recovery.md#what-a-complete-backup-consists-of)) |
+| Publication backend file and its credentials | Custody | Not backed up by the product | Kept with the wrapping key; needed to verify and restore artifacts |
+| Node state: identity and key (`DATA/service-agent/identity.json`), sequence and command journals, `revoked.json`, install journal, helper records | Each node host | Not backed up | A lost or replaced node is **re-enrolled** with a new identity ([nodes](../operator/nodes.md#re-using-a-revoked-host)). Copying a node's private key would let two hosts present one identity. A fenced restore revokes every node anyway |
+| Local disk snapshots and locally suspended checkpoints | Node data directory | Not backed up | Bound to their host and helper records; checkpoints hold guest RAM (tenant secrets). The durable path is a remote publication. Lost with the host |
+| Running machines (RAM) | Node | Never | |
+
+## How one run works
+
+1. Takes the root's lock (`.lock`, `flock`); a second run refuses.
+2. Runs `backup` into a new entry `BACKUP_ROOT/cp-YYYYMMDDTHHMMSSZ`.
+3. `verify_files`: re-hashes every file against `manifest.json` and checks
+   the migration identities (`verify-backup` without artifacts).
+4. `verify_restore`: creates a database named `ac_backup_verify_<32 hex>`
+   on the scratch server with the backup's encoding and collation, runs the
+   same `pg_restore --single-transaction --exit-on-error --no-owner
+   --no-privileges` as a real restore, re-checks the migration rows and
+   compares the restored inventory (catalog, per-table row counts and
+   row-content SHA-256) with the backup's. It then drops that database by
+   its recorded OID and verifies it is gone. It never touches any other
+   database.
+5. `seal` (only with `encryption_key_file`): writes `backup.sealed`, re-reads
+   it, checks each member against the manifest, then removes the plaintext
+   files.
+6. `record`: writes `verification.json` last. Only an entry with a valid
+   record counts as verified.
+7. Runs the off-site hook, if configured (sealed entries only).
+8. Applies retention, writes `status.json` (`0600`) in the root and the
+   metrics textfile (`0644`) if configured.
+
+The command exits non-zero when the run did not produce a verified entry or
+the status could not be written. All output is fixed text and digests:
+no credentials, URLs, key material or row data.
+
+## Configure
+
+### 1. Scratch server role
+
+The restore check needs a PostgreSQL role that may create databases. Do not
+use the application role and do not use a superuser:
+
+```sql
+-- On the scratch server (the control-plane server itself is acceptable;
+-- the check only ever creates and drops its own random databases).
+CREATE ROLE agents_cloud_backup_verify LOGIN CREATEDB PASSWORD '<generated>';
+```
+
+The server needs the locale of the backed-up database (for example
+`en_US.utf8`); the check refuses otherwise. Write the URL of a maintenance
+database on that server into a protected file owned by the job's user:
+
+```sh
+install -o agents-cloud-cp -g agents-cloud-cp -m 0600 /dev/null /etc/agents-cloud/backup-verify.url
+# contents: postgres://agents_cloud_backup_verify:<password>@db.internal:5432/postgres?sslmode=verify-full&sslrootcert=/etc/agents-cloud/db-ca.pem
+```
+
+### 2. Optional encryption key
+
+Sealing protects entries at rest and is **required** for the off-site hook.
+Generate a separate key (not the key-bundle wrapping key) and keep a copy in
+custody: without it no sealed entry can be restored.
+
+```sh
+/opt/agents-cloud/bin/control-plane-recovery generate-wrapping-key --output /etc/agents-cloud/backup.key
+chown agents-cloud-cp:agents-cloud-cp /etc/agents-cloud/backup.key   # the job must own it
+```
+
+Sealing covers the entry once the run finishes. During a run the plaintext
+dump exists on the backup filesystem for minutes, and the removed plaintext
+blocks are not overwritten: put the backup root on an encrypted filesystem
+if that window matters.
+
+### 3. Schedule configuration
+
+`/etc/agents-cloud/backup.json`, owned by root, mode `0644` (it holds paths
+and bounds only). Unknown fields are refused.
+
+```json
+{
+  "version": 1,
+  "server_config": "/etc/agents-cloud/control-plane.json",
+  "backup_root": "/var/lib/agents-cloud-backup",
+  "postgres_bin": "/usr/lib/postgresql/16/bin",
+  "verify_database_url_file": "/etc/agents-cloud/backup-verify.url",
+  "encryption_key_file": "/etc/agents-cloud/backup.key",
+  "metrics_textfile": "/var/lib/agents-cloud-backup-metrics/agents_cloud_backup.prom",
+  "timeout": "1h",
+  "retention": {
+    "daily": 7,
+    "weekly": 4,
+    "max_total_bytes": 53687091200,
+    "max_deletions_per_run": 16,
+    "keep_failed_attempts": 2
+  }
+}
+```
+
+| Field | Required | Meaning |
+|---|---|---|
+| `server_config` | yes | The installed control-plane configuration; its database URL and authority key files are read as the control plane reads them |
+| `backup_root` | yes | Existing `0700` directory owned by the job's user, outside any Git work tree. The shipped unit creates `/var/lib/agents-cloud-backup` |
+| `postgres_bin` | yes | Real, root-owned directory with `pg_dump` and `pg_restore`, at least the server's major version |
+| `verify_database_url_file` | yes | Scratch server URL file (above) |
+| `encryption_key_file` | no | Seal every verified entry |
+| `metrics_textfile` | no | `.prom` file for a node_exporter textfile collector; its directory must not be group/world writable |
+| `timeout` | no | Whole-run limit, 1m–24h, default 1h |
+| `retention.daily`, `retention.weekly` | yes | See [retention](#retention); `daily` 1–366, `weekly` 0–520 |
+| `retention.max_total_bytes` | yes | Bound on the bytes of all entries, at least 1 GiB |
+| `retention.max_deletions_per_run` | no | Default 16, at most 1,024 |
+| `retention.keep_failed_attempts` | no | Default 2, at most 32 |
+| `offsite.command`, `offsite.timeout` | no | See [off-site hook](#off-site-hook) |
+
+The values above are an example, not a recommendation: the retention
+policy is decision D-06.
+
+### 4. Install the units
+
+Both files ship in the signed release archive under `share/systemd/`.
+
+```sh
+install -m 0644 share/systemd/agents-cloud-control-plane-backup.service /etc/systemd/system/
+install -m 0644 share/systemd/agents-cloud-control-plane-backup.timer /etc/systemd/system/
+install -d -o agents-cloud-cp -g agents-cloud-cp -m 0755 /var/lib/agents-cloud-backup-metrics
+systemctl daemon-reload
+systemctl enable --now agents-cloud-control-plane-backup.timer
+```
+
+The service runs as `agents-cloud-cp` with the control plane's sandbox,
+writes only its state directory and the metrics directory, and runs at low
+CPU and I/O priority. The timer fires daily at 02:30 UTC with up to 30
+minutes of random delay, and catches up after downtime (`Persistent=true`).
+
+### 5. Alerts
+
+Point a node_exporter textfile collector at the metrics directory and load
+`packaging/prometheus/backup-alerts.yml` ([alerts runbook](alerts.md#backups)).
+
+## Run once and check
+
+```sh
+systemctl start agents-cloud-control-plane-backup.service
+journalctl -u agents-cloud-control-plane-backup.service -n 50
+sudo -u agents-cloud-cp cat /var/lib/agents-cloud-backup/status.json
+```
+
+`status.json` has `"success": true`, the entry name, the snapshot time, the
+manifest SHA-256, the restore check (`scratch_database_dropped: true`, table
+and row counts), the stage durations and the retention result. Record the
+first successful run's values in the installation record.
+
+## Retention
+
+Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
+
+- **Verified entries** (valid `verification.json` whose listed files are
+  present at their sealed sizes): sorted by database snapshot time. The job
+  keeps the newest entry of each of the newest `daily` UTC days that have
+  one, and the newest entry of each of the newest `weekly` ISO weeks. It then
+  deletes the other verified entries, oldest first. If the remaining bytes
+  still exceed `max_total_bytes`, it deletes the oldest kept entries until
+  they fit.
+- **The newest verified entry is never deleted**, whatever the policy or the
+  size bound. If it alone exceeds the bound, the job keeps it and reports
+  `over_bound`. **The entry the run just verified is never deleted either**,
+  even when a skewed database clock gave it an older snapshot time than an
+  earlier entry.
+- **Future-dated entries**: a verified entry whose snapshot time is more than
+  15 minutes after the job's clock (a database or host clock that was ahead)
+  is not ranked, so it cannot hold the newest place and mask the staleness
+  alert. It is never deleted, is counted as `future_dated` in `status.json`,
+  is logged as `retention_future_snapshot` and raises
+  `AgentsCloudBackupRetentionIncomplete`. Fix the clock, then move the entry
+  out of the backup root once newer backups exist.
+- **Incomplete entries** (no valid record: failed or interrupted attempts)
+  older than the newest verified entry are deleted. Newer ones, the failures
+  since the last success, are kept up to `keep_failed_attempts` for
+  diagnosis; older failures beyond that are deleted.
+- **A failed run deletes no verified entry.** It only applies the
+  incomplete-entry rules.
+- **Foreign entries** are never touched: a `cp-…` path that is a symlink,
+  not `0700`, owned by another user, holds any file other than the
+  backup's own, or whose `verification.json` is present but no longer a
+  private single-link file (for example hard-linked into a staging
+  directory by an off-site hook: copy, don't link). They are counted and raise
+  `AgentsCloudBackupRetentionIncomplete`.
+- **Bounded and logged.** At most `max_deletions_per_run` entries are
+  deleted per run; the rest are reported as `deferred` and deleted by later
+  runs. Each deletion removes `verification.json` first (so a half-deleted
+  entry is never taken for verified), then only the known backup files,
+  then the directory. Every deletion, refusal and deferral is one JSON line
+  on stderr (the unit journal), for example
+  `{"bytes":1048576,"event":"backup_deleted","name":"cp-20261120T023112Z","reason":"retention"}`.
+  The reasons are `retention`, `size_bound`, `superseded_incomplete` and
+  `failed_attempt_cap`.
+
+## Off-site hook
+
+There is no built-in off-site copy and no default destination. Choosing a
+provider, bucket, region and its own retention (versioning, object lock) is
+decision D-05/D-06. To copy entries somewhere, configure an executable:
+
+```json
+"offsite": {"command": "/usr/local/libexec/agents-cloud-backup-offsite", "timeout": "30m"}
+```
+
+- It runs only after a verified, **sealed** entry is recorded
+  (`encryption_key_file` is required).
+- The executable and its directory must be owned by root or the job's user
+  and not group/world writable.
+- It receives the entry directory as its only argument and in
+  `AGENTS_CLOUD_BACKUP_ENTRY`, plus `AGENTS_CLOUD_BACKUP_NAME`,
+  `AGENTS_CLOUD_BACKUP_SEALED` (the `backup.sealed` path) and
+  `AGENTS_CLOUD_BACKUP_RECORD` (`verification.json`). The environment is
+  otherwise empty except `PATH`, `LANG` and `LC_ALL`; the hook reads its own
+  destination configuration and credentials.
+- Exit status 0 is success. Its stdout and stderr are discarded so a
+  destination or credential cannot reach the journal; log from the hook
+  itself (for example with `logger`).
+- A failure or timeout does not fail the backup. It is recorded in
+  `status.json` (`offsite.result`, `exit_code`) and drives
+  `AgentsCloudBackupOffsiteStale`.
+- Local retention does not wait for the off-site copy, and the destination's
+  retention is the hook's and the destination's business.
+- The shipped unit allows network access through `RestrictAddressFamilies`;
+  any other sandbox change the hook needs is a reviewed drop-in.
+
+## Restore from a scheduled backup
+
+1. Pick the entry: the newest verified one unless the incident says
+   otherwise (`status.json` → `retention.newest_verified`).
+2. For a sealed entry, decrypt it into a new private directory on the
+   recovery host. This authenticates every frame and checks every member
+   against the sealed manifest:
+
+   ```sh
+   control-plane-recovery decrypt-backup --sealed /COPY/cp-…/backup.sealed \
+     --encryption-key /CUSTODY/backup.key --output /PROTECTED/restore/cp-…
+   ```
+
+   A plaintext entry is used directly.
+3. Optionally prove it restores before touching the target:
+
+   ```sh
+   control-plane-recovery verify-restore --backup /PROTECTED/restore/cp-… \
+     --scratch-database-url /PROTECTED/scratch.url --postgres-bin /usr/lib/postgresql/16/bin
+   ```
+
+4. Continue with the fenced restore in the
+   [disaster-recovery runbook](disaster-recovery.md#restore-procedure), with
+   the key bundle and wrapping key from custody.
+
+## Remaining gates
+
+- **Off-site copy (D-05):** no destination is chosen and none is built in.
+- **Retention policy (D-06):** the job enforces whatever the operator
+  configures; the product commits to no RPO or retention.
+- **Installed DR drill:** the [drill procedure](control-plane-dr-drill.md)
+  has not been run on an installed host with this job's backups.
+- **Node state:** not backed up by design (re-enrollment). That choice is a
+  proposal for human confirmation, as is losing local checkpoints and local
+  snapshots with their host.

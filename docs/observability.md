@@ -396,14 +396,16 @@ not tuned on an installed system.
 | Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
 | | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
 | Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |
-| Backup and DR job failures (OPS-03) | none | no backup job exists in the product | — | — |
+| Scheduled backup (OPS-03) | [`AgentsCloudBackupFailed`](runbooks/alerts.md#agentscloudbackupfailed), [`…NotRunning`](runbooks/alerts.md#agentscloudbackupnotrunning), [`…Stale`](runbooks/alerts.md#agentscloudbackupstale), [`…StatusMissing`](runbooks/alerts.md#agentscloudbackupstatusmissing) | `agents_cloud_backup_last_run_success`, `_last_run_timestamp_seconds`, `_last_verified_snapshot_timestamp_seconds` (backup textfile) | failed 5m; no run or no verified snapshot for 26 h; no series for 1h | warning |
+| | [`AgentsCloudBackupRetentionIncomplete`](runbooks/alerts.md#agentscloudbackupretentionincomplete), [`AgentsCloudBackupOffsiteStale`](runbooks/alerts.md#agentscloudbackupoffsitestale) | `agents_cloud_backup_retention_incomplete`, `_stored_bytes` / `_max_stored_bytes`, `_offsite_*` (backup textfile) | 15m; off-site 26 h | warning |
 
 Not covered, and why, is listed in the [runbook](runbooks/alerts.md#not-covered):
-backup and DR jobs (none is scheduled, OPS-03), a `/readyz` probe (needs a
+off-site destination health and DR drills (OPS-03), a `/readyz` probe (needs a
 blackbox exporter), host disk outside the node volumes, and tracing.
 
-**Drift check.** `TestControlPlaneAlertRules` (`cmd/control-plane`) and
-`TestNodeAgentAlertRules` (`cmd/node-agent`) load the rule files with
+**Drift check.** `TestControlPlaneAlertRules` (`cmd/control-plane`),
+`TestNodeAgentAlertRules` (`cmd/node-agent`) and `TestBackupAlertRules`
+(`cmd/control-plane-recovery`, against the scheduled backup's textfile) load the rule files with
 `internal/metrics/rulecheck` and fail when an expression names a metric or a
 matcher label the component does not register (`metrics.Registry.Families`),
 when a `by`/`on` clause or a `$labels.…` annotation names a label no

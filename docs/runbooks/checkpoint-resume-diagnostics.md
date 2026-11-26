@@ -15,8 +15,8 @@ journal`, byte for byte. Since CKP-12 it also carries the optional header
 agent can journal it and report it to the control plane. Authentication and
 authorization refusals and successful resumes emit neither the event nor the
 header. Emission does not retry a launch, alter a gate, create an ownership
-record, or prove cleanup. Transition-resume endpoints are separate and gain
-neither the event nor the header.
+record, or prove cleanup. Transition-resume preparation and launch have their
+own event and the same header ([below](#transition-resume-failures)).
 
 Example shape (IDs and digest below are placeholders):
 
@@ -79,6 +79,100 @@ changes no checkpoint, machine, operation, hold or reservation state and is not
 part of any tenant response. Operators read it with SQL, for example
 `SELECT report, recorded_at FROM checkpoint_resume_failures WHERE operation_id='<resume operation>'`.
 
+## Transition resume failures
+
+A failed transition resume preparation (`transition-resume-prepare`) or launch
+(`transition-resume`) keeps its typed cause the same way (CKP-12 remainder).
+The status and body of every refusal are unchanged, byte for byte:
+`409 transition preparation unavailable`, `409 transition execution
+unavailable; use exact lookup`, `403 invalid transition authority`,
+`403 transition generation changed` and `409 preparation deadline
+unavailable`. Each now carries the optional `X-Agents-Cloud-Failure-Cause`
+header, and the node client's error text stays `helper probe rejected`.
+
+The helper logs a separate version-1 event, so the ordinary event and the lab
+parser that lists its stages keep their exact set:
+
+```json
+{"version":1,"event":"checkpoint_transition_resume_failure","phase":"prepare","checkpoint_id":"CHECKPOINT_ID","operation_id":"TRANSITION_OPERATION_ID","command_sha256":"TRANSITION_COMMAND_SHA256","stage":"transition_provenance","class":"unknown","message":"root host generation changed"}
+```
+
+`phase` is `prepare` or `launch`; `command_sha256` is the transition
+command's digest. The event is written for a manager failure and for a stale
+node generation or lost write deadline after the grant verified. A refusal of
+the grant itself, or of a missing helper transition configuration, carries
+only the header and is not journaled.
+
+The launch shares the ordinary runtime boot stages (`runtime_*`,
+`snapshot_load`, `guest_ready`, `network_rebind`, `network_probe` and the
+rest). The steps before the boot have their own stages, which appear only in
+transition causes:
+
+| Stage | Step |
+| --- | --- |
+| `transition_validation` | the preparation request, its context or the helper's transition configuration |
+| `transition_route` | the source fleet entry, an already-routed target or a retired route (W5) |
+| `transition_provenance` | the qualification provenance pins; the message names the step: `root qualification pin`, `lane qualification pin`, `source capture`, `target capture`, `capture order`, `source window`, `policy window`, `target acceptance window`, `qualification workspace changed`, `root host observation`, `lane host observation`, `root host generation changed`, `lane host generation changed`, `root compatibility changed`, `lane compatibility changed` |
+| `transition_absence` | the never-launched, deleted and network absence checks of the target |
+| `transition_payload` | pinning or re-validating the checkpoint payload |
+| `transition_source_fence` | the source fence, before or after the claim |
+| `transition_session` | the retained preparation session (unknown, closed, replaced or ended) |
+| `transition_authority` | the launch authorization or the preparation grant (expired or refused) |
+| `transition_journal` | the durable execution and route records written before the claim |
+| `transition_generation` | the helper's node generation check; the message is `historical generation helper`, `node generation unavailable`, `foreign node`, `node generation observation failed`, `node generation changed` or `runtime profile changed` |
+
+Reused stages name the shared steps: `fleet_activity`, `fleet_entries`,
+`fleet_capacity` and `fleet_runtime` (fleet admission), `manager_ownership`
+and `manager_fence` (session and profile lock), and the launch core's
+`manager_receipt`, `manager_source`, `manager_open`, `manager_claim`,
+`manager_intent`, `backend_start`, `backend_contract`, `manager_inspect`,
+`runtime_identity`, `result_validation` and `resume_receipt`. The first stage
+tag in the error chain wins, so a source-fence refusal inside the boot's
+before-spawn guard is `transition_source_fence`, not a runtime stage.
+
+The node agent logs the same `checkpoint_resume_failure_cause` event with
+`attempt_kind=transition` and `phase`, and reports a valid cause once to the
+same `/v1/nodes/checkpoints/resume-failure` route with the optional fields
+`attempt_kind` (`transition`) and `phase`. An ordinary report has neither
+field and is byte-identical to the #663 form. The control plane binds a
+transition report to the node's own transition attempt: the checkpoint's node
+(`checkpointNode`, which refuses another node `403 unauthorized` before it
+takes any lock, the same answer as an unknown checkpoint), the attempt row of
+that node and checkpoint, the stored command's transition digest and
+checkpoint, and no launch receipt (`checkpoint_transition_attempts.result`).
+An ordinary report never binds a transition attempt and the reverse. A
+transition attempt is also a `checkpoint_resume_attempts` row, so the cause
+goes to the same `checkpoint_resume_failures` table with the same bounds and
+retention; no migration is needed. Read transition causes with
+`SELECT report, recorded_at FROM checkpoint_resume_failures WHERE report->>'attempt_kind'='transition'`.
+A #663 control plane decodes strictly and refuses a transition report with
+`400 invalid_request` (logged `not_recorded`, `status` 400); a REV_S3 control
+plane answers `403 invalid_origin` as above. The delivery fails with the
+original error either way, and the transition launch journal and its
+recovery rules are unchanged.
+
+### Helper routes that still answer without a cause
+
+Every other non-200 helper answer still reaches the node as `helper probe
+rejected`. Since #663 the node keeps the HTTP status (`HelperRejection`), but
+not the manager's stage, class, errno or host detail. Remaining routes, by
+family:
+
+| Family | Routes (under `/v1/linux-runtime/`) | Lost |
+| --- | --- | --- |
+| Ordinary checkpoint | `checkpoint/discover`, `suspend`, `suspend-lookup`, `resume-lookup`, `collect`(`-lookup`), `cleanup`(`-lookup`), `abort`(`-lookup`), `refusal-probe`, `recovery-probe` | manager error (store, compatibility, ownership, snapshot create) |
+| Transition lookup and lifecycle | `checkpoint/transition-resume-lookup`, `transition-ownership-observation`, `transition-terminal`, `transition-ambiguous`, `transition-disposal`, `transition-ambiguous-disposal`, `transition-predecessor-disposal` (each with `-prepare`/`-lookup`), `transition-cleanup`(`-lookup`), `transition-collect`(`-lookup`) | lookup and executor errors |
+| Ordinary resume lifecycle | `checkpoint/resume-retirement`, `resume-disposal`, `ordinary-resume-recovery`(`-repair`), `ordinary-resume-disposal`, `ordinary-resume-cleanup` (each with `-prepare`/`-lookup`/`-progress`) | executor errors |
+| Cold recovery | `checkpoint/cold`, `cold-disposal`, `cold-launch-recovery`, `cold-contained-recovery` (each with `-lookup`) | fresh-boot errors (the boot is not stage-tagged without a restore manifest) |
+| Runtime and guest | `start`, `inspect`, `stop`, `lookup`, `authorized-stop`, `delete`, `retained-stopped`, `retained-delete`, `exec`, `exec-job`, `exec-retirement`, `file`, `pty`, `pty-discovery`, file stream, preview, desktop, `snapshot`(`-lookup`), snapshot export, publication restore | runtime manager errors |
+| Host | `/v1/probe`, `/v1/linux-smoke`, generation, reboot fence, retirement and collection | probe, smoke and reboot errors |
+
+The two transition routes were chosen first: they are the other resume path
+(the same boot as an ordinary resume), and a failed preparation or launch
+otherwise left only `helper probe rejected` and a status. The routes above are
+the CKP-12 remainder; the cold-recovery launch, suspend and discover are the
+next candidates by operator value.
+
 ## Guest console tail
 
 The jailed Firecracker process writes the guest serial console and its own log
@@ -121,7 +215,8 @@ console data must go.
 
 After an authorized failure, collect the exact boot and bounded time interval
 from the owning helper unit's journal and select `checkpoint_resume_failure`
-events. Match operation and command digest against the protected resume intent
+events (`checkpoint_transition_resume_failure` for a transition). Match
+operation and command digest against the protected resume intent
 and the node journal's `checkpoint_resume_failure_cause` event; read the
 control-plane record and, on the node, the runtime's console tail. Preserve
 original records before considering a separately authorized recovery. Do not

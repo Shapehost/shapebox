@@ -1,0 +1,124 @@
+package releasebuild
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+
+	"github.com/ccycv/agents-cloud/internal/release"
+)
+
+// compatDeclaration is the tracked, release-author input for the signed compatibility
+// record (docs/design/node-service-upgrade.md §3.2, slice U1). It is the record without
+// source_commit, which the build fills from the clean source revision it builds. The
+// values are per-release declarations: the build only checks their form, never their
+// truth. helper_start_writes_state is checked against a drained workspace by the
+// release test that slice U3's disposable systemd container runs.
+type compatDeclaration struct {
+	Version                *int     `json:"version"`
+	Release                *string  `json:"release"`
+	CPMinSchemaVersion     *int     `json:"cp_min_schema_version"`
+	NodeRollbackFloor      *string  `json:"node_rollback_floor"`
+	HelperStartWritesState *bool    `json:"helper_start_writes_state"`
+	PreflightDigestVersion *int     `json:"preflight_digest_version"`
+	SnapshotFormat         *string  `json:"snapshot_format"`
+	TransitionFrom         []string `json:"transition_from"`
+}
+
+// compatDeclarationKeys is the exact key set of a declaration: every record field
+// except source_commit.
+var compatDeclarationKeys = map[string]bool{"version": true, "release": true, "cp_min_schema_version": true, "node_rollback_floor": true, "helper_start_writes_state": true, "preflight_digest_version": true, "snapshot_format": true, "transition_from": true}
+
+var errCompatDeclaration = errors.New("release compatibility declaration missing or invalid")
+
+// decodeCompatDeclaration refuses an unknown or duplicate key, a missing field, a null
+// and trailing data, then builds the canonical record for this version and revision.
+func decodeCompatDeclaration(b []byte, version, head string) ([]byte, error) {
+	var keys map[string]json.RawMessage
+	if json.Unmarshal(b, &keys) != nil || len(keys) != len(compatDeclarationKeys) {
+		return nil, errCompatDeclaration
+	}
+	for key, raw := range keys {
+		// encoding/json matches field names case-insensitively, so the exact key set
+		// is checked here rather than left to DisallowUnknownFields.
+		if !compatDeclarationKeys[key] || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+			return nil, errCompatDeclaration
+		}
+	}
+	if duplicateKey(b) {
+		return nil, errCompatDeclaration
+	}
+	var d compatDeclaration
+	dec := json.NewDecoder(bytes.NewReader(b))
+	dec.DisallowUnknownFields()
+	if dec.Decode(&d) != nil || dec.Decode(&struct{}{}) != io.EOF {
+		return nil, errCompatDeclaration
+	}
+	if d.Version == nil || d.Release == nil || d.CPMinSchemaVersion == nil || d.NodeRollbackFloor == nil || d.HelperStartWritesState == nil || d.PreflightDigestVersion == nil || d.SnapshotFormat == nil || d.TransitionFrom == nil || *d.Release != version {
+		return nil, errCompatDeclaration
+	}
+	c := release.Compat{Version: *d.Version, Release: *d.Release, SourceCommit: head, CPMinSchemaVersion: *d.CPMinSchemaVersion, NodeRollbackFloor: *d.NodeRollbackFloor, HelperStartWritesState: *d.HelperStartWritesState, PreflightDigestVersion: *d.PreflightDigestVersion, SnapshotFormat: *d.SnapshotFormat, TransitionFrom: d.TransitionFrom}
+	out, e := release.CanonicalCompat(c)
+	if e != nil {
+		return nil, errCompatDeclaration
+	}
+	return out, nil
+}
+
+// duplicateKey reports a repeated top-level key, which encoding/json would otherwise
+// resolve silently to the last value.
+func duplicateKey(b []byte) bool {
+	dec := json.NewDecoder(bytes.NewReader(b))
+	if t, e := dec.Token(); e != nil || t != json.Delim('{') {
+		return true
+	}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, e := dec.Token()
+		key, ok := t.(string)
+		if e != nil || !ok || seen[key] {
+			return true
+		}
+		seen[key] = true
+		var skip json.RawMessage
+		if dec.Decode(&skip) != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// compatFile stages the canonical record from a tracked declaration. An empty
+// declaration path ships no record, so a build without -compat is byte-identical to a
+// build before slice U1.
+func compatFile(repo, stage, declaration, version, head string) ([]release.Entry, error) {
+	if declaration == "" {
+		return nil, nil
+	}
+	if !filepath.IsLocal(declaration) || filepath.Clean(declaration) != declaration {
+		return nil, errCompatDeclaration
+	}
+	source := filepath.Join(repo, declaration)
+	if !inside(repo, source) {
+		return nil, errCompatDeclaration
+	}
+	raw, e := readPackaged(repo, source)
+	if e != nil {
+		return nil, errCompatDeclaration
+	}
+	data, e := decodeCompatDeclaration(raw, version, head)
+	if e != nil {
+		return nil, e
+	}
+	target := filepath.Join(stage, filepath.FromSlash(release.CompatPath))
+	if e = os.MkdirAll(filepath.Dir(target), 0700); e != nil {
+		return nil, errors.New("staging directory unavailable")
+	}
+	if e = exclusive(target, data, 0600); e != nil {
+		return nil, errors.New("compatibility record could not be staged")
+	}
+	return []release.Entry{{Path: release.CompatPath, Size: int64(len(data)), SHA256: digest(data), Mode: 0644}}, nil
+}

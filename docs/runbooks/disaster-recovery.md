@@ -263,12 +263,15 @@ Set `AGENTS_DR_GO` to the pinned Go 1.27.3 binary.
 ## Remaining gates
 
 - Installed lab drill on the reviewed release with a realistic metadata volume
-  and the lab object store, recorded with the measurement template above.
+  and the lab object store, recorded with the measurement template above
+  ([installed drill procedure](control-plane-dr-drill.md)).
 - Key custody decision (D-04): who holds the wrapping key and bundle, rotation,
   and a CA/execution-key rotation feature so a fenced parallel installation
   can stop sharing authority.
-- Object-store durability and the product's stated objectives (D-05/D-06);
-  backup scheduling, retention and off-site copies of backup directories.
+- Object-store durability and the product's stated objectives (D-05/D-06),
+  and off-site copies of backup directories. Scheduling, a restore check and
+  local retention are now the [scheduled backup job](control-plane-backup-schedule.md)
+  (source only); its off-site step is an operator hook with no destination.
 - Restore with a non-superuser application role on a managed PostgreSQL
   (`--no-owner` is used; the local drill used the server superuser).
 - Artifact verification cost at scale (full re-read of every referenced
