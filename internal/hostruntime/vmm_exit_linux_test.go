@@ -107,3 +107,25 @@ func TestPersistentSessionInspectClassifiesExitedOwner(t *testing.T) {
 		t.Fatal("exited owner not classified", class, ok)
 	}
 }
+
+// Stop classifies an owner that was already reaped from its leaf's
+// counters before the leaf is removed (review on PR #701: dropping that
+// call went unnoticed).
+func TestPersistentStopClassifiesReapedOwner(t *testing.T) {
+	leaf := t.TempDir()
+	if e := os.WriteFile(filepath.Join(leaf, "memory.events"), []byte(fmt.Sprintf(kernelMemoryEvents, 0, 1)), 0600); e != nil {
+		t.Fatal(e)
+	}
+	var reports []VMMExitReport
+	SetVMMExitReporter(func(r VMMExitReport) { reports = append(reports, r) })
+	defer SetVMMExitReporter(nil)
+	cmd := exec.Command("/bin/sh", "-c", "kill -KILL $$")
+	_ = cmd.Run()
+	s := &persistentSession{id: "0123456789abcdef0123456789abcdef", cg: leaf, pidfd: -1, jailfd: -1, command: cmd, done: make(chan error), processExited: true}
+	if e := s.stopOwnedProcess(); e != nil {
+		t.Fatal(e)
+	}
+	if len(reports) != 1 || reports[0].Class != VMMExitOOMAncestor || !reports[0].Events || reports[0].OOMKill != 1 {
+		t.Fatal("reaped owner not classified on stop", reports)
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 )
 
 // VMMExitHeader carries the fixed hostruntime VMM exit class (INS-04) on a
@@ -48,4 +49,16 @@ func logVMMExit(r hostruntime.VMMExitReport) {
 	}{1, "persistent_vmm_exit", r.OperationID, r.Class, r.Events, r.OOM, r.OOMKill, r.OOMGroupKill}
 	raw, _ := json.Marshal(event)
 	log.Printf("%s", raw)
+}
+
+// reserveAncestorMemory gives the fleet's ancestor fence the installed
+// policy's helper and node reservations (INS-04). A legacy configuration
+// without a policy reserves nothing.
+func reserveAncestorMemory(fleet interface {
+	ReserveAncestorMemory(helperBytes, nodeBytes uint64) error
+}, policy *resourcepolicy.Policy) error {
+	if policy == nil {
+		return nil
+	}
+	return fleet.ReserveAncestorMemory(policy.Host.HelperReserveBytes, policy.Host.NodeReserveBytes)
 }

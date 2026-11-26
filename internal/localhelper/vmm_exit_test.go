@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
+	"github.com/ccycv/agents-cloud/internal/resourcepolicy"
 )
 
 type vmmExitRuntime struct{ err error }
@@ -118,4 +119,24 @@ func quietVMMExitLog(t *testing.T) {
 	old := log.Writer()
 	log.SetOutput(&bytes.Buffer{})
 	t.Cleanup(func() { log.SetOutput(old) })
+}
+
+type ancestorReserveRecorder struct{ calls [][2]uint64 }
+
+func (r *ancestorReserveRecorder) ReserveAncestorMemory(h, n uint64) error {
+	r.calls = append(r.calls, [2]uint64{h, n})
+	return nil
+}
+
+// Serve hands the installed policy's helper and node reservations to the
+// fence, and nothing for a legacy configuration (review on PR #701).
+func TestReserveAncestorMemoryFromPolicy(t *testing.T) {
+	r := &ancestorReserveRecorder{}
+	if e := reserveAncestorMemory(r, nil); e != nil || len(r.calls) != 0 {
+		t.Fatal("legacy configuration reserved memory", r.calls, e)
+	}
+	policy := &resourcepolicy.Policy{Host: resourcepolicy.HostAllocation{HelperReserveBytes: 256 << 20, NodeReserveBytes: 128 << 20}}
+	if e := reserveAncestorMemory(r, policy); e != nil || len(r.calls) != 1 || r.calls[0] != [2]uint64{256 << 20, 128 << 20} {
+		t.Fatal("policy reservations not passed", r.calls, e)
+	}
 }

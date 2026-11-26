@@ -93,10 +93,8 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
 				// INS-04: admission leaves the policy's helper and node
 				// reservations free in the ancestor cgroups it re-reads.
-				if c.ResourcePolicy != nil {
-					if e = manager.ReserveAncestorMemory(c.ResourcePolicy.Host.HelperReserveBytes, c.ResourcePolicy.Host.NodeReserveBytes); e != nil {
-						return e
-					}
+				if e = reserveAncestorMemory(manager, c.ResourcePolicy); e != nil {
+					return e
 				}
 				if c.OrdinaryResumeRecoveryPolicy != nil {
 					if e = manager.ConfigureOrdinaryResumeRecoveryPolicy(*c.OrdinaryResumeRecoveryPolicy); e != nil {
