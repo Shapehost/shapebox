@@ -188,6 +188,9 @@ func (c *Certificates) Reload() (bool, error) {
 	defer c.mu.Unlock()
 	certPEM, keyPEM, err := c.read()
 	if err != nil {
+		// A held pair is only ever served for the files it was built from,
+		// and those must be read again first; drop it with its key.
+		c.waiting = nil
 		c.refuse("read:"+err.Error(), err)
 		return false, err
 	}
@@ -223,7 +226,14 @@ func (c *Certificates) Reload() (bool, error) {
 		// with one browsers refuse.
 		if err := validAt(p, now); err != nil {
 			c.refuse(key, err)
-			c.waiting = p
+			if now.Before(p.cert.Leaf.NotBefore) {
+				// Held only while these exact files stay on disk (the
+				// refused key is their digest, and any other content or a
+				// read error drops it); every check but the clock has
+				// passed and is deterministic in the bytes, which are read
+				// again, through the file checks, before it is served.
+				c.waiting = p
+			}
 			return false, err
 		}
 	}

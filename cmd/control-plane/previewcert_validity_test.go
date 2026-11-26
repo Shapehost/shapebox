@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -131,4 +132,74 @@ func TestSEC74StartupWithInvalidPeriodOnlyWarns(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A held not-yet-valid pair is served only while its exact files stay on
+// disk: replaced files (refused or accepted) or a read error before its
+// NotBefore drop it, and restoring the same files later goes through every
+// check again rather than serving the held copy.
+func TestSEC74HeldNotYetValidPairDroppedWhenFilesChange(t *testing.T) {
+	e := newPreviewEnv(t)
+	good := e.wildcard(t, 10)
+	e.write(t, good)
+	c := e.certificates(t)
+	addr := e.serve(t, c)
+	start := e.now
+	notBefore := start.Add(time.Hour)
+	early := makePreviewPairValid(t, nil, notBefore, start.Add(90*day), "*.apps.preview.test")
+	e.write(t, early)
+	if changed, _ := c.Reload(); changed {
+		t.Fatal("not-yet-valid pair served")
+	}
+	// Replaced by a pair that fails a startup check (wrong wildcard).
+	bad := makePreviewPair(t, nil, start.Add(90*day), "*.other.test")
+	e.write(t, bad)
+	if changed, err := c.Reload(); changed || err == nil || !strings.Contains(err.Error(), "does not cover route hosts") {
+		t.Fatal("bad pair", changed, err)
+	}
+	e.now = notBefore
+	for i := 0; i < 2; i++ {
+		if changed, _ := c.Reload(); changed {
+			t.Fatal("held pair served after its files were replaced")
+		}
+		e.wantServed(t, addr, good, "replaced held pair at NotBefore")
+	}
+	// A read error also drops it: restoring its files after one is checked
+	// in full, and the key file check applies.
+	e.now = start
+	e.write(t, early)
+	if changed, _ := c.Reload(); changed {
+		t.Fatal("not-yet-valid pair served")
+	}
+	if err := os.Chmod(e.p.TLSKeyFile, 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.now = notBefore
+	if changed, err := c.Reload(); changed || err == nil {
+		t.Fatal("held pair served past the key file check", changed, err)
+	}
+	e.wantServed(t, addr, good, "unprotected key at NotBefore")
+	if err := os.Chmod(e.p.TLSKeyFile, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if changed, err := c.Reload(); !changed || err != nil {
+		t.Fatal("restored files at NotBefore", changed, err)
+	}
+	e.wantServed(t, addr, early, "restored files at NotBefore")
+	// A held pair replaced by a valid one: the valid one is served at once
+	// and the held one never comes back.
+	e.now = start
+	later := makePreviewPairValid(t, nil, notBefore, start.Add(80*day), "*.apps.preview.test")
+	e.write(t, later)
+	c.Reload()
+	now := e.wildcard(t, 60)
+	e.write(t, now)
+	if changed, err := c.Reload(); !changed || err != nil {
+		t.Fatal("valid replacement", changed, err)
+	}
+	e.now = notBefore
+	if changed, _ := c.Reload(); changed {
+		t.Fatal("held pair came back")
+	}
+	e.wantServed(t, addr, now, "valid replacement at NotBefore")
 }
