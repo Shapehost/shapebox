@@ -56,9 +56,23 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be the same major version as the target server (PG 17 tools fail to restore into PG 16; #710 review passed only with 16.16) and live
-in a real (non-symlink) directory owned by root or the operator that is not
-group/world writable.
+PostgreSQL client tools must live in a real (non-symlink) directory owned by
+root or the operator that is not group/world writable, and use the server's
+major version. Every command checks the majors before it writes anything
+([`internal/cprecovery/pgversion.go`](../../internal/cprecovery/pgversion.go)):
+
+| Command | Rule | Why (measured: PG 16.16 server, pgdg 16.16 and 17.12 tools) |
+|---|---|---|
+| `backup` | `pg_dump` major ≥ source server major | `pg_dump` refuses a newer server. A newer `pg_dump` dumps an older server, but its archive (format 1.16 from 17) is unreadable by an older `pg_restore` |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major = target (or scratch) server major | `pg_restore` 17 into a 16 server stops at `SET transaction_timeout` ([#710](https://github.com/ccycv/agents-cloud/pull/710) review) |
+| `restore`, `verify-restore`, scheduled restore check | `pg_restore` major ≥ the major of the `pg_dump` that wrote the backup (`pg_dump_version` in the manifest) | `pg_restore` 16 refuses a 17 archive ("unsupported version (1.16) in file header") |
+
+So use the source server's major for backups: a backup written by a newer
+`pg_dump` restores only into a server of at least that major. A refusal names
+both versions, for example `restore_check: pg_restore 17.12 (major 17) does not
+match the target server 16.16 (major 16); use PostgreSQL 16 client tools`.
+Manifests written before `pg_dump_version` was recorded have it empty; for
+those, restore first asks `pg_restore --list` to read the archive.
 
 ```sh
 # Once per key-custody rotation, by the custodian:
