@@ -213,28 +213,31 @@ func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
 	unknown := env.root + "projects/project/scratch/file"
 	// Publication-shaped keys of other installations whose prefixes share
 	// text with this one (install-abc vs install-abcd), never owned.
-	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel}
+	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel, strings.ToUpper(env.root) + rel}
+	// Under this prefix but not publication-shaped: an upper-case digest and
+	// another installation nested below this one.
+	lookalike := []string{env.root + "projects/project/chunks/raw/" + strings.Repeat("C", 64), env.root + env.root + rel}
 	create(owned)
 	create(unknown)
-	for _, key := range foreign {
+	for _, key := range append(append([]string(nil), foreign...), lookalike...) {
 		create(key)
 	}
 	// Fresh uploads are never aborted at the real clock.
 	report, e := env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.Listed != 2 || report.Truncated {
+	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 3 || report.Listed != 4 || report.Truncated {
 		t.Fatalf("fresh sweep %+v %v", report, e)
 	}
 	// Advance only this store's clock past the minimum age.
 	env.store.now = func() time.Time { return time.Now().Add(2 * MinMultipartAge) }
 	report, e = env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 1 || report.SkippedForeign != 1 || report.Listed != 2 || report.Truncated {
+	if e != nil || report.Aborted != 1 || report.SkippedForeign != 3 || report.Listed != 4 || report.Truncated {
 		t.Fatalf("stale sweep %+v %v", report, e)
 	}
 	t.Logf("stale sweep %+v", report)
 	if present(owned) || !present(unknown) {
 		t.Fatal("owned stale upload not aborted, or unknown shape aborted")
 	}
-	for _, key := range foreign {
+	for _, key := range append(append([]string(nil), foreign...), lookalike...) {
 		if !present(key) {
 			t.Fatal("foreign upload aborted", key)
 		}
