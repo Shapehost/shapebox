@@ -37,7 +37,7 @@ func desktopTokenHash(token string) ([]byte, error) {
 }
 func desktopLeaseWindow(ctx context.Context, tx *sql.Tx, r DesktopSession) (time.Time, time.Time, error) {
 	var now, until time.Time
-	e := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),LEAST(statement_timestamp()+interval '30 seconds',s.expires_at,d.expires_at) FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id JOIN desktop_sessions d ON d.id=$2 WHERE s.id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()`, r.AuthSessionID, r.ID).Scan(&now, &until)
+	e := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),LEAST(statement_timestamp()+interval '30 seconds',s.expires_at,d.expires_at) FROM auth_sessions s JOIN desktop_sessions d ON d.id=$2 WHERE s.id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()`, r.AuthSessionID, r.ID).Scan(&now, &until)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = ErrUnauthorized
 	}

@@ -73,7 +73,7 @@ func TestTerminalGrantsBoundIdentityAndAuthorityExpiry(t *testing.T) {
 		t.Fatal("foreign incarnation signed")
 	}
 	// An account disabled directly in SQL with its sessions left unrevoked
-	// no longer authorizes terminal requests or tickets (INS-02 defense in depth).
+	// no longer authorizes terminal requests or tickets (principal recheck).
 	if _, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1`, p.User.ID); e != nil {
 		t.Fatal(e)
 	}

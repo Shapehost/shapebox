@@ -79,7 +79,7 @@ func previewToken(purpose string) (string, []byte, error) {
 }
 func previewLeaseWindow(ctx context.Context, tx *sql.Tx, r PreviewRoute) (time.Time, time.Time, error) {
 	var now, until time.Time
-	e := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),LEAST(statement_timestamp()+interval '30 seconds',s.expires_at,d.expires_at) FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id JOIN preview_routes d ON d.id=$2 WHERE s.id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()`, r.AuthSessionID, r.ID).Scan(&now, &until)
+	e := tx.QueryRowContext(ctx, `SELECT statement_timestamp(),LEAST(statement_timestamp()+interval '30 seconds',s.expires_at,d.expires_at) FROM auth_sessions s JOIN preview_routes d ON d.id=$2 WHERE s.id=$1 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND d.revoked_at IS NULL AND d.expires_at>clock_timestamp()`, r.AuthSessionID, r.ID).Scan(&now, &until)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = ErrUnauthorized
 	}
@@ -172,7 +172,7 @@ func (s *Store) ConsumePreviewTicket(ctx context.Context, token, host string) (P
 		return out, e
 	}
 	var until time.Time
-	e = tx.QueryRowContext(ctx, `INSERT INTO preview_browser_sessions(id,preview_id,token_hash,created_at,expires_at) SELECT $1,$2,$3,$4,LEAST($4::timestamptz+interval '10 minutes',s.expires_at,r.expires_at) FROM auth_sessions s JOIN auth_users u ON u.id=s.user_id JOIN preview_routes r ON r.id=$2 WHERE s.id=$5 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND u.disabled_at IS NULL AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() RETURNING expires_at`, sid, route, sessionHash, now, r.AuthSessionID).Scan(&until)
+	e = tx.QueryRowContext(ctx, `INSERT INTO preview_browser_sessions(id,preview_id,token_hash,created_at,expires_at) SELECT $1,$2,$3,$4,LEAST($4::timestamptz+interval '10 minutes',s.expires_at,r.expires_at) FROM auth_sessions s JOIN preview_routes r ON r.id=$2 WHERE s.id=$5 AND s.revoked_at IS NULL AND s.expires_at>clock_timestamp() AND r.revoked_at IS NULL AND r.expires_at>clock_timestamp() RETURNING expires_at`, sid, route, sessionHash, now, r.AuthSessionID).Scan(&until)
 	if e != nil {
 		return out, e
 	}

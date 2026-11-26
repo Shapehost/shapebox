@@ -162,7 +162,8 @@ func TestPreviewFreshAuthorityDriftAndExpiry(t *testing.T) {
 	if _, e = s.RenewPreviewAttachment(ctx, session.Token, r.ExpectedHost, a.Identity.AttachmentID); !errors.Is(e, ErrConflict) {
 		t.Fatal("expiredrenew", e)
 	}
-	// Disabled directly in SQL, sessions left unrevoked (INS-02 defense in depth).
+	// Disabled directly in SQL with its sessions left unrevoked: the stored
+	// principal recheck refuses attach and ticket redemption.
 	second, e := s.IssuePreviewTicket(ctx, p, execProject, start.MachineID, r.ID)
 	if e != nil {
 		t.Fatal(e)

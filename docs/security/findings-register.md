@@ -88,16 +88,16 @@ review, adversarial review or audit) rather than by the original author's tests.
 
 ## Summary
 
-- Severity (proposed): blocker: **11** · high: **63** · medium: **266** · low: **285**
-- Status: open: **175** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **353**
-- Category: security: **142** · reliability: **244** · operability: **96** · test-infra: **143**
-- Found by review and fixed: **149**. Found by review and not yet fixed: **13**.
+- Severity (proposed): blocker: **11** · high: **63** · medium: **265** · low: **285**
+- Status: open: **175** · needs-lab-evidence: **47** · accepted-risk-proposed: **50** · fixed: **352**
+- Category: security: **141** · reliability: **244** · operability: **96** · test-infra: **143**
+- Found by review and fixed: **148**. Found by review and not yet fixed: **13**.
 
 | Group | Findings | blocker | high | medium | low | open | needs-lab-evidence | accepted-risk-proposed | fixed |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | [SEC](#sec--m7-03-security-threat-model-authorization-limits-guest-isolation) M7-03 security: threat model, authorization, limits, guest isolation | 74 | 4 | 10 | 29 | 31 | 18 | 5 | 13 | 38 |
 | [REL](#rel--m7-05-release-supply-chain-and-security-policy) M7-05 release, supply chain and security policy | 16 | 2 | 1 | 6 | 7 | 12 | 0 | 1 | 3 |
-| [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 41 | 1 | 6 | 23 | 11 | 17 | 2 | 4 | 18 |
+| [INS](#ins--m0m1-hosts-install-enrollment-accounts-and-upgrade) M0/M1 hosts, install, enrollment, accounts and upgrade | 40 | 1 | 6 | 22 | 11 | 17 | 2 | 4 | 17 |
 | [LNX](#lnx--m2-linux-runtime-images-and-networking) M2 Linux runtime, images and networking | 20 | 0 | 4 | 13 | 3 | 4 | 4 | 3 | 9 |
 | [BRW](#brw--m3-browser-surfaces-terminal-exec-files-desktop-preview) M3 browser surfaces: terminal, exec, files, desktop, preview | 79 | 1 | 2 | 40 | 36 | 15 | 12 | 14 | 38 |
 | [SNP](#snp--m4-snapshots-publications-and-object-storage) M4 snapshots, publications and object storage | 55 | 0 | 6 | 34 | 15 | 19 | 7 | 5 | 24 |
@@ -107,7 +107,7 @@ review, adversarial review or audit) rather than by the original author's tests.
 | [LAB](#lab--lab-runs-and-one-run-lab-tooling) Lab runs and one-run lab tooling | 55 | 0 | 0 | 22 | 33 | 19 | 5 | 4 | 27 |
 | [TST](#tst--test-infrastructure) Test infrastructure | 135 | 0 | 0 | 19 | 116 | 24 | 0 | 0 | 111 |
 | [GOV](#gov--process-governance-and-decisions) Process, governance and decisions | 3 | 0 | 1 | 0 | 2 | 3 | 0 | 0 | 0 |
-| **Total** | **625** | **11** | **63** | **266** | **285** | **175** | **47** | **50** | **353** |
+| **Total** | **624** | **11** | **63** | **265** | **285** | **175** | **47** | **50** | **352** |
 
 Most `fixed` rows are fixed in source with local tests only. The open security
 and reliability work is concentrated in installed-host evidence, durability and
@@ -665,7 +665,6 @@ Evidence paths are relative to the repository root; `#N` is a PR in
 | <a name="ins-38"></a>**INS-38** | Helper admission never re-read ancestor cgroup limits — Admission checked configured fleet limits and `MemAvailable` only; the envelope checks ancestors at generation observation. A helper-unit or `system.slice` `memory.max` lowered after the last observation let the helper admit beyond what the ancestor could hold, so the kernel could OOM-kill a co-tenant. Status: fixed in source: `qualificationResourceCapacity` (every fresh start, restart, resume, restore and transition launch) re-reads the four limits and refuses unless tenant ≤ `persistent`, qualification reserve ≤ `smoke`, tenant + reserve + H ≤ helper and + N ≤ `system.slice`; read failure refuses; delegated cgroup root only. | reliability | medium — Window between generation observations; needs an administrator or drop-in lowering a limit | fixed ([#701](https://github.com/ccycv/agents-cloud/pull/701)) | `internal/hostruntime/ancestor_capacity.go:43-55`; `internal/hostruntime/ancestor_capacity_linux.go:14-34`; `internal/hostruntime/qualification_lane.go:155-158`; `internal/localhelper/server.go:94-100`; `docs/resource-envelope.md:13-18` | Installed-host refusal check in the INS-04 drill |
 | <a name="ins-39"></a>**INS-39** | An OOM-killed VMM was indistinguishable from any other dead owner — `Inspect` answered a readable pidfd with plain `ErrRecoveryRequired`; a later stop wrote an ordinary stopped record; no OOM counter of the VM leaf was read before the leaf was removed. Status: fixed in source (helper side): the session classifies the exit from its leaf `memory.events` and reaped status with one fixed rule (OOM evidence wins over a racing stop), `VMMExitError` still unwraps to `ErrRecoveryRequired`, the helper journals one `persistent_vmm_exit` event per class and lookup/inspect 409s carry the optional `X-Agents-Cloud-VMM-Exit` header. CP visibility is [INS-40](#ins-40). | reliability | medium — OOM, noisy-neighbour and ordinary exits could not be told apart after the fact | fixed ([#701](https://github.com/ccycv/agents-cloud/pull/701)) | `internal/hostruntime/vmm_exit.go:96-111`; `internal/hostruntime/persistent_linux.go:449-455`; `internal/hostruntime/persistent_linux.go:499-502`; `internal/localhelper/vmm_exit.go:35-51`; `internal/localhelper/rejection.go:27-34` | None in source; journal/header observed in the INS-04 drill |
 | <a name="ins-40"></a>**INS-40** | CP keeps reporting a dead VMM as running, with no typed cause — While the helper answers lookup with 409 the node sends no report, so the machine keeps its last `running` observation and its reservations until a stop or delete. No over-admission (capacity stays charged), but the tenant sees a running machine and the cause stays on the host. | reliability | medium — Misreported state and pinned capacity until manual action | open | `internal/nodeclient/runtime_reports.go:240-246`; `internal/localhelper/runtime.go:342-345`; `internal/machines/stop.go:285`; `docs/ins-04-oom-capacity.md:15-26` | Decide CP visibility (map option 3: optional `exit_class` and a `runtime_lost` state, version-gated) |
-| <a name="ins-41"></a>**INS-41** | Session-bound ticket, lease and grant checks ignored a disabled account — Browser authentication refuses `disabled_at` accounts, but the terminal ticket/attachment expiry, terminal grant window, desktop and preview lease windows and preview ticket consumption checked only the session (`revoked_at`, `expires_at`). An account disabled directly in SQL without revoking its sessions kept renewing already issued desktop/preview leases and terminal grants until the 12-hour session expiry. Status: fixed in source: those five queries also require `auth_users.disabled_at IS NULL`, pinned by PostgreSQL tests that disable the account in SQL with its sessions left live; the API disable of [INS-02](#ins-02) additionally revokes every session in the same transaction. | security | medium — Needs a SQL-only disable after the user already held a live stream capability; authorization was otherwise rechecked | fixed ([#711](https://github.com/ccycv/agents-cloud/pull/711)) · review | `internal/machines/terminal_ticket.go:46`; `internal/machines/terminal_grants.go:58`; `internal/machines/desktop_ticket.go:40`; `internal/machines/preview_session.go:82`; `internal/machines/preview_session.go:175` | None in source; disabled-account case in the installed BRW-16 revocation run |
 
 ### LNX — M2 Linux runtime, images and networking
 

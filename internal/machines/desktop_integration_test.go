@@ -260,8 +260,8 @@ func TestDesktopLiveRevocationAndOneMachineStream(t *testing.T) {
 			case "auth":
 				_, e = db.ExecContext(ctx, `UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE id=$1`, p.SessionID)
 			case "disabled":
-				// Disabled directly in SQL, sessions left unrevoked (INS-02
-				// defense in depth): the account itself must stop authorizing.
+				// Disabled directly in SQL with its sessions left unrevoked:
+				// the per-path principal recheck must refuse the account.
 				_, e = db.ExecContext(ctx, `UPDATE auth_users SET disabled_at=clock_timestamp() WHERE id=$1`, p.User.ID)
 			case "certificate":
 				_, e = db.ExecContext(ctx, `UPDATE node_certificates SET status='retired' WHERE node_id='node-a'`)

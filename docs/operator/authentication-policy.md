@@ -175,9 +175,10 @@ reused for another one. The command:
 - sets `disabled_at` and revokes **every** session of the account in the same
   transaction. Browser authentication, the dashboard and every session-bound
   ticket, lease and stream authorization check refuse it as soon as the change
-  commits. Those checks also refuse a disabled account on their own
-  ([INS-41](../security/findings-register.md#ins-41)), so an account disabled
-  directly in the database is refused the same way. Already attached terminal/desktop/file/preview streams
+  commits. Each of those paths also rechecks that the account is enabled
+  (`terminalPrincipal`, `desktopPrincipal` and the membership check in
+  `internal/machines`), so an account disabled directly in the database is
+  refused there too, even with its sessions left unrevoked. Already attached terminal/desktop/file/preview streams
   follow the same session-authority deadlines as after a password change or OIDC
   unbind; they are not torn down by this command;
 - refuses platform administrators (including the caller) and an account that is
