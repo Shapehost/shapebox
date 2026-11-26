@@ -11,7 +11,9 @@ the incident classes the runbooks and the findings register name
 alert to a person. Delivery (Alertmanager receivers, a pager, a chat channel,
 on-call hours) is an operator decision that is still open. The rules have
 only been checked against the source (`TestControlPlaneAlertRules`,
-`TestNodeAgentAlertRules`); no installed Prometheus has evaluated them.
+`TestNodeAgentAlertRules`) and by `promtool test rules
+packaging/prometheus/tests/*.test.yml` on synthetic series; no installed
+Prometheus has evaluated them.
 
 ## Setup
 

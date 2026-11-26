@@ -35,6 +35,10 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "A node certificate expires in under 10 minutes (or has expired)"
+              description: "Smallest remaining node certificate lifetime is 7m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
       - eval_time: 25m
         alertname: AgentsCloudFleetNodeCertificateExpiring
         exp_alerts:
@@ -43,6 +47,10 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "A node certificate expires in under 10 minutes (or has expired)"
+              description: "Smallest remaining node certificate lifetime is -10m 0s. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring"
 
   # A healthy fleet renews at 15 minutes left and never gets near 600 s.
   - interval: 30s
@@ -72,6 +80,10 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "1 non-revoked node(s) have not heartbeated for 2 minutes"
+              description: "A node agent is down, crash-looping, partitioned from the control plane or refused (for example with an expired certificate). The node is no longer Ready."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnodeheartbeatstale"
   - interval: 30s
     input_series:
       - series: 'agents_cloud_nodes_heartbeat_stale{job="agents-cloud-control-plane",instance="cp"}'
@@ -99,6 +111,10 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "A checkpoint resume retirement has had no result for over an hour"
+              description: "The oldest admitted retirement is 1h 6m 10s old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck"
   - interval: 30s
     input_series:
       - series: 'agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds{job="agents-cloud-control-plane",instance="cp"}'
@@ -124,6 +140,10 @@ tests:
               job: agents-cloud-control-plane
               instance: cp
               state: Revoked
+            exp_annotations:
+              summary: "A node was revoked in the last 15 minutes"
+              description: "Confirm the revocation was intended. Its agent stops (exit 77) and its checkpoint holds cannot be released by the node any more."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudfleetnoderevoked"
       - eval_time: 30m
         alertname: AgentsCloudFleetNodeRevoked
         exp_alerts: []
@@ -148,6 +168,10 @@ tests:
               job: agents-cloud-control-plane
               instance: cp
               loop: file_private_purge
+            exp_annotations:
+              summary: "Control-plane background loop file_private_purge is failing"
+              description: "file_private_purge failed 30 times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudbackgroundloopfailing"
 
   # The control plane is down (up == 0), or not scraped at all (absent).
   - interval: 30s
@@ -166,6 +190,10 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "Control-plane metrics are not being scraped"
+              description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
   - interval: 30s
     input_series:
       - series: 'up{job="other",instance="x"}'
@@ -178,6 +206,10 @@ tests:
               severity: critical
               component: control-plane
               job: agents-cloud-control-plane
+            exp_annotations:
+              summary: "Control-plane metrics are not being scraped"
+              description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcontrolplanedown"
 
   # The snapshot timestamp follows time() while healthy and freezes at 300 s;
   # it is stale after 480 s and fires two minutes later.
@@ -197,3 +229,7 @@ tests:
               component: control-plane
               job: agents-cloud-control-plane
               instance: cp
+            exp_annotations:
+              summary: "The control plane has not read PostgreSQL for over 3 minutes"
+              description: "The 30 s read-only aggregate snapshot has not succeeded for 6m 0s. PostgreSQL is unreachable, read-only or too slow; every other database-derived gauge is frozen."
+              runbook_url: "docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale"

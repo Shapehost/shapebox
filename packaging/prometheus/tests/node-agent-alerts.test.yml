@@ -24,6 +24,10 @@ tests:
               component: node-agent
               job: agents-cloud-node-agent
               instance: n2
+            exp_annotations:
+              summary: "The node certificate expires in under 10 minutes (or has expired)"
+              description: "Remaining lifetime 7m 0s. Renewal starts at 15 minutes, so renewal is failing."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodecertificateexpiring"
 
   # A resume helper failure after a restart fires because the series is
   # exported at 0 from start (TestNodeAgentAlertRules checks that). n2 shows
@@ -43,6 +47,10 @@ tests:
               component: node-agent
               job: agents-cloud-node-agent
               instance: n1
+            exp_annotations:
+              summary: "A checkpoint resume helper call failed on this node in the last hour"
+              description: "The helper refused or failed 1 resume call(s), for example `helper probe rejected`; its typed cause is in the helper and node journals."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudcheckpointresumefailed"
 
   # Heartbeats: mostly failing fires; all succeeding does not.
   - interval: 30s
@@ -64,6 +72,10 @@ tests:
               component: node-agent
               job: agents-cloud-node-agent
               instance: n1
+            exp_annotations:
+              summary: "Most heartbeats from this node fail"
+              description: "100% of heartbeats failed over 10 minutes; the control plane will mark the node not Ready."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodeheartbeatfailing"
 
   # The local scraper loses the agent (stopped, crash-looping or revoked).
   - interval: 30s
@@ -81,3 +93,7 @@ tests:
               component: node-agent
               job: agents-cloud-node-agent
               instance: n1
+            exp_annotations:
+              summary: "Node-agent metrics are not being scraped"
+              description: "node-agent run is stopped, crash-looping, revoked (exit 77) or its loopback metrics listener is unreachable from the local scraper."
+              runbook_url: "docs/runbooks/alerts.md#agentscloudnodeagentdown"

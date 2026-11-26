@@ -417,7 +417,11 @@ series fails, because a series created at its first event is first scraped
 at 1 and `increase()` never sees that event; a gauge selector that matches
 none of its family's exposed label values fails as label-value drift. `rulecheck` reads a strict YAML subset and
 refuses anything else; `promtool check rules` (Prometheus v2.55.1) also
-accepts both files.
+accepts both files, and `promtool test rules packaging/prometheus/tests/*.test.yml`
+passes: unit tests that each alert fires on its incident and stays quiet on
+the healthy or startup state (certificate NaN before the first snapshot,
+renewal sawtooth, a short restart, one transient loop failure, a counter
+reset, a revocation resolving by itself, a counter first scraped at 1).
 
 ## Validation
 
