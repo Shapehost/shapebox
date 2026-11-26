@@ -352,10 +352,13 @@ func (t boundedResponseTransport) RoundTrip(request *http.Request) (*http.Respon
 	}
 	limit := maxControlResponseBytes
 	if request.Method == http.MethodGet && response.StatusCode >= 200 && response.StatusCode < 300 {
-		if !listingRequest(request) {
+		switch {
+		case bucketConfigRequest(request):
+		case listingRequest(request):
+			limit = maxListingResponseLen
+		default:
 			return response, nil
 		}
-		limit = maxListingResponseLen
 	}
 	original := response.Body
 	raw, readErr := io.ReadAll(io.LimitReader(original, limit+1))
