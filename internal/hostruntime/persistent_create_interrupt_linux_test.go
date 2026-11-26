@@ -29,6 +29,7 @@ package hostruntime
 
 import (
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -1144,5 +1145,60 @@ func TestCreateInterruptDriverMirrorsProductionOrder(t *testing.T) {
 	}
 	if fmt.Sprint(createInterruptSteps) != "[netns-add network-claim host-table veth tap cgroup-create spawn]" {
 		t.Fatal("kernel step order changed")
+	}
+}
+
+// TestCreateInterruptProductionAbsenceProof drives the production
+// interruptedStartAbsent (the matrices use fake kernel proofs): an invalid id
+// is refused before any host path is joined, a restricted profile without its
+// pool is refused, and any pool record of the operation (an allocation
+// intent precedes every host network object, network_pool_linux.go Setup)
+// refuses the absence proof, while another operation's record does not.
+func TestCreateInterruptProductionAbsenceProof(t *testing.T) {
+	requirePoolTransactionLock(t)
+	ctx := context.Background()
+	b := make([]byte, 16)
+	if _, e := rand.Read(b); e != nil {
+		t.Fatal(e)
+	}
+	id := hex.EncodeToString(b)
+	for _, path := range []string{filepath.Join(persistentCgroup, id), filepath.Join(legacyPersistentCgroup, id), filepath.Join("/run/netns", "ac-persistent-"+id)} {
+		if _, e := os.Lstat(path); !os.IsNotExist(e) {
+			t.Skip("host has an object named after the random operation id", path)
+		}
+	}
+	isolated := Profile{}
+	restricted := Profile{PersistentNetworkMode: "restricted_ipv4_egress"}
+	if e := interruptedStartAbsent(ctx, isolated, "../"+id[3:]); !errors.Is(e, ErrInvalid) {
+		t.Fatal("invalid id accepted", e)
+	}
+	if e := interruptedStartAbsent(ctx, isolated, id); e != nil {
+		t.Fatal("isolated start with nothing left refused", e)
+	}
+	if e := interruptedStartAbsent(ctx, restricted, id); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("restricted start without its pool accepted", e)
+	}
+	restricted.networkWorkspace = privatePoolWorkspace(t)
+	if e := interruptedStartAbsent(ctx, restricted, id); e != nil {
+		t.Fatal("restricted start with an empty pool refused", e)
+	}
+	owner := strings.Repeat("b", 64)
+	other := strings.Repeat("a", 32)
+	if e := writePool(restricted.networkWorkspace, ".intent.json", poolClaim{Version: 1, ID: other, Namespace: "ac-persistent-" + other, Slot: 1, Owner: owner, Uplink: "eth0", CreatedAt: time.Now().UTC()}); e != nil {
+		t.Fatal(e)
+	}
+	if e := interruptedStartAbsent(ctx, restricted, id); e != nil {
+		t.Fatal("another operation's claim refused the absence proof", e)
+	}
+	if e := writePool(restricted.networkWorkspace, ".intent.json", poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 2, Owner: owner, Uplink: "eth0", CreatedAt: time.Now().UTC()}); e != nil {
+		t.Fatal(e)
+	}
+	if e := interruptedStartAbsent(ctx, restricted, id); !errors.Is(e, ErrRecoveryRequired) {
+		t.Fatal("the operation's own allocation intent accepted as absence", e)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if e := interruptedStartAbsent(cancelled, isolated, id); !errors.Is(e, context.Canceled) {
+		t.Fatal("cancelled proof ran", e)
 	}
 }
