@@ -43,13 +43,19 @@ var serial atomic.Int64
 
 func makePreviewPair(t *testing.T, key ed25519.PrivateKey, notAfter time.Time, names ...string) previewPair {
 	t.Helper()
+	return makePreviewPairValid(t, key, notAfter.Add(-90*day), notAfter, names...)
+}
+
+// makePreviewPairValid is makePreviewPair with an explicit validity period.
+func makePreviewPairValid(t *testing.T, key ed25519.PrivateKey, notBefore, notAfter time.Time, names ...string) previewPair {
+	t.Helper()
 	if key == nil {
 		var err error
 		if _, key, err = ed25519.GenerateKey(rand.Reader); err != nil {
 			t.Fatal(err)
 		}
 	}
-	template := &x509.Certificate{SerialNumber: big.NewInt(serial.Add(1)), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, NotBefore: notAfter.Add(-90 * day), NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature}
+	template := &x509.Certificate{SerialNumber: big.NewInt(serial.Add(1)), Subject: pkix.Name{CommonName: names[0]}, DNSNames: names, NotBefore: notBefore, NotAfter: notAfter, KeyUsage: x509.KeyUsageDigitalSignature}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
 	if err != nil {
 		t.Fatal(err)
