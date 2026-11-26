@@ -195,6 +195,24 @@ var authzNodeReceiptBuilders = map[string]func(x *authzNodeMatrix, v authzNodeVa
 		_, r := transitiontest.RestoreAbort(x.snapshotManifest, x.f.machine, v.id, v.sha, authzRestoreAbortAt)
 		return map[string]any{"receipt": r}
 	},
+	// Host qualification evidence of the variant's challenge. The victim's
+	// accepted qualification has the lane generation and the provenance's
+	// receipt digest, so the provenance is its exact acceptance while the
+	// root smoke names a generation the node does not report.
+	"qualification-result": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return transitiontest.QualificationReceipt(transitiontest.QualificationRoot(), v.id)
+	},
+	"qualification-provenance": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return transitiontest.QualificationProvenance(v.id)
+	},
+	// Reboot requests of the variant's registration or collection with a
+	// valid observation of the lane generation the victim reports.
+	"reboot-confirmation": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return map[string]any{"registration_id": v.id, "registration_sha256": v.sha, "current_generation": transitiontest.GenerationObservation(transitiontest.QualificationLane())}
+	},
+	"reboot-collection-authorization": func(_ *authzNodeMatrix, v authzNodeValues) any {
+		return map[string]any{"operation_id": v.id, "current_generation": transitiontest.GenerationObservation(transitiontest.QualificationLane())}
+	},
 }
 
 // authzRestoreAbortAt is the request time of every restore-abort receipt.
@@ -214,7 +232,7 @@ func authzCancellation(publication string) machines.PublicationCancellation {
 // authzNodeVariantReceipts are built per variant from {id}, so their unknown
 // probe is the receipt under a fresh identifier. Every other receipt names
 // the fixtures' fixed identifiers and is probed before they are seeded.
-var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true, "publication-result": true, "publication-release": true, "publication-drain": true, "publication-cancellation-release": true, "publication-cancellation-refusal": true, "publication-journal-retirement": true, "restore-abort": true, "restore-abort-result": true}
+var authzNodeVariantReceipts = map[string]bool{"exec-result": true, "file-result": true, "exec-retirement": true, "publication-result": true, "publication-release": true, "publication-drain": true, "publication-cancellation-release": true, "publication-cancellation-refusal": true, "publication-journal-retirement": true, "restore-abort": true, "restore-abort-result": true, "qualification-result": true, "qualification-provenance": true, "reboot-confirmation": true, "reboot-collection-authorization": true}
 
 // authzExecRetirement is a one-entry exec helper retirement of the owner
 // operation on the victim node and its receipt.
@@ -483,4 +501,52 @@ func (x *authzNodeMatrix) seedStates(t *testing.T) {
 	exec(`INSERT INTO snapshot_publication_tombstones(operation_id,publication_id,project_id,node_id,collector_node_id,requested_by,tombstoned_at,grace_until,next_check_at) SELECT $2,id,project_id,node_id,node_id,issuer_user_id,clock_timestamp(),clock_timestamp()+interval '1 day',clock_timestamp()+interval '1 day' FROM snapshot_publications WHERE id=$1`, publication, tombstone)
 	x.victim["publication-tombstoned"] = authzNodeValues{publication, authzHex(t) + authzHex(t)}
 	x.markers = append(x.markers, snapshot, remove.OperationID, c.ExecID, publication, publish, tombstone)
+}
+
+// seedReboot gives the victim the reboot recovery family (SEC-63) on a
+// machine of its own, because a reboot retirement fences every write of its
+// machine: a copy of the fixture machine, fenced and without a reservation;
+// a recovery root registration of the victim; a pending retirement of that
+// machine under it; and a storage collection of that retirement. The
+// registration, graph, ownership closure, fence and commands are
+// placeholders: every reboot node route reads the record's node and binds
+// the certificate to it before it decodes them, so the victim is refused
+// after that binding and the other node exactly like an unknown record.
+func (x *authzNodeMatrix) seedReboot(t *testing.T) {
+	t.Helper()
+	f := x.f
+	ctx, db := f.ctx, f.db
+	tx, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer tx.Rollback()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, e := tx.ExecContext(ctx, q, args...); e != nil {
+			t.Fatal("seed reboot: ", q, e)
+		}
+	}
+	op := func(action string) string {
+		id := authzHex(t)
+		exec(`INSERT INTO operations(id,project_id,action,idempotency_key,request_sha256,desired_state) VALUES($1,$2,$3,$1,decode(repeat('a',64),'hex'),'{}')`, id, f.projectA, action)
+		return id
+	}
+	machine, create, assignment := authzHex(t), op("machine.create"), authzHex(t)
+	exec(`INSERT INTO machines(id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,current_operation_id) SELECT $2,project_id,template_id,$3,$4,node_id,node_generation_sha256,1,1,'reboot_fenced','reboot_fenced',$3 FROM machines WHERE id=$1 AND node_id='node-a'`, f.machine, machine, create, assignment)
+	exec(`INSERT INTO machine_incarnations(operation_id,machine_id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256) SELECT operation_id,id,node_id,assignment_id,generation,assignment_epoch,node_generation_sha256 FROM machines WHERE id=$1`, machine)
+	registration := authzHex(t)
+	exec(`INSERT INTO node_recovery_registrations(id,node_id,issuer_id,registration_sha256,registration,graph,ownership_closure) VALUES($1,'node-a',$2,repeat('a',64),'{}','{}','{}')`, registration, f.admin.id)
+	retirement := op("machine.reboot-retire")
+	exec(`INSERT INTO machine_reboot_retirements(operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,fence_epoch,fence_sha256,fence,command) VALUES($1,$2,'node-a',$3,$4,$5,'matrix-reboot-retirement',1,repeat('a',64),'{}','{}')`, retirement, registration, machine, f.projectA, f.admin.id)
+	collection := op("machine.reboot-collect")
+	exec(`INSERT INTO machine_reboot_collections(operation_id,retirement_operation_id,registration_id,node_id,machine_id,project_id,issuer_id,request_key,command_sha256,command) VALUES($1,$2,$3,'node-a',$4,$5,$6,'matrix-reboot-collection',repeat('a',64),'{}')`, collection, retirement, registration, machine, f.projectA, f.admin.id)
+	if e = tx.Commit(); e != nil {
+		t.Fatal("seed reboot", e)
+	}
+	hash := func() string { return authzHex(t) + authzHex(t) }
+	x.victim["reboot-registration"] = authzNodeValues{registration, hash()}
+	x.victim["reboot-retirement"] = authzNodeValues{retirement, hash()}
+	x.victim["reboot-collection"] = authzNodeValues{collection, hash()}
+	x.markers = append(x.markers, machine, create, registration, retirement, collection)
 }

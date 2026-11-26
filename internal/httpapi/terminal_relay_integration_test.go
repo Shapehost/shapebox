@@ -29,10 +29,18 @@ import (
 
 func terminalQualifiedNode(t *testing.T, db *sql.DB, ctx context.Context, node, qid, fingerprint, manifest string) {
 	t.Helper()
-	if _, e := db.ExecContext(ctx, `INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,last_heartbeat_at,capabilities,reported_generation,qualification_epoch) VALUES($1,'lab',$1,decode(repeat($2,32),'hex'),clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour',1,clock_timestamp(),'{}',repeat('d',64),1)`, node, fingerprint); e != nil {
+	qualifiedNodeAt(t, db, ctx, node, qid, fingerprint, manifest, strings.Repeat("d", 64), strings.Repeat("e", 64))
+}
+
+// qualifiedNodeAt is terminalQualifiedNode at the given reported generation,
+// with the given accepted receipt digest (the cross-node matrix binds them to
+// a valid qualification provenance, SEC-63).
+func qualifiedNodeAt(t *testing.T, db *sql.DB, ctx context.Context, node, qid, fingerprint, manifest, generation, receiptSHA string) {
+	t.Helper()
+	if _, e := db.ExecContext(ctx, `INSERT INTO nodes(id,pool,cert_serial,cert_fingerprint,cert_not_before,cert_not_after,last_sequence,last_heartbeat_at,capabilities,reported_generation,qualification_epoch) VALUES($1,'lab',$1,decode(repeat($2,32),'hex'),clock_timestamp()-interval '1 hour',clock_timestamp()+interval '1 hour',1,clock_timestamp(),'{}',$3,1)`, node, fingerprint, generation); e != nil {
 		t.Fatal(e)
 	}
-	if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,$2,$1,1,repeat('d',64),repeat('e',64),jsonb_build_object('host_generation',jsonb_build_object('preflight_policy_sha256',repeat('f',64),'artifacts',$3::jsonb),'evidence',jsonb_build_object('storage',jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true))),clock_timestamp(),clock_timestamp()+interval '15 minutes')`, qid, node, manifest); e != nil {
+	if _, e := db.ExecContext(ctx, `INSERT INTO node_qualifications(id,node_id,request_key,epoch,generation_sha256,receipt_sha256,receipt,accepted_at,valid_until) VALUES($1,$2,$1,1,$4,$5,jsonb_build_object('host_generation',jsonb_build_object('preflight_policy_sha256',repeat('f',64),'artifacts',$3::jsonb),'evidence',jsonb_build_object('storage',jsonb_build_object('mode','xfs_reflink_v1','probe_bytes',1048576,'clone_verified',true,'independent_writes',true,'reopened_verified',true,'root_image_cloned',true,'data_image_cloned',true,'source_images_unchanged',true))),clock_timestamp(),clock_timestamp()+interval '15 minutes')`, qid, node, manifest, generation, receiptSHA); e != nil {
 		t.Fatal(e)
 	}
 	if _, e := db.ExecContext(ctx, `UPDATE nodes SET qualification_id=$2,qualification_valid_until=clock_timestamp()+interval '15 minutes' WHERE id=$1`, node, qid); e != nil {
