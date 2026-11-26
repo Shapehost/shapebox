@@ -1,0 +1,1010 @@
+# Node service upgrade (design, INS-01)
+
+Status: **Proposed.** Design only. This PR changes no code, migration, wire format, unit
+or on-disk format. Several decisions belong to the human owner. §6 lists them, and every
+section that depends on one marks it **HUMAN**.
+
+Base: `codex/network-retention-integration` at `ab472fdb` (after #678). Every `path:line`
+citation is against that commit.
+
+Finding: [INS-01](../security/findings-register.md#ins-01), "No node-service upgrade;
+service-apply refuses existing paths" (blocker). The register's next action is "Implement
+node upgrade". Beta-blocker row 8 of the register covers node and control-plane upgrade
+together. This design covers the **node services**. It covers control-plane ordering only
+as far as a node upgrade depends on it (§2.5). Sources read: `docs/operator/known-gaps.md:42-64`,
+`docs/supported-versions.md:27`, `docs/signed-release-archives.md:62`, `:77`,
+`docs/operator/upgrade.md` (added by #354),
+`docs/runbooks/checkpoint-transition-handoff.md`, `docs/runbooks/linux-user-workflow.md:11-12`,
+`:216-219`, the frozen `docs/runbooks/m5-lab02-installed-transition.md` (read only),
+`docs/runbooks/host-stack-upgrades.md` (#664) and the code cited below.
+
+## Summary
+
+- **Today.** Only a fresh install of a node exists. `vmctl node service-apply` refuses a host
+  that has any installation path (`internal/serviceinstall/apply.go:181-185`). Replay
+  accepts only the same plan digest (`internal/serviceinstall/replay.go:86`, `:94`). No
+  command moves an installation to a new release. Every security fix needs a fresh
+  installation (`docs/supported-versions.md:27`).
+- **What exists.** The M5 work built most of the pieces, but as one-run lab tools pinned to
+  lab02:
+  - a same-boot helper handoff A → B with a kill barrier and recovery
+    (`scripts/lab/checkpoint_transition_handoff.py`);
+  - a typed checkpoint transition that carries one suspended machine across that handoff;
+  - a single node-unit restart (route 2, #603);
+  - a node-agent renewal path that no longer exits on a failed renewal (#596, #606).
+
+  The product adds the installer's drain verifier, the maintenance plan and the CKP-22
+  host-stack sanction.
+- **Five facts shape every upgrade.**
+  1. The node agent and the helper are **one executable**. The helper refuses to serve a
+     node process that runs a different file (`internal/hostruntime/resource_envelope_linux.go:119`).
+     So a "node-agent-only" binary upgrade does not exist. Every binary change is a helper
+     change, and therefore a new node generation.
+  2. Running microVMs live in the **helper's unit cgroup**
+     (`internal/hostruntime/cgroup.go:3`). A helper restart ends them.
+  3. A transition admits only a checkpoint in **`resume_retryable`**
+     (`internal/machines/checkpoint_transition_admission.go:98`). M5 had to manufacture
+     that state with a lab fault. An ordinary `suspended` checkpoint cannot be carried
+     across a helper change today.
+  4. A stopped machine may restart on a new generation **only if the cgroup inode alone
+     changed** (`internal/machines/restart_generation.go:74-84`). Its restart also
+     requires the same artifact manifest (`internal/machines/restart.go:106`). After a
+     helper, Firecracker, kernel or boot change, every retained stopped machine on the node
+     is refused restart (`ErrNoCapacity`).
+  5. Node certificates last one hour (`docs/operator/nodes.md:217`). A node agent that is
+     down for longer needs expired-certificate recovery (#605).
+- **Proposal.** Add a node-side `vmctl node upgrade-plan` → `upgrade-apply --plan-sha256` →
+  receipt, separate from `service-apply`. It:
+  - verifies the signed release;
+  - takes the installer lock;
+  - stages the new release beside the old one;
+  - stops the node, then proves the helper holds no KVM workload, then stops the helper;
+  - swaps the unit and preflight files by journaled renames, and starts helper then node;
+  - checks health in two stages.
+
+  It rolls back automatically only **before node admission reopens**, the same boundary
+  the handoff tool uses. A control-plane half, `vmctl user node-upgrade-authorize`, gives a
+  short-lived signed authorization that binds the maintenance plan's verdict, the node and
+  the target artifacts. This closes the known gap that "the installer still does not
+  consult the control-plane maintenance plan" (`docs/operator/known-gaps.md:43`).
+- **First product scope.** Classes (i), (ii) and (iv) **on a drained node**:
+  - no running machine;
+  - no RAM checkpoint;
+  - stopped machines kept (needs slice U6 to make them restartable).
+
+  Carrying suspended machines (class iii) needs a new transition predecessor. That is a
+  security-design decision (Q4), so it is a later slice.
+- **Not in scope.** Control-plane upgrade and rollback, uninstall, the inventory-agent front
+  end (`vmctl node install --apply-plan`), cross-host moves of RAM checkpoints and a
+  product rename (D-03 changes install paths, so a rename is a reinstall).
+
+## 1. Today
+
+### 1.1 What `service-apply` does and why it refuses existing paths
+
+`vmctl node service-plan --config C --output P` builds a plan, and `vmctl node service-apply
+--plan P` applies it (`cmd/vmctl/main.go:45`, `cmd/vmctl/services.go:38-70`). `BuildPlan`
+pins every input by SHA-256, observes the host and runs the upgrade preflight
+(`internal/serviceinstall/plan.go:116-226`). The digest covers the whole plan
+(`plan.go:227`). The single executable is installed content-addressed at
+`/opt/agents-cloud-services/releases/<sha256>/node-agent`, and both units name it
+(`internal/serviceinstall/units.go:11`, `:23`, `:65`). The forwarding unit names it too
+(`internal/serviceinstall/forwarding.go:110`).
+
+`Apply` (`internal/serviceinstall/apply.go:108-294`):
+
+1. requires Linux root, a valid plan, the reboot-recovery directories and the account
+   (`:110-132`);
+2. takes the **installer lock**, an exclusive non-blocking `flock` on `DATA`
+   (`apply.go:133-137`, `internal/serviceinstall/platform_linux.go:49-60`);
+3. re-observes the host and requires the same machine, data directory, device, inode and
+   mount, and status `PreflightPassed` (`apply.go:138-144`, `:105-107`);
+4. **replays** if `DATA/service-install` exists (`:148-152`). Replay requires exactly
+   `intent.json` and `complete.json` (`replay.go:68`), the same plan digest in both
+   (`replay.go:86`, `:94`) and every installed file at its recorded device, inode, owner,
+   mode and hash (`replay.go:30-57`). It then re-checks live health. It never changes a
+   byte;
+5. otherwise **refuses any existing installation path**: config root, release root, agent
+   state, both unit files, the older installer's paths and `/var/lib/agents-cloud-node`
+   (`apply.go:181-185`). It also refuses foreign units or drop-ins (`:186-194`);
+6. runs the **upgrade preflight**: the drain verifier over the runtime workspace
+   (`apply.go:197`, `internal/serviceinstall/upgrade_preflight.go:33-42`,
+   `internal/serviceinstall/forwarding_runtime_linux.go:100-120`);
+7. writes the intent, every file exclusively (`O_EXCL`), the units, `daemon-reload`, start
+   helper then node, the health check (`replay.go:127-218`) and `complete.json`
+   (`apply.go:204-293`).
+
+**Why it refuses existing paths.** The installer's ownership proof is the journal. Every
+file it owns was created exclusively under one intent and recorded by inode and hash. A
+path that existed before the intent might belong to someone else: a hand install, a half
+removal or another tool. Adopting it would mean guessing ownership. The fail-closed answer
+is `existing installation path requires explicit reconciliation`, with no override. The
+same rule makes a second plan with a new digest fail (`ErrRecoveryRequired`,
+`plan.go:31`). The journal holds one intent, so a second intent has nowhere to go
+(`replay.go:68`).
+
+The preflight's refusals (`upgrade_preflight.go:18-25`) are `ErrUpgradeRuntimeNotDrained`
+and `ErrUpgradeCheckpointDependency`. `service-plan` checks them too (`plan.go:219`). Today
+they protect only a fresh install over a reused workspace, because no upgrade path exists.
+
+### 1.2 What the M5 installed transition provides
+
+The frozen M5 step-5 runbook (`docs/runbooks/m5-lab02-installed-transition.md:30-67`) proves
+one same-boot transition on installed lab02 services:
+
+- **Generation B beside A.** B is a second signed release whose binary differs from A's only
+  by a marker (`m5-lab02-installed-transition.md:143-177`). It is staged into its own
+  content-addressed release directory next to A's.
+- **Same-boot handoff** (H, `m5-lab02-installed-transition.md:1730-1829`;
+  `docs/runbooks/checkpoint-transition-handoff.md`). The tool:
+  1. closes node admission;
+  2. journals a temporary `Restart=no` on the helper;
+  3. freezes the helper cgroup and inventories every task's descriptors, refusing KVM VM
+     and vCPU descriptors and `/dev/kvm` (`scripts/lab/checkpoint_transition_handoff.py:391-431`);
+  4. `cgroup.kill`s it while frozen, stops the helper, swaps the two unit files and
+     `preflight.json` atomically, starts helper B, records admission-reopen intent and
+     starts the node (`:520-565`).
+
+  Before admission reopens, a failure is rolled back by the tool itself. After that,
+  automated recovery is refused (`:462`). The receipt says `runtime_acceptance: false` and
+  `fresh_target_qualification_required: true`.
+- **Preflight digest version 2** (#587). The self-relative pin makes a node-agent re-pin to
+  the running helper's own release leave the preflight digest unchanged
+  (`docs/m5-transition-preflight-digest.md:345-391`). Without it, W5 stopped at I.2.
+- **Target qualification and policy.** The restarted node reports a new generation and
+  qualifies again. The operator registers artifact policy B, which equals A except for
+  `helper` (H.3, H.4).
+- **Checkpoint transition.** Policy approval for the exact pair, preparation, node
+  acceptance, admission, launch, continuity, collection and cleanup (I–K,
+  `docs/checkpoint-transition-api.md`, `docs/checkpoint-transition-execution.md`).
+- **Node unit restart, route 2** (#599, #603; `m5-lab02-installed-transition.md:7350-7461`).
+  It runs `reset-failed` and `start` once on a `failed/failed` node unit. It refuses unless
+  the helper is `active/running` and requires the helper's `MainPID` and `InvocationID`
+  unchanged at the end (`helper_kept=yes`). It has a bounded monotonic observation, an
+  explicit gate (two deferred heartbeats from one PID, `NRestarts=0`) and never a second
+  start.
+- **Renewal fixes.**
+  - #596: the agent stays up while qualification awaits recovery.
+  - #606: H2 and H3 are non-fatal.
+  - #620, #624, #625: malformed or unknown-key challenges.
+  - #628–#639: history and anchor retention.
+
+  #605 found that a node down past its one-hour certificate cannot come back without
+  recovery.
+
+### 1.3 Other pieces that already exist in the product
+
+| Piece | Where | What it gives an upgrade |
+|---|---|---|
+| Release verification | `vmctl release verify\|extract` (`cmd/vmctl/release.go:18-60`); `internal/release/archive.go:77`, `:188` | Signed manifest (Ed25519, domain-separated), exact version, OS and arch, per-file size and hash, and extraction into a new directory only. No anti-rollback check (`docs/supported-versions.md:27`) |
+| Trust bootstrap | `scripts/release/verify-bootstrap.py`; `docs/signed-release-archives.md:62` | Authenticates the `vmctl` companion before it runs |
+| Installer lock | `platform_linux.go:49-60` | Excludes a concurrent install, sanction or disarm |
+| Drain verifier | `forwarding_runtime_linux.go:100-120` and the three history verifiers it calls | Proves that the workspace holds only terminal, verified, collected history. r4 uses the same verifier |
+| Maintenance plan | `GET /v1/nodes/{node}/maintenance-plan`; `internal/machines/node_maintenance.go:487` | `upgrade.allowed` is true only when the node is cordoned, its heartbeat is current and no machine blocks. Advisory only: no installer reads it (`docs/operator/upgrade.md`, "Maintenance plan") |
+| Drain-only mode | `vmctl user node-maintenance-set` (#368) | `draining` still allows same-host resume, snapshot and publication |
+| Host-stack sanction | `vmctl node host-stack-sanction [--disarm]` (`cmd/vmctl/host_stack.go:18-40`; `internal/serviceinstall/host_stack.go:81-128`, `:139-154`, `:191`, `:220`) | A drained, re-observed baseline write under the installer lock. `--disarm` is the escape hatch. Every heartbeat compares the stack, and the CP holds resumes and suspensions while it is `changed` or `unverified` (`docs/runbooks/host-stack-upgrades.md`) |
+| Health check | `replay.go:127-218` | Units active under owned fragments, no drop-ins, UID and GID of both main processes, node memory |
+
+### 1.4 Facts that constrain every upgrade
+
+1. **One executable.**
+   - Fact: both units run the same `node-agent` file (`units.go:11`). With a resource
+     envelope, the helper requires `/proc/self/exe` to be
+     `/opt/agents-cloud-services/releases/<HelperSHA256>/node-agent`
+     (`resource_envelope_linux.go:95-106`). It also requires the node process's
+     executable to be that same file (`:119`). The generation validity check requires
+     `NodeExecutableSHA256 == HelperSHA256` (`internal/hostruntime/generation.go:37`).
+   - Consequence: a node agent cannot run a newer binary than its helper. **Recommendation:
+     keep this.** It is a security property: the privileged helper serves only the exact
+     approved release. Splitting the executable would need a second artifact pin, a second
+     preflight self-pin rule and a new envelope binding. It would only save a helper restart
+     that a drain already makes safe. Rejected for this design.
+2. **Running machines end with the helper.** The delegated workload root is the helper's own
+   unit cgroup (`cgroup.go:3`, `Delegate=cpu memory pids` at `units.go:62`). Stopping the
+   helper kills every Firecracker process. A node-unit restart alone does not.
+3. **The generation moves on every helper restart.** `HostGeneration` includes
+   `HelperSHA256`, `BootID`, `Kernel`, `CPUIdentitySHA256`, the cgroup inode, artifacts and
+   `PreflightPolicySHA256` (`generation.go:15-34`). A restart with the same binary still
+   changes the cgroup inode. A RAM checkpoint binds the exact generation, and the CP refuses
+   an ordinary resume on any other generation (`internal/machines/checkpoint_resume.go:39`).
+4. **Transition predecessor.** Transition admission selects `state='resume_retryable'` only
+   (`checkpoint_transition_admission.go:98`): after a claimed, never-launched ordinary
+   resume that was retired (`docs/checkpoint-helper-upgrade-compatibility-design.md:29-31`).
+   That design already calls extending it to "an ordinary never-attempted suspended
+   checkpoint" "a separate reviewable admission change" (`:32-33`).
+   An ordinary resume on the new generation is refused at admission (`ErrNoCapacity`,
+   `checkpoint_resume.go:39-41`). It is never claimed, so it never produces that
+   predecessor. Transition preparation also requires `NOT c.maintenance`
+   (`internal/machines/checkpoint_transition_preparation.go:149`).
+5. **Stopped machines.** `Start` reuses the previous command's template and artifacts and
+   needs an unrevoked policy whose manifest equals them *and* equals the node's qualified
+   artifacts (`restart.go:106`). A different generation is honoured only when it equals the
+   prior one apart from the cgroup inode (`restart_generation.go:74-84`). After a reboot the
+   only typed path for retained roots is recovery-only reboot retirement
+   (`docs/checkpoint-reboot-retirement.md`, "Authority and retained-root registration").
+6. **Templates and policies.** A template names one artifact policy
+   (`internal/machines/admission.go:139`), and templates are insert-only
+   (`internal/machines/store.go:261`). A node qualified on new artifacts is `Ready` only
+   once some unrevoked pool policy equals them (H.4). New machines on it need a template
+   that names that policy.
+7. **Certificates.** One hour, rotated within 15 minutes of expiry (`docs/operator/nodes.md:217-221`).
+8. **Strict readers.** Every release-to-release note in `docs/operator/upgrade.md` ("Rollback
+   limits") is a strict reader that refuses newer bytes:
+   - allow-probe retry receipts;
+   - tenant-pool tombstones;
+   - retired routes;
+   - qualification retention;
+   - the version 1 and 2 preflight digests.
+
+   So the order of upgrade and the rollback floor are per-release facts. Nothing records
+   them in machine-readable form today.
+
+### 1.5 What is still manual or lab-only
+
+- The handoff, release staging, route-2 restart, journal observers and r4 teardown are
+  one-run lab payloads, byte-pinned to lab02 and its boot.
+- The node unit, its restart and the stack check have never run on a production-shaped
+  host under a product command.
+- Re-pointing templates and policies to a new helper is hand-run `vmctl user` input that the
+  M5 runbook derives from a previous response (H.4).
+- Deciding the release order (CP first or node first) exists only as prose in
+  `docs/operator/upgrade.md`.
+- The drain and upgrade drills (`docs/runbooks/resilience-drills.md`) have not run on an
+  installed node.
+- The installer never consults the maintenance plan.
+
+## 2. Upgrade classes
+
+The classes are ordered by what survives. The **plan** decides the class from the
+difference between the installed plan and the target. The operator does not choose it.
+A plan whose difference fits no class is refused.
+
+| Class | What changes | Generation | Running machines | Suspended RAM checkpoints | Stopped machines | Drain | First release |
+|---|---|---|---|---|---|---|---|
+| (i) node unit only | node-only inputs (allowlist §2.1); same executable | unchanged | survive | survive | survive | no | U3 |
+| (ii) helper/agent release, drained | the executable (and so the helper) | new | must be stopped first | none allowed | kept; restartable only with U6 | yes (cordoned, `upgrade.allowed`) | U3 |
+| (iii) helper release carrying checkpoints | the executable, with suspended machines kept | new | must be stopped or suspended | carried by one transition each | as (ii) | partial | U7 (**HUMAN** Q4) |
+| (iv) host stack | kernel, microcode, Firecracker/jailer, reboot | new (stack + boot) | must be stopped | none allowed (boot and stack binding) | as (ii); after a reboot only with U6′ | yes | U5 |
+| (v) ordering | CP and nodes across releases | — | — | — | — | — | U1–U2 |
+
+### 2.1 Class (i): node unit only
+
+**What it is.** A restart of `agents-cloud-node.service` with the same executable. A
+node-agent-only *binary* upgrade does not exist (§1.4.1). The inputs that may change are
+an allowlist, each read only by the node agent and none part of the generation:
+
+- `server-ca.pem`: CP TLS trust rotation, for the 30-day development certificates
+  (`docs/operator/known-gaps.md:56`);
+- `publication-credentials.json`: credential rotation.
+
+Each of these changes a plan digest. A change to any other input is class (ii) or is
+refused: `node.json` (identity, pool, CP origin), `node-ca.pem`, `helper.json`,
+`preflight.json`, the smoke profile, runtime trust and the resource policy (its node
+`MemoryMax` is also part of the helper's resource envelope, so of the generation). A changed `node.json` origin or pool
+is a re-enrollment and is refused (no upgrade class).
+
+**Preflight.**
+
+- The installed chain verifies (§3.8).
+- The plan's helper unit, helper bytes and release are byte-equal to the installed ones.
+- The node certificate has at least 30 minutes left (§1.4.7).
+- The CP authorization is not required (**HUMAN** Q1 decides whether to require it anyway).
+
+**Drain:** none. **Running machines** keep running: the helper is untouched, and the apply
+checks the helper's `MainPID` and `InvocationID` before and after, as route 2 does
+(`helper_kept`). **RAM checkpoints** keep their generation. **Stopped machines:** unaffected.
+
+**Procedure.** Write the new input with a journaled rename, then `systemctl restart
+agents-cloud-node.service` once. Health stage 2 (§3.5) follows.
+
+**Rollback.**
+
+- Automatic, before the new agent's first accepted heartbeat: restore the input and restart
+  once.
+- After that, operator-confirmed: a class (i) plan back to the old input.
+
+**Failure modes.**
+
+| Failure | State left | Fail-closed property |
+|---|---|---|
+| The new input is refused by the agent (bad CA) | node unit restarting under systemd's own `Restart=on-failure`, at most 5 per 300 s, then `failed` | helper untouched; machines unaffected; the CP sees missed heartbeats (heartbeat staleness, not revocation) |
+| The helper changed during the apply | apply stops with `helper_changed`, does not roll back | someone else acted; operator review |
+| Down more than one hour | expired certificate | needs expired-certificate recovery (INS-08 tickets), not a new enrollment |
+
+### 2.2 Class (ii): helper/agent release on a drained node
+
+**What it is.** A new signed release whose `bin/node-agent` differs. The helper hash, the
+artifacts, possibly the profile and the generation all change. This is the class that ships
+security fixes, and it is the minimum that closes INS-01.
+
+**Preflight** (all before any side effect, and again under the lock in apply):
+
+1. **Release.** `release.Verify` of the target against the **pinned** trusted key and the
+   explicit version, OS and arch. The extracted `bin/node-agent` hash equals the plan's
+   artifact, and the release's compatibility record (§3.2) admits this pair.
+2. **Host.** `installer.Observe` reports `PreflightPassed` on the same host, data and mount
+   (`apply.go:138-144`). Host memory still validates.
+3. **Installed chain.** The installed chain verifies (§3.8). Every installed file matches
+   its last receipt.
+4. **Drain.** The drain verifier passes on the workspace with no exemption. This is the same
+   predicate as the fresh path and host-stack sanction.
+5. **CP authorization** (§3.1, **HUMAN** Q1). Unexpired and signed. It binds the node ID,
+   the node's current reported generation, `upgrade.allowed = true` at issue, the target
+   artifact manifest, an unrevoked pool policy equal to that manifest, and the class.
+6. **Certificate.** At least 30 minutes left.
+7. **No KVM workload.** After the node stops (apply step 5), no task in the helper cgroup
+   holds `/dev/kvm` or a KVM VM or vCPU descriptor. This is a Go port of the handoff
+   inventory (`checkpoint_transition_handoff.py:391-431`).
+
+**Drain:** yes. Before the plan:
+
+1. `node-maintenance-set` `active → draining`;
+2. resume-then-stop or stop every machine, following the plan's choices;
+3. `draining → cordoned`;
+4. `upgrade.allowed` must be true (`node_maintenance.go:487`).
+
+**Running machines:** none may exist. The authorization requires `upgrade.allowed`, the
+drain verifier requires terminal runtime state, and the KVM inventory proves it locally.
+The tool never stops a machine itself (§4.1, Q3).
+
+**RAM checkpoints:** none may exist. `ErrUpgradeCheckpointDependency` refuses them.
+
+**Stopped machines:** their disks stay. Their restart after the upgrade is refused
+(§1.4.5) until **U6** adds a reviewed rule (§3.10). Until then the plan prints
+`stopped_machines_restart_refused: N` from the authorization's snapshot. The operator must
+acknowledge it explicitly in the plan (`--acknowledge-stopped-restart-refused`). The
+alternative is to snapshot and publish each machine first and restore it later. This is a
+**HUMAN** question (Q3b).
+
+**Procedure.** §3.4 in full.
+
+**Rollback.**
+
+- **Automatic** only between `helper_stopped` and `admission_reopen_intent`, that is, while
+  the new node agent has not yet started. Restore both units, `preflight.json` and the
+  forwarding unit from the journal backups, `daemon-reload`, start the old helper, verify
+  stage 1 against the *from* generation (equal except the cgroup inode) and start the old
+  node.
+- A release whose compatibility record says `helper_start_writes_state: true` disables even
+  this. Its new helper may have written bytes the old one refuses (§1.4.8).
+- After admission may have reopened: **no automatic rollback** (Q2). The operator writes a
+  new class (ii) plan to the old release. That plan needs the old release to be at or above
+  the target's `node_rollback_floor`, plus `--acknowledge-downgrade`.
+
+**Failure modes.**
+
+| Failure | State left | Fail-closed property |
+|---|---|---|
+| Release, chain, drain, authorization or KVM check fails | nothing changed (before intent) | refusal names the check |
+| Crash before `swap_intent` | new release staged, old units installed, helper maybe stopped | `upgrade-apply --recover` restarts the old helper and node from the journal; staged release kept |
+| Crash between `swap_intent` and `admission_reopen_intent` | units in old or new form, helper stopped or new | `--recover` restores the old form byte for byte and verifies; a byte matching neither form refuses and retains (handoff rule) |
+| New helper fails stage 1 | automatic rollback as above | the node agent never ran on the new release |
+| Rollback's old helper fails stage 1 | both releases on disk, helper down, node closed | stop at `rollback_failed`; no further unit action; operator review. The CP sees a stale heartbeat. Machines: none (drained) |
+| New node agent fails stage 2 | new release running, node unit maybe restarting | no automatic action (route 2 rule). Receipt `node_unverified`. Operator chooses fix-forward or a downgrade plan |
+| Node qualifies but stays `Validating` | node up, not Ready | no pool policy equals the new artifacts. The authorization should have caught it; register the policy |
+| Down more than one hour | as class (i) | — |
+
+### 2.3 Class (iii): helper release carrying suspended RAM checkpoints
+
+**What it is.** Class (ii), but some machines stay suspended and are carried to the new
+helper by the existing typed transition, one per checkpoint. The transition diff allows the
+helper hash and the cgroup inode to change, and nothing else
+(`docs/checkpoint-helper-upgrade-compatibility-design.md:11-31`). The RAM compatibility
+record must be exactly equal. So the class applies only when the target release declares
+the same snapshot format and `transition_from` includes the installed helper (§3.2).
+Otherwise only class (ii) applies.
+
+**Blocker.** Admission accepts only `resume_retryable` (§1.4.4). A checkpoint that was
+simply suspended before the upgrade has no admissible predecessor. Two options:
+
+- **(a)** A new **upgrade predecessor**: a typed, CP-recorded "carry intent" per checkpoint,
+  written before the handoff. It binds the source generation, the authorization and the
+  approved pair. After the helper change it makes the checkpoint admissible without a
+  manufactured resume attempt. This changes the frozen-reviewed transition contract (G12
+  reviewed `resume_retryable` only), so it needs its own security review. **HUMAN** (Q4).
+- **(b)** No class (iii) in the product: resume and stop, or delete, before a class (ii)
+  upgrade.
+
+**Recommendation:** (b) for beta and (a) as slice U7 after review. The blocker is shipping
+fixes, not keeping RAM across them.
+
+**If (a) is chosen, the procedure:**
+
+1. Approve the transition policy for the exact helper pair
+   (`checkpoint-transition-policy-approve`).
+2. Register policy B, the CP authorization with `class: iii`, and one carry intent per kept
+   checkpoint.
+3. Leave the node `draining`. Running machines are stopped, or suspended and then carried.
+4. Run the apply (§3.4) with the drain verifier in *carry* mode: the only non-terminal
+   history it admits is exactly the checkpoints named by the authorization.
+5. Target qualification, then the node back to `active`. Preparation requires that
+   (`checkpoint_transition_preparation.go:149`).
+6. Per checkpoint: preparation, acceptance, admission, launch, then collection or cleanup.
+
+**Rollback.** None automatic once the helper has stopped. Even the old binary restarted
+gives a new cgroup inode and so a new generation. Getting back needs a transition A → A′
+too. A failure leaves each carried checkpoint `suspended` on the old generation, `stranded`
+in the maintenance plan, with its existing explicit recovery and delete choices.
+
+**Failure modes:** those of class (ii), plus the transition's own typed stops
+(`docs/checkpoint-transition-execution.md`). Never a reboot between handoff and cleanup
+(`m5-lab02-installed-transition.md:534-546`). A reboot leaves the root with no typed
+recovery (multi-generation reboot contract, steps 3+ not implemented).
+
+### 2.4 Class (iv): host stack (kernel, microcode, Firecracker/jailer)
+
+**What it is.**
+
+- **Firecracker/jailer pins** live in the installed smoke profile and the artifacts, so a
+  change to them is a release change. It goes through the installer
+  (`docs/runbooks/host-stack-upgrades.md`, last paragraph of "Doing a host package upgrade
+  safely").
+- **Kernel and microcode** come from the distribution and usually need a reboot. The tool
+  never installs packages or reboots.
+
+**Tie to CKP-22.** The sanction already refuses to write a baseline unless the workspace
+is drained, and it re-observes the stack after the drain check (`host_stack.go:81-128`).
+Class (iv) wraps that in a plan:
+
+1. **`upgrade-plan --host-stack` before the change.** Requires drained, cordoned and the
+   authorization (`class: iv`). It records the current baseline digest, the `declared_fields`
+   the operator expects to change (from `kernel`, `cpu_fingerprint_sha256`,
+   `firecracker_sha256`, `jailer_sha256`) and whether a reboot is expected.
+2. **The operator changes the packages and reboots if needed.** For Firecracker/jailer, the
+   plan is a class (ii) plan with new profile pins and runs §3.4.
+3. **`upgrade-apply` after the change.** It needs a **second** authorization (`class:
+   iv-sanction`). The first one is void by now: the reboot changed the generation and may
+   have outlasted the expiry. The CP issues the second one only if the node is still
+   cordoned with `upgrade.allowed`, reports `host_stack` `changed` (or `unverified`), and its
+   changed fields are within the plan's `declared_fields`. The authorization binds the plan
+   digest. Under the lock, the apply observes the stack, requires
+   `changed_fields ⊆ declared_fields` and a drained workspace, and calls the existing
+   `sanctionHostStack` (`host_stack.go:81`). The baseline is then `replaced`. A changed
+   field that was not declared refuses, with nothing written. Then the node re-qualifies
+   (new boot, new generation).
+
+The plan adds one thing to the sanction: a stack change must be the one that was planned.
+The sanction alone blesses whatever it observes.
+
+**Drain:** yes. **Running machines:** none (a reboot kills them anyway). **RAM
+checkpoints:** none survive. They bind the boot ID and the stack (`docs/operator/upgrade.md`,
+"Suspended RAM checkpoints restrict host changes"). No transition covers a stack change.
+
+**Stopped machines:**
+
+- After a reboot, the restart rule refuses them (§1.4.5). The typed path is reboot
+  retirement (recovery-only).
+- Without a reboot (a Firecracker-only change), the artifacts differ, so the same
+  refusal applies.
+- A rule for a cold restart from disks across a sanctioned stack change is **U6′** (Q3b).
+
+**Rollback.** The tool does not boot old kernels.
+
+- Kernel: the operator boots the old kernel, and a second plan declares the reverse fields.
+- Firecracker: a class (ii) plan back to the old pins.
+- An out-of-band change made without a plan keeps today's guard and choices: restore,
+  drain, disarm, cold restart, requalify (`docs/runbooks/host-stack-upgrades.md`,
+  "Recovering after an unsanctioned upgrade"). **`--disarm` stays the only escape**, and the
+  upgrade tool never disarms.
+
+**Failure modes.**
+
+| Failure | State left | Fail-closed property |
+|---|---|---|
+| Undeclared field changed | baseline unchanged, guard `changed` | resumes and suspensions held by the guard; operator replans or restores |
+| Workspace not drained at apply | baseline unchanged | `ErrUpgradeRuntimeNotDrained`; the guard holds |
+| Reboot took more than one hour | expired certificate | certificate recovery |
+| Kernel fails installer preflight (`NeedsReboot` or `Blocked`) | nothing written | refused at observation |
+
+### 2.5 Class (v): CP-first vs node-first, and the skew window
+
+**Default: CP first.**
+
+- Every CP reader of node bytes is strict. A newer node can send fields an older CP
+  refuses (the allow-probe retry receipt is refused `400 invalid_request`,
+  `docs/operator/upgrade.md`, "The renewal smoke's allow-probe retry").
+- Migrations are forward-only, and an older CP cannot start on a newer schema
+  (`migrations/migrate.go`; `docs/operator/upgrade.md`, "Control plane").
+- New node endpoints answer `404` or `403 invalid_origin` on an older CP, and nodes
+  tolerate that by design (0070, 0074 notes).
+
+So the rule is:
+
+1. Back up the CP with the current release, then upgrade the CP. Its new optional features
+   stay off.
+2. Upgrade nodes one at a time (classes i–iv).
+3. Only after every node of the pool runs the new release, turn on node-side opt-ins (for
+   example `qualification_allow_probe_retry`, which is a host change itself).
+
+**Node first** is allowed only when the release's compatibility record says
+`cp_min_schema_version` ≤ the running CP's schema version. A pure helper bug fix with no
+new wire bytes is the typical case. The authorization carries the CP's schema version, so
+the node-side plan checks this without CP credentials.
+
+**Skew window.** `docs/supported-versions.md` has no skew statement. Its OPEN DECISIONS
+(`:32-37`) leave the support window to the owner. Proposal (**HUMAN** Q5):
+
+- nodes run the CP's release N or N−1, never newer than the CP;
+- the CP refuses authorization for a target outside that window.
+
+**Enforcement already exists.** A node is `Ready` only while some unrevoked pool policy
+equals its qualified artifacts (`migrations/0008_qualification_retirement.sql` view, H.4).
+Revoking N−2's policy takes such nodes out of placement. The proposal adds no new skew
+mechanism. It names policy revocation as the control, and the maintenance plan reports each
+node's helper hash against the pool's policies.
+
+**Mixed pools.**
+
+- Templates are insert-only and name one policy (§1.4.6). During a rolling upgrade,
+  templates naming policy A place only on A nodes. New templates naming B are needed for B
+  nodes.
+- This is operator work per template. A "policy succession" (a template follows an
+  approved A → B lineage) would remove it, but it changes placement authority. It is a
+  later slice and **HUMAN** Q6.
+
+## 3. Mechanism
+
+### 3.1 Commands
+
+New commands, all local root on the node unless marked CP:
+
+| Command | Side | Effect |
+|---|---|---|
+| `vmctl user node-upgrade-authorize --node N --class C --target-artifacts FILE --request KEY` | CP, platform administrator | Re-runs the maintenance plan in the same transaction and checks the class predicate (§2). Checks an unrevoked pool policy equal to the target. Records a row and returns a signed authorization (execution key, new grant scope `linux_node_service_upgrade`, expiry ≤ 30 min). Idempotent on `KEY`. Writes nothing on the node |
+| `vmctl node upgrade-plan --installed-plan P --config C --release DIR --authorization A --output NEW` | node | Read-only. Verifies the release, the installed chain, the authorization against the installed `runtime-trust.json`, and the drain and stack. Writes a new plan file and prints its digest |
+| `vmctl node upgrade-apply --plan NEW --plan-sha256 HEX` | node | Mutating. Refuses unless `HEX` equals the plan's digest. That digest is the value the operator reviewed, so a plan rewritten after review is refused (the G6 command-hash pattern) |
+| `vmctl node upgrade-apply --recover --plan NEW --plan-sha256 HEX` | node | Mutating. Journal-driven recovery of an interrupted apply (§3.6) |
+| `vmctl node upgrade-verify --plan CURRENT` | node | Read-only. Verifies the whole chain and the live health. This is the replay equivalent for an upgraded installation |
+
+**Why separate commands and not a `service-apply` mode.**
+
+- The fresh path and its `service-install/` journal are byte-stable. Frozen M5 tooling
+  (the G3 install tool, r4) and replay's exactly-two-files rule (`replay.go:68`) depend on
+  them.
+- An upgrade needs its own journal, its own rollback stages and its own refusal set.
+- Keeping them apart means this work changes no fresh-install byte.
+
+**Why a CP authorization** (**HUMAN** Q1).
+
+- It is a **safety interlock**, not a security boundary. Node root can always bypass it.
+- It makes the node-side tool consume the CP's drain verdict instead of an operator's
+  reading of it. It binds that verdict to the exact node, generation and target. It carries
+  the CP schema version for the skew check, and it leaves a CP-side record with an actor
+  for SEC-07.
+- It reuses existing pieces: the CP already signs execution grants, and the installed helper
+  already pins the verifying keys (`runtime-trust.json`, `internal/serviceinstall/runtime_config.go`).
+- Alternative: the operator passes a saved maintenance-plan JSON, which the tool checks for
+  node, generation and age. It is unsigned, so it guards only against mistakes.
+
+### 3.2 Release input and the compatibility record
+
+The release is verified and extracted by the existing `release.Extract` into a new protected
+directory (`internal/release/archive.go:188`). The plan records:
+
+- the manifest digest and signature digest;
+- the trusted key ID;
+- version, OS and arch;
+- the `bin/node-agent` entry (size, SHA-256);
+- the receipt's manifest bytes.
+
+`upgrade-plan` reads only the extracted `bin/node-agent` and one new signed file. It never
+fetches a key and never trusts a key named by the release (`docs/signed-release-archives.md:62`, `:77`).
+
+**New: `share/agents-cloud/compat.json`.** It ships as an ordinary signed-manifest file
+entry, like the SBOMs, so the **manifest format does not change**. It turns the prose
+release notes into checks:
+
+```json
+{"version": 1,
+ "release": "v1.4.0", "source_commit": "<40 hex>",
+ "cp_min_schema_version": 76,
+ "node_rollback_floor": "v1.3.0",
+ "helper_start_writes_state": false,
+ "preflight_digest_version": 2,
+ "snapshot_format": "<id>",
+ "transition_from": ["<helper sha256>", "..."]}
+```
+
+- `release` and `source_commit` must equal the manifest.
+- `node_rollback_floor` is the oldest release whose node agent and helper read every byte
+  this release writes. A downgrade plan below it is refused.
+- `transition_from` lists the helper hashes that a class (iii) carry may come from, and only
+  with the same `snapshot_format`.
+- An older release without `compat.json` can be an upgrade *source*, with its facts taken
+  from the target's record. It can never be a *target* (refused `release_compat_missing`).
+
+**Anti-rollback.**
+
+- `upgrade-plan` refuses a target older than the installed release unless the plan says
+  `--downgrade` and the floor admits it. The installed release is known from the chain.
+- This is a node-local check. It does not change `release verify`, which still verifies an
+  older release when named explicitly (`docs/supported-versions.md:27`).
+
+### 3.3 The upgrade plan
+
+```
+UpgradePlan {
+  version: 1, created_at, class,
+  from: { plan_sha256, receipt_sha256, release, helper_sha256, generation_sha256 },
+  target: Plan,                      // a complete, ordinary v1 serviceinstall.Plan
+  release: { manifest_sha256, signature_sha256, key_id, version, os, arch,
+             node_agent: {size, sha256}, compat_sha256, compat },
+  authorization: { sha256, node_id, class, expires_at, cp_schema_version } | null,
+  stack: { baseline_sha256, declared_fields, reboot_expected } | null,   // class iv
+  acknowledgements: [ "stopped_restart_refused", "downgrade" ],
+  changes: [ {path, from_sha256, to_sha256, kind: unit|preflight|input|release} ],
+  plan_sha256
+}
+```
+
+- `target` is a **plain `Plan`**. `Plan` gets no new field, so every existing reader decodes
+  it. `host-stack-sanction --plan target.json` and `network-recover` keep working on an
+  upgraded installation, and `target.Digest` is an ordinary plan digest.
+- `changes` is the complete byte difference. The class is computed from it: a change outside
+  the class's allowlist refuses.
+- For class (ii), `preflight.json` may change only the node-agent self pin, to the target's
+  own self pin. The version 2 preflight digest is then unchanged (the handoff rule,
+  `docs/runbooks/checkpoint-transition-handoff.md:27-34`). Any other preflight change makes
+  it a profile change, with its own generation consequences, which the plan prints.
+
+### 3.4 Apply (class ii; the other classes are subsets)
+
+All steps run under the installer lock (`lockData`), held for the whole apply. Each stage is
+one exclusively created, `fsync`ed record in the upgrade journal:
+`DATA/service-upgrade/<NNNN>-<plan_sha256>/`, root 0700. It is a new sibling of
+`service-install/`, which is never touched.
+
+| # | Stage record | Action | Refuses / stops when |
+|---|---|---|---|
+| 1 | — | Re-run every plan preflight (§2.2) under the lock | anything differs from the plan |
+| 2 | `intent` | Record plan digest, the from-receipt digest, both release hashes and backups of every file in `changes` (exact bytes, mode, owner) | an earlier upgrade journal is incomplete (`ErrRecoveryRequired`) |
+| 3 | `staged` | Create `releases/<target sha>/` and `node-agent` exclusively, mode 0555, `fsync`, re-hash. The old release is untouched | the directory exists (a staged leftover means `--recover`, never reuse) |
+| 4 | `admission_closed` | `systemctl stop agents-cloud-node.service`; wait for `inactive`, `MainPID=0` | timeout; any other unit action seen |
+| 5 | `helper_quiescent` | Read the helper unit; freeze its cgroup; inventory: no `/dev/kvm`, no KVM VM or vCPU descriptor, no task outside the helper's own processes; thaw | any KVM descriptor or a threaded cgroup → thaw, restart node, stop with `runtime_present` (nothing swapped) |
+| 6 | `helper_stopped` | `systemctl stop agents-cloud-helper.service`; observe the cgroup empty | the cgroup not empty after `TimeoutStopSec` |
+| 7 | `swap_intent` | Record that the renames below are about to run | — |
+| 8 | `swapped` | Write each new file as `<name>.upgrade-<digest>` and rename over the old: helper unit, node unit, forwarding unit, `preflight.json`. Then `fsync` the directories, `systemd-analyze verify` each unit, `daemon-reload`, and check `FragmentPath` and no drop-ins (as `apply.go:256-272`) | a verify or override → rollback |
+| 9 | `helper_started` | `systemctl start agents-cloud-helper.service` | start fails → rollback |
+| 10 | `helper_verified` | Health stage 1 (§3.5) | fails → rollback |
+| 11 | `admission_reopen_intent` | **Point of no automatic return.** Write `service-upgrade-pending.json` into the agent state (§3.7) | — |
+| 12 | `node_started` | `systemctl start agents-cloud-node.service` | start fails → stop `node_unverified` |
+| 13 | `node_verified` | Health stage 2 (§3.5) | fails → stop `node_unverified` |
+| 14 | `completed` | Write `receipt.json` and replace the pending record by rename with one that adds the receipt digest and outcome (§3.7) | — |
+
+**What the steps borrow.**
+
+- Steps 4–6 are the handoff's barrier, simplified. The node is stopped first, so no smoke
+  microVM or launch can start between the inventory and the stop. The helper starts
+  microVMs only on node-agent requests. The handoff froze and `cgroup.kill`ed because it
+  had to prove absence *and* kill without systemd thawing first. Here the drain verifier
+  and the CP authorization have already proven no runtime, and the inventory is a second,
+  local check. A plain `systemctl stop` then suffices, with no `Restart=no` edit to the
+  unit (one fewer journaled file form).
+- The forwarding unit is rewritten to the new release path but **not restarted**. It is
+  `RemainAfterExit` and runs again at the next boot (as in H.2). The old release stays on
+  disk until no unit names it. Old releases are never deleted by the apply. Their removal
+  is a later explicit command.
+
+**The four renames.** They are not one atomic operation. The journal makes them
+recoverable: each file is in exactly its old or its new byte form (both hashes are in the
+intent), and `--recover` restores the old forms while admission has not reopened. Both
+services are stopped across the renames, so no process observes a mixed set.
+
+### 3.5 Health check
+
+**Stage 1 (helper, before admission).** Within 60 s, monotonic:
+
+- the existing helper checks (`replay.go:159-212`);
+- `/proc/<MainPID>/exe` is the same file as `releases/<target>/node-agent`;
+- a generation probe over the helper socket returns a valid generation with:
+  - `HelperSHA256 = target`;
+  - `PreflightPolicySHA256` equal to the plan's expectation (unchanged for a self-pin-only
+    change);
+  - stack fields equal to the pre-swap observation (class ii) or within `declared_fields`
+    (class iv);
+- the forwarding unit is still `active/exited` if planned.
+
+**Stage 2 (node, after admission).** Within 180 s:
+
+- the existing node checks: UID and GID, memory (`replay.go:159-216`);
+- one `MainPID` over every read, `NRestarts=0`;
+- the executable is the target;
+- no `node agent failed`, exit or revocation line in the unit's journal since `node_started`
+  (route 2's gate, reusing `node-journal.sh`'s redaction rules);
+- the agent writes `service-upgrade-ack.json` after its **first accepted heartbeat on the
+  new generation**: the CP answered 200, and the sequence and generation are recorded.
+
+`Ready` is not part of the node-side receipt. It needs qualification and policy. The CP side
+reports it (§3.7). Service health is not enrollment, qualification or Ready
+(`internal/serviceinstall/plan.go:417`, last action).
+
+### 3.6 Rollback and recovery
+
+- **Automatic rollback** (stages 8–10 failed). Write `rollback_intent`, then:
+  1. stop the helper if it runs;
+  2. restore every backed-up file by rename;
+  3. `daemon-reload`, then start the old helper;
+  4. stage 1 against the from-generation (equal except the cgroup inode);
+  5. start the old node, then stage 2;
+  6. write `rolled_back`.
+
+  The staged release is kept. A failure in the rollback writes `rollback_failed` and stops.
+- **No automatic rollback** for:
+  - class (iii), once the helper has stopped (§2.3);
+  - a target with `helper_start_writes_state: true`;
+  - anything after `admission_reopen_intent`.
+- **`--recover`** reads the journal. Before `admission_reopen_intent` it completes the
+  rollback. After it, it refuses with `admission may have reopened; retain for operator
+  decision`, as the handoff does (`checkpoint_transition_handoff.py:462`). It only verifies
+  and prints. A byte of a changed file that matches neither recorded form refuses with
+  everything retained.
+- **Operator-confirmed rollback** is a new plan to the older release (`--downgrade`, floor
+  check). It goes through the same apply, with its own authorization. The question of
+  whether a failed stage 2 should instead roll back automatically is **HUMAN** Q2.
+
+### 3.7 Receipt, CP report and chain
+
+- **`receipt.json`.** Version, plan digest, from-receipt digest, class, both release
+  hashes, the authorization digest, every changed file's new record (device, inode, mode,
+  owner, hash, as `record` in `apply.go:41-49`), stage timestamps, both generation
+  digests, the outcome (`completed`, `rolled_back`, `node_unverified`, `rollback_failed`)
+  and `ready: "not_claimed"`. The receipt holds no secret: the ticket and credentials are
+  never hashed into it (the installer rule, `replay.go:300-304`).
+- **CP report.** At stage 11, before the node starts, the apply writes
+  `service-upgrade-pending.json` (0400, agent-owned) into the node agent's state directory,
+  in the same way the sanction writes the baseline (`docs/runbooks/host-stack-upgrades.md`,
+  "What the guard does"). It names the authorization and plan digests. The new agent sends it
+  as an optional heartbeat capability, `service_upgrade: {authorization_sha256, plan_sha256,
+  receipt_sha256?, outcome?}`, and writes `service-upgrade-ack.json` after the first accepted
+  heartbeat. Stage 2 waits for that ack. At stage 14 the apply replaces the record by rename
+  with one that adds the receipt digest and outcome. The agent reports it until a heartbeat
+  reply says the CP recorded it. An apply that stops before stage 11 writes no record, and
+  the CP's row expires (`node.upgrade.expired`).
+  - **Skew-safe:** a REV_S3-era CP stores unknown capabilities unread (same document).
+  - The CP marks the authorization row `completed` with the node-reported receipt digest and
+    the new generation. `node-maintenance-plan` shows `service_upgrade` (pending, completed,
+    unverified, and whether the node is Ready on a policy).
+- **Chain.** `upgrade-verify` checks `service-install/complete.json` (the fresh install),
+  then each `service-upgrade/<NNNN>/receipt.json` in order. Each receipt's `from` must equal
+  the previous receipt, and the newest receipt's records must match the live files. A gap,
+  a fork (two receipts from one parent) or an incomplete journal refuses.
+
+### 3.8 Existing commands on an upgraded installation
+
+| Command | Behaviour after this design |
+|---|---|
+| `service-apply --plan ORIGINAL` | Still the fresh path. Replay of the original plan now finds changed unit bytes and returns `ErrRecoveryRequired`, which is correct. U3 adds a typed `ErrUpgradedInstallation` that names `upgrade-verify` when a `service-upgrade/` journal exists. The fresh path is otherwise byte-identical |
+| `host-stack-sanction --plan` | Takes the newest `target` plan. Its checks (installed profile equals the plan pin) are unchanged |
+| `network-recover` | Unchanged, same boot. It reads the forwarding config, which an upgrade does not change |
+| r4 teardown (frozen, `TEARDOWN_SHA` pinned) | **Refuses** an upgraded installation: it sees an unexpected `service-upgrade/` and a second release. This is correct and fail-closed. Teardown of upgraded installs is a follow-up (§5.3) |
+| `checkpoint_transition_handoff.py` (frozen lab tool) | Unchanged. It remains the M5 proof tool and is not the product path |
+
+### 3.9 Reused and new
+
+| Need | Reused | New |
+|---|---|---|
+| Verify the signed release | `release.Verify`/`Extract`, verify-bootstrap, the pinned key | `compat.json` as a signed file entry; the plan-time anti-rollback check |
+| Installer lock | `lockData` | — |
+| Drain proof | drain verifier (`drainedWorkspaceExcept`), `upgrade.allowed` | CP authorization (grant scope, table, CLI); *carry* mode only in U7 |
+| Stage beside the old release | content-addressed `releases/<sha>/`, `exclusive`, `recordPath` | upgrade journal and backups |
+| Swap atomically | unit rendering (`renderUnits`, `networkUnit`), `systemd-analyze verify`, override check | journaled rename set, `--recover` |
+| Stop and restart | the handoff barrier logic; route 2's single-start rule and gate | Go KVM inventory; no `Restart=no` edit |
+| Health | `inspectHealthy`, `verifyNodeMemory`, generation probe | stage-1 generation equality; agent ack file |
+| Host stack | `sanctionHostStack`, the CKP-22 guard, `--disarm` | `declared_fields` check |
+| Report | heartbeat capabilities (host-stack pattern) | `service_upgrade` capability; maintenance-plan field |
+| Stopped machines | `authorizeRestartGeneration` | U6 rule (§3.10) |
+
+### 3.10 Restart across an approved upgrade (U6, U6′)
+
+Without U6, a class (ii) upgrade leaves every stopped machine on the node unable to start
+(§1.4.5). U6 is still a proposal and needs review (Q3b).
+
+**U6 (helper change, same boot).** `authorizeRestartGeneration` also accepts a prior
+generation that differs only in:
+
+- `HelperSHA256`, `Artifacts.Helper` and `ResourceEnvelope.NodeExecutableSHA256` (all three
+  equal to the new helper);
+- the cgroup inode;
+- `PreflightPolicySHA256` (only for a self-pin-only change: v2 makes it equal anyway).
+
+It accepts this only if a **completed** node-upgrade authorization row for this node binds
+exactly that from-to pair. The restart command then names the target pool policy, whose
+manifest must equal the old one except `helper`. This is a cold boot from retained disks:
+no RAM is restored, which is what makes the rule plausible. It still changes which helper
+binary drives a tenant's disk, so it is a security-design change.
+
+**U6′ (boot or stack change).** The same, additionally for `BootID` (and the stack fields
+in `declared_fields` under a `replaced` sanction tied to a completed class (iv)
+authorization). Stopped machines whose disks were not touched by reboot retirement only.
+It interacts with the multi-generation reboot contract
+(`docs/design/multi-generation-reboot-contract.md`). It must not admit a root that reboot
+registration would refuse.
+
+## 4. Safety rules
+
+### 4.1 Never automatic
+
+The tool and the CP half **never**:
+
+- delete, move, alter, cold-start or resume a checkpoint, or relocate one to another node;
+- change a node's generation with a suspended RAM checkpoint present outside a class (iii)
+  carry the CP authorized per checkpoint;
+- stop, suspend or delete a machine. The drain is the operator's typed CP operations (Q3);
+- disarm the host-stack guard or write a baseline other than through `sanctionHostStack`
+  after a drained, declared stack change;
+- re-enroll, rotate the node identity, rewrite `node.json`'s identity, consume or rewrite
+  the ticket, or touch `service-agent/` beyond the two upgrade files;
+- delete a release directory, a backup or a journal. Retention and garbage collection are
+  separate explicit commands later;
+- run a second start of a unit after a failed start (route 2 rule). Only systemd's own
+  `Restart=on-failure` acts;
+- roll back after node admission may have reopened;
+- fetch a key, follow a key named by a release, or accept a release without `compat.json`
+  as a target;
+- adopt a foreign unit, drop-in or path. Foreign state refuses exactly as in the fresh path.
+
+### 4.2 Two-step where destructive
+
+- **Plan, then apply bound to the reviewed digest.** `upgrade-apply` needs `--plan-sha256`.
+- **Explicit acknowledgements** are recorded in the plan and so in its digest:
+  - `stopped_restart_refused` (until U6);
+  - `downgrade`;
+  - for class (iii), the per-checkpoint carry list.
+- **CP authorization before plan.** It expires in 30 minutes or less and is bound to the
+  current generation. A heartbeat that reports any other generation voids it for further
+  applies. The CP still accepts the completion report of exactly the planned change: the
+  new generation's helper hash equals the authorized target.
+- **Kernel and microcode:** declare first, change, then sanction only the declared fields.
+
+### 4.3 Audit (SEC-07, #678)
+
+The SEC-07 design (`docs/design/audit-log.md` §2.5) places host-local root actions out of
+the CP chain. Its Q9 asks whether host tools should sign and import their receipts. This
+design gives the upgrade a CP-side actor anyway.
+
+**CP events** (to be added to the SEC-07 action registry, slices S3 and S4):
+
+| Event | Actor | Details |
+|---|---|---|
+| `node.upgrade.authorize` | administrator | node, class, from generation, target artifact digest, authorization digest, expiry |
+| `node.upgrade.reported` | node | outcome, receipt digest, new generation |
+| `node.upgrade.expired` | system | an authorization that no node ever reported |
+
+Related events SEC-07 already plans to record: artifact-policy register and revoke,
+template register, maintenance-mode changes, transition-policy approval, and
+`node.host_stack.changed`.
+
+**Node side.**
+
+- The upgrade journal and receipts are kept forever (never pruned) and hold only digests.
+- `upgrade-verify` re-checks them.
+- If SEC-07 Q9 says yes, the receipt is signed and imported. This design leaves room for
+  that: the receipt digest already reaches the CP through the heartbeat.
+
+**Gap stated.** Until SEC-07 S3 lands, the authorization row is the only actor record, and
+it is a mutable state row.
+
+## 5. Rollout
+
+### 5.1 Slices
+
+Migration numbers are assigned at implementation time. `0076` is the next free number at
+`ab472fdb`. The SEC-07 S1 slice also proposes `0076` (`docs/design/audit-log.md` §6), so
+whichever lands second renumbers. Every slice is its own reviewed PR.
+
+| Slice | Content | Lab? | Tests |
+|---|---|---|---|
+| **U0** facts | Test-only. Pins the facts this design relies on: §1.4.1 envelope refusal, §1.4.4 admission state, §1.4.5 restart refusal after a helper change and after a boot change, §1.4.6 template-policy binding, a helper restart ending a microVM in its cgroup | source-only (root-gated hostruntime parts on the Mac Colima VM; PG parts on the lab host) | the tests themselves; each fails on a deliberate mutation of the cited predicate |
+| **U1** `compat.json` | Release build writes and signs it as a manifest entry; `release verify` reports it; schema and strict reader | source-only | golden bytes; a manifest without it still verifies (old releases); tampered bytes refuse; reproducibility of two builds |
+| **U2** CP authorization | Migration `00NN_node_service_upgrades` (authorization rows, idempotency, completion, expiry); `node-upgrade-authorize`; grant scope `linux_node_service_upgrade`; `service_upgrade` capability reader; maintenance-plan field | source-only (PG on the lab host) | per class predicate (cordoned, `upgrade.allowed`, policy present, schema); idempotent replay; expiry; generation change voids; authorization matrix row (admin only; node, member and owner refused); cross-node: a node cannot complete another node's authorization |
+| **U3** node upgrade, classes (i) and (ii) | `upgrade-plan`, `upgrade-apply`, `--recover`, `upgrade-verify`; journal; Go KVM inventory; stage 1 and 2; `ErrUpgradedInstallation`; agent ack file and capability | source + **lab** | Unit: class derivation from `changes`; each preflight refusal; digest binding. Fake systemd and filesystem: crash at every stage record (14 stages × before/after write) then `--recover` reaches `rolled_back` or the documented refusal; a byte matching neither form retains. Real systemd in the disposable container (the `run_m5_delivery_systemd.sh` pattern on systemd 255 and 257): full apply, stage-1 failure rollback, stage-2 failure stop, KVM-holding fake refusal (`/dev/full` identity as in the handoff tests). Mutation: ≥ 20 named mutants (lock removal, skipped re-hash, swapped stop order, missing `fsync`, rollback past stage 11, health deadline) all killed |
+| **U4** docs and runbook | `docs/operator/upgrade.md` procedure per class; `known-gaps.md`, `supported-versions.md:27` rewritten after the lab drill | — | doc link check |
+| **U5** class (iv) | `--host-stack` plan and apply around `sanctionHostStack`; `declared_fields`; the `iv-sanction` authorization | source + **lab** | Unit: undeclared field refuses with nothing written; drained check before write; re-observation. Lab: Firecracker pin change as class (ii) plus sanction; a kernel reboot drill only if the owner accepts a lab02 reboot window (Q8) |
+| **U6** restart across helper change | §3.10 rule | source-only (PG) then **lab** | PG: restart admitted only with a completed matching authorization; every other generation field difference refused (whole-struct comparison kept); revoked policy refused. Lab: stopped machine restarts after the U3 drill with its disk marker intact |
+| **U6′** restart across boot or stack | §3.10 | source + **lab** | as U6, plus reboot-registration interplay tests |
+| **U7** class (iii) carry | carry intent, drain-verifier carry mode, transition admission predecessor | source + **lab** | needs a security review first (Q4); the M5 W-sequence shape for one carried machine |
+
+### 5.2 Lab drill (U3, then U5 and U6) on lab02
+
+Run on its own fresh installation after the M5 step-5 sequence has ended with its W6
+teardown, never on the M5 proof installation. Lab02 is serialized
+(`docs/runbooks/milestone-execution-order.md`), and the M5 runbook forbids other changes
+during its windows. The parent capacity pre-check and lab-host drain apply as in M5 A.G and
+A.P.
+
+1. Build and sign releases R1 and R2 (R2 differs by a marker; both carry `compat.json`).
+   Verify both with the independent bootstrap.
+2. Fresh install of R1, Ready, with one machine created, stopped and kept, and one deleted.
+3. Drain: `draining`, stop, `cordoned`, `upgrade.allowed`.
+4. Register policy R2; run `node-upgrade-authorize` (class ii).
+5. Run `upgrade-plan`, review, then `upgrade-apply --plan-sha256`. Expect `completed`, the
+   ack, Ready on R2 within 10 minutes, and the CP row `completed`.
+6. `upgrade-verify` passes. `service-apply --plan ORIGINAL` gives `ErrUpgradedInstallation`.
+7. **Rollback drill.** A second authorization to R3, built with a deliberate stage-1 failure
+   (helper exits at start). Expect `rolled_back`, R2 running again, generation equal except
+   the cgroup inode, and the journal kept.
+8. **Crash drill.** `kill -9` the apply at `swapped`, then `--recover`. Expect `rolled_back`.
+9. **Refusal drill.** Run an authorization while a machine runs (refused at the CP) and a
+   plan with a suspended checkpoint (refused `ErrUpgradeCheckpointDependency`). Nothing
+   changes.
+10. With U6: the kept stopped machine starts on R2 with its disk marker.
+11. Teardown with an upgrade-aware teardown tool (§5.3). Parent comparison is equal.
+
+Evidence follows the M5 rules: one send per payload, pinned payloads, no secrets, and
+`private/` evidence never opened by reviewers.
+
+### 5.3 Interaction with frozen REV_S3 material, and follow-ups
+
+- `REV_S3` (`3cadf7d1`) is frozen and in use by the M5 W1″–W6 sequence. Nothing here ships
+  in it or changes its behaviour: the slices land in a later release.
+- U3 leaves the fresh `service-plan` and `service-apply` paths, the `Plan` type and the
+  `service-install/` journal byte-identical. A test compares a fresh plan, intent and
+  receipt with golden bytes taken at the base commit.
+- A REV_S3 node can be an upgrade **source**: its plan and journal are v1, and the target's
+  `compat.json` supplies the facts. Its preflight digest is already v2.
+- **Frozen files are not edited.** Proposed follow-ups instead:
+  1. **r5 teardown or product uninstall** that understands `service-upgrade/` and multiple
+     releases. Frozen r4 refuses them, which is correct.
+  2. **An M5 runbook note** in a new dated file (not `m5-lab02-installed-transition.md`):
+     the product upgrade does not replace the handoff tool for the M5 proof.
+  3. **`internal/revs3frozen`** gets no change. A U2 test uses it to show that a REV_S3 CP's
+     strict readers ignore the `service_upgrade` capability. Capabilities are stored raw;
+     the test confirms it.
+  4. **`docs/operator/upgrade.md`, `known-gaps.md` and `supported-versions.md`** change only
+     after the U3 drill (U4), not in this design PR.
+
+## 6. Open human questions
+
+Items marked **[security design]** decide security properties. The others are operational.
+
+1. **[security design] CP authorization required?**
+   - Must every class (ii)–(iv) upgrade carry a CP-signed authorization (proposed)?
+   - Or does an operator-supplied maintenance-plan file suffice for beta?
+   - Is class (i) exempt (proposed: yes)?
+   - The authorization is an interlock, not a boundary against node root.
+2. **[security design] Automatic vs operator-confirmed rollback.**
+   - Proposed: automatic only before node admission reopens (stages 8–10).
+   - After that, operator-confirmed: a downgrade plan above the floor.
+   - Alternative: also roll back automatically on a failed stage 2. This needs a per-release
+     guarantee that the new agent wrote nothing the old agent refuses, which
+     `docs/operator/upgrade.md` shows is often false.
+3. **Whether a node upgrade may restart running machines.**
+   - Proposed: never. The upgrade refuses while any machine runs, and the operator drains
+     with typed stops.
+   - Alternative: the CP half issues typed stops for the operator (`--stop-running`), still
+     never the node tool.
+   - Any restart of the helper ends running microVMs (§1.4.2), so "keep them running across
+     a helper upgrade" is not available.
+   - **3b. [security design] Stopped machines across a helper or boot change (U6, U6′).**
+     May a retained stopped machine cold-boot from its disks under a new helper or after a
+     reboot, given a completed authorization? Or must operators snapshot, publish and
+     restore, or delete, before every such upgrade?
+4. **[security design] Carrying suspended machines (class iii).**
+   - Proposed: not in beta.
+   - If wanted: a new typed upgrade predecessor (carry intent) for transition admission.
+     It needs a review like G12, because it widens the reviewed `resume_retryable`-only
+     contract.
+5. **Supported skew window.**
+   - Proposed: nodes at the CP's release N or N−1, never ahead.
+   - Enforced by revoking older artifact policies, and by CP refusal of out-of-window
+     authorizations.
+   - Also: how long N−1 is allowed. This ties to support-window OPEN DECISIONS 1–3 in
+     `docs/supported-versions.md`.
+6. **Template and policy succession in mixed pools.** Keep insert-only templates, so
+   operators register new templates per release (proposed for beta)? Or design a policy
+   lineage that templates follow (changes placement authority; **[security design]**)?
+7. **[security design] Signing-key custody dependency (REL-02, D-03, D-04).**
+   - Upgrade verification is only as good as the pinned release key. Today only a disposable
+     test key exists (REL-02). Until D-04 decides custody and distribution, no upgrade can
+     be production-supported.
+   - Proposed: U1–U3 may land and be drilled with test keys, but the operator procedure (U4)
+     states this.
+   - Release-key rotation (a new pinned key that the node must accept for a later upgrade)
+     needs its own procedure. Is it in scope for beta?
+   - D-03 (product name) changes install paths, so a rename release is a reinstall, not an
+     upgrade. Confirm.
+8. **Lab reboot window.** May U5's kernel drill reboot lab02? Every M5 window forbids it. The
+   drill would need its own window after M5 W6.
+9. **Old release retention.** How many old release directories, journals and backups to keep
+   on a node (proposed: all, until an explicit prune command), and whether a prune needs a
+   CP authorization too.
