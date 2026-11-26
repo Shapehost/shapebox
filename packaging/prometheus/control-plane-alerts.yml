@@ -51,7 +51,7 @@ groups:
           component: control-plane
         annotations:
           summary: "Control-plane background loop {{ $labels.loop }} is failing"
-          description: "{{ $labels.loop }} failed {{ $value }} times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
+          description: "{{ $labels.loop }} failed {{ $value | humanize }} times in 15 minutes (every loop runs every 30 s; one transient failure does not fire)."
           runbook_url: docs/runbooks/alerts.md#agentscloudbackgroundloopfailing
 
       - alert: AgentsCloudAPIErrorRateHigh
