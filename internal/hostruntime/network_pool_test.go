@@ -243,6 +243,7 @@ func (k *poolKernel) run(_ context.Context, input, binary string, args ...string
 	}
 	return nil, fmt.Errorf("unexpected ip %s", joined)
 }
+
 // The fake keys inet tables by name (as tests index them) and every other
 // family as family/name.
 func poolKernelKey(family, name string) string {
