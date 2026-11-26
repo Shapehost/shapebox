@@ -68,6 +68,7 @@ record.
 | Gap | Evidence |
 | --- | --- |
 | Remote retention, collection and multipart cleanup are not qualified on an independent provider (P0-11): delete/list consistency, versioning and object lock are untested. Evidence is local PostgreSQL and SeaweedFS only. | [publications](publications.md), [M4 report](../reports/m4-remote-retention-gc-2026-11-17.md) |
+| Every node holding the publication credential can delete any publication object. Readers refuse overwritten or rolled-back objects, but a deletion is found only when that publication is read, and is permanent without bucket versioning. Versioning and object lock are reported (opt-in `publication_bucket_check`) but not required by default (D-05). The narrowed per-role policy is a proposal. | [bucket protection](bucket-protection.md) |
 | The control plane does not record which nodes hold which destination credentials. A reassigned collector is checked only by the identity it reports when it asks for work. | `internal/machines/publication_collection_reassign.go` |
 | `source_declared_lost` is an unverified administrator declaration. There is no product "node lost" state. | [publications](publications.md#collection-when-the-collector-node-is-lost) |
 | Restore onto a second host with the source unavailable (M4-02) has no installed or second-host acceptance. | tracker M4-02 |
