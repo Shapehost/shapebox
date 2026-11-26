@@ -4,6 +4,7 @@ package machines
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"strings"
@@ -300,5 +301,65 @@ func TestRefusedResumeRetirementHistoryBounded(t *testing.T) {
 		if _, _, e = s.RefuseCheckpointResumeRetirement(ctx, cert, refusal); e != nil {
 			t.Fatal(i, e)
 		}
+	}
+}
+
+// CKP-103 review (SEC-61/SEC-64/SEC-67): another node, or a never-enrolled
+// certificate, naming the victim's real refusal is refused before the
+// project quota lock that the victim's own node waits for, and changes
+// nothing: the retirement stays admitted, unsettled and current.
+func TestRefuseResumeRetirementRefusesForeignCertificateBeforeLocks(t *testing.T) {
+	s, db, ctx, cert, start, _ := execStoreFixture(t)
+	current, _ := warmCleanupResumeAttempt(t, s, ctx, cert, start, "foreign-refusal")
+	r, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE resume_operation_id=$1`, current.OperationID))
+	if e != nil {
+		t.Fatal(e)
+	}
+	identity := current.CheckpointResume.ResumeIdentity()
+	expected := checkpoint.Ownership{Version: 1, CheckpointID: r.ID, ManifestSHA256: r.SuspendReceipt.Manifest.SHA256(), Revision: 2, Phase: "resume_claimed", SourceExit: &r.SuspendReceipt.SourceExit, Resume: &identity}
+	if _, e = db.ExecContext(ctx, `INSERT INTO project_memberships(project_id,user_id,role) VALUES($1,'admin','owner')`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	pin := strings.Repeat("e", 64)
+	admitted, _, e := s.RetireCheckpointResume(ctx, "admin", execProject, current.MachineID, "retire-foreign", expected, strings.Repeat("d", 64), pin)
+	if e != nil {
+		t.Fatal(e)
+	}
+	q, _, e := s.PrepareCheckpointResumeRetirement(ctx, cert, r.ID, admitted.ResumeRetirementCommand.SHA256())
+	if e != nil {
+		t.Fatal(e)
+	}
+	refusal := hostruntime.CheckpointResumeRetirementRefusal{Version: 1, Command: q.Command, RequestSHA256: q.SHA256(), Reason: hostruntime.ResumeRetirementRefusedPolicy, RefusedAt: q.IssuedAt.Add(time.Millisecond)}
+	before := retirementHolds(ctx, t, db, current.MachineID, r.ID)
+	other := crossNodeCert(t, db, ctx)
+	hold, e := db.BeginTx(ctx, nil)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer hold.Rollback()
+	if _, e = hold.ExecContext(ctx, `SELECT pool FROM project_quotas WHERE project_id=$1 FOR UPDATE`, execProject); e != nil {
+		t.Fatal(e)
+	}
+	requireRefusedBeforeLock(t, ctx, "the project quota lock", cert, other, map[string]func(context.Context, *x509.Certificate) error{
+		"resume-retirement-refuse": func(c context.Context, x *x509.Certificate) error {
+			_, _, e := s.RefuseCheckpointResumeRetirement(c, x, refusal)
+			return e
+		},
+	})
+	hold.Rollback()
+	view, e := scanCheckpoint(db.QueryRowContext(ctx, `SELECT `+checkpointColumns+` FROM machine_checkpoints WHERE id=$1`, r.ID))
+	if e != nil || view.State != "resume_retiring" || view.ResumeRetirementCommand == nil || view.ResumeRetirementCommand.SHA256() != q.Command.SHA256() {
+		t.Fatal("a foreign certificate settled the retirement", view.State, e)
+	}
+	var settled bool
+	if e = db.QueryRowContext(ctx, `SELECT refusal IS NOT NULL FROM checkpoint_resume_retirements WHERE operation_id=$1`, q.Command.OperationID).Scan(&settled); e != nil || settled {
+		t.Fatal("refusal recorded for a foreign certificate", e)
+	}
+	if after := retirementHolds(ctx, t, db, current.MachineID, r.ID); after != before {
+		t.Fatal("foreign refusal changed holds")
+	}
+	// The victim's own node still settles it.
+	if v, _, e := s.RefuseCheckpointResumeRetirement(ctx, cert, refusal); e != nil || v.State != "resuming" {
+		t.Fatal("own node settlement", e)
 	}
 }

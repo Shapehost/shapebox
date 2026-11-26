@@ -38,6 +38,18 @@ func readRetirementRefusal(workspace string, c CheckpointResumeRetirementCommand
 	if decode(raw, &r) != nil || !r.ValidFor(c) || r.Command.OperationID != c.OperationID {
 		return nil, ErrProfileConflict
 	}
+	// A refusal read back is replayed, reported by lookup and settled on only
+	// once its name is durable: the writer's no-replace rename is durable only
+	// after the family directory fsync, which a crash or a failed fsync may
+	// have skipped (as retirementWriteExactFrom does for a replayed record).
+	fd, e := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		return nil, e
+	}
+	defer unix.Close(fd)
+	if e = durableSyncDir(fd, "replay:"+resumeRetirementRefusalFamily); e != nil {
+		return nil, e
+	}
 	return &r, nil
 }
 

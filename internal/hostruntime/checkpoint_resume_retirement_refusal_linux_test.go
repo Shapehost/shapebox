@@ -303,3 +303,83 @@ func TestRetirementRefusalActiveSession(t *testing.T) {
 		t.Fatal("refusal record mode")
 	}
 }
+
+// CKP-103 review: a refusal read back from disk (a preparation replay or a
+// lookup) is acted on only after its family directory is fsynced, because the
+// writer's publish rename may have outlived its process without that fsync.
+// A failed fsync is an error, never a refusal or a found lookup.
+func TestRetirementRefusalReplaySyncsDirectory(t *testing.T) {
+	f, c := claimedRetirementFleetFixture(t)
+	bad := refusedCommand(t, c, ResumeRetirementRefusedPolicy)
+	var refused *CheckpointResumeRetirementRefusedError
+	if _, _, e := refusalPrepare(f, bad, 2*time.Minute, nil); !errors.As(e, &refused) || refused.Refusal.Replayed() {
+		t.Fatalf("fresh refusal: %v", e)
+	}
+	label := "replay:" + resumeRetirementRefusalFamily
+	synced, failing := 0, false
+	injected := errors.New("injected EIO")
+	durableHook = func(op durableOp) error {
+		if op.Kind != "dirfsync" || op.Label != label {
+			return nil
+		}
+		if !op.Done {
+			synced++
+			return nil
+		}
+		if failing {
+			return injected
+		}
+		return nil
+	}
+	defer func() { durableHook = nil }()
+	if _, _, e := refusalPrepare(f, bad, 2*time.Minute, nil); !errors.As(e, &refused) || !refused.Refusal.Replayed() || synced != 1 {
+		t.Fatalf("replay: synced=%d %v", synced, e)
+	}
+	if _, ok, e := f.LookupCheckpointResumeRetirementRefusal(context.Background(), bad); e != nil || !ok || synced != 2 {
+		t.Fatalf("lookup: synced=%d found=%v %v", synced, ok, e)
+	}
+	failing = true
+	if _, _, e := refusalPrepare(f, bad, 2*time.Minute, nil); errors.As(e, &refused) || !errors.Is(e, injected) {
+		t.Fatalf("replay after a failed directory fsync: %v", e)
+	}
+	if _, ok, e := f.LookupCheckpointResumeRetirementRefusal(context.Background(), bad); ok || !errors.Is(e, injected) {
+		t.Fatalf("lookup after a failed directory fsync: found=%v %v", ok, e)
+	}
+}
+
+// CKP-103 review: a tombstone under the command's operation name that is not
+// a refusal of exactly that command is a conflict, never a replay, a found
+// lookup or an execution of the command.
+func TestRetirementRefusalTombstoneOfAnotherCommandConflicts(t *testing.T) {
+	f, c := claimedRetirementFleetFixture(t)
+	bad := refusedCommand(t, c, ResumeRetirementRefusedPolicy)
+	// A refusal of another command filed under bad's operation name.
+	other := refusedCommand(t, c, ResumeRetirementRefusedOwnership)
+	other.OperationID = bad.OperationID
+	if !other.Valid() || other.SHA256() == bad.SHA256() {
+		t.Fatal("other command fixture")
+	}
+	now := time.Now().UTC()
+	q := CheckpointResumeRetirementPreparationRequest{Version: 1, Command: other, IssuedAt: now, ExpiresAt: now.Add(time.Minute)}
+	r := CheckpointResumeRetirementRefusal{Version: 1, Command: other, RequestSHA256: q.SHA256(), Reason: ResumeRetirementRefusedOwnership, RefusedAt: now}
+	root, e := unix.Open(filepath.Join(f.dir, c.Resume.Manifest.Source.DiskOwnerOperationID), unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
+	if e != nil {
+		t.Fatal(e)
+	}
+	defer unix.Close(root)
+	fd, e := retirementEnsureDirectory(root, resumeRetirementRefusalFamily)
+	if e != nil {
+		t.Fatal(e)
+	}
+	unix.Close(fd)
+	if e = retirementWriteExactFrom(root, resumeRetirementRefusalFamily, bad.OperationID+".json", r, resumeRetirementRefusalFamily); e != nil {
+		t.Fatal(e)
+	}
+	var refused *CheckpointResumeRetirementRefusedError
+	if _, _, e = refusalPrepare(f, bad, 2*time.Minute, nil); errors.As(e, &refused) || !errors.Is(e, ErrProfileConflict) {
+		t.Fatalf("substituted tombstone replayed: %v", e)
+	}
+	if _, ok, e := f.LookupCheckpointResumeRetirementRefusal(context.Background(), bad); ok || !errors.Is(e, ErrProfileConflict) {
+		t.Fatalf("substituted tombstone found: %v %v", ok, e)
+	}
+}

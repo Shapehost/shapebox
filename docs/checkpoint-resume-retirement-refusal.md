@@ -62,7 +62,7 @@ The refusal follows the receipt pattern of #654, #656 and #658:
 
 - **Stamp.** The deadline is decided once, by `receiptCompletionTime`, before the receipt. No check follows the stamp.
 - **Location.** The receipt is `checkpoint-resume-retirement-refusals/<retirement operation>.json`. The file is root-owned and 0600; the directory is 0700. It is published by a no-replace rename from staging in the same directory, and fsynced.
-- **Tombstone.** It is read before any other check of a later preparation of the same command. A refused command stays refused, even if the policy later names its digests. Execution also refuses a command that has a refusal, before it drops the retained source or writes the intent.
+- **Tombstone.** It is read before any other check of a later preparation of the same command. A refused command stays refused, even if the policy later names its digests. Execution also refuses a command that has a refusal, before it drops the retained source or writes the intent. A refusal read back from disk is replayed or reported by lookup only after its directory is fsynced again, because the writer's rename may have outlived a failed or skipped directory fsync.
 - **Replay marker.** A replay is returned with `ExecutedReceipt.ExistingResultSHA256`. Only the executor sets it, from its own disk, and it never crosses the wire.
 - **Handler.**
   - The entry check is unchanged.
@@ -141,6 +141,8 @@ An older control plane cannot start against the upgraded database.
 ## Remainder (CKP-103 partial)
 
 - **A retirement with an execution row.** If execution authority was granted and the helper then refuses permanently before any intent, the retirement still has no exit. This is fail-closed and the copy is still held.
+
+  The tombstone makes this case permanent. Before this change, such a retirement could still complete if the refusing condition went away: the operator restores the policy, or the helper restart drops a stray session. Now the helper's refusal tombstone refuses every later preparation of that command, so only the r4 teardown is left. Reaching this case needs execution authority to be granted, the execution not to run inside that preparation session, and a typed mismatch to appear before the next preparation. The review of #674 judged this rare and fail-closed, and recorded it here.
 
   Helper locking would make a refusal safe here too: a refusal holds the manager lock that every session holds, and a tombstoned command cannot get a new session. Allowing it, however, means trusting helper lock discipline over the control plane's own "never granted" fact, so it is left to a decision.
 - **Permanent preparation failures that are not typed.** These include a missing or unaudited policy, a mismatch of the version 2 provenance capture, a compatibility change, and network residue. They still need the r4 teardown.
