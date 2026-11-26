@@ -139,6 +139,9 @@ type Client struct {
 	lifecyclePriorityCursor string
 	runtimeAuthorizedStop   RuntimeAuthorizedStop
 	runtimeLookup           RuntimeLookup
+	// vmmExits remembers each operation's last dead-VMM report (INS-40),
+	// guarded by lifecycleMu; it only suppresses repeats.
+	vmmExits map[string]vmmExitAttempt
 	runtimeDelete           RuntimeDelete
 	runtimeStart            RuntimeStart
 	runtimeInspect          RuntimeOperation
