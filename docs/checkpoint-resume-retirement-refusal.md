@@ -112,7 +112,7 @@ The claimed resume operation, the machine, the reservations and the attempt row 
 - keeps refused rows immutable;
 - refuses a refusal beside an execution row, in its trigger.
 
-Upgrade changes no existing row. The current view (`checkpointColumns`), the resume replay, the disposal-reference reads and the reboot busy queries all ignore refused rows.
+Upgrade changes no existing row. The current view (`checkpointColumns`), the machine list (`Store.List`), the resume replay, the disposal-reference reads and the reboot busy queries all ignore refused rows.
 
 ## Interaction with existing paths
 

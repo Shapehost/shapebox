@@ -145,6 +145,24 @@ func TestRefusedResumeRetirementSettlesBackToResuming(t *testing.T) {
 	if after := retirementHolds(ctx, t, db, current.MachineID, r.ID); after != before {
 		t.Fatal("admission changed holds")
 	}
+	// The machine list resolves the current attempt's retirement while a
+	// refused and an admitted retirement of that attempt coexist.
+	listed, e := s.List(ctx, "operator", execProject)
+	if e != nil {
+		t.Fatal("machine list with refused history", e)
+	}
+	found := false
+	for _, machine := range listed {
+		if machine.ID == current.MachineID {
+			found = true
+			if machine.LifecycleOperationID != corrected.ResumeRetirementCommand.OperationID {
+				t.Fatal("list names the refused retirement", machine.LifecycleOperationID)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("machine missing from list")
+	}
 	q2, _, e := s.PrepareCheckpointResumeRetirement(ctx, cert, r.ID, corrected.ResumeRetirementCommand.SHA256())
 	if e != nil {
 		t.Fatal(e)
