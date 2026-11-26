@@ -22,15 +22,22 @@ What it costs, in short:
 - **The whole fleet is out of service for the window.** No rolling path
   exists. A node pins exactly one CA (`internal/nodeclient/rotation.go:109-113`,
   `internal/nodeclient/client.go:710-713`), and only the active CA issues
-  (`cmd/control-plane/main.go:135`). So no node can work under the old CA and
-  the new CA at the same time. Every workload must leave every node before
-  the switch, and capacity only comes back as hosts are re-enrolled.
+  (`cmd/control-plane/main.go:135`), and enrollment, rotation and recovery all
+  return that one CA as `ca_pem` (`internal/enrollment/store.go:55-77`). So no
+  node can work under the old CA and the new CA at the same time. A host cannot
+  be enrolled under the new CA before the switch: the old CA's `ca_pem` fails
+  the new pin. A node on the old CA cannot rotate after it. Every workload must
+  leave every node before the switch, so capacity reaches zero at the switch.
+  The least disruptive order with the current code is the one on this page:
+  take nodes out one by one as late as the deadline allows, switch once, and
+  bring hosts back one by one. Capacity only comes back as hosts are
+  re-enrolled.
 - **RAM state is lost everywhere.** RAM checkpoints never move
   ([cordon](../operator/nodes.md#cordon)). Disks survive only if you publish
   them first ([§3.2](#32-evacuate-or-accept-the-loss)).
 - **Every node gets a new node ID.** There is no un-revoke.
 
-Base: `codex/network-retention-integration` at `cca7b438`. Every `path:line`
+Base: `codex/network-retention-integration` at `2d6de15a`. Every `path:line`
 citation is against that commit.
 
 ## Contents
@@ -150,7 +157,7 @@ chown -R agents-cloud-cp:agents-cloud-cp NEW_DIR
 It writes `ca.pem` and `ca-key.pem` (mode `0600`) into a new `0700` directory
 (`cmd/vmctl/nodeca.go:16-30`). The control plane reads the key with
 `config.ReadSecret`, which requires the file to be owned by its effective user
-(`internal/config/config.go:213-217`), hence the `chown`. The new CA is valid
+(`internal/config/config.go:222-225`), hence the `chown`. The new CA is valid
 one year **from now** (`internal/nodepki/pki.go:108`), so creating it days
 early costs those days.
 
@@ -186,7 +193,7 @@ Write the post-switch configuration next to the current one, for example
 
 `node_ca_verify_cert_files` (OPS-05 K2a) holds at most one CA certificate,
 as a clean absolute path, separate from every other configured file, and needs
-a configured issuer (`internal/config/config.go:54`, `:148-163`). Startup
+a configured issuer (`internal/config/config.go:57`, `:154-168`). Startup
 refuses a verify-only CA that is the active CA or has its key, or has the
 execution key, and a non-CA certificate (`internal/nodepki/trust.go:57-58`,
 `cmd/control-plane/node_ca_trust.go:42-51`, `cmd/control-plane/main.go:144-145`).
@@ -335,7 +342,7 @@ recorded, for each one that has not, that you accept what happens to it below.
 
    A refused verify-only CA stops startup with `invalid verify-only node CA
    certificate` or a configuration error (`cmd/control-plane/node_ca_trust.go:19`,
-   `internal/config/config.go:149-160`). A restored installation that fails
+   `internal/config/config.go:156-165`). A restored installation that fails
    its key check stops with `restored installation keys are missing, …`
    (`cmd/control-plane/main.go:427-428`). In either case, put
    `CONFIG.pre-ops36` back and restart ([§8](#8-abort-and-rollback-points-what-is-irreversible)).
@@ -464,8 +471,13 @@ plan instead of installing (`internal/serviceinstall/apply.go:151-152`).
 `/run/agents-cloud-helper` must be absent after the helper stopped. If it is
 still there, inspect it before you go on. The archive holds the revoked
 node's private key. Destroy it by your custody rules once [§5.4](#54-verify-the-host)
-has passed. **Check:** `systemctl status agents-cloud-node.service` reports
-the unit as not found.
+has passed. **Check:** `systemctl show -p LoadState,ActiveState` for
+`agents-cloud-node.service`, `agents-cloud-helper.service` and, with managed
+forwarding, `agents-cloud-network.service` prints `LoadState=not-found` and
+`ActiveState=inactive` for each. `service-apply` refuses a unit that is still
+loaded (`internal/serviceinstall/apply.go:173-178`, `:186-193`); it does not
+check that a not-found unit is inactive, which is why the network unit must be
+stopped first.
 
 The runtime workspace (the smoke profile's workspace) is not an installer
 path, and this step leaves it alone. With a smoke profile, `service-apply`
@@ -473,6 +485,28 @@ refuses a workspace that is not drained, or that still has a suspended RAM
 checkpoint (`internal/serviceinstall/upgrade_preflight.go:20-25`,
 `internal/serviceinstall/apply.go:197`). That refusal means [§3](#3-per-node-before-the-switch)
 missed something on this host. Do not work around it.
+
+What the new helper does with the old identity's records in a drained
+workspace. This is read from the source and not yet observed on a host (the
+[drill](#lab-drill-checklist) checks it):
+
+- Nothing in the installer, the teardown above or enrollment binds the
+  workspace to a node ID. `service-apply` checks only that it is drained
+  (`internal/serviceinstall/upgrade_preflight_linux.go:15-28`).
+- The helper opens the workspace without a node ID
+  (`internal/hostruntime/fleet.go:80-144`). It binds the workspace to the
+  exact smoke profile in `runtime-base-profile.json`
+  (`internal/hostruntime/workspace_profile.go:23-28`). So **re-install with the
+  same smoke profile**. A changed profile is refused at helper start with
+  `smoke profile conflict`. To change the profile, archive the drained
+  workspace as well; this page does not cover that.
+- The node ID check is per request, against the new runtime trust's `node_id`
+  (for example `internal/localhelper/publication_restore_server.go:34`). The
+  old identity's terminal records are keyed by operation IDs that only the old
+  node's commands name, so no command to the new node selects them.
+- They still count toward the fleet directory's bound of 2,048 entries, above
+  which the helper refuses to open the fleet with `smoke recovery required`
+  (`internal/hostruntime/fleet.go:152-156`, `internal/hostruntime/journal.go:17`).
 
 ### 5.2 New ticket, new inputs with the new `ca.pem`
 
@@ -642,9 +676,9 @@ B0 only to roll the database back, and only before any new node has enrolled.
 - **Control plane.** The CA gauges and alerts (K0, #696) and
   `node_ca_verify_cert_files` (K2a, #700) exist only from the release after
   `REV_S3`. A `REV_S3` control plane decodes its configuration strictly
-  (`internal/config/config.go:79`; line 72 at `3cadf7d1`), so it refuses to start with that field.
+  (`internal/config/config.go:82`; line 72 at `3cadf7d1`), so it refuses to start with that field.
   On a `REV_S3` control plane, either upgrade it first
-  ([upgrade](../operator/upgrade.md#control-plane); migration 0076 applies) or
+  ([upgrade](../operator/upgrade.md#control-plane); migrations 0069 to 0076 apply at its first start) or
   switch without a verify-only CA. In the second case, every node still
   enrolled at the switch fails mutual TLS at once, with no window, so
   [§3](#3-per-node-before-the-switch) must be complete. Watch the date with
@@ -678,13 +712,16 @@ digest, journal ranges, and the metrics named on this page.
 - [ ] [§1](#1-when-to-start): the alert path, by a CA made with a short lifetime
       in a fixture, or by `promtool` against recorded series. Record the
       `openssl` date.
+- [ ] [§2.2](#22-freeze-enrollment): an unredeemed ticket cancelled, and no
+      enrollment until the switch.
 - [ ] [§2.3](#23-back-up-before-anything-changes-b0): B0 verified, copied out of
       the retention root, and `verify-key-bundle` passes.
 - [ ] [§2.4](#24-create-the-new-ca): both hashes recorded. The control plane
       reads the new key after the `chown`.
 - [ ] [§3](#3-per-node-before-the-switch) for each node: the plan before and
       after, every typed command, the publication's accepted completion, an
-      empty plan before revocation, and the revocation evidence on the host.
+      empty plan before revocation, the snapshot list with the deleted rows
+      still listed as `deleted`, and the revocation evidence on the host.
       `agents_cloud_storage_holds_revoked_node_disk_mib` stays 0.
 - [ ] Measure the time [§3](#3-per-node-before-the-switch) takes per node, and
       per machine for evacuation.
@@ -700,16 +737,24 @@ digest, journal ranges, and the metrics named on this page.
 - [ ] B1: new bundle exported, `verify-key-bundle` passes, and the manifest
       names the new CA.
 - [ ] [§5.1](#51-tear-the-old-installation-down): forwarding rollback output
-      on the same boot, the archive listing, and the unit not found. Find out
-      whether a drained runtime workspace and helper records left from the old
-      identity are accepted by the new helper, or must be archived too. This
-      page does not know.
+      on the same boot, `agents-cloud-network.service` inactive before the
+      archive, the archive listing, and the units not found. After the new
+      helper starts, `agents-cloud-network.service` is `active (exited)` from
+      the **new** unit and forwarding is prepared again.
+- [ ] The old identity's records: confirm what §5.1 reads from the source.
+      With the same smoke profile, the new helper opens the drained workspace
+      and serves the new node ID; the old records stay as inert history.
+      Record the fleet directory's entry count, what the new agent reports
+      about the old records, and how the control plane treats that report.
+      Also a **negative** run with a changed smoke profile: record the
+      `smoke profile conflict` refusal.
 - [ ] [§5.3](#53-plan-check-the-plan-apply): the plan hash check. Also a
       **negative** run, with a plan that carries the old CA after the switch.
       Record the `node issuer pin mismatch` and the state that the redeemed
       ticket leaves behind.
 - [ ] [§5.4](#54-verify-the-host): the pin, `issuer_sha256`, a rotation one hour
-      later, qualification Ready.
+      later, qualification Ready, and the capacity spec and maintenance mode
+      set again for the new ID.
 - [ ] [§5.5](#55-restore-evacuated-machines): restore of the evacuated
       publication on a new node, and a tombstone reassigned from a revoked
       collector.
