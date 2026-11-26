@@ -3,6 +3,7 @@ package cprecovery
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -99,7 +100,9 @@ func TestClientMajorPreflight(t *testing.T) {
 		t.Fatal("matching tools", err)
 	}
 
-	// The scheduled job refuses at its restore check and keeps no entry.
+	// The scheduled job refuses at its restore check and keeps no verified
+	// entry; the typed reason reaches status.json and the failure gauge that
+	// the backup alerts read.
 	root := privateDir(t)
 	var log bytes.Buffer
 	st, err := ScheduleRun{Config: ScheduleConfig{Version: 1, ServerConfig: serverConfig, BackupRoot: root, PostgresBin: toolDir(t, pgBin, "", newer), VerifyDatabaseURLFile: verifyURL,
@@ -107,6 +110,16 @@ func TestClientMajorPreflight(t *testing.T) {
 	want := fmt.Sprintf("restore_check: pg_restore %s (major %d) does not match the target server %s (major %d); use PostgreSQL %d client tools", newer, major+1, serverText, major, major)
 	if err == nil || st.Success || st.FailedStage != "verify_restore" || st.Reason != want {
 		t.Fatalf("schedule with other-major pg_restore: %v %q", err, st.Reason)
+	}
+	var saved ScheduleStatus
+	if raw, e := os.ReadFile(filepath.Join(root, statusFile)); e != nil || json.Unmarshal(raw, &saved) != nil || saved.Success || saved.FailedStage != "verify_restore" || saved.Reason != want {
+		t.Fatalf("status.json does not carry the refusal: %v %+v", e, saved)
+	}
+	if st.Retention.Verified != 0 {
+		t.Fatal("refused scheduled run left a verified entry", st.Retention)
+	}
+	if text, e := BackupTextfile(st); e != nil || !bytes.Contains(text, []byte("\nagents_cloud_backup_last_run_success 0\n")) {
+		t.Fatalf("failure gauge not 0: %v\n%s", e, text)
 	}
 	if scratchDatabases(t, admin) != before {
 		t.Fatal("scheduled refusal created a scratch database")
