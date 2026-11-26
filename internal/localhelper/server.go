@@ -6,7 +6,6 @@ import (
 	"errors"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/installer"
-	"github.com/ccycv/agents-cloud/internal/telemetry"
 	"net"
 	"net/http"
 	"os"
