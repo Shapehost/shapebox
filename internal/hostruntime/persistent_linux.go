@@ -95,6 +95,10 @@ type persistentSession struct {
 	processExited                                  bool
 	processWaitErr                                 error
 	forceSignalRequested                           bool
+	// exitRequested is set once the helper has asked the guest to shut
+	// down; exitClass is the last reported VMM exit class (INS-04).
+	exitRequested bool
+	exitClass     string
 	// checkpointExit is the exact runtime identity CheckpointExit proved gone.
 	checkpointExit *checkpoint.RuntimeIdentity
 }
@@ -442,8 +446,12 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	}
 	poll := []unix.PollFd{{Fd: int32(s.pidfd), Events: unix.POLLIN}}
 	n, e := unix.Poll(poll, 0)
-	if e != nil || n != 0 {
+	if e != nil {
 		return s.evidence, ErrRecoveryRequired
+	}
+	if n != 0 {
+		// A readable pidfd is an exited owner: classify it, still fail closed.
+		return s.evidence, s.vmmExitError()
 	}
 	instance, e := s.client.Inspect(ctx)
 	if e != nil || instance.State != "Running" || instance.VMMVersion != "1.16.0" {
@@ -456,8 +464,10 @@ func (s *persistentSession) Inspect(ctx context.Context) (Evidence, error) {
 	if s.serial.over() {
 		return s.evidence, errors.New("serial output bound exceeded")
 	}
-	if n, e = unix.Poll(poll, 0); e != nil || n != 0 {
+	if n, e = unix.Poll(poll, 0); e != nil {
 		return s.evidence, ErrRecoveryRequired
+	} else if n != 0 {
+		return s.evidence, s.vmmExitError()
 	}
 	return s.evidence, nil
 }
@@ -485,6 +495,10 @@ func (s *persistentSession) stopOwnedProcess() error {
 				}
 			}
 		}
+	}
+	if s.processExited {
+		// The owner is reaped and its leaf still exists: record why it ended.
+		s.vmmExit()
 	}
 	if s.pidfd >= 0 {
 		unix.Close(s.pidfd)

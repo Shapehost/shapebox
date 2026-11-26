@@ -10,6 +10,7 @@ import (
 )
 
 const nodeMemoryCgroup = "/system.slice/agents-cloud-node.service"
+const helperMemoryCgroup = "/system.slice/agents-cloud-helper.service"
 
 func boundedMemoryRead(path string) ([]byte, error) {
 	f, e := readRegular(path, 65536)
@@ -240,4 +241,57 @@ func verifyMemoryCredentials(b []byte) error {
 		return errors.New("missing node process credentials")
 	}
 	return nil
+}
+
+// verifyHelperMemoryValues checks one systemctl show of the helper unit and
+// the kernel's effective helper cgroup limit (INS-04). Only the main
+// process is pinned: the helper moves itself into its supervisor leaf.
+func verifyHelperMemoryValues(b []byte, pid int, limit uint64, read func(string) ([]byte, error)) error {
+	if len(b) > 4096 {
+		return errors.New("oversized helper memory properties")
+	}
+	m := map[string]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, ok := strings.Cut(line, "=")
+		if !ok {
+			return errors.New("invalid helper memory properties")
+		}
+		if _, ok = m[k]; ok {
+			return errors.New("duplicate helper memory properties")
+		}
+		switch k {
+		case "MainPID", "ControlGroup", "MemoryMax", "OOMPolicy":
+		default:
+			return errors.New("unknown helper memory property")
+		}
+		m[k] = v
+	}
+	if len(m) != 4 || pid <= 0 || m["MainPID"] != strconv.Itoa(pid) || m["ControlGroup"] != helperMemoryCgroup || m["MemoryMax"] != strconv.FormatUint(limit, 10) || m["OOMPolicy"] != "continue" {
+		return errors.New("helper unit memory policy mismatch")
+	}
+	got, e := read("/sys/fs/cgroup" + helperMemoryCgroup + "/memory.max")
+	if e != nil {
+		return e
+	}
+	if strings.TrimSpace(string(got)) != strconv.FormatUint(limit, 10) {
+		return errors.New("helper effective memory policy mismatch")
+	}
+	return nil
+}
+
+// verifyHelperMemory is the read-only helper counterpart of verifyNodeMemory
+// for the explicit helper_memory_limit opt-in; it never adjusts the unit.
+func verifyHelperMemory(ctx context.Context, p Plan, pid int) error {
+	limit, ok := helperMemoryLimit(p)
+	if !ok {
+		return nil
+	}
+	if e := memoryKernelBoundary(); e != nil {
+		return e
+	}
+	b, e := command(ctx, "/usr/bin/systemctl", "show", helperUnitName, "--no-pager", "--property=MainPID,ControlGroup,MemoryMax,OOMPolicy")
+	if e != nil {
+		return e
+	}
+	return verifyHelperMemoryValues(b, pid, limit, boundedMemoryRead)
 }

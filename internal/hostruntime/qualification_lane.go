@@ -150,6 +150,9 @@ func (f *PersistentFleet) qualificationResourceCapacity(memoryMiB, diskMiB int64
 		memoryMiB += f.qualification.reserve.MemoryMiB
 		diskMiB += f.qualification.reserve.DiskMiB
 	}
+	if e := f.ancestorCapacity(memoryMiB); e != nil {
+		return e
+	}
 	check := fleetHostResourceCapacity
 	if f.qualification != nil && f.qualification.capacity != nil {
 		check = func(workspace string, memoryMiB, diskMiB int64) error {

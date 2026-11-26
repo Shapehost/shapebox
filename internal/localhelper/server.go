@@ -49,6 +49,8 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 	if err != nil {
 		return err
 	}
+	// INS-04: every classified VMM exit reaches the service journal.
+	hostruntime.SetVMMExitReporter(logVMMExit)
 	var runtime *runtimeHandler
 	var smoke smokeOperation
 	var generation generationOperation
@@ -89,6 +91,13 @@ func Serve(ctx context.Context, c Config) (resultErr error) {
 					return e
 				}
 				defer func() { resultErr = errors.Join(resultErr, manager.Close()) }()
+				// INS-04: admission leaves the policy's helper and node
+				// reservations free in the ancestor cgroups it re-reads.
+				if c.ResourcePolicy != nil {
+					if e = manager.ReserveAncestorMemory(c.ResourcePolicy.Host.HelperReserveBytes, c.ResourcePolicy.Host.NodeReserveBytes); e != nil {
+						return e
+					}
+				}
 				if c.OrdinaryResumeRecoveryPolicy != nil {
 					if e = manager.ConfigureOrdinaryResumeRecoveryPolicy(*c.OrdinaryResumeRecoveryPolicy); e != nil {
 						return e
