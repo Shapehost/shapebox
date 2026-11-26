@@ -278,3 +278,22 @@ func openKeyBundle(path, wrappingKeyPath string, want KeyIdentity) (keyMaterial,
 	}
 	return m, h, nil
 }
+
+// VerifyKeyBundle proves, inside custody, that a wrapped bundle opens under
+// its wrapping key and holds exactly the keys a backup records. It installs
+// and writes nothing. A fenced restore no longer opens the bundle, so this is
+// how a drill shows the bundle could still serve a takeover (OPS-05 K1).
+func VerifyKeyBundle(backup, bundle, wrappingKey string) (KeyIdentity, error) {
+	v, err := VerifyBackup(backup)
+	if err != nil {
+		return KeyIdentity{}, err
+	}
+	if v.Manifest.Keys.empty() {
+		return KeyIdentity{}, refuse("keys", "backup records no authority keys")
+	}
+	_, h, err := openKeyBundle(bundle, wrappingKey, v.Manifest.Keys)
+	if err != nil {
+		return KeyIdentity{}, refuse("keys", err.Error())
+	}
+	return h.Keys, nil
+}
