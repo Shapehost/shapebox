@@ -27,6 +27,10 @@ var ErrNotFound = errors.New("resource not found")
 var ErrBootstrapUnavailable = errors.New("bootstrap unavailable")
 var ErrBusy = errors.New("authentication capacity exhausted")
 
+// ErrAuthenticationStrength refuses a login whose authentication method or
+// strength the configured authentication_policy does not accept (INS-02).
+var ErrAuthenticationStrength = errors.New("authentication strength insufficient")
+
 const sessionLifetime = 12 * time.Hour
 const bootstrapLock int64 = 4703805602101185877
 const passwordPrefix = "$argon2id$v=19$m=19456,t=2,p=1$"
@@ -211,6 +215,13 @@ func (s *Service) IssueBootstrap(ctx context.Context, raw string, ttl time.Durat
 	return tx.Commit()
 }
 func (s *Service) newSession(ctx context.Context, tx *sql.Tx, user User) (LoginResult, error) {
+	return s.newSessionAt(ctx, tx, user, time.Time{})
+}
+
+// newSessionAt records authenticatedAt (never later than now) as the session's
+// created_at, which max_auth_age step-up compares against. The zero time keeps
+// created_at at the database clock, as for every session before INS-02.
+func (s *Service) newSessionAt(ctx context.Context, tx *sql.Tx, user User, authenticatedAt time.Time) (LoginResult, error) {
 	token, err := GenerateToken()
 	if err != nil {
 		return LoginResult{}, err
@@ -228,6 +239,10 @@ func (s *Service) newSession(ctx context.Context, tx *sql.Tx, user User) (LoginR
 	// Keep at most nine existing sessions, then insert the newest tenth.
 	if _, err = tx.ExecContext(ctx, `DELETE FROM auth_sessions WHERE id IN (SELECT id FROM auth_sessions WHERE user_id=$1 ORDER BY created_at DESC,id DESC OFFSET 9)`, user.ID); err != nil {
 		return LoginResult{}, err
+	}
+	if !authenticatedAt.IsZero() {
+		err = tx.QueryRowContext(ctx, "INSERT INTO auth_sessions(id,user_id,token_hash,expires_at,created_at) VALUES($1,$2,$3,clock_timestamp()+($4*interval '1 second'),LEAST(clock_timestamp(),$5::timestamptz)) RETURNING expires_at", id, user.ID, hash, int64(sessionLifetime/time.Second), authenticatedAt.UTC()).Scan(&result.ExpiresAt)
+		return result, err
 	}
 	err = tx.QueryRowContext(ctx, "INSERT INTO auth_sessions(id,user_id,token_hash,expires_at) VALUES($1,$2,$3,clock_timestamp()+($4*interval '1 second')) RETURNING expires_at", id, user.ID, hash, int64(sessionLifetime/time.Second)).Scan(&result.ExpiresAt)
 	return result, err
@@ -303,6 +318,18 @@ func (s *Service) RedeemBootstrap(ctx context.Context, token, email, password, p
 	return result, nil
 }
 func (s *Service) Login(ctx context.Context, email, password string) (LoginResult, error) {
+	return s.LoginWith(ctx, email, password, PasswordLoginOptions{})
+}
+
+// PasswordLoginOptions carry the authentication_policy decision for local
+// password login. The zero value is the unrestricted login of Login.
+type PasswordLoginOptions struct {
+	// RefusePlatformAdmin refuses, after the password is verified, a login
+	// whose account is a platform administrator (ErrAuthenticationStrength).
+	RefusePlatformAdmin bool
+}
+
+func (s *Service) LoginWith(ctx context.Context, email, password string, o PasswordLoginOptions) (LoginResult, error) {
 	address, ok := emailAddress(email)
 	if !ok || len(password) > 1024 || !utf8.ValidString(password) {
 		return LoginResult{}, ErrUnauthorized
@@ -343,6 +370,9 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 	if current != encoded {
 		return LoginResult{}, ErrUnauthorized
 	}
+	if o.RefusePlatformAdmin && user.PlatformAdmin {
+		return LoginResult{}, ErrAuthenticationStrength
+	}
 	result, err := s.newSession(ctx, tx, user)
 	if err != nil {
 		return LoginResult{}, err
@@ -363,6 +393,21 @@ func (s *Service) Authenticate(ctx context.Context, raw string) (Principal, erro
 		return Principal{}, ErrUnauthorized
 	}
 	return p, err
+}
+
+// FreshSession reports whether the live session's authentication time
+// (created_at) lies within maxAge of the database clock. It backs the optional
+// max_auth_age step-up for sensitive actions.
+func (s *Service) FreshSession(ctx context.Context, sessionID string, maxAge time.Duration) (bool, error) {
+	if sessionID == "" || maxAge <= 0 {
+		return false, ErrUnauthorized
+	}
+	var fresh bool
+	err := s.db.QueryRowContext(ctx, `SELECT created_at>clock_timestamp()-make_interval(secs=>$2::bigint) FROM auth_sessions WHERE id=$1 AND revoked_at IS NULL AND expires_at>clock_timestamp()`, sessionID, int64(maxAge/time.Second)).Scan(&fresh)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, ErrUnauthorized
+	}
+	return fresh, err
 }
 func (s *Service) Logout(ctx context.Context, raw string) error {
 	hash, err := tokenHash("session", raw)

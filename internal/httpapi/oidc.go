@@ -21,7 +21,7 @@ const oidcBrowserCookie = "__Host-agents-cloud-oidc"
 
 type oidcProvider interface {
 	AuthURL(state, nonce, verifier string) string
-	VerifyCode(context.Context, string, string, string) (string, error)
+	VerifyIdentity(context.Context, string, string, string) (oidclogin.Identity, error)
 }
 
 type oidcLogin struct {
@@ -45,8 +45,12 @@ func configureOIDC(c config.Config) (*oidcLogin, error) {
 	settings := *c.OIDC
 	sum := sha256.Sum256([]byte(settings.Issuer + "\x00" + settings.ClientID + "\x00" + c.ExternalOrigin + "/v1/oidc/callback"))
 	login := &oidcLogin{config: settings, key: hex.EncodeToString(sum[:])}
+	options := oidclogin.Options{}
+	if c.AuthenticationPolicy != nil {
+		options.MaxAgeSeconds = c.AuthenticationPolicy.MaxAuthAgeSeconds
+	}
 	login.load = func(ctx context.Context) (oidcProvider, error) {
-		return oidclogin.New(ctx, settings, c.ExternalOrigin, secret)
+		return oidclogin.NewWithOptions(ctx, settings, c.ExternalOrigin, secret, options)
 	}
 	return login, nil
 }
@@ -166,12 +170,28 @@ func (h *Handler) oidcRequest(w http.ResponseWriter, r *http.Request) bool {
 		deny()
 		return true
 	}
-	subject, err := provider.VerifyCode(ctx, q.Get("code"), nonce, verifier)
+	identity, err := provider.VerifyIdentity(ctx, q.Get("code"), nonce, verifier)
 	if err != nil {
 		deny()
 		return true
 	}
-	result, err := h.service.LoginOIDC(ctx, h.oidc.config.Issuer, subject)
+	// The strength policy is evaluated only after the token is verified. A
+	// refusal is logged by its typed reason, never with token or claim values.
+	if reason := h.policy.CheckOIDC(identity.Claims); reason != "" {
+		logPolicyRefusal("oidc_login", reason, "")
+		deny()
+		return true
+	}
+	options := auth.OIDCLoginOptions{}
+	adminReason := h.policy.CheckPlatformAdmin(identity.Claims)
+	options.RefusePlatformAdmin = adminReason != ""
+	if h.policy.MaxAuthAge() > 0 {
+		options.AuthenticatedAt = identity.Claims.AuthTime
+	}
+	result, err := h.service.LoginOIDCWith(ctx, h.oidc.config.Issuer, identity.Subject, options)
+	if errors.Is(err, auth.ErrAuthenticationStrength) {
+		logPolicyRefusal("oidc_login", adminReason, "")
+	}
 	if err != nil {
 		deny()
 		return true

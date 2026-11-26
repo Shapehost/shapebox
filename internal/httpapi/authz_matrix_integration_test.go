@@ -973,7 +973,7 @@ func TestAuthorizationMatrixEveryBrowserAndNodeRoute(t *testing.T) {
 				return 0
 			// Draining the node would answer every later admission
 			// no_capacity before it reached its handler.
-			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode":
+			case strings.HasSuffix(r.Path, "/stop") || strings.HasSuffix(r.Path, "/delete") || strings.HasSuffix(r.Path, "/suspend") || r.Path == "/v1/nodes/{node}/revoke" || r.Path == "/v1/node-artifact-policies/{policy}/revoke" || r.Path == "/v1/nodes/{node}/maintenance-mode" || r.Path == "/v1/admin/users/{user}/disable":
 				return 2
 			}
 			return 1
