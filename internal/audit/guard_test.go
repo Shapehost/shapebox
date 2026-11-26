@@ -114,7 +114,7 @@ func productFiles(t *testing.T) map[string]string {
 // is added without an audit action or an explicit pending reason, and when
 // a site mapped to an action stops recording it.
 func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
-	seen := map[string]bool{}
+	seen := map[string]int{}
 	for path, src := range productFiles(t) {
 		for _, m := range operationInsert.FindAllStringSubmatch(src, -1) {
 			action := m[1]
@@ -122,7 +122,7 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 				action = "*"
 			}
 			key := path + " " + action
-			seen[key] = true
+			seen[key]++
 			want, ok := operationSites[key]
 			if !ok {
 				t.Errorf("unaudited operations insert %s: add an audit event or a pending reason to operationSites", key)
@@ -131,6 +131,12 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 			if strings.HasPrefix(want, "pending: ") {
 				continue
 			}
+			// An audited key names one site. A second insert of the same
+			// action in the same file is a new path that the file-level
+			// check below cannot tell apart from the audited one.
+			if seen[key] > 1 {
+				t.Errorf("second operations insert %s: operationSites maps one audited site per file and action; record the new path and extend the guard", key)
+			}
 			if _, ok = Actions[want]; !ok || !strings.Contains(src, `audit.RecordAndCommit(`) || !strings.Contains(src, `"`+want+`"`) {
 				t.Errorf("%s is mapped to %s but does not record it", key, want)
 			}
@@ -138,7 +144,7 @@ func TestOperationSitesAreAuditedOrAllowlisted(t *testing.T) {
 	}
 	var stale []string
 	for key := range operationSites {
-		if !seen[key] {
+		if seen[key] == 0 {
 			stale = append(stale, key)
 		}
 	}

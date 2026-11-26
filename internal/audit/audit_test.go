@@ -264,6 +264,17 @@ func TestVerifierDetectsTampering(t *testing.T) {
 	forged.ActorID = "intruder"
 	inserted[2] = forged
 	cases["replace row keeping hashes"] = tamperCase{inserted, 6, head, 3, KindHashMismatch}
+	// A row replaced and re-hashed over its stored prev_hash has a valid hash
+	// of its own; only the next row's link shows it.
+	rehashed := clone()
+	rehashed[2].ActorID = "intruder"
+	rehashed[2].RowHash = Hash(rehashed[2], rehashed[2].PrevHash)
+	cases["replace and re-hash one row"] = tamperCase{rehashed, 6, head, 4, KindChainBreak}
+	// A row linked to the wrong predecessor but hashed consistently.
+	relinked := clone()
+	relinked[3].PrevHash = rows[1].RowHash
+	relinked[3].RowHash = Hash(relinked[3], relinked[3].PrevHash)
+	cases["relink and re-hash one row"] = tamperCase{relinked, 6, head, 4, KindChainBreak}
 	extra := clone()
 	tail := goldenRow()
 	tail.Seq, tail.PrevHash = 7, head

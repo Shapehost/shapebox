@@ -40,6 +40,15 @@ vmctl audit verify --database-url-file /etc/agents-cloud/audit-reader.url
 vmctl audit verify --config /etc/agents-cloud/control-plane.json --allow-writer
 ```
 
+A reader role needs only `SELECT` on the two audit tables. For example, as the database
+owner (`<schema>` is the control plane's schema, `public` unless its URL sets another):
+
+```sql
+CREATE ROLE audit_reader LOGIN PASSWORD '...';
+GRANT USAGE ON SCHEMA <schema> TO audit_reader;
+GRANT SELECT ON audit_events, audit_chain_head TO audit_reader;
+```
+
 The command reads the whole chain, or the chain from `--from-seq N`, in one read-only
 snapshot. It recomputes every row hash and checks that:
 
@@ -51,7 +60,7 @@ It prints one JSON line: `receipt` and `receipt_sha256`. The receipt's `result` 
 `pass_unanchored_tail` or `fail`, and a failure names the first `seq` and a `kind`
 (`hash_mismatch`, `chain_break`, `seq_gap`, `schema_unknown`, `row_invalid` or
 `head_mismatch`). The exit code is 0 for a pass, 4 for a failed verification and 1 for a
-usage or database error. A role that can write the audit tables, including the Compose
+usage or database error, including a `--from-seq` past the head with no row to read. A role that can write the audit tables, including the Compose
 superuser, is refused unless you pass `--allow-writer`. The receipt records that flag as
 `writer_role`.
 

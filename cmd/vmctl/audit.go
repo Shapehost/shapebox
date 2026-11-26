@@ -15,7 +15,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/config"
 )
 
-const auditVerifyUsage = "usage: vmctl audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer]"
+const auditVerifyUsage = "usage: vmctl audit verify (--config FILE | --database-url-file FILE) [--from-seq N] [--allow-writer] [--timeout D]"
 
 // errAuditVerifyFailed is a verification that ran and found the chain
 // broken. vmctl exits 4 for it (design §3.6); usage and I/O errors exit 1.
@@ -64,6 +64,9 @@ func auditCommand(args []string, out io.Writer) error {
 	receipt, err := audit.VerifyDatabase(ctx, db, *from, *allowWriter)
 	if errors.Is(err, audit.ErrWriterRole) {
 		return errors.New("refusing to verify with a role that can write audit tables; use a read-only role or --allow-writer")
+	}
+	if errors.Is(err, audit.ErrFromSeqBeyondHead) {
+		return errors.New("--from-seq is beyond the audit chain head; nothing to verify")
 	}
 	if err != nil {
 		return errors.New("audit verification could not read the chain")

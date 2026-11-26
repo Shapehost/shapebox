@@ -122,6 +122,9 @@ func TestAuditVerifyCommandPostgreSQL(t *testing.T) {
 	if e = json.Unmarshal(got["receipt"], &receipt); e != nil || receipt.Result != audit.ResultFail || receipt.Failure == nil || receipt.Failure.Seq != 2 || receipt.Failure.Kind != audit.KindHashMismatch {
 		t.Fatalf("%s %v", got["receipt"], e)
 	}
+	if _, e = verify("--allow-writer", "--from-seq", "99"); e == nil || !strings.Contains(e.Error(), "beyond the audit chain head") || commandFailure(e, io.Discard) != 1 {
+		t.Fatal("from-seq past the head", e)
+	}
 	if _, e = verify("--allow-writer", "--from-seq", "0"); e == nil || commandFailure(e, io.Discard) != 1 {
 		t.Fatal("bad flags", e)
 	}

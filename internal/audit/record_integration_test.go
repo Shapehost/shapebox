@@ -486,3 +486,84 @@ func TestVerifyDocumentedLimits(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+// A role with SELECT only on the audit tables is a reader: it verifies
+// without allowWriter and the receipt says writer_role false. A role
+// granted any write privilege on either table is refused (SEC-07 review).
+func TestVerifyReadOnlyRole(t *testing.T) {
+	db, ctx := fixture(t)
+	for i := 1; i <= 3; i++ {
+		if err := record(t, ctx, db, Recorder{}, i, revokeEvent(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var schema string
+	if err := db.QueryRowContext(ctx, `SELECT current_schema()`).Scan(&schema); err != nil {
+		t.Fatal(err)
+	}
+	var b [8]byte
+	_, _ = rand.Read(b[:])
+	role, password := "audit_reader_"+hex.EncodeToString(b[:]), hex.EncodeToString(b[:])+"pw"
+	for _, stmt := range []string{
+		`CREATE ROLE ` + role + ` LOGIN PASSWORD '` + password + `'`,
+		`GRANT USAGE ON SCHEMA ` + schema + ` TO ` + role,
+		`GRANT SELECT ON audit_events, audit_chain_head TO ` + role,
+	} {
+		if _, err := db.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		clean, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		_, _ = db.ExecContext(clean, `DROP OWNED BY `+role)
+		_, _ = db.ExecContext(clean, `DROP ROLE `+role)
+	})
+	cfg, err := pgx.ParseConfig(os.Getenv("AGENTS_CLOUD_TEST_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.User, cfg.Password = role, password
+	cfg.RuntimeParams["search_path"] = schema
+	reader := stdlib.OpenDB(*cfg)
+	defer reader.Close()
+	r, err := VerifyDatabase(ctx, reader, 1, false)
+	if err != nil || r.Result != ResultPassUnanchoredTail || r.WriterRole || r.Events != 3 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	// Nothing at or after from-seq: an error, not a failed chain.
+	if _, err = VerifyDatabase(ctx, reader, 9, false); !errors.Is(err, ErrFromSeqBeyondHead) {
+		t.Fatal(err)
+	}
+	if r, err = VerifyDatabase(ctx, reader, 4, false); err != nil || r.Result != ResultPassUnanchoredTail || r.Events != 0 {
+		t.Fatalf("%+v %v", r, err)
+	}
+	for _, privilege := range []string{"INSERT", "UPDATE", "DELETE", "TRUNCATE"} {
+		for _, table := range []string{"audit_events", "audit_chain_head"} {
+			if _, err = db.ExecContext(ctx, `GRANT `+privilege+` ON `+table+` TO `+role); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = VerifyDatabase(ctx, reader, 1, false); !errors.Is(err, ErrWriterRole) {
+				t.Fatal(privilege, table, err)
+			}
+			if _, err = db.ExecContext(ctx, `REVOKE `+privilege+` ON `+table+` FROM `+role); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	// Rows past a head moved back are still verified: from-seq beyond the
+	// head is not an error when there is a row to read.
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	for _, stmt := range []string{`SET session_replication_role = replica`, `UPDATE audit_chain_head SET seq=1,row_hash=(SELECT row_hash FROM audit_events WHERE seq=1)`} {
+		if _, err = conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if r, err = VerifyDatabase(ctx, reader, 3, false); err != nil || r.Result != ResultFail || r.Failure.Kind != KindHeadMismatch {
+		t.Fatalf("%+v %v", r, err)
+	}
+}

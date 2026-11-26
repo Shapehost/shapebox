@@ -159,6 +159,11 @@ const PageSize = 1000
 // ErrWriterRole is a verifying role that can change audit tables.
 var ErrWriterRole = errors.New("audit: verifying role can write audit tables")
 
+// ErrFromSeqBeyondHead is a --from-seq past the chain head with no row at or
+// after it: there is nothing to verify, which is not a broken chain. Rows
+// past the head are still verified and fail as head_mismatch.
+var ErrFromSeqBeyondHead = errors.New("audit: from-seq is beyond the chain head")
+
 // VerifyDatabase verifies the chain in db from fromSeq, in one read-only
 // REPEATABLE READ snapshot, so concurrent appends do not move the head under
 // it. It refuses a role that can change the audit tables (a superuser, or
@@ -210,6 +215,9 @@ func VerifyDatabase(ctx context.Context, db *sql.DB, fromSeq int64, allowWriter 
 		if n < PageSize {
 			break
 		}
+	}
+	if fromSeq > headSeq+1 && v.receipt.Events == 0 {
+		return Receipt{}, ErrFromSeqBeyondHead
 	}
 	receipt := v.Finish(headSeq, headHash)
 	receipt.WriterRole = writer
