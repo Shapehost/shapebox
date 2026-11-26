@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/auth"
 	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/guestpreview"
@@ -317,7 +318,10 @@ func (s *Store) AttachPreviewAdmitted(ctx context.Context, token, host string, a
 	if e != nil {
 		return out, e
 	}
-	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID, OpenGrant: g}, tx.Commit()
+	// SEC-07: attachments are deleted at detach; the event keeps the attach.
+	// The preview browser session authenticated it, not an auth session.
+	ev := audit.User(r.UserID, "preview.attach", audit.OutcomeSucceeded).Authn(audit.AuthnTicket, "").Target(r.Discovery.Runtime.ProjectID, r.Discovery.MachineID).With("preview_route_id", r.ID, "browser_session_id", sid, "attachment_id", attachment)
+	return PreviewAttachment{Identity: identity, ExpiresAt: until, UserID: r.UserID, OpenGrant: g}, audit.RecordAndCommit(ctx, tx, ev)
 }
 func (s *Store) CheckPreviewAttachment(ctx context.Context, token, host, attachment string) (PreviewAttachment, error) {
 	return s.previewAttachment(ctx, token, host, attachment, false)

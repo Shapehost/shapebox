@@ -33,6 +33,14 @@ type Config struct {
 	// 60..21600 (the guest protocol ceiling is six hours).
 	ExecJobMaxRuntimeSeconds int64  `json:"exec_job_max_runtime_seconds,omitempty"`
 	ExecutionSigningKeyFile  string `json:"execution_signing_key_file,omitempty"`
+	// AuditHeadLockTimeoutMS bounds how long an audited action waits for the
+	// audit chain head (SEC-07, docs/design/audit-log.md §4.1). On timeout
+	// the action fails with a retryable 503 and rolls back. Zero (the
+	// default) sets no timeout: the wait is bounded only by the request
+	// deadline. The design proposes 2000, but the value belongs to the open
+	// fail-closed question Q11, so there is no default. Explicit values must
+	// lie in 100..60000.
+	AuditHeadLockTimeoutMS int64 `json:"audit_head_lock_timeout_ms,omitempty"`
 	// ExecutionRetiredPublicKeys are verification-only Ed25519 public keys
 	// (base64url, unpadded) of execution signing keys replaced by a scheduled
 	// rotation. They re-verify CP-retained grant records only.
@@ -119,6 +127,9 @@ func (c Config) Validate() error {
 	}
 	if c.PublicationRetentionGraceSeconds != 0 && (c.PublicationRetentionGraceSeconds < 3600 || c.PublicationRetentionGraceSeconds > 365*24*3600) {
 		return errors.New("publication retention grace must be between one hour and one year")
+	}
+	if c.AuditHeadLockTimeoutMS != 0 && (c.AuditHeadLockTimeoutMS < 100 || c.AuditHeadLockTimeoutMS > 60000) {
+		return errors.New("audit head lock timeout must be between 100 and 60000 ms")
 	}
 	if c.ExecJobMaxRuntimeSeconds != 0 && (c.ExecJobMaxRuntimeSeconds < 60 || c.ExecJobMaxRuntimeSeconds > 21600) {
 		return errors.New("exec job maximum runtime must be between 60 and 21600 seconds")

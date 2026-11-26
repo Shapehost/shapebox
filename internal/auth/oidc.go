@@ -9,6 +9,8 @@ import (
 	"strings"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 const oidcFlowLock int64 = 4703805602101185878
@@ -129,7 +131,7 @@ func (s *Service) LoginOIDC(ctx context.Context, issuer, subject string) (LoginR
 	if e != nil {
 		return LoginResult{}, e
 	}
-	if e = tx.Commit(); e != nil {
+	if e = audit.RecordAndCommit(ctx, tx, loginEvent(user, audit.AuthnOIDC, result.SessionID)); e != nil {
 		return LoginResult{}, e
 	}
 	return result, nil

@@ -456,11 +456,14 @@ func (h *Handler) adminNodeRequest(w http.ResponseWriter, r *http.Request, actor
 			failure(w, 404, "not_found")
 			return true
 		}
-		var input struct{}
+		// The reason is optional (SEC-07): an empty body revokes as before.
+		var input struct {
+			Reason string `json:"reason,omitempty"`
+		}
 		if !decode(w, r, &input) {
 			return true
 		}
-		if err := h.enrollment.Revoke(r.Context(), actor, parts[0]); err != nil {
+		if err := h.enrollment.RevokeWithReason(r.Context(), actor, parts[0], input.Reason); err != nil {
 			nodeError(w, err)
 			return true
 		}

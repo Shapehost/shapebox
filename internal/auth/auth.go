@@ -17,6 +17,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/operations"
 	"golang.org/x/crypto/argon2"
 )
@@ -47,6 +48,7 @@ type Principal struct {
 }
 type LoginResult struct {
 	SessionToken string    `json:"-"`
+	SessionID    string    `json:"-"`
 	CSRFToken    string    `json:"csrf_token"`
 	User         User      `json:"user"`
 	ExpiresAt    time.Time `json:"expires_at"`
@@ -220,7 +222,7 @@ func (s *Service) newSession(ctx context.Context, tx *sql.Tx, user User) (LoginR
 		return LoginResult{}, err
 	}
 	hash, _ := tokenHash("session", token)
-	result := LoginResult{SessionToken: token, CSRFToken: CSRF(token), User: user}
+	result := LoginResult{SessionToken: token, SessionID: id, CSRFToken: CSRF(token), User: user}
 	// The caller holds the user row exclusively (or just inserted it).
 	if _, err = tx.ExecContext(ctx, "DELETE FROM auth_sessions WHERE user_id=$1 AND (revoked_at IS NOT NULL OR expires_at<=clock_timestamp())", user.ID); err != nil {
 		return LoginResult{}, err
@@ -297,10 +299,18 @@ func (s *Service) RedeemBootstrap(ctx context.Context, token, email, password, p
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = audit.RecordAndCommit(ctx, tx, loginEvent(user, audit.AuthnBootstrap, result.SessionID)); err != nil {
 		return LoginResult{}, err
 	}
 	return result, nil
+}
+
+// loginEvent is auth.login (SEC-07): the session row is pruned at a later
+// login, the event is not. It names the session, never its token.
+func loginEvent(user User, method audit.AuthnMethod, session string) audit.Event {
+	e := audit.User(user.ID, "auth.login", audit.OutcomeSucceeded).Authn(method, session).Target("", session)
+	e.PlatformAdmin = user.PlatformAdmin
+	return e
 }
 func (s *Service) Login(ctx context.Context, email, password string) (LoginResult, error) {
 	address, ok := emailAddress(email)
@@ -347,7 +357,7 @@ func (s *Service) Login(ctx context.Context, email, password string) (LoginResul
 	if err != nil {
 		return LoginResult{}, err
 	}
-	if err = tx.Commit(); err != nil {
+	if err = audit.RecordAndCommit(ctx, tx, loginEvent(user, audit.AuthnPassword, result.SessionID)); err != nil {
 		return LoginResult{}, err
 	}
 	return result, nil
@@ -369,8 +379,23 @@ func (s *Service) Logout(ctx context.Context, raw string) error {
 	if err != nil {
 		return ErrUnauthorized
 	}
-	_, err = s.db.ExecContext(ctx, "UPDATE auth_sessions SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE token_hash=$1", hash)
-	return err
+	// SEC-07: a transaction, so the first revocation and auth.logout commit
+	// together. Logging out a revoked or unknown session changes nothing and
+	// records nothing, as before.
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var id, user string
+	err = tx.QueryRowContext(ctx, "UPDATE auth_sessions SET revoked_at=clock_timestamp() WHERE token_hash=$1 AND revoked_at IS NULL RETURNING id,user_id", hash).Scan(&id, &user)
+	if errors.Is(err, sql.ErrNoRows) {
+		return tx.Commit()
+	}
+	if err != nil {
+		return err
+	}
+	return audit.RecordAndCommit(ctx, tx, audit.User(user, "auth.logout", audit.OutcomeSucceeded).Authn(audit.AuthnSession, id).Target("", id))
 }
 func (s *Service) Projects(ctx context.Context, raw string) ([]Project, error) {
 	if _, err := s.Authenticate(ctx, raw); err != nil {

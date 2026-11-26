@@ -9,6 +9,8 @@ import (
 	"errors"
 	"math/rand/v2"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/audit"
 )
 
 const machineColumns = "id,project_id,template_id,operation_id,assignment_id,node_id,node_generation_sha256,generation,assignment_epoch,desired_state,observed_state,created_at,observed_at,observed_revision,runtime_started_at,runtime_stopped_at,current_operation_id"
@@ -287,7 +289,8 @@ func (s *Store) createOnce(ctx context.Context, actor, project, key, templateID 
 	if _, e = tx.ExecContext(ctx, `UPDATE machine_incarnations SET admission_result=$2 WHERE operation_id=$1 AND admission_result IS NULL`, operationID, result); e != nil {
 		return empty, false, e
 	}
-	return m, false, tx.Commit()
+	// SEC-07: the operations row has no actor column; the admission event does.
+	return m, false, audit.RecordAndCommit(ctx, tx, audit.User(actor, "machine.create", audit.OutcomeAccepted).Target(project, machineID).Operation(operationID).With("template_id", templateID))
 }
 
 // admissionResult encodes the durable idempotent response and returns the

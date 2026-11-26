@@ -132,6 +132,8 @@ func TestRegistryRefusals(t *testing.T) {
 		"long string":      validEvent().With("previous_state", strings.Repeat("a", 129)),
 		"long actor":       Admin(strings.Repeat("u", 129), "node.revoke", OutcomeSucceeded).Target("", "n"),
 		"control in id":    Admin("user\n1", "node.revoke", OutcomeSucceeded).Target("", "n"),
+		"C1 control in id": Admin("user\u00851", "node.revoke", OutcomeSucceeded).Target("", "n"),
+		"invalid UTF-8 id": Admin("user\xff", "node.revoke", OutcomeSucceeded).Target("", "n"),
 		"user fingerprint": func() Event { e := validEvent(); e.NodeCertFingerprint = make([]byte, 32); return e }(),
 		"bad authn":        func() Event { e := validEvent(); e.AuthnMethod = "magic"; return e }(),
 		"node no fp":       Node("node-1", nil, "qualification.accept", OutcomeSucceeded).Target("", "node-1"),
@@ -143,6 +145,9 @@ func TestRegistryRefusals(t *testing.T) {
 		if _, err := validate(e.fill(ctx)); !errors.Is(err, ErrInvalidEvent) {
 			t.Fatal(name, err)
 		}
+	}
+	if _, err := validate(Admin("user 1", "node.revoke", OutcomeSucceeded).Target("project é", "node 1").fill(ctx)); err != nil {
+		t.Fatal("printable identifier refused", err)
 	}
 	if _, err := validate(Node("node-1", make([]byte, 32), "qualification.accept", OutcomeSucceeded).Target("", "node-1").fill(ctx)); err != nil {
 		t.Fatal("node event", err)

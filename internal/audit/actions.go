@@ -47,14 +47,14 @@ var Actions = map[string]Spec{
 	"auth.logout": {TargetKind: "session", Actors: userActor, Outcomes: succeeded},
 
 	// Administration with no actor today (design §1.2).
-	"quota.machine.set":      {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"pool": String, "machines": Int, "vcpus": Int, "memory_mib": Int, "disk_mib": Int, "previous_pool": String, "previous_machines": Int, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int}},
+	"quota.machine.set":      {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"machines": Int, "vcpus": Int, "memory_mib": Int, "disk_mib": Int, "pool_changed": Bool, "previous_machines": Int, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int}},
 	"quota.publication.set":  {TargetKind: "project", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"remote_mib": Int, "pending_limit": Int, "previous_remote_mib": Int, "previous_pending_limit": Int}},
 	"node.capacity.set":      {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"vcpus": Int, "memory_mib": Int, "disk_mib": Int, "maintenance": Bool, "resource_policy_sha256": String, "previous_vcpus": Int, "previous_memory_mib": Int, "previous_disk_mib": Int, "previous_maintenance": Bool, "previous_resource_policy_sha256": String}},
 	"artifact_policy.revoke": {TargetKind: "policy", Actors: userActor, Outcomes: succeeded},
 
 	// Nodes (design §1.6). Node revoke is the highest-value single gap.
 	"node.revoke":          {TargetKind: "node", Actors: userActor, Outcomes: succeeded, Reasons: NodeRevokeReasons, Details: map[string]Kind{"previous_state": String}},
-	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String}},
+	"qualification.accept": {TargetKind: "node", Actors: nodeActor, Outcomes: succeeded, Details: map[string]Kind{"challenge_id": String, "receipt_sha256": String, "generation_sha256": String}},
 
 	// Machine lifecycle admissions (design §1.3). The node-receipt completion
 	// events (§4.1, two linked events) are a later slice.
@@ -72,7 +72,7 @@ var Actions = map[string]Spec{
 	// Guest access whose record is pruned or overwritten today (design §1.3).
 	"exec.start":      {TargetKind: "machine", Actors: userActor, Outcomes: accepted, Details: map[string]Kind{"exec_id": String, "command_sha256": String}},
 	"terminal.attach": {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"terminal_session_id": String, "attachment_id": String}},
-	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String}},
+	"preview.attach":  {TargetKind: "machine", Actors: userActor, Outcomes: succeeded, Details: map[string]Kind{"preview_route_id": String, "browser_session_id": String, "attachment_id": String}},
 }
 
 // Node revoke reason codes. The set is closed; none is the empty code.

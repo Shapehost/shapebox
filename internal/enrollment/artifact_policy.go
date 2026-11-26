@@ -9,6 +9,7 @@ import (
 	"errors"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/audit"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 )
 
@@ -132,16 +133,21 @@ func (s *Store) RevokeArtifactPolicy(ctx context.Context, actor, id string) erro
 	if err = admin(ctx, tx, actor); err != nil {
 		return err
 	}
-	result, err := tx.ExecContext(ctx, "UPDATE node_artifact_policies SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", id)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n != 1 {
+	// SEC-07: the revoker is recorded once, at the first revocation; a
+	// repeated revoke changes nothing and records nothing.
+	var first bool
+	err = tx.QueryRowContext(ctx, "SELECT revoked_at IS NULL FROM node_artifact_policies WHERE id=$1 FOR UPDATE", id).Scan(&first)
+	if errors.Is(err, sql.ErrNoRows) {
 		return ErrUnavailable
 	}
-	return tx.Commit()
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE node_artifact_policies SET revoked_at=COALESCE(revoked_at,clock_timestamp()) WHERE id=$1", id); err != nil {
+		return err
+	}
+	if !first {
+		return tx.Commit()
+	}
+	return audit.RecordAndCommit(ctx, tx, audit.Admin(actor, "artifact_policy.revoke", audit.OutcomeSucceeded).Target("", id))
 }

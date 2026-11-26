@@ -73,13 +73,32 @@ func (c *Client) allNodes(ctx context.Context) (json.RawMessage, error) {
 // RevokeNode permanently revokes a node through the administrator API. The API
 // has no un-revoke; a revoked node must enroll again with a fresh ticket.
 func (c *Client) RevokeNode(ctx context.Context, node string) (json.RawMessage, error) {
+	return c.RevokeNodeWithReason(ctx, node, "")
+}
+
+// RevokeNodeWithReason revokes a node and gives the audit log an optional
+// reason code: compromised, decommission or other. An empty reason sends the
+// same body as RevokeNode always did.
+func (c *Client) RevokeNodeWithReason(ctx context.Context, node, reason string) (json.RawMessage, error) {
 	if !recoveryNode.MatchString(node) {
 		return nil, errors.New("invalid node ID")
 	}
-	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", []byte(`{}`), true); e != nil {
+	body := []byte(`{}`)
+	switch reason {
+	case "":
+	case "compromised", "decommission", "other":
+		body = []byte(`{"reason":"` + reason + `"}`)
+	default:
+		return nil, errors.New("invalid revoke reason")
+	}
+	if _, _, e := c.request(ctx, "/v1/nodes/"+node+"/revoke", "POST", body, true); e != nil {
 		return nil, e
 	}
-	return json.Marshal(map[string]any{"node_id": node, "revoked": true})
+	out := map[string]any{"node_id": node, "revoked": true}
+	if reason != "" {
+		out["reason"] = reason
+	}
+	return json.Marshal(out)
 }
 
 // CancelEnrollment cancels an unredeemed enrollment ticket. Repeating it with the

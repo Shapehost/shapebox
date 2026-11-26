@@ -18,6 +18,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/ccycv/agents-cloud/internal/telemetry"
 )
@@ -177,6 +178,12 @@ func (e Event) Operation(id string) Event {
 	return e
 }
 
+// Authn sets how the actor authenticated and the authorizing auth session.
+func (e Event) Authn(method AuthnMethod, session string) Event {
+	e.AuthnMethod, e.AuthSessionID = method, session
+	return e
+}
+
 // Reason sets the reason code.
 func (e Event) Reason(code string) Event {
 	e.ReasonCode = code
@@ -199,9 +206,9 @@ func (e Event) With(kv ...any) Event {
 	return e
 }
 
+// validText bounds an identifier column: valid UTF-8, no control
+// characters, at most max bytes. Identifiers reach the chain only after the
+// action authorized them, so they are not unauthenticated input (§2.3 rule 4).
 func validText(s string, max int) bool {
-	if len(s) > max {
-		return false
-	}
-	return !strings.ContainsFunc(s, func(r rune) bool { return r < 0x21 || r > 0x7e })
+	return len(s) <= max && utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r < 0xa0) })
 }
