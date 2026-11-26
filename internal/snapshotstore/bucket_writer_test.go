@@ -139,7 +139,7 @@ func newBucketWriterCase(t *testing.T) bucketWriterCase {
 	if err != nil {
 		t.Fatal(err)
 	}
-	root := append(bytes.Repeat([]byte("root-"), snapshotexport.ChunkBytes/5+1)[:snapshotexport.ChunkBytes], []byte("captured-root-tail")...)
+	root := append(bytes.Repeat([]byte("root-"), int(snapshotexport.ChunkBytes/5+1))[:snapshotexport.ChunkBytes], []byte("captured-root-tail")...)
 	data := []byte("captured-data")
 	spec := snapshotexport.SourceSpec{ProjectID: "project-a", SnapshotID: strings.Repeat("a", 32), SourceManifestSHA256: strings.Repeat("b", 64), Root: snapshotexport.DiskSpec{Bytes: int64(len(root)), SHA256: hash(root)}, Data: snapshotexport.DiskSpec{Bytes: int64(len(data)), SHA256: hash(data)}}
 	c := bucketWriterCase{f: f, store: store, engine: engine, spec: spec, root: root, data: data, id: strings.Repeat("c", 32), alt: strings.Repeat("d", 32)}

@@ -40,16 +40,6 @@ type Config struct {
 	ExpectedNodeID            string `json:"expected_node_id,omitempty"`
 	PublicationReconciliation bool   `json:"publication_reconciliation,omitempty"`
 	PublicationBackendFile    string `json:"publication_backend_file,omitempty"`
-	// PublicationBucketCheck reads the destination bucket's versioning and
-	// object-lock configuration at start and hourly, exporting the result as
-	// agents_cloud_node_publication_bucket_protection (SEC-04). Off by default:
-	// it needs s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration.
-	PublicationBucketCheck bool `json:"publication_bucket_check,omitempty"`
-	// RequireBucketVersioning refuses to start `run` unless the provider
-	// confirms versioning is enabled on the destination bucket (implies
-	// PublicationBucketCheck). Off by default: whether versioning is required
-	// is a human decision about the object-store provider (D-05).
-	RequireBucketVersioning bool `json:"require_bucket_versioning,omitempty"`
 	FileStreamRelay           bool   `json:"file_stream_relay,omitempty"`
 	PreviewRelay              bool   `json:"preview_relay,omitempty"`
 	DesktopRelay              bool   `json:"desktop_relay,omitempty"`
@@ -65,6 +55,16 @@ type Config struct {
 	NodeCAFile                string `json:"node_ca_file"`
 	TicketFile                string `json:"ticket_file"`
 	StateDirectory            string `json:"state_directory"`
+	// PublicationBucketCheck reads the destination bucket's versioning and
+	// object-lock configuration at start and hourly, exporting the result as
+	// agents_cloud_node_publication_bucket_protection (SEC-04). Off by default:
+	// it needs s3:GetBucketVersioning and s3:GetBucketObjectLockConfiguration.
+	PublicationBucketCheck bool `json:"publication_bucket_check,omitempty"`
+	// RequireBucketVersioning refuses to start `run` unless the provider
+	// confirms versioning is enabled on the destination bucket (implies
+	// PublicationBucketCheck). Off by default: whether versioning is required
+	// is a human decision about the object-store provider (D-05).
+	RequireBucketVersioning bool `json:"require_bucket_versioning,omitempty"`
 	// MetricsListen optionally enables a loopback-only, unauthenticated
 	// Prometheus listener for `run`. Non-loopback addresses are rejected.
 	MetricsListen string `json:"metrics_listen,omitempty"`
