@@ -56,7 +56,7 @@ VM memory are not part of a control-plane backup (see objectives below).
 
 Use the release whose embedded migrations equal the installation's
 `schema_migrations`; the tool refuses any version or checksum drift. The
-PostgreSQL client tools must be at least the server's major version and live
+PostgreSQL client tools must be the same major version as the target server (PG 17 tools fail to restore into PG 16; #710 review passed only with 16.16) and live
 in a real (non-symlink) directory owned by root or the operator that is not
 group/world writable.
 
@@ -189,7 +189,7 @@ identities and `source_keys` the source's (from `manifest.json`), with
 `source_execution_key` set to `retained` or `compromised`. The gate refuses a
 v2 receipt whose target keys share a key with `source_keys`, and refuses to
 start when the loaded CA certificate or execution key is the source's, even
-mixed with a target key. With `retained`, the control plane adds the source
+mixed with a target key. When `source_keys` records `node_ca_spki_sha256` (backups from this release on), any CA certificate for the source CA's key is refused too, active or verify-only; an older receipt compares the certificate hash only. The field is hashed from the parsed public key, and a release without it refuses such manifests, bundles and receipts as malformed, so roll back only to a release that has it. With `retained`, the control plane adds the source
 execution public key to `execution_retired_public_keys` itself (verify-only:
 retained records signed by the source still verify for inspection and
 cleanup; no new execution is authorized under it). With `compromised`, it is

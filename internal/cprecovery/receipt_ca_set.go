@@ -13,7 +13,10 @@ package cprecovery
 // already refused a member equal to the active CA or sharing its key. After
 // a fenced restore (v2 receipt, OPS-05 K1) no member may be the source
 // installation's CA: the two installations never share an authority key,
-// as active or as verify-only.
+// as active or as verify-only. When the receipt records the source CA's key
+// identity (node_ca_spki_sha256), that also refuses a CA re-signed with the
+// source CA's key. A receipt written before that field existed compares the
+// certificate hash only, as before.
 //
 // A configuration that has dropped the receipt's CA altogether (R4) is still
 // refused. Accepting it needs the rotation state of K2's later part to
@@ -29,15 +32,14 @@ func (r Receipt) CheckKeySet(activeCACertPEM []byte, verifyOnlyCACertPEMs [][]by
 	var member []byte
 	matched := 0
 	for _, p := range append([][]byte{activeCACertPEM}, verifyOnlyCACertPEMs...) {
-		cert, err := caCertificate(p)
+		id, err := loadedCA(p)
 		if err != nil {
 			return errStartup
 		}
-		id := sha256Hex(cert.Raw)
-		if r.SourceKeys != nil && r.SourceKeys.NodeCACertSHA256 != "" && id == r.SourceKeys.NodeCACertSHA256 {
+		if r.SourceKeys != nil && id.sharesKey(*r.SourceKeys) {
 			return errStartup
 		}
-		if id == r.Keys.NodeCACertSHA256 {
+		if id.NodeCACertSHA256 == r.Keys.NodeCACertSHA256 {
 			matched++
 			member = p
 		}
