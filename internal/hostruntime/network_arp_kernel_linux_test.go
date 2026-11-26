@@ -68,7 +68,8 @@ func (k *kernelLab) sendARP(t *testing.T, ns string, op uint16, sha, spa, tpa st
 		if e != nil {
 			return e
 		}
-		proto := uint16(unix.ETH_P_ARP)<<8 | uint16(unix.ETH_P_ARP)>>8 // network order
+		arp := uint16(unix.ETH_P_ARP)
+		proto := arp<<8 | arp>>8 // network order
 		fd, e := unix.Socket(unix.AF_PACKET, unix.SOCK_RAW|unix.SOCK_CLOEXEC, int(proto))
 		if e != nil {
 			return e

@@ -136,8 +136,8 @@ func networkPolicy(table, ingress, egress string, outer bool, limits runtimeprof
 // name as the namespace's inet table, installed in the same nft transaction
 // (guestNamespacePolicy) and bound by the same namespace policy digest.
 //
-// Only an Ethernet/IPv4 request or reply whose sender is the guest's own
-// assigned IPv4 address and MAC is processed. Everything else from the TAP is
+// Only an Ethernet/IPv4 request or reply sent from the guest's own MAC, whose
+// sender is the guest's own assigned IPv4 address and MAC, is processed. Everything else from the TAP is
 // dropped before the VM namespace's ARP code runs: a hostile guest cannot
 // claim the gateway, another tenant or any other address, cannot announce a
 // different MAC for its own address, and cannot make the namespace create
@@ -149,6 +149,7 @@ func guestARPPolicy(table, ingress, guestIP, mac string) string {
  counter arp_spoof_drops { }
  counter arp_malformed_drops { }
  chain arp_guard { type filter hook input priority 0; policy accept;
+ iifname "%[2]s" ether saddr != %[4]s counter name arp_spoof_drops drop
  iifname "%[2]s" arp htype != 1 counter name arp_malformed_drops drop
  iifname "%[2]s" arp ptype != ip counter name arp_malformed_drops drop
  iifname "%[2]s" arp hlen != 6 counter name arp_malformed_drops drop

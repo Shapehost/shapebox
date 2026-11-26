@@ -21,6 +21,7 @@ import (
 // plen 4, operation request (1) or reply (2), sender the guest's own MAC/IP.
 type arpFrame struct {
 	iif                      string
+	src                      string // Ethernet source address
 	htype, ptype, hlen, plen int
 	op                       int
 	sha                      string
@@ -28,7 +29,7 @@ type arpFrame struct {
 }
 
 func guestARP(a poolAddresses, op int) arpFrame {
-	return arpFrame{iif: "tap0", htype: 1, ptype: 0x0800, hlen: 6, plen: 4, op: op, sha: a.MAC, spa: netip.MustParseAddr(a.GuestIP)}
+	return arpFrame{iif: "tap0", src: a.MAC, htype: 1, ptype: 0x0800, hlen: 6, plen: 4, op: op, sha: a.MAC, spa: netip.MustParseAddr(a.GuestIP)}
 }
 
 // evalARP evaluates the arp table's input base chain. Any token it does not
@@ -68,6 +69,12 @@ func (tb nftTable) evalARP(t nftFailer, f arpFrame) string {
 			case "iifname":
 				matched = f.iif == strings.Trim(rule[i+1], `"`)
 				i += 2
+			case "ether":
+				if rule[i+1] != "saddr" || rule[i+2] != "!=" {
+					t.Fatalf("%s: unsupported ether match %v", base.name, rule)
+				}
+				matched = f.src != rule[i+3]
+				i += 4
 			case "arp":
 				field := rule[i+1]
 				j := i + 2
@@ -216,6 +223,9 @@ func TestHostileGuestARPGuardEveryProfileAndSlot(t *testing.T) {
 			f := guestARP(g.a, 2)
 			f.sha = mac
 			hostile["sender-mac-"+mac] = f
+			f = guestARP(g.a, 1)
+			f.src = mac
+			hostile["frame-source-"+mac] = f
 		}
 		for _, op := range []int{0, 3, 4, 8, 9, 10} {
 			f := guestARP(g.a, 1)
@@ -246,7 +256,7 @@ func TestHostileGuestARPGuardEveryProfileAndSlot(t *testing.T) {
 		}
 		// The guard binds the TAP only: the host's ARP on the transit veth
 		// (sender the host transit address) is untouched.
-		host := arpFrame{iif: "aci0000000001", htype: 1, ptype: 0x0800, hlen: 6, plen: 4, op: 2, sha: "02:00:00:00:00:01", spa: netip.MustParseAddr(g.a.HostIP)}
+		host := arpFrame{iif: "aci0000000001", src: "02:00:00:00:00:01", htype: 1, ptype: 0x0800, hlen: 6, plen: 4, op: 2, sha: "02:00:00:00:00:01", spa: netip.MustParseAddr(g.a.HostIP)}
 		if got := g.guard.evalARP(t, host); got != "accept" {
 			t.Fatalf("slot %d: guard refuses host ARP on the transit veth (%s)", g.slot, got)
 		}
@@ -269,7 +279,7 @@ func TestGuestNamespacePolicyStructureEveryProfileAndSlot(t *testing.T) {
 			t.Fatalf("%s: ARP guard table %s/%s with %d chains", label, guard.family, guard.name, len(guard.chains))
 		}
 		c := guard.chains["arp_guard"]
-		if c == nil || c.hook != "input" || c.priority != 0 || c.policy != "accept" || len(c.rules) != 7 {
+		if c == nil || c.hook != "input" || c.priority != 0 || c.policy != "accept" || len(c.rules) != 8 {
 			t.Fatalf("%s: ARP guard chain misplaced: %+v", label, c)
 		}
 		for _, rule := range c.rules {
@@ -285,7 +295,7 @@ func TestGuestNamespacePolicyStructureEveryProfileAndSlot(t *testing.T) {
 		if strings.Join(names, ",") != "arp_spoof_drops,arp_malformed_drops" {
 			t.Fatalf("%s: ARP guard counters %v", label, names)
 		}
-		if !strings.Contains(tables[1], "arp saddr ip != "+ip+" ") || !strings.Contains(tables[1], "arp saddr ether != "+mac+" ") {
+		if !strings.Contains(tables[1], "arp saddr ip != "+ip+" ") || !strings.Contains(tables[1], "arp saddr ether != "+mac+" ") || !strings.Contains(tables[1], `"tap0" ether saddr != `+mac+" ") {
 			t.Fatalf("%s: ARP guard not bound to %s/%s", label, ip, mac)
 		}
 	}
