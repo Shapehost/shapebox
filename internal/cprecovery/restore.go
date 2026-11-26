@@ -350,6 +350,14 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	ctx, cancel := context.WithTimeout(ctx, o.Timeout)
 	defer cancel()
 
+	// The key inputs are checked before anything is read: a fenced restore
+	// given a key bundle or wrapping key refuses before it opens the backup,
+	// and it never opens either file (OPS-05 K1).
+	disposition, err := o.keyOptions()
+	if err != nil {
+		return r, refuse("keys", err.Error())
+	}
+
 	clock.begin("verify_backup")
 	v, err := VerifyBackup(o.Backup)
 	if err != nil {
@@ -357,7 +365,11 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 	r.BackupManifestSHA256, r.SourceSnapshotAt, r.SourceOrigin, r.Schema = v.ManifestSHA256, v.Manifest.SnapshotAt, v.Manifest.Source.ExternalOrigin, v.Manifest.Source.Schema
 	r.Migrations = MigrationSummary{v.Manifest.Migrations.Version, v.Manifest.Migrations.PlanSHA256}
-	r.Keys = v.Manifest.Keys
+	if o.Mode == ModeTakeover {
+		// A fenced receipt names its fresh keys only once they exist (keys
+		// stage); it never names the source's as its own.
+		r.Keys = v.Manifest.Keys
+	}
 	// Backups taken before OPS-15 could record no authority keys. No key
 	// bundle can match an empty identity (export-keys refuses one), so say so
 	// before reading any attestation or target configuration.
@@ -366,10 +378,6 @@ func Restore(ctx context.Context, o RestoreOptions) (Receipt, error) {
 	}
 
 	clock.begin("target_configuration")
-	disposition, err := o.keyOptions()
-	if err != nil {
-		return r, refuse("keys", err.Error())
-	}
 	if r.AttestationSHA256, err = o.attestation(v); err != nil {
 		return r, refuse("identity", err.Error())
 	}

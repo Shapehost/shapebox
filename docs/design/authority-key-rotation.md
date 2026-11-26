@@ -742,7 +742,13 @@ Items marked **[security design]** decide security properties.
    CA key? CP delivery removes a node visit, but lets a CA-key holder push a CA of its own.
 5. **Fenced restore without the bundle.** Accept that a fenced drill no longer opens the
    bundle on the target, with `verify-key-bundle` run in custody instead (proposed)? Or keep
-   opening it without installing it?
+   opening it without installing it? K1 (#698) adds two **[security design]** parts. (a) The
+   `--source-execution-key` default is `retained`, as §4.3 implies. Should a fenced restore
+   default to `compromised`, or require the flag? A restore after a compromise that omits it
+   keeps the source key as a verify-only retired key. (b) The CP derives that retired key from
+   the receipt, so a later suspicion of the source key cannot be acted on by editing
+   `execution_retired_public_keys`; today only a hand edit of the protected receipt drops it.
+   Is a supported way to change the disposition needed?
 6. **[security design] Takeover follow-up.** Must a takeover be followed by a rotation of both
    keys, and within what deadline? Is it enforced (the CP refuses new enrollments after the
    deadline) or alerted only (proposed)?

@@ -98,6 +98,14 @@ func TestFencedRestoreRefusesKeyBundleBeforeTarget(t *testing.T) {
 	if !absent(absentTarget) {
 		t.Fatal("refusal touched the target")
 	}
+	// The key inputs are refused before the backup is read at all.
+	for _, o := range []RestoreOptions{{KeyBundle: "/nonexistent/keys.bundle"}, {WrappingKey: "/nonexistent/wrapping.key"}} {
+		o.Backup, o.Mode, o.TargetConfigPath = filepath.Join(privateDir(t), "absent-backup"), ModeFenced, absentTarget
+		r, err := Restore(context.Background(), o)
+		if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "keys: fenced restore generates fresh authority keys") || r.BackupManifestSHA256 != "" || !r.Keys.empty() {
+			t.Fatal("fenced restore read the backup before refusing its key inputs", r, err)
+		}
+	}
 }
 
 func targetConfigFile(t *testing.T, edit func(*config.Config)) string {

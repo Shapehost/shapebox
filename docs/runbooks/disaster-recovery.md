@@ -141,12 +141,12 @@ writer), so its cost is linear in the referenced logical bytes.
 The restore verifies, in order, and refuses **before touching the target** if
 any check fails:
 
+- identity mode and its key inputs, before the backup is read (fenced: no
+  bundle or wrapping key, and a `retained` or `compromised` source execution
+  key; takeover: a bundle and a wrapping key);
 - backup directory protection and every sealed file digest; migration
   identities equal to this release; the manifest records at least one
-  authority key;
-- identity mode and its key inputs (fenced: no bundle or wrapping key, and a
-  `retained` or `compromised` source execution key; takeover: a bundle and a
-  wrapping key) and, for takeover, the attestation;
+  authority key; for takeover, the attestation;
 - target configuration: receipt and key paths new, origin separation, the
   same set of authority keys as the backup; for fenced, the retired execution
   keys follow the source-key disposition (below);
