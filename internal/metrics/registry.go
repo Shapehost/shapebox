@@ -50,7 +50,30 @@ type Opts struct {
 
 type family interface {
 	familyName() string
+	info() FamilyInfo
 	write(*bytes.Buffer)
+}
+
+// FamilyInfo describes one registered family for static checks (for example
+// that alert rules reference only registered metrics). Kind is counter,
+// gauge or histogram; Labels are the family's label names in order.
+type FamilyInfo struct {
+	Name   string
+	Kind   string
+	Labels []string
+}
+
+// Families lists every registered family in name order, including the
+// registry's own refusal and series families.
+func (r *Registry) Families() []FamilyInfo {
+	r.mu.Lock()
+	out := make([]FamilyInfo, 0, len(r.families))
+	for _, f := range r.families {
+		out = append(out, f.info())
+	}
+	r.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
 }
 
 // Registry owns metric families and the global series budget.
@@ -263,6 +286,7 @@ type funcFamily struct {
 }
 
 func (f *funcFamily) familyName() string { return f.name }
+func (f *funcFamily) info() FamilyInfo   { return FamilyInfo{Name: f.name, Kind: f.kind} }
 func (f *funcFamily) write(b *bytes.Buffer) {
 	writeHeader(b, f.name, f.help, f.kind)
 	writeSample(b, f.name, nil, nil, "", "", f.fn())
