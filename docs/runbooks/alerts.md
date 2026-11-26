@@ -298,23 +298,43 @@ copies the CA, so a restored installation has the same expiry date.
    `node_ca_cert_file` of the control-plane configuration). The
    `sha256_prefix` of `agents_cloud_authority_key_info{authority="node_ca"}`
    is the start of the SHA-256 of that file, the value each node pins as
-   `node_ca_hash` in its `identity.json`.
+   `node_ca_sha256` in its `identity.json`.
 2. **There is no supported CA rotation or renewal procedure today.** Rotation
    is the open part of OPS-05 (design slices K2 and K3). Re-signing the CA
-   with the same key and a later date does not help: each node pins the
-   SHA-256 of the CA file bytes, and a changed file stops its agent with
-   `node state trust mismatch`
+   with the same key and a later date does not help. Each node pins the
+   SHA-256 of the CA file bytes in `identity.json`, and a changed file stops
+   its agent with `node state trust mismatch`
+   (`internal/nodeclient/client.go:374-375`). A node that keeps the old file
+   refuses the re-signed CA the control plane returns, at enrollment
+   (`node issuer pin mismatch`, `internal/nodeclient/client.go:697-700`) and
+   at rotation (`issuer pin mismatch`, `internal/nodeclient/rotation.go:109-111`),
+   because it compares the exact certificate bytes, not the key
    ([trust inputs](../operator/nodes.md#control-plane-trust-inputs)).
+   `TestNodeStateBindsBothCAFileHashes` and `TestNodeCAPinIsExactAndReadOnce`
+   pin both refusals.
 3. The only way the product can move to a new CA today is to create a new
    issuer and **re-enroll every node with a new node ID**. That has not been
-   written up or drilled as one procedure. It is assembled from: the typed
-   workload teardown of each node
-   ([uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)); a new
-   issuer (`vmctl node-ca-init --directory NEW_DIR`,
-   [trust inputs](../operator/nodes.md#control-plane-trust-inputs)) loaded by
-   a control-plane restart, after which every node still on the old CA is
-   refused; and a fresh ticket and install for each host
-   ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+   written up or drilled as one procedure. It is assembled from existing
+   steps, and it has to start **while the old CA still issues**, because the
+   typed teardown needs nodes that can still reach the control plane:
+   1. For each node, the typed workload teardown
+      ([uninstall](../operator/uninstall.md#order-typed-workload-teardown-first)),
+      then revoke the node
+      ([revocation](../operator/nodes.md#revocation)). The agent stops itself
+      when it sees the revocation.
+   2. A new issuer (`vmctl node-ca-init --directory NEW_DIR`,
+      [trust inputs](../operator/nodes.md#control-plane-trust-inputs)),
+      configured as `node_ca_cert_file` and `node_ca_key_file` and loaded by a
+      control-plane restart. Every node still on the old CA is then refused.
+      On a **restored installation** this step does not work: the recovery
+      receipt, which must stay configured, pins the restored CA, and the
+      control plane refuses to start with another one
+      (`internal/cprecovery/receipt.go:121-126`). No path exists for that
+      case.
+   3. For each host, a full teardown, a fresh ticket and a fresh install
+      whose service plan carries the **new** `ca.pem`
+      ([re-using a revoked host](../operator/nodes.md#re-using-a-revoked-host)).
+
    RAM checkpoints and node-local state do not survive it. Plan it while the
    warning is the only alert, and escalate the OPS-05 rotation work.
 4. Do not wait for the critical alert: at 14 days the re-enrollment of the
@@ -337,9 +357,23 @@ node CA … cannot cover a node certificate` at startup in this state.
    extends it. Expired-certificate recovery needs a valid CA too
    ([expired-certificate recovery](../operator/nodes.md#expired-certificate-recovery)).
    The way back is the re-enrollment of every node under a new CA described
-   in [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring), step 3. It
-   is not a drilled procedure; OPS-05 tracks the rotation that would avoid
+   in [AgentsCloudNodeCAExpiring](#agentscloudnodecaexpiring), step 3. Once
+   a node's certificate has expired it cannot receive the typed teardown.
+   Revoking it still works (a control-plane action), but its machines,
+   checkpoints and holds then stay on the control plane with no typed way to
+   release them
+   ([AgentsCloudRevokedNodeHoldsCharged](#agentscloudrevokednodeholdscharged)).
+   It is not a drilled procedure; OPS-05 tracks the rotation that would avoid
    it.
+
+The three node CA gauges are NaN only when no node CA is configured. A
+configured CA that cannot be read or loaded stops the control plane at
+startup (`cmd/control-plane/main.go:111-133`), so
+[AgentsCloudControlPlaneDown](#agentscloudcontrolplanedown) fires instead. A
+configuration that drops `node_ca_cert_file` leaves NaN and no CA alert;
+nodes then fail mutual TLS and
+[AgentsCloudFleetNodeHeartbeatStale](#agentscloudfleetnodeheartbeatstale)
+fires.
 
 ### AgentsCloudFleetNodeRevoked
 

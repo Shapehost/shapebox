@@ -36,7 +36,7 @@ var authorityKinds = []string{"node_ca", "execution_signing"}
 type authorityState struct {
 	nodeCA *nodepki.Issuer
 	// nodeCAHash is the hex SHA-256 of the CA PEM file, the value nodes pin
-	// as node_ca_hash in identity.json.
+	// as node_ca_sha256 in identity.json.
 	nodeCAHash string
 	// executionKeyID is the hex SHA-256 of the execution public key, the
 	// key_id every grant carries.
