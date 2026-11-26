@@ -97,14 +97,15 @@ func openConsoleTail(workspace, runtimeID string) *consoleTail {
 
 // consoleTailDirectory creates dir (and, for the root, its parents) as a
 // root-owned 0700 directory and refuses anything else, including symlinks.
+// Every parent is checked before anything is created below it, so a planted
+// parent symlink is refused without a directory being made through it
+// (#655 review).
 func consoleTailDirectory(dir string, root bool) error {
-	if !filepath.IsAbs(dir) {
-		return errors.New("console tail directory must be absolute")
+	if !filepath.IsAbs(dir) || filepath.Clean(dir) != dir {
+		return errors.New("console tail directory must be absolute and clean")
 	}
-	if root {
-		if e := os.MkdirAll(filepath.Dir(dir), 0700); e != nil {
-			return e
-		}
+	if e := trustedParents(filepath.Dir(dir), root); e != nil {
+		return e
 	}
 	if e := unix.Mkdir(dir, 0700); e != nil && !errors.Is(e, unix.EEXIST) {
 		return e
@@ -116,23 +117,39 @@ func consoleTailDirectory(dir string, root bool) error {
 	if st.Mode&unix.S_IFMT != unix.S_IFDIR || st.Uid != uint32(os.Geteuid()) || st.Mode&0077 != 0 {
 		return errors.New("console tail directory is not private")
 	}
-	return trustedParents(filepath.Dir(dir))
+	return nil
 }
 
-// trustedParents refuses a parent that another user could replace.
-func trustedParents(path string) error {
+// trustedParents refuses a parent that another user could replace. It walks
+// from "/" down to path, checking each element with lstat before the next one
+// is looked at; with create, a missing element is made (0700) and checked
+// before anything is made below it. A checked element is a directory that only
+// root or the helper can change, so the elements below it stay as checked.
+func trustedParents(path string, create bool) error {
+	var chain []string
 	for p := path; ; p = filepath.Dir(p) {
+		chain = append(chain, p)
+		if p == "/" {
+			break
+		}
+	}
+	for i := len(chain) - 1; i >= 0; i-- {
+		p := chain[i]
 		var st unix.Stat_t
-		if e := unix.Lstat(p, &st); e != nil {
+		e := unix.Lstat(p, &st)
+		if create && errors.Is(e, unix.ENOENT) {
+			if e = unix.Mkdir(p, 0700); e == nil || errors.Is(e, unix.EEXIST) {
+				e = unix.Lstat(p, &st)
+			}
+		}
+		if e != nil {
 			return e
 		}
 		if st.Mode&unix.S_IFMT != unix.S_IFDIR || (st.Uid != 0 && st.Uid != uint32(os.Geteuid())) || st.Mode&0022 != 0 && st.Mode&unix.S_ISVTX == 0 {
 			return errors.New("console tail parent is not protected")
 		}
-		if p == "/" || p == "." {
-			return nil
-		}
 	}
+	return nil
 }
 
 func (t *consoleTail) create() error {
