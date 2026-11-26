@@ -61,6 +61,39 @@ panic:
 | `internal/checkpoint` | `FuzzDecodeManifest` | `DecodeManifest` (canonical, 64 KiB) | node and storage → helper |
 | `internal/snapshotexport` | `FuzzDecode` | `Decode` (duplicate keys, depth, 32 MiB) | bucket → node and CP |
 | `internal/localhelper` | `FuzzPublicationRestoreWrite` | publication restore write framing (u32 metadata length + chunk) | node agent → helper socket |
+| `internal/localhelper` | `FuzzHelperRoutes` | 97 JSON routes of the helper sockets through their real handlers (`MaxBytesReader` + strict decoder + validators, 1 KiB – 1 MiB) | node agent → helper socket |
+| `internal/httpapi` | `FuzzCPRouteDecoders` | `decodeReboot` (8 MiB), `decodeRebootRegistration` (16 MiB + 64 KiB), `decodeRebootCollection` (16 KiB), `decodeTransition` (1 MiB), `decodeCheckpointCleanup` (256 KiB), `decodeExec` and `decodeFile` (64 KiB) | node → CP mTLS; project routes |
+
+`FuzzHelperRoutes` and `FuzzCPRouteDecoders` are table-driven: one target
+covers every decoder that shares a decode path (bounded reader, strict JSON
+decoder, trailing-value check). The fuzzer picks the table entry with its
+first input.
+
+- `FuzzHelperRoutes` serves each route with its real handler. The manager
+  (`route_fuzz_runtime_test.go`) implements every interface a route asserts
+  and fails every call; the helper trusts a key that nothing in the corpus is
+  signed with. So no input carries a valid grant, and the target checks that
+  no route answers 2xx or calls a manager method other than a lookup or
+  inspection (and the transition evidence assembly, which only reads host
+  state). The one exception is the plain stop route
+  ([SEC-76](../security/findings-register.md#sec-76), found by this target). A body that the route's own request
+  type refuses must never reach the manager. `TestHelperRouteBodyBounds` pins
+  the table to the handlers: an unbounded body is read to exactly one byte
+  past each route's bound. The four reboot routes are not in the table: their
+  handlers need a real recovery policy and preparation manager, and the graph
+  they carry is `FuzzDecodeRecoveryGraph`'s.
+- `FuzzCPRouteDecoders` decodes into the named body types of each decoder's
+  call sites (and the distinctive members of the anonymous ones), in three
+  body modes: exact, followed by unbounded whitespace, and declared one byte
+  over the bound. The reboot decoders must answer 413 `request_too_large`
+  with `limit_bytes` exactly when the bound is hit, and before reading any
+  byte when the declared length is over it. The others answer 400
+  `invalid_request`. A decoded value's `Valid` must not panic.
+  `TestCPDecoderBounds` checks that a body of exactly the bound is accepted
+  and one byte more is refused.
+- Both seed from real values: `transitiontest.FillSeed` fills each request
+  type with values from the transition and lifecycle fixture builders, so the
+  seeds pass decoding and validation and stop at the grant check.
 
 The relay and browser decoders were split from their socket reads
 (`decodeJSON`, `decode`, `terminalDecode`) so they can be fuzzed without a
@@ -100,11 +133,23 @@ chmod 755 /tmp && mkdir -m 700 /tmp/w && export TMPDIR=/tmp/w
 go test -run '^$' -fuzz '^FuzzDecodeRecoveryGraph$' -fuzztime 5m -parallel 2 ./internal/hostruntime
 ```
 
-The helper target needs a smaller minimization budget (see below):
+The helper targets need a smaller minimization budget (see below):
 
 ```sh
 go test -run '^$' -fuzz '^FuzzPublicationRestoreWrite$' -fuzztime 5m -fuzzminimizetime 100x -parallel 2 ./internal/localhelper
+go test -run '^$' -fuzz '^FuzzHelperRoutes$' -fuzztime 5m -fuzzminimizetime 100x -parallel 4 ./internal/localhelper
+go test -run '^$' -fuzz '^FuzzCPRouteDecoders$' -fuzztime 5m -fuzzminimizetime 100x -parallel 4 ./internal/httpapi
 ```
+
+The table-driven targets and their bound tests also run as ordinary tests:
+
+```sh
+go test -run 'TestHelperRouteBodyBounds|FuzzHelperRoutes' ./internal/localhelper
+go test -run 'TestCPDecoderBounds|FuzzCPRouteDecoders' ./internal/httpapi
+```
+
+These commands are not in CI. Run them on the lab host when a route decoder,
+its bound or its request type changes.
 
 Run at most four targets at once with `-parallel 2` in an 8-CPU container.
 The status line can show `0/sec` for several seconds while the coordinator
@@ -138,7 +183,15 @@ one:
 3. If the target's invariant is wrong (a harness false positive), fix the
    target, delete the corpus file and record the reason in the PR.
 
+`FuzzHelperRoutes` and `FuzzCPRouteDecoders` minimize slowly too. They spend
+most of a default-budget run minimizing: in a 45-second trial,
+`FuzzHelperRoutes` ran 0 executions per second for 25 of the 45 seconds. Pass
+`-fuzzminimizetime 100x`.
+
 ## Not yet covered
 
-The SEC-14 row lists the host-side parsers without a target. Add them in the
-same style when they change.
+The SEC-14 row lists the host-side parsers without a target. Part 2 covers
+`androidops.DecodeResult`, the guest `NetworkState`, `NetworkRebindResult`,
+`ShutdownResult` and `AndroidReadiness` validators, `androidops.APKPackage`,
+`hostruntime/offline_filesystem.go` and the guest HTTP responses read by the
+preview gateway. Add other parsers in the same style when they change.
