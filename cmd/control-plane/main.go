@@ -3,6 +3,7 @@ package main
 
 import (
 	"context"
+	"crypto"
 	"crypto/tls"
 	"crypto/x509"
 	"database/sql"
@@ -108,6 +109,8 @@ func run() error {
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
 	var nodeIssuer *nodepki.Issuer
+	var nodeTrust *nodepki.TrustSet
+	var nodeVerifyOnlyPEMs [][]byte
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -126,11 +129,11 @@ func run() error {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
 		nodeIssuer = issuer
-		nodeStore = enrollment.NewStore(db, issuer)
-		nodeRoots = x509.NewCertPool()
-		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
-			return errors.New("invalid node trust root")
+		if nodeTrust, nodeVerifyOnlyPEMs, err = loadNodeCATrust(issuer, cfg.NodeCAVerifyCertFiles); err != nil {
+			return err
 		}
+		nodeStore = enrollment.NewStore(db, nodeTrust.Issuer())
+		nodeRoots = nodeTrust.Pool()
 	}
 	var executionSigner *executiongrant.Signer
 	if cfg.ExecutionSigningKeyFile != "" {
@@ -138,7 +141,7 @@ func run() error {
 		if err != nil {
 			return errors.New("invalid protected execution signing key")
 		}
-		if executionSigner.PublicKey() == nodeSigningPublic {
+		if executionSigner.PublicKey() == nodeSigningPublic || verifyOnlyCASharesKey(nodeTrust, executionSigner.PublicKey()) {
 			return errors.New("execution signing key must not reuse node CA key")
 		}
 	}
@@ -146,7 +149,7 @@ func run() error {
 	if executionSigner != nil {
 		signerPublic = executionSigner.PublicKey()
 	}
-	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, signerPublic, cfg.ExecutionRetiredPublicKeys)
+	retiredExecutionKeys, err := restoredAuthority(restored, nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic, cfg.ExecutionRetiredPublicKeys)
 	if err != nil {
 		return err
 	}
@@ -194,6 +197,7 @@ func run() error {
 		return errors.New("invalid HTTP configuration")
 	}
 	var previewServer *http.Server
+	var previewCert tls.Certificate
 	if *previewEnabled {
 		if cfg.Preview == nil || executionSigner == nil || nodeStore == nil || nodeRoots == nil || cfg.DevLoopback {
 			return errors.New("preview requires explicit isolated TLS configuration and node authority")
@@ -210,11 +214,12 @@ func run() error {
 		if e != nil {
 			return errors.New("preview gateway initialization failed")
 		}
-		cert, e := loadPreviewTLS(*cfg.Preview)
+		cert, e := loadPreviewTLS(*cfg.Preview, policy)
 		if e != nil {
 			return e
 		}
-		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}}
+		previewCert = cert
+		previewServer = &http.Server{Addr: cfg.Preview.Listen, Handler: gateway, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: previewgateway.TLSConfig(policy, cert)}
 	}
 	if *historicalRecovery {
 		handler = historicalRecoveryHandler(handler)
@@ -253,6 +258,11 @@ func run() error {
 			return errors.New("TLS initialization failed")
 		}
 		server.TLSConfig.Certificates = []tls.Certificate{cert}
+		if previewServer != nil {
+			if err := previewKeySeparate(previewCert, cert); err != nil {
+				return err
+			}
+		}
 	}
 	listener, err := net.Listen("tcp", cfg.Listen)
 	if err != nil {
@@ -402,11 +412,11 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 // returns the verification-only execution keys to load: after a fenced
 // restore the source execution key is added, unless the restore was made
 // because of its compromise, when listing it refuses startup.
-func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPublic string, configured []string) ([]string, error) {
+func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, nodeVerifyOnlyPEMs [][]byte, signerPublic string, configured []string) ([]string, error) {
 	if restored == nil {
 		return configured, nil
 	}
-	if restored.CheckKeys(nodeCAPEM, signerPublic) != nil {
+	if restored.CheckKeySet(nodeCAPEM, nodeVerifyOnlyPEMs, signerPublic) != nil {
 		return nil, errors.New("restored installation keys are missing, do not match the restored metadata, or are the source installation's keys")
 	}
 	retired, err := restored.ExecutionRetiredKeys(configured)
@@ -417,7 +427,7 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 }
 
 // Both TLS configurations are loaded before either listener is opened.
-func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
+func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy) (tls.Certificate, error) {
 	var empty tls.Certificate
 	key, e := config.ReadSecret(p.TLSKeyFile)
 	if e != nil {
@@ -453,5 +463,31 @@ func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	if !covered {
 		return empty, errors.New("preview certificate does not cover route hosts")
 	}
+	// The preview key serves tenant-controlled content; its certificate must
+	// not also authenticate the dashboard or its registrable domain (SEC-08).
+	if policy.CheckCertificateNames(leaf.DNSNames, leaf.VerifyHostname) != nil {
+		return empty, errors.New("preview certificate also covers the dashboard site")
+	}
 	return cert, nil
+}
+
+// previewKeySeparate refuses a preview certificate whose key is the
+// dashboard's, whatever the file paths: a copy, hard link or other path to
+// the dashboard key passes the configuration's path comparison (SEC-08,
+// SEC-72).
+func previewKeySeparate(preview, dashboard tls.Certificate) error {
+	refused := errors.New("preview TLS key must be separate from the dashboard's")
+	if len(preview.Certificate) == 0 || len(dashboard.Certificate) == 0 {
+		return refused
+	}
+	p, pe := x509.ParseCertificate(preview.Certificate[0])
+	d, de := x509.ParseCertificate(dashboard.Certificate[0])
+	if pe != nil || de != nil {
+		return refused
+	}
+	key, ok := p.PublicKey.(interface{ Equal(crypto.PublicKey) bool })
+	if !ok || key.Equal(d.PublicKey) {
+		return refused
+	}
+	return nil
 }

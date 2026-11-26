@@ -42,6 +42,7 @@ type nodeMetrics struct {
 	workerErrors     *metrics.CounterVec
 	inbox            *metrics.GaugeVec
 	journal          *metrics.GaugeVec
+	bucket           *metrics.GaugeVec
 	notAfter         atomic.Int64 // unix seconds; 0 when unknown
 	now              func() time.Time
 
@@ -102,6 +103,9 @@ func newNodeMetrics() (*nodeMetrics, error) {
 		return nil, err
 	}
 	if m.journal, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_journal_records", Help: "Publication journal records (journal), and those whose retirement the control plane refused within the last hour (retire_refused), as of the last publication poll.", Labels: []string{"record"}, MaxSeries: 2}); err != nil {
+		return nil, err
+	}
+	if m.bucket, err = r.NewGauge(metrics.Opts{Name: "agents_cloud_node_publication_bucket_protection", Help: "Publication destination bucket protection as last reported by the provider, by control (versioning, object_lock with a default retention rule): 1 enabled, 0 not enabled, -1 unknown (not readable). Exported only when publication_bucket_check or require_bucket_versioning is set.", Labels: []string{"control"}, MaxSeries: len(bucketControls)}); err != nil {
 		return nil, err
 	}
 	if err = r.NewGaugeFunc("agents_cloud_node_certificate_expiry_seconds", "Seconds until the node certificate expires; negative when expired, NaN before the first read.", func() float64 {

@@ -58,11 +58,79 @@ func New(dashboardOrigin, baseOrigin string) (Policy, error) {
 	if e != nil {
 		return Policy{}, ErrInvalid
 	}
-	be, e := publicsuffix.EffectiveTLDPlusOne(b.Hostname())
-	if e != nil || de == be {
+	be, e := previewSite(b.Hostname())
+	if e != nil || de == be || within(d.Hostname(), b.Hostname()) || within(b.Hostname(), d.Hostname()) {
 		return Policy{}, ErrInvalid
 	}
 	return Policy{dashboardOrigin, baseOrigin, b.Hostname(), b.Port()}, nil
+}
+
+// previewSite is the registrable domain that holds the preview route hosts.
+// A preview base listed in the private section of the Public Suffix List
+// (docs/runbooks/preview-domain.md) has no eTLD+1 of its own: every route
+// host <label>.<base> is then its own site, which separates tenant previews'
+// cookies from each other (SEC-08). An ICANN suffix is never a valid base.
+func previewSite(base string) (string, error) {
+	if site, e := publicsuffix.EffectiveTLDPlusOne(base); e == nil {
+		return site, nil
+	}
+	if suffix, icann := publicsuffix.PublicSuffix(base); suffix == base && !icann && strings.Contains(base, ".") {
+		return base, nil
+	}
+	return "", ErrInvalid
+}
+
+// within reports whether host is name or a subdomain of name.
+func within(host, name string) bool { return host == name || strings.HasSuffix(host, "."+name) }
+
+// BaseIsPublicSuffix reports whether the compiled Public Suffix List lists
+// the preview base itself, so browsers treat each route host as its own
+// site. The list is compiled into the binary (golang.org/x/net/publicsuffix):
+// a newly registered entry is not seen until that module is updated.
+func (p Policy) BaseIsPublicSuffix() bool {
+	if p.hostname == "" {
+		return false
+	}
+	suffix, _ := publicsuffix.PublicSuffix(p.hostname)
+	return suffix == p.hostname
+}
+
+// IsRouteHost reports whether name is exactly one route host of this policy:
+// one 32-hex label directly under the preview base, lowercase, without port
+// or trailing dot. It is the TLS server-name and HTTP host gate (SEC-08).
+func (p Policy) IsRouteHost(name string) bool {
+	suffix := "." + p.hostname
+	return p.base != "" && strings.HasSuffix(name, suffix) && routeLabel.MatchString(strings.TrimSuffix(name, suffix))
+}
+
+// CheckCertificateNames refuses a preview certificate whose names reach the
+// dashboard's site: a name equal to or covering the dashboard host, or any
+// DNS name inside the dashboard's registrable domain. The preview key is held
+// by the listener that serves tenant-controlled content; it must not be able
+// to authenticate as the dashboard or a sibling of it (SEC-08).
+func (p Policy) CheckCertificateNames(dnsNames []string, verifyDashboard func(string) error) error {
+	d, e := url.Parse(p.dashboard)
+	if e != nil || d.Hostname() == "" {
+		return ErrInvalid
+	}
+	dashboard := d.Hostname()
+	if verifyDashboard != nil && verifyDashboard(dashboard) == nil {
+		return ErrInvalid
+	}
+	site, e := publicsuffix.EffectiveTLDPlusOne(dashboard)
+	if e != nil {
+		return ErrInvalid
+	}
+	for _, raw := range dnsNames {
+		name := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(raw), "."), "*.")
+		if within(dashboard, name) {
+			return ErrInvalid
+		}
+		if other, e := previewSite(name); e == nil && other == site {
+			return ErrInvalid
+		}
+	}
+	return nil
 }
 func (p Policy) DashboardOrigin() string { return p.dashboard }
 func (p Policy) BaseOrigin() string      { return p.base }
@@ -81,8 +149,7 @@ func (p Policy) OriginForHost(host string) (string, error) {
 	if p.port != "" && strings.HasSuffix(host, ":"+p.port) {
 		h = strings.TrimSuffix(host, ":"+p.port)
 	}
-	suffix := "." + p.hostname
-	if p.base == "" || !strings.HasSuffix(h, suffix) || !routeLabel.MatchString(strings.TrimSuffix(h, suffix)) {
+	if !p.IsRouteHost(h) {
 		return "", ErrInvalid
 	}
 	authority := h
