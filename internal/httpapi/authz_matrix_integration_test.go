@@ -37,6 +37,7 @@ import (
 	"github.com/ccycv/agents-cloud/internal/previewrelay"
 	"github.com/ccycv/agents-cloud/internal/snapshotexport"
 	"github.com/ccycv/agents-cloud/internal/terminalrelay"
+	"github.com/ccycv/agents-cloud/internal/transitiontest"
 )
 
 const (
@@ -148,7 +149,11 @@ func newAuthzFixture(t *testing.T) *authzFixture {
 	if _, e = db.ExecContext(ctx, `INSERT INTO node_artifact_policies(id,issuer_user_id,request_key,pool,manifest,manifest_sha256) VALUES($1,$2,$1,'lab',$3,repeat('e',64))`, f.policy, f.admin.id, string(raw)); e != nil {
 		t.Fatal(e)
 	}
-	terminalQualifiedNode(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw))
+	// The node reports the generation of its accepted qualification's lane,
+	// whose receipt digest is that of a valid provenance record, so the
+	// cross-node matrix's provenance row reaches an exact acceptance (SEC-63).
+	provenance := transitiontest.QualificationProvenance(strings.Repeat("a", 32))
+	qualifiedNodeAt(t, db, ctx, "node-a", strings.Repeat("a", 32), "aa", string(raw), transitiontest.QualificationGeneration(), provenance.ReceiptSHA256)
 	f.nodeCert = terminalNodeCert(t, db, ctx, "node-a")
 	sum := sha256.Sum256(f.nodeCert.Raw)
 	f.fingerprint = hex.EncodeToString(sum[:])

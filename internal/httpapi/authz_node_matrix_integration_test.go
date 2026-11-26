@@ -113,7 +113,6 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 		"exec-job":      {f.resources["exec-job"], jobSHA},
 		"file":          {f.resources["file"], fileSHA},
 		"qualification": {strings.Repeat("a", 32), hash()},
-		"unseeded":      {authzHex(t), hash()},
 	}
 	x.markers = []string{"node-a", f.fingerprint, f.projectA, f.machine, checkpointMachine, start, checkpointOp, snapshotOp, f.resources["snapshot"]}
 	for _, k := range []string{"checkpoint", "publication", "exec", "android", "exec-job", "file"} {
@@ -121,10 +120,12 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	}
 
 	// The compromised node: enrolled, qualified, Ready, with a valid
-	// certificate of its own and no work.
+	// certificate of its own and no work. It reports the victim's generation,
+	// so a lookup that dropped its node filter would find the victim's
+	// qualification consistent with the caller's own node state.
 	manifest := map[string]string{"architecture": "amd64", "helper": strings.Repeat("1", 64), "firecracker": strings.Repeat("2", 64), "jailer": strings.Repeat("3", 64), "kernel": strings.Repeat("4", 64), "rootfs": strings.Repeat("5", 64), "data_disk": strings.Repeat("6", 64)}
 	manifestRaw, _ := json.Marshal(manifest)
-	terminalQualifiedNode(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw))
+	qualifiedNodeAt(t, db, ctx, "node-x", strings.Repeat("b", 32), "bb", string(manifestRaw), transitiontest.QualificationGeneration(), strings.Repeat("e", 64))
 	x.attacker = terminalNodeCert(t, db, ctx, "node-x")
 
 	// Certificates that must not authenticate: never enrolled, the victim's
@@ -160,6 +161,13 @@ func newAuthzNodeMatrix(t *testing.T, f *authzFixture) *authzNodeMatrix {
 	}
 	x.seedTransitions(t)
 	x.seedStates(t)
+	x.seedReboot(t)
+	// Both nodes heartbeat now: AcceptQualification refuses a node whose
+	// heartbeat is older than two minutes before its challenge lookup, and
+	// the other node's probes run before the heartbeat row is sent.
+	if _, e := db.ExecContext(ctx, `UPDATE nodes SET last_heartbeat_at=clock_timestamp() WHERE id IN('node-a','node-x')`); e != nil {
+		t.Fatal(e)
+	}
 	for name := range authzNodeResources {
 		if _, ok := x.victim[name]; !ok {
 			t.Fatal("no victim value for resource", name)
@@ -194,7 +202,7 @@ func (x *authzNodeMatrix) body(t *testing.T, r authzNodeRoute, v authzNodeValues
 		receipt = x.receipt(t, r.Receipt, v)
 	}
 	return strings.NewReplacer("{receipt}", receipt,
-		"{id}", v.id, "{sha}", v.sha, "{key}", authzHex(t), "{seq}", strconv.Itoa(1000+x.seq), "{gen}", strings.Repeat("d", 64),
+		"{id}", v.id, "{sha}", v.sha, "{key}", authzHex(t), "{seq}", strconv.Itoa(1000+x.seq), "{gen}", transitiontest.QualificationGeneration(),
 		"{observation}", marshal(observation), "{stop}", marshal(stop),
 	).Replace(r.Body)
 }

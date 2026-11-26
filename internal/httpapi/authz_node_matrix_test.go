@@ -18,7 +18,7 @@ type authzNodeRoute struct {
 	// Body is the JSON request body. Placeholders: {id} and {sha} are the
 	// Resource record's identifier and command hash (a fresh unknown pair for
 	// the ghost probe), {key} is a fresh 32-hex key, {seq} a fresh heartbeat
-	// sequence, {gen} a 64-hex generation, {observation} and {stop} a
+	// sequence, {gen} the generation both nodes report, {observation} and {stop} a
 	// self-consistent runtime observation and stop result for {id}/{sha}.
 	// Empty only for WebSocket routes (authzNodeSockets).
 	Body string
@@ -54,17 +54,6 @@ const (
 	bodyOp         = `{"operation_id":"{id}","command_sha256":"{sha}"}`
 	bodyCheckpoint = `{"checkpoint_id":"{id}","command_sha256":"{sha}"}`
 
-	// reachReceipt: the body is a host receipt or execution that the store
-	// validates for self-consistency before it resolves the certificate,
-	// and the matrix has no valid one yet: it sends a minimal shape that
-	// every caller gets 400 for. The rows left (SEC-63 remainder) need host
-	// evidence that internal/transitiontest does not build: the qualification
-	// evidence and the reboot retirement and collection graphs. Their node
-	// binding is exercised by the feature integration tests.
-	reachReceipt = "receipt: validated before the node identity is resolved; minimal body"
-	// reachUnseeded: the fixture holds no record of this family (reboot
-	// retirement and collection), so {id} is unknown for the victim too.
-	reachUnseeded = "unseeded: the fixture holds no victim record of this family"
 	// reachIdle: certificate-scoped route with no pending victim work of
 	// this family in the fixture, so the victim's answer names nothing either.
 	reachIdle = "idle: no pending victim work of this family"
@@ -78,11 +67,10 @@ const (
 	reachOwnState = "own-state: answers the caller's own state"
 )
 
-var authzNodeReachReasons = []string{reachReceipt, reachUnseeded, reachIdle, reachSocket, reachToken, reachOwnState}
+var authzNodeReachReasons = []string{reachIdle, reachSocket, reachToken, reachOwnState}
 
 // authzNodeResources are the victim records a row can name. Each is a real
-// row of the victim node in the integration fixture, except "unseeded",
-// which is an unknown identifier for the victim as well.
+// row of the victim node in the integration fixture.
 var authzNodeResources = map[string]string{
 	"start":         "the running machine's start operation and command hash",
 	"checkpoint":    "the suspending checkpoint of the second machine",
@@ -90,8 +78,7 @@ var authzNodeResources = map[string]string{
 	"exec":          "the guest exec and its command hash",
 	"exec-job":      "the guest exec job and its command hash",
 	"file":          "the guest file operation and its command hash",
-	"qualification": "the victim's accepted qualification key",
-	"unseeded":      "an identifier of a family the fixture does not seed",
+	"qualification": "the victim's accepted qualification (its key is its challenge ID); its generation and receipt digest are those of transitiontest.QualificationProvenance",
 
 	// The installed transition of a second victim checkpoint, seeded from the
 	// internal/transitiontest fixtures (SEC-63).
@@ -122,6 +109,15 @@ var authzNodeResources = map[string]string{
 	"exec-pending":           "a pending guest exec inside its window and its command hash",
 	"exec-retirement":        "an acknowledged exec helper retirement of the start operation",
 	"publication-tombstoned": "a released publication with a dispatch (placeholder command) and a live tombstone collected by the victim",
+
+	// The reboot recovery family on a fenced machine of its own (SEC-63):
+	// a root registration, a pending retirement under it and a collection of
+	// that retirement. Registration, graph, fence and commands are
+	// placeholders: every reboot node route binds the record's node before
+	// it decodes them, so the victim is refused after that binding.
+	"reboot-registration": "a recovery root registration of the victim (placeholder registration and graph)",
+	"reboot-retirement":   "a pending reboot retirement under that registration (placeholder fence and command)",
+	"reboot-collection":   "a reboot storage collection of that retirement (placeholder command)",
 }
 
 // authzNodeReceipts are the receipts a row can carry. Each is built by the
@@ -186,6 +182,13 @@ var authzNodeReceipts = map[string]string{
 	"publication-journal-retirement":   "a journal retirement of that export's released record",
 	"restore-abort":                    "an abort of the variant's publication restore operation",
 	"restore-abort-result":             "that abort and the node's removal receipt",
+	// Host qualification evidence built per variant from {id}
+	// (internal/transitiontest/qualification.go).
+	"qualification-result":     "a valid qualification smoke of the variant's challenge on the target root generation (not the node's)",
+	"qualification-provenance": "the provenance record of the variant's challenge on the lane generation the victim reports",
+	// Reboot requests carrying a valid generation observation, per variant.
+	"reboot-confirmation":             "a confirmation of the variant's registration with a valid lane generation observation",
+	"reboot-collection-authorization": "an authorization request of the variant's collection with that observation",
 }
 
 var authzNodeRoutes = []authzNodeRoute{
@@ -211,8 +214,13 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/qualification/status", Body: `{"key":"{id}"}`, Resource: "qualification", NotFound: `200 {"found":false}`},
 	{Path: "/v1/nodes/qualification/retire", Body: `{"key":"{id}","retirement_key":"{key}","challenge_id":"{key}","epoch":1,"generation_sha256":"{gen}"}`, Resource: "qualification"},
 	{Path: "/v1/nodes/qualification/challenge", Body: `{"key":"{key}","generation_sha256":"{gen}"}`, Reach: reachOwnState},
-	{Path: "/v1/nodes/qualification/result", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
-	{Path: "/v1/nodes/qualification/provenance-authorize", Body: authzEmpty, Resource: "qualification", Reach: reachReceipt},
+	// A valid smoke of the victim's accepted challenge on another generation:
+	// the victim reaches its challenge (409 conflict, the generation), the
+	// other node misses it exactly like an unknown challenge (409 unavailable).
+	{Path: "/v1/nodes/qualification/result", Body: `{receipt}`, Resource: "qualification", Receipt: "qualification-result"},
+	// The exact provenance of the victim's accepted qualification: the victim
+	// gets its signed acceptance, the other node the unknown 409.
+	{Path: "/v1/nodes/qualification/provenance-authorize", Body: `{receipt}`, Resource: "qualification", Receipt: "qualification-provenance"},
 	// One-shot token redemption.
 	{Path: "/v1/node-enrollments/redeem", Body: `{"token":"{key}","csr_pem":""}`, Reach: reachToken},
 	{Path: "/v1/node-certificate-recoveries/redeem", Body: `{"token":"{key}","csr_pem":""}`, Reach: reachToken},
@@ -266,15 +274,19 @@ var authzNodeRoutes = []authzNodeRoute{
 	{Path: "/v1/nodes/publication-restores/abort-authorize", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort"},
 	{Path: "/v1/nodes/publication-restores/abort-complete", Body: `{receipt}`, Resource: "start", Receipt: "restore-abort-result"},
 	// Reboot retirement and collection (reboot_retirement.go).
-	{Path: "/v1/nodes/recovery/prepare-authorize", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
-	{Path: "/v1/nodes/recovery/prepared-authorize", Body: authzEmpty, Resource: "unseeded", Reach: reachReceipt},
-	{Path: "/v1/nodes/recovery/authorize", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
-	{Path: "/v1/nodes/recovery/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "unseeded", Reach: reachReceipt},
-	{Path: "/v1/nodes/recovery/receipt", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
-	{Path: "/v1/nodes/recovery/confirm", Body: `{"registration_id":"{id}","registration_sha256":"{sha}","current_generation":{}}`, Resource: "unseeded", Reach: reachReceipt},
-	{Path: "/v1/nodes/recovery/collection/authorize", Body: `{"operation_id":"{id}","current_generation":{}}`, Resource: "unseeded", Reach: reachReceipt},
-	{Path: "/v1/nodes/recovery/collection/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "unseeded", Reach: reachReceipt},
-	{Path: "/v1/nodes/recovery/collection/receipt", Body: `{"operation_id":"{id}"}`, Resource: "unseeded", Reach: reachUnseeded},
+	// Every route binds the record's node first and checks a preparation or
+	// result against the stored command only after that binding, so a body
+	// naming the record reaches it; only confirm validates its generation
+	// observation before (SEC-63).
+	{Path: "/v1/nodes/recovery/prepare-authorize", Body: `{"operation_id":"{id}"}`, Resource: "reboot-retirement"},
+	{Path: "/v1/nodes/recovery/prepared-authorize", Body: `{"operation_id":"{id}"}`, Resource: "reboot-retirement"},
+	{Path: "/v1/nodes/recovery/authorize", Body: `{"operation_id":"{id}"}`, Resource: "reboot-retirement"},
+	{Path: "/v1/nodes/recovery/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "reboot-retirement"},
+	{Path: "/v1/nodes/recovery/receipt", Body: `{"operation_id":"{id}"}`, Resource: "reboot-retirement"},
+	{Path: "/v1/nodes/recovery/confirm", Body: `{receipt}`, Resource: "reboot-registration", Receipt: "reboot-confirmation"},
+	{Path: "/v1/nodes/recovery/collection/authorize", Body: `{receipt}`, Resource: "reboot-collection", Receipt: "reboot-collection-authorization"},
+	{Path: "/v1/nodes/recovery/collection/complete", Body: `{"operation_id":"{id}","result":{}}`, Resource: "reboot-collection"},
+	{Path: "/v1/nodes/recovery/collection/receipt", Body: `{"operation_id":"{id}"}`, Resource: "reboot-collection"},
 	// Checkpoints (checkpoints.go).
 	{Path: "/v1/nodes/checkpoints/next", Body: authzEmpty},
 	{Path: "/v1/nodes/checkpoints/suspend-authorize", Body: bodyCheckpoint, Resource: "checkpoint"},
@@ -409,8 +421,6 @@ func TestAuthzNodeMatrixCoversEveryNodeRoute(t *testing.T) {
 			t.Errorf("%s: unknown reach reason %q", r.Path, r.Reach)
 		case r.Resource != "" && authzNodeResources[r.Resource] == "":
 			t.Errorf("%s: unknown resource %q", r.Path, r.Resource)
-		case r.Resource == "unseeded" && r.Reach == "":
-			t.Errorf("%s: an unseeded resource cannot be reached", r.Path)
 		case r.Resource == "" && strings.Contains(r.Body, "{id}"):
 			t.Errorf("%s: body names {id} but the row names no resource", r.Path)
 		case r.NotFound != "" && (r.Resource == "" || !strings.HasPrefix(r.NotFound, "200 ")):
@@ -419,7 +429,7 @@ func TestAuthzNodeMatrixCoversEveryNodeRoute(t *testing.T) {
 			t.Errorf("%s: idle and own-state rows are certificate-scoped", r.Path)
 		case (r.Receipt != "") != (r.Body == "{receipt}"):
 			t.Errorf("%s: exactly the receipt rows have the body {receipt}", r.Path)
-		case r.Receipt != "" && (authzNodeReceipts[r.Receipt] == "" || r.Resource == "" || r.Resource == "unseeded" || r.Reach != ""):
+		case r.Receipt != "" && (authzNodeReceipts[r.Receipt] == "" || r.Resource == "" || r.Reach != ""):
 			t.Errorf("%s: a receipt row names a known receipt and a seeded resource, and is reached", r.Path)
 		}
 		if r.Body != "" {

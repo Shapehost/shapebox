@@ -584,10 +584,8 @@ var rebootInventoryRefusedPersistentFamilies = map[string]string{
 	// Only a completed delete writes it; the owner is then a released,
 	// deleted machine with no control-plane registration class.
 	persistentDeletionFamily: RecoveryRefusalDeletedOwnerHistory,
-	// Dead-owner recovery journal (persistent_recovery.go): no adapter.
-	"persistent-recovery": "unsupported_family",
 	// Only probed for absence by cold and transition paths; no writer.
-	"persistent-restarts": "unsupported_family",
+	"persistent-restarts": RecoveryRefusalRestartOwnershipHistory,
 }
 
 var rebootInventoryNonFamilyPersistentLiterals = map[string]string{

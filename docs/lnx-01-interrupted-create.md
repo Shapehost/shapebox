@@ -43,6 +43,14 @@ tests is [LNX-20](security/findings-register.md#lnx-20).
   set (`tenantNetworkOpenRecoveries`). The receipt-absent drain now refuses a
   terminal explicitly (`TestCreateInterruptTerminalWithoutReceiptHoldsProofs`).
   The three functions are classified in `tenant_network_retention_guard_test.go`.
+  The code cannot reach that state. After its recovery intent, only recovery
+  publishes a terminal, and it writes its receipt first. A failed start
+  publishes only while it holds the owner lock, and recovery needs that lock
+  free. If the state is ever found, it means tampering or a defect. The owner's
+  history is terminal there, so it does not fence the host. The open intent
+  keeps one pool allocation out of the prune. The operator action is to
+  investigate and report it. Removing the terminal by hand is not a supported
+  repair.
 
 ## Step map
 
@@ -81,6 +89,13 @@ Recovery refuses both windows, so the host stays fail-closed. Each fix would be
 a new destructive cleanup with no defined safety rule, so neither is
 implemented here.
 
+The interrupted create's start intent has no terminal, so `history` refuses
+the owner. Through fleet resource usage, that refuses helper admission for
+every owner on the host. No supported operator action clears either window
+today. `vmctl` recovery refuses, and ordinary deletion needs a terminal. The
+host stays fenced until the decision below is made and implemented. Any
+manual removal of the objects or records is outside the safety rules.
+
 - **W1, unpinned kernel objects** ([LNX-18](security/findings-register.md#lnx-18)).
   A kill after `netns add` and before the prepared record leaves a network
   namespace, a network claim, a veth, an nft table, a TAP or a cgroup with no
@@ -91,10 +106,22 @@ implemented here.
   needed on either recording an identity before the first kernel object, or
   defining a by-name removal rule (for example under the held owner lock,
   with the dead-helper proof).
+  The same window has a narrow race. The helper's `ip netns add` child
+  (`fixedCommand`) does not die with the helper, and the owner lock is
+  close-on-exec, so the child does not hold it. A recovery that runs while
+  such an orphan still runs can prove the namespace absent before the child
+  creates it. The namespace then appears after the terminal, and ordinary
+  deletion refuses it (fail-closed, nothing removed). The decision must cover
+  this too, for example by recording an identity before `netns add`, or by
+  requiring that no child of the dead helper is left.
 - **W2, poisoned lifecycle records** ([LNX-19](security/findings-register.md#lnx-19)).
   A zero-length route, intent or started record after an I/O failure or a kill
   inside `writeExclusive`. Nothing distinguishes "never committed" from "lost
   committed data" for these records, so a rule is needed before any repair.
+  One candidate rule: a zero-length start intent always precedes every
+  resource, because `Start` returns as soon as its write fails. So it could be
+  unlinked under the owner lock when no other record of the operation exists.
+  A zero-length started record follows a live VMM and must stay refused.
 
 ## Tests
 
@@ -103,20 +130,37 @@ implemented here.
   (`durable_transfer_death_linux_test.go:182`), power loss and I/O error at
   every durable boundary (`durable_transfer_sequences_linux_test.go:622`). Each
   kernel step is reported through the durable seam, so the matrices also kill
-  and fail there. After every interruption, restart recovery must end with
-  either a fully created machine or every resource gone, and may refuse only
-  in W1 and W2. "Every resource" covers the fake netns, TAP, veth, nft table,
-  claim and cgroup, the disks and jail, the helper capacity reservation and
-  open recovery intents (`persistent_create_interrupt_linux_test.go`,
-  `requireGone`).
-- The power-loss model keeps the fake kernel objects across the crash. That
-  is the same-boot worst case; cross-boot retirement is
+  and fail there. After every kill (process death, and errHJAbort in the I/O
+  matrix) and every injected I/O error, restart recovery must end with either
+  a fully created machine or every resource gone, and may refuse only in W1
+  and W2. "Every resource" covers the fake netns, TAP, veth, nft table, claim
+  and cgroup, the disks and jail, the helper capacity reservation and open
+  recovery intents (`persistent_create_interrupt_linux_test.go`,
+  `requireGone`). The fake kernel objects and the stand-in VMM survive the
+  kill, which is the same-boot worst case. Cross-boot retirement is
   [LNX-02](security/findings-register.md#lnx-02).
+- The power-loss matrix does not run recovery on each crash image. It checks
+  every image of the uninterrupted run, and of each kill and its retry,
+  against two things: the creation-order invariants (`createInterrupt.state`:
+  route before workspace, intent before disks and prepared record, prepared
+  before launched, launched before started) and the durability of every
+  reported success. Lab run (review): create-isolated has 43 operations and
+  157 power-loss states, and create-restricted has 47 and 161.
+- The matrices drive a mirror of `Start` and use fake kernel proofs. The
+  production proofs behind them are not exercised here:
+  `inspectRecoveryResourcesLocation`, `recoveryDead` and
+  `recoveryEmptyCgroup` need real cgroups and namespaces. The installed-host
+  run is in the Remainder. `TestCreateInterruptProductionAbsenceProof` drives
+  the production `interruptedStartAbsent` directly. Production `Start` is
+  pinned to the mirror's order only by the source guard below, so a
+  production-only change (for example dropping the retry barrier) fails only
+  that guard.
 - Focused tests: `TestCreateInterruptEveryStepConverges`,
   `TestCreateInterruptEmptyJournalDirectoryIsNoHistory`,
   `TestCreateInterruptRecoveryReceiptGapRevalidates`,
   `TestCreateInterruptReceiptCauseBindsStartProof`,
-  `TestCreateInterruptTerminalWithoutReceiptHoldsProofs`.
+  `TestCreateInterruptTerminalWithoutReceiptHoldsProofs`,
+  `TestCreateInterruptProductionAbsenceProof`.
   `TestCreateInterruptDriverMirrorsProductionOrder` pins the driver's order
   against the production source.
 - The control-plane reservation release is covered by the existing PostgreSQL

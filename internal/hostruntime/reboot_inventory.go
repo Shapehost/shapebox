@@ -104,6 +104,86 @@ const (
 	RecoveryRefusalCheckpointAbortIntegrity = "checkpoint_abort_integrity"
 )
 
+// Refusal reasons of the guest exec retention fence adapter
+// (reboot_inventory_exec_retirement_linux.go).
+const (
+	// RecoveryRefusalExecRetirementRecord: a file other than the writer's
+	// state.json, a nested directory, a foreign directory or file identity,
+	// or a state that does not validate as readExecRetirement validates it.
+	RecoveryRefusalExecRetirementRecord = "exec_retirement_record"
+	// RecoveryRefusalUnfinishedExecRetirement: a batch without its receipt
+	// (a committed command without receipt, a pending successor, or an
+	// empty fence directory). Only a live RetireExec replay finishes it.
+	RecoveryRefusalUnfinishedExecRetirement = "unfinished_exec_retirement"
+	// RecoveryRefusalExecRetirementBinding: the fence names another owner,
+	// node or generation, or a record of a retired entry remains.
+	RecoveryRefusalExecRetirementBinding = "exec_retirement_binding"
+)
+
+// Refusal reasons of the dead-owner recovery adapter
+// (reboot_inventory_persistent_recovery_linux.go).
+const (
+	// RecoveryRefusalDeadOwnerRecoveryRecord: a record that is not exactly
+	// what RecoverStopped writes for a retained start of this owner.
+	RecoveryRefusalDeadOwnerRecoveryRecord = "dead_owner_recovery_record"
+	// RecoveryRefusalUnfinishedDeadOwnerRecovery: an intent without its
+	// receipt, or a receipt without the stopped record it publishes.
+	RecoveryRefusalUnfinishedDeadOwnerRecovery = "unfinished_dead_owner_recovery"
+)
+
+// Typed refusals for record families no adapter accepts yet, each naming the
+// decision or finding that blocks it (docs/reboot-inventory-reader.md, family
+// audit). Transition families, persistent-deletions and the families the
+// CKP-102 adapter (#675) types are handled before these tables.
+const (
+	// RecoveryRefusalRestrictedCheckpointNetwork: checkpoint-network, the
+	// network rebind journal of a restricted-network warm checkpoint. Its
+	// records bind tenant pool claims across suspend and resume; no adapter
+	// composes them with the persistent-network pool yet (CKP-06 remainder).
+	RecoveryRefusalRestrictedCheckpointNetwork = "restricted_checkpoint_network_history"
+	// RecoveryRefusalGuestFileHistory: guest-files, the guest file transfer
+	// journal. No adapter yet (CKP-06 remainder).
+	RecoveryRefusalGuestFileHistory = "guest_file_history"
+	// RecoveryRefusalRestartOwnershipHistory: persistent-restarts. No writer
+	// exists in this tree; live readers (cold launch, cold contained, cold
+	// disposal, forwarding teardown) refuse any entry, so a present one is
+	// pre-lineage restart ownership needing explicit reconciliation.
+	RecoveryRefusalRestartOwnershipHistory = "restart_ownership_history"
+	// RecoveryRefusalSnapshotPublicationHistory: paired-snapshots,
+	// snapshot-exports, snapshot-restores, publication-import-aborts and
+	// publication-import-allocation. These records bind fleet-wide paired
+	// snapshot and publication state that the control plane tracks per
+	// publication; reboot registration has no class for it (CKP-06
+	// remainder).
+	RecoveryRefusalSnapshotPublicationHistory = "snapshot_publication_history"
+	// RecoveryRefusalQualificationProvenance: the root
+	// qualification-provenance directory. Accepting it means asserting the
+	// helper PID-to-binary linkage this reader explicitly does not assert
+	// (docs/reboot-inventory-reader.md, released qualification network-pool
+	// context); CKP-06 remainder.
+	RecoveryRefusalQualificationProvenance = "qualification_provenance_history"
+)
+
+// inventoryRefusedOwnerFamilies maps an owner-directory family with no
+// adapter to its typed refusal.
+var inventoryRefusedOwnerFamilies = map[string]string{
+	"checkpoint-network":            RecoveryRefusalRestrictedCheckpointNetwork,
+	"guest-files":                   RecoveryRefusalGuestFileHistory,
+	"persistent-restarts":           RecoveryRefusalRestartOwnershipHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+}
+
+// inventoryRefusedRootContexts maps a registered-root child with no adapter
+// to its typed refusal. Other unknown names refuse as unsupported_root_context.
+var inventoryRefusedRootContexts = map[string]string{
+	"paired-snapshots":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-exports":              RecoveryRefusalSnapshotPublicationHistory,
+	"snapshot-restores":             RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-aborts":     RecoveryRefusalSnapshotPublicationHistory,
+	"publication-import-allocation": RecoveryRefusalSnapshotPublicationHistory,
+	"qualification-provenance":      RecoveryRefusalQualificationProvenance,
+}
+
 // Refusal reasons of the persistent-shutdown adapter
 // (reboot_inventory_shutdown_linux.go).
 const (
