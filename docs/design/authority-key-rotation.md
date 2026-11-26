@@ -7,8 +7,8 @@ takes Q5 as proposed, pending the owner's answer: a fenced restore refuses the k
 and never opens it. K1 deviates from §4.3 in two places. The source execution key becomes
 verify-only history through the receipt (the CP adds it to its retired keys at startup),
 not through an edit of the target configuration. Operator-supplied pre-generated target
-keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 and K2–K8 are not
-implemented on this base.
+keys (`--node-ca-dir`, `--execution-key-file`) are not built. K0 (CA-expiry detection,
+[#696](https://github.com/ccycv/agents-cloud/pull/696)) is also implemented; K2–K8 are not.
 
 Base: `codex/network-retention-integration` at `9da8dd7f` (after #692). Every `path:line`
 citation is against that commit.

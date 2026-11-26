@@ -40,16 +40,23 @@ func configureLogging(format, component string, w io.Writer) error {
 	return nil
 }
 
-// Middleware installs a per-request correlation holder, accepts a valid
-// inbound OperationHeader, starts the request's span, returns RequestHeader,
-// and calls done once the request finishes. The span continues an inbound
-// traceparent only when trustTrace reports the caller is an authenticated
-// agents-cloud component; a nil trustTrace trusts no caller. When the request
+// Middleware installs a per-request correlation holder, starts the request's
+// span, returns RequestHeader, and calls done once the request finishes. Only
+// when trustCaller reports the caller is an authenticated agents-cloud
+// component does the request accept a valid inbound OperationHeader and
+// continue an inbound traceparent; a nil trustCaller trusts no caller. Any
+// other caller's operation_id is only what a handler records (Annotate), so
+// it cannot set correlation fields of its own events. When the request
 // started its own trace and a handler admitted an operation, done sees the
 // span re-rooted on the operation ID (admittedTrace).
-func Middleware(next http.Handler, trustTrace func(*http.Request) bool, done func(*http.Request, *Request, int, time.Duration)) http.Handler {
+func Middleware(next http.Handler, trustCaller func(*http.Request) bool, done func(*http.Request, *Request, int, time.Duration)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		ctx, holder := NewRequest(ContinueTrace(FromRequest(r), r.Header, trustTrace != nil && trustTrace(r)))
+		trusted := trustCaller != nil && trustCaller(r)
+		ctx := r.Context()
+		if trusted {
+			ctx = FromRequest(r)
+		}
+		ctx, holder := NewRequest(ContinueTrace(ctx, r.Header, trusted))
 		if c := From(ctx); c.Operation != "" {
 			holder.annotate(c, "")
 		}

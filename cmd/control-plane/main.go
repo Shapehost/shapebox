@@ -107,6 +107,7 @@ func run() error {
 	var nodeRoots *x509.CertPool
 	var nodeSigningPublic string
 	var nodeCAPEM []byte
+	var nodeIssuer *nodepki.Issuer
 	if cfg.NodeCACertFile != "" {
 		caPEM, readErr := os.ReadFile(cfg.NodeCACertFile)
 		if readErr != nil || len(caPEM) > 16384 {
@@ -124,6 +125,7 @@ func run() error {
 		if nodeSigner, e := executiongrant.NewSigner(keyPEM); e == nil {
 			nodeSigningPublic = nodeSigner.PublicKey()
 		}
+		nodeIssuer = issuer
 		nodeStore = enrollment.NewStore(db, issuer)
 		nodeRoots = x509.NewCertPool()
 		if !nodeRoots.AppendCertsFromPEM(issuer.CAPEM()) {
@@ -148,6 +150,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	executionKeyID := ""
+	if executionSigner != nil {
+		executionKeyID = executionSigner.KeyID()
+	}
+	authority := newAuthorityState(nodeIssuer, nodeCAPEM, executionKeyID)
 	relayCtx, cancelRelay := context.WithCancel(context.Background())
 	defer cancelRelay()
 	var broker *terminalrelay.Broker
@@ -219,6 +226,7 @@ func run() error {
 		}
 		handler = observability.http.Wrap(handler)
 	}
+	reportAuthority(os.Stderr, observability, authority, time.Now())
 	handler = correlate(handler)
 	server := &http.Server{Addr: cfg.Listen, Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 20 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS13}}
 	if nodeRoots != nil {
@@ -388,7 +396,6 @@ func maintainExecPrivacy(ctx context.Context, store *machines.Store, observe fun
 	}
 }
 
-// Both TLS configurations are loaded before either listener is opened.
 // restoredAuthority is the startup gate on a restored installation's
 // authority keys. The loaded keys must be the ones its receipt names and,
 // after a fenced restore, not the source installation's (OPS-05 K1). It
@@ -409,6 +416,7 @@ func restoredAuthority(restored *cprecovery.Receipt, nodeCAPEM []byte, signerPub
 	return retired, nil
 }
 
+// Both TLS configurations are loaded before either listener is opened.
 func loadPreviewTLS(p config.PreviewConfig) (tls.Certificate, error) {
 	var empty tls.Certificate
 	key, e := config.ReadSecret(p.TLSKeyFile)

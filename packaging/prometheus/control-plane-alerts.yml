@@ -104,6 +104,44 @@ groups:
           description: "Smallest remaining node certificate lifetime is {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
           runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring
 
+      # OPS-05 K0: vmctl node-ca-init makes the node CA valid one year and
+      # nothing rotates it yet. 60 days leaves time to plan the re-enrollment
+      # (docs/runbooks/alerts.md#agentscloudnodecaexpiring).
+      - alert: AgentsCloudNodeCAExpiring
+        expr: agents_cloud_node_ca_remaining_seconds < 60 * 86400
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "The node CA expires in under 60 days"
+          description: "The node CA expires in {{ $value | humanizeDuration }}. One hour before that the control plane stops issuing node certificates and every node drops off within the hour. There is no CA rotation yet; plan the replacement now."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodecaexpiring
+
+      - alert: AgentsCloudNodeCAExpiryCritical
+        expr: agents_cloud_node_ca_remaining_seconds < 14 * 86400
+        for: 10m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "The node CA expires in under 14 days"
+          description: "The node CA expires in {{ $value | humanizeDuration }}. One hour before that enrollment, certificate rotation and recovery stop and the whole fleet drops off. Start the replacement now."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodecaexpiring
+
+      # Page: the issuer already refuses, so every node drops off as its
+      # one-hour certificate expires.
+      - alert: AgentsCloudNodeCACannotIssue
+        expr: agents_cloud_node_ca_can_issue_node_certificate == 0
+        for: 1m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "The node CA can no longer issue node certificates: fleet outage within an hour"
+          description: "The loaded node CA is not valid for a full one-hour node certificate from now (it expires within the hour, has expired, or is not yet valid). Enrollment, certificate rotation and expired-certificate recovery all fail; each node is refused when its current certificate expires."
+          runbook_url: docs/runbooks/alerts.md#agentscloudnodecacannotissue
+
       - alert: AgentsCloudFleetNodeRevoked
         expr: delta(agents_cloud_nodes{state="Revoked"}[15m]) > 0
         for: 1m
