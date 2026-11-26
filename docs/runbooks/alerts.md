@@ -292,7 +292,7 @@ The checks, and the log text for each:
 | `preview certificate also covers the dashboard site` | A name equals or covers the dashboard host or its registrable domain | Reissue for the preview base only |
 | `preview TLS key must be separate from the dashboard's` | The preview certificate uses the dashboard certificate's key | Generate a separate preview key |
 | `new preview TLS certificate <id> expired at <time>` | Reload only: the new leaf's not-after is at or before the control plane's clock, for example an old backup or an expired copy written over a good certificate | Write a current certificate, or restore the served one; check the issuing system's clock and output |
-| `new preview TLS certificate <id> is not valid before <time>` | Reload only: the new leaf's not-before is after the control plane's clock (issued ahead, or clock skew between the issuer and this host) | Nothing if the time is near: the same files are served at that time without rewriting them, and the gauge drops to 0. Otherwise check both clocks (NTP) |
+| `new preview TLS certificate <id> is not valid before <time>` | Reload only: the new leaf's not-before is after the control plane's clock (issued ahead, or clock skew between the issuer and this host) | Nothing if the time is near: the same files are served at that time without rewriting them, and the gauge drops to 0. The alert fires if that time is more than 15 minutes away: write a certificate at or after its not-before rather than staging it early. Otherwise check both clocks (NTP) |
 
 Once the files pass, the next minute's reload serves them and the gauge drops
 to 0. Restoring the previous files clears it too. A restart with files that
