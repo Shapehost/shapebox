@@ -657,6 +657,25 @@ func TestTenantNetworkPruneRefusesEachMissingEvidence(t *testing.T) {
 			m.mu.Lock()
 			c.x.f.managers[owner] = m
 		}, errTenantNetworkOwnerBusy},
+		// D6 for an owner whose live session holds its workspace lock (so
+		// persistentProfileLock, which also applies the fence, is never
+		// called for it): the prune-level fence check alone keeps it.
+		"recovery_fence_live_owner": {func(t *testing.T, c *tenantPruneCase) {
+			tenantLiveOwner(t, c.x, c.x.owner[c.victims[1]])
+			c.x.f.p.recoveryStateDirectory = "/nonexistent"
+		}, ErrInvalid},
+		// D4: a guest exec of the owner is still running.
+		"guest_exec_pending": {func(t *testing.T, c *tenantPruneCase) {
+			owner := c.x.owner[c.victims[1]]
+			m := &PersistentManager{ctx: context.Background(), p: c.x.ownerProfile(owner)}
+			m.execActive = &guestExecActivity{done: make(chan struct{})}
+			c.x.f.managers[owner] = m
+		}, nil},
+		// A closed manager (Close in progress) is skipped like a busy one.
+		"manager_closed": {func(t *testing.T, c *tenantPruneCase) {
+			owner := c.x.owner[c.victims[1]]
+			c.x.f.managers[owner] = &PersistentManager{ctx: context.Background(), p: c.x.ownerProfile(owner), closed: true}
+		}, errTenantNetworkOwnerBusy},
 		// D4: an owner checkpoint activity.
 		"checkpoint_activity": {func(t *testing.T, c *tenantPruneCase) {
 			c.x.f.checkpointActivities = map[string]*fleetCheckpointActivity{c.x.owner[c.victims[1]]: {}}
@@ -699,13 +718,89 @@ func TestTenantNetworkPruneRefusesEachMissingEvidence(t *testing.T) {
 	}
 }
 
+// D2's network mode: a released ac-persistent allocation whose route is not
+// restricted (an isolated owner has no allocation, so this is damage) is
+// kept as no_route, even when its owner's history holds an old cleaned stop
+// of it and the owner has newer allocations that the keep rules hold back.
+func TestTenantNetworkPruneKeepsAllocationsOfIsolatedRoutes(t *testing.T) {
+	c := newTenantPruneCase(t)
+	x := c.x
+	withTenantClock(t, x.now)
+	owner := tenantID("c", 999)
+	uid := x.f.limits.UIDBase + uint32(len(x.uids))
+	x.uids[owner] = uid
+	if err := os.Mkdir(filepath.Join(x.f.dir, owner), 0700); err != nil {
+		t.Fatal(err)
+	}
+	ids := []string{owner, tenantID("c", 0), tenantID("c", 1), tenantID("c", 2)}
+	for _, id := range ids {
+		v := fleetEntry{Version: 1, Owner: owner, OperationID: id, CommandSHA256: strings.Repeat("c", 64), NetworkMode: "isolated_no_nic", ProfileSHA256: profileHash(x.f.p), RuntimeUID: uid, RuntimeGID: x.f.limits.GIDBase + (uid - x.f.limits.UIDBase)}
+		if err := writeExclusive(x.f.dir, id+".json", v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p := x.ownerProfile(owner)
+	dir := filepath.Join(p.Workspace, "persistent")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	old := x.now.Add(-30 * 24 * time.Hour)
+	for i, id := range ids {
+		at := old.Add(time.Duration(i) * time.Hour)
+		s := PersistentStatus{Version: 1, Scope: "persistent_linux_runtime", OperationID: id, CommandSHA256: strings.Repeat("c", 64), ProfileSHA256: profileHash(p), State: "starting", NetworkMode: "isolated_no_nic", StartedAt: at.Add(-time.Minute)}
+		if err := writeExclusive(dir, id+".intent.json", s); err != nil {
+			t.Fatal(err)
+		}
+		s.State, s.StoppedAt = "stopped", &at
+		s.Evidence.CleanupVerified = true
+		if err := writeExclusive(dir, id+".stopped.json", s); err != nil {
+			t.Fatal(err)
+		}
+		if i > 0 {
+			// c0 is the oldest; c1 and c2 are the owner's two newest.
+			x.alloc(t, owner, tenantClaim(id, i, at, false), true)
+		}
+	}
+	guarded := ids[1]
+	before := historySuffixes(historyNames(t, x.pool), guarded)
+	result, err := c.prune(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := historySuffixes(historyNames(t, x.pool), guarded); fmt.Sprint(got) != fmt.Sprint(before) {
+		t.Fatalf("allocation of an isolated route pruned: pool %v", got)
+	}
+	if _, err := os.Lstat(filepath.Join(x.tombstoneDir(owner), guarded+".json")); !os.IsNotExist(err) {
+		t.Fatal("tombstone written for an isolated route", err)
+	}
+	if result.Occupancy.Kept.NoRoute != 3 {
+		t.Fatalf("kept %+v, want 3 no_route", result.Occupancy.Kept)
+	}
+}
+
 // A live session's owner is pruned under the session's own workspace lock;
 // the live allocation is never a victim.
 func TestTenantNetworkPruneLiveOwnerKeepsItsSession(t *testing.T) {
 	c := newTenantPruneCase(t)
 	x := c.x
 	withTenantClock(t, x.now)
-	owner := x.owner[c.victims[1]]
+	live := tenantLiveOwner(t, x, x.owner[c.victims[1]])
+	if _, err := c.prune(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if names := historySuffixes(historyNames(t, x.pool), live); fmt.Sprint(names) != "[.active.json .intent.json]" {
+		t.Fatal("live allocation touched", names)
+	}
+	if names := historySuffixes(historyNames(t, x.pool), c.victims[1]); len(names) != 0 {
+		t.Fatal("live owner's dead allocation kept", names)
+	}
+}
+
+// tenantLiveOwner gives owner a live session (its manager holds the
+// workspace lock in this process) running a new restricted operation with an
+// unreleased allocation, and returns that operation.
+func tenantLiveOwner(t *testing.T, x *tenantFixture, owner string) string {
+	t.Helper()
 	p := x.ownerProfile(owner)
 	live := tenantID("f", 500)
 	x.route(t, owner, live)
@@ -720,15 +815,7 @@ func TestTenantNetworkPruneLiveOwnerKeepsItsSession(t *testing.T) {
 	}
 	t.Cleanup(func() { lock.Close() })
 	x.f.managers[owner] = &PersistentManager{ctx: context.Background(), p: p, session: tenantLiveBackend{}, active: status, lock: lock}
-	if _, err = c.prune(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	if names := historySuffixes(historyNames(t, x.pool), live); fmt.Sprint(names) != "[.active.json .intent.json]" {
-		t.Fatal("live allocation touched", names)
-	}
-	if names := historySuffixes(historyNames(t, x.pool), c.victims[1]); len(names) != 0 {
-		t.Fatal("live owner's dead allocation kept", names)
-	}
+	return live
 }
 
 type tenantLiveBackend struct{}
@@ -776,6 +863,49 @@ func TestTenantNetworkPruneRefusesImpossibleStates(t *testing.T) {
 						}
 					}
 				}
+			}
+		})
+	}
+}
+
+// A resumed midpoint (a07, T3) still needs D3 to D5, and waits with its
+// released record in place when one fails; and a midpoint classified before
+// its owner fails (a22, sorted after a07, is a partial set without a
+// tombstone) waits with the owner.
+func TestTenantNetworkPruneMidpointWaitsForItsEvidence(t *testing.T) {
+	for _, mode := range []string{"link_reuse", "open_recovery", "owner_fails_later"} {
+		t.Run(mode, func(t *testing.T) {
+			c := newTenantPruneCase(t)
+			x := c.x
+			withTenantClock(t, x.now)
+			mid := tenantID("a", 7)
+			owner := x.owner[mid]
+			var want error
+			switch mode {
+			case "link_reuse":
+				reuse := mid[:10] + strings.Repeat("9", 22)
+				x.route(t, owner, reuse)
+				x.alloc(t, owner, tenantClaim(reuse, 31, x.now, false), false)
+			case "open_recovery":
+				dir := filepath.Join(x.f.dir, owner, "persistent-recovery")
+				if err := os.Mkdir(dir, 0700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, mid+".intent.json"), []byte("{}"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "owner_fails_later":
+				if err := os.Remove(filepath.Join(x.pool, tenantID("a", 22)+".intent.json")); err != nil {
+					t.Fatal(err)
+				}
+				want = ErrRecoveryRequired
+			}
+			_, err := c.prune(context.Background())
+			if (want == nil) != (err == nil) || (want != nil && !errors.Is(err, want)) {
+				t.Fatalf("prune error %v, want %v", err, want)
+			}
+			if names := historySuffixes(historyNames(t, x.pool), mid); fmt.Sprint(names) != fmt.Sprint(c.initial[mid]) {
+				t.Fatalf("midpoint resumed without its evidence: pool %v", names)
 			}
 		})
 	}
@@ -1131,10 +1261,185 @@ func TestTenantNetworkPruneKeepsRestoreAllocations(t *testing.T) {
 			t.Fatalf("restore records changed: %v", got)
 		}
 	}
-	for _, partial := range [][]string{{".released.json", ".staged.json"}, {".active.json", ".intent.json", ".released.json", ".staged.json"}} {
+	// Stage-shaped sets that look like an active-shaped midpoint (no staged
+	// record) are refused as well: poolRetiring accepts the active shape only.
+	for _, partial := range [][]string{{".released.json", ".staged.json"}, {".active.json", ".intent.json", ".released.json", ".staged.json"}, {".released.json"}, {".intent.json", ".released.json"}, {".active.json", ".released.json"}} {
 		s := newTenantStateFixture(t, true, partial, false)
 		if _, err := readPool(s.x.root); err == nil {
 			t.Fatalf("partial restore set %v accepted", partial)
+		}
+	}
+}
+
+// The release order (design §3.1), seen at the durable seam: each new
+// tombstone's data is fsynced before its link; every victim owner's
+// tombstone directory, and its name in the owner workspace, is fsynced after
+// every link and before any pool unlink; every pre-release record is
+// unlinked, then the pool directory fsynced, before any released record is
+// unlinked; and the prune ends with the released step's pool barrier. A
+// prune that unlinked the released record first, or skipped a barrier, would
+// leave a state only a crash reveals (the matrices), but its order is
+// visible here. Labels are matched exactly: "tenant-network-tombstone" (the
+// tombstone directory barrier) is a prefix of the workspace barrier's label.
+func TestTenantNetworkPruneReleaseOrderIsDurable(t *testing.T) {
+	c := newTenantPruneCase(t)
+	withTenantClock(t, c.x.now)
+	var ops []durableOp
+	durableHook = func(op durableOp) error {
+		if op.Done {
+			ops = append(ops, op)
+		}
+		return nil
+	}
+	t.Cleanup(func() { durableHook = nil })
+	_, err := c.prune(context.Background())
+	durableHook = nil
+	if err != nil {
+		t.Fatal(err)
+	}
+	match := func(kind, label string, prefix bool) func(durableOp) bool {
+		return func(op durableOp) bool {
+			return op.Kind == kind && (op.Label == label || (prefix && strings.HasPrefix(op.Label, label)))
+		}
+	}
+	var at = func(m func(durableOp) bool) []int {
+		var out []int
+		for i, op := range ops {
+			if m(op) {
+				out = append(out, i)
+			}
+		}
+		return out
+	}
+	links := at(match("link", "tenant-network-tombstone:", true))
+	tombBarriers := at(match("dirfsync", "tenant-network-tombstone", false))
+	wsBarriers := at(match("dirfsync", "tenant-network-tombstone-dir", false))
+	early := at(match("unlink", "tenant-network-pool:", true))
+	poolBarriers := at(match("dirfsync", "tenant-network-pool", false))
+	released := at(match("unlink", "tenant-network-released:", true))
+	releasedBarriers := at(match("dirfsync", "tenant-network-released", false))
+	// b04, a00..a02 get new tombstones; a07's (a T3 midpoint) exists.
+	if len(links) != len(c.victims)-1 {
+		t.Fatalf("%d tombstone links, want %d: %v", len(links), len(c.victims)-1, ops)
+	}
+	for _, i := range links {
+		synced := false
+		for _, j := range at(match("fsync", ops[i].Label, false)) {
+			synced = synced || j < i
+		}
+		if !synced {
+			t.Fatalf("%s linked before its data fsync", ops[i].Label)
+		}
+	}
+	owners := map[string]bool{}
+	for _, id := range c.victims {
+		owners[c.x.owner[id]] = true
+	}
+	if len(tombBarriers) != len(owners) || len(early) == 0 || len(released) != len(c.victims) || len(poolBarriers) != 1 || len(releasedBarriers) != 1 {
+		t.Fatalf("barriers tomb %v ws %v early %v pool %v released %v/%v: %v", tombBarriers, wsBarriers, early, poolBarriers, released, releasedBarriers, ops)
+	}
+	lastLink, firstEarly, lastEarly := links[len(links)-1], early[0], early[len(early)-1]
+	between := func(idx []int) int {
+		n := 0
+		for _, i := range idx {
+			if i > lastLink && i < firstEarly {
+				n++
+			}
+		}
+		return n
+	}
+	// Step 1's barrier: each victim owner's tombstone directory and its
+	// workspace, after every link and before any pool record goes (B's
+	// directory, created by this prune, also had its name fsynced at mkdir).
+	if between(tombBarriers) != len(owners) || between(wsBarriers) != len(owners) {
+		t.Fatalf("step 1 barriers: tomb %v ws %v, links end %d, pool unlinks start %d", tombBarriers, wsBarriers, lastLink, firstEarly)
+	}
+	if poolBarriers[0] < lastEarly || poolBarriers[0] > released[0] {
+		t.Fatal("a released record unlinked before the earlier records' barrier")
+	}
+	if releasedBarriers[0] != len(ops)-1 || releasedBarriers[0] < released[len(released)-1] {
+		t.Fatal("the released step has no closing barrier")
+	}
+	for _, i := range released {
+		if !strings.HasSuffix(ops[i].Label, ".released.json") {
+			t.Fatalf("%s in the released step", ops[i].Label)
+		}
+	}
+	for _, i := range early {
+		if strings.HasSuffix(ops[i].Label, ".released.json") {
+			t.Fatalf("%s unlinked with the earlier records", ops[i].Label)
+		}
+	}
+}
+
+// The tombstone's prepared binding (R13): a T3 or T4 tombstone whose claim
+// was created after the prepared ownership refuses the inventory, exactly as
+// the pool's active record does (the hash alone is not the binding).
+func TestTenantNetworkTombstoneBindsPreparedTime(t *testing.T) {
+	for _, present := range [][]string{nil, {".released.json"}} {
+		s := newTenantStateFixture(t, false, present, true)
+		routes := map[string]RecoveryFleetRoute{s.id: {Owner: s.owner, NetworkMode: "restricted_ipv4_egress"}, s.owner: {Owner: s.owner, NetworkMode: "restricted_ipv4_egress"}}
+		owner := RecoveryOwnerProfile{OwnerOperationID: s.owner}
+		if err := s.snapshot(t).inspectRetainedNetwork(owner, map[string]PersistentOwnership{s.id: s.prepared}, routes); err != nil {
+			t.Fatalf("%v: %v", present, err)
+		}
+		early := s.prepared
+		early.PreparedAtUTC = s.x.claims[s.id].CreatedAt.Add(-time.Second)
+		if err := s.snapshot(t).inspectRetainedNetwork(owner, map[string]PersistentOwnership{s.id: early}, routes); err == nil {
+			t.Fatalf("%v: tombstone created after its prepared ownership accepted", present)
+		}
+	}
+}
+
+// Recovery reads a tombstone only from the owner's private 0700 directory.
+func TestTenantNetworkRecoveryRefusesAnOpenTombstoneDirectory(t *testing.T) {
+	s := newTenantStateFixture(t, false, nil, true)
+	p := s.x.ownerProfile(s.owner)
+	claim := func() error {
+		lock, err := poolLock(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer lock.Close()
+		_, _, _, err = recoveryNetworkClaim(p, s.prepared)
+		return err
+	}
+	if err := claim(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(s.x.tombstoneDir(s.owner), 0750); err != nil {
+		t.Fatal(err)
+	}
+	if err := claim(); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatalf("tombstone in a 0750 directory: %v", err)
+	}
+}
+
+// Recovery's drain records a pool release only for a pooled claim: for a
+// tombstoned one (T3 or T4) the pool is left exactly as it is, so a pruned
+// allocation is never recreated (design R11). A pooled released claim is a
+// replay, and its record stays as it was.
+func TestTenantNetworkRecoveryNeverRecreatesAPrunedAllocation(t *testing.T) {
+	for _, present := range [][]string{nil, {".released.json"}, tenantPhases(false)} {
+		s := newTenantStateFixture(t, false, present, len(present) != 3)
+		p := s.x.ownerProfile(s.owner)
+		lock, err := poolLock(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		entry, _, tombstoned, err := recoveryNetworkClaim(p, s.prepared)
+		if err != nil {
+			lock.Close()
+			t.Fatal(err)
+		}
+		r := &recoveryResources{claim: entry.Claim, tombstoned: tombstoned}
+		err = r.recordNetworkReleased(p)
+		lock.Close()
+		if err != nil {
+			t.Fatalf("%v: %v", present, err)
+		}
+		if got := historySuffixes(historyNames(t, s.x.pool), s.id); fmt.Sprint(got) != fmt.Sprint(present) && !(len(got) == 0 && len(present) == 0) {
+			t.Fatalf("%v: drain changed the pool to %v", present, got)
 		}
 	}
 }

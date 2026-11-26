@@ -291,3 +291,73 @@ func TestRebootInventoryRetainedTenantNetworkTombstone(t *testing.T) {
 		})
 	}
 }
+
+// A tombstoned (T4) restricted route that fleet route retention retired (T2
+// of fleet-route-retention.md §3.3): the tombstone's Route edge names the
+// retired copy, never the vanished live path (K8, §5). With the live route
+// the edge names fleet/<id>.json, and a retired route whose allocation still
+// has a pool record refuses (K8).
+func TestRetainedNetworkTombstoneEdgeFollowsRetiredRoute(t *testing.T) {
+	for _, mode := range []string{"live", "retired", "retired_with_pool_record"} {
+		t.Run(mode, func(t *testing.T) {
+			id, ownerID := strings.Repeat("a", 32), strings.Repeat("b", 32)
+			at := time.Date(2026, 11, 15, 12, 0, 0, 0, time.UTC)
+			p := PersistentOwnership{OperationID: id, NetworkMode: "restricted_ipv4_egress", BootID: "old-boot", Helper: ProcessIdentity{2000000100, 1000}, PreparedAtUTC: at.Add(time.Second)}
+			claim := poolClaim{Version: 1, ID: id, Namespace: "ac-persistent-" + id, Slot: 1, Owner: recoveryOwner(p), Uplink: "eth0", CreatedAt: at, HostPolicySHA256: strings.Repeat("c", 64), NamespacePolicySHA256: strings.Repeat("d", 64), HostIfIndex: 12}
+			s := recoveryInventorySnapshot{files: map[string]*recoveryInventoryFile{}, dirs: map[string]RecoveryRootComponent{"persistent-network": {UID: 0, GID: 0, Mode: 0700}}}
+			put := func(name string, raw []byte) string {
+				h := sha256.Sum256(raw)
+				digest := hex.EncodeToString(h[:])
+				s.files[name] = &recoveryInventoryFile{raw: raw, node: RecoveryGraphNode{Path: name, UID: 0, GID: 0, Mode: 0600, Size: int64(len(raw)), ContentSHA256: digest}}
+				return digest
+			}
+			raw, _ := json.Marshal(claim)
+			tomb := tenantNetworkTombstonePath(ownerID, id)
+			p.NetworkClaimSHA256 = put(tomb, raw)
+			s.dirs["fleet/"+ownerID+"/"+tenantNetworkReleasedFamily] = RecoveryRootComponent{UID: 0, GID: 0, Mode: 0700}
+			if mode == "retired_with_pool_record" {
+				put("persistent-network/"+id+".released.json", raw)
+			}
+			route := RecoveryFleetRoute{Version: 1, Owner: ownerID, OperationID: id, CommandSHA256: strings.Repeat("e", 64), NetworkMode: "restricted_ipv4_egress", ProfileSHA256: strings.Repeat("f", 64)}
+			routes := map[string]RecoveryFleetRoute{}
+			live, retired := "fleet/"+id+".json", "fleet/"+ownerID+"/"+fleetRetiredRouteFamily+"/"+id+".json"
+			want := retired
+			if mode == "live" {
+				routes[id] = route
+				want = live
+			} else {
+				canonical, _ := json.Marshal(fleetEntry(route))
+				put(retired, canonical)
+			}
+			claims := map[string]RecoveryOwnerClaim{ownerID: {OwnerOperationID: ownerID}}
+			err := s.consumeRetiredRoutes(claims, route.ProfileSHA256, routes)
+			if mode == "retired_with_pool_record" {
+				if err == nil {
+					t.Fatal("retired route with a pool record accepted")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = s.inspectRetainedNetwork(RecoveryOwnerProfile{OwnerOperationID: ownerID}, map[string]PersistentOwnership{id: p}, routes); err != nil {
+				t.Fatal(err)
+			}
+			var to []string
+			for _, e := range s.edges {
+				if e.From == tomb {
+					to = append(to, e.To)
+				}
+				if mode == "retired" && e.To == live {
+					t.Fatalf("edge %s -> %s names the vanished live route", e.From, e.To)
+				}
+			}
+			if len(to) != 1 || to[0] != want {
+				t.Fatalf("tombstone edges %v, want [%s]", to, want)
+			}
+			if !s.files[tomb].used || s.files[tomb].node.Kind != "network" {
+				t.Fatal("tombstone not consumed as a network node")
+			}
+		})
+	}
+}

@@ -260,7 +260,10 @@ func (f *PersistentFleet) pruneTenantNetworkHistoryLocked(ctx context.Context) (
 		}
 	}
 	ownerIDs := make([]string, 0, len(byOwner))
-	for id := range byOwner {
+	for id, ids := range byOwner {
+		// Classification is in ID order, so a run is deterministic: which
+		// candidates precede an owner failure does not depend on map order.
+		sort.Strings(ids)
 		ownerIDs = append(ownerIDs, id)
 	}
 	sort.Strings(ownerIDs)

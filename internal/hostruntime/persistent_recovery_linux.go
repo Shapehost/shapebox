@@ -396,6 +396,17 @@ func recoveryNetworkClaim(p Profile, prepared PersistentOwnership) (poolEntry, [
 	return entry, raw, false, nil
 }
 
+// recordNetworkReleased writes the drained allocation's released pool record
+// (a replay finds it in place). A tombstoned allocation was released and
+// pruned: writePool must never recreate it in the pool. Called with the pool
+// lock held.
+func (r *recoveryResources) recordNetworkReleased(p Profile) error {
+	if r.tombstoned {
+		return nil
+	}
+	return writePool(p.networkWorkspace, ".released.json", r.claim)
+}
+
 func (r *recoveryResources) inspectNetwork(ctx context.Context, p Profile, prepared PersistentOwnership) error {
 	entry, raw, tombstoned, e := recoveryNetworkClaim(p, prepared)
 	if e != nil {
@@ -644,12 +655,8 @@ func drainRecoveryResources(ctx context.Context, p Profile, prepared PersistentO
 		if e = r.network.verifyGoneLocked(ctx); e != nil {
 			return e
 		}
-		// A tombstoned allocation was released and pruned: writePool must
-		// never recreate it in the pool.
-		if !r.tombstoned {
-			if e = writePool(p.networkWorkspace, ".released.json", r.claim); e != nil {
-				return e
-			}
+		if e = r.recordNetworkReleased(p); e != nil {
+			return e
 		}
 	}
 	if e = ctx.Err(); e != nil {
