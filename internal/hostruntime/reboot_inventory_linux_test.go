@@ -264,6 +264,14 @@ func inventoryWarmFixtureConfigured(t *testing.T, configure func(*RecoveryInvent
 // starts: only its alias route, intent and claimed ownership exist, which is
 // the exact precondition of the never-launched retirement executor.
 func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryRequest), launched bool) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact, func(string, string, uint32) PersistentOwnership) {
+	return inventoryCheckpointFixtureClaim(t, configure, launched, true)
+}
+
+// inventoryCheckpointFixtureClaim is inventoryCheckpointFixture whose
+// never-launched attempt (launched false) is claimed only when claim is set.
+// Unclaimed, only the warm alias route Resume writes before verification
+// exists: the exact precondition of the refusal probe and the abort.
+func inventoryCheckpointFixtureClaim(t *testing.T, configure func(*RecoveryInventoryRequest), launched, claim bool) (RecoveryInventoryRequest, SuspendResult, ResumeResult, func(string, int64, os.FileMode) checkpoint.Artifact, func(string, string, uint32) PersistentOwnership) {
 	q, add := inventoryFixture(t)
 	if configure != nil {
 		configure(&q)
@@ -382,14 +390,18 @@ func inventoryCheckpointFixture(t *testing.T, configure func(*RecoveryInventoryR
 			store.Close()
 			t.Fatal("record source exit", e)
 		}
-		if _, fresh, e := store.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resume.ResumeIdentity(), manifest.Compatibility); e != nil || !fresh {
-			store.Close()
-			t.Fatal("claim resume", e)
+		if claim {
+			if _, fresh, e := store.ClaimResume(context.Background(), manifest.CheckpointID, manifest.SHA256(), resume.ResumeIdentity(), manifest.Compatibility); e != nil || !fresh {
+				store.Close()
+				t.Fatal("claim resume", e)
+			}
 		}
 		store.Close()
 		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspend-intent.json", source)
 		inventoryJSON(t, root, base+"persistent-checkpoints/"+source.Source.SuspendOperationID+".suspended.json", suspended)
-		inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
+		if claim {
+			inventoryJSON(t, root, base+"persistent-checkpoints/"+resumeID+".resume-intent.json", resume)
+		}
 		return q, suspended, ResumeResult{Command: resume}, payload, add
 	}
 	targetPrepared.CommandSHA256 = resume.SHA256()
