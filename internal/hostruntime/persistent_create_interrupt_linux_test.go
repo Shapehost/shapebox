@@ -1202,3 +1202,208 @@ func TestCreateInterruptProductionAbsenceProof(t *testing.T) {
 		t.Fatal("cancelled proof ran", e)
 	}
 }
+
+// TestCreateInterruptLiveLaunchedProcessRefuses: recovery of a create that
+// died after its launch record consults the recorded VMM identity itself,
+// not only the cgroup membership. A recorded process that is alive is never
+// retired even when the cgroup lists no task (review mutant: the launch
+// record dropped before the proofs survived the matrices).
+func TestCreateInterruptLiveLaunchedProcessRefuses(t *testing.T) {
+	x := newCreateInterrupt(t, false, true)
+	var extra []string
+	x.extra = &extra
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Label == "exclusive:"+x.in.Entry.OperationID+".started.json" {
+			return errHJAbort
+		}
+		return nil
+	}
+	_, err := x.attempt(true)
+	durableHook = nil
+	if err == nil {
+		t.Fatal("abort not reached")
+	}
+	createInterruptStop(x.helper)
+	if x.lock != nil {
+		x.lock.Close()
+		x.lock = nil
+	}
+	_, m := x.in.open()
+	k := createKernel(x.in.Kernel)
+	if e := os.WriteFile(filepath.Join(k.cgroup(x.in.Entry.OperationID), "cgroup.procs"), nil, 0644); e != nil {
+		t.Fatal(e)
+	}
+	validate, cleanup, interrupted := k.proofs()
+	r := RecoveryRequest{OperationID: x.in.Entry.OperationID, CommandSHA256: x.in.Entry.CommandSHA256, RecoveryID: strings.Repeat("e", 32)}
+	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("recovery retired a create whose recorded VMM is alive", err)
+	}
+	if open, e := tenantNetworkOpenRecoveries(m.p.Workspace); e != nil || len(open) != 0 {
+		t.Fatal("refused recovery wrote its intent", open, e)
+	}
+	createInterruptStop(x.vmm)
+	if receipt, err := m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); err != nil || !receipt.Valid() || receipt.Cause != RecoveryCauseInterruptedCreate {
+		t.Fatal("recovery after the VMM exited", err)
+	}
+}
+
+// TestCreateInterruptFailedCleanStartIsNotRecovered: a start that failed in
+// process published its own never-started terminal (failedCleanStart). That
+// terminal is D3 evidence, so operator recovery refuses it before any proof
+// and writes no recovery intent (review mutant: the pre-intent terminal check
+// dropped survived the matrices).
+func TestCreateInterruptFailedCleanStartIsNotRecovered(t *testing.T) {
+	x := newCreateInterrupt(t, false, true)
+	var extra []string
+	x.extra = &extra
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Label == "kernel:netns-add" {
+			return errHJAbort
+		}
+		return nil
+	}
+	_, err := x.attempt(true)
+	durableHook = nil
+	if err == nil {
+		t.Fatal("abort not reached")
+	}
+	createInterruptStop(x.helper)
+	_, m := x.in.open()
+	dir := filepath.Join(m.p.Workspace, "persistent")
+	var intent PersistentStatus
+	if raw, e := os.ReadFile(filepath.Join(dir, x.in.Entry.OperationID+".intent.json")); e != nil || json.Unmarshal(raw, &intent) != nil {
+		t.Fatal("intent", e)
+	}
+	if _, e := m.failedCleanStartFake(intent); e != nil {
+		t.Fatal(e)
+	}
+	validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+	calls := 0
+	absent := interrupted.absent
+	interrupted.absent = func(ctx context.Context, p Profile, id string) error { calls++; return absent(ctx, p, id) }
+	r := RecoveryRequest{OperationID: x.in.Entry.OperationID, CommandSHA256: x.in.Entry.CommandSHA256, RecoveryID: strings.Repeat("e", 32)}
+	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) || calls != 0 {
+		t.Fatal("a failed clean start was relabelled as interrupted-create recovery", err, calls)
+	}
+	if _, e := os.Lstat(filepath.Join(m.p.Workspace, "persistent-recovery", r.OperationID+".intent.json")); !os.IsNotExist(e) {
+		t.Fatal("recovery intent written over a published terminal", e)
+	}
+}
+
+// failedCleanStartFake publishes the terminal failedCleanStart publishes,
+// without its host-resource absence check (fake kernel).
+func (m *PersistentManager) failedCleanStartFake(intent PersistentStatus) (PersistentStatus, error) {
+	stopped := interruptedStopped(intent, time.Now().UTC())
+	return stopped, writeExclusive(filepath.Join(m.p.Workspace, "persistent"), intent.OperationID+".stopped.json", stopped)
+}
+
+// TestCreateInterruptReceiptStatusIsBound: a replayed receipt whose status is
+// not exactly the cleaned never-started form of the intent is refused, and no
+// terminal is published from it (review mutant: the status binding dropped
+// survived the matrices).
+func TestCreateInterruptReceiptStatusIsBound(t *testing.T) {
+	x := newCreateInterrupt(t, false, true)
+	var extra []string
+	x.extra = &extra
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Label == "kernel:spawn" {
+			return errHJAbort
+		}
+		return nil
+	}
+	_, err := x.attempt(true)
+	durableHook = nil
+	if err == nil {
+		t.Fatal("abort not reached")
+	}
+	createInterruptStop(x.helper)
+	_, m := x.in.open()
+	validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+	r := RecoveryRequest{OperationID: x.in.Entry.OperationID, CommandSHA256: x.in.Entry.CommandSHA256, RecoveryID: strings.Repeat("e", 32)}
+	receipt, err := m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted)
+	if err != nil || !receipt.Valid() {
+		t.Fatal("recovery", err)
+	}
+	stopped := filepath.Join(m.p.Workspace, "persistent", r.OperationID+".stopped.json")
+	name := r.OperationID + ".receipt.json"
+	for _, path := range []string{stopped, filepath.Join(m.p.Workspace, "persistent-recovery", name)} {
+		if e := os.Remove(path); e != nil {
+			t.Fatal(e)
+		}
+	}
+	tampered := receipt
+	tampered.Status.StartedAt = tampered.Status.StartedAt.Add(-time.Second)
+	if !tampered.Valid() {
+		t.Fatal("fixture: tampered receipt must stay self-consistent")
+	}
+	work, journal, e := recoveryDir(m.p.Workspace)
+	if e != nil {
+		t.Fatal(e)
+	}
+	e = ownershipWrite(journal, name, tampered)
+	work.Close()
+	journal.Close()
+	if e != nil {
+		t.Fatal(e)
+	}
+	if _, err = m.recoverStoppedWith(context.Background(), r, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) {
+		t.Fatal("a receipt with a foreign status replayed", err)
+	}
+	if _, e := os.Lstat(stopped); !os.IsNotExist(e) {
+		t.Fatal("terminal published from a foreign receipt status", e)
+	}
+}
+
+// TestCreateInterruptRestartLaunchIsNotACreate: a restart launch that died
+// before its started record keeps the restart lineage contract; the
+// interrupted-create path never retires it, so its proofs never run (review
+// mutant: the lineage check dropped survived the matrices).
+func TestCreateInterruptRestartLaunchIsNotACreate(t *testing.T) {
+	x := newCreateInterrupt(t, false, true)
+	var extra []string
+	x.extra = &extra
+	durableHook = func(op durableOp) error {
+		if !op.Done && op.Label == "kernel:netns-add" {
+			return errHJAbort
+		}
+		return nil
+	}
+	_, err := x.attempt(true)
+	durableHook = nil
+	if err == nil {
+		t.Fatal("abort not reached")
+	}
+	createInterruptStop(x.helper)
+	_, m := x.in.open()
+	id, hash := x.in.Entry.OperationID, x.in.Entry.CommandSHA256
+	previous := strings.Repeat("a", 32)
+	seal := retainedDiskSeal{SHA256: strings.Repeat("1", 64), Bytes: 1}
+	r := restartRecord{Version: 1, Scope: "persistent_linux_restart", Spec: RestartSpec{OperationID: id, CommandSHA256: hash, PreviousOperationID: previous, PreviousCommandSHA256: strings.Repeat("2", 64), DiskOwnerOperationID: previous, Generation: 2}, ProfileSHA256: profileHash(m.p), Root: seal, Data: seal, PreparedAt: time.Now().UTC()}
+	for _, suffix := range []string{".intent.json", ".prepared.json", ".successor.json", ".retired.json", ".launch.json"} {
+		name := id + suffix
+		if suffix == ".successor.json" || suffix == ".retired.json" {
+			name = previous + suffix
+		}
+		if e := writeRestartPhase(m.p.Workspace, name, r); e != nil {
+			t.Fatal(suffix, e)
+		}
+	}
+	if lineage, e := readRestartLineage(m.p.Workspace); e != nil || !lineage.Records[id].Launch {
+		t.Fatal("fixture: restart launch lineage", e)
+	}
+	validate, cleanup, interrupted := createKernel(x.in.Kernel).proofs()
+	calls := 0
+	absent := interrupted.absent
+	interrupted.absent = func(ctx context.Context, p Profile, op string) error { calls++; return absent(ctx, p, op) }
+	req := RecoveryRequest{OperationID: id, CommandSHA256: hash, RecoveryID: strings.Repeat("e", 32)}
+	if _, err = m.recoverStoppedWith(context.Background(), req, validate, cleanup, interrupted); !errors.Is(err, ErrRecoveryRequired) || calls != 0 {
+		t.Fatal("an interrupted restart launch was retired as a create", err, calls)
+	}
+	// The same state without the lineage is an interrupted create.
+	if e := os.RemoveAll(filepath.Join(m.p.Workspace, "persistent-lineage")); e != nil {
+		t.Fatal(e)
+	}
+	if receipt, err := m.recoverStoppedWith(context.Background(), req, validate, cleanup, interrupted); err != nil || !receipt.Valid() || calls != 2 {
+		t.Fatal("control: the create without lineage is not recovered", err, calls)
+	}
+}
