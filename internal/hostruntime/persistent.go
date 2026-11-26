@@ -380,8 +380,17 @@ func (m *PersistentManager) historyForRecovery(recoverID string) (map[string]Per
 	if e != nil {
 		return nil, e
 	}
-	if len(entries) == 0 || len(entries) > 4096 {
+	if len(entries) > 4096 {
 		return nil, ErrRecoveryRequired
+	}
+	// LNX-01: Start creates this directory before its first intent, so a
+	// crash between the two leaves it empty. Records are never removed: an
+	// empty directory, like an absent one, holds no history.
+	if len(entries) == 0 {
+		if m.session != nil {
+			return nil, ErrRecoveryRequired
+		}
+		return records, nil
 	}
 	intents := map[string]PersistentStatus{}
 	all := map[string]PersistentStatus{}
