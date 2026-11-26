@@ -179,7 +179,7 @@ func TestRebootFenceCompletenessUpgradeFencesHistoryTables(t *testing.T) {
 	snapshot := func(table string) string {
 		t.Helper()
 		var raw string
-		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
+		if e := db.QueryRowContext(ctx, `SELECT COALESCE(jsonb_agg(to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal' ORDER BY (to_jsonb(t)-'reboot_storage_release_receipt'-'transition_canceled_at'-'admitted_from'-'refusal')::text),'[]'::jsonb)::text FROM `+table+` t`).Scan(&raw); e != nil {
 			t.Fatal(e)
 		}
 		return raw

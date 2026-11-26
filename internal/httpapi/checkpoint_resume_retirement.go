@@ -74,6 +74,19 @@ func (h *Handler) nodeCheckpointResumeRetirementRequest(w http.ResponseWriter, r
 		} else {
 			writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
 		}
+	case "/v1/nodes/checkpoints/resume-retirement-refuse":
+		// CKP-103: settle a retirement the helper durably refused back to
+		// resuming. Releases nothing.
+		var in hostruntime.CheckpointResumeRetirementRefusal
+		if !decodeFile(w, r, &in) {
+			return true
+		}
+		v, replay, e := h.machines.RefuseCheckpointResumeRetirement(r.Context(), leaf, in)
+		if e != nil {
+			machineError(w, e)
+		} else {
+			writeJSON(w, 200, map[string]any{"checkpoint": v, "replayed": replay})
+		}
 	default:
 		return false
 	}

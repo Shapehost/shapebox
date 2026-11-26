@@ -68,9 +68,13 @@ type CheckpointRuntime struct {
 	ResumeDisposalExecute func(context.Context, string, hostruntime.CheckpointResumeDisposalExecution, executiongrant.Grant) (hostruntime.CheckpointResumeDisposalResult, error)
 	ResumeDisposalLookup  func(context.Context, string, hostruntime.CheckpointResumeDisposalCommand) (hostruntime.CheckpointResumeDisposalResult, bool, error)
 
-	ResumeRetirementPrepare     func(context.Context, string, hostruntime.CheckpointResumeRetirementPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error)
-	ResumeRetirementExecute     func(context.Context, string, hostruntime.CheckpointResumeRetirementExecution, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementResult, error)
-	ResumeRetirementLookup      func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error)
+	ResumeRetirementPrepare func(context.Context, string, hostruntime.CheckpointResumeRetirementPreparationRequest, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementPreparation, error)
+	ResumeRetirementExecute func(context.Context, string, hostruntime.CheckpointResumeRetirementExecution, executiongrant.Grant) (hostruntime.CheckpointResumeRetirementResult, error)
+	ResumeRetirementLookup  func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementResult, bool, error)
+	// ResumeRetirementRefusalLookup is optional (CKP-103). Without it, or
+	// against a REV_S3 helper, an untyped preparation error stays an error.
+	ResumeRetirementRefusalLookup func(context.Context, string, hostruntime.CheckpointResumeRetirementCommand) (hostruntime.CheckpointResumeRetirementRefusal, bool, error)
+
 	Collect                     func(context.Context, string, hostruntime.CheckpointCollectCommand, executiongrant.Grant) (hostruntime.CheckpointCollectResult, error)
 	CollectLookup               func(context.Context, string, hostruntime.CheckpointCollectCommand) (hostruntime.CheckpointCollectResult, bool, error)
 	ColdLaunchRecovery          func(context.Context, string, hostruntime.CheckpointColdLaunchRecoveryCommand, executiongrant.Grant) (hostruntime.CheckpointColdLaunchRecoveryResult, error)
@@ -204,6 +208,11 @@ func (s checkpointState) result() any {
 
 	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Result != nil {
 		return s.ResumeRetirement.Result
+	}
+	// A durable refusal is a pending settlement too: a lost CP ACK is replayed
+	// even after the CP stops delivering the retirement.
+	if s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Refusal != nil {
+		return s.ResumeRetirement.Refusal
 	}
 	if s.Phase == "cold-contained-recovery" && s.ColdContainedRecoveryResult != nil {
 		return s.ColdContainedRecoveryResult
@@ -1098,8 +1107,18 @@ func (c *Client) ReconcileCheckpoints(ctx context.Context) (resultErr error) {
 	failedKey := ""
 	defer func() { resultErr = errors.Join(pendingErr, resultErr) }()
 	// Durable mutation results survive lost CP replies, independently of delivery.
+	var refusalErr error
+	defer func() { resultErr = errors.Join(resultErr, refusalErr) }()
 	for _, k := range keys {
 		s, exists := records[k]
+		// CKP-103: a journaled retirement refusal is replayed every pass,
+		// but a refused ACK (for example a REV_S3 control plane without the
+		// route) never blocks other deliveries: the helper keeps the refusal
+		// durable and nothing on this node waits for it.
+		if exists && !s.Completed && s.Phase == "resume-retirement" && s.ResumeRetirement != nil && s.ResumeRetirement.Refusal != nil {
+			refusalErr = errors.Join(refusalErr, flush(s))
+			continue
+		}
 		if exists && !s.Completed && s.Phase != "discovery" && s.result() != nil {
 			pendingErr = flush(s)
 			if pendingErr == nil {

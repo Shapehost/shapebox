@@ -46,6 +46,13 @@ func newRetiredResumeInventory(t *testing.T, empty, dispose bool) retiredResumeI
 // inventory request configured before the checkpoint is published.
 func newRetiredResumeInventoryConfigured(t *testing.T, configure func(*RecoveryInventoryRequest), empty, dispose bool) retiredResumeInventory {
 	t.Helper()
+	return newRetiredResumeInventoryHooked(t, configure, empty, dispose, nil)
+}
+
+// newRetiredResumeInventoryHooked runs before, if set, on the configured
+// fleet and the retirement command just before the real retirement executor.
+func newRetiredResumeInventoryHooked(t *testing.T, configure func(*RecoveryInventoryRequest), empty, dispose bool, before func(*PersistentFleet, CheckpointResumeRetirementCommand)) retiredResumeInventory {
+	t.Helper()
 	q, _, claimed, payload, add := inventoryCheckpointFixture(t, configure, false)
 	resume := claimed.Command
 	owner := q.Owners[0].OwnerOperationID
@@ -94,6 +101,9 @@ func newRetiredResumeInventoryConfigured(t *testing.T, configure func(*RecoveryI
 	policy := CheckpointResumeRetirementPolicy{Version: 1, Contract: "prepare-ownership-before-start-v1", HistoricalHelperPath: helper, HistoricalHelperSHA256: c.HistoricalHelperSHA256, HistoricalProvenanceSHA256: c.HistoricalProvenanceSHA256}
 	if e = f.ConfigureCheckpointResumeRetirementPolicy(policy); e != nil {
 		t.Fatal(e)
+	}
+	if before != nil {
+		before(f, c)
 	}
 	execution := prepareClaimedFixture(t, f, c)
 	retired, e := f.RetireCheckpointResume(context.Background(), execution)
@@ -633,5 +643,94 @@ func TestRebootInventoryRefusesRetryWithSubstitutedRetryOwnership(t *testing.T) 
 	var refusal *RecoveryInventoryRefusal
 	if !errors.As(e, &refusal) || refusal.Reason != "retry claimant history" {
 		t.Fatalf("substituted retry ownership accepted: %#v %v", refusal, e)
+	}
+}
+
+// retiredResumeInventoryAfterRefusal is a retired attempt whose first,
+// mistyped retirement command was durably refused by the real preparation
+// before the corrected command retired it (CKP-103).
+func retiredResumeInventoryAfterRefusal(t *testing.T) (retiredResumeInventory, CheckpointResumeRetirementCommand) {
+	t.Helper()
+	var bad CheckpointResumeRetirementCommand
+	f := newRetiredResumeInventoryHooked(t, nil, false, false, func(fleet *PersistentFleet, c CheckpointResumeRetirementCommand) {
+		bad = refusedCommand(t, c, ResumeRetirementRefusedPolicy)
+		var refused *CheckpointResumeRetirementRefusedError
+		if _, _, e := refusalPrepare(fleet, bad, 2*time.Minute, nil); !errors.As(e, &refused) {
+			t.Fatal("refusal fixture", e)
+		}
+	})
+	return f, bad
+}
+
+func TestRebootInventoryAcceptsRetirementRefusalTombstone(t *testing.T) {
+	f, bad := retiredResumeInventoryAfterRefusal(t)
+	g, e := InspectRecoveryInventory(context.Background(), f.q)
+	if e != nil {
+		t.Fatal("refusal tombstone refused", e)
+	}
+	base := "fleet/" + f.q.Owners[0].OwnerOperationID + "/"
+	name := base + resumeRetirementRefusalFamily + "/" + bad.OperationID + ".json"
+	found := false
+	for _, n := range inventoryNodes(g, "result") {
+		found = found || n.Path == name
+	}
+	if !found || !inventoryHasEdge(g, "command_parent", name, base+"persistent-checkpoints/"+f.id()+".resume-intent.json") {
+		t.Fatal("refusal not registered and bound to its claimed resume")
+	}
+}
+
+func TestRebootInventoryRefusesTamperedRetirementRefusal(t *testing.T) {
+	cases := map[string]func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand){
+		"renamed": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			dir := filepath.Join(f.base(), resumeRetirementRefusalFamily)
+			if e := os.Rename(filepath.Join(dir, bad.OperationID+".json"), filepath.Join(dir, strings.Repeat("6", 32)+".json")); e != nil {
+				t.Fatal(e)
+			}
+		},
+		"unnamed": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			if e := os.WriteFile(filepath.Join(f.base(), resumeRetirementRefusalFamily, "extra"), []byte("{}"), 0600); e != nil {
+				t.Fatal(e)
+			}
+		},
+		"subdirectory": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			if e := os.Mkdir(filepath.Join(f.base(), resumeRetirementRefusalFamily, strings.Repeat("6", 32)), 0700); e != nil {
+				t.Fatal(e)
+			}
+		},
+		"directory-mode": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			if e := os.Chmod(filepath.Join(f.base(), resumeRetirementRefusalFamily), 0750); e != nil {
+				t.Fatal(e)
+			}
+		},
+		"untyped-reason": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			var r CheckpointResumeRetirementRefusal
+			rewriteInventoryJSON(t, filepath.Join(f.base(), resumeRetirementRefusalFamily, bad.OperationID+".json"), &r, func() { r.Reason = "timeout" })
+		},
+		"foreign-attempt": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			var r CheckpointResumeRetirementRefusal
+			rewriteInventoryJSON(t, filepath.Join(f.base(), resumeRetirementRefusalFamily, bad.OperationID+".json"), &r, func() {
+				r.Command.Resume.IssuedAt = r.Command.Resume.IssuedAt.Add(-time.Second)
+			})
+		},
+		"refused-command-retired": func(t *testing.T, f retiredResumeInventory, bad CheckpointResumeRetirementCommand) {
+			// A refusal naming the command whose intent the executor wrote.
+			var r CheckpointResumeRetirementRefusal
+			rewriteInventoryJSON(t, filepath.Join(f.base(), resumeRetirementRefusalFamily, bad.OperationID+".json"), &r, func() {
+				r.Command = f.retired.Command
+			})
+			dir := filepath.Join(f.base(), resumeRetirementRefusalFamily)
+			if e := os.Rename(filepath.Join(dir, bad.OperationID+".json"), filepath.Join(dir, f.retired.Command.OperationID+".json")); e != nil {
+				t.Fatal(e)
+			}
+		},
+	}
+	for name, mutate := range cases {
+		t.Run(name, func(t *testing.T) {
+			f, bad := retiredResumeInventoryAfterRefusal(t)
+			mutate(t, f, bad)
+			if _, e := InspectRecoveryInventory(context.Background(), f.q); !isInventoryRefusal(e) {
+				t.Fatal("tampered refusal accepted", e)
+			}
+		})
 	}
 }

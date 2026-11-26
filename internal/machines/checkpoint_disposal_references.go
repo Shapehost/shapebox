@@ -14,7 +14,7 @@ import (
 // rows or guessed filesystem absence. Node/machine locks held by the caller
 // serialize this proof with retirement and disposal admission/completion.
 func checkpointDisposalReferences(ctx context.Context, tx *sql.Tx, cp CheckpointOperation) ([]checkpoint.ResumeRetirementDisposalReference, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.result FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 LIMIT 17`, cp.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT r.result,d.result,t.result FROM checkpoint_resume_retirements r LEFT JOIN checkpoint_resume_disposals d ON d.retirement_operation_id=r.operation_id LEFT JOIN checkpoint_transition_lifecycle t ON t.retired_resume_operation_id=r.resume_operation_id AND t.kind='predecessor_disposal' WHERE r.checkpoint_id=$1 AND r.refusal IS NULL LIMIT 17`, cp.ID)
 	if err != nil {
 		return nil, err
 	}
