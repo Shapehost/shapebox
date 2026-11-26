@@ -154,6 +154,9 @@ func SetHeader(ctx context.Context, h http.Header) {
 }
 
 // FromRequest returns r's context carrying a valid inbound operation header.
+// Call it only for an authenticated agents-cloud caller (Middleware's
+// trustCaller, the helper's UID-checked socket): any other caller would choose
+// the operation_id of its own log events.
 func FromRequest(r *http.Request) context.Context {
 	ctx := r.Context()
 	if v := r.Header.Values(OperationHeader); len(v) == 1 && ValidOperation(v[0]) {

@@ -28,8 +28,10 @@ func correlate(next http.Handler) http.Handler {
 
 // nodeAuthenticated reports whether r presented a client certificate that
 // verified against the node CA (the server's only ClientCAs). Only such a
-// request, from a node agent, may continue an inbound traceparent; browser,
-// tenant and enrollment requests always start a new trace (OPS-04).
+// request, from a node agent, may continue an inbound traceparent or carry
+// an inbound operation header into its log events; browser, tenant and
+// enrollment requests always start a new trace and log only the operation a
+// handler records (OPS-04).
 func nodeAuthenticated(r *http.Request) bool {
 	return r.TLS != nil && len(r.TLS.VerifiedChains) > 0
 }
