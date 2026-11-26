@@ -18,7 +18,7 @@ rotation-aware: the receipt's CA must be exactly one member of the set, and afte
 restore no member may be the source's CA. The rest of K2 is not built: the rotation state, the
 `node-ca-rotation` commands, the audit events and the startup refusal of a retired CA. Its
 `cutover` precondition needs K3's `node_ca_trust` report and the laggard policy (Q7). **The
-identity part of K6 is built** ([#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM)): `KeyIdentity` records the node CA's public-key identity
+identity part of K6 is built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `KeyIdentity` records the node CA's public-key identity
 (`node_ca_spki_sha256`, SHA-256 of the SubjectPublicKeyInfo) in manifests, bundle headers and
 receipts, and after a fenced restore the startup gate refuses any loaded CA, active or
 verify-only, that has the source CA's key. A receipt without the field (older restore, or a
@@ -673,7 +673,7 @@ only registered metrics.
 | K3 | Node trust set, `trust-stage`, `node_ca_trust` report, recovery-only role, active-only root pool | yes | INS-01 U3 to reach installed nodes; INS-01 amendment putting the trust set in the class (i) allowlist (§2.4); Q4 |
 | K4 | Helper trust reload on a root-only socket, per-record key selection, versioned runtime trust with `revoked_key_ids`, `execution_trust` report, unknown-key counter | yes | INS-01 U3; INS-01 amendment for a reload-only class (§3.3); review gate for §3.4 |
 | K5 | `execution-key-rotation` commands and CP gating | no | K4 |
-| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#PRNUM](https://github.com/ccycv/agents-cloud/pull/PRNUM)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key | no | K2 |
+| K6 | `KeyIdentity`/bundle v2, `custody-identity.json`, scheduled-backup check, `rotation_due`. **Identity part built** ([#710](https://github.com/ccycv/agents-cloud/pull/710)): `node_ca_spki_sha256`, and the restore gate refuses the source CA key | no | K2 |
 | K7 | Successor key and promotion statement (optional) | yes | Q8, D-04 |
 | K8 | Lab drills on lab02: CA rotation R0–R4 with one node offline across R2; execution rotation E0–E4 with a suspended checkpoint and an in-flight transition; fenced restore with fresh authority | — | K1–K5 |
 
