@@ -223,11 +223,15 @@ func (s *Store) RedeemCertificateRecovery(ctx context.Context, token string, req
 	if e != nil {
 		return out, e
 	}
+	issuer, e := s.issuedBy(leaf, ca)
+	if e != nil {
+		return out, e
+	}
 	nf := sha256.Sum256(leaf.Raw)
 	if _, e = tx.ExecContext(ctx, `UPDATE node_certificates SET status='retired',overlap_until=NULL WHERE node_id=$1 AND status IN ('active','overlap')`, node); e != nil {
 		return out, e
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter); e != nil {
+	if _, e = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, nf[:], node, leaf.SerialNumber.String(), cert, leaf.NotBefore, leaf.NotAfter, issuer); e != nil {
 		return out, e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE node_rotation_receipts SET superseded_at=clock_timestamp() WHERE node_id=$1 AND acknowledged_at IS NULL AND superseded_at IS NULL`, node); e != nil {

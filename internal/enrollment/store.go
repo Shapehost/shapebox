@@ -32,9 +32,48 @@ type Issuer interface {
 type Store struct {
 	db     *sql.DB
 	issuer Issuer
+	// active is the SHA-256 of the DER of the issuer's CA certificate, when
+	// the issuer exposes it (nodepki.Issuer does). Every certificate the
+	// store records must then be signed by that CA (issuedBy).
+	active []byte
 }
 
-func NewStore(db *sql.DB, issuer Issuer) *Store { return &Store{db: db, issuer: issuer} }
+// activeCA is implemented by nodepki.Issuer.
+type activeCA interface{ Certificate() *x509.Certificate }
+
+func NewStore(db *sql.DB, issuer Issuer) *Store {
+	s := &Store{db: db, issuer: issuer}
+	if a, ok := issuer.(activeCA); ok {
+		if ca := a.Certificate(); ca != nil {
+			sum := sha256.Sum256(ca.Raw)
+			s.active = sum[:]
+		}
+	}
+	return s
+}
+
+// issuedBy returns the issuer_sha256 of a certificate the issuer just
+// returned (OPS-05 K2, migration 0076): the SHA-256 of the DER of the one CA
+// certificate in caPEM, which must have signed the leaf. When the store knows
+// the active CA, a leaf signed by any other CA is refused, so a verify-only CA
+// (nodepki.TrustSet) can never authorize a new node certificate. caPEM is
+// what the node receives as ca_pem; it stays exactly one certificate, the
+// form a REV_S3 node compares with its pin.
+func (s *Store) issuedBy(leaf *x509.Certificate, caPEM []byte) ([]byte, error) {
+	block, rest := pem.Decode(caPEM)
+	if block == nil || block.Type != "CERTIFICATE" || len(bytes.TrimSpace(rest)) != 0 {
+		return nil, ErrInvalid
+	}
+	ca, err := x509.ParseCertificate(block.Bytes)
+	if err != nil || leaf.CheckSignatureFrom(ca) != nil {
+		return nil, ErrInvalid
+	}
+	sum := sha256.Sum256(ca.Raw)
+	if s.active != nil && !bytes.Equal(sum[:], s.active) {
+		return nil, ErrInvalid
+	}
+	return sum[:], nil
+}
 
 type Ticket struct {
 	ReservedNodeID string    `json:"reserved_node_id,omitempty"`
@@ -249,12 +288,16 @@ func (s *Store) Redeem(ctx context.Context, raw string, csrPEM []byte) (Identity
 	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != "spiffe://agents-cloud/nodes/"+newID {
 		return Identity{}, ErrInvalid
 	}
+	issuer, err := s.issuedBy(leaf, caPEM)
+	if err != nil {
+		return Identity{}, err
+	}
 	fingerprint := sha256.Sum256(leaf.Raw)
 	_, err = tx.ExecContext(ctx, `INSERT INTO nodes(id,pool,state,cert_serial,cert_fingerprint,cert_not_before,cert_not_after) VALUES($1,$2,'Validating',$3,$4,$5,$6)`, newID, pool, leaf.SerialNumber.String(), fingerprint[:], leaf.NotBefore, leaf.NotAfter)
 	if err != nil {
 		return Identity{}, err
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status) VALUES($1,$2,$3,$4,$5,$6,'active')`, fingerprint[:], newID, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter)
+	_, err = tx.ExecContext(ctx, `INSERT INTO node_certificates(fingerprint,node_id,serial,certificate_pem,not_before,not_after,status,issuer_sha256) VALUES($1,$2,$3,$4,$5,$6,'active',$7)`, fingerprint[:], newID, leaf.SerialNumber.String(), certPEM, leaf.NotBefore, leaf.NotAfter, issuer)
 	if err != nil {
 		return Identity{}, err
 	}
