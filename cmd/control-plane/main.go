@@ -262,11 +262,7 @@ func run() error {
 	}
 	var previewCerts *previewgateway.Certificates
 	if previewServer != nil {
-		p := *cfg.Preview
-		previewCerts, err = previewgateway.NewCertificates(func() ([]byte, []byte, error) { return readPreviewTLS(p) }, func(certPEM, key []byte) (tls.Certificate, error) {
-			return checkPreviewTLS(p, previewPolicy, dashboardKey, certPEM, key)
-		}, time.Now, os.Stderr)
-		if err != nil {
+		if previewCerts, err = newPreviewCertificates(*cfg.Preview, previewPolicy, dashboardKey, time.Now, os.Stderr); err != nil {
 			return err
 		}
 		previewServer.TLSConfig = previewgateway.TLSConfig(previewPolicy, previewCerts)
@@ -450,6 +446,14 @@ func loadPreviewTLS(p config.PreviewConfig, policy previeworigin.Policy, dashboa
 		return tls.Certificate{}, e
 	}
 	return checkPreviewTLS(p, policy, dashboard, raw, key)
+}
+
+// newPreviewCertificates loads the preview pair and reloads it through the
+// same read and check as startup (SEC-74).
+func newPreviewCertificates(p config.PreviewConfig, policy previeworigin.Policy, dashboard crypto.PublicKey, now func() time.Time, log io.Writer) (*previewgateway.Certificates, error) {
+	return previewgateway.NewCertificates(func() ([]byte, []byte, error) { return readPreviewTLS(p) }, func(certPEM, key []byte) (tls.Certificate, error) {
+		return checkPreviewTLS(p, policy, dashboard, certPEM, key)
+	}, now, log)
 }
 
 // readPreviewTLS reads the protected key and the bounded certificate file.
