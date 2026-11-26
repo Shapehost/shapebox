@@ -213,7 +213,7 @@ func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
 	unknown := env.root + "projects/project/scratch/file"
 	// Publication-shaped keys of other installations whose prefixes share
 	// text with this one (install-abc vs install-abcd), never owned.
-	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel, strings.ToUpper(env.root) + rel}
+	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel, strings.ToUpper(env.root) + rel, "other-installation/" + env.root + rel}
 	// Under this prefix but not publication-shaped: an upper-case digest and
 	// another installation nested below this one.
 	lookalike := []string{env.root + "projects/project/chunks/raw/" + strings.Repeat("C", 64), env.root + env.root + rel}
