@@ -73,18 +73,40 @@ func verifiedArchive(ctx context.Context, mp, sp, ap string, pub ed25519.PublicK
 }
 
 // Verify authenticates compressed bytes before decompressing and validates every
-// regular file against the signed list. No files are written.
+// regular file against the signed list. No files are written. A release that carries
+// a compatibility record (CompatPath) verifies only if the record passes the strict
+// reader; VerifyWithCompat also returns it.
 func Verify(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, error) {
+	m, _, e := VerifyWithCompat(ctx, mp, sp, ap, pub, want)
+	return m, e
+}
+
+// VerifyWithCompat is Verify that also returns the verified compatibility record, or
+// nil for a release without one (every release built before slice U1).
+func VerifyWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation) (Manifest, *CompatRecord, error) {
 	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
 	if e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	defer f.Close()
-	e = unpack(ctx, f, m, nil)
+	entry, e := compatEntry(m)
 	if e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
-	return m, nil
+	var captured []byte
+	// Without a record, unpack keeps its own verify-only path.
+	var put func(Entry, io.Reader) error
+	if entry != nil {
+		put = captureCompat(nil, &captured)
+	}
+	if e = unpack(ctx, f, m, put); e != nil {
+		return Manifest{}, nil, e
+	}
+	record, e := decodeCaptured(m, entry, captured)
+	if e != nil {
+		return Manifest{}, nil, e
+	}
+	return m, record, nil
 }
 
 // unpack requires canonical USTAR headers. Raw header validation rejects hidden
@@ -186,31 +208,49 @@ func allZero(b []byte) bool {
 // failure after rename returns an error but retains the complete destination;
 // callers must inspect that outcome rather than overwrite or retry in place.
 func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, error) {
+	m, _, e := ExtractWithCompat(ctx, mp, sp, ap, pub, want, dest)
+	return m, e
+}
+
+// ExtractWithCompat is Extract that also returns the verified compatibility record,
+// or nil for a release without one. An invalid record publishes nothing.
+func ExtractWithCompat(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, *CompatRecord, error) {
+	m, record, e := extract(ctx, mp, sp, ap, pub, want, dest)
+	if e != nil {
+		return Manifest{}, nil, e
+	}
+	return m, record, nil
+}
+func extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want Expectation, dest string) (Manifest, *CompatRecord, error) {
 	m, f, e := verifiedArchive(ctx, mp, sp, ap, pub, want)
 	if e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	defer f.Close()
 	if !filepath.IsAbs(dest) || filepath.Clean(dest) != dest || dest == "/" {
-		return Manifest{}, ErrInvalid
+		return Manifest{}, nil, ErrInvalid
+	}
+	entry, e := compatEntry(m)
+	if e != nil {
+		return Manifest{}, nil, e
 	}
 	parent, e := openAbsolute(filepath.Dir(dest), unix.O_RDONLY|unix.O_DIRECTORY, true)
 	if e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	defer unix.Close(parent)
 	var random [16]byte
 	if _, e = rand.Read(random[:]); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	stage := ".release-" + hex.EncodeToString(random[:])
 	if e = unix.Mkdirat(parent, stage, 0700); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	fd, e := unix.Openat(parent, stage, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 	if e != nil {
 		unix.Unlinkat(parent, stage, unix.AT_REMOVEDIR)
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	defer unix.Close(fd)
 	var files, dirs []string
@@ -265,13 +305,18 @@ func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		}
 		return e
 	}
-	if e = unpack(ctx, f, m, put); e != nil {
-		return Manifest{}, e
+	var captured []byte
+	if e = unpack(ctx, f, m, captureCompat(put, &captured)); e != nil {
+		return Manifest{}, nil, e
+	}
+	record, e := decodeCaptured(m, entry, captured)
+	if e != nil {
+		return Manifest{}, nil, e
 	}
 	for i := len(dirs) - 1; i >= 0; i-- {
 		d, e := unix.Openat(fd, dirs[i], unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW, 0)
 		if e != nil {
-			return Manifest{}, e
+			return Manifest{}, nil, e
 		}
 		e = unix.Fchmod(d, 0755)
 		if e == nil {
@@ -279,24 +324,24 @@ func Extract(ctx context.Context, mp, sp, ap string, pub ed25519.PublicKey, want
 		}
 		unix.Close(d)
 		if e != nil {
-			return Manifest{}, e
+			return Manifest{}, nil, e
 		}
 	}
 	if e = unix.Fchmod(fd, 0755); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	if e = unix.Fsync(fd); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	if e = ctx.Err(); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	if e = renameExclusive(parent, stage, filepath.Base(dest)); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
 	published = true
 	if e = unix.Fsync(parent); e != nil {
-		return Manifest{}, e
+		return Manifest{}, nil, e
 	}
-	return m, nil
+	return m, record, nil
 }

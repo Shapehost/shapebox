@@ -37,6 +37,12 @@ var resumeDiagnosticStages = enumSet("fleet_validation", "fleet_source", "fleet_
 var resumeDiagnosticProbes = enumSet("gateway-mac-observation", "net-config", "dns-allow", "http-allow", "tcp443-allow", "private-deny", "metadata-deny", "gateway-deny", "port-deny", "inter-vm-deny", "spoof-ip-config", "spoof-ip-deny", "ipv6-config", "ipv6-deny", "restore-ip", "spoof-mac-deny", "restore-network")
 var resumeDiagnosticClasses = enumSet("unknown", "deadline_exceeded", "canceled", "recovery_required", "busy", "profile_conflict", "invalid", "not_found", "permission")
 
+// transitionResumeStages name the transition resume steps before the shared
+// runtime boot stages (CKP-12). They appear only in transition causes and
+// the transition journal event, never in the v1 checkpoint_resume_failure
+// event, whose stage set the frozen lab parser lists.
+var transitionResumeStages = enumSet("transition_validation", "transition_route", "transition_provenance", "transition_absence", "transition_payload", "transition_session", "transition_authority", "transition_source_fence", "transition_journal", "transition_generation")
+
 func enumSet(values ...string) map[string]bool {
 	out := make(map[string]bool, len(values))
 	for _, v := range values {

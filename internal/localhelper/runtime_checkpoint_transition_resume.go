@@ -24,11 +24,30 @@ type transitionResumePrepareRequest struct {
 }
 
 func (h *runtimeHandler) transitionCurrent(ctx context.Context, c hostruntime.TransitionResumeCommand) bool {
-	if h.historicalGeneration != "" || h.generation == nil || c.Manifest.Source.NodeID != h.trust.NodeID {
-		return false
+	return h.transitionStale(ctx, c) == ""
+}
+
+// transitionStale names, as a host constant, why c is not for this helper's
+// current node generation, or returns "" when it is (CKP-12 cause detail).
+func (h *runtimeHandler) transitionStale(ctx context.Context, c hostruntime.TransitionResumeCommand) string {
+	switch {
+	case h.historicalGeneration != "":
+		return "historical generation helper"
+	case h.generation == nil:
+		return "node generation unavailable"
+	case c.Manifest.Source.NodeID != h.trust.NodeID:
+		return "foreign node"
 	}
 	o, e := h.generation(ctx)
-	return e == nil && o.Valid() && o.SHA256 == c.Identity.NodeGenerationSHA256 && o.Generation.EffectiveRuntimeProfile() == c.Manifest.Resources
+	switch {
+	case e != nil || !o.Valid():
+		return "node generation observation failed"
+	case o.SHA256 != c.Identity.NodeGenerationSHA256:
+		return "node generation changed"
+	case o.Generation.EffectiveRuntimeProfile() != c.Manifest.Resources:
+		return "runtime profile changed"
+	}
+	return ""
 }
 func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
@@ -89,11 +108,35 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		authority := func() error {
 			return executiongrant.VerifyCheckpointFor(h.trust.verifierFor(in.Grant), in.Grant, executiongrant.CheckpointTransitionPrepareScope, q.SHA256(), c.Manifest.Source.NodeID, c.Identity.NodeGenerationSHA256, c.Identity.OperationID, time.Now().UTC())
 		}
-		if h.transitionPolicy == nil || h.transitionContext == nil || !h.transitionCurrent(r.Context(), c) || authority() != nil || q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+		// The refusal's status and body are unchanged; the optional cause
+		// header (CKP-12) names which check refused it. Only a refusal after
+		// the grant verified is journaled.
+		if h.transitionPolicy == nil || h.transitionContext == nil {
+			setFailureCause(w, hostruntime.TransitionRefusalCause("transition_validation", "invalid", "helper transition configuration missing"))
+			http.Error(w, "invalid transition authority", 403)
+			return
+		}
+		if authority() != nil {
+			setFailureCause(w, hostruntime.TransitionRefusalCause("transition_authority", "permission", "preparation grant refused"))
+			http.Error(w, "invalid transition authority", 403)
+			return
+		}
+		if q.ExpiresAt.After(in.Grant.Payload.ExpiresAt) {
+			setFailureCause(w, hostruntime.TransitionRefusalCause("transition_authority", "invalid", "preparation outlives grant"))
+			http.Error(w, "invalid transition authority", 403)
+			return
+		}
+		if stale := h.transitionStale(r.Context(), c); stale != "" {
+			cause := hostruntime.TransitionRefusalCause("transition_generation", "invalid", stale)
+			logTransitionResumeFailure("prepare", c, cause)
+			setFailureCause(w, cause)
 			http.Error(w, "invalid transition authority", 403)
 			return
 		}
 		if e := http.NewResponseController(w).SetWriteDeadline(q.ExpiresAt); e != nil && !errors.Is(e, http.ErrNotSupported) {
+			cause := hostruntime.TransitionRefusalCause("transition_session", "unknown", "preparation write deadline unavailable")
+			logTransitionResumeFailure("prepare", c, cause)
+			setFailureCause(w, cause)
 			http.Error(w, "preparation deadline unavailable", 409)
 			return
 		}
@@ -101,6 +144,14 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		defer cancel()
 		out, e := m.PrepareTransitionResume(ctx, q, h.trust.verifierFor(in.Grant), h.transitionPolicy)
 		if e != nil || !out.ValidFor(q) || !q.ValidAt(time.Now().UTC()) || authority() != nil {
+			cause := hostruntime.TransitionResumeFailureCause(e)
+			if e == nil && out.ValidFor(q) {
+				// The helper's own result was valid but the request or
+				// its grant expired while the manager ran.
+				cause = hostruntime.TransitionRefusalCause("transition_authority", "deadline_exceeded", "preparation authority expired")
+			}
+			logTransitionResumeFailure("prepare", c, cause)
+			setFailureCause(w, cause)
 			http.Error(w, "transition preparation unavailable", 409)
 			return
 		}
@@ -112,7 +163,10 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 			return
 		}
 		c := a.Execution.Request.Command
-		if !h.transitionCurrent(r.Context(), c) {
+		if stale := h.transitionStale(r.Context(), c); stale != "" {
+			cause := hostruntime.TransitionRefusalCause("transition_generation", "invalid", stale)
+			logTransitionResumeFailure("launch", c, cause)
+			setFailureCause(w, cause)
 			http.Error(w, "transition generation changed", 403)
 			return
 		}
@@ -124,6 +178,12 @@ func (h *runtimeHandler) serveTransitionResume(w http.ResponseWriter, r *http.Re
 		defer cancel()
 		out, e := m.ExecuteTransitionResume(ctx, a)
 		if e != nil || !out.ValidForExecution(a.Execution) || !a.ValidAt(h.trust.verifierFor(a.Grant), time.Now().UTC()) {
+			cause := hostruntime.TransitionResumeFailureCause(e)
+			if e == nil && out.ValidForExecution(a.Execution) {
+				cause = hostruntime.TransitionRefusalCause("transition_authority", "deadline_exceeded", "execution authority expired")
+			}
+			logTransitionResumeFailure("launch", c, cause)
+			setFailureCause(w, cause)
 			http.Error(w, "transition execution unavailable; use exact lookup", 409)
 			return
 		}

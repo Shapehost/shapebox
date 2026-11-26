@@ -27,6 +27,7 @@ var tables = inventoryTables{
 		"releasebuild.novncProvenance":     "pinned noVNC provenance compiled into the release build",
 		"cprecovery.BackupOptions":         "control-plane backup options from the operator's flags",
 		"cprecovery.VerifiedBackup":        "backup directory chosen by the operator and verified before use",
+		"cprecovery.ScheduleConfig":        "scheduled-backup configuration from a root- or job-owned file that is not group/world writable (readTrustedFile); validate requires every path to be clean and absolute",
 		"hostruntime.RebootRecoveryPolicy": "reboot recovery policy from the root-owned helper config",
 	},
 	configFields:    map[string]string{},
@@ -49,6 +50,7 @@ var tables = inventoryTables{
 		"hostruntime.ExportStatus.State":          "every assignment is a constant (preparing, prepared, closing, released); readExports refuses other file names",
 		"hostruntime.resumeRetirementObject.Name": "plan objects are compared whole-struct with the helper's own readdir inventory (sameRetirementObjects) and opened with Fstatat(AT_SYMLINK_NOFOLLOW) below the held root",
 		"nodeclient.checkpointState.Phase":        "checkpointState.valid accepts only its constant phase set (switch default false); saveCheckpoint calls valid first",
+		"cprecovery.ScheduleStatus.Backup":        "the only assignment is \"cp-\" + StartedAt.Format(\"20060102T150405Z\") in ScheduleRun.Run: one fixed-form name component matching entryName",
 	},
 	reviewedSites: map[string]reviewedSite{
 		"hostpath.Join|path/filepath.Join": {"the central validator itself: root and every component are checked before the join",
