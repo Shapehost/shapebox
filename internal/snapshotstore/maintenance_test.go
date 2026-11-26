@@ -9,6 +9,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"encoding/xml"
 	"errors"
 	"fmt"
 	"io"
@@ -16,6 +17,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"sort"
 	"strings"
 	"sync"
@@ -47,6 +49,13 @@ type maintenanceFixture struct {
 	// ordered by initiation time, ignoring key-marker and max-uploads.
 	minioUploads bool
 	uploadLists  []string // "prefix|key-marker" of each multipart listing
+	// emptyTruncatedPrefixed is how many empty, truncated pages a prefixed
+	// multipart listing returns before its real answer (AWS permits an empty
+	// page with IsTruncated=true).
+	emptyTruncatedPrefixed int
+	// urlEncodedKeys answers with EncodingType=url and query-escaped keys
+	// although the client never asked for it.
+	urlEncodedKeys bool
 }
 
 func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +111,12 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		prefix, marker := r.URL.Query().Get("prefix"), r.URL.Query().Get("key-marker")
 		f.uploadLists = append(f.uploadLists, prefix+"|"+marker)
+		if prefix != "" && f.emptyTruncatedPrefixed > 0 {
+			f.emptyTruncatedPrefixed--
+			w.Header().Set("Content-Type", "application/xml")
+			fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>true</IsTruncated><NextKeyMarker>%s%04d</NextKeyMarker><NextUploadIdMarker>e</NextUploadIdMarker></ListMultipartUploadsResult>`, prefix, f.emptyTruncatedPrefixed)
+			return
+		}
 		var page []multipartUpload
 		truncated := false
 		sorted := append([]multipartUpload(nil), f.uploads...)
@@ -127,11 +142,20 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		w.Header().Set("Content-Type", "application/xml")
 		fmt.Fprintf(w, `<ListMultipartUploadsResult><Bucket>snapshot-test</Bucket><IsTruncated>%t</IsTruncated>`, truncated)
+		if f.urlEncodedKeys {
+			fmt.Fprint(w, `<EncodingType>url</EncodingType>`)
+		}
 		if truncated {
 			fmt.Fprintf(w, `<NextKeyMarker>%s</NextKeyMarker><NextUploadIdMarker>%s</NextUploadIdMarker>`, page[len(page)-1].key, page[len(page)-1].id)
 		}
 		for _, u := range page {
-			fmt.Fprintf(w, `<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%s</Initiated></Upload>`, u.key, u.id, u.initiated.UTC().Format(time.RFC3339))
+			k := u.key
+			if f.urlEncodedKeys {
+				k = url.QueryEscape(k)
+			}
+			var escaped strings.Builder
+			xml.EscapeText(&escaped, []byte(k))
+			fmt.Fprintf(w, `<Upload><Key>%s</Key><UploadId>%s</UploadId><Initiated>%s</Initiated></Upload>`, escaped.String(), u.id, u.initiated.UTC().Format(time.RFC3339))
 		}
 		fmt.Fprint(w, `</ListMultipartUploadsResult>`)
 	case r.Method == http.MethodDelete && r.URL.Query().Has("uploadId"):
@@ -411,6 +435,108 @@ func TestAbortStaleMultipartFallbackStopsAfterOwnedRange(t *testing.T) {
 	}
 	if len(f.uploadLists) != 2 || f.uploadLists[1] != "|lab/snapshots/" {
 		t.Fatalf("listings %v", f.uploadLists)
+	}
+}
+
+// keyVariantUploads are old uploads whose keys resemble owned publication
+// keys by case, Unicode look-alikes, path tricks, URL encoding, length or an
+// invalid upload ID. None is owned, so none may ever be aborted.
+func keyVariantUploads(old time.Time) []multipartUpload {
+	hex := strings.Repeat("a", 64)
+	chunk := "projects/p/chunks/raw/" + hex
+	return []multipartUpload{
+		{"LAB/snapshots/" + chunk, "v-case-root", old},
+		{"lab/Snapshots/" + chunk, "v-case-prefix", old},
+		{"lab/snapshot\u0455/" + chunk, "v-cyrillic-s", old},
+		{"lab/snapshots\u2215" + chunk, "v-division-slash", old},
+		{"lab%2Fsnapshots%2F" + chunk, "v-encoded-prefix", old},
+		{"lab/snapshots/projects/p/chunks/RAW/" + hex, "v-case-raw", old},
+		{"lab/snapshots/projects/p/chunks/raw/" + strings.ToUpper(hex), "v-case-hex", old},
+		{"lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("\uff41", 64), "v-fullwidth-hex", old},
+		{"lab/snapshots/projects/p\u200b/chunks/raw/" + hex, "v-zero-width", old},
+		{"lab/snapshots//" + chunk, "v-double-slash", old},
+		{"lab/snapshots/./" + chunk, "v-dot", old},
+		{"lab/snapshots/../snapshots/" + chunk, "v-dotdot", old},
+		{"lab/snapshots/projects/../chunks/raw/" + hex, "v-dotdot-project", old},
+		{"lab/snapshots/projects/p/chunks/raw%2F" + hex, "v-encoded-slash", old},
+		{"lab/snapshots/projects/p/chunks/raw/%61" + strings.Repeat("a", 63), "v-encoded-hex", old},
+		{"lab/snapshots/" + chunk + "/", "v-trailing-slash", old},
+		{"lab/snapshots/" + chunk + "\n", "v-trailing-newline", old},
+		{"lab/snapshots/" + chunk + ".part", "v-suffix", old},
+		{"lab/snapshots/lab/snapshots/" + chunk, "v-nested-installation", old},
+		{"lab/snapshots/projects/" + strings.Repeat("p", 129) + "/chunks/raw/" + hex, "v-long-project", old},
+		{"lab/snapshots/" + strings.Repeat("x/", 400) + chunk, "v-long-key", old},
+		{"lab/snapshots/" + chunk, "", old},
+		{"lab/snapshots/" + chunk, strings.Repeat("i", maxMultipartUploadID+1), old},
+	}
+}
+
+// Ownership stays byte-exact on the unprefixed fallback: no key variant is
+// aborted, and the one owned stale upload is aborted by exactly the key and
+// upload ID it was listed with, not a sibling upload of the same key.
+func TestAbortStaleMultipartFallbackRejectsKeyVariants(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.minioUploads = true
+	old, recent := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Minute)
+	owned := "lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("a", 64)
+	variants := keyVariantUploads(old)
+	f.uploads = append(append([]multipartUpload(nil), variants...),
+		multipartUpload{owned, "own-recent-same-key", recent},
+		multipartUpload{owned, "own-old", old.Add(time.Minute)},
+	)
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Unprefixed || report.Aborted != 1 || report.SkippedRecent != 1 || report.Truncated || report.Listed+report.SkippedOutside != len(variants)+2 || report.SkippedForeign != report.Listed-2 {
+		t.Fatalf("%+v %v", report, e)
+	}
+	if len(f.aborted) != 1 || f.aborted[0] != owned {
+		t.Fatalf("aborted %v", f.aborted)
+	}
+	left := uploadsLeft(f)
+	for _, v := range variants {
+		if !left[v.id] && v.id != "" {
+			t.Fatalf("variant %q aborted", v.id)
+		}
+	}
+	if left["own-old"] || !left["own-recent-same-key"] || len(f.uploads) != len(variants)+1 {
+		t.Fatalf("remaining %v", left)
+	}
+	// A provider that URL-encodes keys unasked is never trusted to have meant
+	// an owned key: whatever the client makes of the encoding, no variant and
+	// no foreign upload is aborted.
+	s, f = newMaintenanceFixture(t)
+	f.minioUploads, f.urlEncodedKeys = true, true
+	f.uploads = append(append(keyVariantUploads(old), similarPrefixUploads(old)...), multipartUpload{owned, "own-recent", recent})
+	report, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	t.Logf("url-encoded listing %+v %v", report, e)
+	if report.Aborted != 0 || len(f.aborted) != 0 {
+		t.Fatalf("aborted on an encoded listing %+v %v", report, f.aborted)
+	}
+}
+
+// An AWS-semantics provider may send empty pages with IsTruncated=true. The
+// prefixed pass stays bounded and, once truncated, never falls back; when the
+// empty pages end, the fallback runs once and stays bounded.
+func TestAbortStaleMultipartEmptyTruncatedPrefixedPages(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	old := time.Now().Add(-48 * time.Hour)
+	f.uploads = similarPrefixUploads(old)
+	f.emptyTruncatedPrefixed = 1 << 20
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Truncated || report.Unprefixed || report.Aborted != 0 || len(f.uploadLists) != maxMultipartPages {
+		t.Fatalf("%+v %v %d", report, e, len(f.uploadLists))
+	}
+	for _, l := range f.uploadLists {
+		if !strings.HasPrefix(l, "lab/snapshots/|") {
+			t.Fatalf("unprefixed listing after a truncated prefixed pass: %v", f.uploadLists)
+		}
+	}
+	s, f = newMaintenanceFixture(t)
+	f.pageSize = 1
+	f.uploads = similarPrefixUploads(old)
+	f.emptyTruncatedPrefixed = 3
+	report, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || report.Truncated || !report.Unprefixed || report.Aborted != 0 || len(f.aborted) != 0 || len(f.uploadLists) != 4+1 {
+		t.Fatalf("%+v %v %v", report, e, f.uploadLists)
 	}
 }
 
