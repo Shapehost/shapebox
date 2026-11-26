@@ -9,9 +9,14 @@ import (
 )
 
 // commandContext attaches a durable assignment's opaque correlation so CP
-// requests and helper calls made on its behalf carry the operation ID.
+// requests and helper calls made on its behalf carry the operation ID, and
+// starts the assignment's span. A root span takes the CP-issued operation ID
+// as its trace ID, so the CP api_request event that admitted the operation
+// and every node and helper record of the assignment share one ID; the
+// command itself carries no new field (OPS-04).
 func commandContext(ctx context.Context, command machines.Command) context.Context {
-	return telemetry.With(ctx, telemetry.Correlation{Operation: command.OperationID, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation})
+	ctx = telemetry.With(ctx, telemetry.Correlation{Operation: command.OperationID, Machine: command.MachineID, Node: command.NodeID, Generation: command.Generation})
+	return telemetry.StartSpan(ctx, command.OperationID)
 }
 
 // Relay kinds are a closed enumeration used by RelayObserver.

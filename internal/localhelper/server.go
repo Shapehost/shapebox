@@ -230,7 +230,7 @@ func serveWithOperations(ctx context.Context, c Config, observe func(context.Con
 			serveGenerationMetrics(w, r, metrics)
 			return
 		}
-		r = r.WithContext(context.WithValue(telemetry.FromRequest(r), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
+		r = r.WithContext(context.WithValue(helperRequestContext(r), generationOperationKey{}, generationMetricOperation(r.URL.Path)))
 
 		if strings.HasPrefix(r.URL.Path, "/v1/linux-runtime/") {
 			var runtime *runtimeHandler
@@ -460,4 +460,15 @@ func resourceContext(ctx context.Context, c Config) context.Context {
 		return ctx
 	}
 	return hostruntime.WithResourceEnvelope(ctx, *c.ResourcePolicy, *c.RuntimeCapacity, c.QualificationReserve)
+}
+
+// helperRequestContext returns the correlation context of one helper
+// request: a valid operation header and the request's span. The listener
+// admits only the node agent's UID (credentialListener), so an inbound
+// traceparent comes from an authenticated agents-cloud caller and is
+// continued when well formed; a caller that sends none (a REV_S3 node agent)
+// gets a fresh root span and an otherwise unchanged request. Nothing here is
+// written to a response.
+func helperRequestContext(r *http.Request) context.Context {
+	return telemetry.ContinueTrace(telemetry.FromRequest(r), r.Header, true)
 }
