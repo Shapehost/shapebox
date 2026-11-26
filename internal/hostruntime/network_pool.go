@@ -80,3 +80,10 @@ func poolPolicy(table, ingress, egress string, outer bool, a poolAddresses, limi
 	}
 	return policy
 }
+
+// poolNamespacePolicy is the complete VM-namespace ruleset for one slot: the
+// slot's inet table and its ARP guard (guestARPPolicy), loaded by one nft
+// transaction and bound together by NamespacePolicySHA256.
+func poolNamespacePolicy(table, egress string, a poolAddresses, limits runtimeprofile.NetworkLimits) string {
+	return guestNamespacePolicy(poolPolicy(table, "tap0", egress, false, a, limits), table, "tap0", a.GuestIP, a.MAC)
+}
