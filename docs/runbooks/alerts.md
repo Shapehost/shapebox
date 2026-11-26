@@ -422,8 +422,8 @@ restore gives the target a new one-year CA (OPS-05 K1).
       service plan carries the **new** `ca.pem`
       ([§5](node-ca-replacement.md#5-per-host-after-the-switch)).
 
-   No rolling path exists, so the whole fleet is out of service for the
-   window. RAM checkpoints and node-local state do not survive it. Plan it
+   No rolling path exists: every node is out of service at the switch, and
+   capacity comes back only as hosts are re-enrolled. RAM checkpoints and node-local state do not survive it. Plan it
    while the warning is the only alert, and escalate the OPS-05 rotation
    work.
 4. Do not wait for the critical alert: at 14 days the re-enrollment of the
