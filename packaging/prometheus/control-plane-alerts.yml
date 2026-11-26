@@ -1,0 +1,217 @@
+# agents-cloud alerting minimum: control plane (OPS-04).
+#
+# Scrape the control-plane metrics listener ("metrics": {"listen": ...}) with
+# job="agents-cloud-control-plane". Every rule links to a section of
+# docs/runbooks/alerts.md; prefix runbook_url with your repository URL if your
+# Alertmanager templates need an absolute link.
+#
+# Checked by TestControlPlaneAlertRules (cmd/control-plane): every metric and
+# label referenced here must be registered by the control plane.
+groups:
+  - name: agents-cloud-control-plane
+    rules:
+      - alert: AgentsCloudControlPlaneDown
+        expr: up{job="agents-cloud-control-plane"} == 0 or absent(up{job="agents-cloud-control-plane"})
+        for: 2m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "Control-plane metrics are not being scraped"
+          description: "The control plane is down, not started (for example refused on schema drift or an unreachable database at startup), or its metrics listener is unreachable."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcontrolplanedown
+
+      - alert: AgentsCloudDatabaseSnapshotStale
+        expr: time() - agents_cloud_observability_snapshot_timestamp_seconds > 180
+        for: 2m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "The control plane has not read PostgreSQL for over 3 minutes"
+          description: "The 30 s read-only aggregate snapshot has not succeeded for {{ $value | humanizeDuration }}. PostgreSQL is unreachable, read-only or too slow; every other database-derived gauge is frozen."
+          runbook_url: docs/runbooks/alerts.md#agentsclouddatabasesnapshotstale
+
+      - alert: AgentsCloudBackgroundLoopFailing
+        expr: increase(agents_cloud_background_loop_failures_total[15m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "Control-plane background loop {{ $labels.loop }} is failing"
+          description: "{{ $labels.loop }} failed {{ $value }} times in 15 minutes."
+          runbook_url: docs/runbooks/alerts.md#agentscloudbackgroundloopfailing
+
+      - alert: AgentsCloudAPIErrorRateHigh
+        expr: |
+          sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))
+            / sum by (job, instance) (rate(agents_cloud_http_requests_total[5m])) > 0.05
+          and sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) > 0.02
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "Over 5% of control-plane API requests answer 5xx"
+          description: "5xx ratio {{ $value | humanizePercentage }} over 5 minutes."
+          runbook_url: docs/runbooks/alerts.md#agentscloudapierrorratehigh
+
+      - alert: AgentsCloudAPIErrorRateCritical
+        expr: |
+          sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m]))
+            / sum by (job, instance) (rate(agents_cloud_http_requests_total[5m])) > 0.25
+          and sum by (job, instance) (rate(agents_cloud_http_requests_total{status_class="5xx"}[5m])) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "Over 25% of control-plane API requests answer 5xx"
+          description: "5xx ratio {{ $value | humanizePercentage }} over 5 minutes."
+          runbook_url: docs/runbooks/alerts.md#agentscloudapierrorratehigh
+
+      - alert: AgentsCloudFleetNodeHeartbeatStale
+        expr: agents_cloud_nodes_heartbeat_stale > 0
+        for: 5m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} non-revoked node(s) have not heartbeated for 2 minutes"
+          description: "A node agent is down, crash-looping, partitioned from the control plane or refused (for example with an expired certificate). The node is no longer Ready."
+          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodeheartbeatstale
+
+      - alert: AgentsCloudFleetNodeCertificateExpiring
+        expr: agents_cloud_nodes_certificate_min_remaining_seconds < 600
+        for: 2m
+        labels:
+          severity: critical
+          component: control-plane
+        annotations:
+          summary: "A node certificate expires in under 10 minutes (or has expired)"
+          description: "Smallest remaining node certificate lifetime is {{ $value | humanizeDuration }}. Renewal starts at 15 minutes, so a running agent should already have renewed; an expired certificate needs expired-certificate recovery."
+          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodecertificateexpiring
+
+      - alert: AgentsCloudFleetNodeRevoked
+        expr: delta(agents_cloud_nodes{state="Revoked"}[15m]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "A node was revoked in the last 15 minutes"
+          description: "Confirm the revocation was intended. Its agent stops (exit 77) and its checkpoint holds cannot be released by the node any more."
+          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnoderevoked
+
+      - alert: AgentsCloudFleetNodeNotReady
+        expr: |
+          sum by (job, instance) (agents_cloud_nodes{state="Validating"})
+            - sum by (job, instance) (agents_cloud_nodes_heartbeat_stale) > 0
+        for: 30m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} heartbeating node(s) have not been Ready for 30 minutes"
+          description: "The node heartbeats but its qualification is missing, expired or awaiting recovery, or its artifact policy is not approved."
+          runbook_url: docs/runbooks/alerts.md#agentscloudfleetnodenotready
+
+      - alert: AgentsCloudFleetHostStackUnsanctioned
+        expr: sum by (job, instance) (agents_cloud_nodes_host_stack{state=~"changed|unverified|other"}) > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} node(s) report a changed or unverified host stack"
+          description: "RAM-checkpoint resumes and new suspensions are refused on these nodes (host_stack_changed / host_stack_unverified) until the stack is restored or sanctioned."
+          runbook_url: docs/runbooks/alerts.md#agentscloudfleethoststackunsanctioned
+
+      - alert: AgentsCloudCheckpointResumeFailed
+        expr: sum by (job, instance) (agents_cloud_checkpoint_resume_failures_recent) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} checkpoint resume failure(s) reported in the last hour"
+          description: "Nodes reported typed resume failure causes (CKP-12). The machines keep their checkpoints; an operator decides the recovery."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointresumefailed
+
+      - alert: AgentsCloudMachinesNeedRecovery
+        expr: sum by (job, instance) (agents_cloud_machines{state=~"recovery_required|resume_refused"}) > 0
+        for: 10m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} machine(s) are recovery_required or resume_refused"
+          description: "These machines wait for an explicit, typed operator recovery; nothing retries them automatically."
+          runbook_url: docs/runbooks/alerts.md#agentscloudmachinesneedrecovery
+
+      - alert: AgentsCloudCheckpointRetirementStuck
+        expr: agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds > 3600
+        for: 5m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "A checkpoint resume retirement has had no result for over an hour"
+          description: "The oldest admitted retirement is {{ $value | humanizeDuration }} old. It holds its copy budget and blocks the machine's checkpoint lifecycle (CKP-103)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcheckpointretirementstuck
+
+      - alert: AgentsCloudRevokedNodeHoldsCharged
+        expr: sum by (job, instance) (agents_cloud_storage_holds_revoked_node) > 0
+        for: 15m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} checkpoint hold(s) remain on revoked nodes"
+          description: "No node receipt can release these holds; they stay charged to their projects (CKP-104)."
+          runbook_url: docs/runbooks/alerts.md#agentscloudrevokednodeholdscharged
+
+      - alert: AgentsCloudCapacityDiskNearlyFull
+        expr: agents_cloud_capacity_reserved{resource="disk_mib"} / agents_cloud_capacity_allocatable{resource="disk_mib"} > 0.9
+        for: 15m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "Over 90% of allocatable node disk is reserved"
+          description: "Reserved/allocatable disk is {{ $value | humanizePercentage }}; new machines, snapshots and checkpoints will be refused for capacity."
+          runbook_url: docs/runbooks/alerts.md#agentscloudcapacitydisknearlyfull
+
+      - alert: AgentsCloudPublicationTombstonesStranded
+        expr: sum by (job, instance) (agents_cloud_publication_tombstones_stranded) > 0
+        for: 1h
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} publication tombstone(s) are stranded"
+          description: "Their collector is revoked, silent or reports another destination identity, so the collection hand-out will not give them out."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationtombstonesstranded
+
+      - alert: AgentsCloudPublicationCancellationsRefused
+        expr: sum by (job, instance) (agents_cloud_publication_cancellations_refused) > 0
+        for: 1h
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "{{ $value }} publication cancellation(s) cannot be journaled by their node"
+          description: "The publications stay canceling and keep their holds until the node's publication journal shrinks."
+          runbook_url: docs/runbooks/alerts.md#agentscloudpublicationcancellationsrefused
+
+      - alert: AgentsCloudControlPlaneMetricsRefused
+        expr: increase(agents_cloud_metrics_series_refused_total{job="agents-cloud-control-plane"}[1h]) > 0
+        for: 1m
+        labels:
+          severity: warning
+          component: control-plane
+        annotations:
+          summary: "The control-plane metrics registry refused series"
+          description: "A label combination exceeded a series cap or was invalid; some metric values are missing. This is a bug to report."
+          runbook_url: docs/runbooks/alerts.md#metrics-series-refused

@@ -5,8 +5,11 @@ import (
 	"database/sql"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/ccycv/agents-cloud/internal/hoststack"
 )
 
 // Observability exposes only aggregate, tenant-free values: no project, user,
@@ -113,7 +116,51 @@ type ObservabilityCounts struct {
 	// PublicationCancellationsRefused counts canceling publications whose
 	// node refused to journal the cancellation, by typed reason.
 	PublicationCancellationsRefused []StateCount `json:"publication_cancellations_refused"`
+
+	// The fields below feed the alerting minimum (OPS-04). They are aggregate
+	// over all nodes and never carry a node, machine or project identifier.
+
+	// NodesHeartbeatStale counts non-revoked nodes whose last heartbeat is
+	// missing or older than NodeHeartbeatStaleAfter (the node_inventory bound).
+	NodesHeartbeatStale int64 `json:"nodes_heartbeat_stale"`
+	// NodesCertificateMinRemainingSeconds is the smallest certificate
+	// remaining lifetime over non-revoked nodes (negative when one has
+	// expired); nil when there is no such node.
+	NodesCertificateMinRemainingSeconds *float64 `json:"nodes_certificate_min_remaining_seconds,omitempty"`
+	// NodesHostStack counts non-revoked nodes by the reported CKP-22 host-stack
+	// guard state (HostStackStates); nodes that report none are not counted.
+	// A stored value that no longer parses counts as unverified, as the
+	// resume guard treats it.
+	NodesHostStack []StateCount `json:"nodes_host_stack"`
+	// CheckpointResumeFailuresRecent counts typed resume failure causes
+	// (CKP-12) recorded within ResumeFailureRecentWindow, by cause class.
+	CheckpointResumeFailuresRecent []StateCount `json:"checkpoint_resume_failures_recent"`
+	// CheckpointResumeRetirementsPending counts admitted resume retirements
+	// without a result (CKP-103), and the age of the oldest one (0 if none).
+	CheckpointResumeRetirementsPending             int64   `json:"checkpoint_resume_retirements_pending"`
+	CheckpointResumeRetirementOldestPendingSeconds float64 `json:"checkpoint_resume_retirement_oldest_pending_seconds"`
+	// HoldsRevokedNode counts unreleased checkpoint holds on revoked nodes
+	// (CKP-104), by RevokedNodeHoldKinds; no receipt can release them.
+	HoldsRevokedNode []HoldCount `json:"holds_revoked_node"`
 }
+
+// NodeHeartbeatStaleAfter mirrors the heartbeat bound of the node_inventory
+// view: a non-revoked node silent this long is no longer Ready.
+const NodeHeartbeatStaleAfter = 2 * time.Minute
+
+// ResumeFailureRecentWindow bounds CheckpointResumeFailuresRecent.
+const ResumeFailureRecentWindow = time.Hour
+
+// HostStackStates is the closed set of CKP-22 guard states (hoststack.State*).
+var HostStackStates = []string{hoststack.StateUnbaselined, hoststack.StateSanctioned, hoststack.StateChanged, hoststack.StateUnverified}
+
+// ResumeFailureClasses is the closed set of hostruntime.FailureCause classes
+// exported as labels; any other value collapses to "other".
+var ResumeFailureClasses = []string{"unknown", "deadline_exceeded", "canceled", "recovery_required", "busy", "profile_conflict", "invalid", "not_found", "permission", "invalid_result"}
+
+// RevokedNodeHoldKinds are the hold kinds counted on revoked nodes: the
+// checkpoint reservation and the resume attempt copies (CKP-104).
+var RevokedNodeHoldKinds = []string{"checkpoint", "resume_copy"}
 
 // StateCount is a count of objects in one bounded state or kind.
 type StateCount struct {
@@ -131,8 +178,9 @@ type HoldCount struct {
 // MachineStates mirrors machines_observed_state_check.
 var MachineStates = []string{"pending", "running", "stopped", "deleted", "suspended", "resuming", "recovery_required", "resume_refused", "cold_disposed", "cold_target_recovered", "cold_contained_recovered", "reboot_fenced", "reboot_retired"}
 
-// CheckpointStates mirrors the machine_checkpoints.state CHECK constraint.
-var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning"}
+// CheckpointStates mirrors the machine_checkpoints.state CHECK constraint
+// (migration 0052).
+var CheckpointStates = []string{"discovering", "suspending", "suspended", "resuming", "running", "retired", "cleaning", "aborting", "aborted", "collecting", "resume_retiring", "resume_retryable", "transitioning", "transition_running", "transition_terminal", "transition_cleaning", "resume_recovering"}
 
 // SnapshotStates mirrors the disk_snapshots.state CHECK constraint.
 var SnapshotStates = []string{"capturing", "ready", "deleting", "deleted"}
@@ -427,7 +475,75 @@ func (s *Store) ObservabilitySnapshot(ctx context.Context) (ObservabilityCounts,
 	if out.PublicationCancellationsRefused, e = countStates(ctx, tx, `SELECT r.reason,count(*) FROM snapshot_publication_cancellation_refusals r JOIN snapshot_publications p ON p.id=r.publication_id AND p.state='canceling' AND p.cancel_operation_id=r.cancel_operation_id JOIN snapshot_publication_cancellations c ON c.publication_id=r.publication_id AND c.drained_completion IS NULL GROUP BY r.reason LIMIT 64`, PublicationCancellationRefusalReasons); e != nil {
 		return out, e
 	}
+	if e = observeNodeHealth(ctx, tx, &out); e != nil {
+		return out, e
+	}
 	return out, tx.Commit()
+}
+
+var revokedNodeHoldQueries = []struct{ kind, query string }{
+	{"checkpoint", `SELECT count(*),COALESCE(sum(r.disk_mib),0) FROM machine_checkpoint_reservations r JOIN nodes n ON n.id=r.node_id WHERE r.released_at IS NULL AND (n.state='Revoked' OR n.revoked_at IS NOT NULL)`},
+	{"resume_copy", `SELECT count(*),COALESCE(sum(a.additional_disk_mib),0) FROM checkpoint_resume_attempts a JOIN nodes n ON n.id=a.node_id WHERE (n.state='Revoked' OR n.revoked_at IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_disposals d WHERE d.resume_operation_id=a.operation_id AND d.result IS NOT NULL) AND NOT EXISTS(SELECT 1 FROM checkpoint_resume_copy_releases x WHERE x.resume_operation_id=a.operation_id) AND NOT EXISTS(SELECT 1 FROM machine_reboot_collection_copy_releases y WHERE y.resume_operation_id=a.operation_id)`},
+}
+
+// observeNodeHealth reads the alerting-minimum aggregates (OPS-04) inside the
+// snapshot transaction. Every value is a count, a sum or an age.
+func observeNodeHealth(ctx context.Context, tx *sql.Tx, out *ObservabilityCounts) error {
+	var minRemaining sql.NullFloat64
+	if e := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE last_heartbeat_at IS NULL OR last_heartbeat_at<=clock_timestamp()-make_interval(secs=>$1)),
+ min(EXTRACT(EPOCH FROM cert_not_after-clock_timestamp()))::float8
+ FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL`, NodeHeartbeatStaleAfter.Seconds()).Scan(&out.NodesHeartbeatStale, &minRemaining); e != nil {
+		return e
+	}
+	if minRemaining.Valid {
+		v := minRemaining.Float64
+		out.NodesCertificateMinRemainingSeconds = &v
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT capabilities->'host_stack',count(*) FROM nodes WHERE state<>'Revoked' AND revoked_at IS NULL AND capabilities->'host_stack' IS NOT NULL GROUP BY 1 LIMIT 256`)
+	if e != nil {
+		return e
+	}
+	stacks := map[string]int64{}
+	for rows.Next() {
+		var raw []byte
+		var n int64
+		if e = rows.Scan(&raw, &n); e != nil {
+			rows.Close()
+			return e
+		}
+		state := hoststack.StateUnverified
+		if st, perr := hoststack.ParseStatus(raw); perr == nil {
+			state = boundedEnum(st.State, HostStackStates)
+		}
+		stacks[state] += n
+	}
+	if e = rows.Close(); e != nil {
+		return e
+	}
+	if e = rows.Err(); e != nil {
+		return e
+	}
+	out.NodesHostStack = make([]StateCount, 0, len(HostStackStates)+1)
+	for _, st := range HostStackStates {
+		out.NodesHostStack = append(out.NodesHostStack, StateCount{State: st, Count: stacks[st]})
+	}
+	if n, ok := stacks["other"]; ok {
+		out.NodesHostStack = append(out.NodesHostStack, StateCount{State: "other", Count: n})
+	}
+	if out.CheckpointResumeFailuresRecent, e = countStates(ctx, tx, `SELECT COALESCE(report->'cause'->>'class',''),count(*) FROM checkpoint_resume_failures WHERE recorded_at>clock_timestamp()-make_interval(secs=>`+strconv.Itoa(int(ResumeFailureRecentWindow.Seconds()))+`) GROUP BY 1 LIMIT 64`, ResumeFailureClasses); e != nil {
+		return e
+	}
+	if e = tx.QueryRowContext(ctx, `SELECT count(*),COALESCE(EXTRACT(EPOCH FROM clock_timestamp()-min(o.created_at)),0)::float8 FROM checkpoint_resume_retirements r JOIN operations o ON o.id=r.operation_id WHERE r.result IS NULL`).Scan(&out.CheckpointResumeRetirementsPending, &out.CheckpointResumeRetirementOldestPendingSeconds); e != nil {
+		return e
+	}
+	for _, h := range revokedNodeHoldQueries {
+		c := HoldCount{Kind: h.kind}
+		if e = tx.QueryRowContext(ctx, h.query).Scan(&c.Count, &c.DiskMiB); e != nil {
+			return e
+		}
+		out.HoldsRevokedNode = append(out.HoldsRevokedNode, c)
+	}
+	return nil
 }
 
 // OperationSummary is a tenant-free view of one operation: no project,

@@ -10,9 +10,11 @@ This document covers the M7-04 work for tracker task M7-04 so far:
 - Operation-correlated structured logs across the CP → node → helper hops.
 - Redacted diagnostics bundles.
 - A [soak/load harness and report generator](runbooks/soak.md).
+- The [alerting minimum](#alerting-minimum): checked-in Prometheus alert
+  rules with a [runbook](runbooks/alerts.md) section per alert.
 
-It does not add distributed tracing, dashboards, or a multi-day soak run; see
-[Remaining work](#remaining-work).
+It does not add distributed tracing, dashboards, alert delivery to people,
+or a multi-day soak run; see [Remaining work](#remaining-work).
 
 Everything here is **off by default**. Without the new configuration fields,
 neither binary opens an additional listener or changes behavior.
@@ -90,6 +92,13 @@ read-only.
 | `agents_cloud_sessions_active` | gauge | `kind` (desktop, preview, file_transfer): unexpired, unrevoked sessions |
 | `agents_cloud_publication_tombstones_stranded` | gauge | `reason` (collector_revoked, collector_not_reporting, collector_identity_unreported, collector_identity_mismatch): live, uncollected publication tombstones past grace that the collection hand-out will not give their collector |
 | `agents_cloud_publication_cancellations_refused` | gauge | `reason` (node_journal_full): canceling publications whose node refused to journal the cancellation |
+| `agents_cloud_nodes_heartbeat_stale` | gauge | —: non-revoked nodes whose last heartbeat is missing or older than 2 minutes (the `node_inventory` bound) |
+| `agents_cloud_nodes_certificate_min_remaining_seconds` | gauge | —: smallest certificate remaining lifetime over non-revoked nodes, negative when one has expired; NaN with no such node and before the first snapshot |
+| `agents_cloud_nodes_host_stack` | gauge | `state` (unbaselined, sanctioned, changed, unverified, other): non-revoked nodes by reported CKP-22 guard state; a stored value that no longer parses counts as `unverified`, as the resume guard treats it; nodes that report none are not counted |
+| `agents_cloud_checkpoint_resume_failures_recent` | gauge | `class` (the `hostruntime.FailureCause` classes, other): typed resume failure causes recorded in the last hour (CKP-12) |
+| `agents_cloud_checkpoint_resume_retirements_pending` | gauge | —: admitted resume retirements without a result |
+| `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` | gauge | —: age of the oldest of those, 0 when none (CKP-103) |
+| `agents_cloud_storage_holds_revoked_node`, `agents_cloud_storage_holds_revoked_node_disk_mib` | gauge | `kind` (checkpoint, resume_copy): unreleased checkpoint reservations and resume-attempt copies on revoked nodes, and their disk MiB (CKP-104) |
 | `agents_cloud_go_*`, `agents_cloud_process_*` | gauge/counter | see [process metrics](#process-metrics) |
 
 How to read some of these:
@@ -122,8 +131,17 @@ How to read some of these:
   stays `canceling` and keeps its holds. A value that stays non-zero means the
   node's journal cannot shrink
   ([publications](operator/publications.md#node-publication-journal-retention)).
-  There are no alert rules in the repository ([OPS-04](security/findings-register.md#ops-04));
-  both gauges are meant to alert on `> 0` for longer than a collection run.
+  Both gauges alert on `> 0` for an hour
+  ([alerting minimum](#alerting-minimum)).
+- **Checkpoint states** list every state of the `machine_checkpoints` CHECK
+  constraint (17 since migration 0052). Before OPS-04 only the first seven
+  had their own series and the rest, including `resume_retiring` and the
+  transition states, were exported as `other`.
+- **Alerting gauges** (`agents_cloud_nodes_heartbeat_stale` and the rows
+  after it in the table) are read in the same snapshot transaction. They are
+  aggregates over all nodes and never carry a node, machine or project
+  identifier. A stopped node agent cannot report its own state, so the
+  control plane's view is what detects a dead node.
 - **Snapshot, checkpoint and restore durations and outcomes** are the
   `total` step of the corresponding `op_class` (`snapshot_create`, `suspend`,
   `resume`, `restore`, `publication`). The `outcome` label carries
@@ -323,6 +341,70 @@ output. See `internal/diagnostics`, `cmd/vmctl/diagnostics*_test.go`,
 `cmd/node-agent/diagnostics_test.go`, `cmd/control-plane/metrics*_test.go` and
 `internal/machines/observability_integration_test.go`.
 
+## Alerting minimum
+
+[OPS-04](security/findings-register.md#ops-04). The rule files are
+[`packaging/prometheus/control-plane-alerts.yml`](../packaging/prometheus/control-plane-alerts.yml)
+(scrape job `agents-cloud-control-plane`) and
+[`packaging/prometheus/node-agent-alerts.yml`](../packaging/prometheus/node-agent-alerts.yml)
+(job `agents-cloud-node-agent`, scraped on the node host because the node
+listener is loopback-only). Setup, the operator action for every alert, what
+is not covered and an ad hoc query set (in place of a dashboard; the
+repository has no Grafana convention) are in the [alerts runbook](runbooks/alerts.md).
+
+M7-04's text does not define the minimum. It is derived from the incident
+classes the runbooks and the register name. Thresholds are starting values,
+not tuned on an installed system.
+
+| Incident class | Alert | Signal (source) | Threshold | Severity |
+| --- | --- | --- | --- | --- |
+| Control plane down; migration drift (refused start) | [`AgentsCloudControlPlaneDown`](runbooks/alerts.md#agentscloudcontrolplanedown) | `up` (Prometheus) | 0 or absent for 2m | critical |
+| PostgreSQL unreachable or read-only | [`AgentsCloudDatabaseSnapshotStale`](runbooks/alerts.md#agentsclouddatabasesnapshotstale) | `agents_cloud_observability_snapshot_timestamp_seconds` (CP) | older than 180 s for 2m | critical |
+| | [`AgentsCloudBackgroundLoopFailing`](runbooks/alerts.md#agentscloudbackgroundloopfailing) | `agents_cloud_background_loop_failures_total` (CP) | any in 15m, for 5m | warning |
+| API 5xx rate | [`AgentsCloudAPIErrorRateHigh`](runbooks/alerts.md#agentscloudapierrorratehigh) | `agents_cloud_http_requests_total` (CP) | 5xx > 5 % and > 0.02/s for 10m | warning |
+| | `AgentsCloudAPIErrorRateCritical` (same section) | same | 5xx > 25 % and > 0.1/s for 5m | critical |
+| Node not heartbeating, crash-looping | [`AgentsCloudFleetNodeHeartbeatStale`](runbooks/alerts.md#agentscloudfleetnodeheartbeatstale) | `agents_cloud_nodes_heartbeat_stale` (CP) | > 0 for 5m | critical |
+| | [`AgentsCloudNodeAgentDown`](runbooks/alerts.md#agentscloudnodeagentdown) | `up` (node scraper) | 0 or absent for 2m | critical |
+| | [`AgentsCloudNodeAgentRestarting`](runbooks/alerts.md#agentscloudnodeagentrestarting) | `changes(agents_cloud_process_start_time_seconds)` (node) | ≥ 3 starts in 30m | warning |
+| | [`AgentsCloudNodeHeartbeatFailing`](runbooks/alerts.md#agentscloudnodeheartbeatfailing) | `agents_cloud_node_heartbeats_total{result="failure"}` (node) | > 50 % over 10m, for 5m | critical |
+| Node revoked | [`AgentsCloudFleetNodeRevoked`](runbooks/alerts.md#agentscloudfleetnoderevoked) | `agents_cloud_nodes{state="Revoked"}` (CP) | increased in 15m | warning |
+| Certificate expiry (M-B run 2) | [`AgentsCloudFleetNodeCertificateExpiring`](runbooks/alerts.md#agentscloudfleetnodecertificateexpiring) | `agents_cloud_nodes_certificate_min_remaining_seconds` (CP) | < 600 s for 2m (renewal starts at 900 s) | critical |
+| | [`AgentsCloudNodeCertificateExpiring`](runbooks/alerts.md#agentscloudnodecertificateexpiring) | `agents_cloud_node_certificate_expiry_seconds` (node) | < 600 s for 2m | critical |
+| Qualification failures | [`AgentsCloudFleetNodeNotReady`](runbooks/alerts.md#agentscloudfleetnodenotready) | `agents_cloud_nodes{state="Validating"}` − stale (CP) | > 0 for 30m | warning |
+| | [`AgentsCloudNodeQualificationDegraded`](runbooks/alerts.md#agentscloudnodequalificationdegraded) | `agents_cloud_node_heartbeats_total{result="degraded"}` (node) | any for 30m | warning |
+| | [`AgentsCloudNodeQualificationAllowRetryFailed`](runbooks/alerts.md#agentscloudnodequalificationallowretryfailed) | `agents_cloud_node_qualification_allow_retries_total{result="failed"}` (node) | any in 1h | warning |
+| `host_stack_changed` (#664) | [`AgentsCloudFleetHostStackUnsanctioned`](runbooks/alerts.md#agentscloudfleethoststackunsanctioned) | `agents_cloud_nodes_host_stack` (CP) | changed/unverified > 0 for 5m | warning |
+| Helper probe rejections, resume failures (CKP-12) | [`AgentsCloudCheckpointResumeFailed`](runbooks/alerts.md#agentscloudcheckpointresumefailed) | `agents_cloud_checkpoint_resume_failures_recent` (CP) | > 0 | warning |
+| | `AgentsCloudNodeCheckpointResumeFailed` (same section) | `agents_cloud_node_helper_call_duration_seconds_count{call="checkpoint_resume",outcome="failure"}` (node) | any in 1h | warning |
+| | [`AgentsCloudMachinesNeedRecovery`](runbooks/alerts.md#agentscloudmachinesneedrecovery) | `agents_cloud_machines{state=~"recovery_required\|resume_refused"}` (CP) | > 0 for 10m | warning |
+| Stuck retirement (CKP-103) | [`AgentsCloudCheckpointRetirementStuck`](runbooks/alerts.md#agentscloudcheckpointretirementstuck) | `agents_cloud_checkpoint_resume_retirement_oldest_pending_age_seconds` (CP) | > 1 h for 5m | warning |
+| Holds on revoked nodes (CKP-104) | [`AgentsCloudRevokedNodeHoldsCharged`](runbooks/alerts.md#agentscloudrevokednodeholdscharged) | `agents_cloud_storage_holds_revoked_node` (CP) | > 0 for 15m | warning |
+| Reservations near capacity | [`AgentsCloudCapacityDiskNearlyFull`](runbooks/alerts.md#agentscloudcapacitydisknearlyfull) | `agents_cloud_capacity_reserved` / `_allocatable` `{resource="disk_mib"}` (CP) | > 90 % for 15m | warning |
+| Disk or XFS free space low | [`AgentsCloudNodeFilesystemLow`](runbooks/alerts.md#agentscloudnodefilesystemlow) | `agents_cloud_node_filesystem_free_bytes` / `_size_bytes` (node) | < 10 % for 10m | warning |
+| | `AgentsCloudNodeFilesystemCritical` (same section) | same | < 5 % for 5m | critical |
+| | `AgentsCloudNodeFilesystemInodesLow` (same section) | `agents_cloud_node_filesystem_free_inodes` (node) | < 10,000 for 10m | warning |
+| Host memory | [`AgentsCloudNodeOOMKill`](runbooks/alerts.md#agentscloudnodeoomkill) | `agents_cloud_node_helper_cgroup_oom_kills_total`, `agents_cloud_node_host_oom_kills_total` (node) | any in 15m | warning |
+| Worker failures | [`AgentsCloudNodeWorkerErrors`](runbooks/alerts.md#agentscloudnodeworkererrors) | `agents_cloud_node_worker_errors_total` (node) | > 5 per 15m for 15m | warning |
+| Publications | [`AgentsCloudPublicationTombstonesStranded`](runbooks/alerts.md#agentscloudpublicationtombstonesstranded), [`AgentsCloudPublicationCancellationsRefused`](runbooks/alerts.md#agentscloudpublicationcancellationsrefused) | the two publication gauges (CP) | > 0 for 1h | warning |
+| | [`AgentsCloudNodePublicationJournalRetireRefused`, `…NearFull`](runbooks/alerts.md#agentscloudnodepublicationjournal) | `agents_cloud_node_publication_journal_records` (node) | `retire_refused` > 0 for 1h; `journal` > 900 for 30m | warning |
+| Metrics bug | [`AgentsCloudControlPlaneMetricsRefused`, `AgentsCloudNodeMetricsRefused`](runbooks/alerts.md#metrics-series-refused) | `agents_cloud_metrics_series_refused_total` (both) | any in 1h | warning |
+| Backup and DR job failures (OPS-03) | none | no backup job exists in the product | — | — |
+
+Not covered, and why, is listed in the [runbook](runbooks/alerts.md#not-covered):
+backup and DR jobs (none is scheduled, OPS-03), a `/readyz` probe (needs a
+blackbox exporter), host disk outside the node volumes, and tracing.
+
+**Drift check.** `TestControlPlaneAlertRules` (`cmd/control-plane`) and
+`TestNodeAgentAlertRules` (`cmd/node-agent`) load the rule files with
+`internal/metrics/rulecheck` and fail when an expression names a metric or a
+matcher label the component does not register (`metrics.Registry.Families`),
+when a selector on a family every component exports does not pin the
+component's job, when `up` selects another job, or when an alert lacks a
+severity, component, summary, description or a `runbook_url` whose section
+exists and names the alert. `rulecheck` reads a strict YAML subset and
+refuses anything else; `promtool check rules` (Prometheus v2.55.1) also
+accepts both files.
+
 ## Validation
 
 Unit tests cover:
@@ -357,7 +439,12 @@ PostgreSQL integration tests (`-tags integration`, disposable database) cover:
   to reserved disk;
 - step samples from `operation_transitions`: cursor initialisation without
   replay, the settle window, bounded resumable batches and step arithmetic;
-- that bundles exclude tenant data.
+- that bundles exclude tenant data;
+- the alerting aggregates: stale heartbeats, certificate headroom, host-stack
+  states (including an unparseable stored value), the one-hour resume
+  failure window, pending retirements and holds on revoked nodes, and that
+  `CheckpointStates` lists every state the CHECK constraint allows
+  (`internal/machines/observability_alerting_integration_test.go`).
 
 They passed on 2026-11-17 against a disposable local PostgreSQL 16.15
 container, using `go test -tags integration -race` on Go 1.27.3/darwin-arm64.
@@ -379,7 +466,13 @@ These parts of M7-04 are still open:
   - per-session traffic byte counters for relays;
   - helper process fd/goroutine metrics. Today, helper leaks are visible only
     through cgroup pids and memory.
-- Dashboards and alert rules.
+- Alert delivery: the [alert rules](#alerting-minimum) exist, but routing
+  them to people (Alertmanager receivers, a pager or chat channel, on-call
+  hours) needs an operator decision on the notification channel. No
+  installed Prometheus has evaluated the rules yet, and their thresholds are
+  untuned.
+- Dashboards (the repository has no Grafana convention; the
+  [alerts runbook](runbooks/alerts.md#query-set) has a query set).
 - Authenticated or TLS scraping for multi-host deployments, and a diagnostics
   option to include tenant payloads on explicit request.
 - An index or retention policy for `operations` and `operation_transitions`
