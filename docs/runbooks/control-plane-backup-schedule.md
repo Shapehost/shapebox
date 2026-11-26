@@ -183,7 +183,16 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
   they fit.
 - **The newest verified entry is never deleted**, whatever the policy or the
   size bound. If it alone exceeds the bound, the job keeps it and reports
-  `over_bound`.
+  `over_bound`. **The entry the run just verified is never deleted either**,
+  even when a skewed database clock gave it an older snapshot time than an
+  earlier entry.
+- **Future-dated entries**: a verified entry whose snapshot time is more than
+  15 minutes after the job's clock (a database or host clock that was ahead)
+  is not ranked, so it cannot hold the newest place and mask the staleness
+  alert. It is never deleted, is counted as `future_dated` in `status.json`,
+  is logged as `retention_future_snapshot` and raises
+  `AgentsCloudBackupRetentionIncomplete`. Fix the clock, then move the entry
+  out of the backup root once newer backups exist.
 - **Incomplete entries** (no valid record: failed or interrupted attempts)
   older than the newest verified entry are deleted. Newer ones, the failures
   since the last success, are kept up to `keep_failed_attempts` for
@@ -191,8 +200,10 @@ Retention only looks at directories named `cp-YYYYMMDDTHHMMSSZ` in the root.
 - **A failed run deletes no verified entry.** It only applies the
   incomplete-entry rules.
 - **Foreign entries** are never touched: a `cp-…` path that is a symlink,
-  not `0700`, owned by another user, or holds any file other than the
-  backup's own. They are counted and raise
+  not `0700`, owned by another user, holds any file other than the
+  backup's own, or whose `verification.json` is present but no longer a
+  private single-link file (for example hard-linked into a staging
+  directory by an off-site hook: copy, don't link). They are counted and raise
   `AgentsCloudBackupRetentionIncomplete`.
 - **Bounded and logged.** At most `max_deletions_per_run` entries are
   deleted per run; the rest are reported as `deferred` and deleted by later

@@ -595,13 +595,17 @@ same backup root, and that a verified entry was not removed by hand.
 Retention could not finish. Either a deletion was deferred (more than
 `max_deletions_per_run` entries were due), refused (an entry file could not
 be removed), a foreign entry was found (a `cp-…` directory with an
-unexpected owner, mode or file; retention never touches it), or the stored
-bytes exceed `max_total_bytes`.
+unexpected owner, mode or file, or a touched record; retention never
+touches it), a future-dated entry was found (its snapshot time is ahead of
+the job's clock; it is kept but not ranked), or the stored bytes exceed
+`max_total_bytes`.
 
 1. The unit journal has one JSON line per decision: `backup_deleted`,
-   `retention_deferred`, `retention_refused`.
+   `retention_deferred`, `retention_refused`, `retention_future_snapshot`.
 2. Deferred deletions finish on later runs. A foreign entry needs a person:
-   inspect it, then move it out of the backup root.
+   inspect it, then move it out of the backup root. A future-dated entry
+   means a clock was wrong when it was taken: fix the clock, and move the
+   entry out once newer verified backups exist.
 3. Over the bound with nothing left to delete means the newest verified
    backup alone is larger than the bound (it is never deleted to meet it):
    raise `max_total_bytes` or add space.

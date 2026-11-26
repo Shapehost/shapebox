@@ -186,7 +186,7 @@ tests:
               instance: deferred
             exp_annotations:
               summary: "Backup retention could not finish or storage is over its bound"
-              description: "On deferred retention deferred or refused a deletion, found an entry it will not touch, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
+              description: "On deferred retention deferred or refused a deletion, found an entry it will not touch or one dated in the future, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
               runbook_url: "docs/runbooks/alerts.md#agentscloudbackupretentionincomplete"
           - exp_labels:
               severity: warning
@@ -195,7 +195,7 @@ tests:
               instance: over
             exp_annotations:
               summary: "Backup retention could not finish or storage is over its bound"
-              description: "On over retention deferred or refused a deletion, found an entry it will not touch, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
+              description: "On over retention deferred or refused a deletion, found an entry it will not touch or one dated in the future, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
               runbook_url: "docs/runbooks/alerts.md#agentscloudbackupretentionincomplete"
 
   # Off-site: quiet when no hook is configured, firing when one is and it

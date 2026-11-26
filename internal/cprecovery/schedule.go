@@ -250,6 +250,7 @@ type RetentionStatus struct {
 	Verified                 int            `json:"verified"`
 	Incomplete               int            `json:"incomplete"`
 	Foreign                  int            `json:"foreign"`
+	FutureDated              int            `json:"future_dated"`
 	StoredBytes              int64          `json:"stored_bytes"`
 	MaxBytes                 int64          `json:"max_total_bytes"`
 	OverBound                bool           `json:"over_bound"`
@@ -536,7 +537,7 @@ func scanEntries(root string) ([]backupEntry, error) {
 			e.Bytes += f.size
 		}
 		if !e.Foreign {
-			e.Record, e.Verified = readRecord(e.Path, e.Name, files)
+			e.Record, e.Verified, e.Foreign = readRecord(e.Path, e.Name, files)
 		}
 		out = append(out, e)
 	}
@@ -587,29 +588,41 @@ func entryListing(path string) ([]entryFile, error) {
 	return out, bad
 }
 
-func readRecord(dir, name string, files []entryFile) (BackupRecord, bool) {
-	var r BackupRecord
-	raw, err := readProtected(filepath.Join(dir, recordFile), 1<<20)
-	if err != nil || strictJSON(raw, &r) != nil || r.Format != recordFormat || r.Name != name || r.SnapshotAt.IsZero() || len(r.Files) == 0 {
-		return r, false
-	}
+// readRecord reports whether the entry's record makes it verified. A record
+// that is present but cannot be read as a protected file (another mode, a
+// second hard link, an oversized file) makes the entry foreign rather than
+// incomplete: such an entry may well be a good backup that something outside
+// the job touched, and incomplete entries are deleted.
+func readRecord(dir, name string, files []entryFile) (r BackupRecord, verified, foreign bool) {
 	sizes := map[string]int64{}
 	for _, f := range files {
 		sizes[f.name] = f.size
+	}
+	raw, err := readProtected(filepath.Join(dir, recordFile), 1<<20)
+	if err != nil {
+		_, present := sizes[recordFile]
+		return r, false, present
+	}
+	if strictJSON(raw, &r) != nil || r.Format != recordFormat || r.Name != name || r.SnapshotAt.IsZero() || len(r.Files) == 0 {
+		return r, false, false
 	}
 	// Every file the record lists must still be there at its sealed size, and
 	// nothing else but the record. Content digests are checked by
 	// verify-backup / decrypt-backup, not on every scan.
 	if len(sizes) != len(r.Files)+1 {
-		return r, false
+		return r, false, false
 	}
 	for n, d := range r.Files {
 		if got, ok := sizes[n]; !ok || got != d.Bytes {
-			return r, false
+			return r, false, false
 		}
 	}
-	return r, true
+	return r, true, false
 }
+
+// maxSnapshotSkew is how far a record's snapshot time may lie ahead of the
+// job's clock before retention stops trusting it for ranking.
+const maxSnapshotSkew = 15 * time.Minute
 
 type pruneAction struct {
 	entry  backupEntry
@@ -622,8 +635,12 @@ type pruneAction struct {
 // this run just verified. "Newest" is ranked by the recorded database
 // snapshot time, which a skewed database or host clock can misstate; the
 // entry the run just took holds the latest data whatever its timestamp, so
-// it is protected by name as well.
-func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, current string) ([]pruneAction, RetentionStatus) {
+// it is protected by name as well. A verified entry whose snapshot lies more
+// than maxSnapshotSkew after now would otherwise rank newest for good, so
+// every later backup would be pruned against it and the staleness alert
+// would never fire. Such an entry is not ranked and never deleted; it is
+// counted as future_dated, which raises the retention alert.
+func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, current string, now time.Time) ([]pruneAction, RetentionStatus) {
 	st := RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}}
 	var verified, incomplete []backupEntry
 	for _, e := range entries {
@@ -631,13 +648,15 @@ func planPrune(entries []backupEntry, p RetentionPolicy, includeVerified bool, c
 		switch {
 		case e.Foreign:
 			st.Foreign++
+		case e.Verified && e.Record.SnapshotAt.After(now.Add(maxSnapshotSkew)):
+			st.FutureDated++
 		case e.Verified:
 			verified = append(verified, e)
 		default:
 			incomplete = append(incomplete, e)
 		}
 	}
-	st.Verified, st.Incomplete = len(verified), len(incomplete)
+	st.Verified, st.Incomplete = len(verified)+st.FutureDated, len(incomplete)
 	sort.SliceStable(verified, func(i, j int) bool {
 		a, b := verified[i].Record.SnapshotAt, verified[j].Record.SnapshotAt
 		if !a.Equal(b) {
@@ -729,7 +748,10 @@ func (s ScheduleRun) prune(includeVerified bool, current string) RetentionStatus
 		s.log("retention_refused", map[string]any{"reason": "backup root listing failed"})
 		return RetentionStatus{MaxBytes: p.MaxTotalBytes, Deleted: []DeletedEntry{}, Refused: 1}
 	}
-	actions, st := planPrune(entries, p, includeVerified, current)
+	actions, st := planPrune(entries, p, includeVerified, current, s.now())
+	if st.FutureDated > 0 {
+		s.log("retention_future_snapshot", map[string]any{"count": st.FutureDated, "max_skew_seconds": int(maxSnapshotSkew.Seconds())})
+	}
 	for i, a := range actions {
 		if i >= p.MaxDeletionsPerRun {
 			st.Deferred = len(actions) - i
@@ -827,7 +849,7 @@ func BackupMetrics(st ScheduleStatus) *metrics.Registry {
 		{"agents_cloud_backup_stored_bytes", "Bytes stored under the backup root's entries.", float64(st.Retention.StoredBytes)},
 		{"agents_cloud_backup_max_stored_bytes", "Configured retention bound on stored bytes.", float64(st.Retention.MaxBytes)},
 		{"agents_cloud_backup_last_run_deleted_backups", "Entries the last run's retention deleted.", float64(len(st.Retention.Deleted))},
-		{"agents_cloud_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0)},
+		{"agents_cloud_backup_retention_incomplete", "1 when retention deferred or refused a deletion or found a foreign or future-dated entry.", b(st.Retention.Deferred > 0 || st.Retention.Refused > 0 || st.Retention.Foreign > 0 || st.Retention.FutureDated > 0)},
 		{"agents_cloud_backup_offsite_configured", "1 when an off-site copy hook is configured.", b(st.Offsite.Configured)},
 		{"agents_cloud_backup_offsite_last_success_timestamp_seconds", "Time of the last successful off-site copy (0 when none).", ts(st.Offsite.LastSuccessAt)},
 	} {

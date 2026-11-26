@@ -66,7 +66,7 @@ groups:
           component: control-plane-backup
         annotations:
           summary: "Backup retention could not finish or storage is over its bound"
-          description: "On {{ $labels.instance }} retention deferred or refused a deletion, found an entry it will not touch, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
+          description: "On {{ $labels.instance }} retention deferred or refused a deletion, found an entry it will not touch or one dated in the future, or the backup root holds more than the configured max_total_bytes (the newest verified backup is never deleted to meet the bound)."
           runbook_url: docs/runbooks/alerts.md#agentscloudbackupretentionincomplete
 
       - alert: AgentsCloudBackupOffsiteStale

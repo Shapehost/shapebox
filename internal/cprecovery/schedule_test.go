@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -24,6 +25,10 @@ import (
 )
 
 var day0 = time.Date(2026, 11, 2, 3, 0, 0, 0, time.UTC) // a Monday
+
+// planNow is the retention clock of the unit tests: after every fixture
+// except the deliberately future-dated ones.
+var planNow = day0.AddDate(0, 3, 0)
 
 func entryNameAt(t time.Time) string { return "cp-" + t.UTC().Format("20060102T150405Z") }
 
@@ -75,7 +80,7 @@ func TestRetentionKeepsDailyAndWeekly(t *testing.T) {
 	if err != nil || len(entries) != 31 {
 		t.Fatal(err, len(entries))
 	}
-	actions, st := planPrune(entries, RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 1 << 40, KeepFailedAttempts: 2}, true, "")
+	actions, st := planPrune(entries, RetentionPolicy{Daily: 7, Weekly: 4, MaxTotalBytes: 1 << 40, KeepFailedAttempts: 2}, true, "", planNow)
 	deleted := map[string]bool{}
 	for _, a := range actions {
 		if a.reason != "retention" {
@@ -106,11 +111,11 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 		root := privateDir(t)
 		e := fakeEntry(t, root, day0, day0, true, 5<<30)
 		entries, _ := scanEntries(root)
-		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, KeepFailedAttempts: 1}, true, "")
+		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, KeepFailedAttempts: 1}, true, "", planNow)
 		if len(actions) != 0 || !st.OverBound || st.NewestVerified != e.Name {
 			t.Fatal(names(actions), st)
 		}
-		run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
+		run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
 		if got := run.prune(true, ""); len(got.Deleted) != 0 || !got.OverBound || got.Verified != 1 {
 			t.Fatal(got)
 		}
@@ -125,7 +130,7 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			fakeEntry(t, root, at, at, true, 1<<30)
 		}
 		entries, _ := scanEntries(root)
-		actions, st := planPrune(entries, RetentionPolicy{Daily: 5, MaxTotalBytes: 2<<30 + 1<<20, KeepFailedAttempts: 1}, true, "")
+		actions, st := planPrune(entries, RetentionPolicy{Daily: 5, MaxTotalBytes: 2<<30 + 1<<20, KeepFailedAttempts: 1}, true, "", planNow)
 		want := []string{entryNameAt(day0) + ":size_bound", entryNameAt(day0.AddDate(0, 0, 1)) + ":size_bound", entryNameAt(day0.AddDate(0, 0, 2)) + ":size_bound"}
 		if strings.Join(names(actions), ",") != strings.Join(want, ",") || st.OverBound {
 			t.Fatal(names(actions), st.OverBound)
@@ -137,7 +142,7 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 		fakeEntry(t, root, day0.Add(2*time.Hour), day0, true, 1<<20)
 		newest := fakeEntry(t, root, day0.Add(time.Hour), day0.Add(time.Hour), true, 1<<20)
 		entries, _ := scanEntries(root)
-		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1, KeepFailedAttempts: 1}, true, "")
+		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1, KeepFailedAttempts: 1}, true, "", planNow)
 		if st.NewestVerified != newest.Name || len(actions) != 1 || actions[0].entry.Name == newest.Name {
 			t.Fatal(names(actions), st.NewestVerified)
 		}
@@ -156,11 +161,19 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			older := fakeEntry(t, root, day0.Add(-24*time.Hour), day0.Add(-24*time.Hour), true, 1<<30)
 			current := fakeEntry(t, root, day0, day0, true, 1<<30)
 			entries, _ := scanEntries(root)
-			actions, st := planPrune(entries, p, true, current.Name)
+			// With the clock at the skewed time every record is trusted and the
+			// skewed entry ranks newest: the current entry must still survive.
+			actions, st := planPrune(entries, p, true, current.Name, future)
 			if st.NewestVerified != skewed.Name || len(actions) != 1 || actions[0].entry.Name != older.Name {
 				t.Fatalf("policy %+v planned %v, newest %s", p, names(actions), st.NewestVerified)
 			}
-			run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: p}}
+			// With the job's real clock the future-dated record is not ranked:
+			// the current entry is the newest, the skewed one is never planned.
+			actions, st = planPrune(entries, p, true, current.Name, planNow)
+			if st.NewestVerified != current.Name || st.FutureDated != 1 || st.Verified != 3 || len(actions) != 1 || actions[0].entry.Name != older.Name {
+				t.Fatalf("policy %+v planned %v, newest %s", p, names(actions), st.NewestVerified)
+			}
+			run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: p}}
 			run.Config.Retention.MaxDeletionsPerRun = 16
 			if got := run.prune(true, current.Name); len(got.Deleted) != 1 || got.Verified != 2 {
 				t.Fatalf("prune %+v", got)
@@ -183,12 +196,12 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			fakeEntry(t, root, day0.AddDate(0, 0, 3+i), time.Time{}, false, 1<<20)
 		}
 		entries, _ := scanEntries(root)
-		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, KeepFailedAttempts: 2}, false, "")
+		actions, st := planPrune(entries, RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, KeepFailedAttempts: 2}, false, "", planNow)
 		want := []string{entryNameAt(day0.AddDate(0, 0, 4)) + ":failed_attempt_cap"}
 		if strings.Join(names(actions), ",") != strings.Join(want, ",") || !st.OverBound {
 			t.Fatal(names(actions), st)
 		}
-		run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 2}}}
+		run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 30, MaxDeletionsPerRun: 16, KeepFailedAttempts: 2}}}
 		got := run.prune(false, "")
 		if len(got.Deleted) != 1 || got.Deleted[0].Reason != "failed_attempt_cap" || got.Verified != 4 {
 			t.Fatalf("failed-run prune %+v", got)
@@ -222,9 +235,11 @@ func TestRetentionNeverDeletesNewestVerified(t *testing.T) {
 			if success && n > 0 {
 				current = entries[r.Intn(n)].Name
 			}
-			actions, st := planPrune(entries, p, success, current)
+			now := day0.Add(time.Duration(r.Intn(60*24)) * time.Hour)
+			actions, st := planPrune(entries, p, success, current, now)
 			for _, a := range actions {
-				if a.entry.Name == st.NewestVerified || a.entry.Name == current || a.entry.Foreign || (!success && a.entry.Verified) {
+				future := a.entry.Verified && a.entry.Record.SnapshotAt.After(now.Add(maxSnapshotSkew))
+				if a.entry.Name == st.NewestVerified || a.entry.Name == current || a.entry.Foreign || future || (!success && a.entry.Verified) {
 					t.Fatalf("iteration %d planned %s (%s), newest %s, success %v", iter, a.entry.Name, a.reason, st.NewestVerified, success)
 				}
 			}
@@ -239,7 +254,7 @@ func TestPruneIsBoundedAndLogged(t *testing.T) {
 		fakeEntry(t, root, at, at, true, 1<<20)
 	}
 	var log bytes.Buffer
-	run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 2, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 4, KeepFailedAttempts: 2}}, Log: &log}
+	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 2, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 4, KeepFailedAttempts: 2}}, Log: &log}
 	st := run.prune(true, "")
 	if len(st.Deleted) != 4 || st.Deferred != 2 || st.Verified != 4 {
 		t.Fatalf("first prune %+v", st)
@@ -278,7 +293,7 @@ func TestPruneNeverTouchesForeignEntries(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(root, "keep-me"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	run := ScheduleRun{Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
+	run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
 	st := run.prune(true, "")
 	if len(st.Deleted) != 0 || st.Foreign != 2 || st.Verified != 1 {
 		t.Fatalf("%+v", st)
@@ -688,5 +703,61 @@ func TestRunRefusesUnsafeRootAndConcurrentRuns(t *testing.T) {
 	prom, _ := os.ReadFile(c.MetricsTextfile)
 	if !bytes.Contains(prom, []byte("agents_cloud_backup_last_run_success 0\n")) || !bytes.Contains(prom, []byte("agents_cloud_backup_last_verified_snapshot_timestamp_seconds 0\n")) {
 		t.Fatal(string(prom))
+	}
+}
+
+// A future-dated record must not mask the staleness alert: the newest
+// trusted snapshot is reported and the retention alert is raised.
+func TestFutureDatedRecordIsReported(t *testing.T) {
+	root := privateDir(t)
+	future := planNow.AddDate(1, 0, 0)
+	skewed := fakeEntry(t, root, future, future, true, 1<<20)
+	trusted := fakeEntry(t, root, day0, day0, true, 1<<20)
+	var log bytes.Buffer
+	run := ScheduleRun{Now: func() time.Time { return planNow }, Log: &log, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 1, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
+	got := run.prune(true, "")
+	if got.FutureDated != 1 || got.Verified != 2 || got.NewestVerified != trusted.Name || !got.NewestVerifiedSnapshotAt.Equal(day0) || len(got.Deleted) != 0 {
+		t.Fatalf("%+v", got)
+	}
+	if _, err := os.Stat(filepath.Join(root, skewed.Name, recordFile)); err != nil {
+		t.Fatal("future-dated entry deleted")
+	}
+	if !strings.Contains(log.String(), `"event":"retention_future_snapshot"`) {
+		t.Fatal(log.String())
+	}
+	text, err := BackupTextfile(ScheduleStatus{StartedAt: planNow, FinishedAt: planNow, Success: true, Retention: got})
+	if err != nil || !bytes.Contains(text, []byte("agents_cloud_backup_retention_incomplete 1\n")) {
+		t.Fatal(err, string(text))
+	}
+	if want := "agents_cloud_backup_last_verified_snapshot_timestamp_seconds " + strconv.FormatFloat(float64(day0.Unix()), 'g', -1, 64) + "\n"; !bytes.Contains(text, []byte(want)) {
+		t.Fatal("textfile lacks", want, string(text))
+	}
+}
+
+// A good entry whose record something outside the job touched (a second
+// hard link, a wider mode) is foreign, not incomplete: incomplete entries
+// older than the newest verified one are deleted.
+func TestUnreadableRecordMakesEntryForeign(t *testing.T) {
+	for name, touch := range map[string]func(string) error{
+		"hard link": func(p string) error { return os.Link(p, filepath.Join(filepath.Dir(filepath.Dir(p)), "staged.json")) },
+		"mode 0640": func(p string) error { return os.Chmod(p, 0o640) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := privateDir(t)
+			old := fakeEntry(t, root, day0, day0, true, 1<<20)
+			fakeEntry(t, root, day0.AddDate(0, 0, 1), day0.AddDate(0, 0, 1), true, 1<<20)
+			if err := touch(filepath.Join(root, old.Name, recordFile)); err != nil {
+				t.Fatal(err)
+			}
+			for _, ok := range []bool{true, false} {
+				run := ScheduleRun{Now: func() time.Time { return planNow }, Config: ScheduleConfig{BackupRoot: root, Retention: RetentionPolicy{Daily: 7, MaxTotalBytes: 1 << 40, MaxDeletionsPerRun: 16, KeepFailedAttempts: 1}}}
+				if got := run.prune(ok, ""); got.Foreign != 1 || got.Incomplete != 0 || len(got.Deleted) != 0 {
+					t.Fatalf("prune(%v) %+v", ok, got)
+				}
+			}
+			if _, err := os.Stat(filepath.Join(root, old.Name, sealedFile)); err != nil {
+				t.Fatal("touched entry deleted")
+			}
+		})
 	}
 }
