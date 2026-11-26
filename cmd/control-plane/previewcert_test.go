@@ -244,19 +244,19 @@ func TestSEC74ReloadRefusedForEveryStartupCheck(t *testing.T) {
 		}), "preview TLS initialization failed"},
 		{"single probe name", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, nil, e.now.Add(90*day), "probe.apps.preview.test")
-		}), "does not cover route hosts"},
+		}), "preview certificate does not cover route hosts"},
 		{"another base", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, nil, e.now.Add(90*day), "*.other.preview.test")
-		}), "does not cover route hosts"},
+		}), "preview certificate does not cover route hosts"},
 		{"covers the dashboard host", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, nil, e.now.Add(90*day), "*.apps.preview.test", "console.control.test")
-		}), "also covers the dashboard site"},
+		}), "preview certificate also covers the dashboard site"},
 		{"covers the dashboard domain", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, nil, e.now.Add(90*day), "*.apps.preview.test", "*.control.test")
-		}), "also covers the dashboard site"},
+		}), "preview certificate also covers the dashboard site"},
 		{"names a dashboard sibling", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, nil, e.now.Add(90*day), "*.apps.preview.test", "other.control.test")
-		}), "also covers the dashboard site"},
+		}), "preview certificate also covers the dashboard site"},
 		{"dashboard's key", write(func(t *testing.T, e *previewEnv) previewPair {
 			return makePreviewPair(t, e.dashboard, e.now.Add(90*day), "*.apps.preview.test")
 		}), "preview TLS key is the dashboard's key"},
