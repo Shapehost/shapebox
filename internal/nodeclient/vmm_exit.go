@@ -33,6 +33,9 @@ type vmmExitAttempt struct {
 
 // reportVMMExit carries the helper's typed VMM exit class (INS-04/INS-39) of
 // the node's own runtime into the node journal and the CP record (INS-40).
+// Both observation paths call it on a failed helper lookup: the runtime
+// report pass (ReconcileRuntimes) and lifecycle reconciliation
+// (reconcileOwnedAssignment), sharing one deduplication record.
 // lookupErr is the helper's lookup refusal; only a valid class from the
 // optional X-Agents-Cloud-VMM-Exit header is used, so a REV_S3 helper (no
 // header) reports nothing. It never changes what the report pass does: the

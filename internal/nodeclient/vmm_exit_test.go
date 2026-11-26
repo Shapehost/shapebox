@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/ccycv/agents-cloud/internal/executiongrant"
 	"github.com/ccycv/agents-cloud/internal/hostruntime"
 	"github.com/ccycv/agents-cloud/internal/machines"
 )
@@ -255,5 +256,81 @@ func TestPruneVMMExitsForgetsRemovedOperations(t *testing.T) {
 	c.pruneVMMExits(map[string]machines.Command{"b": {}})
 	if _, ok := c.vmmExits["a"]; ok || len(c.vmmExits) != 1 {
 		t.Fatal(c.vmmExits)
+	}
+}
+
+// #713 review: with lifecycle reconciliation (the installed configuration)
+// the run loop never calls ReconcileRuntimes; the lifecycle lookup path
+// reports the class too, once, sharing the report pass's record, and takes
+// no desired-state action or helper start/stop on that assignment.
+func TestReconcileLifecycleReportsClassifiedVMMExitOnce(t *testing.T) {
+	command := testAssignedCommand()
+	lookup := error(&vmmExitLookupError{class: hostruntime.VMMExitOOMOwnLimit})
+	var mu sync.Mutex
+	paths := map[string]int{}
+	var bodies [][]byte
+	open, _ := commandClientFixture(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		paths[r.URL.Path]++
+		switch r.URL.Path {
+		case "/v1/nodes/commands/next":
+			json.NewEncoder(w).Encode(map[string]any{"command": nil})
+		case "/v1/nodes/commands/vmm-exit":
+			raw, _ := io.ReadAll(r.Body)
+			bodies = append(bodies, raw)
+			json.NewEncoder(w).Encode(map[string]any{"recorded": true, "replayed": false})
+		default:
+			http.Error(w, "unexpected", 500)
+		}
+	}))
+	c := open()
+	t.Cleanup(func() { c.Close() })
+	seedRuntimeInbox(t, c, command)
+	helper := 0
+	configureLifecycle(c, func(context.Context, string, string) (*hostruntime.PersistentStatus, error) {
+		return nil, lookup
+	}, func(context.Context, string, machines.Command, executiongrant.Grant) (hostruntime.PersistentStatus, error) {
+		helper++
+		return hostruntime.PersistentStatus{}, errors.New("unexpected start")
+	}, func(context.Context, string, machines.Command, executiongrant.Grant, string) (hostruntime.PersistentStatus, error) {
+		helper++
+		return hostruntime.PersistentStatus{}, errors.New("unexpected stop")
+	})
+	// A record of an operation no longer in the inbox is dropped by the
+	// lifecycle pass as well.
+	stale := strings.Repeat("f", 32)
+	c.lifecycleMu.Lock()
+	c.vmmExits = map[string]vmmExitAttempt{stale: {class: hostruntime.VMMExitExited, done: true}}
+	c.lifecycleMu.Unlock()
+	logs := captureSlog(t)
+	for i := 0; i < 3; i++ {
+		if e := c.ReconcileLifecycle(context.Background()); !errors.Is(e, lookup) {
+			t.Fatalf("pass %d: lookup failure no longer fails the pass: %v", i, e)
+		}
+	}
+	mu.Lock()
+	lifecycleReports := len(bodies)
+	mu.Unlock()
+	if lifecycleReports != 1 {
+		t.Fatalf("lifecycle reconciliation sent %d reports, want 1", lifecycleReports)
+	}
+	c.lifecycleMu.Lock()
+	_, kept := c.vmmExits[stale]
+	c.lifecycleMu.Unlock()
+	if kept {
+		t.Fatal("lifecycle pass kept a record of an operation outside the inbox")
+	}
+	c.ReconcileRuntimes(context.Background())
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) != 1 || !bytes.Contains(bodies[0], []byte(`"class":"oom_killed_own_limit"`)) || !bytes.Contains(bodies[0], []byte(command.OperationID)) {
+		t.Fatalf("reports %d: %q", len(bodies), bodies)
+	}
+	if helper != 0 || paths["/v1/nodes/commands/desired"] != 0 || paths["/v1/nodes/commands/observe"] != 0 {
+		t.Fatal("lifecycle acted on the dead VMM", helper, paths)
+	}
+	if n := strings.Count(logs.String(), `"msg":"persistent_vmm_exit_report"`); n != 1 {
+		t.Fatalf("report outcome logged %d times", n)
 	}
 }
