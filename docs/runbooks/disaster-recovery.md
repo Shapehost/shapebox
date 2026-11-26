@@ -164,6 +164,15 @@ fencing already committed in the database, but it disables the receipt,
 origin and key checks; never remove it, and treat a target whose receipt is
 incomplete as unusable.
 
+With a verify-only node CA configured (`node_ca_verify_cert_files`, OPS-05
+K2, [trust inputs](../operator/nodes.md#control-plane-trust-inputs)), the
+node CA check is rotation-aware: the receipt's node CA must be exactly one of
+the active CA and the verify-only CA, so a restored installation can move to
+a new active CA while it keeps the receipt's CA listed as verify-only
+(`internal/cprecovery/receipt_ca_set.go`). The execution key check is
+unchanged. A configuration that no longer lists the receipt's CA is still
+refused; dropping it needs the rotation state of K2's later part.
+
 ## Identity, fencing and nodes
 
 A restored database plus restored keys is a second copy of the original's
