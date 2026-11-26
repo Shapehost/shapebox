@@ -179,45 +179,65 @@ func TestContractCollectionRetainsSharedChunksOnRealS3(t *testing.T) {
 	}
 }
 
+// Provider-neutral: MinIO matches a multipart listing prefix only as an exact
+// object name (SNP-55), so uploads are found and cleaned up by exact key.
 func TestContractMultipartCleanupOwnedOnlyOnRealS3(t *testing.T) {
 	env := contract(t)
 	ctx := context.Background()
-	create := func(key string) string {
+	ids := map[string]string{}
+	create := func(key string) {
 		out, e := env.raw.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(key)})
 		if e != nil {
 			t.Fatal("create multipart", e)
 		}
-		return aws.ToString(out.UploadId)
+		ids[key] = aws.ToString(out.UploadId)
+		t.Cleanup(func() {
+			env.raw.AbortMultipartUpload(context.Background(), &s3.AbortMultipartUploadInput{Bucket: aws.String(env.bucket), Key: aws.String(key), UploadId: out.UploadId})
+		})
 	}
-	owned := env.root + "projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	present := func(key string) bool {
+		out, e := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(key)})
+		if e != nil {
+			t.Fatal(e)
+		}
+		for _, u := range out.Uploads {
+			if aws.ToString(u.Key) == key && aws.ToString(u.UploadId) == ids[key] {
+				return true
+			}
+		}
+		return false
+	}
+	rel := "projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	base := strings.TrimSuffix(env.root, "/")
+	owned := env.root + rel
 	unknown := env.root + "projects/project/scratch/file"
-	sibling := strings.TrimSuffix(env.root, "/") + "-sibling/projects/project/chunks/raw/" + strings.Repeat("c", 64)
+	// Publication-shaped keys of other installations whose prefixes share
+	// text with this one (install-abc vs install-abcd), never owned.
+	foreign := []string{base + "-sibling/" + rel, base + "d/" + rel, base + rel}
 	create(owned)
 	create(unknown)
-	create(sibling)
+	for _, key := range foreign {
+		create(key)
+	}
 	// Fresh uploads are never aborted at the real clock.
 	report, e := env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 1 {
+	if e != nil || report.Aborted != 0 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.Listed != 2 || report.Truncated {
 		t.Fatalf("fresh sweep %+v %v", report, e)
 	}
 	// Advance only this store's clock past the minimum age.
 	env.store.now = func() time.Time { return time.Now().Add(2 * MinMultipartAge) }
 	report, e = env.store.AbortStaleMultipartUploads(ctx, MinMultipartAge)
-	if e != nil || report.Aborted != 1 || report.SkippedForeign != 1 || report.Listed != 2 {
+	if e != nil || report.Aborted != 1 || report.SkippedForeign != 1 || report.Listed != 2 || report.Truncated {
 		t.Fatalf("stale sweep %+v %v", report, e)
 	}
-	remaining := map[string]bool{}
-	for _, prefix := range []string{env.root, strings.TrimSuffix(env.root, "/") + "-sibling/"} {
-		out, e := env.raw.ListMultipartUploads(ctx, &s3.ListMultipartUploadsInput{Bucket: aws.String(env.bucket), Prefix: aws.String(prefix)})
-		if e != nil {
-			t.Fatal(e)
-		}
-		for _, u := range out.Uploads {
-			remaining[aws.ToString(u.Key)] = true
-		}
+	t.Logf("stale sweep %+v", report)
+	if present(owned) || !present(unknown) {
+		t.Fatal("owned stale upload not aborted, or unknown shape aborted")
 	}
-	if remaining[owned] || !remaining[unknown] || !remaining[sibling] {
-		t.Fatal("wrong uploads aborted", remaining)
+	for _, key := range foreign {
+		if !present(key) {
+			t.Fatal("foreign upload aborted", key)
+		}
 	}
 }
 

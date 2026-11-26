@@ -41,6 +41,12 @@ type maintenanceFixture struct {
 	// listForeign makes object listing return a key outside the requested
 	// prefix, as a misbehaving provider might.
 	listForeign bool
+	// minioUploads models MinIO RELEASE.2025-09-07 ListMultipartUploads
+	// (probed on the lab, SNP-55): a non-empty prefix is one exact object
+	// name; an empty prefix returns every upload in one untruncated response
+	// ordered by initiation time, ignoring key-marker and max-uploads.
+	minioUploads bool
+	uploadLists  []string // "prefix|key-marker" of each multipart listing
 }
 
 func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
@@ -95,11 +101,21 @@ func (f *maintenanceFixture) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		prefix, marker := r.URL.Query().Get("prefix"), r.URL.Query().Get("key-marker")
+		f.uploadLists = append(f.uploadLists, prefix+"|"+marker)
 		var page []multipartUpload
 		truncated := false
 		sorted := append([]multipartUpload(nil), f.uploads...)
 		sort.Slice(sorted, func(i, j int) bool { return sorted[i].key < sorted[j].key })
+		if f.minioUploads {
+			sort.SliceStable(sorted, func(i, j int) bool { return sorted[i].initiated.Before(sorted[j].initiated) })
+		}
 		for _, u := range sorted {
+			if f.minioUploads {
+				if prefix == "" || u.key == prefix {
+					page = append(page, u)
+				}
+				continue
+			}
 			if !strings.HasPrefix(u.key, prefix) || (marker != "" && u.key <= marker) {
 				continue
 			}
@@ -255,8 +271,14 @@ func TestAbortStaleMultipartOnlyOwnedOldUploads(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	if report.Aborted != 2 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.Listed != 4 || report.Truncated {
+	if report.Aborted != 2 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.Listed != 4 || report.Truncated || report.Unprefixed || report.SkippedOutside != 0 {
 		t.Fatalf("%+v", report)
+	}
+	// A prefix listing that found uploads is not followed by the unprefixed one.
+	for _, l := range f.uploadLists {
+		if !strings.HasPrefix(l, "lab/snapshots/|") {
+			t.Fatalf("unexpected listing %q of %v", l, f.uploadLists)
+		}
 	}
 	if len(f.aborted) != 2 || f.aborted[0] != chunk || f.aborted[1] != manifest || len(f.uploads) != 4 {
 		t.Fatalf("aborted %v remaining %v", f.aborted, f.uploads)
@@ -286,6 +308,102 @@ func TestAbortStaleMultipartPageBound(t *testing.T) {
 	}
 }
 func recentBoundary() time.Duration { return time.Hour }
+
+// similarPrefixUploads are old uploads with publication-shaped relative keys
+// under prefixes that share text with this store's "lab/snapshots/": none is
+// ever owned (install-abc vs install-abcd).
+func similarPrefixUploads(old time.Time) []multipartUpload {
+	rel := "projects/p/chunks/raw/" + strings.Repeat("a", 64)
+	return []multipartUpload{
+		{"lab/snapshotsd/" + rel, "f1", old},
+		{"lab/snapshots" + rel, "f2", old}, // prefix without its slash
+		{"lab/snapshots-other/" + rel, "f3", old},
+		{"lab/" + rel, "f4", old},
+		{"other-installation/lab/snapshots/" + rel, "f5", old},
+		{rel, "f6", old},
+	}
+}
+
+func uploadsLeft(f *maintenanceFixture) map[string]bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	left := map[string]bool{}
+	for _, u := range f.uploads {
+		left[u.id] = true
+	}
+	return left
+}
+
+// SNP-55: MinIO lists nothing for the installation prefix, so the sweep falls
+// back to one unprefixed listing and still aborts only owned stale uploads.
+func TestAbortStaleMultipartMinIOFallbackOwnedOnly(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.minioUploads = true
+	old, recent := time.Now().Add(-48*time.Hour), time.Now().Add(-time.Minute)
+	f.uploads = append(similarPrefixUploads(old),
+		multipartUpload{"lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("a", 64), "own-old", old.Add(time.Minute)},
+		multipartUpload{"lab/snapshots/projects/p/publications/" + strings.Repeat("b", 32) + "/manifest-v1.json", "own-old-manifest", old.Add(2 * time.Minute)},
+		multipartUpload{"lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("c", 64), "own-recent", recent},
+		multipartUpload{"lab/snapshots/projects/p/scratch/file", "own-prefix-foreign-shape", old},
+	)
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if !report.Unprefixed || report.Aborted != 2 || report.Listed != 4 || report.SkippedRecent != 1 || report.SkippedForeign != 1 || report.SkippedOutside != 6 || report.Truncated {
+		t.Fatalf("%+v", report)
+	}
+	left := uploadsLeft(f)
+	if left["own-old"] || left["own-old-manifest"] || !left["own-recent"] || !left["own-prefix-foreign-shape"] || len(left) != 8 {
+		t.Fatalf("remaining %v", left)
+	}
+	if len(f.uploadLists) != 2 || f.uploadLists[0] != "lab/snapshots/|" || f.uploadLists[1] != "|lab/snapshots/" {
+		t.Fatalf("listings %v", f.uploadLists)
+	}
+}
+
+// The unprefixed fallback on a provider that ignores max-uploads inspects at
+// most maxMultipartInspected uploads and reports the rest as remaining work.
+func TestAbortStaleMultipartFallbackInspectionBound(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.minioUploads = true
+	old := time.Now().Add(-48 * time.Hour)
+	for i := 0; i < maxMultipartInspected; i++ {
+		f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("x/%d", i), fmt.Sprint("f", i), old})
+	}
+	// Initiated after every foreign upload, so it is listed beyond the bound.
+	f.uploads = append(f.uploads, multipartUpload{"lab/snapshots/projects/p/chunks/raw/" + strings.Repeat("a", 64), "own-old", old.Add(time.Hour)})
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || !report.Truncated || report.Aborted != 0 || report.SkippedOutside != maxMultipartInspected || report.Listed != 0 {
+		t.Fatalf("%+v %v", report, e)
+	}
+	// Under the bound, the same single response is inspected completely.
+	f.uploads = f.uploads[maxMultipartInspected-5:]
+	report, e = s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	if e != nil || report.Truncated || report.Aborted != 1 || report.SkippedOutside != 5 {
+		t.Fatalf("%+v %v", report, e)
+	}
+}
+
+// On a key-ordered S3 provider the fallback starts at the installation prefix
+// and stops once the listing has passed it, however many uploads follow.
+func TestAbortStaleMultipartFallbackStopsAfterOwnedRange(t *testing.T) {
+	s, f := newMaintenanceFixture(t)
+	f.pageSize = 1
+	old := time.Now().Add(-48 * time.Hour)
+	f.uploads = similarPrefixUploads(old)
+	for i := 0; i < 2*maxMultipartPages; i++ {
+		f.uploads = append(f.uploads, multipartUpload{fmt.Sprintf("zz/%02d", i), fmt.Sprint("z", i), old})
+	}
+	report, e := s.AbortStaleMultipartUploads(context.Background(), 24*time.Hour)
+	// Only "lab/snapshotsd/..." sorts between the marker and the next page.
+	if e != nil || !report.Unprefixed || report.Truncated || report.Aborted != 0 || report.Listed != 0 || report.SkippedOutside != 1 {
+		t.Fatalf("%+v %v", report, e)
+	}
+	if len(f.uploadLists) != 2 || f.uploadLists[1] != "|lab/snapshots/" {
+		t.Fatalf("listings %v", f.uploadLists)
+	}
+}
 
 func pinnedPEM(server *httptest.Server) []byte {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})
