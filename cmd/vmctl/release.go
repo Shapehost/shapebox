@@ -45,18 +45,23 @@ func releaseCommand(args []string, out io.Writer) error {
 	defer cancel()
 	expect := release.Expectation{Version: *version, OS: *targetOS, Arch: *arch}
 	var result release.Manifest
+	var compat *release.CompatRecord
 	if args[0] == "extract" {
-		result, err = release.Extract(ctx, *manifest, *signature, *archive, pub, expect, destination)
+		result, compat, err = release.ExtractWithCompat(ctx, *manifest, *signature, *archive, pub, expect, destination)
 	} else {
-		result, err = release.Verify(ctx, *manifest, *signature, *archive, pub, expect)
+		result, compat, err = release.VerifyWithCompat(ctx, *manifest, *signature, *archive, pub, expect)
 	}
 	if err != nil {
 		return fmt.Errorf("release %s failed: %w", args[0], err)
 	}
+	// compat is null for a release without share/agents-cloud/compat.json. Such a
+	// release still verifies, but it can never be a node-service upgrade target
+	// (docs/design/node-service-upgrade.md §3.2).
 	if err = json.NewEncoder(out).Encode(struct {
-		Operation string           `json:"operation"`
-		Manifest  release.Manifest `json:"manifest"`
-	}{args[0], result}); err != nil {
+		Operation string                `json:"operation"`
+		Manifest  release.Manifest      `json:"manifest"`
+		Compat    *release.CompatRecord `json:"compat"`
+	}{args[0], result, compat}); err != nil {
 		return fmt.Errorf("release %s succeeded but receipt could not be written", args[0])
 	}
 	return nil
